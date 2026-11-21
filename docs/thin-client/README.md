@@ -59,6 +59,8 @@ run `node node_modules/electron/install.js` in that worktree before this check.
 - Initial upstream baseline: tag `v0.15.3`, commit `dec37bc994`.
 - The local `thin-client` branch tracks private `origin/main`. The pre-existing
   local `main` branch is retained without rewriting it.
+- Plain `git push` from `thin-client` updates private `origin/main`. The upstream
+  push URL is deliberately `DISABLED`; fetching upstream remains available.
 - GitHub does not permit a private fork of a public repository. This is an
   independent private copy retaining upstream ancestry, so Git merges still work.
 - The Go daemon on the ASB host remains an unmodified upstream installation.

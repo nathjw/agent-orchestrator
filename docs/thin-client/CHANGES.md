@@ -85,3 +85,16 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 - Validation: typecheck and thin boundary tests pass; native pairing, remote
   project/chat rendering and chat send work without a local AO daemon. Final
   verification, including terminal I/O, is recorded in `VALIDATION.md`.
+
+## Reproducible native smoke and final acceptance record
+
+- Test/documentation commit: `faa89b476b` (`test: add native thin client smoke check and validation record`).
+- Adds `scripts/smoke-thin-desktop.mjs` / `npm run thin:smoke`, which runs the
+  real Electron thin client against a disposable authenticated host fixture,
+  checks chat and terminal I/O plus negative local-access boundaries, and
+  captures screenshots outside the repository. This adds no application
+  capability or test-only bridge to the packaged client.
+- The isolated lab was then checked out at this exact commit and the committed
+  package, artifact audit, and native smoke commands all passed. Packaged fuse
+  values were independently read and confirmed. Full details and gaps are in
+  `VALIDATION.md`; no live ASB or native macOS/Windows acceptance is implied.

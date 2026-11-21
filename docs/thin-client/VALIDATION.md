@@ -3,6 +3,11 @@
 Baseline: upstream `v0.15.3`. Tested on Linux x64 with Node 24.22.3, the pinned
 frontend lockfile, and Electron 44.7.0. No backend or remote-host changes.
 
+Repeatable smoke-test/validation commit: `faa89b476b`. The isolated worktree was
+updated to that exact committed source before the final package/audit/native
+smoke run. Its output reported chat send, terminal attach/input, blocked
+unrelated localhost access, and no renderer exceptions.
+
 ## Passing checks
 
 - `npm run typecheck`: the existing complete frontend TypeScript check,
@@ -24,6 +29,10 @@ frontend lockfile, and Electron 44.7.0. No backend or remote-host changes.
   cloudflared, agent-browser or node_modules tree; its main bundle is about
   83 KB. The renderer inventory excludes PostHog/Sentry SDKs, original cloud
   authentication/client hooks, original telemetry, and browser panel/view hook.
+- Read the actual packaged Electron fuse wire with `getCurrentFuseWire`:
+  RunAsNode, NODE_OPTIONS, CLI inspection, and extra file-protocol privileges are
+  disabled; OnlyLoadAppFromAsar is enabled. These are verified artifact values,
+  not only configuration intentions.
 
 ## Native desktop check
 
