@@ -87,6 +87,23 @@ check is `npm run thin:smoke` in an isolated checkout after packaging.
   measured RAM/CPU improvement or specific package-size reduction is claimed.
   Unused upstream source is retained for merging and comparison.
 
+## Root script verification
+
+For `0a6a3ef32d`, `install-thin-client.sh` was run end to end on Linux x64 with
+Node/npm absent from the normal PATH and `AO_THIN_DATA_DIR` set to a scratch
+directory. Official Node 24.22.3 download/checksum verification, dependency
+installation, all 25 thin tests, the complete frontend typecheck, Linux packaging
+and archive audit passed. It completed with a usable packaged executable.
+
+Both scripts pass `bash -n` and their help paths work without Node. Isolated
+launcher checks verify an arbitrary current directory, a checkout/argument with
+spaces, no Node runtime dependency, exact argument and exit-code forwarding,
+replacement of an inherited upstream `AO_DATA_DIR`, the dedicated absolute data
+override, and a useful error when the package is missing. Installer failure
+checks verify lifecycle scripts stay disabled, a failed typecheck prevents
+packaging/audit, and a mismatched Node checksum prevents installation/extraction
+and cleans its temporary download. macOS execution remains unverified.
+
 ## Repeating relevant suites
 
 From `frontend`, with Node 24 and dependencies installed:

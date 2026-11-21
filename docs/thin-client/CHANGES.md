@@ -98,3 +98,26 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   package, artifact audit, and native smoke commands all passed. Packaged fuse
   values were independently read and confirmed. Full details and gaps are in
   `VALIDATION.md`; no live ASB or native macOS/Windows acceptance is implied.
+
+## Root install and run commands
+
+- Implementing commit: `0a6a3ef32d` (`feat: add root install and run scripts for thin client`).
+- Adds executable `install-thin-client.sh` and `run-thin-client.sh` at the root,
+  keeping setup separate from the upstream build/start scripts.
+- Install uses Node 24 on PATH or bootstraps pinned Node 24.22.3 from the official
+  distribution after SHA-256 verification, under the thin client's build-tools
+  directory. It installs locked shared UI/frontend dependencies with lifecycle
+  scripts disabled, runs thin tests and typecheck, then packages/audits AO Remote.
+  It never builds the daemon, runs upstream prepackage, publishes, or launches UI.
+- Run executes only the platform-specific thin package, needs no Node/npm, and
+  gives a build instruction when missing. Its data directory comes from the
+  dedicated absolute `AO_THIN_DATA_DIR` or `~/.ao/thin-client`, replacing inherited
+  upstream `AO_DATA_DIR`. It preserves arguments, signals and exit status.
+- Validation: a complete Linux x64 install with Node initially absent from PATH
+  passed bootstrap, 25 thin tests, typecheck, packaging and archive audit using
+  scratch data. Additional isolated checks cover launcher paths/arguments with
+  spaces, missing builds, data isolation/overrides, failure propagation, and
+  rejection/cleanup of a mismatched Node download checksum.
+- Merge note: retain the `thin:*` pipeline and explicit data boundary. Review the
+  pinned build-time Node version if upstream changes its supported toolchain;
+  the native package path must stay consistent with `forge.thin-client.config.ts`.
