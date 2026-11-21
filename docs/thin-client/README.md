@@ -7,6 +7,36 @@ Read this directory before changing or merging the thin client.
   and validation milestones.
 - [Change ledger](CHANGES.md): what was trimmed, why, the implementing commits,
   and what to preserve when merging upstream.
+- [Privacy and security boundary](SECURITY.md): removed capabilities, enforcement,
+  remaining authority, and the audit required after an upstream merge.
+
+## Local commands
+
+Use Node 24. Install the pinned dependencies with `npm ci` in `frontend` and
+`packages/product-ui` (TypeScript resolves shared UI imports from that package).
+From `frontend`:
+
+```bash
+npm run thin:dev       # Real Electron thin client; no daemon build or startup
+npm run thin:test      # Thin host, capability, and security regression tests
+npm run typecheck      # Existing frontend TypeScript check, including thin code
+npm run thin:build     # Production renderer only
+npm run thin:package   # Local Electron package; no publish or upstream prepackage
+```
+
+`npm test` remains the normal upstream frontend suite. The normal upstream
+`npm run dev` / `npm run package` commands are retained for comparing upstream
+behavior; they are not the thin client and still build/run local execution.
+
+The thin package uses its own app identity, a small Electron main/preload, and
+only the renderer assets. It deliberately retains source dependencies for
+upstream comparisons, while excluding their unused runtime bundles from the
+application. The Linux executable is
+`frontend/out/ao-remote-linux-x64/ao-remote` after packaging.
+
+Default thin state: `~/.ao/thin-client`, with Chromium state beneath `electron`.
+For an isolated test, pass an absolute scratch `AO_DATA_DIR`, for example
+`AO_DATA_DIR=/tmp/ao-thin-test npm run thin:dev` from an isolated worktree.
 
 ## Repository and baseline
 

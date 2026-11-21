@@ -56,6 +56,12 @@ export function useSettings(hostId?: string, enabled = true) {
 		refetchInterval: 15_000,
 		retry: 5,
 		queryFn: async ({ signal }): Promise<Settings> => {
+			// Presentation defaults only. Host-owned preferences still use the
+			// explicitly selected remote daemon; no local service is required.
+			if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && !hostId) return {
+				defaultSessionMode: "chat", chatHarnesses: [], client: "thin-client",
+				localEnabled: false, cloudEnabled: false, cloudControlPlaneUrl: "", trackerIntakeEnabled: false,
+			};
 			// The read is one SQLite row, but the renderer shares six connections
 			// to the daemon with its event streams and slow probes, so a read can
 			// sit queued behind them. Bound it: a read that never completes would

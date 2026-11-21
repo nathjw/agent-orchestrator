@@ -5,9 +5,7 @@ import { SIDE_CLOSE_PROTOCOL_VERSION } from "../../shared/side-close";
 export type { FeatureBuild } from "../../main/feature-builds";
 
 
-export const aoBridge: AoBridge =
-	window.ao ??
-	({
+const fallbackBridge = ({
 		triage: {
 			launch: async () => ({ ok: false, error: "report.desktopRequired" as const }),
 		},
@@ -505,3 +503,12 @@ export const aoBridge: AoBridge =
 			agentBrowserUrl: async () => "",
 		},
 	} satisfies AoBridge);
+
+// The thin preload exposes a deliberately smaller capability surface. Use the
+// existing browser fallbacks for unavailable desktop operations, never upstream
+// IPC handlers. Normal upstream builds retain their original bridge semantics.
+export const aoBridge: AoBridge = import.meta.env.VITE_AO_THIN_CLIENT === "1"
+	? Object.fromEntries(Object.entries(fallbackBridge).map(([key, fallback]) => [key, {
+		...fallback, ...window.ao?.[key as keyof AoBridge],
+	}])) as unknown as AoBridge
+	: window.ao ?? fallbackBridge;

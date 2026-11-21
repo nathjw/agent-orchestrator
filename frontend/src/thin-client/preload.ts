@@ -1,0 +1,34 @@
+import { contextBridge, ipcRenderer } from "electron";
+
+const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args);
+const on = (channel: string, handler: (...args: unknown[]) => void) => {
+	const listener = (_event: Electron.IpcRendererEvent, ...args: unknown[]) => handler(...args);
+	ipcRenderer.on(channel, listener);
+	return () => ipcRenderer.removeListener(channel, listener);
+};
+
+// Only these capabilities cross into the sandboxed renderer. No generic invoke,
+// process spawning, filesystem, cloud credentials, or daemon-control bridge.
+contextBridge.exposeInMainWorld("ao", {
+	app: {
+		getVersion: () => invoke("thin:version"),
+		openExternal: (url: string) => invoke("thin:openExternal", url),
+		onShortcut: (handler: (...args: unknown[]) => void) => on("thin:shortcut", handler),
+	},
+	clipboard: { writeText: (text: string) => invoke("thin:copy", text) },
+	uiSettings: {
+		get: () => invoke("thin:ui:get"),
+		set: (patch: unknown) => invoke("thin:ui:set", patch),
+	},
+	remotes: {
+		list: () => invoke("thin:hosts:list"),
+		add: (input: unknown) => invoke("thin:hosts:add", input),
+		update: (url: string, changes: unknown) => invoke("thin:hosts:update", url, changes),
+		remove: (url: string) => invoke("thin:hosts:remove", url),
+		connect: (url: string, hostId?: string) => invoke("thin:hosts:connect", url, hostId),
+		disconnect: (url: string) => invoke("thin:hosts:disconnect", url),
+		previewUrl: (hostId: string, sessionId: string, url: string) => invoke("thin:preview", hostId, sessionId, url),
+		resolvePreviewUrl: (hostId: string, sessionId: string, url: string) => invoke("thin:resolvePreview", hostId, sessionId, url),
+		externalUrl: (hostId: string, url: string) => invoke("thin:externalUrl", hostId, url),
+	},
+});

@@ -1,0 +1,67 @@
+# Thin-client privacy and desktop capability boundary
+
+The owner additionally requested removal of usage statistics and unnecessary
+desktop execution/RCE surfaces. These requirements extend the implementation
+plan and apply to every future upstream merge.
+
+## Excluded capabilities
+
+- Analytics, usage identifiers, crash/error reporting, telemetry retries, Cloud
+  authentication, billing, account host synchronization, and Cloud SDK startup.
+- Upstream updater/version-floor requests, release installation, and publishers.
+- Local daemon/agent/shell/PTY startup, local Git operations, harness installers,
+  local repository discovery/import, and global CLI linking.
+- Local editor launching, arbitrary OS URL protocols, browser automation/CDP,
+  webviews, embedded active browser previews, implicit downloads, and unsolicited
+  permission requests (camera, microphone, location, notifications, etc.).
+- Reading the desktop clipboard through the preload bridge. Ordinary explicit
+  paste uses Electron's native Edit menu/keyboard handling.
+
+## Enforcement
+
+The thin Electron entry point imports only the remote transport, credential
+store, UI preferences, and its own explicit IPC handlers. It never imports
+`frontend/src/main.ts`. Preload exposes named operations, not a generic IPC,
+filesystem, command, or shell API. Main accepts IPC only from the trusted main
+renderer frame. Local API requests fail with `LOCAL_EXECUTION_DISABLED` even if
+an API URL or local daemon happens to be present.
+
+The renderer runs sandboxed with context isolation, no Node integration, no
+webviews, restricted navigation, denied permissions and downloads. CSP denies
+frames and objects. An Electron session request filter permits app assets and
+currently connected token-bearing loopback proxies; it denies Cloud, telemetry,
+external images/tracking, and unrelated localhost services. User-initiated web
+links use one HTTP(S)-only external-link operation; custom OS protocols and
+embedded credentials are rejected. External web pages open in the user's
+browser and do not receive the app's preload privileges.
+
+Packaging disables Electron's RunAsNode, NODE_OPTIONS, CLI inspection, and extra
+file-protocol privilege fuses. It does not package local execution runtimes or
+upstream publishing/update integration. State and credentials use a separate
+`~/.ao/thin-client` directory (or explicit `AO_DATA_DIR`), never upstream AO data
+by default. Credentials use the OS keychain where genuine encryption is
+available; the existing owner-only file fallback remains when it is not.
+
+## What still has authority
+
+The Electron main process holds remote host credentials and can access the
+selected host through upstream's authenticated API. The client deliberately
+permits remote project/session creation, agent setup, and terminal input: those
+commands execute on ASB. An upstream remote daemon remains responsible for its
+own security, telemetry, and outbound networking; desktop changes do not change
+host policy. Explicit user-selected attachments can still be supplied to a
+remote agent. Local Electron app data and saved UI preferences remain necessary.
+
+Keep Electron and reused rendering dependencies updated. Removing unnecessary
+capabilities narrows exposure; it does not establish immunity to Electron,
+rendering-library, or remote-host vulnerabilities.
+
+## Merge audit
+
+Review the centralized build-time replacement manifest and emitted module
+inventory. Reject new main-process dependencies on execution, credentials for
+other products, auto-update or telemetry SDKs. Verify new UI actions cannot
+default to a local host; add regression tests for any new boundary. Keep the
+renderer allowlist limited to connected proxy capabilities, not all loopback
+ports or arbitrary HTTPS. Do not relax host authentication, identity checking,
+origin checking, sandboxing, or frame restrictions to make a feature work.

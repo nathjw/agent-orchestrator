@@ -1,4 +1,5 @@
 import type { ForgeConfig } from "@electron-forge/shared-types";
+import thinClientConfig from "./forge.thin-client.config";
 import { AutoUnpackNativesPlugin } from "@electron-forge/plugin-auto-unpack-natives";
 import { VitePlugin } from "@electron-forge/plugin-vite";
 import { FusesPlugin } from "@electron-forge/plugin-fuses";
@@ -517,4 +518,4 @@ const config: ForgeConfig = {
 	],
 };
 
-export default config;
+export default process.env.AO_THIN_CLIENT === "1" ? thinClientConfig : config;

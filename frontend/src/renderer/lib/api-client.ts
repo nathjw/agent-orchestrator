@@ -368,6 +368,9 @@ export async function reportingFetch(input: Request): Promise<Response> {
 }
 
 async function runtimeFetch(input: Request): Promise<Response> {
+	if (import.meta.env.VITE_AO_THIN_CLIENT === "1") {
+		return Response.json({ code: "LOCAL_EXECUTION_DISABLED", message: "Choose a connected remote host. This desktop has no local daemon." }, { status: 503 });
+	}
 	tagClientTimeZone(input);
 	const operation = normalizeApiOperation(input.method, new URL(input.url).pathname);
 	const baseUrl = runtimeApiBaseUrl;

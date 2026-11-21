@@ -289,6 +289,7 @@ class DaemonNotReadyError extends Error {
 }
 
 async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
+	if (import.meta.env.VITE_AO_THIN_CLIENT === "1") return [];
 	if (usesPreviewWorkspaceData) {
 		const fake =
 			typeof window !== "undefined"
