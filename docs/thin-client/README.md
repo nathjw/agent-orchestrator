@@ -14,6 +14,31 @@ Read this directory before changing or merging the thin client.
 
 ## Local commands
 
+From the repository root:
+
+```bash
+./install-thin-client.sh
+./run-thin-client.sh
+```
+
+The installer uses Node 24 on PATH or downloads a checksum-verified Node 24.22.3
+under `~/.ao/thin-client/build-tools`. It installs the locked frontend/shared UI
+dependencies without dependency lifecycle scripts, runs the thin tests and
+frontend typecheck, then packages and audits the thin app in `frontend/out`.
+It requires Git and, when bootstrapping Node, curl, tar and a SHA-256 utility.
+It does not need Go, sudo, or a local AO daemon. Run it again after source updates.
+
+The launcher needs no Node/npm and works from any current directory. It launches
+only that checkout's packaged thin client and reports how to build if it is
+missing. Both scripts support Linux/macOS on x64/arm64; Linux x64 is verified.
+Keep the generated application directory together, and retain its checkout path.
+
+Use `AO_THIN_DATA_DIR=/absolute/path` with either root script for an explicit
+alternative data/build-tools directory. The launcher deliberately replaces any
+inherited `AO_DATA_DIR`, keeping the full upstream app's data separate.
+
+### Development commands
+
 Use Node 24. Install the pinned dependencies with `npm ci` in `frontend` and
 `packages/product-ui` (TypeScript resolves shared UI imports from that package).
 From `frontend`:
