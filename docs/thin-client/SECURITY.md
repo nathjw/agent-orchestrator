@@ -26,6 +26,13 @@ filesystem, command, or shell API. Main accepts IPC only from the trusted main
 renderer frame. Local API requests fail with `LOCAL_EXECUTION_DISABLED` even if
 an API URL or local daemon happens to be present.
 
+Original branding and navigation styling do not enable the full desktop shell.
+The thin sidebar imports shared presentation components and receives explicitly
+host-scoped actions from its own shell. The artifact audit rejects the original
+`components/Sidebar.tsx`, alongside the removed Cloud/telemetry/browser modules.
+Unscoped workspaces and cached lists from a host rejecting authentication are
+excluded from thin navigation. Search filters only already loaded remote data.
+
 The renderer runs sandboxed with context isolation, no Node integration, no
 webviews, restricted navigation, denied permissions and downloads. CSP denies
 frames and objects. An Electron session request filter permits app assets and

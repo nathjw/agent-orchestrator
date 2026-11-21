@@ -148,6 +148,46 @@ change the real launcher's credential storage. Initial restricted packaging
 attempts failed DNS resolution; both builds passed with network access enabled.
 This update does not claim a full upstream suite, live ASB, or macOS/Windows pass.
 
+## Original navigation and branding review
+
+Implementing commit: `09d09ef0b7`, reviewed on Linux x64 on 2026-11-22. The
+isolated `/tmp/ao-thin-lab` worktree used its own dependencies, the implementing
+commit's changed source files, production bundles and fresh fixture data.
+
+- All **34 thin tests across 5 files** pass, including the new navigation tests
+  for remote host scoping with duplicate IDs, search, disclosure, rejected-host
+  behavior, retained settings actions and exclusion of local workspaces.
+- **305 existing tests across 6 files** pass: the complete selected Sidebar,
+  Sidebar keyboard, RemoteHostsSection, TitlebarNav, Linux TitlebarNav and
+  session-presentation suites. The shared presentation extraction preserves
+  these upstream behaviors. Combined relevant total: **339 tests**.
+- Frontend typecheck, Linux packaging and both root/lab artifact audits pass.
+  The main bundle is 83,706 bytes. The original full sidebar stays outside the
+  emitted module inventory, and the packaged app icon matches the original
+  asset byte for byte.
+- The real sandboxed Electron smoke passes with the original Orchestrator title
+  and mascot, correct active project/session rows, search/Escape, sidebar
+  collapse/expand, pointer resizing and double-click width reset, retained footer
+  navigation, dark mode, pairing, chat send and terminal I/O. The localhost
+  sentinel remains blocked and no renderer exceptions occur. The prior Linux
+  renderer OS sandbox assertions continue to pass.
+- Light and dark screenshots were inspected from the final run's temporary
+  evidence directory. All app/fixture processes close after the check. No real
+  AO state, credentials or ASB sessions were used. No full upstream suite,
+  remote CI, or native macOS/Windows validation is claimed.
+
+Repeat the additional upstream UI checks from `frontend` with:
+
+```bash
+npx vitest run --config vite.renderer.config.ts --maxWorkers=4 \
+  src/renderer/components/Sidebar.test.tsx \
+  src/renderer/components/Sidebar.keyboard.test.tsx \
+  src/renderer/components/RemoteHostsSection.test.tsx \
+  src/renderer/components/TitlebarNav.test.tsx \
+  src/renderer/components/TitlebarNav.linux.test.tsx \
+  src/renderer/lib/session-presentation.test.ts
+```
+
 ## Repeating relevant suites
 
 From `frontend`, with Node 24 and dependencies installed:

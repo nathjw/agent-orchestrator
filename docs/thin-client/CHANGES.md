@@ -148,3 +148,40 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   review Chromium helper ABI and system helper locations when Electron changes.
   Keep explicit OS sandbox checks in future native tests. The symlink is local
   build output, not an included setuid binary or a portable distribution artifact.
+
+## Original desktop navigation and branding
+
+- Implementing commit: `09d09ef0b7` (`feat: restore upstream navigation and branding in thin desktop`).
+- The owner requested the original sidebar's appearance and original app title
+  and icon. The plain custom sidebar is replaced by a thin composition using
+  upstream's `TitlebarNav`, `AOMascot`, `ui/sidebar`, `RemoteHostsSection`,
+  `ProjectIcon`, `NavRowHighlight`, resize hook and resize handle.
+- Original row styles/`SidebarTopNavRow` and session status/marker presentation
+  moved from `components/Sidebar.tsx` to `SidebarNavigation.tsx` and
+  `SidebarSessionStatus.tsx`. The original sidebar imports the same pieces and
+  retains its public `SessionStatusDot` export. Its behavior stays covered by
+  the existing tests. This small extraction avoids importing the full sidebar's
+  Cloud/account/updater/local-execution dependencies into the thin app.
+- `thin-client/renderer/Sidebar.tsx` supplies remote-only Projects/Sessions,
+  active-row highlighting, disclosure, host choice, search over loaded lists,
+  and Remote hosts/Agents/Appearance footer rows. All project/session callbacks
+  retain host IDs, including when hosts share project/session IDs. Unscoped
+  projects and cached data for an unauthorized host do not appear. Local paths,
+  Cloud accounts, updates and other excluded actions are absent.
+- The HTML/visible brand reads `Orchestrator`; Electron's app/window name follows
+  upstream's `Orchestrator.inc`. Packaging and runtime use the original assets,
+  including the macOS app icon catalog. The private executable/bundle identity
+  and thin data directory are retained, so branding does not select upstream
+  desktop data. No native permissions, executable runtime, or IPC was added.
+- Artifact auditing now rejects the original full sidebar and verifies that the
+  packaged icon bytes match `assets/icon.png`. Native smoke additionally checks
+  branding, search, active rows, collapse, resize/reset, footer navigation and
+  dark mode alongside the previous remote chat/terminal/security checks.
+- Validation: 34 thin tests, 305 existing navigation/presentation tests, frontend
+  typecheck, Linux packaging/audit and real sandboxed Electron review pass. The
+  existing live-ASB, full-suite and native macOS/Windows gaps still apply.
+- Merge note: review the two extracted presentation files when resolving
+  upstream edits inside the old sidebar. Preserve the re-export for existing
+  consumers, explicit remote callbacks, artifact exclusion and original assets.
+  Do not switch the thin entry point back to the full upstream shell to get a
+  new visual change; reuse its presentation without its extra authority.

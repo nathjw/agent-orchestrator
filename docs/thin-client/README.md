@@ -3,6 +3,10 @@
 This is the entry point for maintaining the private remote-only desktop variant.
 Read this directory before changing or merging the thin client.
 
+The desktop keeps upstream's **Orchestrator** title, mascot and app icon. Its
+internal `ao-remote` executable/package identity and isolated data directory stay
+distinct from the full upstream desktop.
+
 - [Implementation plan](PLAN.md): intended behavior, implementation boundaries,
   and validation milestones.
 - [Change ledger](CHANGES.md): what was trimmed, why, the implementing commits,
@@ -105,6 +109,21 @@ unrelated localhost access, then closes its app and fixture servers. It prints
 the temporary screenshot evidence directory. It never contacts a real ASB host
 or reads the user's AO credentials. If install scripts skipped Electron's binary,
 run `node node_modules/electron/install.js` in that worktree before this check.
+
+## Navigation and upstream UI reuse
+
+The thin sidebar uses upstream's titlebar/mascot, sidebar provider and controls,
+remote-host status section, project icons, row highlights, and session status
+indicators. It keeps Projects and Sessions, search within the loaded remote
+lists, host selection, project creation/settings, new sessions, and the Remote
+hosts / Agents / Appearance footer. Collapse and resize use the upstream controls.
+
+`SidebarNavigation.tsx` and `SidebarSessionStatus.tsx` hold presentation extracted
+from the original `components/Sidebar.tsx`; both desktops use those same pieces.
+The thin build deliberately excludes that original full sidebar, which owns
+Cloud/account, updater and local-execution actions. When upstream changes these
+rows or status indicators, reconcile the shared presentation files as well as
+the original sidebar. See implementing commit `09d09ef0b7` in the change ledger.
 
 ## Repository and baseline
 
