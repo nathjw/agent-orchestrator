@@ -19,11 +19,7 @@ import {
 	Archive,
 	CalendarClock,
 	ChevronRight,
-	CircleAlert,
 	Copy,
-	GitMerge,
-	GitPullRequest,
-	LoaderCircle,
 	LayoutGrid,
 	Package,
 	Gauge,
@@ -77,7 +73,6 @@ import {
 import {
 	getSessionRowIndicator,
 	sessionNeedsInput,
-	type SessionRowMarker,
 } from "../lib/session-presentation";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
 import { dropdownMenuKit, MenuEntries, MenuKitContext, type MenuEntry } from "./menu-model";
@@ -153,7 +148,7 @@ import { SettingsSaveStatus, useSettingsPage } from "./SettingsDialog";
 import { useUiStore } from "../stores/ui-store";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSessionImportStore } from "../stores/session-import-store";
-import { sessionReadKey, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
+import { sessionReadKey, useSessionReadStore } from "../stores/session-read-store";
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
 import { applyOrder, pinnedFirst } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
@@ -168,6 +163,9 @@ import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { sessionUiKey } from "../lib/hosts";
 import { RemoteHostsSection } from "./RemoteHostsSection";
+import { NAV_ROW_CLASS, SIDEBAR_ROW_CLASS, SidebarTopNavRow } from "./SidebarNavigation";
+import { SessionMarkerIcon, SessionStatusDot } from "./SidebarSessionStatus";
+export { SessionStatusDot } from "./SidebarSessionStatus";
 
 // macOS paints framed chrome: the fixed TitlebarNav cluster carries the
 // sidebar toggle + history arrows above this surface. Windows hangs the sidebar
@@ -188,12 +186,6 @@ const ROW_ACTION_BUTTON_CLASS = "sidebar-icon-action [&_svg]:size-icon-md";
 const HOVER_ACTION_CLASS = ROW_ACTION_BUTTON_CLASS;
 const SESSION_ACTION_CLASS = ROW_ACTION_BUTTON_CLASS;
 
-// Shared nav-row chrome (Codex-style): inset pill, 14px type, no accent bar.
-// Plain fill stays for non-interactive status rows; interactive rows use
-// {@link NavRowHighlight} via {@link NAV_ROW_HIGHLIGHT_HOST_CLASS}.
-const NAV_ROW_CLASS =
-	"h-9 gap-2.5 rounded-lg px-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground active:bg-interactive-hover active:text-foreground data-[active=true]:bg-interactive-active data-[active=true]:font-medium data-[active=true]:text-foreground";
-
 /** Expanded footer action row: growing highlight behind icon + label. */
 const FOOTER_NAV_BUTTON_CLASS = cn(
 	NAV_ROW_CLASS,
@@ -212,11 +204,6 @@ const FOOTER_ICON_BUTTON_CLASS = cn(
 	NAV_ROW_HIGHLIGHT_HOST_CLASS,
 	"inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground [&_svg]:size-icon-md",
 );
-
-// Top-of-sidebar rows (Search, Automations) and project rows: one 32px row with
-// a 10px inset, 8px icon gap, and 14px icons so edges match the section headers
-// and session rows.
-const SIDEBAR_ROW_CLASS = "h-8 gap-2 [&_svg]:size-icon-md";
 
 // Search + Pinned/Projects section chrome: same type, icon, and row size.
 const SECTION_ROW_CLASS =
@@ -601,95 +588,6 @@ function floatAttention(sessions: WorkspaceSession[], hasManualOrder: boolean): 
 	const flagged = sessions.filter((session) => getSessionRowIndicator(session) === "attention");
 	if (flagged.length === 0 || flagged.length === sessions.length) return sessions;
 	return [...flagged, ...sessions.filter((session) => !flagged.includes(session))];
-}
-
-// The icons a row or a collapsed project can show, plus the working
-// spinner. 12px with a -2px side margin, so the slot is the 8px the old dot used.
-// Each state has its own glyph, so colour is never the only difference: a red
-// alert needs you now, an orange alert is a person's review next, a green pull
-// request is ready to merge.
-const SESSION_MARKER_ICONS = {
-	attention: { Icon: CircleAlert, tone: "text-destructive" },
-	ready: { Icon: GitPullRequest, tone: "text-status-ready" },
-	review: { Icon: CircleAlert, tone: "text-status-in-review" },
-	// Done, so it sits a step below the colours that ask something of you.
-	merged: { Icon: GitMerge, tone: "text-status-merged opacity-70" },
-} as const satisfies Record<SessionRowMarker, { Icon: unknown; tone: string }>;
-
-function SessionMarkerIcon({ marker, popped, onPopEnd, ...rest }: {
-	marker: SessionRowMarker;
-	popped?: boolean;
-	onPopEnd?: () => void;
-} & Record<`data-${string}`, string | undefined>) {
-	const { Icon, tone } = SESSION_MARKER_ICONS[marker];
-	return (
-		<Icon
-			className={cn("-mx-0.5 size-3", tone, popped && "session-marker-pop")}
-			data-session-marker={marker}
-			onAnimationEnd={onPopEnd}
-			{...rest}
-		/>
-	);
-}
-
-// A row flags only what the user has something to do about, a spinner while
-// its agent works (ahead of any marker), and otherwise a quiet dot. A marker that appears after the row is on screen pops in once; one already
-// there on mount does not.
-export function SessionStatusDot({ session, indicator }: {
-	session: WorkspaceSession;
-	indicator: ReturnType<typeof getSessionRowIndicator>;
-}) {
-	// A working agent shows the spinner even when its PR has a state to flag:
-	// the agent may be on another PR, and the hover card has the PR detail.
-	// The marker returns once the agent stops.
-	const working = indicator === "working";
-	const marker = working ? null : indicator;
-	// Filled until the user has opened the session since it last changed.
-	const unread = useSessionUnread(session);
-	const previous = useRef(marker);
-	const [popped, setPopped] = useState(false);
-	useEffect(() => {
-		if (previous.current !== marker && marker) setPopped(true);
-		previous.current = marker;
-	}, [marker]);
-	// Rows with nothing to flag still get a quiet dot, so every title starts on
-	// the same column: filled while unread, hollow once the user has read it.
-	const stopped =
-		session.activity?.state === "exited" || session.status === "exited" || session.status === "no_signal";
-	return (
-		<span
-			aria-hidden="true"
-			className="relative z-[1] inline-flex shrink-0 items-center justify-center px-1.5"
-		>
-			{marker ? (
-				<SessionMarkerIcon
-					data-session-status={session.status}
-					marker={marker}
-					onPopEnd={() => setPopped(false)}
-					popped={popped}
-				/>
-			) : working ? (
-				<LoaderCircle
-					className="-mx-0.5 size-3 animate-spin text-muted-foreground motion-reduce:animate-none"
-					data-session-status={session.status}
-					data-session-spinner=""
-				/>
-			) : (
-				<span
-					className="-mx-0.5 inline-flex size-3 items-center justify-center"
-					data-session-idle={stopped ? "stopped" : "idle"}
-					data-session-status={session.status}
-				>
-					<span
-						className={cn(
-							"size-2 rounded-full",
-							unread ? "bg-muted-foreground/60" : "border border-muted-foreground/60",
-						)}
-					/>
-				</span>
-			)}
-		</span>
-	);
 }
 
 export {
@@ -3604,55 +3502,6 @@ function SectionDisclosure({
 				{labelRow}
 			</span>
 		</Pressable>
-	);
-}
-
-/** Search + Automations share this one row so their hover/focus/active treatment
- * (NavRowHighlight pill, foreground text, instant) cannot drift apart. */
-function SidebarTopNavRow({
-	active = false,
-	disabled,
-	icon,
-	label,
-	onClick,
-	tooltip,
-	trailing,
-}: {
-	active?: boolean;
-	disabled?: boolean;
-	icon: ReactNode;
-	label: string;
-	onClick: () => void;
-	tooltip?: string;
-	trailing?: string;
-}) {
-	return (
-		<SidebarMenuButton
-			aria-label={label}
-			className={cn(
-				NAV_ROW_CLASS,
-				SIDEBAR_ROW_CLASS,
-				NAV_ROW_HIGHLIGHT_HOST_CLASS,
-				"transition-none",
-				"group-data-[collapsible=icon]:size-control-board! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:rounded-lg group-data-[collapsible=icon]:p-0!",
-			)}
-			aria-current={active ? "page" : undefined}
-			disabled={disabled}
-			isActive={active}
-			onClick={onClick}
-			tooltip={tooltip}
-		>
-			<NavRowHighlight active={active} />
-			<span className="relative z-[1] inline-flex shrink-0 items-center justify-center">{icon}</span>
-			<span className="sidebar-expanded-chrome relative z-[1] min-w-0 flex-1 truncate text-left group-data-[collapsible=icon]:hidden">
-				{label}
-			</span>
-			{trailing ? (
-				<span className="sidebar-expanded-chrome relative z-[1] ml-auto shrink-0 font-sans text-caption text-passive group-data-[collapsible=icon]:hidden">
-					{trailing}
-				</span>
-			) : null}
-		</SidebarMenuButton>
 	);
 }
 

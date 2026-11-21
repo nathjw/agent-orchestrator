@@ -64,7 +64,9 @@ const server = createServer((req, res) => {
 		harness: "codex",
 		kind: "worker",
 		mode: "chat",
-		status: "ready",
+		status: "idle",
+		kanbanColumn: "ready",
+		displayStatus: "Ready",
 		statusReadiness: "ready",
 		isTerminated: false,
 		displayName: "Smoke agent",
@@ -184,7 +186,10 @@ try {
 		const status = await readFile(`/proc/${sandbox.rendererPid}/status`, "utf8");
 		assert.match(status, /^NoNewPrivs:\s+1$/m);
 		assert.match(status, /^Seccomp:\s+2$/m);
-		const pids = status.match(/^NSpid:\s+(.+)$/m)?.[1].trim().split(/\s+/);
+		const pids = status
+			.match(/^NSpid:\s+(.+)$/m)?.[1]
+			.trim()
+			.split(/\s+/);
 		assert.ok(pids?.length > 1, "The renderer must have its own PID namespace");
 	}
 	const errors = [];
@@ -198,6 +203,9 @@ try {
 			console.log("renderer-error:", m.text().slice(0, 400));
 	});
 	await expect(page.getByRole("heading", { name: "Remote hosts", exact: true })).toBeVisible({ timeout: 30000 });
+	await expect(page).toHaveTitle("Orchestrator");
+	assert.equal(await app.evaluate(({ app }) => app.getName()), "Orchestrator.inc");
+	await expect(page.locator("[data-sidebar-brand] img")).toBeVisible();
 	await page.screenshot({ path: join(evidence, "empty.png") });
 	assert.deepEqual(
 		await page.evaluate(() => ({
@@ -219,8 +227,37 @@ try {
 	await page.getByRole("button", { name: "Smoke project", exact: true }).click();
 	await expect(page).toHaveURL(/host\/smoke-asb\/project\/smoke-project/);
 	await expect(page.getByText("Loading project…", { exact: true })).toHaveCount(0, { timeout: 20000 });
+	await expect(page.getByRole("button", { name: "Smoke project", exact: true })).toHaveAttribute(
+		"aria-current",
+		"page",
+	);
 	await page.screenshot({ path: join(evidence, "connected.png") });
+	const sidebar = page.getByRole("complementary");
+	const handle = sidebar.getByTestId("resize-handle");
+	const edge = await handle.boundingBox();
+	const initialWidth = await sidebar.evaluate((element) => element.getBoundingClientRect().width);
+	assert.ok(edge);
+	await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2);
+	await page.mouse.down();
+	await page.mouse.move(edge.x + edge.width / 2 + 50, edge.y + edge.height / 2, { steps: 5 });
+	await page.mouse.up();
+	await expect.poll(() => sidebar.evaluate((element) => element.getBoundingClientRect().width)).toBeGreaterThan(initialWidth + 30);
+	await handle.dblclick();
+	await expect.poll(() => sidebar.evaluate((element) => element.getBoundingClientRect().width)).toBe(initialWidth);
+	await page.getByRole("button", { name: "Search", exact: true }).click();
+	const search = page.getByRole("textbox", { name: "Search projects and sessions" });
+	await search.fill("Smoke agent");
+	await expect(
+		page.getByRole("complementary").getByRole("button", { name: "Smoke terminal", exact: true }),
+	).toHaveCount(0);
+	await search.press("Escape");
+	await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
+	await expect(page.getByRole("button", { name: "Expand sidebar", exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Expand sidebar", exact: true }).click();
 	await page.getByRole("complementary").getByRole("button", { name: "Smoke agent", exact: true }).click();
+	await expect(
+		page.getByRole("complementary").getByRole("button", { name: "Smoke agent", exact: true }),
+	).toHaveAttribute("aria-current", "page");
 	await expect(page.getByText("Remote smoke reply", { exact: true })).toBeVisible({ timeout: 30000 });
 	const composer = page.getByRole("combobox", { name: "Message the agent" });
 	await composer.fill("Remote-only smoke message");
@@ -235,6 +272,13 @@ try {
 	await terminalInput.pressSequentially("remote-only-input");
 	await expect.poll(() => terminalInputs.join("")).toContain("remote-only-input");
 	await page.screenshot({ path: join(evidence, "terminal.png") });
+	await page.getByRole("button", { name: "Appearance", exact: true }).click();
+	await page.getByRole("button", { name: "dark", exact: true }).click();
+	await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+	await page.screenshot({ path: join(evidence, "terminal-dark.png") });
+	await page.getByRole("button", { name: "Remote hosts", exact: true }).click();
+	await expect(page.getByRole("heading", { name: "Remote hosts", exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
 	const denied = await page.evaluate(async (url) => {
 		try {
 			await fetch(url);
@@ -250,6 +294,8 @@ try {
 		JSON.stringify({
 			ok: true,
 			osSandbox: true,
+			navigation: true,
+			originalBranding: true,
 			state,
 			evidence,
 			requestCount: requests.length,

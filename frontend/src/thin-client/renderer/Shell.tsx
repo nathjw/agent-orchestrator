@@ -1,4 +1,4 @@
-import { Outlet, useNavigate, useParams, useRouter, useRouterState } from "@tanstack/react-router";
+import { Outlet, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ShellProvider, type ShellContextValue } from "../../renderer/lib/shell-context";
@@ -9,7 +9,7 @@ import { apiErrorException } from "../../renderer/lib/api-error-exception";
 import { apiErrorCode } from "../../renderer/lib/api-client";
 import { createEventTransport } from "../../renderer/lib/event-transport";
 import { connectRemoteNotificationStreams } from "../../renderer/hooks/useRemoteNotifications";
-import { useUiStore } from "../../renderer/stores/ui-store";
+import { sidebarIsVisible, useUiStore } from "../../renderer/stores/ui-store";
 import { CreateProjectFlow, type CreateProjectInput } from "../../renderer/components/CreateProjectFlow";
 import { ProjectSettingsForm } from "../../renderer/components/ProjectSettingsForm";
 import { LocalHarnessContent } from "../../renderer/components/settings/harness/LocalHarnessContent";
@@ -18,6 +18,10 @@ import { CenterPanelShell } from "../../renderer/components/CenterPanelShell";
 import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import { HostsForm } from "./HostsForm";
 import { useHosts } from "./useHosts";
+import { ThinSidebar, type ThinPanel } from "./Sidebar";
+import { SidebarProvider } from "../../renderer/components/ui/sidebar";
+import { TitlebarNav } from "../../renderer/components/TitlebarNav";
+import { Plus } from "../../renderer/components/app-icons";
 
 const noLocalExecution = async (): Promise<never> => {
 	throw new Error("Choose a remote host. Local execution is unavailable in AO Remote.");
@@ -25,7 +29,6 @@ const noLocalExecution = async (): Promise<never> => {
 
 export function ThinShell() {
 	const navigate = useNavigate();
-	const router = useRouter();
 	const queryClient = useQueryClient();
 	const { hosts, listed, error, refresh } = useHosts();
 	const { data: workspaces = [], failedHostIds } = useRemoteWorkspaces({
@@ -33,9 +36,10 @@ export function ThinShell() {
 	});
 	const route = useParams({ strict: false }) as { hostId?: string; projectId?: string; sessionId?: string };
 	const searchHost = useRouterState({ select: (state) => (state.location.search as { host?: string }).host });
-	const [panel, setPanel] = useState<"hosts" | "agents" | "appearance" | null>(null);
+	const [panel, setPanel] = useState<ThinPanel | null>(null);
 	const [selectedHost, setSelectedHost] = useState("");
 	const hostId = (route.hostId ?? searchHost ?? selectedHost) || hosts[0]?.hostId;
+	const sidebarOpen = useUiStore(sidebarIsVisible);
 	const host = hosts.find((item) => item.hostId === hostId);
 	const settings = useUiStore((state) => state.settingsModal);
 	const newTask = useUiStore((state) => state.newTaskRequest);
@@ -140,143 +144,74 @@ export function ThinShell() {
 	const visiblePanel = panel ?? (listed && hosts.length === 0 ? "hosts" : null);
 	return (
 		<ShellProvider value={shell}>
-			<div className="flex h-screen min-h-0 bg-background text-foreground">
-				<aside className="flex w-64 shrink-0 flex-col gap-3 overflow-y-auto border-r border-border bg-sidebar p-3">
-					<div className="flex items-center justify-between">
-						<strong>AO Remote</strong>
-						<Button
-							size="sm"
-							variant="quiet"
-							onClick={() => {
-								setPanel("hosts");
-								closeSettings();
-							}}
-						>
-							Hosts
-						</Button>
-					</div>
-					<div className="flex flex-wrap gap-1">
-						<Button
-							size="sm"
-							variant="quiet"
-							onClick={() => {
-								router.history.back();
-							}}
-						>
-							Back
-						</Button>
-						<Button
-							size="sm"
-							variant="quiet"
-							onClick={() => {
-								setPanel("agents");
-								closeSettings();
-							}}
-						>
-							Agents
-						</Button>
-						<Button
-							size="sm"
-							variant="quiet"
-							onClick={() => {
-								setPanel("appearance");
-								closeSettings();
-							}}
-						>
-							Appearance
-						</Button>
-					</div>
-					{hosts.map((item) => (
-						<section key={item.hostId} className="flex flex-col gap-1">
-							<button
-								className="flex items-center justify-between rounded px-2 py-1 text-left text-sm font-semibold hover:bg-accent"
-								onClick={() => {
-									setSelectedHost(item.hostId);
-									setPanel(null);
-									closeSettings();
-									void navigate({ to: "/" });
+			<SidebarProvider
+				open={sidebarOpen}
+				onOpenChange={(open) => {
+					if (open !== sidebarOpen) useUiStore.getState().toggleSidebar();
+				}}
+				className="h-screen min-h-0 bg-sidebar text-foreground"
+			>
+				<TitlebarNav />
+				<ThinSidebar
+					hosts={hosts}
+					workspaces={workspaces}
+					failedHostIds={failedHostIds}
+					hostId={hostId}
+					activeHostId={route.hostId}
+					activeProjectId={route.projectId}
+					activeSessionId={route.sessionId}
+					panel={visiblePanel}
+					error={error}
+					onHome={() => {
+						setPanel(null);
+						closeSettings();
+						void navigate({ to: "/", search: {} });
+					}}
+					onSelectHost={(target) => {
+						setSelectedHost(target);
+						setPanel(null);
+						closeSettings();
+						void navigate({ to: "/", search: {} });
+					}}
+					onPanel={(target) => {
+						setPanel(target);
+						closeSettings();
+					}}
+					onProject={openProject}
+					onSession={openSession}
+					onNewSession={newSession}
+					onProjectSettings={(projectId, target) => useUiStore.getState().openProjectSettings(projectId, target)}
+					onRetry={() => void refresh()}
+					createProjectAction={
+						hostId ? (
+							<CreateProjectFlow
+								key={hostId}
+								mode="choose"
+								hostId={hostId}
+								hostLabel={host?.label}
+								connected={host?.status === "connected"}
+								onCreateProject={createProject}
+								onInitializeProject={async (path) => {
+									const { error } = await clientForHost(hostId).POST("/api/v1/projects/initialize", { body: { path } });
+									if (error) throw apiErrorException(error);
 								}}
 							>
-								<span>{item.label}</span>
-								<span className="text-xs text-muted-foreground">{item.status}</span>
-							</button>
-							{item.status !== "connected" && (
-								<Button size="sm" variant="quiet" onClick={() => void refresh()}>
-									Reconnect{item.failureReason ? ` · ${item.failureReason}` : ""}
-								</Button>
-							)}
-							{failedHostIds.includes(item.hostId) && (
-								<p className="text-xs text-destructive">Could not load this host.</p>
-							)}
-							{workspaces
-								.filter((workspace) => workspace.hostId === item.hostId)
-								.map((workspace) => (
-									<div className="ml-1 border-l border-border pl-2" key={`${item.hostId}:${workspace.id}`}>
-										<div className="flex items-center gap-1">
-											<button
-												className="min-w-0 flex-1 truncate py-1 text-left text-sm font-medium hover:underline"
-												onClick={() => openProject(workspace.id, item.hostId)}
-											>
-												{workspace.name}
-											</button>
-											<button
-												title="New remote session"
-												disabled={item.status !== "connected"}
-												onClick={() => newSession(workspace.id, item.hostId)}
-											>
-												+
-											</button>
-										</div>
-										{workspace.sessions
-											.filter((session) => !session.isTerminated)
-											.map((session) => (
-												<button
-													className="block w-full truncate rounded px-2 py-1 text-left text-xs text-muted-foreground hover:bg-accent"
-													key={session.id}
-													onClick={() => openSession(workspace.id, session.id, item.hostId)}
-												>
-													{session.title}
-												</button>
-											))}
-									</div>
-								))}
-							<Button
-								variant="quiet"
-								size="sm"
-								disabled={item.status !== "connected"}
-								onClick={() => newSession(STANDALONE_WORKSPACE_ID, item.hostId)}
-							>
-								New session on {item.label}
-							</Button>
-						</section>
-					))}
-					{hostId && (
-						<CreateProjectFlow
-							key={hostId}
-							mode="choose"
-							hostId={hostId}
-							hostLabel={host?.label}
-							connected={host?.status === "connected"}
-							onCreateProject={createProject}
-							onInitializeProject={async (path) => {
-								const { error } = await clientForHost(hostId).POST("/api/v1/projects/initialize", { body: { path } });
-								if (error) throw apiErrorException(error);
-							}}
-						>
-							{({ choosePath, disabled }) => (
-								<Button variant="quiet" disabled={disabled} onClick={choosePath}>
-									Add project on {host?.label}
-								</Button>
-							)}
-						</CreateProjectFlow>
-					)}
-					{error && (
-						<p role="alert" className="text-xs text-destructive">
-							{error}
-						</p>
-					)}
-					<p className="mt-auto text-xs text-muted-foreground">Execution stays on your remote hosts.</p>
-				</aside>
+								{({ choosePath, disabled }) => (
+									<Button
+										size="icon-xs"
+										variant="quiet"
+										className="sidebar-icon-action shrink-0 [&_svg]:size-icon-md"
+										aria-label={`Add project on ${host?.label}`}
+										disabled={disabled}
+										onClick={choosePath}
+									>
+										<Plus aria-hidden="true" />
+									</Button>
+								)}
+							</CreateProjectFlow>
+						) : null
+					}
+				/>
 				<main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
 					{(message || globalToast) && (
 						<div role="status" className="flex items-center justify-between border-b border-border p-2 text-sm">
@@ -349,11 +284,11 @@ export function ThinShell() {
 							/>
 						</div>
 					)}
-					<CenterPanelShell titlebarAlign={false}>
+					<CenterPanelShell>
 						<Outlet />
 					</CenterPanelShell>
 				</main>
-			</div>
+			</SidebarProvider>
 		</ShellProvider>
 	);
 }

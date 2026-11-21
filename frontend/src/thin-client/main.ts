@@ -20,7 +20,7 @@ app.enableSandbox();
 const stateDir = path.resolve(process.env.AO_DATA_DIR?.trim() || path.join(homedir(), ".ao", "thin-client"));
 app.setPath("userData", path.join(stateDir, "electron"));
 app.setPath("sessionData", path.join(stateDir, "electron"));
-app.setName("AO Remote");
+app.setName("Orchestrator.inc");
 app.commandLine.appendSwitch("disable-background-networking");
 protocol.registerSchemesAsPrivileged([
 	{ scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
@@ -148,7 +148,8 @@ void app.whenReady().then(async () => {
 		height: 940,
 		minWidth: 850,
 		minHeight: 600,
-		title: "AO Remote",
+		title: "Orchestrator.inc",
+		icon: app.isPackaged ? path.join(process.resourcesPath, "icon.png") : path.join(__dirname, "../../assets/icon.png"),
 		backgroundColor: "#171717",
 		webPreferences: {
 			preload: path.join(__dirname, "preload.js"),

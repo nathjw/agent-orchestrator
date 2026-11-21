@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
 import { extractFile, listPackage } from "@electron/asar";
 
 const frontend = fileURLToPath(new URL("../", import.meta.url));
@@ -29,7 +30,7 @@ const modules = JSON.parse(extractFile(archive, ".vite/renderer/main_window/thin
 const excludedModules = modules.filter(
 	(file) =>
 		/node_modules\/(?:posthog-js|@sentry|@workos-inc)\//.test(file) ||
-		/^src\/renderer\/(?:lib\/(?:telemetry|sentry|cloud-session)|hooks\/(?:useCloudCp|useBrowserView)|components\/BrowserPanel)\.tsx?$/.test(
+		/^src\/renderer\/(?:lib\/(?:telemetry|sentry|cloud-session)|hooks\/(?:useCloudCp|useBrowserView)|components\/(?:BrowserPanel|Sidebar))\.tsx?$/.test(
 			file,
 		),
 );
@@ -37,6 +38,11 @@ assert.deepEqual(excludedModules, [], "A disabled cloud/telemetry/browser implem
 const html = extractFile(archive, ".vite/renderer/main_window/thin-client.html").toString().replaceAll("&#39;", "'");
 assert.match(html, /frame-src 'none'/);
 assert.match(html, /object-src 'none'/);
+assert.deepEqual(
+	readFileSync(path.join(path.dirname(archive), "icon.png")),
+	readFileSync(path.join(frontend, "assets/icon.png")),
+	"The packaged desktop must retain the original app icon",
+);
 console.log(
 	`Thin artifact audit passed: ${files.length} archive entries; ${main.length} bytes of main-process code; no excluded runtime or SDK modules.`,
 );

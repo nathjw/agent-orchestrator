@@ -1,0 +1,117 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import type { ComponentProps } from "react";
+import { SidebarProvider } from "../../renderer/components/ui/sidebar";
+import { TooltipProvider } from "../../renderer/components/ui/tooltip";
+import type { WorkspaceSession } from "../../renderer/types/workspace";
+import { ThinSidebar } from "./Sidebar";
+
+afterEach(cleanup);
+function setup(overrides: Partial<ComponentProps<typeof ThinSidebar>> = {}) {
+	const hosts = [
+		{ hostId: "a", label: "Host A", url: "https://a.test", status: "connected" as const },
+		{ hostId: "b", label: "Host B", url: "https://b.test", status: "connected" as const },
+	];
+	const props: ComponentProps<typeof ThinSidebar> = {
+		hosts,
+		workspaces: hosts.map((host) => ({
+			id: "shared-id",
+			hostId: host.hostId,
+			name: `Project ${host.hostId.toUpperCase()}`,
+			path: "/remote/project",
+			sessions: [
+				{
+					id: "shared-session",
+					workspaceId: "shared-id",
+					workspaceName: `Project ${host.hostId.toUpperCase()}`,
+					provider: "codex",
+					prs: [],
+					hostId: host.hostId,
+					title: `Agent ${host.hostId.toUpperCase()}`,
+					status: "idle",
+					activity: { state: "idle", lastActivityAt: "2026-11-22T00:00:00Z" },
+					updatedAt: "2026-11-22T00:00:00Z",
+				} satisfies WorkspaceSession,
+			],
+		})),
+		failedHostIds: [],
+		hostId: "b",
+		activeHostId: "b",
+		activeSessionId: "shared-session",
+		panel: null,
+		error: "",
+		onHome: vi.fn(),
+		onSelectHost: vi.fn(),
+		onPanel: vi.fn(),
+		onProject: vi.fn(),
+		onSession: vi.fn(),
+		onNewSession: vi.fn(),
+		onProjectSettings: vi.fn(),
+		onRetry: vi.fn(),
+		createProjectAction: null,
+		...overrides,
+	};
+	render(
+		<TooltipProvider>
+			<SidebarProvider>
+				<ThinSidebar {...props} />
+			</SidebarProvider>
+		</TooltipProvider>,
+	);
+	return props;
+}
+
+it("keeps duplicate project/session ids scoped to the selected remote host", () => {
+	const props = setup();
+	expect(screen.getByRole("button", { name: "Agent B" })).toHaveAttribute("aria-current", "page");
+	expect(screen.getByRole("button", { name: "Agent A" })).not.toHaveAttribute("aria-current");
+	fireEvent.click(screen.getByRole("button", { name: "Project B" }));
+	expect(props.onProject).toHaveBeenCalledWith("shared-id", "b");
+	fireEvent.click(screen.getByRole("button", { name: "Agent B" }));
+	expect(props.onSession).toHaveBeenCalledWith("shared-id", "shared-session", "b");
+	fireEvent.click(screen.getByRole("button", { name: "New session in Project B on Host B" }));
+	expect(props.onNewSession).toHaveBeenCalledWith("shared-id", "b");
+});
+
+it("searches remote sessions with their parent project and restores the tree on Escape", () => {
+	setup();
+	fireEvent.click(screen.getByRole("button", { name: "Search" }));
+	const search = screen.getByRole("textbox", { name: "Search projects and sessions" });
+	fireEvent.change(search, { target: { value: "agent b" } });
+	expect(screen.queryByRole("button", { name: "Project A" })).toBeNull();
+	expect(screen.getByRole("button", { name: "Project B" })).toBeVisible();
+	fireEvent.keyDown(search, { key: "Escape" });
+	expect(screen.getByRole("button", { name: "Project A" })).toBeVisible();
+});
+
+it("collapses only the requested host's project", () => {
+	setup();
+	fireEvent.click(screen.getByRole("button", { name: "Toggle Project A on Host A" }));
+	expect(screen.queryByRole("button", { name: "Agent A" })).toBeNull();
+	expect(screen.getByRole("button", { name: "Agent B" })).toBeVisible();
+});
+
+it("uses upstream rejected-host behavior and disables creation for that host", () => {
+	const props = setup({
+		hosts: [{ hostId: "b", label: "Host B", url: "https://b.test", status: "offline", failureReason: "unauthorized" }],
+	});
+	expect(screen.queryByRole("button", { name: "Project B" })).toBeNull();
+	expect(screen.getByRole("button", { name: "New session" })).toBeDisabled();
+	fireEvent.click(screen.getByRole("button", { name: "Retry Host B" }));
+	expect(props.onRetry).toHaveBeenCalledOnce();
+});
+
+it("offers only the retained settings and excludes unscoped local projects", () => {
+	const props = setup({ workspaces: [{ id: "local", name: "Local project", path: "/local", sessions: [] }] });
+	expect(screen.queryByText("Local project")).toBeNull();
+	for (const [label, panel] of [
+		["Remote hosts", "hosts"],
+		["Agents", "agents"],
+		["Appearance", "appearance"],
+	]) {
+		fireEvent.click(screen.getByRole("button", { name: label }));
+		expect(props.onPanel).toHaveBeenLastCalledWith(panel);
+	}
+	for (const label of [/sign in/i, /cloud/i, /updates/i, /local session/i])
+		expect(screen.queryByRole("button", { name: label })).toBeNull();
+});
