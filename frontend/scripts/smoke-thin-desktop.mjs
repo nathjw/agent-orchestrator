@@ -1,7 +1,8 @@
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
-import { mkdtemp } from "node:fs/promises";
-import { resolve, join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile } from "node:fs/promises";
+import { resolve, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import assert from "node:assert/strict";
@@ -9,6 +10,12 @@ import assert from "node:assert/strict";
 const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
 const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
 const require = createRequire(join(frontend, "package.json"));
+const executablePath = require("electron");
+if (process.platform === "linux") {
+	execFileSync("bash", [join(frontend, "../scripts/prepare-thin-sandbox.sh"), dirname(executablePath)], {
+		stdio: "inherit",
+	});
+}
 const { _electron, expect } = require("@playwright/test");
 const { WebSocketServer } = require("ws");
 const terminalInputs = [];
@@ -151,13 +158,35 @@ await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const state = await mkdtemp(join(tmpdir(), "ao-thin-desktop-data-"));
 let app;
 try {
+	const env = { ...process.env, AO_DATA_DIR: state, ELECTRON_ENABLE_LOGGING: "1" };
+	delete env.CHROME_DEVEL_SANDBOX;
 	app = await _electron.launch({
-		executablePath: require("electron"),
-		args: [frontend],
-		env: { ...process.env, AO_DATA_DIR: state, ELECTRON_ENABLE_LOGGING: "1" },
+		executablePath,
+		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
+		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
+		// automation; the real launcher retains the OS credential-store default.
+		args: [frontend, ...(process.platform === "linux" ? ["--password-store=basic"] : [])],
+		env,
 		timeout: 30000,
 	});
 	const page = await app.firstWindow();
+	const sandbox = await app.evaluate(({ BrowserWindow }) => {
+		const contents = BrowserWindow.getAllWindows()[0].webContents;
+		return {
+			argv: process.argv,
+			rendererPid: contents.getOSProcessId(),
+			enabled: contents.getLastWebPreferences().sandbox,
+		};
+	});
+	assert.equal(sandbox.enabled, true);
+	assert.equal(sandbox.argv.includes("--no-sandbox"), false);
+	if (process.platform === "linux") {
+		const status = await readFile(`/proc/${sandbox.rendererPid}/status`, "utf8");
+		assert.match(status, /^NoNewPrivs:\s+1$/m);
+		assert.match(status, /^Seccomp:\s+2$/m);
+		const pids = status.match(/^NSpid:\s+(.+)$/m)?.[1].trim().split(/\s+/);
+		assert.ok(pids?.length > 1, "The renderer must have its own PID namespace");
+	}
 	const errors = [];
 	page.on("pageerror", (e) => errors.push(e.message));
 	page.on("console", (m) => {
@@ -220,6 +249,7 @@ try {
 	console.log(
 		JSON.stringify({
 			ok: true,
+			osSandbox: true,
 			state,
 			evidence,
 			requestCount: requests.length,

@@ -17,13 +17,16 @@ const mocks = vi.hoisted(() => {
 		permissionCheck: vi.fn(),
 		downloads: vi.fn(),
 		preferences: vi.fn(),
+		hasSwitch: vi.fn((_flag: string) => false),
+		enableSandbox: vi.fn(),
 	};
 });
 vi.mock("electron", () => ({
 	app: {
 		setPath: vi.fn(),
 		setName: vi.fn(),
-		commandLine: { appendSwitch: vi.fn() },
+		commandLine: { appendSwitch: vi.fn(), hasSwitch: mocks.hasSwitch },
+		enableSandbox: mocks.enableSandbox,
 		whenReady: async () => undefined,
 		on: vi.fn(),
 		getVersion: () => "test",
@@ -65,6 +68,7 @@ it("starts a sandboxed remote shell with a closed IPC, permission and network su
 	vi.stubGlobal("MAIN_WINDOW_VITE_NAME", "main_window");
 	await import("./main");
 	await vi.waitFor(() => expect(mocks.preferences).toHaveBeenCalledOnce());
+	expect(mocks.enableSandbox).toHaveBeenCalledOnce();
 	expect(mocks.preferences).toHaveBeenCalledWith(
 		expect.objectContaining({
 			webPreferences: expect.objectContaining({
@@ -109,3 +113,16 @@ it("starts a sandboxed remote shell with a closed IPC, permission and network su
 	mocks.downloads.mock.calls[0][1]({ preventDefault });
 	expect(preventDefault).toHaveBeenCalledOnce();
 });
+
+it.each(["no-sandbox", "disable-gpu-sandbox", "disable-seccomp-filter-sandbox", "disable-setuid-sandbox"])(
+	"refuses startup with --%s before creating a window",
+	async (flag) => {
+		vi.resetModules();
+		mocks.preferences.mockClear();
+		mocks.enableSandbox.mockClear();
+		mocks.hasSwitch.mockImplementation((value) => value === flag);
+		await expect(import("./main")).rejects.toThrow(`remove --${flag}`);
+		expect(mocks.preferences).not.toHaveBeenCalled();
+		expect(mocks.enableSandbox).not.toHaveBeenCalled();
+	},
+);

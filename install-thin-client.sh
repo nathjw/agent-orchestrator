@@ -87,4 +87,7 @@ npm --prefix "$repo_root/frontend" run thin:test
 npm --prefix "$repo_root/frontend" run typecheck
 npm --prefix "$repo_root/frontend" run thin:package
 npm --prefix "$repo_root/frontend" run thin:audit
+if [[ "$platform" == linux ]]; then
+	bash "$repo_root/scripts/prepare-thin-sandbox.sh" "$repo_root/frontend/out/ao-remote-$platform-$arch"
+fi
 printf '\nAO Remote is ready. Run:\n  %s/run-thin-client.sh\n' "$repo_root"

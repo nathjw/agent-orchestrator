@@ -37,4 +37,8 @@ fi
 export AO_DATA_DIR="${AO_THIN_DATA_DIR:-$HOME/.ao/thin-client}"
 [[ "$AO_DATA_DIR" == /* ]] || { printf '%s\n' 'AO_THIN_DATA_DIR must be an absolute path.' >&2; exit 2; }
 unset ELECTRON_RUN_AS_NODE
+unset CHROME_DEVEL_SANDBOX # An inherited empty value disables the setuid sandbox.
+if [[ "$platform" == linux ]]; then
+	bash "$repo_root/scripts/prepare-thin-sandbox.sh" "$app_dir"
+fi
 exec "$executable" "$@"

@@ -12,6 +12,11 @@ import { externalWebUrl, rendererNavigationAllowed, rendererRequestAllowed } fro
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined;
 declare const MAIN_WINDOW_VITE_NAME: string;
 
+for (const flag of ["no-sandbox", "disable-gpu-sandbox", "disable-seccomp-filter-sandbox", "disable-setuid-sandbox"]) {
+	if (app.commandLine.hasSwitch(flag)) throw new Error(`AO Remote requires sandboxing; remove --${flag}.`);
+}
+app.enableSandbox();
+
 const stateDir = path.resolve(process.env.AO_DATA_DIR?.trim() || path.join(homedir(), ".ao", "thin-client"));
 app.setPath("userData", path.join(stateDir, "electron"));
 app.setPath("sessionData", path.join(stateDir, "electron"));
