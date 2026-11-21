@@ -1,3 +1,8 @@
+This private copy includes **AO Remote**, an account-free desktop thin client
+for an upstream AO daemon on a self-hosted machine. Start with the
+[thin-client guide and trim ledger](docs/thin-client/README.md).
+Use `npm run thin:dev` or `npm run thin:package` inside `frontend`.
+
 <div align="center">
 
 <img src="docs/assets/readme/logo.png" alt="Orchestrator.inc logo" width="96" height="96" />

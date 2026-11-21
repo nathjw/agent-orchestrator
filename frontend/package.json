@@ -17,6 +17,7 @@
 		"thin:package": "node scripts/thin-client.mjs package",
 		"thin:build": "vite build --config vite.thin.renderer.config.ts",
 		"thin:test": "vitest run --config vite.renderer.config.ts src/thin-client",
+		"thin:audit": "node scripts/audit-thin.mjs",
 		"build:acp-runtime": "node ./scripts/build-acp-runtime.mjs",
 		"build:tmux": "node ./scripts/build-tmux.mjs",
 		"browser-runtime:prepare": "node ./scripts/prepare-agent-browser.mjs",

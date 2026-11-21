@@ -22,6 +22,7 @@ npm run thin:test      # Thin host, capability, and security regression tests
 npm run typecheck      # Existing frontend TypeScript check, including thin code
 npm run thin:build     # Production renderer only
 npm run thin:package   # Local Electron package; no publish or upstream prepackage
+npm run thin:audit     # Inspect the packaged archive for excluded capabilities
 ```
 
 `npm test` remains the normal upstream frontend suite. The normal upstream

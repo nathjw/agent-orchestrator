@@ -10,6 +10,9 @@ const on = (channel: string, handler: (...args: unknown[]) => void) => {
 // Only these capabilities cross into the sandboxed renderer. No generic invoke,
 // process spawning, filesystem, cloud credentials, or daemon-control bridge.
 contextBridge.exposeInMainWorld("ao", {
+	// Inert compatibility events used directly by shared session components;
+	// there are no native browser targets or browser IPC operations behind them.
+	browser: { nativeCompositionEnabled: false, onClosePanel: () => () => undefined, setOverlayOpen: () => undefined },
 	app: {
 		getVersion: () => invoke("thin:version"),
 		openExternal: (url: string) => invoke("thin:openExternal", url),
@@ -28,7 +31,8 @@ contextBridge.exposeInMainWorld("ao", {
 		connect: (url: string, hostId?: string) => invoke("thin:hosts:connect", url, hostId),
 		disconnect: (url: string) => invoke("thin:hosts:disconnect", url),
 		previewUrl: (hostId: string, sessionId: string, url: string) => invoke("thin:preview", hostId, sessionId, url),
-		resolvePreviewUrl: (hostId: string, sessionId: string, url: string) => invoke("thin:resolvePreview", hostId, sessionId, url),
+		resolvePreviewUrl: (hostId: string, sessionId: string, url: string) =>
+			invoke("thin:resolvePreview", hostId, sessionId, url),
 		externalUrl: (hostId: string, url: string) => invoke("thin:externalUrl", hostId, url),
 	},
 });

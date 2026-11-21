@@ -7,22 +7,57 @@ import { afterEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => {
 	const frame = { url: "app://renderer/thin-client.html" };
 	const webContents = { mainFrame: frame, setWindowOpenHandler: vi.fn(), on: vi.fn() };
-	return { frame, webContents, handlers: new Map<string, (...args: any[]) => unknown>(), external: vi.fn(), requestFilter: vi.fn(), permissions: vi.fn(), permissionCheck: vi.fn(), downloads: vi.fn(), preferences: vi.fn() };
+	return {
+		frame,
+		webContents,
+		handlers: new Map<string, (...args: any[]) => unknown>(),
+		external: vi.fn(),
+		requestFilter: vi.fn(),
+		permissions: vi.fn(),
+		permissionCheck: vi.fn(),
+		downloads: vi.fn(),
+		preferences: vi.fn(),
+	};
 });
 vi.mock("electron", () => ({
-	app: { setPath: vi.fn(), setName: vi.fn(), commandLine: { appendSwitch: vi.fn() }, whenReady: async () => undefined, on: vi.fn(), getVersion: () => "test", quit: vi.fn() },
-	BrowserWindow: class { webContents = mocks.webContents; constructor(options: unknown) { mocks.preferences(options); } loadURL = vi.fn(async () => undefined); },
+	app: {
+		setPath: vi.fn(),
+		setName: vi.fn(),
+		commandLine: { appendSwitch: vi.fn() },
+		whenReady: async () => undefined,
+		on: vi.fn(),
+		getVersion: () => "test",
+		quit: vi.fn(),
+	},
+	BrowserWindow: class {
+		webContents = mocks.webContents;
+		constructor(options: unknown) {
+			mocks.preferences(options);
+		}
+		loadURL = vi.fn(async () => undefined);
+	},
 	clipboard: { writeText: vi.fn() },
 	ipcMain: { handle: (channel: string, handler: (...args: any[]) => unknown) => mocks.handlers.set(channel, handler) },
 	Menu: { buildFromTemplate: vi.fn(), setApplicationMenu: vi.fn() },
 	protocol: { registerSchemesAsPrivileged: vi.fn(), handle: vi.fn() },
 	safeStorage: { isEncryptionAvailable: () => false },
-	session: { defaultSession: { setPermissionRequestHandler: mocks.permissions, setPermissionCheckHandler: mocks.permissionCheck, on: mocks.downloads, webRequest: { onBeforeRequest: mocks.requestFilter } } },
+	session: {
+		defaultSession: {
+			setPermissionRequestHandler: mocks.permissions,
+			setPermissionCheckHandler: mocks.permissionCheck,
+			on: mocks.downloads,
+			webRequest: { onBeforeRequest: mocks.requestFilter },
+		},
+	},
 	shell: { openExternal: mocks.external },
 }));
 
 let directory: string;
-afterEach(async () => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); if (directory) await rm(directory, { recursive: true, force: true }); });
+afterEach(async () => {
+	vi.unstubAllEnvs();
+	vi.unstubAllGlobals();
+	if (directory) await rm(directory, { recursive: true, force: true });
+});
 
 it("starts a sandboxed remote shell with a closed IPC, permission and network surface", async () => {
 	directory = await mkdtemp(join(tmpdir(), "ao-thin-main-"));
@@ -30,12 +65,37 @@ it("starts a sandboxed remote shell with a closed IPC, permission and network su
 	vi.stubGlobal("MAIN_WINDOW_VITE_NAME", "main_window");
 	await import("./main");
 	await vi.waitFor(() => expect(mocks.preferences).toHaveBeenCalledOnce());
-	expect(mocks.preferences).toHaveBeenCalledWith(expect.objectContaining({ webPreferences: expect.objectContaining({ sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, webviewTag: false }) }));
+	expect(mocks.preferences).toHaveBeenCalledWith(
+		expect.objectContaining({
+			webPreferences: expect.objectContaining({
+				sandbox: true,
+				contextIsolation: true,
+				nodeIntegration: false,
+				webSecurity: true,
+				webviewTag: false,
+			}),
+		}),
+	);
 	expect([...mocks.handlers.keys()]).toEqual([
-		"thin:version", "thin:openExternal", "thin:copy", "thin:ui:get", "thin:ui:set", "thin:hosts:list", "thin:hosts:add", "thin:hosts:update", "thin:hosts:remove", "thin:hosts:disconnect", "thin:hosts:connect", "thin:preview", "thin:resolvePreview", "thin:externalUrl",
+		"thin:version",
+		"thin:openExternal",
+		"thin:copy",
+		"thin:ui:get",
+		"thin:ui:set",
+		"thin:hosts:list",
+		"thin:hosts:add",
+		"thin:hosts:update",
+		"thin:hosts:remove",
+		"thin:hosts:disconnect",
+		"thin:hosts:connect",
+		"thin:preview",
+		"thin:resolvePreview",
+		"thin:externalUrl",
 	]);
 	const sender = { sender: mocks.webContents, senderFrame: mocks.frame };
-	expect(() => mocks.handlers.get("thin:version")!({ ...sender, senderFrame: { url: "https://untrusted.invalid" } })).toThrow("Untrusted IPC");
+	expect(() =>
+		mocks.handlers.get("thin:version")!({ ...sender, senderFrame: { url: "https://untrusted.invalid" } }),
+	).toThrow("Untrusted IPC");
 	expect(() => mocks.handlers.get("thin:openExternal")!(sender, "file:///tmp/run")).toThrow("Only HTTP(S)");
 	expect(mocks.external).not.toHaveBeenCalled();
 	const permission = vi.fn();

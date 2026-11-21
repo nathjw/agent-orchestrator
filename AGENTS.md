@@ -4,6 +4,17 @@ Operational guidance for coding agents working in this repository. Keep changes 
 
 Follow [CONTRIBUTING.md](CONTRIBUTING.md) before choosing an issue or starting work.
 
+## Private remote-only desktop variant
+
+For thin-client work or upstream merges into this private copy, first read
+[`docs/thin-client/README.md`](docs/thin-client/README.md), its plan, security
+boundary, and change ledger. Use the additive `frontend/src/thin-client` entry
+points and `thin:*` scripts. Do not reintroduce local daemon/agent execution,
+Cloud accounts, telemetry, browser automation, or upstream auto-updates into the
+thin artifact. The ASB daemon stays upstream. Record new trimming commits and
+merge resolutions in the ledger; preserve excluded upstream source/tests rather
+than deleting them merely to shrink the desktop package.
+
 ## Repo layout
 
 - `backend/`: Go rewrite of Agent Orchestrator with the Cobra `ao` CLI, loopback HTTP daemon, services, SQLite storage, lifecycle/reaper, runtime/workspace/agent/tracker adapters, terminal mux, and tests.

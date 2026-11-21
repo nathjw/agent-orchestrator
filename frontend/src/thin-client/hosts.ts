@@ -1,8 +1,25 @@
 import { hostname } from "node:os";
 import { RemoteRegistry } from "../main/remote-registry";
 import { findRemote, toHostViews } from "../main/remotes-ipc";
-import { IncompatibleRemoteVersionError, pairDevice, probeRemote, readAuthErrorCode, readRemoteIdentity, type PairDeviceResult, type RemoteHealth } from "../main/remote-request";
-import { addRemote, DEVICE_TOKEN_PREFIX, holdsPairingPassword, readRemotes, removeRemote, updateRemote, type RemoteChanges, type RemoteEntry } from "../main/remotes-store";
+import {
+	IncompatibleRemoteVersionError,
+	pairDevice,
+	probeRemote,
+	readAuthErrorCode,
+	readRemoteIdentity,
+	type PairDeviceResult,
+	type RemoteHealth,
+} from "../main/remote-request";
+import {
+	addRemote,
+	DEVICE_TOKEN_PREFIX,
+	holdsPairingPassword,
+	readRemotes,
+	removeRemote,
+	updateRemote,
+	type RemoteChanges,
+	type RemoteEntry,
+} from "../main/remotes-store";
 
 type Dependencies = {
 	identity?: typeof readRemoteIdentity;
@@ -22,7 +39,11 @@ export class ThinClientHosts {
 	private readonly authErrorCode: typeof readAuthErrorCode;
 	private readonly deviceName: string;
 
-	constructor(private readonly file: string, readonly registry: RemoteRegistry, dependencies: Dependencies = {}) {
+	constructor(
+		private readonly file: string,
+		readonly registry: RemoteRegistry,
+		dependencies: Dependencies = {},
+	) {
 		this.identity = dependencies.identity ?? readRemoteIdentity;
 		this.probe = dependencies.probe ?? probeRemote;
 		this.pair = dependencies.pair ?? pairDevice;
@@ -43,7 +64,8 @@ export class ThinClientHosts {
 	private async checkedProbe(entry: RemoteEntry): Promise<RemoteHealth> {
 		if (!entry.hostId) throw new Error("Pair this host again to record its identity.");
 		try {
-			if (await this.identity(entry) !== entry.hostId) throw new Error("Remote host identity changed; connection refused.");
+			if ((await this.identity(entry)) !== entry.hostId)
+				throw new Error("Remote host identity changed; connection refused.");
 		} catch (error) {
 			if (error instanceof IncompatibleRemoteVersionError) return "incompatible";
 			// Identity mismatches fail closed, even when a proxy was already connected.
@@ -56,24 +78,36 @@ export class ThinClientHosts {
 		const result = await this.pair(entry, entry.password, { name: this.deviceName, platform: process.platform });
 		if (result.kind !== "paired") return { entry, kind: result.kind };
 		const paired: RemoteEntry = {
-			label: entry.label, url: entry.url, hostId: entry.hostId, password: result.token,
+			label: entry.label,
+			url: entry.url,
+			hostId: entry.hostId,
+			password: result.token,
 			...(result.credential === "password" ? { fallbackPassword: entry.password } : {}),
 		};
 		return { entry: paired, kind: result.kind };
 	}
 
-	private async save(input: Pick<RemoteEntry, "label" | "url" | "password">, expectedHostId?: string): Promise<RemoteHealth> {
+	private async save(
+		input: Pick<RemoteEntry, "label" | "url" | "password">,
+		expectedHostId?: string,
+	): Promise<RemoteHealth> {
 		const label = input.label.trim();
 		const url = input.url.trim().replace(/\/+$/, "");
-		if (!label || !url || !input.password) throw new Error("A host name, address, and pairing credential are required.");
+		if (!label || !url || !input.password)
+			throw new Error("A host name, address, and pairing credential are required.");
 		let hostId: string;
-		try { hostId = await this.identity({ url }); }
-		catch (error) { return error instanceof IncompatibleRemoteVersionError ? "incompatible" : "offline"; }
-		if (expectedHostId && hostId !== expectedHostId) throw new Error("Remote host identity changed; connection refused.");
+		try {
+			hostId = await this.identity({ url });
+		} catch (error) {
+			return error instanceof IncompatibleRemoteVersionError ? "incompatible" : "offline";
+		}
+		if (expectedHostId && hostId !== expectedHostId)
+			throw new Error("Remote host identity changed; connection refused.");
 		const pending = this.pendingTokens.get(hostId);
-		const paired = pending?.secret === input.password
-			? { entry: { ...pending.entry, label, url }, kind: "paired" as const }
-			: await this.pairEntry({ label, url, password: input.password, hostId });
+		const paired =
+			pending?.secret === input.password
+				? { entry: { ...pending.entry, label, url }, kind: "paired" as const }
+				: await this.pairEntry({ label, url, password: input.password, hostId });
 		if (paired.kind === "unauthorized" || paired.kind === "offline") return paired.kind;
 		// Keep a token issued for a spent one-time code until its health check succeeds.
 		if (paired.kind === "paired") this.pendingTokens.set(hostId, { secret: input.password, entry: paired.entry });
@@ -94,8 +128,16 @@ export class ThinClientHosts {
 	update(url: string, changes: RemoteChanges) {
 		return this.ordered(async () => {
 			const current = await findRemote(this.file, url);
-			if (changes.password) return this.save({ label: changes.label ?? current.label, url: changes.url ?? url, password: changes.password }, current.hostId);
-			const next = { ...current, label: changes.label?.trim() || current.label, url: changes.url?.trim().replace(/\/+$/, "") || current.url };
+			if (changes.password)
+				return this.save(
+					{ label: changes.label ?? current.label, url: changes.url ?? url, password: changes.password },
+					current.hostId,
+				);
+			const next = {
+				...current,
+				label: changes.label?.trim() || current.label,
+				url: changes.url?.trim().replace(/\/+$/, "") || current.url,
+			};
 			const health = await this.checkedProbe(next);
 			if (health !== "online") return health;
 			await updateRemote(this.file, url, { label: next.label, url: next.url });
@@ -120,10 +162,14 @@ export class ThinClientHosts {
 				let health = await this.checkedProbe(entry);
 				// Match upstream's rollback behavior; a revoked device token alone must
 				// never cause a retry with the pairing password.
-				if (health === "unauthorized" && entry.password.startsWith(DEVICE_TOKEN_PREFIX) && entry.fallbackPassword
-					&& await this.authErrorCode(entry) === "BAD_PASSWORD") {
+				if (
+					health === "unauthorized" &&
+					entry.password.startsWith(DEVICE_TOKEN_PREFIX) &&
+					entry.fallbackPassword &&
+					(await this.authErrorCode(entry)) === "BAD_PASSWORD"
+				) {
 					const fallback = { ...entry, password: entry.fallbackPassword, fallbackPassword: undefined };
-					if (await this.checkedProbe(fallback) === "online") {
+					if ((await this.checkedProbe(fallback)) === "online") {
 						entry = await updateRemote(this.file, url, { password: fallback.password });
 						health = "online";
 					}
@@ -131,7 +177,11 @@ export class ThinClientHosts {
 				if (health !== "online") throw new Error(`host ${url} is ${health}`);
 				if (holdsPairingPassword(entry) && !this.registry.connected(entry)) {
 					const paired = await this.pairEntry(entry);
-					if (paired.kind === "paired") entry = await updateRemote(this.file, url, { password: paired.entry.password, fallbackPassword: paired.entry.fallbackPassword });
+					if (paired.kind === "paired")
+						entry = await updateRemote(this.file, url, {
+							password: paired.entry.password,
+							fallbackPassword: paired.entry.fallbackPassword,
+						});
 				}
 				return await this.registry.connect(entry);
 			} catch (error) {
@@ -141,5 +191,7 @@ export class ThinClientHosts {
 		});
 	}
 
-	disconnect(url: string) { return this.ordered(() => this.registry.disconnect(url)); }
+	disconnect(url: string) {
+		return this.ordered(() => this.registry.disconnect(url));
+	}
 }

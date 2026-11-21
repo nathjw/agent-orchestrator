@@ -10,8 +10,17 @@ import { queryClient } from "../../renderer/lib/query-client";
 import { useUiStore } from "../../renderer/stores/ui-store";
 import { useLocaleStore } from "../../renderer/stores/locale-store";
 import { createThinRouter } from "./router";
+import { SessionTopbarProvider } from "../../renderer/components/SessionTopbarPortal";
 
 useUiStore.setState({ remoteHosts: true, developerMode: false, diagnostics: false });
 void useLocaleStore.getState().load();
 const router = createThinRouter(queryClient);
-createRoot(document.getElementById("root")!).render(<I18nextProvider i18n={appI18n}><QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider></I18nextProvider>);
+createRoot(document.getElementById("root")!).render(
+	<I18nextProvider i18n={appI18n}>
+		<QueryClientProvider client={queryClient}>
+			<SessionTopbarProvider>
+				<RouterProvider router={router} />
+			</SessionTopbarProvider>
+		</QueryClientProvider>
+	</I18nextProvider>,
+);

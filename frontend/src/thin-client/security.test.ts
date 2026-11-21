@@ -9,14 +9,26 @@ describe("thin renderer boundaries", () => {
 		expect(rendererRequestAllowed("ws://127.0.0.1:41000/secret-capability/mux", [base])).toBe(true);
 	});
 	it.each([
-		"https://api.aoagents.dev/api/cloud/v1/me", "https://us.i.posthog.com/capture", "https://sentry.io/api",
-		"https://avatars.githubusercontent.com/tracking", "http://127.0.0.1:3001/api/v1/sessions",
-		"http://127.0.0.1:41000/api/v1/sessions", "http://127.0.0.1:41000/secret-capability-other/api",
-		"file:///etc/passwd", "app://other/index.html", "http://127.0.0.1:41000/secret-capability/../api",
+		"https://api.aoagents.dev/api/cloud/v1/me",
+		"https://us.i.posthog.com/capture",
+		"https://sentry.io/api",
+		"https://avatars.githubusercontent.com/tracking",
+		"http://127.0.0.1:3001/api/v1/sessions",
+		"http://127.0.0.1:41000/api/v1/sessions",
+		"http://127.0.0.1:41000/secret-capability-other/api",
+		"file:///etc/passwd",
+		"app://other/index.html",
+		"http://127.0.0.1:41000/secret-capability/../api",
 	])("blocks direct cloud/tracking/local requests: %s", (url) => {
 		expect(rendererRequestAllowed(url, [base])).toBe(false);
 	});
-	it.each(["file:///tmp/run", "javascript:alert(1)", "vscode://file/tmp/run", "ssh://host", "https://user:pass@example.com"])("rejects external protocol %s", (url) => {
+	it.each([
+		"file:///tmp/run",
+		"javascript:alert(1)",
+		"vscode://file/tmp/run",
+		"ssh://host",
+		"https://user:pass@example.com",
+	])("rejects external protocol %s", (url) => {
 		expect(() => externalWebUrl(url)).toThrow();
 	});
 	it("allows web links only through the explicit external-link operation", () => {

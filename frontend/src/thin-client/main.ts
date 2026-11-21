@@ -17,7 +17,9 @@ app.setPath("userData", path.join(stateDir, "electron"));
 app.setPath("sessionData", path.join(stateDir, "electron"));
 app.setName("AO Remote");
 app.commandLine.appendSwitch("disable-background-networking");
-protocol.registerSchemesAsPrivileged([{ scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
+protocol.registerSchemesAsPrivileged([
+	{ scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
+]);
 
 let window: BrowserWindow | undefined;
 const devUrl = typeof MAIN_WINDOW_VITE_DEV_SERVER_URL === "undefined" ? undefined : MAIN_WINDOW_VITE_DEV_SERVER_URL;
@@ -30,8 +32,13 @@ const proxyBases = new Map<string, string>();
 // point does not register upstream IPC handlers or load the upstream main app.
 function handle(channel: string, operation: (...args: any[]) => unknown) {
 	ipcMain.handle(channel, (event, ...args: unknown[]) => {
-		if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame
-			|| !rendererNavigationAllowed(event.senderFrame.url, devOrigin)) throw new Error("Untrusted IPC sender.");
+		if (
+			!window ||
+			event.sender !== window.webContents ||
+			event.senderFrame !== window.webContents.mainFrame ||
+			!rendererNavigationAllowed(event.senderFrame.url, devOrigin)
+		)
+			throw new Error("Untrusted IPC sender.");
 		return operation(...args);
 	});
 }
@@ -42,10 +49,15 @@ function textArgument(value: unknown): string {
 }
 
 void app.whenReady().then(async () => {
-	setPasswordCipher(() => safeStorage.isEncryptionAvailable() && (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text") ? {
-		encrypt: (text) => safeStorage.encryptString(text).toString("base64"),
-		decrypt: (text) => safeStorage.decryptString(Buffer.from(text, "base64")),
-	} : null);
+	setPasswordCipher(() =>
+		safeStorage.isEncryptionAvailable() &&
+		(process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text")
+			? {
+					encrypt: (text) => safeStorage.encryptString(text).toString("base64"),
+					decrypt: (text) => safeStorage.decryptString(Buffer.from(text, "base64")),
+				}
+			: null,
+	);
 	await sealSavedPasswords(path.join(stateDir, "remotes.json"));
 	session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
 	session.defaultSession.setPermissionCheckHandler(() => false);
@@ -54,15 +66,29 @@ void app.whenReady().then(async () => {
 		callback({ cancel: !rendererRequestAllowed(details.url, proxyBases.values(), devOrigin) });
 	});
 	const assets = path.resolve(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}`);
-	const contentTypes: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".ttf": "font/ttf", ".woff2": "font/woff2", ".wasm": "application/wasm" };
+	const contentTypes: Record<string, string> = {
+		".html": "text/html",
+		".js": "text/javascript",
+		".css": "text/css",
+		".json": "application/json",
+		".svg": "image/svg+xml",
+		".png": "image/png",
+		".ttf": "font/ttf",
+		".woff2": "font/woff2",
+		".wasm": "application/wasm",
+	};
 	protocol.handle("app", async (request) => {
 		try {
 			const url = new URL(request.url);
 			if (url.host !== "renderer") return new Response(null, { status: 404 });
 			const file = path.resolve(assets, `.${decodeURIComponent(url.pathname)}`);
 			if (!file.startsWith(`${assets}${path.sep}`)) return new Response(null, { status: 403 });
-			return new Response(await readFile(file), { headers: { "Content-Type": contentTypes[path.extname(file)] ?? "application/octet-stream" } });
-		} catch { return new Response(null, { status: 404 }); }
+			return new Response(await readFile(file), {
+				headers: { "Content-Type": contentTypes[path.extname(file)] ?? "application/octet-stream" },
+			});
+		} catch {
+			return new Response(null, { status: 404 });
+		}
 	});
 
 	handle("thin:version", () => app.getVersion());
@@ -71,36 +97,84 @@ void app.whenReady().then(async () => {
 	handle("thin:ui:get", () => readUiSettings(stateDir));
 	handle("thin:ui:set", (patch) => writeUiSettings(stateDir, patch));
 	handle("thin:hosts:list", () => hosts.list());
-	handle("thin:hosts:add", (input) => hosts.add({ label: textArgument(input?.label), url: textArgument(input?.url), password: textArgument(input?.password) }));
+	handle("thin:hosts:add", (input) =>
+		hosts.add({
+			label: textArgument(input?.label),
+			url: textArgument(input?.url),
+			password: textArgument(input?.password),
+		}),
+	);
 	handle("thin:hosts:update", async (url, changes) => {
 		proxyBases.delete(textArgument(url));
-		return hosts.update(url, { label: changes?.label === undefined ? undefined : textArgument(changes.label), url: changes?.url === undefined ? undefined : textArgument(changes.url), password: changes?.password === undefined ? undefined : textArgument(changes.password) });
+		return hosts.update(url, {
+			label: changes?.label === undefined ? undefined : textArgument(changes.label),
+			url: changes?.url === undefined ? undefined : textArgument(changes.url),
+			password: changes?.password === undefined ? undefined : textArgument(changes.password),
+		});
 	});
-	handle("thin:hosts:remove", async (url) => { proxyBases.delete(textArgument(url)); await hosts.remove(url); });
-	handle("thin:hosts:disconnect", async (url) => { proxyBases.delete(textArgument(url)); await hosts.disconnect(url); });
+	handle("thin:hosts:remove", async (url) => {
+		proxyBases.delete(textArgument(url));
+		await hosts.remove(url);
+	});
+	handle("thin:hosts:disconnect", async (url) => {
+		proxyBases.delete(textArgument(url));
+		await hosts.disconnect(url);
+	});
 	handle("thin:hosts:connect", async (url, hostId) => {
 		try {
 			const view = await hosts.connect(textArgument(url), hostId === undefined ? undefined : textArgument(hostId));
 			proxyBases.set(url, view.base);
 			return view;
-		} catch (error) { proxyBases.delete(url); throw error; }
+		} catch (error) {
+			proxyBases.delete(url);
+			throw error;
+		}
 	});
-	handle("thin:preview", (hostId, sessionId, url) => registry.previewUrl(textArgument(hostId), textArgument(sessionId), textArgument(url)));
-	handle("thin:resolvePreview", (hostId, sessionId, url) => registry.resolvePreviewUrl(textArgument(hostId), textArgument(sessionId), textArgument(url)));
+	handle("thin:preview", (hostId, sessionId, url) =>
+		registry.previewUrl(textArgument(hostId), textArgument(sessionId), textArgument(url)),
+	);
+	handle("thin:resolvePreview", (hostId, sessionId, url) =>
+		registry.resolvePreviewUrl(textArgument(hostId), textArgument(sessionId), textArgument(url)),
+	);
 	handle("thin:externalUrl", (hostId, url) => registry.externalUrl(textArgument(hostId), textArgument(url)));
 
-	window = new BrowserWindow({ width: 1400, height: 940, minWidth: 850, minHeight: 600, title: "AO Remote", backgroundColor: "#171717",
-		webPreferences: { preload: path.join(__dirname, "preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, spellcheck: false, webviewTag: false, devTools: !app.isPackaged },
+	window = new BrowserWindow({
+		width: 1400,
+		height: 940,
+		minWidth: 850,
+		minHeight: 600,
+		title: "AO Remote",
+		backgroundColor: "#171717",
+		webPreferences: {
+			preload: path.join(__dirname, "preload.js"),
+			sandbox: true,
+			contextIsolation: true,
+			nodeIntegration: false,
+			webSecurity: true,
+			spellcheck: false,
+			webviewTag: false,
+			devTools: !app.isPackaged,
+		},
 	});
 	window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-	window.webContents.on("will-navigate", (event, url) => { if (!rendererNavigationAllowed(url, devOrigin)) event.preventDefault(); });
+	window.webContents.on("will-navigate", (event, url) => {
+		if (!rendererNavigationAllowed(url, devOrigin)) event.preventDefault();
+	});
 	window.webContents.on("will-attach-webview", (event) => event.preventDefault());
-	Menu.setApplicationMenu(Menu.buildFromTemplate([
-		...(process.platform === "darwin" ? [{ role: "appMenu" as const }] : []),
-		{ role: "editMenu" }, { role: "viewMenu" }, { role: "windowMenu" },
-	]));
+	Menu.setApplicationMenu(
+		Menu.buildFromTemplate([
+			...(process.platform === "darwin" ? [{ role: "appMenu" as const }] : []),
+			{ role: "editMenu" },
+			{ role: "viewMenu" },
+			{ role: "windowMenu" },
+		]),
+	);
 	await window.loadURL(devUrl ?? "app://renderer/thin-client.html");
 });
 
-app.on("window-all-closed", () => { void registry.closeAll().finally(() => app.quit()); });
-app.on("before-quit", () => { void registry.closeAll(); });
+app.on("window-all-closed", () => {
+	void registry.closeAll().finally(() => app.quit());
+});
+app.on("before-quit", () => {
+	void registry.closeAll();
+});

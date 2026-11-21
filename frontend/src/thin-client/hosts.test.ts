@@ -10,17 +10,32 @@ import { readRemotes, setPasswordCipher } from "../main/remotes-store";
 import { ThinClientHosts } from "./hosts";
 
 let directory: string;
-beforeEach(async () => { directory = await mkdtemp(join(tmpdir(), "ao-thin-hosts-")); setPasswordCipher(() => null); });
-afterEach(async () => { setPasswordCipher(() => null); await rm(directory, { recursive: true, force: true }); });
+beforeEach(async () => {
+	directory = await mkdtemp(join(tmpdir(), "ao-thin-hosts-"));
+	setPasswordCipher(() => null);
+});
+afterEach(async () => {
+	setPasswordCipher(() => null);
+	await rm(directory, { recursive: true, force: true });
+});
 
 function setup() {
 	const close = vi.fn(async () => undefined);
-	const start = vi.fn(async () => ({ base: "http://127.0.0.1:1234/token", close } as unknown as ActiveProxy));
+	const start = vi.fn(async () => ({ base: "http://127.0.0.1:1234/token", close }) as unknown as ActiveProxy);
 	const registry = new RemoteRegistry(start);
 	const identity = vi.fn(async () => "host-asb");
 	const probe = vi.fn(async () => "online" as const);
-	const pair = vi.fn(async () => ({ kind: "paired" as const, token: "aod_device-secret", credential: "pairing-code" as const }));
-	const service = new ThinClientHosts(join(directory, "remotes.json"), registry, { identity, probe, pair, deviceName: "Desktop" });
+	const pair = vi.fn(async () => ({
+		kind: "paired" as const,
+		token: "aod_device-secret",
+		credential: "pairing-code" as const,
+	}));
+	const service = new ThinClientHosts(join(directory, "remotes.json"), registry, {
+		identity,
+		probe,
+		pair,
+		deviceName: "Desktop",
+	});
 	return { service, identity, probe, pair, start, close };
 }
 const input = { label: "ASB", url: "http://127.0.0.1:3011", password: "pairing-code" };
@@ -29,17 +44,29 @@ describe("manual thin-client hosts", () => {
 	it("pairs and connects without an account or a local daemon, keeping credentials out of views", async () => {
 		const { service, pair, start } = setup();
 		expect(await service.add(input)).toBe("online");
-		expect(pair).toHaveBeenCalledWith(expect.objectContaining({ hostId: "host-asb" }), input.password, expect.objectContaining({ name: "Desktop" }));
+		expect(pair).toHaveBeenCalledWith(
+			expect.objectContaining({ hostId: "host-asb" }),
+			input.password,
+			expect.objectContaining({ name: "Desktop" }),
+		);
 		expect(await service.list()).toEqual([{ hostId: "host-asb", label: "ASB", url: input.url }]);
-		expect(await service.connect(input.url, "host-asb")).toMatchObject({ hostId: "host-asb", base: "http://127.0.0.1:1234/token" });
+		expect(await service.connect(input.url, "host-asb")).toMatchObject({
+			hostId: "host-asb",
+			base: "http://127.0.0.1:1234/token",
+		});
 		expect(start).toHaveBeenCalledWith(expect.objectContaining({ password: "aod_device-secret" }));
-		expect(await readRemotes(join(directory, "remotes.json"))).toEqual([expect.objectContaining({ password: "aod_device-secret" })]);
-		expect(JSON.parse(await readFile(join(directory, "remotes.json"), "utf8")).remotes[0]).not.toHaveProperty("accountUserId");
+		expect(await readRemotes(join(directory, "remotes.json"))).toEqual([
+			expect.objectContaining({ password: "aod_device-secret" }),
+		]);
+		expect(JSON.parse(await readFile(join(directory, "remotes.json"), "utf8")).remotes[0]).not.toHaveProperty(
+			"accountUserId",
+		);
 	});
 
 	it("refuses an identity change and closes an existing proxy", async () => {
 		const { service, identity, close } = setup();
-		await service.add(input); await service.connect(input.url);
+		await service.add(input);
+		await service.connect(input.url);
 		identity.mockResolvedValue("different-host");
 		await expect(service.connect(input.url)).rejects.toThrow("identity changed");
 		expect(close).toHaveBeenCalledOnce();
@@ -66,14 +93,18 @@ describe("manual thin-client hosts", () => {
 		const { service, identity } = setup();
 		await service.add(input);
 		identity.mockResolvedValue("different-host");
-		await expect(service.update(input.url, { url: "http://other:3011", password: "new-code" })).rejects.toThrow("identity changed");
+		await expect(service.update(input.url, { url: "http://other:3011", password: "new-code" })).rejects.toThrow(
+			"identity changed",
+		);
 		expect((await service.list())[0].url).toBe(input.url);
 	});
 
 	it("removing the saved connection closes only the client proxy", async () => {
 		const { service, close, probe } = setup();
-		await service.add(input); await service.connect(input.url);
-		probe.mockClear(); await service.remove(input.url);
+		await service.add(input);
+		await service.connect(input.url);
+		probe.mockClear();
+		await service.remove(input.url);
 		expect(await service.list()).toEqual([]);
 		expect(close).toHaveBeenCalledOnce();
 		expect(probe).not.toHaveBeenCalled();

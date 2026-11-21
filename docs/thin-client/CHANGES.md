@@ -29,3 +29,39 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   72 tests passed across 5 files.
 - Merge note: review upstream changes to pairing, device token rollback/revoke
   behavior, registry lifecycle, and credential storage against this adapter.
+
+## Separate remote-only application and privacy boundary
+
+- Implementing trim: `0524c208b7` (`feat: build a remote-only desktop without a local daemon`).
+- Dedicated entry points: `frontend/src/thin-client/main.ts`, `preload.ts`, and
+  `renderer/`, with `forge.thin-client.config.ts`, `vite.thin.*.config.ts`, and
+  `scripts/thin-client.mjs`. No upstream desktop main or preload is imported.
+- A separate route tree contains home, new remote chat, and host-qualified
+  project/session routes only. It lazily reuses upstream session/chat/terminal
+  and board components, remote project creation, project settings, and remote
+  agent configuration. Its own shell never offers a local execution target.
+- The main process provides named, origin/frame-checked host/preference/copy/link
+  IPC operations. No generic IPC, daemon controls, command execution, local file
+  operations, editor launches, telemetry, Cloud sign-in, or updates are exposed.
+- The renderer network filter admits only app assets and live token-bearing
+  proxies. CSP, sandbox/context isolation, denied permissions/downloads, blocked
+  popups/navigation, HTTP(S)-only external links, and packaging fuses constrain
+  local authority. Embedded browser/automation is replaced by a disabled view.
+- The centralized replacement manifest in `vite.thin.renderer.config.ts`
+  replaces telemetry, error reporting, Cloud session/client hooks, and the
+  browser panel at build time. Original source implementations/tests remain
+  untouched for merging and normal upstream builds.
+- Shared source seams: four small renderer guards/bridge adaptation in
+  `api-client.ts`, `bridge.ts`, `useWorkspaceQuery.ts`, `useSettings.ts`; Forge's
+  profile selector; and additive package scripts. The API guard rejects local
+  calls even when an explicit API URL is provided. Global settings become local
+  presentation defaults; explicit host settings still query the upstream daemon.
+- Validation at this commit: frontend typecheck passed; 25 thin tests passed;
+  initial Linux package built and archive contained only renderer/main/preload
+  assets plus package metadata, with no daemon or agent runtime tree. Later
+  validation updates below record real Electron and broader suite results.
+- Merge notes: preserve all IPC/network/CSP boundaries and explicit host IDs;
+  update reused component props and the replacement exports when upstream
+  changes them. Never remove a guard merely because an old local flow fails in
+  the thin build. Review any new default/unscoped HTTP calls as local capability
+  regressions. See `SECURITY.md` for remaining authority and privacy scope.
