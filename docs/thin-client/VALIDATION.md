@@ -1,0 +1,104 @@
+# Thin desktop validation
+
+Baseline: upstream `v0.15.3`. Tested on Linux x64 with Node 24.22.3, the pinned
+frontend lockfile, and Electron 44.7.0. No backend or remote-host changes.
+
+## Passing checks
+
+- `npm run typecheck`: the existing complete frontend TypeScript check,
+  including normal upstream and thin source, passes.
+- Thin capability suites: 25 tests across 4 files pass, covering direct pairing,
+  token handling, identity rejection, disabled local API calls, trusted-frame
+  IPC, sandbox preferences, rejected permissions/downloads, and network/URL
+  restrictions.
+- Focused existing renderer and host tests: 129 tests across 11 files pass,
+  including the thin suites, credential store/registry/IPC, remote workspace
+  queries, remote boards, remote SessionView, and remote harness settings.
+- Existing transport suites: 162 tests across 3 additional files pass with
+  loopback networking enabled (`remote-proxy`, `remote-request`, `remotes-main`).
+  Combined with the prior group, **291 tests across 14 files** pass.
+- `npm run thin:package`: the production main, sandboxed preload, and renderer
+  build and package successfully for Linux x64. Normal upstream prepackage and
+  backend builds are not invoked.
+- `npm run thin:audit`: the archive has no daemon, tmux, ACP runtime,
+  cloudflared, agent-browser or node_modules tree; its main bundle is about
+  83 KB. The renderer inventory excludes PostHog/Sentry SDKs, original cloud
+  authentication/client hooks, original telemetry, and browser panel/view hook.
+
+## Native desktop check
+
+Used the `ao-desktop-dev` isolated-worktree workflow in `/tmp/ao-thin-lab`, with
+independently installed dependencies and fresh temporary `AO_DATA_DIR` values.
+The real Electron app ran the thin production bundles; the host was a bounded,
+authenticated local HTTP/WebSocket protocol fixture, not the user's ASB daemon.
+No real AO state or host credentials were read.
+
+Verified visually and through Playwright:
+
+1. Empty desktop opens host setup without sign-in or local daemon startup.
+2. Manual pairing exchanges the supplied code for a host-specific device token.
+   Renderer host listings contain no saved password/token.
+3. The remote project and sessions load; the project board opens.
+4. A remote chat renders its transcript and sends a message through the host
+   proxy.
+5. A TUI session renders actual xterm output from the authenticated WebSocket,
+   and typed input reaches that fixture's terminal channel.
+6. Renderer Node access and daemon/Cloud/telemetry preload bridges are absent.
+7. A fetch to a separate localhost sentinel is blocked before reaching it.
+8. The app and fixture servers close after the check; remote sessions are never
+   stopped by desktop shutdown.
+
+Screenshots are generated under `/tmp` and are not committed. The repeatable
+check is `npm run thin:smoke` in an isolated checkout after packaging.
+
+## Exact gaps and intentional omissions
+
+- The full unfiltered upstream frontend suite was attempted but **does not have
+  a passing result**. It includes excluded local browser-profile/history and
+  daemon/UI tests. The initial install skipped native SQLite scripts, and the
+  restricted test sandbox blocked loopback/network checks. An unbounded run was
+  stopped after these failures; relevant suites were then run separately with
+  bounded workers and, for transport tests, loopback networking enabled. Do not
+  report the complete suite as passing.
+- No live ASB host, real coding-provider login, Git clone, task provisioning,
+  real agent turn, or remote session deletion was exercised against the user's
+  infrastructure. Existing remote UI/transport tests and the native protocol
+  fixture provide coverage; live-host acceptance remains a separate check.
+- macOS and Windows packages/native UI have not been verified. Electron fuses
+  are set in packaging; native smoke uses the ordinary development Electron
+  binary so Playwright can inspect it. The packaged archive and fuse settings
+  are checked separately.
+- CI remains disabled in the private repository to prevent inherited release
+  workflows. No publishing/deployment or remote CI pass is claimed.
+- Embedded browser/automation, active HTML previews, implicit downloads,
+  external image loading, local editors, and normal upstream global settings
+  are deliberately unavailable. Thin settings offer hosts, appearance, and
+  explicitly remote agents/project configuration.
+- The Electron runtime and shared renderer widgets remain substantial. No
+  measured RAM/CPU improvement or specific package-size reduction is claimed.
+  Unused upstream source is retained for merging and comparison.
+
+## Repeating relevant suites
+
+From `frontend`, with Node 24 and dependencies installed:
+
+```bash
+npm run typecheck
+npm run thin:test
+npx vitest run --config vite.renderer.config.ts --maxWorkers=4 \
+  src/main/remote-registry.test.ts src/main/remotes-store.test.ts \
+  src/main/remotes-ipc.test.ts src/renderer/hooks/useWorkspaceQuery.remote.test.tsx \
+  src/renderer/components/SessionsBoard.remote.test.tsx \
+  src/renderer/components/SessionView.remote.test.tsx \
+  src/renderer/components/settings/HarnessSettingsSection.remote.test.tsx
+npx vitest run --config vite.renderer.config.ts --maxWorkers=4 \
+  src/main/remote-proxy.test.ts src/main/remote-request.test.ts \
+  src/main/remotes-main.test.ts
+npm run thin:package
+npm run thin:audit
+npm run thin:smoke
+```
+
+The transport and native checks need permission to bind/connect to loopback;
+the native check also needs a display and the Electron runtime. Check failures
+before attributing an environment restriction to the trimming changes.

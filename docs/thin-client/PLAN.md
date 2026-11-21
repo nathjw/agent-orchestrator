@@ -1,7 +1,8 @@
 # Remote-only desktop implementation plan
 
-Status: approved by the repository owner in the originating task; implementation
-has not started at the time this plan is first committed.
+Status: initial implementation complete. This plan was committed before code
+changes. See [the change ledger](CHANGES.md) for implementing commits and
+[validation](VALIDATION.md) for passing checks and exact remaining gaps.
 
 ## Required outcome
 

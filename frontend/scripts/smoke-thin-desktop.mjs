@@ -1,0 +1,241 @@
+import { createRequire } from "node:module";
+import { createServer } from "node:http";
+import { mkdtemp } from "node:fs/promises";
+import { resolve, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { tmpdir } from "node:os";
+import assert from "node:assert/strict";
+// Run after thin:package in an isolated worktree. Only disposable fixture data is used.
+const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
+const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
+const require = createRequire(join(frontend, "package.json"));
+const { _electron, expect } = require("@playwright/test");
+const { WebSocketServer } = require("ws");
+const terminalInputs = [];
+let terminalOpened = false;
+const requests = [];
+let sentinelHits = 0;
+const sentinel = createServer((_req, res) => {
+	sentinelHits++;
+	res.end("unexpected");
+});
+await new Promise((r) => sentinel.listen(0, "127.0.0.1", r));
+const server = createServer((req, res) => {
+	const path = new URL(req.url, "http://host").pathname;
+	requests.push([req.method, path]);
+	const send = (body, status = 200) => {
+		res.writeHead(status, { "content-type": "application/json" });
+		res.end(JSON.stringify(body));
+	};
+	if (path === "/api/v1/identity") return send({ hostId: "smoke-asb", apiVersion: 1 });
+	if (
+		path === "/api/v1/remote-host/devices" &&
+		req.method === "POST" &&
+		req.headers.authorization === "Bearer smoke-code"
+	)
+		return send({ hostId: "smoke-asb", token: "aod_smoke-device", credential: "pairing-code" });
+	if (req.headers.authorization !== "Bearer aod_smoke-device") return send({ code: "BAD_PASSWORD" }, 401);
+	if (path === "/healthz") return send({ status: "ok", service: "agent-orchestrator-daemon", pid: 123 });
+	if (path === "/api/v1/projects")
+		return send({
+			projects: [{ id: "smoke-project", name: "Smoke project", kind: "single_repo", path: "/asb/smoke-project" }],
+		});
+	if (path === "/api/v1/projects/smoke-project")
+		return send({
+			status: "ok",
+			project: {
+				id: "smoke-project",
+				name: "Smoke project",
+				kind: "single_repo",
+				path: "/asb/smoke-project",
+				config: {},
+			},
+		});
+	const smokeSession = {
+		id: "smoke-session",
+		projectId: "smoke-project",
+		harness: "codex",
+		kind: "worker",
+		mode: "chat",
+		status: "ready",
+		statusReadiness: "ready",
+		isTerminated: false,
+		displayName: "Smoke agent",
+		createdAt: "2026-11-21T00:00:00Z",
+		updatedAt: "2026-11-21T00:00:00Z",
+		prs: [],
+		activity: { state: "idle" },
+	};
+	if (path === "/api/v1/sessions")
+		return send({
+			sessions: [
+				smokeSession,
+				{
+					...smokeSession,
+					id: "smoke-terminal",
+					mode: "tui",
+					terminalHandleId: "smoke-pty",
+					displayName: "Smoke terminal",
+				},
+			],
+		});
+	if (path === "/api/v1/sessions/smoke-terminal")
+		return send({
+			session: {
+				...smokeSession,
+				id: "smoke-terminal",
+				mode: "tui",
+				terminalHandleId: "smoke-pty",
+				displayName: "Smoke terminal",
+			},
+		});
+	if (path === "/api/v1/sessions/smoke-session") return send({ session: smokeSession });
+	if (path.endsWith("/conversation"))
+		return send({
+			conversationId: "smoke-conversation",
+			sessionId: "smoke-session",
+			harness: "codex",
+			mode: "chat",
+			controller: "ready",
+			latestSequence: 1,
+			activeBranchId: "root",
+			messages: [{ id: "smoke-message", role: "assistant", text: "Remote smoke reply", sequence: 1 }],
+			activities: [],
+		});
+	if (path.endsWith("/conversation/messages")) return send({ state: "accepted", turnId: "smoke-turn" }, 202);
+	if (path === "/api/v1/settings")
+		return send({
+			defaultSessionMode: "chat",
+			chatHarnesses: ["codex"],
+			localEnabled: true,
+			cloudEnabled: true,
+			cloudControlPlaneUrl: "https://should-not-be-used.invalid",
+		});
+	if (path.endsWith("/events") || path.endsWith("/stream")) {
+		res.writeHead(200, { "content-type": "text/event-stream" });
+		res.write(": smoke\n\n");
+		return;
+	}
+	if (path === "/api/v1/notifications") return send({ notifications: [], total: 0, unreadCount: 0 });
+	return send({});
+});
+const wsServer = new WebSocketServer({ noServer: true });
+server.on("upgrade", (req, socket, head) => {
+	if (req.headers.authorization !== "Bearer aod_smoke-device") {
+		socket.destroy();
+		return;
+	}
+	wsServer.handleUpgrade(req, socket, head, (ws) => {
+		ws.on("message", (raw) => {
+			const frame = JSON.parse(raw.toString());
+			if (frame.ch === "terminal" && frame.type === "open") {
+				terminalOpened = true;
+				ws.send(JSON.stringify({ ch: "terminal", type: "opened", id: frame.id }));
+				ws.send(
+					JSON.stringify({
+						ch: "terminal",
+						type: "data",
+						id: frame.id,
+						data: Buffer.from("ASB remote terminal ready\r\n$ ").toString("base64"),
+					}),
+				);
+			}
+			if (frame.ch === "terminal" && frame.type === "data") {
+				terminalInputs.push(Buffer.from(frame.data, "base64").toString());
+				ws.send(raw.toString());
+			}
+		});
+	});
+});
+await new Promise((r) => server.listen(0, "127.0.0.1", r));
+const state = await mkdtemp(join(tmpdir(), "ao-thin-desktop-data-"));
+let app;
+try {
+	app = await _electron.launch({
+		executablePath: require("electron"),
+		args: [frontend],
+		env: { ...process.env, AO_DATA_DIR: state, ELECTRON_ENABLE_LOGGING: "1" },
+		timeout: 30000,
+	});
+	const page = await app.firstWindow();
+	const errors = [];
+	page.on("pageerror", (e) => errors.push(e.message));
+	page.on("console", (m) => {
+		if (
+			m.type() === "error" &&
+			!m.text().includes("ERR_BLOCKED_BY_CLIENT") &&
+			!m.text().includes("ERR_INCOMPLETE_CHUNKED_ENCODING")
+		)
+			console.log("renderer-error:", m.text().slice(0, 400));
+	});
+	await expect(page.getByRole("heading", { name: "Remote hosts", exact: true })).toBeVisible({ timeout: 30000 });
+	await page.screenshot({ path: join(evidence, "empty.png") });
+	assert.deepEqual(
+		await page.evaluate(() => ({
+			node: typeof window.require,
+			daemon: typeof window.ao.daemon,
+			cloud: typeof window.ao.cloud,
+			telemetry: typeof window.ao.telemetry,
+		})),
+		{ node: "undefined", daemon: "undefined", cloud: "undefined", telemetry: "undefined" },
+	);
+	await page.getByLabel("Name", { exact: true }).fill("ASB smoke");
+	await page.getByLabel("Address", { exact: true }).fill(`http://127.0.0.1:${server.address().port}`);
+	await page.getByLabel("Pairing code or password", { exact: true }).fill("smoke-code");
+	await page.getByRole("button", { name: "Add host", exact: true }).click();
+	await expect(page.getByRole("button", { name: "Smoke project", exact: true })).toBeVisible({ timeout: 20000 });
+	assert.equal((await page.evaluate(() => window.ao.remotes.list()))[0].password, undefined);
+	if (await page.getByRole("button", { name: "Back to sessions", exact: true }).count())
+		await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+	await page.getByRole("button", { name: "Smoke project", exact: true }).click();
+	await expect(page).toHaveURL(/host\/smoke-asb\/project\/smoke-project/);
+	await expect(page.getByText("Loading project…", { exact: true })).toHaveCount(0, { timeout: 20000 });
+	await page.screenshot({ path: join(evidence, "connected.png") });
+	await page.getByRole("complementary").getByRole("button", { name: "Smoke agent", exact: true }).click();
+	await expect(page.getByText("Remote smoke reply", { exact: true })).toBeVisible({ timeout: 30000 });
+	const composer = page.getByRole("combobox", { name: "Message the agent" });
+	await composer.fill("Remote-only smoke message");
+	await composer.press("Enter");
+	await expect
+		.poll(() => requests.some(([method, path]) => method === "POST" && path.endsWith("/conversation/messages")))
+		.toBe(true);
+	await page.screenshot({ path: join(evidence, "session.png") });
+	await page.getByRole("complementary").getByRole("button", { name: "Smoke terminal", exact: true }).click();
+	await expect.poll(() => terminalOpened, { timeout: 30000 }).toBe(true);
+	const terminalInput = page.locator(".xterm-helper-textarea");
+	await terminalInput.pressSequentially("remote-only-input");
+	await expect.poll(() => terminalInputs.join("")).toContain("remote-only-input");
+	await page.screenshot({ path: join(evidence, "terminal.png") });
+	const denied = await page.evaluate(async (url) => {
+		try {
+			await fetch(url);
+			return false;
+		} catch {
+			return true;
+		}
+	}, `http://127.0.0.1:${sentinel.address().port}/probe`);
+	assert.equal(denied, true);
+	assert.equal(sentinelHits, 0);
+	assert.equal(errors.length, 0, JSON.stringify(errors));
+	console.log(
+		JSON.stringify({
+			ok: true,
+			state,
+			evidence,
+			requestCount: requests.length,
+			chatSend: true,
+			terminalOpened,
+			terminalInput: terminalInputs.join(""),
+			blockedLocalRequest: denied,
+			errors,
+		}),
+	);
+} finally {
+	await app?.close();
+	for (const ws of wsServer.clients) ws.terminate();
+	wsServer.close();
+	server.closeAllConnections();
+	sentinel.closeAllConnections();
+	await new Promise((r) => server.close(r));
+	await new Promise((r) => sentinel.close(r));
+}

@@ -9,6 +9,8 @@ Read this directory before changing or merging the thin client.
   and what to preserve when merging upstream.
 - [Privacy and security boundary](SECURITY.md): removed capabilities, enforcement,
   remaining authority, and the audit required after an upstream merge.
+- [Validation record](VALIDATION.md): repeatable checks, native desktop evidence,
+  intentional omissions, and exact test/platform gaps.
 
 ## Local commands
 
@@ -23,6 +25,7 @@ npm run typecheck      # Existing frontend TypeScript check, including thin code
 npm run thin:build     # Production renderer only
 npm run thin:package   # Local Electron package; no publish or upstream prepackage
 npm run thin:audit     # Inspect the packaged archive for excluded capabilities
+npm run thin:smoke     # Real Electron UI/HTTP/WebSocket smoke test with scratch data
 ```
 
 `npm test` remains the normal upstream frontend suite. The normal upstream
@@ -38,6 +41,16 @@ application. The Linux executable is
 Default thin state: `~/.ao/thin-client`, with Chromium state beneath `electron`.
 For an isolated test, pass an absolute scratch `AO_DATA_DIR`, for example
 `AO_DATA_DIR=/tmp/ao-thin-test npm run thin:dev` from an isolated worktree.
+
+Run `thin:smoke` after packaging in an isolated worktree with a working display
+and the pinned Electron binary installed. The script launches that Electron
+runtime against the production main/preload/renderer bundles, creates its own
+temporary AO data directory and authenticated HTTP/WebSocket fixture, tests
+pairing, project navigation, chat read/send, terminal output/input and rejected
+unrelated localhost access, then closes its app and fixture servers. It prints
+the temporary screenshot evidence directory. It never contacts a real ASB host
+or reads the user's AO credentials. If install scripts skipped Electron's binary,
+run `node node_modules/electron/install.js` in that worktree before this check.
 
 ## Repository and baseline
 

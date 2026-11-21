@@ -65,3 +65,23 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   changes them. Never remove a guard merely because an old local flow fails in
   the thin build. Review any new default/unscoped HTTP calls as local capability
   regressions. See `SECURITY.md` for remaining authority and privacy scope.
+
+## Completed browser-hook removal and artifact auditing
+
+- Implementing commit: `abaf32d652` (`fix: finish browser ablation and verify thin client boundaries`).
+- The native desktop check exposed two integration requirements hidden by the
+  component-level mocks: shared sessions need `SessionTopbarProvider`, and the
+  upstream `useBrowserView` hook accesses native browser events even when the
+  browser panel is absent. The thin root now supplies the provider and the
+  build replaces the browser hook with an inert model. Preload retains only
+  inert browser close/overlay compatibility callbacks, with no browser IPC.
+- `scripts/audit-thin.mjs` / `npm run thin:audit` inspects the actual archive:
+  no execution runtime trees or native dependencies, no subprocess/cloud/update
+  modules in main, no original telemetry/Sentry/Cloud/browser implementations in
+  the renderer, and enforced frame/object CSP restrictions.
+- Thin source was formatted for review without formatting upstream components.
+  Root README and AGENTS now link this maintenance directory so future merges
+  discover the private variant before following the normal upstream dev flow.
+- Validation: typecheck and thin boundary tests pass; native pairing, remote
+  project/chat rendering and chat send work without a local AO daemon. Final
+  verification, including terminal I/O, is recorded in `VALIDATION.md`.
