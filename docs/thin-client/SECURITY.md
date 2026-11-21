@@ -35,6 +35,14 @@ links use one HTTP(S)-only external-link operation; custom OS protocols and
 embedded credentials are rejected. External web pages open in the user's
 browser and do not receive the app's preload privileges.
 
+The thin entry point forces Electron sandboxing globally and rejects explicit
+`--no-sandbox`, `--disable-gpu-sandbox`, `--disable-seccomp-filter-sandbox`, and
+`--disable-setuid-sandbox` flags. Linux launch setup may symlink the generated
+helper to a verified, existing root-owned mode-4755 Chrome/Chromium helper. It
+does not install a new setuid executable, request sudo, or relax system namespace
+policy. Without a working helper or permitted namespaces Chromium fails closed.
+See the README's Linux sandbox section for setup and maintenance implications.
+
 Packaging disables Electron's RunAsNode, NODE_OPTIONS, CLI inspection, and extra
 file-protocol privilege fuses. It does not package local execution runtimes or
 upstream publishing/update integration. State and credentials use a separate

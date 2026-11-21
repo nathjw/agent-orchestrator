@@ -121,3 +121,30 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 - Merge note: retain the `thin:*` pipeline and explicit data boundary. Review the
   pinned build-time Node version if upstream changes its supported toolchain;
   the native package path must stay consistent with `forge.thin-client.config.ts`.
+
+## Linux sandbox startup and smoke-test correction
+
+- Implementing commit: `77cfe2665f` (`fix: preserve Linux sandboxing when launching thin client`).
+- The user's root-script launch exposed Ubuntu's restricted user namespaces and
+  the unprivileged bundled `chrome-sandbox`. The shared setup script at
+  `scripts/prepare-thin-sandbox.sh` reuses only an executable root-owned mode-4755
+  helper from the installed Chrome/Chromium paths, linking it into ignored build
+  output. Root install/run, thin development, and smoke paths use that setup.
+  No daemon or upstream desktop entry point changed.
+- The environment override alone could not work because Chromium selects its
+  adjacent helper first. Launches clear `CHROME_DEVEL_SANDBOX`, whose empty value
+  disables setuid sandboxing. The thin main forces global sandboxing and refuses
+  explicit sandbox-disabling switches. The setup requests no privilege and
+  changes no system policy; Chromium still requires a working sandbox.
+- The earlier Playwright smoke implicitly injected `--no-sandbox`. The corrected
+  check sets `chromiumSandbox: true`, rejects that argument, and checks Linux
+  renderer PID namespace, seccomp and no-new-privileges state. Only the smoke's
+  fake credentials use the basic password store, avoiding desktop keyring prompts.
+  No test credential-store override is added to the real launcher.
+- Validation: 29 thin tests, frontend typecheck, Linux packaging/audit, corrected
+  native fixture smoke and a separate packaged-root-launch process check pass.
+  See `VALIDATION.md` for exact evidence and continuing platform/ASB/suite gaps.
+- Merge note: preserve the central Linux setup across all thin launch paths;
+  review Chromium helper ABI and system helper locations when Electron changes.
+  Keep explicit OS sandbox checks in future native tests. The symlink is local
+  build output, not an included setuid binary or a portable distribution artifact.

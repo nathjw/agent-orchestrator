@@ -37,6 +37,35 @@ Use `AO_THIN_DATA_DIR=/absolute/path` with either root script for an explicit
 alternative data/build-tools directory. The launcher deliberately replaces any
 inherited `AO_DATA_DIR`, keeping the full upstream app's data separate.
 
+### Linux sandbox
+
+Linux needs either permitted user namespaces or a configured Chromium setuid
+helper. Ubuntu's AppArmor policy can deny user namespaces to an unpackaged app.
+The installer and launcher reuse an already installed Chrome/Chromium helper
+when it is executable, owned by root, and has mode `4755`. They replace only the
+generated app directory's `chrome-sandbox` with a symlink to the system helper.
+The same setup runs before `thin:dev` and `thin:smoke`.
+
+This requires no sudo or password and changes no system files or kernel policy.
+It does not make a checkout-owned binary setuid. Keep the system browser updated;
+the symlink follows its installed helper. Re-run the launcher after rebuilding
+or moving the application. An inherited `CHROME_DEVEL_SANDBOX` is cleared because
+an empty value disables the setuid sandbox, and Chromium prefers its adjacent
+helper over a nonempty environment override.
+
+If no configured system helper exists, Electron attempts its normal namespace
+sandbox. If local policy denies that too, launch stops. An administrator would
+then need to configure an app-specific AppArmor policy or a trusted sandbox
+helper; the scripts do not perform privileged setup. See
+[Chromium's AppArmor guidance](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md).
+The thin app refuses `--no-sandbox` and the explicit GPU/seccomp/setuid sandbox
+disabling flags.
+
+The regular app may separately ask to unlock the desktop keyring for stored host
+credentials. Automated smoke checks use only disposable fixture credentials and
+Linux's basic password store to avoid that dialog; the real launcher retains the
+OS credential-store default.
+
 ### Development commands
 
 Use Node 24. Install the pinned dependencies with `npm ci` in `frontend` and

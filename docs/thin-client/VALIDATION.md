@@ -8,6 +8,11 @@ updated to that exact committed source before the final package/audit/native
 smoke run. Its output reported chat send, terminal attach/input, blocked
 unrelated localhost access, and no renderer exceptions.
 
+**Correction to that historical run:** Playwright's default Electron launch
+added `--no-sandbox` on Linux. Those results cover the UI, Node/IPC restrictions
+and network filter, but did not verify Chromium's OS sandbox. Fix `77cfe2665f`
+explicitly enables it and adds process-level checks; see the Linux record below.
+
 ## Passing checks
 
 - `npm run typecheck`: the existing complete frontend TypeScript check,
@@ -93,7 +98,9 @@ For `0a6a3ef32d`, `install-thin-client.sh` was run end to end on Linux x64 with
 Node/npm absent from the normal PATH and `AO_THIN_DATA_DIR` set to a scratch
 directory. Official Node 24.22.3 download/checksum verification, dependency
 installation, all 25 thin tests, the complete frontend typecheck, Linux packaging
-and archive audit passed. It completed with a usable packaged executable.
+and archive audit passed. It produced a packaged executable; this check did not
+launch through the root wrapper or verify the Linux OS sandbox. The subsequent
+user-reported setuid-helper failure is corrected by `77cfe2665f`.
 
 Both scripts pass `bash -n` and their help paths work without Node. Isolated
 launcher checks verify an arbitrary current directory, a checkout/argument with
@@ -103,6 +110,43 @@ override, and a useful error when the package is missing. Installer failure
 checks verify lifecycle scripts stay disabled, a failed typecheck prevents
 packaging/audit, and a mismatched Node checksum prevents installation/extraction
 and cleans its temporary download. macOS execution remains unverified.
+
+## Linux OS sandbox correction
+
+Implementing commit: `77cfe2665f`. On the local Ubuntu host, user namespace
+creation is restricted by AppArmor and the bundled helper lacks root/setuid
+ownership. Setting `CHROME_DEVEL_SANDBOX` alone was insufficient because Chromium
+prefers the adjacent bundled helper. Linking that generated helper to the
+existing `/opt/google/chrome/chrome-sandbox` (root, mode `4755`) fixes startup
+without administrator access or system configuration changes.
+
+- All **29 thin tests** and the complete frontend typecheck pass. Four new
+  regression cases refuse explicit sandbox-disabling switches before UI startup.
+- Linux x64 packaging and the artifact audit pass. The main bundle is 83,571
+  bytes; the excluded runtime/SDK audit remains green.
+- The isolated worktree at the exact implementing commit passes `thin:smoke`
+  with `chromiumSandbox: true`. Pairing, project/chat navigation, chat send,
+  terminal output/input, the blocked localhost sentinel, and zero renderer
+  exceptions are verified with the OS sandbox active. Linux `/proc` confirms
+  renderer `NoNewPrivs: 1`, `Seccomp: 2`, and a separate PID namespace. The script
+  also asserts the absence of `--no-sandbox` and the sandbox web preference.
+- A separate check launches the actual packaged artifact through the root run
+  script in that isolated worktree and verifies the same renderer process
+  restrictions. It uses scratch `AO_THIN_DATA_DIR`, disposable basic-store
+  credentials, no inspector, and closes its exact launched process afterward.
+- Both local generated packages use the existing OS-managed helper. No sudo,
+  chown, setuid installation, AppArmor edits, or sysctl changes were made.
+- Isolated wrapper fixtures cover retaining a configured helper, replacement and
+  idempotence, rejecting incorrect owner/mode or a nonexecutable helper, namespace
+  fallback, paths/arguments with spaces, cleared sandbox/Node environment
+  overrides, data isolation, and exit-code forwarding. All shell scripts pass
+  `bash -n`.
+
+The fixture smoke uses `--password-store=basic` only for its fake credentials to
+avoid interacting with the desktop keyring. It does not disable sandboxing or
+change the real launcher's credential storage. Initial restricted packaging
+attempts failed DNS resolution; both builds passed with network access enabled.
+This update does not claim a full upstream suite, live ASB, or macOS/Windows pass.
 
 ## Repeating relevant suites
 
