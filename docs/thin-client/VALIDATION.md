@@ -1028,3 +1028,23 @@ Implementation `34297dc355`, idle native TUI proof `9fed173d98`, deployed source
   Full repository/CI and native macOS/Windows execution are not claimed; private
   publishing workflows remain disabled. Windows retains the native-hook identity
   path; the new POSIX idle TUI acknowledgement is verified on Linux ASB.
+
+## Unsupported default context sections — 2026-11-23
+
+Source `9030c1370d`:
+
+- A new private-profile regression initially reproduces the unwanted sections.
+  After the fix, all twelve role/interface/legacy-browser cases pass with the
+  race detector. They check section bodies as well as headings and retain the
+  human prompt, CLI pointer, confidentiality guard and project rules.
+- `go test ./internal/session_manager -count=1` passes the full normal suite
+  (97.5 seconds), retaining upstream Browser/render/artifact expectations.
+  Private `go vet` and golangci-lint `v2.14.0` for the package pass (zero issues);
+  `git diff --check` passes. No frontend or API shape changes require generation.
+- The static private bundle builds/deploys and its actual running executable
+  matches the archive. All baseline IDs/settings/identity and readiness pass;
+  DAEMON.md records the hashes and consistent backup. Existing conversations
+  are not rewritten or restarted for testing. The full private session-manager
+  suite includes upstream tests expecting these deliberately omitted sections;
+  it is not claimed passing. Full repository/platform/CI suites are not rerun
+  for this prompt-only change.

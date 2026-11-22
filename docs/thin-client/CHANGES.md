@@ -836,3 +836,23 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   eight projects, host identity and exact harness defaults remain. No desktop,
   ASB/config, API or migration change is needed. See DAEMON.md and VALIDATION.md
   for artifact hashes, backups and the intentionally excluded-feature test gaps.
+
+## Default context for the private desktop
+
+- `9030c1370d` omits the default **Orchestrator desktop Browser panel**,
+  **Showing pages in chat** and **Session Artifacts** sections from the private
+  daemon's generated task/orchestrator/general-session standing instructions.
+  Both Chat and Terminal use the same boundary, including with legacy remote
+  browser configuration. The CLI/bug-triage guide pointers, human prompt,
+  coordination and project rules remain.
+- Merge seams: `session_manager.Manager.aoSkillPointer` returns its base CLI
+  pointer early under `localprofile.Enabled`; `artifactPrompt` returns empty.
+  Upstream section bodies, skill files, commands, explicit artifact-output
+  behavior and normal-build tests are retained. This changes default context,
+  not the underlying artifact/report APIs or user-authored instructions.
+- New private-profile tests cover all three session roles and both interfaces;
+  the full normal session-manager suite, focused private race test, private vet
+  and pinned package lint pass. The private bundle is deployed and retains all
+  56 baseline sessions, eight projects, host identity and harness defaults.
+  See DAEMON.md for hashes/backups. Already-delivered model context is not
+  rewritten; new starts and prompt regeneration use the trimmed instructions.

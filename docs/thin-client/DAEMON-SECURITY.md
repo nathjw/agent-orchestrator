@@ -47,6 +47,20 @@ deleted. Existing agent processes may continue using an older executable until
 they are restarted. Use ASB's deny-by-default egress policy for network enforcement;
 this change is not a claim that every child process is offline.
 
+A 2026-11-23 investigation of denied regional `*.oaiusercontent.com/files/.../raw`
+requests found Codex's `codex_core_plugins::remote::remote_installed_plugin_sync`
+diagnostics reporting failed remote plugin bundle downloads. Both the default
+`/home/agent/.codex/logs_2.sqlite` and the ASB `codextest` Codex home record the
+`openai-curated-remote` plugins: openai-templates, pages, work-pets,
+plugin-management, sites and visualize. Squid records the reported file URL and
+related regional hosts with GET 403 outcomes, recurring in groups of six.
+No signed URL queries or file contents are retained in this documentation.
+This identifies a harness-owned download path. AO's Codex catalog discovery
+starts `codex app-server`, so AO can trigger provider startup indirectly even
+without opening a Codex thread; the retained proxy logs alone do not prove the
+parent process for every individual request. This diagnosis does not change
+Codex plugin settings or the ASB allowlist.
+
 The ASB Orchestrator manifest now sets `OPENCODE_DISABLE_AUTOUPDATE=1` and
 `OPENCODE_DISABLE_MODELS_FETCH=1`, plus `DO_NOT_TRACK=1` and
 `OTEL_SDK_DISABLED=true`. The installed OpenCode 2.1.4 binary recognizes those

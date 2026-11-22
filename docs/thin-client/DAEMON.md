@@ -411,3 +411,25 @@ the managed TUI; close additional tabs before switching or forking. Historical
 turn forks and DSH replay of image/non-text user input remain unsupported.
 See FORK-HANDOFF.md for precise contracts, source-preservation guarantees and
 upgrade checks, and VALIDATION.md for provider experiments and suite gaps.
+
+## Default context trimming
+
+Source `9030c1370dbe3eb10518e8ec555e80b9e4a3df36` is deployed with `ao_local`.
+Generated default context no longer includes Browser panel, Showing pages in
+chat or Session Artifacts instructions. Normal upstream builds retain them.
+
+- Bundle SHA-256:
+  `e67e3f728a4ea15bdfc640e0bb6b65c17fd0280be0393d277407d3629376bde8`.
+- Running executable SHA-256:
+  `7d422308905bf3f4ce00bb34d0465a9e58caa6c82c12cbc68451fc529113e9d7`.
+- Release directory:
+  `~/.ao/host/releases/fork-e67e3f728a4ea15bdfc640e0bb6b65c17fd0280be0393d277407d3629376bde8/`.
+- Consistent SQLite backup, baseline and verification under AO data:
+  `private-update-backups/desktop-prompt-20261122T212537Z`.
+
+No active Chat turns were running before activation. Readiness and the actual
+system-service executable hash pass; all 56 baseline session IDs, eight project
+IDs, host identity and exact harness defaults are retained. Compatible ACP/tmux
+resources are reused from `ba887a9fb0`. No migration or desktop rebuild is needed.
+Existing conversations keep instructions already delivered to the provider;
+new starts and standing-prompt regeneration use the trimmed defaults.
