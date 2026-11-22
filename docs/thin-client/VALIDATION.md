@@ -610,3 +610,40 @@ live ASB mutations were needed.
   Chromium helper link is restored after packaging. No user desktop profile was
   opened or changed. Native macOS/Windows, Docker and remote CI were not rerun;
   the previously recorded platform/CI qualifications remain.
+
+## Thinking chronology and collapsed spacing — 2026-11-22
+
+Implementation `f3f9de9cc9`.
+
+- 618 tests across 34 related files pass: the complete private thin suite,
+  ChatWorkspace and its account/provider/history/worker/subagent variants,
+  CenterPane/CenterPanelShell, PageTopbar, titlebar navigation and sidebar chrome
+  geometry. A mixed completed turn verifies the DOM order of thinking groups,
+  an assistant progress message and a command inside **Worked for…**; the final
+  answer stays outside. Live updates and ordinary upstream behavior still pass.
+- Frontend typecheck passes. The CenterPanelShell tests also check the thin
+  Linux/macOS clearance guard; these are unit checks, not native macOS evidence.
+- Isolated real Electron smoke passes with scratch data and zero renderer
+  exceptions. The intentional provider-switch fixture still returns HTTP 409.
+  Temporary evidence: `/tmp/ao-thin-smoke-evidence-0YXOUg`; visually inspected
+  `collapsed-chat.png`, `collapsed-terminal.png` and the earlier equivalent
+  `thinking.png` in `/tmp/ao-thin-smoke-evidence-6Xmz5F`.
+- Geometry assertions measure a 48px rail and main left edge at 56px, verify
+  stacked controls and Back/Forward, sample expansion without an initial backward
+  jump, and confirm zero extra tab-region padding in both Chat and Terminal.
+  The thinking fixture uses two ten-thought groups separated by progress/tool
+  activity; neither group appears outside the completed turn's folded work.
+- Linux x64 production packaging and capability audit pass: 628 entries and
+  83,706 main-process bytes, with no excluded runtime/SDK modules. Packaging
+  needed network access for pinned Electron after the sandboxed attempt failed
+  DNS resolution. The existing system Chromium helper link was restored.
+- No user desktop profile or live ASB session was changed. No backend code,
+  generated API, migration or deployment changed. Backend suites, native
+  macOS/Windows, Docker and remote CI were not rerun for these renderer fixes;
+  the private repository's inherited publishing workflows remain disabled.
+
+The reported reviewer HTTP 400 was investigated separately with read-only ASB
+and model-route checks. The exact title prompt exists in installed OpenCode
+2.1.4; it differs from AO's task-naming prompt. See DAEMON.md for the route,
+protocol evidence, likely cause and remaining gateway-access requirement. No
+replacement generation or restart was injected into the active review.

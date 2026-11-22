@@ -211,3 +211,41 @@ A fresh consistent backup/baseline lives on ASB under
 archive/restore preserved exact stored project config and conversation history;
 project restore left its session archived until restored separately. See
 [validation](VALIDATION.md) and [merge notes](CHANGES.md).
+
+## Reviewer error: JSON body followed by another POST request
+
+Read-only investigation on 2026-11-22 traced the reported
+`provider.invalid-request` / `Hosted_vllmException` to this route:
+
+```text
+OpenCode 2.1.4 on ASB
+  -> LiteLLM at 192.168.0.189:4000
+  -> hosted_vllm/litellm-active/deepseek-v4.1-flash
+     at 192.168.0.177:18000
+```
+
+The failing payload asks for a conversation title. Its exact system-prompt
+prefix is embedded in the installed `@opencode/cli` binary, whereas AO's own
+background task-naming prompt is different. Authenticated LiteLLM `/model/info`
+inspection supplied the backend route; credentials and raw model configuration
+were not copied into diagnostics.
+
+The returned HTML says `Bad request syntax` and quotes JSON immediately followed
+by `POST /v1/chat/completions HTTP/1.1`. This matches Python `http.server`'s
+request-line parser error. It means an HTTP parser saw body bytes where it
+expected the next request line. It is not a structured model/effort validation
+response. An unread request body on a reused connection, incorrect framing or
+an intervening proxy can produce this symptom; the responsible handler was not
+isolated. The configured backend is the next place to inspect, including its
+reverse proxy and any Python OpenAI-compatible wrapper.
+
+The gateway source/SSH access is not present in these three checkouts. To fix it,
+inspect body consumption on all handler paths, Content-Length/chunked handling,
+and connection closure after early errors. Reproduce with consecutive requests
+on one HTTP connection and verify both reach the model handler with independent
+JSON bodies. Do not change effort choices or hide the error as a workaround.
+
+The matching review was still marked running and had a TUI reviewer surface
+when inspected. It was not restarted or replayed, and no claim is made that this
+older Chat title failure stopped the current reviewer. No inference-stack fix
+has been applied without the responsible gateway source/access.

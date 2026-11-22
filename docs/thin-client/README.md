@@ -250,11 +250,13 @@ Two upstream host capabilities matter:
   both low and high effort; see [daemon deployment](DAEMON.md).
 
 Chat displays harness-supplied thinking in an expandable **Thought** block.
-Streaming thinking opens automatically. Multiple finished thinking activities in
-a turn share one counted disclosure, such as **20 thinking responses**; expanding
-it gives a bounded scrollable view of their text. The currently streaming thought
-stays outside that group and remains visible. Single finished thoughts retain
-their original disclosure. No thought row is invented without provider text.
+Streaming thinking opens automatically. Adjacent finished thinking activities
+share a counted disclosure, such as **20 thinking responses**, with bounded
+scrolling. Messages and tool calls split these groups so thinking stays in its
+original position in the conversation. Completed thinking folds into **Worked
+for…** with the other work. The currently streaming thought stays separate and
+visible; single finished thoughts retain their own disclosure. No thought row is
+invented without provider text.
 
 The UI renders thinking and context usage when the harness publishes them. Before
 the first usage measurement, a running turn shows **Context usage pending**.

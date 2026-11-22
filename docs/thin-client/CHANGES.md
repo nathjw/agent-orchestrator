@@ -539,3 +539,32 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   review ChatWorkspace gutter/resize/marker geometry with upstream changes, and
   keep role labels as thin display projection. No main/preload, daemon, API,
   storage schema or execution capability changed.
+
+## Chronological thinking and collapsed sidebar geometry
+
+- `f3f9de9cc9` replaces turn-wide thinking collection with adjacent groups built
+  from the original work sequence. Messages, tools, notices and a running thought
+  break adjacency. Completed thinking stays inside **Worked for…** in its original
+  position; only an unfinished thought stays outside while a turn settles. The
+  private disclosure and its 43.2rem height remain unchanged.
+- The thin collapsed rail is positioned inside the shared sidebar's animated
+  layout gap. The thin shell sets `--ao-sidebar-collapsed-width: 56px`, reserving
+  its 48px rail plus an 8px gutter. Expansion now animates that one gap from 56px
+  to the saved expanded width, avoiding the old instant removal of a separate
+  rail followed by a second expansion from zero. Upstream's unset fallback is
+  still zero and its resize/slide behavior remains available.
+- Thin build guards suppress the old floating navigation clearance in
+  `CenterPanelShell`, `PageTopbar`, ChatWorkspace's ChatHeader and `CenterPane`.
+  These controls already live in the separate rail, so Chat and Terminal tabs
+  now start at the panel edge. Ordinary upstream clearance remains unchanged.
+- Validation: 618 relevant tests across 34 files, frontend typecheck, Linux x64
+  packaging/audit and isolated native Electron smoke pass. The native check
+  samples expansion geometry, measures the 8px gutter and zero tab padding in
+  both interfaces, and renders two thinking groups around a message/tool inside
+  the work history. See VALIDATION.md for evidence and exact platform gaps.
+- Merge seams: preserve original run ordering before notice/fold partitioning;
+  keep adjacent group keys tied to the first run; retain live thought visibility.
+  Keep one animated sidebar placeholder, the upstream zero-width fallback and
+  the thin-only clearance guards. This supersedes the turn-wide grouping in
+  `9b38975e98` and the separate layout-column geometry in `1a61920b1e`. No daemon,
+  API, main/preload or security boundary changes were needed.
