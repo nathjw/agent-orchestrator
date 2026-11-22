@@ -132,6 +132,14 @@ func (f *fakeProjectManager) List(context.Context) ([]projectsvc.Summary, error)
 	return nil, nil
 }
 
+func (f *fakeProjectManager) ListArchived(context.Context) ([]projectsvc.Summary, error) {
+	return nil, nil
+}
+
+func (f *fakeProjectManager) Restore(_ context.Context, id domain.ProjectID) (projectsvc.Project, error) {
+	return projectsvc.Project{ID: id, Path: "/repo/" + string(id)}, nil
+}
+
 func (f *fakeProjectManager) Get(_ context.Context, id domain.ProjectID) (projectsvc.GetResult, error) {
 	project := projectsvc.Project{ID: id, Path: "/repo/" + string(id)}
 	return projectsvc.GetResult{Status: "ok", Project: &project}, nil
