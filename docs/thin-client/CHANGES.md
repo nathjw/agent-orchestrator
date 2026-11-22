@@ -244,3 +244,22 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   filter. Preserve host namespaces, original validation and unsupported-capability
   errors. Migrate desktop templates only when upstream supplies a suitable
   host-owned API; do not silently treat these preferences as daemon defaults.
+
+## Save project defaults before leaving the page
+
+- Implementing commit: `04198a573d` (`fix: save thin project defaults before navigation`).
+- The upstream editor debounces autosave for 650 ms. The thin shell now receives
+  its save state, submits pending edits before navigation, and waits for a
+  successful save before switching host, page, project or session. Failed saves
+  remain visible. Keyboard new-task requests use the same guard.
+- The native regression check selects effort and immediately leaves Project
+  defaults, verifies the persisted template, then reopens the page. It waits for
+  the upstream option menu's closing animation before clicking Back; that menu
+  intentionally swallows outside clicks while it closes.
+- Validation: the 41 thin tests, frontend typecheck, Linux packaging, artifact
+  audit and expanded native smoke pass. The native run also retains the original
+  settings, effort/approval, terminal-default, chat, terminal and OS sandbox
+  checks, with no renderer exceptions.
+- Merge note: preserve `ProjectSettingsEditor`'s save-state/submit contract when
+  updating it upstream. Keep this navigation guard in the additive thin shell;
+  no daemon or original editor implementation changed for this fix.

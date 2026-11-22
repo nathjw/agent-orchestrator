@@ -190,7 +190,7 @@ npx vitest run --config vite.renderer.config.ts --maxWorkers=4 \
 
 ## Project settings, defaults and live ASB verification
 
-Implementing commits: `136737dd6f` and `32d8cb35e2`, tested on 2026-11-22 with
+Implementing commits: `136737dd6f`, `32d8cb35e2` and `04198a573d`, tested on 2026-11-22 with
 the same Linux/Node/Electron toolchain. No backend or daemon changes.
 
 - **558 tests across 18 files pass** in one combined run: the thin suites,
@@ -206,6 +206,13 @@ the same Linux/Node/Electron toolchain. No backend or daemon changes.
   updating the host-owned interface preference and opening a new terminal task.
   All previous branding, sidebar, chat send, terminal I/O, localhost-denial and
   Linux OS sandbox checks remain green, with no renderer exceptions.
+- After the final defaults-navigation fix, the 41 thin tests, typecheck, Linux
+  package/audit and native smoke were repeated successfully. The native check
+  now leaves Project defaults immediately after changing effort, verifies the
+  pending edit was persisted, and reopens the page. Its final result reports
+  `projectSettings`, `projectDefaults`, `terminalDefaults` and `osSandbox` as true,
+  with an empty renderer-error list. Parallel package builds need separate
+  `TMPDIR` values to avoid Electron packager's shared temporary-directory race.
 - The live ASB harness was started/reused through the user's authorized `asb
   harness orchestrator` flow. A private loopback SSH forward and a diagnostic
   device token connected an isolated desktop profile. The real project Agents
