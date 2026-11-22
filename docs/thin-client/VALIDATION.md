@@ -818,3 +818,47 @@ Implementation: `0552a0837f`, approval-label fallback `6e5cb48ca9`.
 - The full upstream frontend/backend suites, native macOS/Windows, Docker and
   remote CI were not run for this renderer change. Private publishing workflows
   stay disabled; earlier broad-suite limitations remain recorded above.
+
+## Shared persistent DSH home — 2026-11-22
+
+ASB `123cac5` / `fa42c93`, config `ee1e31b`, AO cache fix `2bbaf0a110`.
+
+- Before the update, live AO had no DSH_HOME. The default `~/.dsh` contained
+  ACP/headless state while `/data/.config/harness/dsh` held the configured Web
+  profile. Existing default and persistent homes were snapshotted to ASB's
+  `/data/.config/harness/dsh-backups/before-global-20261122T131207Z`.
+- ASB regression checks cover shared seed/home hashing, exclusive config
+  sources, invalid roots, session/credential retention, destination conflict
+  precedence, idempotency, missing-link repair and active/foreign-home refusal.
+  A real `/tmp` versus `/dev/shm` test covers separate devices. The live migration
+  initially refused the cross-device rename, leaving the old home intact;
+  `fa42c93` copies the persistent backup before swapping the default directory
+  and link on the VM filesystem. The complete affected app suite passes again.
+- ASB's full host suite passes with only `TestTemplatePackagesAreRealNames`
+  explicitly excluded. Its unchanged code fails on this Ubuntu 26.10 host's
+  missing `dnsutils` package name; the compiled guard passes on the actual
+  Ubuntu 24.04 guest. Other full affected packages, host/Linux/Windows builds
+  and vet pass. All 18 config-repository Python tests pass. No template pins or
+  availability tests were changed. Native Windows/Hyper-V execution and VM
+  deletion/recreation were not performed; link repair is regression tested.
+- Actual DSH 0.2.2-rc.5 composes Web, ACP and headless with the same three local
+  model IDs and both telemetry plugins disabled. Isolated ACP advertises local
+  choices and accepts the DeepSeek model plus low effort; a no-tools prompt
+  returns its fixed marker. The headless runner does the same through a
+  temporary final model/effort overlay. No real project/session was created or
+  changed by these fixture model requests. Private seed values and raw model
+  payloads were not printed. Temporary test homes/logs are removed after checks.
+- The normal updated `asb harness dsh agent-sandbox --no-tunnel` applies the
+  migration and serves Web successfully. The default-home link resolves to the
+  persistent directory; Web, ACP and headless profiles remain, and one complete
+  migration backup is present. A later normal harness invocation exercises the
+  unchanged-seed gate while Web is running, retaining the link and backup count.
+- Complete AO modelcatalog, DSH agent and ACP driver suites pass normally and
+  with `ao_local`; focused fingerprint race checks and vet pass. The static
+  private daemon bundle builds and deploys. Its real API discovers the local
+  DSH models through the default home, with DSH_HOME still unset. Launch-level
+  telemetry opt-out is present. Host identity and all 37 baseline sessions are
+  verified unchanged. Exact artifact and backup details are in DAEMON.md.
+- Frontend suites/package were not rebuilt: this change adds no desktop UI or
+  IPC. Full AO backend suites were not rerun; the earlier recorded unrelated
+  broad-suite gaps still apply. Private publishing workflows remain disabled.

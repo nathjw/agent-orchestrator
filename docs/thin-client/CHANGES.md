@@ -706,3 +706,32 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   dialog container/style props supplied only by ThinShell. Retain upstream
   launch/idempotency paths and harness capability checks. No API, main/preload,
   daemon, schema or local-execution authority was added.
+
+## Persistent DSH configuration shared with ASB
+
+- ASB `123cac5` adds DSH to `globalAgents` and the optional agent-manifest
+  `globalConfigHarness` reference. It uses that harness's existing seed and
+  persistent home, avoiding a duplicate agent config tree. `fa42c93` makes the
+  backup and default-home link swap work across the VM and `/data` filesystems.
+  Missing entries are imported without overwriting persistent data; the full
+  old home is backed up. Active old-home processes and foreign links are refused.
+  Warm refresh repairs the link without reapplying unchanged configuration.
+- Config `ee1e31b` enables `globalAgents.dsh` on the agent profile. The shared
+  home patch supplies the existing LiteLLM catalog/defaults to Web, ACP and
+  headless, disables telemetry plugins and gives automation its MCP tools.
+  Web retains its UI settings and isolated preset/MCP client. Telemetry opt-out
+  is supplied through service environments; DSH rejects it inside `.env`.
+  Web's permission-mode environment is not copied into other launchers.
+- `2bbaf0a110` adds the DSH home-level patch and `.env` to the daemon model-cache
+  fingerprint. Existing invalidation watched only ACP profile files and would
+  miss later changes to this shared source. Tests cover file creation/edits at
+  both default and explicitly overridden homes. No desktop/API/schema changes.
+- The running ASB now has `~/.dsh -> /data/.config/harness/dsh`, retains all three
+  profiles, and serves Web successfully. Real isolated ACP and headless calls
+  to local DeepSeek pass; the actual AO daemon discovers all three local DSH
+  models. Deployment, backup references and validation gaps are in DAEMON.md
+  and VALIDATION.md. All 37 pre-update AO sessions and the host identity remain.
+- Merge seams: ASB global agent planning/hash gate, persistent-home migration,
+  the config repository's single harness seed, and AO's DSH fingerprint paths.
+  Preserve the home-wide overlay in addition to ACP profile inputs. No local
+  desktop execution, Cloud runtime, telemetry SDK or new network bind is added.

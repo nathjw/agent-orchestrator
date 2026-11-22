@@ -154,6 +154,14 @@ Unreal Agent is excluded from this desktop's pickers and the private local daemo
 profile. Historical Unreal sessions retain their labels. This supersedes the
 initial quiet built-in row used with the unmodified upstream daemon.
 
+DSH uses ASB's shared persistent global configuration: `~/.dsh` points to
+`/data/.config/harness/dsh`. Its root patch supplies local models to Web, ACP
+Chat and the headless Terminal runner; the Web profile retains UI-specific
+settings. ASB's `agent` profile enables this through `globalAgents.dsh` and a
+reference to the single DSH harness seed. The private daemon also tracks edits
+to the shared patch and home `.env` when invalidating its model catalog. See
+[rollout and backup details](DAEMON.md#dsh-shared-home-rollout).
+
 **Project defaults** provides the
 same role controls for future projects. These templates are stored per host in
 this desktop's isolated profile and copied into the remote project's actual

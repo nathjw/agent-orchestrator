@@ -273,3 +273,39 @@ Chat recovery retains its saved choice and an existing Terminal process keeps
 its launch settings.
 See REVIEWER-CHAT.md for the configured permission semantics and VALIDATION.md
 for live native/provider checks and broad-suite limitations.
+
+## DSH shared-home rollout
+
+The local ASB CLI includes `123cac5` and `fa42c93`; the config repository uses
+`ee1e31b`. Its agent profile enables DSH through the existing global mapping,
+with the DSH agent's `globalConfigHarness` referencing the single harness seed.
+ASB binds `~/.dsh` to `/data/.config/harness/dsh`, so AO, direct CLI launches and
+the Web service share persistent credentials, state and provider configuration.
+The old default home is preserved under `.asb-home-backups` inside that home.
+An additional pre-update snapshot of both homes is in
+`/data/.config/harness/dsh-backups/before-global-20261122T131207Z`.
+
+The shared root patch configures local models for ACP and headless as well as
+Web. Web-specific UI/preset settings remain in its profile. Both telemetry
+plugins are disabled globally, and the DSH and AO service manifests supply
+`DSH_TELEMETRY_DISABLED=1` in their launch environment. DSH rejects that key in
+`.env`. Web's `danger-full-access` setting is not exported into AO sessions.
+
+AO source `2bbaf0a110571549f3a8a714c48c5e24237c1b76` adds the root patch and home
+`.env` to DSH model-cache invalidation. The `ao_local` bundle is deployed:
+
+- Bundle SHA-256:
+  `036457471903eae1cd228714aa937260669f010dc3c0994a558dbd2f26ac5a79`.
+- Daemon executable SHA-256:
+  `0a93bbfe6c14028b0b07ff08376a332a3c319646c36673addbca21225dfeb226`.
+- Release directory:
+  `~/.ao/host/releases/fork-036457471903eae1cd228714aa937260669f010dc3c0994a558dbd2f26ac5a79/`.
+- Consistent SQLite backup/API baseline:
+  `private-update-backups/dsh-global-20261122T131718Z` under the AO data dir.
+
+No active turns were running before activation. The host identity and all 37
+baseline sessions remain. The real daemon's DSH refresh discovers
+`deepseek-v4.1-flash`, `deepseek-v4.1-flash-fast` and `glm-5.3-flash` on `litellm`.
+Real isolated ACP and headless low-effort requests pass against local DeepSeek;
+Web is healthy. A desktop rebuild is not needed. See VALIDATION.md for the
+Ubuntu host package-catalog mismatch and exact platform/suite gaps.
