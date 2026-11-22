@@ -33,6 +33,12 @@ host-scoped actions from its own shell. The artifact audit rejects the original
 Unscoped workspaces and cached lists from a host rejecting authentication are
 excluded from thin navigation. Search filters only already loaded remote data.
 
+The shared notification bell reads connected hosts' authenticated notification
+APIs and existing SSE streams. A thin-only guard keeps the shared local inbox
+query disabled with an empty snapshot, preventing a local-daemon request or a
+spurious local-load error. Acknowledgement, clear and session navigation remain
+host scoped. No OS notification IPC or notification runtime was added.
+
 The renderer runs sandboxed with context isolation, no Node integration, no
 webviews, restricted navigation, denied permissions and downloads. CSP denies
 frames and objects. An Electron session request filter permits app assets and

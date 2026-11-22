@@ -123,6 +123,14 @@ lists, host selection, project creation/settings, new sessions, and the Remote
 Archive / Remote hosts / Harnesses / Project defaults / Session defaults / Appearance footer. Resize uses the upstream control. Collapsing leaves a 48px rail with Expand,
 Back and Forward stacked vertically.
 
+Project boards and session headers retain upstream's notification bell beside
+the task controls. Its unread badge and drawer combine notifications from
+connected remote hosts, including agents needing action and merged pull requests.
+Opening the drawer acknowledges visible notifications on their owning hosts;
+session links, individual clearing and Clear all retain that host ownership.
+The thin desktop has no local inbox. This restores the in-app notification center;
+it does not add native OS notifications.
+
 `SidebarNavigation.tsx` and `SidebarSessionStatus.tsx` hold presentation extracted
 from the original `components/Sidebar.tsx`; both desktops use those same pieces.
 The thin build deliberately excludes that original full sidebar, which owns

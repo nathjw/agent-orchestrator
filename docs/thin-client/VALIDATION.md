@@ -647,3 +647,31 @@ and model-route checks. The exact title prompt exists in installed OpenCode
 2.1.4; it differs from AO's task-naming prompt. See DAEMON.md for the route,
 protocol evidence, likely cause and remaining gateway-access requirement. No
 replacement generation or restart was injected into the active review.
+
+## Restore the remote notification center — 2026-11-22
+
+Implementation `4c6eedbe41`.
+
+- 215 tests across 26 files pass: the complete private thin suite, shared
+  NotificationCenter (including remote hosts), NotificationRuntime, PageTopbar,
+  CenterPanelShell, local/remote notification hooks and notification transport.
+  Three new cases verify that thin unread/all queries stay empty without calling
+  the local fetcher, including invalidation, while the full desktop still fetches.
+- Frontend typecheck passes. No generated types or backend files changed.
+- Real Electron smoke in `/tmp/ao-thin-lab`, with its own dependencies and fresh
+  scratch data, passes with zero renderer exceptions. The intentional provider
+  switch failure still produces its expected HTTP 409. Temporary evidence:
+  `/tmp/ao-thin-smoke-evidence-va0ivz/notifications.png`, visually inspected.
+- The native authenticated HTTP/SSE fixture starts empty, then emits needs-input
+  and PR-merged notifications. The header badge becomes 2; the drawer shows both
+  with the host label and acknowledges their concrete IDs remotely. Opening the
+  task navigates to its host/project/session. Reopening in Chat and clearing one
+  then all changes the remote inbox without a local-inbox error. Existing Chat,
+  Terminal, archive/restore, navigation and capability checks also pass.
+- Linux x64 production package and artifact audit pass: 628 entries, 83,706
+  main-process bytes, no excluded runtime/SDK modules. Restored the existing
+  system Chromium helper link after packaging; no user profile was opened.
+- This verifies the in-app inbox, not native OS notifications. No real ASB
+  notification was acknowledged/deleted and no daemon deployment was needed.
+  Backend suites, native macOS/Windows, Docker and remote CI were not rerun for
+  this renderer-only fix. Inherited private publishing workflows remain disabled.

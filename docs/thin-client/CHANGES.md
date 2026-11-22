@@ -568,3 +568,26 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   the thin-only clearance guards. This supersedes the turn-wide grouping in
   `9b38975e98` and the separate layout-column geometry in `1a61920b1e`. No daemon,
   API, main/preload or security boundary changes were needed.
+
+## Restore the remote notification bell
+
+- `4c6eedbe41` opts the thin shell's project/session `CenterPanelShell` into
+  upstream's existing notification controls. The original bell, unread badge,
+  drawer and task-control placement return without a parallel notification UI.
+  Home/new-session welcome pages retain quiet headers. The remote notification
+  SSE subscription was already present in ThinShell and remains the single owner.
+- Shared `useNotificationsQuery` returns a disabled, confirmed-empty local inbox
+  for thin builds. The remote inbox queries still run normally. This avoids the
+  missing local daemon appearing as an inbox error and prevents Clear all from
+  trying to clear a nonexistent local inbox. Full-desktop queries are unchanged.
+- Native fixture coverage delivers needs-input and PR-merged events over the
+  existing authenticated stream, verifies the live badge, displays both rows,
+  acknowledges their concrete IDs, navigates to the owning host's session and
+  clears one/all remotely. It explicitly hovers the upstream clear button's row
+  and waits for lazy session rendering before reopening the drawer.
+- Validation: 215 related tests across 26 files, frontend typecheck, Linux x64
+  packaging/audit and isolated native Electron smoke pass. See VALIDATION.md.
+- Merge seams: keep the thin shell's notifications opt-in, the shared hook's
+  thin-only local-inbox guard, remote host-qualified query/action/navigation
+  keys and the single existing stream subscription. No daemon/API change,
+  deployment, Cloud runtime, OS notification bridge or new local authority.
