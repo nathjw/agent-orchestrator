@@ -3395,7 +3395,7 @@ describe("SessionInspector summary reviews", () => {
       renderWithQuery(<SessionInspector session={session([pr(3, "open")], { reviewerHarness: "opencode-v2" })} />);
       await openReviewsSection();
       await userEvent.click(await screen.findByRole("combobox", { name: "Review interface" }));
-      await userEvent.click(screen.getByRole("option", { name: "Chat", exact: true }));
+      await userEvent.click(screen.getByRole("option", { name: "Chat" }));
       await userEvent.click(screen.getByRole("button", { name: "Review latest commit" }));
       await waitFor(() => expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/trigger")[0]?.[1].body).toMatchObject({ interfaceMode: "chat" }));
     } finally { vi.unstubAllEnvs(); }

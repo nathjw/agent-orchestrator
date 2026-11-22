@@ -191,7 +191,7 @@ const server = createServer(async (req, res) => {
 				{ ...smokeSession, id: "smoke-orchestrator", kind: "orchestrator", displayName: "default-1" },
 				{ ...smokeSession, id: "smoke-pinned", isPinned: true, pinnedAt: "2026-11-22T00:00:00Z", displayName: "Smoke pinned" },
 				{ ...smokeSession, id: "smoke-completed", status: "mergeable", kanbanColumn: "ready", displayName: "Smoke ready" },
-				{ ...smokeSession, id: "smoke-merged", status: "merged", kanbanColumn: "ready", displayName: "Smoke merged" },
+				{ ...smokeSession, id: "smoke-merged", status: "exited", scmStatus: "merged", activity: { state: "exited" }, kanbanColumn: "ready", displayName: "Smoke merged" },
 				{
 					...smokeSession,
 					id: "smoke-terminal",
@@ -579,6 +579,12 @@ try {
 	).toHaveAttribute("aria-current", "page");
 	await expect(page.getByText("Remote smoke reply", { exact: true })).toBeVisible({ timeout: 30000 });
 	await expect(page.getByRole("button", { name: "Chat width", exact: true })).toHaveCount(0);
+	await expect(page.getByRole("button", { name: "Board", exact: true })).toBeVisible();
+	await page.screenshot({ path: join(evidence, "task-board-link.png") });
+	await page.getByRole("button", { name: "Board", exact: true }).click();
+	await expect(page).toHaveURL(/host\/smoke-asb\/project\/smoke-project$/);
+	await page.getByRole("complementary").getByRole("button", { name: "Smoke agent", exact: true }).click();
+	await expect(page.getByText("Remote smoke reply", { exact: true })).toBeVisible();
 	await expect(page.getByText("156k of 1M", { exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
 	await expect.poll(() => page.getByRole("main").evaluate((element) => element.getBoundingClientRect().left)).toBe(56);
@@ -650,6 +656,10 @@ try {
 	await terminalInput.pressSequentially("remote-only-input");
 	await expect.poll(() => terminalInputs.join("")).toContain("remote-only-input");
 	await page.screenshot({ path: join(evidence, "terminal.png") });
+	await page.getByRole("button", { name: "Board", exact: true }).click();
+	await expect(page).toHaveURL(/host\/smoke-asb\/project\/smoke-project$/);
+	await page.getByRole("complementary").getByRole("button", { name: "Smoke terminal", exact: true }).click();
+	await expect(page.locator(".xterm-helper-textarea")).toBeVisible();
 	await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
 	await expect.poll(() => page.getByRole("main").evaluate((element) => element.getBoundingClientRect().left)).toBe(56);
 	assert.equal(await page.getByTestId("session-terminal-region").evaluate((element) => parseFloat(getComputedStyle(element).paddingLeft)), 0);
@@ -735,6 +745,7 @@ try {
 			sessionRestore: true,
 			groupedThinking: true,
 			projectSessionOrder: true,
+			taskBoardNavigation: true,
 			orchestratorRoleLabel: true,
 			contextCounts: true,
 			collapsedNavigationRail: true,

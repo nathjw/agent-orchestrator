@@ -42,3 +42,14 @@ it("orders orchestrators, pinned tasks and active state groups ahead of complete
 	expect(groups.active.map((s) => s.id)).toEqual(["ready-to-merge", "attention", "ready-but-working", "work"]);
 	expect(groups.completed.map((s) => s.id)).toEqual(["done"]);
 });
+
+it("uses merged SCM facts for exited tasks while keeping ready or working tasks active", () => {
+	const session = (id: string, extra: Partial<WorkspaceSession>): WorkspaceSession => ({ id, workspaceId: "p", workspaceName: "P", title: id, provider: "opencode-v2", status: "exited", kanbanColumn: "ready", updatedAt: "2026-11-22T00:00:00Z", prs: [], ...extra });
+	const groups = projectSessionGroups([
+		session("merged-exited", { scmStatus: "merged", activity: { state: "exited", lastActivityAt: "2026-11-22T00:00:00Z" } }),
+		session("ready-exited", { scmStatus: "mergeable" }),
+		session("merged-working", { status: "working", scmStatus: "merged", activity: { state: "active", lastActivityAt: "2026-11-22T00:00:00Z" } }),
+	]);
+	expect(groups.completed.map((s) => s.id)).toEqual(["merged-exited"]);
+	expect(groups.active.map((s) => s.id)).toEqual(expect.arrayContaining(["ready-exited", "merged-working"]));
+});

@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
 import {
 	CLOUD_PROJECT_KIND,
@@ -242,6 +242,7 @@ async function clickKillDialogConfirm() {
 	await userEvent.click(within(dialog).getByRole("button", { name: "Confirm, archive session" }));
 }
 
+afterEach(() => vi.unstubAllEnvs());
 beforeEach(() => {
 	locationMock.pathname = "/";
 	navigateMock.mockReset();
@@ -513,6 +514,26 @@ describe("SessionTopbarActions orchestrator actions", () => {
 			to: "/projects/$projectId",
 			params: { projectId: "proj-1" },
 		});
+	});
+
+	it("opens a thin worker's project board on its owning remote host", async () => {
+		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+		paramsMock.hostId = "box-a";
+		renderTopbarSessions([worker, orchestrator], worker.id);
+		await userEvent.click(screen.getByRole("button", { name: "Board" }));
+		expect(navigateMock).toHaveBeenCalledWith({ to: "/host/$hostId/project/$projectId", params: { hostId: "box-a", projectId: "proj-1" } });
+		expect(screen.getByRole("button", { name: "Open orchestrator" })).toBeInTheDocument();
+	});
+
+	it("keeps the ordinary worker topbar unchanged", () => {
+		renderTopbarSessions([worker, orchestrator], worker.id);
+		expect(screen.queryByRole("button", { name: "Board" })).not.toBeInTheDocument();
+	});
+
+	it("does not invent a Board link for a thin general session", () => {
+		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+		renderTopbar({ ...worker, workspaceId: STANDALONE_WORKSPACE_ID });
+		expect(screen.queryByRole("button", { name: "Board" })).not.toBeInTheDocument();
 	});
 
 	// One emphasized action per view, at the end of the row: New task on an

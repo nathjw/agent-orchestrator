@@ -43,7 +43,7 @@ import { SessionOwnerTag } from "./SessionOwnerTag";
 // the orchestrator / board / new-task launchers. The page frame itself is
 // SessionTabsTopbar (PageTopbar.tsx); this renders only the actions, so it has
 // no frame of its own. Orchestrators open the Kanban board and workers open
-// their orchestrator.
+// their orchestrator. The thin client also keeps Board available to project tasks.
 type SessionTopbarRoute = { hostId?: string; projectId?: string; sessionId?: string };
 type SessionTopbarActionsProps = {
 	sessionAction?: ReactNode;
@@ -109,6 +109,7 @@ export function SessionTopbarActions({
 	const orchestratorTooltipShortcut = !isProjectRestarting && !isSpawning && orchestrator ? "open-orchestrator" : undefined;
 
 	const view = isOrchestrator ? "orchestrator" : "worker";
+	const showBoard = isOrchestrator || (import.meta.env.VITE_AO_THIN_CLIENT === "1" && Boolean(session && projectId) && supportsProjectActions);
 	const openBoard = () => {
 		captureTopbarAction("open_board", view);
 		void navigate(projectId ? projectNavigateTarget(projectId, hostId) : { to: "/" });
@@ -235,7 +236,7 @@ export function SessionTopbarActions({
 					}}
 				/>
 			) : null}
-			{isOrchestrator ? (
+			{showBoard ? (
 				<>
 					<Tooltip>
 						<TooltipTrigger asChild>
@@ -253,26 +254,28 @@ export function SessionTopbarActions({
 						</TooltipTrigger>
 						<TooltipContent side="bottom">{t("shell.board")}</TooltipContent>
 					</Tooltip>
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<span className="inline-flex" style={noDragStyle}>
-								<Button type="button" size="sm"
-									aria-label={t("shell.newTask")}
-									data-priority="primary"
-									disabled={startingOrchestrator || isProjectRestarting || isProvisioning}
-									onClick={() => {
-										captureTopbarAction("new_task", view);
-										openNewTask();
-									}}
-									variant="primary"
-								>
-									<Plus className="size-icon-md" aria-hidden="true" />
-									<span data-compact-label>{t("newTask.task")}</span>
-								</Button>
-							</span>
-						</TooltipTrigger>
-						<TooltipContent shortcut="new-session" side="bottom">{t("shell.newTask")}</TooltipContent>
-					</Tooltip>
+					{isOrchestrator ? (
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<span className="inline-flex" style={noDragStyle}>
+									<Button type="button" size="sm"
+										aria-label={t("shell.newTask")}
+										data-priority="primary"
+										disabled={startingOrchestrator || isProjectRestarting || isProvisioning}
+										onClick={() => {
+											captureTopbarAction("new_task", view);
+											openNewTask();
+										}}
+										variant="primary"
+									>
+										<Plus className="size-icon-md" aria-hidden="true" />
+										<span data-compact-label>{t("newTask.task")}</span>
+									</Button>
+								</span>
+							</TooltipTrigger>
+							<TooltipContent shortcut="new-session" side="bottom">{t("shell.newTask")}</TooltipContent>
+						</Tooltip>
+					) : null}
 				</>
 			) : null}
 			{/* Separates the session's actions from the inspector and global
