@@ -46,6 +46,20 @@ deleted. Existing agent processes may continue using an older executable until
 they are restarted. Use ASB's deny-by-default egress policy for network enforcement;
 this change is not a claim that every child process is offline.
 
+The ASB Orchestrator manifest now sets `OPENCODE_DISABLE_AUTOUPDATE=1` and
+`OPENCODE_DISABLE_MODELS_FETCH=1`, plus `DO_NOT_TRACK=1` and
+`OTEL_SDK_DISABLED=true`. The installed OpenCode 2.1.4 binary recognizes those
+names; the update/catalog controls are also described in the
+[upstream offline-VM guidance](https://github.com/anomalyco/opencode/issues/55308).
+The deployed service environment and a fresh max-effort local-model turn were
+verified. Previously started shared OpenCode servers and detached providers keep
+their own environment. These controls do not constitute a network sandbox.
+
+A bounded sample of the daemon's sockets still showed an ASB proxy connection;
+gateway metadata showed existing project GitHub polling and independent vendor
+harness traffic. No claim of zero network traffic is made. The AO-owned paths in
+the table are disabled; ASB continues to enforce its egress policy for the rest.
+
 There is no inherited desktop auto-updater in a headless bundle. The ASB manifest
 no longer downloads GitHub's latest upstream daemon: updates require an explicit
 host-supplied bundle. Runtime ACP/tmux resources are retained only when the builder

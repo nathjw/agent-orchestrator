@@ -3,6 +3,8 @@
 Status: initial implementation complete. This plan was committed before code
 changes. See [the change ledger](CHANGES.md) for implementing commits and
 [validation](VALIDATION.md) for passing checks and exact remaining gaps.
+The later authorized private ASB daemon extension is documented in
+[DAEMON.md](DAEMON.md); it preserves this desktop's remote-only boundary.
 
 ## Required outcome
 

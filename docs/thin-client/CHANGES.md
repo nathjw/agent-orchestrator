@@ -295,3 +295,94 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   in the thin wrapper. Revisit the explicit Unreal classification if upstream
   stops embedding it or adds built-in metadata; avoid changing daemon inventory
   or treating a display filter as a harness execution restriction.
+
+## Private daemon deployment and literal OpenCode effort support
+
+- Plan: `f74ffd11a0`. This is the owner's explicit extension of the original
+  desktop-only scope; the desktop still cannot execute a daemon or agent.
+- `5e9716d1bb`: ACP model-specific discovery in `chatdriver/acp/model_catalog.go`,
+  shared `modelcatalog` and daemon wiring. Read each model's published variants;
+  invalidate old ID-only caches. No provider-tier inference or inference request
+  is used to discover capabilities.
+- `615b410d91`: root `build-asb-daemon.sh`, `deploy-asb-daemon.sh` and
+  `scripts/asb-daemon.py`. Resolve private main to a full commit, build static Go
+  in an isolated checkout, reuse only matching upstream ACP/tmux inputs, package
+  provenance/checksums and transfer through ASB. No Git credential enters ASB.
+- `2b7022519a`: fix the second effort gate in `session_manager/manager.go` that
+  still rejected OpenCode after discovery worked. Validate its literal saved
+  per-model levels; Chat forwards model/effort, TUI encodes `model#variant` in
+  `adapters/agent/opencodev2`. Custom labels and numeric variants have regressions.
+- ASB [`dad68e9`](https://github.com/nathjw/agent-sandbox/commit/dad68e9): optional
+  bundle manifest/CLI flags, bounded archive validation, SHA checks, immutable
+  staged releases, verification, atomic symlink switch, health/executable check,
+  receipts, compatible rollback and cached reuse. Legacy harnesses keep their
+  behavior. Existing daemon data and process-only systemd kill mode are preserved.
+- ASB config [`54d534b`](https://github.com/nathjw/agent-sandbox-config/commit/54d534b)
+  selects host-supplied bundles; `f04589d` refreshes stale model catalogs on boot.
+  Plain `asb harness` reuses the pinned private executable rather than fetching
+  an upstream release. Local checkouts and the installed CLI include concurrent
+  ASB origin changes through `0a424d5`; no published history was rewritten.
+- Validation: real local DeepSeek turns completed at low/high/max, including a
+  fresh session under the final private profile. Identity and all baseline
+  projects/sessions survived updates. See `DAEMON.md` for commands and backups;
+  `VALIDATION.md` distinguishes passing checks from environment/platform gaps.
+- Merge seams: retain the catalog version/callback, short-lived ACP discovery
+  lifecycle, the spawn effort allowlist and adapter config spec. Review native
+  model-reference syntax when OpenCode changes. No schema/API migration changed.
+  Runtime-input changes require a compatible runtime rebuild; never silently
+  reuse desktop-linked native binaries against ASB's older libc.
+
+## Thinking in Chat and correct selections after reconnect
+
+- `442b8212fc`: thin-only `readableItems` and `ReasoningBlock` changes retain
+  provider text and render expandable thinking using existing Markdown/activity
+  components. Running thoughts open; completed thoughts fold; empty events hide.
+- `65d1f1c613`: keep a completed thought outside the turn's folded work history,
+  so reading it requires one disclosure. The original tool-history folding and
+  ordinary upstream desktop behavior remain. Regression fixtures now include a
+  complete turn as well as streaming and turnless activities.
+- `1bebcc6b25`: the persistent ACP relay retains latest complete config options
+  from setter responses and notifications, scoped to its native session. Resume
+  consumes those values instead of initial default GLM/effort labels. A legacy
+  idle OpenCode binding reapplies its durable selection after the live-read gate
+  opens. Running prompts are never reconfigured during this repair. No private
+  host protocol version bump or database change was needed.
+- Validation: real sandboxed Electron displayed the local model's persisted
+  thinking, showed DeepSeek/high after restart and sent another successful turn.
+  Backend ACP/persistent-host suites, frontend tests, typecheck, package/audit
+  and fixture native checks pass. Diagnostic sessions were stopped through the
+  project removal API (which preserves archived history), the clean fixture
+  repository was removed, and its device was revoked with a verified 401.
+- Merge seams: preserve upstream activity rendering and turn grouping. Review
+  `noticeRuns`, native session catalog replacement semantics, early notifications
+  and reconnect gate/correlation ordering. Do not issue setters before the reader
+  opens or mutate an active prompt to correct display state.
+
+## Compile-time local daemon profile and final Unreal removal
+
+- `5ac8b3797d`: `ao_local` selects constants in `internal/localprofile` and
+  build-tagged Unreal registration/CLI files. The builder requires that profile,
+  verifies Go build info and rejects embedded Unreal provider dependencies.
+  Artifacts have separate `-local-linux-x64` cache names and private permissions.
+- Small guards in daemon startup, telemetry/Sentry, mobile connectors/account
+  tokens, CLI, router and installers remove AO-owned telemetry/identity export,
+  Cloud linking/address publication, Expo push, automatic harness/version updates,
+  external pricing fetches, tunnels, browser automation and computer-use tools.
+  Normal upstream builds/source/tests remain available. Shared API specs remain
+  unchanged; excluded requests receive `LOCAL_PROFILE_DISABLED`.
+- The thin shared `agent-options` seam excludes Unreal from all pickers while
+  retaining labels/types for historical sessions. This supersedes the earlier
+  optional **Built into host** row; **Show all harnesses** still reveals other
+  uninstalled harnesses. Native and unit regressions cover both catalogs.
+- ASB config [`68bef58`](https://github.com/nathjw/agent-sandbox-config/commit/68bef58)
+  suppresses OpenCode background update/catalog fetches and supplies SDK privacy
+  controls for new children. Existing providers keep their environment until
+  restarted; independent vendor harness networking is not governed by the Go tag.
+- Live daemon checks confirm Unreal absent, excluded routes refused, update
+  advisory disabled, matching running executable and preserved baseline data.
+  [DAEMON-SECURITY.md](DAEMON-SECURITY.md) lists exact exclusions and remaining
+  authority. GitHub project polling and vendor traffic remain observable through
+  ASB; this is not a claim of zero egress.
+- Merge seams: inspect every new startup worker, external client, adapter/command
+  registration and HTTP capability. Preserve compile-time guards and tagged
+  boundary tests; environment defaults alone cannot enforce this profile.

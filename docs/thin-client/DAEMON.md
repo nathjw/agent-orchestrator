@@ -1,8 +1,9 @@
 # Private daemon in ASB
 
-Status: implementation in progress, authorized 2026-11-22. This extends the
+Status: implemented and live-tested, authorized 2026-11-22. This extends the
 original desktop-only scope: the desktop remains remote-only, while ASB may run
 our narrowly patched backend. Existing host data and authentication stay intact.
+The builder now selects the compile-time [local security profile](DAEMON-SECURITY.md).
 
 ## Quick commands
 
@@ -116,14 +117,57 @@ linking, change listener authentication, or expand VM egress for private builds.
 
 ## Effort discovery
 
-The current OpenCode discovery runs `opencode models` and retains IDs only.
-Discover actual runtime variants/options instead and return each model's effort
-choices and default through the existing API. Preserve values published by the
-deployed stack; do not impose official-provider tiers or invent capabilities.
-Confirm a selected value is accepted by OpenCode and reaches the local LiteLLM
-route. Preserve fallback model discovery for older supported harness versions.
+The upstream baseline used `opencode models`, retaining IDs only. The private
+OpenCode 2 discoverer opens ACP without sending a prompt, selects each model and
+reads its actual effort choices. The installed local model publishes
+`low, medium, high, xhigh, max`. These are literal provider values, not an AO
+mapping to another vendor's tiers. The catalog has an explicit schema version so
+old ID-only caches are invalidated. The ASB startup hook refreshes that catalog.
 
-## Validation and sequence
+Session creation now includes OpenCode 2 in effort validation. Chat forwards
+model then effort through ACP; TUI writes a native `provider/model#variant`
+reference to its inline session agent. Model/effort metadata stays separate.
+Unrecognized values for a listed model are refused. The original CLI catalog
+remains available to older OpenCode (v1); an OpenCode 2 lacking ACP model options
+reports discovery failure instead of inventing effort support.
+
+Detached ACP hosts retain the latest complete config-option catalog from setter
+responses and update notifications. Reconnection uses that catalog instead of
+session/new's defaults. Older idle OpenCode bindings restore their durable
+selection after replay correlation and the reader gate are ready; active prompts
+are never reconfigured to repair a label.
+
+## Implementation and live result
+
+- AO: `5e9716d1bb` adds discovery; `615b410d91` adds root build/deploy commands;
+  `2b7022519a` fixes effort launch validation and TUI forwarding;
+  `442b8212fc` / `65d1f1c613` expose thinking, including completed turns;
+  `5ac8b3797d` adds the local profile; `1bebcc6b25` preserves live ACP selections.
+- ASB: `dad68e9` adds generic bundle transactions. The local main checkout and
+  installed CLI also include concurrent origin changes through `0a424d5`.
+- ASB config: `54d534b` selects private bundles, `f04589d` refreshes model caches,
+  and `68bef58` adds harness privacy environment controls and usage instructions.
+- The final live daemon is built from `1bebcc6b25` with `ao_local`; its source
+  commit, profile, migration-tree compatibility and runtime provenance are in
+  `resources/asb-bundle.json`. No schema or generated API changes were needed.
+- Real DeepSeek turns completed at low, high and max effort. A harder high-effort
+  turn emitted persisted thinking; the real sandboxed desktop displayed it,
+  retained DeepSeek after a daemon reconnect and sent another successful request.
+- The original host identity and all three projects / thirteen baseline sessions
+  were retained. Before the first update, consistent SQLite backups and an API
+  baseline were stored under the guest data directory's
+  `private-update-backups/20261122T015838Z` (owner-only). No restore was needed.
+- The temporary test project was archived through the normal API and its two
+  sessions stopped; upstream intentionally keeps their durable history. The
+  diagnostic device was revoked and its token rejected with 401. Temporary
+  desktop credentials/profiles and the diagnostic tunnel were removed.
+
+See [validation](VALIDATION.md) for commands, evidence and exact gaps. Deployment
+verification exercised healthy updates; real failed-activation rollback was not
+injected into the user's running host. Archive rejection, atomic switching and
+rollback mechanics have automated coverage; no database rollback is promised.
+
+## Original implementation sequence
 
 1. Commit this plan before implementation. Fix discovery with model-specific
    fixtures, no network calls in unit tests, and the relevant backend suites.

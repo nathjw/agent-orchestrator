@@ -330,3 +330,78 @@ npm run thin:smoke
 The transport and native checks need permission to bind/connect to loopback;
 the native check also needs a display and the Electron runtime. Check failures
 before attributing an environment restriction to the trimming changes.
+
+## Private daemon / thinking / local-profile validation — 2026-11-22
+
+This supersedes earlier entries saying that the daemon remained upstream or
+DeepSeek effort support was unavailable. Deployed source: `1bebcc6b25`, compiled
+with `ao_local`. Desktop code includes the completed-turn thinking fix `65d1f1c613`.
+
+Passing checks:
+
+- Full affected Go suites: session manager, OpenCode 2 TUI/ACP, model catalog,
+  generic ACP/persistent host, registries, daemon, HTTP/spec/controllers, CLI,
+  Sentry and system installer. Fixtures exercise literal custom/numeric effort,
+  model-specific options, refused levels, reconnect catalogs and idle/active
+  prompt boundaries. No external network was added to tests.
+- Private build-tag boundary tests across six packages and `go vet -tags ao_local`
+  for changed packages. The actual bundle build also verifies static-build
+  provenance and an executable dependency graph without the Unreal provider.
+- Frontend: 487 related tests across 14 files before the final completed-turn
+  regression, then all 51 thin tests and frontend typecheck on the final code.
+  The added thinking test also passed independently with its other three cases.
+- Production Linux x64 root/lab packages and artifact audit: 628 entries, 83,706
+  bytes of main-process code, no excluded runtime/SDK modules. The system Chromium
+  sandbox helper is restored after packaging; no sandbox-disabling flag is used.
+- Real Electron fixture: pairing/navigation, original branding/settings/defaults,
+  approvals/effort, optional uninstalled harnesses with Unreal absent, thinking,
+  chat send, terminal input/output and rejected unrelated localhost. No renderer
+  exceptions. Final evidence: `/tmp/ao-thin-smoke-evidence-n38ADo` (temporary).
+- Real ASB: successful low/high/max DeepSeek turns through the local LiteLLM
+  route. High effort produced a persisted reasoning activity. Native Electron
+  displayed it, retained DeepSeek/high after reconnecting to the restarted daemon
+  and completed another send. Evidence:
+  `/tmp/ao-private-live-desktop-Hj7p3d/real-deepseek-thinking.png` (temporary).
+- Deployed local profile: correct executable/source/profile, original identity,
+  three baseline projects and thirteen baseline session IDs retained. Unreal is
+  absent; excluded Cloud/browser/computer-use routes return 403 and update
+  advisory reports disabled. Service environment contains the four documented
+  harness privacy controls; a fresh max-effort session completes successfully.
+- Cleanup: two test sessions stopped, test project archived through normal safe
+  teardown, its clean original Git fixture removed, and diagnostic device revoked
+  with a verified 401. Temporary real-host credentials/Chromium profiles and the
+  diagnostic SSH tunnel were removed. User pairings and active sessions remain.
+- ASB main `0a424d5`: full Go tests, vet, native CLI build, Linux and Windows
+  cross-builds pass; the installed CLI and clean local checkout include the other
+  host's concurrent commits. ASB config: all 18 tests pass at `68bef58`.
+
+Exact gaps and environment qualifications:
+
+- The broad AO backend run with umask 022 and a normal `/tmp` test root passes
+  the other packages but fails the unrelated shell interactive-history test
+  `TestCueCommandCanBeRecalledFromInteractiveHistory`: Bash exceeds its five-second
+  deadline and zsh is not installed. Targeted changed suites pass. No test was
+  weakened or removed. Earlier failures from umask 0002 or putting test fixtures
+  beneath AO's protected data directory were diagnosed as environment issues.
+- ASB's distro-package-name test expects its Ubuntu 24.04 Noble guest inventory;
+  this desktop is Ubuntu 26.10. The complete suite was run using the **actual
+  guest's** `apt-cache pkgnames` output via a temporary host wrapper. The default
+  unmodified host inventory fails that distro-specific check. Source/tests and
+  pinned artifacts were not changed to conceal it.
+- Linux x64 deployment/Electron were exercised. Other desktop OS/architectures,
+  Docker workflow runners and remote CI were not run. Private GitHub Actions
+  remain disabled to prevent inherited publishing/deployment workflows.
+- Healthy real updates were exercised. Failed-health rollback and archive abuse
+  have automated tests; real failure/rollback was not injected into the user's
+  live host. No database restore or schema-changing rollback was tested.
+- Real inference verification used Chat. TUI variant forwarding has adapter and
+  session-validation tests; real native TUI inference was not separately run.
+- A ten-second daemon socket sample still showed the ASB proxy plus loopback
+  connections. Gateway metadata includes project GitHub polling and independent
+  vendor harness traffic. The Go profile removes the documented AO paths, while
+  ASB egress policy and vendor-specific controls remain necessary for children.
+
+Repeatable daemon commands and private boundary test invocation are in
+[DAEMON.md](DAEMON.md) and [DAEMON-SECURITY.md](DAEMON-SECURITY.md). Native smoke
+creates fresh temporary evidence on each run; the paths above are local evidence,
+not repository assets or credentials to reuse.
