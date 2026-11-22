@@ -273,6 +273,39 @@ npx vitest run --config vite.renderer.config.ts --maxWorkers=4 src/thin-client \
   src/renderer/lib/remote-orchestrator.test.ts
 ```
 
+## Harness catalogue visibility
+
+Implementing commit: `d4d6391f67`, tested on 2026-11-22 with the same Linux,
+Node 24 and Electron toolchain.
+
+- **214 tests across 11 files pass**, including **45 thin tests**. The new tests
+  render the original harness manager through the thin wrapper and cover hidden
+  uninstalled/unknown/built-in entries, installed harnesses needing login,
+  opt-in persistence, quiet Unreal status/order, explicit setup links and active
+  installations. The original ordinary/remote/Cloud harness settings and
+  `describe-harness` suites also pass.
+- Frontend typecheck, Linux package and artifact audit pass. The archive retains
+  628 entries and 83,706 bytes of main-process code, without excluded modules.
+- The real Electron fixture smoke passes with `harnessVisibility: true` and no
+  renderer errors. It checks the default installed-only view, reveals uninstalled
+  Aider and embedded Unreal, verifies **Built into host** without an error mark,
+  reopens Harnesses to confirm the remembered choice, and hides those rows again.
+  Default/full catalogue screenshots were inspected. Existing branding, project
+  settings/defaults, chat, terminal and Linux OS sandbox checks also pass.
+- This step uses only disposable loopback fixture data and isolated app state;
+  it does not modify the ASB daemon or real projects. Previously documented full
+  suite, remote CI and native macOS/Windows gaps remain.
+
+Repeat the relevant tests from `frontend`:
+
+```bash
+npx vitest run --config vite.renderer.config.ts --maxWorkers=4 src/thin-client \
+  src/renderer/components/settings/HarnessSettingsSection.test.tsx \
+  src/renderer/components/settings/HarnessSettingsSection.remote.test.tsx \
+  src/renderer/components/settings/HarnessSettingsSection.cloud.test.tsx \
+  src/renderer/components/settings/harness/describe-harness.test.ts
+```
+
 ## Repeating relevant suites
 
 From `frontend`, with Node 24 and dependencies installed:

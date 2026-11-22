@@ -135,7 +135,16 @@ are settings on the selected ASB host. Upstream's save, validation and
 orchestrator-replacement behavior is retained.
 
 The global sidebar calls the sandbox-wide agent management page **Harnesses**;
-project role configuration stays **Agents**. **Project defaults** provides the
+project role configuration stays **Agents**. Harnesses initially shows installed
+external harnesses, including those needing login. **Show all harnesses** reveals
+uninstalled/unknown entries and Unreal Agent; this desktop remembers the choice.
+Unreal is embedded in the upstream daemon, which reports it as installed even
+without provider configuration. Its optional catalogue row is muted, placed last,
+and labelled **Built into host**, without setup/update attention marks. Explicit
+setup links and active installations remain reachable through the filter. This
+changes presentation, not the host's installed harnesses or project agent choices.
+
+**Project defaults** provides the
 same role controls for future projects. These templates are stored per host in
 this desktop's isolated profile and copied into the remote project's actual
 configuration when it is created. Other clients/CLI do not inherit this desktop

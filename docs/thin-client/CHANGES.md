@@ -263,3 +263,35 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 - Merge note: preserve `ProjectSettingsEditor`'s save-state/submit contract when
   updating it upstream. Keep this navigation guard in the additive thin shell;
   no daemon or original editor implementation changed for this fix.
+
+## Installed harnesses first, with a quiet built-in entry
+
+- Implementing commit: `d4d6391f67` (`feat: prioritize installed remote harnesses in thin client`).
+- The additive `thin-client/renderer/Harnesses.tsx` wraps the original harness
+  manager. The default list includes only external harnesses whose host snapshot
+  reports `installed`; authentication problems do not hide installed harnesses.
+  Unknown/uninstalled entries and Unreal Agent appear through **Show all
+  harnesses**. The view preference is remembered in this desktop profile under
+  `ao.thin.harnesses.show-all`, independently of daemon settings.
+- Unreal Agent is compiled into the upstream daemon: its binary resolver returns
+  the daemon executable. The desktop does not falsify that installation snapshot.
+  Its optional row instead appears last, with a muted icon/name and **Built into
+  host** label, replacing login/update attention marks. Its explicitly opened
+  account/models/health pages retain their original behavior.
+- Shared seam: `LocalHarnessContent` accepts optional `filterAgent` and
+  `quietAgents` presentation props. Ordinary upstream callers omit them and keep
+  their existing catalogue, ordering and status UI. Selected rows, explicit
+  recovery targets, active install jobs and authentication workflows bypass the
+  filter. The thin shell also forwards focus/login/diagnostic requests to keep
+  project setup recovery working when the target is hidden by default.
+- Validation: 214 tests across 11 files pass, including 45 thin tests and the
+  original ordinary/remote/Cloud harness settings and description suites.
+  Typecheck, Linux packaging, archive audit and the real Electron fixture check
+  pass. Native screenshots of the default and full catalogues were inspected;
+  preference persistence, neutral Unreal status and all previous sandbox and
+  session checks pass without renderer errors.
+- Merge note: retain the optional list props and recovery/active-job exceptions
+  when updating the upstream manager. Keep the filtering and remembered choice
+  in the thin wrapper. Revisit the explicit Unreal classification if upstream
+  stops embedding it or adds built-in metadata; avoid changing daemon inventory
+  or treating a display filter as a harness execution restriction.
