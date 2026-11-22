@@ -738,3 +738,36 @@ Full-repository validation was attempted and is **not a blanket pass**:
 - Native macOS/Windows, Docker and remote CI were not run. The private repository's
   inherited publishing workflows remain disabled. No claim of seamless native
   Terminal/Chat handoff or immediate permission changes in a running reviewer.
+
+## Task Board and exited/merged grouping — 2026-11-22
+
+Implementation: `cd9e5079b7`.
+
+- Read-only inspection of ASB's sessions API confirms `default-2`, displayed as
+  `refactor: dedupe 5 repeated code areas`, reports `status: exited`,
+  `scmStatus: merged`, exited activity, `kanbanColumn: ready`, and no pin. The
+  previous sidebar checked only the combined execution/display status. No
+  project/session state or real notifications were changed during diagnosis.
+- From `frontend/`, `npm exec -- vitest run --maxWorkers=4
+  src/renderer/components/SessionTopbarActions.test.tsx src/thin-client` passes
+  138 tests across 19 files. The complete `SessionInspector.test.tsx` passes
+  another 300 tests; total 438 tests across 20 files. `npm run typecheck` passes
+  after removing unsupported test-query options, including one in the prior
+  reviewer-interface test. An accidental test invocation from the repository
+  root failed npm registry resolution; the documented frontend invocation is
+  the successful run.
+- Isolated lab production renderer build and native Electron smoke pass. The
+  merged fixture uses `exited` plus `scmStatus: merged`, appears only after
+  expanding Completed, while Ready remains visible. Board is present beside
+  Orchestrator in both Chat and Terminal and navigates to the same remote
+  host/project; returning to either task works. The fixture reports zero
+  renderer exceptions; its intentional switch refusal still returns HTTP 409.
+- Visually inspected temporary evidence:
+  `/tmp/ao-thin-smoke-evidence-jj4gvF/task-board-link.png` and `terminal.png`.
+  The lab uses scratch data, separate from the real desktop profile.
+- Linux x64 `npm run thin:package` and `npm run thin:audit` pass: 628 archive
+  entries, 83,706 main-process bytes and no excluded runtime/SDK modules. The
+  existing trusted Chromium sandbox-helper link is restored after packaging.
+- Backend suites, native macOS/Windows, Docker and remote CI were not rerun for
+  these renderer-only changes. No daemon update is required. Earlier broad-suite
+  limitations remain recorded above; private publishing workflows stay disabled.

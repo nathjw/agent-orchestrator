@@ -639,3 +639,31 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   restricted policy and explicit override semantics, single-source permission
   construction and upstream implementations/tests. No migration, generated API,
   ASB installer change, Cloud/telemetry runtime or desktop IPC expansion.
+
+## Task Board navigation and merged exited tasks
+
+- `cd9e5079b7` reuses the shared session topbar's Board button and existing
+  host-qualified project navigation for thin project tasks, in both Chat and
+  Terminal. The Orchestrator link stays available; standalone sessions have no
+  Board. New task remains an orchestrator action, and full-desktop worker
+  behavior is unchanged behind the thin build guard.
+- The reported merged `refactor: dedupe…` task (`default-2`) has execution status
+  `exited`, SCM status `merged` and exited activity. The private project-session
+  projection now recognizes either the combined merged status or the independent
+  merged SCM fact. Unpinned, inactive merged tasks go under Completed even if
+  their board column is still Ready. Ready-to-merge alone remains active, as do
+  actively working/blocked tasks; pins retain their position under Orchestrator.
+- Regression coverage exercises remote Board routing, general-session exclusion,
+  ordinary full-desktop behavior, exited/merged grouping and ready/working
+  exceptions. The native fixture now uses the reported exited/merged combination
+  and navigates to Board from both interfaces. A previously added inspector test
+  also drops an unsupported Testing Library `exact` option, allowing typecheck.
+- Validation: 438 relevant tests across 20 files, frontend typecheck, isolated
+  native Electron smoke, Linux x64 packaging and artifact audit pass. See
+  VALIDATION.md for commands and evidence. No daemon rebuild/deployment or user
+  session mutation was needed.
+- Merge seams: retain the thin-only Board visibility condition while reusing
+  upstream's button/handler, the owning session's project and route host. Keep
+  the private Completed predicate aware of separate execution and SCM status,
+  its activity guard and pinned exception. No API, main/preload, schema or local
+  execution capability changed.
