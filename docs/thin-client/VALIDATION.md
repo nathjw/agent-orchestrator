@@ -771,3 +771,50 @@ Implementation: `cd9e5079b7`.
 - Backend suites, native macOS/Windows, Docker and remote CI were not rerun for
   these renderer-only changes. No daemon update is required. Earlier broad-suite
   limitations remain recorded above; private publishing workflows stay disabled.
+
+## Creation interface, approvals and main-area dialog width — 2026-11-22
+
+Implementation: `0552a0837f`, approval-label fallback `6e5cb48ca9`.
+
+- From `frontend/`, `npm exec -- vitest run --maxWorkers=4
+  src/renderer/components/TaskComposer.test.tsx
+  src/renderer/components/NewChatPage.test.tsx
+  src/renderer/components/NewTaskDialog.test.tsx src/thin-client` passes 343
+  tests across 21 files. After the container refinement, the complete private
+  suite and NewTaskDialog pass again. The later approval-label tests bring
+  the unique relevant total to 345 tests across 22 files; that private/dialog
+  rerun passes 84 tests across 20 files. Frontend typecheck passes on final code.
+- New tests exercise project tasks and general sessions with Chat→Terminal and
+  Terminal→Chat choices, prompt retention, inherited OpenCode Bypass and explicit
+  approval changes through actual host-scoped create requests. A Terminal-only
+  harness disables Chat. An unanswered send retries its original interface and
+  approval policy despite changed current picks. Missing permission discovery
+  keeps the inherited label and cannot introduce unsupported menu choices.
+- Read-only ASB inspection finds both `standalone-6` and `default-9` durably
+  pinned to `bypass-permissions`. The running standalone OpenCode v2.1.4 process
+  has the bypass command flag and its selected `ao-standalone-6` agent has
+  `action: *, resource: *, effect: allow`. The project worker also has Bypass
+  saved. Only bounded permission metadata/flags were inspected; prompts and
+  unrelated environment values were not surfaced. No session was restarted,
+  changed or created on real ASB during these checks.
+- Native Electron smoke uses the isolated lab and scratch profile with an
+  authenticated local fixture. All four launch combinations reach the existing
+  correct create/delegate API, carry the requested mode and navigate to the
+  matching surface. Choosing an alternative preserves the prompt and leaves the
+  saved default unchanged. The dialog and overlay are measured inside the main
+  panel at Normal, Wide, Wider and Full width, leaving the sidebar uncovered.
+- Automation now waits for width menus to close before Back, and resets its
+  terminal-attachment fixture marker before its later terminal-input check.
+  These avoid a menu exit swallowing a fast click and an earlier launch falsely
+  satisfying the later connection wait. The final smoke reports zero renderer
+  exceptions; the existing deliberate agent-switch refusal still returns 409.
+- Visually inspected final native evidence:
+  `/tmp/ao-thin-smoke-evidence-TXOsXu/terminal-start-full.png` and
+  `general-session-starter.png`. These are disposable local screenshots.
+- Final Linux x64 production package and capability audit pass: 628 entries,
+  83,706 main-process bytes, no excluded runtime/SDK modules. The trusted system
+  Chromium-helper link is restored after packaging. No real desktop profile is
+  opened and no daemon update is needed.
+- The full upstream frontend/backend suites, native macOS/Windows, Docker and
+  remote CI were not run for this renderer change. Private publishing workflows
+  stay disabled; earlier broad-suite limitations remain recorded above.

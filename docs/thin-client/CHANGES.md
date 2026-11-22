@@ -667,3 +667,42 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   the private Completed predicate aware of separate execution and SCM status,
   its activity guard and pinned exception. No API, main/preload, schema or local
   execution capability changed.
+
+## Choose an interface at creation and contain the start dialog
+
+- `0552a0837f` adds a private **Start in → Chat UI / Terminal UI** menu to the
+  new-chat page and task/session dialog. The existing shared launch hook holds
+  the override for this draft, resets it on host/project changes, resolves
+  harness interface restrictions and includes the choice in the existing API
+  request and immutable retry snapshot. Neither creation form changes the
+  host's saved default; selecting an interface preserves prompt/agent tuning.
+- Permission discovery follows the selected interface rather than only the
+  host default. The Terminal start form exposes its inherited approval policy
+  and supports a per-launch choice through the same existing turn-settings
+  handler. Project inheritance and matching host-owned desktop Session defaults
+  retain their existing precedence; the daemon remains authoritative.
+- `6e5cb48ca9` keeps the inherited approval label visible if discovery returns
+  no choices or excludes that value. It cannot offer an unsupported approval
+  as a new choice and never silently replaces the policy to make the menu render.
+- The thin shell passes its main panel as the original Radix dialog's portal
+  container, plus the Appearance width. The optional shared props position both
+  dialog and overlay inside that panel. Full width is the panel width minus a
+  small margin; Normal/Wide/Wider cap it at the existing preference sizes. The
+  sidebar remains visually uncovered, including when resized or collapsed.
+  Ordinary full-desktop dialog positioning stays unchanged.
+- The reported OpenCode Auto label was investigated on ASB without modifying
+  sessions. Both recent Terminal launches retained durable Bypass permissions.
+  The running general session also had `--dangerously-skip-permissions` and an
+  allow-all rule on its selected AO agent. The native label does not establish
+  a downgrade to ordinary Auto; no daemon/adapter permission change was needed.
+- Validation covers all four task/general-session and default/alternative
+  combinations, permission selection/inheritance, unsupported Chat and safe
+  retries. Native Electron checks real authenticated fixture launch payloads,
+  routes, dialog/overlay bounds at all four widths, retained defaults and later
+  terminal input. Typecheck, relevant suites, Linux packaging/audit pass; see
+  VALIDATION.md for exact results and limitations.
+- Merge seams: private picker presentation; thin-guarded launch override;
+  interface-dependent permission discovery and saved replay mode; the optional
+  dialog container/style props supplied only by ThinShell. Retain upstream
+  launch/idempotency paths and harness capability checks. No API, main/preload,
+  daemon, schema or local-execution authority was added.

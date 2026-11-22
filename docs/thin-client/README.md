@@ -164,7 +164,11 @@ saved model/effort tuning.
 
 The default session interface on that page is an upstream, host-owned setting.
 New tasks in this client honor it: Chat opens the upstream new-chat page; Terminal
-opens the upstream task dialog/composer. Current sessions keep their interface.
+opens the upstream task dialog/composer. Both creation surfaces offer **Start in
+→ Chat UI / Terminal UI** to override it for this launch, keeping the prompt and
+agent settings. This does not change the saved default. Unsupported interfaces
+are disabled, and an uncertain launch retry retains its original interface.
+Current sessions keep their interface.
 
 Automatic project/task/orchestrator preparation resolves model defaults against
 the owning host's disabled-model list and runnable catalog. It persists an
@@ -181,6 +185,12 @@ preferences belong to this desktop and are scoped by verified host ID; project
 sessions keep their project's role settings. The interface selector is the same
 host-owned preference shown on Project defaults. Changes to agent defaults save
 on navigation using the existing settings editor's save guard.
+
+The Terminal start dialog shows the inherited approval policy and lets you change
+it for that launch. OpenCode 2's native UI may label its approval state **Auto**
+even when AO starts it with Bypass: the bypass launch uses
+`--dangerously-skip-permissions` plus an allow-all rule on AO's selected agent.
+The native mode label alone does not distinguish that policy from ordinary Auto.
 
 The **+ beside Sessions** starts a general session on that host, including when
 its Sessions list is empty. It does not inherit the selected project.
@@ -223,7 +233,10 @@ This grouping changes presentation while preserving session lifecycle state.
 and Full width. Full width is the default when no preference is saved; existing
 saved choices are retained. It changes both transcript and actual input box and
 persists across sessions/hosts in this desktop. The transcript reserves a gutter
-for its interactive quick-jump rail at every width. Chat itself has no width control.
+for its interactive quick-jump rail at every width. The Terminal start dialog
+uses the same width, centred and bounded within the main content area with a small
+outer margin; its overlay also leaves the sidebar uncovered. Chat itself
+has no width control.
 
 The thin client displays project orchestrators as **Orchestrator** while retaining
 their IDs and stored names. Context usage shows actual abbreviated values such as
