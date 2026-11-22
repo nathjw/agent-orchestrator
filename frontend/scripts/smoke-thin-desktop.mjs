@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { resolve, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
@@ -545,29 +545,24 @@ try {
 	await page.screenshot({ path: join(evidence, "project-defaults.png") });
 	await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
 	await page.getByRole("button", { name: "New session", exact: true }).click();
-	await expect(page.getByRole("dialog")).toBeVisible();
-	await expect(page.getByRole("button", { name: "Session interface", exact: true })).toHaveText("Terminal UI");
-	await expect(page.getByRole("button", { name: "Session approval", exact: true })).toHaveText("Bypass permissions");
-	await page.screenshot({ path: join(evidence, "terminal-start-full.png") });
-	const dialogWidth = () => page.getByRole("dialog").evaluate((element) => element.getBoundingClientRect().width);
-	const maxDialogWidth = await page.locator("main").evaluate((element) => element.getBoundingClientRect().width - 2 * parseFloat(getComputedStyle(document.documentElement).fontSize));
-	await expect.poll(dialogWidth).toBeCloseTo(maxDialogWidth, 0);
-	const expectDialogInMain = async () => {
-		const bounds = await page.getByRole("dialog").evaluate((element) => {
-			const main = element.closest("main");
-			const dialog = element.getBoundingClientRect();
-			const panel = main?.getBoundingClientRect();
-			const overlay = main?.querySelector(".dialog-overlay")?.getBoundingClientRect();
-			return { dialog: { left: dialog.left, right: dialog.right }, panel: panel && { left: panel.left, right: panel.right }, overlay: overlay && { left: overlay.left, right: overlay.right } };
-		});
-		assert.ok(bounds.panel && bounds.overlay);
-		assert.ok(bounds.dialog.left > bounds.panel.left && bounds.dialog.right < bounds.panel.right);
-		assert.equal(bounds.overlay.left, bounds.panel.left);
-		assert.equal(bounds.overlay.right, bounds.panel.right);
-	};
-	await expectDialogInMain();
-	await page.keyboard.press("Escape");
+	await expect(page).toHaveURL(/\/new\?/);
 	await expect(page.getByRole("dialog")).toHaveCount(0);
+	await expect(page.getByRole("button", { name: "Session interface", exact: true })).toHaveText("Terminal UI");
+	await expect(page.getByRole("combobox", { name: "Message the agent" })).toBeVisible();
+	await page.screenshot({ path: join(evidence, "terminal-start-page-full.png") });
+	const startWidth = () => composerColumn.evaluate((element) => element.getBoundingClientRect().width);
+	const fullStartWidth = await startWidth();
+	const expectStartInMain = async () => {
+		const bounds = await composerColumn.evaluate((element) => {
+			const composer = element.getBoundingClientRect();
+			const panel = element.closest("main").getBoundingClientRect();
+			return { composer: { left: composer.left, right: composer.right }, panel: { left: panel.left, right: panel.right } };
+		});
+		assert.ok(bounds.composer.left > bounds.panel.left && bounds.composer.right < bounds.panel.right);
+		await expect(page.getByRole("dialog")).toHaveCount(0);
+		await expect(page.locator(".dialog-overlay")).toHaveCount(0);
+	};
+	await expectStartInMain();
 	for (const [label, rem] of [["Normal", 48], ["Wide", 64], ["Wider", 80], ["Full width", Infinity]]) {
 		await page.getByRole("button", { name: "Appearance", exact: true }).click();
 		await page.getByRole("button", { name: "Chat width", exact: true }).click();
@@ -575,29 +570,35 @@ try {
 		await expect(page.getByRole("menu")).toHaveCount(0);
 		await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
 		await page.getByRole("button", { name: "New general session on ASB smoke", exact: true }).click();
-		await expect(page.getByRole("dialog")).toBeVisible();
+		await expect(page).toHaveURL(/\/new\?/);
 		const rootFontSize = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
-		await expect.poll(dialogWidth).toBeCloseTo(Math.min(maxDialogWidth, rem * rootFontSize), 0);
-		await expectDialogInMain();
-		await page.keyboard.press("Escape");
-		await expect(page.getByRole("dialog")).toHaveCount(0);
+		await expect.poll(startWidth).toBeCloseTo(Math.min(fullStartWidth, rem * rootFontSize), 0);
+		await expectStartInMain();
 	}
 	for (const [button, path] of [["New session in Smoke project on ASB smoke", "/api/v1/orchestrators/delegate"], ["New general session on ASB smoke", "/api/v1/sessions"]]) {
-		await page.getByRole("button", { name: button, exact: true }).click();
-		const dialog = page.getByRole("dialog");
-		await expect(dialog.getByRole("button", { name: "Session interface", exact: true })).toHaveText("Terminal UI");
-		await dialog.getByRole("textbox", { name: "Task", exact: true }).fill("Choose Chat for this launch");
-		await dialog.getByRole("button", { name: "Session interface", exact: true }).click();
-		await page.getByRole("menuitem", { name: "Chat UI", exact: true }).click();
-		await expect(dialog.getByRole("textbox", { name: "Task", exact: true })).toHaveValue("Choose Chat for this launch");
-		const before = launches.length;
-		await dialog.getByRole("button", { name: "Create task", exact: true }).click();
-		await expect.poll(() => launches.length).toBe(before + 1);
-		assert.equal(launches.at(-1).path, path);
-		assert.equal(launches.at(-1).body.mode, "chat");
-		assert.equal(defaultInterface, "tui");
-		await expect(dialog).toHaveCount(0);
-		await expect(page).toHaveURL(/session\/smoke-session$/);
+		for (const mode of ["tui", "chat"]) {
+			await page.getByRole("button", { name: button, exact: true }).click();
+			await expect(page).toHaveURL(/\/new\?/);
+			await expect(page.getByRole("dialog")).toHaveCount(0);
+			await expect(page.getByRole("button", { name: "Session interface", exact: true })).toHaveText("Terminal UI");
+			const composer = page.getByRole("combobox", { name: "Message the agent" });
+			await composer.fill("Use the shared start screen for " + mode);
+			if (mode === "chat") {
+				await page.getByRole("button", { name: "Session interface", exact: true }).click();
+				await page.getByRole("menuitem", { name: "Chat UI", exact: true }).click();
+				await expect(composer).toContainText("Use the shared start screen for " + mode);
+			}
+			const before = launches.length;
+			await composer.press("Enter");
+			// The start page can accept Enter during discovery and waits up to
+			// ten seconds for readiness before starting the request.
+			await expect.poll(() => launches.length, { timeout: 15_000 }).toBe(before + 1);
+			assert.equal(launches.at(-1).path, path);
+			assert.equal(launches.at(-1).body.mode ?? defaultInterface, mode);
+			if (path === "/api/v1/sessions") assert.equal(launches.at(-1).body.approvalMode, "bypass-permissions");
+			assert.equal(defaultInterface, "tui");
+			await expect(page).toHaveURL(new RegExp("session/" + (mode === "tui" ? "smoke-terminal" : "smoke-session") + "$"));
+		}
 	}
 
 	const sidebar = page.getByRole("complementary");
@@ -842,7 +843,8 @@ try {
 			thinking: true,
 			terminalDefaults: true,
 			launchInterfaceOverrides: true,
-			terminalStartWidths: true,
+			unifiedStartPage: true,
+			unifiedStartWidths: true,
 			launchApprovals: true,
 			state,
 			evidence,
@@ -854,6 +856,14 @@ try {
 			errors,
 		}),
 	);
+} catch (error) {
+	const page = app?.windows()[0];
+	if (page) {
+		await page.screenshot({ path: join(evidence, "failure.png") }).catch(() => undefined);
+		await writeFile(join(evidence, "failure.txt"), await page.locator("body").innerText()).catch(() => undefined);
+	}
+	console.error("Smoke evidence:", evidence);
+	throw error;
 } finally {
 	await app?.close();
 	for (const ws of wsServer.clients) ws.terminate();

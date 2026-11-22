@@ -23,7 +23,6 @@ import {
 	resolveRemoteModels,
 	prepareRemoteProjectModels,
 } from "./project-defaults";
-import { NewTaskDialog } from "../../renderer/components/NewTaskDialog";
 import type { ProjectSettingsSaveState } from "../../renderer/components/ProjectSettingsForm";
 import { openRemoteOrchestrator } from "../../renderer/lib/remote-orchestrator";
 import { RemoteHarnesses } from "./Harnesses";
@@ -48,7 +47,6 @@ const noLocalExecution = async (): Promise<never> => {
 
 export function ThinShell() {
 	const chatWidth = useChatWidth();
-	const mainPanel = useRef<HTMLElement>(null);
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const { hosts, listed, error, refresh } = useHosts();
@@ -70,7 +68,6 @@ export function ThinShell() {
 	const projectSettingsHost = projectSettings?.hostId ?? route.hostId;
 	const newTask = useUiStore((state) => state.newTaskRequest);
 	const [message, setMessage] = useState("");
-	const [terminalTask, setTerminalTask] = useState<{ hostId: string; projectId: string }>();
 	const [defaultsSave, setDefaultsSave] = useState<ProjectSettingsSaveState>({ phase: "idle" });
 	const pendingDefaultsNavigation = useRef<(() => void) | undefined>(undefined);
 	const theme = useUiStore((state) => state.themePreference);
@@ -128,11 +125,8 @@ export function ThinShell() {
 			void (async () => {
 				const projectId = newTask.projectId ?? STANDALONE_WORKSPACE_ID;
 				if (projectId !== STANDALONE_WORKSPACE_ID) await prepareRemoteProjectModels(target, projectId);
-				const { data, error } = await clientForHost(target).GET("/api/v1/settings");
-				if (error) throw apiErrorException(error);
 				if (cancelled) return;
-				if (data?.defaultSessionMode === "tui") setTerminalTask({ hostId: target, projectId });
-				else void navigate({ to: "/new", search: { host: target, project: projectId } });
+				void navigate({ to: "/new", search: { host: target, project: projectId } });
 			})().catch((error) => {
 				if (!cancelled) setMessage(error instanceof Error ? error.message : "Could not prepare the remote session.");
 			});
@@ -329,7 +323,7 @@ export function ThinShell() {
 						) : null
 					}
 				/>
-				<main ref={mainPanel} className="relative flex min-h-0 min-w-0 flex-1 flex-col" style={{ "--ao-chat-max-width": chatWidth.maxWidth } as import("react").CSSProperties}>
+				<main className="relative flex min-h-0 min-w-0 flex-1 flex-col" style={{ "--ao-chat-max-width": chatWidth.maxWidth } as import("react").CSSProperties}>
 					{message && (
 						<div role="alert" className="flex items-center justify-between border-b border-destructive/40 bg-destructive/10 p-3 text-sm">
 							<span>{message}</span>
@@ -435,27 +429,6 @@ export function ThinShell() {
 						hostId={projectSettingsHost}
 						section={projectSettings.section === "agents" ? "agents" : "general"}
 						covered={settings?.scope === "global"}
-					/>
-				)}
-				{terminalTask && (
-					<NewTaskDialog
-						open
-						container={mainPanel.current}
-						contentStyle={{ width: "calc(100% - 2rem)", maxWidth: chatWidth.maxWidth }}
-						projectId={terminalTask.projectId}
-						hostId={terminalTask.hostId}
-						onProjectChange={(projectId) =>
-							setTerminalTask((current) => (current ? { ...current, projectId } : undefined))
-						}
-						onOpenChange={(open) => {
-							if (!open) setTerminalTask(undefined);
-						}}
-						onCreated={(sessionId) => {
-							const target = terminalTask;
-							setTerminalTask(undefined);
-							void queryClient.invalidateQueries({ queryKey: remoteWorkspaceQueryKey(target.hostId) });
-							openSession(target.projectId, sessionId, target.hostId);
-						}}
 					/>
 				)}
 			</SidebarProvider>
