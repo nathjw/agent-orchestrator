@@ -5,7 +5,7 @@ import { ChatMarkdown } from "../../renderer/components/chat/ChatMarkdown";
 export function ThinkingGroup({ activities }: { activities: ConversationActivity[] }) {
 	return <details className="rounded-md border-l-2 border-border-strong py-1 pl-3" data-thinking-group="">
 		<summary className="cursor-pointer text-caption text-muted-foreground">{activities.length} thinking responses</summary>
-		<div className="mt-2 flex max-h-96 flex-col gap-3 overflow-y-auto pr-2">
+		<div className="mt-2 flex max-h-[43.2rem] flex-col gap-3 overflow-y-auto pr-2">
 			{activities.map((activity, index) => <section key={activity.id} data-chat-activity-id={activity.id} className="min-w-0 border-t border-border pt-2">
 				<p className="mb-1 text-micro text-muted-foreground">Thought {index + 1}</p>
 				<ChatMarkdown text={activity.detail?.text ?? activity.detail?.reason ?? ""} muted />
