@@ -17,12 +17,16 @@ import {
 } from "../lib/notifications";
 
 export function useNotificationsQuery(status: NotificationListStatus, enabled = true) {
+	const thinClient = import.meta.env.VITE_AO_THIN_CLIENT === "1";
 	return useInfiniteQuery({
 		queryKey: notificationsQueryKey(status),
 		queryFn: ({ pageParam, signal }) => fetchNotificationsPage(status, pageParam, signal),
 		initialPageParam: "",
 		getNextPageParam: (lastPage) => lastPage.nextCursor || undefined,
-		enabled,
+		// The thin desktop has no local inbox. Keep it confirmed empty while the
+		// shared notification center reads the owning hosts' remote inboxes.
+		enabled: enabled && !thinClient,
+		initialData: thinClient ? { pages: [{ notifications: [], unreadCount: 0, unresolvedCount: 0 }], pageParams: [""] } : undefined,
 		retry: 1,
 	});
 }

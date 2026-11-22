@@ -415,7 +415,7 @@ export function ThinShell() {
 							)}
 						</div>
 					)}
-					<CenterPanelShell>
+					<CenterPanelShell notifications={Boolean(route.projectId || route.sessionId)}>
 						<Outlet />
 					</CenterPanelShell>
 				</main>

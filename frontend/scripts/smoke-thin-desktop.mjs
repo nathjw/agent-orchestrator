@@ -21,6 +21,12 @@ const { WebSocketServer } = require("ws");
 const terminalInputs = [];
 let terminalOpened = false;
 const requests = [];
+let notifications = [];
+const notificationStreams = new Set();
+const notificationAcknowledgements = [];
+const notify = (event) => {
+	for (const stream of notificationStreams) stream.write(`event: ${event}\ndata: {}\n\n`);
+};
 let sentinelHits = 0;
 const sentinel = createServer((_req, res) => {
 	sentinelHits++;
@@ -236,12 +242,44 @@ const server = createServer(async (req, res) => {
 			cloudEnabled: true,
 			cloudControlPlaneUrl: "https://should-not-be-used.invalid",
 		});
+	if (path === "/api/v1/notifications/stream") {
+		res.writeHead(200, { "content-type": "text/event-stream" });
+		res.write("event: ready\ndata: {}\n\n");
+		notificationStreams.add(res);
+		res.on("close", () => notificationStreams.delete(res));
+		return;
+	}
 	if (path.endsWith("/events") || path.endsWith("/stream")) {
 		res.writeHead(200, { "content-type": "text/event-stream" });
 		res.write(": smoke\n\n");
 		return;
 	}
-	if (path === "/api/v1/notifications") return send({ notifications: [], total: 0, unreadCount: 0 });
+	if (path === "/api/v1/notifications/read-all" && req.method === "POST") {
+		const { ids } = await readBody(req);
+		notificationAcknowledgements.push(...ids);
+		let updatedCount = 0;
+		notifications = notifications.map((item) => {
+			if (!ids.includes(item.id) || item.status !== "unread") return item;
+			updatedCount++;
+			return { ...item, status: "read" };
+		});
+		return send({ updatedCount });
+	}
+	if (path === "/api/v1/notifications" && req.method === "DELETE") {
+		const clearedCount = notifications.length;
+		notifications = [];
+		return send({ clearedCount });
+	}
+	if (path.startsWith("/api/v1/notifications/") && req.method === "DELETE") {
+		const notification = notifications.find((item) => item.id === path.split("/").at(-1));
+		notifications = notifications.filter((item) => item !== notification);
+		return send({ notification });
+	}
+	if (path === "/api/v1/notifications") {
+		const unread = notifications.filter((item) => item.status === "unread");
+		const status = new URL(req.url, "http://host").searchParams.get("status");
+		return send({ notifications: status === "unread" ? unread : notifications, unreadCount: unread.length, unresolvedCount: 0 });
+	}
 	return send({});
 });
 const wsServer = new WebSocketServer({ noServer: true });
@@ -356,6 +394,37 @@ try {
 	await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke merged", exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Completed (2)", exact: true }).click();
 	await page.screenshot({ path: join(evidence, "connected.png") });
+	const topbar = page.getByTestId("panel-topbar-controls");
+	await expect(topbar.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();
+	await expect.poll(() => notificationStreams.size).toBe(1);
+	notifications = [
+		{ id: "smoke-needs-input", type: "needs_input", title: "Smoke task needs action", body: "The remote agent is waiting for your answer.", target: { kind: "session", sessionId: "smoke-session" } },
+		{ id: "smoke-merged", type: "pr_merged", title: "Smoke change merged", body: "The remote pull request was merged.", target: { kind: "session", sessionId: "smoke-session" } },
+	].map((item) => ({ ...item, sessionId: "smoke-session", projectId: "smoke-project", prUrl: "", status: "unread", createdAt: "2026-11-22T00:00:00Z" }));
+	notify("notification_created");
+	await expect(topbar.getByRole("button", { name: /2 unread notifications/i })).toBeVisible();
+	await topbar.getByRole("button", { name: /2 unread notifications/i }).click();
+	const inbox = page.getByRole("dialog", { name: "Notifications", exact: true });
+	await expect(inbox.getByText("Smoke task needs action", { exact: true })).toBeVisible();
+	await expect(inbox.getByText("Smoke change merged", { exact: true })).toBeVisible();
+	await expect(inbox.getByText("ASB smoke", { exact: true }).first()).toBeVisible();
+	await expect.poll(() => [...new Set(notificationAcknowledgements)].sort()).toEqual(["smoke-merged", "smoke-needs-input"]);
+	await page.screenshot({ path: join(evidence, "notifications.png") });
+	await inbox.getByText("Smoke task needs action", { exact: true }).click();
+	await expect(page).toHaveURL(/host\/smoke-asb\/project\/smoke-project\/session\/smoke-session/);
+	await expect(inbox).toHaveCount(0);
+	await expect(page.getByText("Remote smoke reply", { exact: true })).toBeVisible({ timeout: 30000 });
+	await topbar.getByRole("button", { name: "Notifications", exact: true }).click();
+	await inbox.getByRole("listitem").filter({ hasText: "Smoke change merged" }).hover();
+	await inbox.getByRole("button", { name: "Clear notification: ASB smoke: Smoke change merged", exact: true }).click();
+	await expect.poll(() => notifications.length).toBe(1);
+	await expect(inbox.getByText("Smoke change merged", { exact: true })).toHaveCount(0);
+	await inbox.getByRole("button", { name: "Clear all", exact: true }).click();
+	await expect.poll(() => notifications.length).toBe(0);
+	await expect(inbox.getByRole("listitem")).toHaveCount(0);
+	await expect(inbox.getByText(/could not|failed|choose a connected remote host/i)).toHaveCount(0);
+	await page.keyboard.press("Escape");
+	await page.getByRole("button", { name: "Smoke project", exact: true }).click();
 	await page.getByRole("button", { name: "Actions for Smoke project on ASB smoke", exact: true }).click();
 	await page.getByRole("menuitem", { name: "Project settings", exact: true }).click();
 	const settingsDialog = page.getByRole("dialog");
@@ -635,6 +704,7 @@ try {
 			osSandbox: true,
 			navigation: true,
 			originalBranding: true,
+			remoteNotifications: true,
 			projectSettings: true,
 			projectDefaults: true,
 			sessionDefaults: true,
