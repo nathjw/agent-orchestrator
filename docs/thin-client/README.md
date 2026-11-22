@@ -15,6 +15,8 @@ distinct from the full upstream desktop.
   remaining authority, and the audit required after an upstream merge.
 - [Validation record](VALIDATION.md): repeatable checks, native desktop evidence,
   intentional omissions, and exact test/platform gaps.
+- [Private daemon deployment](DAEMON.md): the authorized extension for building
+  and deploying the fork daemon into ASB, followed by effort and thinking support.
 
 ## Local commands
 
