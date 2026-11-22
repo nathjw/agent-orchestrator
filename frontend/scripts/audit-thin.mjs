@@ -10,13 +10,16 @@ const defaultPath =
 		? `out/ao-remote-darwin-${process.arch}/ao-remote.app/Contents/Resources/app.asar`
 		: `out/ao-remote-${process.platform}-${process.arch}/resources/app.asar`;
 const archive = path.resolve(frontend, process.argv[2] ?? defaultPath);
-const files = listPackage(archive);
+// asar looks entries up with native separators.
+const readEntry = (entry) => extractFile(archive, path.normalize(entry)).toString();
+// Windows lists entries with backslashes; normalize so the exclusion check cannot pass vacuously.
+const files = listPackage(archive).map((file) => file.replaceAll("\\", "/"));
 const excludedFiles = files.filter((file) =>
 	/\/(?:node_modules|daemon|tmux|cloudflared|acp-runtime|agent-browser)(?:\/|$)/.test(file),
 );
 assert.deepEqual(excludedFiles, [], "The thin artifact contains an excluded execution runtime");
-const main = extractFile(archive, ".vite/build/main.js").toString();
-const preload = extractFile(archive, ".vite/build/preload.js").toString();
+const main = readEntry(".vite/build/main.js");
+const preload = readEntry(".vite/build/preload.js");
 assert.doesNotMatch(
 	main,
 	/node:child_process|electron-updater|@workos|posthog-js|@sentry\//,
@@ -26,7 +29,7 @@ assert.doesNotMatch(
 	preload,
 	/daemon:(?:start|stop|restart)|cloudCp:|browser:execute|exposeInMainWorld\([^)]*ipcRenderer/s,
 );
-const modules = JSON.parse(extractFile(archive, ".vite/renderer/main_window/thin-modules.json").toString());
+const modules = JSON.parse(readEntry(".vite/renderer/main_window/thin-modules.json"));
 const excludedModules = modules.filter(
 	(file) =>
 		/node_modules\/(?:posthog-js|@sentry|@workos-inc)\//.test(file) ||
@@ -35,7 +38,7 @@ const excludedModules = modules.filter(
 		),
 );
 assert.deepEqual(excludedModules, [], "A disabled cloud/telemetry/browser implementation entered the renderer build");
-const html = extractFile(archive, ".vite/renderer/main_window/thin-client.html").toString().replaceAll("&#39;", "'");
+const html = readEntry(".vite/renderer/main_window/thin-client.html").replaceAll("&#39;", "'");
 assert.match(html, /frame-src 'none'/);
 assert.match(html, /object-src 'none'/);
 assert.deepEqual(

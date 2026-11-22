@@ -43,6 +43,22 @@ only that checkout's packaged thin client and reports how to build if it is
 missing. Both scripts support Linux/macOS on x64/arm64; Linux x64 is verified.
 Keep the generated application directory together, and retain its checkout path.
 
+On Windows, use the PowerShell 7.4+ (`pwsh`) equivalents:
+
+```powershell
+.\install-thin-client.ps1
+.\run-thin-client.ps1
+```
+
+They behave like the shell scripts. When Node 24 is missing, the installer
+downloads the checksum-verified `win-<arch>` zip. It also overrides any `os`/`cpu`
+setting in a user `.npmrc` for its own npm calls, because such a setting would
+install another platform's native build tools. There is no sandbox preparation
+step. The launcher waits for the app and returns its exit code. Both scripts
+restore the caller's environment variables. If script execution is blocked,
+run `pwsh -ExecutionPolicy Bypass -File .\install-thin-client.ps1`. Windows
+x64 install, package, audit and launch are verified.
+
 Use `AO_THIN_DATA_DIR=/absolute/path` with either root script for an explicit
 alternative data/build-tools directory. The launcher deliberately replaces any
 inherited `AO_DATA_DIR`, keeping the full upstream app's data separate.

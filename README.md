@@ -2,7 +2,8 @@ This private copy includes **AO Remote**, an account-free desktop thin client
 for an upstream AO daemon on a self-hosted machine. Start with the
 [thin-client guide and trim ledger](docs/thin-client/README.md).
 Run `./install-thin-client.sh` to install dependencies and build, then
-`./run-thin-client.sh` to launch. Development commands remain in the guide.
+`./run-thin-client.sh` to launch (on Windows, `.\install-thin-client.ps1` and
+`.\run-thin-client.ps1`). Development commands remain in the guide.
 
 <div align="center">
 

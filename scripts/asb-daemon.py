@@ -100,7 +100,17 @@ print(json.dumps({"version":subprocess.check_output([r+"/daemon/ao","version"],t
         resources = stage / "package" / "resources"
         resources.parent.mkdir()
         with tarfile.open(runtime_archive) as archive:
+            members = archive.getmembers()
+            if os.name == "nt" and any(member.issym() for member in members):
+                raise ValueError("The runtime bundle contains symlinks, which Windows cannot reproduce; build from Linux or macOS")
             archive.extractall(resources.parent, filter="data")
+        # Windows keeps no POSIX modes, so package the modes Linux extraction would
+        # produce; otherwise the guest receives non-executable daemon/tmux binaries.
+        modes = {}
+        for member in members:
+            mode = tarfile.data_filter(member, str(resources.parent)).mode
+            if mode is not None:
+                modes[member.name.removeprefix("./").rstrip("/")] = mode
         acp = json.loads((resources / "acp-runtime/.ao-acp-runtime.json").read_text())
         tmux = json.loads((resources / "tmux/VERSIONS.json").read_text())
         if not acp.get("signature") or tmux.get("platform") != "linux" or tmux.get("arch") != "x64":
@@ -125,13 +135,17 @@ print(json.dumps({"version":subprocess.check_output([r+"/daemon/ao","version"],t
             if "CGO_ENABLED=0" not in build_info or "ao_local" not in build_info:
                 raise ValueError("Daemon build did not retain static-build provenance")
             metadata = {"formatVersion": 1, "profile": "ao_local", "sourceCommit": commit, "compatibility": schema(commit), "previousExecutableSHA256": info["sha256"], "previousCompatibility": schema(previous_commit) if previous_commit else "", "runtimeSourceCommit": runtime_commit, "acpSignature": acp["signature"], "tmux": tmux}
-            (resources / "asb-bundle.json").write_text(json.dumps(metadata, indent=2) + "\n")
+            (resources / "asb-bundle.json").write_text(json.dumps(metadata, indent=2) + "\n", newline="\n")
             artifact.parent.mkdir(parents=True, exist_ok=True)
             with artifact.open("wb") as target, gzip.GzipFile(fileobj=target, mode="wb", mtime=0) as compressed, tarfile.open(fileobj=compressed, mode="w") as archive:
                 for path in [resources, *sorted(resources.rglob("*"))]:
                     header = archive.gettarinfo(str(path), arcname=str(path.relative_to(resources.parent)))
                     header.uid = header.gid = header.mtime = 0
                     header.uname = header.gname = ""
+                    if os.name == "nt":
+                        # Match the umask 077 defaults of the Linux build for files it creates.
+                        executable = header.isdir() or header.name == "resources/daemon/ao"
+                        header.mode = modes.get(header.name, 0o700 if executable else 0o600)
                     if header.isfile():
                         with path.open("rb") as data:
                             archive.addfile(header, data)
@@ -139,7 +153,7 @@ print(json.dumps({"version":subprocess.check_output([r+"/daemon/ao","version"],t
                         archive.addfile(header)
             with artifact.open("rb") as stream:
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
-            artifact.with_suffix(artifact.suffix + ".sha256").write_text(digest + "  " + artifact.name + "\n")
+            artifact.with_suffix(artifact.suffix + ".sha256").write_text(digest + "  " + artifact.name + "\n", newline="\n")
             print("Built private daemon " + commit + " (SHA-256 " + digest + ")", file=sys.stderr)
             return artifact
         except BaseException:

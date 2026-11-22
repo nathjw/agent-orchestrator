@@ -33,6 +33,14 @@ Or build and deploy private main in one command:
 ./deploy-asb-daemon.sh --sandbox agent-sandbox
 ```
 
+On Windows, `.\build-asb-daemon.ps1` and `.\deploy-asb-daemon.ps1` (PowerShell
+7.4+) take the same arguments. They prefer the `py -3` launcher because `python3` is often the
+Microsoft Store stub. Windows does not keep POSIX modes, so the builder writes
+the bundle's modes explicitly. Runtime files keep their source tar modes, and
+created files get the modes a umask 077 Linux build gives them. Without this,
+the guest would receive non-executable daemon and tmux binaries. Building on
+Windows refuses a runtime bundle that contains symlinks.
+
 Add `--no-tunnel` when keeping an existing SSH forward. Deployment restarts the
 AO service, checks readiness and its actual executable, and preserves its data
 directory, identity and pairings. The printed pairing code is a credential.
