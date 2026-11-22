@@ -48,6 +48,7 @@ const noLocalExecution = async (): Promise<never> => {
 
 export function ThinShell() {
 	const chatWidth = useChatWidth();
+	const mainPanel = useRef<HTMLElement>(null);
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const { hosts, listed, error, refresh } = useHosts();
@@ -328,7 +329,7 @@ export function ThinShell() {
 						) : null
 					}
 				/>
-				<main className="relative flex min-h-0 min-w-0 flex-1 flex-col" style={{ "--ao-chat-max-width": chatWidth.maxWidth } as import("react").CSSProperties}>
+				<main ref={mainPanel} className="relative flex min-h-0 min-w-0 flex-1 flex-col" style={{ "--ao-chat-max-width": chatWidth.maxWidth } as import("react").CSSProperties}>
 					{message && (
 						<div role="alert" className="flex items-center justify-between border-b border-destructive/40 bg-destructive/10 p-3 text-sm">
 							<span>{message}</span>
@@ -439,6 +440,8 @@ export function ThinShell() {
 				{terminalTask && (
 					<NewTaskDialog
 						open
+						container={mainPanel.current}
+						contentStyle={{ width: "calc(100% - 2rem)", maxWidth: chatWidth.maxWidth }}
 						projectId={terminalTask.projectId}
 						hostId={terminalTask.hostId}
 						onProjectChange={(projectId) =>

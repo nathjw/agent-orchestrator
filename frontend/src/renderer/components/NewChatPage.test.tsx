@@ -200,6 +200,20 @@ describe("NewChatPage", () => {
 		}));
 	});
 
+	it("retries an unanswered Terminal launch with its original interface and approvals", async () => {
+		prepareChatComposerDelivery(draftScope, { kind: "send", clientMessageId: "terminal-retry", requestText: "Start in Terminal", composerText: "Start in Terminal", attachments: [] });
+		h.replay = { ...h.replay, mode: "tui", approvalMode: "bypass-permissions" };
+		h.launch.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce("terminal-session");
+		const page = renderPage();
+		await act(async () => { await Promise.resolve(h.workspace?.onSend?.("Start in Terminal", undefined, "terminal-retry")).catch(() => undefined); });
+		h.replay = { ...h.replay, mode: "chat", approvalMode: "auto" };
+		page.refresh();
+		await act(async () => { await h.workspace?.onSend?.("Start in Terminal", undefined, "terminal-retry"); });
+		for (const [, options] of h.launch.mock.calls) expect(options).toMatchObject({ clientRequestId: "terminal-retry", replay: { mode: "tui", approvalMode: "bypass-permissions" } });
+		expect(page.getQueryData(["conversation-local-echos"])).toBeUndefined();
+		await waitFor(() => expect(h.navigate).toHaveBeenCalledWith(expect.objectContaining({ params: { projectId: "proj-1", sessionId: "terminal-session" } })));
+	});
+
 	it("starts a cloud project's task on the page, with its approval mode and without attachments", async () => {
 		h.isCloudProject = true;
 		h.launch.mockResolvedValue("cloud-sess-1");

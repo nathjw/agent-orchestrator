@@ -4440,6 +4440,65 @@ it("creates a Coder project's session only on send too, through the same create"
 });
 
 describe("useTaskLaunch on the new chat page", () => {
+	it.each([
+		["project-interface", "chat", "tui"],
+		["project-interface", "tui", "chat"],
+		["__standalone__", "chat", "tui"],
+		["__standalone__", "tui", "chat"],
+	] as const)("starts %s in %s's alternative %s with the saved OpenCode approvals", async (projectId, defaultMode, chosenMode) => {
+		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+		localStorage.setItem("ao.thin.session-defaults.box-a", JSON.stringify({ harness: "opencode-v2", model: "local/deepseek", mode: "", effort: "", approvalMode: "bypass-permissions" }));
+		try {
+			h.agentCatalog = { agents: [agentReadiness("opencode-v2", "OpenCode 2")] };
+			h.remoteGet.mockImplementation(async (path: string) => path === "/api/v1/settings"
+				? { data: { defaultSessionMode: defaultMode, chatHarnesses: ["opencode-v2"] } }
+				: path.includes("/models") ? { data: { agent: "opencode-v2", selectionMode: "catalog", refreshRecommended: false, models: [{ id: "local/deepseek", label: "DeepSeek", isDefault: true }] } }
+				: { data: { status: "ok", project: { id: projectId, config: { worker: { agent: "opencode-v2", agentConfig: { model: "local/deepseek", permissions: "bypass-permissions" } } } } } });
+			h.remotePost.mockImplementation(async (path: string) => path === "/api/v1/orchestrators/delegate"
+				? { data: { workerId: "interface-choice" } }
+				: { data: { session: { id: "interface-choice" } } });
+			const created = vi.fn();
+			render(<Wrap><TaskComposer projectId={projectId} hostId="box-a" onCreated={created} /></Wrap>);
+			const picker = await screen.findByRole("button", { name: "Session interface" });
+			await waitFor(() => expect(picker).toBeEnabled());
+			expect(picker).toHaveTextContent(defaultMode === "chat" ? "Chat UI" : "Terminal UI");
+			expect(screen.getByRole("button", { name: "Session approval" })).toHaveTextContent("Bypass permissions");
+			fireEvent.change(task(), { target: { value: "Keep this prompt while choosing the interface" } });
+			await userEvent.click(picker);
+			await userEvent.click(screen.getByRole("menuitem", { name: chosenMode === "chat" ? "Chat UI" : "Terminal UI" }));
+			expect(task()).toHaveValue("Keep this prompt while choosing the interface");
+			expect(screen.getByRole("button", { name: "Session approval" })).toHaveTextContent("Bypass permissions");
+			await userEvent.click(screen.getByRole("button", { name: "Session approval" }));
+			await userEvent.click(screen.getByRole("menuitem", { name: "Auto" }));
+			expect(screen.getByRole("button", { name: "Session approval" })).toHaveTextContent("Auto");
+			await userEvent.click(screen.getByRole("button", { name: "Session approval" }));
+			await userEvent.click(screen.getByRole("menuitem", { name: "Bypass permissions" }));
+			await waitForTaskReady();
+			fireEvent.click(startTask());
+			await waitFor(() => expect(created).toHaveBeenCalledWith("interface-choice"));
+			const path = projectId === "__standalone__" ? "/api/v1/sessions" : "/api/v1/orchestrators/delegate";
+			expect(h.remotePost).toHaveBeenCalledWith(path, expect.objectContaining({ body: expect.objectContaining({ mode: chosenMode, approvalMode: "bypass-permissions" }) }));
+			expect(h.post).not.toHaveBeenCalled();
+		} finally { vi.unstubAllEnvs(); localStorage.removeItem("ao.thin.session-defaults.box-a"); }
+	});
+
+	it("disables Chat for a Terminal-only harness without changing the saved default", async () => {
+		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+		try {
+			h.agentCatalog = { agents: [agentReadiness("opencode-v2", "OpenCode 2")] };
+			h.remoteGet.mockImplementation(async (path: string) => path === "/api/v1/settings"
+				? { data: { defaultSessionMode: "chat", chatHarnesses: [] } }
+				: { data: { status: "ok", project: { id: "terminal-only", config: { worker: { agent: "opencode-v2" } } }, models: [], selectionMode: "text", allowCustom: true } });
+			render(<Wrap><TaskComposer projectId="terminal-only" hostId="box-a" onCreated={vi.fn()} /></Wrap>);
+			const picker = await screen.findByRole("button", { name: "Session interface" });
+			await waitFor(() => expect(picker).toBeEnabled());
+			expect(picker).toHaveTextContent("Terminal UI");
+			await userEvent.click(picker);
+			expect(screen.getByRole("menuitem", { name: "Chat UI" })).toHaveAttribute("aria-disabled", "true");
+			expect(h.remotePost.mock.calls.some(([path]) => path === "/api/v1/sessions" || path === "/api/v1/orchestrators/delegate")).toBe(false);
+		} finally { vi.unstubAllEnvs(); }
+	});
+
 	it("uses thin host session defaults in the actual general-session launch payload", async () => {
 		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
 		localStorage.setItem("ao.thin.session-defaults.box-a", JSON.stringify({ harness: "opencode-v2", model: "local/deepseek", mode: "", effort: "80", approvalMode: "accept-edits" }));

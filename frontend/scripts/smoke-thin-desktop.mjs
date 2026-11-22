@@ -22,6 +22,7 @@ const terminalInputs = [];
 let terminalOpened = false;
 let showReviewerFixture = false;
 const requests = [];
+const launches = [];
 let notifications = [];
 const notificationStreams = new Set();
 const notificationAcknowledgements = [];
@@ -89,6 +90,12 @@ const server = createServer(async (req, res) => {
 	)
 		return send({ hostId: "smoke-asb", token: "aod_smoke-device", credential: "pairing-code" });
 	if (req.headers.authorization !== "Bearer aod_smoke-device") return send({ code: "BAD_PASSWORD" }, 401);
+	if ((path === "/api/v1/sessions" || path === "/api/v1/orchestrators/delegate") && req.method === "POST") {
+		const body = await readBody(req);
+		launches.push({ path, body });
+		const id = (body.mode ?? defaultInterface) === "tui" ? "smoke-terminal" : "smoke-session";
+		return send(path === "/api/v1/sessions" ? { session: { id } } : { workerId: id });
+	}
 	if (path === "/healthz") return send({ status: "ok", service: "agent-orchestrator-daemon", pid: 123 });
 	if (path === "/api/v1/projects/archived") return send({ projects: projectArchived ? [{ id: "smoke-project", name: "Smoke project", kind: "single_repo", path: "/asb/smoke-project", archivedAt: "2026-11-22T00:00:00Z" }] : [] });
 	if (path === "/api/v1/projects/smoke-project/restore" && req.method === "POST") { projectArchived = false; return send({ project: { id: "smoke-project", name: "Smoke project" } }); }
@@ -497,16 +504,40 @@ try {
 	await page.getByRole("button", { name: "Appearance", exact: true }).click();
 	await page.getByRole("button", { name: "Chat width", exact: true }).click();
 	await page.getByRole("menuitem", { name: "Normal", exact: true }).click();
+	await expect(page.getByRole("menu")).toHaveCount(0);
 	await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
 	await expect.poll(() => composerColumn.evaluate((element) => element.getBoundingClientRect().width)).toBeLessThan(defaultWidth - 100);
 	const normalWidth = await composerColumn.evaluate((element) => element.getBoundingClientRect().width);
 	await page.getByRole("button", { name: "Appearance", exact: true }).click();
 	await page.getByRole("button", { name: "Chat width", exact: true }).click();
 	await page.getByRole("menuitem", { name: "Full width", exact: true }).click();
+	await expect(page.getByRole("menu")).toHaveCount(0);
 	await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
 	await expect.poll(() => composerColumn.evaluate((element) => element.getBoundingClientRect().width)).toBeGreaterThan(normalWidth + 100);
 	await expect.poll(() => page.evaluate(() => localStorage.getItem("ao.thin.chat-width.v1"))).toBe("full");
 	await page.screenshot({ path: join(evidence, "general-session-starter.png") });
+	await expect(page.getByRole("button", { name: "Session interface", exact: true })).toHaveText("Chat UI");
+	await page.getByRole("button", { name: "Session interface", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Terminal UI", exact: true }).click();
+	await expect(page.getByRole("combobox", { name: "Message the agent" })).toContainText("Inspect this repository and propose a small change.");
+	await page.getByRole("combobox", { name: "Message the agent" }).press("Enter");
+	await expect.poll(() => launches.length).toBe(1);
+	assert.equal(launches[0].path, "/api/v1/sessions");
+	assert.equal(launches[0].body.mode, "tui");
+	assert.equal(launches[0].body.approvalMode, "bypass-permissions");
+	assert.equal(defaultInterface, "chat");
+	await expect(page).toHaveURL(/session\/smoke-terminal$/);
+	await page.getByRole("button", { name: "New session in Smoke project on ASB smoke", exact: true }).click();
+	await expect(page.getByRole("button", { name: "Session interface", exact: true })).toHaveText("Chat UI");
+	await page.getByRole("button", { name: "Session interface", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Terminal UI", exact: true }).click();
+	await page.getByRole("combobox", { name: "Message the agent" }).fill("Start a project task in Terminal");
+	await page.getByRole("combobox", { name: "Message the agent" }).press("Enter");
+	await expect.poll(() => launches.length).toBe(2);
+	assert.equal(launches[1].path, "/api/v1/orchestrators/delegate");
+	assert.equal(launches[1].body.mode, "tui");
+	assert.equal(launches[1].body.projectId, "smoke-project");
+	await expect(page).toHaveURL(/session\/smoke-terminal$/);
 	await page.getByRole("button", { name: "Project defaults", exact: true }).click();
 	await page.getByRole("button", { name: "Default session interface", exact: true }).click();
 	await page.getByRole("menuitem", { name: "Terminal UI", exact: true }).click();
@@ -515,8 +546,59 @@ try {
 	await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
 	await page.getByRole("button", { name: "New session", exact: true }).click();
 	await expect(page.getByRole("dialog")).toBeVisible();
+	await expect(page.getByRole("button", { name: "Session interface", exact: true })).toHaveText("Terminal UI");
+	await expect(page.getByRole("button", { name: "Session approval", exact: true })).toHaveText("Bypass permissions");
+	await page.screenshot({ path: join(evidence, "terminal-start-full.png") });
+	const dialogWidth = () => page.getByRole("dialog").evaluate((element) => element.getBoundingClientRect().width);
+	const maxDialogWidth = await page.locator("main").evaluate((element) => element.getBoundingClientRect().width - 2 * parseFloat(getComputedStyle(document.documentElement).fontSize));
+	await expect.poll(dialogWidth).toBeCloseTo(maxDialogWidth, 0);
+	const expectDialogInMain = async () => {
+		const bounds = await page.getByRole("dialog").evaluate((element) => {
+			const main = element.closest("main");
+			const dialog = element.getBoundingClientRect();
+			const panel = main?.getBoundingClientRect();
+			const overlay = main?.querySelector(".dialog-overlay")?.getBoundingClientRect();
+			return { dialog: { left: dialog.left, right: dialog.right }, panel: panel && { left: panel.left, right: panel.right }, overlay: overlay && { left: overlay.left, right: overlay.right } };
+		});
+		assert.ok(bounds.panel && bounds.overlay);
+		assert.ok(bounds.dialog.left > bounds.panel.left && bounds.dialog.right < bounds.panel.right);
+		assert.equal(bounds.overlay.left, bounds.panel.left);
+		assert.equal(bounds.overlay.right, bounds.panel.right);
+	};
+	await expectDialogInMain();
 	await page.keyboard.press("Escape");
 	await expect(page.getByRole("dialog")).toHaveCount(0);
+	for (const [label, rem] of [["Normal", 48], ["Wide", 64], ["Wider", 80], ["Full width", Infinity]]) {
+		await page.getByRole("button", { name: "Appearance", exact: true }).click();
+		await page.getByRole("button", { name: "Chat width", exact: true }).click();
+		await page.getByRole("menuitem", { name: label, exact: true }).click();
+		await expect(page.getByRole("menu")).toHaveCount(0);
+		await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+		await page.getByRole("button", { name: "New general session on ASB smoke", exact: true }).click();
+		await expect(page.getByRole("dialog")).toBeVisible();
+		const rootFontSize = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
+		await expect.poll(dialogWidth).toBeCloseTo(Math.min(maxDialogWidth, rem * rootFontSize), 0);
+		await expectDialogInMain();
+		await page.keyboard.press("Escape");
+		await expect(page.getByRole("dialog")).toHaveCount(0);
+	}
+	for (const [button, path] of [["New session in Smoke project on ASB smoke", "/api/v1/orchestrators/delegate"], ["New general session on ASB smoke", "/api/v1/sessions"]]) {
+		await page.getByRole("button", { name: button, exact: true }).click();
+		const dialog = page.getByRole("dialog");
+		await expect(dialog.getByRole("button", { name: "Session interface", exact: true })).toHaveText("Terminal UI");
+		await dialog.getByRole("textbox", { name: "Task", exact: true }).fill("Choose Chat for this launch");
+		await dialog.getByRole("button", { name: "Session interface", exact: true }).click();
+		await page.getByRole("menuitem", { name: "Chat UI", exact: true }).click();
+		await expect(dialog.getByRole("textbox", { name: "Task", exact: true })).toHaveValue("Choose Chat for this launch");
+		const before = launches.length;
+		await dialog.getByRole("button", { name: "Create task", exact: true }).click();
+		await expect.poll(() => launches.length).toBe(before + 1);
+		assert.equal(launches.at(-1).path, path);
+		assert.equal(launches.at(-1).body.mode, "chat");
+		assert.equal(defaultInterface, "tui");
+		await expect(dialog).toHaveCount(0);
+		await expect(page).toHaveURL(/session\/smoke-session$/);
+	}
 
 	const sidebar = page.getByRole("complementary");
 	const handle = sidebar.getByTestId("resize-handle");
@@ -650,6 +732,7 @@ try {
 	await page.getByRole("combobox", { name: "Message the agent" }).fill("Reviewer-specific follow-up");
 	await page.getByRole("combobox", { name: "Message the agent" }).press("Enter");
 	await expect.poll(() => requests.some(([method, path]) => method === "POST" && path === "/api/v1/reviews/smoke-review/conversation/messages")).toBe(true);
+	terminalOpened = false;
 	await page.getByRole("complementary").getByRole("button", { name: "Smoke terminal", exact: true }).click();
 	await expect.poll(() => terminalOpened, { timeout: 30000 }).toBe(true);
 	const terminalInput = page.locator(".xterm-helper-textarea");
@@ -758,6 +841,9 @@ try {
 			harnessVisibility: true,
 			thinking: true,
 			terminalDefaults: true,
+			launchInterfaceOverrides: true,
+			terminalStartWidths: true,
+			launchApprovals: true,
 			state,
 			evidence,
 			requestCount: requests.length,

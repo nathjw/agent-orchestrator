@@ -72,6 +72,7 @@ import { CODER_PROVIDER, projectSandboxProvider } from "../lib/cloud-offering";
 import { type EffortAvailability } from "./settings/EffortPicker";
 import { COMPOSER_MENU_WIDTH, TaskEffortPicker, TaskModelPicker } from "./TaskModelControls";
 import { useModelTuning } from "./settings/ModelTuningControls";
+import { SessionApprovalPicker, SessionInterfacePicker } from "../../thin-client/renderer/SessionInterfacePicker";
 import {
 	readTaskComposerPreferences,
 	rememberTaskComposerPreference,
@@ -199,6 +200,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const [effortTouched, setEffortTouched] = useState(false);
 	// Only a permission the user picks is sent; otherwise the project's own applies.
 	const [approvalMode, setApprovalMode] = useState<ApprovalMode>();
+	const [interfaceOverride, setInterfaceOverride] = useState<"chat" | "tui">();
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [error, setError] = useState<string | undefined>();
 	const [status, setStatus] = useState<string | undefined>();
@@ -208,6 +210,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	useEffect(() => setAccountPicks({}), [hostId]);
 	const [branchDraft, setBranchDraft] = useState("");
 	useEffect(() => {
+		setInterfaceOverride(undefined);
 		setBranchOverride("");
 		setBranchDraft("");
 		setErrorAction(undefined);
@@ -921,11 +924,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// A cloud project's Chat-capable harnesses come from the control plane, as a
 	// local project's come from the daemon.
 	const chatHarnesses = isCloudProject ? cloudOffering.chatHarnesses : settings?.chatHarnesses;
+	const preferredInterface = interfaceOverride ?? settings?.defaultSessionMode;
+	const chatAvailable = isChatOnlyAgent(selectedAgent) || (chatHarnesses ?? []).includes(selectedAgent);
 	const requiresTuiFallback =
 		selectedAgent !== "" &&
-		settings?.defaultSessionMode === "chat" &&
+		preferredInterface === "chat" &&
 		!(chatHarnesses ?? []).includes(selectedAgent);
-	const usesChatPermissions = !isCloudProject && !requiresTuiFallback && settings?.defaultSessionMode === "chat";
+	const usesChatPermissions = !isCloudProject && !requiresTuiFallback && preferredInterface === "chat";
 	const permissionDiscovery = useChatPermissionModesQuery(hostId, usesChatPermissions ? selectedAgent : undefined);
 	const chatPermissionModes = permissionDiscovery.data?.get(selectedAgent);
 	const projectPermissions = projectConfig?.worker?.agentConfig?.permissions ?? projectConfig?.agentConfig?.permissions;
@@ -1175,7 +1180,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					effort: requestedEffort,
 					// The local daemon applies the default session mode itself; the control
 					// plane has none, so a cloud task carries it.
-					mode: interfaceMode ?? (isCloudProject ? settings?.defaultSessionMode : undefined),
+					mode: interfaceMode ?? (import.meta.env.VITE_AO_THIN_CLIENT === "1" ? submitMode : undefined) ?? (isCloudProject ? settings?.defaultSessionMode : undefined),
 					approvalMode: requestedApproval ?? launchApproval,
 					accountId,
 				}),
@@ -1233,7 +1238,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			setFallbackAction(
 				canBypassApprovals
 					? "bypass-permissions"
-					: !isChatOnlyAgent(selectedAgent) && interfaceMode !== "tui" &&
+					: !isChatOnlyAgent(selectedAgent) && (replay?.mode ?? interfaceMode ?? interfaceOverride) !== "tui" &&
 							err instanceof TaskCreateError &&
 							Boolean(err.code && CHAT_PREFLIGHT_CODES.has(err.code))
 						? "tui"
@@ -1281,10 +1286,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 		}
 	};
 	// The interface a plain submit asks for; a TUI-only agent cannot open Chat.
-	const submitMode: TaskLaunchOptions["interfaceMode"] = isChatOnlyAgent(selectedAgent) ? "chat" : requiresTuiFallback ? "tui" : undefined;
+	const submitMode: TaskLaunchOptions["interfaceMode"] = isChatOnlyAgent(selectedAgent) ? "chat" : requiresTuiFallback ? "tui" : interfaceOverride;
 	const launchFallback = (brief: string, clientRequestId?: string, files?: FileAttachmentPayload[]) =>
 		fallbackAction === "bypass-permissions"
-			? launch(brief, { interfaceMode: isChatOnlyAgent(selectedAgent) ? "chat" : undefined, approvalMode: "bypass-permissions", clientRequestId, attachments: files })
+			? launch(brief, { interfaceMode: submitMode, approvalMode: "bypass-permissions", clientRequestId, attachments: files })
 			: launch(brief, { interfaceMode: "tui", clientRequestId, attachments: files });
 
 	const changeAgent = (value: string) => {
@@ -1398,6 +1403,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 		} : undefined,
 		// The interface a plain send starts in, including the Settings default.
 		effectiveInterface: (submitMode ?? settings?.defaultSessionMode ?? "tui") as "chat" | "tui",
+		interfaceControl: import.meta.env.VITE_AO_THIN_CLIENT === "1" ? {
+			value: (submitMode ?? settings?.defaultSessionMode ?? "tui") as "chat" | "tui",
+			onChange: setInterfaceOverride,
+			chatAvailable,
+			terminalAvailable: !isChatOnlyAgent(selectedAgent),
+			disabled: isSubmitting || !hostConnected || !selectedAgent || !settings,
+		} : undefined,
 		refreshModels: refreshSelectedModels,
 		preparedSessionId,
 		submitMode,
@@ -1405,7 +1417,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		isCoderCloudProject,
 		canSubmit,
 		isSubmitting,
-		isDirty: modelTouched || effortTouched || attachments.length > 0,
+		isDirty: modelTouched || effortTouched || interfaceOverride !== undefined || attachments.length > 0,
 		error,
 		status,
 		errorAction: errorAction === "install-agent" ? {
@@ -1582,6 +1594,16 @@ export function TaskComposer({
 	const settle = (created: Promise<string>) => void created.then(onCreated, () => undefined);
 
 	return (
+		<>
+		{task.interfaceControl ? <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+			<SessionInterfacePicker {...task.interfaceControl} />
+			<SessionApprovalPicker
+				value={task.turnSettings.approvalMode ?? "default"}
+				modes={task.approvalModes}
+				disabled={task.interfaceControl.disabled || !task.canSubmit}
+				onChange={(approvalMode) => task.chooseTurnSettings({ ...task.turnSettings, approvalMode })}
+			/>
+		</div> : null}
 		<TaskComposerView
 			autoFocusPrompt={autoFocusTitle}
 			canSubmit={task.canSubmit}
@@ -1616,6 +1638,7 @@ export function TaskComposer({
 			renderModelControl={task.renderModelControl}
 			showEffort={task.showEffort}
 		/>
+		</>
 	);
 }
 

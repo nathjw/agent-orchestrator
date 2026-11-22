@@ -37,6 +37,7 @@ import type { AccountChoice } from "./chat/AgentSwitchPicker";
 import { Button } from "./ui/button";
 import { cn } from "../lib/utils";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
+import { SessionInterfacePicker } from "../../thin-client/renderer/SessionInterfacePicker";
 
 /**
  * New task as a chat that has no session yet. The first send creates the
@@ -480,6 +481,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 				composerTray={
 					<>
 						<NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />
+						{task.interfaceControl ? <SessionInterfacePicker {...task.interfaceControl} disabled={frozen || task.interfaceControl.disabled} /> : null}
 						{hostId ? null : <MobileConnected />}
 					</>
 				}
