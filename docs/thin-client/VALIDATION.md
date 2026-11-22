@@ -452,14 +452,16 @@ fix: `6d2cfb6506`.
   `private-update-backups/session-workflows-20261122T033516Z`. All four baseline
   projects, 21 baseline session IDs and exact host identity were retained. The
   original state root is now `0700`; original pairings were not changed.
-- Cleanup used SSH-authenticated access to the primary loopback API, so no diagnostic device token
-  or additional forwarding tunnel was created in this goal. The disposable
+- Cleanup used SSH-authenticated access to the primary loopback API; no
+  diagnostic device token was created. The disposable
   project was archived through the normal API and its test session stopped;
   retained history accounts for the additional archived session. During cleanup
   ASB reported its workspace VM stopped. It was started again and the existing
   private bundle resumed with `asb harness ... --no-tunnel`; healthy APIs,
   baseline retention and readable Codex accounts were rechecked. The temporary
-  original repository was already absent after the VM restart. No user project
+  original repository was already absent after the VM restart. The old desktop
+  SSH forward no longer answered, so the standard `asb harness orchestrator
+  agent-sandbox` command restored that connection on localhost:3011. No user project
   or source repository was removed.
 - No additional sibling-repository changes were needed in this goal. Both ASB
   checkouts remain clean. Platform/remote-CI/Docker qualifications in the previous
