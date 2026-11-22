@@ -183,10 +183,10 @@ const server = createServer(async (req, res) => {
 			harness: "codex",
 			mode: "chat",
 			controller: "ready",
-			latestSequence: 1,
+			latestSequence: 2,
 			activeBranchId: "root",
-			messages: [{ id: "smoke-message", role: "assistant", text: "Remote smoke reply", sequence: 1 }],
-			activities: [],
+			messages: [{ id: "smoke-message", role: "assistant", text: "Remote smoke reply", sequence: 2 }],
+			activities: [{ id: "smoke-thought", activityKind: "reasoning", status: "completed", sequence: 1, revision: 0, summary: "Reasoning", detail: {text:"Remote model thinking trace"}, createdAt: "2026-11-22T00:00:00Z" }],
 		});
 	if (path.endsWith("/conversation/messages")) return send({ state: "accepted", turnId: "smoke-turn" }, 202);
 	if (path === "/api/v1/settings")
@@ -379,6 +379,10 @@ try {
 		page.getByRole("complementary").getByRole("button", { name: "Smoke agent", exact: true }),
 	).toHaveAttribute("aria-current", "page");
 	await expect(page.getByText("Remote smoke reply", { exact: true })).toBeVisible({ timeout: 30000 });
+	await expect(page.getByText("Remote model thinking trace", { exact: true })).not.toBeVisible();
+	await page.getByText("Thought", { exact: true }).click();
+	await expect(page.getByText("Remote model thinking trace", { exact: true })).toBeVisible();
+	await page.screenshot({ path: join(evidence, "thinking.png") });
 	const composer = page.getByRole("combobox", { name: "Message the agent" });
 	await composer.fill("Remote-only smoke message");
 	await composer.press("Enter");
@@ -438,6 +442,7 @@ try {
 			projectSettings: true,
 			projectDefaults: true,
 			harnessVisibility: true,
+			thinking: true,
 			terminalDefaults: true,
 			state,
 			evidence,

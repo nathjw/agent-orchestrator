@@ -2641,7 +2641,7 @@ function Patch({ patch, truncated }: { patch: string; truncated?: boolean }) {
 /**
  * The model's own account of what it is doing.
  *
- * Rendered as prose on a rail rather than as a collapsed row, because a reader only
+ * The ordinary desktop renders prose on a rail, because a reader only
  * ever sees this after deliberately turning reasoning on — hiding it again behind a
  * second click would make the toggle do nothing. It is markdown: the provider writes
  * bolded section headers into its summaries, and showing those as literal asterisks
@@ -2651,11 +2651,28 @@ function Patch({ patch, truncated }: { patch: string; truncated?: boolean }) {
  * rows arrived blank even when the provider was sending; it now lands in `text`
  * while the model works and is replaced by the provider's settled summary when the
  * item completes, so one field is read either way.
+ * The thin client folds completed thoughts and opens streaming text by default.
  */
 function ReasoningBlock({ activity }: { activity: ConversationActivity }) {
 	const text = activity.detail?.text ?? activity.detail?.reason ?? "";
 	if (!text) return null;
 	const streaming = activity.status === "running";
+	if (import.meta.env.VITE_AO_THIN_CLIENT === "1") {
+		return (
+			<details open={streaming || undefined} className="group/thinking border-l-2 border-border-strong py-0.5 pl-3">
+				<summary className="flex cursor-pointer list-none items-center gap-2 text-caption text-muted-foreground [&::-webkit-details-marker]:hidden">
+					<Brain aria-hidden="true" className="size-3.5 shrink-0" />
+					<span>{streaming ? "Thinking" : "Thought"}</span>
+					{streaming && <Loader2 aria-label="still thinking" className="size-3 animate-spin" />}
+					<ChevronDown aria-hidden="true" className="size-3 transition-transform group-open/thinking:rotate-180" />
+				</summary>
+				<div className="min-w-0 pt-2">
+					<ChatMarkdown text={text} streaming={streaming} muted />
+					{activity.detail?.textTruncated && <p className="mt-1 text-micro text-muted-foreground/70">This thinking text is longer than Orchestrator stores, so it stops early.</p>}
+				</div>
+			</details>
+		);
+	}
 
 	return (
 		<div className="flex gap-2.5 border-l-2 border-border-strong py-0.5 pl-3">

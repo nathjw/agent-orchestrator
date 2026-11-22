@@ -2780,8 +2780,8 @@ function runsOf(items: ConversationItem[]): TimelineRun[] {
  *     recorded by an older build whose usage rows are still on disk. Rendering one
  *     row per report is what buried the actual conversation; it lives in the
  *     header meter instead.
- *   - reasoning. Providers can emit one per tool call and they usually carry no
- *     readable body, so they are internal signal rather than conversation chrome.
+ *   - reasoning in the ordinary desktop. The thin build retains provider-supplied
+ *     text for its thinking disclosure, while empty reasoning stays hidden.
  *     A subagent launch is the exception: ACP files Claude's `Agent` tool as
  *     reasoning, and it is the row the child's steps hang from.
  *
@@ -2811,7 +2811,9 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 		if (item.activityKind === "usage") return false;
 		if (item.activityKind === "plan" && item.turnId && plannedTurns.has(item.turnId)) return false;
 		if (item.activityKind === "plan" && item.detail?.superseded) return false;
-		if (item.activityKind === "reasoning" && !isSubagentLaunch(item)) return false;
+		if (item.activityKind === "reasoning"
+			&& (import.meta.env.VITE_AO_THIN_CLIENT !== "1" || !(item.detail?.text || item.detail?.reason))
+			&& !isSubagentLaunch(item)) return false;
 		// The page an html_render call shows is its own row right after it.
 		if (isShownAORender(item)) return false;
 		// Reading Orchestrator's own guides or `ao --help` is how the agent learns the
