@@ -33,6 +33,41 @@ func fakeBinary(t *testing.T, version string) string {
 	return binary
 }
 
+func TestTerminalEffortUsesNativeModelVariant(t *testing.T) {
+	for _, effort := range []string{"tiny", "80", ""} {
+		t.Run(effort, func(t *testing.T) {
+			binary := fakeBinary(t, "2.0.0")
+			cmd, err := command(context.Background(), binary, ports.LaunchConfig{
+				Config: ports.AgentConfig{Model: "local/deepseek", Effort: effort}, SessionID: "effort-test",
+			}, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "local/deepseek"
+			if effort != "" {
+				want += "#" + effort
+			}
+			var config struct {
+				Agents map[string]struct{ Model string }
+			}
+			for _, arg := range cmd {
+				if content, ok := strings.CutPrefix(arg, "OPENCODE_CONFIG_CONTENT="); ok {
+					if err := json.Unmarshal([]byte(content), &config); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if config.Agents["ao-effort-test"].Model != want {
+				t.Fatalf("model = %+v, want %s", config, want)
+			}
+		})
+	}
+	_, err := command(context.Background(), "opencode", ports.LaunchConfig{Config: ports.AgentConfig{Effort: "80"}}, "")
+	if err == nil {
+		t.Fatal("effort without a model must not be silently lost")
+	}
+}
+
 func TestLaunchAndRestoreV2ArgumentsAndOverlay(t *testing.T) {
 	for _, restore := range []bool{false, true} {
 		for _, tc := range []struct {

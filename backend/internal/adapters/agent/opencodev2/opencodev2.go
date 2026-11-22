@@ -46,9 +46,9 @@ func (p *Plugin) ResolveBinary(ctx context.Context) (string, error) {
 	return opencode.ResolveBinaryForMajor(ctx, 2)
 }
 
-// GetConfigSpec returns the model override spec.
+// GetConfigSpec returns the model and native variant overrides.
 func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
-	return agentbase.ModelConfigSpec(ctx, "Model override for the OpenCode 2 session agent.")
+	return agentbase.ModelEffortConfigSpec(ctx, "Model override for the OpenCode 2 session agent.", "Reasoning variant published by the selected OpenCode 2 model.")
 }
 
 // GetLaunchCommand builds the OpenCode 2 launch argv.
@@ -89,7 +89,17 @@ func command(ctx context.Context, binary string, cfg ports.LaunchConfig, nativeI
 		}
 		prompt = string(data)
 	}
-	content, err := prepareConfigContent(os.Getenv("OPENCODE_CONFIG_CONTENT"), cfg.SessionID, prompt, cfg.Config.Model, cfg.Permissions)
+	model := strings.TrimSpace(cfg.Config.Model)
+	if effort := strings.TrimSpace(cfg.Config.Effort); effort != "" {
+		if model == "" {
+			return nil, fmt.Errorf("opencode-v2: an effort override requires a selected model")
+		}
+		// Native v2 model references select variants with #variant. ACP Chat
+		// instead sets its model and effort config options separately.
+		model, _, _ = strings.Cut(model, "#")
+		model += "#" + effort
+	}
+	content, err := prepareConfigContent(os.Getenv("OPENCODE_CONFIG_CONTENT"), cfg.SessionID, prompt, model, cfg.Permissions)
 	if err != nil {
 		return nil, err
 	}

@@ -637,6 +637,35 @@ func TestResolveGrokEffortIsAvailableOnlyInChat(t *testing.T) {
 	}
 }
 
+func TestResolveOpenCodeV2EffortUsesPublishedModelVariants(t *testing.T) {
+	m := &Manager{modelCatalog: tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
+		{ID: "local/deepseek", IsDefault: true, Efforts: []string{"tiny", "80"}},
+	}}}}
+	for _, mode := range []domain.SessionMode{domain.SessionModeChat, domain.SessionModeTUI} {
+		for _, effort := range []string{"tiny", "80", "high", ""} {
+			t.Run(string(mode)+"/"+effort, func(t *testing.T) {
+				resolved, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+					Harness: domain.HarnessOpenCodeV2, Kind: domain.KindWorker, RequestedMode: mode,
+					AgentConfig: ports.AgentConfig{Model: "local/deepseek", Effort: effort}, EffortOverride: true,
+				}, domain.ProjectConfig{})
+				if effort == "high" {
+					if !errors.Is(err, ports.ErrUnsupportedEffort) {
+						t.Fatalf("unsupported variant: %v", err)
+					}
+				} else if err != nil || resolved.Effort != effort {
+					t.Fatalf("published variant = %#v, %v", resolved, err)
+				}
+			})
+		}
+	}
+	resolved, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+		Harness: domain.HarnessOpenCodeV2, Kind: domain.KindWorker,
+	}, domain.ProjectConfig{Worker: domain.RoleOverride{AgentConfig: domain.AgentConfig{Effort: "80"}}})
+	if err != nil || resolved.Model != "local/deepseek" || resolved.Effort != "80" {
+		t.Fatalf("inherited variant with default model = %#v, %v", resolved, err)
+	}
+}
+
 func TestResolveAgentConfigRejectsExplicitEffortForUnsupportedHarness(t *testing.T) {
 	m := &Manager{modelCatalog: tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
 		{ID: "gemini-2.5-pro", IsDefault: true, Efforts: []string{"low", "high"}},

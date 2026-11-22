@@ -4,6 +4,46 @@ Status: implementation in progress, authorized 2026-11-22. This extends the
 original desktop-only scope: the desktop remains remote-only, while ASB may run
 our narrowly patched backend. Existing host data and authentication stay intact.
 
+## Quick commands
+
+From this repository on the desktop, build the latest committed private main:
+
+```bash
+./build-asb-daemon.sh --sandbox agent-sandbox
+```
+
+The last output line is the absolute bundle path under
+`~/.ao/fork-builds/artifacts`. Build requires Python 3.12+, Git, Go (the version
+in `backend/go.mod` can be downloaded automatically), the updated ASB CLI and
+SSH access to that sandbox. It reuses that host's compatible ACP/tmux resources;
+it does not build Electron. It builds committed source, excluding uncommitted
+changes. Add `--ref HEAD` to build your current local commit instead of fetching
+private `origin/main`.
+
+Deploy a bundle already built locally:
+
+```bash
+./deploy-asb-daemon.sh --sandbox agent-sandbox --bundle /absolute/path/to/bundle.tar.gz
+```
+
+Or build and deploy private main in one command:
+
+```bash
+./deploy-asb-daemon.sh --sandbox agent-sandbox
+```
+
+Add `--no-tunnel` when keeping an existing SSH forward. Deployment restarts the
+AO service, checks readiness and its actual executable, and preserves its data
+directory, identity and pairings. The printed pairing code is a credential.
+Ordinary `asb harness orchestrator agent-sandbox` reuses the installed private
+bundle; it does not build or fetch a new daemon. The equivalent direct upload is
+`asb harness orchestrator agent-sandbox --bundle /absolute/path/to/bundle.tar.gz`.
+
+`asb harness orchestrator agent-sandbox --rollback` selects the retained previous
+release only when the recorded storage compatibility markers match. It does
+not undo database migrations. Before a future schema-changing update, take a
+consistent backup and plan its restore separately.
+
 ## Ownership and workflow
 
 - This repository owns daemon changes, tests, a host-bundle builder and a deploy
@@ -20,7 +60,7 @@ our narrowly patched backend. Existing host data and authentication stay intact.
   Current ASB restarts the service on invocation; do not claim reconnects are
   restart-free without a separate tested lifecycle change.
 
-Proposed commands (available only once implemented):
+Additional explicit-ref and direct-ASB forms:
 
 ```bash
 ./deploy-asb-daemon.sh --sandbox agent-sandbox --ref origin/main
@@ -99,6 +139,14 @@ route. Preserve fallback model discovery for older supported harness versions.
 5. Only after that works, add thinking display to the existing chat UI and verify
    the full path from harness events through persistence/API to rendering. Keep
    original upstream presentation where available and avoid a parallel transcript.
+6. After those features work, audit and ablate unnecessary daemon capabilities
+   in the private build: embedded Unreal Agent, telemetry/error reporting,
+   upstream update checks, Cloud/account integrations and other phone-home paths.
+   Preserve remote authentication/pairing, upstream API boundaries, agent execution
+   on ASB and the configured local inference/provider connections. Prefer a small,
+   explicit private build profile and centralized registration/startup seams to
+   deleting upstream implementations. Verify actual outbound behavior and record
+   remaining authority and exclusions.
 
 Do not claim binary rollback guarantees, session survival or inference behavior
 until verified. Record implementation commit references and merge notes here and
