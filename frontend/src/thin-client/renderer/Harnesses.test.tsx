@@ -83,19 +83,13 @@ it("defaults to installed external harnesses, retaining ones that need login", a
 	expect(row("unreal-agent")).toBeNull();
 });
 
-it("reveals the full catalogue with Unreal neutral and last, and remembers the opt-in", async () => {
+it("reveals uninstalled harnesses while excluding Unreal, and remembers the opt-in", async () => {
 	const view = setup();
 	await waitFor(() => expect(row("codex")).toBeInTheDocument());
 	await userEvent.click(screen.getByRole("checkbox", { name: "Show all harnesses" }));
 	expect(row("aider")).toBeInTheDocument();
 	expect(row("cursor")).toBeInTheDocument();
-	const unreal = row("unreal-agent")!;
-	expect(unreal).toHaveAccessibleDescription("Built into host");
-	expect(within(unreal).getByText("Built into host", { selector: "span:not(.sr-only)" })).toBeVisible();
-	expect(unreal.querySelector(".bg-error")).toBeNull();
-	expect(
-		document.querySelectorAll("button[data-agent]").item(document.querySelectorAll("button[data-agent]").length - 1),
-	).toBe(unreal);
+	expect(row("unreal-agent")).toBeNull();
 	view.unmount();
 	setup();
 	expect(screen.getByRole("checkbox", { name: "Show all harnesses" })).toBeChecked();

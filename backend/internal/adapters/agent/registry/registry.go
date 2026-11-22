@@ -46,7 +46,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/primeagent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/qwen"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/stakpak"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/unrealagent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/vibe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -57,7 +56,7 @@ import (
 // constructor here (and a domain.AgentHarness constant) — the one edit the
 // daemon picks up.
 func Constructors() []adapters.Adapter {
-	return []adapters.Adapter{
+	agents := []adapters.Adapter{
 		claudecode.New(),
 		codex.New(),
 		opencode.New(),
@@ -92,14 +91,16 @@ func Constructors() []adapters.Adapter {
 		fx.New(),
 		commandcode.New(),
 		hermes.New(),
-		unrealagent.New(),
+	}
+	agents = append(agents, embeddedAgents()...)
+	return append(agents,
 		mimocode.New(),
 		minimaxcode.New(),
 		memcode.New(),
 		deepseekharness.New(),
 		dockeragent.New(),
 		stakpak.New(),
-	}
+	)
 }
 
 // Build returns a registry populated with the shipped agent adapters, keyed by

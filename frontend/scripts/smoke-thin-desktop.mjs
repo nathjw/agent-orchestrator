@@ -405,10 +405,7 @@ try {
 	await page.screenshot({ path: join(evidence, "harnesses-installed.png") });
 	await allHarnesses.check();
 	await expect(page.locator('button[data-agent="aider"]')).toBeVisible();
-	const unreal = page.locator('button[data-agent="unreal-agent"]');
-	await expect(unreal).toHaveAccessibleDescription("Built into host");
-	await unreal.scrollIntoViewIfNeeded();
-	await expect(unreal.locator(".bg-error")).toHaveCount(0);
+	await expect(page.locator('button[data-agent="unreal-agent"]')).toHaveCount(0);
 	await page.screenshot({ path: join(evidence, "harnesses-all.png") });
 	await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
 	await page.getByRole("button", { name: "Harnesses", exact: true }).click();

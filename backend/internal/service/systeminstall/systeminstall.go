@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -696,6 +697,9 @@ func installMethodLabel(method string) string {
 // the same target). target must be one of the fixed known values; anything else
 // is a caller bug and returns an error the controller turns into a 400.
 func (s *Service) Start(ctx context.Context, target Target) (Job, error) {
+	if localprofile.Enabled && (target == TargetCloudflared || target == TargetCuaDriver) {
+		return Job{}, fmt.Errorf("%w: %s is excluded from the local daemon", ErrInstallMethod, target)
+	}
 	if err := ctx.Err(); err != nil {
 		return Job{}, err
 	}
@@ -778,6 +782,9 @@ func (s *Service) StartAgent(ctx context.Context, target Target, method string) 
 // An update runs alongside live sessions, which restart on the new release
 // once idle; see gateRunningSessions.
 func (s *Service) StartAgentOperation(ctx context.Context, target Target, method string, operation AgentOperation, expected string) (Job, error) {
+	if localprofile.Enabled && target == Target("unreal-agent") {
+		return Job{}, fmt.Errorf("%w: Unreal Agent is excluded from the local daemon", ErrInstallMethod)
+	}
 	if err := ctx.Err(); err != nil {
 		return Job{}, err
 	}

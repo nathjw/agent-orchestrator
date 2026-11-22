@@ -53,6 +53,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecyclelog"
+	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/notify"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
@@ -165,6 +166,7 @@ func Run(buildVersion string) (retErr error) {
 	if err != nil {
 		return err
 	}
+	applyLocalProfile(&cfg)
 	cfg.Telemetry.AppVersion = telemetryAppVersion(cfg.Telemetry.AppVersion, buildVersion)
 	// Children inherit os.Environ(); the export settings stay in cfg only.
 	config.ScrubTelemetryEnv()
@@ -213,7 +215,7 @@ func Run(buildVersion string) (retErr error) {
 
 	log, openLogFile := newDaemonLogger()
 	var browserRuntimeToken string
-	if os.Getenv(browserruntime.RuntimeTokenStdinEnv) == "1" {
+	if !localprofile.Enabled && os.Getenv(browserruntime.RuntimeTokenStdinEnv) == "1" {
 		browserRuntimeToken, err = browserruntime.ReadRuntimeToken(os.Stdin)
 		if err != nil {
 			return err
@@ -900,12 +902,16 @@ func Run(buildVersion string) (retErr error) {
 	computerUse := computeruse.New(cuaDriver, cfg.DataDir)
 	// Computer-use calls run only while "Let agents use this computer" is on,
 	// and it turns on only with Cua Driver installed.
-	computerUse.SetEnabled(settingsSvc.ComputerUseEnabled)
+	computerUseEnabled := settingsSvc.ComputerUseEnabled
+	if localprofile.Enabled {
+		computerUseEnabled = func(context.Context) bool { return false }
+	}
+	computerUse.SetEnabled(computerUseEnabled)
 	settingsSvc.SetCuaDriverInstalled(computerUse.Installed)
 	systemInstall.SetTelemetry(telemetrySink)
 	sessMgr.SetVersionTelemetry(telemetrySink)
 	// "Let agents use this computer" gives new chat sessions the computer-use tools.
-	sessMgr.SetComputerUseEnabled(settingsSvc.ComputerUseEnabled)
+	sessMgr.SetComputerUseEnabled(computerUseEnabled)
 	sessMgr.SetVersionRefreshPolicy(func() sessionmanager.VersionRefreshPolicy {
 		return versionRefreshPolicy(ctx, cfg, settingsSvc)
 	})
@@ -988,21 +994,23 @@ func Run(buildVersion string) (retErr error) {
 		usagePipeline  *usagepipeline.Pipeline
 		usagePricing   *usagePricingRuntime
 	)
-	if pricingRuntime, pricingErr := newUsagePricingRuntime(usagePricingRuntimeConfig{
-		DataDir: cfg.DataDir,
-		Store:   store,
-		Logger:  log,
-	}); pricingErr != nil {
-		log.Warn("usage pricing disabled", "err", pricingErr)
-	} else {
-		usagePricing = pricingRuntime
-		if pricingErr := pricingRuntime.Start(ctx); pricingErr != nil {
-			log.Warn("usage pricing startup failed; continuing without catalog enrichment", "err", pricingErr)
+	if !localprofile.Enabled {
+		if pricingRuntime, pricingErr := newUsagePricingRuntime(usagePricingRuntimeConfig{
+			DataDir: cfg.DataDir,
+			Store:   store,
+			Logger:  log,
+		}); pricingErr != nil {
+			log.Warn("usage pricing disabled", "err", pricingErr)
+		} else {
+			usagePricing = pricingRuntime
+			if pricingErr := pricingRuntime.Start(ctx); pricingErr != nil {
+				log.Warn("usage pricing startup failed; continuing without catalog enrichment", "err", pricingErr)
+			}
+			defer func() {
+				stop()
+				usagePricing.Wait()
+			}()
 		}
-		defer func() {
-			stop()
-			usagePricing.Wait()
-		}()
 	}
 	if roots, rootsErr := usagesvc.DefaultSourceRoots(ctx, cfg.DataDir); rootsErr != nil {
 		log.Warn("usage collection disabled", "err", rootsErr)
@@ -1195,6 +1203,9 @@ func Run(buildVersion string) (retErr error) {
 	// as before fixed addresses.
 	bs.ConnectorInstalling = systemInstall.CloudflaredInstalling
 	bs.ResolveTunnel = func() controllers.TunnelController {
+		if localprofile.Enabled {
+			return nil
+		}
 		res := mobilebridge.ResolveCloudflared(mobilebridge.LocalCloudflaredLookup(cfg.DataDir, systeminstall.PinnedCloudflared))
 		if res.NeedsInstall {
 			if st, err := mobilebridge.Load(bs.ConfigPath); err == nil && st.AccountTokenHash != "" {
@@ -1209,6 +1220,9 @@ func Run(buildVersion string) (retErr error) {
 	// needs a connector, such as restoring an enabled bridge, wait for this
 	// lookup rather than racing it.
 	bs.ResolveTunnelInBackground(func() controllers.TunnelController {
+		if localprofile.Enabled {
+			return nil
+		}
 		res := mobilebridge.ResolveCloudflared(mobilebridge.LocalCloudflaredLookup(cfg.DataDir, systeminstall.PinnedCloudflared))
 		if res.NeedsInstall {
 			// Not fatal: the LAN and Tailscale endpoints still work, and Connect
@@ -1223,7 +1237,7 @@ func Run(buildVersion string) (retErr error) {
 	bs.HostID = hostIdentity.HostID
 	// Pushes include the authoritative host identity so a phone can reject
 	// same-numbered sessions on another machine. No identity means no push.
-	if pushDevices != nil && hostIdentity.HostID != "" {
+	if !localprofile.Enabled && pushDevices != nil && hostIdentity.HostID != "" {
 		dispatcher := push.NewDispatcher(notificationHub, pushDevices, push.NewExpoClient(os.Getenv("EXPO_ACCESS_TOKEN")), hostIdentity.HostID, log)
 		go func() {
 			defer sentryobs.RecoverBackground()
@@ -1344,41 +1358,44 @@ func Run(buildVersion string) (retErr error) {
 	browserLive.SetLoopbackBaseURL("http://" + srv.Addr().String())
 	previewDone := preview.NewPoller(store, sessionSvc, "http://"+srv.Addr().String(), preview.PollerConfig{Logger: log}).Start(ctx)
 	_ = os.Unsetenv(browserruntime.RuntimeAddressEnv)
-	if ln, addr, err := browserruntime.Listen(cfg.RunFilePath); err != nil {
-		log.Warn("browser runtime: listener unavailable; agent browser control disabled", "err", err)
-	} else {
-		if err := os.Setenv(browserruntime.RuntimeAddressEnv, addr); err != nil {
-			_ = ln.Close()
-			return fmt.Errorf("publish browser runtime address: %w", err)
-		}
-		log.Info("browser runtime: listening", "addr", addr)
-		go func() {
-			defer sentryobs.RecoverBackground()
-			if err := browserBroker.Serve(ctx, ln); err != nil {
-				log.Warn("browser runtime: serve stopped with error", "err", err)
-			}
-		}()
-	}
-	if chrome != nil {
-		if err := chrome.serve(ctx, cfg.RunFilePath); err != nil {
-			log.Warn("browser chrome: listener unavailable; Chrome mode disabled", "err", err)
-		}
-	}
 	_ = os.Unsetenv(browserstream.RuntimeAddressEnv)
-	if ln, addr, err := browserstream.Listen(cfg.RunFilePath); err != nil {
-		log.Warn("browser stream: listener unavailable; mobile live browser disabled", "err", err)
-	} else {
-		if err := os.Setenv(browserstream.RuntimeAddressEnv, addr); err != nil {
-			_ = ln.Close()
-			return fmt.Errorf("publish browser stream address: %w", err)
-		}
-		log.Info("browser stream: listening", "addr", addr)
-		go func() {
-			defer sentryobs.RecoverBackground()
-			if err := browserStreamBroker.Serve(ctx, ln); err != nil {
-				log.Warn("browser stream: serve stopped with error", "err", err)
+	if !localprofile.Enabled {
+		if ln, addr, err := browserruntime.Listen(cfg.RunFilePath); err != nil {
+			log.Warn("browser runtime: listener unavailable; agent browser control disabled", "err", err)
+		} else {
+			if err := os.Setenv(browserruntime.RuntimeAddressEnv, addr); err != nil {
+				_ = ln.Close()
+				return fmt.Errorf("publish browser runtime address: %w", err)
 			}
-		}()
+			log.Info("browser runtime: listening", "addr", addr)
+			go func() {
+				defer sentryobs.RecoverBackground()
+				if err := browserBroker.Serve(ctx, ln); err != nil {
+					log.Warn("browser runtime: serve stopped with error", "err", err)
+				}
+			}()
+		}
+		if chrome != nil {
+			if err := chrome.serve(ctx, cfg.RunFilePath); err != nil {
+				log.Warn("browser chrome: listener unavailable; Chrome mode disabled", "err", err)
+			}
+		}
+		_ = os.Unsetenv(browserstream.RuntimeAddressEnv)
+		if ln, addr, err := browserstream.Listen(cfg.RunFilePath); err != nil {
+			log.Warn("browser stream: listener unavailable; mobile live browser disabled", "err", err)
+		} else {
+			if err := os.Setenv(browserstream.RuntimeAddressEnv, addr); err != nil {
+				_ = ln.Close()
+				return fmt.Errorf("publish browser stream address: %w", err)
+			}
+			log.Info("browser stream: listening", "addr", addr)
+			go func() {
+				defer sentryobs.RecoverBackground()
+				if err := browserStreamBroker.Serve(ctx, ln); err != nil {
+					log.Warn("browser stream: serve stopped with error", "err", err)
+				}
+			}()
+		}
 	}
 	var usageDone <-chan struct{}
 

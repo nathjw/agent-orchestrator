@@ -2,7 +2,6 @@ import { useState, type ComponentProps } from "react";
 import { LocalHarnessContent } from "../../renderer/components/settings/harness/LocalHarnessContent";
 
 const preferenceKey = "ao.thin.harnesses.show-all";
-const quietAgents = { "unreal-agent": "Built into host" };
 
 /** Keep the upstream harness manager; only its catalogue presentation changes. */
 export function RemoteHarnesses({
@@ -41,10 +40,8 @@ export function RemoteHarnesses({
 				{...props}
 				hostId={hostId}
 				search=""
-				filterAgent={(agentId, readiness) =>
-					showAll || (agentId !== "unreal-agent" && readiness?.installation.state === "installed")
-				}
-				quietAgents={quietAgents}
+				filterAgent={(agentId, readiness) => agentId !== "unreal-agent" &&
+					(showAll || readiness?.installation.state === "installed")}
 			/>
 		</div>
 	);

@@ -58,7 +58,7 @@ def build(args, asb, cache):
     commit = git("rev-parse", "--verify", args.ref + "^{commit}")
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("Could not resolve a full source commit")
-    artifact = cache / "artifacts" / (commit + "-linux-x64.tar.gz")
+    artifact = cache / "artifacts" / (commit + "-local-linux-x64.tar.gz")
     if artifact.is_file():
         checksum = artifact.with_suffix(artifact.suffix + ".sha256")
         with artifact.open("rb") as stream:
@@ -108,18 +108,23 @@ print(json.dumps({"version":subprocess.check_output([r+"/daemon/ao","version"],t
         source = stage / "source"
         git("worktree", "add", "--detach", str(source), commit)
         try:
+            if not (source / "backend/internal/localprofile/enabled.go").is_file():
+                raise ValueError("Selected source predates the local daemon profile")
             env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH="amd64", GOCACHE=str(cache / "go-build"), GOMODCACHE=str(cache / "go-mod"), GOPATH=str(cache / "go"))
             (resources / "daemon").mkdir(exist_ok=True)
             version = output(["git", "-C", source, "describe", "--tags", "--abbrev=0"]).removeprefix("v") + "-private." + commit[:12]
             date = output(["git", "-C", source, "show", "-s", "--format=%cI", commit])
             package = "github.com/aoagents/agent-orchestrator/backend/internal/cli"
             flags = f"-s -w -X {package}.Version={version} -X {package}.Commit={commit} -X {package}.Date={date}"
-            run(["go", "build", "-trimpath", "-buildvcs=false", "-ldflags", flags, "-o", resources / "daemon" / "ao", "./cmd/ao"], cwd=source / "backend", env=env)
+            dependencies = output(["go", "list", "-tags", "ao_local", "-deps", "./cmd/ao"], cwd=source / "backend", env=env)
+            if any("/adapters/" in dep and "/unrealagent" in dep for dep in dependencies.splitlines()):
+                raise ValueError("Local daemon still depends on the embedded Unreal provider")
+            run(["go", "build", "-tags", "ao_local", "-trimpath", "-buildvcs=false", "-ldflags", flags, "-o", resources / "daemon" / "ao", "./cmd/ao"], cwd=source / "backend", env=env)
             # A Go build with CGO disabled must not depend on this newer desktop's libc.
             build_info = output(["go", "version", "-m", resources / "daemon" / "ao"], env=env)
-            if "CGO_ENABLED=0" not in build_info:
+            if "CGO_ENABLED=0" not in build_info or "ao_local" not in build_info:
                 raise ValueError("Daemon build did not retain static-build provenance")
-            metadata = {"formatVersion": 1, "sourceCommit": commit, "compatibility": schema(commit), "previousExecutableSHA256": info["sha256"], "previousCompatibility": schema(previous_commit) if previous_commit else "", "runtimeSourceCommit": runtime_commit, "acpSignature": acp["signature"], "tmux": tmux}
+            metadata = {"formatVersion": 1, "profile": "ao_local", "sourceCommit": commit, "compatibility": schema(commit), "previousExecutableSHA256": info["sha256"], "previousCompatibility": schema(previous_commit) if previous_commit else "", "runtimeSourceCommit": runtime_commit, "acpSignature": acp["signature"], "tmux": tmux}
             (resources / "asb-bundle.json").write_text(json.dumps(metadata, indent=2) + "\n")
             artifact.parent.mkdir(parents=True, exist_ok=True)
             with artifact.open("wb") as target, gzip.GzipFile(fileobj=target, mode="wb", mtime=0) as compressed, tarfile.open(fileobj=compressed, mode="w") as archive:
@@ -145,6 +150,7 @@ print(json.dumps({"version":subprocess.check_output([r+"/daemon/ao","version"],t
 
 
 def main():
+    os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["build", "deploy"])
     parser.add_argument("--sandbox", required=True)

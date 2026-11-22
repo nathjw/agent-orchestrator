@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -67,6 +68,9 @@ var cloudflaredDownloadWaits = []time.Duration{5 * time.Second, 30 * time.Second
 // next call, which only a user action or a daemon start makes, unless it got
 // the wrong bytes.
 func (s *Service) DownloadCloudflaredInBackground(onInstalled func()) {
+	if localprofile.Enabled {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.onCloudflaredInstalled = onInstalled

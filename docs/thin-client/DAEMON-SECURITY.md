@@ -1,0 +1,79 @@
+# Private local daemon profile
+
+The root bundle builder compiles the daemon with `-tags ao_local`. A plain
+upstream `go build` retains upstream behavior. The desktop remains remote-only;
+this profile applies to the executable running **inside ASB**.
+
+The build tag selects constants in `backend/internal/localprofile`. These are
+compile-time restrictions: old settings, environment variables and API requests
+cannot switch excluded capabilities back on. Keep upstream implementations and
+tests in the repository. Do not replace this profile with a collection of optional
+environment defaults.
+
+| Capability | Private build behavior and enforcement |
+| --- | --- |
+| Unreal Agent | Agent and Chat registry constructors, and the internal `unreal-provider` command, use separate build-tagged files. The builder rejects an executable dependency graph containing the embedded provider. Install/spawn/model access is unavailable. Thin harness pickers exclude Unreal; historical labels remain readable. |
+| Product telemetry / install identity | Startup overrides telemetry config; `newTelemetrySink` returns a no-op with no identity. No PostHog exporter, telemetry install-ID creation, usage exporter or GitHub-login telemetry resolver. Internal telemetry routes are refused; CLI invocation/error counters are disabled. Existing telemetry data is retained. |
+| Sentry | `sentryobs.Init` is a no-op in this build, including when a legacy or inherited DSN exists. Ordinary application logs remain local. |
+| Automatic harness updates | Startup disables update checks, update-while-running, update-when-idle and session version refresh. Existing update-advisory requests report checks disabled. Explicit user-requested installation/update of external harnesses remains available. |
+| AO Cloud | Cloud offering/control-plane URL are cleared. Account linking and legacy account-token authentication are refused. The host-address publisher exits immediately. Pairing/device credentials remain separate and usable. |
+| Public tunnels / Tailscale TLS proxy | Cloudflared lookup/download/start and connector restoration are disabled. Public-tunnel and secure-pairing API actions are refused. SSH and the existing authenticated listener remain available. A stale AO-owned cloudflared process is still reaped on startup. |
+| Mobile push | No Expo push dispatcher starts. Device pairing/roster and local notification records remain available. |
+| Remote pricing catalog | The runtime that fetches the external LiteLLM price catalog does not start. This does not affect the user's local LiteLLM inference endpoint. Local transcript usage/token accounting remains; remote catalog enrichment and price overrides from that runtime are unavailable. |
+| Browser / computer use | Browser automation and streaming runtime listeners do not start; Chrome mode is not prepared. Browser and computer-use API routes are refused; new agents receive no AO computer-use tools. Browser/browser-host CLI commands and configured browser forwarding are disabled. Cloudflared and Cua Driver installers are refused. |
+| Desktop bootstrap | The daemon bundle's CLI has no `ao start` desktop download/bootstrap command. Start its service with ASB or `ao daemon`. |
+
+The primary listener remains unauthenticated loopback at `127.0.0.1:3001`.
+The opt-in secondary listener keeps upstream bearer/device authentication,
+lockout, identity verification and loopback-control-route exclusions. The profile
+adds no listener and does not change the exact unauthenticated identity probe.
+ASB owns SSH and VM egress policy; this build does not relax that policy.
+
+## Remaining authority and limits
+
+The daemon intentionally executes agents, shell commands, Git, workspace scripts,
+terminal input and explicitly requested installers in ASB. Project approvals and
+agent permissions remain meaningful; removing those abilities would remove its
+purpose. An authenticated host client and sandbox agents retain that authority.
+
+External harness executables and their bundled dependencies are separate products.
+Their own update checks, telemetry, provider authentication and tool network calls
+are not globally filtered by this Go profile. Model calls use the configured
+provider, including the user's local LiteLLM route. Explicit Git/SCM operations,
+account login, harness installs and user-configured integrations may use the
+network. Existing historical rows and configuration files are not scrubbed or
+deleted. Existing agent processes may continue using an older executable until
+they are restarted. Use ASB's deny-by-default egress policy for network enforcement;
+this change is not a claim that every child process is offline.
+
+There is no inherited desktop auto-updater in a headless bundle. The ASB manifest
+no longer downloads GitHub's latest upstream daemon: updates require an explicit
+host-supplied bundle. Runtime ACP/tmux resources are retained only when the builder
+proves their upstream inputs match; their presence does not start a harness.
+
+## Validation and upstream merges
+
+Run the original suites with the ordinary build to catch regressions in shared
+seams. Separately compile and exercise the private boundary:
+
+```bash
+cd backend
+go test -tags ao_local ./internal/localprofile ./internal/daemon ./internal/httpd \
+  ./internal/observe/sentryobs ./internal/cli ./internal/service/systeminstall \
+  -run '^TestLocalProfile' -count=1
+go vet -tags ao_local ./internal/localprofile ./internal/daemon ./internal/httpd/... \
+  ./internal/observe/sentryobs ./internal/cli ./internal/service/systeminstall
+```
+
+Ordinary upstream tests that specifically require Unreal, telemetry or browser
+features describe the upstream artifact; they are intentionally not all run with
+the private build tag. The private tests cover refusal despite legacy credentials,
+registry/command exclusions, installer exclusions and preserved remote routes.
+The root builder checks the actual executable dependency graph and Go build info.
+
+After an upstream merge review startup workers, new outbound clients, new
+registrations/CLI commands and newly introduced browser/cloud/telemetry routes.
+Reconcile the small `localprofile` guards with upstream changes; do not simply
+accept the upstream side of conflicts. Build/package both variants, inspect the
+private artifact and verify real pairing, effort launch and thinking display.
+The change ledger records implementing commits and observed deployment evidence.

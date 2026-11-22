@@ -11,7 +11,9 @@ For thin-client work or upstream merges into this private copy, first read
 boundary, and change ledger. Use the additive `frontend/src/thin-client` entry
 points and `thin:*` scripts. Do not reintroduce local daemon/agent execution,
 Cloud accounts, telemetry, browser automation, or upstream auto-updates into the
-thin artifact. The ASB daemon stays upstream. Record new trimming commits and
+thin artifact. The initial ASB daemon scope was upstream; the owner authorized the private
+`ao_local` daemon profile and bundle workflow in [docs/thin-client/DAEMON.md](docs/thin-client/DAEMON.md).
+Preserve that profile and its security boundary. Record new trimming commits and
 merge resolutions in the ledger; preserve excluded upstream source/tests rather
 than deleting them merely to shrink the desktop package.
 

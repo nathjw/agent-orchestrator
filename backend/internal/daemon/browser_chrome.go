@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
+	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 )
@@ -28,6 +29,9 @@ type chromeMode struct {
 // newChromeMode prepares Chrome mode. It returns nil (and logs) when the
 // daemon cannot support it; the panel runtime keeps working either way.
 func newChromeMode(cfg config.Config, log *slog.Logger) *chromeMode {
+	if localprofile.Enabled {
+		return nil
+	}
 	executable, err := os.Executable()
 	if err == nil {
 		executable, err = filepath.EvalSymlinks(executable)

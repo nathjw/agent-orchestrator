@@ -1,3 +1,5 @@
+//go:build !ao_local
+
 package cli
 
 import (

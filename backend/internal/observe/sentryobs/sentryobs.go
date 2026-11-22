@@ -33,6 +33,7 @@ import (
 	"github.com/getsentry/sentry-go"
 	sqlite3 "modernc.org/sqlite"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
@@ -207,6 +208,9 @@ type Config struct {
 // no-op. Safe to call once at daemon startup.
 func Init(cfg Config) error {
 	enabled.Store(false)
+	if localprofile.Enabled {
+		return nil
+	}
 	errorBudget.Lock()
 	errorBudget.day = 0
 	errorBudget.total = 0

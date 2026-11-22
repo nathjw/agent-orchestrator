@@ -28,7 +28,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/pi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/qwen"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/unrealagent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/agyacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/claudeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver"
@@ -47,7 +46,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodev2acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/piacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/qwenacp"
-	unrealchat "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/unrealagent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -121,8 +119,7 @@ func Build(log *slog.Logger, onClaudeAuthRejected func()) *Registry {
 	add(ompacp.New(ompPlugin, log), ompPlugin)
 	qwenPlugin := qwen.New()
 	add(qwenacp.New(qwenPlugin, log), qwenPlugin)
-	unrealPlugin := unrealagent.New()
-	add(unrealchat.New(unrealPlugin, log), unrealPlugin)
+	addEmbedded(add, log)
 	deepseekPlugin := deepseekharness.New()
 	add(deepseekharnessacp.New(deepseekPlugin, log), deepseekPlugin)
 	commandCodePlugin := commandcodeagent.New()

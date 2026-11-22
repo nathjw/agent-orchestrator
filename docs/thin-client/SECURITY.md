@@ -76,9 +76,10 @@ decision. No unsupported handoff or effort choice is forced by the client.
 The Electron main process holds remote host credentials and can access the
 selected host through upstream's authenticated API. The client deliberately
 permits remote project/session creation, agent setup, and terminal input: those
-commands execute on ASB. An upstream remote daemon remains responsible for its
-own security, telemetry, and outbound networking; desktop changes do not change
-host policy. Explicit user-selected attachments can still be supplied to a
+commands execute on ASB. The remote daemon remains responsible for host security and execution. The
+subsequently authorized private `ao_local` profile removes AO-owned telemetry,
+Cloud, update and browser capabilities; see [DAEMON-SECURITY.md](DAEMON-SECURITY.md)
+for its enforcement and remaining network authority. Explicit user-selected attachments can still be supplied to a
 remote agent. Local Electron app data and saved UI preferences remain necessary.
 
 Keep Electron and reused rendering dependencies updated. Removing unnecessary

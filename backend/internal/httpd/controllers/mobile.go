@@ -15,6 +15,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 )
 
@@ -697,6 +698,9 @@ func (b *BridgeService) setServeError(err error) {
 // securePairingStatus assembles the SecurePairing block of Status from the
 // persisted mode flag and current bridge/proxy state.
 func (b *BridgeService) securePairingStatus(on, bridgeUp bool) SecurePairingStatus {
+	if localprofile.Enabled {
+		return SecurePairingStatus{Reason: "local_profile_disabled"}
+	}
 	serveErr := b.serveError()
 	sp := SecurePairingStatus{Enabled: on}
 	if !on {
@@ -960,6 +964,9 @@ func (b *BridgeService) enableWithPasswordLocked(pw string, noPublicTunnel, loop
 // startConnectorsLocked is the shared post-Start step for fresh enables,
 // password rotations, and boot restoration. The caller owns transitionMu.
 func (b *BridgeService) startConnectorsLocked(port int, st mobilebridge.State) {
+	if localprofile.Enabled {
+		return
+	}
 	b.setServeError(nil)
 	if st.SecurePairing && !st.LoopbackOnly {
 		b.setServeError(b.applyServe(port))

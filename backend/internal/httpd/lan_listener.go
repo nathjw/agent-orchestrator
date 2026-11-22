@@ -14,6 +14,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
@@ -182,6 +183,9 @@ func (m *LANManager) SetPasswordHash(hash string) {
 // the password used for direct/mobile pairing. Only connections authenticated
 // with the retired account token are closed; the pairing request must survive.
 func (m *LANManager) SetAccountTokenHash(hash string) {
+	if localprofile.Enabled {
+		hash = ""
+	}
 	m.transitionMu.Lock()
 	defer m.transitionMu.Unlock()
 	previous := m.state.accountHash()

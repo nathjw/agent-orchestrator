@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 	"github.com/spf13/cobra"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
@@ -34,11 +35,13 @@ func executeWithDeps(deps Deps, args []string) error {
 	// `ao browser` must reach it before Cobra parses desktop-only commands
 	// (AO also pins its own executable first on session PATHs, so a shell
 	// alias or wrapper cannot intercept it there).
-	if remote, rest, err := remoteBrowserForward(os.Getenv, args); remote != nil || err != nil {
-		if err != nil {
-			return err
+	if !localprofile.Enabled {
+		if remote, rest, err := remoteBrowserForward(os.Getenv, args); remote != nil || err != nil {
+			if err != nil {
+				return err
+			}
+			return runRemoteBrowserCommand(context.Background(), deps, *remote, rest)
 		}
-		return runRemoteBrowserCommand(context.Background(), deps, *remote, rest)
 	}
 	cmd := NewRootCommand(deps)
 	cmd.SetArgs(args)
@@ -213,7 +216,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			if shouldEmitCLIInvocation(cmd) {
+			if !localprofile.Enabled && shouldEmitCLIInvocation(cmd) {
 				ctx.emitCLIInvoked(cmd.Context(), cmd)
 			}
 			return nil
@@ -230,7 +233,9 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	})
 
 	root.AddCommand(newDaemonCommand())
-	root.AddCommand(newStartCommand(ctx))
+	if !localprofile.Enabled {
+		root.AddCommand(newStartCommand(ctx))
+	}
 	root.AddCommand(newStopCommand(ctx))
 	root.AddCommand(newStatusCommand(ctx))
 	root.AddCommand(newRemoteHostCommand(ctx))
@@ -246,12 +251,16 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newPaneCommand(ctx))
 	root.AddCommand(newRenderCommand(ctx))
 	root.AddCommand(newMCPCommand(ctx))
-	root.AddCommand(newBrowserCommand(ctx))
-	root.AddCommand(newBrowserHostCommand())
+	if !localprofile.Enabled {
+		root.AddCommand(newBrowserCommand(ctx))
+		root.AddCommand(newBrowserHostCommand())
+	}
 	root.AddCommand(newHooksCommand(ctx))
 	root.AddCommand(newAgentProcessCommand(ctx))
 	root.AddCommand(newChatHostCommand())
-	root.AddCommand(newUnrealProviderCommand())
+	if embedded := newUnrealProviderCommand(); embedded != nil {
+		root.AddCommand(embedded)
+	}
 	root.AddCommand(newLaunchCommand(ctx))
 	root.AddCommand(newPtyHostCommand())
 	root.AddCommand(newCodexLoginCommand(ctx))
@@ -314,6 +323,9 @@ func cliInvocationActorType(cmd *cobra.Command) string {
 }
 
 func (c *commandContext) emitCLIUsageError(ctx context.Context, args []string, err error) {
+	if localprofile.Enabled {
+		return
+	}
 	command, commandPath := usageErrorCommand(args)
 	reqCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()

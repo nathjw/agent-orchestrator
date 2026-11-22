@@ -17,6 +17,8 @@ distinct from the full upstream desktop.
   intentional omissions, and exact test/platform gaps.
 - [Private daemon deployment](DAEMON.md): the authorized extension for building
   and deploying the fork daemon into ASB, followed by effort and thinking support.
+- [Private daemon security profile](DAEMON-SECURITY.md): compile-time exclusions,
+  remaining agent authority and upstream merge checks.
 
 ## Local commands
 
@@ -139,12 +141,10 @@ orchestrator-replacement behavior is retained.
 The global sidebar calls the sandbox-wide agent management page **Harnesses**;
 project role configuration stays **Agents**. Harnesses initially shows installed
 external harnesses, including those needing login. **Show all harnesses** reveals
-uninstalled/unknown entries and Unreal Agent; this desktop remembers the choice.
-Unreal is embedded in the upstream daemon, which reports it as installed even
-without provider configuration. Its optional catalogue row is muted, placed last,
-and labelled **Built into host**, without setup/update attention marks. Explicit
-setup links and active installations remain reachable through the filter. This
-changes presentation, not the host's installed harnesses or project agent choices.
+uninstalled/unknown external entries; this desktop remembers the choice.
+Unreal Agent is excluded from this desktop's pickers and the private local daemon
+profile. Historical Unreal sessions retain their labels. This supersedes the
+initial quiet built-in row used with the unmodified upstream daemon.
 
 **Project defaults** provides the
 same role controls for future projects. These templates are stored per host in
@@ -171,9 +171,15 @@ Two upstream host capabilities matter:
   preserves that refusal and shows its reason. A reviewer that already started
   in TUI needs no handoff. Start a new session in the preferred interface until
   upstream provides handoff support; the desktop does not force it.
-- Effort controls follow the harness/model catalog. The tested OpenCode 2
-  DeepSeek v4.1 Flash catalog reports no effort levels, so it has no effort
-  choices to expose. Models reporting levels retain the original effort picker.
+- Effort controls follow the harness/model catalog. The private daemon now
+  discovers model-specific OpenCode 2 ACP choices, validates session creation
+  against those literal values and forwards the selected level in Chat or the
+  native TUI variant reference. The real local DeepSeek route was tested with
+  both low and high effort; see [daemon deployment](DAEMON.md).
+
+Chat displays harness-supplied thinking in an expandable **Thought** block.
+Streaming thinking opens automatically; completed thinking starts collapsed.
+No thought row is invented when the harness supplies no thinking text.
 
 See commits `136737dd6f` and `32d8cb35e2` in the change ledger and the live/fixture
 evidence and remaining agent-turn gap in `VALIDATION.md`.
@@ -189,9 +195,10 @@ evidence and remaining agent-turn gap in `VALIDATION.md`.
   push URL is deliberately `DISABLED`; fetching upstream remains available.
 - GitHub does not permit a private fork of a public repository. This is an
   independent private copy retaining upstream ancestry, so Git merges still work.
-- The Go daemon on the ASB host remains an unmodified upstream installation.
-  Backend code, generated API contracts, and database migrations are not forked
-  as part of this work.
+- The original scope kept the ASB daemon upstream. The owner subsequently
+  authorized a narrowly patched private daemon for effort discovery and a local
+  security profile; see [DAEMON.md](DAEMON.md). API contracts and database
+  migrations remain unchanged.
 
 GitHub Actions are initially disabled in the private repository. Inherited
 release/publish/deploy workflows must not be enabled or executed. Local builds
