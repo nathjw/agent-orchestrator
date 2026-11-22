@@ -147,7 +147,7 @@ are never reconfigured to repair a label.
   installed CLI also include concurrent origin changes through `0a424d5`.
 - ASB config: `54d534b` selects private bundles, `f04589d` refreshes model caches,
   and `68bef58` adds harness privacy environment controls and usage instructions.
-- The final live daemon is built from `1bebcc6b25` with `ao_local`; its source
+- That earlier rollout used `1bebcc6b25` with `ao_local`; its source
   commit, profile, migration-tree compatibility and runtime provenance are in
   `resources/asb-bundle.json`. No schema or generated API changes were needed.
 - Real DeepSeek turns completed at low, high and max effort. A harder high-effort
@@ -195,3 +195,19 @@ rollback mechanics have automated coverage; no database rollback is promised.
 Do not claim binary rollback guarantees, session survival or inference behavior
 until verified. Record implementation commit references and merge notes here and
 in the ledger as work lands.
+
+
+## Archived project restore extension
+
+The live private daemon was updated to `b76780ef5b` for archived project listing
+and restoration. It includes the earlier `6d2cfb6506` Codex state-permission fix
+and the existing `ao_local` exclusions. No migration or runtime-input change was
+needed. The thin desktop's Archive page requires this API; older daemons retain
+session browsing and show an explicit update instruction for project restore.
+
+A fresh consistent backup/baseline lives on ASB under
+`private-update-backups/conversation-20261122T055318Z`. The current one-project,
+25-session baseline and exact host identity were retained. Disposable OpenCode
+archive/restore preserved exact stored project config and conversation history;
+project restore left its session archived until restored separately. See
+[validation](VALIDATION.md) and [merge notes](CHANGES.md).

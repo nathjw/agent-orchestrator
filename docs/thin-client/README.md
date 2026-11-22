@@ -120,7 +120,7 @@ The thin sidebar uses upstream's titlebar/mascot, sidebar provider and controls,
 remote-host status section, project icons, row highlights, and session status
 indicators. It keeps Projects and Sessions, search within the loaded remote
 lists, host selection, project creation/settings, new sessions, and the Remote
-hosts / Harnesses / Project defaults / Session defaults / Appearance footer. Collapse and resize
+Archive / Remote hosts / Harnesses / Project defaults / Session defaults / Appearance footer. Collapse and resize
 use the upstream controls.
 
 `SidebarNavigation.tsx` and `SidebarSessionStatus.tsx` hold presentation extracted
@@ -191,6 +191,30 @@ safe worktree cleanup, optimistic navigation and error rollback. It stops the
 project's sessions and preserves original repositories and durable history;
 it is not permanent deletion of source files or history.
 
+Open **Archive** in the sidebar to list and restore archived projects/workspaces
+on the selected host. Restore preserves their stored configuration and repository
+associations. Existing sessions remain archived and can be restored separately;
+configured project automation may run again. Missing original folders are flagged
+explicitly. A competing active registration for the same path blocks restoration.
+The project archive API requires the current private daemon bundle.
+
+**Browse archived sessions**, or a project's **⋮ → Archived sessions**, opens the
+upstream searchable archive browser. It can read history and restore tasks/general
+sessions on their owning host. Restore the project first if its registration is
+archived. Native provider history and retention still determine resume availability;
+the upstream unavailable-restore explanation remains authoritative.
+
+Project children show orchestrators first, then pinned tasks, then active tasks
+ordered by the upstream attention-state priority. Unpinned Ready/Merged tasks sit
+under **Completed (N)**, initially collapsed. A task still working or waiting for
+input stays in the active list. Searching or opening a completed task reveals it.
+This grouping changes presentation while preserving session lifecycle state.
+
+**Chat width** is available beside the composer controls and in **Appearance**:
+Normal (48rem), Wide (64rem), Wider (80rem), and Full width. It changes both the
+transcript and actual input box, respects the available pane width and persists
+across sessions/hosts in this desktop.
+
 A Chat session's **⋮ → Switch to another agent** offers the same explicit switch
 flow as Terminal, alongside the existing composer's pending-agent selection.
 The target uses the matching project role's valid settings, or a runnable,
@@ -220,8 +244,20 @@ Two upstream host capabilities matter:
   both low and high effort; see [daemon deployment](DAEMON.md).
 
 Chat displays harness-supplied thinking in an expandable **Thought** block.
-Streaming thinking opens automatically; completed thinking starts collapsed.
-No thought row is invented when the harness supplies no thinking text.
+Streaming thinking opens automatically. Multiple finished thinking activities in
+a turn share one counted disclosure, such as **20 thinking responses**; expanding
+it gives a bounded scrollable view of their text. The currently streaming thought
+stays outside that group and remains visible. Single finished thoughts retain
+their original disclosure. No thought row is invented without provider text.
+
+The UI renders thinking and context usage when the harness publishes them. Before
+the first usage measurement, a running turn shows **Context usage pending**.
+Later turns retain the latest measured value until another update arrives. AO
+does not estimate context usage from visible text. In two local OpenCode 2 /
+DeepSeek / LiteLLM checks, thinking and usage appeared only at completion. Fast
+snapshot reads ruled out polling latency in that observation; the precise source
+of buffering between OpenCode and the provider stack was not isolated. Live UI
+updates are separately covered by regression tests. See `VALIDATION.md`.
 
 See commits `136737dd6f` and `32d8cb35e2` in the change ledger and the live/fixture
 evidence and remaining agent-turn gap in `VALIDATION.md`.

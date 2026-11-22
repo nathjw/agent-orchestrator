@@ -440,3 +440,56 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   protections. The data-root fix belongs before credential/account initialization
   in private startup. No schema, migration, local desktop IPC or network
   capability was added. Normal source/tests stay available for upstream merges.
+
+
+## Conversation layout, archive restoration and project children
+
+- Plan: `46e1ecea90`, [CONVERSATION-NAVIGATION.md](CONVERSATION-NAVIGATION.md).
+- API/storage: `b76780ef5b` adds `GET /projects/archived` and
+  `POST /projects/{id}/restore` through the existing controller/service/store
+  boundaries. Source metadata uses optional `archivedAt`; OpenAPI and frontend
+  schema were regenerated together. Two generated sqlc queries list archived
+  rows and atomically clear the archive timestamp only when no active project
+  occupies that path. No migration or direct DB access from the client/CLI.
+- New additive `project/archive.go`, `projects_archive.go`, and store archive
+  adapter retain stored config, identity, original registration timestamps,
+  workspace repository associations and history. Missing folders remain visible
+  as degraded entries. Restore is idempotent for an active ID, rejects conflicting
+  active paths and does not resume existing sessions. Normal configured project
+  automation can run again when registration becomes active.
+- UI: `9b38975e98` adds the private Archive page, host-scoped project restore
+  actions and the upstream `ArchiveModalHost` in the thin shell. Both the global
+  archive button and project menu expose existing session browsing/native restore,
+  including upstream unavailable-history handling. An older daemon's missing
+  project API gives an update instruction while session browsing remains usable.
+- Private `project-sessions.tsx` orders orchestrators, pinned tasks, remaining
+  active tasks using upstream attention-state priority, then unpinned Ready/Merged
+  tasks under a collapsed Completed disclosure. Working/waiting tasks remain
+  active. Opening a completed task or searching reveals it without changing its
+  lifecycle. Host-qualified selection and existing status presentation remain.
+- Private `chat-width.tsx` stores Normal/Wide/Wider/Full presets in this desktop's
+  profile. ThinShell supplies one CSS variable; thin-only style seams apply it
+  to transcript/composer layout. `1f3bd358bc` applies it to `ChatComposer`'s inner
+  wrapper too. Native smoke measures the actual composer box: checking only the
+  outer dock had missed this second width cap during initial verification.
+- Private `ThinkingGroup.tsx` groups multiple finished thinking activities per
+  turn under a counted disclosure with bounded expanded scrolling. The running
+  thought remains separate/open and answers/questions/errors retain their normal
+  positions. Individual activity IDs stay attached for DOM navigation. Ordinary
+  upstream thinking behavior remains behind the existing build guard.
+- A thin-only Context usage pending readout explains the first-measurement gap.
+  ContextMeter continues showing real provider values immediately once reported;
+  no estimated token counter or fabricated reasoning was added. Unit tests update
+  running reasoning and usage before completion. Two real OpenCode/local DeepSeek
+  turns delivered thinking only at completion; this does not identify which
+  harness/LiteLLM/inference layer buffers it. No provider settings were changed.
+- Validation: API/service/storage suites, generation/drift checks, Go build/vet,
+  private profile checks, related UI suites, production package/audit and native
+  Electron smoke pass. Live ASB project/native-session restore retained exact
+  config/history and all baseline IDs. Details/limits are in VALIDATION.md.
+- Merge seams: project Manager/Store interfaces, active-path registration rules,
+  generated spec/query types, `ArchiveModalHost` restore/cache contracts,
+  `WorkspaceSession` derived status/pinning, turn `workedRuns`/notice rendering,
+  ChatComposer layout wrappers and ChatWorkspace custom settings slots. Keep
+  private preferences/components additive, preserve provider timing and history
+  truth, and retain all normal upstream source/tests and capability exclusions.

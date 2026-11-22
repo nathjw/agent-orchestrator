@@ -484,3 +484,99 @@ npm run thin:audit
 # In an isolated lab with its own dependencies and scratch AO data:
 npm run thin:smoke
 ```
+
+
+## Conversation/navigation and archive restore — 2026-11-22
+
+Plan `46e1ecea90`; daemon/API `b76780ef5b`; UI `9b38975e98`; inner composer
+width correction `1f3bd358bc`. The daemon API is deployed on ASB with `ao_local`.
+
+Passing verification:
+
+- Generated sqlc queries using the repository's pinned v1.31.1 tool and OpenAPI
+  spec/types using the documented 7.4.4 TypeScript generator. No migration changed.
+  Full HTTP/spec/controller, project-service and SQLite-store suites pass.
+  Project tests cover archived workspace repository/config/timestamp preservation,
+  idempotence, missing folders, invalid/unknown IDs and atomic active-path conflict
+  refusal. HTTP tests cover list/restore/config preservation and 409/404 envelopes.
+- `go build ./...`, changed-package `go vet`, private daemon/router profile checks,
+  and existing ACP/controller usage projection tests pass. These verify immediate
+  usage forwarding and omission before provider measurements. Initial restricted
+  HTTP test runs could not bind loopback; the authorized rerun passed unchanged.
+- Frontend typecheck and 382 related tests across 18 files pass (thin display,
+  archive/prefs/sidebar, shared ChatWorkspace/ContextMeter and upstream archive/
+  session restore paths). All 233 tests in the two composer/display files then
+  pass for the final inner-width correction. The streaming regression updates
+  reasoning mid-turn, leaves that running thought open and groups 20 finished
+  activities. Width selection persists; measured usage replaces the pending
+  indicator before completion. Host-scoped archive actions and older-daemon
+  fallback are covered.
+- Final production Linux x64 package and capability audit pass: 628 entries,
+  83,706 main-process bytes, no excluded runtimes/SDKs. Chromium's configured
+  system sandbox helper is restored. No local desktop execution authority was
+  added by archive browsing, width settings or thinking grouping.
+- Real Electron runs in `/tmp/ao-thin-lab` with its own installed dependencies
+  and fresh scratch AO_DATA_DIR. Final evidence:
+  `/tmp/ao-thin-smoke-evidence-27uMws` (temporary). It verifies orchestrator/pinned
+  ordering, collapsed completed tasks, full-width actual composer geometry,
+  grouped thinking, project archive/restore and selective native-session restore.
+  Project restoration leaves every fixture session archived; restoring one agent
+  reveals that agent alone. Existing branding/settings, chat send, terminal I/O,
+  error details, installed-harness exclusions and OS/localhost boundaries still
+  pass. The intentional switch-refusal fixture logs HTTP 409, with zero renderer
+  exceptions. Screenshots were visually inspected; the input-box screenshot
+  confirms the inner width cap is gone.
+
+Live host evidence and qualifications:
+
+- A fresh consistent backup/API baseline was captured under
+  `private-update-backups/conversation-20261122T055318Z`: one currently active
+  project, 25 baseline session IDs and host identity. This reflects the user's
+  current state; earlier validation baselines describe earlier points in time.
+- The updated daemon lists existing archived project registrations. A disposable
+  local DeepSeek/OpenCode project was created with an explicit local main branch.
+  Initial spawn without that branch correctly refused DEFAULT_BRANCH_UNRESOLVED;
+  the fixture configuration was corrected without changing user projects.
+- Two bounded tool-free prompts completed. First observation saw thinking and
+  measured usage at completion (13.86 s after send acknowledgement). A second
+  check acknowledged sending in 0.02 s, made 35 snapshot reads with a maximum
+  request duration of 0.02 s, and first saw thinking at completion around 7.15 s.
+  Thus this route did not deliver usable reasoning before completion in these
+  samples; renderer live-delta behavior is separately verified. The exact
+  buffering layer among OpenCode, LiteLLM and inference was not isolated. These
+  measurements are not a universal claim about all OpenCode/provider versions.
+- The real disposable project was archived, appeared in the archive API and was
+  restored. Its session remained archived until the existing session restore
+  endpoint returned native success. The session resumed with conversation history
+  retained. Exact stored project config remained byte-for-byte unchanged across
+  restoration; comparing seed JSON initially differed because existing settings
+  normalization adds defaults, not because restoration changed the config.
+- The test project was archived again, its agent stopped, and its clean original
+  Git fixture removed. Another registration-only restore confirmed a missing
+  folder is reported explicitly; the project was archived again afterwards.
+  All baseline project/session IDs and exact host identity remain. The owner-only
+  verification record stays beside the backup. No diagnostic pairing or extra
+  SSH forward was needed; no existing project/source repository was removed.
+- The shared archive retains upstream limits: native history/retention can make
+  a session unavailable to resume. Project restore preserves existing automation
+  configuration, which may run again after registration is active. Full upstream
+  CI, Docker runners and other desktop OS/architectures were not rerun; the prior
+  documented broad-suite environment gaps remain. Private publishing workflows
+  stay disabled.
+
+Reproduce the frontend checks from `frontend`:
+
+```bash
+npm run typecheck
+npx vitest run --maxWorkers=4 src/thin-client \
+  src/renderer/components/chat/ChatWorkspace.test.tsx \
+  src/renderer/components/chat/ContextMeter.test.tsx \
+  src/renderer/components/chat/ChatComposer.test.tsx \
+  src/renderer/components/SessionArchiveModal.test.tsx \
+  src/renderer/components/ArchiveModalHost.test.tsx \
+  src/renderer/hooks/useRestoreSession.test.tsx
+npm run thin:package
+npm run thin:audit
+# Isolated desktop lab, own dependencies and scratch data:
+npm run thin:smoke
+```
