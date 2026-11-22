@@ -21,6 +21,7 @@ environment defaults.
 | Mobile push | No Expo push dispatcher starts. Device pairing/roster and local notification records remain available. |
 | Remote pricing catalog | The runtime that fetches the external LiteLLM price catalog does not start. This does not affect the user's local LiteLLM inference endpoint. Local transcript usage/token accounting remains; remote catalog enrichment and price overrides from that runtime are unavailable. |
 | Browser / computer use | Browser automation and streaming runtime listeners do not start; Chrome mode is not prepared. Browser and computer-use API routes are refused; new agents receive no AO computer-use tools. Browser/browser-host CLI commands and configured browser forwarding are disabled. Cloudflared and Cua Driver installers are refused. |
+| Default desktop prompt sections | Generated task, orchestrator and general-session context omits the Browser panel, Showing pages in chat and Session Artifacts sections in Chat and Terminal. The CLI guide pointer and user/project instructions remain. This trims default guidance; upstream commands, skill files and explicit artifact-output behavior are retained. |
 | Desktop bootstrap | The daemon bundle's CLI has no `ao start` desktop download/bootstrap command. Start its service with ASB or `ao daemon`. |
 
 The primary listener remains unauthenticated loopback at `127.0.0.1:3001`.
@@ -75,6 +76,7 @@ cd backend
 go test -tags ao_local ./internal/localprofile ./internal/daemon ./internal/httpd \
   ./internal/observe/sentryobs ./internal/cli ./internal/service/systeminstall \
   -run '^TestLocalProfile' -count=1
+go test -tags ao_local ./internal/session_manager -run '^TestLocalProfile' -count=1
 go vet -tags ao_local ./internal/localprofile ./internal/daemon ./internal/httpd/... \
   ./internal/observe/sentryobs ./internal/cli ./internal/service/systeminstall
 ```
@@ -87,6 +89,9 @@ The root builder checks the actual executable dependency graph and Go build info
 
 After an upstream merge review startup workers, new outbound clients, new
 registrations/CLI commands and newly introduced browser/cloud/telemetry routes.
+Keep unsupported desktop sections out of generated standing context, including
+when old remote-browser configuration exists. Retain upstream prompt templates
+and their normal-build tests when reconciling the two small prompt guards.
 Reconcile the small `localprofile` guards with upstream changes; do not simply
 accept the upstream side of conflicts. Build/package both variants, inspect the
 private artifact and verify real pairing, effort launch and thinking display.
