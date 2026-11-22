@@ -89,7 +89,7 @@ export function enabledRoleConfig(
 			"This harness has no enabled runnable model. Enable a model in Harnesses before starting an agent.",
 		);
 	const next = { ...config, model: selected.id };
-	if (next.effort && !selected.efforts?.includes(next.effort)) delete next.effort;
+	if (next.effort && selected.efforts && !selected.efforts.includes(next.effort)) delete next.effort;
 	return next;
 }
 
@@ -148,13 +148,17 @@ export async function resolveRemoteModels(
 	return next;
 }
 
-export async function prepareRemoteOrchestrator(hostId: string, projectId: string): Promise<void> {
+export async function prepareRemoteProjectModels(
+	hostId: string,
+	projectId: string,
+	orchestratorOnly = false,
+): Promise<void> {
 	const client = clientForHost(hostId);
 	const { data, error } = await client.GET("/api/v1/projects/{id}", { params: { path: { id: projectId } } });
 	if (error || !data) throw apiErrorException(error, "Could not read the remote project.");
 	if ("resolveError" in data.project) throw new Error(data.project.resolveError);
 	const current = data.project.config ?? {};
-	const config = await resolveRemoteModels(hostId, current, true);
+	const config = await resolveRemoteModels(hostId, current, orchestratorOnly);
 	if (JSON.stringify(config) === JSON.stringify(current)) return;
 	const saved = await client.PUT("/api/v1/projects/{id}/config", {
 		params: { path: { id: projectId } },
@@ -162,4 +166,9 @@ export async function prepareRemoteOrchestrator(hostId: string, projectId: strin
 	});
 	if (saved.error) throw apiErrorException(saved.error);
 	await queryClient.invalidateQueries({ queryKey: ["project", hostId, projectId] });
+	await queryClient.invalidateQueries({ queryKey: ["project-config", hostId, projectId] });
+}
+
+export function prepareRemoteOrchestrator(hostId: string, projectId: string): Promise<void> {
+	return prepareRemoteProjectModels(hostId, projectId, true);
 }

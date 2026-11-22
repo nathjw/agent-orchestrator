@@ -42,6 +42,7 @@ export function ProjectDefaults({
 				<p className="mt-2 text-sm text-muted-foreground">
 					Used for new projects on {hostLabel} created from this desktop. Existing projects keep their agent settings.
 				</p>
+				<p className="mt-2 text-xs text-muted-foreground">Effort options depend on the selected harness and model.</p>
 			</div>
 			<SettingsRow
 				label="Default session interface"

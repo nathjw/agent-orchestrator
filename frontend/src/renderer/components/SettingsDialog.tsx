@@ -531,7 +531,7 @@ export function SettingsSaveStatus({ layer: layerProp }: { layer?: SettingsLayer
 type SettingsLayerState = ReturnType<typeof useSettingsLayer>;
 
 function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; covered: boolean }) {
- return <ProjectSettingsDialog layer={layer} covered={covered} footer={<SettingsSaveStatus layer={layer} />} />;
+	return <ProjectSettingsDialog layer={layer} covered={covered} footer={<SettingsSaveStatus layer={layer} />} />;
 }
 
 // A page's rows can arrive after it opens (accounts, devices, profiles load),

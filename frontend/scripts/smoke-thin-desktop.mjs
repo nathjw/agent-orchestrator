@@ -27,7 +27,30 @@ const sentinel = createServer((_req, res) => {
 	res.end("unexpected");
 });
 await new Promise((r) => sentinel.listen(0, "127.0.0.1", r));
-const server = createServer((req, res) => {
+let defaultInterface = "chat";
+let projectConfig = {
+	worker: { agent: "codex", agentConfig: { model: "fixture-model", effort: "low", permissions: "auto" } },
+	orchestrator: { agent: "codex", agentConfig: { model: "fixture-model", effort: "low", permissions: "auto" } },
+	reviewers: [{ harness: "codex", agentConfig: { model: "fixture-model", effort: "low", permissions: "auto" } }],
+};
+const readiness = {
+	agents: [
+		{
+			id: "codex",
+			label: "Codex",
+			effectiveReadiness: "ready",
+			installation: { state: "installed", freshness: "fresh" },
+			authentication: { state: "authorized", freshness: "fresh" },
+			usageCount: 0,
+		},
+	],
+};
+const readBody = async (req) => {
+	let data = "";
+	for await (const chunk of req) data += chunk;
+	return JSON.parse(data || "{}");
+};
+const server = createServer(async (req, res) => {
 	const path = new URL(req.url, "http://host").pathname;
 	requests.push([req.method, path]);
 	const send = (body, status = 200) => {
@@ -47,6 +70,45 @@ const server = createServer((req, res) => {
 		return send({
 			projects: [{ id: "smoke-project", name: "Smoke project", kind: "single_repo", path: "/asb/smoke-project" }],
 		});
+	if (path === "/api/v1/agents/readiness" || path === "/api/v1/agents/readiness/ensure") return send(readiness);
+	if (/^\/api\/v1\/agents\/[^/]+\/models/.test(path))
+		return send({
+			agentId: "codex",
+			selectionMode: "model",
+			models: [
+				{
+					id: "fixture-model",
+					label: "Fixture model",
+					isDefault: true,
+					efforts: ["low", "high"],
+					defaultEffort: "low",
+				},
+			],
+			fetchedAt: "2026-11-22T00:00:00Z",
+			source: "fixture",
+			stale: false,
+		});
+	if (path === "/api/v1/settings/session-interface" && req.method === "PATCH") {
+		defaultInterface = (await readBody(req)).defaultSessionMode;
+		return send({ defaultSessionMode: defaultInterface });
+	}
+	if (
+		(path === "/api/v1/projects/smoke-project" || path === "/api/v1/projects/smoke-project/config") &&
+		req.method === "PUT"
+	) {
+		const body = await readBody(req);
+		projectConfig = body.config;
+		return send({
+			status: "ok",
+			project: {
+				id: "smoke-project",
+				name: body.name ?? "Smoke project",
+				kind: "single_repo",
+				path: "/asb/smoke-project",
+				config: projectConfig,
+			},
+		});
+	}
 	if (path === "/api/v1/projects/smoke-project")
 		return send({
 			status: "ok",
@@ -55,7 +117,7 @@ const server = createServer((req, res) => {
 				name: "Smoke project",
 				kind: "single_repo",
 				path: "/asb/smoke-project",
-				config: {},
+				config: projectConfig,
 			},
 		});
 	const smokeSession = {
@@ -114,7 +176,7 @@ const server = createServer((req, res) => {
 	if (path.endsWith("/conversation/messages")) return send({ state: "accepted", turnId: "smoke-turn" }, 202);
 	if (path === "/api/v1/settings")
 		return send({
-			defaultSessionMode: "chat",
+			defaultSessionMode: defaultInterface,
 			chatHarnesses: ["codex"],
 			localEnabled: true,
 			cloudEnabled: true,
@@ -232,6 +294,43 @@ try {
 		"page",
 	);
 	await page.screenshot({ path: join(evidence, "connected.png") });
+	await page.getByRole("button", { name: "Actions for Smoke project on ASB smoke", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Project settings", exact: true }).click();
+	const settingsDialog = page.getByRole("dialog");
+	await settingsDialog.getByRole("button", { name: "Agents", exact: true }).click();
+	await expect(settingsDialog.getByRole("button", { name: /Orchestrator.*Effort/i })).toBeVisible();
+	await settingsDialog.getByRole("button", { name: /Orchestrator.*Effort/i }).click();
+	await page.getByRole("menuitemradio", { name: "High", exact: true }).click();
+	await expect.poll(() => projectConfig.orchestrator.agentConfig.effort).toBe("high");
+	await settingsDialog.getByRole("button", { name: "Orchestrator agent approval", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Bypass permissions", exact: true }).click();
+	await expect.poll(() => projectConfig.orchestrator.agentConfig.permissions).toBe("bypass-permissions");
+
+	await page.screenshot({ path: join(evidence, "project-agent-settings.png") });
+	await settingsDialog.getByRole("button", { name: "Close settings", exact: true }).click();
+	await page.getByRole("button", { name: "Project defaults", exact: true }).click();
+	await expect(page.getByRole("heading", { name: "Project defaults", exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Orchestrator model", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Fixture model", exact: true }).click();
+	await page.getByRole("button", { name: /Orchestrator.*Effort/i }).click();
+	await page.getByRole("menuitemradio", { name: "High", exact: true }).click();
+	await expect
+		.poll(() =>
+			page.evaluate(
+				() => JSON.parse(localStorage.getItem("ao.thin.project-defaults.smoke-asb") ?? "null")?.orchestratorEffort,
+			),
+		)
+		.toBe("high");
+	await page.getByRole("button", { name: "Default session interface", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Terminal UI", exact: true }).click();
+	await expect.poll(() => defaultInterface).toBe("tui");
+	await page.screenshot({ path: join(evidence, "project-defaults.png") });
+	await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+	await page.getByRole("button", { name: "New session", exact: true }).click();
+	await expect(page.getByRole("dialog")).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(page.getByRole("dialog")).toHaveCount(0);
+
 	const sidebar = page.getByRole("complementary");
 	const handle = sidebar.getByTestId("resize-handle");
 	const edge = await handle.boundingBox();
@@ -241,7 +340,9 @@ try {
 	await page.mouse.down();
 	await page.mouse.move(edge.x + edge.width / 2 + 50, edge.y + edge.height / 2, { steps: 5 });
 	await page.mouse.up();
-	await expect.poll(() => sidebar.evaluate((element) => element.getBoundingClientRect().width)).toBeGreaterThan(initialWidth + 30);
+	await expect
+		.poll(() => sidebar.evaluate((element) => element.getBoundingClientRect().width))
+		.toBeGreaterThan(initialWidth + 30);
 	await handle.dblclick();
 	await expect.poll(() => sidebar.evaluate((element) => element.getBoundingClientRect().width)).toBe(initialWidth);
 	await page.getByRole("button", { name: "Search", exact: true }).click();
@@ -296,6 +397,9 @@ try {
 			osSandbox: true,
 			navigation: true,
 			originalBranding: true,
+			projectSettings: true,
+			projectDefaults: true,
+			terminalDefaults: true,
 			state,
 			evidence,
 			requestCount: requests.length,

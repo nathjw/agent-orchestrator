@@ -46,10 +46,10 @@ export function NewTaskDialog({ open, projectId, hostId, onProjectChange, onCrea
 	const localWorkspaces = useWorkspaceQuery({ subscribed: open }).data ?? [];
 	const remoteWorkspaces = useRemoteWorkspaces({ subscribed: open }).data ?? [];
 	const workspaces = hostId ? remoteWorkspaces.filter((workspace) => workspace.hostId === hostId) : localWorkspaces;
-	// This dialog serves cloud projects only for now; every other project starts
-	// from the new chat page.
+	// Cloud projects and explicitly remote terminal tasks use the dialog;
+	// ordinary chat tasks start from the new chat page.
 	// Cloud standalone agents are the Scratchpad's, not projects to start a task in.
-	const projects = useMemo(() => workspaces.filter((workspace) => workspace.kind === CLOUD_PROJECT_KIND && !isScratchpadWorkspace(workspace)), [workspaces]);
+	const projects = useMemo(() => workspaces.filter((workspace) => (hostId || workspace.kind === CLOUD_PROJECT_KIND) && !isScratchpadWorkspace(workspace)), [hostId, workspaces]);
 	const localProjects = useMemo(() => hostId ? [] : projects.filter((project) => project.kind !== CLOUD_PROJECT_KIND), [hostId, projects]);
 	const localProjectDetails = useQueries({
 		queries: localProjects.map((project) => ({

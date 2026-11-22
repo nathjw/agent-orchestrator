@@ -46,6 +46,11 @@ it("retains an explicit enabled model and its effort without changing existing p
 	expect(enabledRoleConfig(tuning, catalog, ["litellm/glm"])).toBe(tuning);
 });
 
+it("preserves an explicit effort when the replacement model's effort support is unknown", () => {
+	const unknown = { ...catalog, models: [{ id: "litellm/deepseek", label: "DeepSeek" }] };
+	expect(enabledRoleConfig({ model: "litellm/glm", effort: "high" }, unknown, ["litellm/glm"])).toEqual({ model: "litellm/deepseek", effort: "high" });
+});
+
 it("refuses an automatic fallback when every runnable model is disabled", () => {
 	expect(() =>
 		enabledRoleConfig(

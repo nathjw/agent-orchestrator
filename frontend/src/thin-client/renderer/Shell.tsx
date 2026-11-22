@@ -13,7 +13,13 @@ import { sidebarIsVisible, useUiStore } from "../../renderer/stores/ui-store";
 import { CreateProjectFlow, type CreateProjectInput } from "../../renderer/components/CreateProjectFlow";
 import { RemoteProjectSettings } from "./ProjectSettings";
 import { ProjectDefaults } from "./ProjectDefaults";
-import { readProjectDefaults, defaultsConfig, resolveRemoteModels } from "./project-defaults";
+import {
+	readProjectDefaults,
+	defaultsConfig,
+	resolveRemoteModels,
+	prepareRemoteProjectModels,
+} from "./project-defaults";
+import { NewTaskDialog } from "../../renderer/components/NewTaskDialog";
 import { openRemoteOrchestrator } from "../../renderer/lib/remote-orchestrator";
 import { LocalHarnessContent } from "../../renderer/components/settings/harness/LocalHarnessContent";
 import { Button } from "../../renderer/components/ui/button";
@@ -52,6 +58,7 @@ export function ThinShell() {
 	const projectSettingsHost = projectSettings?.hostId ?? route.hostId;
 	const newTask = useUiStore((state) => state.newTaskRequest);
 	const [message, setMessage] = useState("");
+	const [terminalTask, setTerminalTask] = useState<{ hostId: string; projectId: string }>();
 	const theme = useUiStore((state) => state.themePreference);
 	const setTheme = useUiStore((state) => state.setThemePreference);
 	const closeSettings = useUiStore((state) => state.closeSettings);
@@ -74,7 +81,21 @@ export function ThinShell() {
 		}
 		setPanel(null);
 		closeSettings();
-		void navigate({ to: "/new", search: { host: target, project: newTask.projectId ?? STANDALONE_WORKSPACE_ID } });
+		let cancelled = false;
+		void (async () => {
+			const projectId = newTask.projectId ?? STANDALONE_WORKSPACE_ID;
+			if (projectId !== STANDALONE_WORKSPACE_ID) await prepareRemoteProjectModels(target, projectId);
+			const { data, error } = await clientForHost(target).GET("/api/v1/settings");
+			if (error) throw apiErrorException(error);
+			if (cancelled) return;
+			if (data?.defaultSessionMode === "tui") setTerminalTask({ hostId: target, projectId });
+			else void navigate({ to: "/new", search: { host: target, project: projectId } });
+		})().catch((error) => {
+			if (!cancelled) setMessage(error instanceof Error ? error.message : "Could not prepare the remote session.");
+		});
+		return () => {
+			cancelled = true;
+		};
 	}, [newTask?.nonce]);
 	useEffect(() => {
 		if (settings?.scope === "global")
@@ -331,6 +352,25 @@ export function ThinShell() {
 						hostId={projectSettingsHost}
 						section={projectSettings.section === "agents" ? "agents" : "general"}
 						covered={settings?.scope === "global"}
+					/>
+				)}
+				{terminalTask && (
+					<NewTaskDialog
+						open
+						projectId={terminalTask.projectId}
+						hostId={terminalTask.hostId}
+						onProjectChange={(projectId) =>
+							setTerminalTask((current) => (current ? { ...current, projectId } : undefined))
+						}
+						onOpenChange={(open) => {
+							if (!open) setTerminalTask(undefined);
+						}}
+						onCreated={(sessionId) => {
+							const target = terminalTask;
+							setTerminalTask(undefined);
+							void queryClient.invalidateQueries({ queryKey: remoteWorkspaceQueryKey(target.hostId) });
+							openSession(target.projectId, sessionId, target.hostId);
+						}}
 					/>
 				)}
 			</SidebarProvider>
