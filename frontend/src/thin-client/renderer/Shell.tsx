@@ -1,5 +1,5 @@
 import { Outlet, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ShellProvider, type ShellContextValue } from "../../renderer/lib/shell-context";
 import { useRemoteWorkspaces, remoteWorkspaceQueryKey } from "../../renderer/hooks/useWorkspaceQuery";
@@ -20,6 +20,7 @@ import {
 	prepareRemoteProjectModels,
 } from "./project-defaults";
 import { NewTaskDialog } from "../../renderer/components/NewTaskDialog";
+import type { ProjectSettingsSaveState } from "../../renderer/components/ProjectSettingsForm";
 import { openRemoteOrchestrator } from "../../renderer/lib/remote-orchestrator";
 import { LocalHarnessContent } from "../../renderer/components/settings/harness/LocalHarnessContent";
 import { Button } from "../../renderer/components/ui/button";
@@ -59,10 +60,28 @@ export function ThinShell() {
 	const newTask = useUiStore((state) => state.newTaskRequest);
 	const [message, setMessage] = useState("");
 	const [terminalTask, setTerminalTask] = useState<{ hostId: string; projectId: string }>();
+	const [defaultsSave, setDefaultsSave] = useState<ProjectSettingsSaveState>({ phase: "idle" });
+	const pendingDefaultsNavigation = useRef<(() => void) | undefined>(undefined);
 	const theme = useUiStore((state) => state.themePreference);
 	const setTheme = useUiStore((state) => state.setThemePreference);
 	const closeSettings = useUiStore((state) => state.closeSettings);
 	const globalToast = useUiStore((state) => state.globalToast);
+	const afterDefaultsSaved = (action: () => void) => {
+		if (panel === "defaults" && (defaultsSave.dirty || defaultsSave.requestPending) && !defaultsSave.unsaveable) {
+			pendingDefaultsNavigation.current = action;
+			if (!defaultsSave.requestPending)
+				(document.getElementById("project-settings-form") as HTMLFormElement | null)?.requestSubmit();
+		} else {
+			pendingDefaultsNavigation.current = undefined;
+			action();
+		}
+	};
+	useEffect(() => {
+		if (defaultsSave.phase !== "saved" || defaultsSave.dirty || !pendingDefaultsNavigation.current) return;
+		const action = pendingDefaultsNavigation.current;
+		pendingDefaultsNavigation.current = undefined;
+		action();
+	}, [defaultsSave]);
 
 	useEffect(() => {
 		const transport = createEventTransport(queryClient).connect();
@@ -79,19 +98,22 @@ export function ThinShell() {
 			setMessage("Connect to a remote host before starting a session.");
 			return;
 		}
-		setPanel(null);
-		closeSettings();
 		let cancelled = false;
-		void (async () => {
-			const projectId = newTask.projectId ?? STANDALONE_WORKSPACE_ID;
-			if (projectId !== STANDALONE_WORKSPACE_ID) await prepareRemoteProjectModels(target, projectId);
-			const { data, error } = await clientForHost(target).GET("/api/v1/settings");
-			if (error) throw apiErrorException(error);
+		afterDefaultsSaved(() => {
 			if (cancelled) return;
-			if (data?.defaultSessionMode === "tui") setTerminalTask({ hostId: target, projectId });
-			else void navigate({ to: "/new", search: { host: target, project: projectId } });
-		})().catch((error) => {
-			if (!cancelled) setMessage(error instanceof Error ? error.message : "Could not prepare the remote session.");
+			setPanel(null);
+			closeSettings();
+			void (async () => {
+				const projectId = newTask.projectId ?? STANDALONE_WORKSPACE_ID;
+				if (projectId !== STANDALONE_WORKSPACE_ID) await prepareRemoteProjectModels(target, projectId);
+				const { data, error } = await clientForHost(target).GET("/api/v1/settings");
+				if (error) throw apiErrorException(error);
+				if (cancelled) return;
+				if (data?.defaultSessionMode === "tui") setTerminalTask({ hostId: target, projectId });
+				else void navigate({ to: "/new", search: { host: target, project: projectId } });
+			})().catch((error) => {
+				if (!cancelled) setMessage(error instanceof Error ? error.message : "Could not prepare the remote session.");
+			});
 		});
 		return () => {
 			cancelled = true;
@@ -99,29 +121,34 @@ export function ThinShell() {
 	}, [newTask?.nonce]);
 	useEffect(() => {
 		if (settings?.scope === "global")
-			setPanel(
-				settings.section === "remoteHosts" ? "hosts" : settings.section === "harness" ? "harnesses" : "appearance",
+			afterDefaultsSaved(() =>
+				setPanel(
+					settings.section === "remoteHosts" ? "hosts" : settings.section === "harness" ? "harnesses" : "appearance",
+				),
 			);
 	}, [settings]);
-	const newSession = (projectId = route.projectId ?? STANDALONE_WORKSPACE_ID, target = hostId) => {
-		if (!target) {
-			setPanel("hosts");
-			return;
-		}
-		useUiStore.getState().requestNewTask(projectId, target);
-	};
-	const openProject = (projectId: string, target: string) => {
-		setPanel(null);
-		closeSettings();
-		setSelectedHost(target);
-		void navigate(projectNavigateTarget(projectId, target));
-	};
-	const openSession = (projectId: string, sessionId: string, target: string) => {
-		setPanel(null);
-		closeSettings();
-		setSelectedHost(target);
-		void navigate(sessionNavigateTarget(projectId, sessionId, target));
-	};
+	const newSession = (projectId = route.projectId ?? STANDALONE_WORKSPACE_ID, target = hostId) =>
+		afterDefaultsSaved(() => {
+			if (!target) {
+				setPanel("hosts");
+				return;
+			}
+			useUiStore.getState().requestNewTask(projectId, target);
+		});
+	const openProject = (projectId: string, target: string) =>
+		afterDefaultsSaved(() => {
+			setPanel(null);
+			closeSettings();
+			setSelectedHost(target);
+			void navigate(projectNavigateTarget(projectId, target));
+		});
+	const openSession = (projectId: string, sessionId: string, target: string) =>
+		afterDefaultsSaved(() => {
+			setPanel(null);
+			closeSettings();
+			setSelectedHost(target);
+			void navigate(sessionNavigateTarget(projectId, sessionId, target));
+		});
 	const createProject = async (input: CreateProjectInput) => {
 		if (!hostId || host?.status !== "connected") throw new Error("Connect to this host before adding a project.");
 		const client = clientForHost(hostId);
@@ -211,21 +238,27 @@ export function ThinShell() {
 					activeSessionId={route.sessionId}
 					panel={visiblePanel}
 					error={error}
-					onHome={() => {
-						setPanel(null);
-						closeSettings();
-						void navigate({ to: "/", search: {} });
-					}}
-					onSelectHost={(target) => {
-						setSelectedHost(target);
-						setPanel(null);
-						closeSettings();
-						void navigate({ to: "/", search: {} });
-					}}
-					onPanel={(target) => {
-						setPanel(target);
-						closeSettings();
-					}}
+					onHome={() =>
+						afterDefaultsSaved(() => {
+							setPanel(null);
+							closeSettings();
+							void navigate({ to: "/", search: {} });
+						})
+					}
+					onSelectHost={(target) =>
+						afterDefaultsSaved(() => {
+							setSelectedHost(target);
+							setPanel(null);
+							closeSettings();
+							void navigate({ to: "/", search: {} });
+						})
+					}
+					onPanel={(target) =>
+						afterDefaultsSaved(() => {
+							setPanel(target);
+							closeSettings();
+						})
+					}
 					onProject={openProject}
 					onSession={openSession}
 					onNewSession={newSession}
@@ -293,10 +326,12 @@ export function ThinShell() {
 									className="m-3"
 									size="sm"
 									variant="quiet"
-									onClick={() => {
-										setPanel(null);
-										closeSettings();
-									}}
+									onClick={() =>
+										afterDefaultsSaved(() => {
+											setPanel(null);
+											closeSettings();
+										})
+									}
 								>
 									Back to sessions
 								</Button>
@@ -319,6 +354,8 @@ export function ThinShell() {
 										hostId={hostId}
 										hostLabel={host?.label ?? hostId}
 										connected={host?.status === "connected"}
+										onSaveState={setDefaultsSave}
+										saveError={defaultsSave.error}
 									/>
 								) : (
 									<p className="p-6">Connect to a remote host first.</p>

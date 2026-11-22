@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ProjectSettingsEditor } from "../../renderer/components/ProjectSettingsEditor";
-import { LocalAgentPicker } from "../../renderer/components/ProjectSettingsForm";
+import { LocalAgentPicker, type ProjectSettingsSaveState } from "../../renderer/components/ProjectSettingsForm";
 import { SettingsOptionMenu } from "../../renderer/components/settings/SettingsOptionMenu";
 import { SettingsRow } from "../../renderer/components/settings/SettingsRow";
 import { useAgentReadinessQuery, loadProjectAgentDefaults } from "../../renderer/hooks/useAgentReadinessQuery";
@@ -11,10 +11,14 @@ export function ProjectDefaults({
 	hostId,
 	hostLabel,
 	connected,
+	onSaveState,
+	saveError,
 }: {
 	hostId: string;
 	hostLabel: string;
 	connected: boolean;
+	onSaveState?: (state: ProjectSettingsSaveState) => void;
+	saveError?: string;
 }) {
 	const queryClient = useQueryClient();
 	const agents = useAgentReadinessQuery(connected, hostId);
@@ -67,6 +71,7 @@ export function ProjectDefaults({
 			{defaults.data ? (
 				<ProjectSettingsEditor
 					initialValues={defaults.data}
+					onSaveState={onSaveState}
 					section="agents"
 					disabled={!connected}
 					capabilities={{
@@ -89,6 +94,11 @@ export function ProjectDefaults({
 				/>
 			) : (
 				<p className="text-sm text-muted-foreground">Loading project defaults…</p>
+			)}
+			{saveError && (
+				<p role="alert" className="text-sm text-destructive">
+					{saveError}
+				</p>
 			)}
 		</div>
 	);

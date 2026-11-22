@@ -314,6 +314,8 @@ try {
 	await page.getByRole("menuitem", { name: "Fixture model", exact: true }).click();
 	await page.getByRole("button", { name: /Orchestrator.*Effort/i }).click();
 	await page.getByRole("menuitemradio", { name: "High", exact: true }).click();
+	await expect(page.locator('[role="menu"]')).toHaveCount(0);
+	await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
 	await expect
 		.poll(() =>
 			page.evaluate(
@@ -321,6 +323,8 @@ try {
 			),
 		)
 		.toBe("high");
+	await expect(page.getByRole("heading", { name: "Project defaults", exact: true })).toHaveCount(0);
+	await page.getByRole("button", { name: "Project defaults", exact: true }).click();
 	await page.getByRole("button", { name: "Default session interface", exact: true }).click();
 	await page.getByRole("menuitem", { name: "Terminal UI", exact: true }).click();
 	await expect.poll(() => defaultInterface).toBe("tui");
