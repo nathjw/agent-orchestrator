@@ -493,3 +493,15 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   ChatComposer layout wrappers and ChatWorkspace custom settings slots. Keep
   private preferences/components additive, preserve provider timing and history
   truth, and retain all normal upstream source/tests and capability exclusions.
+
+## Taller expanded thinking group
+
+- `7009e8abb4` increases the private `ThinkingGroup.tsx` content height limit
+  from 24rem (`max-h-96`) to 43.2rem, exactly 1.8×. Counted disclosure, live
+  thinking and overflow scrolling retain their existing behavior.
+- Validation: five thinking tests, frontend typecheck, Linux package and artifact
+  audit pass. An isolated native Electron check measured 691.1875px (691.2px CSS
+  maximum), with no renderer exceptions. Temporary visual evidence:
+  `/tmp/ao-thin-smoke-evidence-PFYeYd/thinking.png`.
+- Merge seam: this is a single private component class change; preserve the
+  requested height multiplier when reconciling future thinking layout changes.
