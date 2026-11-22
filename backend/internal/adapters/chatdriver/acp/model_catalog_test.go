@@ -8,8 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	acpsdk "github.com/coder/acp-go-sdk"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 func TestDiscoverModelsKeepsPerModelProviderEffortsWithoutPrompt(t *testing.T) {

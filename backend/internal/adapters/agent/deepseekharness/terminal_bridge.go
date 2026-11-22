@@ -46,16 +46,16 @@ func (p *Plugin) terminalCommand(ctx context.Context, cfg ports.LaunchConfig, na
 		return nil, err
 	}
 	root := filepath.Join(cfg.DataDir, "agent-runtime", "deepseek-harness")
-	if err := os.MkdirAll(root, 0700); err != nil {
+	if err := os.MkdirAll(root, 0o700); err != nil {
 		return nil, err
 	}
 	script := filepath.Join(root, "terminal-bridge.mjs")
-	if err := hookutil.AtomicWriteFile(script, terminalBridgeScript, 0600); err != nil {
+	if err := hookutil.AtomicWriteFile(script, terminalBridgeScript, 0o600); err != nil {
 		return nil, err
 	}
 	sum := sha256.Sum256(append([]byte(cfg.SessionID+"\x00"), data...))
 	path := filepath.Join(root, fmt.Sprintf("terminal-%x.json", sum[:16]))
-	if err := hookutil.AtomicWriteFile(path, data, 0600); err != nil {
+	if err := hookutil.AtomicWriteFile(path, data, 0o600); err != nil {
 		return nil, err
 	}
 	return []string{node, script, path}, nil

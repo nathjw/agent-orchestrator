@@ -53,6 +53,7 @@ func (p *Plugin) NativeConversationID(ctx context.Context, ref ports.SessionRef,
 	return opencodeidentity.Encode(domain.HarnessOpenCodeV2, id), nativeSessionID.MatchString(id), nil
 }
 
+// NativeConversationExists verifies the exported identity and bound workspace.
 func (p *Plugin) NativeConversationExists(ctx context.Context, ref ports.SessionRef, id string, env map[string]string) (bool, error) {
 	raw := id
 	if strings.HasPrefix(id, "ao-harness:") {
@@ -102,7 +103,7 @@ func (p *Plugin) ForkNativeSession(ctx context.Context, id, sourceWorkspace, cut
 		return "", err
 	}
 	if cut == "" {
-		messages := doc["messages"].([]any)
+		messages, _ := doc["messages"].([]any) // validated by validateNativeExport
 		settled := false
 		for i := len(messages) - 1; i >= 0; i-- {
 			last, _ := messages[i].(map[string]any)

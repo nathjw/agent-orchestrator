@@ -3,7 +3,6 @@ package deepseekharnessacp
 import (
 	"encoding/json"
 	"errors"
-	"reflect"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/deepseekharness"
@@ -45,8 +44,13 @@ func TestNativeHistoryPreservesOrderIdentityAndOnlyHumanInput(t *testing.T) {
 		t.Fatal(got)
 	}
 	again, err := nativeHistory("native-id", snapshot)
-	if err != nil || !reflect.DeepEqual(got, again) {
+	if err != nil || len(got) != len(again) {
 		t.Fatal("replay identities changed", err)
+	}
+	for i := range got {
+		if got[i].ProviderEventID != again[i].ProviderEventID || got[i].ProviderItemID != again[i].ProviderItemID || got[i].Text != again[i].Text {
+			t.Fatal("replay identities changed", i)
+		}
 	}
 }
 

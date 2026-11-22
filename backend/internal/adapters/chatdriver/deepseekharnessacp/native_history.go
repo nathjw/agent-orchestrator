@@ -81,9 +81,10 @@ func nativeHistory(id string, snapshot deepseekharness.NativeSessionSnapshot) ([
 		case "assistant/message":
 			var text strings.Builder
 			for i, b := range d.Message.Content {
-				if b.Type == "text" {
+				switch b.Type {
+				case "text":
 					text.WriteString(b.Text)
-				} else if b.Type == "reasoning" {
+				case "reasoning":
 					emit(e.Seq, fmt.Sprintf("reasoning:%d", i), ports.ChatEvent{Kind: ports.ChatEventActivityCompleted, ProviderItemID: fmt.Sprintf("%s:thinking:%d", d.Message.ID, i), ActivityKind: domain.ActivityKindReasoning, ActivityStatus: domain.ActivityStatusCompleted, Text: b.Text, Summary: "Thinking"})
 				}
 			}

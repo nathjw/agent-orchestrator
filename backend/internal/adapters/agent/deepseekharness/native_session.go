@@ -14,11 +14,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
-	"github.com/google/uuid"
 )
 
 //go:embed native_session.mjs
@@ -34,6 +35,8 @@ type NativeSessionSnapshot struct {
 	Events              []NativeSessionEvent `json:"events"`
 	InheritedEventCount int                  `json:"inheritedEventCount"`
 }
+
+// NativeSessionEvent is one validated record read through DSH persistence.
 type NativeSessionEvent struct {
 	Type string          `json:"type"`
 	Seq  int             `json:"seq"`
@@ -41,6 +44,7 @@ type NativeSessionEvent struct {
 	Data json.RawMessage `json:"data"`
 }
 
+// NativeConversationID bridges the UUID shared by DSH's ACP and Terminal client.
 func (p *Plugin) NativeConversationID(ctx context.Context, ref ports.SessionRef, mode domain.SessionMode, providerID string) (string, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return "", false, err
@@ -53,6 +57,7 @@ func (p *Plugin) NativeConversationID(ctx context.Context, ref ports.SessionRef,
 	return id, err == nil, nil
 }
 
+// NativeConversationExists requires a readable native history in this workspace.
 func (p *Plugin) NativeConversationExists(ctx context.Context, ref ports.SessionRef, id string, env map[string]string) (bool, error) {
 	_, err := p.ReadNativeSession(ctx, id, ref.WorkspacePath, ref.DataDir, env)
 	return err == nil, err
@@ -72,6 +77,7 @@ func (p *Plugin) ReadNativeSession(ctx context.Context, id, cwd, dataDir string,
 	return snapshot, nil
 }
 
+// ForkNativeSession copies a settled root session with DSH's native fork API.
 func (p *Plugin) ForkNativeSession(ctx context.Context, id, sourceWorkspace, cut string, target ports.ForkTarget) (string, error) {
 	if target.SessionID == "" || !filepath.IsAbs(target.WorkspacePath) {
 		return "", errors.New("deepseek-harness: fork destination and session id required")
@@ -168,10 +174,10 @@ func (p *Plugin) nativeSessionCommand(ctx context.Context, id, cwd, dataDir stri
 		return nil, err
 	}
 	path := filepath.Join(dataDir, "agent-runtime", "deepseek-harness", "native-session.mjs")
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	if err := hookutil.AtomicWriteFile(path, nativeSessionScript, 0600); err != nil {
+	if err := hookutil.AtomicWriteFile(path, nativeSessionScript, 0o600); err != nil {
 		return nil, err
 	}
 	request["id"], request["cwd"], request["home"], request["binary"] = id, cwd, home, entry

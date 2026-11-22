@@ -108,6 +108,7 @@ func nativeUIIdentity(ref ports.SessionRef, launch string) (id string, managed b
 	return id, true, nil
 }
 
+// NativeConversationLoaded proves the native selection belongs to this launch.
 func (p *Plugin) NativeConversationLoaded(ctx context.Context, ref ports.SessionRef, id, launch string) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err

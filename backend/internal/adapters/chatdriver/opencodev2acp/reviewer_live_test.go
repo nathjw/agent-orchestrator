@@ -45,7 +45,7 @@ func TestLiveOpenCodeV2ReviewerPermissions(t *testing.T) {
 				}
 				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 					t.Error(err)
-					w.WriteHeader(400)
+					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
 				last := -1
