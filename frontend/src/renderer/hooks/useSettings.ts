@@ -100,11 +100,11 @@ export function useSettings(hostId?: string, enabled = true) {
 	};
 }
 
-export function useUpdateSessionInterface() {
+export function useUpdateSessionInterface(hostId?: string) {
 	const queryClient = useQueryClient();
 	const mutation = useMutation({
 		mutationFn: async (mode: SessionMode) => {
-			const { data, error } = await apiClient.PATCH("/api/v1/settings/session-interface", {
+			const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).PATCH("/api/v1/settings/session-interface", {
 				body: { defaultSessionMode: mode },
 			});
 			if (error) throw error;
@@ -112,7 +112,7 @@ export function useUpdateSessionInterface() {
 		},
 		// Refetch rather than writing the value in locally: the daemon is the source
 		// of truth, and the control must not claim a change it did not persist.
-		onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: hostId ? ["settings", hostId] : settingsQueryKey }),
 	});
 
 	return {

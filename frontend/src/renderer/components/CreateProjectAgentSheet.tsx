@@ -49,6 +49,7 @@ export type CreateProjectSetup = {
 const EMPTY_INTAKE: IntakeForm = { enabled: false, repo: "", assignee: "" };
 const AGENT_MENU_WIDTH = "w-56! min-w-56! max-w-56!";
 type CreateProjectAgentSheetProps = {
+	initialAgents?: { workerAgent?: string; orchestratorAgent?: string };
 	preparedClonePath?: string;
 	onKeepCheckout?: () => void;
 	error?: string | null;
@@ -119,6 +120,7 @@ function projectSheetError(error: string, action: "create" | "clone"): SheetErro
 }
 
 export function CreateProjectAgentSheet({
+	initialAgents,
 	preparedClonePath,
 	onKeepCheckout,
 	action = "create",
@@ -231,12 +233,12 @@ export function CreateProjectAgentSheet({
 	useEffect(() => {
 		if (!open || !chooseAgents) return;
 		if (!workerAgentTouched) {
-			setWorkerAgent(defaultAuthorizedAgentForRole(authorizedAgents, sessionHistory, "worker"));
+			setWorkerAgent(initialAgents?.workerAgent && authorizedAgents.some((agent) => agent.id === initialAgents.workerAgent) ? initialAgents.workerAgent : defaultAuthorizedAgentForRole(authorizedAgents, sessionHistory, "worker"));
 		}
 		if (!orchestratorAgentTouched) {
-			setOrchestratorAgent(defaultAuthorizedAgentForRole(authorizedAgents, sessionHistory, "orchestrator"));
+			setOrchestratorAgent(initialAgents?.orchestratorAgent && authorizedAgents.some((agent) => agent.id === initialAgents.orchestratorAgent) ? initialAgents.orchestratorAgent : defaultAuthorizedAgentForRole(authorizedAgents, sessionHistory, "orchestrator"));
 		}
-	}, [authorizedAgents, chooseAgents, open, orchestratorAgentTouched, sessionHistory, workerAgentTouched]);
+	}, [authorizedAgents, chooseAgents, open, orchestratorAgentTouched, sessionHistory, workerAgentTouched, initialAgents?.workerAgent, initialAgents?.orchestratorAgent]);
 
 	if (isBusy) return null;
 

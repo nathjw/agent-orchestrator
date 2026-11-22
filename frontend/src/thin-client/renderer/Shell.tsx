@@ -11,7 +11,10 @@ import { createEventTransport } from "../../renderer/lib/event-transport";
 import { connectRemoteNotificationStreams } from "../../renderer/hooks/useRemoteNotifications";
 import { sidebarIsVisible, useUiStore } from "../../renderer/stores/ui-store";
 import { CreateProjectFlow, type CreateProjectInput } from "../../renderer/components/CreateProjectFlow";
-import { ProjectSettingsForm } from "../../renderer/components/ProjectSettingsForm";
+import { RemoteProjectSettings } from "./ProjectSettings";
+import { ProjectDefaults } from "./ProjectDefaults";
+import { readProjectDefaults, defaultsConfig, resolveRemoteModels } from "./project-defaults";
+import { openRemoteOrchestrator } from "../../renderer/lib/remote-orchestrator";
 import { LocalHarnessContent } from "../../renderer/components/settings/harness/LocalHarnessContent";
 import { Button } from "../../renderer/components/ui/button";
 import { CenterPanelShell } from "../../renderer/components/CenterPanelShell";
@@ -38,10 +41,15 @@ export function ThinShell() {
 	const searchHost = useRouterState({ select: (state) => (state.location.search as { host?: string }).host });
 	const [panel, setPanel] = useState<ThinPanel | null>(null);
 	const [selectedHost, setSelectedHost] = useState("");
-	const hostId = (route.hostId ?? searchHost ?? selectedHost) || hosts[0]?.hostId;
+	const settings = useUiStore((state) => state.settingsModal);
+	const hostId =
+		((settings?.scope === "global" ? settings.hostId : undefined) ?? route.hostId ?? searchHost ?? selectedHost) ||
+		hosts[0]?.hostId;
 	const sidebarOpen = useUiStore(sidebarIsVisible);
 	const host = hosts.find((item) => item.hostId === hostId);
-	const settings = useUiStore((state) => state.settingsModal);
+	const defaults = hostId ? readProjectDefaults(hostId) : undefined;
+	const projectSettings = settings?.scope === "project" ? settings : settings?.returnTo;
+	const projectSettingsHost = projectSettings?.hostId ?? route.hostId;
 	const newTask = useUiStore((state) => state.newTaskRequest);
 	const [message, setMessage] = useState("");
 	const theme = useUiStore((state) => state.themePreference);
@@ -70,7 +78,9 @@ export function ThinShell() {
 	}, [newTask?.nonce]);
 	useEffect(() => {
 		if (settings?.scope === "global")
-			setPanel(settings.section === "remoteHosts" ? "hosts" : settings.section === "harness" ? "agents" : "appearance");
+			setPanel(
+				settings.section === "remoteHosts" ? "hosts" : settings.section === "harness" ? "harnesses" : "appearance",
+			);
 	}, [settings]);
 	const newSession = (projectId = route.projectId ?? STANDALONE_WORKSPACE_ID, target = hostId) => {
 		if (!target) {
@@ -94,18 +104,39 @@ export function ThinShell() {
 	const createProject = async (input: CreateProjectInput) => {
 		if (!hostId || host?.status !== "connected") throw new Error("Connect to this host before adding a project.");
 		const client = clientForHost(hostId);
+		const preset = defaults ? defaultsConfig(defaults) : undefined;
+		const reviewer = input.reviewerAgent ?? defaults?.reviewerHarness;
+		const config = await resolveRemoteModels(hostId, {
+			defaultBranch: input.defaultBranch,
+			worker: {
+				agent: input.workerAgent,
+				...(defaults?.workerAgent === input.workerAgent ? { agentConfig: preset?.worker?.agentConfig } : {}),
+			},
+			orchestrator: {
+				agent: input.orchestratorAgent,
+				...(defaults?.orchestratorAgent === input.orchestratorAgent
+					? { agentConfig: preset?.orchestrator?.agentConfig }
+					: {}),
+			},
+			...(reviewer
+				? {
+						reviewers: [
+							{
+								harness: reviewer,
+								...(defaults?.reviewerHarness === reviewer ? { agentConfig: preset?.reviewers?.[0]?.agentConfig } : {}),
+							},
+						],
+					}
+				: {}),
+			...(preset ? { autoReview: preset.autoReview, workersRequestReview: preset.workersRequestReview } : {}),
+			trackerIntake: input.trackerIntake,
+		});
 		const response = await client.POST("/api/v1/projects", {
 			body: {
 				path: input.path,
 				asWorkspace: input.asWorkspace || undefined,
 				clonePreparationId: input.clonePreparationId,
-				config: {
-					defaultBranch: input.defaultBranch,
-					worker: { agent: input.workerAgent as never },
-					orchestrator: { agent: input.orchestratorAgent as never },
-					...(input.reviewerAgent ? { reviewers: [{ harness: input.reviewerAgent }] } : {}),
-					trackerIntake: input.trackerIntake,
-				},
+				config,
 			},
 		});
 		let projectId = response.data?.project.id;
@@ -117,13 +148,10 @@ export function ThinShell() {
 		await queryClient.invalidateQueries({ queryKey: remoteWorkspaceQueryKey(hostId) });
 		openProject(projectId, hostId);
 		// Registering a project succeeds independently of its orchestrator launch.
-		void client
-			.POST("/api/v1/orchestrators", { body: { projectId } })
-			.then(async ({ data, error }) => {
+		void openRemoteOrchestrator(hostId, projectId)
+			.then(async (sessionId) => {
 				await queryClient.invalidateQueries({ queryKey: remoteWorkspaceQueryKey(hostId) });
-				if (error || !data?.orchestrator?.id)
-					throw apiErrorException(error, "Project added; start its orchestrator from the board.");
-				openSession(projectId, data.orchestrator.id, hostId);
+				openSession(projectId, sessionId, hostId);
 			})
 			.catch((cause) =>
 				setMessage(cause instanceof Error ? cause.message : "Project added; orchestrator startup failed."),
@@ -187,6 +215,15 @@ export function ThinShell() {
 							<CreateProjectFlow
 								key={hostId}
 								mode="choose"
+								agentDefaults={
+									defaults
+										? {
+												workerAgent: defaults.workerAgent,
+												orchestratorAgent: defaults.orchestratorAgent,
+												reviewerAgent: defaults.reviewerHarness,
+											}
+										: undefined
+								}
 								hostId={hostId}
 								hostLabel={host?.label}
 								connected={host?.status === "connected"}
@@ -245,15 +282,26 @@ export function ThinShell() {
 							)}
 							{visiblePanel === "hosts" ? (
 								<HostsForm hosts={hosts} onSaved={() => void refresh()} />
-							) : visiblePanel === "agents" ? (
+							) : visiblePanel === "harnesses" ? (
 								<div className="p-6">
-									<h1 className="mb-4 text-xl font-semibold">Agents on {host?.label ?? "a remote host"}</h1>
+									<h1 className="mb-4 text-xl font-semibold">Harnesses on {host?.label ?? "a remote host"}</h1>
 									{host?.status === "connected" ? (
 										<LocalHarnessContent key={hostId} hostId={hostId} search="" />
 									) : (
 										<p>Connect to a host first.</p>
 									)}
 								</div>
+							) : visiblePanel === "defaults" ? (
+								hostId ? (
+									<ProjectDefaults
+										key={hostId}
+										hostId={hostId}
+										hostLabel={host?.label ?? hostId}
+										connected={host?.status === "connected"}
+									/>
+								) : (
+									<p className="p-6">Connect to a remote host first.</p>
+								)
 							) : (
 								<div className="p-6">
 									<h1 className="mb-4 text-xl font-semibold">Appearance</h1>
@@ -272,22 +320,19 @@ export function ThinShell() {
 							)}
 						</div>
 					)}
-					{settings?.scope === "project" && settings.hostId && (
-						<div className="absolute inset-0 z-30 overflow-y-auto bg-background p-6">
-							<Button className="mb-4" onClick={closeSettings}>
-								Close project settings
-							</Button>
-							<ProjectSettingsForm
-								projectId={settings.projectId}
-								hostId={settings.hostId}
-								section={settings.section === "agents" ? "agents" : "general"}
-							/>
-						</div>
-					)}
 					<CenterPanelShell>
 						<Outlet />
 					</CenterPanelShell>
 				</main>
+				{projectSettings && projectSettingsHost && (
+					<RemoteProjectSettings
+						key={`${projectSettingsHost}:${projectSettings.projectId}`}
+						projectId={projectSettings.projectId}
+						hostId={projectSettingsHost}
+						section={projectSettings.section === "agents" ? "agents" : "general"}
+						covered={settings?.scope === "global"}
+					/>
+				)}
 			</SidebarProvider>
 		</ShellProvider>
 	);

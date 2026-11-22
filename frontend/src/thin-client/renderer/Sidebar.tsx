@@ -46,7 +46,7 @@ import { cn } from "../../renderer/lib/utils";
 import { sessionReadKey, useSessionReadStore } from "../../renderer/stores/session-read-store";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../../renderer/types/workspace";
 
-export type ThinPanel = "hosts" | "agents" | "appearance";
+export type ThinPanel = "hosts" | "harnesses" | "defaults" | "appearance";
 type Props = {
 	hosts: RemoteHost[];
 	workspaces: WorkspaceSummary[];
@@ -386,9 +386,17 @@ export function ThinSidebar(props: Props) {
 						<SidebarMenuItem>
 							<SidebarTopNavRow
 								icon={<Bot aria-hidden="true" />}
-								label="Agents"
-								active={panel === "agents"}
-								onClick={() => props.onPanel("agents")}
+								label="Harnesses"
+								active={panel === "harnesses"}
+								onClick={() => props.onPanel("harnesses")}
+							/>
+						</SidebarMenuItem>
+						<SidebarMenuItem>
+							<SidebarTopNavRow
+								icon={<Settings aria-hidden="true" />}
+								label="Project defaults"
+								active={panel === "defaults"}
+								onClick={() => props.onPanel("defaults")}
 							/>
 						</SidebarMenuItem>
 						<SidebarMenuItem>

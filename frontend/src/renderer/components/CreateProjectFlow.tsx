@@ -149,6 +149,7 @@ function createProjectViewReducer(state: CreateProjectView, action: CreateProjec
 // Shared create-project flow. The daemon owner determines the folder picker,
 // Git preparation, and agent catalog; the screens stay the same.
 export function CreateProjectFlow({
+	agentDefaults,
 	children,
 	connected = true,
 	droppedPath,
@@ -173,6 +174,7 @@ export function CreateProjectFlow({
 	openSignal,
 	sourceSignal,
 }: {
+	agentDefaults?: { workerAgent: string; orchestratorAgent: string; reviewerAgent?: string };
 	children?: (state: { choosePath: () => void; disabled: boolean; error: string | null; label: string }) => ReactNode;
 	connected?: boolean;
 	existingProjectNames?: readonly string[];
@@ -544,7 +546,7 @@ export function CreateProjectFlow({
 		useUiStore.getState().setProjectCreationPending(true);
 		try {
 			const selection: ProjectAgents = automaticAgents
-				? { ...(await loadAgentDefaults()), ...setup }
+				? { ...(await loadAgentDefaults()), ...agentDefaults, ...setup }
 				: { ...setup, workerAgent: setup.workerAgent ?? "", orchestratorAgent: setup.orchestratorAgent ?? "" };
 			if (cloneSelection) {
 				const prepared = preparedClone.current();
@@ -1035,7 +1037,7 @@ export function CreateProjectFlow({
 				events={projectPrepEvents}
 				validation={projectValidation}
 			/>
-			<CreateProjectAgentSheet
+			<CreateProjectAgentSheet initialAgents={agentDefaults}
 				preparedClonePath={cloneSelection ? selectedPath ?? undefined : undefined}
 				onKeepCheckout={cloneRegistrationFailed ? async () => {
 					if (!(await abandonPreparedClone())) return;

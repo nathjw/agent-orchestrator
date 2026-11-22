@@ -106,7 +106,8 @@ it("offers only the retained settings and excludes unscoped local projects", () 
 	expect(screen.queryByText("Local project")).toBeNull();
 	for (const [label, panel] of [
 		["Remote hosts", "hosts"],
-		["Agents", "agents"],
+		["Harnesses", "harnesses"],
+		["Project defaults", "defaults"],
 		["Appearance", "appearance"],
 	]) {
 		fireEvent.click(screen.getByRole("button", { name: label }));

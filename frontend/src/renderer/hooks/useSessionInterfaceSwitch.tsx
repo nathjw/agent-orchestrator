@@ -445,9 +445,10 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 	const unsupported = interfaceSwitch.status?.reasonCode === "CHAT_UNSUPPORTED" ||
 		(!isCloud && target === "chat" && session !== undefined && chatHarnesses.length > 0 && !chatHarnesses.includes(session.provider));
 	const blockedReason = interfaceSwitch.status?.reasonCode === "INTERFACE_HANDOFF_UNSUPPORTED"
-		? t("session.interfaceHandoffUnsupported", {
+		? target === "chat" ? t("session.interfaceHandoffUnsupported", {
 			defaultValue: "This agent can't switch a running terminal session to chat. Start a new chat session instead.",
 		})
+		: interfaceSwitch.status.reason ?? "This harness cannot switch a running chat session to terminal UI. Start a new terminal session instead."
 		: undefined;
 	// Switching a cloud session's interface is its workspace's: a guest of a
 	// shared session is always refused, so it isn't offered.

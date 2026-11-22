@@ -67,6 +67,9 @@ export async function spawnOrchestrator(
 	hostId?: string,
 ): Promise<string> {
 	try {
+		if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && hostId) {
+			await (await import("../../thin-client/renderer/project-defaults")).prepareRemoteOrchestrator(hostId, projectId);
+		}
 		const { data, error, response } = await clientForSessionHost(hostId).POST("/api/v1/orchestrators", {
 			body: { projectId, clean, ...(mode ? { mode } : {}), ...(approvalMode ? { approvalMode } : {}) },
 		});
