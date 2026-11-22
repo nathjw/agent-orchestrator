@@ -2935,7 +2935,9 @@ function ChatHeader({
 	// cluster sits over the session tab strip. Terminal already reserves that
 	// space; chat must too or the back/forward buttons land on the tab label.
 	const isSidebarOpen = useUiStore(sidebarOccupiesLayout);
-	const clearanceRef = useSidebarChromeClearanceRef<HTMLDivElement>(isMac);
+	// The thin shell keeps collapsed navigation in its own reserved rail.
+	const floatingNavigation = import.meta.env.VITE_AO_THIN_CLIENT !== "1";
+	const clearanceRef = useSidebarChromeClearanceRef<HTMLDivElement>(isMac && floatingNavigation);
 	const tabListRef = useTabListTabStop<HTMLDivElement>();
 	const header = (
 		<SessionTabsTopbar
@@ -2943,8 +2945,8 @@ function ChatHeader({
 			fullscreen={fullscreen}
 			actions={headerActions}
 			clearanceClassName={cn(
-				isMac && "session-topbar-titlebar-clearance-mac",
-				!isSidebarOpen && isLinux && "session-topbar-titlebar-clearance-linux",
+				floatingNavigation && isMac && "session-topbar-titlebar-clearance-mac",
+				floatingNavigation && !isSidebarOpen && isLinux && "session-topbar-titlebar-clearance-linux",
 			)}
 			clearanceRef={clearanceRef}
 			tabsTrailing={tabStripAction}
@@ -6087,9 +6089,9 @@ const TurnGroup = memo(function TurnGroup({
 		run.items.some((launch) => readSubagent(launch, subagentSteps.get(launch.id) ?? [], subagentsLive.has(launch.id), subagentsStopped).state === "working");
 	const noticeRuns = group.outcome
 		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run) || teamWorking(run) || (
-			// Thinking already has its own disclosure. Keep it reachable without
-			// first expanding the completed turn's tool/activity history.
-			import.meta.env.VITE_AO_THIN_CLIENT === "1" && run.kind === "single" && run.items[0]?.kind === "activity" && run.items[0].activityKind === "reasoning"
+			// Only an unfinished thought stays visible while the turn settles.
+			// Completed thinking belongs in its chronological work history.
+			import.meta.env.VITE_AO_THIN_CLIENT === "1" && run.kind === "single" && run.items[0]?.kind === "activity" && run.items[0].activityKind === "reasoning" && run.items[0].status === "running"
 		))
 		: [];
 	const foldedRuns = workedRuns.filter((run) => !noticeRuns.includes(run) && !rendersNothing(run));
@@ -6206,10 +6208,26 @@ const TurnGroup = memo(function TurnGroup({
 	);
 	// Set when a reports line was drawn under a message or steer, so the prompt's action row knows it is taken.
 	let drewReportsUnder = false;
-	const thoughts = import.meta.env.VITE_AO_THIN_CLIENT === "1" ? workedRuns.filter((run) => run.kind === "single" && run.items[0]?.kind === "activity" && run.items[0].activityKind === "reasoning" && run.items[0].status !== "running") : [];
+	// Compact adjacent thoughts, never across a message, tool, or live thought.
+	// Build from the original order before notices are lifted out of folded work.
+	const thoughtGroups = new Map<TimelineRun, TimelineRun[]>();
+	if (import.meta.env.VITE_AO_THIN_CLIENT === "1") {
+		let adjacent: TimelineRun[] | undefined;
+		for (const run of workedRuns) {
+			const item = run.items[0];
+			if (run.kind === "single" && item?.kind === "activity" && item.activityKind === "reasoning" && item.status !== "running") {
+				adjacent ??= [];
+				adjacent.push(run);
+				thoughtGroups.set(run, adjacent);
+			} else {
+				adjacent = undefined;
+			}
+		}
+	}
 	const renderWorkerRun = (run: TimelineRun): ReactNode | ReactNode[] => {
-		if (thoughts.length > 1 && thoughts.includes(run)) {
-			return run === thoughts[0] ? <ThinkingGroup key={`${group.key}:thoughts`} activities={thoughts.map((thought) => thought.items[0] as ConversationActivity)} /> : null;
+		const thoughts = thoughtGroups.get(run);
+		if (thoughts && thoughts.length > 1) {
+			return run === thoughts[0] ? <ThinkingGroup key={`${group.key}:thoughts:${run.key}`} activities={thoughts.map((thought) => thought.items[0] as ConversationActivity)} /> : null;
 		}
 		const item = run.kind === "single" ? run.items[0] : undefined;
 		if (!workerUpdates || !item) return renderRun(run);

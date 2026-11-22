@@ -74,7 +74,7 @@ export function PageTopbarTrailingAction({ children }: { children: ReactNode }) 
 // own titlebar above the panel.
 function usePageTopbarPaddingLeft() {
 	const isSidebarOpen = useUiStore(sidebarOccupiesLayout);
-	return !isSidebarOpen && isLinuxPlatform()
+	return import.meta.env.VITE_AO_THIN_CLIENT !== "1" && !isSidebarOpen && isLinuxPlatform()
 		? "calc(var(--size-titlebar-content-offset-linux) - var(--size-center-panel-inline-inset))"
 		: "var(--space-4_5)";
 }

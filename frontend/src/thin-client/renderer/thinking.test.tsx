@@ -1,4 +1,4 @@
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "../../renderer/components/chat/ChatWorkspace";
@@ -49,7 +49,7 @@ it("opens streaming thought text and keeps it separate from the assistant's answ
 	expect(screen.getByText("Local model thinking text")).toBeVisible();
 });
 
-it("keeps a completed turn's thought reachable without opening its work history", async () => {
+it("folds completed thinking into the turn's work history", async () => {
 	const value = snapshot("completed");
 	value.turns = [{ id: "turn-1", state: "completed", requestedAt: "2026-11-22T00:00:00Z", startedAt: "2026-11-22T00:00:00Z", completedAt: "2026-11-22T00:00:05Z" }];
 	value.items = [
@@ -59,9 +59,45 @@ it("keeps a completed turn's thought reachable without opening its work history"
 	];
 	value.latestSequence = 3;
 	renderChat(<ChatWorkspace snapshot={value} />);
+	expect(screen.getByText("The answer")).toBeVisible();
+	expect(screen.queryByText("Thought", { exact: true })).not.toBeInTheDocument();
+	await userEvent.click(await screen.findByRole("button", { name: /Worked for/ }));
 	await userEvent.click(await screen.findByText("Thought", { exact: true }));
 	expect(screen.getByText("Local model thinking text")).toBeVisible();
-	expect(screen.getByText("The answer")).toBeVisible();
+	expect(screen.getByText("Local model thinking text").closest("[data-turn-worked]")).not.toBeNull();
+});
+
+it("groups only adjacent thinking, retaining its position among messages and tool calls", async () => {
+	const value = snapshot("completed");
+	const turnId = "chronological-turn";
+	const createdAt = "2026-11-22T00:00:00Z";
+	value.turns = [{ id: turnId, state: "completed", requestedAt: createdAt, startedAt: createdAt, completedAt: "2026-11-22T00:00:05Z" }];
+	const thought = (sequence: number) => ({ ...value.items[0]!, id: `thought-${sequence}`, turnId, sequence, detail: { text: `Thinking step ${sequence}` } });
+	value.items = [
+		{ kind: "message", id: "prompt", turnId, role: "user", origin: "human", text: "Check the files", sequence: 1, revision: 0, streaming: false, createdAt },
+		thought(2), thought(3),
+		{ kind: "message", id: "progress", turnId, role: "assistant", origin: "provider", text: "Checking the implementation", sequence: 4, revision: 0, streaming: false, createdAt },
+		{ kind: "activity", id: "command", turnId, activityKind: "command", status: "completed", summary: "Read implementation", detail: { command: "cat implementation.ts" }, sequence: 5, revision: 0, createdAt },
+		thought(6), thought(7),
+		{ kind: "message", id: "answer", turnId, role: "assistant", origin: "provider", text: "Files checked", sequence: 8, revision: 0, streaming: false, createdAt },
+	];
+	value.latestSequence = 8;
+	const { container } = renderChat(<ChatWorkspace snapshot={value} />);
+	expect(screen.queryByText(/thinking responses/)).not.toBeInTheDocument();
+	await userEvent.click(await screen.findByRole("button", { name: /Worked for/ }));
+	const work = container.querySelector("[data-turn-worked]")!;
+	const groups = within(work as HTMLElement).getAllByText("2 thinking responses").map((summary) => summary.closest("details")!);
+	expect(groups).toHaveLength(2);
+	const progress = screen.getByText("Checking the implementation");
+	const command = work.querySelector('[data-chat-activity-id="command"]')!;
+	expect(command).not.toBeNull();
+	const before = (first: Node, second: Node) => expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	before(groups[0]!, progress);
+	before(progress, command);
+	before(command, groups[1]!);
+	expect(groups[0]).toHaveTextContent("Thinking step 2");
+	expect(groups[1]).toHaveTextContent("Thinking step 7");
+	expect(screen.getByText("Files checked").closest("[data-turn-worked]")).toBeNull();
 });
 
 it("does not add blank thought rows when the provider supplies no text", () => {

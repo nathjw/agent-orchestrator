@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockIsMac = vi.hoisted(() => vi.fn(() => false));
 const mockIsLinux = vi.hoisted(() => vi.fn(() => false));
@@ -20,11 +20,21 @@ vi.mock("../stores/ui-store", () => ({
 const { CenterPanelShell } = await import("./CenterPanelShell");
 
 describe("CenterPanelShell platform classes", () => {
+	afterEach(() => vi.unstubAllEnvs());
 	beforeEach(() => {
 		mockIsMac.mockReturnValue(false);
 		mockIsLinux.mockReturnValue(false);
 		mockIsFullScreen.mockReturnValue(false);
 		uiState.isSidebarOpen = true;
+	});
+
+	it.each(["linux", "mac"])("keeps thin-client %s headers clear without reserving floating navigation", (platform) => {
+		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+		mockIsMac.mockReturnValue(platform === "mac");
+		mockIsLinux.mockReturnValue(platform === "linux");
+		uiState.isSidebarOpen = false;
+		const { container } = render(<CenterPanelShell>x</CenterPanelShell>);
+		expect(container.firstElementChild!.className).not.toContain("--titlebar-clearance");
 	});
 
 	it("applies center-panel-shell--mac on macOS", () => {

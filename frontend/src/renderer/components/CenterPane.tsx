@@ -549,14 +549,15 @@ export function CenterPane({
 		[updateFontSize],
 	);
 
-	const clearanceRef = useSidebarChromeClearanceRef<HTMLDivElement>(!isFullscreen && isMac);
+	const floatingNavigation = import.meta.env.VITE_AO_THIN_CLIENT !== "1";
+	const clearanceRef = useSidebarChromeClearanceRef<HTMLDivElement>(floatingNavigation && !isFullscreen && isMac);
 	const terminalTopbar = (
 		<SessionTabsTopbar
 			fullscreen={isFullscreen}
 			actions={topbarActions}
 			clearanceClassName={cn(
-				!isFullscreen && isMac && "session-topbar-titlebar-clearance-mac",
-				!isFullscreen && !isSidebarOpen && isLinux && "session-topbar-titlebar-clearance-linux",
+				floatingNavigation && !isFullscreen && isMac && "session-topbar-titlebar-clearance-mac",
+				floatingNavigation && !isFullscreen && !isSidebarOpen && isLinux && "session-topbar-titlebar-clearance-linux",
 			)}
 			clearanceRef={clearanceRef}
 			tabsTrailing={tabStripAction}

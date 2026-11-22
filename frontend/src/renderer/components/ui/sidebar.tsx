@@ -219,7 +219,7 @@ function Sidebar({
 	// flex sibling <main> follow in real time instead of snapping separately.
 	const gapTargetWidth =
 		isOffcanvasCollapsed
-			? 0
+			? "var(--ao-sidebar-collapsed-width, 0px)"
 			: isIconCollapsed
 				? variant === "floating" || variant === "inset"
 					? "calc(var(--sidebar-width-icon) + 1rem)"

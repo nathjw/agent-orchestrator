@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
 
 vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
@@ -16,6 +16,7 @@ vi.mock("../lib/platform", async (importOriginal) => {
 const { PageTopbar, PageTopbarTitle } = await import("./PageTopbar");
 
 describe("PageTopbar on Linux", () => {
+	afterEach(() => vi.unstubAllEnvs());
 	beforeEach(() => {
 		useUiStore.setState({ isSidebarOpen: true });
 	});
@@ -31,6 +32,13 @@ describe("PageTopbar on Linux", () => {
 	it("keeps the default title padding while the sidebar is open", () => {
 		render(<PageTopbar lead={<PageTopbarTitle data-testid="title">Board</PageTopbarTitle>} />);
 
+		expect(screen.getByTestId("title").closest("header")).toHaveStyle({ paddingLeft: "var(--space-4_5)" });
+	});
+
+	it("keeps normal title padding with the thin client's separate collapsed rail", () => {
+		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+		useUiStore.setState({ isSidebarOpen: false });
+		render(<PageTopbar lead={<PageTopbarTitle data-testid="title">Board</PageTopbarTitle>} />);
 		expect(screen.getByTestId("title").closest("header")).toHaveStyle({ paddingLeft: "var(--space-4_5)" });
 	});
 });

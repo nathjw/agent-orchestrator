@@ -37,8 +37,9 @@ export function CenterPanelShell({
 	const isMac = isMacPlatform();
 	const isLinux = isLinuxPlatform();
 	const align = titlebarAlign && isMac;
-	const titlebarClearance = align && !isSidebarOpen;
-	const linuxTitlebarClearance = titlebarAlign && isLinux && !isSidebarOpen;
+	const floatingNavigation = import.meta.env.VITE_AO_THIN_CLIENT !== "1";
+	const titlebarClearance = floatingNavigation && align && !isSidebarOpen;
+	const linuxTitlebarClearance = floatingNavigation && titlebarAlign && isLinux && !isSidebarOpen;
 	// With the sidebar closed the traffic lights and nav cluster float over the
 	// panel's top-left corner, so the band stays even when the page has no bar.
 	const reservesTopbarBand = topbar || titlebarClearance;

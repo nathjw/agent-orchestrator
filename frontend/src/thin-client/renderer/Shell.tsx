@@ -3,7 +3,7 @@ import { Archive } from "./Archive";
 import { ArchiveModalHost } from "../../renderer/components/ArchiveModalHost";
 import { ChatWidthPicker, useChatWidth } from "./chat-width";
 import { Outlet, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ShellProvider, type ShellContextValue } from "../../renderer/lib/shell-context";
 import { useRemoteWorkspaces, remoteWorkspaceQueryKey } from "../../renderer/hooks/useWorkspaceQuery";
@@ -247,6 +247,7 @@ export function ThinShell() {
 					if (open !== sidebarOpen) useUiStore.getState().toggleSidebar();
 				}}
 				className="h-screen min-h-0 bg-sidebar text-foreground"
+				style={{ "--ao-sidebar-collapsed-width": "56px" } as CSSProperties}
 			>
 				<div hidden={!sidebarOpen} className={sidebarOpen ? "contents" : undefined}><TitlebarNav /></div>
 				<CollapsedSidebar expanded={sidebarOpen} />

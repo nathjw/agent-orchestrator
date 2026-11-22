@@ -211,7 +211,7 @@ const server = createServer(async (req, res) => {
 			harness: "codex",
 			mode: "chat",
 			controller: "ready",
-			latestSequence: 24,
+			latestSequence: 26,
 			activeBranchId: "root",
 			turns: [{ id: "smoke-old-turn", state: "completed", requestedAt: "2026-11-21T00:00:00Z", completedAt: "2026-11-21T00:00:05Z" }, { id: "smoke-thought-turn", state: "completed", requestedAt: "2026-11-22T00:00:00Z", startedAt: "2026-11-22T00:00:00Z", completedAt: "2026-11-22T00:00:05Z" }],
 			usage: { contextUsed: 156000, contextWindow: 1000000, inputTokens: 0, outputTokens: 0, cachedTokens: 0, totalTokens: 0 },
@@ -219,9 +219,13 @@ const server = createServer(async (req, res) => {
 				{ id: "smoke-old-prompt", turnId: "smoke-old-turn", role: "user", origin: "human", text: "Earlier remote prompt", sequence: 1 },
 				{ id: "smoke-old-reply", turnId: "smoke-old-turn", role: "assistant", text: "Earlier response passage. ".repeat(150), sequence: 2 },
 				{ id: "smoke-prompt", turnId: "smoke-thought-turn", role: "user", origin: "human", text: "Remote smoke request", sequence: 3 },
-				{ id: "smoke-message", turnId: "smoke-thought-turn", role: "assistant", text: "Remote smoke reply", sequence: 24 },
+				{ id: "smoke-progress", turnId: "smoke-thought-turn", role: "assistant", text: "Checking the remote implementation", sequence: 14 },
+				{ id: "smoke-message", turnId: "smoke-thought-turn", role: "assistant", text: "Remote smoke reply", sequence: 26 },
 			],
-			activities: Array.from({ length: 20 }, (_, index) => ({ id: `smoke-thought-${index}`, turnId: "smoke-thought-turn", activityKind: "reasoning", status: "completed", sequence: index + 4, revision: 0, summary: "Reasoning", detail: { text: `Remote model thinking trace ${index + 1}` }, createdAt: "2026-11-22T00:00:00Z" })),
+			activities: [
+				...Array.from({ length: 20 }, (_, index) => ({ id: `smoke-thought-${index}`, turnId: "smoke-thought-turn", activityKind: "reasoning", status: "completed", sequence: index + (index < 10 ? 4 : 6), revision: 0, summary: "Reasoning", detail: { text: `Remote model thinking trace ${index + 1}` }, createdAt: "2026-11-22T00:00:00Z" })),
+				{ id: "smoke-command", turnId: "smoke-thought-turn", activityKind: "command", status: "completed", sequence: 15, revision: 0, summary: "Read implementation", detail: { command: "cat implementation.ts" }, createdAt: "2026-11-22T00:00:00Z" },
+			],
 		});
 	if (path.endsWith("/conversation/messages")) return send({ state: "accepted", turnId: "smoke-turn" }, 202);
 	if (path === "/api/v1/settings")
@@ -461,7 +465,7 @@ try {
 	await expect(collapsed).toBeVisible();
 	const railBox = await collapsed.boundingBox();
 	assert.ok(railBox && railBox.width === 48);
-	await expect.poll(() => page.getByRole("main").evaluate((element) => element.getBoundingClientRect().left)).toBe(48);
+	await expect.poll(() => page.getByRole("main").evaluate((element) => element.getBoundingClientRect().left)).toBe(56);
 	const controls = await Promise.all(["Expand sidebar", "Go back", "Go forward"].map((name) => collapsed.getByRole("button", { name, exact: true }).boundingBox()));
 	assert.ok(controls.every((box) => box && box.x >= railBox.x && box.x + box.width <= railBox.x + railBox.width));
 	assert.ok(controls[0].y + controls[0].height <= controls[1].y && controls[1].y + controls[1].height <= controls[2].y);
@@ -472,8 +476,24 @@ try {
 	await collapsed.getByRole("button", { name: "Go forward", exact: true }).click();
 	await expect(page).toHaveURL(beforeBack);
 	await page.screenshot({ path: join(evidence, "collapsed-navigation.png") });
+	// Expansion must start at the reserved rail width, without first removing a
+	// separate 48px column and then growing a second layout placeholder from zero.
+	await page.evaluate(() => {
+		window.__thinExpansion = { samples: [], done: false };
+		const started = performance.now();
+		const measure = () => {
+			window.__thinExpansion.samples.push(document.querySelector("main").getBoundingClientRect().left);
+			if (performance.now() - started < 700) requestAnimationFrame(measure);
+			else window.__thinExpansion.done = true;
+		};
+		requestAnimationFrame(measure);
+	});
 	await collapsed.getByRole("button", { name: "Expand sidebar", exact: true }).click();
 	await expect(collapsed).toHaveCount(0);
+	await expect.poll(() => page.evaluate(() => window.__thinExpansion.done)).toBe(true);
+	const expansion = await page.evaluate(() => window.__thinExpansion.samples);
+	assert.ok(expansion.length > 3 && Math.min(...expansion) >= 55, `Expansion moved backwards: ${expansion}`);
+	assert.ok(Math.abs(expansion.at(-1) - initialWidth) < 1);
 	await page.getByRole("complementary").getByRole("button", { name: "Smoke agent", exact: true }).click();
 	await expect(
 		page.getByRole("complementary").getByRole("button", { name: "Smoke agent", exact: true }),
@@ -481,6 +501,12 @@ try {
 	await expect(page.getByText("Remote smoke reply", { exact: true })).toBeVisible({ timeout: 30000 });
 	await expect(page.getByRole("button", { name: "Chat width", exact: true })).toHaveCount(0);
 	await expect(page.getByText("156k of 1M", { exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
+	await expect.poll(() => page.getByRole("main").evaluate((element) => element.getBoundingClientRect().left)).toBe(56);
+	const tabInset = await page.getByTestId("session-terminal-region").evaluate((element) => parseFloat(getComputedStyle(element).paddingLeft));
+	assert.equal(tabInset, 0, "Collapsed navigation must not indent the session tabs");
+	await page.screenshot({ path: join(evidence, "collapsed-chat.png") });
+	await page.getByRole("button", { name: "Expand sidebar", exact: true }).click();
 	const jumpRail = page.getByRole("scrollbar", { name: "Conversation scrollbar", exact: true });
 	await expect(jumpRail).toBeVisible();
 	await expect(jumpRail).toHaveAttribute("aria-hidden", "false");
@@ -494,7 +520,13 @@ try {
 	await expect.poll(() => transcript.evaluate((element) => element.scrollTop)).toBeLessThan(endPosition);
 
 	await expect(page.getByText("Remote model thinking trace 20", { exact: true })).not.toBeVisible();
-	await page.getByText("20 thinking responses", { exact: true }).click();
+	await expect(page.locator("[data-thinking-group]")).toHaveCount(0);
+	await page.getByRole("button", { name: /Worked for/ }).last().click();
+	const work = page.locator("[data-turn-worked]").last();
+	await expect(work.locator("[data-thinking-group]")).toHaveCount(2);
+	await expect(work.getByText("Checking the remote implementation", { exact: true })).toBeVisible();
+	await expect(work.locator('[data-chat-activity-id="smoke-command"]')).toBeVisible();
+	await work.getByText("10 thinking responses", { exact: true }).last().click();
 	await expect(page.getByText("Remote model thinking trace 20", { exact: true })).toBeVisible();
 	await page.screenshot({ path: join(evidence, "thinking.png") });
 	const composer = page.getByRole("combobox", { name: "Message the agent" });
@@ -530,6 +562,11 @@ try {
 	await terminalInput.pressSequentially("remote-only-input");
 	await expect.poll(() => terminalInputs.join("")).toContain("remote-only-input");
 	await page.screenshot({ path: join(evidence, "terminal.png") });
+	await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
+	await expect.poll(() => page.getByRole("main").evaluate((element) => element.getBoundingClientRect().left)).toBe(56);
+	assert.equal(await page.getByTestId("session-terminal-region").evaluate((element) => parseFloat(getComputedStyle(element).paddingLeft)), 0);
+	await page.screenshot({ path: join(evidence, "collapsed-terminal.png") });
+	await page.getByRole("button", { name: "Expand sidebar", exact: true }).click();
 	await page.getByRole("button", { name: "Harnesses", exact: true }).click();
 	const allHarnesses = page.getByRole("checkbox", { name: "Show all harnesses", exact: true });
 	await expect(allHarnesses).not.toBeChecked();
