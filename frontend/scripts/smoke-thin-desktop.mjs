@@ -400,7 +400,7 @@ try {
 	await page.getByRole("button", { name: /Inspect safely/ }).click();
 	await expect(page.getByRole("combobox", { name: "Message the agent" })).toContainText("Inspect this repository and propose a small change.");
 	assert.equal(requests.some(([method, path]) => method === "POST" && path === "/api/v1/sessions"), false);
-	const composerColumn = page.locator(".cursor-chat-composer-dock > div");
+	const composerColumn = page.locator(".cursor-chat-composer");
 	const normalWidth = await composerColumn.evaluate((element) => element.getBoundingClientRect().width);
 	await page.getByRole("button", { name: "Chat width", exact: true }).click();
 	await page.getByRole("menuitem", { name: "Full width", exact: true }).click();
