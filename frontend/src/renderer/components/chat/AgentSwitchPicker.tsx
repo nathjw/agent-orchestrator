@@ -7,7 +7,7 @@
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { Brain, ChevronRight, Loader2, Star, TriangleAlert, Zap } from "@/components/app-icons";
-import { Fragment, memo, useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { agentModelsQueryOptions, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { useAgentManagementMenu } from "../../hooks/useAgentManagementMenu";
@@ -15,6 +15,7 @@ import { useAgentReadinessQuery } from "../../hooks/useAgentReadinessQuery";
 import { useSettings } from "../../hooks/useSettings";
 import { agentModelDisplayLabel, mergeSameNamedModels, offeredCatalogModels, recordedModelName, splitClaudeModels } from "../../lib/agent-model-choices";
 import { agentLabel } from "../../lib/agent-options";
+import { apiErrorMessage } from "../../lib/api-client";
 import { isLaunchableAgent } from "../../lib/agent-select-options";
 import { CHAT_SWITCH_TARGETS, TERMINAL_ONE_SHOT_TARGETS, TERMINAL_SWITCH_TARGETS } from "../../lib/agent-switch-targets";
 import { clientForSessionHost } from "../../lib/host-clients";
@@ -50,9 +51,16 @@ import { ModelMenuChoices } from "./ModelMenuChoices";
 import { ProviderMark } from "./ProviderMark";
 import { sharesAgentMark } from "../AgentAvatar";
 import { useCloudAgentCatalogOptions } from "../../hooks/useCloudModelCatalog";
+import { ErrorDetails } from "../ErrorDetails";
+import { defaultSwitchPick } from "../../../thin-client/renderer/switch-defaults";
+import { useSessionDefaults } from "../../../thin-client/renderer/session-preferences";
+import { STANDALONE_WORKSPACE_ID } from "../../types/workspace";
+import { fallbackEffort } from "../../lib/effort";
 
 export interface PendingAgentSwitch {
 	harness: string;
+	/** The target's published catalog/project defaults are still loading. */
+	resolving?: boolean;
 	/** Empty starts the agent on its own default model. */
 	model?: string;
 	modelLabel?: string;
@@ -85,6 +93,7 @@ export function compactsEarly(harness: string | undefined, model = ""): boolean 
 /** What the chat surface passes down to turn the model control into this one. */
 export interface AgentSwitchProps {
 	projectId: string;
+	sessionKind?: string;
 	/**
 	 * A Cloud task's organization: the agents' models are Cloud's for the
 	 * account (the ones its sessions run), not this computer's.
@@ -212,6 +221,7 @@ export function AgentModelPicker({
 	mark,
 	extras,
 	terminal = false,
+	confirmSwitch = false,
 	pendingFooter,
 	onCloseAutoFocus,
 }: {
@@ -222,6 +232,8 @@ export function AgentModelPicker({
 	agentSwitch: AgentSwitchProps;
 	/** Over a terminal session, where AO cannot change the running agent's model: the control names it and only offers a switch. */
 	terminal?: boolean;
+	/** A tab-menu picker keeps the pending choice open for its Switch button. */
+	confirmSwitch?: boolean;
 	/** The current agent's own settings cannot be changed right now. */
 	disabled?: boolean;
 	/** The running agent is answering a settings change; its other settings are not known yet. */
@@ -271,6 +283,7 @@ export function AgentModelPicker({
 		...(terminal ? [] : [{ id: currentHarness, label: agentLabel(currentHarness) }]),
 		...(terminal ? TERMINAL_SWITCH_TARGETS : CHAT_SWITCH_TARGETS).flatMap((id) => {
 			if (id === currentHarness) return [];
+			if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && id === "unreal-agent") return [];
 			const agent = readiness?.find((candidate) => candidate.id === id);
 			const label = agentLabel(id) !== id ? agentLabel(id) : agent?.label ?? id;
 			if (!terminal && chatUnavailable?.has(id)) return [];
@@ -286,6 +299,18 @@ export function AgentModelPicker({
 		? variantSource(current.models, current.modelId, current.modelLabel, current.onPickModel && ((variant) => current.onPickModel?.(variant.id)), t)
 		: listsModelVariants(currentHarness) ? { ...current, models: groupModelsByVendor(current.models) } : current;
 	const { settings: hostSettings } = useSettings(hostId);
+	const thin = import.meta.env.VITE_AO_THIN_CLIENT === "1";
+	const generalDefaults = useSessionDefaults(thin && projectId === STANDALONE_WORKSPACE_ID ? hostId : undefined);
+	const switchProject = useQuery({
+		queryKey: ["thin-switch-project", hostId, projectId],
+		enabled: thin && open && Boolean(hostId && projectId && projectId !== STANDALONE_WORKSPACE_ID),
+		queryFn: async () => {
+			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/projects/{id}", { params: { path: { id: projectId } } });
+			if (error) throw error;
+			return data && !("resolveError" in data.project) ? data.project.config ?? {} : {};
+		},
+		staleTime: 5000,
+	});
 	// The agent's list is shared by every session, so it names the saved model at once.
 	// No saved model means the agent's own default, which Claude Code leaves unset.
 	const savedCatalog = useQuery({ ...catalogOptions(currentHarness), enabled: Boolean(loadingModels) }).data;
@@ -312,6 +337,15 @@ export function AgentModelPicker({
 	const catalogs = useQueries({
 		queries: others.map((agent) => ({ ...catalogOptions(agent.id), enabled: open })),
 	});
+	const waitingForProject = thin && Boolean(hostId && projectId && projectId !== STANDALONE_WORKSPACE_ID) && switchProject.isPending;
+	const initialPick = (harness: string): PendingAgentSwitch => waitingForProject ? { harness, resolving: true } : defaultSwitchPick(harness,
+		catalogs[others.findIndex((agent) => agent.id === harness)]?.data,
+		hostSettings?.harnessDefaults?.[harness]?.disabledModels ?? [], switchProject.data, agentSwitch.sessionKind, generalDefaults);
+	useEffect(() => {
+		if (!thin || !pending || (pending.model !== undefined && !pending.resolving)) return;
+		const pick = initialPick(pending.harness);
+		if (pick.model || (pending.resolving && !pick.resolving)) onPendingChange({ ...pending, ...pick, resolving: pick.resolving });
+	}, [thin, pending, catalogs, hostSettings, switchProject.data, waitingForProject, generalDefaults, onPendingChange]);
 	// A pending agent offers the models its own session will, so the catalog is narrowed to match.
 	const otherSource = (harness: string, held?: PendingAgentSwitch) => otherAgentSource(
 		harness,
@@ -327,10 +361,11 @@ export function AgentModelPicker({
 	const source = pending ? otherSource(pending.harness, pending) : currentSource;
 	const settable = !terminal || Boolean(pending);
 	// A catalog that could not be read says why, instead of an empty model list.
-	const shownCatalog = useQuery({ ...catalogOptions(shownHarness), enabled: open && settable }).data;
+	const shownCatalogQuery = useQuery({ ...catalogOptions(shownHarness), enabled: open && settable });
+	const shownCatalog = shownCatalogQuery.data;
 	const modelsProblem = !settable || source.models.some((model) => model.id)
 		? undefined
-		: catalogProblem(shownCatalog);
+		: catalogProblem(shownCatalog) ?? (thin && shownCatalogQuery.isError ? apiErrorMessage(shownCatalogQuery.error) : undefined);
 	const defaultModel = savedCatalog?.models?.find((model) => model.isDefault);
 	const savedLabel = !loadingModels || !savedCatalog ? undefined
 		: savedModel && savedModel !== "default" ? recordedModelName(currentHarness, savedModel, savedCatalog.models ?? [])
@@ -380,7 +415,7 @@ export function AgentModelPicker({
 		return models.length === 0 || models.some((model) => !model.unavailableReason && (names(model).includes(favorite.row) || names(model).includes(favorite.model)));
 	};
 	// A terminal's Switch button is in this menu, so a pick there must not close it.
-	const stayOpen = (event: Event) => { if (terminal) event.preventDefault(); };
+	const stayOpen = (event: Event) => { if (terminal || confirmSwitch) event.preventDefault(); };
 	const setups = favorites.filter((entry) => !terminal || entry.harness !== currentHarness);
 	// A favourite shows its agent's mark. The name is drawn too where the mark does not
 	// name the agent (OpenCode and OpenCode 2 share one), or another agent's favourite
@@ -403,7 +438,7 @@ export function AgentModelPicker({
 	const modelValue = pending ? shownModel : source.modelLabel;
 	const offersAutoCompact = compactsEarly(pending?.harness, pending?.model);
 	// Only while there is nothing to show yet: a reload after a pick keeps the rows in place.
-	const waiting = loading && !pending && source.efforts.length === 0 && source.fast === undefined && source.thinking === undefined;
+	const waiting = pending?.resolving || (loading && !pending && source.efforts.length === 0 && source.fast === undefined && source.thinking === undefined);
 
 	return (
 		// Not modal, so one click on the composer both closes the menu and focuses it.
@@ -413,7 +448,7 @@ export function AgentModelPicker({
 				disabled={disabled && agentSwitch.disabled}
 				onPointerEnter={warmCatalogs}
 				onFocus={warmCatalogs}
-				aria-label={terminal ? t("agentSwitch.terminalAgent") : t("agentSwitch.pickerLabel")}
+				aria-label={confirmSwitch ? t("agentSwitch.switchAnother") : terminal ? t("agentSwitch.terminalAgent") : t("agentSwitch.pickerLabel")}
 				title={title ?? (terminal ? t("agentSwitch.switchAnother") : t("agentSwitch.pickerLabel"))}
 				className={cn(TRIGGER_CLASS, terminal ? "w-full justify-start" : undefined)}
 				showCaret={false}
@@ -499,7 +534,8 @@ export function AgentModelPicker({
 															return;
 														}
 														if (agent.id === currentHarness) keepCurrent();
-														else if (agent.id !== pending?.harness) onPendingChange({ harness: agent.id });
+														else if (agent.id !== pending?.harness) onPendingChange(thin ? initialPick(agent.id) : { harness: agent.id });
+														stayOpen(event);
 													}}
 													className={cn("text-xs text-foreground", oneShot(agent.id) && "opacity-50")}
 												>
@@ -529,6 +565,7 @@ export function AgentModelPicker({
 										</span>
 									</OptionMenuItem>
 								) : null}
+								{thin && modelsProblem ? <OptionMenuItem onSelect={(event) => { event.preventDefault(); void shownCatalogQuery.refetch(); }} className="text-xs">Retry model discovery</OptionMenuItem> : null}
 								{waiting ? (
 									<OptionMenuItem disabled className="gap-2 text-xs text-muted-foreground">
 										<Loader2 aria-hidden="true" className="size-3 animate-spin" />
@@ -668,7 +705,7 @@ function otherAgentSource(
 	const chosen = pending ? pending.model ?? "" : undefined;
 	// Effort levels belong to a model. With none picked they are the default's.
 	const effortSource = catalog?.find((model) => (chosen ? model.id === chosen : model.isDefault)) ?? catalog?.[0];
-	const defaultEffort = effortSource?.defaultEffort;
+	const defaultEffort = effortSource?.defaultEffort ?? (import.meta.env.VITE_AO_THIN_CLIENT === "1" ? fallbackEffort(effortSource?.efforts ?? []) : undefined);
 	const offersFast = Boolean(effortSource?.supportsFast);
 	const fastOn = offersFast && Boolean(pending?.fastMode);
 	const levels = (effortSource?.efforts ?? []).filter((value) => value && value.toLowerCase() !== "default");
@@ -687,7 +724,7 @@ function otherAgentSource(
 				...keep,
 				model: id || undefined,
 				modelLabel: listed.find((model) => model.id === id)?.label,
-				shownEffort: next?.defaultEffort,
+				shownEffort: next?.defaultEffort ?? (import.meta.env.VITE_AO_THIN_CLIENT === "1" ? fallbackEffort(next?.efforts ?? []) : undefined),
 				fastMode: Boolean(next?.supportsFast && pending?.fastMode) || undefined,
 			});
 		},
@@ -834,7 +871,7 @@ export function DismissButton({ label, onClick, disabled, className }: { label: 
 
 /** An error from a switch, shown as a strip on top of the chat box. */
 export function ComposerErrorNotice(
-	{ title, message, onDismiss, dismissLabel }: { title: string; message: string; onDismiss: () => void; dismissLabel?: string },
+	{ title, message, onDismiss, dismissLabel, details }: { title: string; message: string; onDismiss: () => void; dismissLabel?: string; details?: string },
 ) {
 	const { t } = useTranslation();
 	return (
@@ -847,6 +884,7 @@ export function ComposerErrorNotice(
 			<div className="min-w-0 flex-1">
 				<p className="font-medium text-foreground">{title}</p>
 				<p className="break-words text-muted-foreground">{message}</p>
+				<ErrorDetails details={details} />
 			</div>
 			<DismissButton label={dismissLabel ?? t("agentSwitch.dismiss")} onClick={onDismiss} />
 		</div>

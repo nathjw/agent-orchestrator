@@ -32,6 +32,11 @@ import { ThinSidebar, type ThinPanel } from "./Sidebar";
 import { SidebarProvider } from "../../renderer/components/ui/sidebar";
 import { TitlebarNav } from "../../renderer/components/TitlebarNav";
 import { Plus } from "../../renderer/components/app-icons";
+import { useRemoveProject, isRemoveTarget } from "../../renderer/hooks/useRemoveProject";
+import { useCloudCp } from "../../renderer/hooks/useCloudCp";
+import { GlobalToast } from "../../renderer/components/GlobalToast";
+import { ProjectArchive } from "./ProjectArchive";
+import { SessionDefaults } from "./SessionDefaults";
 
 const noLocalExecution = async (): Promise<never> => {
 	throw new Error("Choose a remote host. Local execution is unavailable in AO Remote.");
@@ -65,9 +70,20 @@ export function ThinShell() {
 	const theme = useUiStore((state) => state.themePreference);
 	const setTheme = useUiStore((state) => state.setThemePreference);
 	const closeSettings = useUiStore((state) => state.closeSettings);
-	const globalToast = useUiStore((state) => state.globalToast);
+	const [archiveTarget, setArchiveTarget] = useState<{ projectId: string; hostId: string }>();
+	const archiveWorkspace = archiveTarget && workspaces.find((item) => isRemoveTarget(item, archiveTarget.projectId, archiveTarget.hostId, false));
+	// The thin build aliases this hook to its disabled Cloud client; removal is
+	// restricted to verified remote rows and reuses upstream rollback/error handling.
+	const disabledCloud = useCloudCp(false);
+	const removeProject = useRemoveProject({
+		findWorkspace: (projectId, target) => workspaces.find((item) => Boolean(target) && isRemoveTarget(item, projectId, target, false)),
+		isViewing: (workspace) => route.hostId === workspace.hostId && (
+			route.projectId === workspace.id || workspace.sessions.some((session) => session.id === route.sessionId)
+		),
+		cloud: disabledCloud,
+	});
 	const afterDefaultsSaved = (action: () => void) => {
-		if (panel === "defaults" && (defaultsSave.dirty || defaultsSave.requestPending) && !defaultsSave.unsaveable) {
+		if ((panel === "defaults" || panel === "sessionDefaults") && (defaultsSave.dirty || defaultsSave.requestPending) && !defaultsSave.unsaveable) {
 			pendingDefaultsNavigation.current = action;
 			if (!defaultsSave.requestPending)
 				(document.getElementById("project-settings-form") as HTMLFormElement | null)?.requestSubmit();
@@ -263,6 +279,7 @@ export function ThinShell() {
 					onSession={openSession}
 					onNewSession={newSession}
 					onProjectSettings={(projectId, target) => useUiStore.getState().openProjectSettings(projectId, target)}
+					onArchiveProject={(projectId, target) => afterDefaultsSaved(() => setArchiveTarget({ projectId, hostId: target }))}
 					onRetry={() => void refresh()}
 					createProjectAction={
 						hostId ? (
@@ -304,15 +321,14 @@ export function ThinShell() {
 					}
 				/>
 				<main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-					{(message || globalToast) && (
-						<div role="status" className="flex items-center justify-between border-b border-border p-2 text-sm">
-							<span>{message || globalToast?.title}</span>
+					{message && (
+						<div role="alert" className="flex items-center justify-between border-b border-destructive/40 bg-destructive/10 p-3 text-sm">
+							<span>{message}</span>
 							<Button
 								size="sm"
 								variant="quiet"
 								onClick={() => {
 									setMessage("");
-									useUiStore.getState().clearGlobalToast();
 								}}
 							>
 								Dismiss
@@ -353,6 +369,10 @@ export function ThinShell() {
 										<p>Connect to a host first.</p>
 									)}
 								</div>
+							) : visiblePanel === "sessionDefaults" ? (
+								hostId ? <SessionDefaults key={hostId} hostId={hostId} hostLabel={host?.label ?? hostId}
+									connected={host?.status === "connected"} onSaveState={setDefaultsSave} saveError={defaultsSave.error} />
+								: <p className="p-6">Connect to a remote host first.</p>
 							) : visiblePanel === "defaults" ? (
 								hostId ? (
 									<ProjectDefaults
@@ -388,6 +408,13 @@ export function ThinShell() {
 						<Outlet />
 					</CenterPanelShell>
 				</main>
+				<GlobalToast />
+				{archiveWorkspace && archiveTarget && <ProjectArchive
+					workspace={archiveWorkspace}
+					hostLabel={hosts.find((item) => item.hostId === archiveTarget.hostId)?.label ?? archiveTarget.hostId}
+					onClose={() => setArchiveTarget(undefined)}
+					onConfirm={() => removeProject(archiveWorkspace.id, archiveTarget.hostId, false)}
+				/>}
 				{projectSettings && projectSettingsHost && (
 					<RemoteProjectSettings
 						key={`${projectSettingsHost}:${projectSettings.projectId}`}

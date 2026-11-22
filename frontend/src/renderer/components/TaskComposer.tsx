@@ -8,6 +8,7 @@ import {
 	type TaskComposerModelCatalog,
 } from "@aoagents/product-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSessionDefaults } from "../../thin-client/renderer/session-preferences";
 import { useTranslation } from "react-i18next";
 import { RequiredAgentField } from "./CreateProjectAgentSheet";
 import type { ApprovalMode, ChatModel, TurnSettings } from "../types/conversation";
@@ -244,6 +245,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// Coder projects keep their own New Task dialog and start-up untouched.
 	const isCoderCloudProject = isCloudProject && !isCloudStandalone && projectSandboxProvider(cloudProject?.config, cloudOffering) === CODER_PROVIDER;
 	const isStandalone = projectId === STANDALONE_WORKSPACE_ID;
+	const sessionDefaults = useSessionDefaults(import.meta.env.VITE_AO_THIN_CLIENT === "1" && isStandalone ? hostId : undefined);
 	const preferenceContext = hostId ? `${hostId}:${projectId ?? ""}` : projectId ?? "";
 	const persistedPreferences = useMemo(
 		() => readTaskComposerPreferences(preferenceContext),
@@ -524,7 +526,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	}).find(isReadyAgent)?.id ?? "" : "";
 	const configuredDefaultAgent = isStandalone ? readyFallbackAgent
 		: configuredProjectAgent || (isCloudProject ? readyCloudAgent : readyFallbackAgent);
-	const rememberedAgent = persistedPreferences?.lastAgent ?? "";
+	const rememberedAgent = sessionDefaults?.harness ?? persistedPreferences?.lastAgent ?? "";
 	const availableAgents = isCloudProject ? cloudAgents : agentCatalog?.agents;
 	const rememberedAgentIsAvailable = Boolean(
 		availableAgents?.some((candidate) => candidate.id === rememberedAgent && (hostId ? isLaunchableAgent(candidate) : isReadyAgent(candidate))),
@@ -561,7 +563,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const projectModeForSelectedAgent = selectedAgent === configuredProjectAgent
 		? defaultWorkerMode
 		: "";
-	const rememberedConfigForSelectedAgent = agentDrafts[selectedAgent];
+	const rememberedConfigForSelectedAgent = sessionDefaults?.harness === selectedAgent
+		? { model: sessionDefaults.model, mode: sessionDefaults.mode, effort: sessionDefaults.effort, effortChosen: true as const }
+		: agentDrafts[selectedAgent];
 	const rememberedModel = rememberedConfigForSelectedAgent?.model ?? "";
 	const rememberedMode = rememberedConfigForSelectedAgent?.mode ?? "";
 	// A cloud task runs the control plane's catalog for its agent: the models a
@@ -925,7 +929,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const permissionDiscovery = useChatPermissionModesQuery(hostId, usesChatPermissions ? selectedAgent : undefined);
 	const chatPermissionModes = permissionDiscovery.data?.get(selectedAgent);
 	const projectPermissions = projectConfig?.worker?.agentConfig?.permissions ?? projectConfig?.agentConfig?.permissions;
-	const wantedApproval = approvalMode ?? (isCloudProject ? "bypass-permissions" : APPROVAL_MODES.includes(projectPermissions as ApprovalMode) ? projectPermissions as ApprovalMode : "auto");
+	const sessionApproval = sessionDefaults?.harness === selectedAgent ? sessionDefaults.approvalMode : undefined;
+	const wantedApproval = approvalMode ?? sessionApproval ?? (isCloudProject ? "bypass-permissions" : APPROVAL_MODES.includes(projectPermissions as ApprovalMode) ? projectPermissions as ApprovalMode : "auto");
 	// An inherited or stale choice cannot invent an ACP mode. Use the agent's
 	// normal approval behavior when it has no alternatives, never implicitly bypass.
 	// Keep the chosen policy intact so switching back restores it.
@@ -933,7 +938,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const effectiveApproval = usesNativePermissions ? "default" : wantedApproval;
 	// Preserve omission so the daemon can apply project and harness defaults.
 	// Only a default-only catalog needs a correction in the launch payload.
-	const launchApproval = usesNativePermissions ? "default" : approvalMode;
+	const launchApproval = usesNativePermissions ? "default" : approvalMode ?? sessionApproval;
 	// With no provider default for the reported levels AO picks one, shows it as
 	// selected, and sends it, so the picker matches what the task runs with.
 	const aoDefaultEffort = requiresTuiFallback ? undefined : fallbackEffort(effortOptions, implicitEffort);

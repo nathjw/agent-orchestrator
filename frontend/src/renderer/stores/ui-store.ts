@@ -126,6 +126,7 @@ export type RememberedFileDisplayMode = { mode: FileDisplayMode; requestKey: num
 export type GlobalToast = {
 	title: string;
 	body?: string;
+	details?: string;
 	tone?: "info" | "error" | "success";
 	placement?: "bottom-right" | "top-center" | "bottom-center";
 	dismissible?: boolean;
@@ -137,7 +138,7 @@ export type GlobalToast = {
 	nonce: number;
 };
 
-export type GlobalToastOptions = Pick<GlobalToast, "tone" | "placement" | "dismissible" | "durationMs" | "dedupeKey" | "action">;
+export type GlobalToastOptions = Pick<GlobalToast, "tone" | "placement" | "dismissible" | "durationMs" | "dedupeKey" | "action" | "details">;
 
 export type WorkspaceFileOpenRequest = {
 	sessionId: string;

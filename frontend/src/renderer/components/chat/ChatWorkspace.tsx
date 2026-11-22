@@ -54,6 +54,7 @@ import { createPortal } from "react-dom";
 import { Archive, ArrowDown, Columns2, FlaskConical, ListTodo, Loader2, NotebookPen, Presentation, Route, ScanSearch, TriangleAlert, Undo2, WandSparkles } from "@/components/app-icons";
 import { AnimatePresence, motion, Reorder, useReducedMotion } from "motion/react";
 import { useTranslation } from "react-i18next";
+import { useStarterPrompts } from "../../../thin-client/renderer/session-preferences";
 import { ChatSelectionActions } from "./ChatSelectionActions";
 import { ChatAnnotationMarkers, DraftAnnotationMarkers, numberedReferences } from "./ChatAnnotationMarkers";
 import { selectionRangesEqual } from "../../lib/selection-toolbar";
@@ -7649,6 +7650,10 @@ function WelcomePromptSuggestions({ open, artifact, unavailable = false, onPick 
 	const { t } = useTranslation();
 	const reducedMotion = useReducedMotion();
 	const prompts = artifact ? ARTIFACT_PROMPTS : CHAT_PROMPTS;
+	const custom = useStarterPrompts();
+	const shown = import.meta.env.VITE_AO_THIN_CLIENT === "1" && !artifact && custom !== undefined
+		? custom.filter((item) => item.label.trim() && item.prompt.trim()).map((item) => ({ prompt: item.prompt, chip: item.label, icon: ScanSearch }))
+		: prompts.map((item) => ({ ...item, prompt: t(item.prompt), chip: t(item.chip) }));
 	return (
 		<AnimatePresence initial={false}>
 			{open ? (
@@ -7671,19 +7676,19 @@ function WelcomePromptSuggestions({ open, artifact, unavailable = false, onPick 
 					className="-mb-2 overflow-hidden"
 				>
 					<ul aria-label={t(artifact ? "chat.welcome.artifactPrompts" : "chat.welcome.prompts")} className="flex flex-wrap justify-center gap-2 pb-4">
-						{prompts.map(({ prompt, chip, icon: Icon }) => (
-							<li key={prompt}>
+						{shown.map(({ prompt, chip, icon: Icon }, index) => (
+							<li key={`${index}:${prompt}`}>
 								<Button
 									type="button"
 									variant="quiet"
 									shape="pill"
-									title={t(prompt)}
+									title={prompt}
 									className="welcome-prompt-suggestion border-border"
 									disabled={unavailable}
-									onClick={() => onPick(t(prompt))}
+									onClick={() => onPick(prompt)}
 								>
 									<Icon aria-hidden="true" className="size-icon-sm shrink-0" />
-									<span className="whitespace-nowrap">{t(chip)}</span>
+									<span className="whitespace-nowrap">{chip}</span>
 								</Button>
 							</li>
 						))}

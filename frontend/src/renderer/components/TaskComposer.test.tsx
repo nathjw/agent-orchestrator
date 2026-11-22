@@ -4440,6 +4440,28 @@ it("creates a Coder project's session only on send too, through the same create"
 });
 
 describe("useTaskLaunch on the new chat page", () => {
+	it("uses thin host session defaults in the actual general-session launch payload", async () => {
+		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+		localStorage.setItem("ao.thin.session-defaults.box-a", JSON.stringify({ harness: "opencode-v2", model: "local/deepseek", mode: "", effort: "80", approvalMode: "accept-edits" }));
+		try {
+			h.agentCatalog = { agents: [agentReadiness("codex", "Codex"), agentReadiness("opencode-v2", "OpenCode 2")] };
+			h.remoteGet.mockImplementation(async (path: string) => path === "/api/v1/settings"
+				? { data: { defaultSessionMode: "chat", chatHarnesses: ["codex", "opencode-v2"] } }
+				: path.includes("/models") ? { data: { agent: "opencode-v2", selectionMode: "catalog", refreshRecommended: false, models: [{ id: "local/deepseek", label: "DeepSeek", isDefault: true, efforts: ["tiny", "80"], defaultEffort: "tiny" }] } }
+				: { data: {} });
+			h.remotePost.mockResolvedValue({ data: { session: { id: "standalone-defaults-test" } } });
+			h.ensureTargetedReadiness.mockResolvedValue(h.agentCatalog);
+			let launch!: ReturnType<typeof useTaskLaunch>;
+			function Launcher() { launch = useTaskLaunch({ projectId: "__standalone__", hostId: "box-a" }); return null; }
+			render(<Wrap><Launcher /></Wrap>);
+			await waitFor(() => expect(launch.canSubmit).toBe(true));
+			expect(launch.agent.value).toBe("opencode-v2");
+			expect(launch.turnSettings).toMatchObject({ model: "local/deepseek", reasoningEffort: "80", approvalMode: "accept-edits" });
+			await act(async () => { await launch.launch("Verify the new session settings", { interfaceMode: "chat" }); });
+			expect(h.remotePost).toHaveBeenCalledWith("/api/v1/sessions", expect.objectContaining({ body: expect.objectContaining({ harness: "opencode-v2", model: "local/deepseek", effort: "80", approvalMode: "accept-edits", mode: "chat" }) }));
+		} finally { vi.unstubAllEnvs(); localStorage.removeItem("ao.thin.session-defaults.box-a"); }
+	});
+
 	function LoadError() {
 		const task = useTaskLaunch({ projectId: "__standalone__" });
 		return <p>{task.remoteLoadError ?? "ready"}</p>;

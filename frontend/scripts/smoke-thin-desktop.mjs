@@ -28,6 +28,7 @@ const sentinel = createServer((_req, res) => {
 });
 await new Promise((r) => sentinel.listen(0, "127.0.0.1", r));
 let defaultInterface = "chat";
+let projectArchived = false;
 let projectConfig = {
 	worker: { agent: "codex", agentConfig: { model: "fixture-model", effort: "low", permissions: "auto" } },
 	orchestrator: { agent: "codex", agentConfig: { model: "fixture-model", effort: "low", permissions: "auto" } },
@@ -42,6 +43,11 @@ const readiness = {
 			installation: { state: "installed", freshness: "fresh" },
 			authentication: { state: "authorized", freshness: "fresh" },
 			usageCount: 0,
+		},
+		{
+			id: "opencode-v2", label: "OpenCode 2", effectiveReadiness: "ready",
+			installation: { state: "installed", freshness: "fresh" },
+			authentication: { state: "authorized", freshness: "fresh" }, usageCount: 0,
 		},
 		{
 			id: "aider", label: "Aider", effectiveReadiness: "not_ready",
@@ -78,9 +84,17 @@ const server = createServer(async (req, res) => {
 	if (path === "/healthz") return send({ status: "ok", service: "agent-orchestrator-daemon", pid: 123 });
 	if (path === "/api/v1/projects")
 		return send({
-			projects: [{ id: "smoke-project", name: "Smoke project", kind: "single_repo", path: "/asb/smoke-project" }],
+			projects: projectArchived ? [] : [{ id: "smoke-project", name: "Smoke project", kind: "single_repo", path: "/asb/smoke-project" }],
 		});
 	if (path === "/api/v1/agents/readiness" || path === "/api/v1/agents/readiness/ensure") return send(readiness);
+	if (path === "/api/v1/agents/chat/unavailable") return send({ agents: [] });
+	if (path.endsWith("/provider-switch") && req.method === "POST") {
+		const body = await readBody(req);
+		assert.equal(body.targetHarness, "opencode-v2");
+		assert.equal(body.model, "fixture-model");
+		assert.equal(body.effort, "low");
+		return send({ error: "conflict", code: "PROVIDER_SWITCH_fixture", message: "Fixture switch refused; the previous agent is still available.", requestId: "fixture-switch-123", details: { reasonCode: "fixture_preflight", retryable: true } }, 409);
+	}
 	if (path === "/api/v1/agents/installers") return send({ agents: [] });
 	if (path === "/api/v1/agents/install-jobs") return send({ jobs: [] });
 	if (path === "/api/v1/agents/auth-plans") return send({ plans: [
@@ -98,6 +112,7 @@ const server = createServer(async (req, res) => {
 					efforts: ["low", "high"],
 					defaultEffort: "low",
 				},
+				{ id: "fixture-alternate", label: "Fixture alternate", efforts: ["low", "high"], defaultEffort: "low" },
 			],
 			fetchedAt: "2026-11-22T00:00:00Z",
 			source: "fixture",
@@ -123,6 +138,10 @@ const server = createServer(async (req, res) => {
 				config: projectConfig,
 			},
 		});
+	}
+	if (path === "/api/v1/projects/smoke-project" && req.method === "DELETE") {
+		projectArchived = true;
+		return send({ status: "ok" });
 	}
 	if (path === "/api/v1/projects/smoke-project")
 		return send({
@@ -154,7 +173,7 @@ const server = createServer(async (req, res) => {
 	};
 	if (path === "/api/v1/sessions")
 		return send({
-			sessions: [
+			sessions: projectArchived ? [] : [
 				smokeSession,
 				{
 					...smokeSession,
@@ -339,6 +358,31 @@ try {
 		)
 		.toBe("high");
 	await expect(page.getByRole("heading", { name: "Project defaults", exact: true })).toHaveCount(0);
+	await page.getByRole("button", { name: "Session defaults", exact: true }).click();
+	await expect(page.getByRole("heading", { name: "Session defaults", exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Worker agent", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Codex", exact: true }).click();
+	await page.getByRole("button", { name: "Worker model", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Fixture alternate", exact: true }).click();
+	await page.getByRole("button", { name: /Worker.*Effort/i }).click();
+	await page.getByRole("menuitemradio", { name: "High", exact: true }).click();
+	await page.getByRole("button", { name: "Worker approval", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Bypass permissions", exact: true }).click();
+	await expect(page.getByRole("menu")).toHaveCount(0);
+	await page.getByLabel("Starter prompt 1 label", { exact: true }).fill("Inspect safely");
+	await page.getByLabel("Starter prompt 1 text", { exact: true }).fill("Inspect this repository and propose a small change.");
+	await page.screenshot({ path: join(evidence, "session-defaults.png") });
+	await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+	await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("ao.thin.session-defaults.smoke-asb") ?? "null"))).toMatchObject({ harness: "codex", model: "fixture-alternate", effort: "high", approvalMode: "bypass-permissions" });
+	await page.getByRole("button", { name: "New general session on ASB smoke", exact: true }).click();
+	await expect(page).toHaveURL(/\/new\?/);
+	assert.equal(new URL(page.url().split("#")[1], "http://thin").searchParams.get("project"), "__standalone__");
+	assert.equal(new URL(page.url().split("#")[1], "http://thin").searchParams.get("host"), "smoke-asb");
+	await expect(page.getByRole("heading", { name: "What do you want to work on?", exact: true })).toBeVisible();
+	await page.getByRole("button", { name: /Inspect safely/ }).click();
+	await expect(page.getByRole("combobox", { name: "Message the agent" })).toContainText("Inspect this repository and propose a small change.");
+	assert.equal(requests.some(([method, path]) => method === "POST" && path === "/api/v1/sessions"), false);
+	await page.screenshot({ path: join(evidence, "general-session-starter.png") });
 	await page.getByRole("button", { name: "Project defaults", exact: true }).click();
 	await page.getByRole("button", { name: "Default session interface", exact: true }).click();
 	await page.getByRole("menuitem", { name: "Terminal UI", exact: true }).click();
@@ -389,6 +433,26 @@ try {
 	await expect
 		.poll(() => requests.some(([method, path]) => method === "POST" && path.endsWith("/conversation/messages")))
 		.toBe(true);
+	await page.getByRole("button", { name: "Session actions", exact: true }).click();
+	await page.getByRole("menu").getByRole("button", { name: "Switch to another agent", exact: true }).click();
+	await page.getByRole("menuitem", { name: /^Agent.*Codex/ }).hover();
+	await page.getByRole("menuitemradio", { name: "OpenCode 2", exact: true }).click();
+	await expect(page.getByRole("button", { name: "Switch", exact: true })).toBeEnabled();
+	await page.getByRole("button", { name: "Switch", exact: true }).click();
+	const switchAlert = page.getByRole("alert").filter({ hasText: "Agent switch failed" });
+	await expect(switchAlert).toContainText("Fixture switch refused; the previous agent is still available.");
+	for (let i = 0; i < 4 && await page.getByRole("menu").count(); i++) {
+		const count = await page.getByRole("menu").count();
+		await page.keyboard.press("Escape");
+		await expect.poll(() => page.getByRole("menu").count()).toBeLessThan(count);
+	}
+	await expect(page.getByRole("menu")).toHaveCount(0);
+	await switchAlert.getByText("Error details", { exact: true }).click();
+	await expect(switchAlert.locator("pre")).toBeVisible();
+	await expect(switchAlert.locator("pre")).toContainText("fixture-switch-123");
+	await expect(switchAlert.locator("pre")).toContainText("fixture_preflight");
+	await page.screenshot({ path: join(evidence, "chat-agent-switch-error.png") });
+	await switchAlert.getByRole("button", { name: /dismiss/i }).click();
 	await page.screenshot({ path: join(evidence, "session.png") });
 	await page.getByRole("complementary").getByRole("button", { name: "Smoke terminal", exact: true }).click();
 	await expect.poll(() => terminalOpened, { timeout: 30000 }).toBe(true);
@@ -419,6 +483,18 @@ try {
 	await page.getByRole("button", { name: "Remote hosts", exact: true }).click();
 	await expect(page.getByRole("heading", { name: "Remote hosts", exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+	await page.getByRole("button", { name: "Actions for Smoke project on ASB smoke", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Archive project", exact: true }).click();
+	await expect(page.getByRole("dialog")).toContainText("2 active sessions will be stopped.");
+	await page.getByRole("button", { name: "Cancel", exact: true }).click();
+	assert.equal(projectArchived, false);
+	await page.getByRole("button", { name: "Actions for Smoke project on ASB smoke", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Archive project", exact: true }).click();
+	await page.getByRole("dialog").getByRole("button", { name: "Archive project", exact: true }).click();
+	await expect.poll(() => projectArchived).toBe(true);
+	await expect(page.getByRole("button", { name: "Smoke project", exact: true })).toHaveCount(0);
+	await expect(page.getByRole("button", { name: "New general session on ASB smoke", exact: true })).toBeVisible();
+	await page.screenshot({ path: join(evidence, "project-archived.png") });
 	const denied = await page.evaluate(async (url) => {
 		try {
 			await fetch(url);
@@ -438,6 +514,13 @@ try {
 			originalBranding: true,
 			projectSettings: true,
 			projectDefaults: true,
+			sessionDefaults: true,
+			generalSessionShortcut: true,
+			customStarterPrompts: true,
+			projectArchive: true,
+			chatAgentSwitch: true,
+			switchDefaultSelection: true,
+			switchErrorDetails: true,
 			harnessVisibility: true,
 			thinking: true,
 			terminalDefaults: true,

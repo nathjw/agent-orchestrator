@@ -79,7 +79,7 @@ const roleFields: Record<ProjectSettingsRole, RoleFields> = {
 
 // Both persistence adapters render this page. Drafts, validation, autosave and
 // common controls live here so a UI change applies to local and Cloud projects.
-export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelScope, modelHostId, cloudOrgId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, generalExtra }: {
+export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelScope, modelHostId, cloudOrgId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, generalExtra, rolesToEdit }: {
 	initialValues: ProjectSettingsDraft;
 	section: SettingsSection;
 	capabilities: Capabilities;
@@ -104,6 +104,8 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	generalExtra?: ReactNode;
 	/** Pauses autosave and submit, e.g. while the owning host is offline. */
 	disabled?: boolean;
+	/** A defaults editor can expose a single role without creating a project. */
+	rolesToEdit?: readonly ProjectSettingsRole[];
 }) {
 	const { t } = useTranslation();
 	const [draft, setDraft] = useState(initialValues);
@@ -132,7 +134,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	const dirty = JSON.stringify(draft) !== saved.current;
 	const intake = { enabled: draft.intakeEnabled, repo: draft.intakeRepo, assignee: draft.intakeAssignee };
 	const intakeIncomplete = capabilities.intake && intakeNeedsRule(intake);
-	const visibleRoles = capabilities.reviewer ? roles : roles.slice(0, 2);
+	const visibleRoles = rolesToEdit ?? (capabilities.reviewer ? roles : roles.slice(0, 2));
 	const nameLimit = capabilities.nameLimit ?? MAX_PROJECT_DISPLAY_NAME_LEN;
 	const validate = () => {
 		if (capabilities.requiredAgents && (!draft.workerAgent || !draft.orchestratorAgent)) return t("settings.project.agentsRequired");

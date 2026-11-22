@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
 	Bot,
+	Archive,
 	ChevronDown,
 	ChevronRight,
 	MoreVertical,
@@ -46,7 +47,7 @@ import { cn } from "../../renderer/lib/utils";
 import { sessionReadKey, useSessionReadStore } from "../../renderer/stores/session-read-store";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../../renderer/types/workspace";
 
-export type ThinPanel = "hosts" | "harnesses" | "defaults" | "appearance";
+export type ThinPanel = "hosts" | "harnesses" | "defaults" | "sessionDefaults" | "appearance";
 type Props = {
 	hosts: RemoteHost[];
 	workspaces: WorkspaceSummary[];
@@ -64,6 +65,7 @@ type Props = {
 	onSession: (projectId: string, sessionId: string, hostId: string) => void;
 	onNewSession: (projectId?: string, hostId?: string) => void;
 	onProjectSettings: (projectId: string, hostId: string) => void;
+	onArchiveProject: (projectId: string, hostId: string) => void;
 	onRetry: () => void;
 	createProjectAction: ReactNode;
 };
@@ -220,8 +222,9 @@ export function ThinSidebar(props: Props) {
 							</DropdownMenuContent>
 						</DropdownMenu>
 					)}
-					{scratchpads.length > 0 && (
+					{(host || scratchpads.length > 0) && (
 						<section aria-label="Sessions">
+							<div className="flex items-center pr-1">
 							<button
 								type="button"
 								className={sectionClass}
@@ -231,6 +234,14 @@ export function ThinSidebar(props: Props) {
 								<ChevronRight className={cn(sessionsOpen && "rotate-90")} />
 								Sessions
 							</button>
+							<Button
+								size="icon-xs" variant="quiet"
+								className="sidebar-icon-action shrink-0 [&_svg]:size-icon-md"
+								aria-label={`New general session on ${host?.label ?? "selected host"}`}
+								disabled={!host || host.status !== "connected"}
+								onClick={() => { if (host) props.onNewSession(STANDALONE_WORKSPACE_ID, host.hostId); }}
+							><Plus aria-hidden="true" /></Button>
+							</div>
 							{sessionsOpen && (
 								<SidebarMenu>
 									{scratchpads.map((workspace) => (
@@ -343,6 +354,11 @@ export function ThinSidebar(props: Props) {
 																	<Settings aria-hidden="true" />
 																	Project settings
 																</DropdownMenuItem>
+																<DropdownMenuItem disabled={item.status !== "connected"}
+																	onSelect={() => props.onArchiveProject(workspace.id, item.hostId)}>
+																	<Archive aria-hidden="true" />
+																	Archive {workspace.kind === "workspace" ? "workspace" : "project"}
+																</DropdownMenuItem>
 															</DropdownMenuContent>
 														</DropdownMenu>
 													</div>
@@ -398,6 +414,10 @@ export function ThinSidebar(props: Props) {
 								active={panel === "defaults"}
 								onClick={() => props.onPanel("defaults")}
 							/>
+						</SidebarMenuItem>
+						<SidebarMenuItem>
+							<SidebarTopNavRow icon={<Settings aria-hidden="true" />} label="Session defaults"
+								active={panel === "sessionDefaults"} onClick={() => props.onPanel("sessionDefaults")} />
 						</SidebarMenuItem>
 						<SidebarMenuItem>
 							<SidebarTopNavRow

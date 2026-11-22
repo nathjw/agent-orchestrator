@@ -47,6 +47,7 @@ function setup(overrides: Partial<ComponentProps<typeof ThinSidebar>> = {}) {
 		onSession: vi.fn(),
 		onNewSession: vi.fn(),
 		onProjectSettings: vi.fn(),
+		onArchiveProject: vi.fn(),
 		onRetry: vi.fn(),
 		createProjectAction: null,
 		...overrides,
@@ -82,6 +83,12 @@ it("searches remote sessions with their parent project and restores the tree on 
 	expect(screen.getByRole("button", { name: "Project B" })).toBeVisible();
 	fireEvent.keyDown(search, { key: "Escape" });
 	expect(screen.getByRole("button", { name: "Project A" })).toBeVisible();
+});
+
+it("starts a general session on the selected host even without existing general sessions", () => {
+	const props = setup();
+	fireEvent.click(screen.getByRole("button", { name: "New general session on Host B" }));
+	expect(props.onNewSession).toHaveBeenCalledWith("__standalone__", "b");
 });
 
 it("collapses only the requested host's project", () => {

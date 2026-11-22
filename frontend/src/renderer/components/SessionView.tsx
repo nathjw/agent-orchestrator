@@ -2342,8 +2342,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// terminal's agent to pick and no switch running.
 	const sessionTabAgentMenu = useMemo<SessionTabAgentMenu | undefined>(() => {
 		if (!session) return undefined;
-		const picksAgent = (!session.cloud || cloudAgentSwitch.available) && interfaceUi.target === "chat";
-		if (!interfaceUi.switchAction && !(picksAgent && !interfaceUi.switchControl)) return undefined;
+		const picksAgent = (!session.cloud || cloudAgentSwitch.available) && (interfaceUi.target === "chat" || (import.meta.env.VITE_AO_THIN_CLIENT === "1" && !session.cloud));
+		if (!interfaceUi.switchAction && !(picksAgent && (!interfaceUi.switchControl || import.meta.env.VITE_AO_THIN_CLIENT === "1"))) return undefined;
 		return { session, hostId, blocked: agentWorking || cloudAgentSwitch.switching, picksAgent, switchTarget: interfaceUi.target, switchAction: interfaceUi.switchAction };
 	}, [agentWorking, cloudAgentSwitch.available, cloudAgentSwitch.switching, hostId, interfaceUi.switchAction, interfaceUi.switchControl, interfaceUi.target, session]);
 	// Cmd+K offers the same switch for the session on screen.

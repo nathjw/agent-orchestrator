@@ -4,6 +4,7 @@ import { useCloudAgentSwitch } from "../hooks/useCloudAgentSwitch";
 import { useProviderSwitchCommand } from "../hooks/useConversation";
 import { agentLabel } from "../lib/agent-options";
 import { apiErrorMessage } from "../lib/api-client";
+import { errorDetails } from "../lib/error-details";
 import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 import { AgentModelPicker, DismissButton, switchEffort, type PendingAgentSwitch } from "./chat/AgentSwitchPicker";
@@ -16,7 +17,8 @@ const NO_CHOICES = { models: [], modelLabel: "", efforts: [] };
 /**
  * A terminal session tab's agent row, in either of the tab's menus. A picked
  * agent adds Switch and Cancel, since a terminal has no next message to wait
- * on; a successful switch closes the menu. A chat picks its agent in the composer.
+ * on; a successful switch closes the menu. The thin client also offers this
+ * explicit action in a Chat tab's menu, alongside the composer's pending pick.
  * A Cloud session's switch is its interface transition to the picked agent,
  * among the agents its control plane can switch to.
  */
@@ -39,7 +41,7 @@ export function TerminalAgentPickerRow({
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const agentSwitch = cloud
 		? { projectId: session.workspaceId, cloudOrgId: cloud.orgId, pending, onPendingChange: setPending, agents: cloudSwitch.agents, harnessView: "cloud" as const }
-		: { projectId: session.workspaceId, hostId, pending, onPendingChange: setPending };
+		: { projectId: session.workspaceId, sessionKind: session.kind, hostId, pending, onPendingChange: setPending };
 	const switchPending = cloud ? cloudSwitch.switching : providerSwitch.isPending;
 	const switchNow = () => {
 		if (!pending) return;
@@ -49,7 +51,9 @@ export function TerminalAgentPickerRow({
 			: providerSwitch.mutateAsync({ targetHarness, model, effort: switchEffort(pending), fastMode, ultracode, autoCompactWindow });
 		void switched
 			.then(() => { setPending(undefined); closeMenu(); })
-			.catch((error) => showGlobalToast(t("agentSwitch.switchFailed"), apiErrorMessage(error), "error"));
+			.catch((error) => showGlobalToast(t("agentSwitch.switchFailed"), apiErrorMessage(error), import.meta.env.VITE_AO_THIN_CLIENT === "1"
+				? { tone: "error", placement: "top-center", durationMs: 0, dismissible: true, details: errorDetails(error) }
+				: "error"));
 	};
 	const target = pending ? [agentLabel(pending.harness), pending.modelLabel].filter(Boolean).join(" · ") : "";
 	// One bordered bar under the picked agent's settings: what it switches to, Switch, cancel.
@@ -61,7 +65,7 @@ export function TerminalAgentPickerRow({
 				<span className="min-w-0 flex-1 truncate" title={target}>{pending.modelLabel ?? agentLabel(pending.harness)}</span>
 				<Button
 					type="button"
-					disabled={blocked || switchPending}
+					disabled={blocked || switchPending || pending.resolving}
 					title={blocked ? t("agentSwitch.busy") : t("agentSwitch.switchTerminalTo", { target })}
 					onClick={switchNow}
 					className="disabled:pointer-events-auto disabled:cursor-not-allowed"
@@ -74,5 +78,5 @@ export function TerminalAgentPickerRow({
 			</div>
 		</div>
 	) : null;
-	return <AgentModelPicker terminal currentHarness={session.provider} current={NO_CHOICES} agentSwitch={agentSwitch} pendingFooter={footer} />;
+	return <AgentModelPicker confirmSwitch terminal={session.mode !== "chat"} currentHarness={session.provider} current={{ ...NO_CHOICES, modelLabel: agentLabel(session.provider) }} agentSwitch={agentSwitch} pendingFooter={footer} />;
 }

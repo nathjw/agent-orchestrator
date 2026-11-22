@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Check } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { type GlobalToast as Toast, useUiStore } from "../stores/ui-store";
+import { ErrorDetails } from "./ErrorDetails";
 import { CloseButton } from "./ui/close-button";
 import { Button } from "./ui/button";
 
@@ -24,10 +25,11 @@ export function GlobalToast() {
 
 function GlobalToastStack({ placement, toasts }: { placement: NonNullable<Toast["placement"]>; toasts: Toast[] }) {
 	if (toasts.length === 0) return null;
+	const expandedError = import.meta.env.VITE_AO_THIN_CLIENT === "1" && toasts.some((toast) => toast.tone === "error");
 	return (
 		<div
 			className={`pointer-events-none fixed z-[calc(var(--z-overlay)+1)] flex max-w-[calc(100vw-24px)] gap-2 ${
-				placement === "top-center" ? "w-[min(360px,calc(100vw-24px))] items-stretch left-1/2 top-12 max-h-[184px] -translate-x-1/2 flex-col overflow-y-auto overscroll-contain" : placement === "bottom-center" ? "left-1/2 bottom-3 -translate-x-1/2 w-max items-center flex-col-reverse" : "w-[min(360px,calc(100vw-24px))] items-stretch right-3 bottom-3 flex-col-reverse"
+				placement === "top-center" ? `${expandedError ? "w-[min(560px,calc(100vw-24px))] max-h-[60vh]" : "w-[min(360px,calc(100vw-24px))] max-h-[184px]"} items-stretch left-1/2 top-12 -translate-x-1/2 flex-col overflow-y-auto overscroll-contain` : placement === "bottom-center" ? "left-1/2 bottom-3 -translate-x-1/2 w-max items-center flex-col-reverse" : "w-[min(360px,calc(100vw-24px))] items-stretch right-3 bottom-3 flex-col-reverse"
 			}`}
 			data-browser-native-overlay="true"
 			data-state="open"
@@ -43,7 +45,8 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 	const dismissGlobalToast = useUiStore((state) => state.dismissGlobalToast);
 	const isError = toast.tone === "error";
 	const isSuccess = toast.tone === "success";
-	const dismissMs = toast.durationMs ?? (isError ? ERROR_TOAST_DISMISS_MS : TOAST_DISMISS_MS);
+	const thinError = import.meta.env.VITE_AO_THIN_CLIENT === "1" && isError;
+	const dismissMs = thinError ? 0 : toast.durationMs ?? (isError ? ERROR_TOAST_DISMISS_MS : TOAST_DISMISS_MS);
 	// Hovering or focusing a toast pauses its timer so it can be read and acted on.
 	const [paused, setPaused] = useState(false);
 
@@ -61,7 +64,7 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 		<section
 			aria-live={isError ? "assertive" : "polite"}
 			className={`${exiting ? "toast-exit" : "toast-enter"} pointer-events-auto flex rounded-welcome-panel ${isSuccess ? "items-center gap-2 px-3 py-2" : "items-start gap-3 px-3.5 py-3"} text-xs shadow-[var(--shadow-import-modal)] ${
-				isError ? "border border-destructive/40 bg-destructive/10" : "border border-(--color-border-overlay) bg-[var(--color-bg-import-modal)]"
+				isError ? `border border-destructive/40 ${thinError ? "bg-popover ring-2 ring-destructive/20" : "bg-destructive/10"}` : "border border-(--color-border-overlay) bg-[var(--color-bg-import-modal)]"
 			}`}
 			role={isError ? "alert" : "status"}
 			data-global-toast=""
@@ -74,6 +77,7 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 			<div className="min-w-0 flex-1">
 				<p className={`wrap-break-word font-medium ${isError ? "text-destructive" : "text-(--color-text-import-title)"}`}>{toast.title}</p>
 				{toast.body ? <p className="mt-0.5 wrap-break-word text-pretty text-[var(--color-text-import-muted)]">{toast.body}</p> : null}
+				<ErrorDetails details={toast.details} />
 			</div>
 			{toast.action ? (
 				<Button
@@ -90,7 +94,7 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 					{toast.action.label}
 				</Button>
 			) : null}
-			{toast.dismissible ? (
+			{toast.dismissible || thinError ? (
 				<CloseButton
 					aria-label={t("shortcut.dismissNotification")}
 					onClick={() => dismissGlobalToast(toast.nonce)}
