@@ -587,18 +587,16 @@ func Run(buildVersion string) (retErr error) {
 		CodexModels: func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatModel, error) {
 			return codexModelDriver.DiscoverModels(listCtx, request.WorkingDir, request.Env)
 		},
+		DeepSeekModels: func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatModel, error) {
+			return chatdriveracp.DiscoverModelsForHarness(listCtx, chatdriveracp.Launch{
+				Command: request.Binary, Args: []string{"--profile", "acp"}, Env: request.Env,
+			}, request.WorkingDir, domain.HarnessDeepSeek, log)
+		},
 		ACPOptions: map[string]modelcatalog.ACPOptionListFunc{
 			"cline": func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
 				return chatdriveracp.DiscoverConfigOptions(listCtx, chatdriveracp.Launch{
 					Command: request.Binary,
 					Args:    []string{"--acp"},
-					Env:     request.Env,
-				}, request.WorkingDir, log)
-			},
-			"deepseek-harness": func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
-				return chatdriveracp.DiscoverConfigOptions(listCtx, chatdriveracp.Launch{
-					Command: request.Binary,
-					Args:    []string{"--profile", "acp"},
 					Env:     request.Env,
 				}, request.WorkingDir, log)
 			},

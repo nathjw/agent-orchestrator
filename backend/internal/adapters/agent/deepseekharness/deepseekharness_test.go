@@ -19,16 +19,13 @@ func TestManifestUsesConciseDeepSeekDisplayName(t *testing.T) {
 	}
 }
 
-// TestGetConfigSpecReportsTheModelOverride pins the config contract every
-// shipped adapter must hold: AO's agent settings need one configurable field, and
-// for Harness that field is the Chat model override.
-func TestGetConfigSpecReportsTheModelOverride(t *testing.T) {
+func TestGetConfigSpecReportsModelAndEffort(t *testing.T) {
 	spec, err := (&Plugin{}).GetConfigSpec(context.Background())
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
-	if len(spec.Fields) != 1 || spec.Fields[0].Key != "model" {
-		t.Fatalf("config fields = %#v, want a single model field", spec.Fields)
+	if len(spec.Fields) != 2 || spec.Fields[0].Key != "model" || spec.Fields[1].Key != "effort" {
+		t.Fatalf("config fields = %#v, want model and effort", spec.Fields)
 	}
 	if spec.Fields[0].Type != ports.ConfigFieldString {
 		t.Fatalf("field type = %q, want string", spec.Fields[0].Type)

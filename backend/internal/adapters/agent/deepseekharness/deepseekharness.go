@@ -12,7 +12,7 @@
 //     drives, in the same shape as other one-shot harnesses.
 //   - "acp" — an automation-only Agent Client Protocol stdio server. AO's Chat
 //     driver binds to it (see internal/adapters/chatdriver/deepseekacp), which is
-//     where per-session model and reasoning-effort selection live.
+//     where per-session model and reasoning-effort choices are advertised.
 //
 // Launch shape:
 //
@@ -29,13 +29,9 @@
 // launch omits it and lets Harness mint its own id; AO's own SessionID is never
 // passed, because it is the AO-internal id, not a Harness-native one.
 //
-// Model selection: the headless profile exposes no model or reasoning-effort
-// flag — its model route comes from the profile's own configuration. Both are
-// therefore Chat-only surfaces, advertised by the ACP session as the "model" and
-// "reasoning_effort" config options, and the model field AO reports is the value
-// that Chat path delivers back to the session. A terminal launch uses the
-// profile's route, which the field description states rather than implying the
-// override applies everywhere.
+// Model selection: Chat sets the profile's advertised model and reasoning_effort
+// options. Headless uses a launch-scoped --patch overlay after the shared home
+// configuration, carrying the same model route and literal effort.
 //
 // Hooks/activity: DeepSeek Harness has no workspace hook file for AO to merge
 // into, so GetAgentHooks is a no-op and no activity deriver is registered for
@@ -98,12 +94,12 @@ func (p *Plugin) Manifest() adapters.Manifest {
 // GetConfigSpec reports the DeepSeek Harness model override. The value is the
 // opaque choice the session advertises — Harness encodes each one as a JSON
 // array string such as ["deepseek-official","deepseek-v4-flash"] — and AO passes
-// it back unchanged when it opens a Chat session. A terminal (headless) launch
-// has no model flag, so it uses the model route configured in the Harness
-// profile instead; the description says so rather than implying otherwise.
+// it back unchanged when it opens a Chat session. Headless delivers the same
+// selection through its process-scoped settings overlay.
 func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
-	return agentbase.ModelConfigSpec(ctx,
-		"Model override for DeepSeek Harness Chat sessions, using the value the session advertises (for example [\"deepseek-official\",\"deepseek-v4-flash\"]). Terminal launches use the model route configured in the Harness profile.")
+	return agentbase.ModelEffortConfigSpec(ctx,
+		"Model choice published by DeepSeek Harness, applied in Chat or headless Terminal.",
+		"Literal effort choice published by the selected DeepSeek Harness model.")
 }
 
 // GetLaunchCommand builds the argv to run one headless task:
@@ -141,7 +137,12 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	if err != nil {
 		return nil, err
 	}
-	return resolveWindowsShimArgv([]string{binary, "--profile", headlessProfile, task}, exec.LookPath), nil
+	settings, err := headlessSettingsArgs(ctx, cfg.DataDir, cfg.SessionID, cfg.Config)
+	if err != nil {
+		return nil, err
+	}
+	args := append([]string{binary, "--profile", headlessProfile}, settings...)
+	return resolveWindowsShimArgv(append(args, task), exec.LookPath), nil
 }
 
 // GetRestoreCommand rebuilds the argv that continues a persisted DeepSeek
@@ -174,7 +175,12 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	if err != nil {
 		return nil, false, err
 	}
-	return resolveWindowsShimArgv([]string{binary, "--profile", headlessProfile, "--session-id", agentSessionID, task}, exec.LookPath), true, nil
+	settings, err := headlessSettingsArgs(ctx, cfg.DataDir, cfg.Session.ID, cfg.Config)
+	if err != nil {
+		return nil, false, err
+	}
+	args := append([]string{binary, "--profile", headlessProfile}, settings...)
+	return resolveWindowsShimArgv(append(args, "--session-id", agentSessionID, task), exec.LookPath), true, nil
 }
 
 // SessionInfo surfaces the standard hook-derived session metadata. DeepSeek

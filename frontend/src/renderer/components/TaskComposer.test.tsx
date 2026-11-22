@@ -4441,6 +4441,46 @@ it("creates a Coder project's session only on send too, through the same create"
 
 describe("useTaskLaunch on the new chat page", () => {
 	it.each([
+		["dsh-project", "chat"], ["dsh-project", "tui"],
+		["__standalone__", "chat"], ["__standalone__", "tui"],
+	] as const)("offers DSH effort before starting %s in %s and preserves the selected route", async (projectId, mode) => {
+		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+		const model = '["litellm","deepseek-v4.1-flash"]';
+		const disabled = '["litellm","glm-5.3-flash"]';
+		localStorage.setItem("ao.thin.session-defaults.box-a", JSON.stringify({ harness: "deepseek-harness", model, mode: "", effort: "", approvalMode: "auto" }));
+		try {
+			h.agentCatalog = { agents: [agentReadiness("deepseek-harness", "DeepSeek")] };
+			h.remoteGet.mockImplementation(async (path: string) => path === "/api/v1/settings"
+				? { data: { defaultSessionMode: mode, chatHarnesses: ["deepseek-harness"], harnessDefaults: { "deepseek-harness": { disabledModels: [disabled] } } } }
+				: path.includes("/models") ? { data: { agent: "deepseek-harness", selectionMode: "catalog", refreshRecommended: false, models: [
+					{ id: disabled, label: "GLM 5.3 Flash", isDefault: true, efforts: ["low", "high"] },
+					{ id: '["litellm","fast"]', label: "Fast", efforts: ["low"] },
+					{ id: model, label: "DeepSeek V4.1 Flash", efforts: ["low", "medium", "high", "xhigh", "max"] },
+				] } }
+				: { data: { status: "ok", project: { id: projectId, config: { worker: { agent: "deepseek-harness", agentConfig: { model: '["litellm","fast"]' } } } } } });
+			h.remotePost.mockImplementation(async (path: string) => path === "/api/v1/orchestrators/delegate"
+				? { data: { workerId: "dsh-launch" } } : { data: { session: { id: "dsh-launch" } } });
+			const created = vi.fn();
+			render(<Wrap><TaskComposer projectId={projectId} hostId="box-a" onCreated={created} /></Wrap>);
+			await userEvent.click(await screen.findByRole("button", { name: "Model" }));
+			expect(screen.queryByRole("menuitem", { name: "GLM 5.3 Flash" })).not.toBeInTheDocument();
+			await userEvent.click(screen.getByRole("menuitem", { name: "DeepSeek V4.1 Flash" }));
+			expect(screen.getByRole("button", { name: "Session interface" })).toHaveTextContent(mode === "chat" ? "Chat UI" : "Terminal UI");
+			await userEvent.click(await screen.findByRole("button", { name: "Effort" }));
+			await userEvent.click(screen.getByRole("menuitemradio", { name: "Extra high" }));
+			expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent("Extra high");
+			fireEvent.change(task(), { target: { value: "Use the chosen local DeepSeek route" } });
+			await waitForTaskReady();
+			fireEvent.click(startTask());
+			await waitFor(() => expect(created).toHaveBeenCalledWith("dsh-launch"));
+			const path = projectId === "__standalone__" ? "/api/v1/sessions" : "/api/v1/orchestrators/delegate";
+			expect(h.remotePost).toHaveBeenCalledWith(path, expect.objectContaining({ body: expect.objectContaining({ effort: "xhigh", model }) }));
+			const body = h.remotePost.mock.calls.find(([url]) => url === path)?.[1].body;
+			expect(body.model).not.toBe(disabled);
+		} finally { vi.unstubAllEnvs(); localStorage.removeItem("ao.thin.session-defaults.box-a"); }
+	});
+
+	it.each([
 		["project-interface", "chat", "tui"],
 		["project-interface", "tui", "chat"],
 		["__standalone__", "chat", "tui"],

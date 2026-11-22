@@ -13,25 +13,35 @@ import (
 )
 
 func TestDiscoverModelsKeepsPerModelProviderEffortsWithoutPrompt(t *testing.T) {
-	model := selectConfigOption("model", "Model", "model", "local/a", "local/a", "local/b", "local/c")
-	agent := &fakeAgent{
-		newConfig: []acpsdk.SessionConfigOption{model, selectConfigOption("effort", "Effort", "thought_level", "deep", "tiny", "deep", "default")},
-		modelConfigs: map[string][]acpsdk.SessionConfigOption{
-			"local/b": {model, selectConfigOption("effort", "Effort", "thought_level", "80", "25", "80", "default")},
-			"local/c": {model},
-		},
-	}
-	driver := New(Config{Harness: domain.HarnessOpenCodeV2, Launch: func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "opencode"}, nil }}, slog.New(slog.DiscardHandler))
-	driver.useTestProcess(fakeSpawn(agent))
-	models, err := driver.discoverModels(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(models) != 3 || !models[0].Default || models[0].DefaultEffort != "deep" || !reflect.DeepEqual(models[0].Efforts, []string{"tiny", "deep"}) || !reflect.DeepEqual(models[1].Efforts, []string{"25", "80"}) || models[1].DefaultEffort != "80" || len(models[2].Efforts) != 0 {
-		t.Fatalf("model-specific catalog = %#v", models)
-	}
-	if agent.promptParams.Prompt != nil {
-		t.Fatal("model discovery sent an inference prompt")
+	for _, tc := range []struct {
+		harness domain.AgentHarness
+		effort  string
+	}{
+		{domain.HarnessOpenCodeV2, "effort"},
+		{domain.HarnessDeepSeek, "reasoning_effort"},
+	} {
+		t.Run(string(tc.harness), func(t *testing.T) {
+			model := selectConfigOption("model", "Model", "model", "local/a", "local/a", "local/b", "local/c")
+			agent := &fakeAgent{
+				newConfig: []acpsdk.SessionConfigOption{model, selectConfigOption(tc.effort, "Effort", "thought_level", "deep", "tiny", "deep", "default")},
+				modelConfigs: map[string][]acpsdk.SessionConfigOption{
+					"local/b": {model, selectConfigOption(tc.effort, "Effort", "thought_level", "80", "25", "80", "default")},
+					"local/c": {model},
+				},
+			}
+			driver := New(Config{Harness: tc.harness, Launch: func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "opencode"}, nil }}, slog.New(slog.DiscardHandler))
+			driver.useTestProcess(fakeSpawn(agent))
+			models, err := driver.discoverModels(context.Background(), t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(models) != 3 || !models[0].Default || models[0].DefaultEffort != "deep" || !reflect.DeepEqual(models[0].Efforts, []string{"tiny", "deep"}) || !reflect.DeepEqual(models[1].Efforts, []string{"25", "80"}) || models[1].DefaultEffort != "80" || len(models[2].Efforts) != 0 {
+				t.Fatalf("model-specific catalog = %#v", models)
+			}
+			if agent.promptParams.Prompt != nil {
+				t.Fatal("model discovery sent an inference prompt")
+			}
+		})
 	}
 }
 

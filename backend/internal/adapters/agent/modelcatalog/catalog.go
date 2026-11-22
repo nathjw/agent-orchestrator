@@ -264,6 +264,7 @@ func customModelEntryMode(agentID string) ports.CustomModelEntryMode {
 type Discoverer struct {
 	CodexModels       CodexModelListFunc
 	OpenCodeV2Models  CodexModelListFunc
+	DeepSeekModels    CodexModelListFunc
 	ACPOptions        map[string]ACPOptionListFunc
 	ClaudeModels      ClaudeModelListFunc
 	ClaudeFingerprint ClaudeFingerprintFunc
@@ -317,6 +318,11 @@ func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscov
 		ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 		defer cancel()
 		return discoverModelListCatalog(ctx, request, d.OpenCodeV2Models, "acp")
+	}
+	if request.AgentID == "deepseek-harness" && d.DeepSeekModels != nil {
+		ctx, cancel := context.WithTimeout(ctx, commandTimeout)
+		defer cancel()
+		return discoverModelListCatalog(ctx, request, d.DeepSeekModels, "acp")
 	}
 	if list := d.ACPOptions[request.AgentID]; list != nil {
 		catalog, err := discoverACPOptionCatalog(ctx, request, list)
@@ -911,7 +917,7 @@ func BinaryVersion(ctx context.Context, binary string) string {
 
 // catalogSchemaVersions invalidates snapshots when an adapter's catalog format
 // changes independently of its installed executable or configuration.
-var catalogSchemaVersions = map[string]string{"memcode": "native-picker-v1", "opencode-v2": "acp-model-efforts-v1"}
+var catalogSchemaVersions = map[string]string{"memcode": "native-picker-v1", "opencode-v2": "acp-model-efforts-v1", "deepseek-harness": "acp-model-efforts-v1"}
 
 // CatalogFingerprint hashes every stable discovery input for an agent: the
 // resolved executable plus the configuration and credentials its discovery
