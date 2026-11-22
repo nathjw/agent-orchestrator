@@ -1,3 +1,6 @@
+import { Archive } from "./Archive";
+import { ArchiveModalHost } from "../../renderer/components/ArchiveModalHost";
+import { ChatWidthPicker, useChatWidth } from "./chat-width";
 import { Outlet, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -43,6 +46,7 @@ const noLocalExecution = async (): Promise<never> => {
 };
 
 export function ThinShell() {
+	const chatWidth = useChatWidth();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const { hosts, listed, error, refresh } = useHosts();
@@ -280,6 +284,7 @@ export function ThinShell() {
 					onNewSession={newSession}
 					onProjectSettings={(projectId, target) => useUiStore.getState().openProjectSettings(projectId, target)}
 					onArchiveProject={(projectId, target) => afterDefaultsSaved(() => setArchiveTarget({ projectId, hostId: target }))}
+					onSessionArchive={(projectId, target) => afterDefaultsSaved(() => useUiStore.getState().openArchive({ projectId, hostId: target }))}
 					onRetry={() => void refresh()}
 					createProjectAction={
 						hostId ? (
@@ -320,7 +325,7 @@ export function ThinShell() {
 						) : null
 					}
 				/>
-				<main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+				<main className="relative flex min-h-0 min-w-0 flex-1 flex-col" style={{ "--ao-chat-max-width": chatWidth.maxWidth } as import("react").CSSProperties}>
 					{message && (
 						<div role="alert" className="flex items-center justify-between border-b border-destructive/40 bg-destructive/10 p-3 text-sm">
 							<span>{message}</span>
@@ -369,6 +374,8 @@ export function ThinShell() {
 										<p>Connect to a host first.</p>
 									)}
 								</div>
+							) : visiblePanel === "archive" ? (
+								hostId ? <Archive key={hostId} hostId={hostId} hostLabel={host?.label ?? hostId} connected={host?.status === "connected"} /> : <p className="p-6">Connect to a host first.</p>
 							) : visiblePanel === "sessionDefaults" ? (
 								hostId ? <SessionDefaults key={hostId} hostId={hostId} hostLabel={host?.label ?? hostId}
 									connected={host?.status === "connected"} onSaveState={setDefaultsSave} saveError={defaultsSave.error} />
@@ -389,6 +396,7 @@ export function ThinShell() {
 							) : (
 								<div className="p-6">
 									<h1 className="mb-4 text-xl font-semibold">Appearance</h1>
+									<div className="mb-4 flex items-center gap-3"><span>Chat width</span><ChatWidthPicker /></div>
 									<div className="flex gap-2">
 										{(["system", "light", "dark"] as const).map((value) => (
 											<Button
@@ -409,6 +417,7 @@ export function ThinShell() {
 					</CenterPanelShell>
 				</main>
 				<GlobalToast />
+				<ArchiveModalHost />
 				{archiveWorkspace && archiveTarget && <ProjectArchive
 					workspace={archiveWorkspace}
 					hostLabel={hosts.find((item) => item.hostId === archiveTarget.hostId)?.label ?? archiveTarget.hostId}

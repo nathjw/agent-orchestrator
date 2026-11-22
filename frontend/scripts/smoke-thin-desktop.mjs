@@ -29,6 +29,7 @@ const sentinel = createServer((_req, res) => {
 await new Promise((r) => sentinel.listen(0, "127.0.0.1", r));
 let defaultInterface = "chat";
 let projectArchived = false;
+const archivedSessionIds = new Set();
 let projectConfig = {
 	worker: { agent: "codex", agentConfig: { model: "fixture-model", effort: "low", permissions: "auto" } },
 	orchestrator: { agent: "codex", agentConfig: { model: "fixture-model", effort: "low", permissions: "auto" } },
@@ -82,11 +83,14 @@ const server = createServer(async (req, res) => {
 		return send({ hostId: "smoke-asb", token: "aod_smoke-device", credential: "pairing-code" });
 	if (req.headers.authorization !== "Bearer aod_smoke-device") return send({ code: "BAD_PASSWORD" }, 401);
 	if (path === "/healthz") return send({ status: "ok", service: "agent-orchestrator-daemon", pid: 123 });
+	if (path === "/api/v1/projects/archived") return send({ projects: projectArchived ? [{ id: "smoke-project", name: "Smoke project", kind: "single_repo", path: "/asb/smoke-project", archivedAt: "2026-11-22T00:00:00Z" }] : [] });
+	if (path === "/api/v1/projects/smoke-project/restore" && req.method === "POST") { projectArchived = false; return send({ project: { id: "smoke-project", name: "Smoke project" } }); }
 	if (path === "/api/v1/projects")
 		return send({
 			projects: projectArchived ? [] : [{ id: "smoke-project", name: "Smoke project", kind: "single_repo", path: "/asb/smoke-project" }],
 		});
 	if (path === "/api/v1/agents/readiness" || path === "/api/v1/agents/readiness/ensure") return send(readiness);
+	if (path === "/api/v1/sessions/smoke-session/restore" && req.method === "POST") { archivedSessionIds.delete("smoke-session"); return send({ sessionId: "smoke-session", restoreMode: "native" }); }
 	if (path === "/api/v1/agents/chat/unavailable") return send({ agents: [] });
 	if (path.endsWith("/provider-switch") && req.method === "POST") {
 		const body = await readBody(req);
@@ -141,6 +145,7 @@ const server = createServer(async (req, res) => {
 	}
 	if (path === "/api/v1/projects/smoke-project" && req.method === "DELETE") {
 		projectArchived = true;
+		for (const id of ["smoke-session", "smoke-terminal", "smoke-orchestrator", "smoke-pinned", "smoke-completed", "smoke-merged"]) archivedSessionIds.add(id);
 		return send({ status: "ok" });
 	}
 	if (path === "/api/v1/projects/smoke-project")
@@ -161,10 +166,10 @@ const server = createServer(async (req, res) => {
 		kind: "worker",
 		mode: "chat",
 		status: "idle",
-		kanbanColumn: "ready",
+		kanbanColumn: "building",
 		displayStatus: "Ready",
 		statusReadiness: "ready",
-		isTerminated: false,
+		isTerminated: archivedSessionIds.has("smoke-session"),
 		displayName: "Smoke agent",
 		createdAt: "2026-11-21T00:00:00Z",
 		updatedAt: "2026-11-21T00:00:00Z",
@@ -175,6 +180,10 @@ const server = createServer(async (req, res) => {
 		return send({
 			sessions: projectArchived ? [] : [
 				smokeSession,
+				{ ...smokeSession, id: "smoke-orchestrator", kind: "orchestrator", displayName: "Smoke orchestrator" },
+				{ ...smokeSession, id: "smoke-pinned", isPinned: true, pinnedAt: "2026-11-22T00:00:00Z", displayName: "Smoke pinned" },
+				{ ...smokeSession, id: "smoke-completed", status: "mergeable", kanbanColumn: "ready", displayName: "Smoke completed" },
+				{ ...smokeSession, id: "smoke-merged", status: "merged", kanbanColumn: "ready", displayName: "Smoke merged" },
 				{
 					...smokeSession,
 					id: "smoke-terminal",
@@ -182,7 +191,7 @@ const server = createServer(async (req, res) => {
 					terminalHandleId: "smoke-pty",
 					displayName: "Smoke terminal",
 				},
-			],
+			].map((session) => ({ ...session, isTerminated: archivedSessionIds.has(session.id) })),
 		});
 	if (path === "/api/v1/sessions/smoke-terminal")
 		return send({
@@ -202,10 +211,11 @@ const server = createServer(async (req, res) => {
 			harness: "codex",
 			mode: "chat",
 			controller: "ready",
-			latestSequence: 2,
+			latestSequence: 22,
 			activeBranchId: "root",
-			messages: [{ id: "smoke-message", role: "assistant", text: "Remote smoke reply", sequence: 2 }],
-			activities: [{ id: "smoke-thought", activityKind: "reasoning", status: "completed", sequence: 1, revision: 0, summary: "Reasoning", detail: {text:"Remote model thinking trace"}, createdAt: "2026-11-22T00:00:00Z" }],
+			turns: [{ id: "smoke-thought-turn", state: "completed", requestedAt: "2026-11-22T00:00:00Z", startedAt: "2026-11-22T00:00:00Z", completedAt: "2026-11-22T00:00:05Z" }],
+			messages: [{ id: "smoke-message", turnId: "smoke-thought-turn", role: "assistant", text: "Remote smoke reply", sequence: 22 }],
+			activities: Array.from({ length: 20 }, (_, index) => ({ id: `smoke-thought-${index}`, turnId: "smoke-thought-turn", activityKind: "reasoning", status: "completed", sequence: index + 1, revision: 0, summary: "Reasoning", detail: { text: `Remote model thinking trace ${index + 1}` }, createdAt: "2026-11-22T00:00:00Z" })),
 		});
 	if (path.endsWith("/conversation/messages")) return send({ state: "accepted", turnId: "smoke-turn" }, 202);
 	if (path === "/api/v1/settings")
@@ -327,6 +337,14 @@ try {
 		"aria-current",
 		"page",
 	);
+	await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke orchestrator", exact: true })).toBeVisible();
+	const projectRows = await page.getByRole("complementary").getByRole("button").allTextContents();
+	assert.ok(projectRows.indexOf("Smoke orchestrator") < projectRows.indexOf("Smoke pinned"));
+	assert.ok(projectRows.indexOf("Smoke pinned") < projectRows.indexOf("Smoke agent"));
+	await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke completed", exact: true })).toHaveCount(0);
+	await page.getByRole("button", { name: "Completed (2)", exact: true }).click();
+	await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke merged", exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Completed (2)", exact: true }).click();
 	await page.screenshot({ path: join(evidence, "connected.png") });
 	await page.getByRole("button", { name: "Actions for Smoke project on ASB smoke", exact: true }).click();
 	await page.getByRole("menuitem", { name: "Project settings", exact: true }).click();
@@ -382,6 +400,12 @@ try {
 	await page.getByRole("button", { name: /Inspect safely/ }).click();
 	await expect(page.getByRole("combobox", { name: "Message the agent" })).toContainText("Inspect this repository and propose a small change.");
 	assert.equal(requests.some(([method, path]) => method === "POST" && path === "/api/v1/sessions"), false);
+	const composerColumn = page.locator(".cursor-chat-composer-dock > div");
+	const normalWidth = await composerColumn.evaluate((element) => element.getBoundingClientRect().width);
+	await page.getByRole("button", { name: "Chat width", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Full width", exact: true }).click();
+	await expect.poll(() => composerColumn.evaluate((element) => element.getBoundingClientRect().width)).toBeGreaterThan(normalWidth + 100);
+	await expect.poll(() => page.evaluate(() => localStorage.getItem("ao.thin.chat-width.v1"))).toBe("full");
 	await page.screenshot({ path: join(evidence, "general-session-starter.png") });
 	await page.getByRole("button", { name: "Project defaults", exact: true }).click();
 	await page.getByRole("button", { name: "Default session interface", exact: true }).click();
@@ -423,9 +447,9 @@ try {
 		page.getByRole("complementary").getByRole("button", { name: "Smoke agent", exact: true }),
 	).toHaveAttribute("aria-current", "page");
 	await expect(page.getByText("Remote smoke reply", { exact: true })).toBeVisible({ timeout: 30000 });
-	await expect(page.getByText("Remote model thinking trace", { exact: true })).not.toBeVisible();
-	await page.getByText("Thought", { exact: true }).click();
-	await expect(page.getByText("Remote model thinking trace", { exact: true })).toBeVisible();
+	await expect(page.getByText("Remote model thinking trace 20", { exact: true })).not.toBeVisible();
+	await page.getByText("20 thinking responses", { exact: true }).click();
+	await expect(page.getByText("Remote model thinking trace 20", { exact: true })).toBeVisible();
 	await page.screenshot({ path: join(evidence, "thinking.png") });
 	const composer = page.getByRole("combobox", { name: "Message the agent" });
 	await composer.fill("Remote-only smoke message");
@@ -485,7 +509,7 @@ try {
 	await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
 	await page.getByRole("button", { name: "Actions for Smoke project on ASB smoke", exact: true }).click();
 	await page.getByRole("menuitem", { name: "Archive project", exact: true }).click();
-	await expect(page.getByRole("dialog")).toContainText("2 active sessions will be stopped.");
+	await expect(page.getByRole("dialog")).toContainText("6 active sessions will be stopped.");
 	await page.getByRole("button", { name: "Cancel", exact: true }).click();
 	assert.equal(projectArchived, false);
 	await page.getByRole("button", { name: "Actions for Smoke project on ASB smoke", exact: true }).click();
@@ -495,6 +519,22 @@ try {
 	await expect(page.getByRole("button", { name: "Smoke project", exact: true })).toHaveCount(0);
 	await expect(page.getByRole("button", { name: "New general session on ASB smoke", exact: true })).toBeVisible();
 	await page.screenshot({ path: join(evidence, "project-archived.png") });
+	await page.getByRole("button", { name: "Archive", exact: true }).click();
+	await expect(page.getByRole("heading", { name: "Archive", exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Restore Smoke project", exact: true }).click();
+	await expect.poll(() => projectArchived).toBe(false);
+	await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke project", exact: true })).toBeVisible();
+	await page.screenshot({ path: join(evidence, "project-restored.png") });
+	await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke agent", exact: true })).toHaveCount(0);
+	await page.getByRole("button", { name: "Browse archived sessions", exact: true }).click();
+	await expect(page.getByRole("dialog")).toBeVisible();
+	await page.getByRole("button", { name: "Restore Smoke agent", exact: true }).click();
+	await expect(page.getByRole("dialog")).toHaveCount(0);
+	await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke agent", exact: true })).toBeVisible();
+	await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke terminal", exact: true })).toHaveCount(0);
+	await page.screenshot({ path: join(evidence, "session-restored.png") });
+
+
 	const denied = await page.evaluate(async (url) => {
 		try {
 			await fetch(url);
@@ -518,6 +558,11 @@ try {
 			generalSessionShortcut: true,
 			customStarterPrompts: true,
 			projectArchive: true,
+			projectRestore: true,
+			sessionRestore: true,
+			groupedThinking: true,
+			projectSessionOrder: true,
+			chatWidths: true,
 			chatAgentSwitch: true,
 			switchDefaultSelection: true,
 			switchErrorDetails: true,

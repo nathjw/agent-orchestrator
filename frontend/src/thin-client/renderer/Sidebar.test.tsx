@@ -48,6 +48,7 @@ function setup(overrides: Partial<ComponentProps<typeof ThinSidebar>> = {}) {
 		onNewSession: vi.fn(),
 		onProjectSettings: vi.fn(),
 		onArchiveProject: vi.fn(),
+		onSessionArchive: vi.fn(),
 		onRetry: vi.fn(),
 		createProjectAction: null,
 		...overrides,
@@ -122,4 +123,19 @@ it("offers only the retained settings and excludes unscoped local projects", () 
 	}
 	for (const label of [/sign in/i, /cloud/i, /updates/i, /local session/i])
 		expect(screen.queryByRole("button", { name: label })).toBeNull();
+});
+
+it("puts the orchestrator and pinned task first and reveals completed tasks on demand or search", () => {
+	const task = (id: string, extra: Partial<WorkspaceSession> = {}): WorkspaceSession => ({ id, title: id, workspaceId: "p", workspaceName: "P", provider: "codex", status: "working", kanbanColumn: "building", updatedAt: "2026-11-22T00:00:00Z", prs: [], ...extra });
+	setup({ workspaces: [{ id: "p", name: "P", hostId: "b", path: "/p", sessions: [task("Completed task", { status: "merged", kanbanColumn: "ready" }), task("Active task"), task("Pinned task", { isPinned: true }), task("Orchestrator", { kind: "orchestrator" })] }] });
+	expect(screen.queryByRole("button", { name: "Completed task" })).not.toBeInTheDocument();
+	const rows = screen.getAllByRole("button").map((button) => button.textContent);
+	expect(rows.indexOf("Orchestrator")).toBeLessThan(rows.indexOf("Pinned task"));
+	expect(rows.indexOf("Pinned task")).toBeLessThan(rows.indexOf("Active task"));
+	fireEvent.click(screen.getByRole("button", { name: "Completed (1)" }));
+	expect(screen.getByRole("button", { name: "Completed task" })).toBeVisible();
+	fireEvent.click(screen.getByRole("button", { name: "Completed (1)" }));
+	fireEvent.click(screen.getByRole("button", { name: "Search" }));
+	fireEvent.change(screen.getByRole("textbox", { name: "Search projects and sessions" }), { target: { value: "Completed task" } });
+	expect(screen.getByRole("button", { name: "Completed task" })).toBeVisible();
 });

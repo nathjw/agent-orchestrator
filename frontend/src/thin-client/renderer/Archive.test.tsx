@@ -1,0 +1,32 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { Archive } from "./Archive";
+import { useUiStore } from "../../renderer/stores/ui-store";
+const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), host: vi.fn() }));
+vi.mock("../../renderer/lib/host-clients", () => ({ clientForHost: (host: string) => { mocks.host(host); return { GET: mocks.get, POST: mocks.post }; } }));
+afterEach(() => { cleanup(); vi.clearAllMocks(); useUiStore.setState({ archiveModal: null, globalToasts: [], globalToast: null }); });
+it("lists and restores only the selected host's archived registration, invalidating its workspace cache", async () => {
+	let archived = true;
+	mocks.get.mockImplementation(async () => ({ data: { projects: archived ? [{ id: "same-id", name: "Archived workspace", path: "/asb/workspace", kind: "workspace", folderMissing: true }] : [] }, response: { status: 200 } }));
+	mocks.post.mockImplementation(async () => { archived = false; return { data: {} }; });
+	const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const invalidations = vi.spyOn(cache, "invalidateQueries");
+	render(<QueryClientProvider client={cache}><Archive hostId="host-b" hostLabel="Box B" connected /></QueryClientProvider>);
+	expect(await screen.findByText("Archived workspace")).toBeVisible();
+	expect(screen.getByText(/Original folder is missing/)).toBeVisible();
+	fireEvent.click(screen.getByRole("button", { name: "Restore Archived workspace" }));
+	await waitFor(() => expect(mocks.post).toHaveBeenCalledWith("/api/v1/projects/{id}/restore", { params: { path: { id: "same-id" } } }));
+	await screen.findByText("No archived projects on this host.");
+	expect(invalidations).toHaveBeenCalledWith({ queryKey: ["remote-workspaces", "host-b"] });
+	expect(mocks.host.mock.calls.every(([host]) => host === "host-b")).toBe(true);
+	fireEvent.click(screen.getByRole("button", { name: "Browse archived sessions" }));
+	expect(useUiStore.getState().archiveModal).toMatchObject({ hostId: "host-b" });
+});
+it("reports an unsupported upstream daemon without hiding the session archive browser", async () => {
+	mocks.get.mockResolvedValue({ error: { code: "PROJECT_NOT_FOUND", message: "Unknown project" }, response: { status: 404 } });
+	const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	render(<QueryClientProvider client={cache}><Archive hostId="old-host" hostLabel="Old host" connected /></QueryClientProvider>);
+	expect(await screen.findByRole("alert")).toHaveTextContent("latest private bundle");
+	expect(screen.getByRole("button", { name: "Browse archived sessions" })).toBeEnabled();
+});

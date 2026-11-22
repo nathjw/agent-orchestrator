@@ -68,3 +68,24 @@ it("does not add blank thought rows when the provider supplies no text", () => {
 	renderChat(<ChatWorkspace snapshot={snapshot("completed", "")} />);
 	expect(screen.queryByText("Thought", { exact: true })).not.toBeInTheDocument();
 });
+
+it("updates live thinking text before the turn completes and groups finished thoughts without hiding the running thought", async () => {
+	const value = snapshot("running", "Streaming first fragment");
+	const turn = { id: "thinking-turn", state: "running" as const, requestedAt: "2026-11-22T00:00:00Z", startedAt: "2026-11-22T00:00:00Z" };
+	value.turns = [turn];
+	value.items = [{ ...value.items[0]!, turnId: turn.id }];
+	const result = renderChat(<ChatWorkspace snapshot={value} />);
+	expect(await screen.findByText("Streaming first fragment")).toBeVisible();
+	const updated = { ...value, latestSequence: 21, items: [
+		...Array.from({ length: 20 }, (_, index) => ({ ...value.items[0]!, id: `done-${index}`, sequence: index + 1, status: "completed" as const, detail: { text: `Finished thought ${index + 1}` } })),
+		{ ...value.items[0]!, sequence: 21, revision: 2, detail: { text: "Streaming first fragment and the next fragment" } },
+	] };
+	result.rerender(<ChatWorkspace snapshot={updated} />);
+	expect(screen.getByLabelText("still thinking").closest("details")).toHaveTextContent("Streaming first fragment and the next fragment");
+	expect(screen.getByLabelText("still thinking").closest("details")).toHaveAttribute("open");
+	expect(screen.getByText("Finished thought 20", { exact: true })).not.toBeVisible();
+	await userEvent.click(screen.getByText("20 thinking responses", { exact: true }));
+	expect(screen.getByText("Finished thought 20", { exact: true })).toBeVisible();
+	await userEvent.click(screen.getByText("20 thinking responses", { exact: true }));
+	expect(screen.getByLabelText("still thinking").closest("details")).toHaveAttribute("open");
+});

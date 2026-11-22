@@ -1,3 +1,5 @@
+import { ThinkingGroup } from "../../../thin-client/renderer/ThinkingGroup";
+import { ChatWidthPicker } from "../../../thin-client/renderer/chat-width";
 import type { ChatExcerptSnapshot } from "../../../shared/chat-excerpt";
 import { excerptSizeError } from "../../../shared/chat-excerpt";
 import { captureExcerptSnapshot, captureExcerptTurn } from "../../lib/chat-excerpt-snapshot";
@@ -1816,7 +1818,7 @@ function ChatWorkspaceContent({
 			settingsReady && (onChooseSettings || onChooseConfigOption) ? (
 				<TurnSettingsBar
 					agentSwitch={agentSwitch}
-					beforePicker={agentSwitch ? <ContextMeter usage={stableUsage} rateLimits={stableRateLimits} compactsAt={compactsAt} /> : undefined}
+					beforePicker={agentSwitch ? <ContextMeter pending={Boolean(durableTurn)} usage={stableUsage} rateLimits={stableRateLimits} compactsAt={compactsAt} /> : undefined}
 					// While the agent wakes or starts; a chat reads "hibernated" until ready.
 					modelsLoading={settingsLoading}
 					lastModel={lastModel}
@@ -2330,6 +2332,7 @@ function ChatWorkspaceContent({
 
 						<div ref={composerDockRef} className="cursor-chat-composer-dock shrink-0 px-4 pb-3">
 							<div
+								style={import.meta.env.VITE_AO_THIN_CLIENT === "1" ? { maxWidth: "var(--ao-chat-max-width, 48rem)" } : undefined}
 								data-empty={conversationEmpty || undefined}
 								className="mx-auto flex w-full max-w-3xl flex-col gap-2 transition-[max-width] duration-500 ease-out data-[empty]:max-w-2xl"
 							>
@@ -2420,10 +2423,10 @@ function ChatWorkspaceContent({
 										onInterrupt={turn && !newWorkDisabled && !openingStarting && !accountMoveQueues ? stableInterrupt : undefined}
 										onContinue={canContinue && !queueEdit && !openingStarting ? onContinueTurn : undefined}
 										commandError={queueDraftError ?? (queueEdit && !queueEdit.clientMessageId && !queuedMessages.some((entry) => entry.turnId === queueEdit.turnId) ? "chat.draft.queueMissing" : commandError)}
-										settings={draftSettings ?? <>
-											{agentSwitch ? null : <ContextMeter usage={snapshot.usage} rateLimits={snapshot.rateLimits} compactsAt={compactsAt} />}
+										settings={<>{import.meta.env.VITE_AO_THIN_CLIENT === "1" && <ChatWidthPicker />}{draftSettings ?? <>
+											{agentSwitch ? null : <ContextMeter pending={Boolean(durableTurn)} usage={snapshot.usage} rateLimits={snapshot.rateLimits} compactsAt={compactsAt} />}
 											{composerSettings}
-										</>}
+										</>}</>}
 										addMenuItems={agentSwitch ? (
 											<ComposerModeItems
 												configOptions={configOptions ?? []}
@@ -5571,7 +5574,7 @@ export function Timeline({
 				style={virtualized ? { overflowAnchor: "none" } : undefined}
 			>
 				<TurnSettleSnapshot liveKey={groups.find((group) => group.live)?.key} capture={captureSettle} restore={restoreSettle} />
-				<div ref={scrollContent} className={cn("mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-4.5", revealTranscript && "chat-transcript-reveal")}>
+				<div ref={scrollContent} style={import.meta.env.VITE_AO_THIN_CLIENT === "1" ? { maxWidth: "var(--ao-chat-max-width, 48rem)" } : undefined} className={cn("mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-4.5", revealTranscript && "chat-transcript-reveal")}>
 					{annotationNavigationError ? <p role="status" className="text-xs text-muted-foreground">{annotationNavigationError}</p> : null}
 					{hasOlder ? (
 						<div className="flex justify-center pb-1">
@@ -6203,7 +6206,11 @@ const TurnGroup = memo(function TurnGroup({
 	);
 	// Set when a reports line was drawn under a message or steer, so the prompt's action row knows it is taken.
 	let drewReportsUnder = false;
+	const thoughts = import.meta.env.VITE_AO_THIN_CLIENT === "1" ? workedRuns.filter((run) => run.kind === "single" && run.items[0]?.kind === "activity" && run.items[0].activityKind === "reasoning" && run.items[0].status !== "running") : [];
 	const renderWorkerRun = (run: TimelineRun): ReactNode | ReactNode[] => {
+		if (thoughts.length > 1 && thoughts.includes(run)) {
+			return run === thoughts[0] ? <ThinkingGroup key={`${group.key}:thoughts`} activities={thoughts.map((thought) => thought.items[0] as ConversationActivity)} /> : null;
+		}
 		const item = run.kind === "single" ? run.items[0] : undefined;
 		if (!workerUpdates || !item) return renderRun(run);
 		const updates = workerUpdatesOf(item);

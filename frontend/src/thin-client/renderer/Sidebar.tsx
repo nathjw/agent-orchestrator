@@ -1,3 +1,4 @@
+import { ProjectSessions } from "./project-sessions";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
 	Bot,
@@ -47,7 +48,7 @@ import { cn } from "../../renderer/lib/utils";
 import { sessionReadKey, useSessionReadStore } from "../../renderer/stores/session-read-store";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../../renderer/types/workspace";
 
-export type ThinPanel = "hosts" | "harnesses" | "defaults" | "sessionDefaults" | "appearance";
+export type ThinPanel = "hosts" | "harnesses" | "defaults" | "sessionDefaults" | "archive" | "appearance";
 type Props = {
 	hosts: RemoteHost[];
 	workspaces: WorkspaceSummary[];
@@ -66,6 +67,7 @@ type Props = {
 	onNewSession: (projectId?: string, hostId?: string) => void;
 	onProjectSettings: (projectId: string, hostId: string) => void;
 	onArchiveProject: (projectId: string, hostId: string) => void;
+	onSessionArchive: (projectId: string, hostId: string) => void;
 	onRetry: () => void;
 	createProjectAction: ReactNode;
 };
@@ -354,6 +356,7 @@ export function ThinSidebar(props: Props) {
 																	<Settings aria-hidden="true" />
 																	Project settings
 																</DropdownMenuItem>
+																<DropdownMenuItem disabled={item.status !== "connected"} onSelect={() => props.onSessionArchive(workspace.id, item.hostId)}><Archive aria-hidden="true" />Archived sessions</DropdownMenuItem>
 																<DropdownMenuItem disabled={item.status !== "connected"}
 																	onSelect={() => props.onArchiveProject(workspace.id, item.hostId)}>
 																	<Archive aria-hidden="true" />
@@ -366,9 +369,9 @@ export function ThinSidebar(props: Props) {
 												{hosts.length > 1 && <p className="truncate pl-9 text-2xs text-passive">{item.label}</p>}
 												{expanded && (
 													<SidebarMenuSub className="mx-0 ml-4 border-0 px-0">
-														{workspace.sessions
-															.filter((session) => !session.isTerminated)
-															.map((session) => renderSession(workspace, session))}
+														<ProjectSessions sessions={workspace.sessions} searching={Boolean(query)}
+															selectedId={workspace.hostId === activeHostId ? activeSessionId : undefined}
+															renderSession={(session) => renderSession(workspace, session)} />
 													</SidebarMenuSub>
 												)}
 											</SidebarMenuItem>
@@ -391,6 +394,7 @@ export function ThinSidebar(props: Props) {
 				</SidebarContent>
 				<SidebarFooter className="gap-0.5 px-2 pb-3 pt-2">
 					<SidebarMenu className="gap-0.5">
+						<SidebarMenuItem><SidebarTopNavRow icon={<Archive aria-hidden="true" />} label="Archive" active={panel === "archive"} onClick={() => props.onPanel("archive")} /></SidebarMenuItem>
 						<SidebarMenuItem>
 							<SidebarTopNavRow
 								icon={<Server aria-hidden="true" />}

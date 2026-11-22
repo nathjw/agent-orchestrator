@@ -104,11 +104,13 @@ function worstWindow(
 /* -------------------------------------------------------------------------- */
 
 export function ContextMeter({
+	pending,
 	usage,
 	rateLimits,
 	compactsAt,
 	className,
 }: {
+	pending?: boolean;
 	usage?: ConversationUsage;
 	rateLimits?: ConversationRateLimits;
 	/** The size at which the agent compacts on its own, such as Claude Code's "200k". */
@@ -121,7 +123,8 @@ export function ContextMeter({
 	// becomes furniture, and this one has to be noticed on the day it matters.
 	const showQuota = quota !== undefined && quota.percent >= QUOTA_WARN;
 
-	if (!hasContext && !showQuota) return null;
+	if (!hasContext && !showQuota) return import.meta.env.VITE_AO_THIN_CLIENT === "1" && pending
+		? <span className="text-xs text-muted-foreground" title="Waiting for the harness to report measured context usage. Some harnesses report it only after a model response completes.">Context usage pending</span> : null;
 
 	return (
 		// Scoped provider, as IntakeFields does: this component is rendered in surfaces
