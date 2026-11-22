@@ -13,13 +13,18 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodeidentity"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 // Plugin is the OpenCode 2 TUI agent adapter.
-type Plugin struct{ agentbase.Base }
+type Plugin struct {
+	agentbase.Base
+	// nativeBinary is set only by adapter tests.
+	nativeBinary string
+}
 
 // New returns an OpenCode 2 adapter.
 func New() *Plugin { return &Plugin{} }
@@ -68,6 +73,13 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	nativeID := strings.TrimSpace(cfg.Session.Metadata[ports.MetadataKeyAgentSessionID])
 	if nativeID == "" {
 		return nil, false, nil
+	}
+	if strings.HasPrefix(nativeID, "ao-harness:") {
+		var err error
+		nativeID, err = opencodeidentity.Decode(domain.HarnessOpenCodeV2, nativeID)
+		if err != nil {
+			return nil, false, err
+		}
 	}
 	binary, err := opencode.ResolveBinaryForMajor(ctx, 2)
 	if err != nil {

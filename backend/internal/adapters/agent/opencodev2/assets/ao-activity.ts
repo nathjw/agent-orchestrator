@@ -17,6 +17,8 @@ export default {
     const launchID = (process.env.AO_RUNTIME_LAUNCH_ID ?? "").trim()
     const seenSessions = new Set()
     const childSessions = new Set()
+    const inboxPrompts = new Map()
+    const executingSessions = new Set()
     let rootSessionID = null
     const controller = new AbortController()
 
@@ -38,7 +40,7 @@ export default {
           child.on("error", done)
           child.on("close", done)
           child.stdin.on("error", () => {})
-          child.stdin.end(JSON.stringify({ ...payload, session_id: sessionID, launch_id: launchID }) + "\n")
+          child.stdin.end(JSON.stringify({ ...payload, session_id: "ao-harness:opencode-v2:" + sessionID, launch_id: launchID }) + "\n")
         } catch {
           resolve()
         }
@@ -76,6 +78,33 @@ export default {
       const data = event?.data
       const sessionID = data?.sessionID
       switch (event?.type) {
+        case "session.viewed":
+          // Loading an idle --session emits no execution or creation event.
+          // Viewed is the native UI's acknowledgement of the selected identity.
+          if (!sessionID || isChildSession(sessionID)) break
+          rootSessionID = sessionID
+          ensureSession(sessionID)
+          if (data.idle && !executingSessions.has(sessionID)) report("ready", sessionID)
+          break
+        case "session.inbox.enqueued":
+          if (data?.item?.type === "user" && typeof data.item.payload?.text === "string") {
+            inboxPrompts.set(data.inboxID, { sessionID, text: data.item.payload.text })
+          }
+          break
+        case "session.inbox.cancelled":
+          inboxPrompts.delete(data?.inboxID)
+          break
+        case "session.inbox.delivered": {
+          const prompt = inboxPrompts.get(data?.inboxID)
+          inboxPrompts.delete(data?.inboxID)
+          if (!prompt || prompt.sessionID !== sessionID || isChildSession(sessionID)) break
+          rootSessionID = sessionID
+          ensureSession(sessionID)
+          // Enqueue is not admission. Only native delivery establishes the
+          // prompt boundary whose completion can be checked by ACP replay.
+          report("user-prompt-submit", sessionID, { prompt: prompt.text })
+          break
+        }
         case "session.created":
           if (!sessionID) break
           // Nested subagents carry their immediate parent's id; any session
@@ -90,6 +119,7 @@ export default {
         case "session.execution.started": {
           const root = resolveSessionID(sessionID)
           ensureSession(root)
+          if (!isChildSession(sessionID)) executingSessions.add(sessionID)
           report("active", root)
           break
         }
@@ -100,14 +130,19 @@ export default {
           if (!sessionID || isChildSession(sessionID)) break
           rootSessionID = sessionID
           ensureSession(sessionID)
-          report("stop", sessionID)
+          if (executingSessions.delete(sessionID)) report("stop", sessionID)
           break
         case "session.status":
           if (!sessionID || isChildSession(sessionID)) break
           rootSessionID = sessionID
           ensureSession(sessionID)
-          if (data?.status?.type === "idle") report("stop", sessionID)
-          else if (data?.status?.type === "busy") report("active", sessionID)
+          if (data?.status?.type === "idle") {
+            if (executingSessions.delete(sessionID)) report("stop", sessionID)
+            else report("ready", sessionID)
+          } else if (data?.status?.type === "busy") {
+            executingSessions.add(sessionID)
+            report("active", sessionID)
+          }
           break
         case "permission.asked": {
           // A child dialog still blocks the tree; surface it on the root id.

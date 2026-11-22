@@ -26,12 +26,12 @@ func TestHeadlessLaunchAndRestoreCarrySelectedModelAndEffort(t *testing.T) {
 				cfg.Session.ID = "ao-session"
 				cfg.Session.Metadata = map[string]string{ports.MetadataKeyAgentSessionID: "native-session"}
 				var ok bool
-				cmd, ok, err = plugin.GetRestoreCommand(context.Background(), cfg)
+				cmd, ok, err = plugin.headlessRestoreCommand(context.Background(), cfg)
 				if !ok && err == nil {
 					t.Fatal("restore unsupported")
 				}
 			} else {
-				cmd, err = plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{DataDir: dataDir, SessionID: "ao-session", Config: config, Prompt: "task"})
+				cmd, err = plugin.headlessLaunchCommand(context.Background(), ports.LaunchConfig{DataDir: dataDir, SessionID: "ao-session", Config: config, Prompt: "task"})
 			}
 			if err != nil {
 				t.Fatal(err)

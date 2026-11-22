@@ -42,9 +42,9 @@ func TestGetPromptDeliveryStrategy(t *testing.T) {
 	}
 }
 
-func TestGetLaunchCommandRunsOneHeadlessTask(t *testing.T) {
+func TestHeadlessLaunchCommandRunsOneHeadlessTask(t *testing.T) {
 	p := &Plugin{resolvedBinary: "dsh"}
-	cmd, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{Prompt: "add a health check"})
+	cmd, err := p.headlessLaunchCommand(context.Background(), ports.LaunchConfig{Prompt: "add a health check"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,13 +54,13 @@ func TestGetLaunchCommandRunsOneHeadlessTask(t *testing.T) {
 	}
 }
 
-// TestGetLaunchCommandPrependsSystemPrompt documents that AO standing
+// TestHeadlessLaunchCommandPrependsSystemPrompt documents that AO standing
 // instructions reach the headless profile by prepending them to the positional
 // task: there is no system-prompt flag or hook file, so the task is the only
 // channel that reaches the model.
-func TestGetLaunchCommandPrependsSystemPrompt(t *testing.T) {
+func TestHeadlessLaunchCommandPrependsSystemPrompt(t *testing.T) {
 	p := &Plugin{resolvedBinary: "dsh"}
-	cmd, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{
+	cmd, err := p.headlessLaunchCommand(context.Background(), ports.LaunchConfig{
 		SystemPrompt: "follow AO rules",
 		Prompt:       "task",
 	})
@@ -76,11 +76,11 @@ func TestGetLaunchCommandPrependsSystemPrompt(t *testing.T) {
 	}
 }
 
-// TestGetLaunchCommandPrefersInlineSystemPromptOverFile pins inline-wins when
+// TestHeadlessLaunchCommandPrefersInlineSystemPromptOverFile pins inline-wins when
 // both are present.
-func TestGetLaunchCommandPrefersInlineSystemPromptOverFile(t *testing.T) {
+func TestHeadlessLaunchCommandPrefersInlineSystemPromptOverFile(t *testing.T) {
 	p := &Plugin{resolvedBinary: "dsh"}
-	cmd, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{
+	cmd, err := p.headlessLaunchCommand(context.Background(), ports.LaunchConfig{
 		SystemPrompt:     "inline wins",
 		SystemPromptFile: "/tmp/ao-prompt.md",
 		Prompt:           "task",
@@ -93,14 +93,14 @@ func TestGetLaunchCommandPrefersInlineSystemPromptOverFile(t *testing.T) {
 	}
 }
 
-// TestGetLaunchCommandReadsSystemPromptFile covers the file fallback.
-func TestGetLaunchCommandReadsSystemPromptFile(t *testing.T) {
+// TestHeadlessLaunchCommandReadsSystemPromptFile covers the file fallback.
+func TestHeadlessLaunchCommandReadsSystemPromptFile(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "system.md")
 	if err := os.WriteFile(file, []byte("  file rules\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	p := &Plugin{resolvedBinary: "dsh"}
-	cmd, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{
+	cmd, err := p.headlessLaunchCommand(context.Background(), ports.LaunchConfig{
 		SystemPromptFile: file,
 		Prompt:           "task",
 	})
@@ -112,24 +112,24 @@ func TestGetLaunchCommandReadsSystemPromptFile(t *testing.T) {
 	}
 }
 
-// TestGetLaunchCommandRejectsStdinTaskLiteral covers the one task value Harness
+// TestHeadlessLaunchCommandRejectsStdinTaskLiteral covers the one task value Harness
 // treats as a flag: "-" reads the task from stdin, which AO never supplies, so
 // the launch must fail loudly instead of blocking.
-func TestGetLaunchCommandRejectsStdinTaskLiteral(t *testing.T) {
+func TestHeadlessLaunchCommandRejectsStdinTaskLiteral(t *testing.T) {
 	p := &Plugin{resolvedBinary: "dsh"}
-	_, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{Prompt: "-"})
+	_, err := p.headlessLaunchCommand(context.Background(), ports.LaunchConfig{Prompt: "-"})
 	if err == nil || !strings.Contains(err.Error(), "stdin") {
 		t.Fatalf("err = %v, want a stdin refusal", err)
 	}
 }
 
-// TestGetLaunchCommandOmitsTheAOSessionID pins the flag's meaning: --session-id
+// TestHeadlessLaunchCommandOmitsTheAOSessionID pins the flag's meaning: --session-id
 // adopts a session Harness has already persisted and is rejected for an id it
 // has not seen, while cfg.SessionID is AO's own id. Passing it would fail every
 // fresh spawn, because AO always supplies that id.
-func TestGetLaunchCommandOmitsTheAOSessionID(t *testing.T) {
+func TestHeadlessLaunchCommandOmitsTheAOSessionID(t *testing.T) {
 	p := &Plugin{resolvedBinary: "dsh"}
-	cmd, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{
+	cmd, err := p.headlessLaunchCommand(context.Background(), ports.LaunchConfig{
 		SessionID:       "ao-session-1",
 		NativeSessionID: "native-1",
 		Prompt:          "task",
@@ -143,29 +143,29 @@ func TestGetLaunchCommandOmitsTheAOSessionID(t *testing.T) {
 	}
 }
 
-// TestGetLaunchCommandRejectsAPromptlessTask covers the reachable half of the
+// TestHeadlessLaunchCommandRejectsAPromptlessTask covers the reachable half of the
 // stdin trap: AO's --prompt is optional, and Harness reads stdin when the
 // headless profile gets no task at all, so such a session would hang instead of
 // doing work.
-func TestGetLaunchCommandRejectsAPromptlessTask(t *testing.T) {
+func TestHeadlessLaunchCommandRejectsAPromptlessTask(t *testing.T) {
 	p := &Plugin{resolvedBinary: "dsh"}
 	for _, prompt := range []string{"", "   \n"} {
-		_, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{Prompt: prompt})
+		_, err := p.headlessLaunchCommand(context.Background(), ports.LaunchConfig{Prompt: prompt})
 		if err == nil || !strings.Contains(err.Error(), "stdin") {
 			t.Fatalf("prompt %q: err = %v, want a stdin refusal", prompt, err)
 		}
 	}
 }
 
-func TestGetRestoreCommandRequiresNativeSessionID(t *testing.T) {
+func TestHeadlessRestoreCommandRequiresNativeSessionID(t *testing.T) {
 	p := &Plugin{resolvedBinary: "dsh"}
 	cfg := ports.RestoreConfig{Prompt: "keep going"}
-	if _, ok, err := p.GetRestoreCommand(context.Background(), cfg); err != nil || ok {
+	if _, ok, err := p.headlessRestoreCommand(context.Background(), cfg); err != nil || ok {
 		t.Fatalf("restore without a native id = (ok %v, err %v), want (false, nil)", ok, err)
 	}
 
 	cfg.Session.Metadata = map[string]string{ports.MetadataKeyAgentSessionID: " session-1 "}
-	cmd, ok, err := p.GetRestoreCommand(context.Background(), cfg)
+	cmd, ok, err := p.headlessRestoreCommand(context.Background(), cfg)
 	if err != nil || !ok {
 		t.Fatalf("restore with a native id = (ok %v, err %v), want (true, nil)", ok, err)
 	}
@@ -175,14 +175,14 @@ func TestGetRestoreCommandRequiresNativeSessionID(t *testing.T) {
 	}
 }
 
-// TestGetRestoreCommandRejectsAPromptlessTask holds the same stdin guarantee on
+// TestHeadlessRestoreCommandRejectsAPromptlessTask holds the same stdin guarantee on
 // the resume path: continuing a persisted session still runs one headless task,
 // so an empty turn would block exactly as a promptless launch does.
-func TestGetRestoreCommandRejectsAPromptlessTask(t *testing.T) {
+func TestHeadlessRestoreCommandRejectsAPromptlessTask(t *testing.T) {
 	p := &Plugin{resolvedBinary: "dsh"}
 	cfg := ports.RestoreConfig{}
 	cfg.Session.Metadata = map[string]string{ports.MetadataKeyAgentSessionID: "session-1"}
-	if _, _, err := p.GetRestoreCommand(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "stdin") {
+	if _, _, err := p.headlessRestoreCommand(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "stdin") {
 		t.Fatalf("err = %v, want a stdin refusal", err)
 	}
 }

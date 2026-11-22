@@ -75,6 +75,7 @@ type Config struct {
 	// HistoryReconciler rewrites a completed session/load replay. See
 	// acpdriver.Config.HistoryReconciler.
 	HistoryReconciler func([]ports.ChatEvent) []ports.ChatEvent
+	NativeHistory     func(context.Context, acpdriver.LaunchConfig, string) ([]ports.ChatEvent, error)
 	PermissionPolicy  acpdriver.PermissionPolicy
 	// ReadOnly opts a native binding into the shared ACP read-only admission gate.
 	ReadOnly               func(acpdriver.LaunchConfig) acpdriver.ReadOnlySession
@@ -100,7 +101,7 @@ type Config struct {
 // New creates a Chat driver that launches the exact executable resolved by the
 // supplied agent plugin. There is deliberately no command override or fallback
 // download path in this package.
-func New(plugin Plugin, cfg Config, log *slog.Logger) ports.ChatDriver {
+func New(plugin Plugin, cfg Config, log *slog.Logger) *acpdriver.Driver {
 	return acpdriver.New(buildConfig(plugin, cfg, log), log)
 }
 
@@ -118,6 +119,7 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 
 	return acpdriver.Config{
 		Harness:             cfg.Harness,
+		NativeHistory:       cfg.NativeHistory,
 		ValidateEnvironment: cfg.ValidateEnvironment,
 		Capabilities:        capabilities,
 		Probe: func(ctx context.Context) error {

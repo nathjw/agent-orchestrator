@@ -6,11 +6,11 @@ import "github.com/aoagents/agent-orchestrator/backend/internal/domain"
 // plugin onto AO activity states.
 func DeriveActivityState(event string, _ []byte) (domain.ActivityState, bool) {
 	switch event {
-	case "session-start", "active", "permission-resolved":
+	case "session-start", "active", "permission-resolved", "user-prompt-submit":
 		return domain.ActivityActive, true
 	case "permission-blocked":
 		return domain.ActivityBlocked, true
-	case "stop":
+	case "stop", "ready":
 		return domain.ActivityIdle, true
 	default:
 		return "", false

@@ -347,6 +347,14 @@ type AgentNativeSessionTerminator interface {
 	TerminateNativeSession(ctx context.Context, session SessionRef) error
 }
 
+// AgentNativeSessionForker copies a native conversation into a distinct identity
+// bound to target.WorkspacePath. It must preserve the source, reject a missing
+// cut, and never resume the source against the destination directory. An empty
+// upToMessageID copies current context. Chat and Terminal use the same copier.
+type AgentNativeSessionForker interface {
+	ForkNativeSession(ctx context.Context, nativeID, sourceWorkspace, upToMessageID string, target ForkTarget) (string, error)
+}
+
 // AgentInterfaceHandoff is an OPTIONAL capability for a TUI adapter whose
 // native resume identity is also understood by its structured Chat driver.
 // Merely supporting GetRestoreCommand is not enough: some harnesses expose a

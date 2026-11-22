@@ -177,3 +177,43 @@ func TestTerminalForkRefusesAnOriginalThatMovedOnDuringSetup(t *testing.T) {
 		}
 	}
 }
+
+type workspaceCopyAgent struct {
+	fakeAgent
+	copiedID string
+	sourceID string
+	target   ports.ForkTarget
+}
+
+func (a *workspaceCopyAgent) ForkNativeSession(_ context.Context, id, source, cut string, target ports.ForkTarget) (string, error) {
+	a.sourceID = id
+	a.target = target
+	return a.copiedID, nil
+}
+
+type workspaceCopyAgents struct{ agent *workspaceCopyAgent }
+
+func (a workspaceCopyAgents) Agent(domain.AgentHarness) (ports.Agent, bool) { return a.agent, true }
+
+func TestTerminalWorkspaceForkRestoresIndependentIdentity(t *testing.T) {
+	for _, h := range []domain.AgentHarness{domain.HarnessOpenCodeV2, domain.HarnessDeepSeek} {
+		t.Run(string(h), func(t *testing.T) {
+			m, _, _, _ := newManager()
+			agent := &workspaceCopyAgent{copiedID: "child-native"}
+			m.agents = workspaceCopyAgents{agent}
+			source, err := m.TerminalForkSource(context.Background(), domain.SessionRecord{ID: "mer-0", ProjectID: "mer", Harness: h, Metadata: domain.SessionMetadata{AgentSessionID: "source-native", WorkspacePath: "/source", RuntimeLaunchID: "launch", AgentSessionIDLaunchID: "launch"}}, "")
+			if err != nil || source.Refusal != "" || source.PrepareTerminal == nil {
+				t.Fatal(source, err)
+			}
+			target := ports.ForkTarget{SessionID: "mer-1", WorkspacePath: "/child", DataDir: "/ao", Env: map[string]string{"DSH_HOME": "/persisted"}}
+			launch, err := source.PrepareTerminal(context.Background(), target)
+			if err != nil || launch.AgentSessionID != "child-native" || !slices.Equal(launch.Argv, []string{"resume", "child-native"}) || agent.sourceID != "source-native" || agent.target.Env["DSH_HOME"] != "/persisted" {
+				t.Fatal(launch, agent, err)
+			}
+			agent.copiedID = "source-native"
+			if _, err := source.PrepareTerminal(context.Background(), target); err == nil {
+				t.Fatal("accepted source identity as child")
+			}
+		})
+	}
+}

@@ -1,41 +1,12 @@
-// Package deepseek implements the DeepSeek Harness (dsh) agent adapter: running
-// one-shot terminal tasks and rebuilding the argv that continues a persisted
-// Harness session.
+// Package deepseekharness implements DeepSeek Harness discovery and launch.
+// Chat and the AO terminal bridge both drive the installed `dsh --profile acp`
+// process. They share its persisted UUID, model choices and literal efforts.
+// The bridge reports native identity/activity through AO's launch-fenced hooks;
+// it is an interactive ACP client, not an embedded shell or a provider TUI.
+// Native history and workspace copies use DSH's own persistence library.
 //
-// DeepSeek Harness (binary "dsh", installed with `npm install -g @deepseek-ai/dsh`)
-// is a profile launcher rather than a single application: `dsh --profile <name>`
-// boots an ordered stack of plugin bundles, and the profile decides what actually
-// runs. Two shipped profiles matter to AO:
-//
-//   - "headless" — one-shot task mode. `dsh --profile headless "<task>"` answers
-//     one task, prints the answer, and exits. This is the terminal launch AO
-//     drives, in the same shape as other one-shot harnesses.
-//   - "acp" — an automation-only Agent Client Protocol stdio server. AO's Chat
-//     driver binds to it (see internal/adapters/chatdriver/deepseekacp), which is
-//     where per-session model and reasoning-effort choices are advertised.
-//
-// Launch shape:
-//
-//	dsh --profile headless <task>
-//
-// The task is a positional argument; DeepSeek Harness joins multiple words with
-// spaces. It falls back to reading the task from stdin both when no task is
-// given and when the task is exactly "-", and AO never writes to that stdin, so
-// a headless launch requires a task and rejects that literal instead of leaving
-// the session blocked until the supervisor kills it.
-//
-// --session-id adopts an already persisted Harness session and is rejected for
-// an id Harness has not seen, so it belongs to the restore path only. A fresh
-// launch omits it and lets Harness mint its own id; AO's own SessionID is never
-// passed, because it is the AO-internal id, not a Harness-native one.
-//
-// Model selection: Chat sets the profile's advertised model and reasoning_effort
-// options. Headless uses a launch-scoped --patch overlay after the shared home
-// configuration, carrying the same model route and literal effort.
-//
-// Hooks/activity: DeepSeek Harness has no workspace hook file for AO to merge
-// into, so GetAgentHooks is a no-op and no activity deriver is registered for
-// this harness. Session activity is reported by the ACP Chat stream instead.
+// The original one-shot headless argv/settings helpers are retained below with
+// their provider-contract tests to keep the upstream merge seam explicit.
 package deepseekharness
 
 import (
@@ -102,26 +73,14 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 		"Literal effort choice published by the selected DeepSeek Harness model.")
 }
 
-// GetLaunchCommand builds the argv to run one headless task:
-//
-//	dsh --profile headless <task>
-//
-// No --session-id is passed: DeepSeek Harness reads that flag as "adopt this
-// already persisted session" and rejects an id it has not seen, and cfg.SessionID
-// is the AO-internal id rather than a Harness-native one. A fresh launch
-// therefore lets Harness mint its own id, which GetRestoreCommand resumes by
-// once AO has captured it.
-//
-// AO standing instructions have no native DeepSeek Harness surface (no
-// system-prompt flag and no workspace hook file), so they are prepended to the
-// headless task with a delimiter rather than passed as a separate argument.
-// The headless profile takes a single positional task, which is the only
-// channel that reaches the model on this path.
-// The resolved binary may be the npm `.cmd` batch shim on Windows, which
-// cmd.exe caps near 8,191 characters — shorter than a task that carries the
-// standing instructions. resolveWindowsShimArgv rewrites that argv to start the
-// shim's Node target directly so the longer CreateProcess limit applies.
+// GetLaunchCommand opens AO's interactive DSH terminal bridge. An empty prompt
+// opens its composer; it never fabricates a model request to keep a TUI alive.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
+	return p.terminalCommand(ctx, cfg, "")
+}
+
+// headlessLaunchCommand retains the provider's one-shot command contract.
+func (p *Plugin) headlessLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -145,19 +104,25 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	return resolveWindowsShimArgv(append(args, task), exec.LookPath), nil
 }
 
-// GetRestoreCommand rebuilds the argv that continues a persisted DeepSeek
-// Harness session when its id is known:
-//
-//	dsh --profile headless --session-id <id> <task>
-//
-// A terminal launch only has that id when AO captured one into session metadata,
-// which needs a hook surface DeepSeek Harness does not expose; in practice the id
-// is empty and ok is false, letting callers fall back to a fresh launch. Chat
-// sessions resume through the ACP driver instead.
+// GetRestoreCommand resumes the exact native UUID and permits an empty prompt
+// for interface handoff. Unknown identities are rejected by DSH's resume API.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
+	agentSessionID := strings.TrimSpace(cfg.Session.Metadata[ports.MetadataKeyAgentSessionID])
+	if agentSessionID == "" {
+		return nil, false, nil
+	}
+	dataDir := cfg.DataDir
+	if dataDir == "" {
+		dataDir = cfg.Session.DataDir
+	}
+	cmd, err = p.terminalCommand(ctx, ports.LaunchConfig{SessionID: cfg.Session.ID, DataDir: dataDir, Config: cfg.Config, Permissions: cfg.Permissions, Prompt: cfg.Prompt, SystemPrompt: cfg.SystemPrompt, SystemPromptFile: cfg.SystemPromptFile}, agentSessionID)
+	return cmd, err == nil, err
+}
+
+func (p *Plugin) headlessRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
 	agentSessionID := strings.TrimSpace(cfg.Session.Metadata[ports.MetadataKeyAgentSessionID])
 	if agentSessionID == "" {
 		return nil, false, nil
@@ -183,9 +148,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	return resolveWindowsShimArgv(append(args, "--session-id", agentSessionID, task), exec.LookPath), true, nil
 }
 
-// SessionInfo surfaces the standard hook-derived session metadata. DeepSeek
-// Harness reports its session id through ACP rather than a workspace callback, so
-// terminal sessions normally carry nothing here.
+// SessionInfo surfaces the native identity reported by the terminal bridge.
 func (p *Plugin) SessionInfo(ctx context.Context, session ports.SessionRef) (ports.SessionInfo, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return ports.SessionInfo{}, false, err

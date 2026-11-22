@@ -45,7 +45,8 @@ func (m *Manager) TerminalForkSource(ctx context.Context, rec domain.SessionReco
 		return sessionfork.Source{Refusal: sessionfork.CodeOlderTurn}, nil
 	}
 	agent, ok := m.agents.Agent(rec.Harness)
-	if !ok || !terminalForkSupported(rec.Harness) {
+	nativeForker, copiesNative := agent.(ports.AgentNativeSessionForker)
+	if !ok || (!terminalForkSupported(rec.Harness) && !copiesNative) {
 		return sessionfork.Source{Refusal: sessionfork.CodeAgentUnsupported}, nil
 	}
 	nativeID := strings.TrimSpace(rec.Metadata.AgentSessionID)
@@ -54,6 +55,11 @@ func (m *Manager) TerminalForkSource(ctx context.Context, rec domain.SessionReco
 		nativeID = agentruntime.ClaudeSessionID(string(rec.ID))
 	}
 	if nativeID == "" {
+		return sessionfork.Source{Refusal: sessionfork.CodeNativeMissing}, nil
+	}
+	if copiesNative && (rec.Metadata.RuntimeLaunchID == "" || rec.Metadata.AgentSessionIDLaunchID != rec.Metadata.RuntimeLaunchID) {
+		// A saved restore hint alone does not prove the visible terminal loaded
+		// that conversation. Require the current launch's native identity hook.
 		return sessionfork.Source{Refusal: sessionfork.CodeNativeMissing}, nil
 	}
 	source := rec
@@ -79,7 +85,16 @@ func (m *Manager) TerminalForkSource(ctx context.Context, rec domain.SessionReco
 		}
 		agentConfig := restoredAgentConfig(source, project.Config)
 		restoreID, childID := nativeID, ""
-		if source.Harness == domain.HarnessClaudeCode {
+		if copiesNative {
+			childID, err = nativeForker.ForkNativeSession(ctx, nativeID, source.Metadata.WorkspacePath, "", target)
+			if err != nil {
+				return ports.ForkTerminalLaunch{}, err
+			}
+			if childID == "" || childID == nativeID {
+				return ports.ForkTerminalLaunch{}, errors.New("agent returned no independent fork identity")
+			}
+			restoreID = childID
+		} else if source.Harness == domain.HarnessClaudeCode {
 			// Copy the session into the fork's folder first, then resume the
 			// copy: Claude finds sessions by the folder it runs in.
 			if m.claudeSessionFork == nil {
@@ -105,7 +120,7 @@ func (m *Manager) TerminalForkSource(ctx context.Context, rec domain.SessionReco
 		if !ok {
 			return ports.ForkTerminalLaunch{}, errors.New("agent can't resume this session")
 		}
-		if source.Harness == domain.HarnessClaudeCode {
+		if copiesNative || source.Harness == domain.HarnessClaudeCode {
 			return ports.ForkTerminalLaunch{Argv: cmd, AgentSessionID: childID}, nil
 		}
 		argv, ok := terminalForkArgv(source.Harness, cmd, nativeID)

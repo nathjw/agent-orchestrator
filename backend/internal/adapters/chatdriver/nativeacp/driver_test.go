@@ -213,7 +213,7 @@ func TestBindingPreservesContextualEnvironmentValidation(t *testing.T) {
 			return nil
 		},
 	}, nil)
-	validator, ok := driver.(ports.ChatEnvironmentValidator)
+	validator, ok := ports.ChatDriver(driver).(ports.ChatEnvironmentValidator)
 	if !ok {
 		t.Fatal("native ACP binding lost contextual validation")
 	}

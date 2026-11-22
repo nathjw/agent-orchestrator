@@ -24,7 +24,7 @@ func TestLiveHeadlessSelectedModelAndEffort(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cmd, err := New().GetLaunchCommand(ctx, ports.LaunchConfig{
+	cmd, err := New().headlessLaunchCommand(ctx, ports.LaunchConfig{
 		DataDir: t.TempDir(), SessionID: "live-terminal-selection",
 		Config: ports.AgentConfig{Model: model, Effort: effort},
 		Prompt: "Do not call tools. Reply with exactly AO_DSH_SELECTED_ROUTE_OK.",

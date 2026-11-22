@@ -205,6 +205,9 @@ type Config struct {
 	// assigned, so an identical provider replay stays identical after the same
 	// rewrite. See hermesacp for the motivating shape.
 	HistoryReconciler func([]ports.ChatEvent) []ports.ChatEvent
+	// NativeHistory supplies authoritative, settled provider history when ACP
+	// supports resume without load/replay. Each call must perform provider I/O.
+	NativeHistory func(context.Context, LaunchConfig, string) ([]ports.ChatEvent, error)
 	// PlansSpanTurns marks the agent's ACP plan as one list kept for the whole
 	// session (claude-agent-acp's task list), re-sent into later turns, rather
 	// than a plan for the turn it arrives in.
@@ -522,7 +525,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		return nil, err
 	}
 	d.logStartStage(cfg.SessionID, "total", totalStarted, nil)
-	return conv, nil
+	return d.withNativeHistory(conv, launchCfg), nil
 }
 
 // openNewSession creates a provider session on an initialized connection and
@@ -725,7 +728,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 			// running prompt merely to repair its displayed configuration.
 			conv.reconnectSettings = &ports.ChatTurnSettings{Model: cfg.Model, Effort: cfg.Effort, Approval: cfg.Permissions}
 		}
-		return conv, nil
+		return d.withNativeHistory(conv, launchCfg), nil
 	}
 	return d.resumeSession(ctx, conv, init, launchCfg, cfg, reportedProviderConversationID)
 }
@@ -835,7 +838,7 @@ func (d *Driver) resumeSession(
 	if historyConversation != nil {
 		return historyConversation, nil
 	}
-	return conv, nil
+	return d.withNativeHistory(conv, launchCfg), nil
 }
 
 // resumeFresh opens a new provider session in place of a stored one the
@@ -859,7 +862,7 @@ func (d *Driver) resumeFresh(
 	}
 	d.log.Info("chat: ACP session missing; started fresh",
 		"sessionID", cfg.SessionID, "harness", d.cfg.Harness)
-	return conv, nil
+	return d.withNativeHistory(conv, launchCfg), nil
 }
 
 func (d *Driver) connect(

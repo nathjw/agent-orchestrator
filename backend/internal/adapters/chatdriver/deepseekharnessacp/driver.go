@@ -10,6 +10,7 @@ import (
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/deepseekharness"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -24,7 +25,7 @@ const acpProfile = "acp"
 // DeepSeek Harness agent plugin. The profile supplies the model route and
 // credentials; AO adds no environment overlay of its own.
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
-	return nativeacp.New(plugin, nativeacp.Config{
+	return &workspaceDriver{Driver: nativeacp.New(plugin, nativeacp.Config{
 		Harness:                  domain.HarnessDeepSeek,
 		Configure:                configure,
 		SessionOptions:           sessionOptions,
@@ -32,7 +33,34 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		SessionPreamble:          SessionPreamble,
 		PermissionPolicy:         permissionPolicy,
 		RequireAdvertisedOptions: true,
-	}, log)
+		Capabilities:             ports.ChatCapabilities{ports.ChatCapabilityHistory: true},
+		NativeHistory: func(ctx context.Context, cfg acpdriver.LaunchConfig, id string) ([]ports.ChatEvent, error) {
+			reader, ok := plugin.(interface {
+				ReadNativeSession(context.Context, string, string, string, map[string]string) (deepseekharness.NativeSessionSnapshot, error)
+			})
+			if !ok {
+				return nil, ports.ErrChatHistoryUnavailable
+			}
+			snapshot, err := reader.ReadNativeSession(ctx, id, cfg.WorkspacePath, cfg.DataDir, cfg.Env)
+			if err != nil {
+				return nil, err
+			}
+			return nativeHistory(id, snapshot)
+		},
+	}, log), plugin: plugin}
+}
+
+type workspaceDriver struct {
+	*acpdriver.Driver
+	plugin nativeacp.Plugin
+}
+
+func (d *workspaceDriver) ForkIntoWorkspace(ctx context.Context, id, source, cut string, cfg ports.ChatStartConfig) (string, error) {
+	f, ok := d.plugin.(ports.AgentNativeSessionForker)
+	if !ok {
+		return "", ports.ErrChatCapabilityUnavailable
+	}
+	return f.ForkNativeSession(ctx, id, source, cut, ports.ForkTarget{SessionID: cfg.SessionID, DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: cfg.Env})
 }
 
 // The harness reports a missing key as a generic ACP internal error. Only its

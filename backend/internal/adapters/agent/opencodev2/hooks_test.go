@@ -194,7 +194,7 @@ process.stdin.on("end", () => {
 	}
 
 	calls := readV2HookCalls(t, capture)
-	wantEvents := []string{"session-start", "active", "active", "permission-blocked", "permission-resolved", "stop", "active", "stop", "active", "stop", "stop"}
+	wantEvents := []string{"session-start", "active", "user-prompt-submit", "active", "permission-blocked", "permission-resolved", "stop", "active", "stop", "active", "stop", "ready"}
 	if len(calls) != len(wantEvents) {
 		t.Fatalf("calls = %#v, want %d", calls, len(wantEvents))
 	}
@@ -206,8 +206,11 @@ process.stdin.on("end", () => {
 		if err := json.Unmarshal([]byte(strings.TrimSpace(calls[i].Input)), &payload); err != nil {
 			t.Fatalf("call %d payload: %v", i, err)
 		}
-		if payload["session_id"] != "ses_native_v2" || payload["launch_id"] != "launch-v2-7" {
+		if payload["session_id"] != "ao-harness:opencode-v2:ses_native_v2" || payload["launch_id"] != "launch-v2-7" {
 			t.Fatalf("call %d payload = %#v", i, payload)
+		}
+		if event == "user-prompt-submit" && payload["prompt"] != "real native prompt" {
+			t.Fatalf("unadmitted prompt checkpoint: %#v", payload)
 		}
 		if calls[i].Launch != "launch-v2-7" {
 			t.Fatalf("call %d launch env = %q", i, calls[i].Launch)
@@ -293,7 +296,7 @@ process.stdin.on("end", () => {
 		if err := json.Unmarshal([]byte(strings.TrimSpace(calls[i].Input)), &payloads[i]); err != nil {
 			t.Fatalf("call %d payload: %v", i, err)
 		}
-		if payloads[i]["session_id"] != "ses_parent" {
+		if payloads[i]["session_id"] != "ao-harness:opencode-v2:ses_parent" {
 			t.Fatalf("call %d session_id = %#v, want the parent id", i, payloads[i]["session_id"])
 		}
 	}
@@ -408,7 +411,10 @@ const context = {
 };
 const cleanup = await loaded.default.setup(context);
 const flush = () => new Promise(resolve => setImmediate(resolve));
-if (mode === "single") {
+if (mode === "resume") {
+  emit({ type: "session.viewed", data: { sessionID: "ses_native_v2", idle: true } });
+  await flush();
+} else if (mode === "single") {
   await callbacks["tool:execute.before"]({ sessionID: "ses_native_v2", tool: "read" });
 } else if (mode === "subagents") {
   emit({ type: "session.created", data: { sessionID: "ses_parent" } });
@@ -436,7 +442,13 @@ if (mode === "single") {
 } else {
   emit({ type: "session.created", data: { sessionID: "ses_native_v2" } });
   await flush();
+  emit({ type: "session.inbox.enqueued", data: { sessionID: "ses_native_v2", inboxID: "cancelled", item: { type: "user", payload: { text: "not admitted" } } } });
+  emit({ type: "session.inbox.cancelled", data: { sessionID: "ses_native_v2", inboxID: "cancelled" } });
+  emit({ type: "session.inbox.delivered", data: { sessionID: "ses_native_v2", inboxID: "cancelled" } });
+  emit({ type: "session.inbox.enqueued", data: { sessionID: "ses_native_v2", inboxID: "admitted", item: { type: "user", payload: { text: "real native prompt" } } } });
+  await flush();
   emit({ type: "session.execution.started", data: { sessionID: "ses_native_v2" } });
+  emit({ type: "session.inbox.delivered", data: { sessionID: "ses_native_v2", inboxID: "admitted" } });
   await flush();
   await callbacks["tool:execute.before"]({ sessionID: "ses_native_v2", tool: "read" });
   emit({ type: "permission.asked", data: { sessionID: "ses_native_v2", id: "per_1" } });

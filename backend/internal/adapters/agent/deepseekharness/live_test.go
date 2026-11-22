@@ -134,7 +134,7 @@ func TestLiveHeadlessBlocksWithoutATask(t *testing.T) {
 func TestLiveLaunchCommandIsAcceptedByTheBinary(t *testing.T) {
 	binary := liveBinary(t)
 	p := &Plugin{resolvedBinary: binary}
-	argv, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{
+	argv, err := p.headlessLaunchCommand(context.Background(), ports.LaunchConfig{
 		SessionID: "ao-sess-unknown-" + t.Name(),
 		Prompt:    "print ok",
 	})

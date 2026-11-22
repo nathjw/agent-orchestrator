@@ -558,3 +558,33 @@ func waitForCall(ctx context.Context, t *testing.T, calls, prefix string) {
 		}
 	}
 }
+
+type copyingPlugin struct {
+	*opencodev2.Plugin
+	source, workspace, cut string
+	target                 ports.ForkTarget
+}
+
+func (p *copyingPlugin) ForkNativeSession(_ context.Context, id, workspace, cut string, target ports.ForkTarget) (string, error) {
+	p.source, p.workspace, p.cut, p.target = id, workspace, cut, target
+	return "ses_child", nil
+}
+
+func TestWorkspaceForkDecodesAndEncodesOnlyTheV2Identity(t *testing.T) {
+	p := &copyingPlugin{Plugin: opencodev2.New()}
+	driver := New(p, nil)
+	if _, ok := driver.(ports.ChatDriverReconnector); !ok {
+		t.Fatal("lost persistent-host reconnection")
+	}
+	f, ok := driver.(ports.ChatWorkspaceForker)
+	if !ok {
+		t.Fatal("workspace copier missing")
+	}
+	id, err := f.ForkIntoWorkspace(context.Background(), "ao-harness:opencode-v2:ses_source", "/source", "msg_cut", ports.ChatStartConfig{SessionID: "child", WorkspacePath: "/child", DataDir: "/ao", Env: map[string]string{"PRIVATE": "retained"}})
+	if err != nil || id != "ao-harness:opencode-v2:ses_child" || p.source != "ses_source" || p.workspace != "/source" || p.cut != "msg_cut" || p.target.Env["PRIVATE"] != "retained" {
+		t.Fatal(id, p, err)
+	}
+	if _, err := f.ForkIntoWorkspace(context.Background(), "ao-harness:opencode:ses_source", "/source", "", ports.ChatStartConfig{}); err == nil {
+		t.Fatal("accepted v1 identity")
+	}
+}

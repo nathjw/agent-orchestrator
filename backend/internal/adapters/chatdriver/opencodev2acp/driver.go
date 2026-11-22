@@ -23,7 +23,7 @@ import (
 // OpenCode 2 agent plugin. The shared ACP driver owns the detached host and
 // transport lifecycle.
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
-	return nativeacp.New(plugin, nativeacp.Config{
+	return &workspaceDriver{Driver: nativeacp.New(plugin, nativeacp.Config{
 		Harness:              domain.HarnessOpenCodeV2,
 		Configure:            configure,
 		SessionMode:          sessionMode,
@@ -37,7 +37,32 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		DecodeProviderConversationID: func(providerID string) (string, error) {
 			return opencodeidentity.Decode(domain.HarnessOpenCodeV2, providerID)
 		},
-	}, log)
+	}, log), plugin: plugin}
+}
+
+// Embed the concrete transport so its optional reconnection, discovery and
+// environment contracts remain available alongside the workspace copier.
+type workspaceDriver struct {
+	*acpdriver.Driver
+	plugin nativeacp.Plugin
+}
+
+func (d *workspaceDriver) ForkIntoWorkspace(ctx context.Context, sourceID, sourceWorkspace, cut string, cfg ports.ChatStartConfig) (string, error) {
+	forker, ok := d.plugin.(ports.AgentNativeSessionForker)
+	if !ok {
+		return "", ports.ErrChatCapabilityUnavailable
+	}
+	raw, err := opencodeidentity.Decode(domain.HarnessOpenCodeV2, sourceID)
+	if err != nil {
+		return "", err
+	}
+	id, err := forker.ForkNativeSession(ctx, raw, sourceWorkspace, cut, ports.ForkTarget{
+		SessionID: cfg.SessionID, DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: cfg.Env,
+	})
+	if err != nil {
+		return "", err
+	}
+	return opencodeidentity.Encode(domain.HarnessOpenCodeV2, id), nil
 }
 
 func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
