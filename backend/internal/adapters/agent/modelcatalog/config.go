@@ -129,7 +129,7 @@ func modelConfigPaths(agentID, workingDir string, env map[string]string) []strin
 	case "deepseek-harness":
 		// DeepSeek Harness's catalog comes from a live `dsh --profile acp`
 		// session, and the profile decides the model route, so the profile's own
-		// files are the configuration discovery consults. Without them the
+		// files and home-wide overlays influence discovery. Without them the
 		// fingerprint would be the dsh binary alone, and a route changed in the
 		// web setup flow would leave the day's cached choices in place —
 		// including choices the new session rejects.
@@ -137,6 +137,8 @@ func modelConfigPaths(agentID, workingDir string, env map[string]string) []strin
 			for _, name := range [...]string{"cordis.yml", "cordis.patch.yml", "package.json"} {
 				paths = append(paths, filepath.Join(root, name))
 			}
+			harnessHome := filepath.Dir(filepath.Dir(root))
+			paths = append(paths, filepath.Join(harnessHome, "cordis.patch.yml"), filepath.Join(harnessHome, ".env"))
 		}
 	case "minimax-code":
 		// `mcode provider list` reads the profile's providers and models from

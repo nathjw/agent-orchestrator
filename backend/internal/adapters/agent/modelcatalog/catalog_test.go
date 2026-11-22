@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1349,6 +1350,42 @@ func TestCatalogFingerprintTracksTheDeepSeekProfile(t *testing.T) {
 	}
 	if second := CatalogFingerprint(context.Background(), "deepseek-harness", "", "", env); second == first {
 		t.Fatalf("fingerprint unchanged (%q) after the profile's model route changed", second)
+	}
+}
+
+func TestCatalogFingerprintTracksDeepSeekSharedHome(t *testing.T) {
+	for _, override := range []bool{false, true} {
+		t.Run(fmt.Sprintf("override=%t", override), func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			root := filepath.Join(home, ".dsh")
+			env := map[string]string{}
+			if override {
+				root = filepath.Join(home, "persistent")
+				env["DSH_HOME"] = root
+			}
+			if err := os.MkdirAll(root, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			fingerprint := func() string { return CatalogFingerprint(context.Background(), "deepseek-harness", "", "", env) }
+			for _, name := range []string{"cordis.patch.yml", ".env"} {
+				before := fingerprint()
+				if err := os.WriteFile(filepath.Join(root, name), []byte("local route v1"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				after := fingerprint()
+				if after == before {
+					t.Fatalf("adding %s did not invalidate catalog", name)
+				}
+				if err := os.WriteFile(filepath.Join(root, name), []byte("local route v2"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if fingerprint() == after {
+					t.Fatalf("editing %s did not invalidate catalog", name)
+				}
+			}
+		})
 	}
 }
 
