@@ -51,3 +51,18 @@ record implementing commits and merge seams in `CHANGES.md`.
 Do not introduce permanent destructive project deletion or new database lifecycle
 semantics merely to expose archive/removal. Do not restore Cloud, local desktop
 execution, telemetry, browser automation or upstream auto-update capabilities.
+
+## Codex return-switch diagnosis
+
+The live host's Codex binary is signed in, but its AO account API returns
+`CODEX_ACCOUNT_SETUP_INCOMPLETE` / `account_storage_unsafe`. The explicit AO data
+root is owned by the daemon user with mode `0775`; Codex correctly refuses a
+credential store beneath that writable ancestor. No account directories have
+been created yet. The private profile now prepares only its own state root at
+`0700`, using a non-following directory handle and an ownership check before
+changing its mode. Files, repositories, parent permissions and credential safety
+checks stay intact. This preparation precedes account-manager initialization.
+Normal upstream builds retain their original startup behavior.
+
+A fresh consistent backup and identity/project/session baseline were captured
+under `private-update-backups/session-workflows-20261122T033516Z` before rollout.

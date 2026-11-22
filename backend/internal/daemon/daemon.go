@@ -167,6 +167,9 @@ func Run(buildVersion string) (retErr error) {
 		return err
 	}
 	applyLocalProfile(&cfg)
+	if err := prepareLocalStateDirectory(cfg.StateDir); err != nil {
+		return fmt.Errorf("prepare private daemon state: %w", err)
+	}
 	cfg.Telemetry.AppVersion = telemetryAppVersion(cfg.Telemetry.AppVersion, buildVersion)
 	// Children inherit os.Environ(); the export settings stay in cfg only.
 	config.ScrubTelemetryEnv()
