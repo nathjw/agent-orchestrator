@@ -3157,6 +3157,17 @@ func eventOperations() []operation {
 func projectOperations() []operation {
 	return []operation{
 		{
+			method: http.MethodGet, path: "/api/v1/projects/archived", id: "listArchivedProjects", tag: "projects",
+			summary: "List archived project registrations without starting agents",
+			resps:   []respUnit{{http.StatusOK, controllers.ListProjectsResponse{}}, {http.StatusInternalServerError, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/projects/{id}/restore", id: "restoreProject", tag: "projects",
+			summary:    "Restore project registration and settings; sessions remain archived",
+			pathParams: []any{controllers.ProjectIDParam{}},
+			resps:      []respUnit{{http.StatusOK, controllers.ProjectResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}},
+		},
+		{
 			method: http.MethodGet, path: "/api/v1/projects", id: "listProjects", tag: "projects",
 			summary: "List all registered projects (active + degraded)",
 			resps: []respUnit{

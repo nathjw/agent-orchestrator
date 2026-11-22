@@ -27,6 +27,8 @@ type ProjectsController struct {
 // Register mounts the project routes on the supplied router.
 func (c *ProjectsController) Register(r chi.Router) {
 	r.Get("/projects", c.list)
+	r.Get("/projects/archived", c.listArchived)
+	r.Post("/projects/{id}/restore", c.restore)
 	r.Post("/projects", c.add)
 	r.Post("/projects/clone", c.clone)
 	r.Post("/projects/clone/prepare", c.prepareClone)

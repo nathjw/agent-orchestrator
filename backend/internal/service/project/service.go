@@ -32,6 +32,8 @@ type Manager interface {
 	// List returns every registered project, including degraded entries
 	// (those whose config failed to load but whose registry entry survives).
 	List(ctx context.Context) ([]Summary, error)
+	ListArchived(ctx context.Context) ([]Summary, error)
+	Restore(ctx context.Context, id domain.ProjectID) (Project, error)
 
 	// Get returns one project, discriminating ok vs degraded via GetResult.
 	Get(ctx context.Context, id domain.ProjectID) (GetResult, error)

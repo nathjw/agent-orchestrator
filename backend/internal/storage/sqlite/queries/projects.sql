@@ -48,3 +48,15 @@ UPDATE projects SET archived_at = ? WHERE id = ? AND archived_at IS NULL;
 UPDATE sessions SET session_permissions = sqlc.arg(permissions)
 WHERE project_id = sqlc.arg(project_id) AND kind = sqlc.arg(kind)
   AND LENGTH(session_permissions) = 0;
+
+-- name: ListArchivedProjects :many
+SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind
+FROM projects WHERE archived_at IS NOT NULL ORDER BY archived_at DESC, id;
+
+-- name: RestoreProject :execrows
+UPDATE projects SET archived_at = NULL
+WHERE projects.id = sqlc.arg(id) AND projects.archived_at IS NOT NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM projects AS active
+    WHERE active.path = projects.path AND active.archived_at IS NULL
+  );

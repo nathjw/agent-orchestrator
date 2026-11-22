@@ -1,9 +1,13 @@
 package project
 
-import "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"time"
+)
 
 // Summary is the row shape returned by GET /api/v1/projects.
 type Summary struct {
+	ArchivedAt        *time.Time          `json:"archivedAt,omitempty"`
 	ID                domain.ProjectID    `json:"id"`
 	Name              string              `json:"name"`
 	Path              string              `json:"path"`

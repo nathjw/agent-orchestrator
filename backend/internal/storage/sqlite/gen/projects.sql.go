@@ -83,6 +83,43 @@ func (q *Queries) GetProject(ctx context.Context, id domain.ProjectID) (Project,
 	return i, err
 }
 
+const listArchivedProjects = `-- name: ListArchivedProjects :many
+SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind
+FROM projects WHERE archived_at IS NOT NULL ORDER BY archived_at DESC, id
+`
+
+func (q *Queries) ListArchivedProjects(ctx context.Context) ([]Project, error) {
+	rows, err := q.db.QueryContext(ctx, listArchivedProjects)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Project{}
+	for rows.Next() {
+		var i Project
+		if err := rows.Scan(
+			&i.ID,
+			&i.Path,
+			&i.RepoOriginURL,
+			&i.DisplayName,
+			&i.RegisteredAt,
+			&i.ArchivedAt,
+			&i.Config,
+			&i.Kind,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProjects = `-- name: ListProjects :many
 SELECT id, path, repo_origin_url, display_name, registered_at, archived_at, config, kind
 FROM projects WHERE archived_at IS NULL ORDER BY id
@@ -135,6 +172,23 @@ type PinProjectSessionPermissionsParams struct {
 func (q *Queries) PinProjectSessionPermissions(ctx context.Context, arg PinProjectSessionPermissionsParams) error {
 	_, err := q.db.ExecContext(ctx, pinProjectSessionPermissions, arg.Permissions, arg.ProjectID, arg.Kind)
 	return err
+}
+
+const restoreProject = `-- name: RestoreProject :execrows
+UPDATE projects SET archived_at = NULL
+WHERE projects.id = ?1 AND projects.archived_at IS NOT NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM projects AS active
+    WHERE active.path = projects.path AND active.archived_at IS NULL
+  )
+`
+
+func (q *Queries) RestoreProject(ctx context.Context, id domain.ProjectID) (int64, error) {
+	result, err := q.db.ExecContext(ctx, restoreProject, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const updateProjectSettings = `-- name: UpdateProjectSettings :execrows
