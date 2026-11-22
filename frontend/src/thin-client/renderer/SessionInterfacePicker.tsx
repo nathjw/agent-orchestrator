@@ -32,14 +32,17 @@ export function SessionApprovalPicker({ value, modes, disabled, onChange }: {
 	onChange: (value: ApprovalMode) => void;
 }) {
 	const { t } = useTranslation();
+	const available: ApprovalMode[] = modes ?? ["default", "auto", "accept-edits", "bypass-permissions"];
+	const visible = available.includes(value) ? available : [value, ...available];
 	return <SettingsOptionMenu
 		aria-label="Session approval"
 		value={value}
 		onChange={onChange}
-		disabled={disabled}
+		disabled={disabled || available.length === 0}
 		triggerVariant="ghost"
-		options={(modes ?? ["default", "auto", "accept-edits", "bypass-permissions"]).map((mode) => ({
+		options={visible.map((mode) => ({
 			value: mode,
+			disabled: !available.includes(mode),
 			label: t(mode === "default" ? "settings.project.permissionUseAgent" : mode === "auto" ? "settings.project.permissionAuto" : mode === "accept-edits" ? "settings.project.permissionAcceptEdits" : "settings.project.permissionBypass"),
 		}))}
 	/>;
