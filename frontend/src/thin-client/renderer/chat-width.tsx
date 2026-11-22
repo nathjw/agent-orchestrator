@@ -10,15 +10,15 @@ export const chatWidths = [
 	{ value: "full", label: "Full width", maxWidth: "none" },
 ] as const;
 function current() {
-	try { return chatWidths.find((width) => width.value === localStorage.getItem(key)) ?? chatWidths[0]; }
-	catch { return chatWidths[0]; }
+	try { return chatWidths.find((width) => width.value === localStorage.getItem(key)) ?? chatWidths[3]; }
+	catch { return chatWidths[3]; }
 }
 function subscribe(listener: () => void) {
 	window.addEventListener(changed, listener);
 	window.addEventListener("storage", listener);
 	return () => { window.removeEventListener(changed, listener); window.removeEventListener("storage", listener); };
 }
-export function useChatWidth() { return useSyncExternalStore(subscribe, current, () => chatWidths[0]); }
+export function useChatWidth() { return useSyncExternalStore(subscribe, current, () => chatWidths[3]); }
 export function ChatWidthPicker() {
 	const width = useChatWidth();
 	return <SettingsOptionMenu aria-label="Chat width" value={width.value} options={[...chatWidths]}

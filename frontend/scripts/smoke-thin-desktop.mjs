@@ -180,7 +180,7 @@ const server = createServer(async (req, res) => {
 		return send({
 			sessions: projectArchived ? [] : [
 				smokeSession,
-				{ ...smokeSession, id: "smoke-orchestrator", kind: "orchestrator", displayName: "Smoke orchestrator" },
+				{ ...smokeSession, id: "smoke-orchestrator", kind: "orchestrator", displayName: "default-1" },
 				{ ...smokeSession, id: "smoke-pinned", isPinned: true, pinnedAt: "2026-11-22T00:00:00Z", displayName: "Smoke pinned" },
 				{ ...smokeSession, id: "smoke-completed", status: "mergeable", kanbanColumn: "ready", displayName: "Smoke completed" },
 				{ ...smokeSession, id: "smoke-merged", status: "merged", kanbanColumn: "ready", displayName: "Smoke merged" },
@@ -211,11 +211,17 @@ const server = createServer(async (req, res) => {
 			harness: "codex",
 			mode: "chat",
 			controller: "ready",
-			latestSequence: 22,
+			latestSequence: 24,
 			activeBranchId: "root",
-			turns: [{ id: "smoke-thought-turn", state: "completed", requestedAt: "2026-11-22T00:00:00Z", startedAt: "2026-11-22T00:00:00Z", completedAt: "2026-11-22T00:00:05Z" }],
-			messages: [{ id: "smoke-message", turnId: "smoke-thought-turn", role: "assistant", text: "Remote smoke reply", sequence: 22 }],
-			activities: Array.from({ length: 20 }, (_, index) => ({ id: `smoke-thought-${index}`, turnId: "smoke-thought-turn", activityKind: "reasoning", status: "completed", sequence: index + 1, revision: 0, summary: "Reasoning", detail: { text: `Remote model thinking trace ${index + 1}` }, createdAt: "2026-11-22T00:00:00Z" })),
+			turns: [{ id: "smoke-old-turn", state: "completed", requestedAt: "2026-11-21T00:00:00Z", completedAt: "2026-11-21T00:00:05Z" }, { id: "smoke-thought-turn", state: "completed", requestedAt: "2026-11-22T00:00:00Z", startedAt: "2026-11-22T00:00:00Z", completedAt: "2026-11-22T00:00:05Z" }],
+			usage: { contextUsed: 156000, contextWindow: 1000000, inputTokens: 0, outputTokens: 0, cachedTokens: 0, totalTokens: 0 },
+			messages: [
+				{ id: "smoke-old-prompt", turnId: "smoke-old-turn", role: "user", origin: "human", text: "Earlier remote prompt", sequence: 1 },
+				{ id: "smoke-old-reply", turnId: "smoke-old-turn", role: "assistant", text: "Earlier response passage. ".repeat(150), sequence: 2 },
+				{ id: "smoke-prompt", turnId: "smoke-thought-turn", role: "user", origin: "human", text: "Remote smoke request", sequence: 3 },
+				{ id: "smoke-message", turnId: "smoke-thought-turn", role: "assistant", text: "Remote smoke reply", sequence: 24 },
+			],
+			activities: Array.from({ length: 20 }, (_, index) => ({ id: `smoke-thought-${index}`, turnId: "smoke-thought-turn", activityKind: "reasoning", status: "completed", sequence: index + 4, revision: 0, summary: "Reasoning", detail: { text: `Remote model thinking trace ${index + 1}` }, createdAt: "2026-11-22T00:00:00Z" })),
 		});
 	if (path.endsWith("/conversation/messages")) return send({ state: "accepted", turnId: "smoke-turn" }, 202);
 	if (path === "/api/v1/settings")
@@ -337,9 +343,9 @@ try {
 		"aria-current",
 		"page",
 	);
-	await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke orchestrator", exact: true })).toBeVisible();
+	await expect(page.getByRole("complementary").getByRole("button", { name: "Orchestrator", exact: true })).toBeVisible();
 	const projectRows = await page.getByRole("complementary").getByRole("button").allTextContents();
-	assert.ok(projectRows.indexOf("Smoke orchestrator") < projectRows.indexOf("Smoke pinned"));
+	assert.ok(projectRows.indexOf("Orchestrator") < projectRows.indexOf("Smoke pinned"));
 	assert.ok(projectRows.indexOf("Smoke pinned") < projectRows.indexOf("Smoke agent"));
 	await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke completed", exact: true })).toHaveCount(0);
 	await page.getByRole("button", { name: "Completed (2)", exact: true }).click();
@@ -401,9 +407,20 @@ try {
 	await expect(page.getByRole("combobox", { name: "Message the agent" })).toContainText("Inspect this repository and propose a small change.");
 	assert.equal(requests.some(([method, path]) => method === "POST" && path === "/api/v1/sessions"), false);
 	const composerColumn = page.locator(".cursor-chat-composer");
+	await expect(page.getByRole("button", { name: "Chat width", exact: true })).toHaveCount(0);
+	assert.equal(await page.evaluate(() => localStorage.getItem("ao.thin.chat-width.v1")), null);
+	const defaultWidth = await composerColumn.evaluate((element) => element.getBoundingClientRect().width);
+	assert.ok(defaultWidth > 900, "An unset width preference must use full width");
+	await page.getByRole("button", { name: "Appearance", exact: true }).click();
+	await page.getByRole("button", { name: "Chat width", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Normal", exact: true }).click();
+	await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+	await expect.poll(() => composerColumn.evaluate((element) => element.getBoundingClientRect().width)).toBeLessThan(defaultWidth - 100);
 	const normalWidth = await composerColumn.evaluate((element) => element.getBoundingClientRect().width);
+	await page.getByRole("button", { name: "Appearance", exact: true }).click();
 	await page.getByRole("button", { name: "Chat width", exact: true }).click();
 	await page.getByRole("menuitem", { name: "Full width", exact: true }).click();
+	await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
 	await expect.poll(() => composerColumn.evaluate((element) => element.getBoundingClientRect().width)).toBeGreaterThan(normalWidth + 100);
 	await expect.poll(() => page.evaluate(() => localStorage.getItem("ao.thin.chat-width.v1"))).toBe("full");
 	await page.screenshot({ path: join(evidence, "general-session-starter.png") });
@@ -440,13 +457,42 @@ try {
 	).toHaveCount(0);
 	await search.press("Escape");
 	await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
-	await expect(page.getByRole("button", { name: "Expand sidebar", exact: true })).toBeVisible();
-	await page.getByRole("button", { name: "Expand sidebar", exact: true }).click();
+	const collapsed = page.getByRole("complementary", { name: "Collapsed navigation", exact: true });
+	await expect(collapsed).toBeVisible();
+	const railBox = await collapsed.boundingBox();
+	assert.ok(railBox && railBox.width === 48);
+	await expect.poll(() => page.getByRole("main").evaluate((element) => element.getBoundingClientRect().left)).toBe(48);
+	const controls = await Promise.all(["Expand sidebar", "Go back", "Go forward"].map((name) => collapsed.getByRole("button", { name, exact: true }).boundingBox()));
+	assert.ok(controls.every((box) => box && box.x >= railBox.x && box.x + box.width <= railBox.x + railBox.width));
+	assert.ok(controls[0].y + controls[0].height <= controls[1].y && controls[1].y + controls[1].height <= controls[2].y);
+	const beforeBack = page.url();
+	await collapsed.getByRole("button", { name: "Go back", exact: true }).click();
+	await expect(page).not.toHaveURL(beforeBack);
+	await expect(collapsed.getByRole("button", { name: "Go forward", exact: true })).toBeEnabled();
+	await collapsed.getByRole("button", { name: "Go forward", exact: true }).click();
+	await expect(page).toHaveURL(beforeBack);
+	await page.screenshot({ path: join(evidence, "collapsed-navigation.png") });
+	await collapsed.getByRole("button", { name: "Expand sidebar", exact: true }).click();
+	await expect(collapsed).toHaveCount(0);
 	await page.getByRole("complementary").getByRole("button", { name: "Smoke agent", exact: true }).click();
 	await expect(
 		page.getByRole("complementary").getByRole("button", { name: "Smoke agent", exact: true }),
 	).toHaveAttribute("aria-current", "page");
 	await expect(page.getByText("Remote smoke reply", { exact: true })).toBeVisible({ timeout: 30000 });
+	await expect(page.getByRole("button", { name: "Chat width", exact: true })).toHaveCount(0);
+	await expect(page.getByText("156k of 1M", { exact: true })).toBeVisible();
+	const jumpRail = page.getByRole("scrollbar", { name: "Conversation scrollbar", exact: true });
+	await expect(jumpRail).toBeVisible();
+	await expect(jumpRail).toHaveAttribute("aria-hidden", "false");
+	await expect(jumpRail).toHaveAttribute("data-crowded", "false");
+	await jumpRail.focus();
+	await jumpRail.press("End");
+	const transcript = page.getByRole("log", { name: "Conversation", exact: true });
+	await expect.poll(() => transcript.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+	const endPosition = await transcript.evaluate((element) => element.scrollTop);
+	await jumpRail.locator("[data-chat-scroll-marker]").first().click();
+	await expect.poll(() => transcript.evaluate((element) => element.scrollTop)).toBeLessThan(endPosition);
+
 	await expect(page.getByText("Remote model thinking trace 20", { exact: true })).not.toBeVisible();
 	await page.getByText("20 thinking responses", { exact: true }).click();
 	await expect(page.getByText("Remote model thinking trace 20", { exact: true })).toBeVisible();
@@ -562,6 +608,11 @@ try {
 			sessionRestore: true,
 			groupedThinking: true,
 			projectSessionOrder: true,
+			orchestratorRoleLabel: true,
+			contextCounts: true,
+			collapsedNavigationRail: true,
+			quickJumpRail: true,
+			appearanceOnlyWidths: true,
 			chatWidths: true,
 			chatAgentSwitch: true,
 			switchDefaultSelection: true,

@@ -1,3 +1,4 @@
+import { CollapsedSidebar } from "./CollapsedSidebar";
 import { Archive } from "./Archive";
 import { ArchiveModalHost } from "../../renderer/components/ArchiveModalHost";
 import { ChatWidthPicker, useChatWidth } from "./chat-width";
@@ -247,7 +248,8 @@ export function ThinShell() {
 				}}
 				className="h-screen min-h-0 bg-sidebar text-foreground"
 			>
-				<TitlebarNav />
+				<div hidden={!sidebarOpen} className={sidebarOpen ? "contents" : undefined}><TitlebarNav /></div>
+				<CollapsedSidebar expanded={sidebarOpen} />
 				<ThinSidebar
 					hosts={hosts}
 					workspaces={workspaces}

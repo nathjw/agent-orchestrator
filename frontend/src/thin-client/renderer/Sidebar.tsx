@@ -37,7 +37,6 @@ import {
 	SidebarMenuItem,
 	SidebarMenuSub,
 	SidebarMenuSubItem,
-	SidebarRail,
 	SidebarTrigger,
 } from "../../renderer/components/ui/sidebar";
 import type { RemoteHost } from "../../renderer/hooks/useRemoteHosts";
@@ -439,7 +438,6 @@ export function ThinSidebar(props: Props) {
 					onDoubleClick={resize.onDoubleClick}
 					className="group-data-[state=collapsed]:hidden"
 				/>
-				<SidebarRail className="group-data-[state=expanded]:hidden" />
 			</SidebarRoot>
 		</div>
 	);

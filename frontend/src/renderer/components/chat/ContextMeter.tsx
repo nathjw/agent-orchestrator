@@ -156,14 +156,15 @@ function ContextReadout({ usage, compactsAt }: { usage: ConversationUsage; compa
 					<span
 						role="img"
 						aria-label={`Context ${contextUsed.toLocaleString()} / unknown`}
-						className="relative inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+						className={cn("relative inline-flex h-7 shrink-0 items-center justify-center rounded-full text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", import.meta.env.VITE_AO_THIN_CLIENT === "1" ? "gap-2" : "w-7")}
 						data-context-meter=""
 						tabIndex={0}
 					>
 						<svg aria-hidden="true" className="size-5" viewBox="0 0 24 24">
 							<circle cx="12" cy="12" fill="none" r="9" stroke="currentColor" strokeWidth="3" />
 						</svg>
-						<span aria-hidden="true" className="absolute text-micro">?</span>
+						<span aria-hidden="true" className={cn("absolute text-micro", import.meta.env.VITE_AO_THIN_CLIENT === "1" && "left-0 flex h-7 w-5 items-center justify-center")}>?</span>
+						{import.meta.env.VITE_AO_THIN_CLIENT === "1" && <span className="whitespace-nowrap text-xs tabular-nums">{compactUsed.replace(/K$/, "k")} used</span>}
 					</span>
 				</TooltipTrigger>
 				<TooltipContent className={tooltipSurface}>
@@ -187,7 +188,7 @@ function ContextReadout({ usage, compactsAt }: { usage: ConversationUsage; compa
 		<Tooltip>
 			<TooltipTrigger asChild>
 				<div
-					className={cn("inline-flex size-7 shrink-0 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", RING[severity])}
+					className={cn("inline-flex h-7 shrink-0 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", import.meta.env.VITE_AO_THIN_CLIENT === "1" ? "gap-2" : "w-7", RING[severity])}
 					data-context-meter=""
 					// A progressbar rather than a bare span: the fill is the primary
 					// encoding, so a screen reader has to get the same value sighted
@@ -211,6 +212,7 @@ function ContextReadout({ usage, compactsAt }: { usage: ConversationUsage; compa
 							className="transition-[stroke-dasharray] duration-300"
 						/>
 					</svg>
+					{import.meta.env.VITE_AO_THIN_CLIENT === "1" && <span className="whitespace-nowrap text-xs tabular-nums text-muted-foreground" data-context-tokens="">{formatTokenCount(contextUsed).replace(/ tok$/, "").replace(/K$/, "k")} of {formatTokenCount(contextWindow).replace(/ tok$/, "").replace(/K$/, "k")}</span>}
 				</div>
 			</TooltipTrigger>
 			<TooltipContent className={tooltipSurface}>

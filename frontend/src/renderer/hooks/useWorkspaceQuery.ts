@@ -108,7 +108,7 @@ export function toWorkspaceSession(
 		terminalGeneration: session.terminalGeneration,
 		workspaceId: project.id,
 		workspaceName: project.name,
-		title: session.terminalTitle ?? session.displayName ?? session.issueId ?? session.id,
+		title: import.meta.env.VITE_AO_THIN_CLIENT === "1" && session.kind === "orchestrator" ? "Orchestrator" : session.terminalTitle ?? session.displayName ?? session.issueId ?? session.id,
 		issueId: session.issueId,
 		provider: toAgentProvider(session.harness),
 		reviewerHarness: toReviewerHarnessId(session.reviewerHarness),

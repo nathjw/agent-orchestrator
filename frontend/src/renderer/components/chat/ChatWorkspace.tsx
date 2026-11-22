@@ -1,5 +1,4 @@
 import { ThinkingGroup } from "../../../thin-client/renderer/ThinkingGroup";
-import { ChatWidthPicker } from "../../../thin-client/renderer/chat-width";
 import type { ChatExcerptSnapshot } from "../../../shared/chat-excerpt";
 import { excerptSizeError } from "../../../shared/chat-excerpt";
 import { captureExcerptSnapshot, captureExcerptTurn } from "../../lib/chat-excerpt-snapshot";
@@ -2332,7 +2331,7 @@ function ChatWorkspaceContent({
 
 						<div ref={composerDockRef} className="cursor-chat-composer-dock shrink-0 px-4 pb-3">
 							<div
-								style={import.meta.env.VITE_AO_THIN_CLIENT === "1" ? { maxWidth: "var(--ao-chat-max-width, 48rem)" } : undefined}
+								style={import.meta.env.VITE_AO_THIN_CLIENT === "1" ? { maxWidth: "var(--ao-chat-max-width, none)" } : undefined}
 								data-empty={conversationEmpty || undefined}
 								className="mx-auto flex w-full max-w-3xl flex-col gap-2 transition-[max-width] duration-500 ease-out data-[empty]:max-w-2xl"
 							>
@@ -2423,10 +2422,10 @@ function ChatWorkspaceContent({
 										onInterrupt={turn && !newWorkDisabled && !openingStarting && !accountMoveQueues ? stableInterrupt : undefined}
 										onContinue={canContinue && !queueEdit && !openingStarting ? onContinueTurn : undefined}
 										commandError={queueDraftError ?? (queueEdit && !queueEdit.clientMessageId && !queuedMessages.some((entry) => entry.turnId === queueEdit.turnId) ? "chat.draft.queueMissing" : commandError)}
-										settings={<>{import.meta.env.VITE_AO_THIN_CLIENT === "1" && <ChatWidthPicker />}{draftSettings ?? <>
+										settings={draftSettings ?? <>
 											{agentSwitch ? null : <ContextMeter pending={Boolean(durableTurn)} usage={snapshot.usage} rateLimits={snapshot.rateLimits} compactsAt={compactsAt} />}
 											{composerSettings}
-										</>}</>}
+										</>}
 										addMenuItems={agentSwitch ? (
 											<ComposerModeItems
 												configOptions={configOptions ?? []}
@@ -4023,6 +4022,7 @@ export function Timeline({
 			if (crowded !== minimapCrowdedRef.current) setCrowded(crowded);
 		});
 		observer.observe(node);
+		if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && scrollContent.current) observer.observe(scrollContent.current);
 		return () => observer.disconnect();
 	}, [minimapEnabled]);
 	// The chat works these out once, for its login band too. A page find jumped to
@@ -5571,10 +5571,10 @@ export function Timeline({
 				role="log"
 				aria-live="polite"
 				aria-label="Conversation"
-				style={virtualized ? { overflowAnchor: "none" } : undefined}
+				style={{ ...(virtualized ? { overflowAnchor: "none" as const } : {}), ...(import.meta.env.VITE_AO_THIN_CLIENT === "1" ? { paddingRight: "3rem" } : {}) }}
 			>
 				<TurnSettleSnapshot liveKey={groups.find((group) => group.live)?.key} capture={captureSettle} restore={restoreSettle} />
-				<div ref={scrollContent} style={import.meta.env.VITE_AO_THIN_CLIENT === "1" ? { maxWidth: "var(--ao-chat-max-width, 48rem)" } : undefined} className={cn("mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-4.5", revealTranscript && "chat-transcript-reveal")}>
+				<div ref={scrollContent} style={import.meta.env.VITE_AO_THIN_CLIENT === "1" ? { maxWidth: "var(--ao-chat-max-width, none)" } : undefined} className={cn("mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-4.5", revealTranscript && "chat-transcript-reveal")}>
 					{annotationNavigationError ? <p role="status" className="text-xs text-muted-foreground">{annotationNavigationError}</p> : null}
 					{hasOlder ? (
 						<div className="flex justify-center pb-1">

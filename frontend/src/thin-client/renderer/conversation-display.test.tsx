@@ -10,7 +10,10 @@ afterEach(() => { cleanup(); vi.unstubAllEnvs(); localStorage.removeItem("ao.thi
 it("updates and persists the shared width preset, including full width", async () => {
 	function Current() { const width = useChatWidth(); return <output>{width.maxWidth}</output>; }
 	render(<><ChatWidthPicker /><Current /></>);
-	expect(screen.getByRole("status")).toHaveTextContent("48rem");
+	expect(screen.getByRole("status")).toHaveTextContent("none");
+	await userEvent.click(screen.getByRole("button", { name: "Chat width" }));
+	await userEvent.click(await screen.findByRole("menuitem", { name: "Wide" }));
+	expect(screen.getByRole("status")).toHaveTextContent("64rem");
 	await userEvent.click(screen.getByRole("button", { name: "Chat width" }));
 	await userEvent.click(await screen.findByRole("menuitem", { name: "Full width" }));
 	expect(screen.getByRole("status")).toHaveTextContent("none");
