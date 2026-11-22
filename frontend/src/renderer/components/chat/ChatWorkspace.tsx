@@ -6082,7 +6082,11 @@ const TurnGroup = memo(function TurnGroup({
 		run.kind === "subagents" &&
 		run.items.some((launch) => readSubagent(launch, subagentSteps.get(launch.id) ?? [], subagentsLive.has(launch.id), subagentsStopped).state === "working");
 	const noticeRuns = group.outcome
-		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run) || teamWorking(run))
+		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run) || teamWorking(run) || (
+			// Thinking already has its own disclosure. Keep it reachable without
+			// first expanding the completed turn's tool/activity history.
+			import.meta.env.VITE_AO_THIN_CLIENT === "1" && run.kind === "single" && run.items[0]?.kind === "activity" && run.items[0].activityKind === "reasoning"
+		))
 		: [];
 	const foldedRuns = workedRuns.filter((run) => !noticeRuns.includes(run) && !rendersNothing(run));
 	// A worker turn the orchestrator only read has nothing to unfold; its duration alone is noise.
