@@ -312,23 +312,31 @@ func DiscoverConfigOptionsForHarness(
 }
 
 func (d *Driver) discoverConfigOptions(ctx context.Context, workingDir string) ([]ports.ChatConfigOption, error) {
-	if !filepath.IsAbs(workingDir) {
-		return nil, fmt.Errorf("workspace path must be absolute, got %q", workingDir)
-	}
-	cfg := LaunchConfig{WorkspacePath: workingDir}
-	launch, err := d.cfg.Launch(ctx, cfg)
-	if err != nil {
-		return nil, err
-	}
-	proc, err := d.spawn(launch, workingDir)
-	if err != nil {
-		return nil, err
-	}
-	conv, _, _, err := d.initialize(ctx, cfg, proc)
+	conv, options, err := d.openConfigDiscovery(ctx, workingDir)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = conv.Close() }()
+	return options, nil
+}
+
+func (d *Driver) openConfigDiscovery(ctx context.Context, workingDir string) (*conversation, []ports.ChatConfigOption, error) {
+	if !filepath.IsAbs(workingDir) {
+		return nil, nil, fmt.Errorf("workspace path must be absolute, got %q", workingDir)
+	}
+	cfg := LaunchConfig{WorkspacePath: workingDir}
+	launch, err := d.cfg.Launch(ctx, cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	proc, err := d.spawn(launch, workingDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	conv, _, _, err := d.initialize(ctx, cfg, proc)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	openCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
@@ -337,13 +345,19 @@ func (d *Driver) discoverConfigOptions(ctx context.Context, workingDir string) (
 		McpServers: []acpsdk.McpServer{},
 	})
 	if err != nil {
-		return nil, normalizeACPError("ACP session/new", err)
+		_ = conv.Close()
+		return nil, nil, normalizeACPError("ACP session/new", err)
 	}
-	if d.cfg.Harness != domain.HarnessHermes {
-		return normalizeConfigOptions(resp.ConfigOptions), nil
+	options := normalizeConfigOptions(resp.ConfigOptions)
+	if d.cfg.Harness == domain.HarnessHermes {
+		// Hermes lists its model catalog only in the legacy response field.
+		options = normalizeSessionOptions(d.suppressedModeOptions(resp.ConfigOptions), conv.legacyWire.modelState(), d.sessionModes(resp.Modes))
 	}
-	// Hermes lists its model catalog only in the legacy response field.
-	return normalizeSessionOptions(d.suppressedModeOptions(resp.ConfigOptions), conv.legacyWire.modelState(), d.sessionModes(resp.Modes)), nil
+	conv.mu.Lock()
+	conv.sessionID = string(resp.SessionId)
+	conv.configOptions = cloneConfigOptions(options)
+	conv.mu.Unlock()
+	return conv, options, nil
 }
 
 // sessionModes drops a legacy session-mode list whose catalog the binding

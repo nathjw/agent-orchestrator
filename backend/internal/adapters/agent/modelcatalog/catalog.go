@@ -263,6 +263,7 @@ func customModelEntryMode(agentID string) ports.CustomModelEntryMode {
 // Discoverer implements the model-discovery port for production daemon wiring.
 type Discoverer struct {
 	CodexModels       CodexModelListFunc
+	OpenCodeV2Models  CodexModelListFunc
 	ACPOptions        map[string]ACPOptionListFunc
 	ClaudeModels      ClaudeModelListFunc
 	ClaudeFingerprint ClaudeFingerprintFunc
@@ -311,6 +312,11 @@ func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscov
 	}
 	if request.AgentID == "codex" {
 		return discoverCodexCatalog(ctx, request, d.CodexModels)
+	}
+	if request.AgentID == "opencode-v2" && d.OpenCodeV2Models != nil {
+		ctx, cancel := context.WithTimeout(ctx, commandTimeout)
+		defer cancel()
+		return discoverModelListCatalog(ctx, request, d.OpenCodeV2Models, "acp")
 	}
 	if list := d.ACPOptions[request.AgentID]; list != nil {
 		catalog, err := discoverACPOptionCatalog(ctx, request, list)
@@ -617,13 +623,17 @@ func unrealConfiguredModel(env map[string]string) (provider, selected string) {
 }
 
 func discoverCodexCatalog(ctx context.Context, request ports.AgentModelDiscoveryRequest, list CodexModelListFunc) (ports.AgentModelCatalog, error) {
+	return discoverModelListCatalog(ctx, request, list, "cli")
+}
+
+func discoverModelListCatalog(ctx context.Context, request ports.AgentModelDiscoveryRequest, list CodexModelListFunc, source string) (ports.AgentModelCatalog, error) {
 	base := Base(request.AgentID)
 	if list == nil {
-		return base, errors.New("codex app-server model discovery is unavailable")
+		return base, fmt.Errorf("%s model discovery is unavailable", request.AgentID)
 	}
 	models, err := list(ctx, request)
 	if err != nil {
-		return base, fmt.Errorf("codex model discovery: %w", err)
+		return base, fmt.Errorf("%s model discovery: %w", request.AgentID, err)
 	}
 	normalized := make([]ports.AgentModelInfo, 0, len(models))
 	for _, item := range models {
@@ -647,10 +657,10 @@ func discoverCodexCatalog(ctx context.Context, request ports.AgentModelDiscovery
 		})
 	}
 	if len(normalized) == 0 {
-		return base, errors.New("codex model discovery returned no models")
+		return base, fmt.Errorf("%s model discovery returned no models", request.AgentID)
 	}
 	base.Models = sortNewestFirst(normalize(normalized))
-	base.Source = "cli"
+	base.Source = source
 	base.FetchedAt = time.Now().UTC()
 	return base, nil
 }
@@ -901,7 +911,7 @@ func BinaryVersion(ctx context.Context, binary string) string {
 
 // catalogSchemaVersions invalidates snapshots when an adapter's catalog format
 // changes independently of its installed executable or configuration.
-var catalogSchemaVersions = map[string]string{"memcode": "native-picker-v1"}
+var catalogSchemaVersions = map[string]string{"memcode": "native-picker-v1", "opencode-v2": "acp-model-efforts-v1"}
 
 // CatalogFingerprint hashes every stable discovery input for an agent: the
 // resolved executable plus the configuration and credentials its discovery

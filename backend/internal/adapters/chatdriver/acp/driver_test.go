@@ -882,6 +882,7 @@ type fakeAgent struct {
 	options             map[string]string
 	newConfig           []acpsdk.SessionConfigOption
 	setConfig           []acpsdk.SessionConfigOption
+	modelConfigs        map[string][]acpsdk.SessionConfigOption
 	setCalls            int
 	steering            bool
 	steerText           string
@@ -1224,6 +1225,9 @@ func (a *fakeAgent) SetSessionConfigOption(_ context.Context, params acpsdk.SetS
 		a.options[string(params.Boolean.ConfigId)] = fmt.Sprintf("%t", params.Boolean.Value)
 	}
 	response := append([]acpsdk.SessionConfigOption(nil), a.setConfig...)
+	if params.ValueId != nil && string(params.ValueId.ConfigId) == "model" && a.modelConfigs != nil {
+		response = append([]acpsdk.SessionConfigOption(nil), a.modelConfigs[string(params.ValueId.Value)]...)
+	}
 	a.mu.Unlock()
 	return acpsdk.SetSessionConfigOptionResponse{ConfigOptions: response}, nil
 }

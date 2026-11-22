@@ -26,6 +26,7 @@ import (
 	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agentaccount"
 	chatdriveracp "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver"
@@ -566,6 +567,18 @@ func Run(buildVersion string) (retErr error) {
 	codexModelPlugin := codexagent.New()
 	codexModelDriver := codexappserver.New(codexModelPlugin, log)
 	modelDiscoverer := modelcatalog.Discoverer{
+		OpenCodeV2Models: func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatModel, error) {
+			dataHome, err := opencodev2.DataHome(listCtx)
+			if err != nil {
+				return nil, err
+			}
+			env := make(map[string]string, len(request.Env)+1)
+			for key, value := range request.Env {
+				env[key] = value
+			}
+			env["XDG_DATA_HOME"] = dataHome
+			return chatdriveracp.DiscoverModelsForHarness(listCtx, chatdriveracp.Launch{Command: request.Binary, Args: []string{"acp"}, Env: env}, request.WorkingDir, domain.HarnessOpenCodeV2, log)
+		},
 		CodexModels: func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatModel, error) {
 			return codexModelDriver.DiscoverModels(listCtx, request.WorkingDir, request.Env)
 		},
