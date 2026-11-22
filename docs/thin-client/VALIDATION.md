@@ -675,3 +675,66 @@ Implementation `4c6eedbe41`.
   notification was acknowledged/deleted and no daemon deployment was needed.
   Backend suites, native macOS/Windows, Docker and remote CI were not rerun for
   this renderer-only fix. Inherited private publishing workflows remain disabled.
+
+## OpenCode reviewer Chat, approval settings and active ready tasks — 2026-11-22
+
+Inspection allowlist `1651ae43a5`, sidebar correction `a17b421949`, plan
+`c0ef78c9a6`, CLI fixture repair `6c30723926`, implementation `081075aca6`.
+
+- The native OpenCode conversation database was opened read-only to inventory
+  the selected reviewer's tool calls: 47 shell calls, with concrete
+  `permission.rejected` outcomes for gh PR view, branch/remote listing,
+  merge-base/rev-parse and ls/grep/head inspection. Only bounded command/error
+  metadata was surfaced; credentials and long review payloads were omitted.
+- All reviewer adapters, native ACP/OpenCode ACP, review engine, Chat service,
+  daemon and CLI suites pass. The complete HTTP suite/spec-drift checks also pass.
+  The affected-suite run initially used a private AO temp root; project clone/
+  initialization correctly refused that root as AO state, so the full HTTP suite
+  was rerun with ordinary temp paths and passed. Backend build and focused vet
+  pass. Private `TestLocalProfile*` checks pass in all six relevant packages.
+- Focused race checks pass for the changed review/Chat ownership, approval,
+  cancellation and restore boundaries. Tests cover fresh Chat selection with
+  configured approvals and prompt-root ownership, native launch/restore modes,
+  refusal of unexpected restricted approvals, durable Bypass restoration and
+  unchanged read-only behavior for other reviewer harnesses.
+- 386 frontend tests across 20 files pass, including the complete private suite,
+  SessionInspector and ReviewerChatSurface. The interface chooser sends the
+  existing host-scoped trigger's `interfaceMode`; ordinary desktop triggers still
+  omit it. Frontend typecheck passes.
+- A compiled opt-in test executable ran on ASB against the actual installed
+  OpenCode, using temporary HOME/XDG directories, a local scripted HTTP model and
+  a disposable Git checkout. Both restricted-default and Bypass launches passed:
+  `git branch -a` returned the fixture branch, a file write was refused under
+  Default and performed under Bypass, no human approval was left pending, and
+  detach/resume retained provider identity. Isolated services were stopped.
+- A separate opt-in test copied the existing local provider config into a private
+  temporary profile and used `litellm/deepseek-v4.1-flash`, effort low, with the
+  actual ASB proxy environment. The restricted reviewer read its fixture and
+  returned its expected contents. No real PR/review was published; live GitHub
+  submission was not exercised. Existing review result/controller tests pass.
+- Isolated real Electron smoke passes with zero renderer exceptions (the existing
+  intentional switch fixture returns HTTP 409). It displays OpenCode's Reviewer
+  Chat tab and routes a follow-up to its reviewer-owned endpoint. Ready-to-merge
+  stays visible while only the merged fixture goes into Completed (1). Temporary,
+  visually inspected evidence: `/tmp/ao-thin-smoke-evidence-F8iqxr/reviewer-chat.png`.
+- Linux x64 thin packaging and artifact audit pass: 628 entries, 83,706 main bytes,
+  no excluded runtime/SDK modules. The trusted system Chromium helper link is
+  restored. No real desktop profile was opened. The private daemon was built,
+  activated and verified as recorded in DAEMON.md, retaining one project,
+  27 baseline sessions and the exact host identity.
+
+Full-repository validation was attempted and is **not a blanket pass**:
+
+- The CLI fake lacked the earlier private archive Manager methods; this is fixed
+  by `6c30723926`, after which the complete CLI suite passes.
+- `TestDelegateEndpointDoesNotDependOnCodexDeviceReconciliation` reports
+  `CODEX_ACCOUNT_SETUP_INCOMPLETE` / `account_storage_unsafe`. The unchanged
+  baseline in `/tmp/ao-thin-lab` reproduces it. No account safety checks were
+  relaxed to make this unrelated fixture pass.
+- Session-import tests see a synthetic Git ancestor in the shared sandbox temp
+  root. Their complete suite passes with a private temp root outside the checkout.
+- Shell history tests time out for Bash, and Zsh is not installed on this host.
+  No shell production behavior or test expectations were changed for this task.
+- Native macOS/Windows, Docker and remote CI were not run. The private repository's
+  inherited publishing workflows remain disabled. No claim of seamless native
+  Terminal/Chat handoff or immediate permission changes in a running reviewer.

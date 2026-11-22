@@ -213,9 +213,10 @@ archived. Native provider history and retention still determine resume availabil
 the upstream unavailable-restore explanation remains authoritative.
 
 Project children show orchestrators first, then pinned tasks, then active tasks
-ordered by the upstream attention-state priority. Unpinned Ready/Merged tasks sit
-under **Completed (N)**, initially collapsed. A task still working or waiting for
-input stays in the active list. Searching or opening a completed task reveals it.
+ordered by the upstream attention-state priority. Ready-to-merge tasks stay in
+the active list. Only unpinned Merged tasks sit under **Completed (N)**, initially
+collapsed; a task still working or waiting for input also stays active.
+Searching or opening a completed task reveals it.
 This grouping changes presentation while preserving session lifecycle state.
 
 **Appearance → Chat width** provides Normal (48rem), Wide (64rem), Wider (80rem),
@@ -277,6 +278,32 @@ updates are separately covered by regression tests. See `VALIDATION.md`.
 
 See commits `136737dd6f` and `32d8cb35e2` in the change ledger and the live/fixture
 evidence and remaining agent-turn gap in `VALIDATION.md`.
+
+## OpenCode 2 reviewer Chat and approvals
+
+The current private daemon supports OpenCode 2 reviewers in Chat as well as
+Terminal. New reviewer identities prefer Chat. Existing reviewers retain their
+saved interface; in the task inspector's **Reviews** panel, choose **Review
+interface → Chat** before starting the next pass. The control is disabled while
+a review runs. **Saved / automatic** preserves the existing interface.
+An explicit interface change starts a fresh provider conversation and retains
+previous review results; it is not seamless Chat/Terminal handoff.
+
+Project settings' reviewer approval choice applies to a fresh reviewer launch.
+Chat recovery retains that conversation's saved approval choice. An absent/default choice keeps the restricted reviewer
+policy. Explicit **Auto**, **Accept edits** and **Bypass permissions** use the
+normal OpenCode approval posture. Bypass permits general shell commands and
+edits in the worker's checkout; it is no longer silently replaced by a fixed
+read-only policy. Already-running reviewers retain their launch settings; use
+a fresh reviewer launch to apply changed project approvals. Other reviewer
+harnesses keep upstream's existing policies.
+
+The restricted OpenCode policy now includes common inspection commands observed
+in the review log: `gh pr view`, bare Git status/log/show/diff, literal branch-list
+forms such as `git branch -a`, remote listing, merge-base/rev-parse, and
+`ls`/`grep`/`head`. Branch mutation, redirection, command substitution and general
+curl/sed/find execution remain outside that policy. See
+[the implementation plan and boundaries](REVIEWER-CHAT.md).
 
 ## Repository and baseline
 

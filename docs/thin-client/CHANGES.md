@@ -591,3 +591,51 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   thin-only local-inbox guard, remote host-qualified query/action/navigation
   keys and the single existing stream subscription. No daemon/API change,
   deployment, Cloud runtime, OS notification bridge or new local authority.
+
+## Reviewer inspection commands, Chat and approval settings
+
+- `1651ae43a5` expands OpenCode 2's restricted reviewer policy from an observed
+  inventory of 47 shell calls. Newly permitted inspection shapes include
+  `gh pr view`, bare Git status/log/show/diff, exact branch-list forms, remote
+  listing, merge-base/rev-parse and ls/grep/head. The log confirms permission
+  rejections for these commands. Curl and general sed/find execution remain
+  excluded. Browser-opening gh flags, mutating branch forms, redirection,
+  compound resources, substitutions and external diff/textconv helpers are
+  rejected by regression cases. Native OpenCode checks pipeline nodes separately.
+- `a17b421949` keeps ready-to-merge tasks active; only unpinned Merged tasks move
+  into Completed, retaining the existing active/blocked/pinned behavior.
+  `081075aca6` aligns the broader projection/native fixtures with that change.
+- The pre-implementation plan is `c0ef78c9a6`, REVIEWER-CHAT.md. `081075aca6`
+  opts OpenCode 2's reviewer into the existing typed Chat controller. No duplicate
+  transcript, review owner or result store was introduced. The shared native ACP
+  wrapper forwards one optional ReadOnly binding; other bindings remain unchanged.
+- `opencodev2policy/policy.go` holds the permission overlay shared by the native
+  reviewer and ACP binding. Empty/default keeps inspection/reporting restrictions;
+  explicit Auto, Accept edits and Bypass use the harness's corresponding posture.
+  The review launcher carries the role's permissions and authoritative prompt-root
+  environment into Chat. Daemon wiring preserves upstream Auto for other harnesses.
+- Chat service derives OpenCode review ReadOnly after restoring durable approvals,
+  so a Bypass reviewer remains Bypass after reconnect. Other harnesses remain
+  read-only. Approval changes through the live reviewer conversation stay fixed;
+  project/session launch settings apply to a fresh reviewer; recovery preserves
+  the conversation's saved choice, and an existing process keeps its posture.
+- The private ReviewerInterface control is added through one optional inspector
+  presentation slot and existing trigger `interfaceMode`. It is available only
+  for thin OpenCode 2 reviews, is disabled while busy, defaults to saved behavior
+  and lets the next pass explicitly choose Chat or Terminal. Existing replacement
+  rollback/history behavior is reused. Native handoff remains a separate boundary.
+- `6c30723926` repairs the older CLI fake's missing archive Manager methods,
+  discovered while running the full backend suite. It changes no production code.
+- Validation: complete affected backend suites, focused race checks, private
+  profile checks, vet/build, 386 UI tests across 20 files, typecheck, package/audit
+  and native Electron smoke pass. Real installed OpenCode on ASB proves default
+  inspection/write refusal, Bypass execution/write and resume identity; an isolated
+  real DeepSeek/LiteLLM request also passes. Exact broad-suite gaps are recorded
+  in VALIDATION.md; no claim is made that every repository test passed.
+- Merge seams: reviewer Chat capability/profile; shared native ACP ReadOnly
+  admission; role permissions through ReviewerChatStart and lifecycle wiring;
+  approval restoration before driver launch; scoped prompt-root environment;
+  inspector optional control and original run ordering. Preserve the default
+  restricted policy and explicit override semantics, single-source permission
+  construction and upstream implementations/tests. No migration, generated API,
+  ASB installer change, Cloud/telemetry runtime or desktop IPC expansion.

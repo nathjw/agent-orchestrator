@@ -3,6 +3,10 @@
 Owner-authorized extension, 2026-11-22. Implement after the reviewer inspection
 allowlist (`1651ae43a5`); ready-to-merge sidebar correction is `a17b421949`.
 
+Status: implemented in `081075aca6`. Unit/transport, real OpenCode and local-model
+checks and native desktop verification are recorded in VALIDATION.md. Deployment
+provenance is recorded in DAEMON.md.
+
 ## Intended behavior
 
 - OpenCode 2 may use the existing reviewer-owned Chat service and UI, alongside

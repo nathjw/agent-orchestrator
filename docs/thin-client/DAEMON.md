@@ -249,3 +249,27 @@ The matching review was still marked running and had a TUI reviewer surface
 when inspected. It was not restarted or replayed, and no claim is made that this
 older Chat title failure stopped the current reviewer. No inference-stack fix
 has been applied without the responsible gateway source/access.
+
+## OpenCode 2 reviewer Chat deployment
+
+The live daemon was updated to `081075aca64f663d3fbcae376e76f59b74053452`
+with the `ao_local` profile. Bundle SHA-256:
+`dc4f6741419a3cbbaf29e62584979694c6af81af3b2d1ac0d1262833e82174de`.
+The actual `/proc/<health-pid>/exe` resolves below
+`~/.ao/host/releases/fork-dc4f6741419a3cbbaf29e62584979694c6af81af3b2d1ac0d1262833e82174de/resources/daemon/ao`.
+Existing compatible ACP/tmux resources were verified and reused from the
+previous `b76780ef5b` deployment; no migration or ASB installer change was needed.
+
+There were no active tasks or running reviews at the pre-deployment check.
+A consistent SQLite backup and API baseline are stored on ASB under
+`private-update-backups/reviewer-chat-20261122T111944Z`. Readiness, the exact host
+identity and all baseline IDs were checked after activation: one project and
+27 sessions retained, with no missing IDs. No user review was started or stopped.
+
+New OpenCode 2 reviewer identities prefer Chat. Existing Terminal reviewers
+retain their saved interface; select **Reviews → Review interface → Chat** for
+the next pass. Explicit approval settings apply to a fresh reviewer launch;
+Chat recovery retains its saved choice and an existing Terminal process keeps
+its launch settings.
+See REVIEWER-CHAT.md for the configured permission semantics and VALIDATION.md
+for live native/provider checks and broad-suite limitations.

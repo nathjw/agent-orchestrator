@@ -89,6 +89,16 @@ local scripts, environment, Cloud and other full-shell settings remain excluded.
 Interface handoff capability and model effort support remain the daemon's
 decision. No unsupported handoff or effort choice is forced by the client.
 
+OpenCode 2 reviewers now support the existing remote Chat controller. Their
+absent/default approval setting retains the restricted inspection/reporting
+policy, shared between native Terminal and ACP. Explicit Auto, Accept edits and
+Bypass choices follow the harness's normal approval semantics; Bypass grants
+general commands and edits in the worker's checkout on ASB. This is an explicit
+remote-agent setting, not local desktop execution. Already-running reviewers
+keep their launch posture, and other reviewer harnesses keep their policies.
+The Chat permission binding refuses unexpected requests under the restricted
+default rather than leaving an unattended reviewer waiting for approval.
+
 The Electron main process holds remote host credentials and can access the
 selected host through upstream's authenticated API. The client deliberately
 permits remote project/session creation, agent setup, and terminal input: those
