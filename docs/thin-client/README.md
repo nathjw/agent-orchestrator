@@ -120,8 +120,8 @@ The thin sidebar uses upstream's titlebar/mascot, sidebar provider and controls,
 remote-host status section, project icons, row highlights, and session status
 indicators. It keeps Projects and Sessions, search within the loaded remote
 lists, host selection, project creation/settings, new sessions, and the Remote
-Archive / Remote hosts / Harnesses / Project defaults / Session defaults / Appearance footer. Collapse and resize
-use the upstream controls.
+Archive / Remote hosts / Harnesses / Project defaults / Session defaults / Appearance footer. Resize uses the upstream control. Collapsing leaves a 48px rail with Expand,
+Back and Forward stacked vertically.
 
 `SidebarNavigation.tsx` and `SidebarSessionStatus.tsx` hold presentation extracted
 from the original `components/Sidebar.tsx`; both desktops use those same pieces.
@@ -210,10 +210,16 @@ under **Completed (N)**, initially collapsed. A task still working or waiting fo
 input stays in the active list. Searching or opening a completed task reveals it.
 This grouping changes presentation while preserving session lifecycle state.
 
-**Chat width** is available beside the composer controls and in **Appearance**:
-Normal (48rem), Wide (64rem), Wider (80rem), and Full width. It changes both the
-transcript and actual input box, respects the available pane width and persists
-across sessions/hosts in this desktop.
+**Appearance → Chat width** provides Normal (48rem), Wide (64rem), Wider (80rem),
+and Full width. Full width is the default when no preference is saved; existing
+saved choices are retained. It changes both transcript and actual input box and
+persists across sessions/hosts in this desktop. The transcript reserves a gutter
+for its interactive quick-jump rail at every width. Chat itself has no width control.
+
+The thin client displays project orchestrators as **Orchestrator** while retaining
+their IDs and stored names. Context usage shows actual abbreviated values such as
+**156k of 1M** beside the meter. Exact values and percentage remain in the tooltip;
+when the provider supplies no window size, the readout shows the used count.
 
 A Chat session's **⋮ → Switch to another agent** offers the same explicit switch
 flow as Terminal, alongside the existing composer's pending-agent selection.

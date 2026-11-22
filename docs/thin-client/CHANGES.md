@@ -505,3 +505,37 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   `/tmp/ao-thin-smoke-evidence-PFYeYd/thinking.png`.
 - Merge seam: this is a single private component class change; preserve the
   requested height multiplier when reconciling future thinking layout changes.
+
+
+## Collapsed navigation and chat control refinements
+
+- `1a61920b1e` adds private `CollapsedSidebar.tsx`: a real 48px layout column
+  with vertically stacked Expand/Back/Forward controls. Expanded titlebar chrome
+  stays mounted for router history tracking but is hidden while collapsed. The
+  old offcanvas edge button is removed from this thin sidebar; upstream sidebar
+  source and expanded resize behavior remain available.
+- Width selection is now only in Appearance. `chat-width.tsx` defaults unset,
+  unavailable or invalid storage values to Full width and preserves saved choices.
+  Thin transcript/composer CSS fallbacks match. The composer width picker import
+  and rendering were removed from the shared ChatWorkspace seam.
+- Thin transcript padding reserves 48px on the right for the existing quick-jump
+  rail. Its content resize now retriggers the existing crowding check, covering
+  preference changes with an unchanged viewport. Pointer/keyboard navigation,
+  marker semantics and the ordinary upstream overlap guard stay intact.
+- ContextMeter shows measured abbreviated counts (for example 156k of 1M) beside
+  its ring, or the used count when the window is unknown. Exact numeric values,
+  percentage, quotas and the first-measurement pending state remain available.
+- Thin `toWorkspaceSession` projection labels orchestrators Orchestrator across
+  navigation/cards/tabs; IDs and durable names remain unchanged. Worker labels
+  and ordinary upstream projection retain their existing behavior.
+- Validation: 673 related tests across 22 files, frontend typecheck, native
+  Electron smoke, production packaging and capability audit. Native checks
+  measure the rail/main boundary and stacked controls, exercise Back/Forward,
+  select widths solely through Appearance, verify the unset Full default, jump
+  through real turn markers at full width and show token/role labels. See the
+  validation record for evidence and platform/CI limits.
+- Merge seams: keep the router history subscription stable across visibility
+  changes, preserve sidebar inert/focus behavior and host-qualified navigation,
+  review ChatWorkspace gutter/resize/marker geometry with upstream changes, and
+  keep role labels as thin display projection. No main/preload, daemon, API,
+  storage schema or execution capability changed.

@@ -580,3 +580,33 @@ npm run thin:audit
 # Isolated desktop lab, own dependencies and scratch data:
 npm run thin:smoke
 ```
+
+## Collapsed rail, full-width navigation and readouts — 2026-11-22
+
+Implementation `1a61920b1e`. Frontend-only refinement; no daemon/API changes or
+live ASB mutations were needed.
+
+- Frontend typecheck and 673 related tests across 22 files pass. Coverage includes
+  the thin preferences/projection/minimap regression, ordinary titlebar history,
+  ChatWorkspace/ChatComposer/ContextMeter and workspace query behavior. The new
+  minimap test checks the actual overlap boundary and keyboard scrolling; token
+  tests cover measured known/unknown windows and role labels preserve worker and
+  ordinary upstream names.
+- Native Electron smoke in the existing isolated `/tmp/ao-thin-lab`, with its own
+  dependencies and fresh scratch profile, passes with zero renderer exceptions.
+  Evidence: `/tmp/ao-thin-smoke-evidence-EgeImx` (temporary). Visually inspected
+  `collapsed-navigation.png` and `session.png` show the reserved narrow column,
+  full-width quick-jump markers and visible 156k of 1M readout.
+- Native checks measure a 48px rail and main-pane left edge, verify the three
+  controls are stacked inside its bounds, exercise Back/Forward and expand again.
+  An unset width is full; selecting Normal then Full through Appearance changes
+  the actual composer width, with no width button exposed in Chat. At full width,
+  the quick-jump rail stays interactive and both keyboard End and a real turn
+  marker change scroll position. A default-1 fixture displays as Orchestrator.
+- Existing archive/restore, thinking, chat send, terminal I/O, harness exclusions,
+  error details, branding and OS/localhost boundaries also pass in the same smoke.
+- Production Linux x64 package and artifact audit pass: 628 entries, 83,706
+  main-process bytes and no excluded runtime/SDK modules. The configured system
+  Chromium helper link is restored after packaging. No user desktop profile was
+  opened or changed. Native macOS/Windows, Docker and remote CI were not rerun;
+  the previously recorded platform/CI qualifications remain.
