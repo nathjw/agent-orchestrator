@@ -2,12 +2,12 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ChevronRight } from "../../renderer/components/app-icons";
 import { SidebarMenuSubItem } from "../../renderer/components/ui/sidebar";
 import { attentionZone, attentionZoneOrder } from "../../renderer/lib/session-presentation";
-import { toKanbanColumn, type WorkspaceSession } from "../../renderer/types/workspace";
+import type { WorkspaceSession } from "../../renderer/types/workspace";
 
 export function projectSessionGroups(sessions: WorkspaceSession[]) {
 	const live = sessions.filter((session) => !session.isTerminated);
 	const recent = (a: WorkspaceSession, b: WorkspaceSession) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id);
-	const completed = (session: WorkspaceSession) => toKanbanColumn(session.kanbanColumn, session.status) === "ready"
+	const completed = (session: WorkspaceSession) => session.status === "merged"
 		&& !["active", "waiting_input", "blocked"].includes(session.activity?.state ?? "");
 	const tasks = live.filter((session) => session.kind !== "orchestrator");
 	return {

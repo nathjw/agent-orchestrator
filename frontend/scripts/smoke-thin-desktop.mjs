@@ -390,9 +390,10 @@ try {
 	assert.ok(projectRows.indexOf("Orchestrator") < projectRows.indexOf("Smoke pinned"));
 	assert.ok(projectRows.indexOf("Smoke pinned") < projectRows.indexOf("Smoke agent"));
 	await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke completed", exact: true })).toHaveCount(0);
-	await page.getByRole("button", { name: "Completed (2)", exact: true }).click();
+	await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke ready", exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Completed (1)", exact: true }).click();
 	await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke merged", exact: true })).toBeVisible();
-	await page.getByRole("button", { name: "Completed (2)", exact: true }).click();
+	await page.getByRole("button", { name: "Completed (1)", exact: true }).click();
 	await page.screenshot({ path: join(evidence, "connected.png") });
 	const topbar = page.getByTestId("panel-topbar-controls");
 	await expect(topbar.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();

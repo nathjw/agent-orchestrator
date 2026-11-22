@@ -127,8 +127,9 @@ it("offers only the retained settings and excludes unscoped local projects", () 
 
 it("puts the orchestrator and pinned task first and reveals completed tasks on demand or search", () => {
 	const task = (id: string, extra: Partial<WorkspaceSession> = {}): WorkspaceSession => ({ id, title: id, workspaceId: "p", workspaceName: "P", provider: "codex", status: "working", kanbanColumn: "building", updatedAt: "2026-11-22T00:00:00Z", prs: [], ...extra });
-	setup({ workspaces: [{ id: "p", name: "P", hostId: "b", path: "/p", sessions: [task("Completed task", { status: "merged", kanbanColumn: "ready" }), task("Active task"), task("Pinned task", { isPinned: true }), task("Orchestrator", { kind: "orchestrator" })] }] });
+	setup({ workspaces: [{ id: "p", name: "P", hostId: "b", path: "/p", sessions: [task("Completed task", { status: "merged", kanbanColumn: "ready" }), task("Ready to merge", { status: "mergeable", kanbanColumn: "ready" }), task("Active task"), task("Pinned task", { isPinned: true }), task("Orchestrator", { kind: "orchestrator" })] }] });
 	expect(screen.queryByRole("button", { name: "Completed task" })).not.toBeInTheDocument();
+	expect(screen.getByRole("button", { name: "Ready to merge" })).toBeVisible();
 	const rows = screen.getAllByRole("button").map((button) => button.textContent);
 	expect(rows.indexOf("Orchestrator")).toBeLessThan(rows.indexOf("Pinned task"));
 	expect(rows.indexOf("Pinned task")).toBeLessThan(rows.indexOf("Active task"));
