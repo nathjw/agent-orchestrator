@@ -425,9 +425,6 @@ func (s *Service) Start(ctx context.Context, cfg StartConfig) (*Controller, erro
 // provider-switch saga. Callers must hold the typed controller gate.
 func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller, error) {
 	owner := conversationOwner(cfg)
-	if owner.Kind == domain.ConversationOwnerReview {
-		cfg.ReadOnly = true
-	}
 	if target := cfg.AwakeReconnectTarget; target != nil {
 		s.mu.Lock()
 		candidate, exists := s.awakeInterrupted[owner]
@@ -822,6 +819,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	}
 	if cfg.ProviderConversationID != "" && conversation.Settings.ApprovalMode != "" {
 		cfg.Permissions = conversation.Settings.ApprovalMode
+	}
+	if owner.Kind == domain.ConversationOwnerReview {
+		cfg.ReadOnly = cfg.Harness != domain.HarnessOpenCodeV2 || ports.NormalizePermissionMode(cfg.Permissions) == ports.PermissionModeDefault
 	}
 	if cfg.ProviderConversationID == "" {
 		if err := chatAdmissionError(driver, cfg.Harness, caps, cfg.Permissions); err != nil {

@@ -74,8 +74,10 @@ type Config struct {
 	PromptErrorFailure func(error, bool) error
 	// HistoryReconciler rewrites a completed session/load replay. See
 	// acpdriver.Config.HistoryReconciler.
-	HistoryReconciler      func([]ports.ChatEvent) []ports.ChatEvent
-	PermissionPolicy       acpdriver.PermissionPolicy
+	HistoryReconciler func([]ports.ChatEvent) []ports.ChatEvent
+	PermissionPolicy  acpdriver.PermissionPolicy
+	// ReadOnly opts a native binding into the shared ACP read-only admission gate.
+	ReadOnly               func(acpdriver.LaunchConfig) acpdriver.ReadOnlySession
 	ClientExtension        acpdriver.ClientExtensionHandler
 	ClientExtensionAliases map[string]string
 	// SteerRequest, SteerDrain and SteerPrompt: see acpdriver.Config.
@@ -196,6 +198,7 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		HistoryReconciler:            cfg.HistoryReconciler,
 		PromptErrorFailure:           cfg.PromptErrorFailure,
 		PermissionPolicy:             cfg.PermissionPolicy,
+		ReadOnly:                     cfg.ReadOnly,
 		ClientExtension:              cfg.ClientExtension,
 		ClientExtensionAliases:       cfg.ClientExtensionAliases,
 		SteerRequest:                 cfg.SteerRequest,

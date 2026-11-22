@@ -14,6 +14,7 @@ import (
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodeidentity"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer/opencodev2policy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -28,6 +29,7 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		SessionMode:          sessionMode,
 		SessionOptions:       sessionOptions,
 		PermissionPolicy:     permissionPolicy,
+		ReadOnly:             readOnlySession,
 		ValidateTurnSettings: validateTurnSettings,
 		EncodeProviderConversationID: func(providerID string) string {
 			return opencodeidentity.Encode(domain.HarnessOpenCodeV2, providerID)
@@ -44,6 +46,16 @@ func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[s
 	if err != nil {
 		return nil, nil, err
 	}
+	if cfg.ReadOnly || cfg.Env["AO_REVIEW_SESSION_ID"] != "" {
+		mode := cfg.Permissions
+		if cfg.ReadOnly {
+			mode = ports.PermissionModeDefault
+		}
+		content, err = opencodev2policy.PrepareConfigContent(content, cfg.Env["AO_REVIEW_TASK_PROMPT_ROOT"], mode)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	dataHome, err := opencodev2.DataHome(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("opencode-v2 ACP: prepare data home: %w", err)
@@ -57,6 +69,19 @@ func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[s
 // approval postures through permissionPolicy.
 func sessionMode(ports.PermissionMode) string {
 	return "build"
+}
+
+// Inline agent rules admit inspection and reporting without asking. Any
+// unexpected request is refused rather than parked indefinitely for a person.
+func readOnlySession(acpdriver.LaunchConfig) acpdriver.ReadOnlySession {
+	return acpdriver.ReadOnlySession{Mode: "build", PermissionPolicy: func(_ ports.PermissionMode, params acpsdk.RequestPermissionRequest) (acpsdk.PermissionOptionId, bool) {
+		for _, option := range params.Options {
+			if option.Kind == acpsdk.PermissionOptionKindRejectOnce || option.Kind == acpsdk.PermissionOptionKindRejectAlways {
+				return option.OptionId, true
+			}
+		}
+		return acpdriver.CancelPermission, true
+	}}
 }
 
 func sessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOption {

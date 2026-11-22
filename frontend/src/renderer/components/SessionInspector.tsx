@@ -15,6 +15,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "@tanstack/react-router";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { TFunction } from "i18next";
+import { ReviewerInterfaceChoice, type ReviewerInterface } from "../../thin-client/renderer/ReviewerInterface";
 import {
 	InspectorActivityTimelineView,
 	InspectorPullRequestCardView,
@@ -1912,6 +1913,8 @@ function LocalReviewsSection({
 	const [reviewerMode, setReviewerMode] = useState(session.reviewerConfig?.mode ?? "");
 	const [reviewerEffort, setReviewerEffort] = useState(session.reviewerConfig?.effort ?? "");
 	const reviewerOwnerKey = sessionUiKey(session.id, hostId);
+	const [reviewerInterface, setReviewerInterface] = useState<ReviewerInterface>("");
+	useEffect(() => setReviewerInterface(""), [reviewerOwnerKey]);
 	const openReviewStates = openReviewStatesFor(session, reviewsQuery.data?.reviews ?? []);
 	const reviewHeads = openReviewStates.map((review) => `${review.prUrl}@${review.targetSha}`).sort().join("\n");
 	const currentHeadReviewed = openReviewStates.some((review) => review.latestRun?.targetSha === review.targetSha && (review.latestRun.status === "complete" || review.latestRun.status === "delivered"));
@@ -1972,14 +1975,15 @@ function LocalReviewsSection({
 	});
 	const triggerReview = useMutation({
 		mutationFn: async ({ ownerKey, rerun = false }: { ownerKey: string; rerun?: boolean }) => {
-			// Keep agent/model/effort overrides scoped to this pass; the daemon selects the surface.
+			// Keep overrides scoped to this pass. An omitted interface retains the
+			// saved surface; a thin OpenCode reviewer can explicitly select its next one.
 			const reviewerConfig = reviewerModel || reviewerMode || reviewerEffort
 				? { ...(reviewerModel ? { model: reviewerModel } : {}), ...(reviewerMode ? { mode: reviewerMode } : {}), ...(reviewerEffort ? { effort: reviewerEffort } : {}) }
 				: undefined;
 			const selectedHarness = reviewerOverride || undefined;
 			const { data, error, response } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/reviews/trigger", {
 				params: { path: { sessionId: session.id } },
-				body: { ...(selectedHarness ? { harness: selectedHarness } : {}), ...(reviewerConfig ? { agentConfig: reviewerConfig } : {}), ...(rerun ? { rerun: true } : {}) },
+				body: { ...(selectedHarness ? { harness: selectedHarness } : {}), ...(reviewerConfig ? { agentConfig: reviewerConfig } : {}), ...(rerun ? { rerun: true } : {}), ...(import.meta.env.VITE_AO_THIN_CLIENT === "1" && (reviewerOverride || currentDefaultReviewerHarness) === "opencode-v2" && reviewerInterface ? { interfaceMode: reviewerInterface } : {}) },
 			});
 			if (error) throw apiErrorException(error, t("inspector.unableStartReview"));
 			return { data, reused: response?.status === 200, rerun, ownerKey, reviewsKey, workspaceKey };
@@ -2064,6 +2068,7 @@ function LocalReviewsSection({
 				isKilling={killReview.isPending}
 				isSwitchingReviewer={saveReviewer.isPending}
 				isTriggering={triggerReview.isPending}
+				reviewerInterfaceControl={import.meta.env.VITE_AO_THIN_CLIENT === "1" && (reviewerOverride || currentDefaultReviewerHarness) === "opencode-v2" ? <ReviewerInterfaceChoice value={reviewerInterface} onChange={setReviewerInterface} disabled={triggerReview.isPending || cancelReview.isPending || saveReviewer.isPending || openReviewStates.some((review) => review.status === "running")} /> : undefined}
 				hostId={hostId}
 				onCancel={() => cancelReview.mutate()}
 				onAutoReviewChange={(enabled) => saveAutoReview.mutate(enabled)}
@@ -2839,6 +2844,7 @@ function mockProjectConfig(): ProjectConfig {
 }
 
 function ReviewPanel({
+	reviewerInterfaceControl,
 	cloud = false,
 	readOnly = false,
 	notice,
@@ -2877,6 +2883,7 @@ function ReviewPanel({
 	onAutoReviewChange,
 	onKill,
 }: {
+	reviewerInterfaceControl?: ReactNode;
 	autoReviewEnabled: boolean;
 	session: WorkspaceSession;
 	hostId?: string;
@@ -3010,6 +3017,7 @@ function ReviewPanel({
 				) : null}
 				{readOnly ? null : (
 				<div className="review-run-controls-container flex min-w-0 flex-col text-xs">
+					{reviewerInterfaceControl}
 					{cloud ? (
 						<div className="flex min-h-8 min-w-0 items-center justify-between gap-3 py-1">
 							<span className="min-w-0 text-sm text-settings-label">{t("inspector.selectReviewerAgent")}</span>

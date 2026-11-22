@@ -30,7 +30,8 @@ it("shows honest pending context usage until provider measurements arrive during
 it("orders orchestrators, pinned tasks and active state groups ahead of completed work", () => {
 	const session = (id: string, extra: Partial<WorkspaceSession> = {}): WorkspaceSession => ({ id, workspaceId: "p", workspaceName: "P", title: id, provider: "opencode-v2", status: "working", kanbanColumn: "building", updatedAt: "2026-11-22T00:00:00Z", prs: [], ...extra });
 	const groups = projectSessionGroups([
-		session("done", { status: "mergeable", kanbanColumn: "ready" }),
+		session("ready-to-merge", { status: "mergeable", kanbanColumn: "ready" }),
+		session("done", { status: "merged", kanbanColumn: "ready" }),
 		session("work"), session("pin-done", { isPinned: true, status: "merged", kanbanColumn: "ready" }),
 		session("attention", { status: "needs_input" }), session("orchestrator", { kind: "orchestrator" }),
 		session("archived", { isTerminated: true }),
@@ -38,6 +39,6 @@ it("orders orchestrators, pinned tasks and active state groups ahead of complete
 	]);
 	expect(groups.orchestrators.map((s) => s.id)).toEqual(["orchestrator"]);
 	expect(groups.pinned.map((s) => s.id)).toEqual(["pin-done"]);
-	expect(groups.active.map((s) => s.id)).toEqual(["attention", "ready-but-working", "work"]);
+	expect(groups.active.map((s) => s.id)).toEqual(["ready-to-merge", "attention", "ready-but-working", "work"]);
 	expect(groups.completed.map((s) => s.id)).toEqual(["done"]);
 });

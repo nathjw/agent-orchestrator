@@ -199,6 +199,41 @@ func TestLaunchesOpenCodeACPWithTheBuiltInModeAdvertisedAtStartup(t *testing.T) 
 	}
 }
 
+func TestReviewerACPUsesTheSelectedApprovalPolicy(t *testing.T) {
+	for _, mode := range []ports.PermissionMode{ports.PermissionModeDefault, ports.PermissionModeAuto, ports.PermissionModeAcceptEdits, ports.PermissionModeBypassPermissions} {
+		t.Run(string(mode), func(t *testing.T) {
+			_, calls := writeOpenCodeACPExecutable(t, "2.0.0")
+			driver := New(opencodev2.New(), nil)
+			conversation, err := driver.Start(context.Background(), ports.ChatStartConfig{SessionID: "review-policy", DataDir: t.TempDir(), WorkspacePath: t.TempDir(), SystemPrompt: "Review this change.", Permissions: mode, ReadOnly: mode == ports.PermissionModeDefault, Env: map[string]string{"AO_REVIEW_SESSION_ID": "review-policy", "AO_REVIEW_TASK_PROMPT_ROOT": "/review/prompts"}})
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			defer func() { _ = conversation.(ports.ChatProviderTerminator).Terminate() }()
+			data, err := os.ReadFile(calls)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == ports.PermissionModeDefault && (!strings.Contains(string(data), `"effect":"deny"`) || !strings.Contains(string(data), "/review/prompts/**")) {
+				t.Fatal("restricted reviewer policy missing")
+			}
+			if mode == ports.PermissionModeBypassPermissions && !strings.Contains(string(data), `"action":"*","resource":"*","effect":"allow"`) {
+				t.Fatal("bypass policy missing")
+			}
+			if mode == ports.PermissionModeAuto && strings.Contains(string(data), `"effect":"deny"`) {
+				t.Fatal("auto retained fixed denials")
+			}
+			if mode == ports.PermissionModeAcceptEdits && !strings.Contains(string(data), `"action":"edit","resource":"*","effect":"allow"`) {
+				t.Fatal("accept-edits policy missing")
+			}
+		})
+	}
+	policy := readOnlySession(acpdriver.LaunchConfig{}).PermissionPolicy
+	id, handled := policy(ports.PermissionModeAuto, acpsdk.RequestPermissionRequest{Options: []acpsdk.PermissionOption{{OptionId: "allow", Kind: acpsdk.PermissionOptionKindAllowOnce}, {OptionId: "deny", Kind: acpsdk.PermissionOptionKindRejectOnce}}})
+	if !handled || id != "deny" {
+		t.Fatal("restricted reviewer did not reject an unexpected approval")
+	}
+}
+
 func TestWrongOpenCodeMajorIsRejectedBeforeACPProcessLaunch(t *testing.T) {
 	for _, test := range []struct {
 		name, version, want string

@@ -3388,6 +3388,19 @@ describe("SessionInspector summary reviews", () => {
     expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/trigger")[0][1].body).not.toHaveProperty("interfaceMode");
   });
 
+  it("lets the thin desktop request Chat for the next OpenCode reviewer pass", async () => {
+    vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+    try {
+      mockCommonGets([], "", [reviewState(3, "needs_review")]);
+      renderWithQuery(<SessionInspector session={session([pr(3, "open")], { reviewerHarness: "opencode-v2" })} />);
+      await openReviewsSection();
+      await userEvent.click(await screen.findByRole("combobox", { name: "Review interface" }));
+      await userEvent.click(screen.getByRole("option", { name: "Chat", exact: true }));
+      await userEvent.click(screen.getByRole("button", { name: "Review latest commit" }));
+      await waitFor(() => expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/trigger")[0]?.[1].body).toMatchObject({ interfaceMode: "chat" }));
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it("does not override the stored Terminal surface on an ordinary review trigger", async () => {
     const common = commonGetsResponder([], "terminal-pane", [reviewState(3, "needs_review")]);
     getMock.mockImplementation(async (path: string) => path === "/api/v1/sessions/{sessionId}/reviews"

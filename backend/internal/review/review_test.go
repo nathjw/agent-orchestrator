@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	opencodev2review "github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer/opencodev2"
 	"strings"
 	"sync"
 	"testing"
@@ -680,6 +681,28 @@ func TestTriggerPersistsChatModeBeforeCreatingReviewerConversation(t *testing.T)
 	}
 	if _, err := store.ConversationForReview(ctx, review.ID); err != nil {
 		t.Fatalf("ConversationForReview: %v", err)
+	}
+}
+
+func TestOpenCodeReviewerDefaultsToChatAndForwardsApprovals(t *testing.T) {
+	ctx := context.Background()
+	store := newSQLiteReviewStore(t)
+	worker := liveWorker()
+	seedReviewWorker(t, store, worker)
+	var started ReviewerChatStart
+	chat := sqliteReviewChatController{store: store, started: &started}
+	runtime := &fakeRuntime{}
+	launcher := NewLauncher(singleReviewerResolver{reviewer: opencodev2review.New()}, runtime, t.TempDir(), WithReviewerChat(chat))
+	eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+	result, err := trigger(ctx, eng, worker.ID, domain.ReviewerOpenCodeV2, domain.AgentConfig{Model: "local/model", Effort: "high", Permissions: ports.PermissionModeBypassPermissions})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ReviewerSurface.Mode != domain.ReviewerInterfaceChat || started.Harness != domain.HarnessOpenCodeV2 || started.Permissions != ports.PermissionModeBypassPermissions {
+		t.Fatalf("Chat launch: surface=%+v config=%+v", result.ReviewerSurface, started)
+	}
+	if started.Env["AO_REVIEW_TASK_PROMPT_ROOT"] == "" || started.Env["AO_REVIEW_SESSION_ID"] == "" || len(runtime.createCfg.Argv) != 0 {
+		t.Fatal("Chat lost reviewer scope or launched a terminal")
 	}
 }
 

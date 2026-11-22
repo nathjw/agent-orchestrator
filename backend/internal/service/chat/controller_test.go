@@ -918,6 +918,68 @@ func TestReviewerChatUsesItsOwnProviderHost(t *testing.T) {
 	}
 }
 
+func TestOpenCodeReviewerApprovalSettingControlsReadOnlyLaunch(t *testing.T) {
+	for _, tc := range []struct {
+		harness  domain.AgentHarness
+		mode     ports.PermissionMode
+		readOnly bool
+	}{
+		{domain.HarnessOpenCodeV2, "", true},
+		{domain.HarnessOpenCodeV2, ports.PermissionModeDefault, true},
+		{domain.HarnessOpenCodeV2, ports.PermissionModeAuto, false},
+		{domain.HarnessOpenCodeV2, ports.PermissionModeAcceptEdits, false},
+		{domain.HarnessOpenCodeV2, ports.PermissionModeBypassPermissions, false},
+		{domain.HarnessCodex, ports.PermissionModeBypassPermissions, true},
+	} {
+		t.Run(string(tc.harness)+"/"+string(tc.mode), func(t *testing.T) {
+			st := openStore(t)
+			ctx := context.Background()
+			now := time.Now().UTC()
+			if err := st.UpsertReview(ctx, domain.Review{ID: "approval-review", SessionID: testSession, ProjectID: testProject, Harness: domain.ReviewerHarness(tc.harness), CreatedAt: now, UpdatedAt: now}); err != nil {
+				t.Fatal(err)
+			}
+			var started ports.ChatStartConfig
+			svc := chatsvc.New(chatsvc.Options{Store: st, Sessions: st, Drivers: fakeRegistry{driver: fakeDriver{conv: newFakeConversation(), startCfg: &started}}, Log: slog.New(slog.DiscardHandler), NewID: func() string { return "approval-review-conversation" }})
+			owner := domain.ReviewConversationOwner("approval-review")
+			t.Cleanup(func() { _ = svc.StopForOwner(context.Background(), owner) })
+			if _, err := svc.Start(ctx, chatsvc.StartConfig{Owner: owner, SessionID: testSession, ProjectID: testProject, Harness: tc.harness, WorkspacePath: t.TempDir(), Permissions: tc.mode}); err != nil {
+				t.Fatal(err)
+			}
+			if started.ReadOnly != tc.readOnly || started.Permissions != tc.mode {
+				t.Fatalf("launch readonly=%v permissions=%q, want %v/%q", started.ReadOnly, started.Permissions, tc.readOnly, tc.mode)
+			}
+		})
+	}
+}
+
+func TestOpenCodeReviewerRestoreUsesDurableApprovalBeforeReadOnlySelection(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	now := time.Now().UTC()
+	if err := st.UpsertReview(ctx, domain.Review{ID: "review-restore-approvals", SessionID: testSession, ProjectID: testProject, Harness: domain.ReviewerOpenCodeV2, InterfaceMode: domain.ReviewerInterfaceChat, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := st.CreateReviewConversation(ctx, "review-restore-conversation", "review-restore-approvals", testProject, testSession, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetConversationSettings(ctx, conversation.ID, domain.ConversationSettings{ApprovalMode: ports.PermissionModeBypassPermissions}, now); err != nil {
+		t.Fatal(err)
+	}
+	var resumed ports.ChatResumeConfig
+	provider := newFakeConversation()
+	provider.providerConversationID = "review-native"
+	svc := chatsvc.New(chatsvc.Options{Store: st, Sessions: st, Drivers: fakeRegistry{driver: fakeDriver{conv: provider, resumeCfg: &resumed}}, Log: slog.New(slog.DiscardHandler), NewID: func() string { return "review-restore-conversation" }})
+	owner := domain.ReviewConversationOwner("review-restore-approvals")
+	t.Cleanup(func() { _ = svc.StopForOwner(context.Background(), owner) })
+	if _, err := svc.Start(ctx, chatsvc.StartConfig{Owner: owner, SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessOpenCodeV2, WorkspacePath: t.TempDir(), ProviderConversationID: "review-native"}); err != nil {
+		t.Fatal(err)
+	}
+	if resumed.ReadOnly || resumed.Permissions != ports.PermissionModeBypassPermissions {
+		t.Fatalf("restored approvals=%q readOnly=%v", resumed.Permissions, resumed.ReadOnly)
+	}
+}
+
 func TestPendingProviderHandoffFreshStartUsesReservedProviderScope(t *testing.T) {
 	st := openStore(t)
 	now := time.Date(2026, 8, 21, 10, 0, 0, 0, time.UTC)

@@ -41,7 +41,7 @@ func (c *recordingReviewChatStop) InterruptReviewChat(_ context.Context, reviewI
 }
 
 func TestCancelReviewerChatInterruptsWithoutStoppingItsController(t *testing.T) {
-	for _, harness := range []domain.ReviewerHarness{domain.ReviewerCodex, domain.ReviewerClaudeCode} {
+	for _, harness := range []domain.ReviewerHarness{domain.ReviewerCodex, domain.ReviewerClaudeCode, domain.ReviewerOpenCodeV2} {
 		t.Run(string(harness), func(t *testing.T) {
 			chat := &recordingReviewChatStop{}
 			launcher := NewLauncher(fakeReviewerResolver{}, &fakeRuntime{}, t.TempDir(), WithReviewerChat(chat))

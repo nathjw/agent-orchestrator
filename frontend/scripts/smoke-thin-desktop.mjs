@@ -20,6 +20,7 @@ const { _electron, expect } = require("@playwright/test");
 const { WebSocketServer } = require("ws");
 const terminalInputs = [];
 let terminalOpened = false;
+let showReviewerFixture = false;
 const requests = [];
 let notifications = [];
 const notificationStreams = new Set();
@@ -179,7 +180,8 @@ const server = createServer(async (req, res) => {
 		displayName: "Smoke agent",
 		createdAt: "2026-11-21T00:00:00Z",
 		updatedAt: "2026-11-21T00:00:00Z",
-		prs: [],
+		prs: showReviewerFixture ? [{ url: "https://github.com/fixture/repo/pull/1", htmlUrl: "https://github.com/fixture/repo/pull/1", number: 1, title: "Fixture change", state: "open", headSha: "fixture-sha", baseBranch: "main", checks: [] }] : [],
+		...(showReviewerFixture ? { reviewerHarness: "opencode-v2" } : {}),
 		activity: { state: "idle" },
 	};
 	if (path === "/api/v1/sessions")
@@ -188,7 +190,7 @@ const server = createServer(async (req, res) => {
 				smokeSession,
 				{ ...smokeSession, id: "smoke-orchestrator", kind: "orchestrator", displayName: "default-1" },
 				{ ...smokeSession, id: "smoke-pinned", isPinned: true, pinnedAt: "2026-11-22T00:00:00Z", displayName: "Smoke pinned" },
-				{ ...smokeSession, id: "smoke-completed", status: "mergeable", kanbanColumn: "ready", displayName: "Smoke completed" },
+				{ ...smokeSession, id: "smoke-completed", status: "mergeable", kanbanColumn: "ready", displayName: "Smoke ready" },
 				{ ...smokeSession, id: "smoke-merged", status: "merged", kanbanColumn: "ready", displayName: "Smoke merged" },
 				{
 					...smokeSession,
@@ -197,7 +199,7 @@ const server = createServer(async (req, res) => {
 					terminalHandleId: "smoke-pty",
 					displayName: "Smoke terminal",
 				},
-			].map((session) => ({ ...session, isTerminated: archivedSessionIds.has(session.id) })),
+			].map((session) => ({ ...session, prs: session.id === "smoke-session" ? session.prs : [], isTerminated: archivedSessionIds.has(session.id) })),
 		});
 	if (path === "/api/v1/sessions/smoke-terminal")
 		return send({
@@ -210,6 +212,14 @@ const server = createServer(async (req, res) => {
 			},
 		});
 	if (path === "/api/v1/sessions/smoke-session") return send({ session: smokeSession });
+	if (path === "/api/v1/sessions/smoke-session/reviews") return send({ reviewerHandleId: "", reviewerHarness: "opencode-v2", reviews: [], runs: [], ...(showReviewerFixture ? { reviewerSurface: { mode: "chat", reviewId: "smoke-review", harness: "opencode-v2" }, activeReviewers: [{ mode: "chat", reviewId: "smoke-review", harness: "opencode-v2" }] } : { activeReviewers: [] }) });
+	if (path === "/api/v1/reviews/smoke-review/conversation") return send({
+		sessionId: "smoke-session", harness: "opencode-v2", mode: "chat", controller: "ready", latestSequence: 2,
+		activeBranchId: "root", turns: [], messages: [
+			{ id: "review-prompt", role: "user", origin: "human", text: "Review the fixture", sequence: 1 },
+			{ id: "review-answer", role: "assistant", text: "OpenCode reviewer Chat is connected.", sequence: 2 },
+		], activities: [], settings: { model: "fixture-model", approvalMode: "bypass-permissions", reasoningEffort: "low" },
+	});
 	if (path.endsWith("/conversation"))
 		return send({
 			conversationId: "smoke-conversation",
@@ -389,7 +399,6 @@ try {
 	const projectRows = await page.getByRole("complementary").getByRole("button").allTextContents();
 	assert.ok(projectRows.indexOf("Orchestrator") < projectRows.indexOf("Smoke pinned"));
 	assert.ok(projectRows.indexOf("Smoke pinned") < projectRows.indexOf("Smoke agent"));
-	await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke completed", exact: true })).toHaveCount(0);
 	await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke ready", exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Completed (1)", exact: true }).click();
 	await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke merged", exact: true })).toBeVisible();
@@ -626,6 +635,15 @@ try {
 	await page.screenshot({ path: join(evidence, "chat-agent-switch-error.png") });
 	await switchAlert.getByRole("button", { name: /dismiss/i }).click();
 	await page.screenshot({ path: join(evidence, "session.png") });
+	showReviewerFixture = true;
+	await page.reload();
+	await expect(page.getByRole("tab", { name: "Reviewer", exact: true })).toBeVisible({ timeout: 30000 });
+	await page.getByRole("tab", { name: "Reviewer", exact: true }).click();
+	await expect(page.getByText("OpenCode reviewer Chat is connected.", { exact: true })).toBeVisible();
+	await page.screenshot({ path: join(evidence, "reviewer-chat.png") });
+	await page.getByRole("combobox", { name: "Message the agent" }).fill("Reviewer-specific follow-up");
+	await page.getByRole("combobox", { name: "Message the agent" }).press("Enter");
+	await expect.poll(() => requests.some(([method, path]) => method === "POST" && path === "/api/v1/reviews/smoke-review/conversation/messages")).toBe(true);
 	await page.getByRole("complementary").getByRole("button", { name: "Smoke terminal", exact: true }).click();
 	await expect.poll(() => terminalOpened, { timeout: 30000 }).toBe(true);
 	const terminalInput = page.locator(".xterm-helper-textarea");
@@ -706,6 +724,7 @@ try {
 			navigation: true,
 			originalBranding: true,
 			remoteNotifications: true,
+			reviewerChat: true,
 			projectSettings: true,
 			projectDefaults: true,
 			sessionDefaults: true,

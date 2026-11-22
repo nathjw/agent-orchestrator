@@ -112,6 +112,7 @@ type ReviewerChatStart struct {
 	Harness                domain.AgentHarness
 	Model                  string
 	Effort                 string
+	Permissions            ports.PermissionMode
 	DataDir                string
 	WorkspacePath          string
 	Env                    map[string]string
@@ -498,6 +499,8 @@ func (l *agentLauncher) startReviewerChat(ctx context.Context, spec LaunchSpec, 
 		prompt = ""
 	}
 	start := ReviewerChatStart{BatchID: spec.BatchID, ReviewID: spec.ReviewSessionID, WorkerID: spec.WorkerID, ProjectID: spec.ProjectID, Harness: profile.ReviewChatHarness(), Model: spec.AgentConfig.Model, Effort: spec.AgentConfig.Effort, DataDir: l.dataDir, WorkspacePath: spec.WorkspacePath, Env: l.runtimeEnv(ctx, spec, nil, nil), Prompt: prompt, SystemPrompt: string(systemPrompt), ProviderConversationID: providerID}
+	start.Permissions = spec.AgentConfig.Permissions
+	start.Env["AO_REVIEW_TASK_PROMPT_ROOT"] = inv.TaskPromptRoot
 	if restore {
 		providerID, err = l.chat.RestoreReviewChat(ctx, start)
 	} else {

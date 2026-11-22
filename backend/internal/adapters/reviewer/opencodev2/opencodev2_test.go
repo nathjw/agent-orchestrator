@@ -182,6 +182,55 @@ func TestReviewRestoreCommandReappliesReadOnlyPolicy(t *testing.T) {
 	}
 }
 
+func TestReviewerExplicitApprovalModesApplyOnLaunchAndRestore(t *testing.T) {
+	for _, mode := range []ports.PermissionMode{ports.PermissionModeDefault, ports.PermissionModeAuto, ports.PermissionModeAcceptEdits, ports.PermissionModeBypassPermissions} {
+		t.Run(string(mode), func(t *testing.T) {
+			fakeOpenCode(t, "2.0.0")
+			inv := ports.ReviewInvocation{ReviewerID: "review-approvals", SystemPrompt: "Review this change.", Config: domain.AgentConfig{Permissions: mode}}
+			reviewer := opencodev2.New()
+			var _ ports.ReviewerChatProfile = reviewer
+			if reviewer.ReviewChatHarness() != domain.HarnessOpenCodeV2 {
+				t.Fatal("incorrect Chat harness")
+			}
+			for _, restore := range []bool{false, true} {
+				var spec ports.ReviewCommandSpec
+				var err error
+				if restore {
+					inv.AgentSessionID = "ses_approvals"
+					spec, _, err = reviewer.ReviewRestoreCommand(context.Background(), inv)
+				} else {
+					spec, err = reviewer.ReviewCommand(context.Background(), inv)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				var cfg struct {
+					DefaultAgent string `json:"default_agent"`
+					Agents       map[string]struct {
+						Permissions []permissionRule `json:"permissions"`
+					} `json:"agents"`
+				}
+				if err := json.Unmarshal([]byte(inlineConfig(t, spec)), &cfg); err != nil {
+					t.Fatal(err)
+				}
+				rules := cfg.Agents[cfg.DefaultAgent].Permissions
+				if mode == ports.PermissionModeDefault && permissionEffect(rules, "shell", "rm file") != "deny" {
+					t.Fatal("default reviewer lost restrictions")
+				}
+				if mode == ports.PermissionModeBypassPermissions && (permissionEffect(rules, "shell", "arbitrary command") != "allow" || !slicesContain(spec.Argv, "--dangerously-skip-permissions")) {
+					t.Fatal("bypass was not honored")
+				}
+				if mode == ports.PermissionModeAcceptEdits && permissionEffect(rules, "edit", "file") != "allow" {
+					t.Fatal("accept edits was not honored")
+				}
+				if mode == ports.PermissionModeAuto && (!slicesContain(spec.Argv, "--auto") || permissionEffect(rules, "shell", "arbitrary command") == "deny") {
+					t.Fatal("auto was replaced by the reviewer restriction")
+				}
+			}
+		})
+	}
+}
+
 func TestWrongMajorRejectedBeforeLaunchOrRestore(t *testing.T) {
 	_, logPath := fakeOpenCode(t, "1.18.33")
 	reviewer := opencodev2.New()
