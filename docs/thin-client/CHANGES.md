@@ -799,3 +799,27 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 - Only private shell routing and its native smoke check change for the desktop;
   no IPC, local execution, Cloud or daemon authority is added. Deployment and
   exact validation records are in DAEMON.md and VALIDATION.md.
+
+## Native OpenCode 2 / DSH forks and interface handoff
+
+- Plan: `738c15554f`; implementing commit: `34297dc355`.
+- [Provider contracts, experiments, limits and merge seams](FORK-HANDOFF.md)
+  describe the implementation. OpenCode 2 now uses native export/import with
+  explicit destination cwd instead of ACP's source-cwd-bound fork. DSH uses
+  its installed persistence/fork APIs and supplies settled native replay.
+- Both providers share an optional native workspace copier with Terminal fork
+  planning; source conversations stay intact and children have independent
+  IDs. Terminal copies require launch-stamped identity and settled native
+  history. The old Claude/other harness paths remain.
+- DSH Terminals use an AO-owned interactive ACP bridge because its shipped
+  headless profile is one-shot. Exact model/effort selection, permission
+  decisions, cancellation, readiness and native identity remain on ASB.
+- OpenCode hooks carry major-version identity and native admitted-prompt facts;
+  duplicate idle/completion events do not fabricate a second completed turn.
+  Shared ACP native replay preserves the concrete lifecycle/dispatch contracts
+  and uses the same item scope as live messages. Strict daemon handoff/history
+  checks are retained.
+- Real isolated ASB full-API tests pass Chat forks and real-prompt Chat →
+  Terminal → Chat for both providers, plus DSH Terminal-origin forks. Final
+  idle OpenCode Terminal-fork acknowledgement/restart checks and rollout are
+  still in progress at this commit. No desktop/API/migration change is needed.
