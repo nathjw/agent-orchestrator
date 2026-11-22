@@ -383,6 +383,13 @@ type AgentInterfaceHandoffHistoryProbe interface {
 	) (bool, error)
 }
 
+// AgentInterfaceHandoffIdentityProbe can prove the selected Terminal identity
+// from native UI state owned by this exact runtime launch. A saved restore hint
+// is insufficient; the provider must have acknowledged the selection itself.
+type AgentInterfaceHandoffIdentityProbe interface {
+	NativeConversationLoaded(ctx context.Context, session SessionRef, nativeConversationID, runtimeLaunchID string) (bool, error)
+}
+
 // AgentInterfaceHandoffStorageBridge is an OPTIONAL capability for adapters
 // whose native conversation files live in interface-specific storage roots.
 // Session Manager calls it only after the source controller is stopped.
@@ -787,6 +794,7 @@ type ActiveTurnSteerer interface {
 // MetadataKeyAgentSessionID and MetadataKeyNativeTranscriptPath bridge typed session metadata onto SessionRef without adapters hard-coding domain JSON vocabulary.
 const (
 	MetadataKeyAgentSessionID       = "agentSessionId"
+	MetadataKeyRuntimeLaunchID      = "runtimeLaunchId"
 	MetadataKeyNativeTranscriptPath = "nativeTranscriptPath"
 )
 

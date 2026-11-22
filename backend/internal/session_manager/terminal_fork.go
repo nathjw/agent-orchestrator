@@ -50,6 +50,19 @@ func (m *Manager) TerminalForkSource(ctx context.Context, rec domain.SessionReco
 		return sessionfork.Source{Refusal: sessionfork.CodeAgentUnsupported}, nil
 	}
 	nativeID := strings.TrimSpace(rec.Metadata.AgentSessionID)
+	ref := ports.SessionRef{ID: string(rec.ID), WorkspacePath: rec.Metadata.WorkspacePath, DataDir: m.dataDir, Metadata: map[string]string{ports.MetadataKeyAgentSessionID: nativeID, ports.MetadataKeyRuntimeLaunchID: rec.Metadata.RuntimeLaunchID}}
+	if copiesNative {
+		if handoff, ok := agent.(ports.AgentInterfaceHandoff); ok {
+			resolved, verified, err := handoff.NativeConversationID(ctx, ref, domain.SessionModeTUI, "")
+			if err != nil {
+				return sessionfork.Source{}, err
+			}
+			if !verified {
+				return sessionfork.Source{Refusal: sessionfork.CodeNativeMissing}, nil
+			}
+			nativeID = resolved
+		}
+	}
 	if nativeID == "" && rec.Harness == domain.HarnessClaudeCode {
 		// Claude terminals pin a session id derived from the AO id at launch.
 		nativeID = agentruntime.ClaudeSessionID(string(rec.ID))
@@ -60,7 +73,17 @@ func (m *Manager) TerminalForkSource(ctx context.Context, rec domain.SessionReco
 	if copiesNative && (rec.Metadata.RuntimeLaunchID == "" || rec.Metadata.AgentSessionIDLaunchID != rec.Metadata.RuntimeLaunchID) {
 		// A saved restore hint alone does not prove the visible terminal loaded
 		// that conversation. Require the current launch's native identity hook.
-		return sessionfork.Source{Refusal: sessionfork.CodeNativeMissing}, nil
+		proven := false
+		if probe, ok := agent.(ports.AgentInterfaceHandoffIdentityProbe); ok && rec.Metadata.RuntimeLaunchID != "" {
+			var err error
+			proven, err = probe.NativeConversationLoaded(ctx, ref, nativeID, rec.Metadata.RuntimeLaunchID)
+			if err != nil {
+				return sessionfork.Source{}, err
+			}
+		}
+		if !proven {
+			return sessionfork.Source{Refusal: sessionfork.CodeNativeMissing}, nil
+		}
 	}
 	source := rec
 	// The fork's files are captured when it is planned, but the agent copies

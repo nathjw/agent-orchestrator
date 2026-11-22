@@ -42,6 +42,9 @@ func (p *Plugin) NativeConversationID(ctx context.Context, ref ports.SessionRef,
 		id, err := opencodeidentity.Decode(domain.HarnessOpenCodeV2, providerID)
 		return providerID, nativeSessionID.MatchString(id), err
 	}
+	if selected, managed, err := nativeUIIdentity(ref, ref.Metadata[ports.MetadataKeyRuntimeLaunchID]); managed || err != nil {
+		return opencodeidentity.Encode(domain.HarnessOpenCodeV2, selected), selected != "", err
+	}
 	id := ref.Metadata[ports.MetadataKeyAgentSessionID]
 	if strings.HasPrefix(id, "ao-harness:") {
 		raw, err := opencodeidentity.Decode(domain.HarnessOpenCodeV2, id)
@@ -100,11 +103,16 @@ func (p *Plugin) ForkNativeSession(ctx context.Context, id, sourceWorkspace, cut
 	}
 	if cut == "" {
 		messages := doc["messages"].([]any)
-		var last map[string]any
-		if len(messages) > 0 {
-			last, _ = messages[len(messages)-1].(map[string]any)
+		settled := false
+		for i := len(messages) - 1; i >= 0; i-- {
+			last, _ := messages[i].(map[string]any)
+			if last["type"] == "model-switched" || last["type"] == "agent-switched" {
+				continue
+			}
+			settled = last["type"] == "idle"
+			break
 		}
-		if last["type"] != "idle" {
+		if !settled {
 			return "", errors.New("opencode-v2: source native turn is not settled")
 		}
 	}
@@ -182,7 +190,15 @@ func relocateExport(doc map[string]any, source, child, cwd, cut string) error {
 		if found < 0 {
 			return errors.New("opencode-v2: selected reply is absent from native history")
 		}
-		messages = messages[:found+1]
+		end := found + 1
+		// Retain the native settlement for the selected reply when present.
+		// A child opened in Terminal must remain forkable before another prompt.
+		if end < len(messages) {
+			if next, ok := messages[end].(map[string]any); ok && next["type"] == "idle" {
+				end++
+			}
+		}
+		messages = messages[:end]
 	}
 	ids := map[string]string{source: child}
 	for _, raw := range messages {

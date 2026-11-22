@@ -206,3 +206,47 @@ func TestRelocateNativeExportHonorsCutAndReferences(t *testing.T) {
 		t.Fatal(doc)
 	}
 }
+
+func TestNativeCurrentForkAllowsSettingsAfterIdleButRejectsPendingUser(t *testing.T) {
+	p, target, src, parent := nativeFixture(t)
+	var doc map[string]any
+	if err := json.Unmarshal(parent, &doc); err != nil {
+		t.Fatal(err)
+	}
+	messages := doc["messages"].([]any)
+	messages = append(messages, map[string]any{"id": "msg_dfc367de7ffeDDDDDDDDDDDDDD", "type": "model-switched"})
+	doc["messages"] = messages
+	write := func() {
+		t.Helper()
+		data, _ := json.Marshal(doc)
+		if err := os.WriteFile(filepath.Join(target.Env["AO_NATIVE_FIXTURE"], "store", fixtureParent+".json"), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write()
+	if _, err := p.ForkNativeSession(context.Background(), fixtureParent, src, "", target); err != nil {
+		t.Fatal("idle settings prevented fork", err)
+	}
+	doc["messages"] = append(messages, map[string]any{"id": "msg_dfc367de7ffeEEEEEEEEEEEEEE", "type": "user", "text": "still running"})
+	write()
+	target.SessionID = "another-child"
+	if _, err := p.ForkNativeSession(context.Background(), fixtureParent, src, "", target); err == nil {
+		t.Fatal("copied an unsettled native turn")
+	}
+}
+
+func TestNativeReplyCutRetainsSettlementAndExcludesFutureUser(t *testing.T) {
+	cut := "msg_dfc367de7ffeBBBBBBBBBBBBBB"
+	doc := map[string]any{"info": map[string]any{"id": fixtureParent}, "messages": []any{
+		map[string]any{"id": cut, "type": "assistant"},
+		map[string]any{"id": "msg_dfc367de7ffeCCCCCCCCCCCCCC", "type": "idle"},
+		map[string]any{"id": "msg_dfc367de7ffeDDDDDDDDDDDDDD", "type": "user", "text": "future"},
+	}}
+	if err := relocateExport(doc, fixtureParent, "ses_dfc367de7ffeCCCCCCCCCCCCCC", "/fork", cut); err != nil {
+		t.Fatal(err)
+	}
+	messages := doc["messages"].([]any)
+	if len(messages) != 2 || messages[1].(map[string]any)["type"] != "idle" {
+		t.Fatal("lost selected native settlement", messages)
+	}
+}

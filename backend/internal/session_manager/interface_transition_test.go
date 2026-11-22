@@ -3430,3 +3430,45 @@ func TestInterfaceTransitionAgyFailsWhenSourceDatabaseMissing(t *testing.T) {
 		t.Fatalf("status.ReasonCode = %q, want NATIVE_SESSION_MISSING", status.ReasonCode)
 	}
 }
+
+type nativeUIProofAgent struct {
+	transitionAgent
+	loaded bool
+	launch string
+	ref    ports.SessionRef
+	err    error
+}
+
+func (a *nativeUIProofAgent) NativeConversationLoaded(_ context.Context, ref ports.SessionRef, id, launch string) (bool, error) {
+	a.ref = ref
+	a.launch = launch
+	return a.loaded, a.err
+}
+
+func TestInterfaceTransitionRequiresPositiveCurrentLaunchUIProofWhenHookMissing(t *testing.T) {
+	for _, loaded := range []bool{false, true} {
+		t.Run(fmt.Sprint(loaded), func(t *testing.T) {
+			manager, store, _, _, _ := newTransitionManager(t, domain.SessionModeTUI)
+			rec := store.sessions["session-1"]
+			rec.Metadata.AgentSessionIDLaunchID = "previous-generation"
+			store.sessions[rec.ID] = rec
+			agent := &nativeUIProofAgent{loaded: loaded}
+			manager.agents = singleAgent{agent: agent}
+			_, _, err := manager.nativeConversationID(context.Background(), rec)
+			if loaded && err != nil {
+				t.Fatal(err)
+			}
+			if !loaded && !errors.Is(err, ErrNativeConversationUnverified) {
+				t.Fatal("accepted unproven native UI selection", err)
+			}
+			if agent.launch != rec.Metadata.RuntimeLaunchID || agent.ref.DataDir != manager.dataDir || agent.ref.Metadata[ports.MetadataKeyRuntimeLaunchID] != rec.Metadata.RuntimeLaunchID {
+				t.Fatal("probe lost launch/data ownership", agent)
+			}
+			rec.Metadata.RuntimeLaunchID = ""
+			agent.launch = ""
+			if _, _, err := manager.nativeConversationID(context.Background(), rec); !errors.Is(err, ErrNativeConversationUnverified) || agent.launch != "" {
+				t.Fatal("accepted UI state without runtime owner", err)
+			}
+		})
+	}
+}

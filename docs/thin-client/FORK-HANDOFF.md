@@ -71,7 +71,7 @@ Terminal forks also require a settled native idle boundary.
 
 The same copier serves Chat and Terminal through the optional
 `AgentNativeSessionForker` port. Existing Claude/Codex/other native-fork paths
-remain intact. New Terminal workspace copiers require identity reported under
+remain intact. New Terminal workspace copiers require identity proved for
 the current runtime launch, not just a saved restore hint. OpenCode's
 `ao-harness:opencode-v2:` envelope remains the durable Chat/handoff identity;
 only the native CLI sees its decoded value. Major-one stores/commands remain
@@ -81,9 +81,9 @@ OpenCode 2's existing activity plugin now reports an admitted user prompt only
 when a previously observed native inbox entry is **delivered**, never merely
 queued or cancelled. Root callbacks carry the same major-version envelope as
 Chat. One execution produces one Stop; a later idle status reports readiness
-without inventing another completed turn. `session.viewed` acknowledges an idle
-native TUI restore, which emits no new session/execution event. This supplies
-launch-fenced identity without requiring a fabricated prompt. Child/subagent
+without inventing another completed turn. `session.viewed`, when emitted, acknowledges a native TUI selection. Idle
+restores do not reliably emit it in the installed version; the launch-owned
+UI-state proof described below handles that path without a fabricated prompt. Child/subagent
 turns still cannot replace the root identity. Existing daemon checkpoint,
 source-stop, replay/high-water, rollback and ownership gates remain in place.
 
@@ -173,3 +173,44 @@ markers. No user conversation was used as a fork source.
   Keep the strict lifecycle/history/ownership gates. Recheck actual installed
   provider exports, persistence APIs, native-ID envelopes and event ordering
   when upstream changes any of these seams.
+
+## Idle native TUI acknowledgement follow-up
+
+OpenCode `2.1.4` does not reliably emit any session/plugin event when opening an
+already idle imported conversation. An authenticated native server event-stream
+probe confirmed the absence; manufacturing a prompt or treating `--session` as
+proof would hide a failed resume. The native TUI does, however, commit its
+selected session tab while running, even before another prompt.
+
+On POSIX AO launches its unchanged native TUI with a fresh `XDG_STATE_HOME`
+under `AO_DATA_DIR/agent-runtime/opencode-v2/terminal-state/<session-hash>/<launch>`.
+A fixed argv-preserving launcher expands only the daemon-owned launch id and
+then execs the existing native command. This also prevents native recent tabs,
+prompt history and model/effort preferences from bleeding between AO tasks or
+launches. Native conversation/configuration/authentication stores stay shared
+through the existing isolated major-two data home and user profile.
+
+The optional `AgentInterfaceHandoffIdentityProbe` accepts the native tab record
+only from this exact runtime launch, for one valid session in the expected
+workspace. Old launch directories, incomplete/oversized state, other workspaces,
+global tabs or multiple native tabs cannot certify a handoff. Close extra native
+TUI tabs before switching/forking. Session Manager still requires a current hook
+receipt or this positive provider acknowledgement, then verifies durable native
+history and stops the source before activating its successor. Terminal forks
+use the same identity boundary. No database field/API/desktop authority was
+added. Windows retains the native hook path; POSIX UI-state acknowledgement is
+tested on Linux ASB.
+
+Full API checks now pass native Terminal-origin forks for **both** providers,
+including immediate entry to Chat without an extra child prompt. Both providers
+also pass repeated idle Chat → Terminal → Chat cycles after a real Terminal
+turn, with strict policy and context recall. DSH's opt-in native persistence test
+also proves retry identity, cut/directory refusal and unchanged source history
+using the installed SDK. These are native provider/daemon checks, not mocked
+renderer assertions.
+
+Test isolation correction: early native TUI probes isolated their conversation
+store but used OpenCode's separate global UI-state directory, adding disposable
+recent-tab/prompt entries. Later probes isolate UI state/cache too, and the
+production launcher now isolates UI state per launch. User AO sessions and
+conversation stores were never used as experimental sources.

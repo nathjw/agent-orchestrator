@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -85,7 +86,11 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	if err != nil {
 		return nil, false, err
 	}
-	cmd, err := command(ctx, binary, ports.LaunchConfig{Config: cfg.Config, SessionID: cfg.Session.ID, Permissions: cfg.Permissions, Prompt: cfg.Prompt, SystemPrompt: cfg.SystemPrompt, SystemPromptFile: cfg.SystemPromptFile}, nativeID)
+	dataDir := cfg.DataDir
+	if dataDir == "" {
+		dataDir = cfg.Session.DataDir
+	}
+	cmd, err := command(ctx, binary, ports.LaunchConfig{Config: cfg.Config, SessionID: cfg.Session.ID, DataDir: dataDir, Permissions: cfg.Permissions, Prompt: cfg.Prompt, SystemPrompt: cfg.SystemPrompt, SystemPromptFile: cfg.SystemPromptFile}, nativeID)
 	return cmd, err == nil, err
 }
 
@@ -93,6 +98,9 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 // default_agent in the highest-precedence inline config. --prompt=<value>
 // keeps even leading-dash prompts a single string value in the Effect CLI.
 func command(ctx context.Context, binary string, cfg ports.LaunchConfig, nativeID string) ([]string, error) {
+	if cfg.DataDir != "" && !filepath.IsAbs(cfg.DataDir) {
+		return nil, fmt.Errorf("opencode-v2: AO data directory must be absolute")
+	}
 	prompt := cfg.SystemPrompt
 	if prompt == "" && cfg.SystemPromptFile != "" {
 		data, err := os.ReadFile(cfg.SystemPromptFile)
@@ -144,7 +152,7 @@ func command(ctx context.Context, binary string, cfg ports.LaunchConfig, nativeI
 	if cfg.Prompt != "" {
 		cmd = append(cmd, "--prompt="+cfg.Prompt)
 	}
-	return cmd, nil
+	return withTerminalState(cmd, cfg), nil
 }
 
 type permissionRule struct {

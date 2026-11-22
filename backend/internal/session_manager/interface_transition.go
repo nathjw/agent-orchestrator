@@ -880,8 +880,8 @@ func (m *Manager) nativeConversationID(
 	}
 	mode := domain.NormalizeSessionMode(rec.Mode)
 	ref := ports.SessionRef{
-		ID: string(rec.ID), WorkspacePath: rec.Metadata.WorkspacePath,
-		Metadata: map[string]string{ports.MetadataKeyAgentSessionID: rec.Metadata.AgentSessionID},
+		ID: string(rec.ID), WorkspacePath: rec.Metadata.WorkspacePath, DataDir: m.dataDir,
+		Metadata: map[string]string{ports.MetadataKeyAgentSessionID: rec.Metadata.AgentSessionID, ports.MetadataKeyRuntimeLaunchID: rec.Metadata.RuntimeLaunchID},
 	}
 	id, ok, err := handoff.NativeConversationID(ctx, ref, mode, rec.Metadata.ProviderConversationID)
 	if err != nil {
@@ -897,13 +897,23 @@ func (m *Manager) nativeConversationID(
 	// AgentSessionID is also the resume hint used to launch a TUI, so it can
 	// legitimately outlive the runtime generation that originally reported it.
 	// That makes it insufficient as handoff proof by itself: a failed resume may
-	// leave a fresh visible TUI beside the old durable id. Only a native-id hook
-	// accepted under this exact launch generation proves the two still match.
+	// leave a fresh visible TUI beside the old durable id. Require either an
+	// accepted native-id hook or provider UI acknowledgement owned by this exact
+	// launch. Global preferences or an earlier launch's UI state are insufficient.
 	if mode == domain.SessionModeTUI {
 		launchID := strings.TrimSpace(rec.Metadata.RuntimeLaunchID)
 		identityLaunchID := strings.TrimSpace(rec.Metadata.AgentSessionIDLaunchID)
 		if launchID == "" || identityLaunchID != launchID {
-			return "", handoff, fmt.Errorf("%w for %s", ErrNativeConversationUnverified, rec.Harness)
+			proven := false
+			if probe, ok := agent.(ports.AgentInterfaceHandoffIdentityProbe); ok && launchID != "" {
+				proven, err = probe.NativeConversationLoaded(ctx, ref, id, launchID)
+				if err != nil {
+					return "", handoff, err
+				}
+			}
+			if !proven {
+				return "", handoff, fmt.Errorf("%w for %s", ErrNativeConversationUnverified, rec.Harness)
+			}
 		}
 	}
 	return id, handoff, nil
