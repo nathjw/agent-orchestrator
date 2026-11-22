@@ -22,7 +22,7 @@ import {
 import { NewTaskDialog } from "../../renderer/components/NewTaskDialog";
 import type { ProjectSettingsSaveState } from "../../renderer/components/ProjectSettingsForm";
 import { openRemoteOrchestrator } from "../../renderer/lib/remote-orchestrator";
-import { LocalHarnessContent } from "../../renderer/components/settings/harness/LocalHarnessContent";
+import { RemoteHarnesses } from "./Harnesses";
 import { Button } from "../../renderer/components/ui/button";
 import { CenterPanelShell } from "../../renderer/components/CenterPanelShell";
 import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
@@ -341,8 +341,14 @@ export function ThinShell() {
 							) : visiblePanel === "harnesses" ? (
 								<div className="p-6">
 									<h1 className="mb-4 text-xl font-semibold">Harnesses on {host?.label ?? "a remote host"}</h1>
-									{host?.status === "connected" ? (
-										<LocalHarnessContent key={hostId} hostId={hostId} search="" />
+									{hostId && host?.status === "connected" ? (
+										<RemoteHarnesses
+											key={hostId}
+											hostId={hostId}
+											focusAgentId={settings?.scope === "global" ? settings.focusAgentId : undefined}
+											startLogin={settings?.scope === "global" ? settings.startLogin : undefined}
+											showDiagnostics={settings?.scope === "global" ? settings.showDiagnostics : undefined}
+										/>
 									) : (
 										<p>Connect to a host first.</p>
 									)}

@@ -43,6 +43,16 @@ const readiness = {
 			authentication: { state: "authorized", freshness: "fresh" },
 			usageCount: 0,
 		},
+		{
+			id: "aider", label: "Aider", effectiveReadiness: "not_ready",
+			installation: { state: "not_installed", freshness: "fresh" },
+			authentication: { state: "unknown", freshness: "fresh" }, usageCount: 0,
+		},
+		{
+			id: "unreal-agent", label: "Unreal Agent", effectiveReadiness: "not_ready",
+			installation: { state: "installed", freshness: "fresh" },
+			authentication: { state: "unauthorized", freshness: "fresh" }, usageCount: 0,
+		},
 	],
 };
 const readBody = async (req) => {
@@ -71,6 +81,11 @@ const server = createServer(async (req, res) => {
 			projects: [{ id: "smoke-project", name: "Smoke project", kind: "single_repo", path: "/asb/smoke-project" }],
 		});
 	if (path === "/api/v1/agents/readiness" || path === "/api/v1/agents/readiness/ensure") return send(readiness);
+	if (path === "/api/v1/agents/installers") return send({ agents: [] });
+	if (path === "/api/v1/agents/install-jobs") return send({ jobs: [] });
+	if (path === "/api/v1/agents/auth-plans") return send({ plans: [
+		{ agentId: "unreal-agent", action: "setup", launchMode: "documentation", available: true },
+	] });
 	if (/^\/api\/v1\/agents\/[^/]+\/models/.test(path))
 		return send({
 			agentId: "codex",
@@ -377,6 +392,25 @@ try {
 	await terminalInput.pressSequentially("remote-only-input");
 	await expect.poll(() => terminalInputs.join("")).toContain("remote-only-input");
 	await page.screenshot({ path: join(evidence, "terminal.png") });
+	await page.getByRole("button", { name: "Harnesses", exact: true }).click();
+	const allHarnesses = page.getByRole("checkbox", { name: "Show all harnesses", exact: true });
+	await expect(allHarnesses).not.toBeChecked();
+	await expect(page.locator('button[data-agent="codex"]')).toBeVisible();
+	await expect(page.locator('button[data-agent="aider"]')).toHaveCount(0);
+	await expect(page.locator('button[data-agent="unreal-agent"]')).toHaveCount(0);
+	await page.screenshot({ path: join(evidence, "harnesses-installed.png") });
+	await allHarnesses.check();
+	await expect(page.locator('button[data-agent="aider"]')).toBeVisible();
+	const unreal = page.locator('button[data-agent="unreal-agent"]');
+	await expect(unreal).toHaveAccessibleDescription("Built into host");
+	await unreal.scrollIntoViewIfNeeded();
+	await expect(unreal.locator(".bg-error")).toHaveCount(0);
+	await page.screenshot({ path: join(evidence, "harnesses-all.png") });
+	await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+	await page.getByRole("button", { name: "Harnesses", exact: true }).click();
+	await expect(allHarnesses).toBeChecked();
+	await allHarnesses.uncheck();
+	await expect(page.locator('button[data-agent="unreal-agent"]')).toHaveCount(0);
 	await page.getByRole("button", { name: "Appearance", exact: true }).click();
 	await page.getByRole("button", { name: "dark", exact: true }).click();
 	await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
@@ -403,6 +437,7 @@ try {
 			originalBranding: true,
 			projectSettings: true,
 			projectDefaults: true,
+			harnessVisibility: true,
 			terminalDefaults: true,
 			state,
 			evidence,

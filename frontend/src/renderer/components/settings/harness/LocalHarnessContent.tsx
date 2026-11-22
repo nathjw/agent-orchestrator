@@ -13,6 +13,7 @@ import {
 	ensureAgentReadiness,
 	useAgentReadinessQuery,
 	type AgentReadiness,
+	type AgentReadinessSnapshot,
 } from "../../../hooks/useAgentReadinessQuery";
 import {
 	advisoryInUse,
@@ -94,7 +95,7 @@ const INSTALL_STATE_RANK = {
 	not_installed: 2,
 } as const;
 
-export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChange, startLogin = false, showDiagnostics }: { focusAgentId?: string; hostId?: string; search: string; startLogin?: boolean; showDiagnostics?: HarnessDiagnosticsRequest; onDetailChange?: (open: boolean) => void }) {
+export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChange, startLogin = false, showDiagnostics, filterAgent, quietAgents }: { focusAgentId?: string; hostId?: string; search: string; startLogin?: boolean; showDiagnostics?: HarnessDiagnosticsRequest; onDetailChange?: (open: boolean) => void; filterAgent?: (agentId: AgentId, readiness?: AgentReadinessSnapshot) => boolean; quietAgents?: Partial<Record<AgentId, string>> }) {
 	const { i18n, t } = useTranslation();
 	const queryClient = useQueryClient();
 	const client = clientForSessionHost(hostId);
@@ -260,8 +261,13 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const normalizedSearch = search.trim().toLowerCase();
 	const targetAgentId = AGENT_OPTIONS.find((agentId) => agentId === focusAgentId) ?? null;
 	const rows = AGENT_OPTIONS
+		// Explicit recovery links and ongoing work stay reachable through a filtered list.
+		.filter((agentId) => agentId === targetAgentId || agentId === selectedAgentId || agentId === authWorkflow?.agentId
+			|| isActiveInstallJob(jobMap.get(agentId)) || !filterAgent || filterAgent(agentId, readinessAgents.get(agentId)))
 		.filter((agentId) => agentId === targetAgentId || agentId === authWorkflow?.agentId || agentLabel(agentId).toLowerCase().includes(normalizedSearch))
 		.sort((left, right) => {
+			const quietOrder = Number(Boolean(quietAgents?.[left])) - Number(Boolean(quietAgents?.[right]));
+			if (quietOrder !== 0) return quietOrder;
 			const leftAgent = readinessAgents.get(left);
 			const rightAgent = readinessAgents.get(right);
 			const authOrder = AUTH_STATE_RANK[leftAgent?.authentication.state ?? "unknown"]
@@ -944,6 +950,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 						: "relative min-h-0 flex-1 harness-list-scrollbar divide-y divide-border overflow-y-auto overscroll-contain rounded-lg border border-border")}>
 						{rows.map((agentId) => {
 							const details = describe(agentId);
+							const quietLabel = quietAgents?.[agentId];
 							const cloudSide = cloudState(agentId);
 							const localUpdate = details.isInstalled && details.updateAvailable;
 							const cloudUpdate = Boolean(cloudSide?.details?.actionable);
@@ -965,13 +972,14 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 								onClick={() => openDetail(agentId)}
 							>
 								{/* sr-only is absolutely positioned: the list is `relative` so these stay inside its scroll box instead of stretching the app shell. */}
-								<span id={statusId} className="sr-only">{details.statusLabel}</span>
+								<span id={statusId} className="sr-only">{quietLabel ?? details.statusLabel}</span>
 								{/* Not-installed harnesses stay in place but recede. */}
-								<AgentAvatar className={cn("shrink-0", split ? "size-5" : "size-6", !details.isInstalled && "opacity-45 grayscale")} decorative provider={agentId} />
-								<span className={cn("min-w-0 flex-1 truncate text-sm", details.isInstalled || selected ? "text-settings-label" : "text-settings-muted")}>{agentLabel(agentId)}</span>
+								<AgentAvatar className={cn("shrink-0", split ? "size-5" : "size-6", (!details.isInstalled || quietLabel) && "opacity-45 grayscale")} decorative provider={agentId} />
+								<span className={cn("min-w-0 flex-1 truncate text-sm", (details.isInstalled && !quietLabel) || selected ? "text-settings-label" : "text-settings-muted")}>{agentLabel(agentId)}</span>
 								{/* One status slot: progress replaces the update icon while an install, update or login runs. */}
 								{/* AO Cloud's side shares it: one mark per harness, whichever places it covers. */}
-								{details.busy || cloudSide?.pending ? <span role="status" className="flex size-4 shrink-0 items-center justify-center"><LoaderCircle className="size-4 animate-spin text-settings-muted" aria-hidden="true" /><span className="sr-only">{details.busy ? details.progressLabel : t("settings.harness.updating")}</span></span>
+								{quietLabel ? <span className="shrink-0 text-xs text-settings-muted">{quietLabel}</span>
+									: details.busy || cloudSide?.pending ? <span role="status" className="flex size-4 shrink-0 items-center justify-center"><LoaderCircle className="size-4 animate-spin text-settings-muted" aria-hidden="true" /><span className="sr-only">{details.busy ? details.progressLabel : t("settings.harness.updating")}</span></span>
 									: details.authBusy ? <LoaderCircle className="size-4 shrink-0 animate-spin text-settings-muted" aria-hidden="true" />
 									: localUpdate || cloudUpdate ? <CircleArrowUp
 										className="size-4 shrink-0 text-settings-muted"
