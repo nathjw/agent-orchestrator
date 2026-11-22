@@ -856,3 +856,25 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   56 baseline sessions, eight projects, host identity and harness defaults.
   See DAEMON.md for hashes/backups. Already-delivered model context is not
   rewritten; new starts and prompt regeneration use the trimmed instructions.
+
+## Windows install, run and ASB daemon scripts
+
+- Implementing commit: `c2c97c9e9a` (`feat: add Windows PowerShell 7 thin-client and ASB daemon scripts`).
+- Adds PowerShell 7.4+ `install-thin-client.ps1`, `run-thin-client.ps1`,
+  `build-asb-daemon.ps1` and `deploy-asb-daemon.ps1` beside the shell scripts,
+  with the same arguments, data-directory isolation and exit behavior. The
+  installer bootstraps a checksum-verified Node 24.22.3 `win-<arch>` zip and
+  pins npm `os`/`cpu` to the host for its own calls. Both thin-client scripts
+  restore the caller's environment. The ASB wrappers prefer `py -3`.
+- `audit-thin.mjs` normalizes asar separators. Before this, Windows listings
+  used backslashes, so the excluded-runtime check passed vacuously and entry
+  reads failed.
+- `asb-daemon.py` writes Linux bundle modes explicitly on Windows: source tar
+  modes for runtime files and umask 077 defaults for created files. A Windows
+  build previously packaged `daemon/ao` and tmux/node binaries as `0666`.
+  It refuses symlinked runtimes on Windows. Metadata and checksum files use LF.
+- Validation: Windows x64 under PowerShell 7.7 with Node absent from PATH
+  passed bootstrap, 83 thin tests, typecheck, packaging, audit and a native
+  launch. A deliberately failing npm step stopped the installer with exit 1. The
+  ASB bundle mode fix was checked with stubbed asb/ssh/go. No real Windows ASB
+  build or deploy has run.
