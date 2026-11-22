@@ -179,10 +179,36 @@ func reviewerPermissions(taskPromptRoot string) []permissionRule {
 	// every rule below matches a single command, never a whole pipeline.
 	for _, resource := range []string{
 		"gh api repos/*",
+		"gh pr view",
+		"gh pr view *",
+		"git diff",
 		"git diff *",
+		"git log",
 		"git log *",
+		"git show",
 		"git show *",
+		"git status",
 		"git status *",
+		"git branch",
+		"git branch -a",
+		"git branch --all",
+		"git branch -r",
+		"git branch --remotes",
+		"git branch -v",
+		"git branch -vv",
+		"git branch -av",
+		"git branch -avv",
+		"git branch --list",
+		"git remote",
+		"git remote -v",
+		"git remote --verbose",
+		"git merge-base *",
+		"git rev-parse *",
+		"ls",
+		"ls *",
+		"grep *",
+		"head",
+		"head *",
 		"ao review submit *",
 	} {
 		rules = append(rules, permissionRule{Action: "shell", Resource: resource, Effect: "allow"})
@@ -217,8 +243,24 @@ func reviewerPermissions(taskPromptRoot string) []permissionRule {
 		"git diff *--output*",
 		"git log *--output*",
 		"git show *--output*",
+		"git diff *--ext-diff*",
+		"git log *--ext-diff*",
+		"git show *--ext-diff*",
+		"git diff *--textconv*",
+		"git log *--textconv*",
+		"git show *--textconv*",
+		"gh pr view *-w*",
+		"gh pr view *-c*w*",
 	} {
 		rules = append(rules, permissionRule{Action: "shell", Resource: resource, Effect: "deny"})
+	}
+	// New inspection commands must not enable redirection, command substitution,
+	// or a compound shell resource. OpenCode checks pipeline nodes individually;
+	// grep/head are useful there without allowing a mutating downstream node.
+	for _, prefix := range []string{"gh pr view", "ls", "grep", "head"} {
+		for _, operator := range []string{">", "<", "|", ";", "&", "`", "$(", "\n", "\r"} {
+			rules = append(rules, permissionRule{Action: "shell", Resource: prefix + " *" + operator + "*", Effect: "deny"})
+		}
 	}
 	for _, resource := range []string{
 		"gh api --method POST repos/*/pulls/*/reviews --input -",

@@ -83,10 +83,27 @@ func TestReviewCommandAppliesFinalReadOnlyAgentPermissions(t *testing.T) {
 	}
 	for _, command := range []string{
 		"gh api repos/o/r/pulls/1",
+		"gh pr view",
+		"gh pr view 3 --json number,title,baseRefName,headRefOid,state,url,body,author,files",
+		"git diff",
 		"git diff HEAD^ HEAD",
+		"git log",
 		"git log --oneline",
+		"git show",
 		"git show HEAD",
+		"git status",
 		"git status --short",
+		"git branch",
+		"git branch -a",
+		"git branch --all",
+		"git branch -avv",
+		"git branch --list",
+		"git remote -v",
+		"git merge-base HEAD origin/main",
+		"git rev-parse HEAD",
+		"ls internal/gateway",
+		`grep -rn "RenderAllowlist" --include=*.go .`,
+		"head -100",
 		"ao review submit --run run-1",
 		"gh api --method POST repos/o/r/pulls/1/reviews --input -",
 		"gh api --method POST repos/o/r/pulls/1/reviews --input - --jq '.id'",
@@ -96,6 +113,21 @@ func TestReviewCommandAppliesFinalReadOnlyAgentPermissions(t *testing.T) {
 	} {
 		if permissionEffect(agent.Permissions, "shell", command) != "allow" {
 			t.Errorf("allowed shell command %q was denied", command)
+		}
+	}
+	for _, command := range []string{
+		"git branch new-branch", "git branch -D main", "git branch --list --delete main",
+		"git branch -a --force main", "git remote add attacker https://example.invalid/repo",
+		"git diff --ext-diff HEAD", "git log --textconv -p", "git show --textconv HEAD:file",
+		"gh pr view 3 --web", "gh pr view -w", "gh pr view 3 -cw", "gh pr view -ccw 3",
+		"gh pr merge 3", "gh pr checkout 3", "ls . > file", "ls $(touch file)",
+		"grep pattern file; touch file", "head -100 file | tee output", "head file > output",
+		"gh pr view 3 --json body > output", "git rev-parse HEAD; touch file",
+		"git merge-base HEAD main && git reset --hard", "grep pattern file\ntouch file",
+		"sed -i s/a/b/ file", "rg --pre sh pattern", "curl -o file https://example.invalid",
+	} {
+		if permissionEffect(agent.Permissions, "shell", command) != "deny" {
+			t.Errorf("mutating or compound command %q was allowed", command)
 		}
 	}
 	for _, command := range []string{"printf '%s' '{}' > README.md", "gh api --method POST repos/o/r/pulls/1/reviews --input - --jq '.id' > f", "gh api --method PUT repos/o/r/pulls/1/merge", "gh api -fbody=x repos/o/r/issues/1/comments", "gh api repos/o/r/issues/1/comments -Fbody=x", "gh api repos/o/r/pulls/1 --method=PUT", "gh api repos/o/r/pulls/1; gh pr merge 1", "gh api graphql", "gh api -XPUT repos/o/r/pulls/1/merge", "gh api repos/o/r/issues/1/comments -f body=x", "printf x | gh api --method PUT repos/o/r/pulls/1/merge --input -", "git diff --output=x.txt HEAD", "git show HEAD > README.md", "gh api repos/o/r/pulls/1 > README.md", "gh api repos/o/r/pulls/1 >README.md", "git diff HEAD >README.md", "git log | tee f", "git show HEAD; rm -rf x", "ao review submit --run r > f", "printf x | ao review submit --reviews - > f", "printf x | gh api --method POST repos/o/r/pulls/1/reviews --input - > f", "git show --output=x HEAD", "git push origin main", "rm -rf /", "gh pr merge 1", "ao session kill worker-1"} {
