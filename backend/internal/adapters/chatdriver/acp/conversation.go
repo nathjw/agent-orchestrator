@@ -198,6 +198,7 @@ type conversation struct {
 	modelConfigOption  bool
 	legacyMode         bool
 	liveState          *persistenthost.ACPState
+	reconnectSettings  *ports.ChatTurnSettings
 	hasDurableTurns    bool
 	detaching          bool
 	terminalEventID    string
@@ -555,8 +556,17 @@ func (c *conversation) ActivateLiveReconnect(ctx context.Context, providerTurnID
 		c.nestedMessages = make(map[string]nestedMessageState)
 		c.tools = make(map[string]*toolState)
 	}
+	reconnectSettings := c.reconnectSettings
+	c.reconnectSettings = nil
 	c.mu.Unlock()
 	c.proc.gate.Open()
+	if !durableBusy && reconnectSettings != nil {
+		// Replayed events now have their durable correlation and the reader can
+		// receive setter responses. Repair only an idle legacy binding.
+		if err := c.applyTurnSettings(ctx, *reconnectSettings); err != nil {
+			return fmt.Errorf("%w: restore idle OpenCode settings: %w", ports.ErrChatRecoveryInconclusive, err)
+		}
+	}
 	return nil
 }
 

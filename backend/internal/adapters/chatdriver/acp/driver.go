@@ -684,6 +684,12 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 			conv.discard()
 			return nil, fmt.Errorf("%w: decode persistent ACP session: %w", ports.ErrChatRecoveryInconclusive, decodeErr)
 		}
+		if len(live.ConfigOptions) > 0 {
+			if err := json.Unmarshal(live.ConfigOptions, &setup.ConfigOptions); err != nil {
+				conv.discard()
+				return nil, fmt.Errorf("%w: decode live ACP config options: %w", ports.ErrChatRecoveryInconclusive, err)
+			}
+		}
 		if d.cfg.ValidateTurnSettings != nil {
 			if err := d.cfg.ValidateTurnSettings(ports.PermissionMode(live.InitialPermissions), ports.ChatTurnSettings{
 				Model: cfg.Model, Effort: cfg.Effort, Approval: cfg.Permissions,
@@ -713,6 +719,12 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		conv.setReportedProviderConversationID(reportedProviderConversationID)
 		conv.initialPermission = ports.PermissionMode(live.InitialPermissions)
 		conv.setSessionPreamble(d.sessionPreamble(launchCfg))
+		if d.cfg.Harness == domain.HarnessOpenCodeV2 && len(live.ConfigOptions) == 0 && !live.ActivePrompt && (cfg.Model != "" || cfg.Effort != "") {
+			// Older detached hosts retain only session/new's default catalog.
+			// Refresh an idle binding from its durable selection. Never change a
+			// running prompt merely to repair its displayed configuration.
+			conv.reconnectSettings = &ports.ChatTurnSettings{Model: cfg.Model, Effort: cfg.Effort, Approval: cfg.Permissions}
+		}
 		return conv, nil
 	}
 	return d.resumeSession(ctx, conv, init, launchCfg, cfg, reportedProviderConversationID)

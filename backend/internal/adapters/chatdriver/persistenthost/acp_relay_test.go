@@ -29,6 +29,30 @@ func TestACPRelayCapturesIndependentForkForReconnect(t *testing.T) {
 	}
 }
 
+func TestACPRelayRetainsLatestConfigOptionsForReconnect(t *testing.T) {
+	relay := newTestACPRelay(t)
+	provider := relayClientFrame(t, relay, []byte(`{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/tmp","mcpServers":[]}}`+"\n"), 1)
+	relayProviderFrame(t, relay, []byte(`{"jsonrpc":"2.0","id":`+frameID(t, provider)+`,"result":{"sessionId":"live","configOptions":[{"id":"model","currentValue":"default"}]}}`+"\n"), 1, true)
+	provider = relayClientFrame(t, relay, []byte(`{"jsonrpc":"2.0","id":2,"method":"session/set_config_option","params":{"sessionId":"live","configId":"model","value":"local"}}`+"\n"), 1)
+	relayProviderFrame(t, relay, []byte(`{"jsonrpc":"2.0","id":`+frameID(t, provider)+`,"result":{"configOptions":[{"id":"model","currentValue":"local"}]}}`+"\n"), 1, true)
+	if got := string(relay.snapshot().ConfigOptions); !strings.Contains(got, `"local"`) {
+		t.Fatalf("retained session/set_config_option result = %s", got)
+	}
+	relayProviderFrame(t, relay, []byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"live","update":{"sessionUpdate":"config_option_update","configOptions":[{"id":"effort","currentValue":"80"}]}}}`+"\n"), 1, true)
+	if got := string(relay.snapshot().ConfigOptions); got != `[{"id":"effort","currentValue":"80"}]` {
+		t.Fatalf("latest authoritative catalog = %s", got)
+	}
+	snapshot := relay.snapshot()
+	snapshot.ConfigOptions[0] = 'X'
+	if relay.snapshot().ConfigOptions[0] != '[' {
+		t.Fatal("snapshot aliases mutable live state")
+	}
+	relayProviderFrame(t, relay, []byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"other","update":{"sessionUpdate":"config_option_update","configOptions":[]}}}`+"\n"), 1, true)
+	if len(relay.snapshot().ConfigOptions) != 0 {
+		t.Fatal("foreign session options leaked into live reconnect")
+	}
+}
+
 func TestACPRelayRetainsAvailableCommandsForReconnect(t *testing.T) {
 	relay := newTestACPRelay(t)
 	provider := relayClientFrame(t, relay, []byte(`{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/tmp","mcpServers":[]}}`+"\n"), 1)

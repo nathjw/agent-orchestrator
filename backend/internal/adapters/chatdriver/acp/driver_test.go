@@ -513,6 +513,76 @@ detachEvents:
 	}
 }
 
+func TestPersistentACPResumeRestoresLatestModelAndEffortWithoutMutatingPrompt(t *testing.T) {
+	initialize, _ := json.Marshal(acpsdk.InitializeResponse{ProtocolVersion: acpsdk.ProtocolVersionNumber})
+	session, _ := json.Marshal(acpsdk.NewSessionResponse{SessionId: "provider-session", ConfigOptions: []acpsdk.SessionConfigOption{selectOption("model", "Model", "default")}})
+	latest, _ := json.Marshal([]acpsdk.SessionConfigOption{selectOption("model", "Model", "local/deepseek"), selectOption("effort", "Effort", "80")})
+	daemon, host := net.Pipe()
+	t.Cleanup(func() { _ = host.Close() })
+	driver := New(Config{Harness: domain.HarnessOpenCodeV2, Launch: func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil }}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
+		return &persistenthost.Transport{Stdin: daemon, Stdout: daemon, Reconnected: true, ACPState: &persistenthost.ACPState{
+			InitializeResult: initialize, SessionResult: session, SessionID: "provider-session", ConfigOptions: latest, ActivePrompt: true,
+		}}, nil
+	}
+	conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{SessionID: "ao-session", DataDir: t.TempDir(), WorkspacePath: t.TempDir(), ProviderConversationID: "provider-session", Model: "local/deepseek", Effort: "80"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conv.Close() })
+	options, err := conv.(ports.ChatConfigOptionController).ListConfigOptions(context.Background())
+	if err != nil || len(options) != 2 || options[0].Current.Select != "local/deepseek" || options[1].Current.Select != "80" {
+		t.Fatalf("reattached options = %#v, %v", options, err)
+	}
+}
+
+func TestPersistentACPResumeRepairsOnlyIdleLegacyOpenCodeSelections(t *testing.T) {
+	for _, active := range []bool{false, true} {
+		t.Run(fmt.Sprintf("active=%v", active), func(t *testing.T) {
+			initialize, _ := json.Marshal(acpsdk.InitializeResponse{ProtocolVersion: acpsdk.ProtocolVersionNumber})
+			session, _ := json.Marshal(acpsdk.NewSessionResponse{SessionId: "provider-session", ConfigOptions: []acpsdk.SessionConfigOption{
+				selectOption("model", "Model", "default", "default", "local/deepseek"), selectOption("effort", "Effort", "low", "low", "80"),
+			}})
+			daemon, host := net.Pipe()
+			t.Cleanup(func() { _ = host.Close() })
+			agent := &fakeAgent{}
+			agent.conn = acpsdk.NewAgentSideConnection(agent, host, host)
+			driver := New(Config{Harness: domain.HarnessOpenCodeV2,
+				Launch: func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+				SessionOptions: func(s ports.ChatTurnSettings) []SessionOption {
+					return []SessionOption{{ID: "model", Value: s.Model}, {ID: "effort", Value: s.Effort}}
+				},
+			}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			driver.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
+				return &persistenthost.Transport{Stdin: daemon, Stdout: daemon, Reconnected: true, ACPState: &persistenthost.ACPState{InitializeResult: initialize, SessionResult: session, SessionID: "provider-session", ActivePrompt: active}}, nil
+			}
+			conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{SessionID: "ao-session", DataDir: t.TempDir(), WorkspacePath: t.TempDir(), ProviderConversationID: "provider-session", Model: "local/deepseek", Effort: "80"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = conv.Close() })
+			providerTurn := ""
+			if active {
+				providerTurn = "running-turn"
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := conv.(ports.ChatLiveReconnectActivator).ActivateLiveReconnect(ctx, providerTurn); err != nil {
+				t.Fatal(err)
+			}
+			agent.mu.Lock()
+			defer agent.mu.Unlock()
+			if active {
+				if agent.setCalls != 0 {
+					t.Fatal("active prompt was mutated on reconnect")
+				}
+			} else if agent.options["model"] != "local/deepseek" || agent.options["effort"] != "80" {
+				t.Fatalf("idle selection was not restored: %v", agent.options)
+			}
+		})
+	}
+}
+
 func TestPersistentACPResumeRestoresAvailableCommands(t *testing.T) {
 	initialize, err := json.Marshal(acpsdk.InitializeResponse{
 		ProtocolVersion: acpsdk.ProtocolVersionNumber,

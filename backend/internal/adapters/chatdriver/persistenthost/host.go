@@ -152,6 +152,9 @@ type ACPState struct {
 	// SessionID. Adapters announce it once, as a notification after session
 	// setup, so a controller that reattaches later would otherwise never see it.
 	AvailableCommands json.RawMessage `json:"availableCommands,omitempty"`
+	// ConfigOptions is the latest complete provider catalog, including selections
+	// changed after session/new. Reconnecting must not resurrect its defaults.
+	ConfigOptions json.RawMessage `json:"configOptions,omitempty"`
 }
 
 // Transport is one authenticated attachment to a persistent provider host.

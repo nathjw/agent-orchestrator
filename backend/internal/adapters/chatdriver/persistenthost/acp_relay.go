@@ -102,6 +102,8 @@ type acpRelay struct {
 	// ACPState.AvailableCommands.
 	availableCommands        json.RawMessage
 	availableCommandsSession string
+	configOptions            json.RawMessage
+	configOptionsSession     string
 	cancelRequested          bool
 	// lastActivityAt stamps the last adapter output, prompt registration, or
 	// client answer to an adapter request, so the stall watchdog can tell a
@@ -152,6 +154,9 @@ func (r *acpRelay) snapshot() *ACPState {
 	if r.availableCommandsSession != "" && r.availableCommandsSession == state.SessionID {
 		state.AvailableCommands = append(json.RawMessage(nil), r.availableCommands...)
 	}
+	if r.configOptionsSession != "" && r.configOptionsSession == state.SessionID {
+		state.ConfigOptions = append(json.RawMessage(nil), r.configOptions...)
+	}
 	return &state
 }
 
@@ -166,15 +171,28 @@ func (r *acpRelay) captureAvailableCommands(method string, params json.RawMessag
 		Update    struct {
 			SessionUpdate     string          `json:"sessionUpdate"`
 			AvailableCommands json.RawMessage `json:"availableCommands"`
+			ConfigOptions     json.RawMessage `json:"configOptions"`
 		} `json:"update"`
 	}
-	if json.Unmarshal(params, &notification) != nil ||
-		notification.Update.SessionUpdate != "available_commands_update" ||
-		notification.SessionID == "" {
+	if json.Unmarshal(params, &notification) != nil || notification.SessionID == "" {
+		return
+	}
+	if notification.Update.SessionUpdate == "config_option_update" {
+		r.captureConfigOptions(notification.SessionID, notification.Update.ConfigOptions)
+		return
+	}
+	if notification.Update.SessionUpdate != "available_commands_update" {
 		return
 	}
 	r.availableCommands = append(json.RawMessage(nil), notification.Update.AvailableCommands...)
 	r.availableCommandsSession = notification.SessionID
+}
+
+func (r *acpRelay) captureConfigOptions(sessionID string, options json.RawMessage) {
+	if sessionID != "" && len(options) > 0 && string(options) != "null" {
+		r.configOptionsSession = sessionID
+		r.configOptions = append(json.RawMessage(nil), options...)
+	}
 }
 
 func (r *acpRelay) replayTo(ctx context.Context, dst io.Writer) error {
@@ -766,7 +784,8 @@ func (r *acpRelay) captureResponse(request acpClientRequest, envelope map[string
 		r.state.InitializeResult = append(json.RawMessage(nil), result...)
 	case "session/new", "session/load", "session/resume", "session/fork":
 		var response struct {
-			SessionID string `json:"sessionId"`
+			SessionID     string          `json:"sessionId"`
+			ConfigOptions json.RawMessage `json:"configOptions"`
 		}
 		_ = json.Unmarshal(result, &response)
 		if request.method == "session/fork" {
@@ -789,6 +808,19 @@ func (r *acpRelay) captureResponse(request acpClientRequest, envelope map[string
 			if params.SessionID != "" {
 				r.state.SessionID = params.SessionID
 			}
+		}
+		if r.configOptionsSession != r.state.SessionID {
+			r.captureConfigOptions(r.state.SessionID, response.ConfigOptions)
+		}
+	case "session/set_config_option":
+		var params struct {
+			SessionID string `json:"sessionId"`
+		}
+		var response struct {
+			ConfigOptions json.RawMessage `json:"configOptions"`
+		}
+		if json.Unmarshal(request.params, &params) == nil && json.Unmarshal(result, &response) == nil {
+			r.captureConfigOptions(params.SessionID, response.ConfigOptions)
 		}
 	}
 }
