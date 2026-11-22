@@ -862,3 +862,52 @@ ASB `123cac5` / `fa42c93`, config `ee1e31b`, AO cache fix `2bbaf0a110`.
 - Frontend suites/package were not rebuilt: this change adds no desktop UI or
   IPC. Full AO backend suites were not rerun; the earlier recorded unrelated
   broad-suite gaps still apply. Private publishing workflows remain disabled.
+
+## DSH pre-launch effort and Terminal model selection — 2026-11-22
+
+Source `22cade9abc`.
+
+- Live DSH 0.2.2-rc.5 advertises the local DeepSeek model's efforts as `low`,
+  `medium`, `high`, `xhigh`, `max`. The prior discovery callback retained only
+  model choices; the fixed per-model callback retains these literal values.
+  Shared ACP regression tests cover different effort vocabularies per model,
+  models without effort, and discovery that never sends an inference prompt.
+- The 219-test TaskComposer suite passes, including new Chat/Terminal creation
+  cases for both project tasks and general sessions. Before starting, they pick
+  the opaque DSH model and Extra high effort; the request preserves `xhigh` and
+  the chosen route. The disabled GLM catalog default is absent from those menus.
+- Complete DSH adapter, modelcatalog, DSH ACP binding, shared ACP transport and
+  daemon suites pass normally and with the race detector. Initial restricted
+  runs could not open test listeners or start persistent test hosts; complete
+  reruns with the required socket/process access pass. Frontend typecheck,
+  affected Go vet and an `ao_local` CLI build pass.
+- The opt-in Terminal adapter test executes AO's generated headless argv against
+  real local DeepSeek with `xhigh`; its no-tool marker succeeds despite the
+  shared headless GLM default. A separate opt-in test executes the native AO
+  Chat binding, selects DeepSeek plus literal `medium`, and receives its marker.
+  Its persistent host is explicitly shut down after the test. Neither test
+  edits shared profiles/defaults or creates a real AO project/task/session.
+- The first native Chat test omitted a test-binary handler for the daemon's
+  hidden `chat-host` command. Self-execution recursively ran tests instead of
+  starting the host. Those exact temporary test executables were terminated,
+  scratch data removed, and the helper corrected to serve the actual host
+  protocol. The corrected test passes. Cleanup excluded production daemon and
+  agent executable paths; the daemon remained ready and 42 sessions were present
+  before deployment. This was a test setup error, not a runtime workaround.
+- No desktop renderer/main/preload changes are required; existing picker and
+  retry semantics are retained. Native desktop packaging and the full AO suite
+  were not rerun for this daemon-only fix. Earlier unrelated broad-suite and
+  native-platform gaps remain; private publishing workflows stay disabled.
+- All four affected adapter/catalog/ACP suites pass with `ao_local`. The complete
+  daemon suite under that profile has six unchanged failures, reproduced on
+  previous commit `20b7c7e864` in an isolated worktree: mobile serve restoration,
+  Cloud address publication, three telemetry-sink assumptions and the Unreal
+  adapter resolver assertion. These expect intentionally excluded features;
+  this fix neither restores those features nor weakens their tests. The first
+  baseline build exhausted memory-backed `/tmp` space; its completed rerun used
+  AO-owned disk-backed Go scratch space. The normal daemon suite and race run
+  pass, so the private-profile suite is not reported as fully passing.
+- Bundle build/deployment passes. The ready daemon's executable hash matches
+  the new archive, its catalog is fresh with all five local effort values, and
+  its identity, exact disabled-model list, 42 session IDs and one project ID
+  match the pre-deployment baseline. Backup/artifact provenance is in DAEMON.md.

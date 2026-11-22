@@ -309,3 +309,32 @@ baseline sessions remain. The real daemon's DSH refresh discovers
 Real isolated ACP and headless low-effort requests pass against local DeepSeek;
 Web is healthy. A desktop rebuild is not needed. See VALIDATION.md for the
 Ubuntu host package-catalog mismatch and exact platform/suite gaps.
+
+## DSH launch selection fix
+
+Source `22cade9abcfe8dc38f7c324668da5083b7986da2` is deployed with `ao_local`:
+
+- Bundle SHA-256:
+  `e5eab2db84efe0f1124051cdd5b7643dc315dad911ec855e5be116eacf3b5108`.
+- Daemon executable SHA-256:
+  `da88aac0695ee6ac40e561d5c8f0de1b9356725676bc378cb8ada68f4bdc678c`.
+- Release directory:
+  `~/.ao/host/releases/fork-e5eab2db84efe0f1124051cdd5b7643dc315dad911ec855e5be116eacf3b5108/`.
+- Consistent `ao.db` backup and API baseline:
+  `private-update-backups/dsh-launch-20261122T134405Z` under the AO data dir.
+
+The actual ready daemon's `/proc/<pid>/exe` hash matches the archive. The host
+identity, all 42 pre-update sessions, one project and the exact DSH disabled-model
+list remain. No active turns were present before activation. Compatible existing
+ACP/tmux runtime resources were reused; there is no SQLite migration.
+
+After refresh, the real daemon reports a fresh `acp` catalog whose local DeepSeek
+model offers `low`, `medium`, `high`, `xhigh`, `max`. Chat sends the chosen literal
+effort after setting the model. Terminal launch/restore supplies the chosen
+route and effort through a final, launch-scoped DSH patch, overriding the shared
+headless profile default. See CHANGES.md for the precise merge seams.
+
+No desktop rebuild or ASB/config update is required. Reopen the creation form;
+restart the desktop if its existing view still holds a cached model list. The
+fix applies to new launches and explicit setting changes, without rewriting
+existing session choices or the shared DSH default.

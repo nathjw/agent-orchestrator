@@ -735,3 +735,36 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   the config repository's single harness seed, and AO's DSH fingerprint paths.
   Preserve the home-wide overlay in addition to ACP profile inputs. No local
   desktop execution, Cloud runtime, telemetry SDK or new network bind is added.
+
+## DSH launch model and model-specific efforts
+
+- `22cade9abc` fixes three daemon-side gaps: pre-launch DSH model discovery
+  omitted effort choices, Chat remapped `medium`/`xhigh` to `high`/`max`, and
+  Terminal ignored the chosen model/effort in favor of its headless profile.
+- DSH now reuses the existing per-model ACP discovery path: select each model
+  in a temporary session, read its own literal effort choices, send no prompt.
+  A DSH catalog-schema fingerprint invalidates older persisted model-only lists.
+  The desktop's existing effort picker then works before either launch mode.
+- Chat passes literal model/effort values and requires the session to advertise
+  them. Model selection precedes effort validation against the refreshed options.
+  No fixed provider vocabulary or cross-harness effort substitution remains.
+- Terminal launch and restore append a final `--patch` overlay for DSH's
+  `agent-default-model` plugin. It contains only the selected provider, model
+  and optional `reasoningEffort`. A malformed route or missing AO data directory
+  fails rather than silently ignoring a requested setting. Unset tuning retains
+  the existing profile behavior.
+- Patches live beneath the daemon's `agent-runtime/deepseek-harness` directory,
+  with mode 0600, under a private directory. Session/settings hashes give
+  different choices separate files. Shared DSH profiles, credentials, defaults,
+  and Harnesses model visibility settings are untouched. No desktop build,
+  API/schema change, ASB/config change or additional desktop authority is needed.
+- Tests cover literal/model-specific catalogs, no inference during discovery,
+  launch/restore overlays, immutable launch choices, bad routes and pre-launch
+  Chat/Terminal task/general-session requests. Real ASB tests exercise AO's
+  native Chat driver with `medium` and Terminal adapter with `xhigh` against
+  local DeepSeek, overriding the shared GLM default. See VALIDATION.md and
+  DAEMON.md for results and deployment provenance.
+- Merge seams: DSH's discoverer callback and catalog fingerprint; its ACP
+  binding's advertised-option policy; its Terminal model/effort config spec
+  and launch/restore overlay. Preserve the original DSH/live tests and the
+  shared ACP transport. Thin UI production code remains unchanged.
