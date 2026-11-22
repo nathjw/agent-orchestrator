@@ -66,3 +66,26 @@ Normal upstream builds retain their original startup behavior.
 
 A fresh consistent backup and identity/project/session baseline were captured
 under `private-update-backups/session-workflows-20261122T033516Z` before rollout.
+
+## Implemented
+
+- `6d2cfb6506` secures the private daemon state root before Codex account setup.
+  Deployed to ASB with the existing pinned local bundle workflow; the account
+  endpoint became readable while retaining host identity and baseline data.
+- `3ac3eba0d7` implements the requested desktop workflows. New private modules
+  own session/starter preferences, switch-default selection and archive
+  confirmation. Small shared seams add role filtering, launch preference
+  application, Chat tab switching and structured error presentation.
+  `c5bf6c6b8c` additionally blocks implicit native defaults if every concrete
+  target model is disabled or unavailable. The upstream project removal hook,
+  settings editor, model catalogs and provider switch API retain ownership of
+  their existing behavior.
+- Native Electron fixtures cover configuration, the empty Sessions shortcut,
+  starter fill without send, archive cancel/confirm, valid switch payloads and
+  visibly expanded refusal details. Live disposable ASB checks completed Codex
+  Chat → Terminal → OpenCode 2 → Codex. A switch during the OpenCode handoff was
+  correctly refused as busy; retry after idle succeeded.
+
+See `CHANGES.md` for merge seams and `VALIDATION.md` for exact checks, cleanup
+and remaining platform/CI limitations. No API schema or database changes were
+required.

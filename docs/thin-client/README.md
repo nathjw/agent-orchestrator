@@ -120,7 +120,7 @@ The thin sidebar uses upstream's titlebar/mascot, sidebar provider and controls,
 remote-host status section, project icons, row highlights, and session status
 indicators. It keeps Projects and Sessions, search within the loaded remote
 lists, host selection, project creation/settings, new sessions, and the Remote
-hosts / Harnesses / Project defaults / Appearance footer. Collapse and resize
+hosts / Harnesses / Project defaults / Session defaults / Appearance footer. Collapse and resize
 use the upstream controls.
 
 `SidebarNavigation.tsx` and `SidebarSessionStatus.tsx` hold presentation extracted
@@ -163,6 +163,48 @@ the owning host's disabled-model list and runnable catalog. It persists an
 enabled choice in the remote role configuration before starting, preserving
 approval policy and supported/unknown effort settings. With no enabled runnable
 model, preparation stops. Existing running sessions retain their historical model.
+
+## Sessions, starter prompts and archiving
+
+**Session defaults** in the sidebar configures the harness, model, published
+model effort and approvals for new general sessions on the selected host. It
+reuses the upstream agent settings controls and validation. These nonsecret
+preferences belong to this desktop and are scoped by verified host ID; project
+sessions keep their project's role settings. The interface selector is the same
+host-owned preference shown on Project defaults. Changes to agent defaults save
+on navigation using the existing settings editor's save guard.
+
+The **+ beside Sessions** starts a general session on that host, including when
+its Sessions list is empty. It does not inherit the selected project.
+
+The **Starter prompts** section on Session defaults edits the suggestions under
+“What do you want to work on?” across hosts in this desktop. Each row has a
+short label and the text it puts into the composer. Edits save immediately;
+blank rows stay hidden, removing all rows hides the suggestions, and **Restore
+default prompts** restores upstream suggestions. Clicking a suggestion fills
+the composer without sending it. The heading stays unchanged.
+
+Use a project's **⋮ → Archive project** (or **Archive workspace**) to remove it
+from the active sidebar. Confirmation identifies the host and active-session
+consequences. This uses upstream's authenticated project DELETE, including its
+safe worktree cleanup, optimistic navigation and error rollback. It stops the
+project's sessions and preserves original repositories and durable history;
+it is not permanent deletion of source files or history.
+
+A Chat session's **⋮ → Switch to another agent** offers the same explicit switch
+flow as Terminal, alongside the existing composer's pending-agent selection.
+The target uses the matching project role's valid settings, or a runnable,
+enabled model and its published effort options. General sessions use their
+matching Session defaults. Target settings finish loading before Switch/send
+is enabled. A busy agent must finish its turn or handoff before switching again.
+
+Switch failures stay visible until dismissed, with the daemon's message and
+expandable **Error details** containing the available error code, request ID
+and failure details. The pending choice remains available to retry or cancel.
+The private daemon also secures its own state directory at `0700` on startup so
+Codex can safely initialize its account store on ASB; it does not relax Codex's
+credential safety checks. See [the workflow plan](SESSION-WORKFLOWS.md) and
+[the implementing commits](CHANGES.md).
 
 Two upstream host capabilities matter:
 

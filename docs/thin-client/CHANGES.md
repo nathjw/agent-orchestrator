@@ -386,3 +386,57 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 - Merge seams: inspect every new startup worker, external client, adapter/command
   registration and HTTP capability. Preserve compile-time guards and tagged
   boundary tests; environment defaults alone cannot enforce this profile.
+
+## Session defaults, project archive and reliable agent switching
+
+- Plan: `98035cd6cc`, [SESSION-WORKFLOWS.md](SESSION-WORKFLOWS.md). The owner
+  clarified that only starter prompts, not the welcome heading, are configurable.
+- Daemon fix: `6d2cfb6506`. Codex account setup was refused on the live ASB
+  host with `CODEX_ACCOUNT_SETUP_INCOMPLETE` / `account_storage_unsafe`: AO's
+  explicit data root had mode `0775`. The private daemon prepares only its own
+  dedicated, current-user-owned state root at `0700` before account setup,
+  through an `O_NOFOLLOW` directory descriptor and ownership check. It rejects
+  root/relative paths, never chmods repositories/parents recursively and keeps
+  the original account safety checks. Ordinary upstream startup stays unchanged.
+- Desktop implementation: `3ac3eba0d7`, with the no-enabled-model guard in
+  `c5bf6c6b8c`. Automatic switching is blocked with an explanation when every
+  concrete target model is disabled or unavailable; harnesses without fixed
+  catalog models retain native defaults. Adds `SessionDefaults.tsx`,
+  `session-preferences.ts`, `ProjectArchive.tsx` and `switch-defaults.ts` under
+  the private renderer. Preferences use stable external-store snapshots;
+  general-session harness/model/effort/approval defaults are keyed by verified
+  host ID. Starter label/text preferences span this desktop's hosts. Empty or
+  blank suggestions hide; restoring defaults uses upstream's translated text.
+- Sidebar: Sessions remains present when empty and its '+' explicitly targets
+  `__standalone__` on the selected connected host. Project/workspace menus add
+  confirmed archive. Shell delegates removal to upstream `useRemoveProject`,
+  preserving optimistic tombstones, host-qualified caches, navigation, failure
+  rollback/readback and dirty-worktree protection. Original repositories and
+  durable history remain. No new lifecycle API or destructive physical deletion.
+- Shared seams: optional worker-only role filtering in `ProjectSettingsEditor`;
+  thin-only standalone launch defaults in `TaskComposer`; Chat tab agent rows in
+  `SessionView`; catalog/project/default selection and loading state in
+  `AgentSwitchPicker`; actual daemon error details in Chat/Terminal switch
+  notices. Target model/effort comes from the matching project role or a valid
+  runnable enabled catalog choice, without inheriting another harness's tuning.
+  Catalog load failures offer retry rather than a silent blank list.
+- Shell now mounts upstream `GlobalToast` instead of showing only toast titles.
+  Thin errors remain visible until dismissed. Explicit switch failures use a
+  prominent, opaque top-center notice with expandable code/request ID/details.
+  `error-details.ts` follows cause/reason wrappers, selects diagnostic fields,
+  bounds output and redacts credential-named fields; it does not dump transport
+  objects or headers. Upstream toast timing and non-thin launch defaults remain.
+- Validation: native fixture covers defaults, prompts, empty-host shortcut,
+  archive cancel/confirm, Chat switching with an actual valid payload and visible
+  error details; real disposable ASB Codex Chat → Terminal → OpenCode → Codex
+  succeeds. The private daemon fix is deployed. Baseline identity, all four
+  projects and all 21 original sessions were verified after cleanup. See
+  `VALIDATION.md` for commands, evidence and environment qualifications.
+- Merge seams: reconcile upstream settings form save/validity contracts,
+  `useTaskLaunch` precedence, agent picker catalog readiness/permission discovery,
+  provider-switch refusal wrappers, `SessionTabAgentMenu` and project removal
+  cache keys. Keep private logic in its additive modules; preserve existing API
+  envelopes, native handoff identity guards, busy refusals and dirty-worktree
+  protections. The data-root fix belongs before credential/account initialization
+  in private startup. No schema, migration, local desktop IPC or network
+  capability was added. Normal source/tests stay available for upstream merges.

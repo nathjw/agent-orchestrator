@@ -405,3 +405,80 @@ Repeatable daemon commands and private boundary test invocation are in
 [DAEMON.md](DAEMON.md) and [DAEMON-SECURITY.md](DAEMON-SECURITY.md). Native smoke
 creates fresh temporary evidence on each run; the paths above are local evidence,
 not repository assets or credentials to reuse.
+
+## Session workflows and Codex return switching — 2026-11-22
+
+Desktop implementation: `3ac3eba0d7` and `c5bf6c6b8c`; deployed private daemon
+fix: `6d2cfb6506`.
+
+- Frontend typecheck passes. The related run passed 428 tests across 21 files
+  (thin boundary/preferences/archive/defaults, upstream task composer, settings
+  editor, picker, Chat, Terminal controls, toasts and removal). The final added
+  Chat/Terminal refusal regression and picker/loading edits were then checked
+  with all 38 tests across their three affected files. The standalone launch
+  regression asserts the actual remote POST model, literal effort and approvals.
+  The final no-enabled-model switch guard passed all 131 tests across the four
+  affected switch/picker/Chat/control files, plus frontend typecheck.
+- Private daemon state tests pass for existing `0775` roots, unchanged parents,
+  symlink/root/relative rejection and upstream no-op behavior. Full daemon and
+  service/agent suites and changed-package vet pass. The prior broad-suite
+  shell-history environment failure above remains; no unrelated tests changed.
+- Final root Linux x64 package and artifact audit pass: 628 archive entries,
+  83,706 bytes of main-process code, no excluded runtimes or SDK modules. Its
+  configured system Chromium helper link was restored after packaging. A pair
+  of concurrent initial packaging attempts collided in Electron's shared temp
+  directory; the final package ran sequentially with its own TMPDIR. Restricted
+  DNS initially blocked Electron retrieval; the authorized network build passed.
+- Native Electron runs from `/tmp/ao-thin-lab` with its own installed dependencies
+  and scratch AO data. It verified Session defaults saving, host isolation in
+  unit tests, starter suggestions filling without sending, the '+' on an empty
+  Sessions list, project archive cancel/confirm and retained shortcut afterwards.
+  Chat's tab menu selects a valid model/effort and posts the expected provider
+  switch. An intentional fixture 409 produces a persistent prominent notice;
+  **Error details** visibly expands with code, request ID and reason details.
+  Existing branding, project settings/templates, thinking, chat send, terminal
+  I/O, harness exclusions and OS/localhost boundaries continue passing.
+- Native evidence: `/tmp/ao-thin-smoke-evidence-daT2JV` (temporary). Screenshots
+  were visually inspected, including the fully expanded failure notice. The
+  fixture intentionally logs one HTTP 409; it has zero renderer exceptions.
+- Live ASB: Codex account API changed from unsafe-store 503 to readable accounts
+  after deploying the private data-root fix. A disposable Codex Chat session
+  handed off to Terminal, switched to local LiteLLM DeepSeek/OpenCode 2, then
+  switched back to Codex with its actual published model/effort. An immediate
+  return during OpenCode's handoff correctly refused as `PROVIDER_SWITCH_busy`;
+  retry after idle succeeded. This exercises the real daemon/provider path;
+  the native switch/refusal UI check above uses disposable fixtures.
+- A fresh SQLite/identity baseline was saved before rollout under the guest's
+  `private-update-backups/session-workflows-20261122T033516Z`. All four baseline
+  projects, 21 baseline session IDs and exact host identity were retained. The
+  original state root is now `0700`; original pairings were not changed.
+- Cleanup used SSH-authenticated access to the primary loopback API, so no diagnostic device token
+  or additional forwarding tunnel was created in this goal. The disposable
+  project was archived through the normal API and its test session stopped;
+  retained history accounts for the additional archived session. During cleanup
+  ASB reported its workspace VM stopped. It was started again and the existing
+  private bundle resumed with `asb harness ... --no-tunnel`; healthy APIs,
+  baseline retention and readable Codex accounts were rechecked. The temporary
+  original repository was already absent after the VM restart. No user project
+  or source repository was removed.
+- No additional sibling-repository changes were needed in this goal. Both ASB
+  checkouts remain clean. Platform/remote-CI/Docker qualifications in the previous
+  validation entry continue to apply; no new cross-platform acceptance is claimed.
+
+Repeat the relevant frontend checks from `frontend`:
+
+```bash
+npm run typecheck
+npx vitest run src/thin-client \
+  src/renderer/components/TaskComposer.test.tsx \
+  src/renderer/components/ProjectSettingsEditor.test.tsx \
+  src/renderer/components/chat/AgentSwitchPicker.test.tsx \
+  src/renderer/components/chat/SessionChatSurface.test.tsx \
+  src/renderer/components/TerminalAgentControls.test.tsx \
+  src/renderer/components/GlobalToast.test.tsx \
+  src/renderer/hooks/useRemoveProject.test.tsx
+npm run thin:package
+npm run thin:audit
+# In an isolated lab with its own dependencies and scratch AO data:
+npm run thin:smoke
+```

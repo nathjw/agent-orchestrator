@@ -67,6 +67,16 @@ agents on that host. A model disabled on the host cannot be selected implicitly
 by the thin client's project/task/orchestrator preparation; preparation fails
 when no runnable model remains. Existing sessions keep their saved identity.
 
+General-session defaults use the same host-scoped, nonsecret renderer storage.
+Starter prompts are plain label/text preferences across this desktop's hosts;
+choosing one fills the composer and does not send or execute it. Project archive
+uses the existing authenticated remote DELETE boundary, explicit confirmation
+and upstream dirty-worktree protections. No local execution/IPC surface is added.
+Switch diagnostic rendering selects the API message/code/request ID/details,
+bounds output and redacts common credential-named fields rather than dumping
+request objects, headers or transport internals. Remote error text can still
+contain host/project details; review diagnostics before sharing them.
+
 The shared project settings surface is presentation extracted from upstream's
 settings dialog. The thin shell supplies only remote General/Agents pages;
 local scripts, environment, Cloud and other full-shell settings remain excluded.
