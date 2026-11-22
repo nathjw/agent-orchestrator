@@ -971,3 +971,60 @@ Daemon `611d15756a`, desktop `adb78d6579`.
 - Full AO/CI and native macOS/Windows suites are not rerun. Previously documented
   private-profile daemon wiring assumptions and unrelated broad-suite gaps still
   apply. Private publishing workflows remain disabled.
+
+## OpenCode 2 / DSH native forks and interface switching — 2026-11-23
+
+Implementation `34297dc355`, idle native TUI proof `9fed173d98`, deployed source
+`ba887a9fb0`. Provider contracts and maintenance limits are in FORK-HANDOFF.md.
+
+- Complete normal Go suites pass for the OpenCode 2/DSH agent adapters,
+  activity dispatch, shared ACP, native ACP and both provider ACP bindings,
+  CLI, session manager, Chat/session services, lifecycle and all HTTP packages
+  (including controllers and spec drift). The affected provider/ACP/CLI suites
+  pass again after the final lint follow-up. Focused race checks cover native
+  copying, UI-state ownership, admission hooks, DSH bridge and fork planning.
+  Go vet passes for changed implementation packages. Pinned golangci-lint
+  `v2.14.0` reports zero issues across those packages; `git diff --check` passes.
+- Folder-safety HTTP fixtures must live outside AO-owned data. The full passing
+  HTTP run sets **both** `TMPDIR` and `GOTMPDIR` to
+  `/var/tmp/ao-max-validation`; leaving Go's temporary test executable beneath
+  `~/.ao` correctly trips two safety tests. No validation guard was weakened.
+- Focused `ao_local` provider/fork/handoff HTTP checks pass. The full private
+  controller suite still expects excluded browser/mobile/tunnel capabilities.
+  Four representative failures reproduce on pre-implementation `738c15554f`
+  in an isolated worktree. Normal full HTTP suites pass. The previously recorded
+  six private daemon wiring assumptions also remain; neither excluded features
+  nor their upstream tests were removed to make a green private suite.
+- Installed ASB providers are OpenCode `2.1.4`, DSH `0.2.2-rc.5`, Node `24.22.3`.
+  Disposable Git repositories, worktrees, AO/native stores and synthetic markers
+  exercise the local LiteLLM DeepSeek route. No user conversation is a source.
+  Native tests reproduce OpenCode's cross-cwd ACP rejection, verify relocated
+  native copies, and prove the parent history/cwd remains unchanged.
+- Both providers pass full daemon API Chat-origin and Terminal-origin forks,
+  independent child identity, destination worktree binding and context recall.
+  OpenCode's immediate idle child can switch to Chat without a fabricated
+  Terminal prompt. DSH's opt-in installed-SDK test passes idempotent retry,
+  invalid cut/cwd refusal and exact source preservation.
+- Both pass strict Chat → Terminal → Chat: a real prompt sent through AO's
+  terminal mux is replayed into Chat; later responses recall both synthetic
+  source and Terminal markers. Both then pass repeated idle round trips without
+  extra prompts. Daemon restarts retain native identity and context. Final child
+  prompts invoke an actual shell `pwd` tool and return each child's own worktree.
+  These checks caught admission-event, duplicate completion, native UI identity
+  and ACP replay-ID scope problems that direct provider tests did not expose.
+- Early native TUI probes isolated conversation data but missed OpenCode's
+  separate global UI-state directory, adding temporary recent-tab/prompt entries.
+  Later probes isolate state/cache, and the managed production launcher now
+  isolates UI state per launch. Existing user conversations were never forked
+  or used as test input. Experiment-owned detached hosts/providers are stopped
+  by their exact private scratch environment, excluding production processes.
+- The committed static `ao_local` bundle builds and deploys successfully. Its
+  running executable hash matches the archive. Readiness, all 52 baseline
+  session IDs, eight project IDs, host identity and exact harness defaults pass
+  post-update verification. A consistent SQLite backup and private verification
+  record are retained; DAEMON.md records their paths and artifact hashes.
+- No frontend/API/schema/ASB configuration change is required. Desktop tests,
+  packaging and native Electron checks were not rerun for this daemon-only work.
+  Full repository/CI and native macOS/Windows execution are not claimed; private
+  publishing workflows remain disabled. Windows retains the native-hook identity
+  path; the new POSIX idle TUI acknowledgement is verified on Linux ASB.

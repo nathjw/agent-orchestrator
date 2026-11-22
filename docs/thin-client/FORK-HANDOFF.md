@@ -1,8 +1,9 @@
 # OpenCode and DSH session forks and interface handoff
 
-Status: implemented; final candidate verification and rollout in progress. This is the plan and
-evidence index for the owner's fork/handoff goal. Add implementing commits,
-provider versions, experiment results and merge seams as work lands.
+Status: implemented, verified against installed providers and deployed to ASB.
+Plan `738c15554f`; implementation `34297dc355`; idle OpenCode acknowledgement
+`9fed173d98`; pinned-lint follow-up/deployed source `ba887a9fb0`. This is the
+evidence and merge-context index for the owner's fork/handoff goal.
 
 ## Outcome and constraints
 
@@ -141,9 +142,13 @@ markers. No user conversation was used as a fork source.
   in Chat replay; a subsequent model response recalled both source and Terminal
   markers. This caught/fixed admission-hook, duplicate-Stop and ACP-scope bugs
   that direct provider tests alone missed.
-- DSH Terminal-origin creation/fork/return-to-Chat passed with independent native
-  identity and context recall. Remaining final candidate/rollout results are
-  recorded in VALIDATION.md and DAEMON.md when complete.
+- Both providers passed Terminal-origin creation/fork/return-to-Chat with
+  independent native identity and context recall, including immediate child
+  entry to Chat without sending an extra Terminal prompt.
+- Repeated idle interface round trips and daemon restarts retained native
+  identity and context. Both forked children ran an actual shell `pwd` tool in
+  their destination worktrees. Final validation/deployment provenance is in
+  VALIDATION.md and DAEMON.md.
 
 ## Limits and maintenance seams
 

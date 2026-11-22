@@ -19,6 +19,8 @@ distinct from the full upstream desktop.
   and deploying the fork daemon into ASB, followed by effort and thinking support.
 - [Private daemon security profile](DAEMON-SECURITY.md): compile-time exclusions,
   remaining agent authority and upstream merge checks.
+- [OpenCode/DSH forks and interface switching](FORK-HANDOFF.md): native provider
+  contracts, experimental evidence, limitations and upstream merge seams.
 
 ## Local commands
 

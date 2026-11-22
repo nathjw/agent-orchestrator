@@ -802,7 +802,8 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 
 ## Native OpenCode 2 / DSH forks and interface handoff
 
-- Plan: `738c15554f`; implementing commit: `34297dc355`.
+- Plan: `738c15554f`; implementing commit: `34297dc355`; idle native TUI
+  acknowledgement: `9fed173d98`; pinned-lint follow-up: `ba887a9fb0`.
 - [Provider contracts, experiments, limits and merge seams](FORK-HANDOFF.md)
   describe the implementation. OpenCode 2 now uses native export/import with
   explicit destination cwd instead of ACP's source-cwd-bound fork. DSH uses
@@ -819,7 +820,19 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   Shared ACP native replay preserves the concrete lifecycle/dispatch contracts
   and uses the same item scope as live messages. Strict daemon handoff/history
   checks are retained.
-- Real isolated ASB full-API tests pass Chat forks and real-prompt Chat →
-  Terminal → Chat for both providers, plus DSH Terminal-origin forks. Final
-  idle OpenCode Terminal-fork acknowledgement/restart checks and rollout are
-  still in progress at this commit. No desktop/API/migration change is needed.
+- OpenCode 2.1.4 does not reliably emit a hook when an idle imported conversation
+  opens. `9fed173d98` preserves the native TUI argv and gives each managed launch
+  its own `XDG_STATE_HOME` under AO data. The optional
+  `AgentInterfaceHandoffIdentityProbe` accepts exactly one selected native tab in
+  the expected cwd from that launch's state. Stale hints, old launches, global
+  tabs and multiple tabs cannot establish ownership. Terminal fork planning
+  uses the same proof. Preserve this boundary when merging upstream hooks,
+  launch preparation or handoff code; argv alone is insufficient.
+- Real isolated ASB full-API tests pass Chat forks, Terminal-origin forks,
+  real-prompt and repeated idle Chat → Terminal → Chat cycles, daemon restarts
+  and child shell cwd checks for both providers. DSH's installed persistence SDK
+  also passes the opt-in retry/source-preservation test.
+- Source `ba887a9fb0` is deployed with `ao_local`. All 52 baseline sessions,
+  eight projects, host identity and exact harness defaults remain. No desktop,
+  ASB/config, API or migration change is needed. See DAEMON.md and VALIDATION.md
+  for artifact hashes, backups and the intentionally excluded-feature test gaps.

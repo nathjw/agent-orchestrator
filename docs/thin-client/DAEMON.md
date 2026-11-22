@@ -372,3 +372,42 @@ existing Terminal processes are preserved by ASB's service lifecycle. There is
 no migration, API change or shared DSH configuration change. Max works with the
 existing desktop; the separately packaged shared-start-page change needs a
 desktop restart.
+
+## Native OpenCode 2 / DSH forks and interface switching
+
+Deployed source: `ba887a9fb096c33cce798f563880a41d103ee68a`, including
+`34297dc355` (native forks/handoff) and `9fed173d98` (idle OpenCode UI proof).
+The existing root commands build and deploy this pinned source:
+
+```bash
+./build-asb-daemon.sh --sandbox agent-sandbox --ref ba887a9fb096c33cce798f563880a41d103ee68a
+./deploy-asb-daemon.sh --sandbox agent-sandbox --bundle "$HOME/.ao/fork-builds/artifacts/ba887a9fb096c33cce798f563880a41d103ee68a-local-linux-x64.tar.gz" --no-tunnel
+```
+
+- Bundle SHA-256:
+  `4680e46bbda039971dfe46958bd581f02e4edf537532a3ae6ae4480163efe3c0`.
+- Actual running daemon executable SHA-256:
+  `a79e12469a5b6eb970eb2041447d4a557fff40e2dbcf13d38d638f537252c922`.
+- Release directory:
+  `~/.ao/host/releases/fork-4680e46bbda039971dfe46958bd581f02e4edf537532a3ae6ae4480163efe3c0/`.
+- Consistent SQLite backup, baseline and post-update verification:
+  `private-update-backups/native-fork-handoff-20261122T165639Z` under the ASB AO
+  data directory (`/data/.config/harness/orchestrator/data`). The UTC backup
+  timestamp precedes the local Australian date used in the validation heading.
+
+The system-managed `asb-harness-orchestrator.service` is active and `/readyz`
+returns 200. Its actual `/proc/<MainPID>/exe` matches the bundle, all 52 baseline
+sessions and eight projects remain, and host identity plus exact harness defaults
+are unchanged. No active Chat turns were running before activation. Compatible
+ACP/tmux resources are reused from the previous `611d15756a` release; there is
+no migration, frontend build or ASB/config change.
+
+Existing desktop controls discover these capabilities from the daemon. OpenCode
+uses its native TUI; DSH uses the explicitly labelled AO interactive ACP terminal
+bridge because the provider's shipped headless profile is one-shot. Existing
+Terminal processes keep their old launch code: relaunch them through AO to gain
+new identity/bridge support. OpenCode native handoff requires a single tab in
+the managed TUI; close additional tabs before switching or forking. Historical
+turn forks and DSH replay of image/non-text user input remain unsupported.
+See FORK-HANDOFF.md for precise contracts, source-preservation guarantees and
+upgrade checks, and VALIDATION.md for provider experiments and suite gaps.
