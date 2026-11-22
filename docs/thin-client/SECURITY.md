@@ -59,6 +59,20 @@ available; the existing owner-only file fallback remains when it is not.
 
 ## What still has authority
 
+New-project templates are nonsecret renderer preferences, scoped by verified
+host ID inside the isolated Electron profile. The client copies their role
+settings into authenticated remote project API requests; templates do not add a
+local executable, filesystem API or IPC channel. Approval settings apply to
+agents on that host. A model disabled on the host cannot be selected implicitly
+by the thin client's project/task/orchestrator preparation; preparation fails
+when no runnable model remains. Existing sessions keep their saved identity.
+
+The shared project settings surface is presentation extracted from upstream's
+settings dialog. The thin shell supplies only remote General/Agents pages;
+local scripts, environment, Cloud and other full-shell settings remain excluded.
+Interface handoff capability and model effort support remain the daemon's
+decision. No unsupported handoff or effort choice is forced by the client.
+
 The Electron main process holds remote host credentials and can access the
 selected host through upstream's authenticated API. The client deliberately
 permits remote project/session creation, agent setup, and terminal input: those

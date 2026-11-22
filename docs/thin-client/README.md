@@ -116,7 +116,8 @@ The thin sidebar uses upstream's titlebar/mascot, sidebar provider and controls,
 remote-host status section, project icons, row highlights, and session status
 indicators. It keeps Projects and Sessions, search within the loaded remote
 lists, host selection, project creation/settings, new sessions, and the Remote
-hosts / Agents / Appearance footer. Collapse and resize use the upstream controls.
+hosts / Harnesses / Project defaults / Appearance footer. Collapse and resize
+use the upstream controls.
 
 `SidebarNavigation.tsx` and `SidebarSessionStatus.tsx` hold presentation extracted
 from the original `components/Sidebar.tsx`; both desktops use those same pieces.
@@ -124,6 +125,47 @@ The thin build deliberately excludes that original full sidebar, which owns
 Cloud/account, updater and local-execution actions. When upstream changes these
 rows or status indicators, reconcile the shared presentation files as well as
 the original sidebar. See implementing commit `09d09ef0b7` in the change ledger.
+
+## Project agents and defaults
+
+Open a project's **⋮ → Project settings → Agents**. This uses the original
+upstream General/Agents dialog and editor: change the worker, orchestrator and
+reviewer harnesses, models, supported effort levels and approval policies. These
+are settings on the selected ASB host. Upstream's save, validation and
+orchestrator-replacement behavior is retained.
+
+The global sidebar calls the sandbox-wide agent management page **Harnesses**;
+project role configuration stays **Agents**. **Project defaults** provides the
+same role controls for future projects. These templates are stored per host in
+this desktop's isolated profile and copied into the remote project's actual
+configuration when it is created. Other clients/CLI do not inherit this desktop
+template: the upstream daemon exposes no project-template preference API.
+Selecting a different harness during creation does not inherit another harness's
+saved model/effort tuning.
+
+The default session interface on that page is an upstream, host-owned setting.
+New tasks in this client honor it: Chat opens the upstream new-chat page; Terminal
+opens the upstream task dialog/composer. Current sessions keep their interface.
+
+Automatic project/task/orchestrator preparation resolves model defaults against
+the owning host's disabled-model list and runnable catalog. It persists an
+enabled choice in the remote role configuration before starting, preserving
+approval policy and supported/unknown effort settings. With no enabled runnable
+model, preparation stops. Existing running sessions retain their historical model.
+
+Two upstream host capabilities matter:
+
+- `opencode-v2` currently reports `INTERFACE_HANDOFF_UNSUPPORTED` on the tested
+  ASB host: it has not declared compatible Chat/TUI identities. The desktop
+  preserves that refusal and shows its reason. A reviewer that already started
+  in TUI needs no handoff. Start a new session in the preferred interface until
+  upstream provides handoff support; the desktop does not force it.
+- Effort controls follow the harness/model catalog. The tested OpenCode 2
+  DeepSeek v4.1 Flash catalog reports no effort levels, so it has no effort
+  choices to expose. Models reporting levels retain the original effort picker.
+
+See commits `136737dd6f` and `32d8cb35e2` in the change ledger and the live/fixture
+evidence and remaining agent-turn gap in `VALIDATION.md`.
 
 ## Repository and baseline
 

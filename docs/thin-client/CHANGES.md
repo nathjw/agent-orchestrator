@@ -185,3 +185,62 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   consumers, explicit remote callbacks, artifact exclusion and original assets.
   Do not switch the thin entry point back to the full upstream shell to get a
   new visual change; reuse its presentation without its extra authority.
+
+## Restore project agents, defaults, model policy and interface diagnosis
+
+- Implementing commits: `136737dd6f` (`feat: restore remote project agent settings and defaults`)
+  and `32d8cb35e2` (`fix: honor remote terminal defaults and verify agent settings`).
+- The thin shell previously exposed only the General page of
+  `ProjectSettingsForm`. It now uses the upstream modal presentation and exposes
+  General and Agents, restoring each role's harness/model/effort/approval
+  controls. `ProjectSettingsDialog.tsx` is extracted from `SettingsDialog.tsx`;
+  the original dialog wraps the same component with its existing save status.
+  Portal ownership, outside-click behavior, focus restoration and popup handling
+  remain shared. Only `LocalAgentPicker` is additionally exported from the
+  original form for reuse; its runtime behavior is unchanged.
+- `thin-client/renderer/ProjectSettings.tsx` supplies remote-only navigation and
+  save-state handling. Project drafts stay mounted while sections change or
+  host harness-recovery settings cover the dialog. No local-only settings tabs
+  or new Electron IPC are exposed.
+- Global **Agents** becomes **Harnesses**; project settings retain **Agents**.
+  `ProjectDefaults.tsx` reuses `ProjectSettingsEditor` and its remote pickers.
+  `project-defaults.ts` stores nonsecret templates by host ID in the isolated
+  profile. Creation copies role model/effort/approval settings, reviewers and
+  review policy into the remote config, matching tuning to the selected
+  harness. Optional `agentDefaults`/`initialAgents` props in the original creation
+  flow/sheet preselect saved harness choices and preserve explicit user choices.
+  The daemon has no project-template preference API; these desktop templates do
+  not change CLI/other-client defaults.
+- Live diagnosis confirmed an unset project orchestrator model falling back to
+  disabled GLM. Thin-only preparation now reads host settings/catalogs, resolves
+  enabled runnable choices and updates remote role config before new starts.
+  Empty enabled catalogs fail closed; approvals and unrelated project config
+  remain intact. Incompatible effort is cleared only when the new model
+  explicitly reports its supported levels; unknown effort support preserves an
+  explicit effort. Shared `spawn-orchestrator.ts` invokes this preparation only
+  under the thin build flag and with a remote host. The new-project path reuses
+  `openRemoteOrchestrator` instead of bypassing it with a bare POST.
+- Host-owned default interface updates now accept `hostId` in
+  `useUpdateSessionInterface` and invalidate only that host's settings. Thin new
+  task preparation reads the target host's preference, opens the original chat
+  page or the upstream `NewTaskDialog`/`TaskComposer`, and retains explicit host
+  scope. The dialog's project filter now accepts remote projects when a host is
+  supplied; its ordinary upstream Cloud flow is preserved.
+- The ASB host explicitly refuses running `opencode-v2` Chat/TUI handoff with
+  `INTERFACE_HANDOFF_UNSUPPORTED`. The chat-to-terminal disabled reason no longer
+  incorrectly says terminal-to-chat. A UI bypass would not enable a transition
+  the daemon refuses. The tested DeepSeek catalog also reports no effort levels;
+  the UI explains why effort choices depend on harness/model support. Both
+  capabilities require upstream host support; no daemon changes were made.
+- Validation: 558 tests across 18 files plus 17 orchestrator-spawn tests across
+  2 files (575 relevant tests), typecheck, Linux package/audit,
+  fixture native settings/defaults/effort/approval/terminal-default checks and live
+  ASB settings/model-selection checks pass. The disposable ASB project/session
+  was removed and the diagnostic device revoked. A live test reply did not run
+  because its controller stayed stopped; see `VALIDATION.md` for this exact gap.
+- Merge note: reconcile upstream modal changes in the extracted shared dialog;
+  retain its wrapper contract. Review creation-sheet props, scoped settings
+  mutation/cache keys, thin-only spawn preflight and the remote task-dialog
+  filter. Preserve host namespaces, original validation and unsupported-capability
+  errors. Migrate desktop templates only when upstream supplies a suitable
+  host-owned API; do not silently treat these preferences as daemon defaults.

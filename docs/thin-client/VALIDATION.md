@@ -188,6 +188,84 @@ npx vitest run --config vite.renderer.config.ts --maxWorkers=4 \
   src/renderer/lib/session-presentation.test.ts
 ```
 
+## Project settings, defaults and live ASB verification
+
+Implementing commits: `136737dd6f` and `32d8cb35e2`, tested on 2026-11-22 with
+the same Linux/Node/Electron toolchain. No backend or daemon changes.
+
+- **558 tests across 18 files pass** in one combined run: the thin suites,
+  SettingsDialog (unit/popover/integration), ProjectSettingsEditor,
+  ProjectSettingsForm (ordinary/remote), project creation flow/sheet, settings
+  hook, interface-switch hook, NewTaskDialog and TaskComposer. This includes 41
+  thin tests. Typecheck, Linux packaging and artifact auditing also pass.
+- An additional **17 tests across 2 files** pass for `spawn-orchestrator` and
+  `remote-orchestrator`: **575 relevant tests across 20 files** in total.
+- The expanded real Electron fixture smoke verifies the original project modal,
+  General/Agents navigation, changing and persisting orchestrator effort and
+  approval settings through the remote API, saving per-host new-project defaults,
+  updating the host-owned interface preference and opening a new terminal task.
+  All previous branding, sidebar, chat send, terminal I/O, localhost-denial and
+  Linux OS sandbox checks remain green, with no renderer exceptions.
+- The live ASB harness was started/reused through the user's authorized `asb
+  harness orchestrator` flow. A private loopback SSH forward and a diagnostic
+  device token connected an isolated desktop profile. The real project Agents
+  dialog, remote role/model/approval controls, Harnesses and Project defaults
+  pages worked without renderer errors. Screenshots were inspected; no existing
+  project settings or tasks were changed by this review.
+- A disposable empty Git project in the sandbox reproduced an unset model
+  default. Starting its orchestrator through the UI caused the thin preflight to
+  persist enabled `litellm/deepseek-v4.1-flash`; the live session metadata recorded
+  that model instead of disabled GLM. The test orchestrator was stopped and its
+  project removed through normal APIs, with no forced worktree removal. The
+  temporary diagnostic device was identified by its own token hash and revoked
+  through the host's loopback API. Its credentials were removed from the scratch
+  desktop profiles and the diagnostic SSH tunnel closed. The ASB harness remains
+  running; existing user sessions were not stopped.
+
+Exact remaining host/validation limits:
+
+- The upstream ASB host reports `INTERFACE_HANDOFF_UNSUPPORTED` for
+  `opencode-v2`, stating it has not declared compatible TUI and Chat identities.
+  Running-session migration remains unavailable. Reviewers already started in
+  TUI do not perform this migration. New-session interface selection works; the
+  client does not override the daemon's handoff refusal.
+- Its DeepSeek v4.1 Flash catalog advertises no effort levels. The real UI has
+  no effort choices for that model. The fixture advertises low/high and verifies
+  that effort selection persists for supported models; no actual DeepSeek effort
+  change is claimed.
+- An optional no-tools turn in the disposable live session was refused with
+  `409 CHAT_CONTROLLER_NOT_READY`; its conversation controller remained stopped,
+  and the real composer stayed disabled. Live model-selection metadata and
+  settings were verified, but **no completed live agent reply** is claimed. The
+  chat/terminal protocol fixture continues to pass. Bounded service-journal
+  inspection was unavailable to the sandbox's ordinary agent user; no sudo or
+  host policy change was used to obtain it.
+- The desktop's per-host templates are client preferences copied into new
+  project configurations, not daemon-wide template settings shared with CLI or
+  other desktops. The interface preference uses the upstream host settings API.
+- Full unfiltered upstream suites, native macOS/Windows and remote CI retain the
+  previously documented gaps. No publishing or release workflow was run.
+
+Repeat the settings/task coverage from `frontend` with:
+
+```bash
+npx vitest run --config vite.renderer.config.ts --maxWorkers=4 src/thin-client \
+  src/renderer/components/SettingsDialog.test.tsx \
+  src/renderer/components/SettingsDialog.popovers.test.tsx \
+  src/renderer/components/SettingsDialog.integration.test.tsx \
+  src/renderer/components/ProjectSettingsEditor.test.tsx \
+  src/renderer/components/ProjectSettingsForm.test.tsx \
+  src/renderer/components/ProjectSettingsForm.remote.test.tsx \
+  src/renderer/components/CreateProjectAgentSheet.test.tsx \
+  src/renderer/components/CreateProjectFlow.test.tsx \
+  src/renderer/hooks/useSettings.test.tsx \
+  src/renderer/hooks/useSessionInterfaceSwitch.test.tsx \
+  src/renderer/components/NewTaskDialog.test.tsx \
+  src/renderer/components/TaskComposer.test.tsx \
+  src/renderer/lib/spawn-orchestrator.test.ts \
+  src/renderer/lib/remote-orchestrator.test.ts
+```
+
 ## Repeating relevant suites
 
 From `frontend`, with Node 24 and dependencies installed:
