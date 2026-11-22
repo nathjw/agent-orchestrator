@@ -61,6 +61,8 @@ export interface PendingAgentSwitch {
 	harness: string;
 	/** The target's published catalog/project defaults are still loading. */
 	resolving?: boolean;
+	/** Automatic selection found no enabled runnable target model. */
+	unavailableReason?: string;
 	/** Empty starts the agent on its own default model. */
 	model?: string;
 	modelLabel?: string;
@@ -344,7 +346,7 @@ export function AgentModelPicker({
 	useEffect(() => {
 		if (!thin || !pending || (pending.model !== undefined && !pending.resolving)) return;
 		const pick = initialPick(pending.harness);
-		if (pick.model || (pending.resolving && !pick.resolving)) onPendingChange({ ...pending, ...pick, resolving: pick.resolving });
+		if (pick.model || (pending.resolving && !pick.resolving) || pending.unavailableReason !== pick.unavailableReason) onPendingChange({ ...pending, ...pick, resolving: pick.resolving, unavailableReason: pick.unavailableReason });
 	}, [thin, pending, catalogs, hostSettings, switchProject.data, waitingForProject, generalDefaults, onPendingChange]);
 	// A pending agent offers the models its own session will, so the catalog is narrowed to match.
 	const otherSource = (harness: string, held?: PendingAgentSwitch) => otherAgentSource(
@@ -363,9 +365,9 @@ export function AgentModelPicker({
 	// A catalog that could not be read says why, instead of an empty model list.
 	const shownCatalogQuery = useQuery({ ...catalogOptions(shownHarness), enabled: open && settable });
 	const shownCatalog = shownCatalogQuery.data;
-	const modelsProblem = !settable || source.models.some((model) => model.id)
+	const modelsProblem = pending?.unavailableReason ?? (!settable || source.models.some((model) => model.id)
 		? undefined
-		: catalogProblem(shownCatalog) ?? (thin && shownCatalogQuery.isError ? apiErrorMessage(shownCatalogQuery.error) : undefined);
+		: catalogProblem(shownCatalog) ?? (thin && shownCatalogQuery.isError ? apiErrorMessage(shownCatalogQuery.error) : undefined));
 	const defaultModel = savedCatalog?.models?.find((model) => model.isDefault);
 	const savedLabel = !loadingModels || !savedCatalog ? undefined
 		: savedModel && savedModel !== "default" ? recordedModelName(currentHarness, savedModel, savedCatalog.models ?? [])

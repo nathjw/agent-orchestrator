@@ -28,3 +28,8 @@ it("waits for a catalog and uses host session defaults for general sessions", ()
 	expect(defaultSwitchPick("opencode-v2", undefined, [])).toEqual({ harness: "opencode-v2", resolving: true });
 	expect(defaultSwitchPick("opencode-v2", catalog, [], undefined, undefined, { harness: "opencode-v2", model: "local/deepseek", mode: "", effort: "80", approvalMode: "auto" })).toMatchObject({ model: "local/deepseek", effort: "80" });
 });
+
+it("blocks implicit CLI defaults when every concrete model is disabled, but allows harnesses without catalog models", () => {
+	expect(defaultSwitchPick("opencode-v2", catalog, catalog.models.map((model) => model.id))).toMatchObject({ harness: "opencode-v2", unavailableReason: expect.stringContaining("no enabled runnable model") });
+	expect(defaultSwitchPick("claude-code", { ...catalog, models: [] }, [])).toEqual({ harness: "claude-code" });
+});

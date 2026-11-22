@@ -16,7 +16,7 @@ export function defaultSwitchPick(harness: string, catalog: AgentModelCatalog | 
 		: general?.harness === harness ? { model: general.model, effort: general.effort } : undefined;
 	const models = offeredCatalogModels(catalog, disabled).filter((model) => isConcreteModelID(model.id) && !disabled.includes(model.id) && isModelSelectable(model));
 	const model = models.find((entry) => entry.id === preferred?.model) ?? models.find((entry) => entry.isDefault) ?? models[0];
-	if (!model) return { harness };
+	if (!model) return { harness, ...(catalog.models.some((entry) => isConcreteModelID(entry.id)) ? { unavailableReason: "This harness has no enabled runnable model. Enable a model in Harnesses before switching." } : {}) };
 	const levels = (model.efforts ?? []).filter((level) => level && level !== "default");
 	const effort = preferred?.model === model.id && preferred.effort && levels.includes(preferred.effort) ? preferred.effort
 		: model.defaultEffort && levels.includes(model.defaultEffort) ? model.defaultEffort : fallbackEffort(levels);

@@ -71,6 +71,8 @@ describe("TerminalAgentPickerRow", () => {
 		expect(mocks.picker).toMatchObject({ terminal: false, confirmSwitch: true, agentSwitch: { hostId: "box-a", sessionKind: "worker" } });
 		act(() => mocks.picker?.agentSwitch.onPendingChange({ harness: "opencode-v2", resolving: true }));
 		expect(await screen.findByRole("button", { name: "Switch" })).toBeDisabled();
+		act(() => mocks.picker?.agentSwitch.onPendingChange({ harness: "opencode-v2", unavailableReason: "No enabled models" }));
+		expect(screen.getByRole("button", { name: "Switch" })).toBeDisabled();
 		act(() => mocks.picker?.agentSwitch.onPendingChange({ harness: "opencode-v2", model: "local/deepseek", effort: "80" }));
 		fireEvent.click(screen.getByRole("button", { name: "Switch" }));
 		await waitFor(() => expect(useUiStore.getState().globalToast?.details).toContain("request-42"));

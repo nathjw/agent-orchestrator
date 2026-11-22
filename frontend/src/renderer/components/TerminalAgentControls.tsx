@@ -65,7 +65,7 @@ export function TerminalAgentPickerRow({
 				<span className="min-w-0 flex-1 truncate" title={target}>{pending.modelLabel ?? agentLabel(pending.harness)}</span>
 				<Button
 					type="button"
-					disabled={blocked || switchPending || pending.resolving}
+					disabled={blocked || switchPending || pending.resolving || Boolean(pending.unavailableReason)}
 					title={blocked ? t("agentSwitch.busy") : t("agentSwitch.switchTerminalTo", { target })}
 					onClick={switchNow}
 					className="disabled:pointer-events-auto disabled:cursor-not-allowed"
