@@ -911,3 +911,63 @@ Source `22cade9abc`.
   the new archive, its catalog is fresh with all five local effort values, and
   its identity, exact disabled-model list, 42 session IDs and one project ID
   match the pre-deployment baseline. Backup/artifact provenance is in DAEMON.md.
+
+## DSH Max admission and shared start page — 2026-11-23
+
+Daemon `611d15756a`, desktop `adb78d6579`.
+
+- The live DSH catalog already offers Max for local DeepSeek. New session-manager
+  regression tests fail against the old code: explicit Max returns the fixed
+  harness-support rejection, and inherited Chat effort clears. After the fix,
+  actual Chat and Terminal spawns preserve explicit/inherited Max and the chosen
+  model, while unpublished effort fails before creating a session or controller.
+  Effort-only requests and explicit provider-default clearing are covered too.
+- Complete `session_manager`, `service/session`, and `httpd/controllers` suites
+  pass. Focused DSH/neighboring effort tests pass with the race detector, and
+  session-manager vet passes. Initial full checks exhausted memory-backed `/tmp`;
+  the test build cache moves to AO-owned disk storage. HTTP folder-safety tests
+  deliberately reject roots under `~/.ao`, so their full successful rerun uses
+  ordinary disk-backed `/var/tmp` fixtures. No safety checks are weakened.
+- The built private daemon is tested on ASB in a disposable, loopback-only
+  instance with separate `AO_DATA_DIR`, run file and port. The old binary returns
+  `UNSUPPORTED_EFFORT` for both HTTP creation modes. The new binary discovers the
+  live catalog, starts both through `POST /api/v1/sessions`, and receives the
+  no-tool markers from local DeepSeek at Max. Chat's settled settings retain
+  `max`; Terminal's patch contains the selected local route plus `max`, and its
+  terminal stream contains the standalone response marker. Test sessions are
+  terminated and the disposable daemon is shut down, without adding rows to the
+  user's real AO data. Detached test hosts are explicitly stopped by their exact
+  scratch executable path before that runtime is removed.
+- The new bundle deploys successfully. Readiness, actual executable SHA-256,
+  all 44 session IDs, one project, host identity and exact DSH defaults match the
+  pre-update baseline. No active Chat turns were running before the update.
+  DAEMON.md records the bundle, executable and consistent-backup provenance.
+- All 83 thin tests (19 files), 266 creation-page/composer/dialog tests (3 files),
+  frontend typecheck and the isolated production renderer build pass. Existing
+  upstream dialog tests remain, even though thin creation no longer opens it.
+- Native Electron evidence: `/tmp/ao-thin-smoke-evidence-oAnpN1`. The default
+  Terminal path now displays the same start page as Chat, including the saved
+  model, effort and Bypass policy. Project/general entry points cover unchanged
+  Terminal launches and switching to Chat; earlier checks cover Chat defaults
+  switching to Terminal. Their authenticated fixture payloads preserve the
+  intended interface and approvals without changing the saved default. All four
+  Appearance widths stay within the main panel with no dialog/overlay. The page
+  can accept Enter while discovery loads; the smoke poll allows its existing
+  ten-second readiness wait. An initial five-second assertion was too short.
+- The same native run passes navigation, sidebar sizing/collapse, notifications,
+  review Chat, archive/restore, thinking, terminal input and blocked unrelated
+  localhost access, with no unexpected renderer errors. Its deliberate provider
+  switch rejection logs an expected HTTP 409. The visible Terminal start-page
+  screenshot is inspected. Only scratch desktop data and HTTP/WS fixtures are
+  used; no desktop daemon starts.
+- The root Linux thin package is rebuilt and its artifact audit passes: 633
+  entries, 83,706 bytes of main-process code, no excluded runtime/SDK modules.
+  Its generated sandbox helper points to the existing trusted system helper.
+  The exact packaged main/preload/renderer assets are staged into the isolated
+  lab for the final successful native check, covering production-relative asset
+  URLs as well as the source build. The user's current desktop process is left
+  running; quit and reopen it to load the new start page. The daemon-side Max
+  fix is already live.
+- Full AO/CI and native macOS/Windows suites are not rerun. Previously documented
+  private-profile daemon wiring assumptions and unrelated broad-suite gaps still
+  apply. Private publishing workflows remain disabled.

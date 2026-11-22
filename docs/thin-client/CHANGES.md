@@ -768,3 +768,34 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   binding's advertised-option policy; its Terminal model/effort config spec
   and launch/restore overlay. Preserve the original DSH/live tests and the
   shared ACP transport. Thin UI production code remains unchanged.
+
+## DSH effort admission and one creation screen
+
+- `611d15756a` completes DSH effort support at the central session-manager
+  boundary. The previous catalog/adapter fix (`22cade9abc`) left a fixed
+  harness allowlist rejecting explicit DSH effort before any provider call;
+  Chat could also clear inherited effort. DSH now uses the existing saved,
+  model-specific catalog validation in both interfaces. Published values pass
+  unchanged and unpublished values are still refused before allocation. An
+  effort-only request pins the catalog default model for the Terminal overlay.
+- Regression tests exercise actual `Manager.Spawn` with explicit and inherited
+  Max, verify durable metadata and the Chat/Terminal launch arguments, reject
+  an unpublished level before creating state, and cover effort-only selection
+  and explicitly clearing an inherited setting. A separate isolated ASB daemon
+  reproduces the old HTTP rejection and passes real Max Chat/Terminal requests
+  with the new bundle. Preserve this admission seam alongside discovery and
+  the native adapters when merging upstream; adapter-only checks miss it.
+- `adb78d6579` routes every thin new-task/general-session action to upstream's
+  existing start page. The thin shell no longer branches into `NewTaskDialog`
+  for a saved Terminal default or fetches settings merely to choose a surface.
+  The shared launch hook owns the saved interface and per-launch override.
+  Project model preparation, connected-host checks and pending-default save
+  guards remain in the shell. The upstream dialog source/tests stay available.
+- The same page now supplies prompt, model/effort/approval controls, project
+  selection and Appearance widths for either interface. Native Electron checks
+  verify both saved defaults, project/general entries, unchanged Terminal starts,
+  per-launch switches both ways, inherited approvals and all four widths without
+  a dialog overlay. Failure screenshots/text are captured from fixture data.
+- Only private shell routing and its native smoke check change for the desktop;
+  no IPC, local execution, Cloud or daemon authority is added. Deployment and
+  exact validation records are in DAEMON.md and VALIDATION.md.

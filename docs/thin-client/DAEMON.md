@@ -338,3 +338,37 @@ No desktop rebuild or ASB/config update is required. Reopen the creation form;
 restart the desktop if its existing view still holds a cached model list. The
 fix applies to new launches and explicit setting changes, without rewriting
 existing session choices or the shared DSH default.
+
+## DSH Max launch admission
+
+The previous DSH update left the session manager's explicit-effort harness
+allowlist unchanged. Thus the real catalog could advertise Max, but creation
+returned `UNSUPPORTED_EFFORT` before DSH started; Chat also dropped inherited
+effort. `611d15756a9fa52d0d05fcf82fa4a88f5f8096e6` adds DSH to the existing
+model-catalog validation path and resolves a default model for effort-only
+launches. The model/provider configuration does not need changing.
+
+The tested `ao_local` bundle is deployed:
+
+- Bundle SHA-256:
+  `056a11de58ba34b7ffdd498781d11f7ec2d694e752339a993571741c522cc3e5`.
+- Running daemon executable SHA-256:
+  `4f6b1482719c7dee1627e89f8224ddc80dddf30a2e65700390a10b514c08d871`.
+- Release directory:
+  `~/.ao/host/releases/fork-056a11de58ba34b7ffdd498781d11f7ec2d694e752339a993571741c522cc3e5/`.
+- Consistent SQLite backup/API baseline:
+  `private-update-backups/dsh-max-20261122T142111Z` under the AO data dir.
+
+Before activation, a disposable daemon using the old binary reproduced the exact
+HTTP rejection in Chat and Terminal. Its replacement using the new binary and
+verified existing runtimes accepted both requests and returned the local model's
+markers at Max, with the Terminal overlay checked independently. The disposable
+data, processes and launch records are separate from the user's AO instance.
+
+The live daemon is ready and its actual executable hash matches the bundle.
+All 44 baseline session IDs, the project, host identity and complete DSH harness
+defaults are retained. No active Chat turns were present before activation;
+existing Terminal processes are preserved by ASB's service lifecycle. There is
+no migration, API change or shared DSH configuration change. Max works with the
+existing desktop; the separately packaged shared-start-page change needs a
+desktop restart.
