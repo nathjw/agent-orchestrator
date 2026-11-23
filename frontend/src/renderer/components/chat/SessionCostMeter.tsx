@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 import type { components } from "../../../api/schema";
 import { AlertTriangle } from "@/components/app-icons";
 import { hasTrustedApiBaseUrl } from "../../lib/api-client";
@@ -25,9 +26,10 @@ export function SessionCostMeter(props: Props) {
 }
 
 function ClaudeSessionCostMeter({ sessionId, hostId, usage, running }: Props) {
+	const canRead = Boolean(sessionId && ((hostId && hostId !== LOCAL_HOST) || hasTrustedApiBaseUrl()));
 	const query = useQuery({
 		queryKey: ["session-cost", hostId ?? "local", sessionId],
-		enabled: Boolean(sessionId && (hostId || hasTrustedApiBaseUrl())),
+		enabled: canRead,
 		queryFn: async () => {
 			const { data, error, response } = await clientForSessionHost(hostId).GET(
 				"/api/v1/sessions/{sessionId}/cost", { params: { path: { sessionId } } },
@@ -41,6 +43,16 @@ function ClaudeSessionCostMeter({ sessionId, hostId, usage, running }: Props) {
 		refetchInterval: (q) => q.state.data?.supported === false || q.state.data === null ? false : running ? 5_000 : 30_000,
 		retry: false,
 	});
+	const previous = useRef({ running, cost: usage?.cost, tokens: usage?.totalTokens });
+	useEffect(() => {
+		const before = previous.current;
+		previous.current = { running, cost: usage?.cost, tokens: usage?.totalTokens };
+		// A completed turn must not wait for the idle poll. Claude's usage update
+		// can arrive just after completion, so refresh again when it settles.
+		if (canRead && query.data !== null && query.data?.supported !== false && !running && (before.running || before.cost !== usage?.cost || before.tokens !== usage?.totalTokens)) {
+			void query.refetch({ cancelRefetch: false });
+		}
+	}, [canRead, running, usage?.cost, usage?.totalTokens, query.data, query.refetch]);
 	if (query.data?.supported === false) return null;
 	const fallback = usage?.currency === "USD" && validAmount(usage.cost) ? usage.cost : undefined;
 	const cost: SessionCost | undefined = query.data ?? (fallback !== undefined ? {

@@ -72,6 +72,13 @@ describe("Claude session cost", () => {
 		expect(await screen.findByText("Cost unavailable")).toBeInTheDocument();
 		expect(screen.queryByText(/\$0\.00/)).not.toBeInTheDocument();
 	});
+	it("refreshes as a turn completes without waiting for the idle poll", async () => {
+		const view = show({ running: true });
+		await screen.findByLabelText("Session cost: $12.34 USD estimated");
+		get.mockResolvedValue({ data: estimate({ amount: 15 }), response: { status: 200 } });
+		view.rerender(<QueryClientProvider client={clients.at(-1)!}><SessionCostMeter sessionId="task-1" hostId="asb-host" harness="claude-code" running={false} /></QueryClientProvider>);
+		expect(await screen.findByLabelText("Session cost: $15.00 USD estimated")).toBeInTheDocument();
+	});
 	it.each([
 		{ harness: "opencode-v2" }, { harness: "deepseek-harness" },
 		{ cloud: true }, { hostId: undefined }, { hostId: "local" },
