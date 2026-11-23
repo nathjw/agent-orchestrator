@@ -572,3 +572,55 @@ sessions are archived and the isolated daemon is shut down. See VALIDATION.md
 for the live-discovered service admission fix, actual PR claim experiment and
 remaining platform/test gaps. Existing agent processes keep their previously
 loaded standing instructions until their next controller start.
+
+## Deterministic completion rollout (2026-11-24)
+
+Deployed source `f928db69773defdf805fe926a1518780fb29509e`, including integration
+`ad1a6962c3` and storage core `a26135ad58`. The unrelated concurrent private-main
+GitHub fix `2a95522b2e` is retained. No desktop rebuild is needed for these
+CLI/daemon messages; the existing Chat stream renders callbacks normally.
+
+Built with the root command, reusing compatible ACP/tmux inputs from the previous
+`44a3902f201245fac4ad4eb4fb8cbd81035f433f` install:
+
+```bash
+./build-asb-daemon.sh --sandbox agent-sandbox --ref f928db69773defdf805fe926a1518780fb29509e
+./deploy-asb-daemon.sh --sandbox agent-sandbox --bundle ~/.ao/fork-builds/artifacts/f928db69773defdf805fe926a1518780fb29509e-local-linux-x64.tar.gz --no-tunnel
+```
+
+- Bundle SHA-256:
+  `888736a903053688eb51b9f153120c0be1866b12f89a3953efb39ee0aebaf457`.
+- Executable SHA-256, verified both inside that archive and through the live
+  system-service `/proc/<MainPID>/exe`:
+  `e8ef461bf40fae2e1ae17829e729d5b85509b710ab068e14b2166e7f00f0377c`.
+- Before activation, no running/queued Chat turns, active native agents or
+  pending approval states were present. Consistent SQLite backup and settings /
+  identity baseline:
+  `/data/.config/harness/orchestrator/data/private-update-backups/deterministic-messaging-20261123T145948Z`.
+- After activation, service readiness and SQLite quick-check pass. All baseline
+  IDs remain: 66 sessions, eight projects, 537 messages, 127 turns and 1,666
+  activities. Exact settings and host identity are unchanged. Both new
+  coordination migrations are applied, and a missing-policy API request is
+  rejected without starting work.
+- The existing desktop SSH forward on local port 3012 remains healthy. No
+  pairing credentials are rotated. Deployment logs contain pairing material
+  and remain private; do not publish them.
+- Ten owned disposable messaging sessions are archived with history retained;
+  the isolated daemon is stopped. Real OpenCode/DSH Chat/Terminal, native caller,
+  failure and offline-receipt/restart evidence is recorded in VALIDATION.md.
+
+Inside an agent session, choose explicitly:
+
+```bash
+ao task-agent create TASK_ID --name 'Cross check' --prompt 'Review cancellation' --notify on-completion
+ao send --session AGENT_ID --message 'Check this specific issue' --notify on-completion
+ao send --session AGENT_ID --message 'Thanks; no further work' --notify none
+ao work get REQUEST_ID
+```
+
+Completion is the requested prompt/turn ending. Native opt-in currently requires
+managed OpenCode 2 or DSH with a launch acknowledgement. Existing native processes
+retain their loaded code/instructions: explicitly relaunch them to enable the
+protocol, or use Chat / opt-out. Do not restart user work automatically. Supported
+Chat harnesses use durable AO turn records. See DETERMINISTIC-MESSAGING.md for
+retry semantics, execution fences and conservative native-input limitations.

@@ -1327,3 +1327,11 @@ feature; generated client types are checked. This work does not claim native
 macOS/Windows daemon runs, paid Claude inference, a complete unrelated frontend
 suite or remote CI. Private CI remains disabled and no publish/release workflow
 is used.
+
+Rollout is complete: production runs `f928db6977`; the exact bundled executable,
+new migrations, ready endpoint, SQLite quick-check, all baseline IDs, settings,
+host identity and desktop SSH forward pass verification. See DAEMON.md for the
+separate bundle/executable hashes and consistent backup path. Only a deliberately
+invalid request was used on production for the new route; model/workflow tests
+used the isolated daemon. Ten owned test sessions are archived and that daemon
+is stopped. No production test sessions were created.

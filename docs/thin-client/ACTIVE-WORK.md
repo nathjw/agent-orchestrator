@@ -15,10 +15,10 @@ completion unit. Design and merge seams: [DETERMINISTIC-MESSAGING.md](DETERMINIS
 - [x] Add native Terminal correlation for supported harnesses; verify OpenCode/DSH.
 - [x] Supply concise communication/no-polling instructions to every agent role.
 - [x] Run affected suites, private race/recovery tests and real local-model checks.
-- [ ] Commit/push, update merge ledger and deploy a verified private daemon safely.
+- [x] Commit/push, update merge ledger and deploy a verified private daemon safely.
 
 Plan: `485e1e56cd`. Core: `a26135ad58`; integration: `ad1a6962c3`;
-final native evidence/input fixes: `f928db6977`. Pushed, not yet deployed.
+final native evidence/input fixes: `f928db6977`. Pushed and deployed to ASB.
 Ordinary affected suites, focused private checks, race/recovery checks, pinned
 new-code lint and frontend typecheck pass. Real OpenCode Chat and DSH Chat/Terminal
 flows pass with one callback and no duplicate child on exact retry. Fresh OpenCode
@@ -26,7 +26,9 @@ Terminal exposed an early-input race; native argv delivery now binds its request
 before runtime launch and passes the real first-turn test. Both native caller
 harnesses receive callbacks. A DSH completion spooled while the isolated daemon
 was offline recovered on restart into exactly one callback. Live deployment is
-still pending.
+verified: executable, migrations, SQLite integrity, baseline IDs, settings,
+host identity and existing SSH forward all pass. Disposable sessions are
+archived and the isolated daemon is stopped.
 
 The previous refinement goal was closed following the user's confirmation that
 it is working well. Historical PR-claim investigation below records its actual
