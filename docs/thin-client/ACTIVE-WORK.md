@@ -14,10 +14,11 @@ completion unit. Design and merge seams: [DETERMINISTIC-MESSAGING.md](DETERMINIS
 - [x] Cover start, additional-agent creation, send and steering/recovery paths.
 - [x] Add native Terminal correlation for supported harnesses; verify OpenCode/DSH.
 - [x] Supply concise communication/no-polling instructions to every agent role.
-- [ ] Run affected suites, private race/recovery tests and real local-model checks.
+- [x] Run affected suites, private race/recovery tests and real local-model checks.
 - [ ] Commit/push, update merge ledger and deploy a verified private daemon safely.
 
-Plan: `485e1e56cd`. Storage/coordinator core: `a26135ad58` (not deployed).
+Plan: `485e1e56cd`. Core: `a26135ad58`; integration: `ad1a6962c3`;
+final native evidence/input fixes: `f928db6977`. Pushed, not yet deployed.
 Ordinary affected suites, focused private checks, race/recovery checks, pinned
 new-code lint and frontend typecheck pass. Real OpenCode Chat and DSH Chat/Terminal
 flows pass with one callback and no duplicate child on exact retry. Fresh OpenCode

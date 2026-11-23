@@ -175,3 +175,20 @@ are the local-model acceptance targets. Other harnesses can use their supported
 Chat interface or explicit opt-out until equivalent native boundaries are proven.
 Old running Terminal processes are not restarted automatically. No thin renderer
 feature, Cloud service, telemetry sender or local desktop execution is added.
+
+## Native input scope
+
+Tracked deliveries reuse the terminal's input fence and existing composer guard.
+For a harness without a surface inspector, newer desktop keyboard input than
+its last confirmed human prompt parks the tracked message conservatively. A
+later idle/tool event is not proof the draft was submitted. Submitting it, or an
+explicit terminal relaunch, clears that uncertainty. Clearing a draft without
+submitting may leave the callback pending in this first cut. Inspect wakeState
+and wakeError rather than forcing Enter or answering an approval prompt.
+
+This extra input bookkeeping is scoped to the running daemon and AO's desktop
+terminal path. Direct writes outside the terminal mux, or an unsent native draft
+across daemon restart, are not claimed as fully protected by that bookkeeping.
+Native receipt correlation and no-replay guarantees remain separate from editor
+inspection; do not remove existing surface inspectors when merging upstream.
+Chat callbacks append a queued message without editing the human chat composer.

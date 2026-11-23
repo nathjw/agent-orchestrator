@@ -1006,3 +1006,54 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   root/lab packaging/audit pass. Real OpenCode and DSH use only local DeepSeek
   inference for copied-history/recall, CLI coordination, strict interface round
   trips and lifecycle checks. VALIDATION.md records exact evidence and gaps.
+
+## Deterministic requested-turn completion messages
+
+- Plan: `485e1e56cd`; durable domain/storage/coordinator core: `a26135ad58`.
+  API/CLI/native integration: `ad1a6962c3`; final native failure/history and
+  desktop input protection: `f928db6977`. Detailed contract and merge map:
+  [DETERMINISTIC-MESSAGING.md](DETERMINISTIC-MESSAGING.md).
+- Private agent-originated `ao spawn`, `ao task-agent create` and `ao send` must
+  choose `--notify on-completion` or `--notify none`. Attributed legacy API
+  mutations enforce that choice too. Human desktop actions remain unsubscribed;
+  ordinary builds preserve their omitted-policy behavior. `ao work get/list`
+  inspects retained requests without starting work.
+- Reserve a stable work ID before I/O. Exact retries return the original request
+  and child; changed payloads conflict. Chat follows the actual durable provider
+  turn, including batching/steering. The factual callback is generated without
+  inference and delivered with a stable semantic message ID. Completion means
+  this requested turn ended, not that the wider task or PR is finished.
+- Migrations `20261123125548607_coordination_work_requests.sql` and
+  `20261123142352702_coordination_dispatch_timestamps.sql` are additive. Preserve
+  work history after session deletion; keep dispatch time separate from recovery
+  sweep/fairness time. Regenerate sqlc rather than editing its output.
+- Terminal startup binds its request/target/runtime launch before Runtime.Create
+  and uses native launch argv for the first prompt. Real OpenCode 2 discarded an
+  early typed prompt even after plugin setup; native argv avoids that race.
+  Early admission/completion wins over a later startup probe failure. Never
+  replay an uncertain native write or infer successful completion from idle.
+- Managed OpenCode 2 and DSH carry prompt identity through admission and actual
+  success/failure/interruption. OpenCode child executions are excluded; status
+  idle cannot consume the authoritative outcome. DSH frames multiline messages
+  as one bounded input, including embedded closing tags, and excludes thinking
+  text from its final-response excerpt.
+- Native receipts are fsynced into a bounded private AO-data spool before HTTP.
+  Drain before restart reconciliation and remove only after acknowledgement.
+  Accepted lifecycle revision, work admission/outcome and pending callback land
+  transactionally. Late receipts retain their outcome without overwriting a
+  newer human prompt. Recovered history without an outcome remains uncertain.
+- Chat callbacks queue behind busy turns and wake hibernated controllers. Locks,
+  archives, approvals and explicit stops remain execution fences. Existing
+  terminal composer protection is reused; tracked native messages additionally
+  park observed unsubmitted desktop input when the harness lacks an inspector.
+  See the design's input limitations before changing this boundary.
+- Private standing instructions and the embedded using-ao guide require the
+  choice, explain receipts/retries, and prohibit sleep/poll/background waiters
+  for other AO agents. The existing main-agent/automatic-reviewer flow remains.
+- No desktop execution, Cloud account, browser capability, telemetry or updater
+  is added. Native opt-in currently qualifies managed OpenCode 2/DSH; other
+  supported harnesses use Chat or explicit opt-out. Old native processes require
+  an explicit relaunch to load the protocol; do not restart user work for them.
+- Concurrent private-origin change `2a95522b2e` (GitHub FORBIDDEN check-run
+  handling) was preserved by rebasing without conflicts; its full adapter suite
+  passes. No force push or other-host work was overwritten.

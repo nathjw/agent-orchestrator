@@ -1267,3 +1267,63 @@ task list keeps that requirement open pending its exact error and context.
 This change has no native macOS/Windows run, paid Claude inference, complete
 unfiltered upstream frontend pass or remote CI run. Existing private CI remains
 disabled; publishing/release workflows were not used for validation.
+
+## Deterministic completion messages (2026-11-24)
+
+Implementation: core `a26135ad58`, integration `ad1a6962c3`, native failure/input
+fixes `f928db6977`. Plan/contract: DETERMINISTIC-MESSAGING.md. All commands use
+Go 1.27.4 / GOMAXPROCS=2 and Node 24.22.3 where Node fixtures are involved.
+
+- Complete ordinary suites pass for SQLite migrations/store, coordination,
+  session service/manager, lifecycle, daemon, all HTTP packages, OpenCode 2,
+  DSH, CLI, skill assets and command classification. SQLite/store took about
+  150/100 seconds; the session-manager suite about 122 seconds. Its full suite
+  was rerun after the final input guard (118 seconds); final coordinator and
+  lifecycle suites pass after failure-path corrections.
+- Focused private `ao_local` CLI/controller/coordinator/native-spool checks pass,
+  including missing/invalid policy, safe handles, sender attribution, opt-out,
+  unknown JSON fields, API error envelopes, native launch races and retry state.
+  Running the complete unfiltered private CLI/controller suites also encounters
+  the deliberately excluded upstream browser/start/telemetry/tunnel tests. Those
+  are retained; this is not claimed as a full private-profile pass.
+- Race checks pass for coordination, native spool, lifecycle recovery and work
+  storage; final native failure/history/input guards also pass targeted race
+  checks. Pinned golangci-lint v2.14.0 new-code checks pass. Generated SQL/API
+  artifacts are committed; HTTP contract drift/parity tests and the complete
+  frontend typecheck pass. The preserved concurrent GitHub adapter change passes
+  its complete suite.
+
+Real tests run on a separate loopback daemon at port 3003, scratch data beneath
+`~/.ao/task-agents-validation` in ASB, with OpenCode 2.1.4 and DSH 0.2.2-rc.5.
+They use only local LiteLLM/DeepSeek with low effort, bypass in disposable
+workspaces and explicit no-tools/no-child-ping prompts. The live daemon is not
+used as their controller. Verified behavior:
+
+1. Omitted notification choice exits 2 before new work. OpenCode Chat, DSH Chat,
+   DSH Terminal and fresh OpenCode Terminal turns each finish and queue one
+   caller Chat callback. Exact create retries retain the same target and logical
+   callback. The initial OpenCode early-input failure was reproduced and fixed
+   by binding native launch-prompt delivery before Runtime.Create.
+2. DSH and OpenCode native callers each receive a callback acknowledged by their
+   own native prompt hook. Tracked steering to an idle Chat follows its created
+   turn. A rejected model/launch produces a factual failure callback without an
+   agent remembering to send a completion message.
+3. An admitted DSH native turn runs while the isolated daemon is stopped. Its
+   exact Stop receipt remains on disk while the durable request is still
+   running. Restart drains it into completed plus exactly one caller Chat
+   callback; the receipt is removed only after acknowledgement. Evidence request:
+   `restart-da9c5f0771924e3e8e1605c1cd0df927`.
+
+Private guest evidence: `coordination-live-results-2.json`,
+`coordination-restart-result.json` and retained work rows. Failed startup
+experiments remain honest failed/uncertain rows, rather than being relabelled as
+successful. Unit tests additionally cover locked/archived parents and callers,
+explicit stops, queued callback recovery, fast native completion, stale/foreign
+native boundaries, original event ordering, batched Chat turns and uncertain
+steering/native writes.
+
+No new UI presentation is added, so no desktop repack is required for this
+feature; generated client types are checked. This work does not claim native
+macOS/Windows daemon runs, paid Claude inference, a complete unrelated frontend
+suite or remote CI. Private CI remains disabled and no publish/release workflow
+is used.
