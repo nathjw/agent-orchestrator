@@ -15,9 +15,11 @@ main-agent/automatic-reviewer workflow and the remote-only desktop boundary.
 - [x] Hide the prompt composer for locked/history-only extra agents.
 - [x] Make task-agent listing, spawning, history inspection and messaging
   discoverable to the lead and orchestrator through daemon CLI instructions.
-- [x] Investigate claiming an existing PR that has no owning session: the real
-  private-PR experiment succeeds through API and CLI. The reported other-machine
-  failure is not reproduced; preserve this limitation, without claiming a fix.
+- [ ] Fix the reported failure claiming an existing unowned PR. Investigation
+  passes for direct API, `ao session claim-pr` and complete new-task
+  `ao spawn --claim-pr` flows against real private PRs. The other-machine failure
+  remains unreproduced; diagnosis needs that machine's actual error/command and
+  project/harness context. Do not treat passing experiments as a bug fix.
 - [x] Fix explicit Terminal paste from keyboard/context menu on Linux/Windows,
   and the Terminal context-menu fullscreen action; audit other related commands.
 - [x] Disable automatic next-prompt suggestions in the UI and daemon so they are
@@ -50,3 +52,12 @@ omitted the normal harness's GitHub credentials and returned SCM_UNAVAILABLE.
 Repeating with the harness environment corrected that test setup. No product PR
 claim fix is claimed. A failure on the other machine still needs its exact error,
 request ID and project/repository/authentication context to diagnose further.
+
+A second fresh unowned draft PR, `nathjw/agent-orchestrator#2`, tests the remaining
+complete new-task `ao spawn --claim-pr <URL> --no-takeover` path on daemon
+`44a3902f20`. It returns exit 0, creates exactly one task and records that task as
+the PR owner. No prompt/inference is needed. The temporary task is archived, the
+PR is closed, its `test/ao-pr-spawn-20261123` branch is deleted, and the isolated
+daemon is stopped. Both identified CLI paths reach the same session claim API;
+the thin renderer has no separate PR-claim mutation. Further changes require
+evidence from the affected machine rather than speculation.

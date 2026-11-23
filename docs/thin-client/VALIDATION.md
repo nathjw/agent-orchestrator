@@ -1249,6 +1249,21 @@ The temporary PR is closed, the remote and local fixture branch
 `test/ao-pr-claim-20261123-1130` are deleted, and its creation worktree is removed.
 The closed PR retains the experiment result. No fixture commit entered main.
 
+A follow-up on daemon `44a3902f20` covers the distinct complete new-task path:
+`ao spawn --project pr-claim-validation --agent opencode-v2 --mode chat
+--claim-pr <URL> --no-takeover`. Fresh private draft PR #2 has no ownership row
+beforehand. The CLI returns exit 0 with no stderr, creates exactly one task,
+waits for its start and claims the PR for that new task. The persisted owner
+matches. This uses the local model configuration with no initial prompt or model
+inference. The task is archived afterwards; PR #2 is closed, temporary branch
+`test/ao-pr-spawn-20261123` is deleted and the isolated daemon is stopped. Guest
+evidence is `task-agents-validation/pr-spawn-claim-check.json` beneath AO state.
+
+Source audit finds both CLI paths call the same session claim API and no
+separate thin-renderer claim mutation. These results leave the reported failure
+on the other machine unresolved, rather than proving a product fix. The active
+task list keeps that requirement open pending its exact error and context.
+
 This change has no native macOS/Windows run, paid Claude inference, complete
 unfiltered upstream frontend pass or remote CI run. Existing private CI remains
 disabled; publishing/release workflows were not used for validation.
