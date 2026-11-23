@@ -24,11 +24,12 @@ UPDATE coordination_work_requests SET target_session_id = sqlc.arg(target_sessio
 WHERE id = sqlc.arg(id) AND phase = 'pending' AND (target_session_id = '' OR target_session_id = sqlc.arg(target_session_id));
 
 -- name: BeginCoordinationDispatch :execrows
-UPDATE coordination_work_requests SET phase = 'dispatching', target_mode = ?, target_launch_id = ?, updated_at = ?
-WHERE id = ? AND phase = 'pending';
+UPDATE coordination_work_requests SET phase = 'dispatching', target_mode = sqlc.arg(target_mode), target_launch_id = sqlc.arg(target_launch_id),
+    dispatch_started_at = sqlc.arg(dispatch_started_at), updated_at = sqlc.arg(dispatch_started_at)
+WHERE id = sqlc.arg(id) AND phase = 'pending';
 
 -- name: DeferCoordinationDispatch :execrows
-UPDATE coordination_work_requests SET phase = 'pending', updated_at = ?
+UPDATE coordination_work_requests SET phase = 'pending', dispatch_started_at = NULL, updated_at = ?
 WHERE id = ? AND phase = 'dispatching' AND accepted_at IS NULL;
 
 -- name: AcceptCoordinationChatTurn :execrows

@@ -32,11 +32,17 @@ let input='';process.stdin.on('data',c=>input+=c);process.stdin.on('end',()=>req
 		t.Fatalf("%v: %s", err, output)
 	}
 	calls := readV2HookCalls(t, capture)
-	if len(calls) != 2 || calls[0].Args[2] != "session-start" || calls[1].Args[2] != "ready" {
+	if len(calls) != 3 || calls[0].Args[2] != "ready" || calls[1].Args[2] != "session-start" || calls[2].Args[2] != "ready" {
 		t.Fatal(calls)
 	}
 	var payload map[string]any
 	if err := json.Unmarshal([]byte(calls[0].Input), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["session_id"] != nil || payload["ao_coordination_protocol"] != float64(1) {
+		t.Fatal("launch handshake fabricated a native conversation", payload)
+	}
+	if err := json.Unmarshal([]byte(calls[1].Input), &payload); err != nil {
 		t.Fatal(err)
 	}
 	if payload["session_id"] != "ao-harness:opencode-v2:ses_native_v2" || payload["launch_id"] != "resume-launch" {

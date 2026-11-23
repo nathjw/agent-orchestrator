@@ -80,6 +80,8 @@ func Build() ([]byte, error) {
 			"Durable dashboard notifications"),
 		*(&openapi31.Tag{Name: "reports"}).WithDescription(
 			"Durable worker reports"),
+		*(&openapi31.Tag{Name: "coordination"}).WithDescription(
+			"Explicitly requested turn completion and durable caller wakeups"),
 		*(&openapi31.Tag{Name: "usage"}).WithDescription(
 			"Token usage telemetry for AO sessions"),
 		*(&openapi31.Tag{Name: "push"}).WithDescription(
@@ -589,6 +591,11 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersReportOutputResponse":             "ReportOutputResponse",
 	"ControllersReportResponse":                   "ReportResponse",
 	"ControllersListReportsResponse":              "ListReportsResponse",
+	"ControllersSubmitCoordinationRequest":        "SubmitCoordinationRequest",
+	"ControllersCoordinationWorkResponse":         "CoordinationWorkResponse",
+	"ControllersListCoordinationWorkResponse":     "ListCoordinationWorkResponse",
+	"DomainCoordinationWork":                      "CoordinationWork",
+	"CoordinationSpawnSpec":                       "CoordinationSpawnSpec",
 	"ControllersClearNotificationsResponse":       "ClearNotificationsResponse",
 	"ControllersUsageHookMetadata":                "UsageHookMetadata",
 	"ControllersListUsageSessionsQuery":           "ListUsageSessionsQuery",
@@ -840,6 +847,7 @@ func operations() []operation {
 	ops = append(ops, reviewOperations()...)
 	ops = append(ops, notificationOperations()...)
 	ops = append(ops, reportOperations()...)
+	ops = append(ops, coordinationOperations()...)
 	ops = append(ops, usageOperations()...)
 	ops = append(ops, pushOperations()...)
 	ops = append(ops, importOperations()...)
@@ -982,6 +990,43 @@ func identityOperations() []operation {
 			},
 		},
 	}
+}
+
+func coordinationOperations() []operation {
+	return []operation{{
+		method: http.MethodPost, path: "/api/v1/work-requests", id: "submitCoordinationWork", tag: "coordination",
+		summary: "Start correlated agent work with an explicit caller completion notification",
+		reqBody: controllers.SubmitCoordinationRequest{},
+		resps: []respUnit{
+			{http.StatusAccepted, controllers.CoordinationWorkResponse{}},
+			{http.StatusBadRequest, envelope.APIError{}},
+			{http.StatusNotFound, envelope.APIError{}},
+			{http.StatusConflict, envelope.APIError{}},
+			{http.StatusServiceUnavailable, envelope.APIError{}},
+			{http.StatusInternalServerError, envelope.APIError{}},
+			{http.StatusNotImplemented, envelope.APIError{}},
+		},
+	}, {
+		method: http.MethodGet, path: "/api/v1/work-requests/{requestId}", id: "getCoordinationWork", tag: "coordination",
+		summary:    "Read durable work and callback state without waking agents",
+		pathParams: []any{controllers.CoordinationWorkIDParam{}},
+		resps: []respUnit{
+			{http.StatusOK, controllers.CoordinationWorkResponse{}},
+			{http.StatusNotFound, envelope.APIError{}},
+			{http.StatusInternalServerError, envelope.APIError{}},
+			{http.StatusNotImplemented, envelope.APIError{}},
+		},
+	}, {
+		method: http.MethodGet, path: "/api/v1/work-requests", id: "listCoordinationWork", tag: "coordination",
+		summary:    "List a caller's work requests without starting or resuming any agent",
+		pathParams: []any{controllers.ListCoordinationWorkQuery{}},
+		resps: []respUnit{
+			{http.StatusOK, controllers.ListCoordinationWorkResponse{}},
+			{http.StatusBadRequest, envelope.APIError{}},
+			{http.StatusInternalServerError, envelope.APIError{}},
+			{http.StatusNotImplemented, envelope.APIError{}},
+		},
+	}}
 }
 
 func reportOperations() []operation {

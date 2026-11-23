@@ -5238,6 +5238,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/work-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a caller's work requests without starting or resuming any agent */
+        get: operations["listCoordinationWork"];
+        put?: never;
+        /** Start correlated agent work with an explicit caller completion notification */
+        post: operations["submitCoordinationWork"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/work-requests/{requestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read durable work and callback state without waking agents */
+        get: operations["getCoordinationWork"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -7002,6 +7037,53 @@ export interface components {
             /** Format: int64 */
             totalTokens: number;
         };
+        CoordinationSpawnSpec: {
+            accountId?: string;
+            approvalMode?: string;
+            baseBranch?: string;
+            branch?: string;
+            displayName: string;
+            displayNameExplicit?: boolean;
+            effort?: string;
+            effortOverride?: boolean;
+            harness?: string;
+            issueId?: string;
+            kind?: string;
+            mode?: string;
+            model?: string;
+            projectId?: string;
+            prompt?: string;
+            requestedOutput?: string;
+            taskParentId?: string;
+            trackerProvider?: string;
+        };
+        CoordinationWork: {
+            /** Format: date-time */
+            acceptedAt?: null | string;
+            callerSessionId: string;
+            /** Format: date-time */
+            completedAt?: null | string;
+            /** Format: date-time */
+            createdAt: string;
+            errorMessage?: string;
+            id: string;
+            operation: string;
+            outcome?: string;
+            phase: string;
+            resultExcerpt?: string;
+            targetMode?: string;
+            targetSessionId?: string;
+            turnId?: string;
+            /** Format: date-time */
+            updatedAt: string;
+            /** Format: date-time */
+            wakeAcceptedAt?: null | string;
+            wakeError?: string;
+            wakeState: string;
+        };
+        CoordinationWorkResponse: {
+            request: components["schemas"]["CoordinationWork"];
+        };
         CreateAutomationRequest: {
             cron?: string;
             displayName: string;
@@ -7461,6 +7543,9 @@ export interface components {
         };
         ListCompactSessionUsageResponse: {
             sessions: components["schemas"]["CompactSessionUsageResponse"][];
+        };
+        ListCoordinationWorkResponse: {
+            requests: components["schemas"]["CoordinationWork"][];
         };
         ListCuesResponse: {
             cues: components["schemas"]["CueResponse"][];
@@ -8227,6 +8312,8 @@ export interface components {
         SendSessionMessageRequest: {
             attachment?: components["schemas"]["AttachmentInput"];
             message: string;
+            /** @enum {string} */
+            notificationPolicy?: "none" | "on-completion";
             senderSessionId?: string;
             userAuthored?: boolean;
         };
@@ -8679,6 +8766,8 @@ export interface components {
             conversationCheckpointOrigin?: "human" | "coordination";
             /** @description Opaque identity of an AO-authored semantic prompt accepted by the native agent. */
             coordinationId?: string;
+            /** @description Durably spooled native turn protocol version acknowledged by this runtime launch. */
+            coordinationProtocol?: number;
             /** @description Provider process-kind marker (Claude's CLAUDE_CODE_ENTRYPOINT) of the process that fired the hook. */
             entrypoint?: string;
             /** @description AO hook sub-command that produced this state (e.g. post-tool-use). */
@@ -9053,6 +9142,8 @@ export interface components {
             /** @enum {string} */
             mode?: "chat" | "tui";
             model?: string;
+            /** @enum {string} */
+            notificationPolicy?: "none" | "on-completion";
             parentSessionId?: string;
             projectId?: string;
             prompt?: string;
@@ -9148,6 +9239,8 @@ export interface components {
         SteerConversationRequest: {
             attachments?: components["schemas"]["ConversationImageContentRequest"][];
             clientMessageId?: string;
+            /** @enum {string} */
+            notificationPolicy?: "none" | "on-completion";
             recoverOnly?: boolean;
             senderSessionId?: string;
             text: string;
@@ -9168,6 +9261,17 @@ export interface components {
         };
         SubmitAgentUILoginCodeRequest: {
             code: string;
+        };
+        SubmitCoordinationRequest: {
+            callerSessionId: string;
+            message?: string;
+            /** @enum {string} */
+            notificationPolicy: "on-completion";
+            /** @enum {string} */
+            operation: "spawn" | "send" | "steer";
+            requestId: string;
+            spawn?: components["schemas"]["CoordinationSpawnSpec"];
+            targetSessionId?: string;
         };
         SubmitReviewInput: {
             /** @description Review body recorded by AO. Required for changes_requested. */
@@ -29002,6 +29106,183 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ListSessionMemoryResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listCoordinationWork: {
+        parameters: {
+            query?: {
+                callerSessionId?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListCoordinationWorkResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    submitCoordinationWork: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubmitCoordinationRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoordinationWorkResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getCoordinationWork: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoordinationWorkResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Internal Server Error */

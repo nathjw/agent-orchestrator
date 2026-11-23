@@ -18,6 +18,7 @@ export default {
     const seenSessions = new Set()
     const childSessions = new Set()
     const inboxPrompts = new Map()
+    const admittedPrompts = new Map()
     const executingSessions = new Set()
     let rootSessionID = null
     const controller = new AbortController()
@@ -40,7 +41,7 @@ export default {
           child.on("error", done)
           child.on("close", done)
           child.stdin.on("error", () => {})
-          child.stdin.end(JSON.stringify({ ...payload, session_id: "ao-harness:opencode-v2:" + sessionID, launch_id: launchID }) + "\n")
+          child.stdin.end(JSON.stringify({ ...payload, ...(sessionID ? { session_id: "ao-harness:opencode-v2:" + sessionID } : {}), launch_id: launchID }) + "\n")
         } catch {
           resolve()
         }
@@ -56,7 +57,7 @@ export default {
     function ensureSession(sessionID) {
       if (!sessionID || seenSessions.has(sessionID)) return
       seenSessions.add(sessionID)
-      report("session-start", sessionID)
+      report("session-start", sessionID, { ao_coordination_protocol: 1 })
     }
 
     function isChildSession(sessionID) {
@@ -84,7 +85,7 @@ export default {
           if (!sessionID || isChildSession(sessionID)) break
           rootSessionID = sessionID
           ensureSession(sessionID)
-          if (data.idle && !executingSessions.has(sessionID)) report("ready", sessionID)
+          if (data.idle && !executingSessions.has(sessionID)) report("ready", sessionID, { ao_coordination_protocol: 1 })
           break
         case "session.inbox.enqueued":
           if (data?.item?.type === "user" && typeof data.item.payload?.text === "string") {
@@ -102,7 +103,11 @@ export default {
           ensureSession(sessionID)
           // Enqueue is not admission. Only native delivery establishes the
           // prompt boundary whose completion can be checked by ACP replay.
-          report("user-prompt-submit", sessionID, { prompt: prompt.text })
+          const admitted = admittedPrompts.get(sessionID) ?? []
+          const boundary = { prompt: prompt.text, turn_id: data.inboxID, ao_coordination_protocol: 1 }
+          admitted.push(boundary)
+          admittedPrompts.set(sessionID, admitted)
+          report("user-prompt-submit", sessionID, boundary)
           break
         }
         case "session.created":
@@ -130,15 +135,26 @@ export default {
           if (!sessionID || isChildSession(sessionID)) break
           rootSessionID = sessionID
           ensureSession(sessionID)
-          if (executingSessions.delete(sessionID)) report("stop", sessionID)
+          const wasExecuting = executingSessions.delete(sessionID)
+          // Status/idle may precede this authoritative outcome. Keep admission
+          // identity independently, and finish every prompt absorbed by this
+          // execution without borrowing a different turn's marker.
+          const admitted = admittedPrompts.get(sessionID) ?? []
+          admittedPrompts.delete(sessionID)
+          const outcome = event.type === "session.execution.failed" ? "stop-failure" : event.type === "session.execution.interrupted" ? "interrupt" : "stop"
+          if (admitted.length) for (const boundary of admitted) report(outcome, sessionID, boundary)
+          else if (wasExecuting) report(outcome, sessionID, { ao_coordination_protocol: 1 })
           break
         case "session.status":
           if (!sessionID || isChildSession(sessionID)) break
           rootSessionID = sessionID
           ensureSession(sessionID)
           if (data?.status?.type === "idle") {
-            if (executingSessions.delete(sessionID)) report("stop", sessionID)
-            else report("ready", sessionID)
+            if (admittedPrompts.has(sessionID)) {
+              executingSessions.delete(sessionID)
+              report("ready", sessionID, { ao_coordination_protocol: 1 })
+            } else if (executingSessions.delete(sessionID)) report("stop", sessionID)
+            else report("ready", sessionID, { ao_coordination_protocol: 1 })
           } else if (data?.status?.type === "busy") {
             executingSessions.add(sessionID)
             report("active", sessionID)
@@ -182,6 +198,11 @@ export default {
         else report("active", root, { tool_name: input.tool ?? "", tool_use_id: input.id ?? "" })
       }),
     ])
+
+    // A fresh TUI has no native session until its first prompt. Acknowledge
+    // only the launch's installed protocol here, without fabricating a native
+    // identity or a completed turn. The first inbox.delivered supplies those.
+    await send("ready", null, { ao_coordination_protocol: 1 })
 
     return async () => {
       controller.abort()

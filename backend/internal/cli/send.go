@@ -18,24 +18,27 @@ type sendOptions struct {
 	steer           bool
 	clientMessageID string
 	recoverOnly     bool
+	notification    notificationOptions
 }
 
 // sendAPIRequest mirrors the daemon's SendSessionMessageRequest body for
 // POST /api/v1/sessions/{id}/send. The CLI keeps its own copy so it need not
 // import httpd.
 type sendAPIRequest struct {
-	UserAuthored    bool   `json:"userAuthored,omitempty"`
-	SenderSessionID string `json:"senderSessionId,omitempty"`
-	Message         string `json:"message"`
+	UserAuthored       bool   `json:"userAuthored,omitempty"`
+	SenderSessionID    string `json:"senderSessionId,omitempty"`
+	Message            string `json:"message"`
+	NotificationPolicy string `json:"notificationPolicy,omitempty"`
 }
 
 // The steering DTOs mirror the daemon conversation API without coupling the
 // thin CLI to the HTTP controller package.
 type conversationMessageAPIRequest struct {
-	Text            string `json:"text"`
-	ClientMessageID string `json:"clientMessageId"`
-	SenderSessionID string `json:"senderSessionId,omitempty"`
-	RecoverOnly     bool   `json:"recoverOnly,omitempty"`
+	Text               string `json:"text"`
+	ClientMessageID    string `json:"clientMessageId"`
+	SenderSessionID    string `json:"senderSessionId,omitempty"`
+	RecoverOnly        bool   `json:"recoverOnly,omitempty"`
+	NotificationPolicy string `json:"notificationPolicy,omitempty"`
 }
 
 type steerOrSendAPIResponse struct {
@@ -66,10 +69,14 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().BoolVar(&opts.steer, "steer", false, "Steer an active Chat turn, or start the next turn when idle")
 	cmd.Flags().StringVar(&opts.clientMessageID, "client-message-id", "", "Stable steering delivery handle")
 	cmd.Flags().BoolVar(&opts.recoverOnly, "recover-only", false, "Recover a steering result without contacting the provider")
+	opts.notification.flags(cmd.Flags())
 	return cmd
 }
 
 func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) error {
+	if err := opts.notification.validate(opts.recoverOnly); err != nil {
+		return err
+	}
 	if opts.recoverOnly && !opts.steer {
 		return usageError{errors.New("usage: --recover-only requires --steer")}
 	}
@@ -94,8 +101,25 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 	// PathEscape: session ids are already "-"/digit safe, but may later come
 	// from sanitized issue refs; keep the URL well-formed regardless.
 	path := "sessions/" + url.PathEscape(session)
+	if !opts.recoverOnly && opts.notification.policy == "on-completion" {
+		if opts.steer && opts.clientMessageID != "" {
+			if opts.notification.requestID != "" && opts.notification.requestID != opts.clientMessageID {
+				return usageError{fmt.Errorf("--request-id and --client-message-id must identify the same tracked request")}
+			}
+			opts.notification.requestID = opts.clientMessageID
+			if err := opts.notification.validate(false); err != nil {
+				return err
+			}
+		}
+		operation := "send"
+		if opts.steer {
+			operation = "steer"
+		}
+		_, err := c.submitWork(ctx, opts.notification, workAPIRequest{Operation: operation, TargetSessionID: session, Message: message})
+		return err
+	}
 	if !opts.steer {
-		return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: strings.TrimSpace(os.Getenv("AO_SESSION_ID")), UserAuthored: strings.TrimSpace(os.Getenv("AO_SESSION_ID")) == ""}, nil)
+		return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: strings.TrimSpace(os.Getenv("AO_SESSION_ID")), UserAuthored: strings.TrimSpace(os.Getenv("AO_SESSION_ID")) == "", NotificationPolicy: opts.notification.policy}, nil)
 	}
 	return c.steerMessage(ctx, path, message, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly)
 }
@@ -111,6 +135,7 @@ func (c *commandContext) steerMessage(
 	var result steerOrSendAPIResponse
 	err := c.postJSON(ctx, sessionPath+"/conversation/steer-or-send", conversationMessageAPIRequest{
 		Text: message, ClientMessageID: clientMessageID, SenderSessionID: strings.TrimSpace(os.Getenv("AO_SESSION_ID")), RecoverOnly: recoverOnly,
+		NotificationPolicy: "none",
 	}, &result)
 	if err != nil {
 		var responseErr apiResponseError

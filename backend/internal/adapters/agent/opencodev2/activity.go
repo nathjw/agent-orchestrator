@@ -10,7 +10,7 @@ func DeriveActivityState(event string, _ []byte) (domain.ActivityState, bool) {
 		return domain.ActivityActive, true
 	case "permission-blocked":
 		return domain.ActivityBlocked, true
-	case "stop", "ready":
+	case "stop", "stop-failure", "interrupt", "ready":
 		return domain.ActivityIdle, true
 	default:
 		return "", false

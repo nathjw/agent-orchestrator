@@ -4,12 +4,14 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 
 const config = JSON.parse(readFileSync(process.argv[2], 'utf8'));
 const child = spawn(config.argv[0], config.argv.slice(1), { stdio: ['pipe', 'pipe', 'inherit'] });
 const lines = createInterface({ input: process.stdin, output: process.stdout, terminal: Boolean(process.stdin.isTTY) });
 const incoming = createInterface({ input: child.stdout });
 let next = 1, sessionID, active = false, closing = false, answer;
+let turnID, finalResponse = '', interrupted = false;
 let stopPromise;
 const waiting = new Map(), queued = [];
 const input = [];
@@ -26,7 +28,7 @@ async function hook(event, payload = {}) {
     const timer = setTimeout(() => h.kill(), 2000);
     h.once('error', resolve); h.once('close', () => { clearTimeout(timer); resolve(); });
     h.stdin.on('error', () => {});
-    h.stdin.end(JSON.stringify({ ...payload, session_id: sessionID, launch_id: process.env.AO_RUNTIME_LAUNCH_ID }) + '\n');
+    h.stdin.end(JSON.stringify({ ...payload, session_id: sessionID, launch_id: process.env.AO_RUNTIME_LAUNCH_ID, ao_coordination_protocol: 1 }) + '\n');
   });
 }
 incoming.on('line', line => {
@@ -39,6 +41,7 @@ incoming.on('line', line => {
     const u = m.params.update;
     if (['agent_message_chunk', 'agent_thought_chunk'].includes(u.sessionUpdate) && u.content?.type === 'text') {
       process.stdout.write(u.content.text);
+      if (u.sessionUpdate === 'agent_message_chunk') finalResponse = (finalResponse + u.content.text).slice(-16384);
     } else if (u.sessionUpdate === 'tool_call') process.stdout.write(`\n[${u.title || 'Tool'}]\n`);
     else if (u.sessionUpdate === 'tool_call_update' && u.status === 'failed') process.stdout.write('\n[Tool failed]\n');
     return;
@@ -66,7 +69,7 @@ child.on('error', err => { for (const p of waiting.values()) p.reject(err); wait
 child.on('exit', () => { for (const p of waiting.values()) p.reject(new Error('DSH process exited')); waiting.clear(); lines.close(); });
 child.stdin.on('error', err => { for (const p of waiting.values()) p.reject(err); waiting.clear(); });
 lines.on('SIGINT', () => {
-  if (active) { if (answer) { const done = answer; answer = undefined; done('n'); } write({ method: 'session/cancel', params: { sessionId: sessionID } }); process.stdout.write('\nCancelling…\n'); }
+  if (active) { interrupted = true; if (answer) { const done = answer; answer = undefined; done('n'); } write({ method: 'session/cancel', params: { sessionId: sessionID } }); process.stdout.write('\nCancelling…\n'); }
   else { closing = true; lines.close(); }
 });
 function stop() { return stopPromise ??= stopChild(); }
@@ -91,15 +94,30 @@ try {
   let prompt = config.prompt;
   while (!closing || prompt || input.length) {
     if (!prompt) { process.stdout.write('\n> '); prompt = await readLine(); }
+    if (typeof prompt === 'string' && prompt.startsWith('AO_INPUT_V1:')) {
+      const encoded = prompt.slice('AO_INPUT_V1:'.length);
+      if (encoded.length > 280000 || !/^[A-Za-z0-9+/]*={0,2}$/.test(encoded)) throw new Error('Invalid AO input frame');
+      const decoded = Buffer.from(encoded, 'base64');
+      if (decoded.toString('base64') !== encoded) throw new Error('Invalid AO input frame encoding');
+      prompt = decoded.toString('utf8');
+    }
     if (prompt === undefined || prompt.trim() === '/exit') break;
     if (!prompt.trim()) { prompt = ''; continue; }
     const human = prompt;
     const text = config.standing ? config.standing + '\n\n---\n\n' + prompt : prompt;
     config.standing = '';
-    active = true; await hook('user-prompt-submit', { prompt: human });
-    try { await rpc('session/prompt', { sessionId: sessionID, prompt: [{ type: 'text', text }] }); }
-    catch (err) { process.stderr.write(`\nDSH: ${err.message}\n`); }
-    finally { active = false; await hook('stop'); }
+    turnID = randomUUID(); finalResponse = ''; interrupted = false;
+    active = true; await hook('user-prompt-submit', { prompt: human, turn_id: turnID });
+    let outcome = 'stop';
+    try {
+      const result = await rpc('session/prompt', { sessionId: sessionID, prompt: [{ type: 'text', text }] });
+      if (result?.stopReason === 'cancelled') interrupted = true;
+    }
+    catch (err) { outcome = 'stop-failure'; process.stderr.write(`\nDSH: ${err.message}\n`); }
+    finally {
+      active = false;
+      await hook(interrupted ? 'interrupt' : outcome, { prompt: human, turn_id: turnID, last_assistant_message: finalResponse });
+    }
     prompt = '';
   }
 } catch (err) { process.stderr.write(`DSH terminal bridge: ${err.message}\n`); process.exitCode = 1; }

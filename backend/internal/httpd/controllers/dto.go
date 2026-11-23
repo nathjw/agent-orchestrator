@@ -16,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentauth"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
+	coordinationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionimport"
@@ -25,6 +26,30 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 )
+
+// SubmitCoordinationRequest explicitly registers one turn-completion callback.
+type SubmitCoordinationRequest coordinationsvc.Input
+
+// CoordinationWorkResponse returns inspectable request and callback state.
+type CoordinationWorkResponse struct {
+	Request domain.CoordinationWork `json:"request"`
+}
+
+// CoordinationWorkIDParam names one durable request.
+type CoordinationWorkIDParam struct {
+	RequestID string `path:"requestId"`
+}
+
+// ListCoordinationWorkQuery selects bounded caller history without waking it.
+type ListCoordinationWorkQuery struct {
+	CallerSessionID string `query:"callerSessionId"`
+	Limit           int    `query:"limit,omitempty" minimum:"1" maximum:"1000"`
+}
+
+// ListCoordinationWorkResponse contains the selected caller's request history.
+type ListCoordinationWorkResponse struct {
+	Requests []domain.CoordinationWork `json:"requests"`
+}
 
 // ConversationFindParam identifies the chat whose retained text is searched.
 type ConversationFindParam struct {
@@ -674,6 +699,7 @@ type SessionArchiveSummary struct {
 
 // SpawnSessionRequest is the body of POST /api/v1/sessions.
 type SpawnSessionRequest struct {
+	NotificationPolicy string `json:"notificationPolicy,omitempty" enum:"none,on-completion"`
 	// TaskParentID starts an independent agent in an existing task checkout.
 	TaskParentID    domain.SessionID `json:"taskParentId,omitempty"`
 	ClientRequestID string           `json:"clientRequestId,omitempty" maxLength:"128"`
@@ -1458,6 +1484,7 @@ type CleanupSessionsResponse struct {
 
 // SendSessionMessageRequest is the body of POST /api/v1/sessions/{sessionId}/send.
 type SendSessionMessageRequest struct {
+	NotificationPolicy string `json:"notificationPolicy,omitempty" enum:"none,on-completion"`
 	// SenderSessionID is cooperative loopback attribution, not authentication.
 	SenderSessionID string `json:"senderSessionId,omitempty"`
 	Message         string `json:"message" minLength:"1" maxLength:"4096"`
@@ -1916,6 +1943,7 @@ type SetActivityRequest struct {
 	Harness                      string                              `json:"harness,omitempty" maxLength:"64" description:"The agent whose hook sent this signal. A signal from an agent the session no longer runs is ignored."`
 	ConversationCheckpointOrigin domain.ConversationCheckpointOrigin `json:"conversationCheckpointOrigin,omitempty" enum:"human,coordination" description:"Whether the main-turn boundary came from a human or AO coordination."`
 	CoordinationID               string                              `json:"coordinationId,omitempty" description:"Opaque identity of an AO-authored semantic prompt accepted by the native agent."`
+	CoordinationProtocol         int                                 `json:"coordinationProtocol,omitempty" minimum:"0" maximum:"1" description:"Durably spooled native turn protocol version acknowledged by this runtime launch."`
 	ProviderTurnID               string                              `json:"providerTurnId,omitempty" description:"Native main-turn identity reported by the hook, when supported."`
 	SubmissionID                 string                              `json:"submissionId,omitempty" maxLength:"36" description:"AO prompt-hook context correlation UUID, when supported."`
 	TranscriptPath               string                              `json:"transcriptPath,omitempty" maxLength:"4096" description:"Read-only provider-native transcript path exposed by the hook."`
@@ -3500,6 +3528,7 @@ type SendConversationMessageResponse struct {
 
 // SteerConversationRequest is guidance for a turn that is already running.
 type SteerConversationRequest struct {
+	NotificationPolicy string `json:"notificationPolicy,omitempty" enum:"none,on-completion"`
 	// Text is the correction to hand the agent mid-turn.
 	Text string `json:"text"`
 	// SenderSessionID identifies the AO session that authored an automation steer.

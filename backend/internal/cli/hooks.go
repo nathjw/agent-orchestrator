@@ -72,6 +72,7 @@ type setActivityAPIRequest struct {
 	Harness                      string                              `json:"harness,omitempty"`
 	ConversationCheckpointOrigin domain.ConversationCheckpointOrigin `json:"conversationCheckpointOrigin,omitempty"`
 	CoordinationID               string                              `json:"coordinationId,omitempty"`
+	CoordinationProtocol         int                                 `json:"coordinationProtocol,omitempty"`
 	ProviderTurnID               string                              `json:"providerTurnId,omitempty"`
 	SubmissionID                 string                              `json:"submissionId,omitempty"`
 	TranscriptPath               string                              `json:"transcriptPath,omitempty"`
@@ -477,6 +478,7 @@ func hookConversationFacts(agent domain.AgentHarness, event string, payload []by
 		coordinationPrompt = normalizeClaudePastedPrompt(observedPrompt)
 	}
 	var userPrompt, assistant, finalMessage, turnID string
+	nativeOutcome := (agent == domain.HarnessDeepSeek || agent == domain.HarnessOpenCodeV2) && (event == "stop-failure" || event == "interrupt")
 	origin := domain.ConversationCheckpointOriginUnknown
 	// Conversation checkpoints are trusted only at the main-turn boundaries that
 	// own each fact. Several Claude payloads repeat prompt/assistant aliases on
@@ -484,9 +486,9 @@ func hookConversationFacts(agent domain.AgentHarness, event string, payload []by
 	// Treating those copies as current main-thread facts can permanently make an
 	// otherwise healthy provider replay look incomplete.
 	if strings.TrimSpace(p.SubagentID) == "" {
-		if event == "user-prompt-submit" || event == "stop" {
+		if event == "user-prompt-submit" || event == "stop" || nativeOutcome {
 			switch agent {
-			case domain.HarnessCodex:
+			case domain.HarnessCodex, domain.HarnessDeepSeek, domain.HarnessOpenCodeV2:
 				turnID = strings.TrimSpace(p.TurnID)
 			case domain.HarnessClaudeCode:
 				// Queued submissions reuse the executing prompt's ID. Preserve it as
@@ -501,7 +503,10 @@ func hookConversationFacts(agent domain.AgentHarness, event string, payload []by
 		case "user-prompt-submit":
 			userPrompt = observedPrompt
 			origin = domain.ConversationCheckpointOriginHuman
-		case "stop":
+		case "stop", "stop-failure", "interrupt":
+			if event != "stop" && !nativeOutcome {
+				break
+			}
 			// Claude and Continue's Claude-compatible hooks report this field on
 			// Stop. Similar-looking fields from Codex do not carry the same
 			// main-turn guarantee and must not become hard replay checkpoints.
@@ -517,8 +522,14 @@ func hookConversationFacts(agent domain.AgentHarness, event string, payload []by
 	if isAOCoordinationMessage(coordinationPrompt) {
 		userPrompt = ""
 		assistant = ""
-		finalMessage = ""
-		if event == "user-prompt-submit" || event == "stop" {
+		if deliveryID, ok := domain.CoordinationDeliveryID(coordinationPrompt); ok {
+			if _, work := domain.CoordinationWorkID(deliveryID); !work {
+				finalMessage = ""
+			}
+		} else {
+			finalMessage = ""
+		}
+		if event == "user-prompt-submit" || event == "stop" || nativeOutcome {
 			origin = domain.ConversationCheckpointOriginCoordination
 		}
 	}
@@ -955,7 +966,7 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 	}
 	conversation := hookConversationSnapshot{}
 	switch domain.AgentHarness(agent) {
-	case domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessContinue, domain.HarnessOpenCodeV2:
+	case domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessContinue, domain.HarnessOpenCodeV2, domain.HarnessDeepSeek:
 		conversation = hookConversationFacts(domain.AgentHarness(agent), event, payload)
 	case domain.HarnessOpenCode, domain.HarnessGrok, domain.HarnessKilocode,
 		domain.HarnessOMP, domain.HarnessPi,
@@ -1020,7 +1031,7 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 			return fmt.Errorf("emit native submission correlation: %w", err)
 		}
 	}
-	if err := c.postActivityHook(ctx, path, req); err != nil {
+	if err := c.postNativeActivity(ctx, sessionID, path, req, payload); err != nil {
 		// Surface the failure for diagnosis, but exit 0: a failed activity
 		// report must not disrupt the agent.
 		c.reportHookFailure(agent, event, sessionID, err)

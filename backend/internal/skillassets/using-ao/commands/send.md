@@ -13,10 +13,23 @@ an agent mid-turn, use `--steer`.
 ao send [flags]
 ```
 
+## Completion notification choice
+
+Inside an AO session on the private local daemon, explicitly choose
+`--notify on-completion` or `--notify none`. Omission fails before new work.
+Opt in when a response is needed: the daemon messages the caller when this
+requested turn ends, including failure/interruption. It does not wait for the
+whole task or PR. Opt out for acknowledgements or information needing no reply.
+Use `--request-id ID` for an exact retry of opted-in work; inspect it with
+`ao work get ID` before retrying any transport failure. See [work.md](work.md).
+Never run a sleep/poll loop or background waiter for another AO agent.
+
 ## Flags
 
 | Flag | Meaning | Default / Required |
 |---|---|---|
+| `--notify on-completion\|none` | Daemon completion wakeup or explicit opt-out | Required for private agent-originated work |
+| `--request-id string` | Stable tracked-work ID; reuse only for an exact retry | Generated with on-completion |
 | `--message string` | Message body | Required unless `--recover-only` |
 | `--session string` | Session id | Required |
 | `--steer` | Add guidance to the active Chat turn, or start a normal turn when idle | Optional |
@@ -34,7 +47,7 @@ Every steering request has a client message id. Supply one explicitly when a
 caller must retain the handle across retries:
 
 ```bash
-ao send --session mer-3 --steer --client-message-id correction-42 --message "Focus only on the backend."
+ao send --session mer-3 --steer --client-message-id correction-42 --message "Focus only on the backend." --notify none
 ```
 
 If the command reports an uncertain outcome or a transport failure, preserve
@@ -54,15 +67,15 @@ outcome, not that the agent acted on the guidance.
 
 ```bash
 # Correct a running agent mid-turn (starts a normal turn if it is idle)
-ao send --session mer-3 --steer --message "Focus only on the backend; ignore frontend files."
+ao send --session mer-3 --steer --message "Focus only on the backend; ignore frontend files." --notify on-completion
 ```
 
 ```bash
 # Give the agent new instructions mid-task
-ao send --session mer-3 --steer --message "The issue is in session_manager.go line 142, not in the CLI. Investigate there."
+ao send --session mer-3 --steer --message "The issue is in session_manager.go line 142, not in the CLI. Investigate there." --notify on-completion
 ```
 
 ```bash
 # Send a separate message (queued behind a running Chat turn)
-ao send --session mer-3 --message "When you finish, also update the changelog."
+ao send --session mer-3 --message "When you finish, also update the changelog." --notify on-completion
 ```

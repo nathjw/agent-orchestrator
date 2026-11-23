@@ -588,6 +588,14 @@ func (s *Store) SemanticDeliveryAccepted(ctx context.Context, id domain.SessionI
 	if runtimeLaunchID == "" || deliveryID == "" || strings.ContainsRune(deliveryID, ' ') {
 		return false, nil
 	}
+	if requestID, ok := domain.CoordinationWorkID(deliveryID); ok {
+		work, found, err := s.GetCoordinationWork(ctx, requestID)
+		return found && work.TargetSessionID == id && work.TargetLaunchID == runtimeLaunchID && work.AcceptedAt != nil, err
+	}
+	if requestID, ok := domain.CoordinationWakeID(deliveryID); ok {
+		work, found, err := s.GetCoordinationWork(ctx, requestID)
+		return found && work.CallerSessionID == id && work.WakeState == "accepted", err
+	}
 	accepted, err := s.qr.SessionAcceptedDelivery(ctx, gen.SessionAcceptedDeliveryParams{
 		ID: id, DeliveryID: deliveryID, RuntimeLaunchID: runtimeLaunchID,
 	})

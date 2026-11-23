@@ -40,6 +40,7 @@ type spawnOptions struct {
 	review          bool
 	skipAgentCheck  bool
 	trackerProvider string
+	notification    notificationOptions
 }
 
 // spawnRequest mirrors the daemon's SpawnSessionRequest body for
@@ -64,7 +65,8 @@ type spawnRequest struct {
 	// Async publishes a Chat session as starting, with its prompt queued, before
 	// the worktree and agent are up, as the desktop's new task does. The CLI
 	// then waits for the start to settle so failures still reach the caller.
-	Async bool `json:"async,omitempty"`
+	Async              bool   `json:"async,omitempty"`
+	NotificationPolicy string `json:"notificationPolicy,omitempty"`
 }
 
 type spawnedSession struct {
@@ -92,6 +94,12 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			"fresh isolated workspace. Git projects use worktrees; standalone agents use an Orchestrator-managed plain directory.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := opts.notification.validate(false); err != nil {
+				return err
+			}
+			if opts.notification.policy == "on-completion" && strings.TrimSpace(opts.prompt) == "" {
+				return usageError{fmt.Errorf("--notify on-completion requires --prompt; use --notify none for an empty agent")}
+			}
 			if opts.standalone && strings.TrimSpace(opts.project) != "" {
 				return usageError{fmt.Errorf("--standalone and --project cannot be used together")}
 			}
@@ -203,9 +211,15 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				DisplayName:         name,
 				DisplayNameExplicit: true,
 				Async:               !opts.standalone,
+				NotificationPolicy:  opts.notification.policy,
 			}
 			var res spawnResult
-			if err := ctx.postSetupJSON(cmd.Context(), "sessions", req, &res); err != nil {
+			if opts.notification.policy == "on-completion" {
+				res, err = ctx.spawnWithNotification(cmd.Context(), opts.notification, req)
+			} else {
+				err = ctx.postSetupJSON(cmd.Context(), "sessions", req, &res)
+			}
+			if err != nil {
 				return err
 			}
 			if strings.TrimSpace(res.Session.ID) == "" {
@@ -263,6 +277,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
+	opts.notification.flags(f)
 	// --agent is an alias for --harness so the more intuitive `ao spawn --agent
 	// droid` works identically; both resolve to the same harness flag.
 	f.SetNormalizeFunc(func(_ *pflag.FlagSet, name string) pflag.NormalizedName {

@@ -22,6 +22,7 @@ trigger: "Using the `ao` CLI, importing existing agent sessions, or managing Orc
 | `orchestrator` | List orchestrator sessions | Viewing which sessions are orchestrators | [commands/orchestrator.md](commands/orchestrator.md) |
 | `review` | Start, list, cancel, or submit Orchestrator's native reviewer for a worker's PR (default: this session) | Reviewing implementation PRs owned by workers. For someone else's PR, use a worker that claims it with automatic fixing off | [commands/review.md](commands/review.md) |
 | `send` | Send a message to a running agent session | Messaging a live agent; use `--steer` to correct it mid-turn | [commands/send.md](commands/send.md) |
+| `work` | Inspect durable requested-turn outcomes and callback delivery | Checking a known receipt or recovering transport failure, without resending | [commands/work.md](commands/work.md) |
 | `report` | Persist a meaningful worker report | Checkpoints, blockers, decisions, outputs, and completion | [commands/report.md](commands/report.md) |
 | `artifact` | Register files in the artifact directory as deliverables | Making a finished file appear as one of the session's artifacts | [commands/artifact.md](commands/artifact.md) |
 | `preview` | Start a session-owned app or open an exact URL/file | Running and showing the worker's relevant app, Markdown, HTML, PDF, or image | [commands/preview.md](commands/preview.md) |
@@ -38,6 +39,18 @@ trigger: "Using the `ao` CLI, importing existing agent sessions, or managing Orc
 | `import` | Import projects from a legacy Orchestrator install | Migrating from the old flat-file store | [commands/import.md](commands/import.md) |
 | `version` | Print version information | Checking installed version | - |
 | `completion` | Generate shell completion scripts | Setting up tab completion | - |
+
+## Agent communication
+
+On the private local daemon, every `ao spawn`, `ao task-agent create` and
+`ao send` issued inside an AO session must explicitly choose
+`--notify on-completion` or `--notify none`. Omission fails before new work.
+Completion means the requested prompt/turn ended, including failure or
+interruption, not that the wider task or PR is finished. The daemon sends the
+receipt; the child does not need to remember a completion ping. After delegation,
+do independent work or end your turn and wait to be messaged. Never use sleep,
+poll loops, a background waiter or a long-held tool just to wait for another AO
+agent. Read [commands/work.md](commands/work.md) for receipts and safe recovery.
 
 ## Conventions
 

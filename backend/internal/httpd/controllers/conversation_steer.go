@@ -41,6 +41,9 @@ func (c *ConversationsController) steerOrSend(w http.ResponseWriter, r *http.Req
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
+	if !legacyNotificationPolicy(w, r, req.SenderSessionID, req.NotificationPolicy, req.RecoverOnly) {
+		return
+	}
 	content, attachmentErr := conversationContent(SendConversationMessageRequest{
 		Attachments: req.Attachments,
 	})
@@ -99,6 +102,9 @@ func (c *ConversationsController) steer(w http.ResponseWriter, r *http.Request) 
 	}
 	var req SteerConversationRequest
 	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	if !legacyNotificationPolicy(w, r, req.SenderSessionID, req.NotificationPolicy, req.RecoverOnly) {
 		return
 	}
 	if req.RecoverOnly {

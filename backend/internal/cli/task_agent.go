@@ -29,7 +29,14 @@ func newTaskAgentCommand(ctx *commandContext) *cobra.Command {
 		return writeJSON(cmd.OutOrStdout(), result)
 	}})
 	var name, harness, model, effort, mode, approval, prompt string
+	var notification notificationOptions
 	create := &cobra.Command{Use: "create <task-id>", Short: "Start a fresh independent agent in the task's shared checkout", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		if err := notification.validate(false); err != nil {
+			return err
+		}
+		if notification.policy == "on-completion" && strings.TrimSpace(prompt) == "" {
+			return usageError{fmt.Errorf("--notify on-completion requires --prompt; use --notify none for an empty agent")}
+		}
 		name = strings.TrimSpace(name)
 		if name == "" || utf8.RuneCountInString(name) > 100 {
 			return usageError{fmt.Errorf("--name is required and must be at most 100 characters")}
@@ -46,7 +53,14 @@ func newTaskAgentCommand(ctx *commandContext) *cobra.Command {
 			TaskParentID   string `json:"taskParentId"`
 			ApprovalMode   string `json:"approvalMode,omitempty"`
 			EffortOverride bool   `json:"effortOverride,omitempty"`
-		}{spawnRequest: spawnRequest{DisplayName: name, DisplayNameExplicit: true, Harness: harness, Prompt: prompt, Model: model, Effort: effort, Mode: mode, Kind: "worker"}, TaskParentID: args[0], ApprovalMode: approval, EffortOverride: cmd.Flags().Changed("effort")}
+		}{spawnRequest: spawnRequest{DisplayName: name, DisplayNameExplicit: true, Harness: harness, Prompt: prompt, Model: model, Effort: effort, Mode: mode, Kind: "worker", NotificationPolicy: notification.policy}, TaskParentID: args[0], ApprovalMode: approval, EffortOverride: cmd.Flags().Changed("effort")}
+		if notification.policy == "on-completion" {
+			started, err := ctx.spawnWithNotification(cmd.Context(), notification, request)
+			if err != nil {
+				return err
+			}
+			return writeJSON(cmd.OutOrStdout(), started)
+		}
 		if err := ctx.postSetupJSON(cmd.Context(), "sessions", request, &result); err != nil {
 			return err
 		}
@@ -59,6 +73,7 @@ func newTaskAgentCommand(ctx *commandContext) *cobra.Command {
 	create.Flags().StringVar(&effort, "effort", "", "Effort override")
 	create.Flags().StringVar(&mode, "mode", "", "chat or tui (defaults to host preference)")
 	create.Flags().StringVar(&approval, "permissions", "", "auto, default, accept-edits or bypass-permissions")
+	notification.flags(create.Flags())
 	cmd.AddCommand(create)
 	for _, action := range []string{"lock", "unlock", "archive", "restore", "rename"} {
 		count := 1

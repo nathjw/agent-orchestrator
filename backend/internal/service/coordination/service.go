@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -29,12 +28,12 @@ var (
 
 // Input is the normalized request saved before any provider I/O.
 type Input struct {
-	RequestID          string           `json:"requestId"`
+	RequestID          string           `json:"requestId" minLength:"1" maxLength:"96"`
 	CallerSessionID    domain.SessionID `json:"callerSessionId"`
-	NotificationPolicy string           `json:"notificationPolicy"`
-	Operation          string           `json:"operation"`
+	NotificationPolicy string           `json:"notificationPolicy" enum:"on-completion"`
+	Operation          string           `json:"operation" enum:"spawn,send,steer"`
 	TargetSessionID    domain.SessionID `json:"targetSessionId,omitempty"`
-	Message            string           `json:"message,omitempty"`
+	Message            string           `json:"message,omitempty" maxLength:"102400"`
 	Spawn              *SpawnSpec       `json:"spawn,omitempty"`
 }
 
@@ -67,6 +66,7 @@ func (spec SpawnSpec) config(caller domain.SessionID, requestID, requestHash str
 		kind = domain.KindWorker
 	}
 	return ports.SpawnConfig{TaskParentID: spec.TaskParentID, ProjectID: spec.ProjectID, IssueID: spec.IssueID,
+		CoordinationRequestID: requestID, CoordinationPrompt: spec.Prompt,
 		ParentSessionID: caller, TrackerProvider: spec.TrackerProvider, Kind: kind, Harness: spec.Harness,
 		Branch: spec.Branch, BaseBranch: spec.BaseBranch, RequireNewBranch: spec.Branch != "" && spec.BaseBranch != "",
 		RequestedMode: spec.Mode, AgentConfig: ports.AgentConfig{Model: spec.Model, Effort: spec.Effort, Permissions: spec.ApprovalMode},
@@ -78,6 +78,7 @@ func (spec SpawnSpec) config(caller domain.SessionID, requestID, requestHash str
 // Store owns durable request identity, outcomes, native evidence and wakeups.
 type Store interface {
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
+	GetSessionByClientRequestID(context.Context, string) (domain.SessionRecord, bool, error)
 	ReserveCoordinationWork(context.Context, domain.CoordinationWork) (domain.CoordinationWork, bool, error)
 	GetCoordinationWork(context.Context, string) (domain.CoordinationWork, bool, error)
 	ListCoordinationWorkByCaller(context.Context, domain.SessionID, int) ([]domain.CoordinationWork, error)
@@ -114,14 +115,15 @@ type InputGate interface {
 
 // Deps supplies existing session/controller boundaries and the recovery clock.
 type Deps struct {
-	Store           Store
-	Spawner         Spawner
-	Messenger       Messenger
-	InputGate       InputGate
-	NativeSupported func(domain.AgentHarness) bool
-	Now             func() time.Time
-	Tick            time.Duration
-	Log             *slog.Logger
+	Store               Store
+	Spawner             Spawner
+	Messenger           Messenger
+	InputGate           InputGate
+	NativeSupported     func(domain.AgentHarness) bool
+	Now                 func() time.Time
+	Tick                time.Duration
+	Log                 *slog.Logger
+	RecoverNativeEvents func(context.Context) error
 }
 
 // Service reconciles requested work and delivers its durable completion receipt.
@@ -159,6 +161,12 @@ func (s *Service) Submit(ctx context.Context, input Input) (domain.CoordinationW
 		if input.Spawn == nil || input.TargetSessionID != "" {
 			return domain.CoordinationWork{}, apierr.Invalid("INVALID_WORK_REQUEST", "Supply an ordinary spawn request", nil)
 		}
+		if input.Spawn.Kind != "" && input.Spawn.Kind != domain.KindWorker && input.Spawn.Kind != domain.KindOrchestrator {
+			return domain.CoordinationWork{}, apierr.Invalid("INVALID_WORK_REQUEST", "Spawn a worker or orchestrator; additional task agents use taskParentId", nil)
+		}
+		if _, err := domain.ParseSessionMode(string(input.Spawn.Mode)); err != nil || !input.Spawn.ApprovalMode.Valid() || !input.Spawn.RequestedOutput.Valid() {
+			return domain.CoordinationWork{}, apierr.Invalid("INVALID_WORK_REQUEST", "Invalid interface, approval policy or requested output", nil)
+		}
 		input.Message = input.Spawn.Prompt
 	} else if (input.Operation != "send" && input.Operation != "steer") || input.Spawn != nil || input.TargetSessionID == "" {
 		return domain.CoordinationWork{}, apierr.Invalid("INVALID_WORK_REQUEST", "Choose spawn, send or steer and its target", nil)
@@ -167,7 +175,7 @@ func (s *Service) Submit(ctx context.Context, input Input) (domain.CoordinationW
 	if input.Operation == "spawn" {
 		limit = 102400
 	}
-	if strings.TrimSpace(input.Message) == "" || utf8.RuneCountInString(input.Message) > limit {
+	if strings.TrimSpace(input.Message) == "" || len(input.Message) > limit {
 		return domain.CoordinationWork{}, apierr.Invalid("WORK_PROMPT_REQUIRED", "Completion notifications require a nonempty prompt within the command's size limit; use --notify none for an empty agent", nil)
 	}
 	if input.TargetSessionID == input.CallerSessionID {
@@ -188,6 +196,11 @@ func (s *Service) Submit(ctx context.Context, input Input) (domain.CoordinationW
 			return domain.CoordinationWork{}, apierr.Conflict("WORK_REQUEST_ID_CONFLICT", domain.ErrCoordinationRequestConflict.Error(), nil)
 		}
 		return old, nil
+	}
+	if s.d.RecoverNativeEvents != nil {
+		if err := s.d.RecoverNativeEvents(ctx); err != nil {
+			return domain.CoordinationWork{}, apierr.Unavailable("WORK_NATIVE_RECOVERY_PENDING", "Native receipts are still recovering; retry the same request ID")
+		}
 	}
 	caller, err := s.requireSession(ctx, input.CallerSessionID)
 	if err != nil {
@@ -248,10 +261,25 @@ func (s *Service) requireSession(ctx context.Context, id domain.SessionID) (doma
 	if !found {
 		return rec, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
-	if rec.IsTerminated || rec.ExecutionBlocked() {
+	blocked, err := s.executionBlocked(ctx, rec)
+	if err != nil {
+		return rec, err
+	}
+	if blocked {
 		return rec, apierr.Conflict("WORK_SESSION_READ_ONLY", "Unlock or restore the session before requesting new work", nil)
 	}
 	return rec, nil
+}
+
+func (s *Service) executionBlocked(ctx context.Context, rec domain.SessionRecord) (bool, error) {
+	if rec.IsTerminated || rec.ExecutionBlocked() {
+		return true, nil
+	}
+	if rec.TaskParentID == "" {
+		return false, nil
+	}
+	parent, found, err := s.d.Store.GetSession(ctx, rec.TaskParentID)
+	return !found || parent.IsTerminated || parent.ExecutionBlocked(), err
 }
 
 func (s *Service) requireNativeProtocol(ctx context.Context, rec domain.SessionRecord) error {
@@ -304,6 +332,11 @@ func (s *Service) Start(ctx context.Context) <-chan struct{} {
 // RunOnce inspects only outstanding requests. Touching checked rows prevents
 // an older locked caller from starving other requests in bounded sweeps.
 func (s *Service) RunOnce(ctx context.Context) error {
+	if s.d.RecoverNativeEvents != nil {
+		if err := s.d.RecoverNativeEvents(ctx); err != nil {
+			return err
+		}
+	}
 	rows, err := s.d.Store.ListOutstandingCoordinationWork(ctx, 100)
 	if err != nil {
 		return err
@@ -336,11 +369,36 @@ func (s *Service) Process(ctx context.Context, id string) error {
 	if w.Phase == "running" {
 		return s.observe(ctx, w)
 	}
+	if w.Operation == "spawn" && w.TargetSessionID == "" {
+		child, found, err := s.d.Store.GetSessionByClientRequestID(ctx, domain.CoordinationWorkDeliveryID(w.ID))
+		if err != nil {
+			return err
+		}
+		if found {
+			if child.ClientRequestHash != w.RequestHash {
+				return domain.ErrCoordinationRequestConflict
+			}
+			if _, err := s.d.Store.SetCoordinationTarget(ctx, w.ID, child.ID, domain.NormalizeSessionMode(child.Mode), s.d.Now().UTC()); err != nil {
+				return err
+			}
+			w, err = s.Get(ctx, w.ID)
+			if err != nil {
+				return err
+			}
+			if !child.ClientRequestCommitted {
+				return s.finish(ctx, w, "failed", "", "Session creation was interrupted before launch was committed; inspect the retained session before requesting new work")
+			}
+		}
+	}
 	caller, found, err := s.d.Store.GetSession(ctx, w.CallerSessionID)
 	if err != nil {
 		return err
 	}
-	if !found || caller.IsTerminated || caller.ExecutionBlocked() {
+	blocked, err := s.executionBlocked(ctx, caller)
+	if err != nil {
+		return err
+	}
+	if !found || blocked {
 		return s.finish(ctx, w, "cancelled", "", "Caller stopped or became read-only before dispatch")
 	}
 	if s.d.InputGate != nil {
@@ -376,6 +434,11 @@ func (s *Service) Process(ctx context.Context, id string) error {
 		if err != nil {
 			return err
 		}
+		if w.Phase != "pending" {
+			// Native argv delivery was bound before Runtime.Create. Its hooks
+			// may already have accepted or finished it while Spawn returned.
+			return nil
+		}
 	}
 	if _, busy := s.targetFlight.LoadOrStore(w.TargetSessionID, struct{}{}); busy {
 		return nil
@@ -389,7 +452,11 @@ func (s *Service) dispatch(ctx context.Context, w domain.CoordinationWork, input
 	if err != nil {
 		return err
 	}
-	if !found || target.IsTerminated || target.ExecutionBlocked() {
+	blocked, err := s.executionBlocked(ctx, target)
+	if err != nil {
+		return err
+	}
+	if !found || blocked {
 		return s.finish(ctx, w, "cancelled", "", "Target stopped or became read-only before accepting the request")
 	}
 	mode := domain.NormalizeSessionMode(target.Mode)
@@ -399,6 +466,12 @@ func (s *Service) dispatch(ctx context.Context, w domain.CoordinationWork, input
 			return err
 		}
 		if w.TargetMode != domain.SessionModeChat || mode != domain.SessionModeChat {
+			if w.Operation == "spawn" && w.TargetLaunchID != "" && w.TargetLaunchID == target.Metadata.RuntimeLaunchID && w.DispatchStartedAt != nil &&
+				s.d.Now().Sub(*w.DispatchStartedAt) < 30*time.Second && target.Activity.State != domain.ActivityExited {
+				// Native argv delivery is already reserved. Let the managed hook
+				// report admission; never type the opening prompt a second time.
+				return nil
+			}
 			return s.finish(ctx, w, "delivery_unknown", "", "Daemon restarted after a Terminal write without durable native acceptance; the message was not resent")
 		}
 	}
@@ -509,7 +582,7 @@ func (s *Service) observeChat(ctx context.Context, w domain.CoordinationWork) (b
 		return true, s.finish(ctx, w, string(turn.State), excerpt, turn.ErrorMessage)
 	}
 	if turn.State == domain.TurnStateRecovered {
-		return true, s.finish(ctx, w, "completed", excerpt, turn.ErrorMessage)
+		return true, s.finish(ctx, w, "delivery_unknown", excerpt, "The requested turn ended, but recovered provider history did not prove its outcome. Inspect its history before requesting more work.")
 	}
 	return true, nil
 }
@@ -536,7 +609,11 @@ func (s *Service) deliverWake(ctx context.Context, w domain.CoordinationWork) er
 		// changed interface, stopped, or withdrew the queued message.
 		return s.d.Store.SetCoordinationWakeState(ctx, w.ID, "accepted", "", s.d.Now().UTC())
 	}
-	if caller.IsTerminated || caller.ExecutionBlocked() || caller.Activity.State == domain.ActivityBlocked ||
+	blocked, err := s.executionBlocked(ctx, caller)
+	if err != nil {
+		return err
+	}
+	if blocked || caller.Activity.State == domain.ActivityBlocked ||
 		(caller.Activity.State == domain.ActivityExited && caller.HibernatedAt == nil) {
 		return nil
 	}

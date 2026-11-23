@@ -86,22 +86,23 @@ func (q *Queries) AcceptCoordinationNativeWake(ctx context.Context, arg AcceptCo
 }
 
 const beginCoordinationDispatch = `-- name: BeginCoordinationDispatch :execrows
-UPDATE coordination_work_requests SET phase = 'dispatching', target_mode = ?, target_launch_id = ?, updated_at = ?
-WHERE id = ? AND phase = 'pending'
+UPDATE coordination_work_requests SET phase = 'dispatching', target_mode = ?1, target_launch_id = ?2,
+    dispatch_started_at = ?3, updated_at = ?3
+WHERE id = ?4 AND phase = 'pending'
 `
 
 type BeginCoordinationDispatchParams struct {
-	TargetMode     string
-	TargetLaunchID string
-	UpdatedAt      time.Time
-	ID             string
+	TargetMode        string
+	TargetLaunchID    string
+	DispatchStartedAt sql.NullTime
+	ID                string
 }
 
 func (q *Queries) BeginCoordinationDispatch(ctx context.Context, arg BeginCoordinationDispatchParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, beginCoordinationDispatch,
 		arg.TargetMode,
 		arg.TargetLaunchID,
-		arg.UpdatedAt,
+		arg.DispatchStartedAt,
 		arg.ID,
 	)
 	if err != nil {
@@ -193,7 +194,7 @@ func (q *Queries) CoordinationNativeProtocol(ctx context.Context, arg Coordinati
 }
 
 const deferCoordinationDispatch = `-- name: DeferCoordinationDispatch :execrows
-UPDATE coordination_work_requests SET phase = 'pending', updated_at = ?
+UPDATE coordination_work_requests SET phase = 'pending', dispatch_started_at = NULL, updated_at = ?
 WHERE id = ? AND phase = 'dispatching' AND accepted_at IS NULL
 `
 
@@ -239,7 +240,7 @@ func (q *Queries) FinishCoordinationWork(ctx context.Context, arg FinishCoordina
 }
 
 const getCoordinationWork = `-- name: GetCoordinationWork :one
-SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at FROM coordination_work_requests WHERE id = ?
+SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at FROM coordination_work_requests WHERE id = ?
 `
 
 func (q *Queries) GetCoordinationWork(ctx context.Context, id string) (CoordinationWorkRequest, error) {
@@ -268,6 +269,7 @@ func (q *Queries) GetCoordinationWork(ctx context.Context, id string) (Coordinat
 		&i.AcceptedAt,
 		&i.CompletedAt,
 		&i.WakeAcceptedAt,
+		&i.DispatchStartedAt,
 	)
 	return i, err
 }
@@ -305,7 +307,7 @@ func (q *Queries) InsertCoordinationWork(ctx context.Context, arg InsertCoordina
 }
 
 const listCoordinationWorkByCaller = `-- name: ListCoordinationWorkByCaller :many
-SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at FROM coordination_work_requests WHERE caller_session_id = ?
+SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at FROM coordination_work_requests WHERE caller_session_id = ?
 ORDER BY created_at DESC, id DESC LIMIT ?
 `
 
@@ -346,6 +348,7 @@ func (q *Queries) ListCoordinationWorkByCaller(ctx context.Context, arg ListCoor
 			&i.AcceptedAt,
 			&i.CompletedAt,
 			&i.WakeAcceptedAt,
+			&i.DispatchStartedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -361,7 +364,7 @@ func (q *Queries) ListCoordinationWorkByCaller(ctx context.Context, arg ListCoor
 }
 
 const listOutstandingCoordinationWork = `-- name: ListOutstandingCoordinationWork :many
-SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at FROM coordination_work_requests
+SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at FROM coordination_work_requests
 WHERE phase <> 'finished' OR wake_state IN ('pending', 'dispatching')
 ORDER BY updated_at, created_at, id LIMIT ?
 `
@@ -398,6 +401,7 @@ func (q *Queries) ListOutstandingCoordinationWork(ctx context.Context, limit int
 			&i.AcceptedAt,
 			&i.CompletedAt,
 			&i.WakeAcceptedAt,
+			&i.DispatchStartedAt,
 		); err != nil {
 			return nil, err
 		}

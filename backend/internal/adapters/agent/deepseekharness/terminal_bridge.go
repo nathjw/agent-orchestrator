@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -16,6 +17,18 @@ import (
 
 //go:embed terminal_bridge.mjs
 var terminalBridgeScript []byte
+
+// EmitsSemanticMessageAcceptance reports admission by the managed ACP bridge.
+func (p *Plugin) EmitsSemanticMessageAcceptance() bool { return true }
+
+// EmitsCoordinationTurns reports durable, prompt-correlated native boundaries.
+func (p *Plugin) EmitsCoordinationTurns() bool { return true }
+
+// EncodeTerminalMessage preserves multiline prompts, including embedded AO tags,
+// as one line for readline. The bridge decodes before admission or model input.
+func (p *Plugin) EncodeTerminalMessage(message string) string {
+	return "AO_INPUT_V1:" + base64.StdEncoding.EncodeToString([]byte(message))
+}
 
 func (p *Plugin) terminalCommand(ctx context.Context, cfg ports.LaunchConfig, nativeID string) ([]string, error) {
 	if err := ctx.Err(); err != nil {

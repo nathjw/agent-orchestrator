@@ -1290,6 +1290,14 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		agentConfig = resolved
 	}
 	cfg.RequestedMode = mode
+	if cfg.CoordinationRequestID != "" && mode == domain.SessionModeTUI {
+		agent, _ := m.agents.Agent(cfg.Harness)
+		signaler, ok := agent.(ports.CoordinationTurnSignaler)
+		if !ok || !signaler.EmitsCoordinationTurns() {
+			return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: deterministic Terminal completion is unavailable for %s; use Chat or --notify none", cfg.Harness)
+		}
+		cfg.Prompt = cfg.CoordinationPrompt
+	}
 	NoteSpawnLaunch(ctx, mode, false)
 
 	// Adapters whose model picker is an agent-owned mode list (e.g. Amp) keep
@@ -1683,6 +1691,9 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// A text-handoff fork's agent starts with the original's conversation as
 	// its first message. It is not the session's task, so it isn't saved as one.
 	launchPrompt := prompt
+	if cfg.CoordinationRequestID != "" {
+		launchPrompt = domain.WrapReportDelivery(domain.CoordinationWorkDeliveryID(cfg.CoordinationRequestID), prompt)
+	}
 	if fork := cfg.Fork; fork != nil && fork.Handoff != nil && fork.PrepareTerminal == nil {
 		note, noteErr := fork.Handoff(ctx, ports.ForkTarget{SessionID: id, DataDir: m.dataDir, WorkspacePath: ws.Path, Env: env})
 		if noteErr != nil {
@@ -1767,6 +1778,19 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn %s: %w", id, err)
 	}
 	defer releaseCodexAdmission()
+	if cfg.CoordinationRequestID != "" {
+		binder, ok := m.store.(interface {
+			BindCoordinationSpawn(context.Context, string, domain.SessionRecord, string, time.Time) error
+		})
+		if !ok {
+			m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
+			return domain.SessionRecord{}, 0, 0, errors.New("spawn: durable native work binding is unavailable")
+		}
+		if err := binder.BindCoordinationSpawn(ctx, cfg.CoordinationRequestID, rec, launchID, m.clock()); err != nil {
+			m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
+			return domain.SessionRecord{}, 0, 0, fmt.Errorf("bind tracked native spawn: %w", err)
+		}
+	}
 	started := BeginSpawnStep(ctx, SpawnStepAgentStart)
 	handle, err := m.runtime.Create(ctx, ports.RuntimeConfig{
 		SessionID:     id,
@@ -5496,6 +5520,12 @@ type semanticDeliveryStore interface {
 // boundary. Supported TUIs correlate the durable id through UserPromptSubmit;
 // a successful pane write alone never satisfies this method.
 func (m *Manager) SendSemantic(ctx context.Context, id domain.SessionID, message, clientMessageID string) error {
+	return m.SendSemanticWithOptions(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{})
+}
+
+// SendSemanticWithOptions preserves the sender of explicitly tracked work while
+// retaining the same durable acceptance boundary as internal report delivery.
+func (m *Manager) SendSemanticWithOptions(ctx context.Context, id domain.SessionID, message, clientMessageID string, options ports.MessageDeliveryOptions) error {
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
 		return err
@@ -5504,7 +5534,7 @@ func (m *Manager) SendSemantic(ctx context.Context, id domain.SessionID, message
 		return ErrNotFound
 	}
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
-		handled, sendErr := m.sendChat(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{})
+		handled, sendErr := m.sendChat(ctx, id, message, clientMessageID, options)
 		if !handled {
 			return ErrSemanticAcceptanceUnsupported
 		}
@@ -5540,7 +5570,7 @@ func (m *Manager) SendSemantic(ctx context.Context, id domain.SessionID, message
 	stopConfirmation := func(stopCtx context.Context) (bool, error) {
 		return receipts.SemanticDeliveryAccepted(stopCtx, id, launchID, clientMessageID)
 	}
-	if err := m.sendWithConfirmationStop(ctx, id, wrapped, clientMessageID, ports.MessageDeliveryOptions{}, stopConfirmation); err != nil {
+	if err := m.sendWithConfirmationStop(ctx, id, wrapped, clientMessageID, options, stopConfirmation); err != nil {
 		// A pane write whose activity confirmation could not be observed is not
 		// fatal here: SendSemantic's own durable acceptance loop below is
 		// authoritative and correlates this exact message through its submission
@@ -5655,7 +5685,7 @@ func (m *Manager) sendWithConfirmationStop(
 		}
 		message = domain.WrapSessionDelivery(deliveryID, message)
 	}
-	message, err := m.prepareOutboundMessage(ctx, id, message)
+	message, encoder, err := m.prepareOutboundMessage(ctx, id, message)
 	if err != nil {
 		return err
 	}
@@ -5714,7 +5744,11 @@ func (m *Manager) sendWithConfirmationStop(
 	// wrote; confirmActive must not press Enter on them. Wall time, like the
 	// terminal gate's lastInputAt.
 	inputBaseline := time.Now()
-	outcome, err := m.messenger.DeliverWithComposerCheck(ctx, id, message, composerBusy, afterWrite)
+	terminalMessage := message
+	if message != "" && encoder != nil {
+		terminalMessage = encoder.EncodeTerminalMessage(message)
+	}
+	outcome, err := m.messenger.DeliverWithComposerCheck(ctx, id, terminalMessage, composerBusy, afterWrite)
 	if err != nil {
 		return fmt.Errorf("send %s: %w", id, err)
 	}
@@ -5771,18 +5805,37 @@ func (m *Manager) sendWithConfirmationStop(
 	return nil
 }
 
-func (m *Manager) prepareOutboundMessage(ctx context.Context, id domain.SessionID, message string) (string, error) {
+func (m *Manager) prepareOutboundMessage(ctx context.Context, id domain.SessionID, message string) (string, ports.TerminalMessageEncoder, error) {
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
-		return "", fmt.Errorf("send %s: session: %w", id, err)
+		return "", nil, fmt.Errorf("send %s: session: %w", id, err)
 	}
 	if !ok {
-		return message, nil
+		return message, nil, nil
+	}
+	var encoder ports.TerminalMessageEncoder
+	if m.agents != nil {
+		agent, _ := m.agents.Agent(rec.Harness)
+		if candidate, ok := agent.(ports.TerminalMessageEncoder); ok {
+			// An older running bridge must acknowledge its current launch before
+			// receiving a transport encoding it might not know how to decode.
+			if protocols, ok := m.store.(interface {
+				CoordinationNativeProtocol(context.Context, domain.SessionID, string) (bool, error)
+			}); ok {
+				ready, err := protocols.CoordinationNativeProtocol(ctx, id, rec.Metadata.RuntimeLaunchID)
+				if err != nil {
+					return "", nil, err
+				}
+				if ready {
+					encoder = candidate
+				}
+			}
+		}
 	}
 	if rec.Harness != domain.HarnessCopilot || rec.Kind != domain.KindOrchestrator {
-		return message, nil
+		return message, encoder, nil
 	}
-	return copilotOrchestratorMessage(rec.ProjectID, message), nil
+	return copilotOrchestratorMessage(rec.ProjectID, message), encoder, nil
 }
 
 func copilotOrchestratorMessage(projectID domain.ProjectID, message string) string {
@@ -6629,6 +6682,9 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	}
 	if projectID != "" && (kind == domain.KindWorker || kind == domain.KindOrchestrator) {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, taskAgentCoordinationPrompt(kind, sessionID))
+	}
+	if localprofile.Enabled {
+		cfg.AdditionalSections = append(cfg.AdditionalSections, deterministicCoordinationPrompt)
 	}
 	if pointer := strings.TrimSpace(m.aoSkillPointer(chat)); pointer != "" {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, pointer)

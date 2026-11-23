@@ -242,7 +242,7 @@ func TestSteerOrSendRouteReturnsAtomicOutcome(t *testing.T) {
 		},
 	}
 	status, body, _ := postSteerOrSend(t, svc, map[string]any{
-		"text": "correct it", "clientMessageId": "atomic-1", "senderSessionId": "worker-1",
+		"text": "correct it", "clientMessageId": "atomic-1", "senderSessionId": "worker-1", "notificationPolicy": "none",
 	})
 	if status != http.StatusAccepted || body["outcome"] != "steered" || body["providerTurnId"] != "provider-turn-1" {
 		t.Fatalf("status=%d body=%v", status, body)

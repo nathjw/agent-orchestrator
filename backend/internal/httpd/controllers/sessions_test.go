@@ -2044,7 +2044,7 @@ func TestSessionsAPI_SpawnPassesParentSessionToService(t *testing.T) {
 	srv := newSessionTestServer(t, svc)
 
 	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions",
-		`{"projectId":"ao","kind":"worker","harness":"claude-code","parentSessionId":"ao-1","prompt":"fix"}`)
+		`{"projectId":"ao","kind":"worker","harness":"claude-code","parentSessionId":"ao-1","notificationPolicy":"none","prompt":"fix"}`)
 	if status != http.StatusCreated {
 		t.Fatalf("POST session = %d, want 201; body=%s", status, body)
 	}
@@ -5308,7 +5308,7 @@ func TestSessionsAPI_ClaimPRErrors(t *testing.T) {
 func TestSessionsAPI_SendCarriesCooperativeSenderWithoutHumanAuthorship(t *testing.T) {
 	svc := newFakeSessionService()
 	srv := newSessionTestServer(t, svc)
-	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/send", `{"message":"Do the next step","senderSessionId":"ao-orchestrator"}`)
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/send", `{"message":"Do the next step","senderSessionId":"ao-orchestrator","notificationPolicy":"none"}`)
 	if status != http.StatusOK {
 		t.Fatalf("status=%d body=%s", status, body)
 	}

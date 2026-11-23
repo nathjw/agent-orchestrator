@@ -110,9 +110,11 @@ func (m *testMessenger) Steer(ctx context.Context, target domain.SessionID, text
 }
 
 type testSpawner struct {
-	st    *testTurns
-	calls int
-	cfg   ports.SpawnConfig
+	st           *testTurns
+	calls        int
+	cfg          ports.SpawnConfig
+	native       bool
+	finishNative bool
 }
 
 func (p *testSpawner) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
@@ -121,10 +123,81 @@ func (p *testSpawner) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.
 	if cfg.Prompt != "" {
 		return domain.Session{}, 0, 0, errors.New("spawn dispatched prompt outside tracked delivery")
 	}
+	if p.native {
+		now := time.Now().UTC()
+		rec, err := p.st.CreateSession(ctx, domain.SessionRecord{ProjectID: "coord", Kind: domain.KindWorker, Harness: domain.HarnessDeepSeek, Mode: domain.SessionModeTUI,
+			ClientRequestID: cfg.ClientRequestID, ClientRequestHash: cfg.ClientRequestHash,
+			Metadata: domain.SessionMetadata{RuntimeLaunchID: "native-launch", AgentSessionID: "native-one", AgentSessionIDLaunchID: "native-launch"},
+			Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}, CreatedAt: now, UpdatedAt: now})
+		if err != nil {
+			return domain.Session{}, 0, 0, err
+		}
+		if err := p.st.BindCoordinationSpawn(ctx, cfg.CoordinationRequestID, rec, "native-launch", now); err != nil {
+			return domain.Session{}, 0, 0, err
+		}
+		if p.finishNative {
+			signal := ports.ActivitySignal{CoordinationProtocol: 1, CoordinationID: domain.CoordinationWorkDeliveryID(cfg.CoordinationRequestID), Event: "user-prompt-submit", ProviderTurnID: "native-turn", Timestamp: now.Add(time.Millisecond)}
+			if _, err := p.st.UpdateSessionFromActivitySignalAndRecordCoordination(ctx, rec, rec.Revision, signal.CoordinationID, signal); err != nil {
+				return domain.Session{}, 0, 0, err
+			}
+			rec, _, _ = p.st.GetSession(ctx, rec.ID)
+			signal.Event = "stop"
+			signal.Timestamp = now.Add(2 * time.Millisecond)
+			signal.FinalAssistantMessage = "Native launch response"
+			if _, err := p.st.UpdateSessionFromActivitySignalAndRecordCoordination(ctx, rec, rec.Revision, "", signal); err != nil {
+				return domain.Session{}, 0, 0, err
+			}
+		}
+		return domain.Session{SessionRecord: rec}, 0, 0, nil
+	}
 	rec, err := p.st.CreateSession(ctx, domain.SessionRecord{ProjectID: "coord", Kind: domain.KindWorker, Harness: domain.HarnessFake,
 		Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now()},
 		Metadata: domain.SessionMetadata{WorkspacePath: "/fixture/child"}, CreatedAt: time.Now(), UpdatedAt: time.Now()})
 	return domain.Session{SessionRecord: rec}, 0, 1, err
+}
+
+func TestCoordinationNativeLaunchCanFinishBeforeSpawnReturnsWithoutSecondPrompt(t *testing.T) {
+	svc, st, msg, caller, _ := coordinationFixture(t)
+	spawner := &testSpawner{st: st, native: true, finishNative: true}
+	svc.d.Spawner = spawner
+	w, err := svc.Submit(t.Context(), Input{RequestID: "native-start", CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Mode: domain.SessionModeTUI, Harness: domain.HarnessDeepSeek, Prompt: "Review only"}})
+	if err != nil || w.Outcome != "completed" || w.ResultExcerpt != "Native launch response" || spawner.cfg.CoordinationPrompt != "Review only" {
+		t.Fatal(w, err)
+	}
+	if len(msg.deliveries) != 0 {
+		t.Fatal("native opening prompt was typed a second time", msg.deliveries)
+	}
+	if err := svc.Process(t.Context(), w.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.deliveries) != 1 || msg.deliveries[0].target != caller {
+		t.Fatal("native completion failed to wake caller", msg.deliveries)
+	}
+}
+
+func TestCoordinationNativeLaunchWaitsForAdmissionAndNeverReplays(t *testing.T) {
+	svc, st, msg, caller, _ := coordinationFixture(t)
+	svc.d.Spawner = &testSpawner{st: st, native: true}
+	w, err := svc.Submit(t.Context(), Input{RequestID: "native-start", CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Mode: domain.SessionModeTUI, Harness: domain.HarnessDeepSeek, Prompt: "Review only"}})
+	if err != nil || w.Phase != "dispatching" || w.DispatchStartedAt == nil {
+		t.Fatal(w, err)
+	}
+	if err := svc.Process(t.Context(), w.ID); err != nil {
+		t.Fatal(err)
+	}
+	w, _, _ = st.GetCoordinationWork(t.Context(), w.ID)
+	if w.Phase != "dispatching" || len(msg.deliveries) != 0 {
+		t.Fatal("native startup was replayed or prematurely declared finished", w)
+	}
+	deadline := w.DispatchStartedAt.Add(31 * time.Second)
+	svc.d.Now = func() time.Time { return deadline }
+	if err := svc.Process(t.Context(), w.ID); err != nil {
+		t.Fatal(err)
+	}
+	w, _, _ = st.GetCoordinationWork(t.Context(), w.ID)
+	if w.Outcome != "delivery_unknown" || len(msg.deliveries) != 0 {
+		t.Fatal("uncertain native startup was replayed", w)
+	}
 }
 
 func coordinationFixture(t *testing.T) (*Service, *testTurns, *testMessenger, domain.SessionID, domain.SessionID) {
@@ -159,6 +232,57 @@ func TestCoordinationRequiresExplicitNotificationBeforeAnyWork(t *testing.T) {
 	var apiError *apierr.Error
 	if !errors.As(err, &apiError) || apiError.Code != "NOTIFICATION_POLICY_REQUIRED" {
 		t.Fatalf("missing policy = %v", err)
+	}
+}
+
+func TestCoordinationRecoveredHistoryNeverInventsSuccessfulOutcome(t *testing.T) {
+	svc, st, _, caller, target := coordinationFixture(t)
+	w, err := svc.Submit(t.Context(), sendRequest(caller, target))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.mu.Lock()
+	key := string(target) + ":" + domain.CoordinationWorkDeliveryID(w.ID)
+	turn := st.turns[key]
+	turn.State = domain.TurnStateRecovered
+	st.turns[key] = turn
+	st.mu.Unlock()
+	if err := svc.Process(t.Context(), w.ID); err != nil {
+		t.Fatal(err)
+	}
+	w, _, _ = st.GetCoordinationWork(t.Context(), w.ID)
+	if w.Outcome != "delivery_unknown" || !strings.Contains(w.ErrorMessage, "did not prove its outcome") {
+		t.Fatal(w)
+	}
+}
+
+func TestCoordinationHonorsTaskParentArchiveAndParksItsCallback(t *testing.T) {
+	svc, st, msg, caller, target := coordinationFixture(t)
+	parent, _, _ := st.GetSession(t.Context(), caller)
+	child, _, _ := st.GetSession(t.Context(), target)
+	child.TaskParentID = caller
+	st.overrides[target] = child
+	parent.IsTerminated = true
+	st.overrides[caller] = parent
+	// An independent agent under this parent cannot start more work.
+	if _, err := svc.Submit(t.Context(), sendRequest(target, caller)); err == nil || len(msg.deliveries) != 0 {
+		t.Fatal("archived parent allowed delegation", err)
+	}
+	parent.IsTerminated = false
+	st.overrides[caller] = parent
+	msg.fast = true
+	w, err := svc.Submit(t.Context(), sendRequest(target, caller))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent.IsTerminated = true
+	st.overrides[caller] = parent
+	if err := svc.Process(t.Context(), w.ID); err != nil {
+		t.Fatal(err)
+	}
+	w, _, _ = st.GetCoordinationWork(t.Context(), w.ID)
+	if w.WakeState != "pending" || len(msg.deliveries) != 1 {
+		t.Fatal("callback crossed parent archive", w)
 	}
 }
 

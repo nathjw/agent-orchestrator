@@ -106,7 +106,7 @@ func TestSend_SteerActiveTurnUsesProviderSteeringWithoutQueueing(t *testing.T) {
 	writeRunFileFor(t, cfg, srv)
 
 	out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
-		"send", "--session", "demo-1", "--steer", "--message", "correct course")
+		"send", "--notify", "none", "--session", "demo-1", "--steer", "--message", "correct course")
 	if err != nil {
 		t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
 	}
@@ -440,7 +440,7 @@ func TestSend_PrefixesMessageWithSenderSessionID(t *testing.T) {
 
 	_, errOut, err := executeCLI(t, Deps{
 		ProcessAlive: func(int) bool { return true },
-	}, "send", "--session", "demo-1", "--message", "  hi  ")
+	}, "send", "--notify", "none", "--session", "demo-1", "--message", "  hi  ")
 	if err != nil {
 		t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
 	}
@@ -625,7 +625,7 @@ func TestSendCarriesCooperativeSessionIdentity(t *testing.T) {
 			srv, capture := sendServer(t, http.StatusOK, `{"ok":true}`)
 			t.Cleanup(srv.Close)
 			writeRunFileFor(t, cfg, srv)
-			_, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "send", "--session", "demo-1", "--message", "continue")
+			_, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "send", "--notify", "none", "--session", "demo-1", "--message", "continue")
 			if err != nil {
 				t.Fatalf("err=%v stderr=%s", err, stderr)
 			}

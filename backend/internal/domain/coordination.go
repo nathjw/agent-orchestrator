@@ -29,6 +29,7 @@ type CoordinationWork struct {
 	CreatedAt            time.Time   `json:"createdAt"`
 	UpdatedAt            time.Time   `json:"updatedAt"`
 	AcceptedAt           *time.Time  `json:"acceptedAt,omitempty"`
+	DispatchStartedAt    *time.Time  `json:"-"`
 	CompletedAt          *time.Time  `json:"completedAt,omitempty"`
 	WakeAcceptedAt       *time.Time  `json:"wakeAcceptedAt,omitempty"`
 }

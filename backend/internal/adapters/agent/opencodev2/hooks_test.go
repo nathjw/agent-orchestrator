@@ -194,7 +194,7 @@ process.stdin.on("end", () => {
 	}
 
 	calls := readV2HookCalls(t, capture)
-	wantEvents := []string{"session-start", "active", "user-prompt-submit", "active", "permission-blocked", "permission-resolved", "stop", "active", "stop", "active", "stop", "ready"}
+	wantEvents := []string{"ready", "session-start", "active", "user-prompt-submit", "active", "permission-blocked", "permission-resolved", "ready", "stop", "active", "stop-failure", "active", "interrupt", "ready"}
 	if len(calls) != len(wantEvents) {
 		t.Fatalf("calls = %#v, want %d", calls, len(wantEvents))
 	}
@@ -206,11 +206,20 @@ process.stdin.on("end", () => {
 		if err := json.Unmarshal([]byte(strings.TrimSpace(calls[i].Input)), &payload); err != nil {
 			t.Fatalf("call %d payload: %v", i, err)
 		}
-		if payload["session_id"] != "ao-harness:opencode-v2:ses_native_v2" || payload["launch_id"] != "launch-v2-7" {
+		if i == 0 {
+			if payload["session_id"] != nil || payload["ao_coordination_protocol"] != float64(1) {
+				t.Fatalf("launch handshake fabricated a native identity: %#v", payload)
+			}
+		} else if payload["session_id"] != "ao-harness:opencode-v2:ses_native_v2" || payload["launch_id"] != "launch-v2-7" {
 			t.Fatalf("call %d payload = %#v", i, payload)
 		}
 		if event == "user-prompt-submit" && payload["prompt"] != "real native prompt" {
 			t.Fatalf("unadmitted prompt checkpoint: %#v", payload)
+		}
+		if event == "user-prompt-submit" || event == "stop" {
+			if payload["prompt"] != "real native prompt" || payload["turn_id"] != "admitted" || payload["ao_coordination_protocol"] != float64(1) {
+				t.Fatalf("lost native prompt/outcome correlation: %#v", payload)
+			}
 		}
 		if calls[i].Launch != "launch-v2-7" {
 			t.Fatalf("call %d launch env = %q", i, calls[i].Launch)
@@ -281,7 +290,7 @@ process.stdin.on("end", () => {
 	// Child execution/tool activity folds onto the parent as plain active; child
 	// permission dialogs surface on the parent; child turn boundaries are
 	// dropped. The parent turn still emits its own start/activity/stop.
-	wantEvents := []string{"session-start", "active", "active", "permission-blocked", "permission-resolved", "active", "active", "stop"}
+	wantEvents := []string{"ready", "session-start", "active", "active", "permission-blocked", "permission-resolved", "active", "active", "stop"}
 	if len(calls) != len(wantEvents) {
 		t.Fatalf("calls = %#v, want %d", calls, len(wantEvents))
 	}
@@ -296,17 +305,21 @@ process.stdin.on("end", () => {
 		if err := json.Unmarshal([]byte(strings.TrimSpace(calls[i].Input)), &payloads[i]); err != nil {
 			t.Fatalf("call %d payload: %v", i, err)
 		}
-		if payloads[i]["session_id"] != "ao-harness:opencode-v2:ses_parent" {
+		if i == 0 {
+			if payloads[i]["session_id"] != nil {
+				t.Fatal("handshake fabricated native identity")
+			}
+		} else if payloads[i]["session_id"] != "ao-harness:opencode-v2:ses_parent" {
 			t.Fatalf("call %d session_id = %#v, want the parent id", i, payloads[i]["session_id"])
 		}
 	}
 	// A child tool must not donate its tool identity to the parent's flight.
-	if got, ok := payloads[2]["tool_name"]; ok && got != "" {
+	if got, ok := payloads[3]["tool_name"]; ok && got != "" {
 		t.Fatalf("child tool active carried tool_name %#v, want none", got)
 	}
 	// Parent tools keep the identity the step timeline needs.
-	if payloads[6]["tool_name"] != "read" || payloads[6]["tool_use_id"] != "tool_parent" {
-		t.Fatalf("parent tool payload = %#v, want read/tool_parent", payloads[6])
+	if payloads[7]["tool_name"] != "read" || payloads[7]["tool_use_id"] != "tool_parent" {
+		t.Fatalf("parent tool payload = %#v, want read/tool_parent", payloads[7])
 	}
 }
 
@@ -328,7 +341,7 @@ func TestManagedV2PluginBoundsHungHook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeV2TestFile(t, modulePath, string(source), 0o600)
+	writeV2TestFile(t, modulePath, strings.Replace(string(source), "const HOOK_TIMEOUT_MS = 1_250", "const HOOK_TIMEOUT_MS = 100", 1), 0o600)
 	writeV2TestFile(t, filepath.Join(fixture, "ao"), "#!/bin/sh\nexec sleep 10\n", 0o755)
 	harness := writeV2Harness(t, fixture)
 
@@ -454,6 +467,8 @@ if (mode === "resume") {
   emit({ type: "permission.asked", data: { sessionID: "ses_native_v2", id: "per_1" } });
   await flush();
   emit({ type: "permission.replied", data: { sessionID: "ses_native_v2", requestID: "per_1", reply: "once" } });
+  await flush();
+  emit({ type: "session.status", data: { sessionID: "ses_native_v2", status: { type: "idle" } } });
   await flush();
   emit({ type: "session.execution.succeeded", data: { sessionID: "ses_native_v2" } });
   await flush();

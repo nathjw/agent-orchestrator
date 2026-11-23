@@ -85,11 +85,36 @@ func (s *Store) SetCoordinationTarget(ctx context.Context, id string, target dom
 	return n > 0, err
 }
 
+// BindCoordinationSpawn commits a native launch's target and prompt intent
+// before Runtime.Create can execute its first prompt. Its normal client request
+// identity must match the already reserved work; no hook guesses the parent.
+func (s *Store) BindCoordinationSpawn(ctx context.Context, id string, rec domain.SessionRecord, launch string, now time.Time) error {
+	if !domain.ValidCoordinationRequestID(id) || rec.ClientRequestID != domain.CoordinationWorkDeliveryID(id) || launch == "" || rec.ID == "" {
+		return errors.New("invalid tracked native spawn identity")
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "bind native coordination launch", func(q *gen.Queries) error {
+		w, err := q.GetCoordinationWork(ctx, id)
+		if err != nil {
+			return err
+		}
+		if w.Operation != "spawn" || w.RequestHash != rec.ClientRequestHash || w.Phase != "pending" || (w.TargetSessionID != "" && w.TargetSessionID != string(rec.ID)) {
+			return domain.ErrCoordinationRequestConflict
+		}
+		if _, err := q.SetCoordinationTarget(ctx, gen.SetCoordinationTargetParams{ID: id, TargetSessionID: string(rec.ID), TargetMode: string(domain.SessionModeTUI), UpdatedAt: now}); err != nil {
+			return err
+		}
+		_, err = q.BeginCoordinationDispatch(ctx, gen.BeginCoordinationDispatchParams{ID: id, TargetMode: string(domain.SessionModeTUI), TargetLaunchID: launch, DispatchStartedAt: timeToNullTime(now)})
+		return err
+	})
+}
+
 // BeginCoordinationDispatch records intent before provider input is written.
 func (s *Store) BeginCoordinationDispatch(ctx context.Context, id string, mode domain.SessionMode, launch string, now time.Time) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	n, err := s.qw.BeginCoordinationDispatch(ctx, gen.BeginCoordinationDispatchParams{ID: id, TargetMode: string(mode), TargetLaunchID: launch, UpdatedAt: now})
+	n, err := s.qw.BeginCoordinationDispatch(ctx, gen.BeginCoordinationDispatchParams{ID: id, TargetMode: string(mode), TargetLaunchID: launch, DispatchStartedAt: timeToNullTime(now)})
 	return n > 0, err
 }
 
@@ -275,7 +300,7 @@ func coordinationFromGen(row gen.CoordinationWorkRequest) domain.CoordinationWor
 		TargetMode: domain.SessionMode(row.TargetMode), Phase: row.Phase, TargetTurnID: row.TargetTurnID,
 		TargetLaunchID: row.TargetLaunchID, TargetNativeID: row.TargetNativeID, TargetProviderTurnID: row.TargetProviderTurnID,
 		Outcome: row.Outcome, ResultExcerpt: row.ResultExcerpt, ErrorMessage: row.ErrorMessage, WakeState: row.WakeState, WakeError: row.WakeError,
-		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, AcceptedAt: nullTimeToTimePtr(row.AcceptedAt),
+		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, AcceptedAt: nullTimeToTimePtr(row.AcceptedAt), DispatchStartedAt: nullTimeToTimePtr(row.DispatchStartedAt),
 		CompletedAt: nullTimeToTimePtr(row.CompletedAt), WakeAcceptedAt: nullTimeToTimePtr(row.WakeAcceptedAt)}
 }
 

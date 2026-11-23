@@ -744,6 +744,18 @@ type SemanticMessageAcceptanceSignaler interface {
 	EmitsSemanticMessageAcceptance() bool
 }
 
+// CoordinationTurnSignaler advertises launch-scoped, durably spooled native
+// prompt admission and completion boundaries for deterministic work receipts.
+type CoordinationTurnSignaler interface {
+	EmitsCoordinationTurns() bool
+}
+
+// TerminalMessageEncoder frames a whole AO input for a line-oriented native
+// bridge. The original prompt still owns provenance and delivery identity.
+type TerminalMessageEncoder interface {
+	EncodeTerminalMessage(string) string
+}
+
 // BlockedActivitySignaler is an OPTIONAL capability an Agent adapter may
 // implement to report whether its harness emits a decision-pause signal (a
 // permission/approval prompt that flips Activity.State to blocked) AND can

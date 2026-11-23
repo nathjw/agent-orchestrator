@@ -421,7 +421,8 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		sess, err := s.toSession(ctx, rec)
 		return sess, 0, 0, err
 	}
-	if cfg.ClientRequestID != "" && cfg.Kind != domain.KindWorker {
+	trackedOrchestrator := cfg.Kind == domain.KindOrchestrator && domain.ValidCoordinationRequestID(cfg.CoordinationRequestID) && cfg.ClientRequestID == domain.CoordinationWorkDeliveryID(cfg.CoordinationRequestID)
+	if cfg.ClientRequestID != "" && cfg.Kind != domain.KindWorker && !trackedOrchestrator {
 		return domain.Session{}, 0, 0, apierr.Invalid("CLIENT_REQUEST_WORKER_REQUIRED", "clientRequestId is supported for worker sessions only", nil)
 	}
 	if cfg.ProjectID == "" && cfg.Kind != domain.KindWorker {

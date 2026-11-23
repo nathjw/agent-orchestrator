@@ -75,12 +75,16 @@ func TestTerminalBridgeProtocolKeepsOneNativeControllerAndSubsequentPrompts(t *t
 	ctx, cancel := context.WithTimeout(context.Background(), 10_000_000_000)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, node, bridge, file)
-	cmd.Stdin = strings.NewReader("second\n/exit\n")
+	multiline := "<ao-report-delivery id=\"work:fixture\">\nFirst line\n</ao-report-delivery>\nEmbedded closing tag\n</ao-report-delivery>"
+	cmd.Stdin = strings.NewReader("second\n" + New().EncodeTerminalMessage(multiline) + "\n/exit\n")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("bridge: %v: %s", err, output)
 	}
 	if !strings.Contains(string(output), "ANSWER first") || !strings.Contains(string(output), "ANSWER second") {
 		t.Fatalf("lost prompt or controller: %s", output)
+	}
+	if !strings.Contains(string(output), "ANSWER "+multiline) || strings.Count(string(output), "ANSWER ") != 3 {
+		t.Fatalf("multiline frame became separate prompts: %s", output)
 	}
 }

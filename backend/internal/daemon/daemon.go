@@ -55,6 +55,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecyclelog"
 	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
+	"github.com/aoagents/agent-orchestrator/backend/internal/nativeevents"
 	"github.com/aoagents/agent-orchestrator/backend/internal/notify"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	usagepipeline "github.com/aoagents/agent-orchestrator/backend/internal/observe/usage"
@@ -72,6 +73,7 @@ import (
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
+	coordinationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	cuesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/cue"
 	devimportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/devimport"
 	fsbrowsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/fsbrowser"
@@ -845,8 +847,33 @@ func Run(buildVersion string) (retErr error) {
 	})
 	chatSvc.SetReportCoordinator(reportCoordinator)
 	reportDeliveryDone := reportCoordinator.Start(ctx)
+	coordinationSessions, ok := sessMgr.(coordinationSession)
+	if !ok {
+		return errors.New("wire work coordination: session manager lacks semantic input support")
+	}
+	hookActivity := hookprocess.New(lcStack.LCM, store, runtimeAdapter, nil, log)
+	coordinationSvc := coordinationsvc.New(coordinationsvc.Deps{
+		Store: store, Spawner: sessionSvc, InputGate: coordinationSessions, Log: log,
+		Messenger: coordinationDelivery{sessions: coordinationSessions, chat: chatSvc, store: store},
+		NativeSupported: func(harness domain.AgentHarness) bool {
+			agent, found := agents.Agent(harness)
+			signaler, capable := agent.(ports.CoordinationTurnSignaler)
+			return found && capable && signaler.EmitsCoordinationTurns()
+		},
+		RecoverNativeEvents: func(ctx context.Context) error {
+			return nativeevents.Drain(ctx, cfg.DataDir, func(ctx context.Context, receipt nativeevents.Receipt) error {
+				err := hookActivity.ApplyActivitySignal(ctx, receipt.SessionID, receipt.Signal)
+				if errors.Is(err, ports.ErrSessionNotFound) {
+					return nil
+				}
+				return err
+			})
+		},
+	})
+	coordinationDone := coordinationSvc.Start(ctx)
 	defer func() {
 		stop()
+		<-coordinationDone
 		<-reportDeliveryDone
 	}()
 	lcStack.trackerDone = startTrackerIntake(ctx, cfg, store, sessionSvc, tracker, log)
@@ -1271,7 +1298,6 @@ func Run(buildVersion string) (retErr error) {
 
 	// Terminal hooks pass the hook process gate: a Claude process other than
 	// the session's own must not replace its activity or transcript.
-	hookActivity := hookprocess.New(lcStack.LCM, store, runtimeAdapter, nil, log)
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
 		SessionForks:       sessionForkSvc,
 		Awake:              awakeSvc,
@@ -1292,6 +1318,7 @@ func Run(buildVersion string) (retErr error) {
 		Reviews:            reviewSvc,
 		Notifications:      notifier,
 		Reports:            reportSvc,
+		Coordination:       coordinationSvc,
 		NotificationStream: notificationHub,
 		Push:               pushRegistry,
 		Presence:           presenceTracker,

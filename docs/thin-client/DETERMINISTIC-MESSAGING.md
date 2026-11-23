@@ -22,8 +22,15 @@ accepted explicitly for safe retries. Repeating the same ID and payload returns
 the same work; reusing an ID for different work fails. The choice is per request,
 not a sticky subscription to everything an agent does afterwards.
 
-Spawn starts the target with the selected harness/settings and then delivers
-the requested prompt through the tracked delivery path. Opting in with an empty
+Chat spawn starts the target empty with the selected harness/settings, then
+delivers the prompt through the tracked Chat path. Terminal spawn binds the
+reserved request to its session and runtime launch before Runtime.Create and
+passes a marked opening prompt through native launch argv. Real OpenCode 2
+experiments showed that plugin setup precedes the TUI input widget: typing the
+first prompt after its early handshake can lose the input. The native launch
+option avoids that race. Its hooks can accept and finish the request before
+Spawn returns, without a second typed prompt. A durable dispatch timestamp
+bounds startup receipt recovery independently of fairness-sweep timestamps. Opting in with an empty
 prompt is refused: an empty tab has no requested turn to finish. Ordinary empty
 creation remains available with `--notify none`.
 
@@ -43,13 +50,26 @@ request's message ID. Terminal completion requires a launch-fenced native prompt
 acceptance and matching stop/failure/interrupt boundary. Opening an idle TUI,
 screen scraping, a quiet interval, or a failed runtime probe is not completion.
 Native coordination observations land atomically with the accepted lifecycle
-projection. Unsupported Terminal adapters fail before opting into a guarantee
+projection. A delayed spooled receipt can settle its exact request while
+preserving a newer human prompt/activity projection. Recovered Chat history
+that proves a turn ended without its outcome produces an explicitly uncertain
+receipt; it must never be reported as successful completion. Unsupported Terminal adapters fail before opting into a guarantee
 they cannot satisfy; opt-out still permits their ordinary behavior.
 
 Terminal adapters must carry the request marker through their actual admission
 and completion boundaries. OpenCode and DSH are the real local-model acceptance
 targets. Existing running Terminal processes with old hooks may need an explicit
 relaunch; do not restart user work to enable the feature.
+
+Protocol-capable native hooks must spool relevant admission/completion receipts
+under the AO data directory before sending them, then remove them only after
+daemon acknowledgement. Recover that bounded, launch-fenced spool before
+reconciling ambiguous dispatches after restart. Best-effort activity reporting
+alone cannot provide this guarantee. DSH's Terminal bridge must also frame a
+multi-line AO coordination envelope as one prompt rather than submitting each
+line as separate work. DSH uses a bounded base64 transport frame, decoded before
+admission/model input, so even an embedded envelope closing tag cannot split
+one request into multiple prompts.
 
 The daemon emits a bounded factual receipt for completed, failed, interrupted,
 cancelled or uncertain delivery. It includes request/session/turn identity,
@@ -115,3 +135,43 @@ task agents, plus the installed using-ao command guide:
    daemon, back up live data and deploy only when no user work is active.
 7. Record implementing commits, exact evidence and limitations in CHANGES.md,
    VALIDATION.md and DAEMON.md. Preserve upstream source and merge seams.
+
+
+## Implementation map
+
+- `backend/internal/service/coordination`: durable work reconciliation and factual
+  callbacks; no provider inference or desktop logic. Spawn/turn/outcome state
+  lives in SQLite, not an in-memory subscription.
+- `backend/internal/httpd/controllers/coordination*` and the generated API:
+  submit/inspect/list work under the existing app API listeners. Request bodies
+  reject unknown fields and are capped; payload hashes/native launch internals
+  stay out of responses. Caller identity is cooperative attribution, not a new
+  authentication boundary.
+- `backend/internal/cli/work.go`, send/spawn/task-agent integration: explicit
+  per-command policy, stable request handles, safe inspection and exact retries.
+  Untracked steering recovery remains read-only and uses its original route.
+- `backend/internal/daemon/coordination.go`: narrow adapters over the existing
+  session semantic messenger and Chat steer-or-send boundary. No new listener.
+- `backend/internal/nativeevents`: 0700 spool / 0600 bounded files beneath the AO
+  data directory, atomically published after fsync, serialized across consumers
+  by an OS lock. Receipt paths reject symlinks/nonregular files and retain original
+  timestamps and launch identities. Recovery runs before uncertain work sweeps.
+- `backend/internal/lifecycle/manager.go` and SQLite store: native acceptance,
+  outcome and activity revision land together. Work admission receipts remain
+  available after the ordinary short accepted-delivery ring rolls over.
+- `backend/internal/session_manager`: tracked native startup binds before launch;
+  normal upstream startup stays unchanged. DSH input encoding is enabled only
+  after the live process acknowledges its version. Private standing instructions
+  cover every agent role; the embedded using-ao guide documents commands and
+  prohibits LLM-authored completion polling.
+- OpenCode 2 managed plugin: inbox.delivered is admission, execution outcomes are
+  authoritative, child-session boundaries are excluded, and status/idle cannot
+  erase an admitted prompt's identity. A launch-only handshake invents no native
+  conversation ID or completed turn. DSH reports success/failure/interruption
+  separately and carries the original marker through the whole RPC turn.
+
+Terminal qualification is intentionally capability-based. OpenCode 2 and DSH
+are the local-model acceptance targets. Other harnesses can use their supported
+Chat interface or explicit opt-out until equivalent native boundaries are proven.
+Old running Terminal processes are not restarted automatically. No thin renderer
+feature, Cloud service, telemetry sender or local desktop execution is added.

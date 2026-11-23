@@ -41,9 +41,13 @@ func (p *Plugin) Manifest() adapters.Manifest {
 	return adapters.Manifest{ID: string(domain.HarnessOpenCodeV2), Name: "OpenCode 2", Description: "Run OpenCode 2 worker sessions.", Version: "0.0.1", Capabilities: []adapters.Capability{adapters.CapabilityAgent}}
 }
 
-// EmitsSemanticMessageAcceptance is false: OpenCode 2's prompt hook runs before
-// durable prompt admission, so no hook can confirm a prompt was accepted.
-func (p *Plugin) EmitsSemanticMessageAcceptance() bool { return false }
+// EmitsSemanticMessageAcceptance uses inbox.delivered, after native admission.
+// The earlier inbox.enqueued observation never confirms provider acceptance.
+func (p *Plugin) EmitsSemanticMessageAcceptance() bool { return true }
+
+// EmitsCoordinationTurns reports spooled admissions and execution outcomes from
+// the managed plugin, with a per-launch acknowledgement for older processes.
+func (p *Plugin) EmitsCoordinationTurns() bool { return true }
 
 // ResolveBinary resolves the shared opencode executable and requires the v2
 // command contract before catalog, authentication, install verification, or a

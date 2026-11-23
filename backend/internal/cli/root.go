@@ -247,6 +247,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newSpawnCommand(ctx))
 	root.AddCommand(newTaskAgentCommand(ctx))
 	root.AddCommand(newSendCommand(ctx))
+	root.AddCommand(newWorkCommand(ctx))
 	root.AddCommand(newReportCommand(ctx))
 	root.AddCommand(newArtifactCommand(ctx))
 	root.AddCommand(newPreviewCommand(ctx))

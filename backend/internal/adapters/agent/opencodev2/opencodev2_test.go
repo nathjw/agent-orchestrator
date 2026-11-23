@@ -432,11 +432,11 @@ func TestV2AuthStatusAllowsMigrationBeyondCommandTimeout(t *testing.T) {
 	}
 }
 
-func TestSemanticMessageAcceptanceIsNotAdvertised(t *testing.T) {
+func TestSemanticMessageAcceptanceUsesPostAdmissionProtocol(t *testing.T) {
 	var agent ports.Agent = New()
 	signaler, ok := agent.(ports.SemanticMessageAcceptanceSignaler)
-	if !ok || signaler.EmitsSemanticMessageAcceptance() {
-		t.Fatal("OpenCode 2 must not advertise semantic acceptance without a post-admission signal")
+	if !ok || !signaler.EmitsSemanticMessageAcceptance() || !New().EmitsCoordinationTurns() {
+		t.Fatal("OpenCode 2 must advertise its managed inbox.delivered and spooled execution boundaries")
 	}
 }
 

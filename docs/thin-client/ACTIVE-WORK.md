@@ -5,15 +5,27 @@ completion unit. Design and merge seams: [DETERMINISTIC-MESSAGING.md](DETERMINIS
 
 - [x] Inspect existing send/spawn, Chat turn, native hook and report-outbox paths.
 - [x] Confirm completion semantics and record the design before implementation.
-- [ ] Add durable work requests, correlation, outcomes and notification state.
-- [ ] Implement daemon request execution, recovery and safe callback delivery.
-- [ ] Add typed API and regenerate OpenAPI/frontend contracts.
-- [ ] Require explicit notification opt-in/out in private agent CLI/API calls.
-- [ ] Cover start, additional-agent creation, send and steering/recovery paths.
-- [ ] Add native Terminal correlation for supported harnesses; verify OpenCode/DSH.
-- [ ] Supply concise communication/no-polling instructions to every agent role.
+- [x] Add durable work requests, correlation, outcomes and notification state.
+- [x] Add/test the coordinator core: fast completion, retries, caller fences,
+  idempotent spawn, failures, batched Chat correlation and uncertain steering.
+- [x] Implement daemon request execution, recovery and safe callback delivery.
+- [x] Add typed API and regenerate OpenAPI/frontend contracts.
+- [x] Require explicit notification opt-in/out in private agent CLI/API calls.
+- [x] Cover start, additional-agent creation, send and steering/recovery paths.
+- [x] Add native Terminal correlation for supported harnesses; verify OpenCode/DSH.
+- [x] Supply concise communication/no-polling instructions to every agent role.
 - [ ] Run affected suites, private race/recovery tests and real local-model checks.
 - [ ] Commit/push, update merge ledger and deploy a verified private daemon safely.
+
+Plan: `485e1e56cd`. Storage/coordinator core: `a26135ad58` (not deployed).
+Ordinary affected suites, focused private checks, race/recovery checks, pinned
+new-code lint and frontend typecheck pass. Real OpenCode Chat and DSH Chat/Terminal
+flows pass with one callback and no duplicate child on exact retry. Fresh OpenCode
+Terminal exposed an early-input race; native argv delivery now binds its request
+before runtime launch and passes the real first-turn test. Both native caller
+harnesses receive callbacks. A DSH completion spooled while the isolated daemon
+was offline recovered on restart into exactly one callback. Live deployment is
+still pending.
 
 The previous refinement goal was closed following the user's confirmation that
 it is working well. Historical PR-claim investigation below records its actual

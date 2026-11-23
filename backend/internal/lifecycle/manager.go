@@ -613,6 +613,9 @@ func (m *Manager) ApplyActivitySignal(ctx context.Context, id domain.SessionID, 
 		s.LatestAssistantUpdate = ""
 	case "stop":
 		s.LatestUserPrompt = ""
+	case "stop-failure", "interrupt":
+		s.LatestUserPrompt = ""
+		s.LatestAssistantUpdate = ""
 	default:
 		s.LatestUserPrompt = ""
 		s.LatestAssistantUpdate = ""
@@ -709,6 +712,34 @@ retryProjection:
 		semanticDeliveryStore, _ = m.store.(semanticDeliveryActivityStore)
 	}
 	if s.ExpectedRevision != nil && rec.Revision != *s.ExpectedRevision {
+		m.mu.Unlock()
+		return nil
+	}
+	if s.CoordinationProtocol == 1 && mode == domain.SessionModeTUI && !s.Timestamp.IsZero() &&
+		s.Timestamp.Before(rec.Metadata.NativeIdentityObservedAt) {
+		// Spool recovery may follow newer observational tool activity. Preserve
+		// the current projection while recording this older, exact work boundary;
+		// never replay its activity/checkpoint over a later human prompt.
+		if s.AgentSessionID == rec.Metadata.AgentSessionID {
+			if receipts, ok := m.store.(interface {
+				UpdateSessionFromActivitySignalAndRecordCoordination(context.Context, domain.SessionRecord, int64, string, ports.ActivitySignal) (bool, error)
+			}); ok {
+				acceptedID := ""
+				if semanticDeliverySignal {
+					acceptedID = s.CoordinationID
+				}
+				applied, err := receipts.UpdateSessionFromActivitySignalAndRecordCoordination(ctx, rec, observedRevision, acceptedID, s)
+				if err == nil && !applied && projectionAttempts < maxActivitySignalProjectionRetries {
+					projectionAttempts++
+					goto retryProjection
+				}
+				m.mu.Unlock()
+				if err == nil && !applied {
+					return ports.ErrActivityProjectionContention
+				}
+				return err
+			}
+		}
 		m.mu.Unlock()
 		return nil
 	}
@@ -962,7 +993,15 @@ retryProjection:
 	if s.Valid {
 		s = m.applyToolPrecedenceLocked(id, rec.Harness, rec.Activity.State, s)
 	}
-	if !s.Valid && !metadataChanged {
+	coordinationStore, hasCoordinationStore := m.store.(interface {
+		UpdateSessionFromActivitySignalAndRecordCoordination(context.Context, domain.SessionRecord, int64, string, ports.ActivitySignal) (bool, error)
+	})
+	_, workMarker := domain.CoordinationWorkID(s.CoordinationID)
+	_, wakeMarker := domain.CoordinationWakeID(s.CoordinationID)
+	_, workCheckpoint := domain.CoordinationWorkID(rec.Metadata.ConversationCheckpointTurnID)
+	coordinationBoundary := hasCoordinationStore && mode != domain.SessionModeChat &&
+		(s.CoordinationProtocol == 1 || workMarker || wakeMarker || (workCheckpoint && (s.Event == "stop" || s.Event == "stop-failure" || s.Event == "interrupt")))
+	if !s.Valid && !metadataChanged && !coordinationBoundary {
 		m.mu.Unlock()
 		return nil
 	}
@@ -972,7 +1011,13 @@ retryProjection:
 	stepsBeforeProjection := m.stepsSnapshotLocked(id)
 	m.recordStepLocked(id, s, now)
 	project := func(next domain.SessionRecord) (applied, retry bool, err error) {
-		if semanticDeliveryStore != nil {
+		if coordinationBoundary {
+			acceptedID := ""
+			if semanticDeliveryStore != nil {
+				acceptedID = s.CoordinationID
+			}
+			applied, err = coordinationStore.UpdateSessionFromActivitySignalAndRecordCoordination(ctx, next, observedRevision, acceptedID, s)
+		} else if semanticDeliveryStore != nil {
 			applied, err = semanticDeliveryStore.UpdateSessionFromActivitySignalAndAcceptSemanticDelivery(
 				ctx, next, observedRevision, s.CoordinationID,
 			)
@@ -1042,7 +1087,7 @@ retryProjection:
 		s.AgentSessionID != "" && s.AgentSessionID == rec.Metadata.AgentSessionID &&
 		act.LastActivityAt.After(rec.Activity.LastActivityAt)
 	if sameState && !rec.FirstSignalAt.IsZero() && !completedIdleTurn {
-		if metadataChanged || s.Event == "user-prompt-submit" {
+		if metadataChanged || s.Event == "user-prompt-submit" || coordinationBoundary {
 			rec.UpdatedAt = now
 			applied, retry, err := project(rec)
 			if err != nil {

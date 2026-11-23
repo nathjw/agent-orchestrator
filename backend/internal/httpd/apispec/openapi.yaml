@@ -15707,6 +15707,139 @@ paths:
       summary: List resident memory of each live session's runtime process tree
       tags:
       - usage
+  /api/v1/work-requests:
+    get:
+      operationId: listCoordinationWork
+      parameters:
+      - in: query
+        name: callerSessionId
+        schema:
+          type: string
+      - in: query
+        name: limit
+        schema:
+          maximum: 1000
+          minimum: 1
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListCoordinationWorkResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List a caller's work requests without starting or resuming any agent
+      tags:
+      - coordination
+    post:
+      operationId: submitCoordinationWork
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitCoordinationRequest'
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoordinationWorkResponse'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Start correlated agent work with an explicit caller completion notification
+      tags:
+      - coordination
+  /api/v1/work-requests/{requestId}:
+    get:
+      operationId: getCoordinationWork
+      parameters:
+      - in: path
+        name: requestId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoordinationWorkResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read durable work and callback state without waking agents
+      tags:
+      - coordination
 components:
   schemas:
     APIError:
@@ -20289,6 +20422,110 @@ components:
       - cachedTokens
       - totalTokens
       type: object
+    CoordinationSpawnSpec:
+      properties:
+        accountId:
+          type: string
+        approvalMode:
+          type: string
+        baseBranch:
+          type: string
+        branch:
+          type: string
+        displayName:
+          type: string
+        displayNameExplicit:
+          type: boolean
+        effort:
+          type: string
+        effortOverride:
+          type: boolean
+        harness:
+          type: string
+        issueId:
+          type: string
+        kind:
+          type: string
+        mode:
+          type: string
+        model:
+          type: string
+        projectId:
+          type: string
+        prompt:
+          type: string
+        requestedOutput:
+          type: string
+        taskParentId:
+          type: string
+        trackerProvider:
+          type: string
+      required:
+      - displayName
+      type: object
+    CoordinationWork:
+      properties:
+        acceptedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        callerSessionId:
+          type: string
+        completedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        createdAt:
+          format: date-time
+          type: string
+        errorMessage:
+          type: string
+        id:
+          type: string
+        operation:
+          type: string
+        outcome:
+          type: string
+        phase:
+          type: string
+        resultExcerpt:
+          type: string
+        targetMode:
+          type: string
+        targetSessionId:
+          type: string
+        turnId:
+          type: string
+        updatedAt:
+          format: date-time
+          type: string
+        wakeAcceptedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        wakeError:
+          type: string
+        wakeState:
+          type: string
+      required:
+      - id
+      - callerSessionId
+      - operation
+      - phase
+      - wakeState
+      - createdAt
+      - updatedAt
+      type: object
+    CoordinationWorkResponse:
+      properties:
+        request:
+          $ref: '#/components/schemas/CoordinationWork'
+      required:
+      - request
+      type: object
     CreateAutomationRequest:
       properties:
         cron:
@@ -21537,6 +21774,15 @@ components:
           type: array
       required:
       - sessions
+      type: object
+    ListCoordinationWorkResponse:
+      properties:
+        requests:
+          items:
+            $ref: '#/components/schemas/CoordinationWork'
+          type: array
+      required:
+      - requests
       type: object
     ListCuesResponse:
       properties:
@@ -23491,6 +23737,11 @@ components:
           maxLength: 4096
           minLength: 1
           type: string
+        notificationPolicy:
+          enum:
+          - none
+          - on-completion
+          type: string
         senderSessionId:
           type: string
         userAuthored:
@@ -24667,6 +24918,12 @@ components:
           description: Opaque identity of an AO-authored semantic prompt accepted
             by the native agent.
           type: string
+        coordinationProtocol:
+          description: Durably spooled native turn protocol version acknowledged by
+            this runtime launch.
+          maximum: 1
+          minimum: 0
+          type: integer
         entrypoint:
           description: Provider process-kind marker (Claude's CLAUDE_CODE_ENTRYPOINT)
             of the process that fired the hook.
@@ -25616,6 +25873,11 @@ components:
         model:
           maxLength: 256
           type: string
+        notificationPolicy:
+          enum:
+          - none
+          - on-completion
+          type: string
         parentSessionId:
           type: string
         projectId:
@@ -25856,6 +26118,11 @@ components:
           type: array
         clientMessageId:
           type: string
+        notificationPolicy:
+          enum:
+          - none
+          - on-completion
+          type: string
         recoverOnly:
           type: boolean
         senderSessionId:
@@ -25908,6 +26175,37 @@ components:
           type: string
       required:
       - code
+      type: object
+    SubmitCoordinationRequest:
+      properties:
+        callerSessionId:
+          type: string
+        message:
+          maxLength: 102400
+          type: string
+        notificationPolicy:
+          enum:
+          - on-completion
+          type: string
+        operation:
+          enum:
+          - spawn
+          - send
+          - steer
+          type: string
+        requestId:
+          maxLength: 96
+          minLength: 1
+          type: string
+        spawn:
+          $ref: '#/components/schemas/CoordinationSpawnSpec'
+        targetSessionId:
+          type: string
+      required:
+      - requestId
+      - callerSessionId
+      - notificationPolicy
+      - operation
       type: object
     SubmitReviewInput:
       properties:
@@ -27598,6 +27896,8 @@ tags:
   name: notifications
 - description: Durable worker reports
   name: reports
+- description: Explicitly requested turn completion and durable caller wakeups
+  name: coordination
 - description: Token usage telemetry for AO sessions
   name: usage
 - description: Mobile push-device registration for OS push notifications

@@ -193,6 +193,9 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	// its own past sessions through --json. It is not daemon-internal work.
 	"ao search":                      {},
 	"ao send":                        {},
+	"ao work":                        {},
+	"ao work get":                    {},
+	"ao work list":                   {},
 	"ao session":                     {},
 	"ao session claim-pr":            {},
 	"ao session cleanup":             {},

@@ -9,10 +9,23 @@ Standalone sessions run in an Orchestrator-managed directory. Register a project
 ao spawn [flags]
 ```
 
+## Completion notification choice
+
+Inside an AO session on the private local daemon, explicitly choose
+`--notify on-completion` or `--notify none`. Omission fails before new work.
+Opt in when a response is needed: the daemon messages the caller when this
+requested turn ends, including failure/interruption. It does not wait for the
+whole task or PR. Opt out for acknowledgements or information needing no reply.
+Use `--request-id ID` for an exact retry of opted-in work; inspect it with
+`ao work get ID` before retrying any transport failure. See [work.md](work.md).
+Never run a sleep/poll loop or background waiter for another AO agent.
+
 ## Flags
 
 | Flag | Meaning | Default / Required |
 |---|---|---|
+| `--notify on-completion\|none` | Daemon completion wakeup or explicit opt-out | Required for private agent-originated work |
+| `--request-id string` | Stable tracked-work ID; reuse only for an exact retry | Generated with on-completion |
 | `--branch string` | Branch for the session worktree | `ao/<session-id>/root` |
 | `--claim-pr string` | Claim an existing PR. For review-only work, add `--no-takeover --review` | - |
 | `--kind string` | Session role: `worker` or `orchestrator` | `worker` |
@@ -44,35 +57,35 @@ Available harnesses: `claude-code`, `codex`, `aider`, `opencode`, `opencode-v2`,
 
 ```bash
 # Spawn a worker for issue 142 in the agent-orchestrator project
-ao spawn --project agent-orchestrator --issue 142 --name "fix-session-leak" --prompt "Fix the session leak described in issue 142. Branch off upstream/main."
+ao spawn --project agent-orchestrator --issue 142 --name "fix-session-leak" --prompt "Fix the session leak described in issue 142. Branch off upstream/main." --notify on-completion
 ```
 
 ```bash
 # Spawn a worker to continue implementation on an existing PR
-ao spawn --project agent-orchestrator --name "continue-pr-88" --claim-pr 88 --prompt "Continue implementation on PR 88."
+ao spawn --project agent-orchestrator --name "continue-pr-88" --claim-pr 88 --prompt "Continue implementation on PR 88." --notify on-completion
 ```
 
 ```bash
 # Spawn a worker to review someone else's PR: it claims the PR with automatic
 # fixing and native auto-review off, so it gets none of the PR's CI failures or
 # review comments
-ao spawn --project agent-orchestrator --name "review-pr-88" --claim-pr 88 --no-takeover --review --prompt "Review PR 88 and submit only the requested provider review. The PR is not the user's; do not change it."
+ao spawn --project agent-orchestrator --name "review-pr-88" --claim-pr 88 --no-takeover --review --prompt "Review PR 88 and submit only the requested provider review. The PR is not the user's; do not change it." --notify on-completion
 ```
 
 ```bash
 # Spawn an orchestrator using the project's orchestrator configuration
-ao spawn --project agent-orchestrator --kind orchestrator --name "coordinate-fix" \
+ao spawn --project agent-orchestrator --kind orchestrator --name "coordinate-fix" --notify on-completion \
   --prompt "Coordinate the fix and report the worker PR."
 ```
 
 ```bash
 # Spawn a standalone worker whose deliverable is an artifact file, not a PR
-ao spawn --standalone --agent claude-code --output artifact --name "q3-report" \
+ao spawn --standalone --agent claude-code --output artifact --name "q3-report" --notify on-completion \
   --prompt "Write a one-page summary of Q3 incidents."
 ```
 
 ```bash
 # Associate a GitLab issue with a worker
-ao spawn --project my-gitlab-app --issue 42 --tracker-provider gitlab \
+ao spawn --project my-gitlab-app --issue 42 --tracker-provider gitlab --notify on-completion \
   --name "fix-issue-42" --prompt "Fix GitLab issue 42."
 ```
