@@ -411,7 +411,7 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		}
 		cfg.ProjectID, cfg.Kind, cfg.Async = parent.ProjectID, domain.KindWorker, false
 		cfg.Branch, cfg.BaseBranch, cfg.IssueID, cfg.ParentSessionID = "", "", "", ""
-		cfg.RequestedOutput, cfg.Fork, cfg.AutomationRunID, cfg.TaskPreparation = "", nil, nil, ""
+		cfg.RequestedOutput, cfg.AutomationRunID, cfg.TaskPreparation = "", nil, ""
 		cfg.NameFromPrompt, cfg.DisplayNameExplicit = false, true
 	}
 
