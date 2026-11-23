@@ -109,9 +109,7 @@ function View({
 			{task.action}
 			<div role="tablist">
 				{task.tabs.map((tab) => (
-					<button role="tab" key={tab.key} onClick={tab.onSelect}>
-						{tab.content}
-					</button>
+					<div key={tab.key}>{tab.content}</div>
 				))}
 			</div>
 			{task.surface}

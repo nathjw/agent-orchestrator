@@ -789,7 +789,8 @@ try {
     assert.equal(launches.at(-1).body.prompt,"Review concurrency only");
     await expect(page.getByRole("complementary").getByRole("button",{name:"Cross check",exact:true})).toHaveCount(0);
     await page.getByRole("button",{name:"Lock",exact:true}).click();
-    await expect(page.getByText("Locked · history only",{exact:true})).toBeVisible();
+    await expect(page.getByText(/^Locked · history only ·/)).toBeVisible();
+    await expect(page.getByText("The agent controller stopped",{exact:true})).toHaveCount(0);
     await page.screenshot({path:join(evidence,"task-agent-locked.png")});
     const agentResumes = () => requests.filter(([method,path]) => method === "POST" && /smoke-extra-\d+\/resume-agent$/.test(path)).length;
     const resumesBefore = agentResumes();

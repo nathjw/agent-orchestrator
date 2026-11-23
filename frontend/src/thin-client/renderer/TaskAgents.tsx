@@ -1,4 +1,5 @@
 import { Lock } from "../../renderer/components/app-icons";
+import { SessionPaneTab } from "../../renderer/components/CenterPane";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
@@ -84,19 +85,21 @@ export function useTaskAgents(
 			).map((agent) => ({
 				key: tabKey(agent.id),
 				content: (
-					<span className="flex items-center gap-1.5">
-						{agent.taskAgentLocked ? (
-							<Lock aria-label="Locked" className="size-3" />
-						) : null}
-						{agent.displayName || agent.id}
-						{agent.taskAgentArchived ? (
-							<span className="text-muted-foreground">(archived)</span>
-						) : null}
-					</span>
+					<SessionPaneTab
+						label={`${agent.displayName || agent.id}${agent.taskAgentArchived ? " (archived)" : ""}`}
+						isActive={selected === agent.id}
+						onSelect={() => setSelected(agent.id)}
+						tabKey={tabKey(agent.id)}
+						icon={
+							agent.taskAgentLocked ? (
+								<Lock aria-label="Locked" className="size-3" />
+							) : undefined
+						}
+					/>
 				),
 				onSelect: () => setSelected(agent.id),
 			})),
-		[agents, showArchived],
+		[agents, showArchived, selected],
 	);
 	const tabs =
 		selected === "new"
@@ -104,7 +107,14 @@ export function useTaskAgents(
 					...agentTabs,
 					{
 						key: tabKey("new"),
-						content: <span>New agent</span>,
+						content: (
+							<SessionPaneTab
+								label="New agent"
+								isActive
+								onSelect={() => setSelected("new")}
+								tabKey={tabKey("new")}
+							/>
+						),
 						onSelect: () => setSelected("new"),
 					},
 				]
@@ -525,6 +535,7 @@ function TaskAgentHistory({ id, hostId }: { id: string; hostId?: string }) {
 		<ChatWorkspace
 			snapshot={snapshot}
 			hideHeader
+			hideControllerBanner
 			newWorkDisabled
 			uiSessionId={`${hostId}:${id}`}
 			remoteHostId={hostId}
