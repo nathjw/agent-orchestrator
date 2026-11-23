@@ -131,6 +131,10 @@ export type SessionBranchState = {
 export type SessionStaleBinary = { version: string; since: string; switchFailedAt?: string };
 
 export type WorkspaceSession = {
+	taskParentId?: string;
+	taskAgentLocked?: boolean;
+	taskAgentArchived?: boolean;
+	taskAgentStopPending?: boolean;
 	workspaceCleanup?: "pending" | "removed" | "preserved_dirty" | "failed" | "not_applicable";
 	/** The cleanup was started by a sweep, not an archive: its state raises no app feedback. */
 	workspaceCleanupReportOnly?: boolean;

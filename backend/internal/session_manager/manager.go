@@ -1084,6 +1084,24 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// The Setup-extended budget is a child of ctx that expires just before it,
 	// so a stage killed by that deadline returns while ctx itself is still live.
 	requestCtx := ctx
+	if cfg.TaskParentID != "" {
+		parent, err := m.taskAgentParent(ctx, cfg.TaskParentID)
+		if err != nil {
+			return domain.SessionRecord{}, 0, 0, err
+		}
+		release, admitted := m.AcquireSessionInput(parent.ID)
+		if !admitted {
+			return domain.SessionRecord{}, 0, 0, ErrOperationInProgress
+		}
+		defer release()
+		cfg.Kind, cfg.ProjectID = domain.KindTaskAgent, parent.ProjectID
+		cfg.Async, cfg.NameFromPrompt, cfg.TaskPreparation = false, false, ""
+		cfg.Branch, cfg.BaseBranch, cfg.IssueID = "", "", ""
+		cfg.Fork, cfg.AutomationRunID, cfg.RequestedOutput = nil, nil, ""
+		cfg.DisplayNameExplicit = true
+	} else if cfg.Kind == domain.KindTaskAgent {
+		return domain.SessionRecord{}, 0, 0, fmt.Errorf("task agent requires a parent task")
+	}
 	var budget context.Context
 	defer func() {
 		resultErr = RelabelSpawnTimeout(resultErr, requestCtx, budget)
@@ -1243,7 +1261,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			cfg.AgentConfigResolved = true
 		}
 	}
-	if mode == domain.SessionModeTUI && (cfg.Harness == domain.HarnessClaudeCode || cfg.Harness == domain.HarnessCodex || strings.TrimSpace(cfg.AgentConfig.Effort) != "") {
+	if mode == domain.SessionModeTUI && (cfg.Harness == domain.HarnessClaudeCode || cfg.Harness == domain.HarnessCodex || cfg.EffortOverride || strings.TrimSpace(cfg.AgentConfig.Effort) != "") {
 		checked := BeginSpawnStep(ctx, SpawnStepModelCheck)
 		resolved, err := m.resolveTUIAgentConfig(ctx, cfg, project.Config, agentConfig)
 		checked(err)
@@ -1513,7 +1531,10 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	if ws.Path == "" {
 		fetched := BeginSpawnStep(ctx, SpawnStepBranchFetch)
-		baseRefs := m.refreshDefaultBranchesBestEffort(ctx, project)
+		var baseRefs map[string]string
+		if cfg.TaskParentID == "" {
+			baseRefs = m.refreshDefaultBranchesBestEffort(ctx, project)
+		}
 		fetched(nil)
 		created := BeginSpawnStep(ctx, SpawnStepWorktree)
 		ws, workspaceProject, err = m.createSessionWorkspace(ctx, project, cfg, id, branch, baseRefs)
@@ -1532,7 +1553,9 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// Per-project workspace provisioning: symlink shared files, then run any
 	// post-create commands (e.g. `pnpm install`) before the agent launches.
 	provisioned := BeginSpawnStep(ctx, SpawnStepSetup)
-	err = m.provisionWorkspace(ctx, project, ws.Path)
+	if !ws.Borrowed {
+		err = m.provisionWorkspace(ctx, project, ws.Path)
+	}
 	provisioned(err)
 	if err != nil {
 		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
@@ -2249,6 +2272,16 @@ func (m *Manager) createSessionWorkspace(ctx context.Context, project domain.Pro
 // createSessionWorkspaceAt starts a workspace project's root at startRef when
 // set; session import uses it to continue from the original commit.
 func (m *Manager) createSessionWorkspaceAt(ctx context.Context, project domain.ProjectRecord, cfg ports.SpawnConfig, id domain.SessionID, branch string, baseRefs map[string]string, startRef string) (ports.WorkspaceInfo, *ports.WorkspaceProjectInfo, error) {
+	if cfg.TaskParentID != "" {
+		parent, err := m.taskAgentParent(ctx, cfg.TaskParentID)
+		if err != nil {
+			return ports.WorkspaceInfo{}, nil, err
+		}
+		ws := workspaceInfo(parent)
+		ws.SessionID, ws.Borrowed = id, true
+		return ws, nil, nil
+	}
+
 	projectKind := project.Kind.WithDefault()
 	if cfg.ProjectID == "" {
 		projectKind = domain.ProjectKindScratch
@@ -2434,6 +2467,9 @@ func spawnGitSingleLine(ctx context.Context, root string, args ...string) (strin
 }
 
 func (m *Manager) destroySpawnWorkspace(ctx context.Context, ws ports.WorkspaceInfo, workspaceProject *ports.WorkspaceProjectInfo) bool {
+	if ws.Borrowed {
+		return true
+	}
 	if release, ok := ctx.Value(spawnWorkspaceGateKey{}).(func()); ok {
 		release()
 	}
@@ -2918,6 +2954,13 @@ func (m *Manager) RequestKill(ctx context.Context, id domain.SessionID) (KillRes
 }
 
 func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundCleanup bool) (KillResult, error) {
+	if rec, ok, err := m.store.GetSession(ctx, id); err != nil {
+		return KillResult{}, err
+	} else if ok && rec.TaskParentID != "" {
+		_, err := m.ManageTaskAgent(ctx, id, "archive", "")
+		return KillResult{}, err
+	}
+
 	// Teardown deliberately stops riding the caller's context. Kill runs a
 	// sequence (stop the agent, tear the controller down, mark the row
 	// terminated, drop the worktree) where being cancelled partway leaves a session
@@ -2961,6 +3004,9 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 	}
 	if !ok {
 		return KillResult{}, nil // already gone: benign race
+	}
+	if err := m.archiveTaskAgents(ctx, rec); err != nil {
+		return KillResult{}, err
 	}
 	m.stopPreviewBestEffort(ctx, id)
 	m.destroyBrowserBestEffort(ctx, id)
@@ -3449,6 +3495,9 @@ func (m *Manager) ExitAgent(ctx context.Context, id domain.SessionID) (domain.Se
 	}
 	if rec.Activity.State == domain.ActivityExited {
 		return domain.SessionRecord{}, fmt.Errorf("exit agent %s: %w", id, ErrAgentExited)
+	}
+	if err := m.retainTaskAgentTerminal(ctx, rec); err != nil {
+		return domain.SessionRecord{}, err
 	}
 	if err := m.releaseTerminalRuntime(ctx, rec); err != nil {
 		return domain.SessionRecord{}, fmt.Errorf("exit agent %s: %w", id, err)
@@ -4306,7 +4355,7 @@ func (m *Manager) SaveAndTeardownAll(ctx context.Context) error {
 		return fmt.Errorf("save-teardown-all: list sessions: %w", err)
 	}
 	for _, rec := range recs {
-		if rec.IsTerminated || rec.IsTaskPreparation {
+		if rec.IsTerminated || rec.IsTaskPreparation || rec.TaskParentID != "" {
 			continue
 		}
 		if rec.Metadata.WorkspacePath == "" || rec.Metadata.Branch == "" {
@@ -4324,6 +4373,12 @@ func (m *Manager) SaveAndTeardownAll(ctx context.Context) error {
 // ForceDestroy; if either capture or the DB write fails, ForceDestroy is
 // not called.
 func (m *Manager) saveAndTeardownOne(ctx context.Context, rec domain.SessionRecord) error {
+	if rec.TaskParentID != "" {
+		return nil
+	}
+	if err := m.archiveTaskAgents(ctx, rec); err != nil {
+		return err
+	}
 	// Gate shut this session's scoped shell terminals before either branch
 	// below force-removes its worktree. SaveAndTeardownAll only reaches here for
 	// a session with a real workspace, so there is always a worktree to protect.
@@ -4404,6 +4459,9 @@ func (m *Manager) saveAndTeardownOne(ctx context.Context, rec domain.SessionReco
 // worktree, preserving conversation identity when recovery fails. Startup uses
 // checkSessionHealth instead so missing agents stay stopped.
 func (m *Manager) reconcileLive(ctx context.Context, rec domain.SessionRecord) error {
+	if rec.TaskParentID != "" && (rec.ExecutionBlocked() || rec.Activity.State == domain.ActivityExited) {
+		return nil
+	}
 	if rec.NeedsImportResume() || rec.HibernatedAt != nil {
 		return nil
 	}
@@ -4628,6 +4686,15 @@ func (m *Manager) ReconcileStartupSafety(ctx context.Context) error {
 		m.logger.Warn("reconcile: interrupted startup work could not be listed", "error", err)
 	} else {
 		for _, rec := range recs {
+			if rec.TaskParentID != "" && (rec.TaskAgentStopPending || (rec.ExecutionBlocked() && rec.Activity.State != domain.ActivityExited)) {
+				action := "archive"
+				if rec.TaskAgentLocked {
+					action = "lock"
+				}
+				if _, stopErr := m.ManageTaskAgent(ctx, rec.ID, action, ""); stopErr != nil {
+					m.logger.Error("task agent stop remains pending after restart", "sessionID", rec.ID, "error", stopErr)
+				}
+			}
 			if rec.IsTaskPreparation {
 				m.startupTaskPreparations = append(m.startupTaskPreparations, rec)
 			}
@@ -4689,6 +4756,7 @@ func (m *Manager) ReconcileBackground(ctx context.Context) (resultErr error) {
 	if err != nil {
 		return fmt.Errorf("reconcile: list sessions: %w", err)
 	}
+	m.reconcileTaskAgentStops(ctx, recs)
 	m.reconcileLivePass(ctx, recs)
 	for _, rec := range recs {
 		if !rec.IsTerminated {
@@ -4710,7 +4778,7 @@ func (m *Manager) reconcileLivePass(ctx context.Context, recs []domain.SessionRe
 	candidates := make([]domain.SessionRecord, 0, len(recs))
 	ids := make([]domain.SessionID, 0, len(recs))
 	for _, rec := range recs {
-		if rec.IsTerminated || rec.IsTaskPreparation || rec.HibernatedAt != nil || rec.ProvisionState.WithDefault() != domain.SessionProvisionReady {
+		if rec.IsTerminated || rec.IsTaskPreparation || rec.ExecutionBlocked() || (rec.TaskParentID != "" && rec.Activity.State == domain.ActivityExited) || rec.HibernatedAt != nil || rec.ProvisionState.WithDefault() != domain.SessionProvisionReady {
 			continue
 		}
 		candidates = append(candidates, rec)
@@ -5009,6 +5077,19 @@ func (m *Manager) markSessionWorktreesActive(ctx context.Context, rows []domain.
 }
 
 func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.ProjectRecord, rec domain.SessionRecord) (ports.WorkspaceInfo, error) {
+	if rec.TaskParentID != "" {
+		parent, err := m.taskAgentParent(ctx, rec.TaskParentID)
+		if err != nil {
+			return ports.WorkspaceInfo{}, err
+		}
+		if parent.Metadata.WorkspacePath != rec.Metadata.WorkspacePath {
+			return ports.WorkspaceInfo{}, fmt.Errorf("task checkout changed; refusing to resume in a different directory")
+		}
+		ws := workspaceInfo(rec)
+		ws.Borrowed = true
+		return ws, nil
+	}
+
 	if projectKindForSession(project, rec.ProjectID) != domain.ProjectKindWorkspace {
 		recreated, err := workspacePathMissing(rec.Metadata.WorkspacePath)
 		if err != nil {
@@ -6059,7 +6140,8 @@ func (m *Manager) isWorkspaceInUse(ctx context.Context, projectID domain.Project
 		return false, err
 	}
 	for _, rec := range recs {
-		if rec.ID != except && !rec.IsTerminated && rec.Metadata.WorkspacePath != "" &&
+		archivedAndStopped := rec.TaskAgentArchived && !rec.TaskAgentStopPending && rec.Activity.State == domain.ActivityExited
+		if rec.ID != except && (!rec.IsTerminated || rec.TaskAgentStopPending) && !archivedAndStopped && rec.Metadata.WorkspacePath != "" &&
 			normalizeWorkspacePath(rec.Metadata.WorkspacePath) == normalizeWorkspacePath(workspacePath) {
 			return true, nil
 		}
@@ -6076,6 +6158,9 @@ func (m *Manager) isWorkspaceInUse(ctx context.Context, projectID domain.Project
 // call) — most commonly because a scoped shell terminal could not be
 // confirmed closed, so reclaiming would pull the ground out from under it.
 func (m *Manager) cleanupOne(ctx context.Context, rec domain.SessionRecord, ws ports.WorkspaceInfo) (ports.WorkspaceReclaim, cleanupRefusal) {
+	if rec.TaskParentID != "" {
+		return ports.WorkspaceReclaimRemoved, cleanupRefusal{}
+	}
 	{
 		release := m.acquireWorkspaceGate(rec.ProjectID)
 
@@ -6199,6 +6284,7 @@ func normalizeWorkspacePath(p string) string {
 func seedRecord(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, now time.Time) domain.SessionRecord {
 	return domain.SessionRecord{
 		ProjectID:           cfg.ProjectID,
+		TaskParentID:        cfg.TaskParentID,
 		IssueID:             cfg.IssueID,
 		AutomationRunID:     cfg.AutomationRunID,
 		ClientRequestID:     cfg.ClientRequestID,
@@ -6216,9 +6302,9 @@ func seedRecord(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, now t
 		Metadata:          domain.SessionMetadata{Permissions: applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, projectConfig), cfg.AgentConfig).Permissions},
 		RequestedOutput:   cfg.RequestedOutput,
 		OutputType:        domain.SessionOutputNone,
-		AutoReviewEnabled: projectConfig.AutoReview,
-		AutoInjectReview:  true,
-		AutoInjectCI:      true,
+		AutoReviewEnabled: cfg.TaskParentID == "" && projectConfig.AutoReview,
+		AutoInjectReview:  cfg.TaskParentID == "",
+		AutoInjectCI:      cfg.TaskParentID == "",
 	}
 }
 
@@ -6298,6 +6384,9 @@ func buildPrompt(cfg ports.SpawnConfig) string {
 }
 
 func promptRoleForKind(kind domain.SessionKind) sessionPromptRole {
+	if kind == domain.KindTaskAgent {
+		return sessionPromptRoleTaskAgent
+	}
 	switch kind {
 	case domain.KindOrchestrator:
 		return sessionPromptRoleOrchestrator
@@ -6343,9 +6432,22 @@ const attachmentsDir = attachmentstore.WorkspaceDir
 // attachment-1<ext>, attachment-2<ext>, ... and returns the worktree-relative
 // paths in order. The projections are excluded from git via info/exclude.
 func (m *Manager) writeSpawnAttachments(ctx context.Context, id domain.SessionID, workspacePath string, attachments []ports.SpawnAttachment) ([]string, error) {
-	refs := spawnAttachmentRefs(attachments)
+	refs := make([]string, 0, len(attachments))
+	var rec domain.SessionRecord
+	if m.store != nil {
+		var err error
+		rec, _, err = m.store.GetSession(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+	}
 	for i, a := range attachments {
-		if err := m.attachments.Put(ctx, id, workspacePath, spawnAttachmentName(i, a), a.Data); err != nil {
+		name := spawnAttachmentName(i, a)
+		if rec.TaskParentID != "" {
+			name = string(id) + "-" + name
+		}
+		refs = append(refs, attachmentsDir+"/"+name)
+		if err := m.attachments.Put(ctx, id, workspacePath, name, a.Data); err != nil {
 			return nil, fmt.Errorf("write attachment %d: %w", i+1, err)
 		}
 	}
@@ -6464,6 +6566,12 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 			return "", err
 		}
 		cfg.OrchestratorRules = rules
+	case domain.KindTaskAgent:
+		rules, err := buildProjectRules(projectRulesConfig{ProjectPath: project.Path, Rules: project.Config.AgentRules, RulesFile: project.Config.AgentRulesFile, RulesFileField: "agentRulesFile"})
+		if err != nil {
+			return "", err
+		}
+		cfg.ProjectRules = rules
 	case domain.KindWorker:
 		if projectID != "" {
 			orchestratorID, ok, err := m.activeOrchestratorSessionID(ctx, projectID)
@@ -7364,6 +7472,9 @@ func (m *Manager) cleanupPreparedAgentWorkspace(ctx context.Context, agent ports
 }
 
 func (m *Manager) cleanupPreparedAgentWorkspaceStrict(ctx context.Context, agent ports.Agent, id domain.SessionID, workspacePath string, env map[string]string) error {
+	if rec, ok, err := m.store.GetSession(ctx, id); err == nil && ok && rec.TaskParentID != "" {
+		return nil
+	}
 	cleaner, ok := agent.(workspaceCleaner)
 	if !ok {
 		return nil
@@ -7953,6 +8064,7 @@ func lastCheckedOutBranch(rec domain.SessionRecord) string {
 
 func workspaceInfo(rec domain.SessionRecord) ports.WorkspaceInfo {
 	return ports.WorkspaceInfo{
+		Borrowed:  rec.TaskParentID != "",
 		Path:      rec.Metadata.WorkspacePath,
 		Branch:    rec.Metadata.Branch,
 		BaseRef:   rec.Metadata.DiffBaseRef,

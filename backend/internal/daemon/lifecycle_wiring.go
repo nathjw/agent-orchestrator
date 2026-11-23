@@ -968,6 +968,10 @@ func (c chatLauncher) AbortChatHandoff(id domain.SessionID) {
 	c.svc.AbortChatHandoff(id)
 }
 
+func (c chatLauncher) CancelTaskAgentWork(ctx context.Context, id domain.SessionID) error {
+	return c.svc.CancelTaskAgentWork(ctx, id)
+}
+
 func (c chatLauncher) StopChat(ctx context.Context, id domain.SessionID) error {
 	return c.svc.StopChat(ctx, id)
 }

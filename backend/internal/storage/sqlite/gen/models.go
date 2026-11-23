@@ -800,6 +800,12 @@ type Session struct {
 	DisplayNameExplicit              bool
 	AcceptedDeliveryID               string
 	AcceptedDeliveryLaunchID         string
+	TaskParentID                     sql.NullString
+	TaskAgentLocked                  bool
+	TaskAgentArchived                bool
+	TaskAgentStopPending             bool
+	TaskAgentTerminalOutput          string
+	TaskAgentTerminalGeneration      string
 }
 
 type SessionAgentAccount struct {

@@ -23,7 +23,7 @@ INSERT INTO sessions (
     requested_output,
     created_at, updated_at, is_pinned, pinned_at, auto_inject_review, auto_inject_ci,
     provision_state, provision_error, is_task_preparation, automation_run_id, automation_launch_completed,
-    client_request_id, client_request_hash, import_source, display_name_explicit
+    client_request_id, client_request_hash, import_source, display_name_explicit, task_parent_id
 ) VALUES (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
@@ -31,7 +31,7 @@ INSERT INTO sessions (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    ?, ?, ?, ?, ?
+    ?, ?, ?, ?, ?, ?
 );
 
 -- name: GetClientRequestSession :one
@@ -297,7 +297,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
-    runtime_released_launch_id, import_source
+    runtime_released_launch_id, import_source, task_parent_id, task_agent_locked, task_agent_archived, task_agent_stop_pending, task_agent_terminal_output, task_agent_terminal_generation
 FROM sessions WHERE id = ?;
 
 -- name: GetSessionByAutomationRunID :one
@@ -319,7 +319,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
-    runtime_released_launch_id, import_source
+    runtime_released_launch_id, import_source, task_parent_id, task_agent_locked, task_agent_archived, task_agent_stop_pending, task_agent_terminal_output, task_agent_terminal_generation
 FROM sessions WHERE automation_run_id = ?;
 
 -- name: ListSessionsByProject :many
@@ -341,7 +341,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
-    runtime_released_launch_id, import_source
+    runtime_released_launch_id, import_source, task_parent_id, task_agent_locked, task_agent_archived, task_agent_stop_pending, task_agent_terminal_output, task_agent_terminal_generation
 FROM sessions WHERE project_id IS ? ORDER BY num;
 
 -- name: ListAllSessions :many
@@ -363,7 +363,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
-    runtime_released_launch_id, import_source
+    runtime_released_launch_id, import_source, task_parent_id, task_agent_locked, task_agent_archived, task_agent_stop_pending, task_agent_terminal_output, task_agent_terminal_generation
 FROM sessions ORDER BY project_id, num;
 
 -- name: ListChatHibernationCandidates :many
@@ -383,6 +383,7 @@ ORDER BY id;
 -- refuses them, so retention does not retry them on every pass.
 SELECT s.id, s.terminated_at, s.updated_at FROM sessions s
 WHERE s.is_terminated = 1 AND s.is_task_preparation = 0
+    AND NOT EXISTS (SELECT 1 FROM sessions child WHERE child.task_parent_id = s.id)
     AND (s.workspace_path = '' OR EXISTS (
         SELECT 1 FROM session_cleanup_facts f
         WHERE f.session_id = s.id AND f.session_generation = s.cleanup_generation

@@ -30,6 +30,10 @@ func (m *Manager) StartAccountTransition(
 	accountID string,
 	policy domain.SessionInterfaceTransitionPolicy,
 ) (domain.SessionInterfaceTransition, error) {
+	if err := m.beginAgentOperation(ctx, id, agentOperationInterfaceStart); err != nil {
+		return domain.SessionInterfaceTransition{}, err
+	}
+	defer m.endAgentOperation(id, agentOperationInterfaceStart)
 	if !policy.Valid() {
 		return domain.SessionInterfaceTransition{}, fmt.Errorf("transition policy %q is invalid", policy)
 	}

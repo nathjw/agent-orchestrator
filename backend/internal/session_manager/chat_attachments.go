@@ -33,6 +33,9 @@ func (m *Manager) StageAttachments(
 	if len(attachments) == 0 {
 		return nil, nil
 	}
+	if err := m.taskAgentExecutionAllowed(ctx, id); err != nil {
+		return nil, err
+	}
 
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {

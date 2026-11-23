@@ -985,6 +985,9 @@ func (s *Store) DeleteTerminatedSession(ctx context.Context, id domain.SessionID
 	if err != nil || !ok {
 		return false, err
 	}
+	if err := s.prepareTaskAgentDeletion(ctx, tx, id); err != nil {
+		return false, err
+	}
 	prefix := standaloneSessionIDPrefix
 	if projectID.Valid && projectID.String != "" {
 		prefix = projectID.String
@@ -1042,6 +1045,13 @@ func deletableTerminatedSession(ctx context.Context, q rowQueryer, id domain.Ses
 	}
 	if err != nil {
 		return projectID, 0, false, fmt.Errorf("delete session %s: read: %w", id, err)
+	}
+	var pendingAgents bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE task_parent_id=? AND (task_agent_stop_pending=1 OR (is_terminated=0 AND (task_agent_archived=0 OR activity_state<>'exited'))))`, id).Scan(&pendingAgents); err != nil {
+		return projectID, 0, false, err
+	}
+	if pendingAgents {
+		return projectID, 0, false, domain.ErrTaskAgentStopPending
 	}
 	var shared bool
 	if err := q.QueryRowContext(ctx, `
@@ -1191,6 +1201,13 @@ func mapListAllSessionsRows(rows []gen.ListAllSessionsRow) []domain.SessionRecor
 
 func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 	return domain.SessionRecord{
+		TaskParentID:                domain.SessionID(row.TaskParentID.String),
+		TaskAgentLocked:             row.TaskAgentLocked,
+		TaskAgentArchived:           row.TaskAgentArchived,
+		TaskAgentStopPending:        row.TaskAgentStopPending,
+		TaskAgentTerminalOutput:     row.TaskAgentTerminalOutput,
+		TaskAgentTerminalGeneration: row.TaskAgentTerminalGeneration,
+
 		Revision:                  row.Revision,
 		ID:                        row.ID,
 		ClientRequestID:           row.ClientRequestID,
@@ -1200,14 +1217,15 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 		AutomationRunID:           row.AutomationRunID,
 		AutomationLaunchCompleted: row.AutomationLaunchCompleted,
 		IssueID:                   row.IssueID,
-		Kind:                      row.Kind,
-		Harness:                   row.Harness,
-		ReviewerHarness:           row.ReviewerHarness,
-		ReviewerConfig:            unmarshalAgentConfig(row.ReviewerAgentConfig),
-		AutoReviewEnabled:         row.AutoReviewEnabled,
-		DisplayName:               row.DisplayName,
-		DisplayNameExplicit:       row.DisplayNameExplicit,
-		Mode:                      domain.NormalizeSessionMode(row.SessionMode),
+		Kind:                      taskAgentKind(row.Kind, row.TaskParentID),
+
+		Harness:             row.Harness,
+		ReviewerHarness:     row.ReviewerHarness,
+		ReviewerConfig:      unmarshalAgentConfig(row.ReviewerAgentConfig),
+		AutoReviewEnabled:   row.AutoReviewEnabled,
+		DisplayName:         row.DisplayName,
+		DisplayNameExplicit: row.DisplayNameExplicit,
+		Mode:                domain.NormalizeSessionMode(row.SessionMode),
 		Activity: domain.Activity{
 			State:          row.ActivityState,
 			LastActivityAt: row.ActivityLastAt,
@@ -1340,8 +1358,9 @@ func recordToInsert(rec domain.SessionRecord, num int64) gen.InsertSessionParams
 		ID:                               rec.ID,
 		ProjectID:                        optionalProjectID(rec.ProjectID),
 		Num:                              num,
+		TaskParentID:                     sql.NullString{String: string(rec.TaskParentID), Valid: rec.TaskParentID != ""},
 		IssueID:                          rec.IssueID,
-		Kind:                             rec.Kind,
+		Kind:                             storedSessionKind(rec.Kind),
 		Harness:                          rec.Harness,
 		ReviewerHarness:                  rec.ReviewerHarness,
 		ReviewerAgentConfig:              mustMarshalAgentConfig(rec.ReviewerConfig),
@@ -1411,7 +1430,7 @@ func recordToUpdate(rec domain.SessionRecord) gen.UpdateSessionParams {
 	return gen.UpdateSessionParams{
 		ID:                               rec.ID,
 		IssueID:                          rec.IssueID,
-		Kind:                             rec.Kind,
+		Kind:                             storedSessionKind(rec.Kind),
 		Harness:                          rec.Harness,
 		ReviewerHarness:                  rec.ReviewerHarness,
 		ReviewerAgentConfig:              mustMarshalAgentConfig(rec.ReviewerConfig),

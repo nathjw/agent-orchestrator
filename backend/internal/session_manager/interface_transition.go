@@ -177,6 +177,10 @@ func (m *Manager) StartInterfaceTransition(
 	policy domain.SessionInterfaceTransitionPolicy,
 	historyPolicy domain.SessionInterfaceTransitionHistoryPolicy,
 ) (domain.SessionInterfaceTransition, error) {
+	if err := m.beginAgentOperation(ctx, id, agentOperationInterfaceStart); err != nil {
+		return domain.SessionInterfaceTransition{}, err
+	}
+	defer m.endAgentOperation(id, agentOperationInterfaceStart)
 	if !target.Valid() {
 		return domain.SessionInterfaceTransition{}, fmt.Errorf("target mode %q is invalid", target)
 	}
@@ -1397,6 +1401,9 @@ func (m *Manager) abortSourceHandoff(transition domain.SessionInterfaceTransitio
 }
 
 func (m *Manager) stopSourceController(ctx context.Context, rec domain.SessionRecord) error {
+	if err := m.retainTaskAgentTerminal(ctx, rec); err != nil {
+		return err
+	}
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
 		if m.chat == nil {
 			return nil

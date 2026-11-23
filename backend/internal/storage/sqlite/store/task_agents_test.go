@@ -1,0 +1,201 @@
+package store_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+)
+
+func TestTaskAgentAssociationAndStateSurviveStaleControllerWrites(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	seedProject(t, s, "mer")
+	parent := sampleRecord("mer")
+	parent.Metadata.WorkspacePath = t.TempDir()
+	parent, err := s.CreateSession(ctx, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := sampleRecord("mer")
+	child.Kind = domain.KindTaskAgent
+	child.TaskParentID = parent.ID
+	child.DisplayName = "Independent review"
+	child.DisplayNameExplicit = true
+	child, err = s.CreateSession(ctx, child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale, _, err := s.GetSession(ctx, child.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stale.Kind != domain.KindTaskAgent || stale.TaskParentID != parent.ID {
+		t.Fatalf("association = %+v", stale)
+	}
+	if err := s.SetTaskAgentState(ctx, child.ID, true, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetTaskAgentStopPending(ctx, child.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetTaskAgentTerminalOutput(ctx, child.ID, "saved output", "launch-1"); err != nil {
+		t.Fatal(err)
+	}
+	stale.Activity.State = domain.ActivityExited
+	if err := s.UpdateSession(ctx, stale); err != nil {
+		t.Fatal(err)
+	}
+	saved, _, err := s.GetSession(ctx, child.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !saved.TaskAgentLocked || !saved.TaskAgentArchived || !saved.TaskAgentStopPending || saved.TaskAgentTerminalOutput != "saved output" || saved.TaskAgentTerminalGeneration != "launch-1" || saved.TaskParentID != parent.ID || saved.Kind != domain.KindTaskAgent {
+		t.Fatalf("stale controller lost task agent facts: %+v", saved)
+	}
+	blocked, err := s.TaskAgentInputBlocked(ctx, child.ID)
+	if err != nil || !blocked {
+		t.Fatalf("locked gate = %v, %v", blocked, err)
+	}
+	if err := s.SetTaskAgentState(ctx, child.ID, false, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if blocked, err = s.TaskAgentInputBlocked(ctx, child.ID); err != nil || !blocked {
+		t.Fatalf("archive must still gate unlocked agent: %v %v", blocked, err)
+	}
+	if err := s.SetTaskAgentState(ctx, child.ID, false, false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if blocked, err = s.TaskAgentInputBlocked(ctx, child.ID); err != nil || !blocked {
+		t.Fatalf("incomplete stop must still gate restored agent: %v %v", blocked, err)
+	}
+	if err := s.SetTaskAgentStopPending(ctx, child.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if blocked, err = s.TaskAgentInputBlocked(ctx, child.ID); err != nil || blocked {
+		t.Fatalf("unlocked restored gate: %v %v", blocked, err)
+	}
+	parent.IsTerminated = true
+	if err := s.UpdateSession(ctx, parent); err != nil {
+		t.Fatal(err)
+	}
+	if blocked, err = s.TaskAgentInputBlocked(ctx, child.ID); err != nil || !blocked {
+		t.Fatalf("archived parent must gate child: %v %v", blocked, err)
+	}
+}
+
+func TestTaskAgentRejectsInvalidParentBeforePublishingSession(t *testing.T) {
+	for _, kind := range []string{"missing", "orchestrator", "archived", "nested", "other-project", "unprepared", "preparation"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := context.Background()
+			s := newTestStore(t)
+			seedProject(t, s, "mer")
+			seedProject(t, s, "other")
+			parent := sampleRecord("mer")
+			parent.Metadata.WorkspacePath = t.TempDir()
+			if kind == "preparation" {
+				parent.IsTaskPreparation = true
+			}
+			if kind == "orchestrator" {
+				parent.Kind = domain.KindOrchestrator
+			}
+			if kind == "archived" {
+				parent.IsTerminated = true
+			}
+			if kind == "unprepared" {
+				parent.Metadata.WorkspacePath = ""
+			}
+			if kind == "other-project" {
+				parent.ProjectID = "other"
+			}
+			parent, err := s.CreateSession(ctx, parent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if kind == "nested" {
+				nested := sampleRecord("mer")
+				nested.TaskParentID = parent.ID
+				nested.Metadata.WorkspacePath = parent.Metadata.WorkspacePath
+				parent, err = s.CreateSession(ctx, nested)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			child := sampleRecord("mer")
+			child.TaskParentID = parent.ID
+			if kind == "missing" {
+				child.TaskParentID = "no-such-task"
+			}
+			if _, err := s.CreateSession(ctx, child); err == nil {
+				t.Fatal("invalid parent accepted")
+			}
+		})
+	}
+}
+
+func TestTaskAgentHistorySurvivesReopenAndPreventsAutomaticParentExpiry(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	s := sqlitetest.MustOpenAt(t, dir)
+	seedProject(t, s, "mer")
+	parent := sampleRecord("mer")
+	parent.Metadata.WorkspacePath = t.TempDir()
+	parent, err := s.CreateSession(ctx, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := sampleRecord("mer")
+	child.TaskParentID = parent.ID
+	child.Kind = domain.KindTaskAgent
+	child, err = s.CreateSession(ctx, child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetTaskAgentState(ctx, child.ID, true, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetTaskAgentTerminalOutput(ctx, child.ID, "kept across daemon replacement", "terminal-launch"); err != nil {
+		t.Fatal(err)
+	}
+	child.Activity.State = domain.ActivityExited
+	if err := s.UpdateSession(ctx, child); err != nil {
+		t.Fatal(err)
+	}
+	parent.IsTerminated = true
+	parent.Metadata.WorkspacePath = ""
+	if err := s.UpdateSession(ctx, parent); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := sqlite.OpenPreMigrated(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reopened.Close() }()
+	saved, found, err := reopened.GetSession(ctx, child.ID)
+	if err != nil || !found || !saved.TaskAgentLocked || !saved.TaskAgentArchived || saved.TaskAgentTerminalOutput != "kept across daemon replacement" {
+		t.Fatalf("reopened facts = %+v %v %v", saved, found, err)
+	}
+	expired, err := reopened.ListReleasedArchivedSessions(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rec := range expired {
+		if rec.ID == parent.ID {
+			t.Fatal("automatic expiry would delete a task with retained agent histories")
+		}
+	}
+	// A user's explicit permanent task deletion includes its attached histories.
+	deleted, err := reopened.DeleteTerminatedSession(ctx, parent.ID)
+	if err != nil || !deleted {
+		t.Fatalf("explicit parent delete=%v %v", deleted, err)
+	}
+	if _, found, err := reopened.GetSession(ctx, child.ID); err != nil || found {
+		t.Fatalf("explicit parent delete left orphaned child: %v %v", found, err)
+	}
+}

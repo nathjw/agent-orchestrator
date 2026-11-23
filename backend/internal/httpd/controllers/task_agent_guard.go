@@ -1,0 +1,69 @@
+package controllers
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+)
+
+// TaskAgentMutationGuard covers the whole session API, including commands owned
+// by other controllers. Reads remain available; terminal keystrokes are fenced
+// separately at the runtime's session input lease.
+func (c *SessionsController) TaskAgentMutationGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if c == nil || c.Svc == nil || r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
+			next.ServeHTTP(w, r)
+			return
+		}
+		parts := strings.Split(strings.Trim(r.URL.EscapedPath(), "/"), "/")
+		if len(parts) < 4 || parts[0] != "api" || parts[1] != "v1" || parts[2] != "sessions" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if len(parts) == 4 && parts[3] == "cleanup" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		id, err := url.PathUnescape(parts[3])
+		if err != nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if strings.ContainsAny(id, "/\\") {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_SESSION_ID", "Invalid session identity", nil)
+			return
+		}
+		if len(parts) == 5 && parts[4] == "task-agent" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if len(parts) > 4 {
+			switch parts[4] {
+			case "activity", "usage":
+				next.ServeHTTP(w, r)
+				return
+			}
+		}
+		guard, ok := c.Svc.(interface {
+			TaskAgentMutationAllowed(context.Context, domain.SessionID) error
+		})
+		if !ok {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if err := guard.TaskAgentMutationAllowed(r.Context(), domain.SessionID(id)); err != nil {
+			if errors.Is(err, domain.ErrTaskAgentReadOnly) {
+				envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "TASK_AGENT_READ_ONLY", err.Error(), nil)
+			} else {
+				envelope.WriteError(w, r, err)
+			}
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}

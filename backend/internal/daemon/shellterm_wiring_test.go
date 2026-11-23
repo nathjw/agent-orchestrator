@@ -152,3 +152,16 @@ func TestSessionWorkspaceLocator_CueCommandTargetPreservesStrictFacts(t *testing
 		t.Fatalf("target = %+v", target)
 	}
 }
+
+func TestTaskAgentShellAndCueCreationRefuseDurableLocks(t *testing.T) {
+	for _, pending := range []bool{false, true} {
+		getter := &fakeSessionGetter{sessions: map[domain.SessionID]domain.Session{"extra": {SessionRecord: domain.SessionRecord{ID: "extra", TaskParentID: "main", TaskAgentLocked: !pending, TaskAgentStopPending: pending}}}}
+		loc := &sessionWorkspaceLocator{sessions: getter}
+		if _, _, err := loc.SessionWorkspace(context.Background(), "extra"); err == nil {
+			t.Fatal("locked extra accepted shell creation")
+		}
+		if _, err := loc.CueCommandSessionTarget(context.Background(), "extra"); err == nil {
+			t.Fatal("locked extra accepted command cue")
+		}
+	}
+}

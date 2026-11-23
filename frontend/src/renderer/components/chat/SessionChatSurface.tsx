@@ -71,6 +71,7 @@ export interface ConversationWorkState {
 }
 
 export const SessionChatSurface = memo(function SessionChatSurface({
+	hideHeader,
 	sideChatContainer,
 	subagentContainer,
 	onRevealSubagents,
@@ -121,6 +122,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	onConversationWorkChange,
 	interfaceSwitch,
 }: {
+	hideHeader?: boolean;
 	/** The switch to the terminal view, for states without the tab strip and its menu, and its error. */
 	interfaceSwitch?: { control: ReactNode; errorNotice?: ReactNode };
 	sideChatContainer?: HTMLDivElement | null;
@@ -684,6 +686,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			{accountSwitch.dialog}
 			<ForkSessionContext.Provider value={session}>
 			<ChatWorkspace
+				hideHeader={hideHeader}
 				showSetupStep={showSetupStep}
 				onAddToSideChat={sideEnabled && (sideChats.activeId || sideCreationEnabled) ? attachToSide : undefined}
 				subagentPanel={subagentPanel}

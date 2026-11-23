@@ -104,6 +104,10 @@ export function toWorkspaceSession(
 	}
 	return {
 		id: session.id,
+		taskParentId: session.taskParentId,
+		taskAgentLocked: session.taskAgentLocked,
+		taskAgentArchived: session.taskAgentArchived,
+		taskAgentStopPending: session.taskAgentStopPending,
 		terminalHandleId: session.terminalHandleId,
 		terminalGeneration: session.terminalGeneration,
 		workspaceId: project.id,

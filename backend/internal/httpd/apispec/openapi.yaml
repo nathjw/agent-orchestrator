@@ -13342,6 +13342,135 @@ paths:
       summary: Send a message to a running session's agent
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/task-agent:
+    patch:
+      operationId: manageTaskAgent
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskAgentActionRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Lock, unlock, archive, restore or rename an independent task agent
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/task-agent/terminal-history:
+    get:
+      operationId: taskAgentTerminalHistory
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskAgentTerminalHistoryResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Read retained terminal output without starting the agent
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/task-agents:
+    get:
+      operationId: listTaskAgents
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskAgentsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: List a task's independent agents including archived history
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/workspace/branches:
     get:
       operationId: listSessionWorkspaceBranches
@@ -19136,6 +19265,14 @@ components:
           - checking
           - ready
           - unavailable
+          type: string
+        taskAgentArchived:
+          type: boolean
+        taskAgentLocked:
+          type: boolean
+        taskAgentStopPending:
+          type: boolean
+        taskParentId:
           type: string
         terminalGeneration:
           type: string
@@ -25418,6 +25555,8 @@ components:
         effort:
           maxLength: 32
           type: string
+        effortOverride:
+          type: boolean
         harness:
           enum:
           - claude-code
@@ -25487,6 +25626,8 @@ components:
         requestedOutput:
           enum:
           - artifact
+          type: string
+        taskParentId:
           type: string
         trackerProvider:
           enum:
@@ -25924,6 +26065,37 @@ components:
       required:
       - ready
       - requirements
+      type: object
+    TaskAgentActionRequest:
+      properties:
+        action:
+          enum:
+          - lock
+          - unlock
+          - archive
+          - restore
+          - rename
+          type: string
+        name:
+          type: string
+      required:
+      - action
+      type: object
+    TaskAgentTerminalHistoryResponse:
+      properties:
+        output:
+          type: string
+      required:
+      - output
+      type: object
+    TaskAgentsResponse:
+      properties:
+        agents:
+          items:
+            $ref: '#/components/schemas/ControllersSessionView'
+          type: array
+      required:
+      - agents
       type: object
     TelemetryIdentityResponse:
       properties:

@@ -1,0 +1,291 @@
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { WorkspaceSession } from "../../renderer/types/workspace";
+import { useTaskAgents } from "./TaskAgents";
+
+const mocks = vi.hoisted(() => ({
+	get: vi.fn(),
+	post: vi.fn(),
+	patch: vi.fn(),
+	launch: vi.fn(),
+	launchOptions: vi.fn(),
+}));
+vi.mock("../../renderer/lib/host-clients", () => ({
+	clientForSessionHost: () => ({
+		GET: mocks.get,
+		POST: mocks.post,
+		PATCH: mocks.patch,
+	}),
+	baseUrlForHost: () => "http://127.0.0.1:3012",
+}));
+vi.mock("../../renderer/hooks/useWorkspaceQuery", () => ({
+	toWorkspaceSession: (
+		agent: Record<string, unknown>,
+		project: { id: string; name: string },
+	) => ({
+		...agent,
+		provider: agent.harness,
+		workspaceId: project.id,
+		workspaceName: project.name,
+		status: "exited",
+	}),
+}));
+vi.mock("../../renderer/hooks/useConversation", () => ({
+	conversationQueryKey: (id: string, hostId?: string) => [
+		"remote-conversation",
+		hostId,
+		id,
+	],
+	useConversation: () => ({
+		snapshot: { sessionId: "extra-2", turns: [], messages: [], activities: [] },
+		hasOlder: false,
+	}),
+}));
+vi.mock("../../renderer/components/chat/SessionChatSurface", () => ({
+	SessionChatSurface: () => <div>Editable chat</div>,
+}));
+vi.mock("../../renderer/components/chat/ChatWorkspace", () => ({
+	ChatWorkspace: (props: { newWorkDisabled?: boolean }) => (
+		<div>
+			{props.newWorkDisabled ? "Read-only history" : "Writable history"}
+		</div>
+	),
+}));
+vi.mock("../../renderer/components/TerminalPane", () => ({
+	TerminalPane: () => <div>Live terminal</div>,
+}));
+vi.mock("../../renderer/stores/ui-store", () => ({
+	useResolvedTheme: () => "dark",
+}));
+vi.mock("../../renderer/components/chat/TurnSettingsBar", () => ({
+	TurnSettingsBar: () => <div>Harness, model, effort and permissions</div>,
+}));
+vi.mock("../../renderer/components/TaskComposer", () => ({
+	useTaskLaunch: (options: unknown) => {
+		mocks.launchOptions(options);
+		return {
+			launch: mocks.launch,
+			effectiveInterface: "chat",
+			agent: { value: "opencode-v2", disabled: false },
+			chatModels: [],
+			turnSettings: {
+				model: "deepseek",
+				reasoningEffort: "max",
+				approvalMode: "bypass-permissions",
+			},
+			agentChoices: [],
+			canSubmit: true,
+		};
+	},
+}));
+
+const parent = {
+	id: "task-1",
+	workspaceId: "project",
+	workspaceName: "Project",
+	kind: "worker",
+	status: "idle",
+	provider: "opencode-v2",
+} as WorkspaceSession;
+let agents: Array<Record<string, unknown>>;
+let supported = true;
+function View({
+	session = parent,
+	hostId = "asb",
+}: {
+	session?: WorkspaceSession;
+	hostId?: string;
+}) {
+	const task = useTaskAgents(session, hostId);
+	return (
+		<div>
+			{task.action}
+			<div role="tablist">
+				{task.tabs.map((tab) => (
+					<button role="tab" key={tab.key} onClick={tab.onSelect}>
+						{tab.content}
+					</button>
+				))}
+			</div>
+			{task.surface}
+		</div>
+	);
+}
+function setup(session?: WorkspaceSession, hostId = "asb") {
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+	});
+	return render(
+		<QueryClientProvider client={client}>
+			<View session={session} hostId={hostId} />
+		</QueryClientProvider>,
+	);
+}
+beforeEach(() => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	supported = true;
+	agents = [
+		{
+			id: "extra-2",
+			displayName: "Cross-check",
+			harness: "opencode-v2",
+			taskParentId: "task-1",
+			mode: "chat",
+			activity: { state: "idle" },
+			taskAgentLocked: false,
+			taskAgentArchived: false,
+			updatedAt: "now",
+		},
+	];
+	mocks.get.mockReset();
+	mocks.post.mockReset();
+	mocks.patch.mockReset();
+	mocks.launch.mockReset();
+	mocks.launchOptions.mockReset();
+	mocks.get.mockImplementation(async (path: string) =>
+		path.endsWith("terminal-history")
+			? { data: { output: "durable terminal transcript" } }
+			: {
+					response: { status: supported ? 200 : 501 },
+					data: supported
+						? {
+								agents: agents.map((agent) => ({
+									...agent,
+									activity: { ...(agent.activity as object) },
+								})),
+							}
+						: undefined,
+				},
+	);
+	mocks.patch.mockImplementation(
+		async (
+			_path: string,
+			request: { body: { action: string; name?: string } },
+		) => {
+			const action = request.body.action;
+			if (action === "lock") agents[0].taskAgentLocked = true;
+			if (action === "unlock") agents[0].taskAgentLocked = false;
+			if (action === "archive") agents[0].taskAgentArchived = true;
+			if (action === "restore") agents[0].taskAgentArchived = false;
+			if (action === "rename") agents[0].displayName = request.body.name;
+			agents[0].activity = { state: "exited" };
+			return { data: { session: agents[0] } };
+		},
+	);
+	mocks.post.mockResolvedValue({ data: {} });
+	mocks.launch.mockResolvedValue("extra-new");
+});
+afterEach(() => {
+	cleanup();
+	vi.unstubAllEnvs();
+});
+
+it("locks to readable history, then unlocks without starting the agent", async () => {
+	setup();
+	fireEvent.click(await screen.findByRole("tab", { name: "Cross-check" }));
+	expect(screen.getByText("Editable chat")).toBeInTheDocument();
+	fireEvent.click(screen.getByRole("button", { name: "Lock" }));
+	expect(await screen.findByText("Read-only history")).toBeInTheDocument();
+	fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
+	expect(
+		await screen.findByRole("button", { name: "Resume agent" }),
+	).toBeInTheDocument();
+	expect(mocks.post).not.toHaveBeenCalled();
+	fireEvent.click(screen.getByRole("button", { name: "Resume agent" }));
+	await waitFor(() =>
+		expect(mocks.post).toHaveBeenCalledWith(
+			"/api/v1/sessions/{sessionId}/resume-agent",
+			{ params: { path: { sessionId: "extra-2" } } },
+		),
+	);
+});
+
+it("hides archived tabs and restores them without restarting", async () => {
+	setup();
+	fireEvent.click(await screen.findByRole("tab", { name: "Cross-check" }));
+	fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+	const archive = await screen.findByRole("button", { name: "Archived (1)" });
+	expect(
+		screen.queryByRole("tab", { name: /Cross-check/ }),
+	).not.toBeInTheDocument();
+	fireEvent.click(archive);
+	fireEvent.click(await screen.findByRole("tab", { name: /Cross-check/ }));
+	expect(screen.getByText("Read-only history")).toBeInTheDocument();
+	fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+	await screen.findByRole("button", { name: "Resume agent" });
+	expect(mocks.post).not.toHaveBeenCalled();
+});
+
+it("keeps retained terminal output readable in a locked tab", async () => {
+	agents[0] = {
+		...agents[0],
+		mode: "tui",
+		taskAgentLocked: true,
+		activity: { state: "exited" },
+	};
+	setup();
+	fireEvent.click(await screen.findByRole("tab", { name: /Cross-check/ }));
+	expect(
+		await screen.findByText("durable terminal transcript"),
+	).toBeInTheDocument();
+	expect(screen.queryByText("Live terminal")).not.toBeInTheDocument();
+	expect(mocks.post).not.toHaveBeenCalled();
+});
+
+it("creates a named fresh context through the shared launch controls", async () => {
+	setup();
+	fireEvent.click(
+		await screen.findByRole("button", { name: "Add task agent" }),
+	);
+	fireEvent.change(screen.getByLabelText("Tab name"), {
+		target: { value: "Second review" },
+	});
+	fireEvent.change(screen.getByLabelText("Instructions"), {
+		target: { value: "Review races only" },
+	});
+	expect(
+		screen.getByText("Harness, model, effort and permissions"),
+	).toBeInTheDocument();
+	fireEvent.click(screen.getByRole("button", { name: "Start agent" }));
+	await waitFor(() =>
+		expect(mocks.launch).toHaveBeenCalledWith("Review races only", {
+			interfaceMode: "chat",
+		}),
+	);
+	expect(mocks.launchOptions).toHaveBeenLastCalledWith({
+		projectId: "project",
+		hostId: "asb",
+		taskParentId: "task-1",
+		taskAgentName: "Second review",
+	});
+});
+
+it("keeps older daemons and the orchestrator on their original tab controls", async () => {
+	supported = false;
+	setup();
+	await waitFor(() => expect(mocks.get).toHaveBeenCalled());
+	expect(
+		screen.queryByRole("button", { name: "Add task agent" }),
+	).not.toBeInTheDocument();
+	cleanup();
+	mocks.get.mockClear();
+	setup({ ...parent, kind: "orchestrator" });
+	await Promise.resolve();
+	expect(mocks.get).not.toHaveBeenCalled();
+});
+
+it("never queries a local daemon in the thin client", async () => {
+	setup(parent, "local");
+	await Promise.resolve();
+	expect(mocks.get).not.toHaveBeenCalled();
+	expect(
+		screen.queryByRole("button", { name: "Add task agent" }),
+	).not.toBeInTheDocument();
+});

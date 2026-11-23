@@ -674,7 +674,9 @@ type SessionArchiveSummary struct {
 
 // SpawnSessionRequest is the body of POST /api/v1/sessions.
 type SpawnSessionRequest struct {
-	ClientRequestID string `json:"clientRequestId,omitempty" maxLength:"128"`
+	// TaskParentID starts an independent agent in an existing task checkout.
+	TaskParentID    domain.SessionID `json:"taskParentId,omitempty"`
+	ClientRequestID string           `json:"clientRequestId,omitempty" maxLength:"128"`
 	// ProjectID is omitted for a standalone worker session.
 	ProjectID domain.ProjectID `json:"projectId,omitempty"`
 	IssueID   domain.IssueID   `json:"issueId,omitempty"`
@@ -705,6 +707,8 @@ type SpawnSessionRequest struct {
 	Model string `json:"model,omitempty" maxLength:"256"`
 	// Effort is the optional reasoning level for the selected model.
 	Effort string `json:"effort,omitempty" maxLength:"32"`
+	// EffortOverride makes an explicitly empty effort use the provider default.
+	EffortOverride bool `json:"effortOverride,omitempty"`
 	// AccountID is the subscription account the agent starts on. Empty uses the
 	// provider's default account.
 	AccountID string `json:"accountId,omitempty" maxLength:"128"`
@@ -4716,3 +4720,19 @@ type ForkSessionResponse struct {
 // SessionCostResponse is a current native-session estimate, not an invoice.
 // Missing amount is unknown; unsupported harnesses report supported=false.
 type SessionCostResponse domain.SessionCost
+
+// TaskAgentsResponse includes archived agents for explicit history/restore.
+type TaskAgentsResponse struct {
+	Agents []SessionView `json:"agents"`
+}
+
+// TaskAgentActionRequest changes auxiliary-agent lifecycle without launching it.
+type TaskAgentActionRequest struct {
+	Action string `json:"action" enum:"lock,unlock,archive,restore,rename"`
+	Name   string `json:"name,omitempty"`
+}
+
+// TaskAgentTerminalHistoryResponse is a bounded durable screen retained on stop.
+type TaskAgentTerminalHistoryResponse struct {
+	Output string `json:"output"`
+}

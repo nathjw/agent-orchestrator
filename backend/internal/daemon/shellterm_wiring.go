@@ -123,6 +123,9 @@ func (l *sessionWorkspaceLocator) SessionWorkspace(ctx context.Context, id domai
 	if err != nil {
 		return "", "", err
 	}
+	if err := l.taskAgentShellInput(ctx, sess); err != nil {
+		return "", "", err
+	}
 	path := sess.Metadata.WorkspacePath
 	if path != "" {
 		if _, statErr := os.Stat(path); statErr != nil {
@@ -141,6 +144,9 @@ func (l *sessionWorkspaceLocator) CueCommandSessionTarget(ctx context.Context, i
 	}
 	sess, err := l.sessions.Get(ctx, id)
 	if err != nil {
+		return shelltermsvc.CueCommandSessionTarget{}, err
+	}
+	if err := l.taskAgentShellInput(ctx, sess); err != nil {
 		return shelltermsvc.CueCommandSessionTarget{}, err
 	}
 	return shelltermsvc.CueCommandSessionTarget{

@@ -1,0 +1,103 @@
+package controllers
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
+
+type taskAgentHTTPService struct {
+	SessionService
+	record  domain.SessionRecord
+	readErr error
+	action  string
+	name    string
+}
+
+func (s *taskAgentHTTPService) GetRecord(context.Context, domain.SessionID) (domain.SessionRecord, error) {
+	return s.record, s.readErr
+}
+func (s *taskAgentHTTPService) TaskAgents(context.Context, domain.SessionID) ([]domain.Session, error) {
+	return []domain.Session{{SessionRecord: s.record}}, s.readErr
+}
+func (s *taskAgentHTTPService) ManageTaskAgent(_ context.Context, _ domain.SessionID, action, name string) (domain.Session, error) {
+	s.action, s.name = action, name
+	return domain.Session{SessionRecord: s.record}, nil
+}
+func (s *taskAgentHTTPService) TaskAgentTerminalHistory(context.Context, domain.SessionID) (string, error) {
+	return "saved terminal history", nil
+}
+
+func TestTaskAgentMutationGuardCoversAllSessionCommandsButKeepsHistoryAndManagement(t *testing.T) {
+	for _, archived := range []bool{false, true} {
+		svc := &taskAgentHTTPService{record: domain.SessionRecord{TaskParentID: "p-1", TaskAgentLocked: !archived, TaskAgentArchived: archived}}
+		c := SessionsController{Svc: svc}
+		for _, path := range []string{"send", "resume-agent", "restore", "interface-transition", "chat/turns", "chat/settings", "chat/approvals/decision", "workspace/file", "pr/claim", "reviewer", "auto-review"} {
+			t.Run(path+map[bool]string{true: "/archived"}[archived], func(t *testing.T) {
+				called := false
+				h := c.TaskAgentMutationGuard(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/sessions/extra-2/"+path, strings.NewReader("{}")))
+				if w.Code != http.StatusConflict || called || !strings.Contains(w.Body.String(), "TASK_AGENT_READ_ONLY") {
+					t.Fatalf("write passed lock: %d %s", w.Code, w.Body.String())
+				}
+			})
+		}
+		for _, spec := range []struct{ method, path string }{{"GET", "/api/v1/sessions/extra-2/chat"}, {"GET", "/api/v1/sessions/extra-2/task-agent/terminal-history"}, {"PATCH", "/api/v1/sessions/extra-2/task-agent"}, {"POST", "/api/v1/sessions/cleanup"}} {
+			called := false
+			h := c.TaskAgentMutationGuard(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest(spec.method, spec.path, nil))
+			if !called {
+				t.Fatalf("read/management blocked: %s", spec.path)
+			}
+		}
+	}
+}
+func TestTaskAgentGuardFailsClosedWhenStateCannotBeRead(t *testing.T) {
+	c := SessionsController{Svc: &taskAgentHTTPService{readErr: errors.New("store unavailable")}}
+	called := false
+	h := c.TaskAgentMutationGuard(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/sessions/extra-2/resume-agent", nil))
+	if called || w.Code != http.StatusInternalServerError {
+		t.Fatalf("unknown admission allowed: %d", w.Code)
+	}
+}
+func TestTaskAgentManagementAndHistoryRoutes(t *testing.T) {
+	svc := &taskAgentHTTPService{record: domain.SessionRecord{ID: "extra-2", TaskParentID: "task-1", DisplayName: "Cross check", TaskAgentLocked: true}}
+	router := chi.NewRouter()
+	router.Route("/api/v1", (&SessionsController{Svc: svc}).Register)
+	for _, spec := range []struct{ method, path, body, want string }{{"GET", "task-1/task-agents", "", "Cross check"}, {"PATCH", "extra-2/task-agent", `{"action":"unlock"}`, "taskParentId"}, {"GET", "extra-2/task-agent/terminal-history", "", "saved terminal history"}} {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(spec.method, "/api/v1/sessions/"+spec.path, strings.NewReader(spec.body)))
+		if w.Code != 200 || !strings.Contains(w.Body.String(), spec.want) {
+			t.Fatalf("%s: %d %s", spec.path, w.Code, w.Body.String())
+		}
+	}
+	if svc.action != "unlock" {
+		t.Fatalf("wrong action %q", svc.action)
+	}
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodPatch, "/api/v1/sessions/extra-2/task-agent", strings.NewReader(`{"action":"resume"}`)))
+	if w.Code != 400 {
+		t.Fatal("management route admitted execution action")
+	}
+}
+
+func (s *taskAgentHTTPService) TaskAgentMutationAllowed(context.Context, domain.SessionID) error {
+	if s.readErr != nil {
+		return s.readErr
+	}
+	if s.record.ExecutionBlocked() {
+		return domain.ErrTaskAgentReadOnly
+	}
+	return nil
+}

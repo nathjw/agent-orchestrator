@@ -1623,6 +1623,9 @@ func (c *Controller) sendLocked(
 	providerOverride *ports.ChatUserMessage,
 	followers []string,
 ) (domain.ConversationTurn, error) {
+	if err := c.taskAgentExecutionAllowed(ctx); err != nil {
+		return domain.ConversationTurn{}, err
+	}
 	if msg.ClientPayloadHash == "" {
 		var err error
 		msg.ClientPayloadHash, err = clientPayloadHash(msg)
@@ -2034,6 +2037,9 @@ func (c *Controller) dispatch(
 	claimed bool,
 	followers []string,
 ) (domain.ConversationTurn, error) {
+	if err := c.taskAgentExecutionAllowed(ctx); err != nil {
+		return domain.ConversationTurn{}, err
+	}
 	// Every dispatch carries the conversation's choices, including one AO makes on
 	// the user's behalf: a queued message draining, or a relay from `ao send`. A
 	// setting that only applied when the user pressed send would silently stop

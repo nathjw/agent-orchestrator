@@ -389,6 +389,9 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersStartSessionInterfaceTransitionRequest":   "StartSessionInterfaceTransitionRequest",
 	"ControllersSessionInterfaceTransitionView":           "SessionInterfaceTransition",
 	"ControllersSessionInterfaceTransitionStatusResponse": "SessionInterfaceTransitionStatusResponse",
+	"ControllersTaskAgentsResponse":                       "TaskAgentsResponse",
+	"ControllersTaskAgentActionRequest":                   "TaskAgentActionRequest",
+	"ControllersTaskAgentTerminalHistoryResponse":         "TaskAgentTerminalHistoryResponse",
 	"ControllersSessionCostResponse":                      "SessionCostResponse",
 	"ControllersStartSessionInterfaceTransitionResponse":  "StartSessionInterfaceTransitionResponse",
 	"ControllersCancelSessionInterfaceTransitionResponse": "CancelSessionInterfaceTransitionResponse",
@@ -4098,6 +4101,10 @@ func sessionOperations() []operation {
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
+
+		{method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/task-agents", id: "listTaskAgents", tag: "sessions", summary: "List a task's independent agents including archived history", pathParams: []any{controllers.SessionIDParam{}}, resps: []respUnit{{http.StatusOK, controllers.TaskAgentsResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}}},
+		{method: http.MethodPatch, path: "/api/v1/sessions/{sessionId}/task-agent", id: "manageTaskAgent", tag: "sessions", summary: "Lock, unlock, archive, restore or rename an independent task agent", pathParams: []any{controllers.SessionIDParam{}}, reqBody: controllers.TaskAgentActionRequest{}, resps: []respUnit{{http.StatusOK, controllers.SessionResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}}},
+		{method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/task-agent/terminal-history", id: "taskAgentTerminalHistory", tag: "sessions", summary: "Read retained terminal output without starting the agent", pathParams: []any{controllers.SessionIDParam{}}, resps: []respUnit{{http.StatusOK, controllers.TaskAgentTerminalHistoryResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}}},
 		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/cost", id: "getSessionCost", tag: "sessions",
 			summary:    "Read the current native harness session's cost estimate",

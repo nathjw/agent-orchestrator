@@ -611,6 +611,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			return nil, fmt.Errorf("read chat session before start: %w", readErr)
 		}
 	}
+	if sessionFound && sessionRecord.ExecutionBlocked() {
+		return nil, domain.ErrTaskAgentReadOnly
+	}
 	firstController := sessionFound && sessionRecord.ProvisionState.IsProvisioning() &&
 		sessionRecord.Metadata.ControllerGeneration == "" && sessionRecord.Metadata.ProviderConversationID == ""
 
@@ -1382,6 +1385,9 @@ func (s *Service) requireChatSession(ctx context.Context, id domain.SessionID) (
 	}
 	if !found {
 		return domain.SessionRecord{}, ports.ErrSessionNotFound
+	}
+	if record.ExecutionBlocked() {
+		return domain.SessionRecord{}, domain.ErrTaskAgentReadOnly
 	}
 	if domain.NormalizeSessionMode(record.Mode) != domain.SessionModeChat {
 		return domain.SessionRecord{}, ErrNotChatMode

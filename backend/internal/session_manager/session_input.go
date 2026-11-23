@@ -15,6 +15,8 @@ import (
 type agentOperationKind string
 
 const (
+	agentOperationInterfaceStart    agentOperationKind = "interface_start"
+	agentOperationTaskAgent         agentOperationKind = "task_agent"
 	agentOperationExit              agentOperationKind = "exit"
 	agentOperationResume            agentOperationKind = "resume"
 	agentOperationHibernate         agentOperationKind = "hibernate"
@@ -37,7 +39,7 @@ var _ sessionguard.InputLease = (*Manager)(nil)
 func (m *Manager) AcquireSessionInput(id domain.SessionID) (release func(), ok bool) {
 	id = domain.SessionID(strings.TrimSpace(string(id)))
 	m.agentOpMu.Lock()
-	if m.agentOperationActiveLocked(id) {
+	if m.agentOperationActiveLocked(id) || m.taskAgentInputBlocked(id) {
 		m.agentOpMu.Unlock()
 		return nil, false
 	}
@@ -131,6 +133,12 @@ func (m *Manager) beginAgentOperation(ctx context.Context, id domain.SessionID, 
 		drained = m.inputDrained[id]
 		m.agentOpMu.Unlock()
 		break
+	}
+	if kind != agentOperationTaskAgent && kind != agentOperationExit && kind != agentOperationKill && kind != agentOperationHibernate {
+		if err := m.taskAgentExecutionAllowed(ctx, id); err != nil {
+			m.endAgentOperation(id, kind)
+			return err
+		}
 	}
 	if drained == nil {
 		return nil

@@ -5,22 +5,30 @@ import {
 	createRouter,
 	Outlet,
 	redirect,
+	useNavigate,
 } from "@tanstack/react-router";
 import type { QueryClient } from "@tanstack/react-query";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { TooltipProvider } from "../../renderer/components/ui/tooltip";
 import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import { ThinShell } from "./Shell";
+import { useWorkspaceSession } from "../../renderer/hooks/useWorkspaceQuery";
 import { useHostConnection } from "../../renderer/hooks/useHostConnection";
 
 const SessionView = lazy(() =>
-	import("../../renderer/components/SessionView").then((module) => ({ default: module.SessionView })),
+	import("../../renderer/components/SessionView").then((module) => ({
+		default: module.SessionView,
+	})),
 );
 const SessionsBoard = lazy(() =>
-	import("../../renderer/components/SessionsBoard").then((module) => ({ default: module.SessionsBoard })),
+	import("../../renderer/components/SessionsBoard").then((module) => ({
+		default: module.SessionsBoard,
+	})),
 );
 const NewChatPage = lazy(() =>
-	import("../../renderer/components/NewChatPage").then((module) => ({ default: module.NewChatPage })),
+	import("../../renderer/components/NewChatPage").then((module) => ({
+		default: module.NewChatPage,
+	})),
 );
 
 const root = createRootRouteWithContext<{ queryClient: QueryClient }>()({
@@ -30,7 +38,11 @@ const root = createRootRouteWithContext<{ queryClient: QueryClient }>()({
 		</TooltipProvider>
 	),
 });
-const shell = createRoute({ getParentRoute: () => root, id: "_shell", component: ThinShell });
+const shell = createRoute({
+	getParentRoute: () => root,
+	id: "_shell",
+	component: ThinShell,
+});
 const home = createRoute({
 	getParentRoute: () => shell,
 	path: "/",
@@ -38,7 +50,8 @@ const home = createRoute({
 		<div className="p-8">
 			<h1 className="text-2xl font-semibold">Your remote agents</h1>
 			<p className="mt-3 text-muted-foreground">
-				Choose a project or session in the sidebar, or add a remote host to get started.
+				Choose a project or session in the sidebar, or add a remote host to get
+				started.
 			</p>
 		</div>
 	),
@@ -48,7 +61,10 @@ const newChat = createRoute({
 	path: "/new",
 	validateSearch: (search: Record<string, unknown>) => ({
 		host: typeof search.host === "string" ? search.host : "",
-		project: typeof search.project === "string" ? search.project : STANDALONE_WORKSPACE_ID,
+		project:
+			typeof search.project === "string"
+				? search.project
+				: STANDALONE_WORKSPACE_ID,
 	}),
 	beforeLoad: ({ search }) => {
 		if (!search.host) throw redirect({ to: "/" });
@@ -56,10 +72,17 @@ const newChat = createRoute({
 	component: function NewRemoteChat() {
 		const { host, project } = newChat.useSearch();
 		const connection = useHostConnection(host);
-		if (!connection.baseUrl) return <p className="p-6">Connect to this host before starting a session.</p>;
+		if (!connection.baseUrl)
+			return (
+				<p className="p-6">Connect to this host before starting a session.</p>
+			);
 		return (
 			<Suspense fallback={<p className="p-6">Loading session…</p>}>
-				<NewChatPage key={host} hostId={host} projectId={project ?? STANDALONE_WORKSPACE_ID} />
+				<NewChatPage
+					key={host}
+					hostId={host}
+					projectId={project ?? STANDALONE_WORKSPACE_ID}
+				/>
 			</Suspense>
 		);
 	},
@@ -79,14 +102,60 @@ const project = createRoute({
 		);
 	},
 });
+const taskAgentSearch = (
+	search: Record<string, unknown>,
+): { agent?: string } => ({
+	agent: typeof search.agent === "string" ? search.agent : undefined,
+});
+function RemoteTaskSession({
+	hostId,
+	projectId,
+	sessionId,
+	agent,
+}: {
+	hostId: string;
+	projectId?: string;
+	sessionId: string;
+	agent?: string;
+}) {
+	const target = useWorkspaceSession(sessionId, hostId, false);
+	const navigate = useNavigate();
+	const parentId = target.data?.taskParentId;
+	const workspaceId = target.data?.workspaceId;
+	useEffect(() => {
+		if (parentId && workspaceId)
+			void navigate({
+				to: "/host/$hostId/project/$projectId/session/$sessionId",
+				params: { hostId, projectId: workspaceId, sessionId: parentId },
+				search: { agent: sessionId },
+				replace: true,
+			});
+	}, [parentId, workspaceId, hostId, sessionId, navigate]);
+	if (parentId) return <p className="p-6">Opening task agent…</p>;
+	return (
+		<SessionView
+			key={`${hostId}:${sessionId}`}
+			hostId={hostId}
+			projectId={projectId}
+			sessionId={sessionId}
+			initialTaskAgentId={agent}
+		/>
+	);
+}
 const session = createRoute({
 	getParentRoute: () => shell,
 	path: "/host/$hostId/session/$sessionId",
+	validateSearch: taskAgentSearch,
 	component: function RemoteSession() {
 		const { hostId, sessionId } = session.useParams();
+		const { agent } = session.useSearch() as { agent?: string };
 		return (
 			<Suspense fallback={<p className="p-6">Loading session…</p>}>
-				<SessionView key={`${hostId}:${sessionId}`} hostId={hostId} sessionId={sessionId} />
+				<RemoteTaskSession
+					hostId={hostId}
+					sessionId={sessionId}
+					agent={agent}
+				/>
 			</Suspense>
 		);
 	},
@@ -94,16 +163,25 @@ const session = createRoute({
 const projectSession = createRoute({
 	getParentRoute: () => shell,
 	path: "/host/$hostId/project/$projectId/session/$sessionId",
+	validateSearch: taskAgentSearch,
 	component: function RemoteProjectSession() {
 		const { hostId, projectId, sessionId } = projectSession.useParams();
+		const { agent } = projectSession.useSearch() as { agent?: string };
 		return (
 			<Suspense fallback={<p className="p-6">Loading session…</p>}>
-				<SessionView key={`${hostId}:${sessionId}`} hostId={hostId} projectId={projectId} sessionId={sessionId} />
+				<RemoteTaskSession
+					hostId={hostId}
+					projectId={projectId}
+					sessionId={sessionId}
+					agent={agent}
+				/>
 			</Suspense>
 		);
 	},
 });
-const routeTree = root.addChildren([shell.addChildren([home, newChat, project, session, projectSession])]);
+const routeTree = root.addChildren([
+	shell.addChildren([home, newChat, project, session, projectSession]),
+]);
 
 export function createThinRouter(queryClient: QueryClient) {
 	return createRouter({
@@ -111,6 +189,8 @@ export function createThinRouter(queryClient: QueryClient) {
 		context: { queryClient },
 		history: createHashHistory(),
 		defaultPreload: "intent",
-		defaultNotFoundComponent: () => <p className="p-8">This page is unavailable in the remote-only client.</p>,
+		defaultNotFoundComponent: () => (
+			<p className="p-8">This page is unavailable in the remote-only client.</p>
+		),
 	});
 }

@@ -38,6 +38,7 @@ const sentinel = createServer((_req, res) => {
 await new Promise((r) => sentinel.listen(0, "127.0.0.1", r));
 let defaultInterface = "chat";
 let projectArchived = false;
+const taskAgents = [];
 const archivedSessionIds = new Set();
 let projectConfig = {
 	worker: { agent: "codex", agentConfig: { model: "fixture-model", effort: "low", permissions: "auto" } },
@@ -94,9 +95,41 @@ const server = createServer(async (req, res) => {
 	if ((path === "/api/v1/sessions" || path === "/api/v1/orchestrators/delegate") && req.method === "POST") {
 		const body = await readBody(req);
 		launches.push({ path, body });
+        if (body.taskParentId) {
+            const agent = { id: `smoke-extra-${taskAgents.length + 1}`, projectId:"smoke-project", taskParentId:body.taskParentId,
+                harness:body.harness, mode:body.mode ?? defaultInterface, kind:"task_agent", displayName:body.displayName,
+                status:"idle",statusReadiness:"ready",isTerminated:false,workspacePublished:true,activity:{state:"idle"},
+                taskAgentLocked:false,taskAgentArchived:false,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),
+                ...(body.mode === "tui" ? {terminalHandleId:"smoke-extra-pty",terminalGeneration:"smoke-extra-generation"} : {}) };
+            taskAgents.push(agent);
+            return send({session:agent,promptBytes:body.prompt?.length ?? 0,systemPromptBytes:1});
+        }
+
 		const id = (body.mode ?? defaultInterface) === "tui" ? "smoke-terminal" : "smoke-session";
 		return send(path === "/api/v1/sessions" ? { session: { id } } : { workerId: id });
 	}
+
+    if (path === "/api/v1/sessions/smoke-session/task-agents") return send({agents:taskAgents});
+    const extra = taskAgents.find(agent => path === `/api/v1/sessions/${agent.id}` || path.startsWith(`/api/v1/sessions/${agent.id}/`));
+    if (extra) {
+        if (path.endsWith("/task-agent") && req.method === "PATCH") {
+            const body = await readBody(req);
+            if (body.action === "rename") extra.displayName = body.name;
+            else {
+                if (body.action === "lock") extra.taskAgentLocked = true;
+                if (body.action === "unlock") extra.taskAgentLocked = false;
+                if (body.action === "archive") extra.taskAgentArchived = true;
+                if (body.action === "restore") extra.taskAgentArchived = false;
+                extra.activity = {state:"exited"};
+            }
+            extra.updatedAt = new Date().toISOString();
+            return send({session:extra});
+        }
+        if (path.endsWith("/resume-agent") && req.method === "POST") { extra.activity={state:"idle"}; return send({session:extra,restoreMode:"native"}); }
+        if (path.endsWith("/task-agent/terminal-history")) return send({output:"Saved task-agent terminal output"});
+        if (path.endsWith("/conversation")) return send({conversationId:`extra-conversation-${extra.id}`,sessionId:extra.id,harness:extra.harness,mode:"chat",controller:extra.activity.state==="exited"?"stopped":"ready",latestSequence:2,activeBranchId:"root",turns:[],messages:[{id:`${extra.id}-prompt`,role:"user",origin:"human",text:"Independent instructions",sequence:1},{id:`${extra.id}-answer`,role:"assistant",text:"Independent review history",sequence:2}],activities:[],settings:{model:"fixture-model",approvalMode:"bypass-permissions",reasoningEffort:"low"}});
+        if(path === `/api/v1/sessions/${extra.id}`) return send({session:extra});
+    }
 	if (path === "/healthz") return send({ status: "ok", service: "agent-orchestrator-daemon", pid: 123 });
 	if (path === "/api/v1/projects/archived") return send({ projects: projectArchived ? [{ id: "smoke-project", name: "Smoke project", kind: "single_repo", path: "/asb/smoke-project", archivedAt: "2026-11-22T00:00:00Z" }] : [] });
 	if (path === "/api/v1/projects/smoke-project/restore" && req.method === "POST") { projectArchived = false; return send({ project: { id: "smoke-project", name: "Smoke project" } }); }
@@ -743,6 +776,47 @@ try {
 	await page.screenshot({ path: join(evidence, "chat-agent-switch-error.png") });
 	await switchAlert.getByRole("button", { name: /dismiss/i }).click();
 	await page.screenshot({ path: join(evidence, "session.png") });
+
+    await page.getByRole("button", {name:"Add task agent",exact:true}).click();
+    await page.getByLabel("Tab name",{exact:true}).fill("Cross check");
+    await page.getByLabel("Instructions",{exact:true}).fill("Review concurrency only");
+    await page.getByRole("button",{name:"Session interface",exact:true}).click();
+    await page.getByRole("menuitem",{name:"Chat UI",exact:true}).click();
+    await page.screenshot({path:join(evidence,"task-agent-start.png")});
+    await page.getByRole("button",{name:"Start agent",exact:true}).click();
+    await expect(page.getByText("Independent review history",{exact:true})).toBeVisible();
+    assert.equal(launches.at(-1).body.taskParentId,"smoke-session");
+    assert.equal(launches.at(-1).body.prompt,"Review concurrency only");
+    await expect(page.getByRole("complementary").getByRole("button",{name:"Cross check",exact:true})).toHaveCount(0);
+    await page.getByRole("button",{name:"Lock",exact:true}).click();
+    await expect(page.getByText("Locked · history only",{exact:true})).toBeVisible();
+    await page.screenshot({path:join(evidence,"task-agent-locked.png")});
+    const agentResumes = () => requests.filter(([method,path]) => method === "POST" && /smoke-extra-\d+\/resume-agent$/.test(path)).length;
+    const resumesBefore = agentResumes();
+    await page.getByRole("button",{name:"Unlock",exact:true}).click();
+    await expect(page.getByRole("button",{name:"Resume agent",exact:true}).first()).toBeVisible();
+    assert.equal(agentResumes(),resumesBefore);
+    await page.getByRole("button",{name:"Archive",exact:true}).click();
+    await page.getByRole("button",{name:"Archived (1)",exact:true}).click();
+    await page.getByRole("tab",{name:/Cross check.*archived/}).click();
+    await page.getByRole("button",{name:"Restore",exact:true}).click();
+    await expect(page.getByText("Independent review history",{exact:true})).toBeVisible();
+    assert.equal(agentResumes(),resumesBefore);
+    await page.getByRole("button",{name:"Add task agent",exact:true}).click();
+    await page.getByLabel("Tab name",{exact:true}).fill("Terminal check");
+    await page.getByRole("button",{name:"Session interface",exact:true}).click();
+    await page.getByRole("menuitem",{name:"Terminal UI",exact:true}).click();
+    await page.getByRole("button",{name:"Start agent",exact:true}).click();
+    await expect(page.getByTestId("task-agent-surface").locator(".xterm-helper-textarea")).toBeVisible();
+    await page.getByRole("button",{name:"Lock",exact:true}).click();
+    await expect(page.getByText("Saved task-agent terminal output",{exact:true})).toBeVisible();
+    await page.screenshot({path:join(evidence,"task-agent-terminal-history.png")});
+    await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-extra-2"; });
+    await expect.poll(() => page.url().includes("agent=smoke-extra-2")).toBe(true);
+    await expect(page.getByText("Saved task-agent terminal output",{exact:true})).toBeVisible();
+    assert.equal(agentResumes(),resumesBefore);
+    await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-session"; });
+    await expect(page.getByText("Remote smoke reply",{exact:true})).toBeVisible();
 	showReviewerFixture = true;
 	await page.reload();
 	await expect(page.getByRole("tab", { name: "Reviewer", exact: true })).toBeVisible({ timeout: 30000 });

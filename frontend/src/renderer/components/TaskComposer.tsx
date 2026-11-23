@@ -183,7 +183,9 @@ export type LaunchReplay = {
  * with, and the create call for local, remote, cloud, and standalone targets.
  * The new chat page and TaskComposer render it.
  */
-export function useTaskLaunch({ projectId, hostId }: {
+export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }: {
+	taskParentId?: string;
+	taskAgentName?: string;
 	projectId?: string;
 	hostId?: string;
 }) {
@@ -405,17 +407,18 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const createStandaloneTask = useCallback(
 		async (input: CreateTaskInput): Promise<string> => {
 			try {
-			const displayName = sessionNameFromBrief(input.brief) || input.agent || "Standalone agent";
+			const displayName = taskParentId ? taskAgentName?.trim() ?? "" : sessionNameFromBrief(input.brief) || input.agent || "Standalone agent";
 			const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).POST("/api/v1/sessions", {
 				headers: input.attachments?.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
 				body: {
 					clientRequestId: input.clientRequestId,
+					...(taskParentId ? { taskParentId, displayNameExplicit: true } : {}),
 					kind: "worker",
 					harness: input.agent as components["schemas"]["SpawnSessionRequest"]["harness"],
 					prompt: input.brief,
 					displayName,
 					model: input.model,
-					...(input.effort ? { effort: input.effort } : {}),
+					...(taskParentId && input.effort !== undefined ? { effort: input.effort, effortOverride: true } : input.effort ? { effort: input.effort } : {}),
 					...(input.mode ? { mode: input.mode } : {}),
 					...(input.approvalMode ? { approvalMode: input.approvalMode } : {}),
 					...(input.accountId ? { accountId: input.accountId } : {}),
@@ -433,13 +436,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 				throw err instanceof Error ? err : new Error(t("newTask.unableToStart"));
 			}
 		},
-		[hostId, t],
+		[hostId, t, taskParentId, taskAgentName],
 	);
 
 	const createTask = useCallback(
 		(input: CreateTaskInput): Promise<string> =>
-			isStandalone ? createStandaloneTask(input) : isCloudProject ? createCloudTask(input) : createDaemonTask(input),
-		[isStandalone, isCloudProject, createStandaloneTask, createCloudTask, createDaemonTask],
+			isStandalone || taskParentId ? createStandaloneTask(input) : isCloudProject ? createCloudTask(input) : createDaemonTask(input),
+		[isStandalone, taskParentId, isCloudProject, createStandaloneTask, createCloudTask, createDaemonTask],
 	);
 
 	const projectQuery = useQuery({
@@ -458,7 +461,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	});
 	useEffect(() => {
 		const id = projectQuery.data?.id;
-		if (!id) return;
+		if (!id || taskParentId) return;
 		let client;
 		try {
 			client = hostId ? clientForHost(hostId) : apiClient;
@@ -490,7 +493,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			setPreparedSessionId("");
 			if (token !== launchingPreparationRef.current) cancelTaskPreparation(token, hostId);
 		};
-	}, [hostId, projectQuery.data?.id]);
+	}, [hostId, projectQuery.data?.id, taskParentId]);
 	const agentsQuery = useAgentReadinessQuery(true, hostId);
 	const { settings, error: settingsError } = useSettings(hostId);
 	// The composer preselects the agent and model a spawn would actually use
@@ -1188,7 +1191,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				taskPreparation: submittedPreparation || undefined,
 			};
 			const { taskPreparation: _, attachments: _attachments, ...requestPayload } = request;
-			const payload = JSON.stringify({ ...requestPayload, attachmentIds: attachments.map((attachment) => attachment.id) });
+			const payload = JSON.stringify({ ...requestPayload, ...(taskParentId ? {taskParentId, taskAgentName} : {}), attachmentIds: attachments.map((attachment) => attachment.id) });
 			if (requestRef.current?.payload !== payload) {
 				requestRef.current = { payload, id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}` };
 			}

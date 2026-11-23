@@ -227,7 +227,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
-    runtime_released_launch_id, import_source
+    runtime_released_launch_id, import_source, task_parent_id, task_agent_locked, task_agent_archived, task_agent_stop_pending, task_agent_terminal_output, task_agent_terminal_generation
 FROM sessions WHERE id = ?
 `
 
@@ -312,6 +312,12 @@ type GetSessionRow struct {
 	ClientRequestCommitted           bool
 	RuntimeReleasedLaunchID          string
 	ImportSource                     string
+	TaskParentID                     sql.NullString
+	TaskAgentLocked                  bool
+	TaskAgentArchived                bool
+	TaskAgentStopPending             bool
+	TaskAgentTerminalOutput          string
+	TaskAgentTerminalGeneration      string
 }
 
 func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessionRow, error) {
@@ -398,6 +404,12 @@ func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessi
 		&i.ClientRequestCommitted,
 		&i.RuntimeReleasedLaunchID,
 		&i.ImportSource,
+		&i.TaskParentID,
+		&i.TaskAgentLocked,
+		&i.TaskAgentArchived,
+		&i.TaskAgentStopPending,
+		&i.TaskAgentTerminalOutput,
+		&i.TaskAgentTerminalGeneration,
 	)
 	return i, err
 }
@@ -421,7 +433,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
-    runtime_released_launch_id, import_source
+    runtime_released_launch_id, import_source, task_parent_id, task_agent_locked, task_agent_archived, task_agent_stop_pending, task_agent_terminal_output, task_agent_terminal_generation
 FROM sessions WHERE automation_run_id = ?
 `
 
@@ -506,6 +518,12 @@ type GetSessionByAutomationRunIDRow struct {
 	ClientRequestCommitted           bool
 	RuntimeReleasedLaunchID          string
 	ImportSource                     string
+	TaskParentID                     sql.NullString
+	TaskAgentLocked                  bool
+	TaskAgentArchived                bool
+	TaskAgentStopPending             bool
+	TaskAgentTerminalOutput          string
+	TaskAgentTerminalGeneration      string
 }
 
 func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRunID *domain.AutomationRunID) (GetSessionByAutomationRunIDRow, error) {
@@ -592,6 +610,12 @@ func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRun
 		&i.ClientRequestCommitted,
 		&i.RuntimeReleasedLaunchID,
 		&i.ImportSource,
+		&i.TaskParentID,
+		&i.TaskAgentLocked,
+		&i.TaskAgentArchived,
+		&i.TaskAgentStopPending,
+		&i.TaskAgentTerminalOutput,
+		&i.TaskAgentTerminalGeneration,
 	)
 	return i, err
 }
@@ -623,7 +647,7 @@ INSERT INTO sessions (
     requested_output,
     created_at, updated_at, is_pinned, pinned_at, auto_inject_review, auto_inject_ci,
     provision_state, provision_error, is_task_preparation, automation_run_id, automation_launch_completed,
-    client_request_id, client_request_hash, import_source, display_name_explicit
+    client_request_id, client_request_hash, import_source, display_name_explicit, task_parent_id
 ) VALUES (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
@@ -631,7 +655,7 @@ INSERT INTO sessions (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    ?, ?, ?, ?, ?
+    ?, ?, ?, ?, ?, ?
 )
 `
 
@@ -701,6 +725,7 @@ type InsertSessionParams struct {
 	ClientRequestHash                string
 	ImportSource                     string
 	DisplayNameExplicit              bool
+	TaskParentID                     sql.NullString
 }
 
 func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) error {
@@ -770,6 +795,7 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 		arg.ClientRequestHash,
 		arg.ImportSource,
 		arg.DisplayNameExplicit,
+		arg.TaskParentID,
 	)
 	return err
 }
@@ -793,7 +819,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
-    runtime_released_launch_id, import_source
+    runtime_released_launch_id, import_source, task_parent_id, task_agent_locked, task_agent_archived, task_agent_stop_pending, task_agent_terminal_output, task_agent_terminal_generation
 FROM sessions ORDER BY project_id, num
 `
 
@@ -878,6 +904,12 @@ type ListAllSessionsRow struct {
 	ClientRequestCommitted           bool
 	RuntimeReleasedLaunchID          string
 	ImportSource                     string
+	TaskParentID                     sql.NullString
+	TaskAgentLocked                  bool
+	TaskAgentArchived                bool
+	TaskAgentStopPending             bool
+	TaskAgentTerminalOutput          string
+	TaskAgentTerminalGeneration      string
 }
 
 func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, error) {
@@ -970,6 +1002,12 @@ func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, er
 			&i.ClientRequestCommitted,
 			&i.RuntimeReleasedLaunchID,
 			&i.ImportSource,
+			&i.TaskParentID,
+			&i.TaskAgentLocked,
+			&i.TaskAgentArchived,
+			&i.TaskAgentStopPending,
+			&i.TaskAgentTerminalOutput,
+			&i.TaskAgentTerminalGeneration,
 		); err != nil {
 			return nil, err
 		}
@@ -1020,6 +1058,7 @@ func (q *Queries) ListChatHibernationCandidates(ctx context.Context) ([]domain.S
 const listReleasedArchivedSessions = `-- name: ListReleasedArchivedSessions :many
 SELECT s.id, s.terminated_at, s.updated_at FROM sessions s
 WHERE s.is_terminated = 1 AND s.is_task_preparation = 0
+    AND NOT EXISTS (SELECT 1 FROM sessions child WHERE child.task_parent_id = s.id)
     AND (s.workspace_path = '' OR EXISTS (
         SELECT 1 FROM session_cleanup_facts f
         WHERE f.session_id = s.id AND f.session_generation = s.cleanup_generation
@@ -1091,7 +1130,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
-    runtime_released_launch_id, import_source
+    runtime_released_launch_id, import_source, task_parent_id, task_agent_locked, task_agent_archived, task_agent_stop_pending, task_agent_terminal_output, task_agent_terminal_generation
 FROM sessions WHERE project_id IS ? ORDER BY num
 `
 
@@ -1176,6 +1215,12 @@ type ListSessionsByProjectRow struct {
 	ClientRequestCommitted           bool
 	RuntimeReleasedLaunchID          string
 	ImportSource                     string
+	TaskParentID                     sql.NullString
+	TaskAgentLocked                  bool
+	TaskAgentArchived                bool
+	TaskAgentStopPending             bool
+	TaskAgentTerminalOutput          string
+	TaskAgentTerminalGeneration      string
 }
 
 func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.ProjectID) ([]ListSessionsByProjectRow, error) {
@@ -1268,6 +1313,12 @@ func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.P
 			&i.ClientRequestCommitted,
 			&i.RuntimeReleasedLaunchID,
 			&i.ImportSource,
+			&i.TaskParentID,
+			&i.TaskAgentLocked,
+			&i.TaskAgentArchived,
+			&i.TaskAgentStopPending,
+			&i.TaskAgentTerminalOutput,
+			&i.TaskAgentTerminalGeneration,
 		); err != nil {
 			return nil, err
 		}

@@ -12,6 +12,7 @@ type sessionPromptRole string
 const (
 	sessionPromptRoleOrchestrator sessionPromptRole = "orchestrator"
 	sessionPromptRoleWorker       sessionPromptRole = "worker"
+	sessionPromptRoleTaskAgent    sessionPromptRole = "task_agent"
 )
 
 type promptProject struct {
@@ -96,6 +97,11 @@ The issue context above is current. Fetch comments or linked issues only if you 
 func buildSystemPromptText(cfg systemPromptConfig) string {
 	sections := make([]string, 0, 6)
 	switch cfg.Role {
+	case sessionPromptRoleTaskAgent:
+		sections = append(sections, "You are an independent additional agent in an Agent Orchestrator task. Follow the user’s instructions in this conversation. You share the task checkout with other agents; coordinate changes carefully. The main task agent owns the task workflow and PR. Do not assume a review, implementation, PR or merge assignment until the user asks. You have no inherited task transcript or review brief.")
+		if rules := strings.TrimSpace(cfg.ProjectRules); rules != "" {
+			sections = append(sections, "## Project Rules\n"+rules)
+		}
 	case sessionPromptRoleOrchestrator:
 		sections = append(sections, orchestratorSystemPrompt(cfg.Project))
 		if rules := strings.TrimSpace(cfg.OrchestratorRules); rules != "" {

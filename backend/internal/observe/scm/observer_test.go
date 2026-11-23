@@ -4029,3 +4029,18 @@ func TestPoll_RequestedReviewRefreshRespectsRateLimitCooldown(t *testing.T) {
 		t.Fatalf("forced refresh called a cooled-down provider: reviews=%d batches=%d", provider.reviewCalls, len(provider.fetchBatches))
 	}
 }
+
+func TestDiscoverSubjectsSkipsAdditionalAgentsSharingTheTaskBranch(t *testing.T) {
+	store := &fakeStore{sessions: []domain.SessionRecord{
+		{ID: "p-1", ProjectID: "p", Kind: domain.KindWorker, Metadata: domain.SessionMetadata{Branch: "ao/p-1/root"}},
+		{ID: "p-2", ProjectID: "p", Kind: domain.KindTaskAgent, TaskParentID: "p-1", Metadata: domain.SessionMetadata{Branch: "ao/p-1/root"}},
+	}, projects: map[string]domain.ProjectRecord{"p": {ID: "p", RepoOriginURL: "https://github.com/o/r.git"}}, prs: map[domain.SessionID][]domain.PullRequest{}}
+	obs := newTestObserver(store, &fakeProvider{}, &fakeLifecycle{}, time.Now())
+	_, repos, err := obs.discoverSubjects(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(repos) != 1 {
+		t.Fatalf("shared task branch attributed to %d sessions, want main only", len(repos))
+	}
+}

@@ -427,6 +427,9 @@ func (g *Guard) sendAdmittedChecked(ctx context.Context, id domain.SessionID, ms
 		g.logger.Info("sessionguard: write suppressed", "sessionID", id, "reason", "not_found")
 		return SuppressedNotFound, nil
 	}
+	if rec.ExecutionBlocked() {
+		return SuppressedInputGated, domain.ErrTaskAgentReadOnly
+	}
 	if rec.IsTerminated {
 		g.logger.Info("sessionguard: write suppressed", "sessionID", id, "reason", "terminated")
 		return SuppressedTerminated, nil

@@ -21,6 +21,8 @@ distinct from the full upstream desktop.
   remaining agent authority and upstream merge checks.
 - [OpenCode/DSH forks and interface switching](FORK-HANDOFF.md): native provider
   contracts, experimental evidence, limitations and upstream merge seams.
+- [Independent task agents](TASK-AGENTS.md): shared-checkout subtabs, archive/restore,
+  reversible locking, retained history and merge seams.
 - [Claude Chat session cost](SESSION-COST.md): existing status-line pricing,
   host-owned estimates, subscription separation and coverage warnings.
 

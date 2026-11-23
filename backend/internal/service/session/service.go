@@ -398,6 +398,23 @@ func (s *Service) SetUsageArchiveFlush(flush func(context.Context)) {
 // Spawn creates a session and returns the API-facing read model plus
 // ephemeral prompt size measurements.
 func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
+	if cfg.TaskParentID != "" {
+		parent, err := s.GetRecord(ctx, cfg.TaskParentID)
+		if err != nil {
+			return domain.Session{}, 0, 0, err
+		}
+		if parent.Kind != domain.KindWorker || parent.ProjectID == "" || parent.IsTerminated || parent.IsTaskPreparation || parent.ProvisionState == domain.SessionProvisionFailed || parent.ProvisionState.IsProvisioning() || parent.Metadata.WorkspacePath == "" {
+			return domain.Session{}, 0, 0, apierr.Conflict("TASK_AGENT_PARENT_UNAVAILABLE", "Additional agents need an active task with a ready checkout", nil)
+		}
+		if strings.TrimSpace(cfg.DisplayName) == "" {
+			return domain.Session{}, 0, 0, apierr.Invalid("TASK_AGENT_NAME_REQUIRED", "Give the additional agent a name", nil)
+		}
+		cfg.ProjectID, cfg.Kind, cfg.Async = parent.ProjectID, domain.KindWorker, false
+		cfg.Branch, cfg.BaseBranch, cfg.IssueID, cfg.ParentSessionID = "", "", "", ""
+		cfg.RequestedOutput, cfg.Fork, cfg.AutomationRunID, cfg.TaskPreparation = "", nil, nil, ""
+		cfg.NameFromPrompt, cfg.DisplayNameExplicit = false, true
+	}
+
 	if rec, found, err := s.replayClientRequest(ctx, cfg.ClientRequestID, cfg.ClientRequestHash); err != nil {
 		return domain.Session{}, 0, 0, err
 	} else if found {
@@ -1616,10 +1633,19 @@ func (s *Service) TeardownProject(ctx context.Context, project domain.ProjectID)
 	if err != nil {
 		return err
 	}
+	// Stop auxiliary agents first. A parent's Kill also manages its agents, so
+	// dispatching both concurrently would race the same exclusive stop fence.
+	for _, rec := range recs {
+		if rec.TaskParentID != "" {
+			if _, err := s.Kill(ctx, rec.ID); err != nil {
+				return err
+			}
+		}
+	}
 	errs := make([]error, len(recs))
 	var wg sync.WaitGroup
 	for i := range recs {
-		if recs[i].IsTerminated {
+		if recs[i].IsTerminated || recs[i].TaskParentID != "" {
 			continue
 		}
 		wg.Add(1)
@@ -1760,7 +1786,7 @@ func (s *Service) listRecords(ctx context.Context, project domain.ProjectID) ([]
 }
 
 func matchesSessionFilter(rec domain.SessionRecord, filter ListFilter) bool {
-	if rec.IsTaskPreparation {
+	if rec.IsTaskPreparation || rec.TaskParentID != "" {
 		return false
 	}
 	if filter.Active != nil && rec.IsTerminated == *filter.Active {
@@ -1938,6 +1964,10 @@ func mapSessionError(err error) error {
 			"Orchestrator cannot link this account's folder to this computer's history. On Windows, turn on Developer Mode.", nil)
 	case errors.Is(err, sessionmanager.ErrNotRestorable):
 		return apierr.Conflict("SESSION_NOT_RESTORABLE", "Session is not restorable", nil)
+	case errors.Is(err, domain.ErrTaskAgentStopPending):
+		return apierr.Conflict("TASK_AGENT_STOP_PENDING", err.Error(), nil)
+	case errors.Is(err, domain.ErrTaskAgentReadOnly):
+		return apierr.Conflict("TASK_AGENT_READ_ONLY", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrTerminated):
 		return apierr.Conflict("SESSION_TERMINATED", "Session is terminated", nil)
 	case errors.Is(err, sessionmanager.ErrSessionNotTerminated):

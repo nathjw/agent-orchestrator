@@ -51,3 +51,84 @@ commits and validation/deployment evidence belong below and in CHANGES.md.
 
 - Plan: recorded before implementation; shared checkout and explicitly reversible
   locking accepted by the user. Implementation and validation are in progress.
+
+## Using the feature
+
+Open a project task and choose **+ Agent** in its tab strip. Choose a tab name,
+harness, model, effort, permissions and starting interface. Instructions can be
+left empty for a fresh conversation. The project's worker settings seed the
+controls; changes apply only to that extra agent.
+
+Each additional tab has Rename, Lock/Unlock and Archive/Restore controls. The
+**Archived** toggle reveals archived tabs. Unlock and Restore do not start an
+agent; use the explicit Resume action afterwards. A terminated session uses the
+existing explicit restore-and-launch path when Resume is requested. Failed
+starts retain their diagnostic history; they do not block archiving the parent.
+Links to additional sessions open their parent task with the relevant tab selected.
+
+Archive of a parent task stops and archives its extras before cleanup. A stop
+that fails retains the input fence and pins the checkout until confirmed; retry
+with **Retry stop** or explicitly unlock after shutdown is confirmed. A durable
+stop-pending flag also protects against a native exit notification arriving before
+shell-terminal teardown completes. Permanent deletion of a task
+includes its attached histories. Automatic archive expiry excludes tasks with
+additional histories, so a locked tab is not silently deleted by that policy.
+
+Terminal history is a bounded screen/scrollback snapshot taken before shutdown:
+up to 10,000 lines from the runtime, accumulated across launches and capped at
+2 MiB per additional agent. It is stored in SQLite and readable after daemon
+replacement. Chat history continues to use the existing durable conversation
+store. A terminated runtime that was already lost cannot supply a new snapshot.
+
+The checkout is shared: locking one tab stops its agent; other agents can still
+edit the task's files. It does not freeze the repository or create a separate
+filesystem security boundary.
+
+Examples from the sandbox's existing authenticated/loopback CLI environment:
+
+```bash
+ao task-agent create TASK_ID --name 'Cross check' --agent opencode-v2 \
+  --mode chat --effort max --permissions bypass-permissions \
+  --prompt 'Review concurrency only; report findings here'
+ao task-agent list TASK_ID
+ao session get EXTRA_ID --transcript 50 --json
+ao send --session EXTRA_ID --message 'Check the cancellation path too'
+ao task-agent lock EXTRA_ID
+ao task-agent unlock EXTRA_ID
+ao task-agent archive EXTRA_ID
+ao task-agent restore EXTRA_ID
+ao task-agent terminal-history EXTRA_ID
+```
+
+The main agent and orchestrator can use these commands when asked. No roster,
+transcript, review result or completion prompt is injected automatically.
+
+## Upstream merge seams
+
+- Persistence is additive: `task_agents.sql`, its migration and store methods;
+  session insertion/read projections carry the association. The existing SQLite
+  kind constraint stays intact: storage uses the worker subtype and the domain
+  reads it as `task_agent`. Narrow writers preserve flags against stale controller
+  updates. Existing session triggers emit CDC.
+- `session_manager/task_agents.go` owns management, parent validation, retained
+  Terminal output and stop recovery. Small hooks in spawn, restore, cleanup and
+  input admission establish non-ownership and fence execution.
+- Interface/account transitions use the same exclusive admission while claiming
+  their existing transition, preventing a lock racing a controller replacement.
+- Chat's final controller dispatch and start checks consult durable flags, as do
+  the session API mutation guard and Terminal input lease. Shutdown cancels queued
+  work before Unlock can expose the session again. Scoped shell terminals are
+  closed during management; shell/cue launch resolution checks the same durable
+  gate, including the parent task's archive state.
+- Root list projections, PR discovery and PR claims exclude extras. Project
+  teardown stops extras before dispatching parent kills. Explicit deletion clears
+  child history references and preserves account usage and session number floors.
+- `frontend/src/thin-client/renderer/TaskAgents.tsx` owns the UI. `SessionView`
+  contributes the existing tab strip and surfaces; `TaskComposer` adds an optional
+  parent target, bypassing speculative worktree creation. Existing creation and
+  main/reviewer behavior remains the default when no parent target is present.
+- `effortOverride` on spawn distinguishes an explicit empty/provider-default
+  effort from omission; nonempty effort retains the existing API behavior.
+
+No workflow engine, automatic extra-agent reviewer, local desktop process
+launcher or Cloud capability is introduced.

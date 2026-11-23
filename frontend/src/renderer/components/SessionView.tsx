@@ -1,3 +1,4 @@
+import { useTaskAgents } from "../../thin-client/renderer/TaskAgents";
 import { apiErrorException } from "../lib/api-error-exception";
 import { getApiBaseUrl } from "../lib/api-client";
 import { baseUrlForHost } from "../lib/host-clients";
@@ -271,6 +272,7 @@ function reviewerChatFromReviews(data?: ReviewsResponse): ReviewerChatTarget | u
 }
 
 type SessionViewProps = {
+	initialTaskAgentId?: string;
 	sessionId: string;
 	cloudOrgId?: string;
 	projectId?: string;
@@ -496,7 +498,7 @@ function CloudPausedStatus({ stage }: { stage: "paused" | "paused_by_coder" }) {
 	);
 }
 
-export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: SessionViewProps) {
+export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialTaskAgentId }: SessionViewProps) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const uiSessionId = sessionUiKey(sessionId, hostId);
@@ -561,6 +563,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const hostRefused = remoteCode === "BAD_PASSWORD" || remoteCode === "HOST_API_INCOMPATIBLE";
 	const session = hostId ? (!hostRefused && remoteSessionQuery.data?.workspaceId === (projectId ?? remoteSessionQuery.data?.workspaceId) ? remoteSessionQuery.data : undefined)
 		: ambiguousRoute ? undefined : listedSession ?? directCloudSession ?? scopedFallback;
+	const taskAgents = useTaskAgents(session, hostId, initialTaskAgentId);
 	// The Files review offers only what the session's kind of project has.
 	const remoteWorkspaceKind = useRemoteSessionProjectKind(sessionId, hostId);
 	const sessionWorkspace = hostId ? undefined : workspaces.find((workspace) => workspace.id === session?.workspaceId);
@@ -650,14 +653,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// already-resumed session no longer flashes "Resuming agent…" while the
 	// workspace query catches up with the new activity state.
 	const quietResume = (autoResume.variables === sessionId && autoResume.isPending) ||
-		(!usesPreviewWorkspaceData && !hostId && canResumeAgent(session, resumeStatus.transition) &&
+		(!usesPreviewWorkspaceData && !hostId && !session?.taskParentId && canResumeAgent(session, resumeStatus.transition) &&
 		!resumeStatus.statusError && !importBlock.block && (openedSession.current.key !== uiSessionId || !openedSession.current.checked));
 	const resumeOnOpen = autoResume.mutate;
 	// This session's background resume failed; the chat shows why.
 	const autoResumeFailed = !hostId && autoResume.variables === sessionId && autoResume.isError;
 	useEffect(() => {
 		if (openedSession.current.key !== uiSessionId) openedSession.current = { key: uiSessionId, checked: false };
-		if (usesPreviewWorkspaceData || hostId || session?.cloud || !session || daemonStatus.state !== "ready" ||
+		if (usesPreviewWorkspaceData || hostId || session?.cloud || session?.taskParentId || !session || daemonStatus.state !== "ready" ||
 			(session.statusReadiness && session.statusReadiness !== "ready") || openedSession.current.checked) return;
 		if (!session.needsResume && !sessionAgentExited(session)) {
 			openedSession.current.checked = true;
@@ -1004,6 +1007,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		const openFileKeys = fileTabs.openPaths.map((path) => `file:${path}`);
 		const openShellKeys = shellTerminals.map((shell) => shell.handleId);
 		const available = [
+			...taskAgents.tabs.map(tab => tab.key),
 			...(reviewerTerminal ? [`reviewer:${reviewerTerminal.handleId}`] : []),
 			...(!reviewerTerminal && reviewerChat ? [`reviewer-chat:${reviewerChat.reviewId}`] : []),
 			...prTabs.open.map(prTabKey),
@@ -1019,7 +1023,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			if (!resolved.includes(key)) resolved.push(key);
 		}
 		return resolved;
-	}, [auxiliaryTabOrder, fileTabs.openPaths, prTabs.open, reviewerChat, reviewerTerminal, shellTerminals]);
+	}, [auxiliaryTabOrder, fileTabs.openPaths, prTabs.open, reviewerChat, reviewerTerminal, shellTerminals, taskAgents.tabs]);
 	useEffect(() => {
 		setAuxiliaryTabOrderBySession((current) => {
 			const storedOrder = current[uiSessionId] ?? [];
@@ -1048,7 +1052,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// A Cloud session shows one file view at a time, so its files are never split.
 	// A PR's tab covers the whole center area, so it is never split either.
 	const splittableKeys = useMemo(
-		() => new Set([SESSION_TAB_KEY, ...resolvedAuxiliaryTabOrder.filter((key) => !prTabUrl(key) && !(session?.cloud && key.startsWith("file:")))]),
+		() => new Set([SESSION_TAB_KEY, ...resolvedAuxiliaryTabOrder.filter((key) => !key.startsWith("task-agent:") && !prTabUrl(key) && !(session?.cloud && key.startsWith("file:")))]),
 		[resolvedAuxiliaryTabOrder, session?.cloud],
 	);
 	// Until the shell list loads, an absent shell is unknown rather than closed.
@@ -1089,7 +1093,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	);
 	// The tab the selection points at. A grouped tab shows its whole group,
 	// with its own pane focused.
-	const selectedTabKey = activePRUrl
+	const selectedTabKey = taskAgents.activeKey ?? (activePRUrl
 		? prTabKey(activePRUrl)
 		: fileTabs.activePath
 			? `file:${fileTabs.activePath}`
@@ -1097,7 +1101,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				? `reviewer-chat:${reviewerChatId}`
 				: terminalTargetBelongsToSession(terminalTarget, sessionId)
 					? terminalTabKey(terminalTarget)
-					: SESSION_TAB_KEY;
+					: SESSION_TAB_KEY);
 	const shownGroup = groupContaining(groups, selectedTabKey);
 	const singleAuxiliaryTabOrder = useMemo(
 		() => resolvedAuxiliaryTabOrder.filter((key) => !groupedKeySet.has(key)),
@@ -1129,8 +1133,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	);
 	// While a group is on screen, the session's own surface shows its own view
 	// (chat or agent terminal); the other members have panes of their own.
-	const mainActiveFilePath = shownGroup || !fileTabs.activePath ? null : fileTabs.activePath;
-	const mainReviewerChatId = shownGroup ? null : reviewerChatId;
+	const mainActiveFilePath = shownGroup || taskAgents.selected || !fileTabs.activePath ? null : fileTabs.activePath;
+	const mainReviewerChatId = shownGroup || taskAgents.selected ? null : reviewerChatId;
 	const closeShellTerminal = useCloseShellTerminal(hostId);
 	const renameShellTerminal = useRenameShellTerminal(hostId);
 	const activeShellTerminalHandleId = useUiStore((state) => state.activeShellTerminalHandleId);
@@ -1314,6 +1318,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// Selecting the session's own pane also drops the active shell, so the effect
 	// above does not immediately pull the view back to that shell.
 	const selectSessionTerminal = useCallback(() => {
+		taskAgents.clear();
 		// Bringing any tab forward puts an open PR description away.
 		deactivatePRTab(uiSessionId);
 		setActiveShellTerminal(null);
@@ -1327,6 +1332,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// "Ask in chat" from a file tab brings the session's Chat surface forward.
 	useEffect(() => subscribeChatReveal(uiSessionId, selectSessionTerminal), [selectSessionTerminal, uiSessionId]);
 	const selectReviewerTerminal = useCallback((target: ReviewerTerminalTarget) => {
+		taskAgents.clear();
 		deactivatePRTab(uiSessionId);
 		setReviewerChatId(null);
 		setActiveShellTerminal(null);
@@ -1337,6 +1343,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		}));
 	}, [sessionId, setActiveShellTerminal, uiSessionId]);
 	const selectReviewerChat = useCallback((reviewId: string) => {
+		taskAgents.clear();
 		deactivatePRTab(uiSessionId);
 		setActiveShellTerminal(null);
 		setTerminalTarget({ kind: "worker" });
@@ -1415,6 +1422,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		});
 	}, [uiSessionId]);
 	const activateCenterFile = useCallback((path: string) => {
+		taskAgents.clear();
 		deactivatePRTab(uiSessionId);
 		setReviewerChatId(null);
 		setActiveShellTerminal(null);
@@ -1714,13 +1722,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// A group without the session's tab is selected like a workspace tab. With
 	// it, the session surface is on screen and stays the selected tab there. A
 	// PR's tab is never in a group.
-	const activeWorkspaceTabKey = activePRUrl
+	const activeWorkspaceTabKey = taskAgents.activeKey ?? (activePRUrl
 		? prTabKey(activePRUrl)
 		: mainActiveFilePath
 			? `file:${mainActiveFilePath}`
 			: shownGroup && !leafKeys(shownGroup.root).includes(SESSION_TAB_KEY)
 				? groupTabKey(shownGroup)
-				: undefined;
+				: undefined);
 	const previewUrl = session?.previewUrl?.trim() || undefined;
 	const previewRevision = session?.previewRevision;
 	const browserSlotVisible = Boolean(
@@ -1800,6 +1808,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		(chatTargetKind === "worker" || chatTargetKind === "reviewer" || chatTargetKind === "shell");
 	const chatViewActive =
 		session?.mode === "chat" &&
+		!taskAgents.selected && !session.taskAgentLocked && !session.taskAgentArchived && !session.taskAgentStopPending && !(session.taskParentId && sessionAgentExited(session)) &&
 		!session.cloud &&
 		(hostId ? Boolean(remoteBase) : daemonStatus.state === "ready") &&
 		routedTerminalTarget.kind === "worker" &&
@@ -2272,8 +2281,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	useEffect(() => (paneRelayEnabled ? useShellAgentStore.subscribe(() => reportSessionPanesRef.current()) : undefined), [paneRelayEnabled]);
 
 	const mainWorkspaceTabs = useMemo(
-		() => (groupWorkspaceTabs.length ? [...workspaceTabs, ...groupWorkspaceTabs] : workspaceTabs),
-		[groupWorkspaceTabs, workspaceTabs],
+		() => [...(groupWorkspaceTabs.length ? [...workspaceTabs, ...groupWorkspaceTabs] : workspaceTabs), ...taskAgents.tabs],
+		[groupWorkspaceTabs, workspaceTabs, taskAgents.tabs],
 	);
 	useEffect(() => {
 		if (!chatViewActive) return;
@@ -2921,6 +2930,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							style={shownLayout?.vars as CSSProperties | undefined}
 						>
 							{isCloudPausedStage(cloudStage) ? <CloudPausedStatus stage={cloudStage} /> : chatWaking ? <CloudPausedStatus stage="paused" /> : null}
+							{taskAgents.surface}
 							{/* In Chat, a failed checkout or Setup shows in the conversation, as a failed local start does. */}
 							{startupFailure && session?.cloud && !(showChatSurface && startupFailure.phase === "failed" && isWorkspaceStartupError(startupFailure.code)) ? (
 								<CloudSessionStartupError coderWorkspaceUrl={session.cloud.coderWorkspaceUrl} ended={terminated} orgId={session.cloud.orgId} problem={startupFailure} sessionId={session.id} />
@@ -2932,9 +2942,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							<TabSplitMenuContext.Provider value={splitTabMenu}>
 							<SessionTabAgentMenuContext.Provider value={sessionTabAgentMenu}>
 							<div
-								className={cn("min-h-0 min-w-0 overflow-hidden", (mainActiveFilePath || mainReviewerChatId || sessionPaneHidden || activePRUrl) && "invisible pointer-events-none")}
+								className={cn("min-h-0 min-w-0 overflow-hidden", (taskAgents.selected || mainActiveFilePath || mainReviewerChatId || sessionPaneHidden || activePRUrl) && "invisible pointer-events-none")}
 								data-split-pane={SESSION_TAB_KEY}
-								inert={mainActiveFilePath || mainReviewerChatId || sessionPaneHidden || activePRUrl ? true : undefined}
+								inert={taskAgents.selected || mainActiveFilePath || mainReviewerChatId || sessionPaneHidden || activePRUrl ? true : undefined}
 								style={paneStyle(SESSION_TAB_KEY)}
 							>
 							{/* Every Cloud Chat target stays on the Cloud surface: the local one
@@ -2945,7 +2955,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 								<CloudSessionChatSurface
 									controllerTransitioning={interfaceUi.controllerTransitioning}
 									headerActions={sessionHeaderActions}
-									newWorkDisabled={interfaceUi.newWorkDisabled}
+									newWorkDisabled={interfaceUi.newWorkDisabled || taskAgents.selected || Boolean(session?.taskAgentLocked || session?.taskAgentArchived || session?.taskAgentStopPending)}
 									onConversationWorkChange={interfaceUi.onConversationWorkChange}
 									onOpenFiles={browserOnly ? undefined : prepareFilesInspector}
 									onOpenFile={openCenterFile}
@@ -2964,7 +2974,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									onRenameShellTerminal={renameShellTerminalByHandle}
 									daemonReady={hostId ? Boolean(remoteBase) : daemonStatus.state === "ready"}
 									theme={theme}
-									tabStripAction={newShellTerminalAction}
+									tabStripAction={<>{taskAgents.action}{newShellTerminalAction}</>}
 									workspaceTabs={mainWorkspaceTabs}
 									workspaceActiveTabKey={activeWorkspaceTabKey}
 									workspaceFileActive={Boolean(mainActiveFilePath)}
@@ -3008,7 +3018,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									headerActions={sessionHeaderActions}
 									sessionTabAction={sessionTabActions}
 									sessionTabActionPinned={sessionTabActionPinned}
-									tabStripAction={newShellTerminalAction}
+									tabStripAction={<>{taskAgents.action}{newShellTerminalAction}</>}
 									workspaceTabs={mainWorkspaceTabs}
 									workspaceActiveTabKey={activeWorkspaceTabKey}
 									workspaceFileActive={Boolean(mainActiveFilePath)}
@@ -3021,7 +3031,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									accountMoveQueues={interfaceUi.accountMoveQueues}
 									arriving={interfaceUi.optimisticTarget === "chat"}
 									agentResuming={quietResume}
-									newWorkDisabled={interfaceUi.newWorkDisabled}
+									newWorkDisabled={interfaceUi.newWorkDisabled || taskAgents.selected || Boolean(session?.taskAgentLocked || session?.taskAgentArchived || session?.taskAgentStopPending)}
 									onConversationWorkChange={interfaceUi.onConversationWorkChange}
 									interfaceSwitch={{ control: interfaceUi.switchControl, errorNotice: interfaceUi.switchErrorNotice }}
 									onOpenShell={addShellTerminal}
@@ -3048,7 +3058,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							) : (
 								<CenterPane
 									hostId={hostId}
-									agentInputDisabled={interfaceUi.agentInputDisabled}
+									agentInputDisabled={interfaceUi.agentInputDisabled || taskAgents.selected || Boolean(session?.taskAgentLocked || session?.taskAgentArchived || session?.taskAgentStopPending)}
 									terminalBooting={interfaceUi.optimisticTarget === "tui"}
 									terminalSwitchingLabel={accountSwitchingLabel}
 									daemonReady={hostId ? Boolean(remoteBase) : daemonStatus.state === "ready"}
@@ -3069,7 +3079,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									topbarActions={sessionHeaderActions}
 									sessionTabAction={sessionTabActions}
 									sessionTabActionPinned={sessionTabActionPinned}
-									tabStripAction={newShellTerminalAction}
+									tabStripAction={<>{taskAgents.action}{newShellTerminalAction}</>}
 									workspaceTabs={mainWorkspaceTabs}
 									workspaceActiveTabKey={activeWorkspaceTabKey}
 									auxiliaryTabOrder={mainAuxiliaryTabOrder}

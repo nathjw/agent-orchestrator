@@ -593,8 +593,10 @@ type WorkspaceConfig struct {
 
 // WorkspaceInfo describes a created workspace — where it lives and its branch.
 type WorkspaceInfo struct {
-	Path   string
-	Branch string
+	// Borrowed means this session must never provision or destroy the checkout.
+	Borrowed bool
+	Path     string
+	Branch   string
 	// BaseSHA pins the branch tip when this worktree was created. Speculative
 	// cleanup uses it to avoid deleting any later user commit.
 	BaseSHA string

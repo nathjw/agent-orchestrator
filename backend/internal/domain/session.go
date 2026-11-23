@@ -22,7 +22,9 @@ type SessionKind string
 
 // Session kinds.
 const (
-	KindWorker       SessionKind = "worker"
+	KindWorker SessionKind = "worker"
+	// KindTaskAgent is a durable worker subtype attached to a task.
+	KindTaskAgent    SessionKind = "task_agent"
 	KindOrchestrator SessionKind = "orchestrator"
 )
 
@@ -69,6 +71,17 @@ func (o ConversationCheckpointOrigin) Valid() bool {
 	return o == ConversationCheckpointOriginUnknown ||
 		o == ConversationCheckpointOriginHuman ||
 		o == ConversationCheckpointOriginCoordination
+}
+
+// ErrTaskAgentStopPending protects live shared-checkout agents during deletion.
+var ErrTaskAgentStopPending = errors.New("stop and archive additional agents before deleting the task")
+
+// ErrTaskAgentReadOnly refuses execution in locked or archived task agents.
+var ErrTaskAgentReadOnly = errors.New("task agent is locked or archived; explicitly unlock or restore it first")
+
+// ExecutionBlocked is independent of activity: reading history never clears it.
+func (s SessionRecord) ExecutionBlocked() bool {
+	return s.TaskAgentLocked || s.TaskAgentArchived || s.TaskAgentStopPending
 }
 
 // SessionOutputType is the durable summary of what kind of output a session
@@ -412,8 +425,17 @@ type SessionMetadata struct {
 // facts: identity, agent harness, activity_state, is_terminated, and operational
 // metadata. The user-facing Status is derived from these facts plus PR facts.
 type SessionRecord struct {
-	ID        SessionID `json:"id"`
-	ProjectID ProjectID `json:"projectId,omitempty"`
+	// TaskParentID marks a non-owning session sharing its parent task checkout.
+	TaskParentID      SessionID `json:"taskParentId,omitempty"`
+	TaskAgentLocked   bool      `json:"taskAgentLocked,omitempty"`
+	TaskAgentArchived bool      `json:"taskAgentArchived,omitempty"`
+	// TaskAgentStopPending pins shared resources until shutdown is confirmed.
+	TaskAgentStopPending bool `json:"taskAgentStopPending,omitempty"`
+	// Terminal output is read through the task-agent history route, not every list.
+	TaskAgentTerminalOutput     string    `json:"-"`
+	TaskAgentTerminalGeneration string    `json:"-"`
+	ID                          SessionID `json:"id"`
+	ProjectID                   ProjectID `json:"projectId,omitempty"`
 	// AutomationRunID is the optional durable origin for an unattended spawn.
 	// It is internal lifecycle data, not part of the session API read model.
 	AutomationRunID *AutomationRunID `json:"-"`
