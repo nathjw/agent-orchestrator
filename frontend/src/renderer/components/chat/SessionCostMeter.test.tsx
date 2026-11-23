@@ -66,6 +66,12 @@ describe("Claude session cost", () => {
 		show();
 		expect(await screen.findByLabelText("Plan value: $12.34 USD estimated")).toBeInTheDocument();
 	});
+	it("keeps a native SSE estimate while the daemon cost read catches up", async () => {
+		get.mockResolvedValue({ data: estimate({ amount: undefined, source: "claude" }), response: { status: 200 } });
+		show({ usage: { contextUsed: 1, contextWindow: 10, inputTokens: 1, outputTokens: 1, cachedTokens: 0, totalTokens: 2, cost: 1.75, currency: "USD" } });
+		await waitFor(() => expect(get).toHaveBeenCalledOnce());
+		expect(await screen.findByLabelText("Session cost: $1.75 USD estimated")).toBeInTheDocument();
+	});
 	it("shows a host pricing failure without inventing a price", async () => {
 		get.mockRejectedValue(new Error("fixture host unavailable"));
 		show();

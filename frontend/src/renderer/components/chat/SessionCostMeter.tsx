@@ -59,7 +59,9 @@ function ClaudeSessionCostMeter({ sessionId, hostId, usage, running }: Props) {
 		supported: true, incomplete: false, subscriptionMetered: false,
 		amount: fallback, currency: "USD", source: "claude",
 	} : undefined);
-	const amount = validAmount(cost?.amount) ? cost.amount : undefined;
+	// SSE can deliver Claude's result just before its database write is visible
+	// to the cost read. Keep that measured estimate while the read catches up.
+	const amount = validAmount(cost?.amount) ? cost.amount : cost?.source === "claude" ? fallback : undefined;
 	const subscription = validAmount(cost?.subscriptionAmount) ? cost.subscriptionAmount : undefined;
 	const label = cost?.source === "claude" && cost.subscriptionMetered ? "Plan value" : "Session cost";
 	const partial = Boolean(cost?.incomplete);
