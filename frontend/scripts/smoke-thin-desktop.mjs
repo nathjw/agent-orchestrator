@@ -881,9 +881,9 @@ try {
 	const terminalInput = page.locator(".xterm-helper-textarea");
 	await terminalInput.pressSequentially("remote-only-input");
 	await expect.poll(() => terminalInputs.join("")).toContain("remote-only-input");
-    await app.evaluate(({clipboard})=>{
-        globalThis.__aoSmokeClipboard={text:clipboard.readText(),html:clipboard.readHTML(),rtf:clipboard.readRTF(),image:clipboard.readImage()};
-        clipboard.writeText("native-terminal-paste");
+    await app.evaluate(async ({clipboard})=>{
+        globalThis.__aoSmokeClipboard=await clipboard.read();
+        await clipboard.writeText("native-terminal-paste");
     });
     clipboardSaved=true;
     const pasteCount=()=>terminalInputs.join("").split("native-terminal-paste").length-1;
@@ -1039,7 +1039,7 @@ try {
 	console.error("Smoke evidence:", evidence);
 	throw error;
 } finally {
-    if(clipboardSaved) await app?.evaluate(({clipboard})=>{clipboard.write(globalThis.__aoSmokeClipboard);delete globalThis.__aoSmokeClipboard;}).catch(()=>undefined);
+    if(clipboardSaved) await app?.evaluate(async ({clipboard})=>{await clipboard.write(globalThis.__aoSmokeClipboard);delete globalThis.__aoSmokeClipboard;}).catch(()=>undefined);
 	await app?.close();
 	for (const ws of wsServer.clients) ws.terminate();
 	wsServer.close();
