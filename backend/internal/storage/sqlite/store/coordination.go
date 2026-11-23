@@ -1,0 +1,288 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+)
+
+// ReserveCoordinationWork commits identity before any provider or spawn I/O.
+func (s *Store) ReserveCoordinationWork(ctx context.Context, work domain.CoordinationWork) (domain.CoordinationWork, bool, error) {
+	if !domain.ValidCoordinationRequestID(work.ID) || work.RequestHash == "" || work.CallerSessionID == "" ||
+		!json.Valid([]byte(work.PayloadJSON)) || work.CreatedAt.IsZero() ||
+		(work.Operation != "spawn" && work.Operation != "send" && work.Operation != "steer") {
+		return domain.CoordinationWork{}, false, errors.New("invalid coordination work")
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var row gen.CoordinationWorkRequest
+	fresh := false
+	err := s.inTx(ctx, "reserve coordination work", func(q *gen.Queries) error {
+		old, err := q.GetCoordinationWork(ctx, work.ID)
+		if err == nil {
+			row = old
+			if old.RequestHash != work.RequestHash || old.CallerSessionID != string(work.CallerSessionID) || old.Operation != work.Operation {
+				return domain.ErrCoordinationRequestConflict
+			}
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err := q.InsertCoordinationWork(ctx, gen.InsertCoordinationWorkParams{
+			ID: work.ID, RequestHash: work.RequestHash, CallerSessionID: string(work.CallerSessionID),
+			Operation: work.Operation, PayloadJson: work.PayloadJSON, TargetSessionID: string(work.TargetSessionID),
+			CreatedAt: work.CreatedAt, UpdatedAt: work.CreatedAt,
+		}); err != nil {
+			return err
+		}
+		row, err = q.GetCoordinationWork(ctx, work.ID)
+		fresh = err == nil
+		return err
+	})
+	return coordinationFromGen(row), fresh, err
+}
+
+// GetCoordinationWork reads one durable request without executing it.
+func (s *Store) GetCoordinationWork(ctx context.Context, id string) (domain.CoordinationWork, bool, error) {
+	row, err := s.qr.GetCoordinationWork(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.CoordinationWork{}, false, nil
+	}
+	return coordinationFromGen(row), err == nil, err
+}
+
+// ListCoordinationWorkByCaller returns bounded request history for a caller.
+func (s *Store) ListCoordinationWorkByCaller(ctx context.Context, caller domain.SessionID, limit int) ([]domain.CoordinationWork, error) {
+	rows, err := s.qr.ListCoordinationWorkByCaller(ctx, gen.ListCoordinationWorkByCallerParams{CallerSessionID: string(caller), Limit: boundedCoordinationLimit(limit)})
+	return coordinationRows(rows), err
+}
+
+// ListOutstandingCoordinationWork selects bounded work and pending callbacks for recovery.
+func (s *Store) ListOutstandingCoordinationWork(ctx context.Context, limit int) ([]domain.CoordinationWork, error) {
+	rows, err := s.qr.ListOutstandingCoordinationWork(ctx, boundedCoordinationLimit(limit))
+	return coordinationRows(rows), err
+}
+
+func boundedCoordinationLimit(limit int) int64 {
+	if limit < 1 || limit > 1000 {
+		return 100
+	}
+	return int64(limit)
+}
+
+// SetCoordinationTarget binds an idempotent spawn to its target session.
+func (s *Store) SetCoordinationTarget(ctx context.Context, id string, target domain.SessionID, mode domain.SessionMode, now time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.SetCoordinationTarget(ctx, gen.SetCoordinationTargetParams{ID: id, TargetSessionID: string(target), TargetMode: string(mode), UpdatedAt: now})
+	return n > 0, err
+}
+
+// BeginCoordinationDispatch records intent before provider input is written.
+func (s *Store) BeginCoordinationDispatch(ctx context.Context, id string, mode domain.SessionMode, launch string, now time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.BeginCoordinationDispatch(ctx, gen.BeginCoordinationDispatchParams{ID: id, TargetMode: string(mode), TargetLaunchID: launch, UpdatedAt: now})
+	return n > 0, err
+}
+
+// DeferCoordinationDispatch requeues only work not yet accepted by its provider.
+func (s *Store) DeferCoordinationDispatch(ctx context.Context, id string, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, err := s.qw.DeferCoordinationDispatch(ctx, gen.DeferCoordinationDispatchParams{ID: id, UpdatedAt: now})
+	return err
+}
+
+// AcceptCoordinationChatTurn binds work to the Chat turn that accepted it.
+func (s *Store) AcceptCoordinationChatTurn(ctx context.Context, id, turnID string, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, err := s.qw.AcceptCoordinationChatTurn(ctx, gen.AcceptCoordinationChatTurnParams{ID: id, TargetTurnID: turnID, AcceptedAt: now})
+	return err
+}
+
+// FinishCoordinationWork commits one immutable outcome and pending wakeup.
+func (s *Store) FinishCoordinationWork(ctx context.Context, id, outcome, excerpt, message string, now time.Time) error {
+	if !domain.ValidCoordinationOutcome(outcome) || now.IsZero() {
+		return errors.New("invalid coordination outcome")
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, err := s.qw.FinishCoordinationWork(ctx, coordinationFinishParams(id, outcome, excerpt, message, now))
+	return err
+}
+
+func coordinationFinishParams(id, outcome, excerpt, message string, now time.Time) gen.FinishCoordinationWorkParams {
+	return gen.FinishCoordinationWorkParams{ID: id, Outcome: outcome,
+		ResultExcerpt: domain.BoundCoordinationText(excerpt, 1600), ErrorMessage: domain.BoundCoordinationText(message, 1000), CompletedAt: timeToNullTime(now)}
+}
+
+// SetCoordinationWakeState updates delivery without erasing an accepted receipt.
+func (s *Store) SetCoordinationWakeState(ctx context.Context, id, state, message string, now time.Time) error {
+	if state != "pending" && state != "accepted" && state != "unavailable" && state != "delivery_unknown" {
+		return errors.New("invalid coordination wake state")
+	}
+	accepted := sql.NullTime{}
+	if state == "accepted" {
+		accepted = timeToNullTime(now)
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, err := s.qw.SetCoordinationWakeState(ctx, gen.SetCoordinationWakeStateParams{ID: id, WakeState: state,
+		WakeError: domain.BoundCoordinationText(message, 1000), WakeAcceptedAt: accepted, UpdatedAt: now})
+	return err
+}
+
+// BeginCoordinationWake records callback dispatch before provider input is written.
+func (s *Store) BeginCoordinationWake(ctx context.Context, id string, now time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.BeginCoordinationWake(ctx, gen.BeginCoordinationWakeParams{ID: id, UpdatedAt: now})
+	return n > 0, err
+}
+
+// TouchCoordinationWork keeps recovery sweeps fair when older callers are locked.
+func (s *Store) TouchCoordinationWork(ctx context.Context, id string, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.qw.TouchCoordinationWork(ctx, gen.TouchCoordinationWorkParams{ID: id, UpdatedAt: now})
+}
+
+// CoordinationNativeProtocol checks protocol acknowledgement for this exact runtime launch.
+func (s *Store) CoordinationNativeProtocol(ctx context.Context, id domain.SessionID, launch string) (bool, error) {
+	if launch == "" {
+		return false, nil
+	}
+	return s.qr.CoordinationNativeProtocol(ctx, gen.CoordinationNativeProtocolParams{SessionID: string(id), RuntimeLaunchID: launch})
+}
+
+// CoordinationChatTurn reads the exact accepted message, never the session's
+// newest turn: queued prompts and unrelated later work must not complete it.
+func (s *Store) CoordinationChatTurn(ctx context.Context, id domain.SessionID, messageID string) (domain.ConversationTurn, string, bool, error) {
+	row, err := s.qr.CoordinationChatTurn(ctx, gen.CoordinationChatTurnParams{SessionID: id, ClientMessageID: messageID, TurnID: ""})
+	return coordinationChatTurnResult(row, err)
+}
+
+// CoordinationChatTurnByID follows a steer's recorded target through batching.
+func (s *Store) CoordinationChatTurnByID(ctx context.Context, id domain.SessionID, turnID string) (domain.ConversationTurn, string, bool, error) {
+	row, err := s.qr.CoordinationChatTurn(ctx, gen.CoordinationChatTurnParams{SessionID: id, ClientMessageID: "", TurnID: turnID})
+	return coordinationChatTurnResult(row, err)
+}
+
+func coordinationChatTurnResult(row gen.CoordinationChatTurnRow, err error) (domain.ConversationTurn, string, bool, error) {
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ConversationTurn{}, "", false, nil
+	}
+	excerpt, _ := row.ResultExcerpt.(string)
+	return domain.ConversationTurn{ID: row.ID, State: row.State, ErrorMessage: row.ErrorMessage}, excerpt, err == nil, err
+}
+
+// UpdateSessionFromActivitySignalAndRecordCoordination commits the native work
+// boundary only if the existing revision/controller/launch projection wins.
+// A crash cannot leave the activity accepted but its completion receipt lost.
+func (s *Store) UpdateSessionFromActivitySignalAndRecordCoordination(ctx context.Context, rec domain.SessionRecord, revision int64, acceptedDeliveryID string, signal ports.ActivitySignal) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	params := activitySignalProjectionParams(rec, revision)
+	params.AcceptedDeliveryID = acceptedDeliveryID
+	applied := false
+	err := s.inTx(ctx, "project activity and coordinated work", func(q *gen.Queries) error {
+		n, err := q.UpdateSessionFromActivitySignal(ctx, params)
+		if err != nil || n == 0 {
+			return err
+		}
+		applied = true
+		if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI || rec.Metadata.RuntimeLaunchID == "" || signal.SubagentID != "" {
+			return nil
+		}
+		at := signal.Timestamp
+		if at.IsZero() {
+			at = rec.UpdatedAt
+		}
+		if signal.CoordinationProtocol == 1 {
+			if err := q.RecordCoordinationNativeProtocol(ctx, gen.RecordCoordinationNativeProtocolParams{
+				SessionID: string(rec.ID), RuntimeLaunchID: rec.Metadata.RuntimeLaunchID, ObservedAt: at,
+			}); err != nil {
+				return err
+			}
+		}
+		return recordCoordinationBoundary(ctx, q, rec, signal, at)
+	})
+	return applied && err == nil, err
+}
+
+func recordCoordinationBoundary(ctx context.Context, q *gen.Queries, rec domain.SessionRecord, signal ports.ActivitySignal, at time.Time) error {
+	if signal.Event == "user-prompt-submit" {
+		if id, ok := domain.CoordinationWakeID(signal.CoordinationID); ok {
+			_, err := q.AcceptCoordinationNativeWake(ctx, gen.AcceptCoordinationNativeWakeParams{ID: id, CallerSessionID: string(rec.ID), AcceptedAt: timeToNullTime(at)})
+			return err
+		}
+		if id, ok := domain.CoordinationWorkID(signal.CoordinationID); ok {
+			_, err := q.AcceptCoordinationNativeTurn(ctx, gen.AcceptCoordinationNativeTurnParams{ID: id,
+				TargetSessionID: string(rec.ID), TargetLaunchID: rec.Metadata.RuntimeLaunchID, TargetNativeID: rec.Metadata.AgentSessionID,
+				TargetProviderTurnID: signal.ProviderTurnID, AcceptedAt: at})
+			return err
+		}
+		return nil
+	}
+	outcome := map[string]string{"stop": "completed", "stop-failure": "failed", "interrupt": "interrupted"}[signal.Event]
+	if outcome == "" {
+		return nil
+	}
+	deliveryID := signal.CoordinationID
+	if deliveryID == "" && rec.Metadata.ConversationCheckpointState == domain.ConversationCheckpointCoordination {
+		deliveryID = rec.Metadata.ConversationCheckpointTurnID
+	}
+	id, ok := domain.CoordinationWorkID(deliveryID)
+	if !ok {
+		return nil
+	}
+	w, err := q.GetCoordinationWork(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if w.Phase != "running" || w.TargetSessionID != string(rec.ID) || w.TargetLaunchID != rec.Metadata.RuntimeLaunchID ||
+		(w.TargetNativeID != "" && w.TargetNativeID != rec.Metadata.AgentSessionID) || !w.AcceptedAt.Valid || at.Before(w.AcceptedAt.Time) ||
+		(w.TargetProviderTurnID != "" && w.TargetProviderTurnID != signal.ProviderTurnID) {
+		return nil
+	}
+	if deliveryID != signal.CoordinationID && w.TargetProviderTurnID == "" {
+		// A promptless stop without a native turn id cannot identify this work.
+		return nil
+	}
+	message := ""
+	if outcome != "completed" {
+		message = "Native turn " + outcome
+	}
+	_, err = q.FinishCoordinationWork(ctx, coordinationFinishParams(id, outcome, signal.FinalAssistantMessage, message, at))
+	return err
+}
+
+func coordinationFromGen(row gen.CoordinationWorkRequest) domain.CoordinationWork {
+	return domain.CoordinationWork{ID: row.ID, RequestHash: row.RequestHash, CallerSessionID: domain.SessionID(row.CallerSessionID),
+		Operation: row.Operation, PayloadJSON: row.PayloadJson, TargetSessionID: domain.SessionID(row.TargetSessionID),
+		TargetMode: domain.SessionMode(row.TargetMode), Phase: row.Phase, TargetTurnID: row.TargetTurnID,
+		TargetLaunchID: row.TargetLaunchID, TargetNativeID: row.TargetNativeID, TargetProviderTurnID: row.TargetProviderTurnID,
+		Outcome: row.Outcome, ResultExcerpt: row.ResultExcerpt, ErrorMessage: row.ErrorMessage, WakeState: row.WakeState, WakeError: row.WakeError,
+		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, AcceptedAt: nullTimeToTimePtr(row.AcceptedAt),
+		CompletedAt: nullTimeToTimePtr(row.CompletedAt), WakeAcceptedAt: nullTimeToTimePtr(row.WakeAcceptedAt)}
+}
+
+func coordinationRows(rows []gen.CoordinationWorkRequest) []domain.CoordinationWork {
+	result := make([]domain.CoordinationWork, 0, len(rows))
+	for _, row := range rows {
+		result = append(result, coordinationFromGen(row))
+	}
+	return result
+}

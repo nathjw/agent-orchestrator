@@ -1,0 +1,89 @@
+package domain
+
+import (
+	"errors"
+	"strings"
+	"time"
+)
+
+// CoordinationWork is one explicitly requested turn and its durable callback.
+// PayloadJSON and RequestHash are internal replay data, never exposed by the API.
+type CoordinationWork struct {
+	ID                   string      `json:"id"`
+	RequestHash          string      `json:"-"`
+	CallerSessionID      SessionID   `json:"callerSessionId"`
+	Operation            string      `json:"operation"`
+	PayloadJSON          string      `json:"-"`
+	TargetSessionID      SessionID   `json:"targetSessionId,omitempty"`
+	TargetMode           SessionMode `json:"targetMode,omitempty"`
+	Phase                string      `json:"phase"`
+	TargetTurnID         string      `json:"turnId,omitempty"`
+	TargetLaunchID       string      `json:"-"`
+	TargetNativeID       string      `json:"-"`
+	TargetProviderTurnID string      `json:"-"`
+	Outcome              string      `json:"outcome,omitempty"`
+	ResultExcerpt        string      `json:"resultExcerpt,omitempty"`
+	ErrorMessage         string      `json:"errorMessage,omitempty"`
+	WakeState            string      `json:"wakeState"`
+	WakeError            string      `json:"wakeError,omitempty"`
+	CreatedAt            time.Time   `json:"createdAt"`
+	UpdatedAt            time.Time   `json:"updatedAt"`
+	AcceptedAt           *time.Time  `json:"acceptedAt,omitempty"`
+	CompletedAt          *time.Time  `json:"completedAt,omitempty"`
+	WakeAcceptedAt       *time.Time  `json:"wakeAcceptedAt,omitempty"`
+}
+
+// ErrCoordinationRequestConflict rejects one ID reused for different work.
+var ErrCoordinationRequestConflict = errors.New("coordination request id belongs to different work")
+
+// ValidCoordinationOutcome reports whether a request has a supported final outcome.
+func ValidCoordinationOutcome(outcome string) bool {
+	switch outcome {
+	case "completed", "failed", "interrupted", "cancelled", "delivery_unknown":
+		return true
+	default:
+		return false
+	}
+}
+
+// BoundCoordinationText retains useful response context without unbounded
+// provider output or terminal control characters in a wakeup message.
+func BoundCoordinationText(text string, limit int) string {
+	runes := []rune(SanitizeControlChars(strings.TrimSpace(text)))
+	if len(runes) > limit {
+		return string(runes[:limit]) + "…"
+	}
+	return string(runes)
+}
+
+// ValidCoordinationRequestID admits safe CLI arguments and prompt-envelope keys.
+func ValidCoordinationRequestID(id string) bool {
+	if len(id) < 1 || len(id) > 96 {
+		return false
+	}
+	for _, r := range id {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// CoordinationWorkDeliveryID names the idempotent input delivery for a request.
+func CoordinationWorkDeliveryID(id string) string { return "work:" + id }
+
+// CoordinationWakeDeliveryID names the idempotent callback for a request.
+func CoordinationWakeDeliveryID(id string) string { return "work-wake:" + id }
+
+// CoordinationWorkID decodes a work delivery's request ID.
+func CoordinationWorkID(deliveryID string) (string, bool) {
+	id, found := strings.CutPrefix(deliveryID, "work:")
+	return id, found && ValidCoordinationRequestID(id)
+}
+
+// CoordinationWakeID decodes a callback delivery's request ID.
+func CoordinationWakeID(deliveryID string) (string, bool) {
+	id, found := strings.CutPrefix(deliveryID, "work-wake:")
+	return id, found && ValidCoordinationRequestID(id)
+}

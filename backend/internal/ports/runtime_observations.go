@@ -73,6 +73,9 @@ type ActivitySignal struct {
 	// CoordinationID identifies an AO-authored semantic prompt. Native hooks
 	// derive it from AO's prompt envelope; raw terminal writes cannot set it.
 	CoordinationID string
+	// CoordinationProtocol is emitted by hook clients that preserve a work
+	// delivery's identity through native admission and turn-end boundaries.
+	CoordinationProtocol int
 	// ProviderTurnID identifies the main turn reported by a native hook.
 	ProviderTurnID string
 	// SubmissionID identifies AO's per-invocation prompt-hook context attachment.

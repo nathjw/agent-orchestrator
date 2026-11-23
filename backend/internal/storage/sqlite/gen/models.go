@@ -444,6 +444,38 @@ type ConversationTurn struct {
 	ArtifactsJson         string
 }
 
+type CoordinationNativeProtocol struct {
+	SessionID       string
+	RuntimeLaunchID string
+	Version         int64
+	ObservedAt      time.Time
+}
+
+type CoordinationWorkRequest struct {
+	ID                   string
+	RequestHash          string
+	CallerSessionID      string
+	Operation            string
+	PayloadJson          string
+	TargetSessionID      string
+	TargetMode           string
+	Phase                string
+	TargetTurnID         string
+	TargetLaunchID       string
+	TargetNativeID       string
+	TargetProviderTurnID string
+	Outcome              string
+	ResultExcerpt        string
+	ErrorMessage         string
+	WakeState            string
+	WakeError            string
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+	AcceptedAt           sql.NullTime
+	CompletedAt          sql.NullTime
+	WakeAcceptedAt       sql.NullTime
+}
+
 type Cue struct {
 	ID        domain.CueID
 	ProjectID domain.ProjectID

@@ -1,0 +1,593 @@
+// Package coordination tracks explicitly requested agent work and delivers a
+// daemon-authored turn outcome to its caller without depending on an LLM report.
+package coordination
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+var (
+	// ErrDeliveryDeferred leaves work queued while a recipient cannot take input.
+	ErrDeliveryDeferred = errors.New("recipient cannot safely accept input yet")
+	// ErrDeliveryUncertain preserves an unproven provider acceptance boundary.
+	ErrDeliveryUncertain = errors.New("provider acceptance is uncertain")
+)
+
+// Input is the normalized request saved before any provider I/O.
+type Input struct {
+	RequestID          string           `json:"requestId"`
+	CallerSessionID    domain.SessionID `json:"callerSessionId"`
+	NotificationPolicy string           `json:"notificationPolicy"`
+	Operation          string           `json:"operation"`
+	TargetSessionID    domain.SessionID `json:"targetSessionId,omitempty"`
+	Message            string           `json:"message,omitempty"`
+	Spawn              *SpawnSpec       `json:"spawn,omitempty"`
+}
+
+// SpawnSpec contains only the CLI's declarative start choices. Internal fork
+// callbacks, lifecycle hooks and caller-supplied idempotency hashes are excluded.
+type SpawnSpec struct {
+	TaskParentID        domain.SessionID       `json:"taskParentId,omitempty"`
+	ProjectID           domain.ProjectID       `json:"projectId,omitempty"`
+	IssueID             domain.IssueID         `json:"issueId,omitempty"`
+	TrackerProvider     domain.TrackerProvider `json:"trackerProvider,omitempty"`
+	Kind                domain.SessionKind     `json:"kind,omitempty"`
+	Harness             domain.AgentHarness    `json:"harness,omitempty"`
+	Branch              string                 `json:"branch,omitempty"`
+	BaseBranch          string                 `json:"baseBranch,omitempty"`
+	Mode                domain.SessionMode     `json:"mode,omitempty"`
+	ApprovalMode        domain.PermissionMode  `json:"approvalMode,omitempty"`
+	Prompt              string                 `json:"prompt,omitempty"`
+	Model               string                 `json:"model,omitempty"`
+	Effort              string                 `json:"effort,omitempty"`
+	EffortOverride      bool                   `json:"effortOverride,omitempty"`
+	AccountID           string                 `json:"accountId,omitempty"`
+	RequestedOutput     domain.RequestedOutput `json:"requestedOutput,omitempty"`
+	DisplayName         string                 `json:"displayName"`
+	DisplayNameExplicit bool                   `json:"displayNameExplicit,omitempty"`
+}
+
+func (spec SpawnSpec) config(caller domain.SessionID, requestID, requestHash string) ports.SpawnConfig {
+	kind := spec.Kind
+	if kind == "" {
+		kind = domain.KindWorker
+	}
+	return ports.SpawnConfig{TaskParentID: spec.TaskParentID, ProjectID: spec.ProjectID, IssueID: spec.IssueID,
+		ParentSessionID: caller, TrackerProvider: spec.TrackerProvider, Kind: kind, Harness: spec.Harness,
+		Branch: spec.Branch, BaseBranch: spec.BaseBranch, RequireNewBranch: spec.Branch != "" && spec.BaseBranch != "",
+		RequestedMode: spec.Mode, AgentConfig: ports.AgentConfig{Model: spec.Model, Effort: spec.Effort, Permissions: spec.ApprovalMode},
+		EffortOverride: spec.EffortOverride, AgentAccountID: spec.AccountID, RequestedOutput: spec.RequestedOutput,
+		DisplayName: spec.DisplayName, DisplayNameExplicit: spec.DisplayNameExplicit,
+		ClientRequestID: domain.CoordinationWorkDeliveryID(requestID), ClientRequestHash: requestHash}
+}
+
+// Store owns durable request identity, outcomes, native evidence and wakeups.
+type Store interface {
+	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
+	ReserveCoordinationWork(context.Context, domain.CoordinationWork) (domain.CoordinationWork, bool, error)
+	GetCoordinationWork(context.Context, string) (domain.CoordinationWork, bool, error)
+	ListCoordinationWorkByCaller(context.Context, domain.SessionID, int) ([]domain.CoordinationWork, error)
+	ListOutstandingCoordinationWork(context.Context, int) ([]domain.CoordinationWork, error)
+	SetCoordinationTarget(context.Context, string, domain.SessionID, domain.SessionMode, time.Time) (bool, error)
+	BeginCoordinationDispatch(context.Context, string, domain.SessionMode, string, time.Time) (bool, error)
+	DeferCoordinationDispatch(context.Context, string, time.Time) error
+	AcceptCoordinationChatTurn(context.Context, string, string, time.Time) error
+	FinishCoordinationWork(context.Context, string, string, string, string, time.Time) error
+	BeginCoordinationWake(context.Context, string, time.Time) (bool, error)
+	SetCoordinationWakeState(context.Context, string, string, string, time.Time) error
+	TouchCoordinationWork(context.Context, string, time.Time) error
+	CoordinationNativeProtocol(context.Context, domain.SessionID, string) (bool, error)
+	CoordinationChatTurn(context.Context, domain.SessionID, string) (domain.ConversationTurn, string, bool, error)
+	CoordinationChatTurnByID(context.Context, domain.SessionID, string) (domain.ConversationTurn, string, bool, error)
+}
+
+// Spawner reuses ordinary session creation with a stable request identity.
+type Spawner interface {
+	Spawn(context.Context, ports.SpawnConfig) (domain.Session, int, int, error)
+}
+
+// Messenger preserves the native protocol's semantic acceptance and idempotency
+// contracts. Steer returns the actual AO turn that absorbed the guidance.
+type Messenger interface {
+	Submit(context.Context, domain.SessionID, string, string, domain.SessionID) error
+	Steer(context.Context, domain.SessionID, string, string, domain.SessionID, bool) (string, error)
+}
+
+// InputGate fences new delegation against locking or replacing its caller.
+type InputGate interface {
+	AcquireSessionInput(domain.SessionID) (func(), bool)
+}
+
+// Deps supplies existing session/controller boundaries and the recovery clock.
+type Deps struct {
+	Store           Store
+	Spawner         Spawner
+	Messenger       Messenger
+	InputGate       InputGate
+	NativeSupported func(domain.AgentHarness) bool
+	Now             func() time.Time
+	Tick            time.Duration
+	Log             *slog.Logger
+}
+
+// Service reconciles requested work and delivers its durable completion receipt.
+type Service struct {
+	d            Deps
+	inFlight     sync.Map
+	targetFlight sync.Map
+	wake         chan struct{}
+}
+
+// New constructs a coordinator; Start enables its bounded recovery loop.
+func New(d Deps) *Service {
+	if d.Now == nil {
+		d.Now = time.Now
+	}
+	if d.Tick <= 0 {
+		d.Tick = time.Second
+	}
+	if d.Log == nil {
+		d.Log = slog.Default()
+	}
+	return &Service{d: d, wake: make(chan struct{}, 1)}
+}
+
+// Submit reserves the callback first. A fast child can finish while this call
+// is still returning and its durable outcome remains observable.
+func (s *Service) Submit(ctx context.Context, input Input) (domain.CoordinationWork, error) {
+	if input.NotificationPolicy != "on-completion" {
+		return domain.CoordinationWork{}, apierr.Invalid("NOTIFICATION_POLICY_REQUIRED", "Choose --notify on-completion or --notify none explicitly", nil)
+	}
+	if !domain.ValidCoordinationRequestID(input.RequestID) || input.CallerSessionID == "" {
+		return domain.CoordinationWork{}, apierr.Invalid("INVALID_WORK_REQUEST", "A caller session and safe request ID are required", nil)
+	}
+	if input.Operation == "spawn" {
+		if input.Spawn == nil || input.TargetSessionID != "" {
+			return domain.CoordinationWork{}, apierr.Invalid("INVALID_WORK_REQUEST", "Supply an ordinary spawn request", nil)
+		}
+		input.Message = input.Spawn.Prompt
+	} else if (input.Operation != "send" && input.Operation != "steer") || input.Spawn != nil || input.TargetSessionID == "" {
+		return domain.CoordinationWork{}, apierr.Invalid("INVALID_WORK_REQUEST", "Choose spawn, send or steer and its target", nil)
+	}
+	limit := 4096
+	if input.Operation == "spawn" {
+		limit = 102400
+	}
+	if strings.TrimSpace(input.Message) == "" || utf8.RuneCountInString(input.Message) > limit {
+		return domain.CoordinationWork{}, apierr.Invalid("WORK_PROMPT_REQUIRED", "Completion notifications require a nonempty prompt within the command's size limit; use --notify none for an empty agent", nil)
+	}
+	if input.TargetSessionID == input.CallerSessionID {
+		return domain.CoordinationWork{}, apierr.Invalid("WORK_SELF_TARGET", "Completion notifications require another target session", nil)
+	}
+	payload, err := json.Marshal(input)
+	if err != nil {
+		return domain.CoordinationWork{}, err
+	}
+	hash := sha256.Sum256(payload)
+	fingerprint := hex.EncodeToString(hash[:])
+	// An exact retry is answered even when the caller has since been locked or
+	// archived. It never authorizes new work and must not create a second child.
+	if old, found, err := s.d.Store.GetCoordinationWork(ctx, input.RequestID); err != nil {
+		return domain.CoordinationWork{}, err
+	} else if found {
+		if old.RequestHash != fingerprint || old.CallerSessionID != input.CallerSessionID {
+			return domain.CoordinationWork{}, apierr.Conflict("WORK_REQUEST_ID_CONFLICT", domain.ErrCoordinationRequestConflict.Error(), nil)
+		}
+		return old, nil
+	}
+	caller, err := s.requireSession(ctx, input.CallerSessionID)
+	if err != nil {
+		return domain.CoordinationWork{}, err
+	}
+	if err := s.requireNativeProtocol(ctx, caller); err != nil {
+		return domain.CoordinationWork{}, err
+	}
+	if input.TargetSessionID != "" {
+		target, err := s.requireSession(ctx, input.TargetSessionID)
+		if err != nil {
+			return domain.CoordinationWork{}, err
+		}
+		if input.Operation == "steer" && domain.NormalizeSessionMode(target.Mode) != domain.SessionModeChat {
+			return domain.CoordinationWork{}, apierr.Invalid("WORK_STEER_REQUIRES_CHAT", "Steering requires a Chat target; use a normal send for Terminal", nil)
+		}
+		if err := s.requireNativeProtocol(ctx, target); err != nil {
+			return domain.CoordinationWork{}, err
+		}
+	}
+	w, _, err := s.d.Store.ReserveCoordinationWork(ctx, domain.CoordinationWork{ID: input.RequestID,
+		CallerSessionID: input.CallerSessionID, TargetSessionID: input.TargetSessionID, Operation: input.Operation,
+		RequestHash: fingerprint, PayloadJSON: string(payload), CreatedAt: s.d.Now().UTC()})
+	if err != nil {
+		return domain.CoordinationWork{}, err
+	}
+	defer s.Wake()
+	if err := s.Process(ctx, w.ID); err != nil && ctx.Err() == nil {
+		// The request is already durable. Return its handle with a retryable error
+		// rather than telling a caller that nothing happened.
+		return w, fmt.Errorf("work request %s is recorded; inspect or retry the same ID: %w", w.ID, err)
+	}
+	return s.Get(ctx, w.ID)
+}
+
+// Get reads an existing request without waking any agent.
+func (s *Service) Get(ctx context.Context, id string) (domain.CoordinationWork, error) {
+	w, found, err := s.d.Store.GetCoordinationWork(ctx, id)
+	if err != nil {
+		return domain.CoordinationWork{}, err
+	}
+	if !found {
+		return domain.CoordinationWork{}, apierr.NotFound("WORK_REQUEST_NOT_FOUND", "Unknown work request")
+	}
+	return w, nil
+}
+
+// List reads a caller's requests without waking any agent.
+func (s *Service) List(ctx context.Context, caller domain.SessionID, limit int) ([]domain.CoordinationWork, error) {
+	return s.d.Store.ListCoordinationWorkByCaller(ctx, caller, limit)
+}
+
+func (s *Service) requireSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
+	rec, found, err := s.d.Store.GetSession(ctx, id)
+	if err != nil {
+		return rec, err
+	}
+	if !found {
+		return rec, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	if rec.IsTerminated || rec.ExecutionBlocked() {
+		return rec, apierr.Conflict("WORK_SESSION_READ_ONLY", "Unlock or restore the session before requesting new work", nil)
+	}
+	return rec, nil
+}
+
+func (s *Service) requireNativeProtocol(ctx context.Context, rec domain.SessionRecord) error {
+	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI {
+		return nil
+	}
+	if s.d.NativeSupported == nil || !s.d.NativeSupported(rec.Harness) {
+		return apierr.Invalid("WORK_TERMINAL_UNSUPPORTED", "This harness cannot provide deterministic Terminal completion; use Chat or --notify none", nil)
+	}
+	ready, err := s.d.Store.CoordinationNativeProtocol(ctx, rec.ID, rec.Metadata.RuntimeLaunchID)
+	if err != nil {
+		return err
+	}
+	if !ready {
+		return apierr.Conflict("WORK_TERMINAL_HOOKS_REQUIRED", "This Terminal has not acknowledged the completion protocol; explicitly relaunch it to load current hooks, or use --notify none", nil)
+	}
+	return nil
+}
+
+// Wake asks the recovery loop to inspect newly accepted work.
+func (s *Service) Wake() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Start reconciles outstanding work until cancellation and reports shutdown.
+func (s *Service) Start(ctx context.Context) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(s.d.Tick)
+		defer ticker.Stop()
+		for {
+			if err := s.RunOnce(ctx); err != nil && ctx.Err() == nil {
+				s.d.Log.Warn("coordination: reconcile pending work", "error", err)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-s.wake:
+			case <-ticker.C:
+			}
+		}
+	}()
+	return done
+}
+
+// RunOnce inspects only outstanding requests. Touching checked rows prevents
+// an older locked caller from starving other requests in bounded sweeps.
+func (s *Service) RunOnce(ctx context.Context) error {
+	rows, err := s.d.Store.ListOutstandingCoordinationWork(ctx, 100)
+	if err != nil {
+		return err
+	}
+	var first error
+	for _, w := range rows {
+		if err := s.Process(ctx, w.ID); err != nil && first == nil {
+			first = err
+		}
+		if err := s.d.Store.TouchCoordinationWork(ctx, w.ID, s.d.Now().UTC()); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+// Process advances one request through existing session and delivery boundaries.
+func (s *Service) Process(ctx context.Context, id string) error {
+	if _, busy := s.inFlight.LoadOrStore(id, struct{}{}); busy {
+		return nil
+	}
+	defer s.inFlight.Delete(id)
+	w, err := s.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if w.Phase == "finished" {
+		return s.deliverWake(ctx, w)
+	}
+	if w.Phase == "running" {
+		return s.observe(ctx, w)
+	}
+	caller, found, err := s.d.Store.GetSession(ctx, w.CallerSessionID)
+	if err != nil {
+		return err
+	}
+	if !found || caller.IsTerminated || caller.ExecutionBlocked() {
+		return s.finish(ctx, w, "cancelled", "", "Caller stopped or became read-only before dispatch")
+	}
+	if s.d.InputGate != nil {
+		release, admitted := s.d.InputGate.AcquireSessionInput(caller.ID)
+		if !admitted {
+			return nil
+		}
+		defer release()
+	}
+	var input Input
+	if err := json.Unmarshal([]byte(w.PayloadJSON), &input); err != nil {
+		return err
+	}
+	if w.TargetSessionID == "" {
+		if input.Spawn == nil {
+			return s.finish(ctx, w, "failed", "", "Missing spawn request")
+		}
+		cfg := input.Spawn.config(w.CallerSessionID, w.ID, w.RequestHash)
+		child, _, _, err := s.d.Spawner.Spawn(ctx, cfg)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return s.finish(ctx, w, "failed", "", err.Error())
+		}
+		if child.ID == w.CallerSessionID {
+			return s.finish(ctx, w, "failed", "", "Spawn resolved to the caller itself")
+		}
+		if _, err := s.d.Store.SetCoordinationTarget(ctx, w.ID, child.ID, domain.NormalizeSessionMode(child.Mode), s.d.Now().UTC()); err != nil {
+			return err
+		}
+		w, err = s.Get(ctx, w.ID)
+		if err != nil {
+			return err
+		}
+	}
+	if _, busy := s.targetFlight.LoadOrStore(w.TargetSessionID, struct{}{}); busy {
+		return nil
+	}
+	defer s.targetFlight.Delete(w.TargetSessionID)
+	return s.dispatch(ctx, w, input)
+}
+
+func (s *Service) dispatch(ctx context.Context, w domain.CoordinationWork, input Input) error {
+	target, found, err := s.d.Store.GetSession(ctx, w.TargetSessionID)
+	if err != nil {
+		return err
+	}
+	if !found || target.IsTerminated || target.ExecutionBlocked() {
+		return s.finish(ctx, w, "cancelled", "", "Target stopped or became read-only before accepting the request")
+	}
+	mode := domain.NormalizeSessionMode(target.Mode)
+	recovering := w.Phase == "dispatching"
+	if recovering {
+		if found, err := s.observeChat(ctx, w); err != nil || found {
+			return err
+		}
+		if w.TargetMode != domain.SessionModeChat || mode != domain.SessionModeChat {
+			return s.finish(ctx, w, "delivery_unknown", "", "Daemon restarted after a Terminal write without durable native acceptance; the message was not resent")
+		}
+	}
+	if mode == domain.SessionModeTUI {
+		if target.Activity.State == domain.ActivityActive || target.Activity.State == domain.ActivityBlocked {
+			return nil
+		}
+		if err := s.requireNativeProtocol(ctx, target); err != nil {
+			if w.Operation == "spawn" && s.d.Now().Sub(target.CreatedAt) < 30*time.Second {
+				return nil
+			}
+			return s.finish(ctx, w, "failed", "", err.Error())
+		}
+	}
+	if target.Activity.State == domain.ActivityExited && target.HibernatedAt == nil {
+		return s.finish(ctx, w, "failed", "", "Target controller stopped before accepting the request")
+	}
+	if !recovering {
+		started, err := s.d.Store.BeginCoordinationDispatch(ctx, w.ID, mode, target.Metadata.RuntimeLaunchID, s.d.Now().UTC())
+		if err != nil || !started {
+			return err
+		}
+	}
+	key := domain.CoordinationWorkDeliveryID(w.ID)
+	if w.Operation == "steer" {
+		turnID, err := s.d.Messenger.Steer(ctx, target.ID, input.Message, key, w.CallerSessionID, recovering)
+		if err != nil {
+			return s.dispatchError(ctx, w, mode, err)
+		}
+		return s.d.Store.AcceptCoordinationChatTurn(ctx, w.ID, turnID, s.d.Now().UTC())
+	}
+	err = s.d.Messenger.Submit(ctx, target.ID, input.Message, key, w.CallerSessionID)
+	if err != nil {
+		return s.dispatchError(ctx, w, mode, err)
+	}
+	if mode == domain.SessionModeChat {
+		_, err := s.observeChat(ctx, w)
+		return err
+	}
+	// The native hook committed running/completed state in the same transaction
+	// as semantic acceptance. Never overwrite a fast native completion here.
+	return nil
+}
+
+func (s *Service) dispatchError(ctx context.Context, w domain.CoordinationWork, mode domain.SessionMode, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if found, lookupErr := s.observeChat(ctx, w); lookupErr != nil || found {
+		return lookupErr
+	}
+	current, lookupErr := s.Get(ctx, w.ID)
+	if lookupErr != nil {
+		return lookupErr
+	}
+	if current.Phase == "running" || current.Phase == "finished" {
+		// Durable acceptance/completion is stronger than a transport error.
+		return nil
+	}
+	if errors.Is(err, ErrDeliveryDeferred) {
+		return s.d.Store.DeferCoordinationDispatch(ctx, w.ID, s.d.Now().UTC())
+	}
+	if errors.Is(err, ErrDeliveryUncertain) {
+		if mode == domain.SessionModeChat && w.Operation != "steer" {
+			return err
+		}
+		return s.finish(ctx, w, "delivery_unknown", "", err.Error())
+	}
+	return s.finish(ctx, w, "failed", "", err.Error())
+}
+
+func (s *Service) observe(ctx context.Context, w domain.CoordinationWork) error {
+	if found, err := s.observeChat(ctx, w); err != nil || found {
+		return err
+	}
+	target, found, err := s.d.Store.GetSession(ctx, w.TargetSessionID)
+	if err != nil {
+		return err
+	}
+	if !found || target.IsTerminated || (target.ExecutionBlocked() && !target.TaskAgentStopPending) {
+		return s.finish(ctx, w, "cancelled", "", "Target was stopped before a completed turn was recorded")
+	}
+	if w.TargetMode == domain.SessionModeTUI && (target.Activity.State == domain.ActivityExited || target.Metadata.RuntimeLaunchID != w.TargetLaunchID) {
+		return s.finish(ctx, w, "failed", "", "Native controller ended or was replaced before a matching turn end was recorded")
+	}
+	return nil
+}
+
+func (s *Service) observeChat(ctx context.Context, w domain.CoordinationWork) (bool, error) {
+	var turn domain.ConversationTurn
+	var excerpt string
+	var found bool
+	var err error
+	if w.TargetTurnID != "" {
+		turn, excerpt, found, err = s.d.Store.CoordinationChatTurnByID(ctx, w.TargetSessionID, w.TargetTurnID)
+	} else {
+		turn, excerpt, found, err = s.d.Store.CoordinationChatTurn(ctx, w.TargetSessionID, domain.CoordinationWorkDeliveryID(w.ID))
+	}
+	if err != nil || !found {
+		return found, err
+	}
+	if w.Phase != "running" {
+		if err := s.d.Store.AcceptCoordinationChatTurn(ctx, w.ID, turn.ID, s.d.Now().UTC()); err != nil {
+			return true, err
+		}
+	}
+	if domain.ValidCoordinationOutcome(string(turn.State)) {
+		return true, s.finish(ctx, w, string(turn.State), excerpt, turn.ErrorMessage)
+	}
+	if turn.State == domain.TurnStateRecovered {
+		return true, s.finish(ctx, w, "completed", excerpt, turn.ErrorMessage)
+	}
+	return true, nil
+}
+
+func (s *Service) finish(ctx context.Context, w domain.CoordinationWork, outcome, excerpt, message string) error {
+	return s.d.Store.FinishCoordinationWork(ctx, w.ID, outcome, excerpt, message, s.d.Now().UTC())
+}
+
+func (s *Service) deliverWake(ctx context.Context, w domain.CoordinationWork) error {
+	if w.WakeState != "pending" && w.WakeState != "dispatching" {
+		return nil
+	}
+	caller, found, err := s.d.Store.GetSession(ctx, w.CallerSessionID)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Caller session was deleted", s.d.Now().UTC())
+	}
+	if _, _, accepted, err := s.d.Store.CoordinationChatTurn(ctx, caller.ID, domain.CoordinationWakeDeliveryID(w.ID)); err != nil {
+		return err
+	} else if accepted {
+		// This queue acceptance is durable even if the caller subsequently
+		// changed interface, stopped, or withdrew the queued message.
+		return s.d.Store.SetCoordinationWakeState(ctx, w.ID, "accepted", "", s.d.Now().UTC())
+	}
+	if caller.IsTerminated || caller.ExecutionBlocked() || caller.Activity.State == domain.ActivityBlocked ||
+		(caller.Activity.State == domain.ActivityExited && caller.HibernatedAt == nil) {
+		return nil
+	}
+	if domain.NormalizeSessionMode(caller.Mode) == domain.SessionModeTUI {
+		if caller.Activity.State == domain.ActivityActive {
+			return nil
+		}
+		if err := s.requireNativeProtocol(ctx, caller); err != nil {
+			return nil
+		}
+		if w.WakeState == "dispatching" {
+			return s.d.Store.SetCoordinationWakeState(ctx, w.ID, "delivery_unknown", "Daemon restarted after writing the wakeup without native acceptance; it was not resent", s.d.Now().UTC())
+		}
+	}
+	if _, busy := s.targetFlight.LoadOrStore(caller.ID, struct{}{}); busy {
+		return nil
+	}
+	defer s.targetFlight.Delete(caller.ID)
+	if w.WakeState == "pending" {
+		started, err := s.d.Store.BeginCoordinationWake(ctx, w.ID, s.d.Now().UTC())
+		if err != nil || !started {
+			return err
+		}
+	}
+	err = s.d.Messenger.Submit(ctx, caller.ID, completionMessage(w), domain.CoordinationWakeDeliveryID(w.ID), w.TargetSessionID)
+	if err == nil {
+		return s.d.Store.SetCoordinationWakeState(ctx, w.ID, "accepted", "", s.d.Now().UTC())
+	}
+	if errors.Is(err, ErrDeliveryDeferred) {
+		return s.d.Store.SetCoordinationWakeState(ctx, w.ID, "pending", err.Error(), s.d.Now().UTC())
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if domain.NormalizeSessionMode(caller.Mode) == domain.SessionModeTUI {
+		return s.d.Store.SetCoordinationWakeState(ctx, w.ID, "delivery_unknown", err.Error(), s.d.Now().UTC())
+	}
+	return s.d.Store.SetCoordinationWakeState(ctx, w.ID, "pending", err.Error(), s.d.Now().UTC())
+}
+
+func completionMessage(w domain.CoordinationWork) string {
+	message := fmt.Sprintf("[AO completion] Request %s\nAgent/session: %s\nRequested turn outcome: %s. This records the requested turn ending, not completion of the wider task or PR.", w.ID, w.TargetSessionID, w.Outcome)
+	if w.ErrorMessage != "" {
+		message += "\nDetails: " + domain.BoundCoordinationText(w.ErrorMessage, 1000)
+	}
+	if w.ResultExcerpt != "" {
+		message += "\nResponse excerpt:\n" + domain.BoundCoordinationText(w.ResultExcerpt, 1600)
+	}
+	if w.TargetSessionID != "" {
+		message += fmt.Sprintf("\nRead history: ao session get %s --transcript 20 --json", w.TargetSessionID)
+	}
+	message += "\nNo acknowledgement is required. If you send more work, choose --notify on-completion or --notify none explicitly."
+	return message
+}
