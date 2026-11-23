@@ -1,4 +1,16 @@
-# Current work: deterministic completion messages
+# Current work: named General agent presets
+
+Goal accepted 2026-11-24. Design: [GENERAL-AGENTS.md](GENERAL-AGENTS.md).
+
+- [ ] Durable daemon global presets and project inheritance/overrides.
+- [ ] CLI lookup and named spawning with existing notification choices.
+- [ ] Global/project editors reusing existing tuning controls.
+- [ ] Concise agent instructions, affected checks and real verification.
+- [ ] Commit/push, merge ledger, thin package and safe daemon delivery.
+
+---
+
+# Previous work: deterministic completion messages
 
 Goal accepted 2026-11-23. The user confirmed the requested prompt/turn is the
 completion unit. Design and merge seams: [DETERMINISTIC-MESSAGING.md](DETERMINISTIC-MESSAGING.md).

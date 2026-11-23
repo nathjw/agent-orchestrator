@@ -25,6 +25,8 @@ distinct from the full upstream desktop.
   reversible locking, retained history and merge seams.
 - [Deterministic completion messages](DETERMINISTIC-MESSAGING.md): explicit caller
   notification choices, correlated work outcomes and durable queued wakeups.
+- [General agent presets](GENERAL-AGENTS.md): named global defaults, project
+  overrides and CLI discovery/spawning.
 - [Claude Chat session cost](SESSION-COST.md): existing status-line pricing,
   host-owned estimates, subscription separation and coverage warnings.
 
