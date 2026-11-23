@@ -322,8 +322,14 @@ func (c *Client) doGraphQL(ctx context.Context, query string, variables map[stri
 	// checkSuite.workflowRun it touches, with that field nulled and the rest of
 	// the data intact. The field only lets latestCheckRuns match reruns, which
 	// keeps runs without it, so it must not fail the whole fetch.
+	//
+	// A token without Checks read access, such as a fine-grained personal access
+	// token, which cannot be granted it, gets FORBIDDEN on every CheckRun node in
+	// statusCheckRollup, with the node nulled. The rollup state and status
+	// contexts stay readable, so the fetch must not fail either.
 	decoded.Errors = slices.DeleteFunc(decoded.Errors, func(e graphQLError) bool {
-		return slices.Contains(e.Path, any("workflowRun"))
+		return slices.Contains(e.Path, any("workflowRun")) ||
+			(e.Type == "FORBIDDEN" && slices.Contains(e.Path, any("statusCheckRollup")))
 	})
 	if len(decoded.Errors) > 0 {
 		msg := decoded.Errors[0].Message

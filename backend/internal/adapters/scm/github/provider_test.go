@@ -1654,6 +1654,44 @@ func TestFetchPullRequestsToleratesWorkflowRunAccessErrors(t *testing.T) {
 	}
 }
 
+// A token without Checks read access gets FORBIDDEN on each CheckRun node, with
+// the node nulled; the PR must still be observed from the rollup state and the
+// status contexts it can read.
+func TestFetchPullRequestsToleratesCheckRunAccessErrors(t *testing.T) {
+	fake := newFakeGH(t)
+	var pr map[string]any
+	basePRFixture().prData(func(m map[string]any) {
+		pr = m
+		rollup := m["commits"].(map[string]any)["nodes"].([]any)[0].(map[string]any)["commit"].(map[string]any)["statusCheckRollup"].(map[string]any)
+		rollup["contexts"].(map[string]any)["nodes"] = []any{
+			nil,
+			map[string]any{"__typename": "StatusContext", "context": "ci/teamcity", "state": "SUCCESS", "targetUrl": "https://ci.example.com/build/1"},
+		}
+	})
+	fake.on(http.MethodPost, "/graphql", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{"pr0": map[string]any{"pullRequest": pr}},
+			"errors": []any{map[string]any{
+				"type":    "FORBIDDEN",
+				"message": "Resource not accessible by personal access token",
+				"path":    []any{"pr0", "pullRequest", "commits", "nodes", 0, "commit", "statusCheckRollup", "contexts", "nodes", 0},
+			}},
+		})
+	})
+	p := newProviderForTest(t, fake)
+	obs, err := p.FetchPullRequests(ctx(), []ports.SCMPRRef{{Repo: ports.SCMRepo{Provider: "github", Host: "github.com", Owner: "octocat", Name: "hello", Repo: "octocat/hello"}, Number: 42}})
+	if err != nil {
+		t.Fatalf("FetchPullRequests: %v", err)
+	}
+	if len(obs) != 1 || !obs[0].Fetched || obs[0].CI.Summary != string(domain.CIPassing) {
+		t.Fatalf("observation = %#v", obs)
+	}
+	if len(obs[0].CI.Checks) != 1 || obs[0].CI.Checks[0].Name != "ci/teamcity" {
+		t.Fatalf("checks = %#v, want only the readable status context", obs[0].CI.Checks)
+	}
+}
+
 func TestSCMBatchQueryRequestsStablePullRequestID(t *testing.T) {
 	query, _ := buildSCMBatchQuery([]ports.SCMPRRef{{
 		Repo:   ports.SCMRepo{Provider: "github", Host: "github.com", Owner: "octocat", Name: "hello"},
