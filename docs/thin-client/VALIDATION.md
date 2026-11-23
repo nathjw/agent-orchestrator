@@ -1172,3 +1172,83 @@ its exact merge seams are documented in TASK-AGENTS.md.
 All live inference used the existing local DeepSeek route, with low effort; no
 paid Claude/API session was invoked. No macOS/Windows, complete unfiltered upstream
 frontend suite or remote CI pass is claimed. CI/publishing remains disabled.
+
+## Task-agent refinements, native paste and suggestion ablation (2026-11-23)
+
+Application source: `aaea371fc2`; final repeatable native smoke: `ef5f3d01ad`.
+Final daemon source: `44a3902f20`. See CHANGES.md for the implementing commits
+and TASK-AGENTS.md for the shared-checkout fork and lifecycle contracts.
+
+- Full affected Go suites pass: session service, sessionfork, Session Manager,
+  Chat, daemon and skillassets. Focused `ao_local` race checks cover the same
+  changed lifecycle/service boundaries. Final affected-package vet passes.
+  Pinned golangci-lint v2.14.0 reports zero new issues against `fe35c8ff0c`.
+  The six pre-existing full-lint findings remain documented above.
+- Complete frontend typecheck passes. The thin suite passes 91 tests in 20
+  files. Five focused renderer/thin suites pass 272 tests; four broader
+  ChatWorkspace/SessionView/TaskComposer suites pass 864. These groups overlap;
+  they are not an additive total or a full unfiltered upstream frontend pass.
+- The actual `NewChatPage` start screen, target/name and empty-start behavior,
+  tab menu operations, interface handoff, sibling fork and read-only composer
+  behavior have focused coverage. Shared main task/session surfaces retain their
+  existing behavior. Paste tests cover Linux Ctrl+Shift+V and Windows Ctrl+V,
+  with exactly one native paste event and no raw clipboard-read bridge.
+- The full real sandboxed Electron smoke passes in the independent-dependency
+  `/var/tmp/ao-task-agents-lab` against authenticated HTTP/WebSocket fixtures and
+  scratch app data. Native keyboard and context-menu paste both reach the remote
+  terminal exactly once. Fullscreen enters/exits successfully. The previous
+  host, navigation, reviewer, defaults, notifications, thinking, width, archive,
+  Chat and Terminal flows pass, with no unexpected renderer exceptions and no
+  suggestion POSTs. The deliberate provider-switch refusal remains expected 409.
+- Final native evidence: `/tmp/ao-thin-smoke-evidence-rfdbqO`. The agent start,
+  locked history and Terminal fullscreen screenshots were inspected. Focused
+  native checks are also in `ao-thin-smoke-evidence-d8CHg8` and
+  `ao-thin-smoke-evidence-95JvjW`. These temporary screenshots are not committed.
+  The smoke snapshots and restores the complete clipboard via Electron 44's
+  async ClipboardItem API, without logging its contents.
+- Root and lab package audits pass: 627 archive entries, 84,029 main-code bytes,
+  no excluded runtime/SDK modules. Their `app.asar` SHA-256 is identical:
+  `a40c814269253243853c7697a71b6fe8ceab3ec9f4974b64b53a6480a76eeb2b`.
+  Restart the desktop through `run-thin-client.sh` to load the root package.
+- A separate ASB daemon on port 3003 and disposable data exercises OpenCode
+  2.1.4 and DSH 0.2.2-rc.5 against local DeepSeek, low effort. CLI create/list,
+  Chat transcript reads and send pass. Both providers' native sibling forks
+  expose the copied transcript and recall an earlier marker; source, parent and
+  fork share the exact checkout/branch. Strict Chat → Terminal → Chat round
+  trips, locked input/fork refusal, stopped Unlock and parent Archive pass.
+  Tests wait for native Terminal session acknowledgement before the next switch.
+- The first live sibling fork exposed a missed session-service boundary that
+  stripped its native callback, creating a fresh conversation despite correct
+  manager behavior. `44a3902f20` fixes that boundary with a service regression.
+  The final live test verifies both visible history and native model recall,
+  rather than treating successful process startup as proof of a valid fork.
+- The direct private suggestion endpoint returns an empty prompt; the service
+  test proves it needs neither a store nor a background provider runner. All
+  experimental agents and their parent are archived, and the isolated daemon is
+  shut down. Detailed guest evidence remains under
+  `/home/agent/.ao/task-agents-validation/refinement-check.json`.
+
+### Real unowned PR claim experiment
+
+At the user's request, private `nathjw/agent-orchestrator` draft PR #1 contained
+only a four-line fixture note. A new task in a disposable clone/project on ASB
+had no existing PR ownership row. The previously deployed daemon `4842b67b2a`
+claimed it with HTTP 200 and `takenOverFrom: []`; `ao session claim-pr` also
+returned exit 0. The claim records ownership; as upstream documents, it does
+not check out the PR branch automatically (`branchChanged:false`).
+
+An initial isolated daemon launched from SSH lacked the normal harness's GitHub
+credentials and returned SCM_UNAVAILABLE. Repeating with the service's existing
+environment, with credentials kept inside the VM and never printed, succeeded.
+That first response was a test-setup error, not a reproduced product defect.
+The user's failure on another machine remains unconfirmed. Its exact error and
+request ID plus project/repository/auth context are still needed to identify
+that cause; this work does not claim to fix an unreproduced PR claim bug.
+
+The temporary PR is closed, the remote and local fixture branch
+`test/ao-pr-claim-20261123-1130` are deleted, and its creation worktree is removed.
+The closed PR retains the experiment result. No fixture commit entered main.
+
+This change has no native macOS/Windows run, paid Claude inference, complete
+unfiltered upstream frontend pass or remote CI run. Existing private CI remains
+disabled; publishing/release workflows were not used for validation.

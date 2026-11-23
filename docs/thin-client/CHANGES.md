@@ -963,3 +963,46 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 - The private daemon is deployed on ASB after consistent backup and isolated
   OpenCode/local-DeepSeek and DSH Terminal checks. Existing data, identity and
   settings are preserved. DAEMON.md and VALIDATION.md record hashes and evidence.
+
+## Task-agent interaction refinements and local desktop controls
+
+- `aaea371fc2` reuses the actual normal `NewChatPage` within the task, adding a
+  tab name and fixed parent, with separate drafts and ordinary launch readiness,
+  model/effort/permission/interface controls. It replaces the extra toolbar with
+  tab ⋯ actions, harness icons/activity spinners and locked history without a
+  composer. Shared optional `ChatWorkspace` slots and custom `TabMenuSpec` entries
+  retain upstream defaults. Extra-agent Chat/Terminal switching uses the existing
+  host-scoped interface handoff hook and draft/admission dialogs.
+- `70c28c4b5e` creates sibling agent forks under the same task with native context
+  and the current shared checkout, never a file seed/restore or cleanup-owning
+  branch. It restricts forks to the latest settled turn and fences locked,
+  archived, missing-parent and stop-pending states. `44a3902f20` also preserves
+  the native fork through session-service spawn admission; a real OpenCode test
+  exposed the previously cleared callback. Preserve both admission seams during
+  merges. The same commit series adds explicit coordination commands to lead
+  and orchestrator standing prompts and the installed using-ao skill; no reactive
+  coordination or transcript injection is introduced. See TASK-AGENTS.md.
+- `4cad2c1fc7` restores native Terminal paste without exposing clipboard reads:
+  the thin preload requests focused `webContents.paste()`, and xterm's ordinary
+  DOM paste path normalizes/brackets the input exactly once. Explicit fullscreen
+  is allowed only for the trusted main frame and own webContents. Other origins,
+  subframes and permissions remain refused. Copy/selection, font and fullscreen
+  callbacks retain the upstream Terminal command routing. See SECURITY.md.
+- `d8ee072be9` suppresses generated next-prompt suggestions in the thin renderer,
+  including cached suggestions. The private daemon disables the service before
+  history/provider work and does not wire its background generation runner.
+  Direct API requests also return empty; configured starter prompts remain.
+- `bfcaf3c4be` makes native tests wait for normal start readiness and assert no
+  suggestion requests. `ef5f3d01ad` preserves/restores the clipboard using the
+  pinned Electron 44 async ClipboardItem API during native paste testing.
+- The user-authorized real unowned-PR experiment used private draft PR #1 in
+  `nathjw/agent-orchestrator`. The existing daemon and CLI attach successfully
+  with normal harness credentials. The other-machine failure remains
+  unreproduced; no speculative claim behavior change is made. The PR is closed,
+  its temporary branch is deleted and the creation worktree is removed.
+- Full affected Go suites, focused private race checks, vet and pinned new-code
+  lint pass. Frontend typecheck, 91 thin tests, 272 focused and 864 broader UI
+  tests pass (groups overlap). Complete sandboxed native Electron smoke and
+  root/lab packaging/audit pass. Real OpenCode and DSH use only local DeepSeek
+  inference for copied-history/recall, CLI coordination, strict interface round
+  trips and lifecycle checks. VALIDATION.md records exact evidence and gaps.

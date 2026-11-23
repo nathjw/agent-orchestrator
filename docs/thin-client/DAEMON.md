@@ -540,3 +540,35 @@ See VALIDATION.md and TASK-AGENTS.md. No existing project/session was used as th
 experimental parent. To roll back across this migration, stop the daemon and use
 the consistent database backup together with the previous matching binary;
 never run an older binary against the migrated database as a rollback shortcut.
+
+## Task-agent refinements and suggestion ablation (2026-11-23)
+
+Daemon source `44a3902f201245fac4ad4eb4fb8cbd81035f433f` is deployed with
+`ao_local`. It adds native sibling forks and lead/orchestrator coordination
+guidance, and disables generated next-prompt suggestions before any model call.
+The root desktop package includes shared agent creation, tab menus, interface
+switching, hidden locked composers and native paste/fullscreen fixes.
+
+- Bundle SHA-256:
+  `bf0a3ad870e22f0545547d0c4a8b705e961359036ff50fc205bad345017dcf11`.
+- Actual running executable SHA-256:
+  `df8320639901c6397ae1324b097afdceb38ec9604b143c57e7b5bb88166fefb6`.
+- Consistent backup, baseline and post-update verification under AO data:
+  `private-update-backups/task-agent-refinement-20261123T115220Z`.
+
+No active/queued Chat turns or active native sessions were reported before
+activation. The system service is ready and its actual `/proc/<MainPID>/exe`
+matches the bundle. SQLite quick-check passes; all 62 baseline sessions, eight
+projects, 395 message IDs, 93 turn IDs and 1,435 activity IDs remain. Exact
+settings and host identity are unchanged. The existing SSH forward is reused.
+This update adds no migration and reuses compatible ACP/tmux runtime inputs.
+
+Before deployment, a separate loopback daemon on the same guest exercised
+OpenCode and DSH using only the local DeepSeek route. Both sibling forks retain
+visible history and native model recall while sharing the parent's exact
+checkout/branch. CLI create/list/read/send, strict Chat/Terminal round trips,
+locked input/fork refusal, stopped Unlock and parent archive pass. Experimental
+sessions are archived and the isolated daemon is shut down. See VALIDATION.md
+for the live-discovered service admission fix, actual PR claim experiment and
+remaining platform/test gaps. Existing agent processes keep their previously
+loaded standing instructions until their next controller start.

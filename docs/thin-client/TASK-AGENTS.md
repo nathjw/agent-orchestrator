@@ -61,6 +61,16 @@ commits and validation/deployment evidence belong below and in CHANGES.md.
   session read, since extras are intentionally absent from sidebar/board lists.
   The native fixture includes the normal Git project fields and waits for menu
   exit before the next click.
+- `70c28c4b5e`: sibling forks retain conversation context but borrow the live
+  checkout, with no file seeds or branch restoration. Main-agent/orchestrator
+  standing instructions and the installed CLI guide describe explicit discovery,
+  creation, transcript reads and messaging. `44a3902f20` preserves the fork through
+  the session service as well as Session Manager; the real-provider test caught
+  this previously cleared callback.
+- `aaea371fc2`: extra agents use the actual `NewChatPage` start screen, a name
+  field and the normal model/effort/permissions/interface controls. Tab menus,
+  harness avatars/activity spinners, shared interface handoff and a composer-free
+  locked history replace the bespoke form and toolbar.
 
 ## Using the feature
 
@@ -69,7 +79,12 @@ harness, model, effort, permissions and starting interface. Instructions can be
 left empty for a fresh conversation. The project's worker settings seed the
 controls; changes apply only to that extra agent.
 
-Each additional tab has Rename, Lock/Unlock and Archive/Restore controls. The
+Each additional tab has a **⋯** menu for Rename, Fork agent, Switch to Chat or
+Terminal, Resume, Lock/Unlock and Archive/Restore. The harness icon becomes a
+spinner while working. Fork creates another tab beneath the same task, retaining
+the latest settled conversation and settings. It shares the current checkout;
+it never restores files from an earlier turn into other agents' workspace.
+Older-turn forks are therefore unavailable for these tabs. The
 **Archived** toggle reveals archived tabs. Unlock and Restore do not start an
 agent; use the explicit Resume action afterwards. A terminated session uses the
 existing explicit restore-and-launch path when Resume is requested. Failed
@@ -137,6 +152,17 @@ transcript, review result or completion prompt is injected automatically.
   contributes the existing tab strip and surfaces; `TaskComposer` adds an optional
   parent target, bypassing speculative worktree creation. Existing creation and
   main/reviewer behavior remains the default when no parent target is present.
+- `NewChatPage` accepts an optional embedded task-agent target and name, with
+  its own host/parent-scoped draft. It uses the ordinary creation controller,
+  readiness checks and idempotent retries. `ChatWorkspace` has optional welcome
+  fields and composer hiding; ordinary callers keep their existing behavior.
+- `TabMenuSpec` accepts explicit custom entries without running unrelated
+  main-session hooks. Extras use the normal `SessionPaneTab`, fork-options and
+  `useSessionInterfaceSwitch`; preserve their host scope and transition fences.
+- Both session-service and Session Manager spawn admission must preserve the
+  native fork callbacks. Manager validates that source and destination share a
+  parent and holds the source input lease through copying. Shared forks skip
+  seed capture/application, inherited-change cleanup and starting-file restore.
 - `effortOverride` on spawn distinguishes an explicit empty/provider-default
   effort from omission; nonempty effort retains the existing API behavior.
 
