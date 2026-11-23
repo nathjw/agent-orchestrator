@@ -138,3 +138,7 @@ func TestSettingsSessionRetentionRequiresDays(t *testing.T) {
 		t.Fatalf("status=%d response=%+v err=%v", w.Code, got, err)
 	}
 }
+
+func (s *hibernationSettingsService) SetGeneralAgents(_ context.Context, agents []domain.AgentPreset) (settingssvc.Snapshot, error) {
+	return settingssvc.Snapshot{GeneralAgents: agents}, nil
+}

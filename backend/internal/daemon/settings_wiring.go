@@ -23,6 +23,7 @@ func (s settingsStore) GetAppSettings(ctx context.Context) (settingssvc.Snapshot
 		return settingssvc.Snapshot{}, err
 	}
 	return settingssvc.Snapshot{
+		GeneralAgents:        row.GeneralAgents,
 		DefaultSessionMode:   row.DefaultSessionMode,
 		HarnessDefaults:      row.HarnessDefaults,
 		VersionRefresh:       row.VersionRefresh,
@@ -31,6 +32,10 @@ func (s settingsStore) GetAppSettings(ctx context.Context) (settingssvc.Snapshot
 		AccountHandoff:       row.AccountHandoff,
 		UpdatedAt:            row.UpdatedAt,
 	}, nil
+}
+
+func (s settingsStore) SetGeneralAgents(ctx context.Context, presets []domain.AgentPreset, now time.Time) error {
+	return s.store.SetGeneralAgents(ctx, presets, now)
 }
 
 func (s settingsStore) SetDefaultSessionMode(

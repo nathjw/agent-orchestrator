@@ -4303,6 +4303,8 @@ type SetConversationTitleResponse struct {
 
 // SettingsResponse is the daemon-owned preference set.
 type SettingsResponse struct {
+	// GeneralAgents are named host defaults; projects may override this list.
+	GeneralAgents []domain.AgentPreset `json:"generalAgents"`
 	// HarnessDefaults are per-harness picker preferences, keyed by harness id.
 	HarnessDefaults map[string]domain.HarnessDefault `json:"harnessDefaults,omitempty"`
 	// DefaultSessionMode applies to sessions created from now on. Changing it
@@ -4334,6 +4336,11 @@ type SettingsResponse struct {
 	// TrackerIntakeEnabled reports the AO_TRACKER_INTAKE gate, so a client can
 	// avoid offering a per-project intake control the daemon will ignore.
 	TrackerIntakeEnabled bool `json:"trackerIntakeEnabled"`
+}
+
+// UpdateGeneralAgentsRequest replaces the host's named General agent defaults.
+type UpdateGeneralAgentsRequest struct {
+	GeneralAgents *[]domain.AgentPreset `json:"generalAgents"`
 }
 
 // AgentInstallerCatalogResponse is the body of GET /api/v1/agents/installers.

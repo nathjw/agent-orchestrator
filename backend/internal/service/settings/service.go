@@ -23,6 +23,7 @@ import (
 
 // Store is the durable preference surface.
 type Store interface {
+	SetGeneralAgents(context.Context, []domain.AgentPreset, time.Time) error
 	GetAppSettings(ctx context.Context) (Snapshot, error)
 	SetDefaultSessionMode(ctx context.Context, mode domain.SessionMode, now time.Time) error
 	SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, value domain.HarnessDefault, now time.Time) error
@@ -34,6 +35,7 @@ type Store interface {
 
 // Snapshot is the current preference set.
 type Snapshot struct {
+	GeneralAgents          []domain.AgentPreset
 	HarnessDefaults        map[string]domain.HarnessDefault
 	DefaultSessionMode     domain.SessionMode
 	ChatHibernationEnabled bool
@@ -49,6 +51,18 @@ type Snapshot struct {
 	SessionRetentionDays int
 	AccountHandoff       bool
 	UpdatedAt            time.Time
+}
+
+// SetGeneralAgents changes named defaults only. Project overrides and running
+// sessions remain untouched.
+func (s *Service) SetGeneralAgents(ctx context.Context, presets []domain.AgentPreset) (Snapshot, error) {
+	if err := domain.ValidateAgentPresets(presets); err != nil {
+		return Snapshot{}, apierr.Invalid("GENERAL_AGENTS_INVALID", err.Error(), nil)
+	}
+	if err := s.store.SetGeneralAgents(ctx, presets, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
 }
 
 // Offering reports which AO offerings this daemon exposes to clients. It is

@@ -28,9 +28,12 @@ func newTaskAgentCommand(ctx *commandContext) *cobra.Command {
 		}
 		return writeJSON(cmd.OutOrStdout(), result)
 	}})
-	var name, harness, model, effort, mode, approval, prompt string
+	var name, harness, model, effort, mode, approval, prompt, presetName string
 	var notification notificationOptions
 	create := &cobra.Command{Use: "create <task-id>", Short: "Start a fresh independent agent in the task's shared checkout", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		if err := validatePresetFlags(cmd, presetName, "agent", "model", "effort", "permissions"); err != nil {
+			return err
+		}
 		if err := notification.validate(false); err != nil {
 			return err
 		}
@@ -48,12 +51,25 @@ func newTaskAgentCommand(ctx *commandContext) *cobra.Command {
 			return usageError{fmt.Errorf("unsupported --permissions value")}
 		}
 		var result json.RawMessage
+		if presetName != "" {
+			parent, err := ctx.fetchScopedSession(cmd.Context(), args[0], "")
+			if err != nil {
+				return err
+			}
+			list, err := ctx.loadAgentPresets(cmd.Context(), parent.ProjectID)
+			if err != nil {
+				return err
+			}
+			preset, err := findAgentPreset(list, presetName)
+			if err != nil {
+				return err
+			}
+			harness, model, effort, approval = preset.Harness, preset.launchModel(), preset.AgentConfig.Effort, preset.AgentConfig.Permissions
+		}
 		request := struct {
 			spawnRequest
-			TaskParentID   string `json:"taskParentId"`
-			ApprovalMode   string `json:"approvalMode,omitempty"`
-			EffortOverride bool   `json:"effortOverride,omitempty"`
-		}{spawnRequest: spawnRequest{DisplayName: name, DisplayNameExplicit: true, Harness: harness, Prompt: prompt, Model: model, Effort: effort, Mode: mode, Kind: "worker", NotificationPolicy: notification.policy}, TaskParentID: args[0], ApprovalMode: approval, EffortOverride: cmd.Flags().Changed("effort")}
+			TaskParentID string `json:"taskParentId"`
+		}{spawnRequest: spawnRequest{DisplayName: name, DisplayNameExplicit: true, Harness: harness, Prompt: prompt, Model: model, Effort: effort, Mode: mode, Kind: "worker", NotificationPolicy: notification.policy, ApprovalMode: approval, EffortOverride: presetName != "" || cmd.Flags().Changed("effort")}, TaskParentID: args[0]}
 		if notification.policy == "on-completion" {
 			started, err := ctx.spawnWithNotification(cmd.Context(), notification, request)
 			if err != nil {
@@ -68,6 +84,7 @@ func newTaskAgentCommand(ctx *commandContext) *cobra.Command {
 	}}
 	create.Flags().StringVar(&name, "name", "", "Persistent tab name (required)")
 	create.Flags().StringVar(&harness, "agent", "", "Harness (defaults to project worker)")
+	create.Flags().StringVar(&presetName, "preset", "", "Named General agent settings from the task's project")
 	create.Flags().StringVar(&prompt, "prompt", "", "Initial instructions (otherwise start with an empty conversation)")
 	create.Flags().StringVar(&model, "model", "", "Model override")
 	create.Flags().StringVar(&effort, "effort", "", "Effort override")

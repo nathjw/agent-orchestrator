@@ -231,3 +231,7 @@ func TestSessionRetentionDays(t *testing.T) {
 		}
 	}
 }
+
+func (*hibernationSettingsStore) SetGeneralAgents(context.Context, []domain.AgentPreset, time.Time) error {
+	return nil
+}

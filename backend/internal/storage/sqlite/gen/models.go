@@ -188,6 +188,7 @@ type AppSetting struct {
 	SessionRetentionDays int64
 	AccountHandoff       bool
 	LimitHistory         bool
+	GeneralAgents        string
 }
 
 type Automation struct {

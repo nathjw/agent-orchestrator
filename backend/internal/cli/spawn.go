@@ -21,6 +21,8 @@ import (
 const maxDisplayNameLen = 100
 
 type spawnOptions struct {
+	preset          string
+	permission      string
 	project         string
 	standalone      bool
 	harness         string
@@ -46,6 +48,8 @@ type spawnOptions struct {
 // spawnRequest mirrors the daemon's SpawnSessionRequest body for
 // POST /api/v1/sessions. The CLI keeps its own copy so it need not import httpd.
 type spawnRequest struct {
+	ApprovalMode        string `json:"approvalMode,omitempty"`
+	EffortOverride      bool   `json:"effortOverride,omitempty"`
 	ProjectID           string `json:"projectId,omitempty"`
 	IssueID             string `json:"issueId,omitempty"`
 	ParentSessionID     string `json:"parentSessionId,omitempty"`
@@ -94,11 +98,17 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			"fresh isolated workspace. Git projects use worktrees; standalone agents use an Orchestrator-managed plain directory.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := validatePresetFlags(cmd, opts.preset, "harness", "model", "effort", "permissions"); err != nil {
+				return err
+			}
 			if err := opts.notification.validate(false); err != nil {
 				return err
 			}
 			if opts.notification.policy == "on-completion" && strings.TrimSpace(opts.prompt) == "" {
 				return usageError{fmt.Errorf("--notify on-completion requires --prompt; use --notify none for an empty agent")}
+			}
+			if opts.permission != "" && opts.permission != "auto" && opts.permission != "default" && opts.permission != "accept-edits" && opts.permission != "bypass-permissions" {
+				return usageError{fmt.Errorf("unsupported --permissions value")}
 			}
 			if opts.standalone && strings.TrimSpace(opts.project) != "" {
 				return usageError{fmt.Errorf("--standalone and --project cannot be used together")}
@@ -138,7 +148,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				if strings.TrimSpace(opts.branch) != "" || strings.TrimSpace(opts.baseBranch) != "" || strings.TrimSpace(opts.issue) != "" || strings.TrimSpace(opts.claimPR) != "" {
 					return usageError{fmt.Errorf("standalone sessions do not support --branch, --base, --issue, or --claim-pr")}
 				}
-				if strings.TrimSpace(opts.harness) == "" {
+				if strings.TrimSpace(opts.harness) == "" && opts.preset == "" {
 					return usageError{fmt.Errorf("--agent is required with --standalone")}
 				}
 				opts.kind = "worker"
@@ -163,6 +173,17 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				opts.project = project.ID
 			}
 
+			if opts.preset != "" {
+				list, err := ctx.loadAgentPresets(cmd.Context(), opts.project)
+				if err != nil {
+					return err
+				}
+				preset, err := findAgentPreset(list, opts.preset)
+				if err != nil {
+					return err
+				}
+				opts.harness, opts.model, opts.effort, opts.permission = preset.Harness, preset.launchModel(), preset.AgentConfig.Effort, preset.AgentConfig.Permissions
+			}
 			harness, err := resolveSpawnHarness(opts.harness, opts.kind, project)
 			if err != nil {
 				return err
@@ -194,6 +215,8 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				}
 			}
 			req := spawnRequest{
+				ApprovalMode:        opts.permission,
+				EffortOverride:      opts.preset != "" || cmd.Flags().Changed("effort"),
 				ProjectID:           opts.project,
 				IssueID:             opts.issue,
 				ParentSessionID:     strings.TrimSpace(os.Getenv("AO_SESSION_ID")),
@@ -287,6 +310,8 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 		return pflag.NormalizedName(name)
 	})
 	f.StringVar(&opts.project, "project", "", "Project id to spawn the session in (default: AO_PROJECT_ID or the current registered repo)")
+	f.StringVar(&opts.preset, "preset", "", "Named General agent settings from this project (host defaults for standalone)")
+	f.StringVar(&opts.permission, "permissions", "", "auto, default, accept-edits or bypass-permissions (cannot combine with --preset)")
 	f.BoolVar(&opts.standalone, "standalone", false, "Spawn a projectless worker in an Orchestrator-managed plain directory (requires --agent)")
 	f.StringVar(&opts.harness, "harness", "", "Agent harness / --agent: claude-code, codex, aider, opencode, opencode-v2, grok, droid, amp, agy, crush, cursor, qwen, gemini, copilot, goose, auggie, continue, devin, cline, kimi, muse, kiro, kilocode, vibe, pi, kimchi, prime-agent, autohand, omp, fx, unreal-agent, mimo-code, deepseek-harness, openhands, command-code, docker-agent,minimax-code, memcode, hermes, stakpak (default: project worker.agent; orchestrator spawns default to project orchestrator.agent; required if the project has none)")
 	f.StringVar(&opts.kind, "kind", "", "Session role: worker or orchestrator (default: worker)")

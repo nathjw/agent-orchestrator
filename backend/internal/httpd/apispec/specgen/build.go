@@ -212,6 +212,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"PortsChatFileReferenceSource":                         "ChatFileReferenceSource",
 	"PortsChatFileReferenceLine":                           "ChatFileReferenceLine",
 	"DomainHarnessDefault":                                 "HarnessDefault",
+	"DomainAgentPreset":                                    "AgentPreset",
+	"ControllersUpdateGeneralAgentsRequest":                "UpdateGeneralAgentsRequest",
 	"ControllersUpdateHarnessDefaultRequest":               "UpdateHarnessDefaultRequest",
 	"ControllersSettingsResponse":                          "SettingsResponse",
 	"ControllersDesktopWorkspaceLocationResponse":          "DesktopWorkspaceLocationResponse",
@@ -1427,6 +1429,17 @@ func shellTerminalOperations() []operation {
 			summary: "Read the daemon-owned user preferences",
 			resps: []respUnit{
 				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/settings/general-agents", id: "updateGeneralAgents", tag: "settings",
+			summary: "Replace the named General agent defaults",
+			reqBody: controllers.UpdateGeneralAgentsRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},

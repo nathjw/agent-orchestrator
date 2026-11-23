@@ -18,6 +18,7 @@ import (
 // AppSettings is the durable preference set. Field-compatible with
 // service/settings.Snapshot, which the daemon wiring adapts.
 type AppSettings struct {
+	GeneralAgents   []domain.AgentPreset
 	HarnessDefaults map[string]domain.HarnessDefault
 	// DefaultSessionMode is the interface a new session gets when the spawn does
 	// not name one. Never applied to an existing session: only an explicit
@@ -47,7 +48,12 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 	if err := json.Unmarshal([]byte(row.HarnessDefaults), &defaults); err != nil {
 		return AppSettings{}, fmt.Errorf("read harness defaults: %w", err)
 	}
+	var generalAgents []domain.AgentPreset
+	if err := json.Unmarshal([]byte(row.GeneralAgents), &generalAgents); err != nil {
+		return AppSettings{}, fmt.Errorf("read general agents: %w", err)
+	}
 	return AppSettings{
+		GeneralAgents:   generalAgents,
 		HarnessDefaults: defaults,
 		// Normalized on read: a value written by a build that knows a mode this
 		// one does not must still resolve to something dispatchable.
@@ -58,6 +64,24 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		AccountHandoff:       row.AccountHandoff,
 		UpdatedAt:            row.UpdatedAt,
 	}, nil
+}
+
+// SetGeneralAgents replaces the named launch catalog without changing role or
+// harness preferences. The empty list is persisted as an array, never null.
+func (s *Store) SetGeneralAgents(ctx context.Context, presets []domain.AgentPreset, now time.Time) error {
+	if err := domain.ValidateAgentPresets(presets); err != nil {
+		return err
+	}
+	if presets == nil {
+		presets = []domain.AgentPreset{}
+	}
+	data, err := json.Marshal(presets)
+	if err != nil {
+		return err
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.qw.SetGeneralAgents(ctx, gen.SetGeneralAgentsParams{GeneralAgents: string(data), UpdatedAt: now})
 }
 
 // SetDefaultSessionMode persists the default interface for new sessions.

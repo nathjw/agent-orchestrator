@@ -15,6 +15,7 @@ import (
 
 // SettingsService is the controller-facing preferences contract.
 type SettingsService interface {
+	SetGeneralAgents(context.Context, []domain.AgentPreset) (settingssvc.Snapshot, error)
 	Get(ctx context.Context) (settingssvc.Snapshot, error)
 	SetDefaultSessionMode(ctx context.Context, mode domain.SessionMode) (settingssvc.Snapshot, error)
 	SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, value domain.HarnessDefault) (settingssvc.Snapshot, error)
@@ -39,6 +40,7 @@ type SettingsController struct {
 // Register mounts the settings routes.
 func (c *SettingsController) Register(r chi.Router) {
 	r.Get("/settings", c.get)
+	r.Put("/settings/general-agents", c.setGeneralAgents)
 	r.Patch("/settings/session-interface", c.setSessionInterface)
 	r.Patch("/settings/chat-hibernation", c.setChatHibernation)
 	r.Patch("/settings/version-refresh", c.setVersionRefresh)
@@ -46,6 +48,29 @@ func (c *SettingsController) Register(r chi.Router) {
 	r.Patch("/settings/session-retention", c.setSessionRetention)
 	r.Patch("/settings/account-handoff", c.setAccountHandoff)
 	r.Patch("/settings/harness-defaults/{agent}", c.setHarnessDefault)
+}
+
+func (c *SettingsController) setGeneralAgents(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "PUT", "/api/v1/settings/general-agents")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var req UpdateGeneralAgentsRequest
+	if err := decodeJSONStrict(r, &req); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_JSON", "Invalid General agent settings body", nil)
+		return
+	}
+	if req.GeneralAgents == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "GENERAL_AGENTS_INVALID", "generalAgents must be an array; use [] to clear it", nil)
+		return
+	}
+	snapshot, err := c.Svc.SetGeneralAgents(r.Context(), *req.GeneralAgents)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
 }
 
 func (c *SettingsController) get(w http.ResponseWriter, r *http.Request) {
@@ -208,6 +233,7 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 	}
 	offering := c.Svc.Offering()
 	return SettingsResponse{
+		GeneralAgents:          nonNilGeneralAgents(snapshot.GeneralAgents),
 		DefaultSessionMode:     string(snapshot.DefaultSessionMode),
 		HarnessDefaults:        snapshot.HarnessDefaults,
 		ChatHarnesses:          names,
@@ -222,6 +248,13 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		CloudControlPlaneURL:   offering.CloudControlPlaneURL,
 		TrackerIntakeEnabled:   offering.TrackerIntakeEnabled,
 	}
+}
+
+func nonNilGeneralAgents(agents []domain.AgentPreset) []domain.AgentPreset {
+	if agents == nil {
+		return []domain.AgentPreset{}
+	}
+	return agents
 }
 
 func (c *SettingsController) setHarnessDefault(w http.ResponseWriter, r *http.Request) {

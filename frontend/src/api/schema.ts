@@ -4829,6 +4829,23 @@ export interface paths {
         patch: operations["updateComputerUse"];
         trace?: never;
     };
+    "/api/v1/settings/general-agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Replace the named General agent defaults */
+        put: operations["updateGeneralAgents"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings/harness-defaults/{agent}": {
         parameters: {
             query?: never;
@@ -5588,6 +5605,11 @@ export interface components {
             warning?: string;
             /** @enum {string} */
             warningCode?: "auth_required" | "auth_expired";
+        };
+        AgentPreset: {
+            agentConfig: components["schemas"]["AgentConfig"];
+            harness: string;
+            name: string;
         };
         AgentReadinessResponse: {
             agents: components["schemas"]["AgentReadinessSnapshot"][];
@@ -7938,6 +7960,7 @@ export interface components {
             env?: {
                 [key: string]: string;
             };
+            generalAgents?: null | components["schemas"]["AgentPreset"][];
             orchestrator?: components["schemas"]["RoleOverride"];
             orchestratorRules?: string;
             orchestratorRulesFile?: string;
@@ -8915,6 +8938,7 @@ export interface components {
             computerUse: boolean;
             /** @enum {string} */
             defaultSessionMode: "chat" | "tui";
+            generalAgents: components["schemas"]["AgentPreset"][];
             harnessDefaults?: {
                 [key: string]: components["schemas"]["HarnessDefault"];
             };
@@ -9464,6 +9488,9 @@ export interface components {
         };
         UpdateComputerUseRequest: {
             enabled: null | boolean;
+        };
+        UpdateGeneralAgentsRequest: {
+            generalAgents: null | components["schemas"]["AgentPreset"][];
         };
         UpdateHarnessDefaultRequest: {
             disabledModels: null | string[];
@@ -27845,6 +27872,57 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateGeneralAgents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateGeneralAgentsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

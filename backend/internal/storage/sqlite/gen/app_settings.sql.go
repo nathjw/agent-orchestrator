@@ -14,7 +14,7 @@ import (
 
 const getAppSettings = `-- name: GetAppSettings :one
 
-SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history FROM app_settings WHERE id = 1
+SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, general_agents FROM app_settings WHERE id = 1
 `
 
 // Daemon-owned user preferences. One row, seeded by migration 0042, so a read
@@ -33,6 +33,7 @@ func (q *Queries) GetAppSettings(ctx context.Context) (AppSetting, error) {
 		&i.SessionRetentionDays,
 		&i.AccountHandoff,
 		&i.LimitHistory,
+		&i.GeneralAgents,
 	)
 	return i, err
 }
@@ -104,6 +105,20 @@ type SetDefaultSessionModeParams struct {
 
 func (q *Queries) SetDefaultSessionMode(ctx context.Context, arg SetDefaultSessionModeParams) error {
 	_, err := q.db.ExecContext(ctx, setDefaultSessionMode, arg.DefaultSessionMode, arg.UpdatedAt)
+	return err
+}
+
+const setGeneralAgents = `-- name: SetGeneralAgents :exec
+UPDATE app_settings SET general_agents = ?, updated_at = ? WHERE id = 1
+`
+
+type SetGeneralAgentsParams struct {
+	GeneralAgents string
+	UpdatedAt     time.Time
+}
+
+func (q *Queries) SetGeneralAgents(ctx context.Context, arg SetGeneralAgentsParams) error {
+	_, err := q.db.ExecContext(ctx, setGeneralAgents, arg.GeneralAgents, arg.UpdatedAt)
 	return err
 }
 
