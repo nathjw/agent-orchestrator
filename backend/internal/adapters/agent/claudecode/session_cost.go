@@ -93,6 +93,7 @@ func (p *Plugin) ReadSessionCost(ctx context.Context, request ports.SessionCostR
 		RatesUnavailable bool     `json:"rates_unavailable"`
 		WebCalls         int      `json:"web_calls"`
 		OnSubscription   bool     `json:"on_subscription"`
+		ProxyConfigured  *bool    `json:"_aoProxyConfigured"`
 	}
 	if json.Unmarshal(output.Bytes(), &estimate) != nil || !validCost(estimate.BilledUSD) || !validCost(estimate.SubscriptionUSD) || estimate.WebCalls < 0 {
 		result.Incomplete = true
@@ -100,6 +101,9 @@ func (p *Plugin) ReadSessionCost(ctx context.Context, request ports.SessionCostR
 		return result, nil
 	}
 	result.SubscriptionMetered = result.SubscriptionMetered || estimate.OnSubscription
+	if estimate.ProxyConfigured != nil && *estimate.ProxyConfigured {
+		result.SubscriptionMetered = estimate.OnSubscription
+	}
 	if estimate.RatesUnavailable {
 		result.Incomplete = true
 		result.Warnings = append(result.Warnings, "Proxy rates unavailable; Claude's estimate may differ from proxy charges.")

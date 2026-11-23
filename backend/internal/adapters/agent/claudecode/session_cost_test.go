@@ -41,6 +41,8 @@ func TestSessionCostBridgeAndFallback(t *testing.T) {
 		partial      bool
 		source       string
 		apiRoute     bool
+		proxy        bool
+		quota        bool
 	}{
 		{name: "proxy", want: 1.25, source: "status-line"},
 		{name: "native", modify: "value['deferred'] = True", want: 9.25, source: "claude"},
@@ -52,10 +54,14 @@ func TestSessionCostBridgeAndFallback(t *testing.T) {
 		{name: "output bound", modify: "value['unknown_models'] = ['x' * 100000]", want: 9.25, partial: true, source: "claude"},
 		{name: "helper error redaction", modify: "raise RuntimeError('credential-must-not-leak')", want: 9.25, partial: true, source: "claude"},
 		{name: "API route overrides quota", modify: "value.update(on_subscription=False, subscription_usd=0)", want: 1.25, source: "status-line", apiRoute: true},
+		{name: "deferred API route overrides quota", modify: "value.update(deferred=True, on_subscription=False, subscription_usd=0)", want: 9.25, source: "claude", apiRoute: true, proxy: true},
+		{name: "direct native subscription", modify: "value.update(deferred=True, on_subscription=False, subscription_usd=0)", want: 9.25, source: "claude", quota: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			request, _ := costFixture(t)
 			module := `import collections, os, tempfile
+def litellm_base_url():
+    return 'http://fixture-proxy' if os.environ.get('COST_FIXTURE_PROXY') == '1' else None
 def estimate_cost(path, session, subscription):
     assert os.path.isfile(path)
     assert tempfile.gettempdir().startswith(os.environ['EXPECTED_CACHE_ROOT'])
@@ -64,7 +70,10 @@ def estimate_cost(path, session, subscription):
     return collections.namedtuple('CostEstimate', value)(**value)
 `
 			request.Env["EXPECTED_CACHE_ROOT"] = request.DataDir
-			request.SubscriptionMetered = tc.apiRoute
+			request.SubscriptionMetered = tc.apiRoute || tc.quota
+			if tc.proxy {
+				request.Env["COST_FIXTURE_PROXY"] = "1"
+			}
 			dir := request.Env["CLAUDE_CONFIG_DIR"]
 			if err := os.WriteFile(filepath.Join(dir, "status_line_pricing.py"), []byte(module), 0o600); err != nil {
 				t.Fatal(err)
@@ -88,6 +97,9 @@ def estimate_cost(path, session, subscription):
 			}
 			if tc.source == "status-line" && (cost.SubscriptionAmount == nil || *cost.SubscriptionAmount != planAmount || cost.SubscriptionMetered == tc.apiRoute) {
 				t.Fatalf("subscription value was lost or folded into spend: %+v", cost)
+			}
+			if tc.apiRoute && cost.SubscriptionMetered || tc.quota && !cost.SubscriptionMetered {
+				t.Fatalf("native/proxy funding classification is wrong: %+v", cost)
 			}
 			encoded, _ := json.Marshal(cost)
 			if strings.Contains(string(encoded), "credential-must-not-leak") {

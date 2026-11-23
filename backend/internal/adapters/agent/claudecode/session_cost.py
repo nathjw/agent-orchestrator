@@ -34,4 +34,9 @@ spec = importlib.util.spec_from_file_location("ao_claude_status_pricing", reques
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 estimate = module.estimate_cost(request["transcript"], request["sessionId"], request["subscriptionMetered"])
-json.dump(estimate._asdict(), sys.stdout, allow_nan=False)
+result = estimate._asdict()
+# A deferred all-Anthropic proxy estimate still knows which credential funds
+# its routes. A direct native estimate has only Claude's quota signal instead.
+proxy = getattr(module, "litellm_base_url", None)
+result["_aoProxyConfigured"] = bool(proxy()) if callable(proxy) else None
+json.dump(result, sys.stdout, allow_nan=False)
