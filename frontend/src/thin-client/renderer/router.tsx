@@ -7,13 +7,15 @@ import {
 	redirect,
 	useNavigate,
 } from "@tanstack/react-router";
-import type { QueryClient } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect } from "react";
 import { TooltipProvider } from "../../renderer/components/ui/tooltip";
 import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import { ThinShell } from "./Shell";
 import { useWorkspaceSession } from "../../renderer/hooks/useWorkspaceQuery";
 import { useHostConnection } from "../../renderer/hooks/useHostConnection";
+import { clientForSessionHost } from "../../renderer/lib/host-clients";
+import { LOCAL_HOST } from "../../renderer/lib/hosts";
 
 const SessionView = lazy(() =>
 	import("../../renderer/components/SessionView").then((module) => ({
@@ -120,8 +122,23 @@ function RemoteTaskSession({
 }) {
 	const target = useWorkspaceSession(sessionId, hostId, false);
 	const navigate = useNavigate();
-	const parentId = target.data?.taskParentId;
-	const workspaceId = target.data?.workspaceId;
+	// Extra agents are deliberately absent from the sidebar/board list used by
+	// useWorkspaceSession. Resolve an explicit link without adding them to it.
+	const direct = useQuery({
+		queryKey: ["thin-task-agent-link", hostId, sessionId],
+		enabled: Boolean(hostId && hostId !== LOCAL_HOST && !target.data),
+		retry: false,
+		queryFn: async () => {
+			const { data, error } = await clientForSessionHost(hostId).GET(
+				"/api/v1/sessions/{sessionId}",
+				{ params: { path: { sessionId } } },
+			);
+			if (error) throw error;
+			return data?.session ?? null;
+		},
+	});
+	const parentId = target.data?.taskParentId ?? direct.data?.taskParentId;
+	const workspaceId = target.data?.workspaceId ?? direct.data?.projectId;
 	useEffect(() => {
 		if (parentId && workspaceId)
 			void navigate({

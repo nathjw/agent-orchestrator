@@ -187,6 +187,7 @@ const server = createServer(async (req, res) => {
 				name: body.name ?? "Smoke project",
 				kind: "single_repo",
 				path: "/asb/smoke-project",
+				repo: "/asb/smoke-project",
 				config: projectConfig,
 			},
 		});
@@ -782,6 +783,7 @@ try {
     await page.getByLabel("Instructions",{exact:true}).fill("Review concurrency only");
     await page.getByRole("button",{name:"Session interface",exact:true}).click();
     await page.getByRole("menuitem",{name:"Chat UI",exact:true}).click();
+    await expect(page.locator('[role="menu"]')).toHaveCount(0);
     await page.screenshot({path:join(evidence,"task-agent-start.png")});
     await page.getByRole("button",{name:"Start agent",exact:true}).click();
     await expect(page.getByText("Independent review history",{exact:true})).toBeVisible();
@@ -807,6 +809,7 @@ try {
     await page.getByLabel("Tab name",{exact:true}).fill("Terminal check");
     await page.getByRole("button",{name:"Session interface",exact:true}).click();
     await page.getByRole("menuitem",{name:"Terminal UI",exact:true}).click();
+    await expect(page.locator('[role="menu"]')).toHaveCount(0);
     await page.getByRole("button",{name:"Start agent",exact:true}).click();
     await expect(page.getByTestId("task-agent-surface").locator(".xterm-helper-textarea")).toBeVisible();
     await page.getByRole("button",{name:"Lock",exact:true}).click();
