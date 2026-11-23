@@ -1057,3 +1057,38 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 - Concurrent private-origin change `2a95522b2e` (GitHub FORBIDDEN check-run
   handling) was preserved by rebasing without conflicts; its full adapter suite
   passes. No force push or other-host work was overwritten.
+
+## Named General agent presets
+
+- Plan `59bb5715bf`, core/contracts `8c47c9b9b4`, shared editor `68940ca3d3`,
+  distinct control labels and standalone coverage `35081484cf`. Full contract,
+  commands, evidence and merge map: [GENERAL-AGENTS.md](GENERAL-AGENTS.md).
+- The daemon owns a named catalog alongside existing role settings. Projects
+  inherit it unless `ProjectConfig.generalAgents` is present. Preserve the
+  pointer-array representation: absent inherits, `[]` is an explicit empty list.
+  The additive settings migration and regenerated sqlc/API artifacts retain
+  source and existing preferences; no running session changes on a settings save.
+- `ao agent-preset list/get` discovers effective settings and their source.
+  `ao spawn --preset` and `ao task-agent create --preset` apply concrete harness,
+  model, effort and approvals through existing launch/work APIs. Task-agent scope
+  follows its actual parent; standalone uses globals. Existing explicit notify
+  choices, retry conflict behavior, approval fences and provider validation stay.
+- The shared editor reuses existing readiness/model/effort/approval controls,
+  supports global/project lists, and joins normal validation/autosave. Thin role
+  templates remain desktop-owned; General defaults are host-owned. Optional
+  props preserve the upstream role/Cloud controls and native mode defaults.
+- Concise standing instructions and the embedded using-ao guide explain named
+  lookup/spawn and cross-check reviews without altering the automatic reviewer
+  workflow or adding polling, automatic agents or reactive workflows.
+- Complete affected backend suites, focused private/race checks, final CLI suite,
+  pinned new-code lint, frontend typecheck, 990 broader UI tests and the final
+  affected UI rerun pass. Real OpenCode Chat/DSH Terminal preset launches verify
+  saved settings, exact retries and one completion callback. Project override,
+  explicit empty list and inheritance reset pass. No paid Claude call was made.
+- Full isolated native Electron smoke, root/lab thin packaging and audits pass;
+  their app archives match. The private ASB daemon is deployed after a consistent
+  backup, with baseline records, tuning, project configs, settings, identity and
+  the desktop tunnel preserved. The user's open desktop was left running and
+  needs a restart for the new UI. DAEMON.md/VALIDATION.md record exact hashes,
+  fixture cleanup and platform/CI gaps. No local execution, Cloud, telemetry,
+  browser, updater or new network listener is added to the thin artifact.

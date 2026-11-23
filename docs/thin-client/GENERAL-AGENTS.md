@@ -47,3 +47,121 @@ add named reusable General agents with harness, model, effort and approvals.
 
 No workflow automation, multi-review orchestration or automatic message
 subscription is introduced. The existing main/reviewer workflow stays intact.
+
+## Shipped implementation and merge seams
+
+Plan: `59bb5715bf`. Daemon/CLI/contracts: `8c47c9b9b4`. Shared editor and
+persistence: `68940ca3d3`. Accessible tuning labels and standalone coverage:
+`35081484cf`. Keep these additive seams when merging upstream:
+
+- `domain/agentpreset.go` validates names, harnesses, tuning and a maximum of
+  100 entries. Case-insensitive duplicates are rejected. `ProjectConfig` uses a
+  **pointer to an array**: do not simplify it to a slice with `omitempty`, which
+  would erase the distinction between inheritance and an explicit empty list.
+- Migration `20261123232202977_general_agent_presets.sql` adds the JSON-array
+  column to `app_settings`. Preserve the shipped migration and its registry
+  entry. Change queries and regenerate sqlc, rather than editing generated files.
+- Settings store/service/wiring expose the list. `GET /api/v1/settings` returns
+  `generalAgents`; strict, bounded `PUT /api/v1/settings/general-agents` replaces
+  it with `{ "generalAgents": [...] }`. Names/configuration contain no secrets.
+  This uses the existing app API/authentication boundary, with no new listener.
+- Project overrides use existing project config GET/PUT boundaries; no parallel
+  project store or automatically copied desktop preset list is introduced.
+  Global-list changes affect inheriting projects only. Customizing copies the
+  effective list as a project override; later global additions do not modify it.
+- `cli/agent_preset.go` mirrors the wire DTOs and performs HTTP lookup only.
+  `spawn.go` and `task_agent.go` forward explicit model/effort/approval choices;
+  native mode-list selections use the existing spawn API's model normalization.
+  An empty saved effort sets `effortOverride`, preventing worker-effort leakage.
+  Task-agent lookup uses its parent session's actual project, even when the
+  invoking orchestrator belongs to a different project. Standalone uses globals.
+- Preset resolution occurs before durable work submission. Exact retries keep
+  the same normalized payload; editing a preset between retries produces the
+  existing conflict rather than silently creating different work. Inspect the
+  original request with `ao work get` when recovering. No provider call resolves
+  a preset, and creating/editing one starts no session.
+- `GeneralAgentPresetsEditor` joins the shared settings editor's draft,
+  validation and autosave. It reuses readiness, harness/model/effort pickers and
+  the extracted `ProjectRolePermissions` control. Optional native-mode and label
+  props preserve existing role/Cloud defaults. Switching a preset harness clears
+  incompatible model/effort tuning while retaining its explicit approval choice.
+- Thin `ProjectDefaults` saves General agents to its selected host, while keeping
+  worker/orchestrator/reviewer templates in their original desktop storage.
+  Local project settings preserve General overrides for scratch/workspace/Git
+  projects. An older daemon without the settings field gets no new editor.
+- Standing communication instructions and the embedded using-ao command catalog
+  explain lookup, cross-checks, notification choices and safe retry behavior.
+  Existing running agents keep their prompt; their CLI can use the commands
+  immediately, and fresh launches receive the new concise instructions.
+
+## Using presets
+
+Define **Deepseek** and **Claude** under the thin desktop's **Project defaults →
+General agents**. Customize a project's list under **Project settings → Agents
+→ General agents** if needed. Model (or native mode) and approval choices are
+explicit; effort may use the provider default. Presets do not choose an interface.
+
+```sh
+ao agent-preset list --project PROJECT_ID
+ao agent-preset get Deepseek --project PROJECT_ID
+ao agent-preset list --global
+ao task-agent create TASK_ID --name 'Deepseek review' --preset Deepseek --prompt 'Review the change; report findings here' --notify on-completion
+ao task-agent create TASK_ID --name 'Claude review' --preset Claude --prompt 'Review the change; report findings here' --notify on-completion
+```
+
+Lookup without a project flag uses `AO_PROJECT_ID`, then the invoking session's
+project, then global defaults. `--preset` also works on `ao spawn`, including
+`--standalone`. Keep tab names distinct. `--mode chat|tui` remains optional and
+independent. Do not combine a preset with agent/model/effort/permission overrides.
+Presets remain read-only through the new CLI commands; project config's existing
+typed JSON API/CLI can also set overrides. The current task's own context is not
+copied into an extra tab. Shared-checkout coordination rules still apply.
+
+## Verification and delivery
+
+The complete affected ordinary Go package suites pass: domain, settings, project,
+CLI, all HTTP/API generation/parity packages, SQLite/migrations/store, daemon,
+session manager, skill assets and telemetry command metadata. Focused private
+profile and race checks pass, including required notification choice before I/O.
+The final complete CLI rerun passes. Pinned golangci-lint 2.14.0 reports zero new
+issues; final frontend typecheck passes. The broader UI run passes **990 tests
+in 77 files**, including thin, local/Cloud settings and host-scoping tests; the
+final accessible-label change passes its affected 15-test rerun.
+
+Real isolated ASB tests on `68940ca3d3` use local DeepSeek only: OpenCode Chat
+with Max effort and DSH Terminal with High effort apply exact saved model,
+effort and approvals; one caller callback and stable child identity survive
+exact retries. A real project override launches with Low/Auto, without changing
+globals. An empty project list refuses fallback; clearing the override restores
+inheritance. Claude settings are inspected without paid inference. The later
+daemon change in `35081484cf` clarifies standalone help; its complete CLI suite
+and deployed CLI lookup pass. Scratch settings are restored, owned fixture
+sessions stopped/archived with history retained, and the isolated daemon stopped.
+
+The final native Linux Electron smoke passes against scratch data and an
+authenticated fixture host, including add/name/model/effort/approval saves,
+project customization, explicit empty override and inheritance reset. It also
+passes the existing Chat/Terminal, archive, notification, paste, fullscreen and
+remote-only security flows (1,569 requests, OS sandbox enabled, no unexpected
+renderer errors). One deliberate fixture conflict exercises error handling.
+Evidence: `/var/tmp/ao-max-validation/ao-thin-smoke-evidence-L5bkeC`, especially
+`general-agent-project.png` and `general-agent-defaults.png`.
+
+The lab is `/var/tmp/ao-task-agents-lab` at `35081484cf` with independently
+installed locked dependencies. The user's app data was never opened for UI
+testing. The real local desktop process was left running; restart it to load
+the rebuilt checkout package. Root and lab app archives have identical SHA-256
+`6022a0f3e397539889aae8e1b85f7f666712986ae3d014322fe29b0d431c1634`.
+Both audits pass (627 entries; no excluded runtime/SDK capabilities).
+
+ASB is deployed from `35081484cfe7c97c6501577190a319185d603709`; see
+[DAEMON.md](DAEMON.md) for the backup and distinct bundle/executable hashes.
+All 66 sessions, eight projects, 537 messages, 127 turns and 1,666 activities
+remain, along with exact session tuning, project configs, existing settings,
+host identity and desktop SSH forwarding. No production test session, preset
+or paid inference was created. The live global catalog starts empty for the
+user to configure.
+
+Gaps: no complete unrelated frontend/repository suite, macOS/Windows native
+packaging, paid Claude model call or remote CI run. Private CI remains disabled;
+no publishing, release automation or new desktop execution capability is added.

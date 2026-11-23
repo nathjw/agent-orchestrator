@@ -1335,3 +1335,51 @@ separate bundle/executable hashes and consistent backup path. Only a deliberatel
 invalid request was used on production for the new route; model/workflow tests
 used the isolated daemon. Ten owned test sessions are archived and that daemon
 is stopped. No production test sessions were created.
+
+## General agent presets (2026-11-24)
+
+Implementing commits: `8c47c9b9b4`, `68940ca3d3`, `35081484cf`; plan
+`59bb5715bf`. [GENERAL-AGENTS.md](GENERAL-AGENTS.md) contains the behavioral
+contract, exact merge seams and native evidence paths.
+
+- Complete ordinary affected Go suites pass: `domain`, `service/settings`,
+  `service/project`, `cli`, `httpd/...`, `storage/sqlite`,
+  `storage/sqlite/store`, `daemon`, `session_manager`, `skillassets`,
+  `telemetrymeta`. Log: `/tmp/ao-presets-full-go.log`. The final full CLI rerun
+  passes (`/tmp/ao-presets-final-cli.log`).
+- Focused `ao_local` settings/CLI/storage tests and required notify-policy tests
+  pass (`/tmp/ao-presets-private.log`, `...private-notify.log`). Focused races
+  pass with the CI SQLite race exclusion (`...race.log`). Pinned golangci-lint
+  2.14.0 new-code checks pass (`...lint-final.log`).
+- Full frontend typecheck passes. The broader selected thin/settings/Cloud/UI
+  run passes 990 tests in 77 files (`/tmp/ao-presets-ui-full.log`). Final accessible
+  label changes pass 15 affected tests (`...ui-labels.log`). Earlier focused
+  runs overlap those counts and are not additive coverage.
+- Native isolated Electron smoke passes with the OS sandbox, disposable data and
+  authenticated fixture credentials, including actual General preset controls
+  and project override/reset. Log `/tmp/ao-presets-native-final.log`; screenshots
+  `/var/tmp/ao-max-validation/ao-thin-smoke-evidence-L5bkeC`. The initial run found
+  an incorrect test selector for the worker approval label; final controls have
+  distinct General-agent labels and the full rerun passes. No unexpected
+  renderer error remains; an intentional fixture 409 tests error handling.
+- Root and isolated-lab package/audit pass, with app.asar SHA-256
+  `6022a0f3e397539889aae8e1b85f7f666712986ae3d014322fe29b0d431c1634`.
+  Independent installed lab dependencies were retained; dependency lockfiles
+  are unchanged. The user's live desktop data/process was not used for UI tests.
+- Real isolated ASB/local DeepSeek flows pass: global/inherited/project lookup,
+  OpenCode Chat Max and DSH Terminal High preset launch settings, one callback,
+  exact-retry identity, Low/Auto project override, empty override refusal and
+  inheritance restoration (`/tmp/ao-presets-live.log`). The first inspection
+  script incorrectly expected a metadata column; the rerun uses actual typed
+  model/effort/permission columns and passes. Claude was inspected without paid
+  inference. Scratch settings restored, fixtures stopped/archived with history,
+  isolated daemon stopped. Production settings/session tests were not created.
+- The final ASB daemon deployment is verified against the bundled executable:
+  integrity, baseline records, exact tuning/config/settings/identity and desktop
+  SSH forward all pass. Backup and hashes are in DAEMON.md. Live CLI global
+  lookup returns the initial empty list without starting an agent.
+
+Gaps: complete unrelated frontend/repository suites, native macOS/Windows builds,
+paid Claude inference and remote CI were not run. Private Actions stay disabled;
+no publishing/release workflow was executed. The user must restart their current
+thin desktop to load its rebuilt package.

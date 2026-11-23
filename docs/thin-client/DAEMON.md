@@ -624,3 +624,40 @@ retain their loaded code/instructions: explicitly relaunch them to enable the
 protocol, or use Chat / opt-out. Do not restart user work automatically. Supported
 Chat harnesses use durable AO turn records. See DETERMINISTIC-MESSAGING.md for
 retry semantics, execution fences and conservative native-input limitations.
+
+## General agent presets rollout (2026-11-24)
+
+Source: `35081484cfe7c97c6501577190a319185d603709` (core `8c47c9b9b4`).
+[Design and merge seams](GENERAL-AGENTS.md). Build and install:
+
+```sh
+./build-asb-daemon.sh --sandbox agent-sandbox --ref 35081484cfe7c97c6501577190a319185d603709
+./deploy-asb-daemon.sh --sandbox agent-sandbox --bundle /home/nathanw/.ao/fork-builds/artifacts/35081484cfe7c97c6501577190a319185d603709-local-linux-x64.tar.gz --no-tunnel
+```
+
+- Bundle/archive SHA-256:
+  `9bf26d0fec0fd860501c60f9e87659f24a9212081ab416b1190f07af7a15378e`.
+- Bundled and running **executable** SHA-256:
+  `fb9c8690bc204068fcb6a92171231eb2d1726e59571bb17dce1e6b186568ba8e`.
+- Compatible ACP/tmux inputs reused from the previously deployed `f928db6977`;
+  no runtime dependency changes were needed.
+- Zero active/queued turns, active native sessions or blocked approvals were
+  confirmed before taking the consistent SQLite backup at
+  `/data/.config/harness/orchestrator/data/private-update-backups/general-agent-presets-20261123T234445Z`.
+  Its baseline and `verification.json` record the successful update.
+- The running service PID/executable match readiness and the bundle. SQLite
+  quick_check is `ok`. All 66 sessions, eight projects, 537 messages, 127 turns,
+  1,666 activities and prior work-request IDs remain. Exact session model,
+  effort and permission values, project configs, existing settings, identity
+  files and authenticated host identity are preserved. The new catalog is `[]`.
+- The existing desktop SSH forward on local 3012 is healthy; no pairing
+  credential was rotated. No production test session, model request or preset
+  was created. `ao agent-preset list --global` reads the initial empty catalog.
+- Real local-model tests used a separate daemon on loopback 3003 and scratch
+  data under `/home/agent/.ao/task-agents-validation`. Owned fixtures are
+  stopped/archived with histories retained; test preferences are restored and
+  that daemon is stopped. Claude settings lookup incurred no inference call.
+- The checkout's thin desktop is rebuilt and audited. Restart its currently
+  open process to load the new General editor; the existing session data and
+  saved host credentials are left intact. Existing agents can use the CLI now;
+  fresh launches receive the new concise preset instructions.

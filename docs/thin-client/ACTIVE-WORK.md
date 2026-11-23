@@ -5,8 +5,15 @@ Goal accepted 2026-11-24. Design: [GENERAL-AGENTS.md](GENERAL-AGENTS.md).
 - [x] Durable daemon global presets and project inheritance/overrides.
 - [x] CLI lookup and named spawning with existing notification choices.
 - [x] Global/project editors reusing existing tuning controls.
-- [ ] Concise agent instructions, affected checks and real verification.
-- [ ] Commit/push, merge ledger, thin package and safe daemon delivery.
+- [x] Concise agent instructions, affected checks and real verification.
+- [x] Commit/push, merge ledger, thin package and safe daemon delivery.
+
+Shipped: plan `59bb5715bf`; core `8c47c9b9b4`; shared editor `68940ca3d3`;
+final labels/standalone coverage `35081484cf`. Affected Go suites, private/race
+checks, pinned new-code lint, typecheck and 990 UI tests pass. Real local-model
+ASB and full native Electron checks pass. The private daemon is deployed and
+verified after backup; the checkout thin package is rebuilt and audited, with
+the same archive as the isolated lab. Details and exact gaps: GENERAL-AGENTS.md.
 
 ---
 
