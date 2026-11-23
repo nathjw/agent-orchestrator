@@ -272,3 +272,41 @@ func TestTaskAgentLockWaitsForAdmittedTerminalInputBeforeAcknowledging(t *testin
 		t.Fatal("lock did not finish after input drained")
 	}
 }
+
+func TestTaskAgentForkCopiesConversationIntoSiblingWithoutTouchingCheckout(t *testing.T) {
+	launcher := &recordingLauncher{}
+	m, st, _ := newChatManager(launcher)
+	m.dataDir = t.TempDir()
+	parent := domain.SessionRecord{ID: "mer-main", ProjectID: "mer", Kind: domain.KindWorker, Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir(), Branch: "ao/shared"}}
+	st.sessions[parent.ID] = parent
+	st.sessions["mer-original"] = domain.SessionRecord{ID: "mer-original", Kind: domain.KindTaskAgent, TaskParentID: parent.ID, ProjectID: parent.ProjectID}
+	called := false
+	rec, _, _, err := m.Spawn(t.Context(), ports.SpawnConfig{TaskParentID: parent.ID, Harness: domain.HarnessClaudeCode, RequestedMode: domain.SessionModeChat, DisplayName: "Fork of review", Fork: &ports.SpawnFork{SourceSessionID: "mer-original", PrepareChat: func(_ context.Context, target ports.ForkTarget) (string, error) {
+		called = true
+		if target.WorkspacePath != parent.Metadata.WorkspacePath {
+			t.Errorf("native fork changed checkout: %s", target.WorkspacePath)
+		}
+		return "fork-native", nil
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !called || rec.TaskParentID != parent.ID || len(launcher.started) != 1 || launcher.started[0].ProviderConversationID != "fork-native" || m.workspace.(*fakeWorkspace).createCount != 0 {
+		t.Fatalf("shared fork lost native context: %+v called=%v", rec, called)
+	}
+	_, systemPrompt, err := m.buildSpawnTexts(t.Context(), ports.SpawnConfig{Kind: domain.KindTaskAgent, ProjectID: parent.ProjectID, Fork: &ports.SpawnFork{SourceSessionID: "mer-original"}}, rec.ID)
+	if err != nil || !strings.Contains(systemPrompt, "shares the task's current checkout") || strings.Contains(systemPrompt, "own worktree, branch") {
+		t.Fatalf("wrong shared fork instructions: %s, %v", systemPrompt, err)
+	}
+}
+
+func TestTaskAgentCoordinationIsDiscoverableToLeadAndOrchestrator(t *testing.T) {
+	for _, kind := range []domain.SessionKind{domain.KindWorker, domain.KindOrchestrator} {
+		prompt := taskAgentCoordinationPrompt(kind, "mer-lead")
+		for _, command := range []string{"ao task-agent list", "ao task-agent create", "ao session get AGENT_ID --transcript", "ao send --session AGENT_ID", "do not unlock"} {
+			if !strings.Contains(prompt, command) {
+				t.Fatalf("%s instructions omit %q", kind, command)
+			}
+		}
+	}
+}

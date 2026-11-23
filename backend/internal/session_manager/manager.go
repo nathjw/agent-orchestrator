@@ -1097,7 +1097,24 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		cfg.Kind, cfg.ProjectID = domain.KindTaskAgent, parent.ProjectID
 		cfg.Async, cfg.NameFromPrompt, cfg.TaskPreparation = false, false, ""
 		cfg.Branch, cfg.BaseBranch, cfg.IssueID = "", "", ""
-		cfg.Fork, cfg.AutomationRunID, cfg.RequestedOutput = nil, nil, ""
+		cfg.AutomationRunID, cfg.RequestedOutput = nil, ""
+		if cfg.Fork != nil {
+			source, found, err := m.store.GetSession(ctx, cfg.Fork.SourceSessionID)
+			if err != nil {
+				return domain.SessionRecord{}, 0, 0, err
+			}
+			if !found || source.TaskParentID != parent.ID {
+				return domain.SessionRecord{}, 0, 0, fmt.Errorf("task agent forks require a source in the same task")
+			}
+			if source.IsTerminated || source.ExecutionBlocked() {
+				return domain.SessionRecord{}, 0, 0, domain.ErrTaskAgentReadOnly
+			}
+			releaseSource, admitted := m.AcquireSessionInput(source.ID)
+			if !admitted {
+				return domain.SessionRecord{}, 0, 0, domain.ErrTaskAgentReadOnly
+			}
+			defer releaseSource()
+		}
 		cfg.DisplayNameExplicit = true
 	} else if cfg.Kind == domain.KindTaskAgent {
 		return domain.SessionRecord{}, 0, 0, fmt.Errorf("task agent requires a parent task")
@@ -6605,10 +6622,13 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 			cfg.AdditionalSections = append(cfg.AdditionalSections, workspacePrompt)
 		}
 	}
-	if kind == domain.KindWorker {
+	if kind == domain.KindWorker || kind == domain.KindTaskAgent {
 		if note := m.forkBoundaryPrompt(ctx, sessionID); note != "" {
 			cfg.AdditionalSections = append(cfg.AdditionalSections, note)
 		}
+	}
+	if projectID != "" && (kind == domain.KindWorker || kind == domain.KindOrchestrator) {
+		cfg.AdditionalSections = append(cfg.AdditionalSections, taskAgentCoordinationPrompt(kind, sessionID))
 	}
 	if pointer := strings.TrimSpace(m.aoSkillPointer(chat)); pointer != "" {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, pointer)

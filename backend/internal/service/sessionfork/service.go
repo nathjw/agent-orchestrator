@@ -23,31 +23,33 @@ import (
 
 // Refusal codes. The desktop shows Message as the disabled button's tooltip.
 const (
-	CodeOrchestrator     = "FORK_ORCHESTRATOR"
-	CodeWorkspaceProject = "FORK_WORKSPACE_PROJECT"
-	CodeNotGit           = "FORK_NOT_GIT"
-	CodeSourceTerminated = "FORK_SOURCE_TERMINATED"
-	CodeSourceBusy       = "FORK_SOURCE_BUSY"
-	CodeSourcePreparing  = "FORK_SOURCE_PREPARING"
-	CodeNoFinishedTurn   = "FORK_TURN_NOT_FINISHED"
-	CodeAgentUnsupported = "FORK_AGENT_UNSUPPORTED"
-	CodeNativeMissing    = "FORK_NATIVE_SESSION_MISSING"
-	CodeTurnFilesMissing = "FORK_TURN_FILES_MISSING"
-	CodeOlderTurn        = "FORK_OLDER_TURN_UNSUPPORTED"
+	CodeOrchestrator      = "FORK_ORCHESTRATOR"
+	CodeWorkspaceProject  = "FORK_WORKSPACE_PROJECT"
+	CodeNotGit            = "FORK_NOT_GIT"
+	CodeSourceTerminated  = "FORK_SOURCE_TERMINATED"
+	CodeSourceBusy        = "FORK_SOURCE_BUSY"
+	CodeSourcePreparing   = "FORK_SOURCE_PREPARING"
+	CodeNoFinishedTurn    = "FORK_TURN_NOT_FINISHED"
+	CodeAgentUnsupported  = "FORK_AGENT_UNSUPPORTED"
+	CodeNativeMissing     = "FORK_NATIVE_SESSION_MISSING"
+	CodeTurnFilesMissing  = "FORK_TURN_FILES_MISSING"
+	CodeOlderTurn         = "FORK_OLDER_TURN_UNSUPPORTED"
+	CodeTaskAgentReadOnly = "FORK_TASK_AGENT_READ_ONLY"
 )
 
 var refusalMessages = map[string]string{
-	CodeOrchestrator:     "Orchestrators can't be forked.",
-	CodeWorkspaceProject: "Forking isn't available for multi-repo projects.",
-	CodeNotGit:           "Forking needs a git repository.",
-	CodeSourceTerminated: "Restore this session to fork it.",
-	CodeSourceBusy:       "Wait for the agent to go idle to fork this session.",
-	CodeSourcePreparing:  "Wait for this session to finish setting up.",
-	CodeNoFinishedTurn:   "This session has no finished turn to fork yet.",
-	CodeAgentUnsupported: "This agent can't be forked.",
-	CodeNativeMissing:    "This agent no longer has this conversation, so it can't be forked.",
-	CodeTurnFilesMissing: "The files from this turn weren't saved, so it can't be forked.",
-	CodeOlderTurn:        "This agent can fork only from its latest turn.",
+	CodeOrchestrator:      "Orchestrators can't be forked.",
+	CodeWorkspaceProject:  "Forking isn't available for multi-repo projects.",
+	CodeNotGit:            "Forking needs a git repository.",
+	CodeSourceTerminated:  "Restore this session to fork it.",
+	CodeSourceBusy:        "Wait for the agent to go idle to fork this session.",
+	CodeSourcePreparing:   "Wait for this session to finish setting up.",
+	CodeNoFinishedTurn:    "This session has no finished turn to fork yet.",
+	CodeAgentUnsupported:  "This agent can't be forked.",
+	CodeNativeMissing:     "This agent no longer has this conversation, so it can't be forked.",
+	CodeTurnFilesMissing:  "The files from this turn weren't saved, so it can't be forked.",
+	CodeOlderTurn:         "This agent can fork only from its latest turn.",
+	CodeTaskAgentReadOnly: "Unlock or restore this agent and its task before forking it.",
 }
 
 // ErrDisabled means session forks are turned off for this service.
@@ -344,6 +346,7 @@ func (s *Service) ForkTurn(ctx context.Context, sourceID domain.SessionID, clien
 	defer release()
 	cfg := ports.SpawnConfig{
 		ProjectID:       plan.source.ProjectID,
+		TaskParentID:    plan.source.TaskParentID,
 		ClientRequestID: clientRequestID,
 		// Spawn replays a request id only with the same hash; a retry forks
 		// the same source.
@@ -487,7 +490,16 @@ func (s *Service) plan(ctx context.Context, sourceID domain.SessionID, turnID st
 	if rec.IsTerminated {
 		return forkPlan{}, refuse(CodeSourceTerminated)
 	}
-	if rec.ProjectID != "" {
+	if rec.TaskParentID != "" {
+		parent, found, err := s.deps.Sessions.GetSession(ctx, rec.TaskParentID)
+		if err != nil {
+			return forkPlan{}, err
+		}
+		if rec.ExecutionBlocked() || !found || parent.IsTerminated {
+			return forkPlan{}, refuse(CodeTaskAgentReadOnly)
+		}
+	}
+	if rec.ProjectID != "" && rec.TaskParentID == "" {
 		project, found, err := s.deps.Projects.GetProject(ctx, string(rec.ProjectID))
 		if err != nil {
 			return forkPlan{}, err
@@ -505,6 +517,12 @@ func (s *Service) plan(ctx context.Context, sourceID domain.SessionID, turnID st
 	if rec.Activity.State == domain.ActivityActive {
 		return forkPlan{}, refuse(CodeSourceBusy)
 	}
+	requestedTurn := turnID
+	if rec.TaskParentID != "" {
+		// A sibling shares the live checkout, rather than restoring files from
+		// an older turn into a directory other agents are using.
+		turnID = ""
+	}
 	agent, err := s.deps.Sources.ForkSource(ctx, rec, turnID)
 	if err != nil {
 		return forkPlan{}, err
@@ -514,6 +532,12 @@ func (s *Service) plan(ctx context.Context, sourceID domain.SessionID, turnID st
 	}
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat && agent.LatestTurnID == "" {
 		return forkPlan{}, refuse(CodeNoFinishedTurn)
+	}
+	if rec.TaskParentID != "" {
+		if requestedTurn != "" && requestedTurn != agent.LatestTurnID {
+			return forkPlan{}, refuse(CodeOlderTurn)
+		}
+		agent.AnyTurn = false
 	}
 	plan := forkPlan{source: rec, agent: agent, title: Title(rec), root: rec.ID}
 	if lineage, found, err := s.deps.Lineage.GetSessionFork(ctx, rec.ID); err != nil {
@@ -528,6 +552,15 @@ func (s *Service) plan(ctx context.Context, sourceID domain.SessionID, turnID st
 	plan.number = nextFreeNumber(plan.number, s.numbers[plan.root])
 	s.numbersMu.Unlock()
 	plan.name = ForkDisplayName(plan.number, RootTitle(plan.title))
+	if rec.TaskParentID != "" {
+		if capture && agent.Freeze != nil {
+			agent.Freeze(ctx)
+			if err := s.requireUnchanged(ctx, rec); err != nil {
+				return forkPlan{}, err
+			}
+		}
+		return plan, nil
+	}
 	if !capture {
 		if _, err := s.deps.Seeds.Capture(ctx, rec.Metadata.WorkspacePath, ""); errors.Is(err, ErrNotRepository) {
 			return forkPlan{}, refuse(CodeNotGit)

@@ -419,6 +419,13 @@ func (m *Manager) forkBoundaryPrompt(ctx context.Context, id domain.SessionID) s
 	if origin.sourceID == "" {
 		return ""
 	}
+	if rec, found, err := m.store.GetSession(ctx, id); err == nil && found && rec.TaskParentID != "" {
+		return fmt.Sprintf(`## Session Fork
+
+This agent is a fork of session %s in task %s. It has its own conversation and artifact folder, and shares the task's current checkout and branch with the lead and other agents. Files are live shared task files, not a snapshot. Never create, reset, restore, remove or clean up a checkout or branch merely because this conversation was forked.
+
+Copied plans and instructions are background. Continue only what the user asks in this tab. This agent is not the task lead or its automatic reviewer.`, origin.sourceID, rec.TaskParentID)
+	}
 	title := ""
 	if origin.title != "" {
 		title = fmt.Sprintf(" (%q)", origin.title)
@@ -519,6 +526,9 @@ func (m *Manager) SetForkRetrier(retry ForkRetrier) { m.forkRetry = retry }
 // and its original is a live session that still holds them. Cleanup then
 // removes the worktree like any clean one. It reports whether it discarded.
 func (m *Manager) dropInheritedForkChanges(ctx context.Context, rec domain.SessionRecord, ws ports.WorkspaceInfo) bool {
+	if rec.TaskParentID != "" {
+		return false
+	}
 	lineage, ok := m.store.(forkLineageReader)
 	if !ok || ws.Path == "" {
 		return false
@@ -548,6 +558,9 @@ func (m *Manager) dropInheritedForkChanges(ctx context.Context, rec domain.Sessi
 // the fork's starting-files ref until it is deleted.
 func (m *Manager) restoreForkStartingFiles(ctx context.Context, id domain.SessionID, worktree string) {
 	if worktree == "" || !m.isSessionFork(ctx, id) {
+		return
+	}
+	if rec, found, err := m.store.GetSession(ctx, id); err != nil || (found && rec.TaskParentID != "") {
 		return
 	}
 	if _, err := m.forkSeeds.RestoreBase(ctx, worktree, forkseed.BaseRef(string(id))); err != nil {

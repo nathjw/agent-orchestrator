@@ -238,3 +238,25 @@ func (m *Manager) reconcileTaskAgentStops(ctx context.Context, recs []domain.Ses
 		}
 	}
 }
+
+// taskAgentCoordinationPrompt makes the existing daemon CLI discoverable without
+// injecting other agents' transcripts or starting a reactive coordination loop.
+func taskAgentCoordinationPrompt(kind domain.SessionKind, id domain.SessionID) string {
+	target := "TASK_ID"
+	if kind == domain.KindWorker {
+		target = string(id)
+	}
+	return fmt.Sprintf(`## Additional task agents
+
+A task can have independent named agent tabs sharing its checkout and branch. When asked to coordinate, inspect or create them with the daemon CLI. The main task remains the context bearer; extra agents receive only the instructions supplied to them. They do not replace the task's automatic reviewer.
+
+- List agents and their lock/archive states: ao task-agent list %s
+- Create one: ao task-agent create %s --name 'Cross check' --prompt 'Review the cancellation path; report findings here'
+- Select a harness/model/effort/permissions/interface using the create command's --agent, --model, --effort, --permissions and --mode flags. Omitted choices use project defaults. Use ao task-agent create --help for details.
+- Read Chat history: ao session get AGENT_ID --transcript 50 --json
+- Read retained Terminal output: ao task-agent terminal-history AGENT_ID
+- Give instructions or ask a follow-up: ao send --session AGENT_ID --message 'Check this specific issue'
+- Stop and retain history: ao task-agent lock AGENT_ID or ao task-agent archive AGENT_ID
+
+An orchestrator supplies the target task's session ID in place of TASK_ID. Respect locks and archives; do not unlock, restore or resume an agent just to bypass its state. Shared files can change concurrently, so assign clear scopes. Do not automatically poll, message or react to extra agents; coordinate when requested.`, target, target)
+}
