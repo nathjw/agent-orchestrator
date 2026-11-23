@@ -797,7 +797,7 @@ try {
     await page.getByRole("button",{name:"Unlock",exact:true}).click();
     await expect(page.getByRole("button",{name:"Resume agent",exact:true}).first()).toBeVisible();
     assert.equal(agentResumes(),resumesBefore);
-    await page.getByRole("button",{name:"Archive",exact:true}).click();
+    await page.getByTestId("task-agent-surface").getByRole("button",{name:"Archive",exact:true}).click();
     await page.getByRole("button",{name:"Archived (1)",exact:true}).click();
     await page.getByRole("tab",{name:/Cross check.*archived/}).click();
     await page.getByRole("button",{name:"Restore",exact:true}).click();
