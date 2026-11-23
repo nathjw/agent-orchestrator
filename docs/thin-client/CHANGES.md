@@ -878,3 +878,26 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   launch. A deliberately failing npm step stopped the installer with exit 1. The
   ASB bundle mode fix was checked with stubbed asb/ssh/go. No real Windows ASB
   build or deploy has run.
+
+## Fresh ASB guests seeded from an upstream release runtime
+
+- Implementing commit: `525a6dc155` (`feat: seed fresh ASB guests from an upstream release runtime`).
+- A sandbox with no Orchestrator install could not be deployed. The harness
+  installs only a complete bundle, while the builder copied ACP/tmux from an
+  existing install. `--runtime-release TAG` seeds them from the official
+  `Untrivial-ai/agent-orchestrator` `linux-x64.deb` after verifying GitHub's
+  published SHA-256. It keeps only `resources/acp-runtime` and `resources/tmux`,
+  caches them under `~/.ao/fork-builds/runtimes`, and keeps the runtime-input
+  diff check against the tag. `v0.15.3` matches current main.
+- Runtime entries are copied from archive to archive under the tarfile `data`
+  filter instead of being extracted. Symlinks and modes survive on every host
+  OS. This replaces the Windows symlink refusal and mode table from `c2c97c9e9`.
+  Python 3.12+ is now checked explicitly. `install-thin-client.sh` pins npm
+  `os`/`cpu` like the PowerShell installer.
+- Validation (Windows): the real v0.15.3 deb downloaded and verified, then the
+  cache was reused. A stubbed fresh-guest build produced 6,797 unique entries,
+  kept its three `.bin` symlinks, and left node, tmux and the daemon
+  executable. Its metadata records the v0.15.3 runtime commit and signature.
+  The existing-install path was rechecked, including a symlinked runtime. Not
+  yet run: the Linux `dpkg-deb`/`zstd` unpack paths, the updated
+  `install-thin-client.sh`, and a live deploy.
