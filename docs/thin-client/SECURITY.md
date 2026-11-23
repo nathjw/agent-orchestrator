@@ -83,6 +83,12 @@ by the thin client's project/task/orchestrator preparation; preparation fails
 when no runnable model remains. Existing sessions keep their saved identity.
 
 General-session defaults use the same host-scoped, nonsecret renderer storage.
+Named General agent presets are an exception to desktop-owned templates: the
+authenticated daemon settings API stores their global list, and project config
+stores optional overrides. They contain only names and launch tuning. CLI lookup
+reads those same boundaries, and named spawning posts concrete settings through
+the existing session/work-request routes. No setting starts an agent, changes a
+running session, approves a request or adds desktop filesystem/process authority.
 Starter prompts are plain label/text preferences across this desktop's hosts;
 choosing one fills the composer and does not send or execute it. Project archive
 uses the existing authenticated remote DELETE boundary, explicit confirmation

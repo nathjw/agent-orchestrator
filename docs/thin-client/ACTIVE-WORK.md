@@ -2,9 +2,9 @@
 
 Goal accepted 2026-11-24. Design: [GENERAL-AGENTS.md](GENERAL-AGENTS.md).
 
-- [ ] Durable daemon global presets and project inheritance/overrides.
-- [ ] CLI lookup and named spawning with existing notification choices.
-- [ ] Global/project editors reusing existing tuning controls.
+- [x] Durable daemon global presets and project inheritance/overrides.
+- [x] CLI lookup and named spawning with existing notification choices.
+- [x] Global/project editors reusing existing tuning controls.
 - [ ] Concise agent instructions, affected checks and real verification.
 - [ ] Commit/push, merge ledger, thin package and safe daemon delivery.
 

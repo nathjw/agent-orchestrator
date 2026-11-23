@@ -36,6 +36,7 @@ const sentinel = createServer((_req, res) => {
 	res.end("unexpected");
 });
 await new Promise((r) => sentinel.listen(0, "127.0.0.1", r));
+let generalAgents = [{ name: "Cross check", harness: "codex", agentConfig: { model: "fixture-model", effort: "low", permissions: "auto" } }];
 let defaultInterface = "chat";
 let projectArchived = false;
 const taskAgents = [];
@@ -188,6 +189,10 @@ const server = createServer(async (req, res) => {
 			source: "fixture",
 			stale: false,
 		});
+	if (path === "/api/v1/settings/general-agents" && req.method === "PUT") {
+		generalAgents = (await readBody(req)).generalAgents;
+		return send({ generalAgents, defaultSessionMode: defaultInterface });
+	}
 	if (path === "/api/v1/settings/session-interface" && req.method === "PATCH") {
 		defaultInterface = (await readBody(req)).defaultSessionMode;
 		return send({ defaultSessionMode: defaultInterface });
@@ -311,6 +316,7 @@ const server = createServer(async (req, res) => {
 	if (path.endsWith("/conversation/messages")) return send({ state: "accepted", turnId: "smoke-turn" }, 202);
 	if (path === "/api/v1/settings")
 		return send({
+			generalAgents,
 			defaultSessionMode: defaultInterface,
 			chatHarnesses: ["codex"],
 			localEnabled: true,
@@ -513,6 +519,16 @@ try {
 	await page.getByRole("menuitem", { name: "Bypass permissions", exact: true }).click();
 	await expect.poll(() => projectConfig.orchestrator.agentConfig.permissions).toBe("bypass-permissions");
 
+	await expect(settingsDialog.getByText("Using global defaults", { exact: true })).toBeVisible();
+	await settingsDialog.getByRole("button", { name: "Customize for project", exact: true }).click();
+	await settingsDialog.getByLabel("General agent 1 name", { exact: true }).fill("Project cross check");
+	await expect.poll(() => projectConfig.generalAgents?.[0]?.name).toBe("Project cross check");
+	assert.equal(generalAgents[0].name, "Cross check");
+	await page.screenshot({ path: join(evidence, "general-agent-project.png") });
+	await settingsDialog.getByRole("button", { name: "Remove General agent 1", exact: true }).click();
+	await expect.poll(() => projectConfig.generalAgents).toEqual([]);
+	await settingsDialog.getByRole("button", { name: "Use global defaults", exact: true }).click();
+	await expect.poll(() => projectConfig.generalAgents).toBeUndefined();
 	await page.screenshot({ path: join(evidence, "project-agent-settings.png") });
 	await settingsDialog.getByRole("button", { name: "Close settings", exact: true }).click();
 	await page.getByRole("button", { name: "Project defaults", exact: true }).click();
@@ -522,6 +538,21 @@ try {
 	await page.getByRole("button", { name: /Orchestrator.*Effort/i }).click();
 	await page.getByRole("menuitemradio", { name: "High", exact: true }).click();
 	await expect(page.locator('[role="menu"]')).toHaveCount(0);
+	await page.getByRole("button", { name: "+ General agent", exact: true }).click();
+	const generalRow = page.getByRole("group", { name: "General agent 2", exact: true });
+	await generalRow.getByLabel("General agent 2 name", { exact: true }).fill("Local review");
+	await generalRow.getByRole("button", { name: "General agent 2 harness", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Codex", exact: true }).click();
+	await generalRow.getByRole("button", { name: "Worker model", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Fixture alternate", exact: true }).click();
+	await expect.poll(() => generalAgents[1]?.agentConfig?.model).toBe("fixture-alternate");
+	await generalRow.getByRole("button", { name: /Worker.*Effort/i }).click();
+	await page.getByRole("menuitemradio", { name: "High", exact: true }).click();
+	await expect.poll(() => generalAgents[1]?.agentConfig?.effort).toBe("high");
+	await generalRow.getByRole("button", { name: "Worker agent approval", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Bypass permissions", exact: true }).click();
+	await expect.poll(() => generalAgents[1]?.agentConfig?.permissions).toBe("bypass-permissions");
+	await page.screenshot({ path: join(evidence, "general-agent-defaults.png") });
 	await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
 	await expect
 		.poll(() =>

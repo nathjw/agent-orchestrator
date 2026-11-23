@@ -111,7 +111,7 @@ func findAgentPreset(list agentPresetList, name string) (agentPreset, error) {
 			return preset, nil
 		}
 	}
-	return agentPreset{}, usageError{fmt.Errorf("General agent preset %q was not found (%s settings); run ao agent-preset list", name, list.Source)}
+	return agentPreset{}, usageError{fmt.Errorf("general agent preset %q was not found (%s settings); run ao agent-preset list", name, list.Source)}
 }
 
 func validatePresetFlags(cmd *cobra.Command, preset string, flags ...string) error {

@@ -6,6 +6,8 @@ import { SettingsRow } from "../../renderer/components/settings/SettingsRow";
 import { useAgentReadinessQuery, loadProjectAgentDefaults } from "../../renderer/hooks/useAgentReadinessQuery";
 import { useSettings, useUpdateSessionInterface } from "../../renderer/hooks/useSettings";
 import { emptyProjectDefaults, readProjectDefaults, saveProjectDefaults } from "./project-defaults";
+import { clientForHost } from "../../renderer/lib/host-clients";
+import { apiErrorException } from "../../renderer/lib/api-error-exception";
 
 export function ProjectDefaults({
 	hostId,
@@ -44,9 +46,10 @@ export function ProjectDefaults({
 			<div>
 				<h1 className="text-xl font-semibold">Project defaults</h1>
 				<p className="mt-2 text-sm text-muted-foreground">
-					Used for new projects on {hostLabel} created from this desktop. Existing projects keep their agent settings.
+					Role defaults are used for new projects on {hostLabel} created from this desktop. Existing projects keep their worker, orchestrator and reviewer settings.
 				</p>
 				<p className="mt-2 text-xs text-muted-foreground">Effort options depend on the selected harness and model.</p>
+				<p className="mt-2 text-sm text-muted-foreground">General agents are saved on {hostLabel}, available to every client and the ao CLI. Projects inherit them until customized.</p>
 			</div>
 			<SettingsRow
 				label="Default session interface"
@@ -68,9 +71,10 @@ export function ProjectDefaults({
 					{updateInterface.error}
 				</p>
 			)}
-			{defaults.data ? (
+			{defaults.data && settings ? (
 				<ProjectSettingsEditor
-					initialValues={defaults.data}
+					initialValues={{ ...defaults.data, generalAgents: settings.generalAgents }}
+					generalAgentPresets={settings.generalAgents !== undefined ? { scope: "global" } : undefined}
 					onSaveState={onSaveState}
 					section="agents"
 					disabled={!connected}
@@ -87,8 +91,14 @@ export function ProjectDefaults({
 					modelHostId={hostId}
 					renderAgent={(props) => <LocalAgentPicker {...props} projectId="" hostId={hostId} agentsQuery={agents} />}
 					save={async (values) => {
-						saveProjectDefaults(hostId, values);
-						queryClient.setQueryData(key, values);
+						if (values.generalAgents !== undefined && JSON.stringify(values.generalAgents) !== JSON.stringify(settings.generalAgents)) {
+							const { error } = await clientForHost(hostId).PUT("/api/v1/settings/general-agents", { body: { generalAgents: values.generalAgents } });
+							if (error) throw apiErrorException(error);
+							await queryClient.invalidateQueries({ queryKey: ["settings", hostId] });
+						}
+						const { generalAgents: _generalAgents, ...roleDefaults } = values;
+						saveProjectDefaults(hostId, roleDefaults);
+						queryClient.setQueryData(key, roleDefaults);
 						return { values };
 					}}
 				/>

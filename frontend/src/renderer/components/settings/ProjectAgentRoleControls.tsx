@@ -38,6 +38,7 @@ export function AgentModelField({
 	independentMode = false,
 	cloudOrgId,
 	warningClassName,
+	keepDefaultSelection = false,
 }: {
 	role: "worker" | "orchestrator" | "reviewer";
 	variant?: "settings" | "task";
@@ -61,6 +62,8 @@ export function AgentModelField({
 	independentMode?: boolean;
 	/** Where the warning sits in the caller's layout (a row gives it its own line). */
 	warningClassName?: string;
+	/** Named presets keep an explicit native mode instead of inheriting a role. */
+	keepDefaultSelection?: boolean;
 	/**
 	 * A Cloud project's organization: the field then lists Cloud's models for
 	 * the account (the ones its sessions run), and this computer's only where
@@ -144,7 +147,7 @@ export function AgentModelField({
 		const defaultListed = options.some((option) => option.value === defaultMode);
 		const shownMode = selectedMode || (defaultListed ? defaultMode : "") || "";
 		const selectMode = (value: string) => {
-			onModeChange(value === defaultMode ? "" : value);
+			onModeChange(!keepDefaultSelection && value === defaultMode ? "" : value);
 			onModelChange("");
 		};
 		// The agent picks its own model for each mode, so its modes are the row's
@@ -175,7 +178,7 @@ export function AgentModelField({
 							triggerClassName="w-fit"
 							disabled={options.length === 0 && !(selectedMode && !defaultMode)}
 							onChange={(value) => {
-								onModeChange(value === defaultMode ? "" : value);
+								onModeChange(!keepDefaultSelection && value === defaultMode ? "" : value);
 								onModelChange("");
 							}}
 						/>

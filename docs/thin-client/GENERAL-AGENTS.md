@@ -13,6 +13,9 @@ add named reusable General agents with harness, model, effort and approvals.
 - Names are unique without case sensitivity, bounded plain text. Presets are
   settings, not sessions, workflows or automatic reviewers. No agents start
   when settings change.
+- A preset requires an explicit model (or native harness mode) and approval
+  policy so it cannot silently inherit another role's model/permissions. Empty
+  effort explicitly selects the model/provider default rather than worker effort.
 - `ao agent-preset list/get` discovers effective settings, using the explicit
   project or invoking agent's project; `--global` inspects host defaults.
 - `ao spawn --preset NAME` and `ao task-agent create ... --preset NAME` resolve

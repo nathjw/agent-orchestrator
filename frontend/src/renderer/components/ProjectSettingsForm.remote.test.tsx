@@ -176,3 +176,26 @@ it("keeps an unsaved remote draft through disconnect and saves after reconnect",
 	expect(screen.getByRole("textbox", { name: "Project name" })).toHaveValue("Draft Beta");
 	await waitFor(() => expect(mocks.put).toHaveBeenCalledWith("box-b", "/api/v1/projects/{id}", expect.objectContaining({ body: expect.objectContaining({ displayName: "Draft Beta" }) })));
 });
+
+it("persists General agents on the selected host and distinguishes an empty override from inheritance", async () => {
+	connect("box-a");
+	const previous = mocks.get.getMockImplementation()!;
+	const generalAgents = [{ name: "Deepseek", harness: "codex", agentConfig: { model: "gpt-5", effort: "high", permissions: "auto" } }];
+	mocks.get.mockImplementation(async (hostId: string, path: string, options?: unknown) => path === "/api/v1/settings"
+		? { data: { defaultSessionMode: "chat", generalAgents } }
+		: previous(hostId, path, options));
+	renderForm("box-a", "agents");
+	await screen.findByText("Using global defaults");
+	await userEvent.click(screen.getByRole("button", { name: "Customize for project" }));
+	fireEvent.change(screen.getByLabelText("General agent 1 name"), { target: { value: "Project review" } });
+	await waitFor(() => expect(mocks.put).toHaveBeenLastCalledWith("box-a", "/api/v1/projects/{id}", expect.objectContaining({ body: expect.objectContaining({ config: expect.objectContaining({ generalAgents: [expect.objectContaining({ name: "Project review" })] }) }) })));
+	expect(generalAgents[0].name).toBe("Deepseek");
+	await userEvent.click(screen.getByRole("button", { name: "Remove General agent 1" }));
+	await waitFor(() => expect(mocks.put).toHaveBeenLastCalledWith("box-a", "/api/v1/projects/{id}", expect.objectContaining({ body: expect.objectContaining({ config: expect.objectContaining({ generalAgents: [] }) }) })));
+	await userEvent.click(screen.getByRole("button", { name: "Use global defaults" }));
+	await waitFor(() => {
+		const options = mocks.put.mock.calls.at(-1)?.[2];
+		expect(options?.body.config.generalAgents).toBeUndefined();
+	});
+	expect(mocks.localPut).not.toHaveBeenCalled();
+});

@@ -1,0 +1,63 @@
+import { useState } from "react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { GeneralAgentPresetsEditor, generalAgentPresetsError, type AgentPreset } from "./GeneralAgentPresetsEditor";
+
+vi.mock("../hooks/useAgentReadinessQuery", () => ({ useAgentReadinessQuery: () => ({ data: { agents: [] }, isFetching: false }) }));
+vi.mock("./CreateProjectAgentSheet", () => ({ RequiredAgentField: ({ value, label, onChange }: { value: string; label: string; onChange: (v: string) => void }) => <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}><option value="">Choose</option><option value="opencode-v2">OpenCode 2</option><option value="claude-code">Claude Code</option></select> }));
+vi.mock("./settings/ProjectAgentRoleControls", () => ({ AgentModelField: ({ model, onModelChange, onModeChange, onEffortChange }: { model: string; onModelChange: (v: string) => void; onModeChange: (v: string) => void; onEffortChange: (v: string) => void }) => <><button type="button" onClick={() => { onModelChange("local/deepseek"); onModeChange(""); }}>Select model {model}</button><button type="button" onClick={() => onEffortChange("max")}>Max effort</button></> }));
+vi.mock("./settings/ProjectRolePermissions", () => ({ ProjectRolePermissions: ({ value, onChange }: { value: string; onChange: (v: string) => void }) => <select aria-label="General approval" value={value} onChange={(e) => onChange(e.target.value)}><option value="auto">Auto</option><option value="bypass-permissions">Bypass</option></select> }));
+
+const inherited: AgentPreset[] = [{ name: "Deepseek", harness: "opencode-v2", agentConfig: { model: "local/deepseek", effort: "high", permissions: "auto" } }];
+
+function setup(scope: "global" | "project", initial: AgentPreset[] | undefined) {
+	const validity = vi.fn();
+	function Host() {
+		const [value, setValue] = useState(initial);
+		return <><GeneralAgentPresetsEditor value={value} inherited={inherited} scope={scope} hostId="box-a" onChange={setValue} onValidityChange={validity} /><output aria-label="Saved presets">{JSON.stringify(value) ?? "inherit"}</output></>;
+	}
+	render(<Host />);
+	return { validity, saved: () => screen.getByLabelText("Saved presets").textContent! };
+}
+
+describe("General agent presets", () => {
+	it("inherits until customization, supports an empty override, and returns to global defaults", async () => {
+		const { saved } = setup("project", undefined);
+		expect(screen.getByText("Using global defaults")).toBeInTheDocument();
+		expect(screen.queryByLabelText("General agent 1 name")).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Customize for project" }));
+		fireEvent.change(screen.getByLabelText("General agent 1 name"), { target: { value: "Project review" } });
+		expect(inherited[0].name).toBe("Deepseek");
+		expect(saved()).toContain("Project review");
+		await userEvent.click(screen.getByRole("button", { name: "Remove General agent 1" }));
+		expect(saved()).toBe("[]");
+		expect(screen.getByText("Customized for this project")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Use global defaults" }));
+		expect(saved()).toBe("inherit");
+		expect(screen.getByText("Deepseek")).toBeInTheDocument();
+	});
+
+	it("retains model and effort across batched picker callbacks, saves approvals, and resets tuning on harness change", async () => {
+		const { saved, validity } = setup("global", []);
+		await userEvent.click(screen.getByRole("button", { name: "+ General agent" }));
+		await waitFor(() => expect(validity).toHaveBeenLastCalledWith(false));
+		const row = within(screen.getByRole("group", { name: "General agent 1" }));
+		fireEvent.change(row.getByLabelText("General agent 1 name"), { target: { value: "Cross check" } });
+		await userEvent.selectOptions(row.getByLabelText("General agent 1 harness"), "opencode-v2");
+		await userEvent.click(row.getByRole("button", { name: /Select model/ }));
+		await userEvent.click(row.getByRole("button", { name: "Max effort" }));
+		await userEvent.selectOptions(row.getByLabelText("General approval"), "bypass-permissions");
+		expect(JSON.parse(saved())[0]).toMatchObject({ name: "Cross check", harness: "opencode-v2", agentConfig: { model: "local/deepseek", effort: "max", permissions: "bypass-permissions" } });
+		await waitFor(() => expect(validity).toHaveBeenLastCalledWith(true));
+		await userEvent.selectOptions(row.getByLabelText("General agent 1 harness"), "claude-code");
+		expect(JSON.parse(saved())[0].agentConfig).toEqual({ permissions: "bypass-permissions" });
+		await waitFor(() => expect(validity).toHaveBeenLastCalledWith(false));
+	});
+
+	it("rejects ambiguous names and incomplete presets", () => {
+		expect(generalAgentPresetsError([inherited[0], { ...inherited[0], name: "deepseek" }])).toMatch(/unique/);
+		expect(generalAgentPresetsError([{ ...inherited[0], agentConfig: { permissions: "auto" } }])).toMatch(/model/);
+		expect(generalAgentPresetsError([{ ...inherited[0], name: "\n" }])).toMatch(/name/);
+	});
+});

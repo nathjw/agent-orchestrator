@@ -202,6 +202,16 @@ template: the upstream daemon exposes no project-template preference API.
 Selecting a different harness during creation does not inherit another harness's
 saved model/effort tuning.
 
+The **General agents** list on that page is daemon-owned instead: add named
+presets such as Deepseek and Claude with explicit harness, model, effort and
+approvals. Projects inherit the host's list until **Customize for project** is
+selected in project Agents settings. **Use global defaults** removes the project
+override; removing every entry from a customized list deliberately leaves it
+empty. Existing running agents and the automatic reviewer flow stay unchanged.
+`ao agent-preset list/get` discovers effective settings; `ao spawn --preset NAME`
+and `ao task-agent create TASK_ID --preset NAME` apply them with the normal
+explicit notification choice. See [the design and CLI contract](GENERAL-AGENTS.md).
+
 The default session interface on that page is an upstream, host-owned setting.
 New tasks and general sessions open the upstream start page for either default.
 Its **Start in → Chat UI / Terminal UI** picker overrides the interface for this

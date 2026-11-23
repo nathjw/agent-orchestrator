@@ -25,9 +25,15 @@ func TestWorkNotificationPolicyValidatedBeforeDaemonIO(t *testing.T) {
 		}
 	}
 	if localprofile.Enabled {
-		_, _, err := executeCLI(t, Deps{}, "send", "--session", "worker-one", "--message", "review")
-		if ExitCode(err) != 2 || !strings.Contains(err.Error(), "--notify") {
-			t.Fatal(err)
+		for _, args := range [][]string{
+			{"send", "--session", "worker-one", "--message", "review"},
+			{"spawn", "--name", "review", "--preset", "Deepseek", "--prompt", "Review"},
+			{"task-agent", "create", "task-one", "--name", "review", "--preset", "Claude", "--prompt", "Review"},
+		} {
+			_, _, err := executeCLI(t, Deps{}, args...)
+			if ExitCode(err) != 2 || !strings.Contains(err.Error(), "--notify") {
+				t.Fatalf("%v: %v", args, err)
+			}
 		}
 	}
 }
