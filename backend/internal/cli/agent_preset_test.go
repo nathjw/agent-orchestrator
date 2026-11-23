@@ -23,6 +23,7 @@ func TestAgentPresetLookupAndSpawnScopes(t *testing.T) {
 		{"override", `,"generalAgents":[` + presetFixture + `]`, "project", []string{"agent-preset", "list", "--project", "actual"}, false, false},
 		{"empty override", `,"generalAgents":[]`, "project", []string{"agent-preset", "list", "--project", "actual"}, false, false},
 		{"task parent project", `,"generalAgents":[` + presetFixture + `]`, "", []string{"task-agent", "create", "parent", "--name", "Cross check", "--preset", "deepseek", "--mode", "tui", "--notify", "none"}, true, false},
+		{"standalone uses global", "", "", []string{"spawn", "--standalone", "--name", "Global review", "--preset", "Deepseek", "--notify", "none", "--skip-agent-check"}, true, false},
 		{"worker", `,"generalAgents":[` + presetFixture + `]`, "", []string{"spawn", "--project", "actual", "--name", "Review", "--preset", "Deepseek", "--notify", "none", "--skip-agent-check"}, true, false},
 		{"tracked task", `,"generalAgents":[` + presetFixture + `]`, "", []string{"task-agent", "create", "parent", "--name", "Cross check", "--preset", "Deepseek", "--prompt", "Review races", "--notify", "on-completion", "--request-id", "preset-request"}, true, true},
 	} {

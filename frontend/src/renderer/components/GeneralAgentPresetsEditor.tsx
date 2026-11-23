@@ -66,7 +66,7 @@ export function GeneralAgentPresetsEditor({ value, inherited = [], scope, hostId
 					<RequiredAgentField id={`general-agent-${index}`} label={`General agent ${index + 1} harness`} placeholder="Select harness" variant="settings-control" value={preset.harness} hostId={hostId} agents={agents.data?.agents.filter(isLaunchableAgent)} disabled={agents.isFetching && !agents.data} onChange={(harness) => patch(index, { harness, agentConfig: { permissions: preset.agentConfig.permissions || "auto" } })} />
 				</ProjectSettingsRow>
 				<ProjectSettingsRow label="Model and effort" className="flex-wrap gap-2"><div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
-					<AgentModelField role="worker" agentId={preset.harness} projectId="" hostId={hostId} model={preset.agentConfig.model ?? ""} mode={preset.agentConfig.mode ?? ""} effort={preset.agentConfig.effort ?? ""} keepDefaultSelection
+					<AgentModelField role="worker" roleLabel={`General agent ${index + 1}`} agentId={preset.harness} projectId="" hostId={hostId} model={preset.agentConfig.model ?? ""} mode={preset.agentConfig.mode ?? ""} effort={preset.agentConfig.effort ?? ""} keepDefaultSelection
 						onModelChange={(model) => patchConfig(index, { model })}
 						onModeChange={(mode) => patchConfig(index, { mode })}
 						onEffortChange={(effort) => patchConfig(index, { effort })}
@@ -75,7 +75,7 @@ export function GeneralAgentPresetsEditor({ value, inherited = [], scope, hostId
 							const next = new Map(current); if (rowValid) next.delete(index); else next.set(index, preset); return next;
 						})} />
 				</div></ProjectSettingsRow>
-				<ProjectSettingsRow label="Approval"><ProjectRolePermissions role="worker" agent={preset.harness} value={preset.agentConfig.permissions ?? "auto"} onChange={(permissions) => patchConfig(index, { permissions })} /></ProjectSettingsRow>
+				<ProjectSettingsRow label="Approval"><ProjectRolePermissions role="worker" label={`General agent ${index + 1} approval`} agent={preset.harness} value={preset.agentConfig.permissions ?? "auto"} onChange={(permissions) => patchConfig(index, { permissions })} /></ProjectSettingsRow>
 				<div className="flex justify-end px-3 pb-2"><Button type="button" size="sm" variant="quiet" aria-label={`Remove General agent ${index + 1}`} onClick={() => onChange(presets.filter((_, i) => i !== index))}>Remove</Button></div>
 			</div>)}
 			{presets.length === 0 && <p className="px-(--settings-row-inset) text-sm text-settings-muted">No General agents configured.</p>}

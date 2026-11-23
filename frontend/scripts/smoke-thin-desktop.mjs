@@ -543,13 +543,13 @@ try {
 	await generalRow.getByLabel("General agent 2 name", { exact: true }).fill("Local review");
 	await generalRow.getByRole("button", { name: "General agent 2 harness", exact: true }).click();
 	await page.getByRole("menuitem", { name: "Codex", exact: true }).click();
-	await generalRow.getByRole("button", { name: "Worker model", exact: true }).click();
+	await generalRow.getByRole("button", { name: "General agent 2 model", exact: true }).click();
 	await page.getByRole("menuitem", { name: "Fixture alternate", exact: true }).click();
 	await expect.poll(() => generalAgents[1]?.agentConfig?.model).toBe("fixture-alternate");
-	await generalRow.getByRole("button", { name: /Worker.*Effort/i }).click();
+	await generalRow.getByRole("button", { name: /General agent 2.*Effort/i }).click();
 	await page.getByRole("menuitemradio", { name: "High", exact: true }).click();
 	await expect.poll(() => generalAgents[1]?.agentConfig?.effort).toBe("high");
-	await generalRow.getByRole("button", { name: "Worker agent approval", exact: true }).click();
+	await generalRow.getByRole("button", { name: "General agent 2 approval", exact: true }).click();
 	await page.getByRole("menuitem", { name: "Bypass permissions", exact: true }).click();
 	await expect.poll(() => generalAgents[1]?.agentConfig?.permissions).toBe("bypass-permissions");
 	await page.screenshot({ path: join(evidence, "general-agent-defaults.png") });

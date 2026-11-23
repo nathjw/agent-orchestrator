@@ -39,6 +39,7 @@ export function AgentModelField({
 	cloudOrgId,
 	warningClassName,
 	keepDefaultSelection = false,
+	roleLabel,
 }: {
 	role: "worker" | "orchestrator" | "reviewer";
 	variant?: "settings" | "task";
@@ -64,6 +65,7 @@ export function AgentModelField({
 	warningClassName?: string;
 	/** Named presets keep an explicit native mode instead of inheriting a role. */
 	keepDefaultSelection?: boolean;
+	roleLabel?: string;
 	/**
 	 * A Cloud project's organization: the field then lists Cloud's models for
 	 * the account (the ones its sessions run), and this computer's only where
@@ -110,7 +112,7 @@ export function AgentModelField({
 		}
 	}, [agentId, hostId, projectId, queryClient, revalidationQuery.data]);
 	const isMode = !independentMode && catalog?.selectionMode === "mode";
-	const label = t(`settings.models.${role}${isMode ? "Mode" : "Model"}`);
+	const label = roleLabel ? `${roleLabel} ${isMode ? "mode" : "model"}` : t(`settings.models.${role}${isMode ? "Mode" : "Model"}`);
 	// The account's own Cloud list says a saved model will not run: its tasks
 	// start on the agent's default instead (the control plane sees to it).
 	const cloudUnavailable = cloudListed !== undefined && cloudModelVerdict(cloudListed, model) === "unavailable";
@@ -252,7 +254,7 @@ export function AgentModelField({
 					effortsWithoutModel: supportedEfforts,
 					onEffortChange,
 					onValidityChange,
-					roleLabel: t(`settings.models.${role}Role`),
+					roleLabel: roleLabel ?? t(`settings.models.${role}Role`),
 				}}
 			/>
 			{warning && <FieldWarning className={cn("px-1 text-xs leading-row", warningClassName)} warning={warning} onRetry={cloudGapWarning ? readCloudAgain : undefined} />}
