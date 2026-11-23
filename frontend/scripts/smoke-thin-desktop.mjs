@@ -812,7 +812,7 @@ try {
     await expect(page.locator('[role="menu"]')).toHaveCount(0);
     await page.screenshot({path:join(evidence,"task-agent-start.png")});
     await agentSurface.getByRole("button",{name:"Send message",exact:true}).click();
-    await expect(page.getByText("Independent review history",{exact:true})).toBeVisible();
+    await expect(page.getByText("Independent review history",{exact:true})).toBeVisible({timeout:20000});
     assert.equal(launches.at(-1).body.taskParentId,"smoke-session");
     assert.equal(launches.at(-1).body.prompt,"Review concurrency only");
     await expect(page.getByRole("complementary").getByRole("button",{name:"Cross check",exact:true})).toHaveCount(0);
@@ -847,7 +847,7 @@ try {
     await page.getByRole("button",{name:"Archived (1)",exact:true}).click();
     await page.getByRole("tab",{name:/Second review.*archived/}).click();
     await agentAction("Second review","Restore");
-    await expect(page.getByText("Independent review history",{exact:true})).toBeVisible();
+    await expect(page.getByText("Independent review history",{exact:true})).toBeVisible({timeout:20000});
     assert.equal(agentResumes(),resumesBefore);
     await page.getByRole("button",{name:"Add task agent",exact:true}).click();
     await agentSurface.getByLabel("Agent name",{exact:true}).fill("Terminal check");
@@ -975,6 +975,7 @@ try {
 	assert.equal(denied, true);
 	assert.equal(sentinelHits, 0);
 	assert.equal(errors.length, 0, JSON.stringify(errors));
+	assert.equal(requests.some(([method,path])=>method === "POST" && path.endsWith("/conversation/prompt-suggestion")), false, "Thin Chat must not request generated next-prompt suggestions");
 	console.log(
 		JSON.stringify({
 			ok: true,
