@@ -932,3 +932,34 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   validation. All 56 baseline sessions, eight projects and durable conversation
   history IDs survive. The crashed Terminal processes require native resume
   where still needed; the SSH forward is restored.
+
+## Independent agents beneath a task
+
+- `4842b67b2a` adds named task agents sharing the parent's checkout and branch,
+  with their own harness, model, effort, permissions, starting interface and
+  conversation. They are non-owning workers: no separate board rows, PR claims,
+  checkout creation/removal, inherited transcript or automatic review workflow.
+- The new migration, narrow state writers and existing input/controller
+  boundaries enforce independent archive and reversible lock states. Management
+  publishes a durable input fence before stopping the controller, closing scoped
+  shells and canceling queued Chat work. Incomplete stops remain fenced and pin
+  the checkout. Unlock and Restore never start or replay work.
+- Chat uses existing durable history. Terminal keeps bounded scrollback snapshots
+  before shutdown. Explicit permanent task deletion includes its agent histories;
+  automatic expiry preserves them. Main/reviewer flow remains the default.
+- `6512fdce73` fixes clickable tabs using upstream's original tab component and
+  suppresses the misleading stopped-controller warning in deliberately locked
+  history. `57755834ec` corrects the native smoke's Archive selector.
+- `c67be42633` adds a direct host-scoped lookup for extra-agent links, since the
+  normal sidebar query intentionally excludes them. It also completes the native
+  Git project fixture and waits for menu exit before clicking the next control.
+- [TASK-AGENTS.md](TASK-AGENTS.md) records the accepted scope, lifecycle semantics,
+  API/CLI, snapshot bounds and exact merge seams. This requires the private daemon
+  update as well as the thin desktop; older daemons retain their original tabs.
+- Full affected backend suites, focused private race checks, frontend typecheck,
+  89 thin tests, 737 related renderer tests and 297 ChatWorkspace/task-agent tests
+  pass. The complete native Electron smoke passes with OS sandbox checks and no
+  renderer exceptions. Root and isolated-lab application archives are identical.
+- The private daemon is deployed on ASB after consistent backup and isolated
+  OpenCode/local-DeepSeek and DSH Terminal checks. Existing data, identity and
+  settings are preserved. DAEMON.md and VALIDATION.md record hashes and evidence.

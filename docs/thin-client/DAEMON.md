@@ -507,3 +507,36 @@ The finished lab and its 2 GiB of memory-backed dependencies were removed.
 
 See SESSION-COST.md for pricing/module semantics and VALIDATION.md for exact
 fixture/native checks, unrun paid-model validation and known lint/platform gaps.
+
+## Additional task-agent deployment (2026-11-23)
+
+Daemon source: `4842b67b2ab59f1d490c17601aacb9d5c785b88a`.
+The daemon adds migration `20261123055355726_task_agents.sql`; upgrade the
+private daemon as well as the desktop to use additional task subtabs.
+
+```bash
+./build-asb-daemon.sh --sandbox agent-sandbox --ref 4842b67b2ab59f1d490c17601aacb9d5c785b88a
+./deploy-asb-daemon.sh --sandbox agent-sandbox --bundle "$HOME/.ao/fork-builds/artifacts/4842b67b2ab59f1d490c17601aacb9d5c785b88a-local-linux-x64.tar.gz" --no-tunnel
+```
+
+- Bundle SHA-256:
+  `35de4a250b0d29298970b0de3ccd9925a3a15895c8905a5f2b6ce20825a45eda`.
+- Actual running executable SHA-256:
+  `1c6ff6a2b32efc607373ade064e53c03d6debe624e20ff4135a9cda210a40920`.
+- Consistent pre-migration backup, baseline and post-update verification:
+  `private-update-backups/task-agents-20261123T072917Z` under the ASB AO data dir.
+
+No Chat turns or native sessions reported active work before the update. The
+system service is ready and its actual `/proc/<MainPID>/exe` matches the bundle.
+SQLite quick-check passes. All 57 baseline sessions, eight projects, 363 message
+IDs, 81 turn IDs and 1,351 activity IDs remain; host identity and exact settings
+are unchanged. The existing SSH tunnel was reused. Compatible ACP/tmux runtime
+resources are reused from the previous `5d779f341f` daemon bundle.
+
+Before production update, a separate loopback daemon and disposable repository
+on the same guest exercised OpenCode Chat with the local DeepSeek model, DSH
+Terminal, archive/lock/restore, parent teardown and history across daemon restart.
+See VALIDATION.md and TASK-AGENTS.md. No existing project/session was used as the
+experimental parent. To roll back across this migration, stop the daemon and use
+the consistent database backup together with the previous matching binary;
+never run an older binary against the migrated database as a rollback shortcut.

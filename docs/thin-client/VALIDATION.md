@@ -1126,3 +1126,49 @@ SQLite quick-check passes. No pre-update message, turn or activity IDs are missi
 (361 messages, 80 turns, 1,350 activities). No manual session rewrite or database
 repair occurs. Native Terminal processes running before the VM crash may need
 Resume. DAEMON.md records final archive/executable hashes and backup provenance.
+
+## Independent task agents (2026-11-23)
+
+Backend source: `4842b67b2a`; final desktop application source: `c67be42633`.
+`5d401b7f53` records the accepted design before implementation. The feature and
+its exact merge seams are documented in TASK-AGENTS.md.
+
+- Full affected Go suites pass: Session Manager, SQLite/migrations/store, session
+  and Chat services, HTTP/spec/controllers, daemon, CLI, SCM observer, session
+  input guard and CLI telemetry classification. Focused `ao_local` race checks
+  pass in manager, store, Chat, session service and daemon.
+- Pinned new-code Go lint reports zero issues. The touched-package full lint
+  baseline still contains six unrelated findings in `local_state_unix.go`,
+  `projects_archive.go` and `store/project_archive.go`; no full lint pass is claimed.
+- Complete frontend typecheck passes. The thin suite passes 89 tests, six affected
+  renderer suites pass 737 tests, and the task-agent/ChatWorkspace pair passes
+  297 tests (six task-agent tests overlap the thin suite).
+- API spec drift tests pass and generated frontend types match the documented
+  `openapi-typescript@7.4.4` generator. sqlc artifacts are regenerated.
+- The isolated desktop checkout is `/var/tmp/ao-task-agents-lab`, with independent
+  locked dependencies, its own Electron binary and disposable temporary app data.
+  No user's local AO state or credentials are used by native fixture tests.
+- The complete final native smoke passes using the `c67be42633` application:
+  clickable named tabs, Chat/Terminal creation including empty instructions,
+  lock/unlock without resume, archive/restore without resume, retained Terminal
+  output and deep links back into the parent task. Existing main/reviewer Chat,
+  notifications, appearance, thinking and Terminal checks also pass. Chromium's
+  OS sandbox and blocked unrelated-localhost probe pass; renderer exceptions: 0.
+  Screenshots are under `/tmp/ao-thin-smoke-evidence-XUtfxK` (not committed).
+- Both final packages pass the thin artifact audit: 628 archive entries, 83,706
+  bytes of main-process code, no excluded runtime or SDK modules. The root package
+  used by `run-thin-client.sh` and native-tested lab have identical `app.asar`
+  SHA-256: `125f6582c477c47245bc1321aaa2c0f32b89aefa5196f70ecd794d5fac09a8b9`.
+- A separate real daemon on ASB loopback port 3003 used disposable data under
+  `/home/agent/.ao/task-agents-validation`, with its own tmux socket. OpenCode Chat
+  received a response from the local DeepSeek model. DSH Terminal started with
+  an explicitly selected local model. Both extras shared the parent's exact
+  checkout and branch, and remained absent from the root session list.
+- Live Lock/Unlock/Archive/Restore, explicit rename, locked send and scoped-shell
+  refusal, and parent archive pass. Both history formats survive a full isolated
+  daemon restart without automatically starting the extras. The isolated daemon
+  is shut down afterwards; evidence stays in its disposable directory.
+
+All live inference used the existing local DeepSeek route, with low effort; no
+paid Claude/API session was invoked. No macOS/Windows, complete unfiltered upstream
+frontend suite or remote CI pass is claimed. CI/publishing remains disabled.

@@ -49,8 +49,18 @@ commits and validation/deployment evidence belong below and in CHANGES.md.
 
 ## Implementation ledger
 
-- Plan: recorded before implementation; shared checkout and explicitly reversible
-  locking accepted by the user. Implementation and validation are in progress.
+- `5d401b7f53`: plan recorded before implementation; shared checkout and explicitly
+  reversible locking accepted by the user.
+- `4842b67b2a`: durable association, shared-checkout lifecycle, admission/dispatch
+  fences, Chat queue cancellation, Terminal snapshots, daemon API/CLI and thin UI.
+- `6512fdce73`: native review corrected the tab content to use the original
+  interactive tab component and quieted the normal stopped-controller warning
+  for deliberately read-only history. `57755834ec` scopes the native smoke's
+  agent Archive selector separately from the sidebar.
+- `c67be42633`: resolves explicit extra-agent links with a host-scoped direct
+  session read, since extras are intentionally absent from sidebar/board lists.
+  The native fixture includes the normal Git project fields and waits for menu
+  exit before the next click.
 
 ## Using the feature
 
