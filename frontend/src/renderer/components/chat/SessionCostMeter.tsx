@@ -3,6 +3,7 @@ import type { components } from "../../../api/schema";
 import { AlertTriangle } from "@/components/app-icons";
 import { hasTrustedApiBaseUrl } from "../../lib/api-client";
 import { clientForSessionHost } from "../../lib/host-clients";
+import { LOCAL_HOST } from "../../lib/hosts";
 import type { ConversationUsage } from "../../types/conversation";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 
@@ -19,7 +20,7 @@ type Props = {
 /** Pricing and credentials stay on the owning daemon; other harnesses do no IO. */
 export function SessionCostMeter(props: Props) {
 	if (props.harness !== "claude-code" || props.cloud) return null;
-	if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && !props.hostId) return null;
+	if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && (!props.hostId || props.hostId === LOCAL_HOST)) return null;
 	return <ClaudeSessionCostMeter {...props} />;
 }
 
@@ -37,7 +38,7 @@ function ClaudeSessionCostMeter({ sessionId, hostId, usage, running }: Props) {
 			return data;
 		},
 		staleTime: 3_000,
-		refetchInterval: (q) => q.state.data?.supported === false ? false : running ? 5_000 : 30_000,
+		refetchInterval: (q) => q.state.data?.supported === false || q.state.data === null ? false : running ? 5_000 : 30_000,
 		retry: false,
 	});
 	if (query.data?.supported === false) return null;
