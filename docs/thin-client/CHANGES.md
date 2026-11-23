@@ -901,3 +901,34 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   The existing-install path was rechecked, including a symlinked runtime. Not
   yet run: the Linux `dpkg-deb`/`zstd` unpack paths, the updated
   `install-thin-client.sh`, and a live deploy.
+
+## Claude Code Chat session cost
+
+- `2e0cfd3ec6` adds the optional `AgentSessionCostReader` port and a host-owned
+  `GET /sessions/{sessionId}/cost` read. Session Manager resolves the current
+  native identity/config/account environment; the Claude adapter imports the
+  existing `status_line_pricing.py` from that profile rather than executing the
+  ANSI status line or copying its rate tables. The bridge has private AO caches,
+  bounded time/output, discarded stderr and explicit coverage warnings. The
+  original Terminal status-line/config remains untouched.
+- The shared Chat composer displays the estimate beside context usage for
+  general sessions, tasks and orchestrators. Native USD cost is the fallback;
+  unknown is distinct from zero, and subscription value remains separate.
+  `c3d0d1503e` excludes local/unscoped thin views and quiets older daemons;
+  `24a94091c0` refreshes on turn completion/usage; `01275ed944` covers persistence
+  lag. `39f9023f59` makes explicit API/subscription route annotations authoritative
+  and tests helper-exception redaction. `5d779f341f` also preserves that funding
+  attribution when the helper defers to native USD cost.
+- [SESSION-COST.md](SESSION-COST.md) documents setup, semantics and exact merge
+  seams. No migration, pricing collector, shared ACP lifecycle change,
+  ASB/config edit or new desktop execution/credential capability is needed.
+- Full affected Go suites and 497 UI tests pass, with focused private race/vet
+  checks, actual installed-helper fixture validation on ASB and native Electron
+  evidence using the final packaged assets. Full lint retains one unrelated
+  archive-controller import-format failure; new-code lint is clean.
+- The daemon and root desktop package are updated. Final daemon source is
+  `5d779f341f`, desktop source `01275ed944`. DAEMON.md and VALIDATION.md record
+  hashes, retained data and the recovery from a host OOM during concurrent
+  validation. All 56 baseline sessions, eight projects and durable conversation
+  history IDs survive. The crashed Terminal processes require native resume
+  where still needed; the SSH forward is restored.

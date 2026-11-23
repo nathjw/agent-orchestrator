@@ -1048,3 +1048,81 @@ Source `9030c1370d`:
   suite includes upstream tests expecting these deliberately omitted sections;
   it is not claimed passing. Full repository/platform/CI suites are not rerun
   for this prompt-only change.
+
+## Claude Code Chat session cost — 2026-11-23
+
+Main implementation `2e0cfd3ec6`; final daemon `5d779f341f`, desktop `01275ed944`.
+See SESSION-COST.md for semantics and the complete merge-seam ledger.
+
+- Full normal suites pass for the Claude agent adapter, Claude ACP binding,
+  Session Manager, session service and every HTTP package, including spec drift
+  and route parity. Session Manager completes in 102 seconds. New focused cost
+  suites also pass under `ao_local` with the race detector. After the final
+  funding-annotation/exception regression, the private provider race suite and
+  vet pass again. API YAML and TS types are regenerated together; the TS output
+  is verified using the documented `openapi-typescript@7.4.4`.
+- The real user-supplied pricing module is tested through AO's bridge with a
+  loopback `/model/info` fixture. A root transcript's streaming snapshots count
+  once, a native subagent is included, and incremental rereads keep the correct
+  USD total. The same static test executable passes on ASB against its actually
+  installed `~/.claude/status_line_pricing.py`, with only synthetic transcripts,
+  fixture credentials and prices. No paid model request or real conversation is
+  created. The sandbox currently has no AO Claude sessions, so a real paid-model
+  turn's billed amount is not claimed as independently validated.
+- Unit checks cover native/deferred fallback, missing/unknown rates and models,
+  subscription separation/explicit API-route precedence, web-overhead warnings,
+  invalid amounts, unknown versus zero, cancellation, bounded helper output and
+  exception redaction. The status-line shell command is never executed. Manager
+  checks cover all three Chat roles, native identity, project environment and
+  unsupported/missing sessions. The controller retains the standard error envelope.
+- All 497 tests across 23 affected Chat/thin files pass, including 15 cost-meter
+  tests and the 83 thin tests. Typecheck passes after the final renderer update.
+  The tests cover the owning remote host, three session IDs/contexts, estimates,
+  partial coverage, separate subscription value, provider fallback on older
+  daemons, immediate post-turn refresh, persistence lag, failure without invented
+  money, and zero pricing IO for unsupported/Cloud/unscoped/local thin views.
+- The pinned linter reports no new findings against pre-feature `c9cb734c08`.
+  Its complete touched-package run retains one pre-existing import-format
+  failure in `httpd/controllers/projects_archive.go:3`; that unrelated file is
+  unchanged. The affected private vet check passes. Full repository/remote CI
+  and native Windows/macOS execution are not claimed; private publish workflows
+  remain disabled.
+- The real Electron thin client passes the full native smoke with the final
+  packaged main/preload/renderer assets extracted into its isolated worktree.
+  Evidence: `/tmp/ao-thin-smoke-evidence-MskZDW`, including the visually inspected
+  `claude-session-cost.png`. The badge and tooltip show partial cost separately
+  from plan value and request only the authenticated fixture host. Navigation,
+  creation/defaults, notifications, review Chat, thinking, archive/restore,
+  Terminal input and blocked unrelated localhost access also pass. There are no
+  unexpected renderer errors; the deliberately rejected provider switch logs
+  its expected HTTP 409. A prior run is in `ao-thin-smoke-evidence-LGTNyQ`.
+- The root installer passes its thin tests, typecheck, packaging and artifact
+  audit; final renderer follow-ups are repackaged and rechecked. The audit finds
+  633 entries, 83,706 bytes of main code and no excluded runtime/SDK modules.
+  Electron sandboxing uses the existing trusted system helper. The invoking
+  app's user data is never used as test data. Restart the desktop to load the
+  rebuilt package; the ASB daemon cost API is deployed.
+
+### Validation memory incident and recovery
+
+At 13:25:45 Brisbane time, the host kernel OOM-killed QEMU while full frontend
+tests and packaging ran together. The host has 30 GiB RAM, `/tmp` is memory
+backed, and ASB reserves 20 GiB. This validation concurrency was a mistake. No
+further heavy checks run concurrently; the finished isolated lab and its 2 GiB
+dependency tree are removed, and screenshots retained. Future large labs should
+use disk-backed storage with independent dependencies and serialized builds/tests.
+Limit frontend test workers while the large sandbox VM is running.
+
+The gateway survived; the sandbox was restarted. A crash-truncated zero-byte
+`~/.ao/running.json` prevented daemon startup. With the service stopped and no
+daemon process/listener, the invalid handshake was preserved with fsync in the
+consistent backup, then only that stale file was removed. The normal bundle
+workflow completed activation and recreated the handshake. The original
+loopback SSH forward on port 3012 is restored and its identity probe succeeds.
+
+Final verification checks the actual `/proc/<service MainPID>/exe` hash, ready
+endpoint, exact host identity/defaults and all 56 baseline sessions/eight projects.
+SQLite quick-check passes. No pre-update message, turn or activity IDs are missing
+(361 messages, 80 turns, 1,350 activities). No manual session rewrite or database
+repair occurs. Native Terminal processes running before the VM crash may need
+Resume. DAEMON.md records final archive/executable hashes and backup provenance.

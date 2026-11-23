@@ -21,6 +21,8 @@ distinct from the full upstream desktop.
   remaining agent authority and upstream merge checks.
 - [OpenCode/DSH forks and interface switching](FORK-HANDOFF.md): native provider
   contracts, experimental evidence, limitations and upstream merge seams.
+- [Claude Chat session cost](SESSION-COST.md): existing status-line pricing,
+  host-owned estimates, subscription separation and coverage warnings.
 
 ## Local commands
 
@@ -131,6 +133,12 @@ unrelated localhost access, then closes its app and fixture servers. It prints
 the temporary screenshot evidence directory. It never contacts a real ASB host
 or reads the user's AO credentials. If install scripts skipped Electron's binary,
 run `node node_modules/electron/install.js` in that worktree before this check.
+
+On this host `/tmp` is memory backed and ASB reserves 20 GiB. Use a disk-backed
+isolated lab for large dependency installs and run full frontend tests and
+packaging sequentially with a limited test worker count; concurrent runs have
+OOM-killed the sandbox VM. Keep the
+lab's dependencies independent and remove its scratch outputs after verification.
 
 ## Navigation and upstream UI reuse
 

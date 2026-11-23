@@ -465,3 +465,45 @@ IDs, host identity and exact harness defaults are retained. Compatible ACP/tmux
 resources are reused from `ba887a9fb0`. No migration or desktop rebuild is needed.
 Existing conversations keep instructions already delivered to the provider;
 new starts and standing-prompt regeneration use the trimmed defaults.
+
+## Claude Chat session cost
+
+Final daemon source `5d779f341f0de311cd5067fc2b8e5e5a744cab41` is deployed with
+`ao_local`. It includes cost API/bridge `2e0cfd3ec6` and the explicit route-funding
+fix. The root thin desktop is packaged from `01275ed944` and needs a restart to
+load the cost readout; no ASB/config repository change is required.
+
+- Bundle SHA-256:
+  `1c999b12fd7de594492d6df62404e59969b2197a86be25cdcad0072735a2f95e`.
+- Actual running executable SHA-256:
+  `d06375045fad817aa94a02400a0b560181d14433318f32826348109a59a8a8bd`.
+- Release directory:
+  `~/.ao/host/releases/fork-1c999b12fd7de594492d6df62404e59969b2197a86be25cdcad0072735a2f95e/`.
+- Final consistent SQLite backup, baseline and verification:
+  `private-update-backups/claude-chat-cost-funding-20261123T034442Z` under AO data.
+- The crash handshake and recovery baseline are preserved in
+  `private-update-backups/claude-chat-cost-final-20261123T032450Z`.
+  The initial cost deployment also has backup
+  `private-update-backups/claude-chat-cost-20261123T031730Z`.
+
+The final service is ready and its actual executable matches the bundle. All 56
+baseline sessions, eight projects, host identity and exact harness defaults
+remain. SQLite quick-check passes; none of the baseline IDs for 361 messages,
+80 turns or 1,350 activities are missing. The unsupported-harness cost read returns
+`supported:false` without an amount, and missing-session behavior is HTTP 404.
+Compatible ACP/tmux resources are reused; no migration is needed.
+
+During final verification, concurrent full frontend tests and packaging caused
+host memory pressure: the kernel OOM-killed the 20 GiB sandbox VM. The gateway
+survived. The VM restart exposed an empty `~/.ao/running.json`, blocking daemon
+startup. With the service stopped and no daemon process/listener present, that
+zero-byte handshake was copied/fsynced to `running.json.crash` beside the backup
+and only the stale original was removed. The normal ASB bundle command then
+completed activation and recreated the handshake. No database repair or manual
+session rewrite was performed. Native Terminal processes running before the VM
+crash may need Resume. The original loopback-only SSH forward at
+`127.0.0.1:3012 → ASB 127.0.0.1:3011` was restored and answers the identity probe.
+The finished lab and its 2 GiB of memory-backed dependencies were removed.
+
+See SESSION-COST.md for pricing/module semantics and VALIDATION.md for exact
+fixture/native checks, unrun paid-model validation and known lint/platform gaps.
