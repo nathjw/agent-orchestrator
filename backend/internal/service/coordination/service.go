@@ -422,6 +422,18 @@ func (s *Service) Process(ctx context.Context, id string) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			current, found, readErr := s.d.Store.GetCoordinationWork(ctx, w.ID)
+			if readErr != nil {
+				return readErr
+			}
+			if found && (current.Phase == "running" || current.Phase == "finished") {
+				// A native prompt may already be admitted even if subsequent
+				// startup confirmation fails. Its exact turn owns the outcome.
+				return nil
+			}
+			if found && current.Phase == "dispatching" && current.TargetMode == domain.SessionModeTUI {
+				return s.finish(ctx, current, "delivery_unknown", "", "Native launch confirmation failed after its prompt intent was recorded; it was not replayed. "+err.Error())
+			}
 			return s.finish(ctx, w, "failed", "", err.Error())
 		}
 		if child.ID == w.CallerSessionID {

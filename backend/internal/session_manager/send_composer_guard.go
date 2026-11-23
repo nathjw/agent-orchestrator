@@ -201,3 +201,27 @@ func (m *Manager) composerBusyCheck() func(context.Context, domain.SessionRecord
 		return false, release
 	}
 }
+
+// coordinationComposerBusyCheck protects desktop keyboard input even when a
+// native harness has no screen inspector. A later idle/tool signal cannot prove
+// that input was submitted. Keep tracked work queued until a real prompt hook
+// acknowledges it or the operator explicitly relaunches the terminal.
+func (m *Manager) coordinationComposerBusyCheck() func(context.Context, domain.SessionRecord) (bool, func()) {
+	ordinary := m.composerBusyCheck()
+	return func(ctx context.Context, rec domain.SessionRecord) (bool, func()) {
+		busy, release := ordinary(ctx, rec)
+		if busy {
+			return true, release
+		}
+		if m.agents != nil {
+			agent, _ := m.agents.Agent(rec.Harness)
+			if _, inspected := agent.(ports.TerminalSurfaceInspector); !inspected && m.lastTerminalInputAt(rec).After(rec.Metadata.LatestUserPromptAt) {
+				if release != nil {
+					release()
+				}
+				return true, nil
+			}
+		}
+		return false, release
+	}
+}

@@ -246,6 +246,32 @@ func (g *recordingInputGate) BeginInputDrain(string) (time.Time, func()) {
 
 func (g *recordingInputGate) LastInputAt(string) time.Time { return g.lastInputAt }
 
+func TestTrackedCoordinationParksUnsubmittedInputWithoutHarnessInspector(t *testing.T) {
+	m, _, _ := draftProbeManager(fakeAgent{}, "")
+	now := time.Now()
+	gate := &recordingInputGate{lastInputAt: now}
+	m.SetTerminalInputGate(gate)
+	rec := draftProbeRecord(domain.ActivityIdle)
+	rec.Metadata.LatestUserPromptAt = now.Add(-time.Second)
+	rec.Activity.LastActivityAt = now.Add(time.Second) // Later agent activity cannot clear a human draft.
+	check := m.coordinationComposerBusyCheck()
+	if busy, release := check(t.Context(), rec); !busy || release != nil {
+		t.Fatal("unverified native input was consumed by coordination")
+	}
+	rec.Metadata.LatestUserPromptAt = now.Add(2 * time.Second)
+	if busy, release := check(t.Context(), rec); busy {
+		t.Fatal("acknowledged human submission still blocked coordination")
+	} else if release != nil {
+		release()
+	}
+	gate.lastInputAt = time.Time{}
+	if busy, release := check(t.Context(), rec); busy {
+		t.Fatal("untouched native terminal blocked coordination")
+	} else if release != nil {
+		release()
+	}
+}
+
 // drainOnlyInputGate only supports closing input, like an older gate.
 type drainOnlyInputGate struct{ drainCalls int }
 

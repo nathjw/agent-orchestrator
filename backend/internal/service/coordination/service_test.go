@@ -115,6 +115,8 @@ type testSpawner struct {
 	cfg          ports.SpawnConfig
 	native       bool
 	finishNative bool
+	admitNative  bool
+	nativeErr    error
 }
 
 func (p *testSpawner) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
@@ -135,20 +137,22 @@ func (p *testSpawner) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.
 		if err := p.st.BindCoordinationSpawn(ctx, cfg.CoordinationRequestID, rec, "native-launch", now); err != nil {
 			return domain.Session{}, 0, 0, err
 		}
-		if p.finishNative {
+		if p.finishNative || p.admitNative {
 			signal := ports.ActivitySignal{CoordinationProtocol: 1, CoordinationID: domain.CoordinationWorkDeliveryID(cfg.CoordinationRequestID), Event: "user-prompt-submit", ProviderTurnID: "native-turn", Timestamp: now.Add(time.Millisecond)}
 			if _, err := p.st.UpdateSessionFromActivitySignalAndRecordCoordination(ctx, rec, rec.Revision, signal.CoordinationID, signal); err != nil {
 				return domain.Session{}, 0, 0, err
 			}
 			rec, _, _ = p.st.GetSession(ctx, rec.ID)
-			signal.Event = "stop"
-			signal.Timestamp = now.Add(2 * time.Millisecond)
-			signal.FinalAssistantMessage = "Native launch response"
-			if _, err := p.st.UpdateSessionFromActivitySignalAndRecordCoordination(ctx, rec, rec.Revision, "", signal); err != nil {
-				return domain.Session{}, 0, 0, err
+			if p.finishNative {
+				signal.Event = "stop"
+				signal.Timestamp = now.Add(2 * time.Millisecond)
+				signal.FinalAssistantMessage = "Native launch response"
+				if _, err := p.st.UpdateSessionFromActivitySignalAndRecordCoordination(ctx, rec, rec.Revision, "", signal); err != nil {
+					return domain.Session{}, 0, 0, err
+				}
 			}
 		}
-		return domain.Session{SessionRecord: rec}, 0, 0, nil
+		return domain.Session{SessionRecord: rec}, 0, 0, p.nativeErr
 	}
 	rec, err := p.st.CreateSession(ctx, domain.SessionRecord{ProjectID: "coord", Kind: domain.KindWorker, Harness: domain.HarnessFake,
 		Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now()},
@@ -197,6 +201,22 @@ func TestCoordinationNativeLaunchWaitsForAdmissionAndNeverReplays(t *testing.T) 
 	w, _, _ = st.GetCoordinationWork(t.Context(), w.ID)
 	if w.Outcome != "delivery_unknown" || len(msg.deliveries) != 0 {
 		t.Fatal("uncertain native startup was replayed", w)
+	}
+}
+
+func TestCoordinationNativeAdmissionWinsOverStartupConfirmationFailure(t *testing.T) {
+	svc, st, msg, caller, _ := coordinationFixture(t)
+	svc.d.Spawner = &testSpawner{st: st, native: true, admitNative: true, nativeErr: errors.New("runtime probe could not confirm startup")}
+	w, err := svc.Submit(t.Context(), Input{RequestID: "native-start", CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Mode: domain.SessionModeTUI, Harness: domain.HarnessDeepSeek, Prompt: "Review only"}})
+	if err != nil || w.Phase != "running" || w.Outcome != "" || len(msg.deliveries) != 0 {
+		t.Fatal("startup uncertainty invented a finished turn", w, err)
+	}
+	if err := svc.Process(t.Context(), w.ID); err != nil {
+		t.Fatal(err)
+	}
+	w, _, _ = st.GetCoordinationWork(t.Context(), w.ID)
+	if w.Phase != "running" || w.Outcome != "" || len(msg.deliveries) != 0 {
+		t.Fatal("admitted native prompt was replayed or failed", w)
 	}
 }
 

@@ -89,6 +89,34 @@ func TestTerminalTurnsAreRecordedFromHooksInTerminalModeOnly(t *testing.T) {
 	}
 }
 
+func TestManagedNativeFailureAndInterruptCloseTheirTerminalHistoryTurn(t *testing.T) {
+	for _, event := range []string{"stop-failure", "interrupt"} {
+		t.Run(event, func(t *testing.T) {
+			store := &turnRecordingStore{fakeStore: newFakeStore()}
+			store.sessions["s-1"] = domain.SessionRecord{ID: "s-1", Harness: domain.HarnessDeepSeek, Mode: domain.SessionModeTUI,
+				Metadata: domain.SessionMetadata{RuntimeLaunchID: "launch", AgentSessionID: "thread-one", AgentSessionIDLaunchID: "launch"}}
+			manager := New(store, nil)
+			for _, signal := range []ports.ActivitySignal{
+				{Event: "user-prompt-submit", TurnUserRequest: "first request", State: domain.ActivityActive},
+				{Event: event, State: domain.ActivityIdle},
+				{Event: "user-prompt-submit", TurnUserRequest: "a separate request", State: domain.ActivityActive},
+				{Event: "stop", State: domain.ActivityIdle},
+			} {
+				signal.Valid = true
+				signal.LaunchID = "launch"
+				signal.CoordinationProtocol = 1
+				if err := manager.ApplyActivitySignal(t.Context(), "s-1", signal); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := []string{"request:deepseek-harness:thread-one:first request", "response:", "request:deepseek-harness:thread-one:a separate request", "response:"}
+			if !reflect.DeepEqual(store.calls, want) {
+				t.Fatalf("terminal outcomes merged consecutive requests: %v", store.calls)
+			}
+		})
+	}
+}
+
 // After a provider switch the previous agent's hook config can still be in the
 // workspace. A signal that names an agent the session no longer runs is dropped
 // before it can record a turn or change activity.

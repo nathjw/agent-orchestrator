@@ -5739,6 +5739,11 @@ func (m *Manager) sendWithConfirmationStop(
 	var composerBusy func(context.Context, domain.SessionRecord) (bool, func())
 	if strings.TrimSpace(message) != "" {
 		composerBusy = m.composerBusyCheck()
+		_, trackedWork := domain.CoordinationWorkID(clientMessageID)
+		_, trackedWake := domain.CoordinationWakeID(clientMessageID)
+		if trackedWork || trackedWake {
+			composerBusy = m.coordinationComposerBusyCheck()
+		}
 	}
 	// Keystrokes accepted after this instant were typed while or after this send
 	// wrote; confirmActive must not press Enter on them. Wall time, like the
