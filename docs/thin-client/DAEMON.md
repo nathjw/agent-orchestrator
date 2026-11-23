@@ -33,14 +33,6 @@ Or build and deploy private main in one command:
 ./deploy-asb-daemon.sh --sandbox agent-sandbox
 ```
 
-On Windows, `.\build-asb-daemon.ps1` and `.\deploy-asb-daemon.ps1` (PowerShell
-7.4+) take the same arguments. They prefer the `py -3` launcher because `python3` is often the
-Microsoft Store stub. Windows does not keep POSIX modes, so the builder writes
-the bundle's modes explicitly. Runtime files keep their source tar modes, and
-created files get the modes a umask 077 Linux build gives them. Without this,
-the guest would receive non-executable daemon and tmux binaries. Building on
-Windows refuses a runtime bundle that contains symlinks.
-
 Add `--no-tunnel` when keeping an existing SSH forward. Deployment restarts the
 AO service, checks readiness and its actual executable, and preserves its data
 directory, identity and pairings. The printed pairing code is a credential.
@@ -52,6 +44,38 @@ bundle; it does not build or fetch a new daemon. The equivalent direct upload is
 release only when the recorded storage compatibility markers match. It does
 not undo database migrations. Before a future schema-changing update, take a
 consistent backup and plan its restore separately.
+
+### First deploy to a sandbox without Orchestrator
+
+The builder normally copies ACP/tmux from the sandbox's installed bundle, while
+the harness only installs a complete bundle. For a sandbox with neither, seed
+the runtime once from an official upstream Linux release whose runtime build
+inputs match the selected commit:
+
+```bash
+./deploy-asb-daemon.sh --sandbox OctopusDeploy --runtime-release v0.15.3
+```
+
+The builder downloads `agent-orchestrator-linux-x64.deb` from
+`Untrivial-ai/agent-orchestrator`, verifies it against the SHA-256 that GitHub
+publishes for the asset, and keeps only `resources/acp-runtime` and
+`resources/tmux`. It caches the result under `~/.ao/fork-builds/runtimes`.
+Unpacking uses `dpkg-deb` when present (Debian/Ubuntu), else the `zstd` CLI,
+Python 3.14's zstd module or bsdtar; Windows' built-in `tar.exe` qualifies.
+The usual runtime-input diff check still applies to the tag. Later deploys
+reuse the installed runtime and need no flag. To find a matching tag, run
+`git diff --stat <tag> origin/main -- frontend/acp-runtime frontend/scripts/build-acp-runtime*.mjs frontend/scripts/*tmux*.mjs`
+and expect empty output.
+
+### Windows
+
+`.\build-asb-daemon.ps1` and `.\deploy-asb-daemon.ps1` (PowerShell 7.4+) take
+the same arguments. They prefer the `py -3` launcher because `python3` is often
+the Microsoft Store stub. The builder copies runtime entries from archive to
+archive instead of extracting them. This keeps symlinks and source modes on
+every host OS. Files it creates get explicit umask 077 modes, because Windows
+keeps no POSIX modes. Without these, the guest would receive non-executable
+daemon and tmux binaries.
 
 ## Ownership and workflow
 

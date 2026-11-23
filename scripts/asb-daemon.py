@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build a pinned static AO daemon and deploy its complete runtime bundle via ASB."""
 import argparse
+import contextlib
 import gzip
 import hashlib
 import json
@@ -12,9 +13,13 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME_INPUTS = ["frontend/acp-runtime", "frontend/scripts/build-acp-runtime.mjs", "frontend/scripts/build-acp-runtime-helpers.mjs", "frontend/scripts/build-tmux.mjs", "frontend/scripts/tmux-version.mjs"]
+RUNTIME_DIRS = ("resources/acp-runtime", "resources/tmux")
+RELEASE_REPO = "Untrivial-ai/agent-orchestrator"  # forge.config.ts DEFAULT_RELEASE_REPO
+RELEASE_DEB = "agent-orchestrator-linux-x64.deb"
 
 
 def run(args, **kwargs):
@@ -52,6 +57,120 @@ def schema(commit):
     return "ao-sqlite-" + git("rev-parse", commit + ":backend/internal/storage/sqlite/migrations")
 
 
+def runtime_members(archive, dest):
+    """Index a runtime archive's ACP/tmux entries as a Linux `data` extraction would create them."""
+    members = {}
+    for member in archive.getmembers():
+        name = member.name.removeprefix("./").rstrip("/")
+        if not any(name == root or name.startswith(root + "/") for root in RUNTIME_DIRS):
+            continue
+        # Rejects absolute or escaping names and links, as extractall(filter="data") did.
+        filtered = tarfile.data_filter(member, str(dest))
+        mode = filtered.mode if filtered.mode is not None else (0o777 if filtered.issym() else 0o700)
+        linkname = filtered.linkname.removeprefix("./") if filtered.islnk() else filtered.linkname
+        members[name] = filtered.replace(name=name, mode=mode, linkname=linkname, deep=False)
+    for required in ("resources/acp-runtime/.ao-acp-runtime.json", "resources/tmux/VERSIONS.json"):
+        if required not in members:
+            raise ValueError("Runtime archive is missing " + required)
+    return members
+
+
+def deb_data_tar(deb, stage):
+    """Extract a Debian package's data archive and return it as a tar tarfile can read."""
+    plain = stage / "data.tar"
+    if shutil.which("dpkg-deb"):
+        with plain.open("wb") as target:
+            run(["dpkg-deb", "--fsys-tarfile", deb], stdout=target)
+        return plain
+    with deb.open("rb") as stream:
+        if stream.read(8) != b"!<arch>\n":
+            raise ValueError(deb.name + " is not a Debian package")
+        while header := stream.read(60):
+            name, size = header[:16].decode().strip().rstrip("/"), int(header[48:58])
+            if name.startswith("data.tar"):
+                compressed = stage / name
+                with compressed.open("wb") as target:
+                    remaining = size
+                    while remaining:
+                        chunk = stream.read(min(remaining, 1 << 20))
+                        if not chunk:
+                            raise ValueError(deb.name + " is truncated")
+                        target.write(chunk)
+                        remaining -= len(chunk)
+                break
+            stream.seek(size + size % 2, 1)
+        else:
+            raise ValueError(deb.name + " has no data archive")
+    if not name.endswith(".zst"):
+        return compressed
+    # Python before 3.14 has no zstd; use the zstd CLI or bsdtar (Windows' built-in tar.exe).
+    if shutil.which("zstd"):
+        run(["zstd", "-q", "-d", compressed, "-o", plain])
+        return plain
+    try:
+        from compression import zstd
+    except ImportError:
+        pass
+    else:
+        with zstd.open(compressed) as source, plain.open("wb") as target:
+            shutil.copyfileobj(source, target, 1 << 20)
+        return plain
+    bsdtar = Path(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "tar.exe") if os.name == "nt" else shutil.which("bsdtar") or (shutil.which("tar") if sys.platform == "darwin" else None)
+    if not bsdtar or not Path(bsdtar).is_file():
+        raise ValueError("Install zstd (or dpkg-deb) to unpack the release runtime")
+    with plain.open("wb") as target:
+        run([bsdtar, "-cf", "-", "@" + str(compressed)], stdout=target)
+    return plain
+
+
+def release_runtime(tag, cache):
+    """Repack ACP/tmux from an official upstream Linux release, seeding a guest with no install."""
+    if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+        raise ValueError("--runtime-release takes a release tag such as v0.15.3")
+    runtime = cache / "runtimes" / (tag + "-linux-x64.tar.gz")
+    if runtime.is_file():
+        print("Using cached release runtime " + tag, file=sys.stderr)
+        return runtime
+    runtime.parent.mkdir(parents=True, exist_ok=True)
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "ao-asb-daemon"}
+    with tempfile.TemporaryDirectory(prefix="ao-runtime-", dir=cache) as temporary:
+        stage = Path(temporary)
+        url = "https://api.github.com/repos/" + RELEASE_REPO + "/releases/tags/" + tag
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as response:
+            assets = json.load(response).get("assets", [])
+        asset = next((a for a in assets if a.get("name") == RELEASE_DEB), {})
+        expected = (asset.get("digest") or "").removeprefix("sha256:")
+        if not re.fullmatch(r"[0-9a-f]{64}", expected):
+            raise ValueError(tag + " has no " + RELEASE_DEB + " with a published SHA-256")
+        print("Downloading " + RELEASE_DEB + " from " + RELEASE_REPO + " " + tag, file=sys.stderr)
+        deb, digest = stage / RELEASE_DEB, hashlib.sha256()
+        with urllib.request.urlopen(urllib.request.Request(asset["browser_download_url"], headers=headers), timeout=60) as response, deb.open("wb") as target:
+            while chunk := response.read(1 << 20):
+                digest.update(chunk)
+                target.write(chunk)
+        if digest.hexdigest() != expected:
+            raise ValueError("Release download checksum verification failed")
+        packaged = re.compile(r"(?:\./)?usr/lib/[^/]+/(resources/(?:acp-runtime|tmux)(?:/.*)?)")
+        staged = stage / runtime.name
+        with tarfile.open(deb_data_tar(deb, stage)) as source, tarfile.open(staged, "w:gz") as target:
+            for member in source:
+                match = packaged.fullmatch(member.name.rstrip("/"))
+                if not match:
+                    continue
+                linkname = member.linkname
+                if member.islnk():
+                    link = packaged.fullmatch(linkname)
+                    if not link:
+                        raise ValueError("Release runtime hard link leaves the runtime: " + member.name)
+                    linkname = link[1]
+                target.addfile(member.replace(name=match[1], linkname=linkname, deep=False), source.extractfile(member) if member.isreg() else None)
+        with tarfile.open(staged) as check:
+            runtime_members(check, stage)  # validate before caching
+        os.replace(staged, runtime)
+    print("Cached release runtime " + tag + " at " + str(runtime), file=sys.stderr)
+    return runtime
+
+
 def build(args, asb, cache):
     if args.ref.startswith("origin/"):
         git("fetch", "origin", args.ref.removeprefix("origin/"))
@@ -68,7 +187,8 @@ def build(args, asb, cache):
             print("Using cached private daemon bundle " + commit, file=sys.stderr)
             return artifact
         artifact.unlink()
-    with tempfile.TemporaryDirectory(prefix="ao-asb-build-", dir=cache) as temporary:
+    # The stack closes the runtime archive before the stage directory is removed.
+    with tempfile.TemporaryDirectory(prefix="ao-asb-build-", dir=cache) as temporary, contextlib.ExitStack() as stack:
         stage = Path(temporary)
         run([asb, "start", args.sandbox], stdout=sys.stderr)
         ssh = ssh_config(asb, args.sandbox, stage / "ssh-config")
@@ -85,7 +205,7 @@ print(json.dumps({"version":subprocess.check_output([r+"/daemon/ao","version"],t
         previous_commit = git("rev-parse", "--verify", match[1] + "^{commit}") if match else ""
         runtime_ref = args.runtime_ref if args.runtime_bundle else previous_commit
         if not runtime_ref:
-            raise ValueError("An installed runtime is required, or supply --runtime-bundle and its --runtime-ref")
+            raise ValueError("The sandbox has no Orchestrator install to reuse ACP/tmux from; add --runtime-release with an upstream tag whose runtime inputs match (e.g. v0.15.3), or --runtime-bundle and its --runtime-ref")
         runtime_commit = git("rev-parse", "--verify", runtime_ref + "^{commit}")
         changed = git("diff", "--name-only", runtime_commit, commit, "--", *RUNTIME_INPUTS)
         if changed:
@@ -98,21 +218,11 @@ print(json.dumps({"version":subprocess.check_output([r+"/daemon/ao","version"],t
             with runtime_archive.open("wb") as target:
                 run([*ssh, "tar -czf - -C /home/agent/.ao/host/current resources/acp-runtime resources/tmux"], stdout=target)
         resources = stage / "package" / "resources"
-        resources.parent.mkdir()
-        with tarfile.open(runtime_archive) as archive:
-            members = archive.getmembers()
-            if os.name == "nt" and any(member.issym() for member in members):
-                raise ValueError("The runtime bundle contains symlinks, which Windows cannot reproduce; build from Linux or macOS")
-            archive.extractall(resources.parent, filter="data")
-        # Windows keeps no POSIX modes, so package the modes Linux extraction would
-        # produce; otherwise the guest receives non-executable daemon/tmux binaries.
-        modes = {}
-        for member in members:
-            mode = tarfile.data_filter(member, str(resources.parent)).mode
-            if mode is not None:
-                modes[member.name.removeprefix("./").rstrip("/")] = mode
-        acp = json.loads((resources / "acp-runtime/.ao-acp-runtime.json").read_text())
-        tmux = json.loads((resources / "tmux/VERSIONS.json").read_text())
+        resources.mkdir(parents=True)
+        runtime_tar = stack.enter_context(tarfile.open(runtime_archive))
+        runtime = runtime_members(runtime_tar, resources.parent)
+        acp = json.load(runtime_tar.extractfile(runtime["resources/acp-runtime/.ao-acp-runtime.json"]))
+        tmux = json.load(runtime_tar.extractfile(runtime["resources/tmux/VERSIONS.json"]))
         if not acp.get("signature") or tmux.get("platform") != "linux" or tmux.get("arch") != "x64":
             raise ValueError("Runtime provenance does not identify a Linux x64 ACP/tmux bundle")
         source = stage / "source"
@@ -138,19 +248,29 @@ print(json.dumps({"version":subprocess.check_output([r+"/daemon/ao","version"],t
             (resources / "asb-bundle.json").write_text(json.dumps(metadata, indent=2) + "\n", newline="\n")
             artifact.parent.mkdir(parents=True, exist_ok=True)
             with artifact.open("wb") as target, gzip.GzipFile(fileobj=target, mode="wb", mtime=0) as compressed, tarfile.open(fileobj=compressed, mode="w") as archive:
-                for path in [resources, *sorted(resources.rglob("*"))]:
-                    header = archive.gettarinfo(str(path), arcname=str(path.relative_to(resources.parent)))
+                def add(header, data=None):
                     header.uid = header.gid = header.mtime = 0
                     header.uname = header.gname = ""
-                    if os.name == "nt":
-                        # Match the umask 077 defaults of the Linux build for files it creates.
-                        executable = header.isdir() or header.name == "resources/daemon/ao"
-                        header.mode = modes.get(header.name, 0o700 if executable else 0o600)
+                    archive.addfile(header, data)
+
+                def add_local(path, mode):
+                    # Explicit umask 077 modes: Windows keeps no POSIX modes to read.
+                    header = archive.gettarinfo(str(path), arcname=path.relative_to(resources.parent).as_posix())
+                    header.mode = mode
                     if header.isfile():
                         with path.open("rb") as data:
-                            archive.addfile(header, data)
+                            add(header, data)
                     else:
-                        archive.addfile(header)
+                        add(header)
+
+                add_local(resources, 0o700)
+                # Runtime entries are copied archive to archive, so symlinks and modes
+                # survive on every host OS without extracting them.
+                for member in runtime.values():
+                    add(member, runtime_tar.extractfile(member) if member.isreg() else None)
+                add_local(resources / "daemon", 0o700)
+                add_local(resources / "daemon" / "ao", 0o700)
+                add_local(resources / "asb-bundle.json", 0o600)
             with artifact.open("rb") as stream:
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
             artifact.with_suffix(artifact.suffix + ".sha256").write_text(digest + "  " + artifact.name + "\n", newline="\n")
@@ -164,6 +284,8 @@ print(json.dumps({"version":subprocess.check_output([r+"/daemon/ao","version"],t
 
 
 def main():
+    if sys.version_info < (3, 12):
+        raise ValueError("Python 3.12 or later is required (tarfile extraction filters)")
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["build", "deploy"])
@@ -173,10 +295,15 @@ def main():
     parser.add_argument("--bundle", type=Path, help="deploy an already built bundle")
     parser.add_argument("--runtime-bundle", type=Path, help="compatible host bundle supplying ACP/tmux on a fresh guest")
     parser.add_argument("--runtime-ref", help="source commit/tag of --runtime-bundle")
+    parser.add_argument("--runtime-release", metavar="TAG", help="seed ACP/tmux on a fresh guest from this official upstream Linux release, e.g. v0.15.3")
     parser.add_argument("--no-tunnel", action="store_true")
     args = parser.parse_args()
     cache = Path(os.environ.get("AO_FORK_BUILD_DIR", Path.home() / ".ao/fork-builds"))
     cache.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if args.runtime_release and not args.bundle:
+        if args.runtime_bundle:
+            raise ValueError("Use either --runtime-release or --runtime-bundle")
+        args.runtime_bundle, args.runtime_ref = release_runtime(args.runtime_release, cache), args.runtime_release
     bundle = args.bundle.resolve() if args.bundle else build(args, args.asb, cache)
     if args.mode == "build":
         print(bundle)

@@ -76,6 +76,9 @@ fi
 command -v git >/dev/null || { printf '%s\n' 'Git is required to install the locked frontend dependencies.' >&2; exit 1; }
 export npm_config_cache="${npm_config_cache:-$tools_dir/npm-cache}"
 export electron_config_cache="${electron_config_cache:-$tools_dir/electron-cache}"
+# The app is built for this host; ignore an os/cpu override from a user .npmrc,
+# which would otherwise install another platform's native build tools.
+export npm_config_os="$platform" npm_config_cpu="$arch"
 printf 'Using Node %s and npm %s\n' "$(node --version)" "$(npm --version)"
 
 # The thin build has no native execution dependencies. Skip dependency lifecycle
