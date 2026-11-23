@@ -21,6 +21,7 @@ const { WebSocketServer } = require("ws");
 const terminalInputs = [];
 let terminalOpened = false;
 let showReviewerFixture = false;
+let showCostFixture = false;
 const requests = [];
 const launches = [];
 let notifications = [];
@@ -176,7 +177,7 @@ const server = createServer(async (req, res) => {
 	const smokeSession = {
 		id: "smoke-session",
 		projectId: "smoke-project",
-		harness: "codex",
+		harness: showCostFixture ? "claude-code" : "codex",
 		kind: "worker",
 		mode: "chat",
 		status: "idle",
@@ -219,6 +220,11 @@ const server = createServer(async (req, res) => {
 			},
 		});
 	if (path === "/api/v1/sessions/smoke-session") return send({ session: smokeSession });
+	if (path === "/api/v1/sessions/smoke-session/cost") return send({
+		supported: true, amount: 12.34, currency: "USD", source: "status-line",
+		incomplete: true, subscriptionAmount: 2.5, subscriptionMetered: true,
+		warnings: ["Some models have no published price; their cost is excluded."],
+	});
 	if (path === "/api/v1/sessions/smoke-session/reviews") return send({ reviewerHandleId: "", reviewerHarness: "opencode-v2", reviews: [], runs: [], ...(showReviewerFixture ? { reviewerSurface: { mode: "chat", reviewId: "smoke-review", harness: "opencode-v2" }, activeReviewers: [{ mode: "chat", reviewId: "smoke-review", harness: "opencode-v2" }] } : { activeReviewers: [] }) });
 	if (path === "/api/v1/reviews/smoke-review/conversation") return send({
 		sessionId: "smoke-session", harness: "opencode-v2", mode: "chat", controller: "ready", latestSequence: 2,
@@ -231,7 +237,7 @@ const server = createServer(async (req, res) => {
 		return send({
 			conversationId: "smoke-conversation",
 			sessionId: "smoke-session",
-			harness: "codex",
+			harness: showCostFixture ? "claude-code" : "codex",
 			mode: "chat",
 			controller: "ready",
 			latestSequence: 26,
@@ -703,6 +709,19 @@ try {
 	await expect
 		.poll(() => requests.some(([method, path]) => method === "POST" && path.endsWith("/conversation/messages")))
 		.toBe(true);
+	showCostFixture = true;
+	await page.reload();
+	const costBadge = page.locator("[data-session-cost]");
+	await expect(costBadge).toHaveAttribute("aria-label", "Partial Session cost: $12.34 USD estimated");
+	await expect(costBadge).toContainText("+ $2.50 plan");
+	await expect.poll(() => requests.some(([method, path]) => method === "GET" && path === "/api/v1/sessions/smoke-session/cost")).toBe(true);
+	await costBadge.hover();
+	await expect(page.getByRole("tooltip")).toContainText("their cost is excluded");
+	await page.screenshot({ path: join(evidence, "claude-session-cost.png") });
+	showCostFixture = false;
+	await page.reload();
+	await expect(page.getByText("Remote smoke reply", { exact: true })).toBeVisible();
+	await expect(page.locator("[data-session-cost]")).toHaveCount(0);
 	await page.getByRole("button", { name: "Session actions", exact: true }).click();
 	await page.getByRole("menu").getByRole("button", { name: "Switch to another agent", exact: true }).click();
 	await page.getByRole("menuitem", { name: /^Agent.*Codex/ }).hover();
@@ -832,6 +851,7 @@ try {
 			taskBoardNavigation: true,
 			orchestratorRoleLabel: true,
 			contextCounts: true,
+			claudeSessionCost: true,
 			collapsedNavigationRail: true,
 			quickJumpRail: true,
 			appearanceOnlyWidths: true,

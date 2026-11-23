@@ -4712,3 +4712,7 @@ type ForkSessionResponse struct {
 	SessionID   domain.SessionID `json:"sessionId"`
 	DisplayName string           `json:"displayName"`
 }
+
+// SessionCostResponse is a current native-session estimate, not an invoice.
+// Missing amount is unknown; unsupported harnesses report supported=false.
+type SessionCostResponse domain.SessionCost

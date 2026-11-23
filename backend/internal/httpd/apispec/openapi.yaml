@@ -10574,6 +10574,45 @@ paths:
       summary: Promote a queued message into the in-flight turn
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/cost:
+    get:
+      operationId: getSessionCost
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionCostResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read the current native harness session's cost estimate
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/exit-agent:
     post:
       operationId: exitAgent
@@ -23462,6 +23501,37 @@ components:
       - unpushed
       - behind
       - conflicts
+      type: object
+    SessionCostResponse:
+      properties:
+        amount:
+          type:
+          - "null"
+          - number
+        currency:
+          type: string
+        incomplete:
+          type: boolean
+        source:
+          type: string
+        subscriptionAmount:
+          type:
+          - "null"
+          - number
+        subscriptionMetered:
+          type: boolean
+        supported:
+          type: boolean
+        warnings:
+          items:
+            type: string
+          type: array
+        webCalls:
+          type: integer
+      required:
+      - supported
+      - incomplete
+      - subscriptionMetered
       type: object
     SessionHistoryResponse:
       properties:

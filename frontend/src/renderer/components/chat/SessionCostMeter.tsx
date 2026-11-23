@@ -1,0 +1,85 @@
+import { useQuery } from "@tanstack/react-query";
+import type { components } from "../../../api/schema";
+import { AlertTriangle } from "@/components/app-icons";
+import { hasTrustedApiBaseUrl } from "../../lib/api-client";
+import { clientForSessionHost } from "../../lib/host-clients";
+import type { ConversationUsage } from "../../types/conversation";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
+
+type SessionCost = components["schemas"]["SessionCostResponse"];
+type Props = {
+	sessionId: string;
+	hostId?: string;
+	harness: string;
+	cloud?: boolean;
+	usage?: ConversationUsage;
+	running?: boolean;
+};
+
+/** Pricing and credentials stay on the owning daemon; other harnesses do no IO. */
+export function SessionCostMeter(props: Props) {
+	if (props.harness !== "claude-code" || props.cloud) return null;
+	if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && !props.hostId) return null;
+	return <ClaudeSessionCostMeter {...props} />;
+}
+
+function ClaudeSessionCostMeter({ sessionId, hostId, usage, running }: Props) {
+	const query = useQuery({
+		queryKey: ["session-cost", hostId ?? "local", sessionId],
+		enabled: Boolean(sessionId && (hostId || hasTrustedApiBaseUrl())),
+		queryFn: async () => {
+			const { data, error, response } = await clientForSessionHost(hostId).GET(
+				"/api/v1/sessions/{sessionId}/cost", { params: { path: { sessionId } } },
+			);
+			// Older daemon: retain the already-supported provider cost projection.
+			if (response.status === 404 || response.status === 501) return null;
+			if (error) throw error;
+			return data;
+		},
+		staleTime: 3_000,
+		refetchInterval: (q) => q.state.data?.supported === false ? false : running ? 5_000 : 30_000,
+		retry: false,
+	});
+	if (query.data?.supported === false) return null;
+	const fallback = usage?.currency === "USD" && validAmount(usage.cost) ? usage.cost : undefined;
+	const cost: SessionCost | undefined = query.data ?? (fallback !== undefined ? {
+		supported: true, incomplete: false, subscriptionMetered: false,
+		amount: fallback, currency: "USD", source: "claude",
+	} : undefined);
+	const amount = validAmount(cost?.amount) ? cost.amount : undefined;
+	const subscription = validAmount(cost?.subscriptionAmount) ? cost.subscriptionAmount : undefined;
+	const label = cost?.source === "claude" && cost.subscriptionMetered ? "Plan value" : "Session cost";
+	const partial = Boolean(cost?.incomplete);
+	const unavailable = query.isError || Boolean(cost?.warnings?.length);
+	return (
+		<TooltipProvider>
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<span tabIndex={0} data-session-cost="" className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded text-xs tabular-nums text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
+						aria-label={`${partial ? "Partial " : ""}${label}: ${amount === undefined ? "unavailable" : `${money(amount)} USD estimated`}`}>
+						{partial ? "Partial " : ""}{amount === undefined ? (unavailable ? "Cost unavailable" : "Cost pending") : `${label === "Plan value" ? "Plan " : ""}≈ ${money(amount)}`}
+						{subscription !== undefined && subscription > 0 ? <span>+ {money(subscription)} plan</span> : null}
+						{partial || unavailable ? <AlertTriangle aria-hidden="true" className="size-3 text-status-needs-you" /> : null}
+					</span>
+					</TooltipTrigger>
+				<TooltipContent className="max-w-sm space-y-1 border border-(--color-border-overlay) shadow-none">
+					<p className="font-medium">{label} estimate (USD)</p>
+					<p>{cost?.source === "status-line" ? "Uses your Claude status-line pricing helper and this native session's transcript, including its subagents." : "Claude Code's reported estimate. Proxy prices and actual charges can differ."}</p>
+					{cost?.subscriptionMetered ? <p>Subscription usage consumes plan limits; its value is separate from API spend.</p> : null}
+					{cost?.warnings?.map((warning) => <p key={warning}>{warning}</p>)}
+					{query.isError ? <p>Could not refresh pricing from this session's host.</p> : null}
+					{amount === undefined ? <p>No cost has been reported yet. An unknown amount is not shown as zero.</p> : null}
+				</TooltipContent>
+			</Tooltip>
+		</TooltipProvider>
+	);
+}
+
+function validAmount(value: number | null | undefined): value is number {
+	return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function money(amount: number): string {
+	if (amount > 0 && amount < 0.0001) return "<$0.0001";
+	return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: amount < 0.01 ? 4 : 2 }).format(amount);
+}
