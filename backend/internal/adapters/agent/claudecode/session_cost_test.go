@@ -40,6 +40,7 @@ func TestSessionCostBridgeAndFallback(t *testing.T) {
 		want         float64
 		partial      bool
 		source       string
+		apiRoute     bool
 	}{
 		{name: "proxy", want: 1.25, source: "status-line"},
 		{name: "native", modify: "value['deferred'] = True", want: 9.25, source: "claude"},
@@ -49,6 +50,8 @@ func TestSessionCostBridgeAndFallback(t *testing.T) {
 		{name: "web floor", modify: "value['web_calls'] = 2", want: 1.25, partial: true, source: "status-line"},
 		{name: "invalid amount", modify: "value['billed_usd'] = -1", want: 9.25, partial: true, source: "claude"},
 		{name: "output bound", modify: "value['unknown_models'] = ['x' * 100000]", want: 9.25, partial: true, source: "claude"},
+		{name: "helper error redaction", modify: "raise RuntimeError('credential-must-not-leak')", want: 9.25, partial: true, source: "claude"},
+		{name: "API route overrides quota", modify: "value.update(on_subscription=False, subscription_usd=0)", want: 1.25, source: "status-line", apiRoute: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			request, _ := costFixture(t)
@@ -61,6 +64,7 @@ def estimate_cost(path, session, subscription):
     return collections.namedtuple('CostEstimate', value)(**value)
 `
 			request.Env["EXPECTED_CACHE_ROOT"] = request.DataDir
+			request.SubscriptionMetered = tc.apiRoute
 			dir := request.Env["CLAUDE_CONFIG_DIR"]
 			if err := os.WriteFile(filepath.Join(dir, "status_line_pricing.py"), []byte(module), 0o600); err != nil {
 				t.Fatal(err)
@@ -78,8 +82,16 @@ def estimate_cost(path, session, subscription):
 			if _, err := os.Stat(marker); !os.IsNotExist(err) {
 				t.Fatal("status-line command was executed")
 			}
-			if tc.source == "status-line" && (cost.SubscriptionAmount == nil || *cost.SubscriptionAmount != 2.5 || !cost.SubscriptionMetered) {
+			planAmount := 2.5
+			if tc.apiRoute {
+				planAmount = 0
+			}
+			if tc.source == "status-line" && (cost.SubscriptionAmount == nil || *cost.SubscriptionAmount != planAmount || cost.SubscriptionMetered == tc.apiRoute) {
 				t.Fatalf("subscription value was lost or folded into spend: %+v", cost)
+			}
+			encoded, _ := json.Marshal(cost)
+			if strings.Contains(string(encoded), "credential-must-not-leak") {
+				t.Fatal("pricing helper exception leaked through the API result")
 			}
 		})
 	}

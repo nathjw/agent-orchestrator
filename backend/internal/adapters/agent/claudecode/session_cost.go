@@ -108,6 +108,8 @@ func (p *Plugin) ReadSessionCost(ctx context.Context, request ports.SessionCostR
 		return result, nil
 	}
 	result.Source = "status-line"
+	// The helper's per-route annotations outrank the session's quota signal.
+	result.SubscriptionMetered = estimate.OnSubscription
 	result.Amount = estimate.BilledUSD
 	result.SubscriptionAmount = estimate.SubscriptionUSD
 	result.WebCalls = estimate.WebCalls
