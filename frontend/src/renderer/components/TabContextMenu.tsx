@@ -67,6 +67,8 @@ export type TabMenuSpec = {
 	| { kind: "session"; session: WorkspaceSession; onRename?: () => void; canArchive: boolean }
 	/** A tab with no actions of its own: a reviewer, or a shell inside a split group. */
 	| { kind: "plain" }
+	/** A host-owned auxiliary session supplies its own lifecycle actions. */
+	| { kind: "custom"; entries: MenuEntry[] }
 	| { kind: "shell"; title: string; onRename?: () => void }
 	| { kind: "file"; file: FileTabMenuTarget }
 	/** A split group's tab: Ungroup, then its focused member's own rows. */
@@ -98,6 +100,7 @@ export function useTabMenuItems(spec: TabMenuSpec): MenuEntry[] {
 		);
 	}
 	if (!own) return entries;
+	if (own.kind === "custom") return [...entries, ...own.entries];
 
 	if (session && agentMenu && agentMenu.session.id === session.session.id) {
 		if (agentMenu.picksAgent) {
@@ -194,6 +197,10 @@ export function useTabMenuItems(spec: TabMenuSpec): MenuEntry[] {
 
 /** A tab's rows in the surrounding menu. */
 function TabMenuItems({ spec }: { spec: TabMenuSpec }) {
+	return spec.kind === "custom" ? <MenuEntries entries={spec.entries} /> : <StandardTabMenuItems spec={spec} />;
+}
+
+function StandardTabMenuItems({ spec }: { spec: TabMenuSpec }) {
 	return <MenuEntries entries={useTabMenuItems(spec)} />;
 }
 

@@ -33,6 +33,7 @@ const h = vi.hoisted(() => ({
 	modelWarningRetries: true,
 	offering: { ready: false, loaded: false, org: undefined as { id: string } | undefined, features: [] as string[], maxAttachmentBytes: undefined as number | undefined },
 	workspaces: [] as Array<Record<string, unknown>>,
+	launchOptions: vi.fn(),
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -52,11 +53,11 @@ vi.mock("./settings/MobileDevicesSection", () => ({ mobileDevicesQueryKey: ["mob
 vi.mock("./chat/ChatWorkspace", () => ({
 	ChatWorkspace: (props: ChatWorkspaceProps) => {
 		h.workspace = props;
-		return <>{props.draftNotice}</>;
+		return <>{props.welcomeFields}{props.welcomeFields ? props.composerTray : null}{props.draftNotice}</>;
 	},
 }));
 vi.mock("./TaskComposer", () => ({
-	useTaskLaunch: () => ({
+	useTaskLaunch: (options: unknown) => (h.launchOptions(options), {
 		launch: h.launch,
 		launchFallback: h.launchFallback,
 		fallbackAction: h.fallbackAction,
@@ -128,6 +129,30 @@ beforeEach(() => {
 });
 
 describe("NewChatPage", () => {
+	it("starts an extra agent through the same chat page with its name and a fixed parent", async () => {
+		h.launch.mockResolvedValue("proj-2");
+		const onCreated = vi.fn();
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={queryClient}><NewChatPage projectId="proj-1" hostId="asb" taskAgent={{ parentId: "task-1", onCreated, onCancel: vi.fn() }} /></QueryClientProvider>);
+		expect(h.workspace?.uiSessionId).toBe("new-chat:asb:task-agent:task-1");
+		fireEvent.change(screen.getByLabelText("Agent name"), { target: { value: "Second review" } });
+		expect(h.launchOptions).toHaveBeenLastCalledWith({ projectId: "proj-1", hostId: "asb", taskParentId: "task-1", taskAgentName: "Second review" });
+		await act(async () => { await h.workspace!.onSend!("Review cancellation"); });
+		await waitFor(() => expect(onCreated).toHaveBeenCalledWith("proj-2"));
+		expect(h.navigate).not.toHaveBeenCalled();
+	});
+	it("requires an agent name and can explicitly start an empty conversation", async () => {
+		h.launch.mockResolvedValue("proj-2");
+		const onCreated = vi.fn();
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={queryClient}><NewChatPage projectId="proj-1" hostId="asb" taskAgent={{ parentId: "task-1", onCreated, onCancel: vi.fn() }} /></QueryClientProvider>);
+		await expect(h.workspace!.onSend!("Review")).rejects.toThrow("Enter a name");
+		expect(h.launch).not.toHaveBeenCalled();
+		fireEvent.change(screen.getByLabelText("Agent name"), { target: { value: "Next round" } });
+		fireEvent.click(screen.getByRole("button", { name: "Start empty" }));
+		await waitFor(() => expect(onCreated).toHaveBeenCalledWith("proj-2"));
+		expect(h.launch).toHaveBeenCalledWith("", expect.objectContaining({ clientRequestId: expect.any(String) }));
+	});
 	it("moves off a Cloud standalone agent's project once it knows it: a shared one to the Scratchpad, the person's own to a new agent", () => {
 		h.workspaces = [
 			{ id: "proj-1", name: "Project", kind: "project", sessions: [] },

@@ -1,40 +1,91 @@
-import { Lock } from "../../renderer/components/app-icons";
+import {
+	Archive,
+	GitFork,
+	Loader2,
+	Lock,
+	Pencil,
+	Play,
+} from "../../renderer/components/app-icons";
 import { SessionPaneTab } from "../../renderer/components/CenterPane";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { AgentAvatar } from "../../renderer/components/AgentAvatar";
+import { ConfirmDialog } from "../../renderer/components/ConfirmDialog";
+import { NewChatPage } from "../../renderer/components/NewChatPage";
+import {
+	TabDropdownMenu,
+	type TabMenuSpec,
+} from "../../renderer/components/TabContextMenu";
+import type { MenuEntry } from "../../renderer/components/menu-model";
+import { RoundedInterfaceIcon } from "../../renderer/components/SessionInterfaceSwitch";
+import { useSessionForkOptions } from "../../renderer/components/SessionForkControls";
+import { useSessionInterfaceSwitch } from "../../renderer/hooks/useSessionInterfaceSwitch";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { apiErrorMessage } from "../../renderer/lib/api-client";
-import { clientForSessionHost } from "../../renderer/lib/host-clients";
+import { apiErrorException } from "../../renderer/lib/api-error-exception";
+import {
+	baseUrlForHost,
+	clientForSessionHost,
+} from "../../renderer/lib/host-clients";
 import { toWorkspaceSession } from "../../renderer/hooks/useWorkspaceQuery";
 import {
 	conversationQueryKey,
 	useConversation,
 } from "../../renderer/hooks/useConversation";
-import { SessionChatSurface } from "../../renderer/components/chat/SessionChatSurface";
+import {
+	SessionChatSurface,
+	type ConversationWorkState,
+} from "../../renderer/components/chat/SessionChatSurface";
 import { ChatWorkspace } from "../../renderer/components/chat/ChatWorkspace";
 import { TerminalPane } from "../../renderer/components/TerminalPane";
 import {
 	createTerminalMux,
 	muxUrlFromApiBase,
 } from "../../renderer/lib/terminal-mux";
-import { agentLabel } from "../../renderer/lib/agent-options";
-import { initialTerminalFontSize } from "../../renderer/lib/terminal-font-size";
+import {
+	clampTerminalFontSize,
+	initialTerminalFontSize,
+	terminalFontSizeStorageKey,
+} from "../../renderer/lib/terminal-font-size";
 import { LOCAL_HOST } from "../../renderer/lib/hosts";
-import { baseUrlForHost } from "../../renderer/lib/host-clients";
-import { useTaskLaunch } from "../../renderer/components/TaskComposer";
-import { TurnSettingsBar } from "../../renderer/components/chat/TurnSettingsBar";
 import { useResolvedTheme } from "../../renderer/stores/ui-store";
 import type { WorkspaceSession } from "../../renderer/types/workspace";
-import { useChatWidth } from "./chat-width";
-import { SessionInterfacePicker } from "./SessionInterfacePicker";
 
 type Agent = components["schemas"]["ControllersSessionView"];
+type AgentAction =
+	| "lock"
+	| "unlock"
+	| "archive"
+	| "restore"
+	| "rename"
+	| "resume"
+	| "fork";
 const keyFor = (hostId: string | undefined, taskId: string) => [
 	"task-agents",
 	hostId ?? "local",
 	taskId,
 ];
 const tabKey = (id: string) => `task-agent:${id}`;
+const frozenAgent = (agent: Agent, parent?: WorkspaceSession) =>
+	Boolean(
+		agent.taskAgentLocked ||
+			agent.taskAgentArchived ||
+			agent.taskAgentStopPending ||
+			parent?.isTerminated,
+	);
+function workspaceAgent(
+	agent: Agent,
+	parent: WorkspaceSession,
+	hostId?: string,
+): WorkspaceSession {
+	return {
+		...toWorkspaceSession(agent, {
+			id: parent.workspaceId,
+			name: parent.workspaceName,
+		}),
+		hostId,
+	};
+}
 
 export function useTaskAgents(
 	session: WorkspaceSession | undefined,
@@ -53,6 +104,9 @@ export function useTaskAgents(
 		);
 	const [selected, setSelected] = useState<string>();
 	const [showArchived, setShowArchived] = useState(false);
+	const [rename, setRename] = useState<{ id: string; name: string }>();
+	const renameInput = useRef<HTMLInputElement>(null);
+	const forkRequests = useRef(new Map<string, string>());
 	const clear = useCallback(() => setSelected(undefined), []);
 	useEffect(() => {
 		setSelected(initialAgentId);
@@ -68,67 +122,295 @@ export function useTaskAgents(
 				"/api/v1/sessions/{sessionId}/task-agents",
 				{ params: { path: { sessionId: session!.id } } },
 			);
-			// An older remote daemon keeps its original main/reviewer UI.
 			if (response?.status === 404 || response?.status === 501) return null;
 			if (error) throw error;
 			return data?.agents ?? null;
 		},
 	});
 	const agents = query.data ?? undefined;
-	const archived = agents?.filter((agent) => agent.taskAgentArchived) ?? [];
-
-	const agentTabs = useMemo(
+	const selectedAgent = agents?.find((agent) => agent.id === selected);
+	const activeSession = useMemo(
 		() =>
-			(
-				agents?.filter((agent) => !agent.taskAgentArchived || showArchived) ??
-				[]
-			).map((agent) => ({
-				key: tabKey(agent.id),
-				content: (
-					<SessionPaneTab
-						label={`${agent.displayName || agent.id}${agent.taskAgentArchived ? " (archived)" : ""}`}
-						isActive={selected === agent.id}
-						onSelect={() => setSelected(agent.id)}
-						tabKey={tabKey(agent.id)}
-						icon={
-							agent.taskAgentLocked ? (
-								<Lock aria-label="Locked" className="size-3" />
-							) : undefined
-						}
+			selectedAgent && session
+				? workspaceAgent(selectedAgent, session, hostId)
+				: undefined,
+		[selectedAgent, session, hostId],
+	);
+	const readonly = Boolean(
+		selectedAgent && frozenAgent(selectedAgent, session),
+	);
+	const interfaceUi = useSessionInterfaceSwitch(
+		activeSession?.id ?? "",
+		enabled && !readonly ? activeSession : undefined,
+		hostId,
+	);
+	const forkOptions = useSessionForkOptions(
+		activeSession,
+		enabled && !readonly,
+	);
+	const [work, setWork] = useState<{ id: string; busy: boolean }>();
+	const onWorkChange = useCallback(
+		(next: ConversationWorkState) => {
+			interfaceUi.onConversationWorkChange(next);
+			const id = activeSession?.id ?? "";
+			const busy = next.controllerBusy || next.hasRunningTurn;
+			setWork((old) =>
+				old?.id === id && old.busy === busy ? old : { id, busy },
+			);
+		},
+		[activeSession?.id, interfaceUi.onConversationWorkChange],
+	);
+	useEffect(() => {
+		if (
+			selectedAgent &&
+			interfaceUi.renderedMode &&
+			selectedAgent.mode !== interfaceUi.renderedMode
+		)
+			void query.refetch();
+	}, [
+		selectedAgent?.id,
+		selectedAgent?.mode,
+		interfaceUi.renderedMode,
+		interfaceUi.activeTransition,
+	]);
+	const queryClient = useQueryClient();
+	const mutation = useMutation({
+		mutationFn: async ({
+			id,
+			action,
+			name,
+		}: {
+			id: string;
+			action: AgentAction;
+			name?: string;
+		}): Promise<string | undefined> => {
+			const client = clientForSessionHost(hostId);
+			if (action === "fork") {
+				let requestId = forkRequests.current.get(id);
+				if (!requestId) {
+					requestId = crypto.randomUUID();
+					forkRequests.current.set(id, requestId);
+				}
+				const { data, error } = await client.POST(
+					"/api/v1/sessions/{sessionId}/fork",
+					{
+						params: { path: { sessionId: id } },
+						body: { clientRequestId: requestId },
+					},
+				);
+				if (error || !data)
+					throw apiErrorException(error, "Could not fork this agent.");
+				forkRequests.current.delete(id);
+				return data.sessionId;
+			}
+			if (action === "resume") {
+				const agent = agents?.find((a) => a.id === id);
+				const { error } = await client.POST(
+					agent?.isTerminated
+						? "/api/v1/sessions/{sessionId}/restore"
+						: "/api/v1/sessions/{sessionId}/resume-agent",
+					{ params: { path: { sessionId: id } } },
+				);
+				if (error) throw apiErrorException(error);
+			} else {
+				const { error } = await client.PATCH(
+					"/api/v1/sessions/{sessionId}/task-agent",
+					{
+						params: { path: { sessionId: id } },
+						body: { action, ...(name === undefined ? {} : { name }) },
+					},
+				);
+				if (error) throw apiErrorException(error);
+			}
+			return undefined;
+		},
+		onSuccess: (newId, { action }) => {
+			if (action === "fork" && newId) setSelected(newId);
+			if (action === "rename") setRename(undefined);
+			if (action === "archive" && !showArchived) clear();
+		},
+		onSettled: (_data, _error, { id }) => {
+			void query.refetch();
+			void queryClient.invalidateQueries({
+				queryKey: conversationQueryKey(id, hostId),
+			});
+			void queryClient.invalidateQueries({
+				queryKey: ["session-fork-options"],
+			});
+		},
+	});
+	const archived = agents?.filter((agent) => agent.taskAgentArchived) ?? [];
+	const available = enabled && agents !== undefined;
+	const selectCreated = useCallback(
+		(id: string) => {
+			setSelected(id);
+			void query.refetch();
+		},
+		[query.refetch],
+	);
+	const tabs = (
+		agents?.filter((agent) => !agent.taskAgentArchived || showArchived) ?? []
+	).map((agent) => {
+		const active = selected === agent.id;
+		const frozen = frozenAgent(agent, session);
+		const pending = mutation.isPending || (active && interfaceUi.switchPending);
+		const stopped = agent.isTerminated || agent.activity?.state === "exited";
+		const busy =
+			agent.activity?.state === "active" ||
+			(active &&
+				(interfaceUi.switchPending || (work?.id === agent.id && work.busy)));
+		const action = (action: AgentAction, name?: string) =>
+			mutation.mutate({ id: agent.id, action, name });
+		const entries: MenuEntry[] = [
+			{
+				kind: "item",
+				id: "rename",
+				label: "Rename",
+				icon: <Pencil aria-hidden="true" />,
+				disabled: pending,
+				onSelect: () =>
+					window.setTimeout(
+						() => setRename({ id: agent.id, name: agent.displayName ?? "" }),
+						0,
+					),
+			},
+			{
+				kind: "item",
+				id: "fork",
+				label: "Fork agent",
+				icon: <GitFork aria-hidden="true" />,
+				disabled: pending || frozen || !active || !forkOptions.data?.allowed,
+				title: forkOptions.data?.refusal?.message ?? forkOptions.error?.message,
+				onSelect: () => action("fork"),
+			},
+		];
+		if (active && interfaceUi.switchAction)
+			entries.push({
+				kind: "item",
+				id: "switch-interface",
+				label:
+					interfaceUi.target === "chat"
+						? "Switch to Chat UI"
+						: "Switch to Terminal UI",
+				icon: (
+					<RoundedInterfaceIcon
+						target={interfaceUi.target}
+						className="size-icon-lg"
 					/>
 				),
-				onSelect: () => setSelected(agent.id),
-			})),
-		[agents, showArchived, selected],
-	);
-	const tabs =
-		selected === "new"
-			? [
-					...agentTabs,
-					{
-						key: tabKey("new"),
-						content: (
-							<SessionPaneTab
-								label="New agent"
-								isActive
-								onSelect={() => setSelected("new")}
-								tabKey={tabKey("new")}
+				disabled: pending || frozen || interfaceUi.switchAction.disabled,
+				title: interfaceUi.switchAction.reason,
+				onSelect: interfaceUi.switchAction.run,
+			});
+		if (stopped && !frozen)
+			entries.push({
+				kind: "item",
+				id: "resume",
+				label: "Resume agent",
+				icon: <Play aria-hidden="true" />,
+				disabled: pending,
+				onSelect: () => action("resume"),
+			});
+		if (agent.taskAgentStopPending)
+			entries.push({
+				kind: "item",
+				id: "retry-stop",
+				label: "Retry stop",
+				disabled: pending,
+				onSelect: () => action(agent.taskAgentArchived ? "archive" : "lock"),
+			});
+		entries.push(
+			{ kind: "separator", id: "lifecycle" },
+			{
+				kind: "item",
+				id: "lock",
+				label: agent.taskAgentLocked ? "Unlock" : "Lock",
+				icon: <Lock aria-hidden="true" />,
+				disabled: pending,
+				onSelect: () => action(agent.taskAgentLocked ? "unlock" : "lock"),
+			},
+			{
+				kind: "item",
+				id: "archive",
+				label: agent.taskAgentArchived ? "Restore" : "Archive",
+				icon: <Archive aria-hidden="true" />,
+				disabled: pending,
+				onSelect: () => action(agent.taskAgentArchived ? "restore" : "archive"),
+			},
+		);
+		const spec: TabMenuSpec = {
+			kind: "custom",
+			tabKey: tabKey(agent.id),
+			entries,
+		};
+		const label = `${agent.displayName || agent.id}${agent.taskAgentArchived ? " (archived)" : agent.taskAgentLocked ? " (locked)" : ""}`;
+		return {
+			key: tabKey(agent.id),
+			onSelect: () => setSelected(agent.id),
+			menu: spec,
+			content: (
+				<span
+					className="contents"
+					onPointerDownCapture={() => setSelected(agent.id)}
+					onFocusCapture={() => setSelected(agent.id)}
+					onContextMenuCapture={() => setSelected(agent.id)}
+				>
+					<SessionPaneTab
+						label={label}
+						isActive={active}
+						onSelect={() => setSelected(agent.id)}
+						tabKey={tabKey(agent.id)}
+						title={label}
+						icon={
+							busy ? (
+								<Loader2
+									aria-label="Agent working"
+									className="size-3.5 animate-spin motion-reduce:animate-none"
+								/>
+							) : (
+								<AgentAvatar
+									decorative
+									provider={agent.harness ?? ""}
+									className="size-icon-sm!"
+								/>
+							)
+						}
+						tabAction={
+							<TabDropdownMenu
+								spec={spec}
+								label={`Actions for ${agent.displayName || agent.id}`}
 							/>
-						),
-						onSelect: () => setSelected("new"),
-					},
-				]
-			: agentTabs;
-	const available = enabled && agents !== undefined;
-	const selectedAgent = agents?.find((agent) => agent.id === selected);
-	const activeKey = selected ? tabKey(selected) : undefined;
+						}
+						tabActionPinned
+					/>
+				</span>
+			),
+		};
+	});
+	if (selected === "new")
+		tabs.push({
+			key: tabKey("new"),
+			onSelect: () => setSelected("new"),
+			menu: { kind: "custom", entries: [] },
+			content: (
+				<SessionPaneTab
+					label="New agent"
+					isActive
+					onSelect={() => setSelected("new")}
+					tabKey={tabKey("new")}
+				/>
+			),
+		});
 	const action = available ? (
 		<div className="flex shrink-0 items-center gap-1">
 			{archived.length ? (
 				<button
 					className="rounded px-2 py-1 text-xs text-muted-foreground hover:bg-surface-hover"
-					onClick={() => setShowArchived((value) => !value)}
 					aria-pressed={showArchived}
+					onClick={() => {
+						if (showArchived && selectedAgent?.taskAgentArchived) clear();
+						setShowArchived(!showArchived);
+					}}
 				>
 					Archived ({archived.length})
 				</button>
@@ -150,27 +432,49 @@ export function useTaskAgents(
 				data-testid="task-agent-surface"
 			>
 				{selected === "new" ? (
-					<TaskAgentStart
+					<NewChatPage
 						key={`${hostId}:${session.id}`}
-						parent={session}
+						projectId={session.workspaceId}
 						hostId={hostId}
-						onCancel={clear}
-						onCreated={(id) => {
-							setSelected(id);
-							void query.refetch();
+						taskAgent={{
+							parentId: session.id,
+							onCreated: selectCreated,
+							onCancel: clear,
 						}}
 					/>
-				) : selectedAgent ? (
-					<TaskAgentSurface
-						key={selectedAgent.id}
-						agent={selectedAgent}
-						parent={session}
-						hostId={hostId}
-						onChanged={(action) => {
-							if (action === "archive" && !showArchived) clear();
-							void query.refetch();
-						}}
-					/>
+				) : selectedAgent && activeSession ? (
+					<>
+						{readonly ? (
+							<p
+								role="status"
+								className="shrink-0 border-b border-border px-4 py-2 text-xs text-muted-foreground"
+							>
+								{selectedAgent.taskAgentStopPending
+									? "Shutdown has not been confirmed. Retry the stop before resuming."
+									: session.isTerminated
+										? "Restore the task before resuming its agents."
+										: `${selectedAgent.taskAgentLocked ? "Locked" : "Archived"} · History only. Use the tab menu to ${selectedAgent.taskAgentLocked ? "unlock" : "restore"}. The agent stays stopped until explicitly resumed.`}
+							</p>
+						) : null}
+						{mutation.error ? (
+							<p
+								role="alert"
+								className="shrink-0 border-b border-destructive p-3 text-sm text-destructive"
+							>
+								{apiErrorMessage(mutation.error)}
+							</p>
+						) : null}
+						{interfaceUi.notice}
+						{interfaceUi.switchErrorNotice}
+						<TaskAgentSurface
+							agent={selectedAgent}
+							session={activeSession}
+							readonly={readonly}
+							hostId={hostId}
+							interfaceUi={interfaceUi}
+							onWorkChange={onWorkChange}
+						/>
+					</>
 				) : query.isFetching ? (
 					<p className="p-6 text-sm">Loading agent…</p>
 				) : (
@@ -185,204 +489,101 @@ export function useTaskAgents(
 		) : null;
 	return {
 		tabs,
-		activeKey,
+		activeKey: selected ? tabKey(selected) : undefined,
 		action,
-		surface,
+		surface: (
+			<>
+				{surface}
+				{interfaceUi.dialogs}
+				<ConfirmDialog
+					open={Boolean(rename)}
+					title="Rename agent"
+					description="Choose a name for this task's agent tab."
+					confirmLabel="Rename"
+					busy={mutation.isPending}
+					confirmDisabled={!rename?.name.trim()}
+					initialFocusRef={renameInput}
+					error={
+						mutation.variables?.action === "rename"
+							? mutation.error?.message
+							: undefined
+					}
+					onOpenChange={(open) => {
+						if (!open) setRename(undefined);
+					}}
+					onConfirm={() => {
+						if (rename)
+							mutation.mutate({
+								id: rename.id,
+								action: "rename",
+								name: rename.name,
+							});
+					}}
+				>
+					<input
+						ref={renameInput}
+						aria-label="Agent name"
+						maxLength={100}
+						value={rename?.name ?? ""}
+						onChange={(event) =>
+							setRename((old) =>
+								old ? { ...old, name: event.target.value } : old,
+							)
+						}
+						className="w-full rounded-lg border border-border bg-background px-3 py-2"
+					/>
+				</ConfirmDialog>
+			</>
+		),
 		clear,
 		selected: Boolean(selected) && available,
 		error: enabled && query.error ? apiErrorMessage(query.error) : undefined,
 	};
 }
 
-function TaskAgentStart({
-	parent,
-	hostId,
-	onCancel,
-	onCreated,
-}: {
-	parent: WorkspaceSession;
-	hostId?: string;
-	onCancel: () => void;
-	onCreated: (id: string) => void;
-}) {
-	const width = useChatWidth();
-	const [name, setName] = useState("");
-	const [prompt, setPrompt] = useState("");
-	const [error, setError] = useState<string>();
-	const task = useTaskLaunch({
-		projectId: parent.workspaceId,
-		hostId,
-		taskParentId: parent.id,
-		taskAgentName: name,
-	});
-	return (
-		<form
-			className="mx-auto flex w-full min-h-0 flex-1 flex-col justify-center gap-4 overflow-auto p-6"
-			style={{ maxWidth: width.maxWidth }}
-			onSubmit={(event) => {
-				event.preventDefault();
-				if (!name.trim()) return;
-				setError(undefined);
-				void task
-					.launch(prompt, { interfaceMode: task.effectiveInterface })
-					.then(onCreated)
-					.catch((err) => setError(apiErrorMessage(err)));
-			}}
-		>
-			<div>
-				<h2 className="text-lg font-semibold">Add an agent to this task</h2>
-				<p className="mt-1 text-sm text-muted-foreground">
-					A fresh conversation in the same checkout. Give it its own
-					instructions.
-				</p>
-			</div>
-			<label className="flex flex-col gap-2 text-sm">
-				Tab name
-				<input
-					autoFocus
-					required
-					maxLength={100}
-					value={name}
-					onChange={(event) => setName(event.target.value)}
-					placeholder="Second review, implementation round 2…"
-					className="rounded border border-border bg-background px-3 py-2"
-				/>
-			</label>
-			<label className="flex min-h-0 flex-col gap-2 text-sm">
-				Instructions
-				<textarea
-					value={prompt}
-					onChange={(event) => setPrompt(event.target.value)}
-					rows={6}
-					placeholder="What would you like this agent to do?"
-					className="resize-y rounded border border-border bg-background px-3 py-2"
-				/>
-			</label>
-			<TurnSettingsBar
-				harness={task.agent.value}
-				models={task.chatModels}
-				settings={task.turnSettings}
-				onChange={task.chooseTurnSettings}
-				approvalModes={task.approvalModes}
-				agentSwitch={{
-					hostId,
-					projectId: task.catalogProjectId,
-					agents: task.agentChoices,
-					disabled: task.agent.disabled,
-					onPendingChange: (next) => {
-						if (next)
-							task.switchAgent(next.harness, {
-								model: next.model,
-								effort: next.effort ?? next.shownEffort,
-							});
-					},
-				}}
-				autoSelectEffortOnOpen
-			/>
-			{task.interfaceControl ? (
-				<SessionInterfacePicker {...task.interfaceControl} />
-			) : null}
-			{task.modelWarning ? (
-				<div className="text-xs text-muted-foreground">{task.modelWarning}</div>
-			) : null}
-			{error || task.error || task.remoteLoadError ? (
-				<p
-					role="alert"
-					className="rounded border border-destructive p-3 text-sm text-destructive"
-				>
-					{error ?? task.error ?? task.remoteLoadError}
-				</p>
-			) : null}
-			<div className="flex justify-end gap-3">
-				<button
-					type="button"
-					onClick={onCancel}
-					disabled={task.isSubmitting}
-					className="rounded px-3 py-2 text-sm"
-				>
-					Cancel
-				</button>
-				<button
-					disabled={!name.trim() || !task.canSubmit || task.isSubmitting}
-					className="rounded bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-40"
-				>
-					{task.isSubmitting ? "Starting…" : "Start agent"}
-				</button>
-			</div>
-		</form>
-	);
-}
-
 function TaskAgentSurface({
 	agent,
-	parent,
+	session,
+	readonly,
 	hostId,
-	onChanged,
+	interfaceUi,
+	onWorkChange,
 }: {
 	agent: Agent;
-	parent: WorkspaceSession;
+	session: WorkspaceSession;
+	readonly: boolean;
 	hostId?: string;
-	onChanged: (action?: string) => void;
+	interfaceUi: ReturnType<typeof useSessionInterfaceSwitch>;
+	onWorkChange: (work: ConversationWorkState) => void;
 }) {
 	const client = clientForSessionHost(hostId);
-	const queryClient = useQueryClient();
 	const theme = useResolvedTheme();
-	const [fontSize] = useState(initialTerminalFontSize);
-	const [name, setName] = useState(agent.displayName ?? "");
-	useEffect(() => setName(agent.displayName ?? ""), [agent.displayName]);
-	const session = useMemo(
-		() => ({
-			...toWorkspaceSession(agent, {
-				id: parent.workspaceId,
-				name: parent.workspaceName,
+	const [fontSize, setFontSize] = useState(initialTerminalFontSize);
+	const pane = useRef<HTMLDivElement>(null);
+	const [isFullscreen, setFullscreen] = useState(false);
+	useEffect(() => {
+		const update = () =>
+			setFullscreen(document.fullscreenElement === pane.current);
+		document.addEventListener("fullscreenchange", update);
+		return () => document.removeEventListener("fullscreenchange", update);
+	}, []);
+	const toggleFullscreen = useCallback(async () => {
+		if (!pane.current) return;
+		if (document.fullscreenElement === pane.current)
+			await document.exitFullscreen();
+		else await pane.current.requestFullscreen();
+	}, []);
+	const changeFontSize = useCallback(
+		(delta: number) =>
+			setFontSize((current) => {
+				const next = clampTerminalFontSize(current + delta);
+				window.localStorage.setItem(terminalFontSizeStorageKey, String(next));
+				return next;
 			}),
-			hostId,
-		}),
-		[agent, parent.workspaceId, parent.workspaceName, hostId],
+		[],
 	);
-	const readonly = Boolean(
-		agent.taskAgentLocked ||
-			agent.taskAgentArchived ||
-			agent.taskAgentStopPending ||
-			parent.isTerminated,
-	);
+	const mode = interfaceUi.renderedMode ?? agent.mode;
 	const stopped = agent.isTerminated || agent.activity?.state === "exited";
-	const mutation = useMutation({
-		mutationFn: async (action: string) => {
-			if (action === "resume") {
-				const { error } = await client.POST(
-					agent.isTerminated
-						? "/api/v1/sessions/{sessionId}/restore"
-						: "/api/v1/sessions/{sessionId}/resume-agent",
-					{ params: { path: { sessionId: agent.id } } },
-				);
-				if (error) throw error;
-			} else {
-				const { error } = await client.PATCH(
-					"/api/v1/sessions/{sessionId}/task-agent",
-					{
-						params: { path: { sessionId: agent.id } },
-						body: {
-							action: action as
-								| "lock"
-								| "unlock"
-								| "archive"
-								| "restore"
-								| "rename",
-							...(action === "rename" ? { name } : {}),
-						},
-					},
-				);
-				if (error) throw error;
-			}
-		},
-		onSettled: (_data, error, action) => {
-			onChanged(error ? undefined : action);
-			void queryClient.invalidateQueries({
-				queryKey: conversationQueryKey(agent.id, hostId),
-			});
-		},
-	});
 	const remoteBase = hostId ? baseUrlForHost(hostId) : undefined;
 	const createMux = useMemo(
 		() =>
@@ -409,121 +610,50 @@ function TaskAgentSurface({
 		},
 	});
 	return (
-		<>
-			<div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-xs">
-				<input
-					aria-label="Agent tab name"
-					maxLength={100}
-					value={name}
-					onChange={(event) => setName(event.target.value)}
-					className="min-w-24 max-w-64 rounded border border-border bg-background px-2 py-1"
-				/>
-				<button
-					disabled={
-						mutation.isPending || !name.trim() || name === agent.displayName
-					}
-					onClick={() => mutation.mutate("rename")}
-				>
-					Rename
-				</button>
-				<span className="mr-auto text-muted-foreground">
-					{agent.taskAgentStopPending
-						? "Stop pending · input blocked"
-						: agent.taskAgentLocked
-							? "Locked · history only"
-							: agent.taskAgentArchived
-								? "Archived · history only"
-								: stopped
-									? "Stopped"
-									: (agent.activity?.state ?? "Starting")}{" "}
-					· {agentLabel(agent.harness ?? "")}
-				</span>
-				{agent.taskAgentStopPending ? (
-					<button
-						disabled={mutation.isPending}
-						onClick={() =>
-							mutation.mutate(agent.taskAgentArchived ? "archive" : "lock")
-						}
-					>
-						Retry stop
-					</button>
-				) : null}
-				{stopped && !readonly ? (
-					<button
-						disabled={mutation.isPending}
-						onClick={() => mutation.mutate("resume")}
-					>
-						Resume agent
-					</button>
-				) : null}
-				<button
-					disabled={mutation.isPending}
-					onClick={() =>
-						mutation.mutate(agent.taskAgentLocked ? "unlock" : "lock")
-					}
-				>
-					{agent.taskAgentLocked ? "Unlock" : "Lock"}
-				</button>
-				<button
-					disabled={mutation.isPending}
-					onClick={() =>
-						mutation.mutate(agent.taskAgentArchived ? "restore" : "archive")
-					}
-				>
-					{agent.taskAgentArchived ? "Restore" : "Archive"}
-				</button>
-			</div>
-			{readonly ? (
-				<p className="shrink-0 border-b border-border px-4 py-2 text-xs text-muted-foreground">
-					{agent.taskAgentStopPending
-						? "Shutdown has not been confirmed. Retry the stop before resuming."
-						: parent.isTerminated
-							? "Restore the task before resuming its agents."
-							: `${agent.taskAgentLocked ? "Unlock" : "Restore"} to make changes. The agent stays stopped until you explicitly resume it.`}
-				</p>
-			) : null}
-			{mutation.error ? (
-				<p
-					role="alert"
-					className="shrink-0 border-b border-destructive p-3 text-sm text-destructive"
-				>
-					{apiErrorMessage(mutation.error)}
-				</p>
-			) : null}
-			<div className="relative min-h-0 flex-1">
-				{agent.mode === "chat" ? (
-					readonly ? (
-						<TaskAgentHistory id={agent.id} hostId={hostId} />
-					) : (
-						<SessionChatSurface
-							hideHeader
-							session={session}
-							hostId={hostId}
-							assetBaseUrl={remoteBase}
-							daemonReady
-							theme={theme}
-						/>
-					)
-				) : readonly || stopped ? (
-					<pre
-						className="h-full overflow-auto whitespace-pre-wrap p-4 font-mono text-xs"
-						aria-label="Retained terminal output"
-					>
-						{history.error
-							? apiErrorMessage(history.error)
-							: history.data || "No terminal output was retained."}
-					</pre>
+		<div ref={pane} className="relative min-h-0 flex-1 bg-background">
+			{mode === "chat" ? (
+				readonly ? (
+					<TaskAgentHistory id={agent.id} hostId={hostId} />
 				) : (
-					<TerminalPane
+					<SessionChatSurface
+						hideHeader
 						session={session}
-						theme={theme}
-						fontSize={fontSize}
+						hostId={hostId}
+						assetBaseUrl={remoteBase}
 						daemonReady
-						createMux={createMux}
+						theme={theme}
+						controllerTransitioning={interfaceUi.controllerTransitioning}
+						newWorkDisabled={interfaceUi.newWorkDisabled}
+						onConversationWorkChange={onWorkChange}
 					/>
-				)}
-			</div>
-		</>
+				)
+			) : readonly || (stopped && !interfaceUi.switchPending) ? (
+				<pre
+					className="h-full overflow-auto whitespace-pre-wrap p-4 font-mono text-xs"
+					aria-label="Retained terminal output"
+				>
+					{history.error
+						? apiErrorMessage(history.error)
+						: history.data || "No terminal output was retained."}
+				</pre>
+			) : !session.terminalHandleId ? (
+				<p role="status" className="p-6 text-sm">
+					Switching to Terminal UI…
+				</p>
+			) : (
+				<TerminalPane
+					session={session}
+					theme={theme}
+					fontSize={fontSize}
+					daemonReady
+					createMux={createMux}
+					inputDisabled={interfaceUi.agentInputDisabled}
+					isFullscreen={isFullscreen}
+					onToggleFullscreen={toggleFullscreen}
+					onChangeFontSize={changeFontSize}
+				/>
+			)}
+		</div>
 	);
 }
 function TaskAgentHistory({ id, hostId }: { id: string; hostId?: string }) {
@@ -536,6 +666,7 @@ function TaskAgentHistory({ id, hostId }: { id: string; hostId?: string }) {
 			snapshot={snapshot}
 			hideHeader
 			hideControllerBanner
+			hideComposer
 			newWorkDisabled
 			uiSessionId={`${hostId}:${id}`}
 			remoteHostId={hostId}

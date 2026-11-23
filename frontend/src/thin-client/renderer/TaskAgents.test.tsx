@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
 	patch: vi.fn(),
 	launch: vi.fn(),
 	launchOptions: vi.fn(),
+	work: vi.fn(),
 }));
 vi.mock("../../renderer/lib/host-clients", () => ({
 	clientForSessionHost: () => ({
@@ -52,39 +53,57 @@ vi.mock("../../renderer/components/chat/SessionChatSurface", () => ({
 	SessionChatSurface: () => <div>Editable chat</div>,
 }));
 vi.mock("../../renderer/components/chat/ChatWorkspace", () => ({
-	ChatWorkspace: (props: { newWorkDisabled?: boolean }) => (
+	ChatWorkspace: (props: {
+		newWorkDisabled?: boolean;
+		hideComposer?: boolean;
+	}) => (
 		<div>
-			{props.newWorkDisabled ? "Read-only history" : "Writable history"}
+			{props.newWorkDisabled && props.hideComposer
+				? "Read-only history without a composer"
+				: "Writable history"}
 		</div>
 	),
 }));
 vi.mock("../../renderer/components/TerminalPane", () => ({
 	TerminalPane: () => <div>Live terminal</div>,
 }));
-vi.mock("../../renderer/stores/ui-store", () => ({
+vi.mock("../../renderer/stores/ui-store", async (original) => ({
+	...(await original<typeof import("../../renderer/stores/ui-store")>()),
 	useResolvedTheme: () => "dark",
 }));
-vi.mock("../../renderer/components/chat/TurnSettingsBar", () => ({
-	TurnSettingsBar: () => <div>Harness, model, effort and permissions</div>,
-}));
-vi.mock("../../renderer/components/TaskComposer", () => ({
-	useTaskLaunch: (options: unknown) => {
-		mocks.launchOptions(options);
-		return {
-			launch: mocks.launch,
-			effectiveInterface: "chat",
-			agent: { value: "opencode-v2", disabled: false },
-			chatModels: [],
-			turnSettings: {
-				model: "deepseek",
-				reasoningEffort: "max",
-				approvalMode: "bypass-permissions",
-			},
-			agentChoices: [],
-			canSubmit: true,
-		};
+vi.mock("../../renderer/components/NewChatPage", () => ({
+	NewChatPage: (props: {
+		projectId: string;
+		hostId?: string;
+		taskAgent: { parentId: string; onCreated: (id: string) => void };
+	}) => {
+		mocks.launchOptions(props);
+		return (
+			<button onClick={() => props.taskAgent.onCreated("extra-new")}>
+				Shared task/session start screen
+			</button>
+		);
 	},
 }));
+vi.mock("../../renderer/hooks/useSessionInterfaceSwitch", () => ({
+	useSessionInterfaceSwitch: (_id: string, session?: { mode?: string }) => ({
+		target: session?.mode === "tui" ? "chat" : "tui",
+		switchAction: session ? { disabled: false, run: mocks.launch } : undefined,
+		onConversationWorkChange: mocks.work,
+	}),
+}));
+vi.mock("../../renderer/components/SessionForkControls", () => ({
+	useSessionForkOptions: () => ({ data: { allowed: true } }),
+	useForkSessionFromMenu: () => mocks.launch,
+}));
+async function menuAction(action: string, agent = "Cross-check") {
+	const trigger = screen.getByRole("button", { name: `Actions for ${agent}` });
+	fireEvent.focus(trigger);
+	fireEvent.keyDown(trigger, { key: "Enter" });
+	fireEvent.click(
+		await screen.findByRole("menuitem", { name: action }),
+	);
+}
 
 const parent = {
 	id: "task-1",
@@ -189,14 +208,14 @@ it("locks to readable history, then unlocks without starting the agent", async (
 	setup();
 	fireEvent.click(await screen.findByRole("tab", { name: "Cross-check" }));
 	expect(screen.getByText("Editable chat")).toBeInTheDocument();
-	fireEvent.click(screen.getByRole("button", { name: "Lock" }));
-	expect(await screen.findByText("Read-only history")).toBeInTheDocument();
-	fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
+	await menuAction("Lock");
 	expect(
-		await screen.findByRole("button", { name: "Resume agent" }),
+		await screen.findByText("Read-only history without a composer"),
 	).toBeInTheDocument();
+	await menuAction("Unlock");
+	await screen.findByText("Editable chat");
 	expect(mocks.post).not.toHaveBeenCalled();
-	fireEvent.click(screen.getByRole("button", { name: "Resume agent" }));
+	await menuAction("Resume agent");
 	await waitFor(() =>
 		expect(mocks.post).toHaveBeenCalledWith(
 			"/api/v1/sessions/{sessionId}/resume-agent",
@@ -208,16 +227,18 @@ it("locks to readable history, then unlocks without starting the agent", async (
 it("hides archived tabs and restores them without restarting", async () => {
 	setup();
 	fireEvent.click(await screen.findByRole("tab", { name: "Cross-check" }));
-	fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+	await menuAction("Archive");
 	const archive = await screen.findByRole("button", { name: "Archived (1)" });
 	expect(
 		screen.queryByRole("tab", { name: /Cross-check/ }),
 	).not.toBeInTheDocument();
 	fireEvent.click(archive);
 	fireEvent.click(await screen.findByRole("tab", { name: /Cross-check/ }));
-	expect(screen.getByText("Read-only history")).toBeInTheDocument();
-	fireEvent.click(screen.getByRole("button", { name: "Restore" }));
-	await screen.findByRole("button", { name: "Resume agent" });
+	expect(
+		screen.getByText("Read-only history without a composer"),
+	).toBeInTheDocument();
+	await menuAction("Restore");
+	await screen.findByText("Editable chat");
 	expect(mocks.post).not.toHaveBeenCalled();
 });
 
@@ -237,32 +258,46 @@ it("keeps retained terminal output readable in a locked tab", async () => {
 	expect(mocks.post).not.toHaveBeenCalled();
 });
 
-it("creates a named fresh context through the shared launch controls", async () => {
+it("uses the normal task/session start page with a fixed task target", async () => {
 	setup();
 	fireEvent.click(
 		await screen.findByRole("button", { name: "Add task agent" }),
 	);
-	fireEvent.change(screen.getByLabelText("Tab name"), {
-		target: { value: "Second review" },
-	});
-	fireEvent.change(screen.getByLabelText("Instructions"), {
-		target: { value: "Review races only" },
-	});
 	expect(
-		screen.getByText("Harness, model, effort and permissions"),
+		screen.getByRole("button", { name: "Shared task/session start screen" }),
 	).toBeInTheDocument();
-	fireEvent.click(screen.getByRole("button", { name: "Start agent" }));
-	await waitFor(() =>
-		expect(mocks.launch).toHaveBeenCalledWith("Review races only", {
-			interfaceMode: "chat",
+	expect(mocks.launchOptions).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			projectId: "project",
+			hostId: "asb",
+			taskAgent: expect.objectContaining({ parentId: "task-1" }),
 		}),
 	);
-	expect(mocks.launchOptions).toHaveBeenLastCalledWith({
-		projectId: "project",
-		hostId: "asb",
-		taskParentId: "task-1",
-		taskAgentName: "Second review",
-	});
+});
+
+it("offers the existing interface switch from the agent tab menu", async () => {
+	setup();
+	fireEvent.click(await screen.findByRole("tab", { name: "Cross-check" }));
+	await menuAction("Switch to Terminal UI");
+	expect(mocks.launch).toHaveBeenCalledOnce();
+});
+
+it("forks into another tab under the same task", async () => {
+	mocks.post.mockImplementation(async () => ({
+		data: { sessionId: "extra-fork" },
+	}));
+	setup();
+	fireEvent.click(await screen.findByRole("tab", { name: "Cross-check" }));
+	await menuAction("Fork agent");
+	await waitFor(() =>
+		expect(mocks.post).toHaveBeenCalledWith(
+			"/api/v1/sessions/{sessionId}/fork",
+			{
+				params: { path: { sessionId: "extra-2" } },
+				body: { clientRequestId: expect.any(String) },
+			},
+		),
+	);
 });
 
 it("keeps older daemons and the orchestrator on their original tab controls", async () => {

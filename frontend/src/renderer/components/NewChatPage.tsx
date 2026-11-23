@@ -45,13 +45,23 @@ import { SessionInterfacePicker } from "../../thin-client/renderer/SessionInterf
  * chat, so starting a task reads as one continuous conversation.
  */
 // A page opened from Report a problem is `report`: its agent runs on Scratchpad only.
-export function NewChatPage({ projectId, hostId, report }: { projectId: string; hostId?: string; report?: boolean }) {
+export function NewChatPage({ projectId, hostId, report, taskAgent }: {
+	projectId: string;
+	hostId?: string;
+	report?: boolean;
+	/** Embedded in a task: the checkout and navigation are owned by its parent. */
+	taskAgent?: { parentId: string; onCreated: (id: string) => void; onCancel: () => void };
+}) {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const router = useRouter();
 	const queryClient = useQueryClient();
+	const hostKey = taskAgent ? `${hostId}:task-agent:${taskAgent.parentId}` : hostId ?? "local";
+	const draftId = `new-chat:${hostKey}`;
+	const draftScope = useMemo(() => newChatDraftScope(taskAgent ? hostKey : hostId), [hostKey, hostId, taskAgent?.parentId]);
+	const [agentName, setAgentName] = useState(() => readPendingLaunch(hostKey, draftScope)?.taskAgentName ?? "");
 	// A Cloud task's session starts spinning up as the page opens (not Coder's).
-	const task = useTaskLaunch({ projectId, hostId });
+	const task = useTaskLaunch({ projectId, hostId, ...(taskAgent ? { taskParentId: taskAgent.parentId, taskAgentName: agentName } : {}) });
 	const hostAccounts = useAgentAccounts(Boolean(task.account), hostId);
 	const providerRows = task.account ? (hostAccounts.data ?? []).filter((row) => row.provider === task.account?.provider) : [];
 	const accountRows = withoutSameLogins(providerRows, task.account?.value ?? providerRows.find((row) => row.default)?.id);
@@ -82,10 +92,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		};
 	}, []);
 	// One draft per host, so switching project keeps what was typed.
-	const hostKey = hostId ?? "local";
-	const draftId = `new-chat:${hostKey}`;
 	const draftRevision = useUiStore((state) => state.newChatDraftRevision);
-	const draftScope = useMemo(() => newChatDraftScope(hostId), [hostId]);
 	const [echo, setEcho] = useState<ConversationLocalEcho>();
 	// The settings bar the brief was sent with, held still until the session takes over.
 	const [launched, setLaunched] = useState<LaunchSettings>();
@@ -249,7 +256,8 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
 			if (settingsOwnsEscape || pendingRef.current) return;
 			if (document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]')) return;
-			if (router.history.canGoBack()) router.history.back();
+			if (taskAgent) taskAgent.onCancel();
+			else if (router.history.canGoBack()) router.history.back();
 		};
 		window.addEventListener("keydown", noteSettings, true);
 		window.addEventListener("keydown", onKeyDown);
@@ -257,7 +265,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			window.removeEventListener("keydown", noteSettings, true);
 			window.removeEventListener("keydown", onKeyDown);
 		};
-	}, [router]);
+	}, [router, taskAgent?.onCancel]);
 
 	// A Coder project keeps the New Task dialog and its own start-up: a link here hands over to it.
 	useEffect(() => {
@@ -269,8 +277,9 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	// Load the session page's code now: a first visit otherwise renders the
 	// router's empty pending frame between this page and the session.
 	useEffect(() => {
+		if (taskAgent) return;
 		void router.preloadRoute(sessionNavigateTarget(projectId, "preload", hostId)).catch(() => undefined);
-	}, [hostId, projectId, router]);
+	}, [hostId, projectId, router, taskAgent?.parentId]);
 
 	const openSession = async (
 		sessionId: string,
@@ -281,7 +290,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	) => {
 		// The session's chat shows the brief from its first frame; cloud and
 		// terminal sessions open on their own surfaces and need none of it.
-		if (!taskRef.current.isCloudProject && interfaceMode === "chat") {
+		if (!taskRef.current.isCloudProject && interfaceMode === "chat" && (!taskAgent || brief.text.trim())) {
 			seedOpeningLocalEcho(queryClient, sessionId, target.hostId, brief);
 			rememberLaunchSettings(queryClient, sessionId, target.hostId, settings);
 			rememberOpeningStart(queryClient, sessionId, target.hostId, brief.createdAt);
@@ -296,7 +305,8 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			if (!mounted.current) return;
 			const here = targetRef.current;
 			if (here.projectId === target.projectId && here.hostId === target.hostId) {
-				void navigate({ ...sessionNavigateTarget(sessionProjectId, sessionId, target.hostId), replace: true });
+				if (taskAgent) taskAgent.onCreated(sessionId);
+				else void navigate({ ...sessionNavigateTarget(sessionProjectId, sessionId, target.hostId), replace: true });
 				return;
 			}
 			// The page now shows another project: the task is in the sidebar, and this
@@ -307,6 +317,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	};
 
 	const send = async (text: string, attachments?: FileAttachmentPayload[], clientMessageId: string = crypto.randomUUID()) => {
+		if (taskAgent && !agentName.trim()) throw Object.assign(new Error("Enter a name for this agent tab before starting."), { name: "TaskCreateError", code: "TASK_AGENT_NAME_REQUIRED" });
 		const target = { ...targetRef.current };
 		const saved = readPendingLaunch(hostKey, draftScope, clientMessageId);
 		const brief = { clientMessageId, text, createdAt: new Date().toISOString() };
@@ -334,7 +345,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			const settings = saved?.settings ?? barRef.current;
 			const replay = saved?.replay ?? launch.launchSnapshot();
 			setLaunched(settings);
-			writePendingLaunch(hostKey, { clientMessageId, projectId: target.projectId, replay, settings });
+			writePendingLaunch(hostKey, { clientMessageId, projectId: target.projectId, replay, settings, ...(taskAgent ? { taskAgentName: agentName } : {}) });
 			const sessionId = await launch.launch(text, { clientRequestId: clientMessageId, replay, attachments });
 			resolveLaunch(clientMessageId);
 			await openSession(sessionId, brief, settings, replay.mode ?? launch.effectiveInterface, target);
@@ -402,9 +413,10 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	// From the send on, the shell gives this page the session's top bar, before the
 	// first message paints, so the message sits where the session shows it.
 	useLayoutEffect(() => {
+		if (taskAgent) return;
 		useUiStore.getState().setNewChatSending(pending);
 		return () => useUiStore.getState().setNewChatSending(false);
-	}, [pending]);
+	}, [pending, taskAgent?.parentId]);
 	const notice = pending ? null : task.error && (task.errorAction || fallbackFailed) ? (
 		<div role="alert" className="flex items-center gap-2 px-1 text-xs text-destructive">
 			<span>{task.error}</span>
@@ -444,11 +456,11 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			{/* No session yet: the shared session frame with no tabs holds the header's
 			    place and surface, so nothing moves or changes colour at handoff. The
 			    divider is dropped (styles.css) so the bar reads as bare chrome. */}
-			<div aria-hidden="true" className="new-chat-topbar flex h-toolbar w-full shrink-0 overflow-hidden">
+			{taskAgent ? null : <div aria-hidden="true" className="new-chat-topbar flex h-toolbar w-full shrink-0 overflow-hidden">
 				<SessionTabsTopbar hideActions tabs={null} />
-			</div>
+			</div>}
 			{/* The placeholder bar above is its drag region; without it (bar-less panel) this keeps the top edge draggable. */}
-			<BareTopbarDragStrip />
+			{taskAgent ? null : <BareTopbarDragStrip />}
 			<ChatWorkspace
 				// A different project is a different worktree: the composer reloads its
 				// draft (text kept, staged files dropped above). So does a draft written
@@ -464,6 +476,10 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 				hideHeader
 				centerInWindow
 				welcomeHeading={report ? t("report.heading") : undefined}
+				welcomeFields={taskAgent ? <label className="mb-3 flex flex-col gap-1.5 text-sm">
+					<span className="text-muted-foreground">Agent name</span>
+					<input aria-label="Agent name" maxLength={100} value={agentName} disabled={frozen} onChange={(event) => setAgentName(event.target.value)} placeholder="Second review, implementation round 2…" className="rounded-lg border border-border bg-background px-3 py-2 outline-none focus:border-ring" />
+				</label> : undefined}
 				localEchos={echo ? [echo] : undefined}
 				openingStartedAt={echo?.createdAt}
 				// A Cloud task whose control plane takes no files offers none. A send
@@ -480,9 +496,9 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 				skills={skills}
 				composerTray={
 					<>
-						<NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />
+						{taskAgent ? <Button type="button" size="sm" variant="quiet" disabled={frozen} onClick={taskAgent.onCancel}>Cancel</Button> : <NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />}
 						{task.interfaceControl ? <SessionInterfacePicker {...task.interfaceControl} disabled={frozen || task.interfaceControl.disabled} /> : null}
-						{hostId ? null : <MobileConnected />}
+						{taskAgent ? <Button type="button" size="sm" variant="quiet" disabled={frozen || task.isSubmitting || !task.canSubmit || !agentName.trim()} onClick={() => { void send("").catch(() => setFallbackFailed(true)); }}>Start empty</Button> : hostId ? null : <MobileConnected />}
 					</>
 				}
 				onSend={send}
@@ -598,7 +614,7 @@ function sendIsUncertain(error: unknown): boolean {
 	return error.name !== "TaskCreateError";
 }
 
-type PendingLaunch = { clientMessageId: string; projectId: string; replay: LaunchReplay; settings: LaunchSettings };
+type PendingLaunch = { clientMessageId: string; projectId: string; replay: LaunchReplay; settings: LaunchSettings; taskAgentName?: string };
 const PENDING_LAUNCH_KEY = "ao.newTask.pendingLaunch.v1";
 
 function readPendingLaunches(): Record<string, PendingLaunch> {

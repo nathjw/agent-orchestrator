@@ -615,6 +615,12 @@ describe("Chat message timestamps", () => {
 });
 
 describe("ChatWorkspace timeline", () => {
+	it("keeps history readable without a prompt dock on locked task-agent tabs", () => {
+		render(<ChatWorkspace snapshot={chatFixtureLongHistory(2)} newWorkDisabled hideComposer hideControllerBanner />);
+		expect(screen.getByRole("log", { name: "Conversation" })).toBeInTheDocument();
+		expect(screen.queryByRole("combobox", { name: "Message the agent" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Send message" })).not.toBeInTheDocument();
+	});
 	it("brings the reader to their prompt when they send after scrolling away", () => {
 		const snapshot = chatFixtureLongHistory(8);
 		const view = render(<ChatWorkspace snapshot={snapshot} />);

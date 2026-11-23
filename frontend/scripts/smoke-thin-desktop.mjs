@@ -125,6 +125,24 @@ const server = createServer(async (req, res) => {
             extra.updatedAt = new Date().toISOString();
             return send({session:extra});
         }
+        if (path.endsWith("/fork-options")) return send({allowed:!extra.taskAgentLocked && !extra.taskAgentArchived,suggestedName:`Fork of ${extra.displayName}`,anyTurn:false,forks:[]});
+        if (path.endsWith("/fork") && req.method === "POST") {
+            await readBody(req);
+            const copy={...extra,id:`smoke-extra-${taskAgents.length+1}`,displayName:`Fork of ${extra.displayName}`,activity:{state:"idle"},taskAgentLocked:false,taskAgentArchived:false};
+            delete copy._transition;
+            taskAgents.push(copy);
+            return send({sessionId:copy.id,displayName:copy.displayName},201);
+        }
+        if (path.endsWith("/interface-transition")) {
+            if(req.method === "POST") {
+                const body=await readBody(req); const sourceMode=extra.mode; extra.mode=body.targetMode;
+                if(extra.mode === "tui") {extra.terminalHandleId=`${extra.id}-pty`;extra.terminalGeneration=`${extra.id}-generation`;}
+                else {delete extra.terminalHandleId;delete extra.terminalGeneration;}
+                extra._transition={id:`transition-${Date.now()}`,sessionId:extra.id,sourceMode,targetMode:extra.mode,phase:"completed",policy:"drain",createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()};
+                return send({transition:extra._transition},202);
+            }
+            return send({supported:!extra.taskAgentLocked && !extra.taskAgentArchived,currentMode:extra.mode,targetMode:extra.mode==="chat"?"tui":"chat",transition:extra._transition});
+        }
         if (path.endsWith("/resume-agent") && req.method === "POST") { extra.activity={state:"idle"}; return send({session:extra,restoreMode:"native"}); }
         if (path.endsWith("/task-agent/terminal-history")) return send({output:"Saved task-agent terminal output"});
         if (path.endsWith("/conversation")) return send({conversationId:`extra-conversation-${extra.id}`,sessionId:extra.id,harness:extra.harness,mode:"chat",controller:extra.activity.state==="exited"?"stopped":"ready",latestSequence:2,activeBranchId:"root",turns:[],messages:[{id:`${extra.id}-prompt`,role:"user",origin:"human",text:"Independent instructions",sequence:1},{id:`${extra.id}-answer`,role:"assistant",text:"Independent review history",sequence:2}],activities:[],settings:{model:"fixture-model",approvalMode:"bypass-permissions",reasoningEffort:"low"}});
@@ -370,6 +388,7 @@ server.on("upgrade", (req, socket, head) => {
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const state = await mkdtemp(join(tmpdir(), "ao-thin-desktop-data-"));
 let app;
+let clipboardSaved=false;
 try {
 	const env = { ...process.env, AO_DATA_DIR: state, ELECTRON_ENABLE_LOGGING: "1" };
 	delete env.CHROME_DEVEL_SANDBOX;
@@ -778,45 +797,71 @@ try {
 	await switchAlert.getByRole("button", { name: /dismiss/i }).click();
 	await page.screenshot({ path: join(evidence, "session.png") });
 
+    const agentSurface=page.getByTestId("task-agent-surface");
+    const agentAction=async (name, action) => {
+        await page.getByRole("button",{name:`Actions for ${name}`,exact:true}).click();
+        await page.getByRole("menuitem",{name:action,exact:true}).click();
+        await expect(page.locator('[role="menu"]')).toHaveCount(0);
+    };
     await page.getByRole("button", {name:"Add task agent",exact:true}).click();
-    await page.getByLabel("Tab name",{exact:true}).fill("Cross check");
-    await page.getByLabel("Instructions",{exact:true}).fill("Review concurrency only");
-    await page.getByRole("button",{name:"Session interface",exact:true}).click();
+    await expect(agentSurface.getByRole("heading",{name:"What do you want to work on?",exact:true})).toBeVisible();
+    await agentSurface.getByLabel("Agent name",{exact:true}).fill("Cross check");
+    await agentSurface.getByRole("combobox",{name:"Message the agent"}).fill("Review concurrency only");
+    await agentSurface.getByRole("button",{name:"Session interface",exact:true}).click();
     await page.getByRole("menuitem",{name:"Chat UI",exact:true}).click();
     await expect(page.locator('[role="menu"]')).toHaveCount(0);
     await page.screenshot({path:join(evidence,"task-agent-start.png")});
-    await page.getByRole("button",{name:"Start agent",exact:true}).click();
+    await agentSurface.getByRole("button",{name:"Send message",exact:true}).click();
     await expect(page.getByText("Independent review history",{exact:true})).toBeVisible();
     assert.equal(launches.at(-1).body.taskParentId,"smoke-session");
     assert.equal(launches.at(-1).body.prompt,"Review concurrency only");
     await expect(page.getByRole("complementary").getByRole("button",{name:"Cross check",exact:true})).toHaveCount(0);
-    await page.getByRole("button",{name:"Lock",exact:true}).click();
-    await expect(page.getByText(/^Locked · history only ·/)).toBeVisible();
+    taskAgents[0].activity={state:"active"};
+    await expect(page.getByRole("tab",{name:"Cross check",exact:true}).getByLabel("Agent working")).toBeVisible();
+    taskAgents[0].activity={state:"idle"};
+    await expect(page.getByRole("tab",{name:"Cross check",exact:true}).getByLabel("Agent working")).toHaveCount(0);
+    await agentAction("Cross check","Rename");
+    const renameDialog=page.getByRole("dialog",{name:"Rename agent",exact:true});
+    await renameDialog.getByLabel("Agent name",{exact:true}).fill("Second review");
+    await renameDialog.getByRole("button",{name:"Rename",exact:true}).click();
+    await expect(page.getByRole("tab",{name:"Second review",exact:true})).toBeVisible();
+    await agentAction("Second review","Switch to Terminal UI");
+    await expect(agentSurface.locator(".xterm-helper-textarea")).toBeVisible({timeout:20000});
+    await agentAction("Second review","Switch to Chat UI");
+    await expect(agentSurface.getByText("Independent review history",{exact:true})).toBeVisible();
+    await agentAction("Second review","Fork agent");
+    await expect(page.getByRole("tab",{name:"Fork of Second review",exact:true})).toBeVisible();
+    assert.equal(taskAgents[1].taskParentId,"smoke-session");
+    await page.getByRole("tab",{name:"Second review",exact:true}).click();
+    await agentAction("Second review","Lock");
+    await expect(page.getByText(/^Locked · History only/)).toBeVisible();
+    await expect(agentSurface.getByRole("combobox",{name:"Message the agent"})).toHaveCount(0);
     await expect(page.getByText("The agent controller stopped",{exact:true})).toHaveCount(0);
     await page.screenshot({path:join(evidence,"task-agent-locked.png")});
     const agentResumes = () => requests.filter(([method,path]) => method === "POST" && /smoke-extra-\d+\/resume-agent$/.test(path)).length;
     const resumesBefore = agentResumes();
-    await page.getByRole("button",{name:"Unlock",exact:true}).click();
-    await expect(page.getByRole("button",{name:"Resume agent",exact:true}).first()).toBeVisible();
+    await agentAction("Second review","Unlock");
+    await expect(agentSurface.getByText("Independent review history",{exact:true})).toBeVisible();
     assert.equal(agentResumes(),resumesBefore);
-    await page.getByTestId("task-agent-surface").getByRole("button",{name:"Archive",exact:true}).click();
+    await agentAction("Second review","Archive");
     await page.getByRole("button",{name:"Archived (1)",exact:true}).click();
-    await page.getByRole("tab",{name:/Cross check.*archived/}).click();
-    await page.getByRole("button",{name:"Restore",exact:true}).click();
+    await page.getByRole("tab",{name:/Second review.*archived/}).click();
+    await agentAction("Second review","Restore");
     await expect(page.getByText("Independent review history",{exact:true})).toBeVisible();
     assert.equal(agentResumes(),resumesBefore);
     await page.getByRole("button",{name:"Add task agent",exact:true}).click();
-    await page.getByLabel("Tab name",{exact:true}).fill("Terminal check");
-    await page.getByRole("button",{name:"Session interface",exact:true}).click();
+    await agentSurface.getByLabel("Agent name",{exact:true}).fill("Terminal check");
+    await agentSurface.getByRole("button",{name:"Session interface",exact:true}).click();
     await page.getByRole("menuitem",{name:"Terminal UI",exact:true}).click();
     await expect(page.locator('[role="menu"]')).toHaveCount(0);
-    await page.getByRole("button",{name:"Start agent",exact:true}).click();
-    await expect(page.getByTestId("task-agent-surface").locator(".xterm-helper-textarea")).toBeVisible();
-    await page.getByRole("button",{name:"Lock",exact:true}).click();
+    await agentSurface.getByRole("button",{name:"Start empty",exact:true}).click();
+    await expect(agentSurface.locator(".xterm-helper-textarea")).toBeVisible();
+    await agentAction("Terminal check","Lock");
     await expect(page.getByText("Saved task-agent terminal output",{exact:true})).toBeVisible();
     await page.screenshot({path:join(evidence,"task-agent-terminal-history.png")});
-    await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-extra-2"; });
-    await expect.poll(() => page.url().includes("agent=smoke-extra-2")).toBe(true);
+    const terminalExtraId=taskAgents.at(-1).id;
+    await page.evaluate(id => { window.location.hash = `/host/smoke-asb/project/smoke-project/session/${id}`; },terminalExtraId);
+    await expect.poll(() => page.url().includes(`agent=${terminalExtraId}`)).toBe(true);
     await expect(page.getByText("Saved task-agent terminal output",{exact:true})).toBeVisible();
     assert.equal(agentResumes(),resumesBefore);
     await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-session"; });
@@ -836,6 +881,28 @@ try {
 	const terminalInput = page.locator(".xterm-helper-textarea");
 	await terminalInput.pressSequentially("remote-only-input");
 	await expect.poll(() => terminalInputs.join("")).toContain("remote-only-input");
+    await app.evaluate(({clipboard})=>{
+        globalThis.__aoSmokeClipboard={text:clipboard.readText(),html:clipboard.readHTML(),rtf:clipboard.readRTF(),image:clipboard.readImage()};
+        clipboard.writeText("native-terminal-paste");
+    });
+    clipboardSaved=true;
+    const pasteCount=()=>terminalInputs.join("").split("native-terminal-paste").length-1;
+    await terminalInput.focus();
+    await terminalInput.press(process.platform === "darwin" ? "Meta+V" : "Control+Shift+V");
+    await expect.poll(pasteCount).toBe(1);
+    const terminalScreen=page.locator(".xterm-screen").first();
+    await terminalScreen.click({button:"right"});
+    await page.getByRole("menuitem",{name:"Paste",exact:true}).click();
+    await expect.poll(pasteCount).toBe(2);
+    await expect(page.locator('[role="menu"]')).toHaveCount(0);
+    await terminalScreen.click({button:"right"});
+    await page.getByRole("menuitem",{name:"Fullscreen terminal",exact:true}).click();
+    await expect.poll(()=>page.evaluate(()=>Boolean(document.fullscreenElement))).toBe(true);
+    await expect(page.locator('[role="menu"]')).toHaveCount(0);
+    await page.screenshot({path:join(evidence,"terminal-fullscreen.png")});
+    await terminalScreen.click({button:"right"});
+    await page.getByRole("menuitem",{name:"Exit fullscreen",exact:true}).click();
+    await expect.poll(()=>page.evaluate(()=>Boolean(document.fullscreenElement))).toBe(false);
 	await page.screenshot({ path: join(evidence, "terminal.png") });
 	await page.getByRole("button", { name: "Board", exact: true }).click();
 	await expect(page).toHaveURL(/host\/smoke-asb\/project\/smoke-project$/);
@@ -947,6 +1014,14 @@ try {
 			state,
 			evidence,
 			requestCount: requests.length,
+            taskAgentMenus:true,
+            sharedAgentStartPage:true,
+            taskAgentFork:true,
+            taskAgentInterfaces:true,
+            lockedComposerHidden:true,
+            nativeTerminalPaste:true,
+            terminalFullscreen:true,
+            generatedSuggestionsDisabled:!requests.some(([method,path])=>method === "POST" && path.endsWith("/conversation/prompt-suggestion")),
 			chatSend: true,
 			terminalOpened,
 			terminalInput: terminalInputs.join(""),
@@ -963,6 +1038,7 @@ try {
 	console.error("Smoke evidence:", evidence);
 	throw error;
 } finally {
+    if(clipboardSaved) await app?.evaluate(({clipboard})=>{clipboard.write(globalThis.__aoSmokeClipboard);delete globalThis.__aoSmokeClipboard;}).catch(()=>undefined);
 	await app?.close();
 	for (const ws of wsServer.clients) ws.terminate();
 	wsServer.close();

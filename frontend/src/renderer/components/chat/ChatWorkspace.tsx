@@ -494,6 +494,10 @@ export interface ChatWorkspaceProps {
 	hideHeader?: boolean;
 	/** A read-only history surface owns its deliberate stop notice. */
 	hideControllerBanner?: boolean;
+	/** History-only task tabs have no editable prompt dock. */
+	hideComposer?: boolean;
+	/** Additional draft fields in the shared empty-chat start layout. */
+	welcomeFields?: ReactNode;
 	inlineHeader?: boolean;
 	/** Older durable history is available but not loaded into the DOM yet. */
 	hasOlder?: boolean;
@@ -860,6 +864,8 @@ function ChatWorkspaceContent({
 	reviewerChatSelected = false,
 	hideHeader = false,
 	hideControllerBanner = false,
+	hideComposer = false,
+	welcomeFields,
 	inlineHeader = false,
 	session,
 	onSessionRenamed,
@@ -2337,7 +2343,7 @@ function ChatWorkspaceContent({
 							</ChatImageSourceProvider>
 						</ChatLinkProvider>
 
-						<div ref={composerDockRef} className="cursor-chat-composer-dock shrink-0 px-4 pb-3">
+						{hideComposer ? null : <div ref={composerDockRef} className="cursor-chat-composer-dock shrink-0 px-4 pb-3">
 							<div
 								style={import.meta.env.VITE_AO_THIN_CLIENT === "1" ? { maxWidth: "var(--ao-chat-max-width, none)" } : undefined}
 								data-empty={conversationEmpty || undefined}
@@ -2364,6 +2370,7 @@ function ChatWorkspaceContent({
 										{welcomeHeading ?? t(artifactSession ? "chat.welcome.artifactHeading" : "chat.welcome.heading")}
 									</h1>
 								) : null}
+								{conversationEmpty ? welcomeFields : null}
 								<WelcomePromptSuggestions
 									// While an orchestrator starts the prompts stay put, disabled, so they don't
 									// pop in at the handoff. Other fenced chats keep them hidden.
@@ -2524,7 +2531,7 @@ function ChatWorkspaceContent({
 								{compactStartup ? <OrchestratorStartupStatus {...compactStartup} /> : null}
 								{draftNotice}
 							</div>
-						</div>
+						</div>}
 					</div>
 				</HoldWhileHidden>
 				</div>
