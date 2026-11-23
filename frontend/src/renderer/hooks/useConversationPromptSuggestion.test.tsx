@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chatFixtureEmpty } from "../lib/chat-fixture";
 import type { ConversationMessage, ConversationSnapshot } from "../types/conversation";
 
@@ -26,8 +26,18 @@ beforeEach(() => {
 	clientForSessionHost.mockReset().mockReturnValue({ POST: post });
 	post.mockReset().mockResolvedValue({ data: { turnId: "turn-1", prompt: "  Explain the fix.  " } });
 });
+afterEach(() => vi.unstubAllEnvs());
 
 describe("useConversationPromptSuggestion", () => {
+	it("never requests or displays generated suggestions in the thin client", async () => {
+		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+		const { result, rerender } = renderHook(() => useConversationPromptSuggestion(settled, true, "asb"), { wrapper: wrapperFor() });
+		await act(async () => { await Promise.resolve(); });
+		rerender();
+		expect(result.current).toBeUndefined();
+		expect(clientForSessionHost).not.toHaveBeenCalled();
+		expect(post).not.toHaveBeenCalled();
+	});
 	it("withdraws a cached suggestion when its source answer changes, but reuses unchanged replay", async () => {
 		const message: ConversationMessage = {
 			kind: "message", id: "reply-1", role: "assistant", origin: "provider", turnId: "turn-1",

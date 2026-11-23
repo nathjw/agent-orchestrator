@@ -26,7 +26,7 @@ export function useConversationPromptSuggestion(
 	enabled: boolean,
 	hostId?: string,
 ): { id: string; text: string; onDismiss: () => void } | undefined {
-	return usePromptSuggestion(snapshot, enabled, hostId ?? "local", async ({ sessionId, turnId, signal }) => {
+	return usePromptSuggestion(snapshot, enabled && import.meta.env.VITE_AO_THIN_CLIENT !== "1", hostId ?? "local", async ({ sessionId, turnId, signal }) => {
 		const { data, error, response } = await clientForSessionHost(hostId).POST(
 			"/api/v1/sessions/{sessionId}/conversation/prompt-suggestion",
 			{ params: { path: { sessionId } }, body: { turnId }, signal },
