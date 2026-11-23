@@ -64,8 +64,14 @@ void app.whenReady().then(async () => {
 			: null,
 	);
 	await sealSavedPasswords(path.join(stateDir, "remotes.json"));
-	session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-	session.defaultSession.setPermissionCheckHandler(() => false);
+	// Terminal fullscreen is an explicit action in our trusted main frame. All
+	// other permissions, including programmatic clipboard reads, remain denied.
+	session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => callback(
+		permission === "fullscreen" && contents === window?.webContents && details.isMainFrame && rendererNavigationAllowed(details.requestingUrl, devOrigin),
+	));
+	session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) =>
+		permission === "fullscreen" && contents === window?.webContents && details.isMainFrame && Boolean(details.requestingUrl && rendererNavigationAllowed(details.requestingUrl, devOrigin)),
+	);
 	session.defaultSession.on("will-download", (event) => event.preventDefault());
 	session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
 		callback({ cancel: !rendererRequestAllowed(details.url, proxyBases.values(), devOrigin) });
@@ -99,6 +105,10 @@ void app.whenReady().then(async () => {
 	handle("thin:version", () => app.getVersion());
 	handle("thin:openExternal", (url: unknown) => shell.openExternal(externalWebUrl(textArgument(url))));
 	handle("thin:copy", (text: unknown) => clipboard.writeText(textArgument(text)));
+	handle("thin:paste", () => {
+		if (!window?.isFocused() || !window.webContents.isFocused()) throw new Error("Paste requires the focused desktop window.");
+		window.webContents.paste();
+	});
 	handle("thin:ui:get", () => readUiSettings(stateDir));
 	handle("thin:ui:set", (patch) => writeUiSettings(stateDir, patch));
 	handle("thin:hosts:list", () => hosts.list());

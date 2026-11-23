@@ -1115,4 +1115,9 @@ void ipcRenderer.invoke("telemetry:getPolicy").then((view: TelemetryPolicyView |
 	if (view && !currentTelemetryPolicy) applyTelemetryPolicy(view);
 }).catch(() => undefined);
 
-export type AoBridge = typeof api;
+export type AoBridge = Omit<typeof api, "clipboard"> & {
+	clipboard: typeof api.clipboard & {
+		/** Thin desktop: paste into the focused control without returning clipboard contents. */
+		paste?: () => Promise<void>;
+	};
+};

@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
 	const frame = { url: "app://renderer/thin-client.html" };
-	const webContents = { mainFrame: frame, setWindowOpenHandler: vi.fn(), on: vi.fn() };
+	const webContents = { mainFrame: frame, setWindowOpenHandler: vi.fn(), on: vi.fn(), isFocused: vi.fn(() => true), paste: vi.fn() };
 	return {
 		frame,
 		webContents,
@@ -38,6 +38,7 @@ vi.mock("electron", () => ({
 			mocks.preferences(options);
 		}
 		loadURL = vi.fn(async () => undefined);
+		isFocused = () => true;
 	},
 	clipboard: { writeText: vi.fn() },
 	ipcMain: { handle: (channel: string, handler: (...args: any[]) => unknown) => mocks.handlers.set(channel, handler) },
@@ -84,6 +85,7 @@ it("starts a sandboxed remote shell with a closed IPC, permission and network su
 		"thin:version",
 		"thin:openExternal",
 		"thin:copy",
+		"thin:paste",
 		"thin:ui:get",
 		"thin:ui:set",
 		"thin:hosts:list",
@@ -106,6 +108,20 @@ it("starts a sandboxed remote shell with a closed IPC, permission and network su
 	mocks.permissions.mock.calls[0][0]({}, "media", permission);
 	expect(permission).toHaveBeenCalledWith(false);
 	expect(mocks.permissionCheck.mock.calls[0][0]()).toBe(false);
+	const fullscreen = mocks.permissionCheck.mock.calls[0][0];
+	expect(fullscreen(mocks.webContents, "fullscreen", "app://renderer", { isMainFrame: true, requestingUrl: mocks.frame.url })).toBe(true);
+	expect(fullscreen(mocks.webContents, "fullscreen", "app://renderer", { isMainFrame: false, requestingUrl: mocks.frame.url })).toBe(false);
+	expect(fullscreen({}, "fullscreen", "app://renderer", { isMainFrame: true, requestingUrl: mocks.frame.url })).toBe(false);
+	expect(fullscreen(mocks.webContents, "clipboard-read", "app://renderer", { isMainFrame: true, requestingUrl: mocks.frame.url })).toBe(false);
+	expect(fullscreen(mocks.webContents, "fullscreen", "https://untrusted.invalid", { isMainFrame: true, requestingUrl: "https://untrusted.invalid" })).toBe(false);
+	mocks.permissions.mock.calls[0][0](mocks.webContents, "fullscreen", permission, { isMainFrame: true, requestingUrl: mocks.frame.url });
+	expect(permission).toHaveBeenLastCalledWith(true);
+	mocks.handlers.get("thin:paste")!(sender);
+	expect(mocks.webContents.paste).toHaveBeenCalledOnce();
+	mocks.webContents.isFocused.mockReturnValue(false);
+	expect(() => mocks.handlers.get("thin:paste")!(sender)).toThrow("focused desktop");
+	expect(mocks.webContents.paste).toHaveBeenCalledOnce();
+	mocks.webContents.isFocused.mockReturnValue(true);
 	const request = vi.fn();
 	mocks.requestFilter.mock.calls[0][0]({ url: "http://127.0.0.1:3001/api/v1/sessions" }, request);
 	expect(request).toHaveBeenCalledWith({ cancel: true });

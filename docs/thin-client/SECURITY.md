@@ -26,6 +26,12 @@ filesystem, command, or shell API. Main accepts IPC only from the trusted main
 renderer frame. Local API requests fail with `LOCAL_EXECUTION_DISABLED` even if
 an API URL or local daemon happens to be present.
 
+Explicit Terminal paste uses the focused-window-only `thin:paste` action. Main
+asks Electron to paste into the focused control and returns no clipboard data;
+the normal DOM paste event enters xterm's existing bracketed-paste path. The
+preload still has no clipboard-read method, and browser clipboard-read permission
+stays denied. Keyboard and context-menu paste use the same action.
+
 Original branding and navigation styling do not enable the full desktop shell.
 The thin sidebar imports shared presentation components and receives explicitly
 host-scoped actions from its own shell. The artifact audit rejects the original
@@ -40,7 +46,10 @@ spurious local-load error. Acknowledgement, clear and session navigation remain
 host scoped. No OS notification IPC or notification runtime was added.
 
 The renderer runs sandboxed with context isolation, no Node integration, no
-webviews, restricted navigation, denied permissions and downloads. CSP denies
+webviews, restricted navigation, denied permissions and downloads. The sole UI
+permission exception is user-initiated fullscreen in the trusted main app frame;
+automatic fullscreen, subframes, foreign origins and other permissions stay denied.
+CSP denies
 frames and objects. An Electron session request filter permits app assets and
 currently connected token-bearing loopback proxies; it denies Cloud, telemetry,
 external images/tracking, and unrelated localhost services. User-initiated web

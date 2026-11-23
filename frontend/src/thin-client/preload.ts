@@ -18,7 +18,10 @@ contextBridge.exposeInMainWorld("ao", {
 		openExternal: (url: string) => invoke("thin:openExternal", url),
 		onShortcut: (handler: (...args: unknown[]) => void) => on("thin:shortcut", handler),
 	},
-	clipboard: { writeText: (text: string) => invoke("thin:copy", text) },
+	clipboard: {
+		writeText: (text: string) => invoke("thin:copy", text),
+		paste: () => invoke("thin:paste"),
+	},
 	uiSettings: {
 		get: () => invoke("thin:ui:get"),
 		set: (patch: unknown) => invoke("thin:ui:set", patch),

@@ -1,5 +1,5 @@
 import { act, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ILink } from "@xterm/xterm";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { TerminalMux } from "../lib/terminal-mux";
@@ -8,6 +8,8 @@ import { useTerminalSession, type AttachableTerminal } from "../hooks/useTermina
 import { useUiStore } from "../stores/ui-store";
 import { safeTerminalFind } from "./TerminalSearch";
 import { XtermTerminal } from "./XtermTerminal";
+
+afterEach(() => { vi.unstubAllEnvs(); if(window.ao) delete window.ao.clipboard.paste; });
 
 const state = vi.hoisted(() => ({
 	fit: vi.fn(),
@@ -1909,6 +1911,25 @@ describe("XtermTerminal", () => {
 			expect(onInput).toHaveBeenCalledWith("hello\rworld", "paste");
 		},
 	);
+
+	it.each(["Linux x86_64", "Win32"])("thin desktop pastes through the native event once on %s", async (platform) => {
+  vi.stubEnv("VITE_AO_THIN_CLIENT","1");
+  setNavigatorPlatform(platform);
+  const onInput=vi.fn();
+  const {container}=render(<XtermTerminal theme="dark" onReady={terminal=>terminal.onUserInput(onInput)}/>);
+  const read=window.ao!.clipboard.readText=vi.fn();
+  const paste=window.ao!.clipboard.paste=vi.fn(async()=>{
+   const event=new Event("paste",{bubbles:true,cancelable:true}) as ClipboardEvent;
+   Object.defineProperty(event,"clipboardData",{value:{getData:()=>"native\npaste"}});
+   container.firstElementChild!.dispatchEvent(event);
+  });
+  const event={key:"v",metaKey:false,ctrlKey:true,shiftKey:platform.startsWith("Linux"),altKey:false,preventDefault:vi.fn(),stopPropagation:vi.fn()} as unknown as KeyboardEvent;
+  expect(state.lastTerminal!.keyHandler!(event)).toBe(false);
+  await waitFor(()=>expect(onInput).toHaveBeenCalledWith("native\rpaste","paste"));
+  expect(onInput).toHaveBeenCalledTimes(1);
+  expect(paste).toHaveBeenCalledOnce();
+  expect(read).not.toHaveBeenCalled();
+ });
 
 	it("supports plain Ctrl+V paste on Windows", async () => {
 		setNavigatorPlatform("Win32");
