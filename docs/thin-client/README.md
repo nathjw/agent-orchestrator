@@ -23,6 +23,8 @@ distinct from the full upstream desktop.
   contracts, experimental evidence, limitations and upstream merge seams.
 - [Independent task agents](TASK-AGENTS.md): shared-checkout subtabs, archive/restore,
   reversible locking, retained history and merge seams.
+- [Deterministic completion messages](DETERMINISTIC-MESSAGING.md): explicit caller
+  notification choices, correlated work outcomes and durable queued wakeups.
 - [Claude Chat session cost](SESSION-COST.md): existing status-line pricing,
   host-owned estimates, subscription separation and coverage warnings.
 

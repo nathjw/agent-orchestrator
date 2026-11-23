@@ -1,4 +1,27 @@
-# Current thin-client work
+# Current work: deterministic completion messages
+
+Goal accepted 2026-11-23. The user confirmed the requested prompt/turn is the
+completion unit. Design and merge seams: [DETERMINISTIC-MESSAGING.md](DETERMINISTIC-MESSAGING.md).
+
+- [x] Inspect existing send/spawn, Chat turn, native hook and report-outbox paths.
+- [x] Confirm completion semantics and record the design before implementation.
+- [ ] Add durable work requests, correlation, outcomes and notification state.
+- [ ] Implement daemon request execution, recovery and safe callback delivery.
+- [ ] Add typed API and regenerate OpenAPI/frontend contracts.
+- [ ] Require explicit notification opt-in/out in private agent CLI/API calls.
+- [ ] Cover start, additional-agent creation, send and steering/recovery paths.
+- [ ] Add native Terminal correlation for supported harnesses; verify OpenCode/DSH.
+- [ ] Supply concise communication/no-polling instructions to every agent role.
+- [ ] Run affected suites, private race/recovery tests and real local-model checks.
+- [ ] Commit/push, update merge ledger and deploy a verified private daemon safely.
+
+The previous refinement goal was closed following the user's confirmation that
+it is working well. Historical PR-claim investigation below records its actual
+limits; no unobserved root cause or speculative fix is claimed.
+
+---
+
+# Previous task-agent refinement work
 
 User-authorized goal: finish every item below, validate the affected boundaries,
 commit/push changes and record implementing commits in CHANGES.md. Keep the normal
