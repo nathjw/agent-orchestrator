@@ -37,6 +37,7 @@ let shellStartedAt = new Date().toISOString();
 let backgroundWaitPhase = 0;
 let showRenderFixture = false;
 let showLeadWorkingFixture = false;
+let showPassiveProgressFixture = false;
 let artifactDeleted = false;
 let artifactText = "# TLDR synthesis\n\nTwo task agents agree.\n\n![Evidence](images/evidence.png)\n";
 const originalArtifactText = artifactText;
@@ -400,6 +401,7 @@ const server = createServer(async (req, res) => {
 				{ id: "smoke-message", turnId: "smoke-thought-turn", role: "assistant", text: "Remote smoke reply\n\n[Read TLDR report](ao://sessions/smoke-project/smoke-session/artifacts/tldr-synthesis.md)" + (showRichOutputFixture ? "\n\n```math\nx^2 + 1/2\n```\n\n```mermaid\nflowchart LR\n A[Updated renderers] --> B[Ready]\n```" : ""), sequence: 26 },
 			],
 			activities: [
+				...(showPassiveProgressFixture ? [{ id:"smoke-passive-progress", activityKind:"system", status:"completed", sequence:36, revision:0, summary:"Agent progress", detail:{event:"agent.progress",text:"Cross-check finished; preparing the synthesis",senderSessionId:"smoke-child",senderDisplayName:"DeepSeek review"},createdAt:"2026-11-24T00:00:00Z" }] : []),
 				...Array.from({ length: 20 }, (_, index) => ({ id: `smoke-thought-${index}`, turnId: "smoke-thought-turn", activityKind: "reasoning", status: "completed", sequence: index + (index < 10 ? 4 : 6), revision: 0, summary: "Reasoning", detail: { text: `Remote model thinking trace ${index + 1}` }, createdAt: "2026-11-22T00:00:00Z" })),
                 ...(showLiveThinkingFixture?[{id:"smoke-live-thought",turnId:"smoke-thought-turn",activityKind:"reasoning",status:"running",sequence:27,revision:0,summary:"Reasoning",detail:{text:"Streaming private thinking"},createdAt:"2026-11-22T00:00:00Z"}]:[]),
                 ...(showRenderFixture?[{id:"smoke-render-activity",turnId:"smoke-thought-turn",activityKind:"system",status:"completed",sequence:28,revision:0,summary:"Rendered page",detail:{event:"render",render:{id:"smoke-render",title:"Remote rendered page",height:300,path:"/api/v1/sessions/smoke-session/renders/smoke-render"}},createdAt:"2026-11-22T00:00:00Z"}]:[]),
@@ -608,6 +610,16 @@ try {
 	await expect(page).toHaveURL(/host\/smoke-asb\/project\/smoke-project\/session\/smoke-session/);
 	await expect(inbox).toHaveCount(0);
 	await expect(page.getByText("Remote smoke reply", { exact: true })).toBeVisible({ timeout: 30000 });
+	showPassiveProgressFixture = true;
+	await page.reload();
+	const progressNotice = page.getByTestId("agent-progress-notice");
+	await expect(progressNotice).toBeVisible();
+	await expect(progressNotice).toContainText("Progress from DeepSeek review");
+	await expect(progressNotice).toContainText("Recorded without waking the agent");
+	await page.screenshot({path:join(evidence,"passive-agent-progress.png")});
+	showPassiveProgressFixture = false;
+	await page.reload();
+	await expect(progressNotice).toHaveCount(0);
 	await topbar.getByRole("button", { name: "Notifications", exact: true }).click();
 	await inbox.getByRole("listitem").filter({ hasText: "Smoke change merged" }).hover();
 	await inbox.getByRole("button", { name: "Clear notification: ASB smoke: Smoke change merged", exact: true }).click();
