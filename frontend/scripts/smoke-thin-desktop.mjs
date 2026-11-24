@@ -464,6 +464,8 @@ await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const state = await mkdtemp(join(tmpdir(), "ao-thin-desktop-data-"));
 let app;
 let clipboardSaved=false;
+const artifactFocus = process.env.AO_THIN_SMOKE_ARTIFACTS_ONLY === "1";
+async function runSmoke() {
 try {
 	const env = { ...process.env, AO_DATA_DIR: state, ELECTRON_ENABLE_LOGGING: "1" };
 	delete env.CHROME_DEVEL_SANDBOX;
@@ -871,11 +873,14 @@ try {
  await expect(liveThinking).not.toHaveAttribute("open","");
  await expect(page.getByText("Streaming private thinking",{exact:true})).not.toBeVisible();
  await collapseThinking.uncheck();await expect(liveThinking).toHaveAttribute("open","");
+ const pickerBox=await page.getByRole("button",{name:"Agent, model and reasoning effort for the next message",exact:true}).boundingBox();
+ const thinkingBox=await collapseThinking.boundingBox();assert.ok(pickerBox && thinkingBox && thinkingBox.x>=pickerBox.x+pickerBox.width);
  showLiveThinkingFixture=false;showRenderFixture=true;await page.reload();
  const renderedPage=page.frameLocator('iframe[title="Remote rendered page"]');
  await expect(renderedPage.getByRole("heading",{name:"Remote page works",exact:true})).toBeVisible();
  const renderFrame=page.frames().find(frame=>frame.url().includes("ao-render-"));
  assert.ok(renderFrame);assert.equal(new URL(renderFrame.url()).pathname,"/");
+ assert.equal(await page.locator('iframe[title="Remote rendered page"]').evaluate(frame=>getComputedStyle(frame.parentElement).paddingLeft),"8px");
  assert.match(new URL(renderFrame.url()).hostname,/^ao-render-[0-9a-f]{32}\.localhost$/);
  const isolation=await renderFrame.evaluate(()=>{let parentReadable=false;try{parentReadable=Boolean(parent.document);}catch{}return {bridge:typeof window.ao,parentReadable,scriptRan:document.body.dataset.scriptRan,origin:window.origin};});
  assert.deepEqual(isolation,{bridge:"undefined",parentReadable:false,scriptRan:"yes",origin:"null"});
@@ -889,21 +894,48 @@ try {
  assert.equal(frameNetworkBlocked,true);assert.equal(sentinelHits,0);
  await page.screenshot({path:join(evidence,"remote-render.png")});
  showRenderFixture=false;showLibraryFixture=true;await page.reload();
+ await expect(page.getByRole("button",{name:"Artifacts in Smoke project on ASB smoke",exact:true})).not.toHaveAttribute("aria-current");
  await page.getByRole("button",{name:"Artifacts in Smoke project on ASB smoke",exact:true}).click();
  await expect(page).toHaveURL(/project\/smoke-project\/artifacts$/);
+ await expect(page.getByRole("button",{name:"Artifacts in Smoke project on ASB smoke",exact:true})).toHaveAttribute("aria-current","page");
+ const archivedToggle=page.getByRole("checkbox",{name:"Show archived",exact:true});await expect(archivedToggle).not.toBeChecked();
+ await expect(page.getByRole("heading",{name:"Archived research agent Archived",exact:true})).toHaveCount(0);
+ await page.getByRole("heading",{name:"Smoke agent",exact:true}).getByRole("button").click();
+ let crumbs=page.getByRole("navigation",{name:"Artifact breadcrumbs",exact:true});await expect(crumbs).toHaveCount(1);
+ await expect(crumbs.getByRole("link",{name:"View transcript for Smoke agent",exact:true})).toHaveAttribute("href","#/host/smoke-asb/project/smoke-project/session/smoke-session");
+ await page.getByRole("button",{name:/^tldr-synthesis\.md/}).first().click();
+ await expect(page.getByRole("heading",{name:"TLDR synthesis",exact:true})).toBeVisible();
+ await expect(crumbs).toHaveCount(1);
+ await crumbs.getByRole("button",{name:"Artifacts",exact:true}).click();
+ await archivedToggle.check();
  await expect(page.getByRole("heading",{name:"Archived research agent Archived",exact:true})).toBeVisible();
+ await expect(page.getByRole("region",{name:"Smoke agent",exact:true}).getByRole("region",{name:"Archived research agent",exact:true})).toBeVisible();
+ await page.getByRole("heading",{name:"Archived research agent Archived",exact:true}).getByRole("button").click();
+ await expect(crumbs.getByRole("button",{name:"Smoke agent",exact:true})).toBeVisible();
+ await expect(crumbs.getByRole("button",{name:"Archived research agent",exact:true})).toBeVisible();
  const artifactReadsStart=requests.length;
- await page.getByRole("button",{name:"archived-report.md",exact:true}).click();
+ await page.getByRole("button",{name:/^archived-report\.md/}).first().click();
  await expect(page.getByRole("heading",{name:"Archived research output",exact:true})).toBeVisible();
+ await expect(crumbs).toHaveCount(1);
+ await expect(crumbs.getByRole("link",{name:"View transcript for Archived research agent",exact:true})).toHaveAttribute("href","#/host/smoke-asb/project/smoke-project/session/smoke-session?agent=smoke-library-child");
+ await page.screenshot({path:join(evidence,"agent-artifact-breadcrumb.png")});
  assert.equal(requests.slice(artifactReadsStart).some(([method,path])=>method==="POST" && /resume-agent|conversation\/messages/.test(path)),false);
- await page.getByRole("button",{name:"All artifacts",exact:true}).click();
+ await crumbs.getByRole("button",{name:"Smoke agent",exact:true}).click();
+ await expect(page.getByRole("button",{name:/^tldr-synthesis\.md/}).first()).toBeVisible();
+ await crumbs.getByRole("button",{name:"Artifacts",exact:true}).click();
  await page.screenshot({path:join(evidence,"project-artifact-library.png")});
+ const oldTheme=await page.evaluate(()=>document.documentElement.getAttribute("data-theme"));
+ await page.evaluate(()=>document.documentElement.setAttribute("data-theme","dark"));await page.screenshot({path:join(evidence,"project-artifact-library-dark.png")});
+ await page.evaluate(theme=>{if(theme)document.documentElement.setAttribute("data-theme",theme);else document.documentElement.removeAttribute("data-theme");},oldTheme);
  await page.getByRole("button",{name:"Standalone artifacts on ASB smoke",exact:true}).click();
  await expect(page).toHaveURL(/host\/smoke-asb\/artifacts$/);
  await expect(page.getByRole("heading",{name:"Scratch artifact session",exact:true})).toBeVisible();
  await expect(page.getByRole("heading",{name:"Archived research agent",exact:true})).toHaveCount(0);
- await page.getByRole("button",{name:"scratch-report.md",exact:true}).click();
+ await page.getByRole("heading",{name:"Scratch artifact session",exact:true}).getByRole("button").click();
+ await expect(crumbs.getByRole("link",{name:"View transcript for Scratch artifact session",exact:true})).toHaveAttribute("href","#/host/smoke-asb/session/smoke-standalone");
+ await page.getByRole("button",{name:/^scratch-report\.md/}).first().click();
  await expect(page.getByRole("heading",{name:"Standalone artifact output",exact:true})).toBeVisible();
+ await expect(crumbs).toHaveCount(1);
  await page.screenshot({path:join(evidence,"standalone-artifact-library.png")});
  showLibraryFixture=false;
  await page.getByRole("complementary").getByRole("button",{name:"Smoke agent",exact:true}).click();await page.reload();
@@ -942,6 +974,11 @@ try {
  await page.getByRole("menuitem",{name:"Delete artifact",exact:true}).click();
  await page.getByRole("dialog",{name:"Delete artifact?",exact:true}).getByRole("button",{name:"Delete artifact",exact:true}).press("Enter");
  await expect.poll(()=>artifactDeleted).toBe(true);
+ if(artifactFocus){
+  assert.deepEqual(errors,[]);
+  console.log(JSON.stringify({scope:"artifact and composer UI",evidence,archiveToggle:true,nestedAgents:true,ownerOverview:true,singleBreadcrumb:true,transcriptLinks:true,artifactActions:true,thinkingAfterModel:true,renderPadding:true,renderNetworkBlocked:true,errors}));
+  return;
+ }
  await page.getByRole("button",{name:"Close inspector panel",exact:true}).click();
 	const composer = page.getByRole("combobox", { name: "Message the agent" });
 	await composer.fill("Remote-only smoke message");
@@ -1243,3 +1280,5 @@ try {
 	await new Promise((r) => sentinel.close(r));
 	rtcSentinel.close();
 }
+}
+await runSmoke();

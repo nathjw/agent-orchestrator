@@ -635,11 +635,14 @@ export function SessionArtifactsView({
 	onRequestConsumed,
 	request,
 	session,
+	renderBreadcrumb,
 }: {
 	hostId?: string;
 	onRequestConsumed?: (key: number) => void;
 	request?: ArtifactOpenRequest | null;
 	session: WorkspaceSession;
+	/** Optional owner navigation for an embedded artifact library. */
+	renderBreadcrumb?: (file?: ReactNode) => ReactNode;
 }) {
 	const { t } = useTranslation();
 	const openInBrowser = useContext(AppBrowserLinkContext);
@@ -843,10 +846,23 @@ export function SessionArtifactsView({
 		// The page also opens in the session's Browser, the same target as
 		// `ao preview` on its path; full screen is left first since it covers it.
 		const browserUrl = openInBrowser && !cloud && previewVersion === null ? selected.previewUrl : undefined;
+		const artifactNameMenu = (
+			<ArtifactActionsMenu artifact={selected} downloadUrl={listed?.rawUrl} className="w-fit min-w-0 max-w-full shrink justify-start" hostId={hostId} key={selected.path} session={session}>
+				<ArtifactViewMenuItems
+					fileActions={fileMenuActions}
+					history={(fileMediaKind(selected.path) ? session.cloud || (hostId && !hostServesMediaVersions) : selectedFile.data?.binary) ? null : (
+						<ArtifactHistoryMenu cloud={cloudVersions} fallbackHarness={session.provider} hostId={hostId} onSelect={setPreviewVersion} path={selected.path} selectedVersion={previewVersion} sessionId={session.id} />
+					)}
+					onOpenInAOBrowser={browserUrl ? () => { setFullscreen(false); openInBrowser?.(browserUrl); } : undefined}
+					page={hasHtmlPreview && previewVersion === null ? { showingSource: showingHtmlSource, onShowSource: (source) => setHtmlSourcePath(source ? selected.path : null) } : undefined}
+				/>
+			</ArtifactActionsMenu>
+		);
 		return (
 			<ArtifactViewerFrame fullscreen={fullscreen} label={selected.name} onEngagedChange={onViewerEngagedChange} onExitFullscreen={exitFullscreen} onKeyDown={onViewerKeyDown}>
 				{/* One header row: back, the file's name menu (its view and file actions), an edit's Save, Share, and full screen. */}
 				<div className={cn("flex min-h-9 shrink-0 items-center gap-1 border-b border-border bg-background px-1", fullscreen && isMacPlatform() && FULLSCREEN_MAC_HEADER_CLASS)}>
+					{renderBreadcrumb ? renderBreadcrumb(artifactNameMenu) : <>
 					<Button
 						aria-label={t("artifacts.back")}
 						onClick={() => setSelectedPath(null)}
@@ -856,18 +872,10 @@ export function SessionArtifactsView({
 					>
 						<ChevronLeft aria-hidden="true" className="size-icon-sm" />
 					</Button>
-					<ArtifactActionsMenu artifact={selected} downloadUrl={listed?.rawUrl} className="w-fit min-w-0 max-w-full shrink justify-start" hostId={hostId} key={selected.path} session={session}>
-						<ArtifactViewMenuItems
-							fileActions={fileMenuActions}
-							history={(fileMediaKind(selected.path) ? session.cloud || (hostId && !hostServesMediaVersions) : selectedFile.data?.binary) ? null : (
-								<ArtifactHistoryMenu cloud={cloudVersions} fallbackHarness={session.provider} hostId={hostId} onSelect={setPreviewVersion} path={selected.path} selectedVersion={previewVersion} sessionId={session.id} />
-							)}
-							onOpenInAOBrowser={browserUrl ? () => { setFullscreen(false); openInBrowser?.(browserUrl); } : undefined}
-							page={hasHtmlPreview && previewVersion === null ? { showingSource: showingHtmlSource, onShowSource: (source) => setHtmlSourcePath(source ? selected.path : null) } : undefined}
-						/>
-					</ArtifactActionsMenu>
+					{artifactNameMenu}
+					</>}
 					{/* The name sizes to its text; the rest of the row stays empty. */}
-					<div aria-hidden="true" className="min-w-0 flex-1" />
+					{!renderBreadcrumb && <div aria-hidden="true" className="min-w-0 flex-1" />}
 					<div className="flex shrink-0 items-center gap-0.5">
 						<div className="flex shrink-0 items-center" ref={setToolbarHost} />
 						{/* The artifact's public link. Only the person who started a cloud
@@ -958,7 +966,7 @@ export function SessionArtifactsView({
 	return (
 		<div className="flex h-full min-h-0 min-w-0 flex-col" role="tabpanel">
 			<div className="flex h-8 shrink-0 items-center gap-0.5 pl-3 pr-1 text-sm text-muted-foreground">
-				<span className="min-w-0 flex-1 truncate">{t("artifacts.title")}</span>
+				{renderBreadcrumb ? renderBreadcrumb() : <span className="min-w-0 flex-1 truncate">{t("artifacts.title")}</span>}
 				{/* The artifact directory is on this machine only for a local session. */}
 				{!hostId && !session.cloud && artifacts.length > 0 ? <OpenArtifactsFolderButtons sessionId={session.id} /> : null}
 				{session.cloud && owner && artifacts.length > 0 ? <OpenCloudArtifactsFolderButton orgId={session.cloud.orgId} sessionId={session.id} /> : null}

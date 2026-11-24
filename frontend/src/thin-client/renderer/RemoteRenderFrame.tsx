@@ -49,14 +49,16 @@ export function RemoteRenderFrame({
 			) : !hostId ? (
 				<p className="p-3 text-sm text-muted-foreground">Connect to this host to view the page.</p>
 			) : page.data ? (
-				<iframe
-					title={title}
-					src={page.data}
-					sandbox="allow-scripts"
-					referrerPolicy="no-referrer"
-					className="w-full border-0 bg-white"
-					style={{ height: expanded ? "80vh" : Math.max(180, Math.min(height, 2000)) }}
-				/>
+				<div className="bg-white p-2" data-render-padding>
+					<iframe
+						title={title}
+						src={page.data}
+						sandbox="allow-scripts"
+						referrerPolicy="no-referrer"
+						className="block w-full border-0 bg-white"
+						style={{ height: expanded ? "80vh" : Math.max(180, Math.min(height, 2000)) }}
+					/>
+				</div>
 			) : (
 				<p className="p-3 text-sm text-muted-foreground">Loading page…</p>
 			)}

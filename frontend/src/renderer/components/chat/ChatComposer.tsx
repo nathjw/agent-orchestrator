@@ -294,6 +294,7 @@ export const ChatComposer = memo(function ChatComposer({
 	onHeldAttachmentsChange,
 	attachmentsRefusal,
 	settings,
+	hideThinkingToggle = false,
 	addMenuItems,
 	approval,
 	elicitation,
@@ -370,6 +371,7 @@ export const ChatComposer = memo(function ChatComposer({
 		displayText?: string,
 	) => void | Promise<unknown>;
 	settings?: ReactNode;
+	hideThinkingToggle?: boolean;
 	/** Mode rows for the add menu. With them the plus button opens a menu instead of the file picker. */
 	addMenuItems?: ReactNode;
 	/** A provider decision that temporarily replaces ordinary message entry. */
@@ -2596,7 +2598,6 @@ export const ChatComposer = memo(function ChatComposer({
 
 				<div className="flex h-7 items-center gap-1.5">
 					<div role="group" aria-label="Message tools" className="flex min-w-0 flex-1 items-center gap-0.5">
- {import.meta.env.VITE_AO_THIN_CLIENT === "1" && <ThinkingDisplayToggle sessionId={assetSessionId} baseUrl={assetBaseUrl} />}
 						{canAttach ? (
 							<>
 								<input
@@ -2672,6 +2673,7 @@ export const ChatComposer = memo(function ChatComposer({
 							</>
 						) : null}
 						{settings}
+ {import.meta.env.VITE_AO_THIN_CLIENT === "1" && !hideThinkingToggle && <ThinkingDisplayToggle sessionId={assetSessionId} baseUrl={assetBaseUrl} />}
 					</div>
 
 					<div role="group" aria-label="Send message controls" className="flex h-7 shrink-0 items-center">

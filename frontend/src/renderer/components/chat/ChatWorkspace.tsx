@@ -1,3 +1,4 @@
+import { ThinkingDisplayToggle } from "../../../thin-client/renderer/thinking-display";
 import { ThinkingGroup } from "../../../thin-client/renderer/ThinkingGroup";
 import type { ChatExcerptSnapshot } from "../../../shared/chat-excerpt";
 import { excerptSizeError } from "../../../shared/chat-excerpt";
@@ -1826,6 +1827,7 @@ function ChatWorkspaceContent({
 		() =>
 			settingsReady && (onChooseSettings || onChooseConfigOption) ? (
 				<TurnSettingsBar
+ afterPicker={import.meta.env.VITE_AO_THIN_CLIENT === "1" ? <ThinkingDisplayToggle sessionId={snapshot.sessionId} baseUrl={assetBaseUrl}/> : undefined}
 					agentSwitch={agentSwitch}
 					beforePicker={agentSwitch ? <div className="flex flex-wrap items-center gap-2"><ContextMeter pending={Boolean(durableTurn)} usage={stableUsage} rateLimits={stableRateLimits} compactsAt={compactsAt} /><SessionCostMeter sessionId={snapshot.sessionId} hostId={activeRemoteHostId} harness={snapshot.harness} cloud={Boolean(session?.cloud)} usage={stableUsage} running={Boolean(durableTurn)} /></div> : undefined}
 					// While the agent wakes or starts; a chat reads "hibernated" until ready.
@@ -1864,6 +1866,7 @@ function ChatWorkspaceContent({
 			) : null,
 		[
 			settingsReady,
+			assetBaseUrl,
 			settingsLocked,
 			settingsLoading,
 			lastModel,
@@ -2400,7 +2403,8 @@ function ChatWorkspaceContent({
 										<ImportedAgentBlocked agent={session.provider} block={importBlock} />
 									) : session?.mode === "tui" && session.needsResume ? (
 										<p className="py-3 text-sm text-muted-foreground" role="status">{t("sessionImport.terminalArchive")}</p>
-									) : <ChatComposer
+								) : <ChatComposer
+										hideThinkingToggle={Boolean(!draftSettings && composerSettings)}
 										notice={composerNotice}
 										trayBand={chatLogin.band ? <ChatLoginBand {...chatLogin.band} /> : undefined}
 										onSelectAnnotation={navigateToAnnotation}

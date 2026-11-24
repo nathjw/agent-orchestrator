@@ -140,3 +140,19 @@ it("puts the orchestrator and pinned task first and reveals completed tasks on d
 	fireEvent.change(screen.getByRole("textbox", { name: "Search projects and sessions" }), { target: { value: "Completed task" } });
 	expect(screen.getByRole("button", { name: "Completed task" })).toBeVisible();
 });
+
+
+it("keeps artifact navigation quiet unless its exact host and scope are active",()=>{
+ setup();
+ for(const row of screen.getAllByRole("button",{name:/artifacts (in|on)/i})) {
+  expect(row).not.toHaveAttribute("aria-current");
+  expect(row).toHaveClass("text-muted-foreground");
+ }
+ cleanup();
+ setup({activeArtifacts:"shared-id",activeHostId:"b",activeSessionId:undefined});
+ const selected=screen.getByRole("button",{name:"Artifacts in Project B on Host B"});
+ expect(selected).toHaveAttribute("aria-current","page");
+ expect(selected).toHaveClass("text-foreground");
+ expect(screen.getByRole("button",{name:"Artifacts in Project A on Host A"})).not.toHaveAttribute("aria-current");
+ fireEvent.click(selected);
+});

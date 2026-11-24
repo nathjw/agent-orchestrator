@@ -1025,8 +1025,8 @@ describe("ChatWorkspace timeline", () => {
 		const workerTab = screen.getByRole("tab", { name: "Reviewer chat · Codex · Working" });
 		expect(workerTab).toHaveTextContent(chatSession.title);
 		expect(workerTab).not.toHaveTextContent("Codex");
-		// The chat tab shows its agent's logo, as the terminal tab does (#8129).
-		expect(workerTab.querySelector('img[aria-hidden="true"], [style*="mask"][aria-hidden="true"]')).toBeInTheDocument();
+		// Active leads show work in the same slot as the idle harness icon.
+		expect(within(workerTab).getByLabelText("Agent working")).toBeInTheDocument();
 
 		view.rerender(
 			<ChatWorkspace
@@ -1042,7 +1042,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(actionRegion).toHaveClass("session-topbar-actions");
 		expect(actionRegion).not.toHaveClass("px-3");
 		const orchestratorTab = screen.getByRole("tab", { name: "Orchestrator · Codex · Working" });
-		expect(orchestratorTab.querySelector('img[aria-hidden="true"], [style*="mask"][aria-hidden="true"]')).toBeInTheDocument();
+		expect(within(orchestratorTab).getByLabelText("Agent working")).toBeInTheDocument();
 
 		view.rerender(
 			<ChatWorkspace

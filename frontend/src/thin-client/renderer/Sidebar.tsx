@@ -248,7 +248,7 @@ export function ThinSidebar(props: Props) {
 							</div>
 							{sessionsOpen && (
 								<SidebarMenu>
-									{host && <SidebarMenuItem><SidebarMenuButton isActive={props.activeArtifacts===STANDALONE_WORKSPACE_ID && activeHostId===host.hostId} onClick={() => props.onArtifacts?.(STANDALONE_WORKSPACE_ID,host.hostId)} disabled={host.status!=="connected"} aria-label={`Standalone artifacts on ${host.label}`}><Package/>Artifacts</SidebarMenuButton></SidebarMenuItem>}
+									{host && <SidebarMenuItem><ArtifactNavRow active={props.activeArtifacts===STANDALONE_WORKSPACE_ID && activeHostId===host.hostId} onOpen={() => props.onArtifacts?.(STANDALONE_WORKSPACE_ID,host.hostId)} disabled={host.status!=="connected"} label={`Standalone artifacts on ${host.label}`} /></SidebarMenuItem>}
 									{scratchpads.map((workspace) => (
 										<SidebarMenuItem key={`${workspace.hostId}:${workspace.id}`}>
 											<SidebarMenuSub className="mx-0 border-0 px-0">
@@ -372,7 +372,7 @@ export function ThinSidebar(props: Props) {
 												{hosts.length > 1 && <p className="truncate pl-9 text-2xs text-passive">{item.label}</p>}
 												{expanded && (
 													<SidebarMenuSub className="mx-0 ml-4 border-0 px-0">
-														<ProjectSessions artifactsItem={<SidebarMenuSubItem><SidebarMenuButton isActive={props.activeArtifacts===workspace.id && activeHostId===item.hostId} onClick={() => props.onArtifacts?.(workspace.id,item.hostId)} disabled={item.status!=="connected"} aria-label={`Artifacts in ${workspace.name} on ${item.label}`}><Package/>Artifacts</SidebarMenuButton></SidebarMenuSubItem>} sessions={workspace.sessions} searching={Boolean(query)}
+														<ProjectSessions artifactsItem={<SidebarMenuSubItem><ArtifactNavRow active={props.activeArtifacts===workspace.id && activeHostId===item.hostId} onOpen={() => props.onArtifacts?.(workspace.id,item.hostId)} disabled={item.status!=="connected"} label={`Artifacts in ${workspace.name} on ${item.label}`} /></SidebarMenuSubItem>} sessions={workspace.sessions} searching={Boolean(query)}
 															selectedId={workspace.hostId === activeHostId ? activeSessionId : undefined}
 															renderSession={(session) => renderSession(workspace, session)} />
 													</SidebarMenuSub>
@@ -487,4 +487,11 @@ function RemoteSessionRow({
 			</button>
 		</SidebarMenuSubItem>
 	);
+}
+
+function ArtifactNavRow({ active, disabled, label, onOpen }: { active: boolean; disabled: boolean; label: string; onOpen: () => void }) {
+ return <button type="button" aria-label={label} aria-current={active ? "page" : undefined} disabled={disabled} onClick={onOpen}
+  className={cn(NAV_ROW_HIGHLIGHT_HOST_CLASS,"flex h-8 w-full items-center gap-1.5 rounded-lg px-1.5 text-left text-sm disabled:opacity-50",active ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>
+  <NavRowHighlight active={active}/><Package aria-hidden="true" className="relative z-[1] size-icon-md shrink-0"/><span className="relative z-[1] truncate">Artifacts</span>
+ </button>;
 }

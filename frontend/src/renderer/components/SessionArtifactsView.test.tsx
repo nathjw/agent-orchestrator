@@ -382,6 +382,15 @@ describe("SessionArtifactsView", () => {
 		artifactFileChangesMock.mockReset();
 	});
 
+	it("uses one supplied breadcrumb for both the overview and a file, keeping the file menu", async () => {
+		renderView(<SessionArtifactsView session={session()} renderBreadcrumb={(file) => <nav aria-label="Artifact breadcrumbs"><button>All artifacts</button><button>Worker</button>{file}</nav>} />);
+		expect(screen.getByRole("navigation", { name: "Artifact breadcrumbs" })).toHaveTextContent("All artifactsWorker");
+		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
+		const breadcrumb = screen.getByRole("navigation", { name: "Artifact breadcrumbs" });
+		expect(within(breadcrumb).getByRole("button", { name: "notes.md" })).toBeInTheDocument();
+		expect(screen.getAllByRole("navigation", { name: "Artifact breadcrumbs" })).toHaveLength(1);
+	});
+
 	it("marks each published card by who its link opens for, as on the Artifacts page", () => {
 		shareAccessMock.current = new Map([["https://viewer.test/artifact/notes", "restricted"], ["https://viewer.test/artifact/report", "anyone"]]);
 		const files = artifacts.map((file, index) => index === 0 ? { ...file, shareUrl: "https://viewer.test/artifact/notes" }

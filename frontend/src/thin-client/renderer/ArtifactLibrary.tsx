@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { useHostConnection } from "../../renderer/hooks/useHostConnection";
@@ -8,16 +8,48 @@ import { aoBridge } from "../../renderer/lib/bridge";
 import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import { SessionArtifactsView } from "../../renderer/components/SessionArtifactsView";
 import { AgentAvatar } from "../../renderer/components/AgentAvatar";
-import { Package, ChevronLeft } from "../../renderer/components/app-icons";
+import { Package, ChevronRight, MessageSquare } from "../../renderer/components/app-icons";
+import { Input } from "../../renderer/components/ui/input";
 import { Button } from "../../renderer/components/ui/button";
 
 type Session = components["schemas"]["ControllersSessionView"];
 
-export function artifactSessionGroups(sessions: Session[]) {
-	const parents = sessions.filter((session) => !session.taskParentId);
-	return parents
-		.map((parent) => ({ parent, agents: sessions.filter((session) => session.taskParentId === parent.id) }))
-		.filter(({ parent, agents }) => [parent, ...agents].some((session) => session.artifactFiles?.length))
+export function artifactOwnerName(session: Session) {
+	return session.kind === "orchestrator" ? "Orchestrator" : session.displayName || session.id;
+}
+
+export function artifactTranscriptHref(hostId: string, session: Session) {
+	const project = session.projectId ? `/project/${encodeURIComponent(session.projectId)}` : "";
+	const target = encodeURIComponent(session.taskParentId || session.id);
+	const agent = session.taskParentId ? `?agent=${encodeURIComponent(session.id)}` : "";
+	return `#/host/${encodeURIComponent(hostId)}${project}/session/${target}${agent}`;
+}
+
+export function artifactSessionGroups(
+	sessions: Session[],
+	{ showArchived = false, search = "" }: { showArchived?: boolean; search?: string } = {},
+) {
+	const archived = (session: Session) => session.isTerminated || session.taskAgentArchived;
+	const term = search.trim().toLocaleLowerCase();
+	const withFiles = (session: Session, parent: Session) => ({
+		...session,
+		artifactFiles: (session.artifactFiles ?? []).filter(
+			(file) =>
+				!term ||
+				`${file.name} ${file.path} ${artifactOwnerName(session)} ${artifactOwnerName(parent)}`
+					.toLocaleLowerCase()
+					.includes(term),
+		),
+	});
+	return sessions
+		.filter((session) => !session.taskParentId && (showArchived || !archived(session)))
+		.map((parent) => ({
+			parent: withFiles(parent, parent),
+			agents: sessions
+				.filter((session) => session.taskParentId === parent.id && (showArchived || !archived(session)))
+				.map((session) => withFiles(session, parent)),
+		}))
+		.filter(({ parent, agents }) => [parent, ...agents].some((session) => session.artifactFiles.length))
 		.sort(
 			(a, b) =>
 				Number(b.parent.kind === "orchestrator") - Number(a.parent.kind === "orchestrator") ||
@@ -34,8 +66,9 @@ export function ArtifactLibrary({
 	projectId?: string;
 }) {
 	const connection = useHostConnection(hostId);
-	const [selection, setSelection] = useState<{ sessionId: string; path: string; key: number } | null>(null);
+	const [selection, setSelection] = useState<{ sessionId: string; path?: string; key: number } | null>(null);
 	const [search, setSearch] = useState("");
+	const [showArchived, setShowArchived] = useState(false);
 	const query = useQuery({
 		queryKey: ["thin-artifact-library", hostId, projectId],
 		enabled: Boolean(connection.baseUrl),
@@ -96,8 +129,22 @@ export function ArtifactLibrary({
 			);
 		},
 	});
-	const groups = useMemo(() => artifactSessionGroups(query.data ?? []), [query.data]);
+	const groups = useMemo(
+		() => artifactSessionGroups(query.data ?? [], { showArchived, search }),
+		[query.data, showArchived, search],
+	);
 	const selected = query.data?.find((session) => session.id === selection?.sessionId);
+	const openOverview = (session: Session) => setSelection({ sessionId: session.id, key: Date.now() });
+	const transcript = (session: Session) => (
+		<a
+			href={artifactTranscriptHref(hostId, session)}
+			aria-label={`View transcript for ${artifactOwnerName(session)}`}
+			className="inline-flex shrink-0 items-center gap-1.5 rounded px-2 py-1 text-caption text-muted-foreground hover:bg-raised hover:text-foreground"
+		>
+			<MessageSquare aria-hidden="true" className="size-3.5" />
+			View transcript
+		</a>
+	);
 	if (!connection.baseUrl) return <p className="p-6 text-muted-foreground">Connect to this host to view artifacts.</p>;
 	if (query.isError)
 		return (
@@ -107,106 +154,151 @@ export function ArtifactLibrary({
 			</div>
 		);
 	if (selected && selection) {
-		const session = { ...toWorkspaceSession(selected, { id: projectId, name: projectId }), hostId };
+		const session = {
+			...toWorkspaceSession(selected, { id: projectId, name: projectId }),
+			title: artifactOwnerName(selected),
+			hostId,
+		};
+		const parent = selected.taskParentId ? query.data?.find((item) => item.id === selected.taskParentId) : undefined;
+		const breadcrumb = (file?: ReactNode) => (
+			<nav aria-label="Artifact breadcrumbs" className="flex min-w-0 flex-1 items-center gap-1 text-sm">
+				<Button variant="quiet" size="sm" onClick={() => setSelection(null)}>
+					Artifacts
+				</Button>
+				{parent && (
+					<>
+						<ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+						<Button
+							variant="quiet"
+							size="sm"
+							className="min-w-0 truncate"
+							title={artifactOwnerName(parent)}
+							onClick={() => openOverview(parent)}
+						>
+							{artifactOwnerName(parent)}
+						</Button>
+					</>
+				)}
+				<ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+				<Button
+					variant="quiet"
+					size="sm"
+					className="min-w-0 truncate"
+					title={artifactOwnerName(selected)}
+					onClick={() => openOverview(selected)}
+				>
+					{artifactOwnerName(selected)}
+				</Button>
+				{file && (
+					<>
+						<ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+						{file}
+					</>
+				)}
+				<span className="ml-auto pl-2">{transcript(selected)}</span>
+			</nav>
+		);
 		return (
-			<div className="flex h-full min-h-0 flex-col">
-				<div className="flex items-center gap-2 border-b px-4 py-2">
-					<Button variant="quiet" size="sm" onClick={() => setSelection(null)}>
-						<ChevronLeft />
-						All artifacts
-					</Button>
-					<span className="truncate text-sm text-muted-foreground">{selected.displayName || selected.id}</span>
-				</div>
-				<div className="min-h-0 flex-1">
-					<SessionArtifactsView
-						hostId={hostId}
-						session={session}
-						request={{ key: selection.key, path: selection.path }}
-					/>
-				</div>
-			</div>
+			<SessionArtifactsView
+				key={`${selected.id}:${selection.key}`}
+				hostId={hostId}
+				session={session}
+				request={selection.path ? { key: selection.key, path: selection.path } : undefined}
+				renderBreadcrumb={breadcrumb}
+			/>
 		);
 	}
-	const term = search.trim().toLocaleLowerCase();
+	const files = (session: Session) => (
+		<div className="grid gap-1 sm:grid-cols-2 xl:grid-cols-3">
+			{session.artifactFiles?.map((file) => (
+				<button
+					key={file.path}
+					type="button"
+					className="flex min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-raised"
+					onClick={() => setSelection({ sessionId: session.id, path: file.path, key: Date.now() })}
+				>
+					<Package aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+					<span className="truncate" title={file.path}>
+						{file.name || file.path}
+					</span>
+				</button>
+			))}
+		</div>
+	);
+	const heading = (session: Session, child = false) => {
+		const Heading = child ? "h3" : "h2";
+		return (
+			<div className="mb-2 flex min-w-0 items-center justify-between gap-2">
+				<Heading className="flex min-w-0 items-center gap-2 text-sm font-medium">
+					<AgentAvatar provider={session.harness ?? "unknown"} decorative className="size-4 shrink-0" />
+					<button
+						type="button"
+						className="truncate rounded hover:underline"
+						onClick={() => openOverview(session)}
+						title={`Artifacts from ${artifactOwnerName(session)}`}
+					>
+						{artifactOwnerName(session)}
+					</button>
+					{(session.isTerminated || session.taskAgentArchived) && (
+						<span className="text-caption font-normal text-muted-foreground">Archived</span>
+					)}
+				</Heading>
+				{transcript(session)}
+			</div>
+		);
+	};
 	return (
 		<div className="h-full overflow-y-auto p-6">
-			<header className="mb-6 flex flex-wrap items-center justify-between gap-3">
+			<header className="mb-6 flex flex-wrap items-center justify-between gap-4">
 				<div>
 					<h1 className="text-xl font-semibold">Artifacts</h1>
 					<p className="mt-1 text-sm text-muted-foreground">
 						{projectId === STANDALONE_WORKSPACE_ID
 							? "From standalone sessions"
 							: "From this project's orchestrator, tasks and agents"}
-						, including retained archived sessions.
 					</p>
 				</div>
-				<input
-					aria-label="Search artifacts"
-					type="search"
-					value={search}
-					onChange={(event) => setSearch(event.target.value)}
-					placeholder="Search artifacts"
-					className="rounded-md border bg-transparent px-3 py-1.5 text-sm"
-				/>
+				<div className="flex flex-wrap items-center gap-4">
+					<label className="inline-flex cursor-pointer items-center gap-2 whitespace-nowrap text-sm text-muted-foreground">
+						<input
+							type="checkbox"
+							checked={showArchived}
+							onChange={(event) => setShowArchived(event.target.checked)}
+							className="size-3.5 accent-primary"
+						/>
+						Show archived
+					</label>
+					<Input
+						aria-label="Search artifacts"
+						type="search"
+						value={search}
+						onChange={(event) => setSearch(event.target.value)}
+						placeholder="Search artifacts"
+						className="w-56"
+					/>
+				</div>
 			</header>
 			{query.isPending ? (
 				<p className="text-muted-foreground">Loading artifacts…</p>
 			) : groups.length === 0 ? (
-				<p className="text-muted-foreground">No artifacts yet.</p>
+				<p className="text-muted-foreground">{search.trim() ? "No matching artifacts." : "No artifacts to show."}</p>
 			) : (
-				groups.map(({ parent, agents }) => {
-					const members = [parent, ...agents]
-						.map((session) => ({
-							...session,
-							artifactFiles: (session.artifactFiles ?? []).filter(
-								(file) =>
-									!term ||
-									`${file.name} ${file.path} ${session.displayName ?? ""} ${parent.displayName ?? ""}`
-										.toLocaleLowerCase()
-										.includes(term),
-							),
-						}))
-						.filter((session) => session.artifactFiles.length);
-					if (!members.length) return null;
-					return (
-						<section key={parent.id} className="mb-6" aria-label={parent.displayName || parent.id}>
-							<h2 className="mb-2 text-base font-medium">
-								{parent.kind === "orchestrator" ? "Orchestrator" : parent.displayName || parent.id}
-							</h2>
-							{members.map((session) => (
-								<div key={session.id} className="mb-3 rounded-lg border bg-background p-3">
-									<h3 className="mb-2 flex items-center gap-2 text-sm font-medium">
-										<AgentAvatar provider={session.harness ?? "unknown"} decorative className="size-4" />
-										{session.taskParentId
-											? session.displayName || session.id
-											: session.kind === "orchestrator"
-												? "Orchestrator"
-												: projectId === STANDALONE_WORKSPACE_ID
-													? "Session"
-													: "Lead"}
-										{(session.isTerminated || session.taskAgentArchived) && (
-											<span className="text-xs font-normal text-muted-foreground">Archived</span>
-										)}
-									</h3>
-									<div className="grid gap-1 sm:grid-cols-2 xl:grid-cols-3">
-										{session.artifactFiles.map((file) => (
-											<button
-												key={file.path}
-												className="flex min-w-0 items-center gap-2 rounded-md p-2 text-left text-sm hover:bg-muted"
-												onClick={() => setSelection({ sessionId: session.id, path: file.path, key: Date.now() })}
-											>
-												<Package aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-												<span className="truncate" title={file.path}>
-													{file.name || file.path}
-												</span>
-											</button>
-										))}
-									</div>
-								</div>
-							))}
-						</section>
-					);
-				})
+				groups.map(({ parent, agents }) => (
+					<section key={parent.id} aria-label={artifactOwnerName(parent)} className="mb-6 rounded-xl bg-surface p-4">
+						{heading(parent)}
+						{files(parent)}
+						{agents.length > 0 && (
+							<div className="ml-2 mt-4 space-y-4 border-l border-border pl-4">
+								{agents.map((agent) => (
+									<section key={agent.id} aria-label={artifactOwnerName(agent)}>
+										{heading(agent, true)}
+										{files(agent)}
+									</section>
+								))}
+							</div>
+						)}
+					</section>
+				))
 			)}
 		</div>
 	);
