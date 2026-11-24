@@ -163,3 +163,35 @@ artifact and request records; it is separate from production data.
 
 Full test/native evidence and the production rollout are recorded in
 [VALIDATION.md](VALIDATION.md) and [DAEMON.md](DAEMON.md).
+
+## CLI guidance follow-up (2026-11-25)
+
+The owner's repeat used `default-55` through `default-58`: seven turns, four
+successful requests and final callback acceptance 1.297 seconds after synthesis.
+The orchestrator first made an empty JavaScript `tools.ao` probe, then used valid
+shell commands. No CLI syntax retry or messaging failure occurred. The owner
+authorized guidance changes for efficient AO/harness use only, leaving the
+agents' approach to their actual assignments unchanged.
+
+Implementation `75082fdfc4`:
+
+- Standing instructions and the installed catalog identify `ao` as an executable
+  on PATH, invoked through the harness shell/exec tool, with an immediate example.
+  Existing environment IDs identify the current scope; supplied recipes need
+  no speculative tool discovery or routine help lookup.
+- The orchestrator's shared role guide correctly identifies `ao status` as
+  daemon-health diagnostics. Its worker-discovery step uses session listing.
+  Runnable delegation/message examples include the explicit notification choice.
+- The worker report section and installed report/work guides explicitly exempt
+  joined synthesis from manual done reports. Delegators ask joined leads to
+  register artifacts and return the final response, allowing automatic delivery.
+- Join examples use lead-session and assignment prefixes for host-wide child
+  request IDs. New assignments choose fresh labels; exact retries retain IDs.
+
+Merge seams are text in the existing coordination/role templates, the Copilot
+delegation reminder and embedded CLI guides. This changes no CLI/API behavior,
+storage, listener, desktop code, permissions or model task strategy. The daemon
+bundle carries both the compiled prompts and installed guides; the existing
+ACP/tmux runtime can be reused. Fresh agent launches use the new standing text;
+already running native processes keep their loaded instructions. See the
+validation and deployment records for delivery evidence.

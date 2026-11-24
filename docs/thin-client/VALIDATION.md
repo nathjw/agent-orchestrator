@@ -1942,3 +1942,30 @@ seccomp/no-new-privileges/PID-namespace assertions pass, and the notice has no
 response controls. No product preference or security guard was changed for this
 check. Fixture synchronization/focused scope: `fe53dec55c`. The owned desktop
 worktree was removed after verification; evidence remains outside its checkout.
+
+## Focused CLI guidance (2026-11-25)
+
+Implementation `75082fdfc4` changes standing/embedded instructions only. Scope:
+direct shell invocation, accurate daemon-versus-project discovery, copyable
+notification choices, unambiguous automatic join reporting and lead/assignment
+request IDs. Task strategy, actual repository analysis, runtime protocols,
+permissions and the desktop are unchanged.
+
+- Complete `go test ./internal/session_manager ./internal/skillassets` passes
+  against the final source (session-manager suite 86.625 seconds).
+- Private `ao_local` rendered-prompt/embedded-guide checks pass across existing
+  roles/interfaces: `go test -tags ao_local ./internal/session_manager
+  ./internal/skillassets -run 'TestLocal|TestBuildSystemPrompt|TestEmbedded'`.
+- Pinned golangci-lint v2.14.0 reports zero issues against `9b6e2583ce`;
+  `gofmt -l` emits nothing and `git diff --check` passes. Logs:
+  `/tmp/ao-cli-guidance-default-final.log`,
+  `/tmp/ao-cli-guidance-private-final.log`, `/tmp/ao-cli-guidance-lint.log`.
+- No frontend/API generation or native desktop run is needed for these text
+  changes. No new model prompt/evaluation was sent. The existing native-smoke
+  and platform gaps above remain; they are not claimed resolved by this pass.
+- The committed daemon bundle carries the compiled role text and installed
+  guides. Actual production executable/readiness, guide installation and
+  protected-data verification pass and are recorded in DAEMON.md. All existing
+  83 sessions, eight projects, protected settings, 38 artifacts and host identity
+  are preserved; SQLite integrity and existing listener/desktop-forward checks
+  pass. Desktop code is unchanged; no model test prompt was sent.

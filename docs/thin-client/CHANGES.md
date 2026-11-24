@@ -1382,3 +1382,28 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   [DAEMON.md](DAEMON.md). Keep raw provider history and credential-bearing service
   logs outside Git. Desktop/native platform gaps are recorded with their exact
   evidence rather than inferred from compilation.
+
+## Efficient CLI guidance after the owner's rerun (2026-11-25)
+
+- Implementation `75082fdfc4`, following `default-55`–`default-58`. The owner
+  explicitly scoped this follow-up to correct/efficient harness usage, leaving
+  assignment strategy and the lead's repository-analysis behavior unchanged.
+- Private standing guidance and the embedded catalog say to invoke the installed
+  `ao` executable through the harness shell/exec tool, with a direct example,
+  existing project/session environment IDs and help only when needed. No guessed
+  JavaScript/MCP `tools.ao` entry point is required.
+- Shared role text corrects `ao status` to daemon-health diagnostics and uses
+  session listing for active-worker discovery. Copyable spawn/send examples,
+  including the Copilot reminder, include the explicit notification choice.
+- Worker/report/work guidance consistently exempts saved-join synthesis from a
+  second manual done report. Delegators request registered deliverables and a
+  final response. Child-ID examples include the lead and a fresh assignment
+  label; host-wide IDs are retained only for exact retries.
+- These are small text seams in existing templates and embedded guides. No
+  runtime protocol, API/schema, storage, security boundary, permissions, desktop
+  code or ACP/tmux input changed. Ordinary worker reports remain supported.
+- Full affected ordinary suites and private rendered-prompt/embedded-guide
+  checks pass, as do pinned new-code lint, formatting and whitespace checks.
+  Delivery and preserved-data evidence are in VALIDATION.md and DAEMON.md;
+  the audit/context is in MESSAGING-EVAL.md. No claim is made that a model
+  rerun was performed for this text-only follow-up.

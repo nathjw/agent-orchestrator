@@ -1,4 +1,19 @@
-# Completed work: messaging refinement and joined assignment reporting
+# Completed work: focused CLI guidance
+
+Authorized 2026-11-25 after the owner's repeat run. Shipped `75082fdfc4`: direct
+shell invocation, accurate daemon/project discovery, copyable notification
+choices, consistent automatic join reporting and scoped request IDs. Assignment
+strategy and the lead's actual work behavior are unchanged.
+
+Full affected ordinary suites, private prompt/guide checks, pinned new-code lint,
+formatting and whitespace pass. The updated ASB daemon and installed guides are
+verified, with protected data/settings/artifacts/identity intact. No desktop
+rebuild is needed; fresh launches receive the new guidance. Details and merge
+seams: [MESSAGING-EVAL.md](MESSAGING-EVAL.md), VALIDATION.md and DAEMON.md.
+
+---
+
+# Previous work: messaging refinement and joined assignment reporting
 
 Authorized 2026-11-24, including the owner's explicit saved-join confirmation.
 Design, implementation and ASB comparison: [MESSAGING-EVAL.md](MESSAGING-EVAL.md).

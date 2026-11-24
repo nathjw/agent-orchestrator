@@ -804,3 +804,33 @@ reporting. [Behavior/evaluation](MESSAGING-EVAL.md).
   with `./run-thin-client.sh` to load the passive progress display. Already
   running native agents retain their loaded instructions; fresh launches use
   the updated coordination guidance. Full validation is in VALIDATION.md.
+
+## Focused CLI guidance rollout (2026-11-25)
+
+Production `agent-sandbox` runs source
+`75082fdfc47dc6b510a49af84f5e0c3dbacbf0f3`, profile `ao_local`. This is the
+guidance-only follow-up described in [MESSAGING-EVAL.md](MESSAGING-EVAL.md).
+No desktop, permissions, task strategy, protocol or migration changed.
+
+- Bundle SHA-256:
+  `c4d1ebd43e9e32f08b99ea7db0155792264d928daf0b532f6b86af95627749d5`.
+  Actual running executable matches bundled SHA-256:
+  `d38d35ae74f4b9da8e241da8f927d3bac97b222f588f385b5a2c7e553d910c4f`.
+  Readiness is `ready`, PID `515874`; installed catalog/work/report guides
+  contain the new invocation, request-ID and automatic-report guidance.
+- Explicit `--builder reuse` retained the matching runtime from `a4a401256a`:
+  Node 22.23.5 and tmux 3.8. Docker remains the default complete-bundle builder.
+  Storage compatibility remains
+  `ao-sqlite-8d486fb963aa5a8af190d02632e80c3bf1ad8e40`.
+- Production had zero active/queued turns, blocked inputs, active sessions and
+  tmux sockets. Consistent backup and baseline/verification are retained at
+  `/data/.config/harness/orchestrator/data/private-update-backups/cli-guidance-20261124T232347Z`
+  (timestamp in UTC).
+- All 83 sessions, eight projects, 66 conversations, 798 messages, 178 turns,
+  2,218 activities, 81 branches and ten work requests are preserved. Session
+  tuning/native IDs, project configs, app settings, 38 artifact hashes and host
+  identity match; SQLite quick_check is `ok`. Existing primary/secondary auth
+  behavior and the desktop's local 3012 SSH forward are healthy.
+- Fresh agent launches use the compiled guidance; already-running native
+  processes retain loaded instructions. The daemon installs its embedded guides
+  at startup. No desktop rebuild/restart or model test prompt was needed.
