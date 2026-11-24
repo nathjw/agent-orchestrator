@@ -21,6 +21,7 @@ import (
 	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
+	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
@@ -1163,7 +1164,11 @@ func TestInterfaceTransitionTUIToChatStopsBeforeStartingAndReusesNativeConversat
 	if runtime.created != 0 {
 		t.Fatalf("terminal runtime created %d times while switching to Chat", runtime.created)
 	}
-	if got := fmt.Sprint(*log); got != "[stop:tui:runtime-1 start:chat]" {
+	wantOrder := "[stop:tui:runtime-1 start:chat]"
+	if localprofile.Enabled {
+		wantOrder = "[interrupt:tui:runtime-1 stop:tui:runtime-1 start:chat]"
+	}
+	if got := fmt.Sprint(*log); got != wantOrder {
 		t.Fatalf("controller order = %s", got)
 	}
 }

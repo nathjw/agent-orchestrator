@@ -53,7 +53,11 @@ func (p *Plugin) terminalCommand(ctx context.Context, cfg ports.LaunchConfig, na
 	if err != nil {
 		return nil, err
 	}
-	config := map[string]any{"argv": resolveWindowsShimArgv([]string{binary, "--profile", "acp"}, exec.LookPath), "ao": ao, "nativeID": nativeID, "model": cfg.Config.Model, "effort": cfg.Config.Effort, "permissions": ports.NormalizePermissionMode(cfg.Permissions), "prompt": cfg.Prompt, "standing": standing}
+	scope, err := ArtifactSettingsArgs(ctx, cfg.DataDir, cfg.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	config := map[string]any{"argv": resolveWindowsShimArgv(append([]string{binary, "--profile", "acp"}, scope...), exec.LookPath), "ao": ao, "nativeID": nativeID, "model": cfg.Config.Model, "effort": cfg.Config.Effort, "permissions": ports.NormalizePermissionMode(cfg.Permissions), "prompt": cfg.Prompt, "standing": standing}
 	data, err := json.Marshal(config)
 	if err != nil {
 		return nil, err

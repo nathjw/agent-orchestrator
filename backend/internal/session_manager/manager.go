@@ -6738,8 +6738,8 @@ func (m *Manager) aoSkillPointer(chat bool) string {
 	pointer := "\n\n" + "## Using the ao CLI\n\n" +
 		"When using `ao`, read `" + skillFile + "` and only the relevant file under `" + commandsGlob + "`. To report Orchestrator bugs, read `" + bugTriageFile + "`."
 	if localprofile.Enabled {
-		// The remote-only desktop has no Browser panel or rendered pages.
-		return pointer
+		// Exact standing recipes should not trigger a docs-discovery loop.
+		return "\n\n## Using the ao CLI\n\nFollow the exact command recipes in these instructions directly. For commands not covered here, consult `" + skillFile + "` and only the relevant file under `" + commandsGlob + "`. To report Orchestrator bugs, read `" + bugTriageFile + "`."
 	}
 	browserFile := filepath.ToSlash(filepath.Join(dir, "commands", "browser.md"))
 	browserRemoteFile := filepath.ToSlash(filepath.Join(dir, "commands", "browser-remote.md"))
@@ -6887,8 +6887,8 @@ func (m *Manager) artifactPrompt(id domain.SessionID, chat bool) string {
 	if localprofile.Enabled {
 		dir := filepath.ToSlash(m.artifactDir(id))
 		return "## Deliverables and reporting\n\n" +
-			"Your artifact directory is `" + dir + "`. Write durable deliverables here, not in the checkout or system temp directory. Keep scratch work in the system temp directory. Register a finished file once with `ao artifact add report.md` (the path is relative to your artifact directory); registration lists it in the desktop and preserves its history. Edits need no re-registration. `ao report --artifact` alone does not register a file.\n\n" +
-			"For a completed main project worker assignment, use `ao report --done --note 'Finished; detailed results attached.' --artifact '" + dir + "/report.md'`. The note is a short summary, at most 1000 characters, not the full document. Additional task agents instead return the result and artifact path in their final response to the lead. Link a registered artifact as `[Report](ao://sessions/PROJECT_ID/" + string(id) + "/artifacts/report.md)` (use your actual project ID). Markdown, source and supported media can be viewed in the remote desktop; do not promise HTML execution, browser panels, Cloud sharing or publishing."
+			"Your artifact directory is `" + dir + "`. To create an artifact: write `" + dir + "/report.md`, then run `ao artifact add report.md`. No help/docs search or verification loop is needed. Write durable deliverables here, not in the checkout or system temp directory. Keep scratch work in the system temp directory. Register a finished file once with `ao artifact add report.md` (the path is relative to your artifact directory); registration lists it in the desktop and preserves its history. Edits need no re-registration. `ao report --artifact` alone does not register a file.\n\n" +
+			"For a completed main project worker assignment, use `ao report --done --note 'Finished; detailed results attached.' --artifact '" + dir + "/report.md'`. The note is a short summary, at most 1000 characters, not the full document. Additional task agents instead return the result and artifact path in their final response to the lead. Link a registered artifact as `[Report](ao://sessions/PROJECT_ID/" + string(id) + "/artifacts/report.md)` (use your actual project ID, or __standalone__ for a session outside a project). Markdown, source and supported media can be viewed in the remote desktop. For a self-contained HTML/SVG/canvas page in Chat, run `ao render /tmp/page.html --title 'Preview'`; inline scripts run in an isolated preview with no network or desktop access. Keep scripts/styles inline and use data URLs for images. For a durable page use `ao render /tmp/page.html --title 'Preview' --artifact`, then `ao artifact add` on the returned artifact path. Do not promise browser panels, Cloud sharing or publishing."
 	}
 	dir := filepath.ToSlash(m.artifactDir(id))
 	if dir == "" {

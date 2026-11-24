@@ -81,8 +81,16 @@ func promptFailureCode(err error) domain.ConversationFailureCode {
 	return domain.ConversationFailureProviderKeyMissing
 }
 
-func configure(_ context.Context, _ acpdriver.LaunchConfig) ([]string, map[string]string, error) {
-	return []string{"--profile", acpProfile}, nil, nil
+func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
+	args := []string{"--profile", acpProfile}
+	if !cfg.ReadOnly {
+		scope, err := deepseekharness.ArtifactSettingsArgs(ctx, cfg.DataDir, string(cfg.SessionID))
+		if err != nil {
+			return nil, nil, err
+		}
+		args = append(args, scope...)
+	}
+	return args, nil, nil
 }
 
 // sessionOptions maps AO's per-turn choices onto DeepSeek Harness's ACP config

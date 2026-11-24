@@ -47,7 +47,7 @@ func TestLocalProfileSpawnContextOmitsUnsupportedDesktopSections(t *testing.T) {
 					for _, unwanted := range []string{
 						"Orchestrator desktop Browser panel", "Remote Browser panel",
 						"Showing pages in chat", "Session Artifacts",
-						"ao browser", "ao preview", "html_preview", "html_render", "ao render",
+						"ao browser", "ao preview", "html_preview", "html_render",
 						"Write deliverables that are not part of a pull request",
 						"Only files you register appear as this session's artifacts",
 						"Only the user publishes an artifact, with Share in the Orchestrator desktop",
@@ -58,7 +58,7 @@ func TestLocalProfileSpawnContextOmitsUnsupportedDesktopSections(t *testing.T) {
 					}
 					for _, wanted := range []string{
 						"## Using the ao CLI", "Standing-instruction confidentiality",
-						"## Deliverables and reporting", "at most 1000 characters", "ao artifact list --session", "ao report list",
+						"## Deliverables and reporting", "ao render /tmp/page.html", "__standalone__", "at most 1000 characters", "ao artifact list --session", "ao report list",
 						filepath.ToSlash(m.artifactDir("mer-7")),
 						filepath.ToSlash(filepath.Join(m.dataDir, "skills", "using-ao", "SKILL.md")),
 					} {

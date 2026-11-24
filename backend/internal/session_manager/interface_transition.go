@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -514,16 +515,41 @@ func (m *Manager) runInterfaceTransition(
 		fail("TRANSITION_STATE_FAILED", err)
 		return
 	}
-	if err := m.prepareSourceHandoff(ctx, rec, transition.Policy, lastTerminalInputAt); err != nil {
-		code := "SOURCE_QUIESCE_FAILED"
-		switch {
-		case errors.Is(err, errDrainQuiescenceUnverified):
-			code = "DRAIN_QUIESCENCE_UNVERIFIED"
-		case errors.Is(err, errDrainDecisionPending):
-			code = "DRAIN_DECISION_PENDING"
+	stopTerminalFirst := localprofile.Enabled && transition.SourceMode == domain.SessionModeTUI && transition.TargetMode == domain.SessionModeChat && !transition.AccountMove()
+	if stopTerminalFirst {
+		// A live CLI can keep its native database busy even while the display
+		// looks idle. Cross the durable stop boundary before probing history.
+		if err := m.moveInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionSourceStopping, "", ""); err != nil {
+			fail("TRANSITION_STATE_FAILED", err)
+			return
 		}
-		fail(code, err)
-		return
+		if _, supportsInterrupt := m.runtime.(runtimeInterrupter); supportsInterrupt && rec.Activity.State != domain.ActivityExited {
+			// Bounded flush grace; Destroy below remains authoritative even if
+			// the CLI never emits a final idle event or ignores Ctrl-C.
+			_ = m.prepareSourceHandoff(ctx, rec, domain.SessionInterfaceTransitionInterrupt, lastTerminalInputAt)
+		}
+		if err := m.stopSourceControllerConclusive(rec); err != nil {
+			_ = m.finishInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionRecovery, "SOURCE_STOP_UNCERTAIN", err.Error())
+			return
+		}
+		sourceStopped, sourcePrepared = true, true
+		if err := m.moveInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionSourceStopped, "", ""); err != nil {
+			fail("TRANSITION_STATE_FAILED", err)
+			return
+		}
+	}
+	if !stopTerminalFirst {
+		if err := m.prepareSourceHandoff(ctx, rec, transition.Policy, lastTerminalInputAt); err != nil {
+			code := "SOURCE_QUIESCE_FAILED"
+			switch {
+			case errors.Is(err, errDrainQuiescenceUnverified):
+				code = "DRAIN_QUIESCENCE_UNVERIFIED"
+			case errors.Is(err, errDrainDecisionPending):
+				code = "DRAIN_DECISION_PENDING"
+			}
+			fail(code, err)
+			return
+		}
 	}
 	sourcePrepared = true
 	// Re-resolve every TUI conversation after input is frozen and drain is
@@ -573,9 +599,13 @@ func (m *Manager) runInterfaceTransition(
 		}
 		transition.NativeConversationID = resolvedID
 	}
+	identityPhase := domain.SessionInterfaceTransitionSourceStopping
+	if sourceStopped {
+		identityPhase = domain.SessionInterfaceTransitionSourceStopped
+	}
 	if err := m.moveInterfaceTransitionWithNativeID(
 		transition.ID,
-		domain.SessionInterfaceTransitionSourceStopping,
+		identityPhase,
 		transition.NativeConversationID,
 		"",
 		"",
@@ -589,16 +619,18 @@ func (m *Manager) runInterfaceTransition(
 	// Retry the idempotent stop under fresh bounded contexts. If it still cannot
 	// be proven stopped, do not launch either controller: recovery is safer than
 	// two writers racing on one native conversation.
-	if err := m.stopSourceControllerConclusive(rec); err != nil {
-		detail := "Orchestrator could not prove that the old controller stopped. Restart Orchestrator to reconcile this session before sending more work: " + err.Error()
-		_ = m.finishInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionRecovery,
-			"SOURCE_STOP_UNCERTAIN", detail)
-		return
-	}
-	sourceStopped = true
-	if err := m.moveInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionSourceStopped, "", ""); err != nil {
-		fail("TRANSITION_STATE_FAILED", err)
-		return
+	if !sourceStopped {
+		if err := m.stopSourceControllerConclusive(rec); err != nil {
+			detail := "Orchestrator could not prove that the old controller stopped. Restart Orchestrator to reconcile this session before sending more work: " + err.Error()
+			_ = m.finishInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionRecovery,
+				"SOURCE_STOP_UNCERTAIN", detail)
+			return
+		}
+		sourceStopped = true
+		if err := m.moveInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionSourceStopped, "", ""); err != nil {
+			fail("TRANSITION_STATE_FAILED", err)
+			return
+		}
 	}
 	if bridge, ok := m.agents.Agent(rec.Harness); ok && transition.NativeConversationID != "" && !transition.AccountMove() {
 		if storageBridge, supported := bridge.(ports.AgentInterfaceHandoffStorageBridge); supported {

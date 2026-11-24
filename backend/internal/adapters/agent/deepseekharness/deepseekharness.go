@@ -100,7 +100,12 @@ func (p *Plugin) headlessLaunchCommand(ctx context.Context, cfg ports.LaunchConf
 	if err != nil {
 		return nil, err
 	}
+	scope, err := ArtifactSettingsArgs(ctx, cfg.DataDir, cfg.SessionID)
+	if err != nil {
+		return nil, err
+	}
 	args := append([]string{binary, "--profile", headlessProfile}, settings...)
+	args = append(args, scope...)
 	return resolveWindowsShimArgv(append(args, task), exec.LookPath), nil
 }
 
@@ -144,7 +149,12 @@ func (p *Plugin) headlessRestoreCommand(ctx context.Context, cfg ports.RestoreCo
 	if err != nil {
 		return nil, false, err
 	}
+	scope, err := ArtifactSettingsArgs(ctx, cfg.DataDir, cfg.Session.ID)
+	if err != nil {
+		return nil, false, err
+	}
 	args := append([]string{binary, "--profile", headlessProfile}, settings...)
+	args = append(args, scope...)
 	return resolveWindowsShimArgv(append(args, "--session-id", agentSessionID, task), exec.LookPath), true, nil
 }
 
