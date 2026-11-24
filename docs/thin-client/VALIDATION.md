@@ -1408,3 +1408,31 @@ Only disposable fixtures were used; no live host settings or sessions changed.
 The running desktop needs restart. No backend/provider change or daemon update
 was needed. Native macOS/Windows, unrelated repository-wide suites and remote CI
 were not rerun for this UI-only pass.
+
+## TLDR reports and remote artifacts, 2026-11-24
+
+Implementation: `404c2c7639` and `6d9ccc6ae4`; native fixtures through
+`c365f38384`. Full affected ordinary Go suites pass (CLI, report service, skill
+assets, telemetry metadata, session manager, reviewer), alongside focused
+`ao_local` report/prompt/reviewer tests and private race checks. Frontend
+typecheck and 534 affected UI/transport/security tests pass. Pinned new-code
+golangci-lint v2.14.0 has zero issues.
+
+The complete isolated native smoke passes, with OS sandboxing and zero
+unexpected renderer errors. It opens an artifact from a Chat link, resolves a
+relative image through the authenticated proxy, copies, edits/saves, previews
+history, restores and deletes with confirmation. Existing notification, settings,
+agent/tab, provider-switch error, terminal paste/fullscreen and local-request
+blocking checks still pass. Evidence:
+`/var/tmp/ao-max-validation/ao-thin-smoke-evidence-4uhG7j`.
+The deliberate provider-switch 409 remains expected. Root and lab packages have
+identical app archives and pass the thin capability audit.
+
+Real local-model ASB lead/two-agent reporting measured 24.115 ms from report
+creation to durable acknowledgement, with one report, visible CLI receipt and
+readable artifact. The idle-backed-up production deployment preserves settings,
+identity, history IDs and the original user artifact. Exact source/bundle hashes,
+backup, commands, merge seams and limits (including incompatible full upstream
+`ao_local` suites and Linux-only native coverage) are recorded in
+[REPORTS-AND-ARTIFACTS.md](REPORTS-AND-ARTIFACTS.md). Close and reopen the desktop
+to use the rebuilt checkout package.

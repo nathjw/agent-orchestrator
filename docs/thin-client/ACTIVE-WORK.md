@@ -4,11 +4,20 @@ Goal accepted 2026-11-24. Evidence and approach:
 [REPORTS-AND-ARTIFACTS.md](REPORTS-AND-ARTIFACTS.md).
 
 - [x] Inspect the actual TLDR lead/agents, callbacks, report timing and artifact.
-- [ ] Remove the private done-report settlement delay and acknowledge CLI saves.
-- [ ] Add concise all-role communication/deliverable instructions and lookups.
-- [ ] Restore remote artifact reads/actions without widening desktop authority.
-- [ ] Test daemon/CLI boundaries, native artifact flows and real ASB delivery.
-- [ ] Document commits, push, rebuild and safely deliver the private daemon.
+- [x] Remove the private done-report settlement delay and acknowledge CLI saves.
+- [x] Add concise all-role communication/deliverable instructions and lookups.
+- [x] Restore remote artifact reads/actions without widening desktop authority.
+- [x] Test daemon/CLI boundaries, native artifact flows and real ASB delivery.
+- [x] Document commits, push, rebuild and safely deliver the private daemon.
+
+Shipped: reporting/instructions `404c2c7639`; remote artifact routing `6d9ccc6ae4`;
+native fixture coverage through `c365f38384`. Full affected ordinary Go suites,
+private/race regressions, typecheck, 534 UI tests, pinned new-code lint, package
+audit and the complete native smoke pass. A real local-model lead/two-agent
+workflow delivered its done report in 24.115 ms. The idle, backed-up live daemon
+is updated and verified; the checkout thin package is rebuilt. Close and reopen
+the desktop to load it. Evidence and exact validation limits are in
+REPORTS-AND-ARTIFACTS.md.
 
 ---
 

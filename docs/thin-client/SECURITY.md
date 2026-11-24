@@ -136,3 +136,15 @@ default to a local host; add regression tests for any new boundary. Keep the
 renderer allowlist limited to connected proxy capabilities, not all loopback
 ports or arbitrary HTTPS. Do not relax host authentication, identity checking,
 origin checking, sandboxing, or frame restrictions to make a feature work.
+
+## Remote artifact files
+
+The private main process maps a session-owned `ao-preview-artifact` file URL
+to the connected host's existing token-bearing API proxy and confined
+`preview/files?...source=artifact&raw=true` route. It rejects foreign origins,
+other sessions, credentials and escaping paths. The renderer network allowlist
+is unchanged: preview origins and unrelated localhost services remain blocked.
+Relative Markdown assets retain the same host/session capability and source
+query. Existing remote file reads, copy, editing, versions/restoring and deletion
+use the authenticated daemon; HTML is source only. This adds no desktop
+filesystem, execution, browser, Cloud sharing or download capability.

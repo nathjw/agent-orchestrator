@@ -1110,3 +1110,18 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   Electron smoke, a 900px-width check and root/lab package audits pass. Archives
   match. GENERAL-AGENTS.md records screenshots, exact hashes and platform gaps.
   The rebuilt checkout desktop needs restart; the private daemon is unchanged.
+
+## Prompt reports and authenticated remote artifacts (2026-11-24)
+
+- `404c2c7639` removes the demonstrated fixed five-minute done-report delay in
+  `ao_local`, retaining the existing durable coordinator and delivery fences.
+  CLI saved receipts, bounded artifact/report lookup commands and explicit
+  all-role reporting guidance prevent the TLDR lead's observed discovery loop.
+- `6d9ccc6ae4` restores remote artifact reads/actions through the connected host's
+  existing authenticated raw-file route. Private URL validation and relative
+  asset roots preserve session/host confinement; the renderer allowlist, local
+  execution ban and active HTML/browser exclusions remain in force.
+- Tests/native fixtures through `c365f38384` cover reads, relative images, copy,
+  edit, versions/restore and delete. See [REPORTS-AND-ARTIFACTS.md](REPORTS-AND-ARTIFACTS.md)
+  for exact evidence, commands/merge seams, the 24 ms real report delivery check,
+  deployed bundle identity, backup and validation limits.

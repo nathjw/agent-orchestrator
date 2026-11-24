@@ -661,3 +661,21 @@ Source: `35081484cfe7c97c6501577190a319185d603709` (core `8c47c9b9b4`).
   open process to load the new General editor; the existing session data and
   saved host credentials are left intact. Existing agents can use the CLI now;
   fresh launches receive the new concise preset instructions.
+
+## Prompt reporting follow-up, 2026-11-24
+
+Source `6d9ccc6ae4c47d2cb49b19d7c35046e869b2564a` is deployed with `ao_local`.
+Done reports enter the existing durable delivery queue immediately; ordinary
+upstream settlement, informational batching and delivery fences remain intact.
+The CLI confirms saved reports and provides report/artifact lookup commands.
+Private agent instructions explicitly distinguish requested-turn callbacks from
+final assignment reporting and give the artifact registration/report recipe.
+The actual local-model two-agent lead test measured 24.115 ms report delivery.
+
+Archive SHA-256: `2c15b70d21cd6cf31b40891213551ee3735674c068d01bb1c10afb1323ac139d`.
+Executable SHA-256: `aa4b367c3923072da89199f8243ba40088794ae0288b3837eb0721afefaa8e7a`.
+After an idle check and database backup, health, executable identity, all existing
+record IDs, project settings, presets and the original user artifact were
+verified. See [REPORTS-AND-ARTIFACTS.md](REPORTS-AND-ARTIFACTS.md) for evidence,
+merge points, backup location and validation limits. There is no new migration
+or ACP/tmux runtime input change.
