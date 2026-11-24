@@ -46,14 +46,12 @@ export function ProjectDefaults({
 			<div>
 				<h1 className="text-xl font-semibold">Project defaults</h1>
 				<p className="mt-2 text-sm text-muted-foreground">
-					Role defaults are used for new projects on {hostLabel} created from this desktop. Existing projects keep their worker, orchestrator and reviewer settings.
+					Defaults for new projects created from this desktop on {hostLabel}.
 				</p>
-				<p className="mt-2 text-xs text-muted-foreground">Effort options depend on the selected harness and model.</p>
-				<p className="mt-2 text-sm text-muted-foreground">General agents are saved on {hostLabel}, available to every client and the ao CLI. Projects inherit them until customized.</p>
 			</div>
 			<SettingsRow
 				label="Default session interface"
-				description="Applies to new sessions on this host. Running agents keep their current interface."
+				description="For new tasks and sessions."
 			>
 				<SettingsOptionMenu
 					aria-label="Default session interface"

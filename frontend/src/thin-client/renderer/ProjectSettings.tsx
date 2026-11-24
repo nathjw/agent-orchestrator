@@ -49,14 +49,7 @@ export function RemoteProjectSettings({
 				isBodyReady: true,
 				close: () => whenSaved(close),
 				body: () => (
-					<>
-						<ProjectSettingsForm projectId={projectId} hostId={hostId} section={section} onSaveState={setSaveState} />
-						{section === "agents" && (
-							<p className="mt-4 px-(--settings-row-inset) text-xs text-settings-muted">
-								Effort options appear when the selected harness reports support for that model.
-							</p>
-						)}
-					</>
+					<ProjectSettingsForm projectId={projectId} hostId={hostId} section={section} onSaveState={setSaveState} />
 				),
 				navigation: {
 					canGoBack: section === "agents",

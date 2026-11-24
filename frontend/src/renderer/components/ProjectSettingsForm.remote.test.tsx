@@ -185,14 +185,14 @@ it("persists General agents on the selected host and distinguishes an empty over
 		? { data: { defaultSessionMode: "chat", generalAgents } }
 		: previous(hostId, path, options));
 	renderForm("box-a", "agents");
-	await screen.findByText("Using global defaults");
-	await userEvent.click(screen.getByRole("button", { name: "Customize for project" }));
+	await screen.findByText("Using project defaults");
+	await userEvent.click(screen.getByRole("button", { name: "Customize" }));
 	fireEvent.change(screen.getByLabelText("General agent 1 name"), { target: { value: "Project review" } });
 	await waitFor(() => expect(mocks.put).toHaveBeenLastCalledWith("box-a", "/api/v1/projects/{id}", expect.objectContaining({ body: expect.objectContaining({ config: expect.objectContaining({ generalAgents: [expect.objectContaining({ name: "Project review" })] }) }) })));
 	expect(generalAgents[0].name).toBe("Deepseek");
 	await userEvent.click(screen.getByRole("button", { name: "Remove General agent 1" }));
 	await waitFor(() => expect(mocks.put).toHaveBeenLastCalledWith("box-a", "/api/v1/projects/{id}", expect.objectContaining({ body: expect.objectContaining({ config: expect.objectContaining({ generalAgents: [] }) }) })));
-	await userEvent.click(screen.getByRole("button", { name: "Use global defaults" }));
+	await userEvent.click(screen.getByRole("button", { name: "Use project defaults" }));
 	await waitFor(() => {
 		const options = mocks.put.mock.calls.at(-1)?.[2];
 		expect(options?.body.config.generalAgents).toBeUndefined();

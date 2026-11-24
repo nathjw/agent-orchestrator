@@ -519,15 +519,16 @@ try {
 	await page.getByRole("menuitem", { name: "Bypass permissions", exact: true }).click();
 	await expect.poll(() => projectConfig.orchestrator.agentConfig.permissions).toBe("bypass-permissions");
 
-	await expect(settingsDialog.getByText("Using global defaults", { exact: true })).toBeVisible();
-	await settingsDialog.getByRole("button", { name: "Customize for project", exact: true }).click();
+	await expect(settingsDialog.getByText("Using project defaults", { exact: true })).toBeVisible();
+	await page.screenshot({ path: join(evidence, "general-agent-inherited.png") });
+	await settingsDialog.getByRole("button", { name: "Customize", exact: true }).click();
 	await settingsDialog.getByLabel("General agent 1 name", { exact: true }).fill("Project cross check");
 	await expect.poll(() => projectConfig.generalAgents?.[0]?.name).toBe("Project cross check");
 	assert.equal(generalAgents[0].name, "Cross check");
 	await page.screenshot({ path: join(evidence, "general-agent-project.png") });
 	await settingsDialog.getByRole("button", { name: "Remove General agent 1", exact: true }).click();
 	await expect.poll(() => projectConfig.generalAgents).toEqual([]);
-	await settingsDialog.getByRole("button", { name: "Use global defaults", exact: true }).click();
+	await settingsDialog.getByRole("button", { name: "Use project defaults", exact: true }).click();
 	await expect.poll(() => projectConfig.generalAgents).toBeUndefined();
 	await page.screenshot({ path: join(evidence, "project-agent-settings.png") });
 	await settingsDialog.getByRole("button", { name: "Close settings", exact: true }).click();
@@ -538,7 +539,7 @@ try {
 	await page.getByRole("button", { name: /Orchestrator.*Effort/i }).click();
 	await page.getByRole("menuitemradio", { name: "High", exact: true }).click();
 	await expect(page.locator('[role="menu"]')).toHaveCount(0);
-	await page.getByRole("button", { name: "+ General agent", exact: true }).click();
+	await page.getByRole("button", { name: "Add agent", exact: true }).click();
 	const generalRow = page.getByRole("group", { name: "General agent 2", exact: true });
 	await generalRow.getByLabel("General agent 2 name", { exact: true }).fill("Local review");
 	await generalRow.getByRole("button", { name: "General agent 2 harness", exact: true }).click();

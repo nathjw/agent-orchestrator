@@ -24,23 +24,23 @@ function setup(scope: "global" | "project", initial: AgentPreset[] | undefined) 
 describe("General agent presets", () => {
 	it("inherits until customization, supports an empty override, and returns to global defaults", async () => {
 		const { saved } = setup("project", undefined);
-		expect(screen.getByText("Using global defaults")).toBeInTheDocument();
+		expect(screen.getByText("Using project defaults")).toBeInTheDocument();
 		expect(screen.queryByLabelText("General agent 1 name")).not.toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button", { name: "Customize for project" }));
+		await userEvent.click(screen.getByRole("button", { name: "Customize" }));
 		fireEvent.change(screen.getByLabelText("General agent 1 name"), { target: { value: "Project review" } });
 		expect(inherited[0].name).toBe("Deepseek");
 		expect(saved()).toContain("Project review");
 		await userEvent.click(screen.getByRole("button", { name: "Remove General agent 1" }));
 		expect(saved()).toBe("[]");
-		expect(screen.getByText("Customized for this project")).toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button", { name: "Use global defaults" }));
+		expect(screen.getByText("Custom for this project")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Use project defaults" }));
 		expect(saved()).toBe("inherit");
 		expect(screen.getByText("Deepseek")).toBeInTheDocument();
 	});
 
 	it("retains model and effort across batched picker callbacks, saves approvals, and resets tuning on harness change", async () => {
 		const { saved, validity } = setup("global", []);
-		await userEvent.click(screen.getByRole("button", { name: "+ General agent" }));
+		await userEvent.click(screen.getByRole("button", { name: "Add agent" }));
 		await waitFor(() => expect(validity).toHaveBeenLastCalledWith(false));
 		const row = within(screen.getByRole("group", { name: "General agent 1" }));
 		fireEvent.change(row.getByLabelText("General agent 1 name"), { target: { value: "Cross check" } });
@@ -56,7 +56,7 @@ describe("General agent presets", () => {
 	});
 
 	it("rejects ambiguous names and incomplete presets", () => {
-		expect(generalAgentPresetsError([inherited[0], { ...inherited[0], name: "deepseek" }])).toMatch(/unique/);
+		expect(generalAgentPresetsError([inherited[0], { ...inherited[0], name: "deepseek" }])).toMatch(/different name/);
 		expect(generalAgentPresetsError([{ ...inherited[0], agentConfig: { permissions: "auto" } }])).toMatch(/model/);
 		expect(generalAgentPresetsError([{ ...inherited[0], name: "\n" }])).toMatch(/name/);
 	});
