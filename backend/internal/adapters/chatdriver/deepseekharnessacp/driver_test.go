@@ -118,6 +118,10 @@ func TestPermissionPolicyAnswersOnceForAutoAndEdits(t *testing.T) {
 	if id, ok := permissionPolicy(ports.PermissionModeAuto, params(nil)); !ok || id != "allow" {
 		t.Fatalf("auto = (%q, %v), want (allow, true)", id, ok)
 	}
+	// Bypass must match Terminal: accept native one-shot requests automatically.
+	if id, ok := permissionPolicy(ports.PermissionModeBypassPermissions, params(nil)); !ok || id != "allow" {
+		t.Fatalf("bypass=(%q,%v), want (allow,true)", id, ok)
+	}
 	// accept-edits answers edit-like tools only.
 	if id, ok := permissionPolicy(ports.PermissionModeAcceptEdits, params(&edit)); !ok || id != "allow" {
 		t.Fatalf("accept-edits on edit = (%q, %v), want (allow, true)", id, ok)

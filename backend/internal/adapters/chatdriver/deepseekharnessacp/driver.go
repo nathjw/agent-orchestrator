@@ -131,15 +131,15 @@ func SessionPreamble(cfg acpdriver.LaunchConfig) []acpsdk.ContentBlock {
 // permissionPolicy is AO's side of accept-edits and auto. DeepSeek Harness asks
 // through session/request_permission with one-shot allow/reject choices and
 // expects the client to answer, so AO answers per request rather than granting
-// anything up front. Bypass needs no entry: Harness only asks about actions its
-// own configuration has not already decided.
+// anything up front. Bypass matches the Terminal bridge: accept native
+// one-shot requests automatically while retaining the provider sandbox.
 func permissionPolicy(
 	mode ports.PermissionMode,
 	params acpsdk.RequestPermissionRequest,
 ) (acpsdk.PermissionOptionId, bool) {
 	mode = ports.NormalizePermissionMode(mode)
 	kind := params.ToolCall.Kind
-	if mode != ports.PermissionModeAuto && (mode != ports.PermissionModeAcceptEdits || kind == nil ||
+	if mode != ports.PermissionModeAuto && mode != ports.PermissionModeBypassPermissions && (mode != ports.PermissionModeAcceptEdits || kind == nil ||
 		(*kind != acpsdk.ToolKindEdit && *kind != acpsdk.ToolKindDelete && *kind != acpsdk.ToolKindMove)) {
 		return "", false
 	}
