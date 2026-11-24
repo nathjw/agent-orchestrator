@@ -26,6 +26,10 @@ let showReviewerFixture = false;
 let showCostFixture = false;
 let showLibraryFixture = false;
 let showLiveThinkingFixture = false;
+let showRunningCommandsFixture = false;
+let firstCommandComplete = false;
+let shellOutput = "Building the fixture…";
+let shellStartedAt = new Date().toISOString();
 let showRenderFixture = false;
 let showLeadWorkingFixture = false;
 let artifactDeleted = false;
@@ -363,10 +367,10 @@ const server = createServer(async (req, res) => {
 			sessionId: "smoke-session",
 			harness: showCostFixture ? "claude-code" : "codex",
 			mode: "chat",
-			controller: "ready",
-			latestSequence: showLiveThinkingFixture || showRenderFixture ? 28 : 26,
+			controller: showRunningCommandsFixture ? "busy" : "ready",
+			latestSequence: showRunningCommandsFixture ? 30 : showLiveThinkingFixture || showRenderFixture ? 28 : 26,
 			activeBranchId: "root",
-			turns: [{ id: "smoke-old-turn", state: "completed", requestedAt: "2026-11-21T00:00:00Z", completedAt: "2026-11-21T00:00:05Z" }, { id: "smoke-thought-turn", state: showLiveThinkingFixture ? "running" : "completed", requestedAt: "2026-11-22T00:00:00Z", startedAt: "2026-11-22T00:00:00Z", completedAt: "2026-11-22T00:00:05Z" }],
+			turns: [{ id: "smoke-old-turn", state: "completed", requestedAt: "2026-11-21T00:00:00Z", completedAt: "2026-11-21T00:00:05Z" }, { id: "smoke-thought-turn", state: showLiveThinkingFixture || showRunningCommandsFixture ? "running" : "completed", requestedAt: "2026-11-22T00:00:00Z", startedAt: "2026-11-22T00:00:00Z", completedAt: showLiveThinkingFixture || showRunningCommandsFixture ? undefined : "2026-11-22T00:00:05Z" }],
 			usage: { contextUsed: 156000, contextWindow: 1000000, inputTokens: 0, outputTokens: 0, cachedTokens: 0, totalTokens: 0 },
 			messages: [
 				{ id: "smoke-old-prompt", turnId: "smoke-old-turn", role: "user", origin: "human", text: "Earlier remote prompt", sequence: 1 },
@@ -379,6 +383,10 @@ const server = createServer(async (req, res) => {
 				...Array.from({ length: 20 }, (_, index) => ({ id: `smoke-thought-${index}`, turnId: "smoke-thought-turn", activityKind: "reasoning", status: "completed", sequence: index + (index < 10 ? 4 : 6), revision: 0, summary: "Reasoning", detail: { text: `Remote model thinking trace ${index + 1}` }, createdAt: "2026-11-22T00:00:00Z" })),
                 ...(showLiveThinkingFixture?[{id:"smoke-live-thought",turnId:"smoke-thought-turn",activityKind:"reasoning",status:"running",sequence:27,revision:0,summary:"Reasoning",detail:{text:"Streaming private thinking"},createdAt:"2026-11-22T00:00:00Z"}]:[]),
                 ...(showRenderFixture?[{id:"smoke-render-activity",turnId:"smoke-thought-turn",activityKind:"system",status:"completed",sequence:28,revision:0,summary:"Rendered page",detail:{event:"render",render:{id:"smoke-render",title:"Remote rendered page",height:300,path:"/api/v1/sessions/smoke-session/renders/smoke-render"}},createdAt:"2026-11-22T00:00:00Z"}]:[]),
+                ...(showRunningCommandsFixture?[
+                 {id:"smoke-running-command",turnId:"smoke-thought-turn",activityKind:"command",status:firstCommandComplete?"completed":"running",sequence:29,revision:firstCommandComplete?1:0,summary:"Run tests",detail:{command:"npm run check:smoke",cwd:"/asb/smoke-project",processId:"process-7",...(firstCommandComplete?{exitCode:0}:{})},createdAt:shellStartedAt},
+                 {id:"smoke-running-mcp",turnId:"smoke-thought-turn",activityKind:"mcp_tool",status:"pending",sequence:30,revision:0,summary:"Build fixture",detail:{toolName:"bash",input:{command:"make build",workdir:"/asb/smoke-project"},output:shellOutput},createdAt:shellStartedAt}
+                ]:[]),
 				{ id: "smoke-command", turnId: "smoke-thought-turn", activityKind: "command", status: "completed", sequence: 15, revision: 0, summary: "Read implementation", detail: { command: "cat implementation.ts" }, createdAt: "2026-11-22T00:00:00Z" },
 			],
 		});
@@ -880,10 +888,28 @@ try {
  await expect(collapseThinking).not.toBeChecked();await collapseThinking.check();
  await expect(liveThinking).not.toHaveAttribute("open","");
  await expect(page.getByText("Streaming private thinking",{exact:true})).not.toBeVisible();
+ await page.reload();await expect(collapseThinking).toBeChecked();await expect(liveThinking).not.toHaveAttribute("open","");
+ await page.getByRole("button",{name:"New general session on ASB smoke",exact:true}).click();
+ await expect(page.getByRole("checkbox",{name:"Keep thinking collapsed",exact:true})).toBeChecked();
+ await page.getByRole("checkbox",{name:"Keep thinking collapsed",exact:true}).uncheck();
+ await page.getByRole("complementary").getByRole("button",{name:"Smoke agent",exact:true}).click();
+ await expect(collapseThinking).not.toBeChecked();await expect(liveThinking).toHaveAttribute("open","");
  await collapseThinking.uncheck();await expect(liveThinking).toHaveAttribute("open","");
  const pickerBox=await page.getByRole("button",{name:"Agent, model and reasoning effort for the next message",exact:true}).boundingBox();
  const thinkingBox=await collapseThinking.boundingBox();assert.ok(pickerBox && thinkingBox && thinkingBox.x>=pickerBox.x+pickerBox.width);
- showLiveThinkingFixture=false;showRenderFixture=true;await page.reload();
+ showLiveThinkingFixture=false;showRunningCommandsFixture=true;shellStartedAt=new Date().toISOString();await page.reload();
+ const runningPanel=page.getByRole("region",{name:"Commands in progress",exact:true});
+ await expect(runningPanel.getByText("2 commands in progress",{exact:true})).toBeVisible();
+ await runningPanel.getByText("2 commands in progress",{exact:true}).click();
+ await expect(runningPanel.getByText("/asb/smoke-project",{exact:true}).first()).toBeVisible();
+ await expect(runningPanel.getByText("Command · Process process-7",{exact:true})).toBeVisible();
+ await expect(runningPanel.getByText("No output yet. Waiting for the command to finish…",{exact:true})).toBeVisible();
+ await expect(runningPanel.getByText(shellOutput,{exact:true})).toBeVisible();
+ assert.ok((await runningPanel.boundingBox()).y < (await page.getByRole("combobox",{name:"Message the agent",exact:true}).boundingBox()).y);
+ await page.screenshot({path:join(evidence,"running-commands.png")});
+ firstCommandComplete=true;shellOutput="Build step passed; waiting for remaining checks…";await page.reload();
+ await runningPanel.getByText("1 command in progress",{exact:true}).click();await expect(runningPanel.getByText(shellOutput,{exact:true})).toBeVisible();
+ showRunningCommandsFixture=false;showRenderFixture=true;await page.reload();await expect(runningPanel).toHaveCount(0);
  const renderedPage=page.frameLocator('iframe[title="Remote rendered page"]');
  await expect(renderedPage.getByRole("heading",{name:"Remote page works",exact:true})).toBeVisible();
  const renderFrame=page.frames().find(frame=>frame.url().includes("ao-render-"));
@@ -985,7 +1011,7 @@ try {
  await expect.poll(()=>artifactDeleted).toBe(true);
  if(artifactFocus){
   assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({scope:"artifact and composer UI",evidence,archiveToggle:true,nestedAgents:true,ownerOverview:true,singleBreadcrumb:true,transcriptLinks:true,artifactActions:true,thinkingAfterModel:true,renderPadding:true,renderNetworkBlocked:true,errors}));
+  console.log(JSON.stringify({scope:"artifact and composer UI",evidence,archiveToggle:true,nestedAgents:true,ownerOverview:true,singleBreadcrumb:true,transcriptLinks:true,artifactActions:true,thinkingAfterModel:true,thinkingPersisted:true,thinkingShared:true,runningCommands:true,renderPadding:true,renderNetworkBlocked:true,errors}));
   return;
  }
  await page.getByRole("button",{name:"Close inspector panel",exact:true}).click();

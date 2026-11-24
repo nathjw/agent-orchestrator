@@ -1,30 +1,36 @@
-import { create } from "zustand";
-import { useChatRenderSource } from "../../renderer/components/chat/chat-image-source";
+import { useSyncExternalStore } from "react";
 
-// Reader preference only: no persistence, inference setting or daemon request.
-export const useThinkingDisplay = create<{
-	collapsed: Record<string, boolean>;
-	setKeepCollapsed: (scope: string, value: boolean) => void;
-}>((set) => ({
-	collapsed: {},
-	setKeepCollapsed: (scope, value) => set((state) => ({ collapsed: { ...state.collapsed, [scope]: value } })),
-}));
-
-export function useKeepThinkingCollapsed(explicitSource?: { sessionId?: string; baseUrl?: string }) {
-	const source = useChatRenderSource();
-	const selected = explicitSource ?? source;
-	const scope = JSON.stringify([selected?.baseUrl ?? "", selected?.sessionId ?? "new"]);
-	const keepCollapsed = useThinkingDisplay((state) => Boolean(state.collapsed[scope]));
-	const update = useThinkingDisplay((state) => state.setKeepCollapsed);
-	return [keepCollapsed, (value: boolean) => update(scope, value)] as const;
+// One reader preference for this desktop profile, shared across hosts and chats.
+export const THINKING_DISPLAY_KEY = "ao.thin.keep-thinking-collapsed";
+const changed = "ao:thin-thinking-display";
+function read() {
+	try {
+		return localStorage.getItem(THINKING_DISPLAY_KEY) === "true";
+	} catch {
+		return false;
+	}
 }
-
-export function ThinkingDisplayToggle({ sessionId, baseUrl }: { sessionId?: string; baseUrl?: string }) {
-	const [keepCollapsed, setKeepCollapsed] = useKeepThinkingCollapsed({ sessionId, baseUrl });
+function subscribe(listener: () => void) {
+	window.addEventListener(changed, listener);
+	window.addEventListener("storage", listener);
+	return () => {
+		window.removeEventListener(changed, listener);
+		window.removeEventListener("storage", listener);
+	};
+}
+function setKeepCollapsed(value: boolean) {
+	localStorage.setItem(THINKING_DISPLAY_KEY, String(value));
+	window.dispatchEvent(new Event(changed));
+}
+export function useKeepThinkingCollapsed() {
+	return [useSyncExternalStore(subscribe, read, () => false), setKeepCollapsed] as const;
+}
+export function ThinkingDisplayToggle() {
+	const [keepCollapsed, setKeepCollapsed] = useKeepThinkingCollapsed();
 	return (
 		<label
 			className="mx-2 inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-caption text-muted-foreground"
-			title="Keep streamed thinking collapsed in this chat. You can still expand any thought yourself. This does not change model effort."
+			title="Keep streamed thinking collapsed in every chat. Saved for this desktop. You can still expand any thought yourself. This does not change model effort."
 		>
 			<input
 				type="checkbox"

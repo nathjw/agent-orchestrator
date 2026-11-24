@@ -2673,7 +2673,7 @@ export const ChatComposer = memo(function ChatComposer({
 							</>
 						) : null}
 						{settings}
- {import.meta.env.VITE_AO_THIN_CLIENT === "1" && !hideThinkingToggle && <ThinkingDisplayToggle sessionId={assetSessionId} baseUrl={assetBaseUrl} />}
+ {import.meta.env.VITE_AO_THIN_CLIENT === "1" && !hideThinkingToggle && <ThinkingDisplayToggle />}
 					</div>
 
 					<div role="group" aria-label="Send message controls" className="flex h-7 shrink-0 items-center">

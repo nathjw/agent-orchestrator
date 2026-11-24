@@ -347,7 +347,7 @@ export interface CommandDetail {
 	terminalInput?: string;
 	terminalInputTruncated?: boolean;
 	/** The provider's own process handle, when it reported one. */
-	processId?: number;
+	processId?: number | string;
 	/** ACP transcript hierarchy and richer provider terminal metadata. */
 	parentProviderItemId?: string;
 	nestedAgent?: boolean;

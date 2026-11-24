@@ -1,3 +1,4 @@
+import { RunningCommandsPanel } from "../../../thin-client/renderer/RunningCommandsPanel";
 import { ThinkingDisplayToggle } from "../../../thin-client/renderer/thinking-display";
 import { ThinkingGroup } from "../../../thin-client/renderer/ThinkingGroup";
 import type { ChatExcerptSnapshot } from "../../../shared/chat-excerpt";
@@ -1827,7 +1828,7 @@ function ChatWorkspaceContent({
 		() =>
 			settingsReady && (onChooseSettings || onChooseConfigOption) ? (
 				<TurnSettingsBar
- afterPicker={import.meta.env.VITE_AO_THIN_CLIENT === "1" ? <ThinkingDisplayToggle sessionId={snapshot.sessionId} baseUrl={assetBaseUrl}/> : undefined}
+ afterPicker={import.meta.env.VITE_AO_THIN_CLIENT === "1" ? <ThinkingDisplayToggle /> : undefined}
 					agentSwitch={agentSwitch}
 					beforePicker={agentSwitch ? <div className="flex flex-wrap items-center gap-2"><ContextMeter pending={Boolean(durableTurn)} usage={stableUsage} rateLimits={stableRateLimits} compactsAt={compactsAt} /><SessionCostMeter sessionId={snapshot.sessionId} hostId={activeRemoteHostId} harness={snapshot.harness} cloud={Boolean(session?.cloud)} usage={stableUsage} running={Boolean(durableTurn)} /></div> : undefined}
 					// While the agent wakes or starts; a chat reads "hibernated" until ready.
@@ -2352,6 +2353,7 @@ function ChatWorkspaceContent({
 								data-empty={conversationEmpty || undefined}
 								className="mx-auto flex w-full max-w-3xl flex-col gap-2 transition-[max-width] duration-500 ease-out data-[empty]:max-w-2xl"
 							>
+								{import.meta.env.VITE_AO_THIN_CLIENT === "1" && <RunningCommandsPanel snapshot={snapshot} paused={controllerTransitioning || agentResuming || savedCopy || arrivingInChat || controllerStopped} />}
 								{discarded > 0 ? <RolledBackNotice count={discarded} /> : null}
 								{limitedTurn?.usageLimit && retryControl ? (
 									<UsageLimitNotice

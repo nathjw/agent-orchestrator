@@ -1,11 +1,11 @@
-import { cleanup, screen, within } from "@testing-library/react";
+import { act, cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "../../renderer/components/chat/ChatWorkspace";
 import { chatFixture } from "../../renderer/lib/chat-fixture";
 import { renderChat } from "../../renderer/test/render-chat";
 import type { ConversationSnapshot } from "../../renderer/types/conversation";
-import { useThinkingDisplay } from "./thinking-display";
+import { THINKING_DISPLAY_KEY } from "./thinking-display";
 
 function snapshot(status: "running" | "completed", text = "Local model thinking text"): ConversationSnapshot {
 	return {
@@ -30,7 +30,7 @@ function snapshot(status: "running" | "completed", text = "Local model thinking 
 
 beforeEach(() => {
 	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
-	useThinkingDisplay.setState({ collapsed: {} });
+	localStorage.removeItem(THINKING_DISPLAY_KEY);
 });
 afterEach(() => {
 	cleanup();
@@ -139,4 +139,27 @@ it("updates live thinking text before the turn completes and groups finished tho
 	expect(screen.getByText("Finished thought 20", { exact: true })).toBeVisible();
 	await userEvent.click(screen.getByText("20 thinking responses", { exact: true }));
 	expect(screen.getByLabelText("still thinking").closest("details")).toHaveAttribute("open");
+});
+
+
+it("persists one choice across mounted chats and future chat mounts", async () => {
+ const first=snapshot("running","First host thinking");const second={...snapshot("running","Second host thinking"),sessionId:"another-session"};
+ const view=renderChat(<><ChatWorkspace snapshot={first} assetBaseUrl="http://host-one.localhost"/><ChatWorkspace snapshot={second} assetBaseUrl="http://host-two.localhost"/></>);
+ await userEvent.click(screen.getAllByRole("checkbox",{name:"Keep thinking collapsed"})[0]);
+ expect(localStorage.getItem(THINKING_DISPLAY_KEY)).toBe("true");
+ for(const toggle of screen.getAllByRole("checkbox",{name:"Keep thinking collapsed"})) expect(toggle).toBeChecked();
+ expect(screen.getByText("First host thinking")).not.toBeVisible();expect(screen.getByText("Second host thinking")).not.toBeVisible();
+ view.unmount();renderChat(<ChatWorkspace snapshot={snapshot("running")} assetBaseUrl="http://third-host.localhost"/>);
+ expect(screen.getByRole("checkbox",{name:"Keep thinking collapsed"})).toBeChecked();expect(screen.getByText("Local model thinking text")).not.toBeVisible();
+ await userEvent.click(screen.getByRole("checkbox",{name:"Keep thinking collapsed"}));
+ expect(localStorage.getItem(THINKING_DISPLAY_KEY)).toBe("false");expect(screen.getByText("Local model thinking text")).toBeVisible();
+});
+
+
+it("applies preference changes from another desktop window", async () => {
+ renderChat(<ChatWorkspace snapshot={snapshot("running")} />);
+ expect(await screen.findByText("Local model thinking text")).toBeVisible();
+ act(()=>{localStorage.setItem(THINKING_DISPLAY_KEY,"true");window.dispatchEvent(new StorageEvent("storage",{key:THINKING_DISPLAY_KEY,newValue:"true"}));});
+ expect(screen.getByRole("checkbox",{name:"Keep thinking collapsed"})).toBeChecked();
+ expect(screen.getByText("Local model thinking text")).not.toBeVisible();
 });
