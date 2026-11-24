@@ -1074,15 +1074,12 @@ try {
     });
     clipboardSaved=true;
     const pasteCount=()=>terminalInputs.join("").split("native-terminal-paste").length-1;
-    await app.evaluate(({BrowserWindow})=>{
-        const window=BrowserWindow.getAllWindows()[0];
-        window.show();window.focus();window.webContents.focus();
-    });
-    await terminalInput.focus();
     await expect.poll(()=>app.evaluate(({BrowserWindow})=>{
         const window=BrowserWindow.getAllWindows()[0];
+        window.show();window.moveTop();window.focus();window.webContents.focus();
         return window.isFocused() && window.webContents.isFocused();
-    })).toBe(true);
+    }),{timeout:15000}).toBe(true);
+    await terminalInput.focus();
     await terminalInput.press(process.platform === "darwin" ? "Meta+V" : "Control+Shift+V");
     await expect.poll(pasteCount).toBe(1);
     const terminalScreen=page.locator(".xterm-screen").first();
