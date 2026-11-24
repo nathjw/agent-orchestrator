@@ -91,7 +91,7 @@ func (s *Store) ReserveCoordinationWork(ctx context.Context, work domain.Coordin
 	return coordinationFromGen(row), fresh, err
 }
 
-// GetCoordinationWork reads one durable request without executing it.
+// CoordinationJoinForMember reads a member's immutable join/lead binding.
 func (s *Store) CoordinationJoinForMember(ctx context.Context, id string) (string, domain.SessionID, bool, error) {
 	row, err := s.qr.GetCoordinationJoinMember(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -100,12 +100,14 @@ func (s *Store) CoordinationJoinForMember(ctx context.Context, id string) (strin
 	return row.JoinRequestID, domain.SessionID(row.LeadSessionID), err == nil, err
 }
 
+// SetCoordinationJoinMessage saves the first synthesis frame for exact replay.
 func (s *Store) SetCoordinationJoinMessage(ctx context.Context, id, message string) (string, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.qw.SetCoordinationJoinMessage(ctx, gen.SetCoordinationJoinMessageParams{ID: id, Message: message})
 }
 
+// GetCoordinationWork reads one durable request without executing it.
 func (s *Store) GetCoordinationWork(ctx context.Context, id string) (domain.CoordinationWork, bool, error) {
 	row, err := s.qr.GetCoordinationWork(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {

@@ -30,9 +30,16 @@ import (
 // SubmitCoordinationRequest explicitly registers one turn-completion callback.
 type SubmitCoordinationRequest coordinationsvc.Input
 
+// CoordinationProgressRequest records information without model input.
 type CoordinationProgressRequest coordinationsvc.ProgressInput
+
+// CoordinationProgressResponse confirms a durable, non-waking timeline notice.
 type CoordinationProgressResponse coordinationsvc.ProgressResult
+
+// CoordinationResultResponse returns one exact request's bounded result.
 type CoordinationResultResponse coordinationsvc.Result
+
+// CoordinationJoinRequest declares children, a synthesis and its final recipient.
 type CoordinationJoinRequest coordinationsvc.JoinInput
 
 // CoordinationWorkResponse returns inspectable request and callback state.

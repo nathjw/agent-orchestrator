@@ -18,6 +18,7 @@ type Result struct {
 	Source    string                  `json:"source" enum:"chat_turn,native_excerpt"`
 }
 
+// Result reads the exact correlated final turn without creating model work.
 func (s *Service) Result(ctx context.Context, id string) (Result, error) {
 	w, err := s.Get(ctx, id)
 	if err != nil {
@@ -102,6 +103,7 @@ func (s *Service) inspect(ctx context.Context, w domain.CoordinationWork) (domai
 	return w, nil
 }
 
+// ProgressInput attributes a passive notice to a sender and Chat recipient.
 type ProgressInput struct {
 	ID              string           `json:"id"`
 	SenderSessionID domain.SessionID `json:"senderSessionId"`
@@ -109,6 +111,7 @@ type ProgressInput struct {
 	Message         string           `json:"message" maxLength:"4096"`
 }
 
+// ProgressResult confirms recording; WakesAgent is always false.
 type ProgressResult struct {
 	ActivityID string `json:"activityId"`
 	WakesAgent bool   `json:"wakesAgent"`
@@ -121,6 +124,12 @@ func (s *Service) Progress(ctx context.Context, in ProgressInput) (ProgressResul
 		return ProgressResult{}, apierr.Invalid("INVALID_PROGRESS", "A safe ID, sender, target and message of at most 4096 bytes are required", nil)
 	}
 	if s.d.InputGate != nil {
+		var releases []func()
+		defer func() {
+			for i := len(releases) - 1; i >= 0; i-- {
+				releases[i]()
+			}
+		}()
 		ids := []domain.SessionID{in.SenderSessionID}
 		if in.TargetSessionID != in.SenderSessionID {
 			ids = append(ids, in.TargetSessionID)
@@ -131,7 +140,7 @@ func (s *Service) Progress(ctx context.Context, in ProgressInput) (ProgressResul
 			if !ok {
 				return ProgressResult{}, apierr.Conflict("PROGRESS_SESSION_BUSY", "A session operation is in progress; no notice was recorded", nil)
 			}
-			defer release()
+			releases = append(releases, release)
 		}
 	}
 	sender, err := s.requireSession(ctx, in.SenderSessionID)

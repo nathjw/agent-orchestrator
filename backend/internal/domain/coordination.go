@@ -40,6 +40,7 @@ type CoordinationWork struct {
 	Dependencies         []CoordinationDependency `json:"dependencies,omitempty"`
 }
 
+// CoordinationDependency describes a declared child's durable outcome or missing submission.
 type CoordinationDependency struct {
 	RequestID string    `json:"requestId"`
 	SessionID SessionID `json:"sessionId,omitempty"`
@@ -57,6 +58,7 @@ type CoordinationCallback struct {
 	CompletedAt *time.Time `json:"completedAt,omitempty"`
 }
 
+// CoordinationArtifact identifies a registered deliverable on the same host.
 type CoordinationArtifact struct {
 	Path string `json:"path"`
 	Href string `json:"href"`

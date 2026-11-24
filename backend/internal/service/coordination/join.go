@@ -20,6 +20,7 @@ type JoinInput struct {
 	Message            string           `json:"message" maxLength:"4096"`
 }
 
+// Join reserves an explicit fan-in and resolves its original result recipient.
 func (s *Service) Join(ctx context.Context, in JoinInput) (domain.CoordinationWork, error) {
 	lead, found, err := s.d.Store.GetSession(ctx, in.LeadSessionID)
 	if err != nil {
