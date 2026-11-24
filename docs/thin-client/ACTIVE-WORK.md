@@ -1,4 +1,11 @@
-# Current work: reporting and remote artifacts
+# Current work: artifact discovery and Chat controls
+
+Goal accepted 2026-11-24. Plan and checklist:
+[ARTIFACTS-AND-CHAT-POLISH.md](ARTIFACTS-AND-CHAT-POLISH.md).
+
+---
+
+# Previous work: reporting and remote artifacts
 
 Goal accepted 2026-11-24. Evidence and approach:
 [REPORTS-AND-ARTIFACTS.md](REPORTS-AND-ARTIFACTS.md).
