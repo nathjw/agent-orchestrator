@@ -830,10 +830,14 @@ try {
 	await expect(page.getByText("Remote model thinking trace 20", { exact: true })).toBeVisible();
 	await page.screenshot({ path: join(evidence, "thinking.png") });
 
+ const openArtifactMenu = async () => {
+  await page.getByRole("button",{name:"tldr-synthesis.md",exact:true}).press("ArrowDown");
+  await expect(page.getByRole("menu").last()).toBeVisible();
+ };
  await page.getByRole("link", {name:"Read TLDR report", exact:true}).click();
  await expect(page.getByRole("heading", {name:"TLDR synthesis",exact:true})).toBeVisible();
  await expect.poll(()=>page.getByRole("img",{name:"Evidence",exact:true}).evaluate(image=>image.complete && image.naturalWidth > 0)).toBe(true);
- await page.getByRole("button",{name:"tldr-synthesis.md",exact:true}).click();
+ await openArtifactMenu();
  await expect(page.getByRole("menuitem",{name:"Show in File Manager",exact:true})).toHaveCount(0);
  await expect(page.getByRole("menuitem",{name:"Open in Terminal",exact:true})).toHaveCount(0);
  await app.evaluate(async ({clipboard,ClipboardItem})=>{globalThis.__aoArtifactClipboard=await Promise.all((await clipboard.read()).map(async item=>new ClipboardItem(Object.fromEntries(await Promise.all(item.types.map(async type=>[type,await item.getType(type)]))))));});
@@ -841,14 +845,14 @@ try {
   await page.getByRole("menuitem",{name:"Copy as Markdown",exact:true}).click();
   await expect.poll(()=>app.evaluate(({clipboard})=>clipboard.readText())).toBe(originalArtifactText);
  } finally { await app.evaluate(async ({clipboard})=>{await clipboard.write(globalThis.__aoArtifactClipboard);delete globalThis.__aoArtifactClipboard;}); }
- await page.getByRole("button",{name:"tldr-synthesis.md",exact:true}).click();
+ await openArtifactMenu();
  await page.getByRole("menuitem",{name:"Edit file",exact:true}).click();
  const artifactEditor = page.locator(".cm-content[contenteditable=true]").last();
  await artifactEditor.fill("# Edited synthesis\n\nVerified authenticated remote save.");
  await page.getByRole("button",{name:"Save",exact:true}).click();
  await expect.poll(()=>artifactWrites.length).toBe(1);
  await expect(page.getByRole("heading",{name:"Edited synthesis",exact:true})).toBeVisible();
- await page.getByRole("button",{name:"tldr-synthesis.md",exact:true}).click();
+ await openArtifactMenu();
  await page.getByRole("menuitem",{name:"Version history",exact:true}).hover();
  const versions = page.getByRole("menuitem").filter({hasText:/Nov 21/});
  await versions.click();
@@ -856,7 +860,7 @@ try {
  await page.getByRole("button",{name:"Restore this version",exact:true}).click();
  await expect.poll(()=>artifactRestores.length).toBe(1);
  await page.screenshot({path:join(evidence,"remote-artifact.png")});
- await page.getByRole("button",{name:"tldr-synthesis.md",exact:true}).click();
+ await openArtifactMenu();
  await page.getByRole("menuitem",{name:"Delete artifact",exact:true}).click();
  await page.getByRole("dialog",{name:"Delete artifact?",exact:true}).getByRole("button",{name:"Delete artifact",exact:true}).click();
  await expect.poll(()=>artifactDeleted).toBe(true);
