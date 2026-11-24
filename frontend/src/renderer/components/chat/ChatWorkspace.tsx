@@ -2347,10 +2347,11 @@ function ChatWorkspaceContent({
 							</ChatImageSourceProvider>
 						</ChatLinkProvider>
 
-						{hideComposer ? null : <div ref={composerDockRef} className="cursor-chat-composer-dock shrink-0 px-4 pb-3">
+						{hideComposer ? null : <div ref={composerDockRef} className="cursor-chat-composer-dock shrink-0 px-4 pb-3" style={import.meta.env.VITE_AO_THIN_CLIENT === "1" ? { paddingRight: "3rem" } : undefined}>
 							<div
 								style={import.meta.env.VITE_AO_THIN_CLIENT === "1" ? { maxWidth: "var(--ao-chat-max-width, none)" } : undefined}
 								data-empty={conversationEmpty || undefined}
+								data-chat-composer-column=""
 								className="mx-auto flex w-full max-w-3xl flex-col gap-2 transition-[max-width] duration-500 ease-out data-[empty]:max-w-2xl"
 							>
 								{import.meta.env.VITE_AO_THIN_CLIENT === "1" && <RunningCommandsPanel snapshot={snapshot} paused={controllerTransitioning || agentResuming || savedCopy || arrivingInChat || controllerStopped} />}
@@ -5597,7 +5598,7 @@ export function Timeline({
 				style={{ ...(virtualized ? { overflowAnchor: "none" as const } : {}), ...(import.meta.env.VITE_AO_THIN_CLIENT === "1" ? { paddingRight: "3rem" } : {}) }}
 			>
 				<TurnSettleSnapshot liveKey={groups.find((group) => group.live)?.key} capture={captureSettle} restore={restoreSettle} />
-				<div ref={scrollContent} style={import.meta.env.VITE_AO_THIN_CLIENT === "1" ? { maxWidth: "var(--ao-chat-max-width, none)" } : undefined} className={cn("mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-4.5", revealTranscript && "chat-transcript-reveal")}>
+					<div ref={scrollContent} data-chat-transcript-column="" style={import.meta.env.VITE_AO_THIN_CLIENT === "1" ? { maxWidth: "var(--ao-chat-max-width, none)" } : undefined} className={cn("mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-4.5", revealTranscript && "chat-transcript-reveal")}>
 					{annotationNavigationError ? <p role="status" className="text-xs text-muted-foreground">{annotationNavigationError}</p> : null}
 					{hasOlder ? (
 						<div className="flex justify-center pb-1">

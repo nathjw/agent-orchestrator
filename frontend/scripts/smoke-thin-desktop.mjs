@@ -608,6 +608,20 @@ try {
 	await expect(page).toHaveURL(/host\/smoke-asb\/project\/smoke-project\/session\/smoke-session/);
 	await expect(inbox).toHaveCount(0);
 	await expect(page.getByText("Remote smoke reply", { exact: true })).toBeVisible({ timeout: 30000 });
+	// A narrower column must share the transcript's centre even though the
+	// transcript reserves room for its quick-jump rail on the right.
+	for (const width of ["Normal", "Wide", "Wider", "Full width"]) {
+		await page.getByRole("button", {name:"Appearance",exact:true}).click();
+		await page.getByRole("button", {name:"Chat width",exact:true}).click();
+		await page.getByRole("menuitem", {name:width,exact:true}).click();
+		await page.getByRole("button", {name:"Back to sessions",exact:true}).click();
+		await expect.poll(async () => {
+			const transcript = await page.locator("[data-chat-transcript-column]:visible").last().boundingBox();
+			const composer = await page.locator("[data-chat-composer-column]:visible").last().boundingBox();
+			return transcript && composer ? Math.max(Math.abs(transcript.x-composer.x),Math.abs(transcript.x+transcript.width-composer.x-composer.width)) : Infinity;
+		}).toBeLessThan(1);
+		await page.screenshot({path:join(evidence,`chat-column-alignment-${width.replaceAll(" ","-").toLowerCase()}.png`)});
+	}
 	await topbar.getByRole("button", { name: "Notifications", exact: true }).click();
 	await inbox.getByRole("listitem").filter({ hasText: "Smoke change merged" }).hover();
 	await inbox.getByRole("button", { name: "Clear notification: ASB smoke: Smoke change merged", exact: true }).click();

@@ -23,6 +23,8 @@ Status: implementation in progress. Owner-requested goal, 2026-11-24.
    a separate follow-up after the current turn. Explain that queued messages
    cannot correct the active turn, steering support is harness-dependent, and
    `--notify` controls completion wakeups independently of delivery mode.
+5. Follow-up from the owner: align the Chat input's left edge with the
+   transcript at full and constrained widths, retaining the quick-jump gutter.
 
 Keep implementation additive and record implementing commits and merge seams
 here and in CHANGES.md. Run focused Go/frontend regressions, relevant complete
