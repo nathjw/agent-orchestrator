@@ -836,11 +836,11 @@ try {
  await page.getByRole("button",{name:"tldr-synthesis.md",exact:true}).click();
  await expect(page.getByRole("menuitem",{name:"Show in File Manager",exact:true})).toHaveCount(0);
  await expect(page.getByRole("menuitem",{name:"Open in Terminal",exact:true})).toHaveCount(0);
- const beforeArtifactCopy = await app.evaluate(async ({clipboard})=>clipboard.read());
+ await app.evaluate(async ({clipboard})=>{globalThis.__aoArtifactClipboard=await clipboard.read();});
  try {
   await page.getByRole("menuitem",{name:"Copy as Markdown",exact:true}).click();
   await expect.poll(()=>app.evaluate(({clipboard})=>clipboard.readText())).toBe(originalArtifactText);
- } finally { await app.evaluate(({clipboard},text)=>clipboard.write(text),beforeArtifactCopy); }
+ } finally { await app.evaluate(async ({clipboard})=>{await clipboard.write(globalThis.__aoArtifactClipboard);delete globalThis.__aoArtifactClipboard;}); }
  await page.getByRole("button",{name:"tldr-synthesis.md",exact:true}).click();
  await page.getByRole("menuitem",{name:"Edit file",exact:true}).click();
  const artifactEditor = page.locator(".cm-content[contenteditable=true]").last();
