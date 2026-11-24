@@ -836,7 +836,7 @@ try {
  await page.getByRole("button",{name:"tldr-synthesis.md",exact:true}).click();
  await expect(page.getByRole("menuitem",{name:"Show in File Manager",exact:true})).toHaveCount(0);
  await expect(page.getByRole("menuitem",{name:"Open in Terminal",exact:true})).toHaveCount(0);
- await app.evaluate(async ({clipboard})=>{globalThis.__aoArtifactClipboard=await clipboard.read();});
+ await app.evaluate(async ({clipboard,ClipboardItem})=>{globalThis.__aoArtifactClipboard=await Promise.all((await clipboard.read()).map(async item=>new ClipboardItem(Object.fromEntries(await Promise.all(item.types.map(async type=>[type,await item.getType(type)]))))));});
  try {
   await page.getByRole("menuitem",{name:"Copy as Markdown",exact:true}).click();
   await expect.poll(()=>app.evaluate(({clipboard})=>clipboard.readText())).toBe(originalArtifactText);
@@ -986,8 +986,8 @@ try {
 	const terminalInput = page.locator(".xterm-helper-textarea");
 	await terminalInput.pressSequentially("remote-only-input");
 	await expect.poll(() => terminalInputs.join("")).toContain("remote-only-input");
-    await app.evaluate(async ({clipboard})=>{
-        globalThis.__aoSmokeClipboard=await clipboard.read();
+    await app.evaluate(async ({clipboard,ClipboardItem})=>{
+        globalThis.__aoSmokeClipboard=await Promise.all((await clipboard.read()).map(async item=>new ClipboardItem(Object.fromEntries(await Promise.all(item.types.map(async type=>[type,await item.getType(type)]))))));
         await clipboard.writeText("native-terminal-paste");
     });
     clipboardSaved=true;

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,6 +56,13 @@ func TestReportRoundTrip(t *testing.T) {
 		"report", "--done", "--note", "real boundary",
 		"--artifact", "artifact-one", "--artifact", "artifact-two",
 		"--pr-reviewed", "https://github.com/aoagents/agent-orchestrator/pull/4488")
+	if err == nil {
+		var out string
+		out, _, err = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "report", "list", "--project", "ao", "--json")
+		if err == nil && !strings.Contains(out, "rpt_roundtrip") {
+			t.Errorf("saved report not readable: %s", out)
+		}
+	}
 	server.Close()
 	if err != nil {
 		t.Fatalf("report: %v\nstderr=%s", err, stderr)

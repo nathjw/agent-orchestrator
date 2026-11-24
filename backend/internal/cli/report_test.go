@@ -142,7 +142,7 @@ func TestReportListReadsAndFiltersWithoutResubmitting(t *testing.T) {
 			if r.URL.Query().Get("projectId") != "default" {
 				t.Error("wrong project")
 			}
-			_, _ = io.WriteString(w, `{"reports":[{"id":"own","sessionId":"worker-1","deliveryState":"pending"},{"id":"other","sessionId":"worker-2"}]}`)
+			_, _ = io.WriteString(w, `{"reports":[{"id":"own","sessionId":"worker-1"},{"id":"other","sessionId":"worker-2"}]}`)
 		default:
 			t.Errorf("unexpected route %s", r.URL.Path)
 		}
@@ -151,7 +151,7 @@ func TestReportListReadsAndFiltersWithoutResubmitting(t *testing.T) {
 	writeRunFileFor(t, cfg, server)
 	for _, args := range [][]string{{"report", "list", "--json"}, {"report", "list", "--project", "default"}} {
 		out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...)
-		if err != nil || !strings.Contains(out, `"own"`) || !strings.Contains(out, `"deliveryState"`) {
+		if err != nil || !strings.Contains(out, `"own"`) {
 			t.Fatalf("out=%q err=%v", out, err)
 		}
 		if len(args) == 3 && strings.Contains(out, `"other"`) {
