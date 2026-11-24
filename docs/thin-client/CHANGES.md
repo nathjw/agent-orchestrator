@@ -1224,3 +1224,31 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   matching root/lab package audits pass. Tests/native fixture use the observed
   DSH shapes. See VALIDATION.md and ARTIFACTS-AND-CHAT-POLISH.md for exact checks,
   evidence and retained platform gaps. Restart the rebuilt desktop; no daemon update.
+
+## Desktop and private daemon dependency security refresh
+
+- Plan/baseline `c7bda97386`; dependencies and compatibility seams `33e34f9621`;
+  compiler-target cache `3cfda93119`; browser/async test fixtures `42bc9826e9`.
+  The owner scoped this pass to the thin desktop, daemon and their build tools.
+  Separate mobile, docs-site, Cloud/Daytona tooling and external harnesses remain
+  unchanged. Exact versions, holds, overrides and provenance:
+  [DEPENDENCIES.md](DEPENDENCIES.md).
+- Upgrade Electron 44.7 → 45.4.1, Forge 7 → 8, rendering/sanitizing/editor/terminal
+  libraries and compatible private Go modules. Refresh the patched Claude runtime
+  transitives and bundled tmux/libevent/ncurses/utf8proc. Root, desktop, product UI
+  and ACP-runtime npm audits all report zero findings; private Go source and
+  bundled-binary scans are clean. No API/schema or merged migration changes.
+- Preserve `.cjs` entry/preload/audit paths and Forge's new hook signature, diff
+  parser options, Lexical runtime node guards, shared Motion peer compatibility
+  and the explicit Vitest mock lifecycle on upstream merges. Keep the documented
+  storage/ACP/compiler/translation pins; failed upgrade trials must not be hidden
+  by removing tests or weakening packaging patch tripwires.
+- Keep the compiler command/target in native runtime cache identity. The portable
+  tmux build was verified on real ASB in an isolated terminal; no system packages
+  were installed and no production daemon/session was restarted. The exact
+  managed bundle is built and ready for the normal deployment procedure.
+- Independent root/lab thin packages match and pass capability/fuse audits;
+  actual Electron 45 math/diagram rendering, artifact editing and the complete
+  native suite (including terminal input/paste/fullscreen) pass. Full frontend/Go
+  attempts and remaining baseline,
+  environment, race-timeout and platform gaps are recorded in VALIDATION.md.

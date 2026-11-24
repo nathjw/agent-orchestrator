@@ -134,6 +134,9 @@ remote agent. Local Electron app data and saved UI preferences remain necessary.
 Keep Electron and reused rendering dependencies updated. Removing unnecessary
 capabilities narrows exposure; it does not establish immunity to Electron,
 rendering-library, or remote-host vulnerabilities.
+The 2026-11-24 refresh, compatible-version exceptions, scoped transitive fixes
+and separate deployment status are recorded in [DEPENDENCIES.md](DEPENDENCIES.md).
+Preserve its `.cjs`/Forge, packaging-patch and native-ABI boundaries on merges.
 
 ## Merge audit
 

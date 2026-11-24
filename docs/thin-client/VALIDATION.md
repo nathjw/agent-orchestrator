@@ -1598,3 +1598,114 @@ private renderer change. A background row tracks an unresolved blocking wait,
 not detached process liveness after that wait returns. The user's running app
 and ASB daemon were left unchanged; close the desktop and run
 `./run-thin-client.sh` to load the rebuilt package.
+
+## Dependency security refresh, 2026-11-24
+
+Plan `c7bda97386`; implementation `33e34f9621`, `3cfda93119` and `42bc9826e9`.
+The owner scoped this pass to the thin desktop, private daemon and build tools.
+Exact versions, compatibility holds, overrides and reproduction/deployment notes:
+[DEPENDENCIES.md](DEPENDENCIES.md). No migration/API-wire changes were made.
+
+### Advisories and artifacts
+
+- Full npm audits, including dev dependencies, report **zero findings** for
+  root tooling (baseline 3), desktop (55), product UI (5) and ACP runtime (9).
+  Reports are in `/tmp/ao-security-refresh/*audit.json`; the installed override
+  tree is valid (`override-tree-final.json`). Separate excluded product trees
+  were inventoried but left unchanged. Counts are affected package entries,
+  not distinct CVEs or a claim about all possible vulnerabilities.
+- `govulncheck` reports zero findings for `ao_local ./cmd/ao` and the **actual
+  executable extracted from the final bundle**. JSON reports:
+  `go-vuln-final.json`, `go-binary-vuln-final.json` in that directory.
+- Root/lab Linux x64 packages pass `thin:audit`: 649 archive entries and
+  88,133 bytes of main-process code, no excluded execution runtimes/SDKs.
+  Their app.asar SHA-256 matches
+  `def3e019e4b45d754a381c9d487326a60b77641f8aa6efe5e7da30dcb5069c3f`.
+  Reading the produced executable's fuse wire confirms RunAsNode, NODE_OPTIONS,
+  CLI inspection and extra file-protocol privileges are disabled, and
+  OnlyLoadAppFromAsar is enabled (`final-fuses.json`).
+- Managed daemon bundle source `42bc9826e97058d762ccf4e8ae50777ef0577e07`,
+  runtime source `3cfda93119`, profile `ao_local`. Bundle SHA-256
+  `df301714355bac2e07dfda54be473ef3b290632e84e7e56d2bd0fa15fae43930`;
+  executable SHA-256
+  `d94a237eb0c8692aa4e3cae48401f7d15892a2967c100d7ce2ddb3718f68c186`.
+  The schema fence equals the installed daemon's
+  `ao-sqlite-b74046e4bb8d719fcdc5d6f7d69d0035ab88bfaf`.
+- The exact bundle ran on ASB in a disposable directory: daemon version/commit,
+  Node 22.23.5, tmux 3.8 and a synthetic shell result from a separate socket all
+  pass (`asb-final-bundle-test.log`). The portable C build uses verified Zig
+  0.17.1 targeting glibc 2.28; actual imported glibc symbols stop at 2.27 and it
+  executes on ASB glibc 2.39. Sources/digests and compiler-cache details are in
+  DEPENDENCIES.md. No ASB system packages were installed; scratch resources and
+  the test server were removed. **Production was not deployed/restarted.**
+
+### Passing checks
+
+- Full frontend typecheck and unchanged OpenAPI generation output pass
+  (`frontend-types-release.log`, `api-codegen.log`). Shared product UI completes
+  typecheck, 180 tests in 12 files and its build (`product-ui-check.log`).
+- The complete 31-file thin/chat/composer/settings/preload/runtime-helper
+  selection passes 1,090 tests (`frontend-focused-final.log`). Following the
+  CSSOM/async fixture updates, all 539 tests in the complete six affected UI
+  suites pass with CI's UTC timezone (`frontend-compatibility-fixtures-utc.log`).
+  The earlier run differed only on the already-baseline timestamp-label test.
+- Complete affected ordinary Go suites pass: storage and store, HTTP/spec/
+  controllers, chat drivers, session manager and CLI (`go-core-tests-final.log`).
+  The private localprofile suite, final `go vet ./...`, static private build and
+  runtime provenance checks pass. With the built tmux available, the complete
+  conpty suite passes (`go-terminal-with-bundle.log`).
+- HTTP/spec/controllers/envelope and ACP driver race suites pass
+  (`go-core-race.log`). The full store race run has a separate gap below.
+- The real isolated Electron 45 artifact/composer scope passes with zero
+  unexpected page errors, independent `npm ci` dependencies and scratch data
+  (`native-smoke-isolated.log`). Actual KaTeX/Mermaid rendering, artifact reads,
+  keyboard editing/save, history/restore/delete, saved/global thinking, native
+  and background command indicators, navigation and render network isolation
+  all pass. Visually reviewed formula/diagram screenshot:
+  `/var/tmp/ao-max-validation/security-lab-tmp/ao-thin-smoke-evidence-4JWI2Y/updated-renderers.png`.
+- The **complete default native smoke also passes** on this final build
+  (`native-smoke-complete.log`), including real terminal input, keyboard/menu
+  paste, fullscreen, notification actions, settings/defaults, agent interfaces,
+  session/archive workflows, deliberate provider-switch error details and local
+  request blocking. It reports `osSandbox: true`, `errors: []`. Evidence:
+  `/var/tmp/ao-max-validation/security-lab-tmp/ao-thin-smoke-evidence-r7Yoks`.
+  The prior OS-focus gap is not present in this run; no focused-window paste or
+  permission guard was weakened.
+
+### Full-suite attempts and limits
+
+- The complete frontend run after the first compatibility fixes executed
+  15,009 tests in 831 files: 14,985 passed, 14 failed, 10 skipped
+  (`frontend-tests-final-full.log`). All eight newly identified failures were
+  fixed by awaiting ready controls, using genuine pointer/text-selection input
+  and comparing equivalent CSSOM styles. The six complete affected suites then
+  pass as recorded above. Baseline comparison of the original failures is saved
+  in `frontend-baseline-comparison.json`. Remaining pre-existing cases are
+  renderer localization coverage, an optimistic-start fixture lacking its Chat
+  setup and three Cloud-board mock cases. A timestamp-label case passes under
+  UTC. **No completely green repository-wide frontend result is claimed.**
+- Final complete ordinary Go run: 232 packages pass, four fail
+  (`go-tests-final-full.log`): the OpenCode native-ID refresh fixture, Codex
+  account/integration safety tests and interactive-shell history fixtures.
+  This execution environment exposes root-owned ancestors as UID 65534; the
+  safety failure also reproduces on the baseline (`go-safety-baseline.log`).
+  The native-ID and account-integration cases also reproduce with unchanged
+  dependencies (`go-remaining-baseline.log`).
+  The shell suite lacks zsh and its bash history recall times out. Do not weaken
+  account-directory validation or delete tests to hide these gaps. The two
+  storage-repair regressions from newer SQLite/goose combinations were resolved
+  by retaining the validated pair; the full final storage suites pass.
+- The complete sqlite/store race suite timed out after 600 seconds. Its ordinary
+  suite passes, but a full store race pass is not claimed. No backend source
+  workaround, skipped test or disabled safety check was introduced.
+- Initial native failures were fixtures, not relabelled successes: dollar math
+  is opt-in (fixed by an explicit math fence); CodeMirror is edited through real
+  keyboard input. One overlapping packaging attempt lost a staging file;
+  rebuilding with a dedicated lab TMPDIR and rerunning the entire scoped check
+  passes. The subsequent complete default native run passes as recorded above;
+  earlier failed/scoped attempts are not relabelled as complete passes.
+- No macOS/Windows native runs, paid inference, external harness upgrades,
+  excluded-product validation or private remote CI/publishing were performed.
+  The user's running desktop was left open; close it and run
+  `./run-thin-client.sh` to use the rebuilt package. The prepared daemon bundle
+  requires the separate normal deployment command documented in DEPENDENCIES.md.
