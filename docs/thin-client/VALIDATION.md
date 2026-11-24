@@ -1558,3 +1558,43 @@ renderer-only change. The panel shows unresolved harness-reported shell activity
 not an inventory of detached OS processes lacking lifecycle updates. The user's
 running desktop is unchanged; close it and run `./run-thin-client.sh` for the
 rebuilt package. No daemon update is needed.
+
+### DSH background shell waits
+
+`bba3d03a88`: inspected the requested ASB **Process Tests** session read-only.
+Observed completed `bash` background launches, foreground timeout-to-background
+receipts, and subsequent blocking `job_output` calls with a job ID but no command.
+DSH publishes their output as nested ACP text content with an empty `output`
+field. Existing records were sufficient; no agent prompt, production write or
+daemon change/deployment was performed.
+
+All 746 tests in the complete 28-file thin-client/shared-chat selection pass
+(`/tmp/ao-background-waits-tests.log`); frontend typecheck passes
+(`/tmp/ao-background-waits-types.log`). The ten command-panel tests cover launch
+correlation, timeout receipts, prior/current ACP output, missing or rolled-back
+launch history, job-ID isolation, completion/failure, nonblocking reads, kills
+and controller/approval guards. A completed launch alone remains invisible.
+
+The isolated real Electron artifact/composer scope passes with zero unexpected
+page errors (`/tmp/ao-background-waits-native.log`). Its fixtures use the observed
+DSH shapes: completed launch, completed partial read, pending blocking wait,
+running output update, then completed wait. The row shows the original command,
+job ID, working directory and output, and clears on completion. Screenshot
+reviewed: `/var/tmp/ao-max-validation/ao-thin-smoke-evidence-SWxCuy/background-command-wait.png`.
+Existing ordinary-command, persisted-thinking, artifact and render-isolation
+checks in the same scope also pass. CSP-denied probe fetches are expected.
+
+Root and independent lab packages pass the capability audit (632 entries,
+87,309 bytes of main-process code, no excluded runtime/SDK modules). App archives
+match SHA-256 `0b218b2042fda644ed2e3afdfce5815ac80317d1262e77d82b282292d8cad2a4`.
+Logs: `/tmp/ao-background-waits-root-build.log`,
+`/tmp/ao-background-waits-lab-build.log`,
+`/tmp/ao-background-waits-root-audit.log`,
+`/tmp/ao-background-waits-lab-audit.log`.
+
+The full default native smoke's later Terminal OS-focus checks, backend suites,
+real inference, macOS/Windows native runs and remote CI were not rerun for this
+private renderer change. A background row tracks an unresolved blocking wait,
+not detached process liveness after that wait returns. The user's running app
+and ASB daemon were left unchanged; close the desktop and run
+`./run-thin-client.sh` to load the rebuilt package.

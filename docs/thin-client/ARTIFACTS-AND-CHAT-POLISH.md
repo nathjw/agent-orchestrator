@@ -290,3 +290,30 @@ tests, frontend typecheck, the isolated native artifact/composer scope and
 root/lab package audits pass. VALIDATION.md records screenshots, archive identity
 and the retained full-native/platform gaps. Restart the rebuilt desktop; no
 daemon deployment is needed.
+
+### Background waits from Process Tests
+
+`bba3d03a88` addresses the requested **Process Tests** standalone session on real
+ASB. DSH's `bash` launch completes with ACP text `started background job <id>`;
+the later blocking call is `job_output` with `{job_id, wait: true, timeout_ms}`
+and contains no command. A foreground timeout can instead return
+`[still running after <ms>ms; moved to background job <id>]`. Output updates and
+terminal status arrive inside ACP `content` text blocks while `detail.output`
+is empty. No daemon change is necessary: these facts already reach the desktop.
+
+The private panel derives a display row from an unresolved blocking wait and
+uses its exact job ID to find the earlier launch and latest available read.
+It preserves the wait's identity/status and the original launch time/directory.
+The header says **Waiting for background process**; expansion shows the command,
+job handle and text output. Missing/paginated launch history shows the job ID.
+Ordinary shell rows now also display ACP text output. Completed/failed waits,
+nonblocking reads, kills, rolled-back work and blocked approval requests cannot
+produce a new background-wait row. A completed launch alone never produces one;
+the row ends when the wait returns, rather than claiming that a detached process
+has necessarily exited. Existing controller/handoff guards are preserved.
+
+Merge seam: keep the normalization and output decoding in the private
+`RunningCommandsPanel.tsx`, with its observed-shape unit/native fixtures. There
+are no provider calls, process probes, shell execution or new permissions.
+Production Process Tests was inspected read-only and left unchanged. Verification
+and rebuilt package identity are recorded in VALIDATION.md.

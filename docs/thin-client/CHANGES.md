@@ -1205,3 +1205,22 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   matching root/lab package audits pass. Exact evidence and unrun full-native/
   platform checks are in VALIDATION.md; behavior is in
   [ARTIFACTS-AND-CHAT-POLISH.md](ARTIFACTS-AND-CHAT-POLISH.md). No daemon update.
+
+## Background shell waits
+
+- `bba3d03a88` follows the real ASB **Process Tests** examples: DSH completes its
+  `bash` launch before blocking on `job_output` with `job_id` and `wait: true`.
+  That wait has no command input and was omitted by the first command panel.
+- The private panel now correlates unresolved waits with explicit background
+  launch receipts, including timeout-to-background receipts. It shows the
+  original command, job handle, elapsed time and previous/current output. ACP
+  text-content results are decoded for both background and foreground shells.
+  Missing launch history falls back to the job ID. No activity record is mutated.
+- Preserve the active-turn/controller/approval guards and wait identity: a
+  completed launch or output read never establishes ongoing process liveness.
+  The row clears when the wait returns, even if the background job continues.
+  There is no new process polling, execution, IPC or daemon/API surface.
+- All 746 affected tests, typecheck, isolated native artifact/composer checks and
+  matching root/lab package audits pass. Tests/native fixture use the observed
+  DSH shapes. See VALIDATION.md and ARTIFACTS-AND-CHAT-POLISH.md for exact checks,
+  evidence and retained platform gaps. Restart the rebuilt desktop; no daemon update.

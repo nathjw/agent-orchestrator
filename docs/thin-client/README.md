@@ -345,6 +345,11 @@ command, elapsed time, working directory, process/terminal handle and latest
 output when supplied. It includes shell calls reported as generic MCP tools and
 clears completed work. This uses conversation activity, not process polling;
 detached shells without further harness lifecycle updates cannot be tracked.
+DSH's blocking `job_output(wait: true)` also appears here, linked by job ID to
+the original background command (including commands moved to the background on
+timeout). Its row shows **Waiting for background process** and available output
+until that wait returns. If the launch is outside loaded history, the job ID is
+shown instead of inventing a command.
 
 The UI renders thinking and context usage when the harness publishes them. Before
 the first usage measurement, a running turn shows **Context usage pending**.
