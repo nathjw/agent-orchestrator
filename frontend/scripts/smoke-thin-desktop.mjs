@@ -500,6 +500,7 @@ const state = await mkdtemp(join(tmpdir(), "ao-thin-desktop-data-"));
 let app;
 let clipboardSaved=false;
 const artifactFocus = process.env.AO_THIN_SMOKE_ARTIFACTS_ONLY === "1";
+const progressFocus = process.env.AO_THIN_SMOKE_PROGRESS_ONLY === "1";
 async function runSmoke() {
 try {
 	const env = { ...process.env, AO_DATA_DIR: state, ELECTRON_ENABLE_LOGGING: "1" };
@@ -509,7 +510,10 @@ try {
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
-		args: [frontend, ...(process.platform === "linux" ? ["--password-store=basic"] : [])],
+		// Native focus/geometry assertions need Xwayland: Wayland deliberately
+		// refuses programmatic activation without a user's compositor gesture.
+		// This changes only the fixture launch, never the product's focus guards.
+		args: [frontend, ...(process.platform === "linux" ? ["--password-store=basic", "--ozone-platform=x11"] : [])],
 		env,
 		timeout: 30000,
 	});
@@ -616,7 +620,14 @@ try {
 	await expect(progressNotice).toBeVisible();
 	await expect(progressNotice).toContainText("Progress from DeepSeek review");
 	await expect(progressNotice).toContainText("Recorded without waking the agent");
+	await expect(progressNotice.getByRole("button")).toHaveCount(0);
 	await page.screenshot({path:join(evidence,"passive-agent-progress.png")});
+	if (progressFocus) {
+		assert.deepEqual(errors, []);
+		assert.equal(requests.some(([method, path]) => method === "POST" && path.endsWith("/conversation/messages")), false);
+		console.log(JSON.stringify({scope:"passive agent progress",ok:true,osSandbox:sandbox.enabled,progressNotice:true,noPromptSubmitted:true,evidence,errors}));
+		return;
+	}
 	showPassiveProgressFixture = false;
 	await page.reload();
 	await expect(progressNotice).toHaveCount(0);
@@ -671,8 +682,13 @@ try {
 	await generalRow.getByRole("button", { name: "General agent 2 harness", exact: true }).click();
 	await page.getByRole("menuitem", { name: "Codex", exact: true }).click();
 	await generalRow.getByRole("button", { name: "General agent 2 model", exact: true }).click();
-	await page.getByRole("menuitem", { name: "Fixture alternate", exact: true }).click();
+	const alternateModel = page.getByRole("menuitem", { name: "Fixture alternate", exact: true });
+	await page.getByRole("menuitem", { name: "Fixture model", exact: true }).focus();
+	await page.keyboard.press("ArrowDown");
+	await expect(alternateModel).toBeFocused();
+	await page.keyboard.press("Enter");
 	await expect.poll(() => generalAgents[1]?.agentConfig?.model).toBe("fixture-alternate");
+	await page.keyboard.press("Escape");
 	await generalRow.getByRole("button", { name: /General agent 2.*Effort/i }).click();
 	await page.getByRole("menuitemradio", { name: "High", exact: true }).click();
 	await expect.poll(() => generalAgents[1]?.agentConfig?.effort).toBe("high");
@@ -795,7 +811,12 @@ try {
 	for (const [button, path] of [["New session in Smoke project on ASB smoke", "/api/v1/orchestrators/delegate"], ["New general session on ASB smoke", "/api/v1/sessions"]]) {
 		for (const mode of ["tui", "chat"]) {
 			await page.getByRole("button", { name: button, exact: true }).click();
-			await expect(page).toHaveURL(/\/new\?/);
+			// When already on /new, wait for its destination search params too.
+			await expect(page).toHaveURL((url) => {
+				const route = new URL(url.hash.slice(1), "https://fixture.invalid");
+				return route.pathname === "/new" && route.searchParams.get("project") ===
+					(path === "/api/v1/orchestrators/delegate" ? "smoke-project" : "__standalone__");
+			});
 			await expect(page.getByRole("dialog")).toHaveCount(0);
 			await expect(page.getByRole("button", { name: "Session interface", exact: true })).toHaveText("Terminal UI");
 			const composer = page.getByRole("combobox", { name: "Message the agent" });

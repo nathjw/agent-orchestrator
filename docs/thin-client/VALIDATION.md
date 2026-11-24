@@ -1900,4 +1900,44 @@ Detailed local logs: `/tmp/ao-messaging-full-go-final.log`,
 `/tmp/ao-messaging-progress-final.log`, `/tmp/ao-messaging-typecheck.log`,
 `/tmp/ao-messaging-ui-tests.log`, `/tmp/ao-messaging-lint.log` and
 `/tmp/ao-messaging-lab-build.log`. Native desktop/package evidence and production
-activation are recorded below after their respective checks complete.
+activation are recorded below.
+
+The isolated lab used `/var/tmp/ao-messaging-lab`, its own real locked install,
+scratch profiles and separate evidence directories. The passive progress notice
+was visually reviewed in the actual Electron window: muted sender/text, an
+explicit no-wakeup label and no response controls. The lab and rebuilt checkout
+archives match app.asar SHA-256
+`0c7f7c44ce9f3952c643dcbb2b5865bdf00d29bb0077e7b774aec41f79ff2f93`.
+Both capability audits pass: 649 entries, 88,133 bytes of main-process code,
+no excluded runtime or SDK. The user's desktop process/profile was left intact.
+
+Production activation is separately verified in [DAEMON.md](DAEMON.md): source
+`a4a401256a`, matching actual executable, ready state, installed join schema,
+unchanged baseline record IDs/settings/artifacts/identity, SQLite integrity and
+unchanged listener authentication/desktop forward. No production validation
+prompt or session was created. Existing native agents retain loaded prompts;
+fresh launches use the new coordination instructions. The desktop package needs
+close/reopen to load the new progress renderer.
+
+Native fixture synchronization now waits for the destination hash-route project
+and uses keyboard activation in the model menu. Linux fixture launches use
+Xwayland for programmatic window focus. These affect only the smoke launcher;
+product sandbox, focus, clipboard and network guards are unchanged.
+
+**Complete native smoke gap:** the full run is not green in this window
+environment. After passing the new notice and settings/start flows, its existing
+sidebar expansion check captured only one 56px animation sample instead of the
+required frame series (`ao-thin-smoke-evidence-9KePlj`). A prior run reached the
+Terminal paste check but Wayland refused native focus. The full animation/paste
+assertions are preserved; no complete native pass is claimed for this change.
+An explicit `AO_THIN_SMOKE_PROGRESS_ONLY=1` scope verifies the new notice and
+startup sandbox checks independently. Windows/macOS native checks were not run
+in this pass. Existing private-suite and platform gaps remain as documented.
+
+The focused native run passes with `ok: true`, `osSandbox: true`,
+`progressNotice: true`, `noPromptSubmitted: true` and `errors: []` in
+`/tmp/ao-messaging-native-progress.log`. Evidence:
+`/var/tmp/ao-messaging-lab-tmp/ao-thin-smoke-evidence-bUsNeP`. The renderer's
+seccomp/no-new-privileges/PID-namespace assertions pass, and the notice has no
+response controls. No product preference or security guard was changed for this
+check. The owned desktop worktree can be removed without losing this evidence.
