@@ -1999,6 +1999,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 	// members' names, so the strips do not redo their work on every render.
 	const sessionLabel = session ? (isOrchestrator ? t("shell.orchestrator") : session.title) : t("terminal.noSession");
 	const sessionProvider = session?.provider;
+	const leadWorking = session?.activity?.state === "active";
 	const reviewerHarness = reviewerTerminal?.harness ?? reviewerChat?.harness;
 	const groupMember = useCallback((key: string): SplitGroupMember => {
 			const onSelect = () => selectTab(key);
@@ -2009,7 +2010,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 					onSelect,
 					onClose,
 					label: sessionLabel,
-					icon: sessionProvider ? <AgentAvatar className="size-icon-sm!" decorative provider={sessionProvider} /> : null,
+					icon: leadWorking ? <Loader2 aria-label="Agent working" className="size-icon-sm animate-spin" /> : sessionProvider ? <AgentAvatar className="size-icon-sm!" decorative provider={sessionProvider} /> : null,
 				};
 			}
 			if (key.startsWith("file:")) {
@@ -2040,7 +2041,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 				icon: <SquareTerminal aria-hidden="true" className="size-icon-sm" />,
 				agentHandleId: tracksAgent ? key : undefined,
 			};
-	}, [centerFileRequestsBySession, closePane, reviewerHarness, selectTab, sessionLabel, sessionProvider, shellTerminals, t, uiSessionId]);
+	}, [centerFileRequestsBySession, closePane, reviewerHarness, selectTab, sessionLabel, sessionProvider, leadWorking, shellTerminals, t, uiSessionId]);
 	// Pressing a file pane's title bar moves keyboard focus into that file.
 	const [paneFocusRequests, setPaneFocusRequests] = useState<Record<string, number>>({});
 	const groupWorkspaceTabs = useMemo(() => {

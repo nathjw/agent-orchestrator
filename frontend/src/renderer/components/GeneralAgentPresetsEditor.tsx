@@ -46,6 +46,7 @@ export function GeneralAgentPresetsEditor({ value, inherited = [], scope, hostId
 	const presets = value ?? inherited;
 	const [invalidRows, setInvalidRows] = useState<Map<number, AgentPreset>>(() => new Map());
 	const error = inherits ? undefined : generalAgentPresetsError(presets);
+	const [touchedNames, setTouchedNames] = useState<Set<number>>(() => new Set());
 	const valid = inherits || (!error && !presets.some((preset, index) => invalidRows.get(index) === preset));
 	useEffect(() => onValidityChange(valid), [onValidityChange, valid]);
 	const patch = (index: number, change: Partial<AgentPreset>) => onChange((current) => (current ?? inherited).map((preset, i) => i === index ? { ...preset, ...change } : preset));
@@ -72,9 +73,10 @@ export function GeneralAgentPresetsEditor({ value, inherited = [], scope, hostId
 		</div> : <p className="px-(--settings-row-inset) text-sm text-settings-muted">No agents in project defaults yet.</p> : <>
 			{presets.map((preset, index) => <div key={index} role="group" aria-label={`General agent ${index + 1}`} className="settings-grouped-rows">
 				<ProjectSettingsRow label="Name"><div className="flex min-w-0 items-center gap-2">
-					<input aria-label={`General agent ${index + 1} name`} value={preset.name} maxLength={100} placeholder="e.g. Deepseek" className="h-control-md w-52 min-w-0 rounded-md border border-border bg-transparent px-2 text-sm" onChange={(event) => patch(index, { name: event.target.value })} />
+					<input aria-label={`General agent ${index + 1} name`} value={preset.name} maxLength={100} placeholder="e.g. Deepseek" className="h-control-md w-52 min-w-0 rounded-md border border-border bg-transparent px-2 text-sm aria-invalid:border-error" onBlur={() => { setTouchedNames((current) => new Set([...current, index])); if (preset.name !== preset.name.trim()) patch(index, { name: preset.name.trim() }); }} aria-invalid={touchedNames.has(index) && (!preset.name.trim() || presets.some((other, i) => i < index && other.name.trim().toLowerCase() === preset.name.trim().toLowerCase()))} onChange={(event) => patch(index, { name: event.target.value })} />
 					<Button type="button" size="icon-sm" variant="quiet" aria-label={`Remove General agent ${index + 1}`} title={preset.name ? `Remove ${preset.name}` : "Remove agent"} onClick={() => onChange(presets.filter((_, i) => i !== index))}><Trash2 aria-hidden="true" /></Button>
 				</div></ProjectSettingsRow>
+				{touchedNames.has(index) && (!preset.name.trim() || presets.some((other, i) => i < index && other.name.trim().toLowerCase() === preset.name.trim().toLowerCase())) && <p role="alert" className="px-(--settings-row-inset) text-xs text-error">{preset.name.trim() ? "Choose a unique name." : "Enter a name."}</p>}
 				<ProjectSettingsRow label="Agent" className="flex-wrap items-start justify-end gap-x-2 gap-y-1.5 [&>:first-child]:mr-auto [&>:first-child]:min-h-control-md [&>:last-child]:contents"><div className="contents"><div className="min-w-0">
 					<RequiredAgentField id={`general-agent-${index}`} label={`General agent ${index + 1} harness`} placeholder="Select agent" variant="settings-control" value={preset.harness} hostId={hostId} agents={agents.data?.agents.filter(isLaunchableAgent)} disabled={agents.isFetching && !agents.data} onChange={(harness) => patch(index, { harness, agentConfig: { permissions: preset.agentConfig.permissions || "auto" } })} />
 				</div><div className="contents">
@@ -92,6 +94,6 @@ export function GeneralAgentPresetsEditor({ value, inherited = [], scope, hostId
 			{presets.length === 0 && <p className="px-(--settings-row-inset) text-sm text-settings-muted">{scope === "project" ? "No agents for this project." : "No agents yet."}</p>}
 			<div className="px-(--settings-row-inset)"><Button type="button" size="sm" variant="quiet" disabled={presets.length >= 100} onClick={() => onChange([...presets, { name: "", harness: "", agentConfig: { permissions: "auto" } }])}><Plus aria-hidden="true" />Add agent</Button></div>
 		</>}
-		{error && <p role="alert" className="px-(--settings-row-inset) text-xs text-error">{error}</p>}
+		{presets.length > 100 && <p role="alert" className="px-(--settings-row-inset) text-xs text-error">You can add up to 100 agents.</p>}
 	</ProjectSettingsSection>;
 }

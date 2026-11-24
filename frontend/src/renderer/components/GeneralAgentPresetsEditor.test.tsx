@@ -61,3 +61,14 @@ describe("General agent presets", () => {
 		expect(generalAgentPresetsError([{ ...inherited[0], name: "\n" }])).toMatch(/name/);
 	});
 });
+
+it("shows one local name error after editing instead of duplicate section errors",async()=>{
+ const {validity}=setup("global",[inherited[0],{...inherited[0],name:"deepseek"}]);
+ expect(screen.queryAllByRole("alert")).toHaveLength(0);
+ fireEvent.blur(screen.getByLabelText("General agent 2 name"));
+ expect(screen.getAllByRole("alert")).toHaveLength(1);
+ expect(screen.getByRole("alert")).toHaveTextContent("Choose a unique name");
+ fireEvent.change(screen.getByLabelText("General agent 2 name"),{target:{value:"Claude"}});
+ await waitFor(()=>expect(validity).toHaveBeenLastCalledWith(true));
+ expect(screen.queryAllByRole("alert")).toHaveLength(0);
+});

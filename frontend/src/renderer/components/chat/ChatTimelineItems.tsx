@@ -1,3 +1,4 @@
+import { useKeepThinkingCollapsed } from "../../../thin-client/renderer/thinking-display";
 import { AppLink } from "../AppLink";
 import { TurnForkButton } from "../SessionForkControls";
 import { useAgentAccountLabel } from "../../hooks/useAgentAccounts";
@@ -2654,12 +2655,13 @@ function Patch({ patch, truncated }: { patch: string; truncated?: boolean }) {
  * The thin client folds completed thoughts and opens streaming text by default.
  */
 function ReasoningBlock({ activity }: { activity: ConversationActivity }) {
+	const [keepCollapsed] = useKeepThinkingCollapsed();
 	const text = activity.detail?.text ?? activity.detail?.reason ?? "";
 	if (!text) return null;
 	const streaming = activity.status === "running";
 	if (import.meta.env.VITE_AO_THIN_CLIENT === "1") {
 		return (
-			<details open={streaming || undefined} className="group/thinking border-l-2 border-border-strong py-0.5 pl-3">
+			<details open={(streaming && !keepCollapsed) || undefined} className="group/thinking border-l-2 border-border-strong py-0.5 pl-3">
 				<summary className="flex cursor-pointer list-none items-center gap-2 text-caption text-muted-foreground [&::-webkit-details-marker]:hidden">
 					<Brain aria-hidden="true" className="size-3.5 shrink-0" />
 					<span>{streaming ? "Thinking" : "Thought"}</span>

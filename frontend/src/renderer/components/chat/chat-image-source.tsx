@@ -64,3 +64,9 @@ export function useChatArtifactLinks(path: string | undefined): { sessionId: str
 	const inlineUrl = artifact.inlineUrl && isInlineArtifactUrl(artifact.inlineUrl) ? artifact.inlineUrl : undefined;
 	return { sessionId: source.sessionId, previewUrl: artifact.previewUrl, inlineUrl };
 }
+
+/** Remote render routing stays in the trusted renderer, outside the page. */
+export function useChatRenderSource() {
+ const source=useContext(ChatImageSourceContext);
+ return source ? {sessionId:source.sessionId,baseUrl:source.baseUrl,remoteHost:source.remoteHost} : undefined;
+}

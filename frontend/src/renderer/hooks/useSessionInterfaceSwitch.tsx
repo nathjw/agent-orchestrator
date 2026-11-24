@@ -337,6 +337,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 	));
 	const chatToTerminal = session?.mode === "chat" && target === "tui";
 	const cloudTerminalToChat = isCloud && session?.mode === "tui" && target === "chat";
+	const thinTerminalToChat = import.meta.env.VITE_AO_THIN_CLIENT === "1" && session?.mode === "tui" && target === "chat";
 	const begin = useCallback(async (
 		policy: Policy,
 		targetMode: Mode,
@@ -417,11 +418,11 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 			return;
 		}
 		if (!busy) {
-			void begin(cloudTerminalToChat ? "interrupt" : "drain", target);
+			void begin(cloudTerminalToChat || thinTerminalToChat ? "interrupt" : "drain", target);
 			return;
 		}
 		if (session) setDialogScope({ owner, targetMode: target });
-	}, [begin, busy, cloudCpClient, cloudTerminalToChat, interfaceSwitch, owner, session, target]);
+	}, [begin, busy, cloudCpClient, cloudTerminalToChat, thinTerminalToChat, interfaceSwitch, owner, session, target]);
 	const choosePolicy = useCallback((policy: Policy) => {
 		if (!session || !dialogScope || dialogScope.owner !== owner || dialogScope.targetMode !== target) {
 			setDialogScope(undefined);
@@ -537,7 +538,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 			open={dialogOpen}
 			target={dialogScope?.targetMode ?? target}
 			mayStartFresh={session?.provider === "hermes"}
-			requireExplicitTerminalStop={cloudTerminalToChat && !(busy || dialogScope?.sourceBusy)}
+			requireExplicitTerminalStop={thinTerminalToChat || (cloudTerminalToChat && !(busy || dialogScope?.sourceBusy))}
 			waitingForInput={waitingForInput || dialogScope?.sourceWaitingForInput}
 			busy={interfaceSwitch.starting}
 			error={interfaceSwitch.startError}

@@ -1,3 +1,4 @@
+import { ThinkingDisplayToggle } from "../../../thin-client/renderer/thinking-display";
 import { excerptSizeError, fitExcerptContext, LOCAL_CHAT_MESSAGE_BYTES } from "../../../shared/chat-excerpt";
 import { upgradeExcerpt } from "../../lib/chat-excerpt-snapshot";
 import { hasCodeSelection } from "../diffs/SelectionStableContent";
@@ -2595,6 +2596,7 @@ export const ChatComposer = memo(function ChatComposer({
 
 				<div className="flex h-7 items-center gap-1.5">
 					<div role="group" aria-label="Message tools" className="flex min-w-0 flex-1 items-center gap-0.5">
+ {import.meta.env.VITE_AO_THIN_CLIENT === "1" && <ThinkingDisplayToggle />}
 						{canAttach ? (
 							<>
 								<input

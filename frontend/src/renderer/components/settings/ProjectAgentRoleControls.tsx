@@ -112,6 +112,16 @@ export function AgentModelField({
 		}
 	}, [agentId, hostId, projectId, queryClient, revalidationQuery.data]);
 	const isMode = !independentMode && catalog?.selectionMode === "mode";
+	// A preset must persist the same concrete default the picker already displays.
+	// Otherwise an untouched default looks selected but still submits an empty id.
+	const presetDefault = keepDefaultSelection && !model && !mode && !catalogFetching
+		? offeredModels.find((item) => item.isDefault && isConcreteModelID(item.id)) : undefined;
+	useEffect(() => {
+		if (!presetDefault) return;
+		if (isMode) onModeChange(presetDefault.id);
+		else onModelChange(presetDefault.id);
+	}, [presetDefault?.id, isMode, onModeChange, onModelChange]);
+
 	const label = roleLabel ? `${roleLabel} ${isMode ? "mode" : "model"}` : t(`settings.models.${role}${isMode ? "Mode" : "Model"}`);
 	// The account's own Cloud list says a saved model will not run: its tasks
 	// start on the agent's default instead (the control plane sees to it).

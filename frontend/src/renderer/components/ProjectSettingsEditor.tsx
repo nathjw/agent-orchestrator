@@ -156,6 +156,12 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	};
 	const submit = () => {
 		if (disabled || mutation.isPending || intakeIncomplete || (!dirty && !saveUnchanged)) return;
+		// General-agent fields own their inline validation; do not repeat it in
+		// the settings footer while a new row is being filled in.
+		if (generalAgentPresets && (!generalAgentsValid || (draft.generalAgents && generalAgentPresetsError(draft.generalAgents)))) {
+			setError(undefined);
+			return;
+		}
 		const problem = validate();
 		setError(problem);
 		if (problem) return;
