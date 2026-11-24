@@ -24,6 +24,9 @@ const terminalInputs = [];
 let terminalOpened = false;
 let showReviewerFixture = false;
 let showCostFixture = false;
+let showLiveCostFixture = false;
+let liveCostAmount = 0.03;
+let showLinkedWorktreeFixture = false;
 let showRichOutputFixture = false;
 let showLibraryFixture = false;
 let showLiveThinkingFixture = false;
@@ -179,7 +182,7 @@ const server = createServer(async (req, res) => {
         }
         if (path.endsWith("/resume-agent") && req.method === "POST") { extra.activity={state:"idle"}; return send({session:extra,restoreMode:"native"}); }
         if (path.endsWith("/task-agent/terminal-history")) return send({output:"Saved task-agent terminal output"});
-        if (path.endsWith("/conversation")) return send({conversationId:`extra-conversation-${extra.id}`,sessionId:extra.id,harness:extra.harness,mode:"chat",controller:extra.activity.state==="exited"?"stopped":"ready",latestSequence:2,activeBranchId:"root",turns:[],messages:[{id:`${extra.id}-prompt`,role:"user",origin:"human",text:"Independent instructions",sequence:1},{id:`${extra.id}-answer`,role:"assistant",text:"Independent review history",sequence:2}],activities:[],settings:{model:"fixture-model",approvalMode:"bypass-permissions",reasoningEffort:"low"}});
+        if (path.endsWith("/conversation")) return send({conversationId:`extra-conversation-${extra.id}`,sessionId:extra.id,harness:extra.harness,mode:"chat",controller:extra.activity.state==="exited"?"stopped":"ready",latestSequence:2,activeBranchId:"root",turns:showLinkedWorktreeFixture?[{id:"linked-turn",state:"completed",requestedAt:"2026-11-24T00:00:00Z",completedAt:"2026-11-24T00:00:05Z",diff:{files:[{path:"/data/fixture-worktree/src/linked.ts",status:"modified",additions:1,deletions:1}]}}]:[],messages:[{id:`${extra.id}-prompt`,...(showLinkedWorktreeFixture?{turnId:"linked-turn"}:{}),role:"user",origin:"human",text:"Independent instructions",sequence:1},{id:`${extra.id}-answer`,...(showLinkedWorktreeFixture?{turnId:"linked-turn"}:{}),role:"assistant",text:"Independent review history",sequence:2}],activities:[],settings:{model:"fixture-model",approvalMode:"bypass-permissions",reasoningEffort:"low"}});
         if(path === `/api/v1/sessions/${extra.id}`) return send({session:extra});
     }
 	if (path === "/healthz") return send({ status: "ok", service: "agent-orchestrator-daemon", pid: 123 });
@@ -350,8 +353,23 @@ const server = createServer(async (req, res) => {
 			},
 		});
 	if (path === "/api/v1/sessions/smoke-session") return send({ session: smokeSession });
+	if (path === "/api/v1/sessions/smoke-session/workspace/resolve") {
+		const file = new URL(req.url, "http://host").searchParams.get("path");
+		return send({sessionId:"smoke-session",kind:file?.startsWith("/data/fixture-worktree/")?"linked_worktree":"workspace",path:file});
+	}
+	if (path === "/api/v1/sessions/smoke-session/workspace/linked-worktree") return send({branch:"fixture-worktree",manifest:{sessionId:"smoke-session",workspaceVersion:"linked-manifest",files:[{path:"/data/fixture-worktree/src/linked.ts",status:"modified",additions:1,deletions:1}],sections:{},summary:{files:1,additions:1,deletions:1},truncated:false}});
+	if (path === "/api/v1/sessions/smoke-session/workspace/file") {
+		const file = new URL(req.url,"http://host").searchParams.get("path");
+		assert.equal(file,"/data/fixture-worktree/src/linked.ts");
+		return send({sessionId:"smoke-session",path:file,status:"modified",content:"export const linked = true;\n",diff:"diff --git a/src/linked.ts b/src/linked.ts\n--- a/src/linked.ts\n+++ b/src/linked.ts\n@@ -1 +1 @@\n-old\n+export const linked = true;\n",additions:1,deletions:1,size:28,binary:false,contentTruncated:false,editable:false,fileFingerprint:"linked-file",workspaceVersion:"linked-file-version"});
+	}
+	if (path === "/api/v1/sessions/smoke-session/workspace/file/revision") {
+		const query = new URL(req.url,"http://host").searchParams;
+		const content = query.get("side")==="before"?"old\n":"export const linked = true;\n";
+		return send({sessionId:"smoke-session",path:query.get("path"),side:query.get("side"),exists:true,binary:false,truncated:false,content,size:Buffer.byteLength(content),encoding:"utf-8"});
+	}
 	if (path === "/api/v1/sessions/smoke-session/cost") return send({
-		supported: true, amount: 12.34, currency: "USD", source: "status-line",
+		supported: true, amount: showLiveCostFixture ? liveCostAmount : 12.34, currency: "USD", source: showLiveCostFixture ? "transcript" : "status-line",
 		incomplete: true, subscriptionAmount: 2.5, subscriptionMetered: true,
 		warnings: ["Some models have no published price; their cost is excluded."],
 	});
@@ -372,7 +390,7 @@ const server = createServer(async (req, res) => {
 			controller: showRunningCommandsFixture || backgroundWaitPhase ? "busy" : "ready",
 			latestSequence: backgroundWaitPhase ? 33 : showRunningCommandsFixture ? 30 : showLiveThinkingFixture || showRenderFixture ? 28 : 26,
 			activeBranchId: "root",
-			turns: [{ id: "smoke-old-turn", state: "completed", requestedAt: "2026-11-21T00:00:00Z", completedAt: "2026-11-21T00:00:05Z" }, { id: "smoke-thought-turn", state: showLiveThinkingFixture || showRunningCommandsFixture || backgroundWaitPhase ? "running" : "completed", requestedAt: "2026-11-22T00:00:00Z", startedAt: "2026-11-22T00:00:00Z", completedAt: showLiveThinkingFixture || showRunningCommandsFixture || backgroundWaitPhase ? undefined : "2026-11-22T00:00:05Z" }],
+			turns: [...(showLiveCostFixture?[]:[{ id: "smoke-old-turn", state: "completed", requestedAt: "2026-11-21T00:00:00Z", completedAt: "2026-11-21T00:00:05Z" }]), { id: "smoke-thought-turn", state: showLiveCostFixture || showLiveThinkingFixture || showRunningCommandsFixture || backgroundWaitPhase ? "running" : "completed", requestedAt: "2026-11-22T00:00:00Z", startedAt: "2026-11-22T00:00:00Z", completedAt: showLiveCostFixture || showLiveThinkingFixture || showRunningCommandsFixture || backgroundWaitPhase ? undefined : "2026-11-22T00:00:05Z" }],
 			usage: { contextUsed: 156000, contextWindow: 1000000, inputTokens: 0, outputTokens: 0, cachedTokens: 0, totalTokens: 0 },
 			messages: [
 				{ id: "smoke-old-prompt", turnId: "smoke-old-turn", role: "user", origin: "human", text: "Earlier remote prompt", sequence: 1 },
@@ -963,6 +981,9 @@ try {
  await expect(crumbs.getByRole("link",{name:"View transcript for Smoke agent",exact:true})).toHaveAttribute("href","#/host/smoke-asb/project/smoke-project/session/smoke-session");
  await page.getByRole("button",{name:/^tldr-synthesis\.md/}).first().click();
  await expect(page.getByRole("heading",{name:"TLDR synthesis",exact:true})).toBeVisible();
+ const artifactType=await page.locator(".ao-artifact-prose .markdown-body").evaluate(element=>({body:getComputedStyle(element).fontSize,h1:getComputedStyle(element.querySelector("h1")).fontSize}));
+ assert.deepEqual(artifactType,{body:"14px",h1:"15px"});
+ await page.screenshot({path:join(evidence,"artifact-chat-typography.png")});
  await expect(crumbs).toHaveCount(1);
  await crumbs.getByRole("button",{name:"Artifacts",exact:true}).click();
  await archivedToggle.check();
@@ -1055,6 +1076,13 @@ try {
 	await costBadge.hover();
 	await expect(page.getByRole("tooltip")).toContainText("their cost is excluded");
 	await page.screenshot({ path: join(evidence, "claude-session-cost.png") });
+	showLiveCostFixture = true;
+	await page.reload();
+	await expect(costBadge).toHaveAttribute("aria-label", "Partial Session cost: $0.03 USD estimated");
+	liveCostAmount = 0.07;
+	await expect(costBadge).toHaveAttribute("aria-label", "Partial Session cost: $0.07 USD estimated", {timeout:10_000});
+	await page.screenshot({path:join(evidence,"claude-cost-first-running-turn.png")});
+	showLiveCostFixture = false;
 	showCostFixture = false;
 	await page.reload();
 	await expect(page.getByText("Remote smoke reply", { exact: true })).toBeVisible();
@@ -1097,6 +1125,21 @@ try {
     await page.screenshot({path:join(evidence,"task-agent-start.png")});
     await agentSurface.getByRole("button",{name:"Send message",exact:true}).click();
     await expect(page.getByText("Independent review history",{exact:true})).toBeVisible({timeout:20000});
+    showLinkedWorktreeFixture=true;
+    await page.reload();
+    await page.getByRole("tab",{name:"Cross check",exact:true}).click();
+    await agentSurface.getByRole("button",{name:"Review",exact:true}).click();
+    const linkedReview=page.locator("[data-linked-worktree-review]");
+    await expect(linkedReview.getByText("Worktree · fixture-worktree",{exact:true})).toBeVisible();
+    await expect(linkedReview.getByText("Read only",{exact:true})).toBeVisible();
+    await expect.poll(()=>requests.some(([method,path])=>method==="GET" && path==="/api/v1/sessions/smoke-session/workspace/file")).toBe(true);
+    await expect(linkedReview).toContainText("export const linked = true;");
+    await page.screenshot({path:join(evidence,"task-agent-linked-worktree.png")});
+    await page.getByRole("button",{name:"Close inspector panel",exact:true}).click();
+    await agentSurface.getByRole("button",{name:/Open src\/linked.ts in Files/}).click();
+    await expect(linkedReview).toBeVisible();
+    showLinkedWorktreeFixture=false;
+    await page.getByRole("button",{name:"Close inspector panel",exact:true}).click();
     assert.equal(launches.at(-1).body.taskParentId,"smoke-session");
     assert.equal(launches.at(-1).body.prompt,"Review concurrency only");
     await expect(page.getByRole("complementary").getByRole("button",{name:"Cross check",exact:true})).toHaveCount(0);
