@@ -51,7 +51,7 @@ const SOURCES = [TMUX, LIBEVENT, NCURSES, UTF8PROC];
 // Linux intentionally links glibc dynamically. A fully static glibc tmux can
 // enter __libc_early_init with an unset page size and SIGFPE on new-session
 // even though `tmux -V` succeeds (#4616).
-const BUILD_REVISION = 5;
+const BUILD_REVISION = 6;
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
 const frontendRoot = resolve(scriptsDir, "..");
@@ -65,7 +65,11 @@ if (process.platform !== "darwin" && process.platform !== "linux") {
 	process.exit(0);
 }
 
-const cacheKey = `${process.platform}-${process.arch}-r${BUILD_REVISION}-${SOURCES.map((source) => source.version).join("-")}`;
+// A portable CC override must not reuse a binary linked against the builder's
+// newer glibc. Keep compiler/target flags in both cache identity and provenance.
+const compiler = process.env.CC || "cc";
+const compilerKey = createHash("sha256").update(compiler).digest("hex").slice(0, 12);
+const cacheKey = `${process.platform}-${process.arch}-r${BUILD_REVISION}-${SOURCES.map((source) => source.version).join("-")}-${compilerKey}`;
 // Keep source/build caches outside frontend/: Electron Packager treats that
 // directory as the app root and would otherwise copy hundreds of megabytes of
 // intermediate objects into app.asar in addition to the tiny extraResource.
@@ -76,7 +80,7 @@ const prefix = join(cacheRoot, "prefix");
 const cachedBinary = join(cacheRoot, "tmux");
 const stampPath = join(cacheRoot, "complete.json");
 const expectedStamp =
-	JSON.stringify({ buildRevision: BUILD_REVISION, platform: process.platform, arch: process.arch, sources: SOURCES }, null, 2) +
+	JSON.stringify({ buildRevision: BUILD_REVISION, platform: process.platform, arch: process.arch, compiler, sources: SOURCES }, null, 2) +
 	"\n";
 
 mkdirSync(downloadsRoot, { recursive: true });

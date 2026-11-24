@@ -379,7 +379,7 @@ const server = createServer(async (req, res) => {
 				{ id: "smoke-old-reply", turnId: "smoke-old-turn", role: "assistant", text: "Earlier response passage. ".repeat(150), sequence: 2 },
 				{ id: "smoke-prompt", turnId: "smoke-thought-turn", role: "user", origin: "human", text: "Remote smoke request", sequence: 3 },
 				{ id: "smoke-progress", turnId: "smoke-thought-turn", role: "assistant", text: "Checking the remote implementation", sequence: 14 },
-				{ id: "smoke-message", turnId: "smoke-thought-turn", role: "assistant", text: "Remote smoke reply\n\n[Read TLDR report](ao://sessions/smoke-project/smoke-session/artifacts/tldr-synthesis.md)" + (showRichOutputFixture ? "\n\n$$\\frac{1}{2} + x^2$$\n\n```mermaid\nflowchart LR\n A[Updated renderers] --> B[Ready]\n```" : ""), sequence: 26 },
+				{ id: "smoke-message", turnId: "smoke-thought-turn", role: "assistant", text: "Remote smoke reply\n\n[Read TLDR report](ao://sessions/smoke-project/smoke-session/artifacts/tldr-synthesis.md)" + (showRichOutputFixture ? "\n\n```math\nx^2 + 1/2\n```\n\n```mermaid\nflowchart LR\n A[Updated renderers] --> B[Ready]\n```" : ""), sequence: 26 },
 			],
 			activities: [
 				...Array.from({ length: 20 }, (_, index) => ({ id: `smoke-thought-${index}`, turnId: "smoke-thought-turn", activityKind: "reasoning", status: "completed", sequence: index + (index < 10 ? 4 : 6), revision: 0, summary: "Reasoning", detail: { text: `Remote model thinking trace ${index + 1}` }, createdAt: "2026-11-22T00:00:00Z" })),
