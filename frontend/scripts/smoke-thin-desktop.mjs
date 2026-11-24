@@ -602,6 +602,7 @@ try {
 	await page.getByRole("menuitem", { name: "Fixture model", exact: true }).click();
 	await page.getByRole("button", { name: /Orchestrator.*Effort/i }).click();
 	await page.getByRole("menuitemradio", { name: "High", exact: true }).click();
+	await page.keyboard.press("Escape");
 	await expect(page.locator('[role="menu"]')).toHaveCount(0);
 	await page.getByRole("button", { name: "Add agent", exact: true }).click();
 	const generalRow = page.getByRole("group", { name: "General agent 2", exact: true });
