@@ -14,6 +14,12 @@ complete smoke stops at an OS window-focus requirement for existing Terminal
 paste; the product guard is unchanged. Exact evidence and gaps are in the plan.
 Close/reopen the desktop to load its rebuilt package.
 
+UI follow-up `5bc2d1ac09` refines artifact navigation, archive defaults, nested
+ownership, overview/transcript links, a single breadcrumb, thinking placement
+and render padding. Typecheck, 853 affected tests and the explicit real Electron
+artifact/composer scope pass. Root/lab packages are rebuilt, audited and match;
+the daemon is unchanged. Evidence is in ARTIFACTS-AND-CHAT-POLISH.md.
+
 ---
 
 # Previous work: reporting and remote artifacts

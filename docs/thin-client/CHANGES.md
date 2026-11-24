@@ -1146,3 +1146,18 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   trusted-frame IPC, and Chromium minimum enforcement. No general browser or
   local execution capability is restored. Preserve upstream source and behavior
   outside the private branches.
+
+
+## Artifact page UI refinement
+
+- `5bc2d1ac09` aligns artifact nav active/idle styling with session rows, replaces
+  outlined owner cards with app surfaces, defaults archived output to hidden,
+  nests task agents and adds owner-overview/transcript navigation.
+- An optional shared viewer breadcrumb slot removes the duplicate header while
+  retaining file menus/actions, parent-worker attribution and Orchestrator naming.
+  Optional picker content positions the thinking checkbox after model/effort;
+  remote render padding preserves every isolation policy.
+- Typecheck, 853 affected frontend tests and the explicit isolated native
+  artifact/composer scope pass. Full default native smoke/its earlier OS focus
+  gap is not relabelled as passed. See the follow-up in
+  [ARTIFACTS-AND-CHAT-POLISH.md](ARTIFACTS-AND-CHAT-POLISH.md) for evidence/merge seams.

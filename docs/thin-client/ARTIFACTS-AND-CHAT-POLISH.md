@@ -97,7 +97,7 @@ an isolated interactive frame. No external navigation or resources are granted.
 - **Artifacts** beneath a project's Orchestrator lists that project's output,
   grouped by task/session and additional agent. **Artifacts** beneath a host's
   Sessions lists standalone output. Search includes filenames and owner names;
-  retained archived output remains discoverable.
+  retained archived output is available with **Show archived**, off by default.
 - **Keep thinking collapsed** in the composer is off initially. Turning it on
   keeps streaming thought blocks closed; manual expansion remains available.
   It changes display only, not model effort or generated tokens. The choice is
@@ -190,3 +190,53 @@ sandbox; the user's desktop data and existing process were not used or restarted
 Close and reopen `./run-thin-client.sh` to load the rebuilt UI. Source/test
 refinements through `6c8238885b` document focus diagnostics; only the scratch
 window was targeted. The isolated ASB daemon is stopped; production remains ready.
+
+
+## Follow-up artifact UI refinement
+
+Implemented in `5bc2d1ac09`, following the owner's UI review.
+
+- Artifact sidebar links use the same muted resting text and `NavRowHighlight`
+  as session rows. Only the exact host/scope has `aria-current=page`.
+- Library groups use soft app surfaces and the shared search input. No outlined
+  cards surround each owner. **Show archived** starts unchecked and includes
+  retained archived owners/agents when selected; a hidden archived parent also
+  hides its children. Task agents are nested beneath the worker.
+- Clicking an owner heading opens that owner's existing artifact gallery.
+  **View transcript** is a separate, explicitly labelled link to its remote
+  session or the worker's `?agent=` tab. It does not resume an agent.
+- The optional `SessionArtifactsView.renderBreadcrumb` slot puts library,
+  worker, agent and file navigation in the existing viewer header, retaining
+  the native file-action menu. It is also used by the owner gallery. There is
+  no additional library header above it. Orchestrator names use the role label.
+  Default shared-view behavior is retained when the slot is absent.
+- The thinking checkbox follows model/effort controls through the optional
+  `TurnSettingsBar.afterPicker` slot. `ChatComposer` retains a trailing fallback
+  for start screens/draft controls; the session surface hides that fallback
+  when the picker supplies the checkbox. Keep its host/session identity.
+- Remote render content has 8px of outer padding. The opaque iframe and all
+  request, CSP, Connection-Allowlist and trusted-frame restrictions are intact.
+
+Verification: full frontend typecheck and 853 tests in the complete 27-file
+thin/viewer/composer/settings/chat-workspace selection pass. An old chat-tab
+assertion expecting a harness logo while working was updated for the already
+shipped lead spinner. The optional breadcrumb has shared-view regression
+coverage, and archive filtering, role names, transcript URLs and sidebar active
+state have focused tests.
+
+The isolated real Electron run passes the explicit artifact/composer scope:
+`AO_THIN_SMOKE_ARTIFACTS_ONLY=1 npm run thin:smoke`. It exercises overview and
+file navigation, one breadcrumb with worker/agent attribution, archive toggle,
+nested agents, owner-labelled transcript URLs, existing artifact actions through
+delete, checkbox position/behavior, padded render and its network isolation.
+It reports zero unexpected renderer errors. Screenshots (including visually
+reviewed light/dark libraries and breadcrumbs):
+`/var/tmp/ao-max-validation/ao-thin-smoke-evidence-hc2N9U`.
+This explicit scope finishes before the unrelated Terminal focus checks; it is
+not a claim that the complete default native smoke passed. The earlier OS focus
+gap remains recorded above. No backend changes or ASB deployment are needed.
+
+Both rebuilt/audited desktop archives match:
+`605b30c30a2590d686a73c87e9c81eb0a8c7c745c80626918a9d7c1d3f214b74`.
+The existing app process and ASB daemon were left running; close/reopen the
+checkout desktop to load the refinements.

@@ -1468,3 +1468,25 @@ and reopen it to load the rebuilt package. Native macOS/Windows, unrelated full
 repository suites, private Actions and paid inference were not run. Exact daemon
 bundle/backup identities, implementation references, merge seams and limits:
 [ARTIFACTS-AND-CHAT-POLISH.md](ARTIFACTS-AND-CHAT-POLISH.md).
+
+### Artifact UI follow-up
+
+`5bc2d1ac09`: full frontend typecheck and 853 tests in 27 affected files pass
+(`/tmp/ao-artifacts-polish-typecheck.log`, `/tmp/ao-artifacts-polish-tests-final.log`).
+The explicit native artifact/composer scope passes with no unexpected renderer
+errors (`/tmp/ao-artifacts-polish-native.log`), including archive defaults,
+owner galleries, single attributed breadcrumbs, transcript URLs, nested agents,
+file actions, checkbox placement/behavior and render padding/isolation. Screenshots
+were reviewed in light/dark modes:
+`/var/tmp/ao-max-validation/ao-thin-smoke-evidence-hc2N9U`.
+
+Run after packaging in the isolated lab:
+`AO_THIN_SMOKE_ARTIFACTS_ONLY=1 npm run thin:smoke`.
+The default complete smoke retains its previous behavior; this scoped pass does
+not cover its later Terminal focus/paste/fullscreen checks. No Go, daemon, API,
+storage or desktop permission changes were made. Backend suites, real model
+inference, macOS/Windows native runs and remote CI were not rerun for this UI pass.
+
+Root and independent lab packages pass the capability audit and match with
+app.asar SHA-256 `605b30c30a2590d686a73c87e9c81eb0a8c7c745c80626918a9d7c1d3f214b74`.
+The current desktop process was left running. Close/reopen it to use this build.
