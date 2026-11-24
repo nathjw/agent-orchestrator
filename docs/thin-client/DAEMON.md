@@ -7,119 +7,103 @@ The builder now selects the compile-time [local security profile](DAEMON-SECURIT
 
 ## Quick commands
 
-From this repository on the desktop, build the latest committed private main:
+Install Git, Python 3.11+, and Docker Desktop (Linux containers) or Docker Engine
+with Buildx. Start Docker. For deployment, install the updated `agent-sandbox`
+CLI and use your normal ASB configuration. No host Go, Node, npm, compiler,
+upstream release, or existing Orchestrator runtime is needed.
+
+From this private checkout, build and install the latest committed private main:
 
 ```bash
-./build-asb-daemon.sh --sandbox agent-sandbox
+./deploy-asb-daemon.sh agent-sandbox
 ```
 
-The last output line is the absolute bundle path under
-`~/.ao/fork-builds/artifacts`. Build requires Python 3.12+, Git, Go (the version
-in `backend/go.mod` can be downloaded automatically), the updated ASB CLI and
-SSH access to that sandbox. It reuses that host's compatible ACP/tmux resources;
-it does not build Electron. It builds committed source, excluding uncommitted
-changes. Add `--ref HEAD` to build your current local commit instead of fetching
-private `origin/main`.
+Windows, using PowerShell 7.4+:
 
-Deploy a bundle already built locally:
+```powershell
+.\deploy-asb-daemon.ps1 agent-sandbox
+```
+
+Both commands build **all** required host components in Docker, then upload and
+activate the resulting bundle using `asb harness orchestrator --bundle`. The same
+command works for a first install and subsequent updates. `--sandbox NAME` is
+also accepted. Add `--no-tunnel` to preserve an existing SSH forward.
+
+Build without connecting to any sandbox:
 
 ```bash
-./deploy-asb-daemon.sh --sandbox agent-sandbox --bundle /absolute/path/to/bundle.tar.gz
+./build-asb-daemon.sh
 ```
 
-Or build and deploy private main in one command:
+Windows: `.\build-asb-daemon.ps1`. The final output line is the absolute bundle
+path under `~/.ao/fork-builds/artifacts/docker`, alongside its `.sha256` file.
+Docker builds Linux x64 for the current ASB guest, including on an Apple Silicon
+host through Docker Desktop's Linux emulation. This does not build Electron or
+install provider CLIs; those remain managed by your ASB agent profiles.
+
+The default ref is `origin/main`, fetched on the host before building. For your
+current **committed** checkout, add `--ref HEAD`. Uncommitted files are excluded.
+Builds need internet access to download pinned toolchains/dependencies on their
+first run; subsequent builds reuse Docker layer and dependency caches. A valid
+cached bundle skips Docker entirely. `--rebuild` re-exports using those layers.
+`AO_FORK_BUILD_DIR` changes the host cache directory.
+
+Upload a previously built bundle without Docker, Git or a compiler:
 
 ```bash
-./deploy-asb-daemon.sh --sandbox agent-sandbox
+./deploy-asb-daemon.sh agent-sandbox --bundle /path/to/bundle.tar.gz
+# Or directly, without these wrappers or Python:
+asb harness orchestrator agent-sandbox --bundle /path/to/bundle.tar.gz
 ```
 
-Add `--no-tunnel` when keeping an existing SSH forward. Deployment restarts the
-AO service, checks readiness and its actual executable, and preserves its data
-directory, identity and pairings. The printed pairing code is a credential.
-Ordinary `asb harness orchestrator agent-sandbox` reuses the installed private
-bundle; it does not build or fetch a new daemon. The equivalent direct upload is
-`asb harness orchestrator agent-sandbox --bundle /absolute/path/to/bundle.tar.gz`.
+Deployment restarts the AO service, checks readiness and its actual executable,
+and preserves its data directory, identity and pairings. The printed pairing
+code is a credential. Ordinary `asb harness orchestrator agent-sandbox` reuses
+the installed private bundle; it does not fetch/build moving main.
 
 `asb harness orchestrator agent-sandbox --rollback` selects the retained previous
-release only when the recorded storage compatibility markers match. It does
-not undo database migrations. Before a future schema-changing update, take a
-consistent backup and plan its restore separately.
+release only when recorded storage compatibility markers match. It does not undo
+database migrations. Take a consistent backup before schema-changing upgrades.
+An initial replacement of an unmanaged upstream install has no known rollback
+compatibility; a portable Docker artifact cannot infer that host's old schema.
 
-### First deploy to a sandbox without Orchestrator
+### Ownership and build boundaries
 
-The builder normally copies ACP/tmux from the sandbox's installed bundle, while
-the harness only installs a complete bundle. For a sandbox with neither, seed
-the runtime once from an official upstream Linux release whose runtime build
-inputs match the selected commit:
+The [container build plan and maintenance notes](CONTAINER-BUILD.md) describe the
+implementation and verification. `scripts/asb-container/Dockerfile` invokes the
+existing pinned ACP/tmux scripts in Debian Bookworm (glibc 2.36, older than the
+Ubuntu 24.04 guest). It compiles a static `ao_local` daemon and rejects Unreal
+provider dependencies. The resulting archive contains only
+`resources/{daemon,acp-runtime,tmux}` and bundle metadata. Node and patched ACP
+adapters are included; Electron, browser tools and Cloud tooling are excluded.
 
-```bash
-./deploy-asb-daemon.sh --sandbox OctopusDeploy --runtime-release v0.15.3
-```
+Only a narrow committed Git snapshot enters Docker. `.git`, credentials, local
+state and prebuilt host resources do not. Private Git access stays on the host;
+no GitHub credential, SSH key, ASB API or service data enters the builder. Docker
+may use an existing selected context or `DOCKER_HOST`; this script creates no
+network listener and requires no privileged build container.
 
-The builder downloads `agent-orchestrator-linux-x64.deb` from
-`Untrivial-ai/agent-orchestrator`, verifies it against the SHA-256 that GitHub
-publishes for the asset, and keeps only `resources/acp-runtime` and
-`resources/tmux`. It caches the result under `~/.ao/fork-builds/runtimes`.
-Unpacking uses `dpkg-deb` when present (Debian/Ubuntu), else the `zstd` CLI,
-Python 3.14's zstd module or bsdtar; Windows' built-in `tar.exe` qualifies.
-The usual runtime-input diff check still applies to the tag. Later deploys
-reuse the installed runtime and need no flag. To find a matching tag, run
-`git diff --stat <tag> origin/main -- frontend/acp-runtime frontend/scripts/build-acp-runtime*.mjs frontend/scripts/*tmux*.mjs`
-and expect empty output.
+`agent-sandbox` still owns generic bundle validation, checksum verification,
+staged installation, activation, readiness and rollback. The existing
+`agent-sandbox-config/harnesses/orchestrator/harness.json` retains its service,
+installation root, data directory, host identity, primary port 3001 and
+authenticated port 3011. No ASB/config change is needed for this build workflow;
+use the ASB CLI version that supports `--bundle`.
 
-### Windows
+### Legacy runtime reuse
 
-`.\build-asb-daemon.ps1` and `.\deploy-asb-daemon.ps1` (PowerShell 7.4+) take
-the same arguments. They prefer the `py -3` launcher because `python3` is often
-the Microsoft Store stub. The builder copies runtime entries from archive to
-archive instead of extracting them. This keeps symlinks and source modes on
-every host OS. Files it creates get explicit umask 077 modes, because Windows
-keeps no POSIX modes. Without these, the guest would receive non-executable
-daemon and tmux binaries.
-
-## Ownership and workflow
-
-- This repository owns daemon changes, tests, a host-bundle builder and a deploy
-  wrapper. Resolve the private branch to a full commit before building. Use an
-  isolated checkout; never pull over unrelated working-tree changes.
-- `agent-sandbox` owns generic local-bundle transfer, checksum verification,
-  staged installation, activation, health verification and rollback through
-  `asb harness`. It must not contain private GitHub credentials or AO build logic.
-- `agent-sandbox-config/harnesses/orchestrator/harness.json` declares the existing
-  service and a bundle installation root. Keep `orchestrator`, its systemd unit,
-  data directory, host identity, primary port 3001 and authenticated port 3011.
-- A deployment explicitly builds/pushes a selected commit. Ordinary harness
-  invocations reuse the installed build; they do not fetch/build moving main.
-  Current ASB restarts the service on invocation; do not claim reconnects are
-  restart-free without a separate tested lifecycle change.
-
-Additional explicit-ref and direct-ASB forms:
+For an explicitly selected native-Go build using an already installed runtime:
 
 ```bash
-./deploy-asb-daemon.sh --sandbox agent-sandbox --ref origin/main
-asb harness orchestrator agent-sandbox
-asb harness orchestrator agent-sandbox --bundle /absolute/path/ao-host.tar.gz
-asb harness orchestrator agent-sandbox --rollback
+./deploy-asb-daemon.sh agent-sandbox --builder reuse
 ```
 
-## Build and package
-
-Use upstream's headless `resources/{daemon,acp-runtime,tmux}` bundle format, with
-commit/toolchain/runtime provenance. Do not build Electron. Stamp the daemon's
-version/commit and compute the complete artifact SHA-256 after packaging.
-
-The current desktop host is Ubuntu 26.10, newer than the Ubuntu ASB guest, and
-has no container builder available. Build a static Linux Go daemon, verify its
-runtime compatibility, and initially reuse the trusted installed upstream
-runtime resources only when their source commit's runtime inputs exactly match
-the selected fork commit. Verify the copied runtime marker, versions and file
-hashes. Cache those resources by their inputs; reject incompatible reuse. A
-compatible prebuilt host bundle can supply runtimes when bootstrapping another
-machine. Changes to native runtime inputs require a compatible Linux builder;
-never silently ship tmux linked against a newer desktop glibc.
-
-Private repository access stays on the desktop. Transfer only the built bundle
-through ASB's existing SSH connection; no private Git credential enters the VM.
+This older path requires Python 3.12+, Go, SSH, ASB and matching runtime inputs.
+`--runtime-bundle ... --runtime-ref ...` or `--runtime-release TAG` can supply its
+runtime, but are **not needed for Docker builds**. Retained older deployment
+records below describe that legacy path; pre-container source refs require it.
+The original shell/PowerShell entry points remain compatible, and no excluded
+upstream source has been removed.
 
 ## ASB deployment transaction
 

@@ -1,5 +1,5 @@
 #Requires -Version 7.4
-# Windows counterpart of deploy-asb-daemon.sh.
+# Build all host components in Docker, then install with ASB. Pass a sandbox name.
 $ErrorActionPreference = 'Stop'
 # `python3` on Windows is often the Microsoft Store stub; prefer the py launcher.
 $python = (Get-Command py -CommandType Application -ErrorAction Ignore) ? @('py', '-3') : @('python')

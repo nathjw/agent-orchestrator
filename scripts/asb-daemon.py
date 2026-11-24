@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a pinned static AO daemon and deploy its complete runtime bundle via ASB."""
+"""Build the complete private daemon bundle in Docker; optionally install it with ASB."""
 import argparse
 import contextlib
 import gzip
@@ -20,6 +20,7 @@ RUNTIME_INPUTS = ["frontend/acp-runtime", "frontend/scripts/build-acp-runtime.mj
 RUNTIME_DIRS = ("resources/acp-runtime", "resources/tmux")
 RELEASE_REPO = "Untrivial-ai/agent-orchestrator"  # forge.config.ts DEFAULT_RELEASE_REPO
 RELEASE_DEB = "agent-orchestrator-linux-x64.deb"
+CONTAINER_SOURCES = ("backend", *RUNTIME_INPUTS, "scripts/asb-container")
 
 
 def run(args, **kwargs):
@@ -171,7 +172,66 @@ def release_runtime(tag, cache):
     return runtime
 
 
-def build(args, asb, cache):
+def verify_checksum(artifact):
+    checksum = artifact.with_suffix(artifact.suffix + ".sha256")
+    expected = checksum.read_text().split() if checksum.is_file() else []
+    if not artifact.is_file() or not expected:
+        return False
+    with artifact.open("rb") as stream:
+        return expected[0] == hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def build_container(args, cache):
+    if args.ref.startswith("origin/"):
+        git("fetch", "origin", args.ref.removeprefix("origin/"))
+    commit = git("rev-parse", "--verify", args.ref + "^{commit}")
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError("Could not resolve a full source commit")
+    artifact = cache / "artifacts" / "docker" / (commit + "-local-linux-x64.tar.gz")
+    if not args.rebuild and verify_checksum(artifact):
+        print("Using cached complete Docker bundle " + commit, file=sys.stderr)
+        return artifact
+    if not shutil.which(args.docker):
+        raise ValueError("Docker is required. Install/start Docker Desktop (Linux containers) or Docker Engine with Buildx, then rerun this command.")
+    run([args.docker, "buildx", "version"], stdout=sys.stderr)
+    if output([args.docker, "info", "--format", "{{.OSType}}"]) != "linux":
+        raise ValueError("The Docker engine must run Linux containers")
+    # A narrow committed snapshot excludes .git, credentials, untracked files,
+    # node_modules and locally built runtimes on every host OS.
+    with tempfile.TemporaryDirectory(prefix="ao-docker-build-", dir=cache) as temporary:
+        stage = Path(temporary)
+        context = stage / "source.tar"
+        git("archive", "--format=tar", "--output=" + str(context), commit, "--", *CONTAINER_SOURCES)
+        version = git("describe", "--tags", "--abbrev=0", commit).removeprefix("v") + "-private." + commit[:12]
+        export = stage / "export"
+        # Buildx parses --output as CSV, so quote paths containing commas/quotes.
+        destination = 'type=local,"dest=' + str(export).replace('"', '""') + '"'
+        command = [args.docker, "buildx", "build", "--platform", "linux/amd64", "--progress", "plain",
+                   "--file", "scripts/asb-container/Dockerfile", "--output", destination,
+                   "--build-arg", "SOURCE_COMMIT=" + commit,
+                   "--build-arg", "SOURCE_VERSION=" + version,
+                   "--build-arg", "SOURCE_DATE=" + git("show", "-s", "--format=%cI", commit),
+                   "--build-arg", "SCHEMA_COMPATIBILITY=" + schema(commit), "-"]
+        print("Building complete Linux x64 bundle from " + commit + "; no ASB connection required", file=sys.stderr)
+        with context.open("rb") as source:
+            run(command, stdin=source, stdout=sys.stderr)
+        built = export / artifact.name
+        if not verify_checksum(built):
+            raise ValueError("Docker did not export a complete checksummed bundle")
+        with tarfile.open(built) as archive:
+            metadata = json.load(archive.extractfile("resources/asb-bundle.json"))
+            required = {"resources/daemon/ao", "resources/acp-runtime/node/bin/node", "resources/tmux/bin/tmux"}
+            if not required.issubset(archive.getnames()) or any(metadata.get(key) != value for key, value in
+                    (("profile", "ao_local"), ("sourceCommit", commit), ("runtimeSourceCommit", commit), ("compatibility", schema(commit)))):
+                raise ValueError("Docker bundle provenance/components do not match the selected source")
+        artifact.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.replace(built, artifact)
+        os.replace(built.with_suffix(".gz.sha256"), artifact.with_suffix(".gz.sha256"))
+    print("Built complete bundle " + str(artifact), file=sys.stderr)
+    return artifact
+
+
+def build_reusing_runtime(args, asb, cache):
     if args.ref.startswith("origin/"):
         git("fetch", "origin", args.ref.removeprefix("origin/"))
     commit = git("rev-parse", "--verify", args.ref + "^{commit}")
@@ -284,13 +344,17 @@ print(json.dumps({"version":subprocess.check_output([r+"/daemon/ao","version"],t
 
 
 def main():
-    if sys.version_info < (3, 12):
-        raise ValueError("Python 3.12 or later is required (tarfile extraction filters)")
+    if sys.version_info < (3, 11):
+        raise ValueError("Python 3.11 or later is required")
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["build", "deploy"])
-    parser.add_argument("--sandbox", required=True)
+    parser.add_argument("sandbox_name", nargs="?", help="ASB sandbox to deploy to (or use --sandbox)")
+    parser.add_argument("--sandbox")
     parser.add_argument("--ref", default="origin/main")
+    parser.add_argument("--builder", choices=("docker", "reuse"), default="docker", help="docker builds all runtime components; reuse is the legacy native-Go builder")
+    parser.add_argument("--docker", default="docker", help="Docker CLI executable (uses the selected Docker context/DOCKER_HOST)")
+    parser.add_argument("--rebuild", action="store_true", help="re-export the bundle instead of using its cached archive (Docker layer caches remain enabled)")
     parser.add_argument("--asb", default=shutil.which("asb") or str(Path.home() / ".local/bin/asb"))
     parser.add_argument("--bundle", type=Path, help="deploy an already built bundle")
     parser.add_argument("--runtime-bundle", type=Path, help="compatible host bundle supplying ACP/tmux on a fresh guest")
@@ -298,13 +362,30 @@ def main():
     parser.add_argument("--runtime-release", metavar="TAG", help="seed ACP/tmux on a fresh guest from this official upstream Linux release, e.g. v0.15.3")
     parser.add_argument("--no-tunnel", action="store_true")
     args = parser.parse_args()
+    if args.sandbox_name and args.sandbox:
+        parser.error("Use either a sandbox name or --sandbox, not both")
+    args.sandbox = args.sandbox or args.sandbox_name
+    if (args.mode == "deploy" or (args.builder == "reuse" and not args.bundle)) and not args.sandbox:
+        parser.error("A sandbox name is required for deploy or --builder reuse")
+    if args.mode == "build" and args.bundle:
+        parser.error("--bundle is only valid for deploy")
+    if any((args.runtime_release, args.runtime_bundle, args.runtime_ref)) and args.builder != "reuse":
+        parser.error("Runtime reuse flags require --builder reuse; Docker builds the runtime from source")
+    if args.builder == "reuse" and sys.version_info < (3, 12):
+        parser.error("--builder reuse requires Python 3.12 or later")
+    if args.runtime_bundle and not args.runtime_ref:
+        parser.error("--runtime-bundle requires --runtime-ref")
+    if args.mode == "deploy" and not shutil.which(args.asb):
+        parser.error("ASB CLI not found; install/update agent-sandbox or pass --asb /path/to/asb")
     cache = Path(os.environ.get("AO_FORK_BUILD_DIR", Path.home() / ".ao/fork-builds"))
     cache.mkdir(parents=True, exist_ok=True, mode=0o700)
     if args.runtime_release and not args.bundle:
         if args.runtime_bundle:
             raise ValueError("Use either --runtime-release or --runtime-bundle")
         args.runtime_bundle, args.runtime_ref = release_runtime(args.runtime_release, cache), args.runtime_release
-    bundle = args.bundle.resolve() if args.bundle else build(args, args.asb, cache)
+    bundle = args.bundle.resolve() if args.bundle else (build_container(args, cache) if args.builder == "docker" else build_reusing_runtime(args, args.asb, cache))
+    if not bundle.is_file():
+        raise ValueError("Bundle does not exist: " + str(bundle))
     if args.mode == "build":
         print(bundle)
     else:

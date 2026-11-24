@@ -17,6 +17,8 @@ distinct from the full upstream desktop.
   intentional omissions, and exact test/platform gaps.
 - [Private daemon deployment](DAEMON.md): the authorized extension for building
   and deploying the fork daemon into ASB, followed by effort and thinking support.
+- [Docker bundle builds](CONTAINER-BUILD.md): complete daemon/ACP/tmux builds for
+  fresh hosts, using the root build/deploy scripts on Linux, macOS and Windows.
 - [Private daemon security profile](DAEMON-SECURITY.md): compile-time exclusions,
   remaining agent authority and upstream merge checks.
 - [OpenCode/DSH forks and interface switching](FORK-HANDOFF.md): native provider
