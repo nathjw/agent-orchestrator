@@ -520,6 +520,7 @@ try {
 	await expect.poll(() => projectConfig.orchestrator.agentConfig.permissions).toBe("bypass-permissions");
 
 	await expect(settingsDialog.getByText("Using project defaults", { exact: true })).toBeVisible();
+	await settingsDialog.getByText("Using project defaults", { exact: true }).scrollIntoViewIfNeeded();
 	await page.screenshot({ path: join(evidence, "general-agent-inherited.png") });
 	await settingsDialog.getByRole("button", { name: "Customize", exact: true }).click();
 	await settingsDialog.getByLabel("General agent 1 name", { exact: true }).fill("Project cross check");
@@ -919,7 +920,15 @@ try {
     });
     clipboardSaved=true;
     const pasteCount=()=>terminalInputs.join("").split("native-terminal-paste").length-1;
+    await app.evaluate(({BrowserWindow})=>{
+        const window=BrowserWindow.getAllWindows()[0];
+        window.show();window.focus();window.webContents.focus();
+    });
     await terminalInput.focus();
+    await expect.poll(()=>app.evaluate(({BrowserWindow})=>{
+        const window=BrowserWindow.getAllWindows()[0];
+        return window.isFocused() && window.webContents.isFocused();
+    })).toBe(true);
     await terminalInput.press(process.platform === "darwin" ? "Meta+V" : "Control+Shift+V");
     await expect.poll(pasteCount).toBe(1);
     const terminalScreen=page.locator(".xterm-screen").first();
