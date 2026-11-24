@@ -69,6 +69,7 @@ const {
 		isLoading: false,
 		unavailable: undefined as { message: string } | undefined,
 		error: undefined as string | undefined,
+		refreshError: undefined as string | undefined,
 		hasOlder: false,
 		isLoadingOlder: false,
 		loadOlder: vi.fn(),
@@ -303,6 +304,7 @@ beforeEach(() => {
 	conversationState.isLoading = false;
 	conversationState.unavailable = undefined;
 	conversationState.error = undefined;
+	conversationState.refreshError = undefined;
 	conversationState.hasOlder = false;
 	conversationState.isLoadingOlder = false;
 	conversationState.loadOlder = vi.fn();
@@ -1234,6 +1236,15 @@ describe("SessionChatSurface link routing", () => {
 
 
 describe("controller catalogs during an interface handoff", () => {
+ it.each([{arriving:true},{controllerTransitioning:true},{arriving:true,controllerTransitioning:true}])("keeps a cached refresh failure quiet during handoff %j and reports failures afterward", props=>{
+  const client=new QueryClient();
+  conversationState.refreshError="Could not load this remote conversation.";
+  const {rerender}=render(<Wrapper client={client}><SessionChatSurface session={session} hostId="remote-1" daemonReady {...props}/></Wrapper>);
+  expect(screen.queryByText("Could not load this remote conversation.")).not.toBeInTheDocument();
+  rerender(<Wrapper client={client}><SessionChatSurface session={session} hostId="remote-1" daemonReady/></Wrapper>);
+  expect(screen.getByText("Could not load this remote conversation.")).toHaveAttribute("role","alert");
+ });
+
 	it("hides a stale catalog error while a hibernated controller is offline", () => {
 		configState.error = "the agent controller for this session is not running";
 		conversationState.snapshot = { capabilities: ["config_options"], controller: { state: "hibernated" } };

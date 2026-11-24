@@ -548,7 +548,14 @@ export function conversationQueryOptions(sessionId: string, hostId?: string) {
 	return infiniteQueryOptions({
 		queryKey: conversationQueryKey(sessionId, hostId),
 		initialPageParam: undefined as number | undefined,
-		queryFn: ({ pageParam }) => fetchConversationPage(sessionId, hostId, pageParam),
+		queryFn: async ({ pageParam, client }) => {
+			const page = await fetchConversationPage(sessionId, hostId, pageParam);
+			// Handoff invalidation reads the live page through this query, rather
+			// than the event refresh helper. Its success clears an earlier refresh
+			// failure too; loading older history alone does not prove the tail healthy.
+			if (hostId && pageParam === undefined) client.setQueryData(remoteConversationRefreshErrorKey(sessionId, hostId), false);
+			return page;
+		},
 		getNextPageParam: (page) => (page.hasMoreBefore ? page.oldestSequence : undefined),
 		// A local chat changes only through events, which invalidate it even while
 		// it is closed, and a reconnect invalidates every chat. Opening an unchanged

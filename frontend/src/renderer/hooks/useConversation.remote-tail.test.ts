@@ -5,7 +5,7 @@ import type { ConversationItem, ConversationSnapshot, ConversationTurn } from ".
 const { getMock, baseUrlMock } = vi.hoisted(() => ({ getMock: vi.fn(), baseUrlMock: vi.fn() }));
 vi.mock("../lib/host-clients", () => ({ baseUrlForHost: baseUrlMock, clientForSessionHost: () => ({ GET: getMock }) }));
 
-import { conversationQueryKey, mergeRemoteConversationTail, refreshRemoteConversation, remoteConversationFloor } from "./useConversation";
+import { conversationQueryOptions, conversationQueryKey, mergeRemoteConversationTail, refreshRemoteConversation, remoteConversationFloor } from "./useConversation";
 
 const turn = (id: string, state: ConversationTurn["state"], extra: Partial<ConversationTurn> = {}): ConversationTurn =>
 	({ id, state, requestedAt: `2026-11-03T00:00:0${id.slice(-1)}Z`, ...extra });
@@ -104,6 +104,19 @@ describe("refreshRemoteConversation", () => {
 		client = new QueryClient();
 		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [prior, page([], [])], pageParams: [undefined, 1] });
 	});
+
+ it.each([{pageParam:undefined,cleared:true},{pageParam:1,cleared:false}])("clears stale refresh failures only for a successful live-page query %j",async ({pageParam,cleared})=>{
+  const fresh=new QueryClient();const errorKey=["remote-conversation-refresh-error","box","s1"];
+  fresh.setQueryData(errorKey,true);getMock.mockResolvedValue(wire({}));
+  await fresh.fetchInfiniteQuery({...conversationQueryOptions("s1","box"),initialPageParam:pageParam,retry:false});
+  expect(fresh.getQueryData(errorKey)).toBe(!cleared);
+ });
+ it("keeps a real refresh failure when the handoff's live read also fails",async()=>{
+  const fresh=new QueryClient();const errorKey=["remote-conversation-refresh-error","box","s1"];
+  fresh.setQueryData(errorKey,true);getMock.mockResolvedValue({error:{code:"INTERNAL",message:"Unavailable"}});
+  await expect(fresh.fetchInfiniteQuery({...conversationQueryOptions("s1","box"),retry:false})).rejects.toBeTruthy();
+  expect(fresh.getQueryData(errorKey)).toBe(true);
+ });
 
 	it("reports a failed read only from a host that answered", async () => {
 		const failed = () => client.getQueryData(["remote-conversation-refresh-error", "box", "s1"]);

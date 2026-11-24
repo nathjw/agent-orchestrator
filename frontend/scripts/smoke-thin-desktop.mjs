@@ -547,7 +547,7 @@ try {
 	const orchestratorRow = page.getByRole("complementary").getByRole("button", { name: "Orchestrator", exact: true });
 	await expect(orchestratorRow.locator("[data-orchestrator-icon] img")).toBeVisible();
 	const labelLeft = async (row,label) => row.evaluate((button,text)=>Array.from(button.querySelectorAll("span")).find(span=>span.textContent===text).getBoundingClientRect().left,label);
-	const taskLabelLeft = await labelLeft(page.getByRole("button",{name:"Smoke pinned",exact:true}),"Smoke pinned");
+	const taskLabelLeft = await labelLeft(page.getByRole("complementary").getByRole("button",{name:"Smoke pinned",exact:true}),"Smoke pinned");
 	assert.ok(Math.abs(await labelLeft(artifactRow,"Artifacts")-taskLabelLeft)<1);
 	assert.ok(Math.abs(await labelLeft(orchestratorRow,"Orchestrator")-taskLabelLeft)<1);
 	await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke ready", exact: true })).toBeVisible();
