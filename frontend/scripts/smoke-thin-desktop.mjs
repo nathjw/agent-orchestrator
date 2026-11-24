@@ -1015,7 +1015,9 @@ try {
  await openArtifactMenu();
  await page.getByRole("menuitem",{name:"Edit file",exact:true}).click();
  const artifactEditor = page.locator(".cm-content[contenteditable=true]").last();
- await artifactEditor.fill("# Edited synthesis\n\nVerified authenticated remote save.");
+ await artifactEditor.click();
+ await artifactEditor.press("ControlOrMeta+a");
+ await page.keyboard.insertText("# Edited synthesis\n\nVerified authenticated remote save.");
  await page.getByRole("button",{name:"Save",exact:true}).click();
  await expect.poll(()=>artifactWrites.length).toBe(1);
  await expect(page.getByRole("heading",{name:"Edited synthesis",exact:true})).toBeVisible();

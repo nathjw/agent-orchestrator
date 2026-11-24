@@ -6728,7 +6728,7 @@ describe("SessionInspector branch summary", () => {
     expect(screen.getByText("not pushed")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "More git actions" })).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: "Push" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Push" }));
 
     await waitFor(() => expect(sendCalls()).toHaveLength(1));
     expect(sendCalls()[0][1].body.message).toBe("Push this branch.");
@@ -6976,7 +6976,7 @@ describe("SessionInspector branch summary", () => {
     mockGitState({ committed: [changedFile("src/a.ts", 5, 0)], prs: [prSummary(7, "open")] });
     renderWithQuery(<SessionInspector session={session([pr(7, "open")], { branchState: pushed(3) })} />);
     const card = within(await screen.findByTestId("pr-card"));
-    expect(await card.findByRole("button", { name: "Squash and merge: PR #7" })).toBeEnabled();
+    await waitFor(() => expect(card.getByRole("button", { name: "Squash and merge: PR #7" })).toBeEnabled());
     expect(card.getAllByTestId("pr-action-button")).toHaveLength(1);
     expect(screen.getByText("3 commits")).toBeInTheDocument();
     expect(screen.getByText("pushed")).toBeInTheDocument();
@@ -7256,7 +7256,7 @@ describe("SessionInspector branch summary", () => {
     );
 
     expect(await screen.findByText("1 not pushed")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Push to #7" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Push to #7" }));
     expect(await screen.findByRole("button", { name: "Pushing…" })).toBeDisabled();
 
     rerender(

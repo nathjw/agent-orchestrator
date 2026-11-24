@@ -546,8 +546,8 @@ describe("a Cloud session that started in the terminal", () => {
 			expect(status.style.left).toBe("");
 			act(() => publishHarnessUpdateNoticeRect({ left: 1004, top: 72, right: 1304, bottom: 140 }));
 			// The pane reaches 1316px; the notice starts at 1004px, 12px of gap kept.
-			// The browser normalizes the calc(); both still subtract the 324px.
-			expect(status.style.left).toMatch(/^calc\(.*100% - 324px.*\)$/);
+			// CSSOM folds (100% - 324px) / 2 to an equivalent percentage/length.
+			expect(status.style.left).toBe("calc(50% - 162px)");
 			expect(status.style.maxWidth).toMatch(/^calc\(.*324px.*1\.5rem.*\)$/);
 			act(() => publishHarnessUpdateNoticeRect(null));
 			expect(status.style.left).toBe("");

@@ -156,11 +156,11 @@ describe("startup harness update notice", () => {
 		try {
 			mountNotice();
 			const notice = await screen.findByRole("region", { name: "Agent updates available" });
-			await waitFor(() => expect(notice.style.translate).toBe("0 0px"));
+			await waitFor(() => expect(notice).toHaveStyle({ translate: "0 0px" }));
 			await act(async () => { panel.append(bar); });
-			await waitFor(() => expect(notice.style.translate).toBe("0 38px"));
+			await waitFor(() => expect(notice).toHaveStyle({ translate: "0 38px" }));
 			await act(async () => { bar.remove(); });
-			await waitFor(() => expect(notice.style.translate).toBe("0 0px"));
+			await waitFor(() => expect(notice).toHaveStyle({ translate: "0 0px" }));
 		} finally {
 			panel.remove();
 		}

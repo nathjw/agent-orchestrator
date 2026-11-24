@@ -360,7 +360,7 @@ describe("NotificationCenter", () => {
 		await clickOpen();
 
 		expect(screen.queryByText(/last 7 days/i)).not.toBeInTheDocument();
-		fireEvent.pointerDown(document.body);
+		await userEvent.click(document.body);
 		await waitFor(() => expect(screen.queryByRole("dialog", { name: "Notifications" })).not.toBeInTheDocument());
 	});
 

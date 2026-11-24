@@ -101,7 +101,7 @@ describe("combined mobile wake with the shared hook", () => {
 		expect(toggle).not.toBeChecked();
 		fireEvent.click(coffee());
 		await waitFor(() => expect(toggle).toBeEnabled());
-		expect(toggle).toBeChecked();
+		await waitFor(() => expect(toggle).toBeChecked());
 		expect(coffee()).toHaveAttribute("aria-pressed", "true");
 		expect(test.post).toHaveBeenCalledWith("/api/v1/mobile/keep-awake", { body: { enabled: true, lidClosed: true } });
 		expect(mobile.keepAwake).toMatchObject({ enabled: true, active: true, lidClosed: true });

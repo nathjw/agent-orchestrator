@@ -229,6 +229,8 @@ describe("annotation adjustment preload", () => {
 		button.textContent = "Continue";
 		document.body.appendChild(button);
 		stubPanelContentHeight(300);
+		// JSDOM now applies the shadow-root CSS, including the 8px divider gap.
+		const panelHeight = 308;
 
 		const root = openAdjust(button);
 		const form = root.querySelector<HTMLFormElement>(".composer")!;
@@ -236,12 +238,12 @@ describe("annotation adjustment preload", () => {
 		const [from, to] = motionMocks.animate.mock.calls.at(-1) as unknown as [number, number];
 
 		expect(from).toBe(0);
-		expect(to).toBe(300);
+		expect(to).toBe(panelHeight);
 		expect(form.classList.contains("composer--above")).toBe(true);
 		// jsdom reports zero-sized boxes, so the card is the panel's height alone and
 		// its bottom lands one gap above the element's top edge (640 - 10).
-		expect(Number.parseFloat(form.style.top) + 300).toBeCloseTo(630, 1);
-		expect(panel.style.height).toBe("300px");
+		expect(Number.parseFloat(form.style.top) + panelHeight).toBeCloseTo(630, 1);
+		expect(panel.style.height).toBe(`${panelHeight}px`);
 
 		// Replaying the collapse keeps the card on that edge: the top only travels
 		// between the two ends, never jumping to the other side of the element.
@@ -251,20 +253,20 @@ describe("annotation adjustment preload", () => {
 			number,
 			{ onUpdate?: (height: number) => void },
 		];
-		expect(closeFrom).toBe(300);
+		expect(closeFrom).toBe(panelHeight);
 		expect(closeTo).toBe(0);
 		const topAt = (height: number): number => {
 			closeOptions.onUpdate?.(height);
 			return Number.parseFloat(form.style.top);
 		};
-		const start = topAt(300);
+		const start = topAt(panelHeight);
 		const end = topAt(0);
 		// Collapsing returns the composer below the element (bottom + gap)...
 		expect(end).toBeCloseTo(686, 1);
 		expect(start).not.toBeCloseTo(end, 1);
 		// ...and travels there in step with the panel rather than re-deriving the
 		// card's edge from each intermediate height.
-		expect(topAt(150)).toBeCloseTo((start + end) / 2, 0);
+		expect(topAt(panelHeight / 2)).toBeCloseTo((start + end) / 2, 0);
 		await vi.waitFor(() => expect(root.querySelector(".composer--comment")).not.toBeNull());
 	});
 
