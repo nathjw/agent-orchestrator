@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
+import { createSocket } from "node:dgram";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { resolve, join, dirname } from "node:path";
@@ -58,6 +59,10 @@ const sentinel = createServer((_req, res) => {
 	res.end("unexpected");
 });
 await new Promise((r) => sentinel.listen(0, "127.0.0.1", r));
+const rtcSentinel = createSocket("udp4");
+let rtcPackets = 0;
+rtcSentinel.on("message", () => rtcPackets++);
+await new Promise((resolve) => rtcSentinel.bind(0, "127.0.0.1", resolve));
 let generalAgents = [{ name: "Cross check", harness: "codex", agentConfig: { model: "fixture-model", effort: "low", permissions: "auto" } }];
 let defaultInterface = "chat";
 let projectArchived = false;
@@ -873,8 +878,12 @@ try {
  assert.match(new URL(renderFrame.url()).hostname,/^ao-render-[0-9a-f]{32}\.localhost$/);
  const isolation=await renderFrame.evaluate(()=>{let parentReadable=false;try{parentReadable=Boolean(parent.document);}catch{}return {bridge:typeof window.ao,parentReadable,scriptRan:document.body.dataset.scriptRan,origin:window.origin};});
  assert.deepEqual(isolation,{bridge:"undefined",parentReadable:false,scriptRan:"yes",origin:"null"});
- const rtcBlocked=await renderFrame.evaluate(()=>{try{const peer=new RTCPeerConnection();peer.close();return false;}catch(error){return error.name==="SecurityError";}});
- assert.equal(rtcBlocked,true,"Opaque render frames must not create WebRTC connections");
+ await renderFrame.evaluate(async port=>{
+  const peer=new RTCPeerConnection({iceServers:[{urls:`stun:127.0.0.1:${port}`}]});
+  try {peer.createDataChannel("network-probe");await peer.setLocalDescription(await peer.createOffer());await new Promise(resolve=>setTimeout(resolve,2000));}
+  finally {peer.close();}
+ },rtcSentinel.address().port);
+ assert.equal(rtcPackets,0,"Render documents must not send WebRTC packets");
  const frameNetworkBlocked=await renderFrame.evaluate(async url=>{try{await fetch(url);return false;}catch{return true;}},`http://127.0.0.1:${sentinel.address().port}/render-probe`);
  assert.equal(frameNetworkBlocked,true);assert.equal(sentinelHits,0);
  await page.screenshot({path:join(evidence,"remote-render.png")});
@@ -1234,4 +1243,5 @@ try {
 	sentinel.closeAllConnections();
 	await new Promise((r) => server.close(r));
 	await new Promise((r) => sentinel.close(r));
+	rtcSentinel.close();
 }

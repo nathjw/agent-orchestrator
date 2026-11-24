@@ -100,6 +100,8 @@ it("starts a sandboxed remote shell with a closed IPC, permission and network su
 		"thin:externalUrl",
 	]);
 	const sender = { sender: mocks.webContents, senderFrame: mocks.frame };
+	expect(() => mocks.handlers.get("thin:render")!(sender, "host", "session", { renderId: "page" }))
+		.toThrow("Update the thin desktop"); // Node fixture has no supported Chromium engine.
 	expect(() =>
 		mocks.handlers.get("thin:version")!({ ...sender, senderFrame: { url: "https://untrusted.invalid" } }),
 	).toThrow("Untrusted IPC");

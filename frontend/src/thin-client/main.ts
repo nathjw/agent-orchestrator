@@ -147,7 +147,11 @@ void app.whenReady().then(async () => {
 			throw error;
 		}
 	});
-	handle("thin:render", (hostId,sessionId,resource) => registry.renderUrl(textArgument(hostId),textArgument(sessionId),resource));
+	handle("thin:render", (hostId,sessionId,resource) => {
+		// Older engines ignore Connection-Allowlist, leaving WebRTC outside CSP.
+		if (Number(process.versions.chrome?.split(".")[0] ?? 0) < 152) throw new Error("Update the thin desktop to view rendered pages safely.");
+		return registry.renderUrl(textArgument(hostId),textArgument(sessionId),resource);
+	});
 	handle("thin:preview", (hostId, sessionId, url) =>
 		thinArtifactUrl(registry.apiBase(textArgument(hostId)), textArgument(sessionId), textArgument(url)),
 	);

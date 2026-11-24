@@ -10,16 +10,17 @@ export const useThinkingDisplay = create<{
 	setKeepCollapsed: (scope, value) => set((state) => ({ collapsed: { ...state.collapsed, [scope]: value } })),
 }));
 
-export function useKeepThinkingCollapsed() {
+export function useKeepThinkingCollapsed(explicitSource?: { sessionId?: string; baseUrl?: string }) {
 	const source = useChatRenderSource();
-	const scope = JSON.stringify([source?.baseUrl ?? "", source?.sessionId ?? "new"]);
+	const selected = explicitSource ?? source;
+	const scope = JSON.stringify([selected?.baseUrl ?? "", selected?.sessionId ?? "new"]);
 	const keepCollapsed = useThinkingDisplay((state) => Boolean(state.collapsed[scope]));
 	const update = useThinkingDisplay((state) => state.setKeepCollapsed);
 	return [keepCollapsed, (value: boolean) => update(scope, value)] as const;
 }
 
-export function ThinkingDisplayToggle() {
-	const [keepCollapsed, setKeepCollapsed] = useKeepThinkingCollapsed();
+export function ThinkingDisplayToggle({ sessionId, baseUrl }: { sessionId?: string; baseUrl?: string }) {
+	const [keepCollapsed, setKeepCollapsed] = useKeepThinkingCollapsed({ sessionId, baseUrl });
 	return (
 		<label
 			className="mx-2 inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-caption text-muted-foreground"

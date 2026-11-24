@@ -2003,6 +2003,8 @@ describe("render-only origins", () => {
   expect(doc.headers["content-security-policy"]).toContain("connect-src 'none'");
   expect(doc.headers["content-security-policy"]).toContain("sandbox allow-scripts;");
   expect(doc.headers["content-security-policy"]).toContain("worker-src 'none'");
+  expect(doc.headers["connection-allowlist"]).toBe("()");
+  expect(doc.headers["x-dns-prefetch-control"]).toBe("off");
   expect(doc.headers["set-cookie"]).toBeUndefined();
   expect(seen).toHaveLength(1);expect(seen[0]).toMatchObject({url:"/api/v1/sessions/session-1/renders/r1",auth:"Bearer pw"});
   for(const [method,path] of [["POST","/"],["GET","/api/v1/sessions"],["GET",new URL(proxy.base).pathname+"/api/v1/sessions"],["GET","/?other=1"]])expect((await request(path,method)).status).toBe(404);

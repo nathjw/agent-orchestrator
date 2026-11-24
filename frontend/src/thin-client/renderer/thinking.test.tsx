@@ -5,6 +5,7 @@ import { ChatWorkspace } from "../../renderer/components/chat/ChatWorkspace";
 import { chatFixture } from "../../renderer/lib/chat-fixture";
 import { renderChat } from "../../renderer/test/render-chat";
 import type { ConversationSnapshot } from "../../renderer/types/conversation";
+import { useThinkingDisplay } from "./thinking-display";
 
 function snapshot(status: "running" | "completed", text = "Local model thinking text"): ConversationSnapshot {
 	return {
@@ -27,7 +28,10 @@ function snapshot(status: "running" | "completed", text = "Local model thinking 
 	};
 }
 
-beforeEach(() => vi.stubEnv("VITE_AO_THIN_CLIENT", "1"));
+beforeEach(() => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	useThinkingDisplay.setState({ collapsed: {} });
+});
 afterEach(() => {
 	cleanup();
 	vi.unstubAllEnvs();
@@ -46,6 +50,17 @@ it("lets the reader expand and collapse completed model thinking in the conversa
 it("opens streaming thought text and keeps it separate from the assistant's answer", async () => {
 	renderChat(<ChatWorkspace snapshot={snapshot("running")} />);
 	expect(await screen.findByLabelText("still thinking")).toBeVisible();
+	expect(screen.getByText("Local model thinking text")).toBeVisible();
+});
+
+it("shares the composer's collapse choice with this remote chat's streamed thoughts", async () => {
+	renderChat(<ChatWorkspace snapshot={snapshot("running")} assetBaseUrl="http://fixture.localhost:1234/capability" />);
+	expect(await screen.findByText("Local model thinking text")).toBeVisible();
+	const toggle = screen.getByRole("checkbox", { name: "Keep thinking collapsed" });
+	expect(toggle).not.toBeChecked();
+	await userEvent.click(toggle);
+	expect(screen.getByText("Local model thinking text")).not.toBeVisible();
+	await userEvent.click(toggle);
 	expect(screen.getByText("Local model thinking text")).toBeVisible();
 });
 

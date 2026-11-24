@@ -2596,7 +2596,7 @@ export const ChatComposer = memo(function ChatComposer({
 
 				<div className="flex h-7 items-center gap-1.5">
 					<div role="group" aria-label="Message tools" className="flex min-w-0 flex-1 items-center gap-0.5">
- {import.meta.env.VITE_AO_THIN_CLIENT === "1" && <ThinkingDisplayToggle />}
+ {import.meta.env.VITE_AO_THIN_CLIENT === "1" && <ThinkingDisplayToggle sessionId={assetSessionId} baseUrl={assetBaseUrl} />}
 						{canAttach ? (
 							<>
 								<input

@@ -586,6 +586,9 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		}
 		if (kind === "render") {
 			headers["content-security-policy"] = REMOTE_RENDER_CSP;
+			// CSP connect-src does not govern WebRTC or speculative connections.
+			headers["connection-allowlist"] = "()";
+			headers["x-dns-prefetch-control"] = "off";
 			headers["referrer-policy"] = "no-referrer";
 			headers["cache-control"] = "no-store";
 			headers["content-type"] = "text/html; charset=utf-8";

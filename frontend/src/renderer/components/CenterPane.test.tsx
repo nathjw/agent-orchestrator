@@ -896,10 +896,10 @@ describe("CenterPane tab context menu", () => {
 	});
 
 	it("replaces the lead harness icon with a spinner while working", () => {
-		const { unmount } = renderCenterPane({ session: { ...worker, activity: { state: "active" } } });
+		const { unmount } = renderCenterPane({ session: { ...worker, activity: { state: "active", lastActivityAt: "2026-11-24T00:00:00Z" } } });
 		expect(screen.getByLabelText("Agent working")).toBeInTheDocument();
 		unmount();
-		renderCenterPane({ session: { ...worker, activity: { state: "idle" } } });
+		renderCenterPane({ session: { ...worker, activity: { state: "idle", lastActivityAt: "2026-11-24T00:00:00Z" } } });
 		expect(screen.queryByLabelText("Agent working")).not.toBeInTheDocument();
 	});
 
