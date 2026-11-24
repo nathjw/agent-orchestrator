@@ -1074,11 +1074,13 @@ try {
     });
     clipboardSaved=true;
     const pasteCount=()=>terminalInputs.join("").split("native-terminal-paste").length-1;
+    await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setAlwaysOnTop(true));
     await expect.poll(()=>app.evaluate(({BrowserWindow})=>{
         const window=BrowserWindow.getAllWindows()[0];
         window.show();window.moveTop();window.focus();window.webContents.focus();
-        return window.isFocused() && window.webContents.isFocused();
-    }),{timeout:15000}).toBe(true);
+        return {window:window.isFocused(),contents:window.webContents.isFocused()};
+    }),{timeout:15000}).toEqual({window:true,contents:true});
+    await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setAlwaysOnTop(false));
     await terminalInput.focus();
     await terminalInput.press(process.platform === "darwin" ? "Meta+V" : "Control+Shift+V");
     await expect.poll(pasteCount).toBe(1);
