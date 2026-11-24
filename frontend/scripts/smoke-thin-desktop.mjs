@@ -890,7 +890,7 @@ try {
  showRenderFixture=false;showLibraryFixture=true;await page.reload();
  await page.getByRole("button",{name:"Artifacts in Smoke project on ASB smoke",exact:true}).click();
  await expect(page).toHaveURL(/project\/smoke-project\/artifacts$/);
- await expect(page.getByRole("heading",{name:"Archived research agent",exact:true})).toBeVisible();
+ await expect(page.getByRole("heading",{name:"Archived research agent Archived",exact:true})).toBeVisible();
  const artifactReadsStart=requests.length;
  await page.getByRole("button",{name:"archived-report.md",exact:true}).click();
  await expect(page.getByRole("heading",{name:"Archived research output",exact:true})).toBeVisible();
