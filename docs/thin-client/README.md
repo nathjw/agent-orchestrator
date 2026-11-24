@@ -27,6 +27,8 @@ distinct from the full upstream desktop.
   notification choices, correlated work outcomes and durable queued wakeups.
 - [Reports and remote artifacts](REPORTS-AND-ARTIFACTS.md): TLDR workflow diagnosis,
   prompt/final-result delivery, artifact actions and upstream merge seams.
+- [Artifact discovery and Chat controls](ARTIFACTS-AND-CHAT-POLISH.md): grouped artifact libraries,
+  session-owned DSH writes, thinking controls, stop-first handoff and isolated remote renders.
 - [General agent presets](GENERAL-AGENTS.md): named global defaults, project
   overrides and CLI discovery/spawning.
 - [Claude Chat session cost](SESSION-COST.md): existing status-line pricing,

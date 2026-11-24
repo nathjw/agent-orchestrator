@@ -1,7 +1,18 @@
-# Current work: artifact discovery and Chat controls
+# Completed work: artifact discovery and Chat controls
 
 Goal accepted 2026-11-24. Plan and checklist:
 [ARTIFACTS-AND-CHAT-POLISH.md](ARTIFACTS-AND-CHAT-POLISH.md).
+
+Shipped: daemon `dccea5ca65` / `4df158fc27`; controls/defaults `483536388a`,
+`4173271b58`, `63af33df39`; libraries `5daeadb325` / `12cf3d00c6`;
+render isolation `adaf4af8da` / `63af33df39`. Changes are pushed, the checkout
+package rebuilt/audited and matched to the isolated lab, and the private ASB
+daemon safely deployed/verified with existing data intact. 350 affected frontend
+tests, typecheck, complete affected Go suites, private/race checks, pinned lint
+and real local-model ASB flows pass. Native checks pass all new flows but the
+complete smoke stops at an OS window-focus requirement for existing Terminal
+paste; the product guard is unchanged. Exact evidence and gaps are in the plan.
+Close/reopen the desktop to load its rebuilt package.
 
 ---
 

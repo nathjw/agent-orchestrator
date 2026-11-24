@@ -12,7 +12,7 @@ plan and apply to every future upstream merge.
 - Local daemon/agent/shell/PTY startup, local Git operations, harness installers,
   local repository discovery/import, and global CLI linking.
 - Local editor launching, arbitrary OS URL protocols, browser automation/CDP,
-  webviews, embedded active browser previews, implicit downloads, and unsolicited
+  webviews, general embedded browsing, implicit downloads, and unsolicited
   permission requests (camera, microphone, location, notifications, etc.).
 - Reading the desktop clipboard through the preload bridge. Ordinary explicit
   paste uses Electron's native Edit menu/keyboard handling.
@@ -49,9 +49,10 @@ The renderer runs sandboxed with context isolation, no Node integration, no
 webviews, restricted navigation, denied permissions and downloads. The sole UI
 permission exception is user-initiated fullscreen in the trusted main app frame;
 automatic fullscreen, subframes, foreign origins and other permissions stay denied.
-CSP denies
-frames and objects. An Electron session request filter permits app assets and
-currently connected token-bearing loopback proxies; it denies Cloud, telemetry,
+CSP denies objects and permits frames only on local preview origins. The main
+request filter further limits subframes to exact render documents issued by a
+connected host (see the narrow rendering exception below). It permits app assets
+and currently connected token-bearing loopback proxies; it denies Cloud, telemetry,
 external images/tracking, and unrelated localhost services. User-initiated web
 links use one HTTP(S)-only external-link operation; custom OS protocols and
 embedded credentials are rejected. External web pages open in the user's
@@ -148,3 +149,36 @@ Relative Markdown assets retain the same host/session capability and source
 query. Existing remote file reads, copy, editing, versions/restoring and deletion
 use the authenticated daemon; HTML is source only. This adds no desktop
 filesystem, execution, browser, Cloud sharing or download capability.
+
+
+## Isolated remote render documents
+
+The owner explicitly requested remote `ao render` viewing. This exception does
+not restore browser automation, arbitrary browsing or upstream browser IPC.
+`thin:render` accepts a connected host, session and render ID or confined HTML
+artifact path, only from the trusted main frame. The existing authenticated
+proxy allocates a random `ao-render-<128-bit>.localhost` origin serving exactly
+one GET/HEAD document at `/`; other paths, methods, queries and WebSocket
+upgrades are rejected. Its URL contains no API capability. Disconnecting the
+host retires the proxy and its render origins.
+
+The iframe has `sandbox="allow-scripts"` without same-origin, forms, popups,
+parent navigation or downloads. It has no preload, Node, Electron bridge or
+parent DOM access. A response CSP independently enforces that sandbox and allows
+only inline scripts/styles and data/blob images. `Connection-Allowlist: ()` closes non-Fetch channels (including WebRTC and
+speculative connections); DNS prefetch is additionally disabled. Render IPC fails
+closed on engines older than Chromium 152. Connections, frames, workers,
+objects, base changes and form submission are denied. Cookies are stripped and
+referrers disabled. The desktop request filter rejects navigation away from the
+issued document and external resource requests. Ordinary artifact-file viewing
+still presents HTML source; only an explicit render reference runs a document.
+Pages must be self-contained. No API credentials, local filesystem operations,
+remote execution capability or additional listening port are exposed to them.
+
+When merging, retain the exact resource validation in `main/render-resource.ts`,
+render-host routing ahead of API fallback in `main/remote-proxy.ts`, trusted-frame
+IPC and exact subframe request check in `thin-client/main.ts`, and the opaque
+sandbox in `RemoteRenderFrame.tsx`. Test hostile inline scripts in the native
+Electron build as well as transport routing and artifact audits.
+
+Engine rationale: [Chromium connection allowlists](https://developer.chrome.com/docs/modern-web-guidance/guides/security/restrict-outbound-connections). Native verification uses an owned UDP STUN sentinel; constructors and local ICE candidates can still exist without network traffic.

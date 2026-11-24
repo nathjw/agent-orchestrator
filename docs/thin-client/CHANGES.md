@@ -1125,3 +1125,24 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   edit, versions/restore and delete. See [REPORTS-AND-ARTIFACTS.md](REPORTS-AND-ARTIFACTS.md)
   for exact evidence, commands/merge seams, the 24 ms real report delivery check,
   deployed bundle identity, backup and validation limits.
+
+## Artifact discovery, Chat controls and safe remote renders (2026-11-24)
+
+- Plan `992cb6b250`; daemon `dccea5ca65`, `4df158fc27`; UI `483536388a`,
+  `5daeadb325`, `4173271b58`, `12cf3d00c6`; isolated render `adaf4af8da`,
+  `63af33df39`. Exact merge seams, observed failures/fixes, verification and
+  deployment identities: [ARTIFACTS-AND-CHAT-POLISH.md](ARTIFACTS-AND-CHAT-POLISH.md).
+- Add project and standalone artifact libraries, preserving archived ownership
+  and existing remote actions. DSH receives an owned artifact write root and
+  direct recipe; saved Chat Bypass now matches its Terminal approval behavior.
+- Stop the owned Terminal CLI before native stability probes in private handoff;
+  preserve rollback and identity fences. Show lead activity in ordinary/split
+  tabs. The optional thinking checkbox shares explicit host/session scope and
+  keeps the existing streaming expansion default. General validation stays next
+  to its field; the displayed catalog default saves without reselection.
+- The owner's remote `ao render` request authorizes a narrow, interactive
+  render-document exception. Keep opaque render-only origins, no API capability
+  in URLs, response CSP and empty Connection-Allowlist, exact subframe requests,
+  trusted-frame IPC, and Chromium minimum enforcement. No general browser or
+  local execution capability is restored. Preserve upstream source and behavior
+  outside the private branches.

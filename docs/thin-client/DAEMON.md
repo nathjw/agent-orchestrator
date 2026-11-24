@@ -679,3 +679,17 @@ record IDs, project settings, presets and the original user artifact were
 verified. See [REPORTS-AND-ARTIFACTS.md](REPORTS-AND-ARTIFACTS.md) for evidence,
 merge points, backup location and validation limits. There is no new migration
 or ACP/tmux runtime input change.
+
+### Artifact writes and stop-first Chat handoff, 2026-11-24
+
+The live `agent-sandbox` daemon now uses source
+`4df158fc2725be76110f0e8e866c4448f4be6273` with profile `ao_local`.
+Bundle SHA-256 `e304467d2ce54844a6dc8aa79b7bc7e59c5be68b305a5d387795e6d0f991e3fa`;
+executable SHA-256 `b31902a1cac53b3ad9b000b5b92e78fb269b5924704c05996e7eeee1c259774b`.
+A fresh idle check and consistent backup preceded deployment. Readiness,
+executable hash, SQLite integrity, baseline IDs, settings/tuning/config, identity,
+every retained artifact hash and the existing desktop SSH forward pass.
+The isolated test daemon was stopped after owned fixtures were terminated.
+[ARTIFACTS-AND-CHAT-POLISH.md](ARTIFACTS-AND-CHAT-POLISH.md) records real DSH
+Auto/Bypass artifact writes, DSH/OpenCode handoffs and `ao render` verification,
+backup location, merge seams and exact limits.

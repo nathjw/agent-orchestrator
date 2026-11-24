@@ -31,11 +31,162 @@ its additive entry points and documented daemon/API ownership.
 
 ## Delivery checklist
 
-- [ ] Artifact write permissions and concise standalone/project instructions.
-- [ ] Project and standalone artifact navigation, grouping and retained history.
-- [ ] Thinking checkbox and active lead tab indicator.
-- [ ] Stop Terminal before Chat handoff and test rollback/identity safety.
-- [ ] General agent default-model saving and clean validation.
-- [ ] Safe remote `ao render` display and instructions.
-- [ ] Relevant tests, isolated native desktop and safe local-model ASB checks.
-- [ ] Record implementing commits/merge seams, push, rebuild and safe deployment.
+- [x] Artifact write permissions and concise standalone/project instructions.
+- [x] Project and standalone artifact navigation, grouping and retained history.
+- [x] Thinking checkbox and active lead tab indicator.
+- [x] Stop Terminal before Chat handoff and test rollback/identity safety.
+- [x] General agent default-model saving and clean validation.
+- [x] Safe remote `ao render` display and instructions.
+- [x] Relevant tests, isolated native desktop and safe local-model ASB checks.
+- [x] Record implementing commits/merge seams, push, rebuild and safe deployment.
+
+## Implementation and upstream merge map
+
+- `dccea5ca65`, `4df158fc27`: DSH launch-scoped artifact write root, explicit
+  standalone recipe, Chat Bypass approval parity, and private stop-first
+  Terminal-to-Chat handoff. Preserve ordinary upstream handoff ordering.
+- `483536388a`, `4173271b58`, `63af33df39`: concrete General-agent catalog defaults,
+  row-local validation, the thinking checkbox and lead spinners in ordinary and
+  split tabs. The composer is outside the transcript's image-source provider:
+  pass its explicit host/session scope to the thinking preference hook.
+- `5daeadb325`, `12cf3d00c6`: artifact library, thin routes and sidebar links.
+  Use the daemon's **limit 200 and nextCursor**, not offsets. Include terminated
+  records and fetch retained task agents, deduplicating by session ID. Viewing
+  retained output must never resume an agent. Reuse `SessionArtifactsView` and
+  existing authenticated artifact actions rather than a new file API.
+- `adaf4af8da`, `63af33df39`: isolated render origins on the existing proxy,
+  exact resource validation, main-frame-only `thin:render` and opaque frames.
+  CSP alone does not block WebRTC: retain the empty `Connection-Allowlist`
+  response header, DNS-prefetch restriction and Chromium 152 minimum guard.
+  Preserve render-host rejection ahead of API fallback and WebSocket routing.
+- Native fixture refinements: `fdd7695989`, `af515e7988`, `8c7a823de5`,
+  `12cf3d00c6`. Preserve clipboard contents by constructing writable ClipboardItems;
+  skip empty MIME entries. Menu assertions must account for retained parent
+  menus and accessible names containing visible archive badges.
+
+There are no new HTTP routes, DTOs, generated API changes or SQLite migrations.
+All new desktop authority is the narrow render-document exception described in
+[SECURITY.md](SECURITY.md). No browser panel/automation, local execution, Cloud,
+telemetry or updater was restored.
+
+## Artifact writes and instructions
+
+The installed DSH schema exposes `sandbox-policy.additionalWritableRoots`.
+The private adapter adds exactly `<AO_DATA_DIR>/artifacts/<session-id>` through
+an owner-only launch overlay, with validated session IDs and a symlink check.
+It does not edit the persisted DSH profile or request full filesystem access.
+The read-only reviewer Chat path does not receive this write scope.
+
+The observed failure had two causes: the separate artifact root was outside
+DSH's workspace, and Chat did not accept native one-shot requests for saved
+Bypass permissions. Auto can also initially use a read-only tool mode. The
+standing recipe now specifies the exact path, DSH workspace-write parameters,
+one `ao artifact add`, and `__standalone__` links. Auto and Bypass accept the
+scoped operation without user approval. Other approval modes retain their
+normal consent semantics; the artifact scope does not authorize unrelated paths.
+Existing native histories and prompts remain intact.
+
+`ao render /tmp/page.html --title 'Preview'` requires an active agent turn.
+`--artifact` retains a copy; register its returned path once. Pages must be
+self-contained (inline scripts/styles, data images). The normal artifact file
+viewer continues to show HTML source; an explicit render event/reference uses
+an isolated interactive frame. No external navigation or resources are granted.
+
+## User behavior
+
+- **Artifacts** beneath a project's Orchestrator lists that project's output,
+  grouped by task/session and additional agent. **Artifacts** beneath a host's
+  Sessions lists standalone output. Search includes filenames and owner names;
+  retained archived output remains discoverable.
+- **Keep thinking collapsed** in the composer is off initially. Turning it on
+  keeps streaming thought blocks closed; manual expansion remains available.
+  It changes display only, not model effort or generated tokens. The choice is
+  scoped to this host/session for the current desktop run.
+- A working lead replaces its harness icon with the same spinner used elsewhere.
+- General-agent name errors appear beside the name and model/effort errors stay
+  with their picker. The untouched catalog default is saved as its real model ID.
+- Private Terminal-to-Chat fences input and conclusively stops the owned CLI
+  before checking native history stability. Existing durable phases, controller
+  generation/identity checks, capability checks and rollback remain enforced.
+
+## Verification and deployment
+
+Real local DeepSeek ASB checks used the isolated daemon on port 3003 and scratch
+AO data, retaining the production profile's configured provider and DSH_HOME.
+DSH standalone Auto (`standalone-2`) and Bypass (`standalone-3`) both wrote and
+registered Markdown directly without user approval and produced standalone links.
+The first attempt on the earlier build exposed Auto's read-only default; it was
+terminated and the exact workspace-write recipe and Bypass policy were fixed.
+
+With completed turns and the Terminal CLIs still open, DSH
+`task-agent-validation-32` and OpenCode `task-agent-validation-33` switched to
+Chat, retained their native assistant history and answered a new Chat prompt.
+Transition plus follow-up answer took 11.053s and 4.408s respectively. No manual
+CLI exit was used. `standalone-5` executed a real `ao render` within its turn,
+served its page and registered the retained HTML. A preliminary test outside a
+turn correctly received `RENDER_NO_ACTIVE_TURN`; the real-turn rerun passed.
+Owned fixtures were stopped; their history/artifacts were retained. No paid
+Claude/Codex model was called. The user's Session Artifact was read only.
+
+Full affected ordinary Go suites (DSH agent, DSH Chat, session manager) pass,
+including the final Bypass change. Focused `ao_local` tests and private race
+checks cover owned-root validation, read-only review exclusion, stop-before-native
+probe ordering, identity safety and target failure rollback. Pinned golangci-lint
+v2.14.0 reports zero issues. Frontend typecheck and 350 affected frontend tests
+pass in the final 31-file selection, including cursor pagination. The initial restricted frontend run
+could not bind HTTP fixtures; it was stopped and rerun with local listener access.
+
+A separate sandboxed Electron control test observed four STUN packets without
+a connection policy and zero with the render-only `Connection-Allowlist`.
+Constructors/local ICE candidates can still exist; packet blocking is what the
+native regression tests. CSP blocks HTTP fetches, and frames have no API token,
+preload, parent DOM or same-origin authority. The maintained native smoke also
+checks artifact libraries/actions, retained archived agents, thinking controls,
+lead spinners and all previously covered thin-client flows.
+
+Production deploy: source `4df158fc2725be76110f0e8e866c4448f4be6273`, `ao_local`.
+Bundle SHA-256 `e304467d2ce54844a6dc8aa79b7bc7e59c5be68b305a5d387795e6d0f991e3fa`;
+executable SHA-256 `b31902a1cac53b3ad9b000b5b92e78fb269b5924704c05996e7eeee1c259774b`.
+Fresh idle checks preceded a consistent SQLite backup at
+`/data/.config/harness/orchestrator/data/private-update-backups/artifact-chat-polish-20261124T025958Z`.
+Post-deploy readiness, executable identity and SQLite quick_check pass. Baseline
+72 sessions, 8 projects, 599 messages, 138 turns, 1833 activities, 3 work requests
+and 12 reports remain, with exact existing settings, tuning, project config,
+host identity and every artifact hash preserved. The real bounded session API
+also confirms standalone-7's `hello-artifact.md` is discoverable.
+
+Limits: private Actions remain disabled; no release/publishing workflow, native
+macOS/Windows run, unrelated full repository suite or paid inference was run.
+Full upstream `ao_local` suites that require excluded Cloud/browser behavior
+remain intentionally incompatible as previously documented.
+
+
+### Final desktop evidence and precise native gap
+
+The real isolated Electron run reaches and passes all new-feature checks:
+project/standalone libraries, archived-agent output opened without a resume,
+streaming-thought opt-out and reset, lead spinner, opaque render inline script,
+no preload/parent DOM/API-token exposure, blocked HTTP and zero STUN packets.
+Existing artifact read/image/copy/edit/history/restore/delete and additional-agent
+flows also pass before the later focus check. Screenshots were visually reviewed:
+`/var/tmp/ao-max-validation/ao-thin-smoke-evidence-afhdcM` (also prior library/render
+captures in `.../ao-thin-smoke-evidence-cOAicZ`).
+
+**The complete native smoke is not green on this run.** It stops at the existing
+Terminal paste focus precondition: Electron reports `contents=true`,
+`window=false`, despite bounded activation retries. Temporary topmost activation
+also failed and was removed. The focused-window-only product paste guard remains
+unchanged. No successful final Terminal paste/fullscreen or downstream smoke
+assertions are claimed. Earlier attempts also caught a wrong archived heading
+selector, empty clipboard MIME entries, and retained parent menus; their fixture
+fixes are committed. The missed ordinary-tab spinner and mismatched thinking
+scope were product issues found and fixed during this verification.
+
+Root and independent lab builds/audits pass and have identical app.asar SHA-256
+`2525b5c098ded410f8900fc460ac48692b5c939f58035ab226a556353d78739b`.
+The audit finds 632 archive entries, 87309 bytes of main code, and no excluded
+runtime or SDK module. Native testing used scratch data and real Electron's OS
+sandbox; the user's desktop data and existing process were not used or restarted.
+Close and reopen `./run-thin-client.sh` to load the rebuilt UI. Source/test
+refinements through `6c8238885b` document focus diagnostics; only the scratch
+window was targeted. The isolated ASB daemon is stopped; production remains ready.

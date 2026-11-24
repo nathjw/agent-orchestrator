@@ -1436,3 +1436,35 @@ backup, commands, merge seams and limits (including incompatible full upstream
 `ao_local` suites and Linux-only native coverage) are recorded in
 [REPORTS-AND-ARTIFACTS.md](REPORTS-AND-ARTIFACTS.md). Close and reopen the desktop
 to use the rebuilt checkout package.
+
+## Artifact discovery and Chat controls, 2026-11-24
+
+Final affected frontend selection: 350 tests in 31 files and full frontend
+typecheck pass (`/tmp/ao-artifacts-chat-ui-final.log`,
+`/tmp/ao-artifacts-chat-typecheck-final.log`). Complete affected ordinary Go
+suites pass, as do focused `ao_local`/race checks and pinned golangci-lint
+v2.14.0 (zero issues). Real scratch ASB/local-model tests pass DSH Auto/Bypass
+artifact creation without approval, DSH/OpenCode open-CLI to Chat transitions
+with native history/new prompts, and `ao render` plus retained HTML registration.
+Production is deployed and verified with baseline settings, identity, tuning,
+history and every artifact unchanged. Scratch sessions/daemon are stopped.
+
+The real isolated Electron run passes every new feature check and existing
+artifact actions through delete, then stops at the existing Terminal paste
+focus precondition (`contents=true`, `window=false`). Bounded activation and a
+temporary topmost attempt did not fix OS activation; the topmost attempt was
+removed. **This final complete native smoke did not pass.** No final paste,
+fullscreen or downstream assertion pass is claimed, and the app's focused-window
+paste guard is unchanged. Native screenshots:
+`/var/tmp/ao-max-validation/ao-thin-smoke-evidence-afhdcM`.
+CSP-denied probe fetches and the deliberate provider-switch 409 are expected.
+An independent UDP control verifies STUN packets without a Connection-Allowlist
+and zero with it; the maintained native render check likewise observes zero.
+
+Root/lab package audits pass with identical app.asar SHA-256
+`2525b5c098ded410f8900fc460ac48692b5c939f58035ab226a556353d78739b`.
+No excluded runtime/SDK is present. The user's desktop was not restarted; close
+and reopen it to load the rebuilt package. Native macOS/Windows, unrelated full
+repository suites, private Actions and paid inference were not run. Exact daemon
+bundle/backup identities, implementation references, merge seams and limits:
+[ARTIFACTS-AND-CHAT-POLISH.md](ARTIFACTS-AND-CHAT-POLISH.md).
