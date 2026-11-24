@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +36,7 @@ type Input struct {
 	TargetSessionID    domain.SessionID `json:"targetSessionId,omitempty"`
 	Message            string           `json:"message,omitempty" maxLength:"102400"`
 	Spawn              *SpawnSpec       `json:"spawn,omitempty"`
+	AfterRequests      []string         `json:"afterRequests,omitempty" maxItems:"16"`
 }
 
 // SpawnSpec contains only the CLI's declarative start choices. Internal fork
@@ -94,6 +96,8 @@ type Store interface {
 	CoordinationNativeProtocol(context.Context, domain.SessionID, string) (bool, error)
 	CoordinationChatTurn(context.Context, domain.SessionID, string) (domain.ConversationTurn, string, bool, error)
 	CoordinationChatTurnByID(context.Context, domain.SessionID, string) (domain.ConversationTurn, string, bool, error)
+	CoordinationJoinForMember(context.Context, string) (string, domain.SessionID, bool, error)
+	SetCoordinationJoinMessage(context.Context, string, string) (string, error)
 }
 
 // Spawner reuses ordinary session creation with a stable request identity.
@@ -124,6 +128,8 @@ type Deps struct {
 	Tick                time.Duration
 	Log                 *slog.Logger
 	RecoverNativeEvents func(context.Context) error
+	Artifacts           func(context.Context, domain.SessionID) ([]domain.CoordinationArtifact, error)
+	Progress            func(context.Context, ProgressInput, domain.SessionRecord, domain.SessionRecord) (string, error)
 }
 
 // Service reconciles requested work and delivers its durable completion receipt.
@@ -181,6 +187,19 @@ func (s *Service) Submit(ctx context.Context, input Input) (domain.CoordinationW
 	if input.TargetSessionID == input.CallerSessionID {
 		return domain.CoordinationWork{}, apierr.Invalid("WORK_SELF_TARGET", "Completion notifications require another target session", nil)
 	}
+	if len(input.AfterRequests) > 0 {
+		if input.Operation != "send" || len(input.AfterRequests) > 16 {
+			return domain.CoordinationWork{}, apierr.Invalid("INVALID_WORK_JOIN", "A join requires a Chat summary target and 1–16 child requests", nil)
+		}
+		seen := map[string]bool{}
+		for _, id := range input.AfterRequests {
+			if !domain.ValidCoordinationRequestID(id) || id == input.RequestID || seen[id] {
+				return domain.CoordinationWork{}, apierr.Invalid("INVALID_WORK_JOIN", "Join member IDs must be safe, distinct, and different from the join ID", nil)
+			}
+			seen[id] = true
+		}
+		sort.Strings(input.AfterRequests)
+	}
 	payload, err := json.Marshal(input)
 	if err != nil {
 		return domain.CoordinationWork{}, err
@@ -217,6 +236,9 @@ func (s *Service) Submit(ctx context.Context, input Input) (domain.CoordinationW
 		if input.Operation == "steer" && domain.NormalizeSessionMode(target.Mode) != domain.SessionModeChat {
 			return domain.CoordinationWork{}, apierr.Invalid("WORK_STEER_REQUIRES_CHAT", "Steering requires a Chat target; use a normal send for Terminal", nil)
 		}
+		if len(input.AfterRequests) > 0 && domain.NormalizeSessionMode(target.Mode) != domain.SessionModeChat {
+			return domain.CoordinationWork{}, apierr.Invalid("WORK_JOIN_REQUIRES_CHAT", "Joined synthesis currently requires a Chat lead", nil)
+		}
 		if err := s.requireNativeProtocol(ctx, target); err != nil {
 			return domain.CoordinationWork{}, err
 		}
@@ -225,6 +247,9 @@ func (s *Service) Submit(ctx context.Context, input Input) (domain.CoordinationW
 		CallerSessionID: input.CallerSessionID, TargetSessionID: input.TargetSessionID, Operation: input.Operation,
 		RequestHash: fingerprint, PayloadJSON: string(payload), CreatedAt: s.d.Now().UTC()})
 	if err != nil {
+		if errors.Is(err, domain.ErrCoordinationRequestConflict) {
+			return domain.CoordinationWork{}, apierr.Conflict("WORK_REQUEST_ID_CONFLICT", "A join/member ID is already bound to different work", nil)
+		}
 		return domain.CoordinationWork{}, err
 	}
 	defer s.Wake()
@@ -245,12 +270,19 @@ func (s *Service) Get(ctx context.Context, id string) (domain.CoordinationWork, 
 	if !found {
 		return domain.CoordinationWork{}, apierr.NotFound("WORK_REQUEST_NOT_FOUND", "Unknown work request")
 	}
-	return w, nil
+	return s.inspect(ctx, w)
 }
 
 // List reads a caller's requests without waking any agent.
 func (s *Service) List(ctx context.Context, caller domain.SessionID, limit int) ([]domain.CoordinationWork, error) {
-	return s.d.Store.ListCoordinationWorkByCaller(ctx, caller, limit)
+	rows, err := s.d.Store.ListCoordinationWorkByCaller(ctx, caller, limit)
+	for i := range rows {
+		if err != nil {
+			break
+		}
+		rows[i], err = s.inspect(ctx, rows[i])
+	}
+	return rows, err
 }
 
 func (s *Service) requireSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
@@ -411,6 +443,12 @@ func (s *Service) Process(ctx context.Context, id string) error {
 	var input Input
 	if err := json.Unmarshal([]byte(w.PayloadJSON), &input); err != nil {
 		return err
+	}
+	if len(input.AfterRequests) > 0 {
+		ready, err := s.prepareJoin(ctx, w, &input)
+		if err != nil || !ready {
+			return err
+		}
 	}
 	if w.TargetSessionID == "" {
 		if input.Spawn == nil {
@@ -607,6 +645,11 @@ func (s *Service) deliverWake(ctx context.Context, w domain.CoordinationWork) er
 	if w.WakeState != "pending" && w.WakeState != "dispatching" {
 		return nil
 	}
+	if _, _, joined, err := s.d.Store.CoordinationJoinForMember(ctx, w.ID); err != nil {
+		return err
+	} else if joined {
+		return s.d.Store.SetCoordinationWakeState(ctx, w.ID, "accepted", "", s.d.Now().UTC())
+	}
 	caller, found, err := s.d.Store.GetSession(ctx, w.CallerSessionID)
 	if err != nil {
 		return err
@@ -650,6 +693,12 @@ func (s *Service) deliverWake(ctx context.Context, w domain.CoordinationWork) er
 			return err
 		}
 	}
+	if s.d.Artifacts != nil {
+		w.Artifacts, err = s.d.Artifacts(ctx, w.TargetSessionID)
+		if err != nil {
+			return err
+		}
+	}
 	err = s.d.Messenger.Submit(ctx, caller.ID, completionMessage(w), domain.CoordinationWakeDeliveryID(w.ID), w.TargetSessionID)
 	if err == nil {
 		return s.d.Store.SetCoordinationWakeState(ctx, w.ID, "accepted", "", s.d.Now().UTC())
@@ -668,6 +717,14 @@ func (s *Service) deliverWake(ctx context.Context, w domain.CoordinationWork) er
 
 func completionMessage(w domain.CoordinationWork) string {
 	message := fmt.Sprintf("[AO completion] Request %s\nAgent/session: %s\nRequested turn outcome: %s. This records the requested turn ending, not completion of the wider task or PR.", w.ID, w.TargetSessionID, w.Outcome)
+	if len(w.AfterRequests) > 0 {
+		message = fmt.Sprintf("[AO assignment result] Join %s\nLead/session: %s\nThe selected child requests and this requested synthesis turn have ended. Synthesis outcome: %s. Inspect the result for child failures; this does not assert PR/task lifecycle completion.", w.ID, w.TargetSessionID, w.Outcome)
+	}
+	for _, dependency := range w.Dependencies {
+		if dependency.Outcome != "completed" {
+			message += fmt.Sprintf("\nChild %s: %s (%s)", dependency.RequestID, dependency.Outcome, dependency.SessionID)
+		}
+	}
 	if w.ErrorMessage != "" {
 		message += "\nDetails: " + domain.BoundCoordinationText(w.ErrorMessage, 1000)
 	}
@@ -675,8 +732,11 @@ func completionMessage(w domain.CoordinationWork) string {
 		message += "\nResponse excerpt:\n" + domain.BoundCoordinationText(w.ResultExcerpt, 1600)
 	}
 	if w.TargetSessionID != "" {
-		message += fmt.Sprintf("\nRead history: ao session get %s --transcript 20 --json", w.TargetSessionID)
+		message += fmt.Sprintf("\nRead exact final result: ao work result %s", w.ID)
+		for _, artifact := range w.Artifacts {
+			message += fmt.Sprintf("\nArtifact: [%s](%s)", domain.BoundCoordinationText(artifact.Path, 200), artifact.Href)
+		}
 	}
-	message += "\nNo acknowledgement is required. If you send more work, choose --notify on-completion or --notify none explicitly."
+	message += "\nNo acknowledgement or status check is needed. This callback queues behind active work. Normal send wakes the model even with --notify none; send only actionable new work."
 	return message
 }

@@ -9,29 +9,57 @@ import (
 // CoordinationWork is one explicitly requested turn and its durable callback.
 // PayloadJSON and RequestHash are internal replay data, never exposed by the API.
 type CoordinationWork struct {
-	ID                   string      `json:"id"`
-	RequestHash          string      `json:"-"`
-	CallerSessionID      SessionID   `json:"callerSessionId"`
-	Operation            string      `json:"operation"`
-	PayloadJSON          string      `json:"-"`
-	TargetSessionID      SessionID   `json:"targetSessionId,omitempty"`
-	TargetMode           SessionMode `json:"targetMode,omitempty"`
-	Phase                string      `json:"phase"`
-	TargetTurnID         string      `json:"turnId,omitempty"`
-	TargetLaunchID       string      `json:"-"`
-	TargetNativeID       string      `json:"-"`
-	TargetProviderTurnID string      `json:"-"`
-	Outcome              string      `json:"outcome,omitempty"`
-	ResultExcerpt        string      `json:"resultExcerpt,omitempty"`
-	ErrorMessage         string      `json:"errorMessage,omitempty"`
-	WakeState            string      `json:"wakeState"`
-	WakeError            string      `json:"wakeError,omitempty"`
-	CreatedAt            time.Time   `json:"createdAt"`
-	UpdatedAt            time.Time   `json:"updatedAt"`
-	AcceptedAt           *time.Time  `json:"acceptedAt,omitempty"`
-	DispatchStartedAt    *time.Time  `json:"-"`
-	CompletedAt          *time.Time  `json:"completedAt,omitempty"`
-	WakeAcceptedAt       *time.Time  `json:"wakeAcceptedAt,omitempty"`
+	ID                   string                   `json:"id"`
+	RequestHash          string                   `json:"-"`
+	CallerSessionID      SessionID                `json:"callerSessionId"`
+	Operation            string                   `json:"operation"`
+	PayloadJSON          string                   `json:"-"`
+	DispatchMessage      string                   `json:"-"`
+	TargetSessionID      SessionID                `json:"targetSessionId,omitempty"`
+	TargetMode           SessionMode              `json:"targetMode,omitempty"`
+	Phase                string                   `json:"phase"`
+	TargetTurnID         string                   `json:"turnId,omitempty"`
+	TargetLaunchID       string                   `json:"-"`
+	TargetNativeID       string                   `json:"-"`
+	TargetProviderTurnID string                   `json:"-"`
+	Outcome              string                   `json:"outcome,omitempty"`
+	ResultExcerpt        string                   `json:"resultExcerpt,omitempty"`
+	ErrorMessage         string                   `json:"errorMessage,omitempty"`
+	WakeState            string                   `json:"wakeState"`
+	WakeError            string                   `json:"wakeError,omitempty"`
+	CreatedAt            time.Time                `json:"createdAt"`
+	UpdatedAt            time.Time                `json:"updatedAt"`
+	AcceptedAt           *time.Time               `json:"acceptedAt,omitempty"`
+	DispatchStartedAt    *time.Time               `json:"-"`
+	CompletedAt          *time.Time               `json:"completedAt,omitempty"`
+	WakeAcceptedAt       *time.Time               `json:"wakeAcceptedAt,omitempty"`
+	Callback             *CoordinationCallback    `json:"callback,omitempty"`
+	Artifacts            []CoordinationArtifact   `json:"artifacts,omitempty"`
+	JoinedBy             string                   `json:"joinedBy,omitempty"`
+	AfterRequests        []string                 `json:"afterRequests,omitempty"`
+	Dependencies         []CoordinationDependency `json:"dependencies,omitempty"`
+}
+
+type CoordinationDependency struct {
+	RequestID string    `json:"requestId"`
+	SessionID SessionID `json:"sessionId,omitempty"`
+	Phase     string    `json:"phase"`
+	Outcome   string    `json:"outcome,omitempty"`
+}
+
+// CoordinationCallback is derived from the callback's exact durable Chat turn.
+// Acceptance into a queue is distinct from model processing and completion.
+type CoordinationCallback struct {
+	State       string     `json:"state" enum:"pending,accepted,queued,processing,finished,joined,unavailable,delivery_unknown"`
+	TurnID      string     `json:"turnId,omitempty"`
+	QueuedAt    *time.Time `json:"queuedAt,omitempty"`
+	StartedAt   *time.Time `json:"startedAt,omitempty"`
+	CompletedAt *time.Time `json:"completedAt,omitempty"`
+}
+
+type CoordinationArtifact struct {
+	Path string `json:"path"`
+	Href string `json:"href"`
 }
 
 // ErrCoordinationRequestConflict rejects one ID reused for different work.

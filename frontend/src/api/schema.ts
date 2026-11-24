@@ -5272,6 +5272,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/work-joins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Join selected child requests into one lead synthesis and automatic final result */
+        post: operations["createCoordinationJoin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/work-progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record a Chat timeline notice without waking any agent */
+        post: operations["recordCoordinationProgress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/work-requests": {
         parameters: {
             query?: never;
@@ -5299,6 +5333,23 @@ export interface paths {
         };
         /** Read durable work and callback state without waking agents */
         get: operations["getCoordinationWork"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/work-requests/{requestId}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read one exact request's final response and registered artifact references */
+        get: operations["getCoordinationResult"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7076,6 +7127,53 @@ export interface components {
             /** Format: int64 */
             totalTokens: number;
         };
+        CoordinationArtifact: {
+            href: string;
+            path: string;
+        };
+        CoordinationCallback: {
+            /** Format: date-time */
+            completedAt?: null | string;
+            /** Format: date-time */
+            queuedAt?: null | string;
+            /** Format: date-time */
+            startedAt?: null | string;
+            /** @enum {string} */
+            state: "pending" | "accepted" | "queued" | "processing" | "finished" | "joined" | "unavailable" | "delivery_unknown";
+            turnId?: string;
+        };
+        CoordinationDependency: {
+            outcome?: string;
+            phase: string;
+            requestId: string;
+            sessionId?: string;
+        };
+        CoordinationJoinRequest: {
+            leadSessionId: string;
+            message: string;
+            /** @enum {string} */
+            notificationPolicy: "on-completion";
+            reportTo?: string;
+            requestId: string;
+            requests: string[];
+        };
+        CoordinationProgressRequest: {
+            id: string;
+            message: string;
+            senderSessionId: string;
+            targetSessionId: string;
+        };
+        CoordinationProgressResponse: {
+            activityId: string;
+            wakesAgent: boolean;
+        };
+        CoordinationResultResponse: {
+            request: components["schemas"]["CoordinationWork"];
+            /** @enum {string} */
+            source: "chat_turn" | "native_excerpt";
+            text: string;
+            truncated: boolean;
+        };
         CoordinationSpawnSpec: {
             accountId?: string;
             approvalMode?: string;
@@ -7099,13 +7197,18 @@ export interface components {
         CoordinationWork: {
             /** Format: date-time */
             acceptedAt?: null | string;
+            afterRequests?: string[];
+            artifacts?: components["schemas"]["CoordinationArtifact"][];
+            callback?: components["schemas"]["CoordinationCallback"];
             callerSessionId: string;
             /** Format: date-time */
             completedAt?: null | string;
             /** Format: date-time */
             createdAt: string;
+            dependencies?: components["schemas"]["CoordinationDependency"][];
             errorMessage?: string;
             id: string;
+            joinedBy?: string;
             operation: string;
             outcome?: string;
             phase: string;
@@ -9308,6 +9411,7 @@ export interface components {
             code: string;
         };
         SubmitCoordinationRequest: {
+            afterRequests?: string[];
             callerSessionId: string;
             message?: string;
             /** @enum {string} */
@@ -29289,6 +29393,162 @@ export interface operations {
             };
         };
     };
+    createCoordinationJoin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CoordinationJoinRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoordinationWorkResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    recordCoordinationProgress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CoordinationProgressRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoordinationProgressResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     listCoordinationWork: {
         parameters: {
             query?: {
@@ -29439,6 +29699,64 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getCoordinationResult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoordinationResultResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

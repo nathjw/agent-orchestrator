@@ -598,6 +598,13 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersCoordinationWorkResponse":         "CoordinationWorkResponse",
 	"ControllersListCoordinationWorkResponse":     "ListCoordinationWorkResponse",
 	"DomainCoordinationWork":                      "CoordinationWork",
+	"DomainCoordinationCallback":                  "CoordinationCallback",
+	"DomainCoordinationArtifact":                  "CoordinationArtifact",
+	"DomainCoordinationDependency":                "CoordinationDependency",
+	"ControllersCoordinationProgressRequest":      "CoordinationProgressRequest",
+	"ControllersCoordinationProgressResponse":     "CoordinationProgressResponse",
+	"ControllersCoordinationResultResponse":       "CoordinationResultResponse",
+	"ControllersCoordinationJoinRequest":          "CoordinationJoinRequest",
 	"CoordinationSpawnSpec":                       "CoordinationSpawnSpec",
 	"ControllersClearNotificationsResponse":       "ClearNotificationsResponse",
 	"ControllersUsageHookMetadata":                "UsageHookMetadata",
@@ -997,6 +1004,18 @@ func identityOperations() []operation {
 
 func coordinationOperations() []operation {
 	return []operation{{
+		method: http.MethodPost, path: "/api/v1/work-joins", id: "createCoordinationJoin", tag: "coordination", summary: "Join selected child requests into one lead synthesis and automatic final result",
+		reqBody: controllers.CoordinationJoinRequest{},
+		resps:   []respUnit{{http.StatusAccepted, controllers.CoordinationWorkResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusServiceUnavailable, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+	}, {
+		method: http.MethodPost, path: "/api/v1/work-progress", id: "recordCoordinationProgress", tag: "coordination", summary: "Record a Chat timeline notice without waking any agent",
+		reqBody: controllers.CoordinationProgressRequest{},
+		resps:   []respUnit{{http.StatusCreated, controllers.CoordinationProgressResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusServiceUnavailable, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+	}, {
+		method: http.MethodGet, path: "/api/v1/work-requests/{requestId}/result", id: "getCoordinationResult", tag: "coordination", summary: "Read one exact request's final response and registered artifact references",
+		pathParams: []any{controllers.CoordinationWorkIDParam{}},
+		resps:      []respUnit{{http.StatusOK, controllers.CoordinationResultResponse{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+	}, {
 		method: http.MethodPost, path: "/api/v1/work-requests", id: "submitCoordinationWork", tag: "coordination",
 		summary: "Start correlated agent work with an explicit caller completion notification",
 		reqBody: controllers.SubmitCoordinationRequest{},

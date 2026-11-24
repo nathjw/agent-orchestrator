@@ -195,6 +195,8 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao send":                        {},
 	"ao work":                        {},
 	"ao work get":                    {},
+	"ao work result":                 {},
+	"ao work join":                   {},
 	"ao work list":                   {},
 	"ao session":                     {},
 	"ao session claim-pr":            {},

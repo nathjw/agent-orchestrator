@@ -7,14 +7,18 @@ agent starts work or sends instructions to another agent:
 ao spawn --project PROJECT --name 'Implement fix' --prompt 'Implement the agreed fix' --notify on-completion
 ao task-agent create TASK_ID --name 'Cross check' --prompt 'Review cancellation only' --notify on-completion
 ao send --session AGENT_ID --message 'Check this specific issue' --notify on-completion
-ao send --session AGENT_ID --message 'Thanks; no further work' --notify none
+ao send --session AGENT_ID --progress --message 'Verification complete; preparing the result' --notify none
 ```
 
 Opting in needs a nonempty prompt and AO_SESSION_ID identifying the caller.
 Each call prints a stable request ID. Supply `--request-id ID` when retaining it
 outside the command. Reusing that ID for identical work returns the same receipt;
 changing the payload fails. `--notify none` preserves ordinary execution without
-a completion subscription. Empty tabs can be created with this explicit opt-out.
+a completion subscription. **Normal send still wakes the recipient**, even with
+`--notify none` or “no response needed”. Omit routine starting, acknowledgement
+and completion pings. `--progress --notify none` instead records a Chat timeline
+notice without sending model input or resuming a controller. Terminal targets
+are refused. Empty tabs can be created with explicit notification opt-out.
 
 The daemon sends one logical factual completion message when the requested
 prompt/turn ends: completed, failed, interrupted, cancelled or delivery_unknown.
@@ -30,6 +34,7 @@ diagnosis are available without starting another turn:
 
 ```bash
 ao work get REQUEST_ID
+ao work result REQUEST_ID
 ao work list
 ao work list --caller SESSION_ID
 ao session get AGENT_ID --transcript 50 --json
@@ -48,6 +53,36 @@ Terminal callbacks wait for safe input and preserve a human draft. Approval,
 lock, archive and explicit stop boundaries remain in force; never approve,
 unlock, restore or resume a session just to force delivery. Inspect `wakeState`
 and `wakeError` when a receipt is waiting or its delivery is uncertain.
+`callback.state` distinguishes queued, processing and finished; acceptance into
+the queue does not mean the model has processed the callback. Completion receipts
+include registered artifact links. `ao work result` reads the exact correlated
+turn, bounded to 16,384 characters for Chat; Terminal retains its bounded excerpt.
+
+## One synthesis after several children
+
+Register a join **before launching** its declared requests so even fast children
+cannot create duplicate lead wakeups. Choose unique stable request IDs:
+
+```bash
+ao work join --request JOB-a --request JOB-b --message 'Compare both reviews, verify disagreements, save report.md and return the synthesis' --notify on-completion
+ao task-agent create TASK_ID --name 'First review' --preset Deepseek --prompt 'Review the change' --notify on-completion --request-id JOB-a
+ao task-agent create TASK_ID --name 'Second review' --preset Claude --prompt 'Review the change' --notify on-completion --request-id JOB-b
+```
+
+Then end your turn. The daemon collects both outcomes, queues one synthesis on
+this Chat lead, and automatically sends that exact turn's result and registered
+artifacts to the lead's tracked original caller. Use `--report-to SESSION_ID`
+when there is no tracked caller. Do not also run `ao report --done` or send a
+completion ping for the joined synthesis. Failed/interrupted children are
+included honestly; a completed synthesis does not assert that they succeeded.
+
+Joins accept 1–16 owned child request IDs. They may be registered after launch,
+but already delivered callbacks cannot be withdrawn. A member can belong to one
+join; nested/cyclic joins are refused. A join's stable ID supports exact retries
+and `ao work get/result` inspection. Missing not-yet-submitted members remain
+visible as `unsubmitted`, never guessed complete. The dispatch frame is saved
+before provider I/O and reused unchanged after restart/transport retry. Locks,
+archives, explicit stops and approval/input fences retain their normal force.
 
 All supported Chat harnesses use durable AO turn records. Native Terminal
 guarantees currently require the managed OpenCode 2 or DSH bridge and its

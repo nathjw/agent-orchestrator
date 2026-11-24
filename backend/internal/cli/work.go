@@ -141,12 +141,48 @@ func (c *commandContext) spawnWithNotification(ctx context.Context, o notificati
 func newWorkCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{Use: "work", Short: "Inspect durable delegated-turn outcomes and completion wakeups"}
 	cmd.PersistentFlags().Bool("json", false, "Output JSON (already the default)")
+	cmd.AddCommand(newWorkJoinCommand(ctx))
 	cmd.AddCommand(&cobra.Command{Use: "get <request-id>", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		var response json.RawMessage
 		if err := ctx.getJSON(cmd.Context(), "work-requests/"+url.PathEscape(args[0]), &response); err != nil {
 			return err
 		}
 		return writeJSON(cmd.OutOrStdout(), response)
+	}})
+	cmd.AddCommand(&cobra.Command{Use: "result <request-id>", Short: "Read the exact final response and registered artifacts without waking an agent", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		var response json.RawMessage
+		if err := ctx.getJSON(cmd.Context(), "work-requests/"+url.PathEscape(args[0])+"/result", &response); err != nil {
+			return err
+		}
+		if asJSON, _ := cmd.Flags().GetBool("json"); asJSON {
+			return writeJSON(cmd.OutOrStdout(), response)
+		}
+		var result struct {
+			Text      string `json:"text"`
+			Truncated bool   `json:"truncated"`
+			Request   struct {
+				Artifacts []struct {
+					Path string `json:"path"`
+					Href string `json:"href"`
+				} `json:"artifacts"`
+			} `json:"request"`
+		}
+		if err := json.Unmarshal(response, &result); err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintln(cmd.OutOrStdout(), result.Text); err != nil {
+			return err
+		}
+		for _, artifact := range result.Request.Artifacts {
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Artifact: %s (%s)\n", artifact.Path, artifact.Href); err != nil {
+				return err
+			}
+		}
+		if result.Truncated {
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), "[Response truncated; read registered artifacts for the full deliverable.]")
+			return err
+		}
+		return nil
 	}})
 	var caller string
 	list := &cobra.Command{Use: "list", Args: noArgs, RunE: func(cmd *cobra.Command, _ []string) error {

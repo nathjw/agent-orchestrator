@@ -144,7 +144,7 @@ WITH RECURSIVE delivered_turn(id, depth) AS (
     FROM delivered_turn JOIN conversation_turns t ON t.id = delivered_turn.id
     WHERE t.batched_input = 1 AND t.promoted_to_turn_id IS NOT NULL AND delivered_turn.depth < 32
 )
-SELECT t.id, t.state, t.error_message,
+SELECT t.id, t.state, t.error_message, t.requested_at, t.started_at, t.completed_at,
     COALESCE((SELECT a.text FROM conversation_messages a WHERE a.turn_id = t.id AND a.role = 'assistant'
         ORDER BY a.sequence DESC LIMIT 1), '') AS result_excerpt
 FROM delivered_turn JOIN conversation_turns t ON t.id = delivered_turn.id
@@ -162,6 +162,9 @@ type CoordinationChatTurnRow struct {
 	ID            string
 	State         domain.TurnState
 	ErrorMessage  string
+	RequestedAt   time.Time
+	StartedAt     sql.NullTime
+	CompletedAt   sql.NullTime
 	ResultExcerpt interface{}
 }
 
@@ -172,6 +175,9 @@ func (q *Queries) CoordinationChatTurn(ctx context.Context, arg CoordinationChat
 		&i.ID,
 		&i.State,
 		&i.ErrorMessage,
+		&i.RequestedAt,
+		&i.StartedAt,
+		&i.CompletedAt,
 		&i.ResultExcerpt,
 	)
 	return i, err
@@ -239,8 +245,19 @@ func (q *Queries) FinishCoordinationWork(ctx context.Context, arg FinishCoordina
 	return result.RowsAffected()
 }
 
+const getCoordinationJoinMember = `-- name: GetCoordinationJoinMember :one
+SELECT request_id, join_request_id, lead_session_id FROM coordination_join_members WHERE request_id = ?
+`
+
+func (q *Queries) GetCoordinationJoinMember(ctx context.Context, requestID string) (CoordinationJoinMember, error) {
+	row := q.db.QueryRowContext(ctx, getCoordinationJoinMember, requestID)
+	var i CoordinationJoinMember
+	err := row.Scan(&i.RequestID, &i.JoinRequestID, &i.LeadSessionID)
+	return i, err
+}
+
 const getCoordinationWork = `-- name: GetCoordinationWork :one
-SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at FROM coordination_work_requests WHERE id = ?
+SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at, dispatch_message FROM coordination_work_requests WHERE id = ?
 `
 
 func (q *Queries) GetCoordinationWork(ctx context.Context, id string) (CoordinationWorkRequest, error) {
@@ -270,8 +287,24 @@ func (q *Queries) GetCoordinationWork(ctx context.Context, id string) (Coordinat
 		&i.CompletedAt,
 		&i.WakeAcceptedAt,
 		&i.DispatchStartedAt,
+		&i.DispatchMessage,
 	)
 	return i, err
+}
+
+const insertCoordinationJoinMember = `-- name: InsertCoordinationJoinMember :exec
+INSERT INTO coordination_join_members(request_id, join_request_id, lead_session_id) VALUES (?, ?, ?)
+`
+
+type InsertCoordinationJoinMemberParams struct {
+	RequestID     string
+	JoinRequestID string
+	LeadSessionID string
+}
+
+func (q *Queries) InsertCoordinationJoinMember(ctx context.Context, arg InsertCoordinationJoinMemberParams) error {
+	_, err := q.db.ExecContext(ctx, insertCoordinationJoinMember, arg.RequestID, arg.JoinRequestID, arg.LeadSessionID)
+	return err
 }
 
 const insertCoordinationWork = `-- name: InsertCoordinationWork :exec
@@ -307,7 +340,7 @@ func (q *Queries) InsertCoordinationWork(ctx context.Context, arg InsertCoordina
 }
 
 const listCoordinationWorkByCaller = `-- name: ListCoordinationWorkByCaller :many
-SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at FROM coordination_work_requests WHERE caller_session_id = ?
+SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at, dispatch_message FROM coordination_work_requests WHERE caller_session_id = ?
 ORDER BY created_at DESC, id DESC LIMIT ?
 `
 
@@ -349,6 +382,7 @@ func (q *Queries) ListCoordinationWorkByCaller(ctx context.Context, arg ListCoor
 			&i.CompletedAt,
 			&i.WakeAcceptedAt,
 			&i.DispatchStartedAt,
+			&i.DispatchMessage,
 		); err != nil {
 			return nil, err
 		}
@@ -364,7 +398,7 @@ func (q *Queries) ListCoordinationWorkByCaller(ctx context.Context, arg ListCoor
 }
 
 const listOutstandingCoordinationWork = `-- name: ListOutstandingCoordinationWork :many
-SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at FROM coordination_work_requests
+SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at, dispatch_message FROM coordination_work_requests
 WHERE phase <> 'finished' OR wake_state IN ('pending', 'dispatching')
 ORDER BY updated_at, created_at, id LIMIT ?
 `
@@ -402,6 +436,7 @@ func (q *Queries) ListOutstandingCoordinationWork(ctx context.Context, limit int
 			&i.CompletedAt,
 			&i.WakeAcceptedAt,
 			&i.DispatchStartedAt,
+			&i.DispatchMessage,
 		); err != nil {
 			return nil, err
 		}
@@ -431,6 +466,25 @@ type RecordCoordinationNativeProtocolParams struct {
 func (q *Queries) RecordCoordinationNativeProtocol(ctx context.Context, arg RecordCoordinationNativeProtocolParams) error {
 	_, err := q.db.ExecContext(ctx, recordCoordinationNativeProtocol, arg.SessionID, arg.RuntimeLaunchID, arg.ObservedAt)
 	return err
+}
+
+const setCoordinationJoinMessage = `-- name: SetCoordinationJoinMessage :one
+UPDATE coordination_work_requests
+SET dispatch_message = CASE WHEN dispatch_message = '' THEN ?1 ELSE dispatch_message END
+WHERE id = ?2 AND phase IN ('pending','dispatching')
+RETURNING dispatch_message
+`
+
+type SetCoordinationJoinMessageParams struct {
+	Message string
+	ID      string
+}
+
+func (q *Queries) SetCoordinationJoinMessage(ctx context.Context, arg SetCoordinationJoinMessageParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, setCoordinationJoinMessage, arg.Message, arg.ID)
+	var dispatch_message string
+	err := row.Scan(&dispatch_message)
+	return dispatch_message, err
 }
 
 const setCoordinationTarget = `-- name: SetCoordinationTarget :execrows

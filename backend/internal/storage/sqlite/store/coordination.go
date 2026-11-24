@@ -35,12 +35,54 @@ func (s *Store) ReserveCoordinationWork(ctx context.Context, work domain.Coordin
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		// Bind declared members atomically with the join. Future child
+		// submissions must match its lead; nested joins are intentionally absent.
+		var input struct {
+			AfterRequests []string `json:"afterRequests"`
+		}
+		if err := json.Unmarshal([]byte(work.PayloadJSON), &input); err != nil {
+			return err
+		}
+		binding, memberErr := q.GetCoordinationJoinMember(ctx, work.ID)
+		if memberErr != nil && !errors.Is(memberErr, sql.ErrNoRows) {
+			return memberErr
+		}
+		if memberErr == nil && (binding.LeadSessionID != string(work.CallerSessionID) || len(input.AfterRequests) > 0) {
+			return domain.ErrCoordinationRequestConflict
+		}
+		for _, id := range input.AfterRequests {
+			if !domain.ValidCoordinationRequestID(id) || id == work.ID {
+				return domain.ErrCoordinationRequestConflict
+			}
+			member, err := q.GetCoordinationWork(ctx, id)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if err == nil {
+				var nested struct {
+					AfterRequests []string `json:"afterRequests"`
+				}
+				if json.Unmarshal([]byte(member.PayloadJson), &nested) != nil || member.CallerSessionID != string(work.TargetSessionID) || len(nested.AfterRequests) > 0 {
+					return domain.ErrCoordinationRequestConflict
+				}
+			}
+			if _, err := q.GetCoordinationJoinMember(ctx, id); err == nil {
+				return domain.ErrCoordinationRequestConflict
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
 		if err := q.InsertCoordinationWork(ctx, gen.InsertCoordinationWorkParams{
 			ID: work.ID, RequestHash: work.RequestHash, CallerSessionID: string(work.CallerSessionID),
 			Operation: work.Operation, PayloadJson: work.PayloadJSON, TargetSessionID: string(work.TargetSessionID),
 			CreatedAt: work.CreatedAt, UpdatedAt: work.CreatedAt,
 		}); err != nil {
 			return err
+		}
+		for _, id := range input.AfterRequests {
+			if err := q.InsertCoordinationJoinMember(ctx, gen.InsertCoordinationJoinMemberParams{RequestID: id, JoinRequestID: work.ID, LeadSessionID: string(work.TargetSessionID)}); err != nil {
+				return err
+			}
 		}
 		row, err = q.GetCoordinationWork(ctx, work.ID)
 		fresh = err == nil
@@ -50,6 +92,20 @@ func (s *Store) ReserveCoordinationWork(ctx context.Context, work domain.Coordin
 }
 
 // GetCoordinationWork reads one durable request without executing it.
+func (s *Store) CoordinationJoinForMember(ctx context.Context, id string) (string, domain.SessionID, bool, error) {
+	row, err := s.qr.GetCoordinationJoinMember(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", false, nil
+	}
+	return row.JoinRequestID, domain.SessionID(row.LeadSessionID), err == nil, err
+}
+
+func (s *Store) SetCoordinationJoinMessage(ctx context.Context, id, message string) (string, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.qw.SetCoordinationJoinMessage(ctx, gen.SetCoordinationJoinMessageParams{ID: id, Message: message})
+}
+
 func (s *Store) GetCoordinationWork(ctx context.Context, id string) (domain.CoordinationWork, bool, error) {
 	row, err := s.qr.GetCoordinationWork(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -207,7 +263,8 @@ func coordinationChatTurnResult(row gen.CoordinationChatTurnRow, err error) (dom
 		return domain.ConversationTurn{}, "", false, nil
 	}
 	excerpt, _ := row.ResultExcerpt.(string)
-	return domain.ConversationTurn{ID: row.ID, State: row.State, ErrorMessage: row.ErrorMessage}, excerpt, err == nil, err
+	return domain.ConversationTurn{ID: row.ID, State: row.State, ErrorMessage: row.ErrorMessage,
+		RequestedAt: row.RequestedAt, StartedAt: nullTimeToTimePtr(row.StartedAt), CompletedAt: nullTimeToTimePtr(row.CompletedAt)}, excerpt, err == nil, err
 }
 
 // UpdateSessionFromActivitySignalAndRecordCoordination commits the native work
@@ -296,7 +353,7 @@ func recordCoordinationBoundary(ctx context.Context, q *gen.Queries, rec domain.
 
 func coordinationFromGen(row gen.CoordinationWorkRequest) domain.CoordinationWork {
 	return domain.CoordinationWork{ID: row.ID, RequestHash: row.RequestHash, CallerSessionID: domain.SessionID(row.CallerSessionID),
-		Operation: row.Operation, PayloadJSON: row.PayloadJson, TargetSessionID: domain.SessionID(row.TargetSessionID),
+		Operation: row.Operation, PayloadJSON: row.PayloadJson, DispatchMessage: row.DispatchMessage, TargetSessionID: domain.SessionID(row.TargetSessionID),
 		TargetMode: domain.SessionMode(row.TargetMode), Phase: row.Phase, TargetTurnID: row.TargetTurnID,
 		TargetLaunchID: row.TargetLaunchID, TargetNativeID: row.TargetNativeID, TargetProviderTurnID: row.TargetProviderTurnID,
 		Outcome: row.Outcome, ResultExcerpt: row.ResultExcerpt, ErrorMessage: row.ErrorMessage, WakeState: row.WakeState, WakeError: row.WakeError,

@@ -514,6 +514,7 @@ export interface AOActionDetail {
  */
 export interface SystemEventDetail {
 	event?:
+		| "agent.progress"
 		| "compaction"
 		| "model.rerouted"
 		| "auth.reauth_required"

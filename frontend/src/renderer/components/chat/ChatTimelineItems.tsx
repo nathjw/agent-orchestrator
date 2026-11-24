@@ -1789,6 +1789,15 @@ export function ActivityRow({
 	else if (activity.activityKind === "reasoning") content = <ReasoningBlock activity={activity} />;
 	else if (activity.activityKind === "error") content = <ErrorActivityRow activity={activity} />;
 	else if (activity.activityKind === "ao_action") content = <AOActionRow activity={activity} />;
+	else if (activity.activityKind === "system" && activity.detail?.event === "agent.progress") content = (
+		<div className="my-2 flex items-start gap-2 text-sm text-muted-foreground" data-testid="agent-progress-notice">
+			<Bot className="mt-0.5 size-4 shrink-0" />
+			<div className="min-w-0"><span className="font-medium">Progress from {activity.detail.senderDisplayName || activity.detail.senderSessionId}</span>
+				<div className="whitespace-pre-wrap break-words">{activity.detail.text}</div>
+				<div className="text-xs opacity-70">Recorded without waking the agent</div>
+			</div>
+		</div>
+	);
 	// The model picker already names the model that answered.
 	else if (isModelReroute(activity)) return null;
 	else if (activity.detail?.event === "auth.reauth_required") content = <ReauthRow activity={activity} />;

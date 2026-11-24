@@ -16,6 +16,7 @@ type sendOptions struct {
 	session         string
 	message         string
 	steer           bool
+	progress        bool
 	clientMessageID string
 	recoverOnly     bool
 	notification    notificationOptions
@@ -67,6 +68,7 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().StringVar(&opts.session, "session", "", "Session id (required)")
 	cmd.Flags().StringVar(&opts.message, "message", "", "Message body (required unless --recover-only)")
 	cmd.Flags().BoolVar(&opts.steer, "steer", false, "Steer an active Chat turn, or start the next turn when idle")
+	cmd.Flags().BoolVar(&opts.progress, "progress", false, "Record progress in the recipient's Chat timeline without waking its model (requires --notify none)")
 	cmd.Flags().StringVar(&opts.clientMessageID, "client-message-id", "", "Stable steering delivery handle")
 	cmd.Flags().BoolVar(&opts.recoverOnly, "recover-only", false, "Recover a steering result without contacting the provider")
 	opts.notification.flags(cmd.Flags())
@@ -76,6 +78,9 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) error {
 	if err := opts.notification.validate(opts.recoverOnly); err != nil {
 		return err
+	}
+	if opts.progress && (opts.notification.policy != "none" || opts.steer || opts.recoverOnly || opts.clientMessageID != "" || opts.notification.requestID != "") {
+		return usageError{errors.New("--progress requires --notify none and cannot be combined with steering, recovery or completion-request flags")}
 	}
 	if opts.recoverOnly && !opts.steer {
 		return usageError{errors.New("usage: --recover-only requires --steer")}
@@ -96,6 +101,23 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 	session := strings.TrimSpace(opts.session)
 	if session == "" {
 		return usageError{errors.New("usage: --session is required")}
+	}
+	if opts.progress {
+		sender := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
+		if sender == "" {
+			return usageError{errors.New("--progress requires AO_SESSION_ID to identify its sender")}
+		}
+		request := struct {
+			ID      string `json:"id"`
+			Sender  string `json:"senderSessionId"`
+			Target  string `json:"targetSessionId"`
+			Message string `json:"message"`
+		}{uuid.NewString(), sender, session, opts.message}
+		if err := c.postJSON(ctx, "work-progress", request, nil); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintf(c.deps.Out, "Recorded progress for %s without waking its model.\n", session)
+		return err
 	}
 
 	// PathEscape: session ids are already "-"/digit safe, but may later come

@@ -15796,6 +15796,117 @@ paths:
       summary: List resident memory of each live session's runtime process tree
       tags:
       - usage
+  /api/v1/work-joins:
+    post:
+      operationId: createCoordinationJoin
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CoordinationJoinRequest'
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoordinationWorkResponse'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Join selected child requests into one lead synthesis and automatic
+        final result
+      tags:
+      - coordination
+  /api/v1/work-progress:
+    post:
+      operationId: recordCoordinationProgress
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CoordinationProgressRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoordinationProgressResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Record a Chat timeline notice without waking any agent
+      tags:
+      - coordination
   /api/v1/work-requests:
     get:
       operationId: listCoordinationWork
@@ -15927,6 +16038,49 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Read durable work and callback state without waking agents
+      tags:
+      - coordination
+  /api/v1/work-requests/{requestId}/result:
+    get:
+      operationId: getCoordinationResult
+      parameters:
+      - in: path
+        name: requestId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoordinationResultResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read one exact request's final response and registered artifact references
       tags:
       - coordination
 components:
@@ -20524,6 +20678,137 @@ components:
       - cachedTokens
       - totalTokens
       type: object
+    CoordinationArtifact:
+      properties:
+        href:
+          type: string
+        path:
+          type: string
+      required:
+      - path
+      - href
+      type: object
+    CoordinationCallback:
+      properties:
+        completedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        queuedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        startedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        state:
+          enum:
+          - pending
+          - accepted
+          - queued
+          - processing
+          - finished
+          - joined
+          - unavailable
+          - delivery_unknown
+          type: string
+        turnId:
+          type: string
+      required:
+      - state
+      type: object
+    CoordinationDependency:
+      properties:
+        outcome:
+          type: string
+        phase:
+          type: string
+        requestId:
+          type: string
+        sessionId:
+          type: string
+      required:
+      - requestId
+      - phase
+      type: object
+    CoordinationJoinRequest:
+      properties:
+        leadSessionId:
+          type: string
+        message:
+          maxLength: 4096
+          type: string
+        notificationPolicy:
+          enum:
+          - on-completion
+          type: string
+        reportTo:
+          type: string
+        requestId:
+          type: string
+        requests:
+          items:
+            type: string
+          maxItems: 16
+          minItems: 1
+          type: array
+      required:
+      - requestId
+      - leadSessionId
+      - notificationPolicy
+      - requests
+      - message
+      type: object
+    CoordinationProgressRequest:
+      properties:
+        id:
+          type: string
+        message:
+          maxLength: 4096
+          type: string
+        senderSessionId:
+          type: string
+        targetSessionId:
+          type: string
+      required:
+      - id
+      - senderSessionId
+      - targetSessionId
+      - message
+      type: object
+    CoordinationProgressResponse:
+      properties:
+        activityId:
+          type: string
+        wakesAgent:
+          type: boolean
+      required:
+      - activityId
+      - wakesAgent
+      type: object
+    CoordinationResultResponse:
+      properties:
+        request:
+          $ref: '#/components/schemas/CoordinationWork'
+        source:
+          enum:
+          - chat_turn
+          - native_excerpt
+          type: string
+        text:
+          type: string
+        truncated:
+          type: boolean
+      required:
+      - request
+      - text
+      - truncated
+      - source
+      type: object
     CoordinationSpawnSpec:
       properties:
         accountId:
@@ -20572,6 +20857,16 @@ components:
           type:
           - "null"
           - string
+        afterRequests:
+          items:
+            type: string
+          type: array
+        artifacts:
+          items:
+            $ref: '#/components/schemas/CoordinationArtifact'
+          type: array
+        callback:
+          $ref: '#/components/schemas/CoordinationCallback'
         callerSessionId:
           type: string
         completedAt:
@@ -20582,9 +20877,15 @@ components:
         createdAt:
           format: date-time
           type: string
+        dependencies:
+          items:
+            $ref: '#/components/schemas/CoordinationDependency'
+          type: array
         errorMessage:
           type: string
         id:
+          type: string
+        joinedBy:
           type: string
         operation:
           type: string
@@ -26301,6 +26602,11 @@ components:
       type: object
     SubmitCoordinationRequest:
       properties:
+        afterRequests:
+          items:
+            type: string
+          maxItems: 16
+          type: array
         callerSessionId:
           type: string
         message:

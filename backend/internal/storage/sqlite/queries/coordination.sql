@@ -4,6 +4,18 @@ INSERT INTO coordination_work_requests (
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO NOTHING;
 
+-- name: GetCoordinationJoinMember :one
+SELECT * FROM coordination_join_members WHERE request_id = ?;
+
+-- name: InsertCoordinationJoinMember :exec
+INSERT INTO coordination_join_members(request_id, join_request_id, lead_session_id) VALUES (?, ?, ?);
+
+-- name: SetCoordinationJoinMessage :one
+UPDATE coordination_work_requests
+SET dispatch_message = CASE WHEN dispatch_message = '' THEN sqlc.arg(message) ELSE dispatch_message END
+WHERE id = sqlc.arg(id) AND phase IN ('pending','dispatching')
+RETURNING dispatch_message;
+
 -- name: GetCoordinationWork :one
 SELECT * FROM coordination_work_requests WHERE id = ?;
 
@@ -86,7 +98,7 @@ WITH RECURSIVE delivered_turn(id, depth) AS (
     FROM delivered_turn JOIN conversation_turns t ON t.id = delivered_turn.id
     WHERE t.batched_input = 1 AND t.promoted_to_turn_id IS NOT NULL AND delivered_turn.depth < 32
 )
-SELECT t.id, t.state, t.error_message,
+SELECT t.id, t.state, t.error_message, t.requested_at, t.started_at, t.completed_at,
     COALESCE((SELECT a.text FROM conversation_messages a WHERE a.turn_id = t.id AND a.role = 'assistant'
         ORDER BY a.sequence DESC LIMIT 1), '') AS result_excerpt
 FROM delivered_turn JOIN conversation_turns t ON t.id = delivered_turn.id

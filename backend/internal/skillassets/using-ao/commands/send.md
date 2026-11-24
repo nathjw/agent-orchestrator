@@ -1,5 +1,13 @@
 # ao send
 
+Normal send wakes the receiving model even with `--notify none`; that flag only
+disables a completion callback to the sender. Do not send routine starting,
+acknowledgement or completion pings. For an optional human-visible update use
+`ao send --session ID --progress --message 'Useful progress' --notify none`.
+It records a notice in the recipient's Chat timeline without model input, a new
+turn, controller resume, or automatic response. Terminal targets and combinations
+with steering, recovery or completion-request flags are rejected.
+
 Send a message to a running agent session without killing and respawning it.
 
 Plain `ao send` delivers a separate message. If a Chat session is busy with a

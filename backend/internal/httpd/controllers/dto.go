@@ -30,6 +30,11 @@ import (
 // SubmitCoordinationRequest explicitly registers one turn-completion callback.
 type SubmitCoordinationRequest coordinationsvc.Input
 
+type CoordinationProgressRequest coordinationsvc.ProgressInput
+type CoordinationProgressResponse coordinationsvc.ProgressResult
+type CoordinationResultResponse coordinationsvc.Result
+type CoordinationJoinRequest coordinationsvc.JoinInput
+
 // CoordinationWorkResponse returns inspectable request and callback state.
 type CoordinationWorkResponse struct {
 	Request domain.CoordinationWork `json:"request"`

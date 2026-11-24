@@ -445,6 +445,12 @@ type ConversationTurn struct {
 	ArtifactsJson         string
 }
 
+type CoordinationJoinMember struct {
+	RequestID     string
+	JoinRequestID string
+	LeadSessionID string
+}
+
 type CoordinationNativeProtocol struct {
 	SessionID       string
 	RuntimeLaunchID string
@@ -476,6 +482,7 @@ type CoordinationWorkRequest struct {
 	CompletedAt          sql.NullTime
 	WakeAcceptedAt       sql.NullTime
 	DispatchStartedAt    sql.NullTime
+	DispatchMessage      string
 }
 
 type Cue struct {

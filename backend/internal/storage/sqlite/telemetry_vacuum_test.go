@@ -93,9 +93,18 @@ func TestTelemetryIncrementalVacuumUpgrade(t *testing.T) {
 	if err := s.IncrementalVacuum(ctx, 256); err != nil {
 		t.Fatal(err)
 	}
+	freeAfter, err := s.FreelistCount(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reclaimed := free - freeAfter; reclaimed <= 0 || reclaimed > 256 {
+		t.Fatalf("reclaimed %d freelist pages, want 1..256", reclaimed)
+	}
 	after := pages()
-	if reclaimed := before - after; reclaimed <= 0 || reclaimed > 256 {
-		t.Fatalf("reclaimed %d pages, want 1..256", reclaimed)
+	// SQLite may also remove a pointer-map page as the file contracts. That
+	// bookkeeping page is not part of the bounded freelist work requested above.
+	if reclaimed := before - after; reclaimed <= 0 {
+		t.Fatalf("reclaimed %d physical pages, want a shrinking file", reclaimed)
 	}
 	bytesAfter := fileSize()
 	if bytesAfter >= bytesBefore {

@@ -51,6 +51,14 @@ function Cloud({ children }: { children: ReactNode }) {
 	return <AdaptiveStreamPacingContext.Provider value>{children}</AdaptiveStreamPacingContext.Provider>;
 }
 
+it("shows passive agent progress as a notice without a prompt or response control", () => {
+	render(<ActivityRow activity={{kind:"activity",id:"progress",sequence:1,revision:1,activityKind:"system",status:"completed",summary:"Agent progress",createdAt:"2026-11-24T00:00:00Z",detail:{event:"agent.progress",text:"Cross-check finished",senderSessionId:"child",senderDisplayName:"DeepSeek review"}}} />);
+	expect(screen.getByTestId("agent-progress-notice")).toHaveTextContent("Progress from DeepSeek review");
+	expect(screen.getByText("Cross-check finished")).toBeInTheDocument();
+	expect(screen.getByText("Recorded without waking the agent")).toBeInTheDocument();
+	expect(screen.queryByRole("button")).toBeNull();
+});
+
 function runFrame(now: number) {
 	const [id, callback] = frames.entries().next().value ?? [];
 	if (id === undefined || callback === undefined) throw new Error("No animation frame scheduled");

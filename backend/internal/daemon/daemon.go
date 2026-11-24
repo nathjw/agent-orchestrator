@@ -855,6 +855,7 @@ func Run(buildVersion string) (retErr error) {
 	coordinationSvc := coordinationsvc.New(coordinationsvc.Deps{
 		Store: store, Spawner: sessionSvc, InputGate: coordinationSessions, Log: log,
 		Messenger: coordinationDelivery{sessions: coordinationSessions, chat: chatSvc, store: store},
+		Artifacts: coordinationArtifacts(store), Progress: recordCoordinationProgress(store),
 		NativeSupported: func(harness domain.AgentHarness) bool {
 			agent, found := agents.Agent(harness)
 			signaler, capable := agent.(ports.CoordinationTurnSignaler)
