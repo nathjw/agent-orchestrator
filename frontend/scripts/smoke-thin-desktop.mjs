@@ -346,8 +346,7 @@ const server = createServer(async (req, res) => {
 				{ id: "smoke-old-reply", turnId: "smoke-old-turn", role: "assistant", text: "Earlier response passage. ".repeat(150), sequence: 2 },
 				{ id: "smoke-prompt", turnId: "smoke-thought-turn", role: "user", origin: "human", text: "Remote smoke request", sequence: 3 },
 				{ id: "smoke-progress", turnId: "smoke-thought-turn", role: "assistant", text: "Checking the remote implementation", sequence: 14 },
-				{ id: "smoke-message", turnId: "smoke-thought-turn", role: "assistant", text: "Remote smoke reply", sequence: 26 },
-                { id:"smoke-artifact-link",turnId:"smoke-thought-turn",role:"assistant",text:"[Read TLDR report](ao://sessions/smoke-project/smoke-session/artifacts/tldr-synthesis.md)",sequence:27 },
+				{ id: "smoke-message", turnId: "smoke-thought-turn", role: "assistant", text: "Remote smoke reply\n\n[Read TLDR report](ao://sessions/smoke-project/smoke-session/artifacts/tldr-synthesis.md)", sequence: 26 },
 			],
 			activities: [
 				...Array.from({ length: 20 }, (_, index) => ({ id: `smoke-thought-${index}`, turnId: "smoke-thought-turn", activityKind: "reasoning", status: "completed", sequence: index + (index < 10 ? 4 : 6), revision: 0, summary: "Reasoning", detail: { text: `Remote model thinking trace ${index + 1}` }, createdAt: "2026-11-22T00:00:00Z" })),
@@ -837,8 +836,11 @@ try {
  await page.getByRole("button",{name:"tldr-synthesis.md",exact:true}).click();
  await expect(page.getByRole("menuitem",{name:"Show in File Manager",exact:true})).toHaveCount(0);
  await expect(page.getByRole("menuitem",{name:"Open in Terminal",exact:true})).toHaveCount(0);
- await page.getByRole("menuitem",{name:"Copy as Markdown",exact:true}).click();
- await expect.poll(()=>app.evaluate(({clipboard})=>clipboard.readText())).toBe(originalArtifactText);
+ const beforeArtifactCopy = await app.evaluate(async ({clipboard})=>clipboard.read());
+ try {
+  await page.getByRole("menuitem",{name:"Copy as Markdown",exact:true}).click();
+  await expect.poll(()=>app.evaluate(({clipboard})=>clipboard.readText())).toBe(originalArtifactText);
+ } finally { await app.evaluate(({clipboard},text)=>clipboard.write(text),beforeArtifactCopy); }
  await page.getByRole("button",{name:"tldr-synthesis.md",exact:true}).click();
  await page.getByRole("menuitem",{name:"Edit file",exact:true}).click();
  const artifactEditor = page.locator(".cm-content[contenteditable=true]").last();

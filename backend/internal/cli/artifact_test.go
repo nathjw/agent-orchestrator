@@ -129,7 +129,7 @@ func TestArtifactReadPreservesErrorsAndRejectsBinaryAndLargeFiles(t *testing.T) 
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch mode {
 				case "error":
-					w.WriteHeader(404)
+					w.WriteHeader(http.StatusNotFound)
 					_, _ = w.Write([]byte(`{"message":"No artifact","code":"NOT_FOUND","requestId":"req-artifact"}`))
 				case "binary":
 					_, _ = w.Write([]byte{0xff, 0, 1})
