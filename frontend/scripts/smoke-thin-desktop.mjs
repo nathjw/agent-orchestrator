@@ -262,9 +262,9 @@ const server = createServer(async (req, res) => {
  }
  if (path === "/api/v1/sessions/smoke-session/artifact-versions/restore") {
   const body = await readBody(req); assert.equal(body.version, 1); artifactRestores.push(body); artifactText = originalArtifactText;
-  return send({path:body.path,version:artifactVersion(3,artifactText,"user")});
+  return send({...artifactVersion(3,artifactText,"user"),path:body.path,content:artifactText,truncated:false});
  }
- if (path === "/api/v1/sessions/smoke-session/artifact-versions/1") return send({path:"tldr-synthesis.md", content:originalArtifactText, truncated:false, binary:false, version:artifactVersion(1,originalArtifactText)});
+ if (path === "/api/v1/sessions/smoke-session/artifact-versions/1") return send({...artifactVersion(1,originalArtifactText),path:"tldr-synthesis.md",content:originalArtifactText,truncated:false});
  if (path === "/api/v1/sessions/smoke-session/artifact-versions" || path === "/api/v1/sessions/smoke-session/artifact-versions/sync") {
   if(req.method === "POST") await readBody(req);
   return send({path:"tldr-synthesis.md",mediaVersions:true,versions:[artifactVersion(2,artifactText,"user"),artifactVersion(1,originalArtifactText)]});
