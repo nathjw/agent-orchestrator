@@ -372,6 +372,16 @@ describe("FileContentPane", () => {
 		expect(getMock).not.toHaveBeenCalled();
 	});
 
+	it("reads an explicitly resolved linked-worktree file through the daemon and keeps it read only", async () => {
+		const path = "/data/linked/src/file.ts";
+		getMock.mockResolvedValue({ data: { sessionId: "sess-1", path, status: "modified", content: "linked worktree content", contentTruncated: false, size: 23, binary: false, diff: "", editable: true, fileFingerprint: "fixture" } });
+		renderWithQuery(<FileContentPane annotation={noopAnnotation()} path={path} sessionId="sess-1" source={{ kind: "workspace", linkedWorktree: true }} initialMode="file" split={false} />);
+		expect(await screen.findByText("linked worktree content")).toBeInTheDocument();
+		expect(getMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/workspace/file", expect.objectContaining({ params: expect.objectContaining({ path: { sessionId: "sess-1" }, query: expect.objectContaining({ path }) }) }));
+		expect(screen.queryByRole("button", { name: /edit file/i })).not.toBeInTheDocument();
+		expect(putMock).not.toHaveBeenCalled();
+	});
+
 	it("renders the diff view for a changed file", async () => {
 		getMock.mockResolvedValue({
 			data: {

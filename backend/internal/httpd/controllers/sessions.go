@@ -261,6 +261,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/workspace/search", c.searchWorkspaceFiles)
 	r.Get("/sessions/{sessionId}/workspace/search/content", c.searchWorkspaceContent)
 	r.Get("/sessions/{sessionId}/workspace/resolve", c.resolveWorkspacePath)
+	r.Get("/sessions/{sessionId}/workspace/linked-worktree", c.linkedWorkspaceFiles)
 	r.Get("/sessions/{sessionId}/workspace/tree", c.listWorkspaceTree)
 	r.Get("/sessions/{sessionId}/pr/{prNumber}/files", c.listPRFiles)
 	r.Get("/sessions/{sessionId}/pr/{prNumber}/file", c.getPRFile)
@@ -1435,6 +1436,22 @@ func (c *SessionsController) resolveWorkspacePath(w http.ResponseWriter, r *http
 		Kind:      result.Kind,
 		Path:      result.Path,
 	})
+}
+
+func (c *SessionsController) linkedWorkspaceFiles(w http.ResponseWriter, r *http.Request) {
+	reader, ok := c.Svc.(interface {
+		GetLinkedWorkspaceFiles(context.Context, domain.SessionID, string) (sessionsvc.LinkedWorkspaceFiles, error)
+	})
+	if !ok {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/workspace/linked-worktree")
+		return
+	}
+	files, err := reader.GetLinkedWorkspaceFiles(r.Context(), sessionID(r), r.URL.Query().Get("path"))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, LinkedWorkspaceFilesResponse{Branch: files.Branch, Manifest: workspaceManifestResponse(files.Manifest)})
 }
 
 // listWorkspaceTree returns one directory level of the session workspace's

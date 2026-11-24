@@ -1,4 +1,5 @@
 import { useTaskAgents } from "../../thin-client/renderer/TaskAgents";
+import { LinkedWorktreeReview } from "../../thin-client/renderer/LinkedWorktreeReview";
 import { apiErrorException } from "../lib/api-error-exception";
 import { getApiBaseUrl } from "../lib/api-client";
 import { baseUrlForHost } from "../lib/host-clients";
@@ -564,6 +565,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 	const session = hostId ? (!hostRefused && remoteSessionQuery.data?.workspaceId === (projectId ?? remoteSessionQuery.data?.workspaceId) ? remoteSessionQuery.data : undefined)
 		: ambiguousRoute ? undefined : listedSession ?? directCloudSession ?? scopedFallback;
 	const taskAgents = useTaskAgents(session, hostId, initialTaskAgentId);
+	const [linkedWorktree, setLinkedWorktree] = useState<{ sessionId: string; hostId?: string; path: string }>();
+	const linkedWorktreePath = linkedWorktree?.sessionId === sessionId && linkedWorktree.hostId === hostId ? linkedWorktree.path : undefined;
+	const setLinkedWorktreePath = useCallback((path?: string) => setLinkedWorktree(path ? { sessionId, hostId, path } : undefined), [sessionId, hostId]);
 	// The Files review offers only what the session's kind of project has.
 	const remoteWorkspaceKind = useRemoteSessionProjectKind(sessionId, hostId);
 	const sessionWorkspace = hostId ? undefined : workspaces.find((workspace) => workspace.id === session?.workspaceId);
@@ -1364,6 +1368,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 	}, [chatFocusRequest, session?.mode, selectReviewerChat, selectSessionTerminal]);
 	const openCenterFile = useCallback(
 		(path: string, options?: FileOpenOptions) => {
+			taskAgents.clear();
 			const filePath = path;
 			// Live paths retain their existing identities; snapshots coexist with them.
 			path = sessionFileTabKey(path, options?.source);
@@ -1399,7 +1404,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 				[uiSessionId]: openSessionFile(current[uiSessionId] ?? EMPTY_SESSION_FILE_TABS, path),
 			}));
 		},
-		[setActiveShellTerminal, uiSessionId, dirtyFiles],
+		[setActiveShellTerminal, uiSessionId, dirtyFiles, taskAgents.clear],
 	);
 
 	const markCenterFileEditingConsumed = useCallback((path: string, requestKey: number) => {
@@ -2539,7 +2544,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 			// daemon decides which root an absolute path belongs to.
 			const resolved = await resolveSessionWorkspacePath(sessionId, reference, hostId);
 			if (resolved?.kind === "workspace") {
+				setLinkedWorktreePath(undefined);
 				openCenterFile(resolved.path, options);
+				return;
+			}
+			if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && resolved?.kind === "linked_worktree") {
+				setLinkedWorktreePath(reference);
+				prepareFilesInspector();
 				return;
 			}
 			if (resolved?.kind === "artifact" && await revealResolvedArtifact(resolved.path)) return;
@@ -2548,17 +2559,23 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 			// so, rather than a workspace file that happens to share its name.
 			openCenterFile(reference, options);
 		},
-		[fetchWorkspaceFiles, hostId, openCenterFile, revealResolvedArtifact, sessionId],
+		[fetchWorkspaceFiles, hostId, openCenterFile, prepareFilesInspector, revealResolvedArtifact, sessionId, setLinkedWorktreePath],
 	);
 
-	const handleOpenFiles = useCallback(() => {
+	const handleOpenFiles = useCallback((path?: string) => {
 		markFileViewerPerformance("files-click");
 		// Opens on the checked-out branch's default review: its uncommitted
 		// changes, or its commits when the worktree is clean.
 		resetFilesSelection(uiSessionId);
+		setLinkedWorktreePath(undefined);
 		prepareFilesInspector();
+		if (typeof path === "string" && path && isAbsoluteFileReference(normalizeWorkspaceFileReference(path))) {
+			void resolveSessionWorkspacePath(sessionId, path, hostId).then(resolved => {
+				if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && resolved?.kind === "linked_worktree") setLinkedWorktreePath(path);
+			});
+		}
 		void fetchWorkspaceFiles();
-	}, [fetchWorkspaceFiles, prepareFilesInspector, resetFilesSelection, uiSessionId]);
+	}, [fetchWorkspaceFiles, hostId, prepareFilesInspector, resetFilesSelection, sessionId, uiSessionId, setLinkedWorktreePath]);
 
 	const handleOpenReviewFile = useCallback(
 		(target: { line?: number; path: string }) => {
@@ -3283,7 +3300,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 									session.cloud ? (
 										<CloudWorkspaceDiff annotation={fileAnnotation} onOpenFile={openCenterFile} onSplitChange={setFilesSplit} onToggleMaximized={handleToggleFilesPopOut} session={session} split={filesSplit} />
 									) : (
-										<SessionFileExplorer
+										linkedWorktreePath ? <LinkedWorktreeReview sessionId={session.id} hostId={hostId} path={linkedWorktreePath} onBack={() => setLinkedWorktreePath(undefined)} /> : <SessionFileExplorer
 											hostId={hostId}
 											onOpenFile={openCenterFile}
 											onSplitChange={setFilesSplit}

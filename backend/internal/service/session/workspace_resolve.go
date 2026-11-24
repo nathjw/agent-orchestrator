@@ -23,11 +23,13 @@ const (
 	WorkspacePathKindArtifact WorkspacePathKind = "artifact"
 	// WorkspacePathKindOutside is a path in neither root.
 	WorkspacePathKindOutside WorkspacePathKind = "outside"
+	// WorkspacePathKindLinked is a file in another registered Git worktree.
+	WorkspacePathKindLinked WorkspacePathKind = "linked_worktree"
 )
 
 // WorkspacePathResolution is a path reduced to the root that owns it. Path is
-// relative to that root and empty for WorkspacePathKindOutside, so the caller
-// never learns a local absolute path.
+// relative to that root and empty for WorkspacePathKindOutside. Linked-worktree
+// references echo the caller's supplied absolute path without exposing a root.
 type WorkspacePathResolution struct {
 	SessionID domain.SessionID
 	Kind      WorkspacePathKind
@@ -70,6 +72,12 @@ func (s *Service) ResolveWorkspacePath(ctx context.Context, id domain.SessionID,
 	}
 	if rel, ok := relativeWithinRoot(artifactDir, target); ok {
 		return WorkspacePathResolution{SessionID: id, Kind: WorkspacePathKindArtifact, Path: rel}, nil
+	}
+	if _, found, err := s.linkedWorkspaceForPath(ctx, rec, target); err != nil {
+		return WorkspacePathResolution{}, err
+	} else if found {
+		// Keep the caller's reference, rather than exposing another host path.
+		return WorkspacePathResolution{SessionID: id, Kind: WorkspacePathKindLinked, Path: trimmed}, nil
 	}
 	return WorkspacePathResolution{SessionID: id, Kind: WorkspacePathKindOutside}, nil
 }

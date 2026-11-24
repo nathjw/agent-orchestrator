@@ -4054,7 +4054,7 @@ export function TurnResults({
 	/** The artifacts the daemon saw the turn create or edit. */
 	reportedArtifacts?: TurnArtifactChange[];
 	items?: ConversationItem[];
-	onReview?: () => void;
+	onReview?: (path?: string) => void;
 	onOpenFile?: (path: string, line?: number) => void;
 	/** Opens an artifact in the inspector's Artifacts tab, by its artifact path. */
 	onOpenArtifact?: (target: { path: string }) => void;
@@ -4156,7 +4156,7 @@ export function TurnChangedFiles({
 	diff: TurnDiff;
 	live?: boolean;
 	/** Opens the session Files inspector for the full workspace diff. */
-	onReview?: () => void;
+	onReview?: (path?: string) => void;
 	/** Opens the Files inspector focused on this path. */
 	onOpenFile?: (path: string, line?: number) => void;
 	/**
@@ -4192,7 +4192,7 @@ export function TurnChangedFiles({
 						type="button"
 						variant="quiet"
 						size="xs"
-						onClick={onReview}
+						onClick={() => onReview(resolveTurnFilePath(diff.files[0]!.path, pathHints))}
 					>
 						Review
 					</Button>

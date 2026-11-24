@@ -194,10 +194,10 @@ export function FileContentPane({
 	const [selectionOrMenuActive, setSelectionOrMenuActive] = useState(false);
 	const selectionPane = useRef<HTMLDivElement>(null);
 	const selectionIdentity = JSON.stringify([sessionId, hostId, path, source, scope, commitSha, mode, editing, initialRequestKey, annotationRange?.requestKey]);
-	// The daemon serves workspace files by relative path only. An absolute path
-	// that reaches here was not inside the session, so say that rather than
-	// sending a request that can only fail.
-	const outsideWorkspace = source.kind === "workspace" && isAbsoluteFileReference(path ?? "");
+	// Ordinary file tabs are confined to session-relative paths. The explicit
+	// linked-worktree review delegates its absolute reference to Git-confined,
+	// read-only daemon endpoints; that flag alone grants no host access.
+	const outsideWorkspace = source.kind === "workspace" && !source.linkedWorktree && isAbsoluteFileReference(path ?? "");
 	const queryResult = useQuery({
 		...sessionSourceFileQueryOptions(sessionId, source, path ?? "", t(source.kind === "artifact" ? "files.error.loadArtifact" : "files.error.loadWorkspaceFile"), scope, commitSha, previousPath, hostId),
 		refetchOnWindowFocus: true,
@@ -397,7 +397,7 @@ export function FileContentPane({
 	const fileName = path.split("/").pop() || path;
 	const newerLiveText = canReadLiveText && liveText.data?.exists && !liveText.data.binary && !liveText.data.truncated && liveText.dataUpdatedAt >= query.dataUpdatedAt && liveText.data.content !== detail.content;
 	const displayDetail = newerLiveText ? { ...detail, content: liveText.data!.content, size: liveText.data!.size, fileFingerprint: liveText.data!.revision } : detail;
-	const editable = source.kind !== "snapshot" && !newerLiveText && detail.editable && Boolean(detail.fileFingerprint) && !(source.kind === "artifact" && source.readOnly);
+	const editable = source.kind !== "snapshot" && !newerLiveText && detail.editable && Boolean(detail.fileFingerprint) && !(source.kind === "artifact" && source.readOnly) && !(source.kind === "workspace" && source.linkedWorktree);
 	const effectiveMode =
 		mediaOnly || (detail.status === "unmodified" && mode === "diff") || (mode === "rendered" && !renderedAvailable)
 			? "file"

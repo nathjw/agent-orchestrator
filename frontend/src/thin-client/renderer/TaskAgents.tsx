@@ -47,8 +47,8 @@ import {
 	initialTerminalFontSize,
 	terminalFontSizeStorageKey,
 } from "../../renderer/lib/terminal-font-size";
-import { LOCAL_HOST } from "../../renderer/lib/hosts";
-import { useResolvedTheme } from "../../renderer/stores/ui-store";
+import { LOCAL_HOST, sessionUiKey } from "../../renderer/lib/hosts";
+import { useResolvedTheme, useUiStore } from "../../renderer/stores/ui-store";
 import type { WorkspaceSession } from "../../renderer/types/workspace";
 
 type Agent = components["schemas"]["ControllersSessionView"];
@@ -473,6 +473,7 @@ export function useTaskAgents(
 							hostId={hostId}
 							interfaceUi={interfaceUi}
 							onWorkChange={onWorkChange}
+							fileSessionId={session.id}
 						/>
 					</>
 				) : query.isFetching ? (
@@ -548,6 +549,7 @@ function TaskAgentSurface({
 	hostId,
 	interfaceUi,
 	onWorkChange,
+	fileSessionId,
 }: {
 	agent: Agent;
 	session: WorkspaceSession;
@@ -555,7 +557,20 @@ function TaskAgentSurface({
 	hostId?: string;
 	interfaceUi: ReturnType<typeof useSessionInterfaceSwitch>;
 	onWorkChange: (work: ConversationWorkState) => void;
+	fileSessionId: string;
 }) {
+	// Additional agents share their lead's checkout. File actions open that
+	// existing inspector, preserving the explicit host and absolute references.
+	const onOpenFile = useCallback((path: string, line?: number) => {
+		useUiStore.getState().requestWorkspaceFileOpen(fileSessionId, path, hostId, undefined, line);
+	}, [fileSessionId, hostId]);
+	const onOpenFiles = useCallback((path?: string) => {
+		const state = useUiStore.getState();
+		const key = sessionUiKey(fileSessionId, hostId);
+		state.setInspectorView(key, "files");
+		state.setInspectorOpen(key, true);
+		if (typeof path === "string" && path) onOpenFile(path);
+	}, [fileSessionId, hostId, onOpenFile]);
 	const client = clientForSessionHost(hostId);
 	const theme = useResolvedTheme();
 	const [fontSize, setFontSize] = useState(initialTerminalFontSize);
@@ -613,7 +628,7 @@ function TaskAgentSurface({
 		<div ref={pane} className="relative min-h-0 flex-1 bg-background">
 			{mode === "chat" ? (
 				readonly ? (
-					<TaskAgentHistory id={agent.id} hostId={hostId} />
+					<TaskAgentHistory id={agent.id} hostId={hostId} onOpenFile={onOpenFile} onOpenFiles={onOpenFiles} />
 				) : (
 					<SessionChatSurface
 						hideHeader
@@ -625,6 +640,8 @@ function TaskAgentSurface({
 						controllerTransitioning={interfaceUi.controllerTransitioning}
 						newWorkDisabled={interfaceUi.newWorkDisabled}
 						onConversationWorkChange={onWorkChange}
+						onOpenFile={onOpenFile}
+						onOpenFiles={onOpenFiles}
 					/>
 				)
 			) : readonly || (stopped && !interfaceUi.switchPending) ? (
@@ -656,7 +673,7 @@ function TaskAgentSurface({
 		</div>
 	);
 }
-function TaskAgentHistory({ id, hostId }: { id: string; hostId?: string }) {
+function TaskAgentHistory({ id, hostId, onOpenFile, onOpenFiles }: { id: string; hostId?: string; onOpenFile: (path: string, line?: number) => void; onOpenFiles: (path?: string) => void }) {
 	const { snapshot, error, hasOlder, isLoadingOlder, loadOlder } =
 		useConversation(id, hostId);
 	if (!snapshot)
@@ -673,6 +690,8 @@ function TaskAgentHistory({ id, hostId }: { id: string; hostId?: string }) {
 			hasOlder={hasOlder}
 			loadingOlder={isLoadingOlder}
 			onLoadOlder={loadOlder}
+			onOpenFile={onOpenFile}
+			onOpenFiles={onOpenFiles}
 		/>
 	);
 }

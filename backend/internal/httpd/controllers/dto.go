@@ -1120,12 +1120,18 @@ type ConversationSearchResponse struct {
 }
 
 // WorkspacePathResolutionResponse is the body of GET /api/v1/sessions/{sessionId}/workspace/resolve.
-// Path is relative to the root named by Kind and empty when Kind is outside;
-// the response never carries a local absolute path.
+// Path is root-relative except linked_worktree, which echoes the caller's own
+// absolute reference. It is empty when Kind is outside.
 type WorkspacePathResolutionResponse struct {
 	SessionID domain.SessionID             `json:"sessionId"`
-	Kind      sessionsvc.WorkspacePathKind `json:"kind" enum:"workspace,artifact,outside"`
+	Kind      sessionsvc.WorkspacePathKind `json:"kind" enum:"workspace,artifact,outside,linked_worktree"`
 	Path      string                       `json:"path"`
+}
+
+// LinkedWorkspaceFilesResponse is a read-only review of a registered worktree.
+type LinkedWorkspaceFilesResponse struct {
+	Branch   string                    `json:"branch"`
+	Manifest WorkspaceManifestResponse `json:"manifest"`
 }
 
 // DesktopWorkspaceLocationResponse is returned only by the LAN-blocked desktop

@@ -430,7 +430,14 @@ func (s *Service) GetWorkspaceFile(ctx context.Context, id domain.SessionID, raw
 		return finalizeWorkspaceFileDetail(detail), err
 	}
 	detail, err := workspaceFileDetail(ctx, id, target.root, target.prefix, target.rel, section, target.compare, target.changes)
-	return finalizeWorkspaceFileDetail(detail), err
+	if target.linked {
+		detail.Path = rawPath
+	}
+	detail = finalizeWorkspaceFileDetail(detail)
+	if target.linked {
+		detail.Editable = false
+	}
+	return detail, err
 }
 
 // GetWorkspaceFileAtCommit returns the immutable file snapshot and patch for
@@ -476,6 +483,10 @@ func (s *Service) GetWorkspaceFileAtCommit(ctx context.Context, id domain.Sessio
 // paths; those remain agent/editor workflows rather than implicit viewer side
 // effects.
 func (s *Service) UpdateWorkspaceFile(ctx context.Context, id domain.SessionID, input UpdateWorkspaceFileInput) (WorkspaceFileDetail, error) {
+	// Linked-checkout viewing never grants write access or retargets a session.
+	if _, err := cleanWorkspaceRelativePath(input.Path); err != nil {
+		return WorkspaceFileDetail{}, err
+	}
 	if input.ExpectedFileFingerprint == "" {
 		return WorkspaceFileDetail{}, apierr.Invalid("WORKSPACE_FILE_FINGERPRINT_REQUIRED", "expectedFileFingerprint is required", nil)
 	}
@@ -542,6 +553,7 @@ type workspaceFileTarget struct {
 	compare workspaceCompareTarget
 	changes workspaceChangeSet
 	scratch bool
+	linked  bool
 }
 
 // resolveWorkspaceFileTarget maps a request path onto the worktree that owns it
@@ -556,6 +568,29 @@ func (s *Service) resolveWorkspaceFileTargetWithCompare(ctx context.Context, id 
 	rec, err := s.sessionWorkspaceRecord(ctx, id)
 	if err != nil {
 		return workspaceFileTarget{}, err
+	}
+	if filepath.IsAbs(expandHomePath(rawPath)) {
+		linked, found, err := s.linkedWorkspaceForPath(ctx, rec, expandHomePath(rawPath))
+		if err != nil {
+			return workspaceFileTarget{}, err
+		}
+		if found {
+			target := workspaceFileTarget{root: linked.root, rel: linked.rel, linked: true}
+			if withCompare {
+				project, projectOK, err := s.sessionProject(ctx, rec)
+				if err != nil {
+					return workspaceFileTarget{}, err
+				}
+				resolve := func(rctx context.Context) workspaceCompareTarget {
+					return resolveWorkspaceCompare(rctx, linked.root, rec.Metadata.DiffBaseSHA, rec.Metadata.DiffBaseRef, defaultBranchForProject(project, projectOK), nil)
+				}
+				target.compare, target.changes, err = s.resolveWorkspaceChanges(ctx, id, linked.root, resolve)
+				if err != nil {
+					return workspaceFileTarget{}, err
+				}
+			}
+			return target, nil
+		}
 	}
 	rel, err := cleanWorkspaceRelativePath(rawPath)
 	if err != nil {

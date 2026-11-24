@@ -155,7 +155,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	openingShell?: boolean;
 	shellError?: string;
 	/** Opens the Files inspector from a turn's changed-files Review control. */
-	onOpenFiles?: () => void;
+	onOpenFiles?: (path?: string) => void;
 	/** Opens the Files inspector focused on one changed path. */
 	onOpenFile?: (path: string, line?: number) => void;
 	/** Opens one of the session's artifacts in the inspector's Artifacts tab, by its artifact path. */

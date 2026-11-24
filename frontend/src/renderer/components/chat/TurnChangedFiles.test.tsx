@@ -60,6 +60,14 @@ describe("TurnChangedFiles", () => {
 		render(<TurnChangedFiles diff={diff()} onReview={onReview} />);
 		await userEvent.click(screen.getByRole("button", { name: "Review" }));
 		expect(onReview).toHaveBeenCalledTimes(1);
+		expect(onReview).toHaveBeenCalledWith("src/a.ts");
+	});
+
+	it("reviews the worktree named by the turn rather than dropping its absolute identity", async () => {
+		const onReview = vi.fn();
+		render(<TurnChangedFiles diff={diff({ files: [{ path: "/data/linked/src/a.ts", status: "modified", additions: 1, deletions: 0 }] })} onReview={onReview} />);
+		await userEvent.click(screen.getByRole("button", { name: "Review" }));
+		expect(onReview).toHaveBeenCalledWith("/data/linked/src/a.ts");
 	});
 
 	it("opens a file in the Files panel when clicked", async () => {

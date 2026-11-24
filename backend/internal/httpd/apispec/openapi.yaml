@@ -14238,6 +14238,58 @@ paths:
         changed files
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/workspace/linked-worktree:
+    get:
+      operationId: getLinkedWorkspaceFiles
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Absolute or workspace-relative file path to classify.
+        in: query
+        name: path
+        required: true
+        schema:
+          description: Absolute or workspace-relative file path to classify.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LinkedWorkspaceFilesResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Review changes in a registered worktree of this session's repository
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/workspace/manifest:
     get:
       operationId: getSessionWorkspaceManifest
@@ -21726,6 +21778,16 @@ components:
       required:
       - url
       type: object
+    LinkedWorkspaceFilesResponse:
+      properties:
+        branch:
+          type: string
+        manifest:
+          $ref: '#/components/schemas/WorkspaceManifestResponse'
+      required:
+      - branch
+      - manifest
+      type: object
     ListAgentAuthPlansResponse:
       properties:
         plans:
@@ -27850,6 +27912,7 @@ components:
           - workspace
           - artifact
           - outside
+          - linked_worktree
           type: string
         path:
           type: string

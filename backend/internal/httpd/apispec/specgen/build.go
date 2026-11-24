@@ -474,6 +474,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersConversationSearchResponse":               "ConversationSearchResponse",
 	"ControllersWorkspaceResolveQuery":                    "WorkspaceResolveQuery",
 	"ControllersWorkspacePathResolutionResponse":          "WorkspacePathResolutionResponse",
+	"ControllersLinkedWorkspaceFilesResponse":             "LinkedWorkspaceFilesResponse",
 	"ControllersWorkspaceTreeQuery":                       "WorkspaceTreeQuery",
 	"ControllersListWorkspaceTreeResponse":                "ListWorkspaceTreeResponse",
 	"ControllersWorkspaceTreeEntry":                       "WorkspaceTreeEntry",
@@ -3908,6 +3909,18 @@ func sessionOperations() []operation {
 			pathParams: []any{controllers.SessionIDParam{}, controllers.WorkspaceContentSearchQuery{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.WorkspaceContentSearchResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/workspace/linked-worktree", id: "getLinkedWorkspaceFiles", tag: "sessions",
+			summary:    "Review changes in a registered worktree of this session's repository",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.WorkspaceResolveQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.LinkedWorkspaceFilesResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},

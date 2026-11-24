@@ -101,6 +101,8 @@ type fakeSessionService struct {
 	workspaceContentHits       []sessionsvc.WorkspaceContentHit
 	workspaceResolvePath       string
 	workspaceResolution        sessionsvc.WorkspacePathResolution
+	linkedWorktree             sessionsvc.LinkedWorkspaceFiles
+	linkedWorktreePath         string
 	workspaceTree              sessionsvc.WorkspaceTree
 	workspaceTreePath          string
 	workspacePaths             []string
@@ -4531,6 +4533,35 @@ func TestSessionsAPI_ResolveWorkspacePath(t *testing.T) {
 	mustJSON(t, body, &got)
 	if got.SessionID != "ao-1" || got.Kind != sessionsvc.WorkspacePathKindWorkspace || got.Path != "src/app.ts" {
 		t.Fatalf("response = %#v", got)
+	}
+}
+
+func (f *fakeSessionService) GetLinkedWorkspaceFiles(_ context.Context, id domain.SessionID, path string) (sessionsvc.LinkedWorkspaceFiles, error) {
+	f.linkedWorktreePath = path
+	if f.workspaceErr != nil {
+		return sessionsvc.LinkedWorkspaceFiles{}, f.workspaceErr
+	}
+	if id != "ao-1" {
+		return sessionsvc.LinkedWorkspaceFiles{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	return f.linkedWorktree, nil
+}
+
+func TestSessionsAPI_LinkedWorktreeReview(t *testing.T) {
+	svc := newFakeSessionService()
+	svc.linkedWorktree = sessionsvc.LinkedWorkspaceFiles{Branch: "agent-review", Manifest: sessionsvc.WorkspaceManifest{SessionID: "ao-1", Files: []sessionsvc.WorkspaceFileSummary{{Path: "/data/agent/src/a.ts", Additions: 2}}}}
+	srv := newSessionTestServer(t, svc)
+	path := "/api/v1/sessions/ao-1/workspace/linked-worktree?path=" + url.QueryEscape("/data/agent/src/a.ts")
+	body, status, _ := doRequest(t, srv, http.MethodGet, path, "")
+	var got controllers.LinkedWorkspaceFilesResponse
+	mustJSON(t, body, &got)
+	if status != http.StatusOK || svc.linkedWorktreePath != "/data/agent/src/a.ts" || got.Branch != "agent-review" || len(got.Manifest.Files) != 1 || got.Manifest.Files[0].Path != "/data/agent/src/a.ts" {
+		t.Fatalf("linked review = %d %s", status, body)
+	}
+	svc.workspaceErr = apierr.NotFound("LINKED_WORKTREE_NOT_FOUND", "The worktree was removed")
+	body, status, _ = doRequest(t, srv, http.MethodGet, path, "")
+	if status != http.StatusNotFound || !strings.Contains(string(body), "LINKED_WORKTREE_NOT_FOUND") || !strings.Contains(string(body), "requestId") {
+		t.Fatalf("linked review error lost its API envelope: %d %s", status, body)
 	}
 }
 

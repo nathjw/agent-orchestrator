@@ -72,7 +72,7 @@ export type WorkspaceDiffsResponse = components["schemas"]["WorkspaceDiffsRespon
 export type WorkspaceFileRevision = components["schemas"]["WorkspaceFileRevisionResponse"];
 export type WorkspaceFileSearchResponse = components["schemas"]["WorkspaceFileSearchResponse"];
 export type FilesSource =
-	| { kind: "workspace" }
+	| { kind: "workspace"; linkedWorktree?: boolean }
  | { kind: "snapshot"; view?: WorkspaceViewParams; commitShas?: readonly string[]; label: string }
 	| { kind: "pull_request"; number: number; url: string; label: string; snapshot?: string }
 	/**

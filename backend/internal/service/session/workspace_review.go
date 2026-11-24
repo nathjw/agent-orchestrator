@@ -433,7 +433,13 @@ func (s *Service) GetWorkspaceFileRevision(ctx context.Context, id domain.Sessio
 		return WorkspaceFileRevision{}, err
 	}
 	var current WorkspaceManifest
-	if !fastWorktree {
+	if target.linked && workspaceVersion != "" {
+		file, readErr := s.GetWorkspaceFile(ctx, id, rawPath, WorkspaceFileSection(resolvedScope))
+		if readErr != nil {
+			return WorkspaceFileRevision{}, readErr
+		}
+		current.WorkspaceVersion = file.WorkspaceVersion
+	} else if !fastWorktree && !target.linked {
 		current, err = s.workspaceDiffManifest(ctx, id, workspaceVersion)
 		if err != nil {
 			return WorkspaceFileRevision{}, err
@@ -443,6 +449,9 @@ func (s *Service) GetWorkspaceFileRevision(ctx context.Context, id domain.Sessio
 		return WorkspaceFileRevision{}, apierr.Conflict("WORKSPACE_SNAPSHOT_STALE", "Workspace changed while the file revision was loading", map[string]any{"workspaceVersion": current.WorkspaceVersion})
 	}
 	result := WorkspaceFileRevision{SessionID: id, Path: joinWorkspaceRelative(target.prefix, target.rel), Side: side, WorkspaceVersion: current.WorkspaceVersion, Encoding: "utf-8"}
+	if target.linked {
+		result.Path = rawPath
+	}
 	var data []byte
 	var size int64
 	var exists, truncated bool

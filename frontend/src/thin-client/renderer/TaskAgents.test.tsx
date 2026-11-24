@@ -9,6 +9,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { WorkspaceSession } from "../../renderer/types/workspace";
 import { useTaskAgents } from "./TaskAgents";
+import { useUiStore } from "../../renderer/stores/ui-store";
+import { sessionUiKey } from "../../renderer/lib/hosts";
 
 const mocks = vi.hoisted(() => ({
 	get: vi.fn(),
@@ -17,6 +19,7 @@ const mocks = vi.hoisted(() => ({
 	launch: vi.fn(),
 	launchOptions: vi.fn(),
 	work: vi.fn(),
+	fileActions: vi.fn(),
 }));
 vi.mock("../../renderer/lib/host-clients", () => ({
 	clientForSessionHost: () => ({
@@ -50,7 +53,7 @@ vi.mock("../../renderer/hooks/useConversation", () => ({
 	}),
 }));
 vi.mock("../../renderer/components/chat/SessionChatSurface", () => ({
-	SessionChatSurface: () => <div>Editable chat</div>,
+	SessionChatSurface: (props: unknown) => { mocks.fileActions(props); return <div>Editable chat</div>; },
 }));
 vi.mock("../../renderer/components/chat/ChatWorkspace", () => ({
 	ChatWorkspace: (props: {
@@ -166,6 +169,8 @@ beforeEach(() => {
 	mocks.patch.mockReset();
 	mocks.launch.mockReset();
 	mocks.launchOptions.mockReset();
+	mocks.fileActions.mockClear();
+	useUiStore.setState({ workspaceFileOpenRequest: null, inspectorSessions: {} });
 	mocks.get.mockImplementation(async (path: string) =>
 		path.endsWith("terminal-history")
 			? { data: { output: "durable terminal transcript" } }
@@ -202,6 +207,17 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	vi.unstubAllEnvs();
+});
+
+it("opens task-agent files and review in the owning host's shared checkout", async () => {
+	setup();
+	fireEvent.click(await screen.findByRole("tab", { name: "Cross-check" }));
+	const props = mocks.fileActions.mock.lastCall?.[0];
+	expect(props.session.id).toBe("extra-2");
+	props.onOpenFile("/data/agent-worktree/src/file.ts", 8);
+	expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ sessionId: "task-1", hostId: "asb", path: "/data/agent-worktree/src/file.ts", line: 8 });
+	props.onOpenFiles("/data/agent-worktree/src/file.ts");
+	expect(useUiStore.getState().inspectorSessions[sessionUiKey("task-1", "asb")]).toMatchObject({ isOpen: true, view: "files" });
 });
 
 it("locks to readable history, then unlocks without starting the agent", async () => {
