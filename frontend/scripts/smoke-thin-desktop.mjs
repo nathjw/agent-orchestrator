@@ -614,7 +614,8 @@ try {
 		await page.getByRole("button", {name:"Appearance",exact:true}).click();
 		await page.getByRole("button", {name:"Chat width",exact:true}).click();
 		await page.getByRole("menuitem", {name:width,exact:true}).click();
-		await page.getByRole("button", {name:"Back to sessions",exact:true}).click();
+		await page.getByRole("button", {name:"Back to sessions",exact:true}).press("Enter");
+		await expect(page.getByRole("button", {name:"Back to sessions",exact:true})).toHaveCount(0);
 		await expect.poll(async () => {
 			const transcript = await page.locator("[data-chat-transcript-column]:visible").last().boundingBox();
 			const composer = await page.locator("[data-chat-composer-column]:visible").last().boundingBox();
