@@ -1515,3 +1515,46 @@ Root/lab thin packages pass the capability audit and match with app.asar SHA-256
 `920ad041da6ab415785fbc37ff2562e418e8182052b4062cd8e6dc94f080f73a`.
 The existing desktop and remote daemon remain running. Close/reopen the desktop
 to load its rebuilt package.
+
+### Persisted thinking and visible running commands
+
+`c1e14e3e3b`: 741 tests in 28 files pass, covering the complete thin-client
+selection and shared ChatWorkspace, ChatLiveTurn, ChatComposer and
+SessionChatSurface suites (`/tmp/ao-thinking-commands-tests.log`). Full frontend
+typecheck passes (`/tmp/ao-thinking-commands-types.log`). Tests include preference
+sharing across mounted chats, remount persistence and cross-window storage
+events; native/MCP shell extraction; approval/turn/controller lifecycle exclusions;
+concurrent commands, no-output waits, output updates and completion removal.
+
+The real isolated Electron artifact/composer scope passes with scratch data and
+zero unexpected page errors (`/tmp/ao-thinking-commands-native.log`). It reloads
+the app with the preference enabled, changes it on a new-session start screen
+and verifies the original chat updates. Native and generic MCP command fixtures
+show count, command, directory, string process handle, waiting state and output;
+one command completes while another remains, then the panel disappears. Actual
+bounds verify it stays above the input. Screenshot reviewed:
+`/var/tmp/ao-max-validation/ao-thin-smoke-evidence-BN5s9E/running-commands.png`.
+Existing artifact actions/render isolation in this scope still pass; CSP probe
+denials are intentional. Invocation from the independent lab after packaging:
+`AO_THIN_SMOKE_ARTIFACTS_ONLY=1 npm run thin:smoke`.
+
+Read-only SQLite metadata inspection on production ASB confirmed both native
+command details and generic MCP inputs carrying commands/directory information.
+Only key shapes were printed; commands, output and credentials were not. No
+model requests, production writes, daemon restart or deployment were performed.
+
+Root and independent lab packages pass `thin:audit`: 632 archive entries,
+87,309 bytes of main-process code, no excluded runtime/SDK modules. Their app.asar
+SHA-256 matches:
+`585ee0d46bce7ba330d3bf7638fbb1d6c3db49fea28664af4a5c0fef5398ee7d`.
+Build/audit logs: `/tmp/ao-thinking-commands-root-build.log`,
+`/tmp/ao-thinking-commands-root-audit.log`,
+`/tmp/ao-thinking-commands-lab-audit.log`.
+
+This scoped native pass does not cover the later Terminal OS-focus checks in
+the full default smoke; that previously recorded gap remains. No backend suites,
+paid/real inference, macOS/Windows native runs or remote CI were rerun for this
+renderer-only change. The panel shows unresolved harness-reported shell activity,
+not an inventory of detached OS processes lacking lifecycle updates. The user's
+running desktop is unchanged; close it and run `./run-thin-client.sh` for the
+rebuilt package. No daemon update is needed.

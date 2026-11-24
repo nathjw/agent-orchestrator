@@ -47,8 +47,8 @@ its additive entry points and documented daemon/API ownership.
   Terminal-to-Chat handoff. Preserve ordinary upstream handoff ordering.
 - `483536388a`, `4173271b58`, `63af33df39`: concrete General-agent catalog defaults,
   row-local validation, the thinking checkbox and lead spinners in ordinary and
-  split tabs. The composer is outside the transcript's image-source provider:
-  pass its explicit host/session scope to the thinking preference hook.
+  split tabs. The original host/session thinking preference was superseded by
+  the desktop-wide persisted preference in `c1e14e3e3b` (see follow-up below).
 - `5daeadb325`, `12cf3d00c6`: artifact library, thin routes and sidebar links.
   Use the daemon's **limit 200 and nextCursor**, not offsets. Include terminated
   records and fetch retained task agents, deduplicating by session ID. Viewing
@@ -101,7 +101,8 @@ an isolated interactive frame. No external navigation or resources are granted.
 - **Keep thinking collapsed** in the composer is off initially. Turning it on
   keeps streaming thought blocks closed; manual expansion remains available.
   It changes display only, not model effort or generated tokens. The choice is
-  scoped to this host/session for the current desktop run.
+  saved for this desktop profile and applied immediately across all chats and
+  hosts, including start screens and other open windows.
 - A working lead replaces its harness icon with the same spinner used elsewhere.
 - General-agent name errors appear beside the name and model/effort errors stay
   with their picker. The untouched catalog default is saved as its real model ID.
@@ -213,7 +214,8 @@ Implemented in `5bc2d1ac09`, following the owner's UI review.
 - The thinking checkbox follows model/effort controls through the optional
   `TurnSettingsBar.afterPicker` slot. `ChatComposer` retains a trailing fallback
   for start screens/draft controls; the session surface hides that fallback
-  when the picker supplies the checkbox. Keep its host/session identity.
+  when the picker supplies the checkbox. The preference is now desktop-wide;
+  preserve the shared subscription described in the follow-up below.
 - Remote render content has 8px of outer padding. The opaque iframe and all
   request, CSP, Connection-Allowlist and trusted-frame restrictions are intact.
 
@@ -256,3 +258,35 @@ UI guard and successful-live-read cache recovery in future upstream merges.
 285 affected tests, typecheck, native navigation/alignment/artifact scope and
 matching root/lab package audits pass. Exact evidence/limits are in VALIDATION.md.
 The daemon and API are unchanged; restart the rebuilt desktop to load these fixes.
+
+### Saved thinking preference and visible shell work
+
+`c1e14e3e3b` replaces the in-memory host/session preference with one nonsecret
+localStorage key, `ao.thin.keep-thinking-collapsed`, in the isolated desktop
+profile. The hook uses `useSyncExternalStore`, a same-window change event and
+native storage events to update all mounted chats/windows immediately. Both the
+composer fallback and model/effort-row checkbox use it without a session scope.
+Off remains the default; manual thought expansion remains available. Preserve
+this shared preference when merging upstream Chat/composer changes.
+
+The same commit adds the private `RunningCommandsPanel` above the Chat composer.
+It reads existing activity snapshots and displays unresolved native commands or
+MCP tools with structured command input, attached to a running turn. It excludes
+settled/rolled-back turns, exited commands and pending commands blocked by an
+approval/input request. Controller handoffs/stops and saved copies suppress it.
+The disclosure exposes bounded command/output text, directory and provider
+process/terminal handles with elapsed time, including an explicit no-output
+waiting state. `CommandDetail.processId` accepts the string handles already
+emitted by the Codex normalizer, alongside numeric IDs. Preserve the thin build
+guard in shared `ChatWorkspace`; there is no daemon/API change or new execution
+authority. Only the elapsed display has a UI timer: there is no process polling,
+extra provider prompt or shell execution. Finished tool calls are not evidence
+that a detached process remains alive, so those are not inferred/tracked.
+
+Read-only metadata inspection on the real ASB showed native command activities
+and generic MCP inputs containing `command`, `cwd`/`workdir`; no command contents
+or credentials were printed. No production state was changed. 741 affected
+tests, frontend typecheck, the isolated native artifact/composer scope and
+root/lab package audits pass. VALIDATION.md records screenshots, archive identity
+and the retained full-native/platform gaps. Restart the rebuilt desktop; no
+daemon deployment is needed.

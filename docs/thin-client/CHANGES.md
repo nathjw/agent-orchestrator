@@ -1183,3 +1183,25 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   scope pass, including measured alignment and row-order checks. Root/lab thin
   packages are rebuilt, audited and identical. VALIDATION.md records evidence,
   exact archive hash and retained default-smoke/platform gaps. No daemon update.
+
+## Persisted thinking display and commands in progress
+
+- `c1e14e3e3b` replaces host/session-scoped transient thinking state with one
+  desktop-profile preference. Both composer placements subscribe to same-window
+  and native storage events, so changes apply immediately to every chat and
+  survive reload/restart. Default streaming expansion and manual controls stay
+  intact. No provider/model settings change.
+- The private `RunningCommandsPanel`, above the composer, exposes unresolved
+  shell work in running turns, including generic MCP command inputs. Expand for
+  the command, duration, directory, process/terminal handle and latest available
+  output. Completed/failed/history work and stopped/transitioning controllers
+  cannot appear as live work. Detached process liveness is not inferred from a
+  completed tool call. Real ASB metadata shapes informed the supported inputs.
+- Merge seams: preserve the thin `ChatWorkspace` guard, the profile-wide hook in
+  `thinking-display.tsx`, both checkbox placements and the string-or-number
+  `CommandDetail.processId` matching the Codex adapter. Existing daemon/API,
+  local-execution exclusions and security authority are unchanged.
+- 741 affected tests, typecheck, isolated native artifact/composer checks and
+  matching root/lab package audits pass. Exact evidence and unrun full-native/
+  platform checks are in VALIDATION.md; behavior is in
+  [ARTIFACTS-AND-CHAT-POLISH.md](ARTIFACTS-AND-CHAT-POLISH.md). No daemon update.

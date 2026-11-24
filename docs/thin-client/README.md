@@ -334,6 +334,18 @@ for…** with the other work. The currently streaming thought stays separate and
 visible; single finished thoughts retain their own disclosure. No thought row is
 invented without provider text.
 
+**Keep thinking collapsed**, after the model/effort controls, overrides automatic
+streaming expansion. The choice is saved in this desktop profile and applies
+immediately to every chat, across hosts and sessions. It survives app restarts;
+manual expansion remains available and model effort is unchanged.
+
+When the harness reports an unresolved shell command in a running turn, a
+**Commands in progress** disclosure appears above the input. Expand it for the
+command, elapsed time, working directory, process/terminal handle and latest
+output when supplied. It includes shell calls reported as generic MCP tools and
+clears completed work. This uses conversation activity, not process polling;
+detached shells without further harness lifecycle updates cannot be tracked.
+
 The UI renders thinking and context usage when the harness publishes them. Before
 the first usage measurement, a running turn shows **Context usage pending**.
 Later turns retain the latest measured value until another update arrives. AO

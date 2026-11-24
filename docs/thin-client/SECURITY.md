@@ -45,6 +45,13 @@ query disabled with an empty snapshot, preventing a local-daemon request or a
 spurious local-load error. Acknowledgement, clear and session navigation remain
 host scoped. No OS notification IPC or notification runtime was added.
 
+The saved thinking-display choice is a nonsecret renderer preference within the
+isolated desktop profile, shared across its chats. The running-command disclosure
+only renders existing authenticated conversation metadata and bounded output.
+It adds no local or remote execution/kill operation, process inventory, polling,
+provider request or IPC authority. Completed tool calls do not establish that a
+detached shell is still running.
+
 The renderer runs sandboxed with context isolation, no Node integration, no
 webviews, restricted navigation, denied permissions and downloads. The sole UI
 permission exception is user-initiated fullscreen in the trusted main app frame;
