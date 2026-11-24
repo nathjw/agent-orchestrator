@@ -51,7 +51,7 @@ with Buildx). Deployment also needs the configured, updated ASB CLI.
 ./deploy-asb-daemon.sh agent-sandbox --bundle /path/to/bundle.tar.gz
 ```
 
-PowerShell 7.4+: use the same names with `.\\` and `.ps1`. `--ref HEAD` selects
+PowerShell 7.4+: use the same names with `.\` and `.ps1`. `--ref HEAD` selects
 the current committed checkout, `--no-tunnel` keeps an existing forward, and
 `--rebuild` re-exports using Docker's existing build caches. The final build
 output is an absolute artifact path. See [DAEMON.md](DAEMON.md) for cache paths,
@@ -62,11 +62,18 @@ Behind a network proxy, use Docker's standard client `proxies` configuration
 predefined proxy build arguments; Node's build-time downloader honors them.
 Do not put proxy credentials in this Dockerfile or persist them with `ENV`.
 The builder neither relaxes ASB egress nor creates an external listener.
+The normal build location is your desktop/CI builder: ASB's existing allowlist
+does not admit every dependency download host used by this build. Building on
+the desktop and uploading the tarball needs no ASB egress change. Linux arm64
+Docker Engine requires an amd64-capable Buildx builder; Docker Desktop supplies
+the emulation for Apple Silicon.
 
 ## Implementation
 
 - Plan: `ce21fb7fcc`.
 - Complete Docker builder, packaging, host routing and quickstart: `caafae632b`.
+- Proxy-aware Node downloads: `8969706fa9`.
+- Manual clean-runner build, private artifact and scratch smoke: `dbeb833200`.
 - Verification results and follow-up commits are recorded in the change ledger.
 
 ## Checks
@@ -81,3 +88,51 @@ rejection of escaping links and incompatible/missing runtime files, a real Git
 snapshot with uncommitted/secret-file exclusion, comma/space-containing export
 paths, checksum cache validation, sandbox-free Docker routing, and direct deploy
 without Docker/Git. Actual container execution is a separate verification step.
+
+## Optional clean-runner builds
+
+`.github/workflows/private-asb-bundle.yml` is a manual-only job. With Actions
+enabled for this private fork, select **Actions → Private ASB bundle → Run
+workflow**, or run:
+
+```bash
+gh workflow run private-asb-bundle.yml
+```
+
+It builds the committed ref in Docker, runs the packaging tests, executes Node,
+checks the patched adapter, creates/controls a bundled tmux session, and boots
+the bundled daemon against empty scratch data on Ubuntu 24.04. It verifies
+readiness and the actual executable, then shuts down its own daemon. It uploads
+the tarball and checksum as a private artifact retained for seven days. There is
+no release publication or deployment and no ASB credential is supplied. Download
+that artifact and install its tarball with the usual `--bundle` command.
+
+This is optional; local Docker builds need no GitHub Actions/account beyond
+access to your private source checkout. The fork's Actions setting is restored
+to disabled after this change's one-off verification.
+
+## Verified build (2026-11-24)
+
+[Run 45386322226](https://github.com/nathjw/agent-orchestrator/actions/runs/45386322226)
+passed in 4m53s from committed source `dbeb8332002a12579db72ac91122721a457b6524`.
+The fresh Docker build needed no prebuilt AO runtime or sandbox connection.
+It produced a 68,942,391-byte, 9,027-entry bundle with SHA-256
+`1bba80e7359bd0e3f2b99bb20cc30ddcfd3f1bef0343244346a4a72c9ccf2d6b`.
+Both daemon and runtime provenance identify that source commit and `ao_local`;
+storage compatibility remains
+`ao-sqlite-b74046e4bb8d719fcdc5d6f7d69d0035ab88bfaf`.
+
+The complete smoke passed on the Ubuntu 24.04 clean runner and again inside the
+existing ASB VM: Node 22.23.5, patched Claude adapter syntax, tmux 3.8 session
+creation/control, and a fresh-data daemon's readiness, executable identity and
+project API. The daemon has no glibc imports; tmux's maximum is glibc 2.36.
+The production service PID stayed `411488`; no installed release, pairing,
+production data or service settings were changed. Owned scratch files were
+removed afterward. Actions is disabled again, matching its original setting.
+
+Final local checks: six Python build/packaging tests, all 27 existing CI-script
+tests, shell syntax and diff whitespace. The manual job ran the five Python
+tests present at its source commit; the added sixth test verifies that build
+failure cannot activate ASB. Windows/macOS Docker Desktop invocation and Linux
+arm64 emulation were not run natively here. The private artifact is downloadable
+for seven days; normal local build/deploy commands do not depend on it.

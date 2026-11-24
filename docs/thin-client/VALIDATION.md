@@ -1819,3 +1819,37 @@ After the idle/backup rollout, the actual running executable matches that hash,
 `ao status` reports ready, SQLite quick_check is `ok`, all baseline records and
 protected settings/artifact/identity hashes match, and the existing desktop
 forward is healthy. No production prompts or test sessions were created.
+
+## Self-contained Docker host bundles (2026-11-24)
+
+Implementation `caafae632b`, proxy support `8969706fa9`, manual clean-runner
+build/smoke `dbeb833200`, failure guard `77bfa27e05`. See
+[CONTAINER-BUILD.md](CONTAINER-BUILD.md#verified-build-2026-11-24) for the full
+source/artifact identity and maintenance commands.
+
+- Six local Python build/packaging tests pass, including deterministic archive
+  metadata, executable/link preservation, escaping-link/architecture/component
+  rejection, committed-only Docker context, checked cache reuse and corruption
+  rebuild, direct bundle deploy without Docker/Git, required target validation,
+  and prevention of ASB installation after build failure.
+- All 27 CI-script tests pass under Node 24.22.3; root shell syntax, Python
+  compilation and `git diff --check` pass. No frontend/backend source changed.
+- [Manual run 45386322226](https://github.com/nathjw/agent-orchestrator/actions/runs/45386322226)
+  is green: clean Linux x64 Docker build, five Python tests at its source ref,
+  private artifact upload and fresh-data daemon smoke on Ubuntu 24.04. The
+  68,942,391-byte archive has source/runtime `dbeb833200`, profile `ao_local`,
+  SHA-256 `1bba80e7359bd0e3f2b99bb20cc30ddcfd3f1bef0343244346a4a72c9ccf2d6b`.
+- The same exported bundle passed the complete smoke inside the existing ASB:
+  Node 22.23.5, patched adapter syntax, tmux 3.8 session creation/control, empty
+  data daemon startup/readiness, correct executable identity and project API.
+  Readelf confirms no glibc imports in the daemon and maximum glibc 2.36 for
+  tmux. Production PID `411488` stayed unchanged. Owned scratch files were
+  removed; installed releases, production data and credentials were untouched.
+- ASB's existing egress policy blocks several build-dependency hosts. No
+  allowlist change was made: build on the desktop/CI runner and upload the
+  complete bundle. The fork's originally disabled Actions setting was restored
+  after manual verification; no unrelated workflow ran.
+- Windows/macOS Docker Desktop and Linux arm64 emulation were not exercised
+  natively in this pass. The cross-platform wrappers keep the existing Python
+  entry point; all Linux permissions/symlinks are now created inside Docker,
+  and only the finished archive/checksum are exported to the host filesystem.

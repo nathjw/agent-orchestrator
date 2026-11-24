@@ -1287,3 +1287,42 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   inspector's final layout. Production ASB runs `3462f3c305`; root/lab desktop
   archives match. Idle backup and all preserved-data checks pass.
   See VALIDATION.md for evidence and exact private-suite/platform limits.
+
+## Complete Docker builds for ASB
+
+- Plan `ce21fb7fcc`; implementation `caafae632b`; proxy-aware Node downloads
+  `8969706fa9`; manual private build/smoke `dbeb833200`; failed-build install
+  guard and artifact refinements `77bfa27e05`.
+- Root shell/PowerShell build/deploy scripts retain their names. Docker is now
+  the default and builds all three required components from a committed source
+  snapshot: static `ao_local` daemon, pinned Node/patched ACP adapters and pinned
+  tmux/static support libraries. There is no installed-host runtime dependency,
+  host compiler requirement, Electron build or upstream release seed. Build
+  needs no sandbox. Deployment is `./deploy-asb-daemon.sh SANDBOX`, with the
+  equivalent `.ps1` on Windows. The explicit `--builder reuse` preserves the
+  older native-Go path for pre-container refs and specialized builders.
+- Additive merge seams: `scripts/asb-container/{Dockerfile,package.py,smoke.py}`,
+  host routing in `scripts/asb-daemon.py`, and the manual-only private workflow.
+  Existing frontend ACP/tmux scripts remain the pin/patch source of truth. Keep
+  Go's image aligned with `backend/go.mod`; the build rejects toolchain drift.
+- Only narrow tracked source enters Docker; no `.git`, credentials, installed
+  runtime, desktop state or ASB service data. Digest-pinned Bookworm toolchains
+  avoid the desktop's newer glibc. The archive preserves executable/link modes,
+  normalizes metadata, rejects escaping links, records source/runtime/profile
+  and migration compatibility, and has a SHA-256 sidecar. Cached archives are
+  checked before reuse. Failed builds never enter ASB installation.
+- No ASB/config repository change was needed: the existing generic complete
+  bundle transaction owns validation, staging, activation, readiness and rollback.
+  The artifact is host-independent; previous-release compatibility comes from
+  ASB's receipt. It does not guess an unmanaged upstream install's old schema.
+- Six local Python tests, all 27 existing CI-script tests, shell syntax and
+  whitespace pass. Clean manual run
+  [45386322226](https://github.com/nathjw/agent-orchestrator/actions/runs/45386322226)
+  built source `dbeb833200` in 4m53s and passed a fresh-data component/daemon
+  smoke. The downloaded bundle passed again inside ASB with production PID
+  `411488` unchanged. Node 22.23.5, tmux 3.8 and glibc <=2.36 are verified.
+  The ASB dependency allowlist was retained; the complete build ran on the clean
+  runner. Actions was temporarily enabled solely for this manual test, then
+  restored to disabled. No production deployment or data mutation occurred.
+- See [CONTAINER-BUILD.md](CONTAINER-BUILD.md) for commands, exact bundle hash,
+  evidence, network requirements and native Windows/macOS/arm64 verification gaps.
