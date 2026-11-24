@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 )
@@ -49,6 +50,89 @@ func newArtifactCommand(ctx *commandContext) *cobra.Command {
 			return ctx.artifactAdd(cmd.Context(), cmd.OutOrStdout(), args)
 		},
 	})
+	cmd.AddCommand(newArtifactListCommand(ctx), newArtifactReadCommand(ctx))
+	return cmd
+}
+
+func artifactSessionID(explicit string) (string, error) {
+	if id := strings.TrimSpace(explicit); id != "" {
+		return id, nil
+	}
+	if id := strings.TrimSpace(os.Getenv("AO_SESSION_ID")); id != "" {
+		return id, nil
+	}
+	return "", usageError{errors.New("pass --session or run inside an AO session")}
+}
+
+func newArtifactListCommand(ctx *commandContext) *cobra.Command {
+	var sessionID string
+	cmd := &cobra.Command{Use: "list [session-id]", Aliases: []string{"ls"}, Short: "List a session's artifacts as JSON", Args: func(cmd *cobra.Command, args []string) error {
+		if err := cobra.MaximumNArgs(1)(cmd, args); err != nil {
+			return usageError{err}
+		}
+		return nil
+	}, RunE: func(cmd *cobra.Command, args []string) error {
+		if len(args) > 0 {
+			if sessionID != "" {
+				return usageError{errors.New("use either a session ID argument or --session")}
+			}
+			sessionID = args[0]
+		}
+		id, err := artifactSessionID(sessionID)
+		if err != nil {
+			return err
+		}
+		session, err := ctx.fetchScopedSession(cmd.Context(), id, "")
+		if err != nil {
+			return err
+		}
+		files := session.ArtifactFiles
+		if files == nil {
+			files = []sessionArtifactDTO{}
+		}
+		return writeJSON(cmd.OutOrStdout(), struct {
+			SessionID string               `json:"sessionId"`
+			Artifacts []sessionArtifactDTO `json:"artifacts"`
+		}{id, files})
+	}}
+	cmd.Flags().StringVar(&sessionID, "session", "", "Session to inspect (defaults to AO_SESSION_ID)")
+	cmd.Flags().Bool("json", false, "Output JSON (already the default)")
+	return cmd
+}
+
+func newArtifactReadCommand(ctx *commandContext) *cobra.Command {
+	var sessionID string
+	cmd := &cobra.Command{Use: "read <path>", Short: "Read a text artifact as JSON without starting its agent", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		id, err := artifactSessionID(sessionID)
+		if err != nil {
+			return err
+		}
+		file := args[0]
+		if strings.Contains(file, "\\") || strings.HasPrefix(file, "/") {
+			return usageError{errors.New("use a path relative to the session's artifact directory")}
+		}
+		parts := strings.Split(file, "/")
+		for i, part := range parts {
+			if part == "" || part == "." || part == ".." {
+				return usageError{errors.New("invalid artifact path")}
+			}
+			parts[i] = url.PathEscape(part)
+		}
+		response := rawAPIResponse{Limit: 4 << 20}
+		if err := ctx.getJSON(cmd.Context(), "sessions/"+url.PathEscape(id)+"/preview/files/"+strings.Join(parts, "/")+"?source=artifact&raw=true", &response); err != nil {
+			return err
+		}
+		if !utf8.Valid(response.Data) || strings.IndexByte(string(response.Data), 0) >= 0 {
+			return errors.New("artifact is binary; open it in the desktop")
+		}
+		return writeJSON(cmd.OutOrStdout(), struct {
+			SessionID string `json:"sessionId"`
+			Path      string `json:"path"`
+			Content   string `json:"content"`
+		}{id, file, string(response.Data)})
+	}}
+	cmd.Flags().StringVar(&sessionID, "session", "", "Session to inspect (defaults to AO_SESSION_ID)")
+	cmd.Flags().Bool("json", false, "Output JSON (already the default)")
 	return cmd
 }
 

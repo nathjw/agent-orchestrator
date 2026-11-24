@@ -14,13 +14,15 @@ import (
 // request. Merely creating a tab does not notify or prompt any other agent.
 func newTaskAgentCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{Use: "task-agent", Short: "Manage independent agents sharing a task checkout"}
-	cmd.AddCommand(&cobra.Command{Use: "list <task-id>", Short: "List named agents, including locked and archived history", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	list := &cobra.Command{Use: "list <task-id>", Short: "List named agents, including locked and archived history", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		var result json.RawMessage
 		if err := ctx.getJSON(cmd.Context(), "sessions/"+url.PathEscape(args[0])+"/task-agents", &result); err != nil {
 			return err
 		}
 		return writeJSON(cmd.OutOrStdout(), result)
-	}})
+	}}
+	list.Flags().Bool("json", false, "Output JSON (already the default)")
+	cmd.AddCommand(list)
 	cmd.AddCommand(&cobra.Command{Use: "terminal-history <agent-session-id>", Short: "Read retained Terminal output without starting the agent", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		var result json.RawMessage
 		if err := ctx.getJSON(cmd.Context(), "sessions/"+url.PathEscape(args[0])+"/task-agent/terminal-history", &result); err != nil {

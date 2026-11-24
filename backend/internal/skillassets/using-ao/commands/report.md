@@ -11,6 +11,7 @@ ao report --checkpoint --note <text> [output flags]
 ao report --needs-input --note <text> [output flags]
 ao report --stuck --note <text> [output flags]
 ao report --done --note <text> [output flags]
+ao report list [--project <project-id>] [--session <worker-id>] [--json]
 ```
 
 Output flags are repeatable:
@@ -20,6 +21,17 @@ Output flags are repeatable:
 --pr-created <pr-or-mr-url>
 --pr-reviewed <pr-or-mr-url>
 ```
+
+Only main project workers submit reports. Additional task agents return their
+result to the caller in their final response; a requested completion callback is
+automatic. Orchestrators do not report to themselves.
+
+Notes and free-form text are limited to 1000 characters. Use one short summary
+sentence and attach the detailed deliverable; do not squeeze the document into
+the note. Successful submission prints the saved report ID (or returns it with
+`--json`). This confirms durable recording and queuing, not that the orchestrator
+has read it. Do not resend. `ao report list` reads this worker's saved reports;
+`--project` reads the project list.
 
 Use reports for meaningful transitions, decisions, blockers, required input,
 outputs, and terminal judgment. Do not file a report for routine commands. Outputs do not
@@ -33,8 +45,12 @@ needs to open directly. `--artifact` takes only a path to a file in the session
 artifact directory; mention issues, links, and other URLs in the note.
 `--artifact` does not make a file appear as a session artifact: run
 [`ao artifact add`](artifact.md) for that, before you report it.
+In the upstream desktop:
+
 In a chat session, an HTML file from the artifact directory that you attach
 with `--artifact` also shows in the thread.
+
+The remote-only desktop views supported files without executing artifact HTML.
 
 Routine test logs, command output, scratch notes, and intermediate diagnostics
 are working material, not deliverables. Do not attach them unless requested or
@@ -52,7 +68,10 @@ user-authorized scope.
 `--needs-input` requests immediate non-interrupting delivery. `--stuck`
 requests immediate delivery plus a rate-limited interrupt. Informational work
 batches for up to one hour, while the first done report opens a fixed five
-minute settlement window.
+minute settlement window in the upstream profile. The private `ao_local` profile
+queues done reports immediately, preserving busy/approval/draft delivery fences.
+A delegated-turn callback can arrive before this final assignment report if the
+worker ended an earlier turn while waiting for children.
 
 **Examples:**
 

@@ -73,3 +73,79 @@ func TestArtifactAddSummaryWithNothingElse(t *testing.T) {
 		t.Fatalf("summary = %q", got)
 	}
 }
+
+func TestArtifactListAndReadUseSessionAPI(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "worker-1")
+	cfg := setConfigEnv(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/internal/telemetry/cli-invoked" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Method != http.MethodGet {
+			t.Errorf("unexpected mutation %s", r.Method)
+		}
+		switch r.URL.Path {
+		case "/api/v1/sessions/worker-1":
+			_, _ = w.Write([]byte(`{"session":{"id":"worker-1","artifactFiles":[{"path":"docs/report.md","kind":"markdown"}]}}`))
+		case "/api/v1/sessions/worker-2/preview/files/docs/report.md":
+			if r.URL.Query().Get("source") != "artifact" || r.URL.Query().Get("raw") != "true" {
+				t.Error("not a confined raw artifact read")
+			}
+			w.Header().Set("Content-Type", "text/markdown")
+			_, _ = w.Write([]byte("# Report\nFinished.\n"))
+		default:
+			t.Errorf("unexpected route %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	writeRunFileFor(t, cfg, server)
+	for _, args := range [][]string{{"artifact", "ls", "worker-1", "--json"}, {"artifact", "list"}, {"artifact", "read", "docs/report.md", "--session", "worker-2"}} {
+		out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...)
+		if err != nil || !json.Valid([]byte(out)) || !strings.Contains(out, "report.md") {
+			t.Fatalf("out=%q err=%v", out, err)
+		}
+		if args[1] == "read" && !strings.Contains(out, "Finished.") {
+			t.Fatalf("missing text: %s", out)
+		}
+	}
+}
+
+func TestArtifactReadRejectsPathsBeforeSending(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "worker-1")
+	for _, path := range []string{"", "../outside", "/etc/passwd", "docs/../secret", "docs//file", `docs\secret`} {
+		_, _, err := executeCLI(t, Deps{}, "artifact", "read", path)
+		if err == nil || ExitCode(err) != 2 {
+			t.Fatalf("path=%q err=%v", path, err)
+		}
+	}
+}
+
+func TestArtifactReadPreservesErrorsAndRejectsBinaryAndLargeFiles(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "worker-1")
+	for _, mode := range []string{"error", "binary", "large"} {
+		t.Run(mode, func(t *testing.T) {
+			cfg := setConfigEnv(t)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch mode {
+				case "error":
+					w.WriteHeader(404)
+					_, _ = w.Write([]byte(`{"message":"No artifact","code":"NOT_FOUND","requestId":"req-artifact"}`))
+				case "binary":
+					_, _ = w.Write([]byte{0xff, 0, 1})
+				case "large":
+					_, _ = w.Write([]byte(strings.Repeat("x", (4<<20)+1)))
+				}
+			}))
+			defer server.Close()
+			writeRunFileFor(t, cfg, server)
+			_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "artifact", "read", "report.md")
+			if err == nil || ExitCode(err) != 1 {
+				t.Fatalf("mode=%s err=%v", mode, err)
+			}
+			if mode == "error" && !strings.Contains(err.Error(), "req-artifact") {
+				t.Fatalf("lost envelope: %v", err)
+			}
+		})
+	}
+}

@@ -2,7 +2,10 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"unicode/utf8"
@@ -13,6 +16,7 @@ import (
 )
 
 type reportOptions struct {
+	json                                bool
 	note                                string
 	noteSet                             bool
 	artifacts, prsCreated, prsReviewed  []string
@@ -43,14 +47,67 @@ func newReportCommand(ctx *commandContext) *cobra.Command {
 		return ctx.report(cmd.Context(), args, o)
 	}}
 	f := cmd.Flags()
-	f.StringVar(&o.note, "note", "", "Structured state note")
-	f.StringArrayVar(&o.artifacts, "artifact", nil, "Attach an opaque artifact reference (repeatable)")
+	cmd.PersistentFlags().BoolVar(&o.json, "json", false, "Return the saved report ID as JSON (list already returns JSON)")
+	f.StringVar(&o.note, "note", "", "Short state summary, at most 1000 characters; attach the full deliverable with --artifact")
+	f.StringArrayVar(&o.artifacts, "artifact", nil, "Attach an absolute path inside this session's artifact directory; register it with ao artifact add first (repeatable)")
 	f.StringArrayVar(&o.prsCreated, "pr-created", nil, "Attach a created GitHub PR or GitLab MR (repeatable)")
 	f.StringArrayVar(&o.prsReviewed, "pr-reviewed", nil, "Attach a reviewed GitHub PR or GitLab MR (repeatable)")
 	f.BoolVar(&o.checkpoint, "checkpoint", false, "Report a checkpoint")
 	f.BoolVar(&o.needsInput, "needs-input", false, "Report that input is needed")
 	f.BoolVar(&o.stuck, "stuck", false, "Report that work is stuck")
 	f.BoolVar(&o.done, "done", false, "Report that work is done")
+	cmd.AddCommand(newReportListCommand(ctx))
+	return cmd
+}
+
+func newReportListCommand(ctx *commandContext) *cobra.Command {
+	var projectID, sessionID string
+	cmd := &cobra.Command{Use: "list", Short: "Read saved reports without resending them", Args: noArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		pid, sid := strings.TrimSpace(projectID), strings.TrimSpace(sessionID)
+		if pid == "" && sid == "" {
+			sid = strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
+		}
+		if pid == "" && sid != "" {
+			session, err := ctx.fetchScopedSession(cmd.Context(), sid, "")
+			if err != nil {
+				return err
+			}
+			pid = session.ProjectID
+		}
+		if pid == "" {
+			pid = strings.TrimSpace(os.Getenv("AO_PROJECT_ID"))
+		}
+		if pid == "" {
+			return usageError{errors.New("pass --project or --session for a project report list")}
+		}
+		var result struct {
+			Reports []json.RawMessage `json:"reports"`
+		}
+		if err := ctx.getJSON(cmd.Context(), "reports?projectId="+url.QueryEscape(pid), &result); err != nil {
+			return err
+		}
+		if result.Reports == nil {
+			result.Reports = []json.RawMessage{}
+		}
+		if sid != "" {
+			filtered := make([]json.RawMessage, 0, len(result.Reports))
+			for _, raw := range result.Reports {
+				var report struct {
+					SessionID string `json:"sessionId"`
+				}
+				if err := json.Unmarshal(raw, &report); err != nil {
+					return err
+				}
+				if report.SessionID == sid {
+					filtered = append(filtered, raw)
+				}
+			}
+			result.Reports = filtered
+		}
+		return writeJSON(cmd.OutOrStdout(), result)
+	}}
+	cmd.Flags().StringVar(&projectID, "project", "", "Project reports (without this flag, defaults to this worker's reports)")
+	cmd.Flags().StringVar(&sessionID, "session", "", "Filter to one worker session")
 	return cmd
 }
 
@@ -99,7 +156,7 @@ func (c *commandContext) report(ctx context.Context, args []string, o reportOpti
 		return usageError{errors.New("usage: free-form text, a state flag, or at least one output option is required")}
 	}
 	if utf8.RuneCountInString(message) > domain.MaxReportTextCharacters || utf8.RuneCountInString(o.note) > domain.MaxReportTextCharacters {
-		return usageError{errors.New("usage: report text must be at most 1000 characters")}
+		return usageError{errors.New("usage: report text must be at most 1000 characters; use a short --note and attach the full deliverable with --artifact after ao artifact add")}
 	}
 	for _, output := range outputs {
 		if strings.TrimSpace(output.Reference) == "" {
@@ -121,7 +178,14 @@ func (c *commandContext) report(ctx context.Context, args []string, o reportOpti
 		apiOutputs[i] = reportAPIOutput{Kind: string(output.Kind), Reference: output.Reference}
 	}
 	var response reportAPIResponse
-	return c.postJSON(ctx, "reports", reportAPIRequest{SessionID: sessionID, State: string(selected), Note: o.note, Message: message, Outputs: apiOutputs}, &response)
+	if err := c.postJSON(ctx, "reports", reportAPIRequest{SessionID: sessionID, State: string(selected), Note: o.note, Message: message, Outputs: apiOutputs}, &response); err != nil {
+		return err
+	}
+	if o.json {
+		return writeJSON(c.deps.Out, response)
+	}
+	_, err := fmt.Fprintf(c.deps.Out, "Recorded report %s. Queued for the project orchestrator; do not resend. Inspect saved reports with ao report list.\n", response.ID)
+	return err
 }
 
 func legacyReportStatus(value string) bool {

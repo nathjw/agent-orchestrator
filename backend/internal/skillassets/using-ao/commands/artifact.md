@@ -6,6 +6,8 @@ Register files in the session's artifact directory as its deliverables.
 
 ```text
 ao artifact add <path>...
+ao artifact list [session-id] [--session <session-id>] [--json]
+ao artifact read <relative-path> [--session <session-id>] [--json]
 ```
 
 A path is absolute, or relative to the artifact directory. It names a regular
@@ -36,3 +38,25 @@ of the directory. If one of those is a deliverable, register it too.
 `ao report --artifact` does not register a file. Neither does keeping a render
 with `ao render --artifact` or `artifact: true` in `html_render`: run
 `ao artifact add` on the path it returns.
+
+## Reading deliverables
+
+`list` (alias `ls`) and `read` return JSON. They default to `AO_SESSION_ID`;
+pass `--session` to read another agent without starting it. `read` accepts only a
+path relative to that session's artifact directory and returns UTF-8 text up to
+4 MiB. Use the desktop for binary files. These commands use the daemon API,
+not preview hosts or filesystem searches.
+
+Use the exact artifact directory supplied in your standing instructions. A file
+in `/tmp` is working material: move the final deliverable into your artifact
+directory before registering it. To report completion as a main project worker:
+
+```bash
+ao artifact add report.md
+ao report --done --note "Finished; detailed report attached." --artifact /your/exact/artifact/directory/report.md
+```
+
+Replace the example directory with your supplied path. Additional task agents
+return the artifact path in their final response instead of submitting a worker
+report. Link it for the desktop with
+`[Report](ao://sessions/PROJECT_ID/SESSION_ID/artifacts/report.md)`, using actual IDs.

@@ -3,6 +3,8 @@ package review
 import (
 	"fmt"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 )
 
 // reviewTexts returns the user-facing prompt and the system prompt to deliver to
@@ -16,6 +18,9 @@ import (
 // submit — so no environment variables are required.
 func reviewTexts(spec LaunchSpec) (prompt, systemPrompt string) {
 	systemPrompt = reviewSystemPrompt()
+	if localprofile.Enabled {
+		systemPrompt += fmt.Sprintf("\n\n## Reporting results\n\nYour lead is worker session `%s`. Complete the supplied review queue and use the exact `ao review submit --session %s --reviews -` command in your task instructions. That records the review and lets the daemon notify the worker automatically. Do not use `ao report`, send a duplicate completion ping, search logs for delivery, or run sleep/poll loops. Keep the review text in the submission; this restricted reviewer must not create artifact files or modify the checkout.", spec.WorkerID, spec.WorkerID)
+	}
 
 	queueText := reviewQueueText(spec)
 	prompt = fmt.Sprintf(`Review the requested implementation pull request(s) owned by worker session %s.

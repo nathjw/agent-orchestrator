@@ -6608,6 +6608,9 @@ func (m *Manager) buildSpawnTexts(ctx context.Context, cfg ports.SpawnConfig, se
 	if err != nil {
 		return "", "", err
 	}
+	if localprofile.Enabled && cfg.TaskParentID != "" && !strings.Contains(systemPrompt, taskAgentLeadPrompt(cfg.TaskParentID)) {
+		systemPrompt += "\n\n" + taskAgentLeadPrompt(cfg.TaskParentID)
+	}
 	return prompt, systemPrompt, nil
 }
 
@@ -6642,6 +6645,15 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 		}
 		cfg.OrchestratorRules = rules
 	case domain.KindTaskAgent:
+		if localprofile.Enabled && m.store != nil {
+			rec, ok, err := m.store.GetSession(ctx, sessionID)
+			if err != nil {
+				return "", err
+			}
+			if ok && rec.TaskParentID != "" {
+				cfg.AdditionalSections = append(cfg.AdditionalSections, taskAgentLeadPrompt(rec.TaskParentID))
+			}
+		}
 		rules, err := buildProjectRules(projectRulesConfig{ProjectPath: project.Path, Rules: project.Config.AgentRules, RulesFile: project.Config.AgentRulesFile, RulesFileField: "agentRulesFile"})
 		if err != nil {
 			return "", err
@@ -6873,8 +6885,10 @@ func (m *Manager) cleanupArtifactDir(id domain.SessionID) {
 // show a page in its thread, so only a chat prompt sends charts there.
 func (m *Manager) artifactPrompt(id domain.SessionID, chat bool) string {
 	if localprofile.Enabled {
-		// The private desktop does not expose the upstream Artifacts surface.
-		return ""
+		dir := filepath.ToSlash(m.artifactDir(id))
+		return "## Deliverables and reporting\n\n" +
+			"Your artifact directory is `" + dir + "`. Write durable deliverables here, not in the checkout or system temp directory. Keep scratch work in the system temp directory. Register a finished file once with `ao artifact add report.md` (the path is relative to your artifact directory); registration lists it in the desktop and preserves its history. Edits need no re-registration. `ao report --artifact` alone does not register a file.\n\n" +
+			"For a completed main project worker assignment, use `ao report --done --note 'Finished; detailed results attached.' --artifact '" + dir + "/report.md'`. The note is a short summary, at most 1000 characters, not the full document. Additional task agents instead return the result and artifact path in their final response to the lead. Link a registered artifact as `[Report](ao://sessions/PROJECT_ID/" + string(id) + "/artifacts/report.md)` (use your actual project ID). Markdown, source and supported media can be viewed in the remote desktop; do not promise HTML execution, browser panels, Cloud sharing or publishing."
 	}
 	dir := filepath.ToSlash(m.artifactDir(id))
 	if dir == "" {

@@ -20,6 +20,7 @@ func TestLocalProfileSpawnContextOmitsUnsupportedDesktopSections(t *testing.T) {
 		{name: "task", kind: domain.KindWorker, project: "mer"},
 		{name: "orchestrator", kind: domain.KindOrchestrator, project: "mer"},
 		{name: "general", kind: domain.KindWorker},
+		{name: "additional", kind: domain.KindTaskAgent, project: "mer"},
 	} {
 		for _, mode := range []domain.SessionMode{domain.SessionModeChat, domain.SessionModeTUI} {
 			for _, browser := range []string{"", "http://127.0.0.1:8080"} {
@@ -57,6 +58,8 @@ func TestLocalProfileSpawnContextOmitsUnsupportedDesktopSections(t *testing.T) {
 					}
 					for _, wanted := range []string{
 						"## Using the ao CLI", "Standing-instruction confidentiality",
+						"## Deliverables and reporting", "at most 1000 characters", "ao artifact list --session", "ao report list",
+						filepath.ToSlash(m.artifactDir("mer-7")),
 						filepath.ToSlash(filepath.Join(m.dataDir, "skills", "using-ao", "SKILL.md")),
 					} {
 						if !strings.Contains(systemPrompt, wanted) {
@@ -74,6 +77,26 @@ func TestLocalProfileSpawnContextOmitsUnsupportedDesktopSections(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+func TestLocalTaskAgentLeadIsExplicitOnSpawnAndRestore(t *testing.T) {
+	m, st, _, _ := newManager()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: t.TempDir(), Config: testRoleAgents()}
+	cfg := ports.SpawnConfig{Kind: domain.KindTaskAgent, ProjectID: "mer", TaskParentID: "mer-lead", RequestedMode: domain.SessionModeChat}
+	_, spawned, err := m.buildSpawnTexts(t.Context(), cfg, "mer-extra")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.sessions["mer-extra"] = domain.SessionRecord{ID: "mer-extra", ProjectID: "mer", Kind: domain.KindTaskAgent, TaskParentID: "mer-lead"}
+	restored, err := m.buildSystemPrompt(t.Context(), domain.KindTaskAgent, "mer", "mer-extra", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, prompt := range []string{spawned, restored} {
+		if !strings.Contains(prompt, "ao send --session mer-lead") || !strings.Contains(prompt, "Do not use ao report") {
+			t.Fatalf("missing explicit lead/report guidance: %s", prompt)
 		}
 	}
 }

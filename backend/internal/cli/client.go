@@ -28,6 +28,13 @@ const commandTimeout = 2 * time.Minute
 // discards for keep-alive reuse without an unbounded read.
 const maxDrainedBodyBytes = 4 << 10
 
+// rawAPIResponse reads a bounded file through the same loopback client and
+// error-envelope path as JSON calls. It grants no filesystem or URL authority.
+type rawAPIResponse struct {
+	Data  []byte
+	Limit int64
+}
+
 // apiError is the subset of the daemon's JSON error envelope the CLI surfaces.
 // RequestID is surfaced so a failed command can be correlated with daemon logs.
 type apiError struct {
@@ -235,6 +242,19 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 	// JSON document — an empty body is a broken contract, not success.
 	if resp.StatusCode == http.StatusNoContent {
 		_, _ = io.CopyN(io.Discard, resp.Body, maxDrainedBodyBytes)
+		return nil
+	}
+	if raw, ok := out.(*rawAPIResponse); ok {
+		if raw.Limit <= 0 {
+			return errors.New("invalid raw response limit")
+		}
+		raw.Data, err = io.ReadAll(io.LimitReader(resp.Body, raw.Limit+1))
+		if err != nil {
+			return err
+		}
+		if int64(len(raw.Data)) > raw.Limit {
+			return fmt.Errorf("artifact exceeds the %d-byte read limit; open it in the desktop", raw.Limit)
+		}
 		return nil
 	}
 	// Peek at the first non-whitespace byte before decoding: an empty body

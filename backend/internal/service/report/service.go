@@ -10,6 +10,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 )
 
 // Store is the report service's persistence and ownership boundary.
@@ -120,6 +121,12 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 	switch input.State {
 	case domain.ReportDone:
 		settlementDeadline = now.Add(domain.ReportSettlementWindow)
+		if localprofile.Enabled {
+			// A private worker may finish its assignment on a later turn after
+			// awaiting child callbacks. Its final report must wake the project
+			// orchestrator promptly, through the same durable delivery fences.
+			settlementDeadline = now
+		}
 		availableAt = settlementDeadline
 	case domain.ReportNeedsInput, domain.ReportStuck:
 		availableAt = now

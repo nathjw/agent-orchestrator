@@ -140,6 +140,7 @@ func (c *commandContext) spawnWithNotification(ctx context.Context, o notificati
 
 func newWorkCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{Use: "work", Short: "Inspect durable delegated-turn outcomes and completion wakeups"}
+	cmd.PersistentFlags().Bool("json", false, "Output JSON (already the default)")
 	cmd.AddCommand(&cobra.Command{Use: "get <request-id>", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		var response json.RawMessage
 		if err := ctx.getJSON(cmd.Context(), "work-requests/"+url.PathEscape(args[0]), &response); err != nil {

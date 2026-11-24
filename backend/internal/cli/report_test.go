@@ -99,3 +99,66 @@ func TestReportPreservesAPIEnvelopeAsRuntimeError(t *testing.T) {
 		t.Fatalf("err=%v", err)
 	}
 }
+
+func TestReportAcknowledgesSavedID(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "worker-1")
+	cfg := setConfigEnv(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, `{"id":"rpt_saved"}`) }))
+	defer server.Close()
+	writeRunFileFor(t, cfg, server)
+	for _, format := range []string{"text", "json"} {
+		args := []string{"report", "--done", "--note", "Finished; report attached."}
+		if format == "json" {
+			args = append(args, "--json")
+		}
+		out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...)
+		if err != nil || !strings.Contains(out, "rpt_saved") {
+			t.Fatalf("out=%q err=%v", out, err)
+		}
+		if format == "text" && !strings.Contains(out, "do not resend") {
+			t.Fatalf("missing receipt advice: %s", out)
+		}
+		if format == "json" && !json.Valid([]byte(out)) {
+			t.Fatalf("not JSON: %s", out)
+		}
+	}
+}
+
+func TestReportListReadsAndFiltersWithoutResubmitting(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "worker-1")
+	cfg := setConfigEnv(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/internal/telemetry/cli-invoked" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Method != http.MethodGet {
+			t.Errorf("unexpected mutation %s", r.Method)
+		}
+		switch r.URL.Path {
+		case "/api/v1/sessions/worker-1":
+			_, _ = io.WriteString(w, `{"session":{"id":"worker-1","projectId":"default"}}`)
+		case "/api/v1/reports":
+			if r.URL.Query().Get("projectId") != "default" {
+				t.Error("wrong project")
+			}
+			_, _ = io.WriteString(w, `{"reports":[{"id":"own","sessionId":"worker-1","deliveryState":"pending"},{"id":"other","sessionId":"worker-2"}]}`)
+		default:
+			t.Errorf("unexpected route %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	writeRunFileFor(t, cfg, server)
+	for _, args := range [][]string{{"report", "list", "--json"}, {"report", "list", "--project", "default"}} {
+		out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...)
+		if err != nil || !strings.Contains(out, `"own"`) || !strings.Contains(out, `"deliveryState"`) {
+			t.Fatalf("out=%q err=%v", out, err)
+		}
+		if len(args) == 3 && strings.Contains(out, `"other"`) {
+			t.Fatalf("unfiltered own reports: %s", out)
+		}
+		if len(args) == 4 && !strings.Contains(out, `"other"`) {
+			t.Fatalf("missing project reports: %s", out)
+		}
+	}
+}

@@ -365,7 +365,7 @@ Your job is to complete the assigned task in this workspace. For implementation,
 
 ## Worker Reports
 
-Use `+"`ao report`"+` to persist meaningful progress for the active project orchestrator. `+"`AO_SESSION_ID`"+` selects this worker automatically.
+Use `+"`ao report`"+` to persist meaningful progress for the active project orchestrator. `+"`AO_SESSION_ID`"+` selects this worker automatically. Keep notes and free-form text at most 1000 characters: use a short summary and attach the full deliverable rather than pasting it into the note.
 
 - After a meaningful milestone, run `+"`ao report --checkpoint --note <text>`"+`.
 - When a decision or missing input blocks progress, run `+"`ao report --needs-input --note <text>`"+`.
@@ -378,7 +378,7 @@ Use `+"`ao report`"+` to persist meaningful progress for the active project orch
 
 - When referring the human or orchestrator to an Orchestrator-managed session in Chat or the Orchestrator terminal, include a clickable canonical link: `+"`ao://sessions/{project-id}/{session-id}`"+`.
 - Use stable project and session IDs from `+"`ao project ls`"+`, `+"`ao session ls`"+`, or `+"`AO_PROJECT_ID`"+`/`+"`AO_SESSION_ID`"+`; never substitute display names.
-- Percent-encode each ID as one URL path segment when necessary. Do not add query strings, fragments, action routes, or extra path segments.
+- Percent-encode each ID as one URL path segment when necessary. Do not add query strings, fragments, or action routes. For a registered artifact, append /artifacts/<relative-file-path>, percent-encoding each file path segment. Otherwise do not add extra path segments.
 - These links navigate only inside the running Orchestrator desktop app. Do not present them as operating-system deep links or use them to imply an action will execute.
 
 %s
