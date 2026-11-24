@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -6712,7 +6713,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	if privacy := macPrivacyPromptFor(chat, desktopOwnedDaemon()); privacy != "" {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, privacy)
 	}
-	if artifactPrompt := strings.TrimSpace(m.artifactPrompt(sessionID, chat)); artifactPrompt != "" {
+	if artifactPrompt := strings.TrimSpace(m.artifactPrompt(sessionID, projectID, chat)); artifactPrompt != "" {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, artifactPrompt)
 	}
 	if kind == domain.KindWorker && requestedOutput == domain.RequestedOutputArtifact {
@@ -6883,17 +6884,28 @@ func (m *Manager) cleanupArtifactDir(id domain.SessionID) {
 
 // artifactPrompt tells the agent where deliverables go. Only a chat session can
 // show a page in its thread, so only a chat prompt sends charts there.
-func (m *Manager) artifactPrompt(id domain.SessionID, chat bool) string {
-	if localprofile.Enabled {
-		dir := filepath.ToSlash(m.artifactDir(id))
-		return "## Deliverables and reporting\n\n" +
-			"Your artifact directory is `" + dir + "`. To create an artifact: write `" + dir + "/report.md`, then run `ao artifact add report.md`. No help/docs search or verification loop is needed. For DSH only, use the write tool with sandbox_permissions=workspace-write and justification=Create the requested session artifact for this exact directory; Auto can start read-only. This scoped operation is accepted automatically; never request danger-full-access for an artifact. Write durable deliverables here, not in the checkout or system temp directory. Keep scratch work in the system temp directory. Register a finished file once with `ao artifact add report.md` (the path is relative to your artifact directory); registration lists it in the desktop and preserves its history. Edits need no re-registration. `ao report --artifact` alone does not register a file.\n\n" +
-			"For a completed main project worker assignment, use `ao report --done --note 'Finished; detailed results attached.' --artifact '" + dir + "/report.md'`. The note is a short summary, at most 1000 characters, not the full document. Additional task agents instead return the result and artifact path in their final response to the lead. Link a registered artifact as `[Report](ao://sessions/PROJECT_ID/" + string(id) + "/artifacts/report.md)` (use your actual project ID, or __standalone__ for a session outside a project). Markdown, source and supported media can be viewed in the remote desktop. For a self-contained HTML/SVG/canvas page in Chat, run `ao render /tmp/page.html --title 'Preview'`; inline scripts run in an isolated preview with no network or desktop access. Keep scripts/styles inline and use data URLs for images. For a durable page use `ao render /tmp/page.html --title 'Preview' --artifact`, then `ao artifact add` on the returned artifact path. Do not promise browser panels, Cloud sharing or publishing."
-	}
+func (m *Manager) artifactPrompt(id domain.SessionID, projectID domain.ProjectID, chat bool) string {
 	dir := filepath.ToSlash(m.artifactDir(id))
 	if dir == "" {
 		return ""
 	}
+	if localprofile.Enabled {
+		project := string(projectID)
+		if project == "" {
+			project = "__standalone__"
+		}
+		link := "ao://sessions/" + url.PathEscape(project) + "/" + url.PathEscape(string(id)) + "/artifacts/report.md"
+		return "## Deliverables and reporting\n\n" +
+			"Your exact artifact directory is `" + dir + "`. It is supplied here; do not discover or reconstruct it.\n\n" +
+			"For every requested artifact file, including task-agent outputs:\n" +
+			"1. Write the finished file directly to `" + dir + "/report.md` (replace report.md with the requested filename). Never use /tmp, the checkout or another agent's directory for a deliverable or inter-agent handoff. A delegated prompt naming one of those paths does not change your artifact root; use this root and return the actual link.\n" +
+			"2. Run `ao artifact add report.md` once before ending your turn. The path is relative to your artifact directory, from any working directory. This registers an existing file; it does not copy one from /tmp. Edits need no re-registration. A file path, final confirmation or `ao report --artifact` alone is NOT registration.\n" +
+			"3. Return `[Report](" + link + ")` in your final response (replace only the filename). Do not return only a /tmp path or a claim that the file exists.\n\n" +
+			"For DSH only, use the write tool with sandbox_permissions=workspace-write and justification=Create the requested session artifact for this exact directory; Auto can start read-only. This scoped operation is accepted automatically; never request danger-full-access for an artifact.\n\n" +
+			"Extra task agents and joined synthesis return their result and registered links; no `ao report --done` or completion ping. Ordinary main project workers report completed assignments with `ao report --done --note 'Finished; detailed results attached.' --artifact '" + dir + "/report.md'`. Keep the note at most 1000 characters.\n\n" +
+			"Only scratch work and transient render inputs belong in /tmp. For a self-contained page in Chat, run `ao render /tmp/page.html --title 'Preview'`; inline scripts have no network or desktop access. Keep scripts/styles inline and use data URLs for images. For a durable page add `--artifact`, then register the returned artifact path with `ao artifact add`. Do not promise browser panels, Cloud sharing or publishing."
+	}
+
 	inThread, keptRender := "", ""
 	if chat {
 		inThread = "In a chat session, a chart, table, or diagram that answers a question goes in the thread with `html_render`, not into this directory.\n\n"

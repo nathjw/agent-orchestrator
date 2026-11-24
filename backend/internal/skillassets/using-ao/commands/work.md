@@ -66,9 +66,9 @@ lead session ID and a fresh assignment label. Replace `review-1` for each new
 assignment; reuse the same IDs only for exact retries:
 
 ```bash
-ao work join --request "${AO_SESSION_ID}-review-1-a" --request "${AO_SESSION_ID}-review-1-b" --message 'Compare both reviews, verify disagreements, save and register report.md and return the synthesis' --notify on-completion
-ao task-agent create "$AO_SESSION_ID" --name 'First review' --preset Deepseek --prompt 'Review the change' --notify on-completion --request-id "${AO_SESSION_ID}-review-1-a"
-ao task-agent create "$AO_SESSION_ID" --name 'Second review' --preset Claude --prompt 'Review the change' --notify on-completion --request-id "${AO_SESSION_ID}-review-1-b"
+ao work join --request "${AO_SESSION_ID}-review-1-a" --request "${AO_SESSION_ID}-review-1-b" --message 'Read both child results and registered artifact links, compare the reviews, save and register report.md in your own artifact directory, and return the synthesis' --notify on-completion
+ao task-agent create "$AO_SESSION_ID" --name 'First review' --preset Deepseek --prompt 'Review the change; write report.md in your own supplied artifact directory, run ao artifact add report.md, and return its registered link' --notify on-completion --request-id "${AO_SESSION_ID}-review-1-a"
+ao task-agent create "$AO_SESSION_ID" --name 'Second review' --preset Claude --prompt 'Review the change; write report.md in your own supplied artifact directory, run ao artifact add report.md, and return its registered link' --notify on-completion --request-id "${AO_SESSION_ID}-review-1-b"
 ```
 
 Then end your turn. The daemon collects both outcomes, queues one synthesis on
@@ -79,6 +79,9 @@ completion ping for the joined synthesis. Failed/interrupted children are
 included honestly; a completed synthesis does not assert that they succeeded.
 When delegating this workflow to another lead, ask it to register deliverables
 and return its final response; do not add a manual done-report instruction.
+Every agent is given its own artifact root. Use the exact result and registered
+links, then `ao artifact read FILENAME --session AGENT_ID` to read a child file.
+Do not assign shared `/tmp` files or guess a child's filesystem directory.
 
 Joins accept 1–16 owned child request IDs. They may be registered after launch,
 but already delivered callbacks cannot be withdrawn. A member can belong to one

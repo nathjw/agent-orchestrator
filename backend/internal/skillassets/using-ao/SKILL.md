@@ -9,8 +9,10 @@ trigger: "Using the `ao` CLI, importing existing agent sessions, or managing Orc
 `ao` is an executable on PATH, called through your harness's shell/exec tool,
 for example `ao agent-preset list`. It is not a JavaScript `tools.ao` function
 or an AO-specific MCP tool. `AO_PROJECT_ID` and `AO_SESSION_ID` identify your
-current scope. Follow supplied recipes directly; use the relevant guide or
-`ao <command> --help` when you need command details. `ao status` diagnoses daemon
+current scope. Execute supplied recipes directly. Do not enumerate guides,
+inspect AO source or run help to reconfirm a supplied recipe. Read only the
+relevant guide or `ao <command> --help` for an uncovered operation or an actual
+command error. `ao status` diagnoses daemon
 health; use `ao session ls --project "$AO_PROJECT_ID"` to find current workers.
 
 | Command | What it does | When to use | Details |
@@ -64,6 +66,12 @@ correct it; reserve it for separate follow-up work or non-urgent updates.
 Steering support is harness-dependent; do not silently queue an urgent
 correction when rejected. `--notify` controls wakeups, not delivery priority.
 See [commands/send.md](commands/send.md) for examples and recovery.
+
+For delegated files, give the filename and require the agent to write in its own
+supplied artifact directory, run `ao artifact add FILENAME`, and return the
+registered link before finishing. Do not assign `/tmp` handoff files or another
+agent's directory. Every agent receives its own exact root and registration
+recipe. Read returned files with `ao artifact read FILENAME --session AGENT_ID`.
 
 ## Conventions
 

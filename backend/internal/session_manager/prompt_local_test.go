@@ -58,7 +58,7 @@ func TestLocalProfileSpawnContextOmitsUnsupportedDesktopSections(t *testing.T) {
 					}
 					for _, wanted := range []string{
 						"## Using the ao CLI", "Standing-instruction confidentiality",
-						"## Deliverables and reporting", "ao render /tmp/page.html", "__standalone__", "at most 1000 characters", "ao artifact list --session", "ao report list",
+						"## Deliverables and reporting", "ao render /tmp/page.html", "at most 1000 characters", "ao artifact list --session", "ao report list",
 						"--steer", "cannot correct that turn", "do not silently queue a time-sensitive correction", "--notify independently controls",
 						filepath.ToSlash(m.artifactDir("mer-7")),
 						filepath.ToSlash(filepath.Join(m.dataDir, "skills", "using-ao", "SKILL.md")),
@@ -66,6 +66,14 @@ func TestLocalProfileSpawnContextOmitsUnsupportedDesktopSections(t *testing.T) {
 						if !strings.Contains(systemPrompt, wanted) {
 							t.Errorf("private spawn context lost %q", wanted)
 						}
+					}
+					artifactProject := string(tc.project)
+					if artifactProject == "" {
+						artifactProject = "__standalone__"
+					}
+					wantLink := "[Report](ao://sessions/" + artifactProject + "/mer-7/artifacts/report.md)"
+					if !strings.Contains(systemPrompt, wantLink) {
+						t.Errorf("missing fully resolved, session-owned artifact link %q", wantLink)
 					}
 					if tc.project != "" {
 						want := config.AgentRules
@@ -84,6 +92,7 @@ func TestLocalProfileSpawnContextOmitsUnsupportedDesktopSections(t *testing.T) {
 
 func TestLocalTaskAgentLeadIsExplicitOnSpawnAndRestore(t *testing.T) {
 	m, st, _, _ := newManager()
+	m.dataDir = t.TempDir()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: t.TempDir(), Config: testRoleAgents()}
 	cfg := ports.SpawnConfig{Kind: domain.KindTaskAgent, ProjectID: "mer", TaskParentID: "mer-lead", RequestedMode: domain.SessionModeChat}
 	_, spawned, err := m.buildSpawnTexts(t.Context(), cfg, "mer-extra")
@@ -98,6 +107,12 @@ func TestLocalTaskAgentLeadIsExplicitOnSpawnAndRestore(t *testing.T) {
 	for _, prompt := range []string{spawned, restored} {
 		if !strings.Contains(prompt, "ao send --session mer-lead") || !strings.Contains(prompt, "Do not use ao report") {
 			t.Fatalf("missing explicit lead/report guidance: %s", prompt)
+		}
+		sections := strings.SplitN(prompt, "## Deliverables and reporting", 2)
+		if len(sections) != 2 || !strings.Contains(sections[1], filepath.ToSlash(m.artifactDir("mer-extra"))) ||
+			!strings.Contains(sections[1], "[Report](ao://sessions/mer/mer-extra/artifacts/report.md)") ||
+			strings.Contains(sections[1], filepath.ToSlash(m.artifactDir("mer-lead"))) {
+			t.Fatalf("task agent artifact instructions must use its own root and link: %s", prompt)
 		}
 	}
 }

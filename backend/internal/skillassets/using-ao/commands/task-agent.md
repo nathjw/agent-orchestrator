@@ -7,7 +7,7 @@ orchestrator first finds the target task with `ao session ls --json`.
 
 ```bash
 ao task-agent list TASK_ID
-ao task-agent create TASK_ID --name 'Second review' --prompt 'Review concurrency only; report findings here' --notify on-completion
+ao task-agent create TASK_ID --name 'Second review' --prompt 'Review concurrency only; write report.md in your own supplied artifact directory, run ao artifact add report.md, and return its registered link' --notify on-completion
 ao session get AGENT_ID --transcript 50 --json
 ao task-agent terminal-history AGENT_ID
 ao send --session AGENT_ID --steer --message 'Correction: check cancellation in the current review as well' --notify on-completion
@@ -33,8 +33,16 @@ or `--mode tui`. Omitted choices use the task's project defaults. Use
 names, activity, parent, lock and archive state. Chat history is returned by the
 existing session transcript API; Terminal output is a bounded retained snapshot.
 
-The agent receives only its own supplied prompt and project rules. Give enough
-instructions for the assigned scope. Reading or messaging it does not copy its
+The agent receives its own supplied prompt, project rules and AO standing
+instructions, including its exact artifact directory. For file deliverables,
+specify the filename, require writing in that agent's own artifact directory,
+registration with `ao artifact add FILENAME`, and a registered link in the final
+response. Never assign `/tmp` handoff paths or copy the lead's directory into a
+child prompt. Read returned artifacts with `ao artifact read FILENAME --session
+AGENT_ID`; no directory discovery is needed. No `ao report` is needed for a task
+agent, but artifact registration is still required.
+
+Give enough instructions for the assigned scope. Reading or messaging it does not copy its
 conversation into the lead automatically. Coordinate when the user asks; do not
 poll or create a reactive workflow by default.
 

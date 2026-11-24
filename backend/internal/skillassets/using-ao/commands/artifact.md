@@ -1,6 +1,15 @@
 # ao artifact
 
-Register files in the session's artifact directory as its deliverables.
+For a requested file deliverable, write it directly in the exact artifact
+directory from your standing instructions, run `ao artifact add FILENAME`, and
+return the registered link before ending your turn. This applies to every role,
+including additional task agents. A final path/confirmation is not registration.
+
+Do not use `/tmp`, the checkout or another agent's directory for a deliverable or
+inter-agent handoff, even if a delegated brief supplies that path. Your own
+standing artifact root remains authoritative. Delegators specify filenames and
+the write/register/return-link steps, not absolute child paths. Do not search
+the filesystem or AO source to discover a root already supplied in context.
 
 ## Syntax
 
@@ -19,7 +28,8 @@ listed as one artifact.
 Only registered files are listed as the session's artifacts. Other files stay in
 the directory, so a page's relative links to its images keep working, but they
 are not listed. A session that registers nothing lists the files at the root of
-its artifact directory instead.
+its artifact directory instead for compatibility; that is not registration.
+Always perform the explicit registration step for each deliverable.
 
 Register each deliverable once, as soon as it exists:
 
@@ -47,9 +57,11 @@ path relative to that session's artifact directory and returns UTF-8 text up to
 4 MiB. Use the desktop for binary files. These commands use the daemon API,
 not preview hosts or filesystem searches.
 
-Use the exact artifact directory supplied in your standing instructions. A file
-in `/tmp` is working material: move the final deliverable into your artifact
-directory before registering it. To report completion as a main project worker:
+`ao artifact add` registers an existing file in your own artifact directory; it
+does not copy a `/tmp` file there. If an earlier mistake left a finished file in
+`/tmp`, recover it into your supplied artifact root, then register it. Create new
+deliverables directly in that root. To report an ordinary main project worker
+assignment (outside a saved join's synthesis):
 
 ```bash
 ao artifact add report.md
