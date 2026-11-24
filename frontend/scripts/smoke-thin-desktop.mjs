@@ -313,6 +313,7 @@ const server = createServer(async (req, res) => {
 		...(showReviewerFixture ? { reviewerHarness: "opencode-v2" } : {}),
 		activity: { state: showLeadWorkingFixture ? "active" : "idle" },
 	};
+	if (path === "/api/v1/sessions" && Number(new URL(req.url,"http://host").searchParams.get("limit")) > 200) return send({message:"limit must be an integer from 1 to 200"},400);
 	if (path === "/api/v1/sessions")
 		return send({
 			sessions: projectArchived ? [] : [
@@ -916,7 +917,7 @@ try {
  await openArtifactMenu();
  await expect(page.getByRole("menuitem",{name:"Show in File Manager",exact:true})).toHaveCount(0);
  await expect(page.getByRole("menuitem",{name:"Open in Terminal",exact:true})).toHaveCount(0);
- await app.evaluate(async ({clipboard,ClipboardItem})=>{globalThis.__aoArtifactClipboard=await Promise.all((await clipboard.read()).map(async item=>new ClipboardItem(Object.fromEntries(await Promise.all(item.types.map(async type=>[type,await item.getType(type)]))))));});
+ await app.evaluate(async ({clipboard,ClipboardItem})=>{globalThis.__aoArtifactClipboard=await Promise.all((await clipboard.read()).filter(item=>item.types.length>0).map(async item=>new ClipboardItem(Object.fromEntries(await Promise.all(item.types.map(async type=>[type,await item.getType(type)]))))));});
  try {
   await page.getByRole("menuitem",{name:"Copy as Markdown",exact:true}).click();
   await expect.poll(()=>app.evaluate(({clipboard})=>clipboard.readText())).toBe(originalArtifactText);
@@ -1068,7 +1069,7 @@ try {
 	await terminalInput.pressSequentially("remote-only-input");
 	await expect.poll(() => terminalInputs.join("")).toContain("remote-only-input");
     await app.evaluate(async ({clipboard,ClipboardItem})=>{
-        globalThis.__aoSmokeClipboard=await Promise.all((await clipboard.read()).map(async item=>new ClipboardItem(Object.fromEntries(await Promise.all(item.types.map(async type=>[type,await item.getType(type)]))))));
+        globalThis.__aoSmokeClipboard=await Promise.all((await clipboard.read()).filter(item=>item.types.length>0).map(async item=>new ClipboardItem(Object.fromEntries(await Promise.all(item.types.map(async type=>[type,await item.getType(type)]))))));
         await clipboard.writeText("native-terminal-paste");
     });
     clipboardSaved=true;

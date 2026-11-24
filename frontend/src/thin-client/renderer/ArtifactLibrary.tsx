@@ -44,14 +44,15 @@ export function ArtifactLibrary({
 		queryFn: async () => {
 			const client = clientForSessionHost(hostId);
 			const sessions: Session[] = [];
-			const pageSize = 1000;
-			for (let offset = 0; ; offset += pageSize) {
+			const pageSize = 200;
+			let cursor: string | undefined;
+			do {
 				const { data, error } = await client.GET("/api/v1/sessions", {
 					params: {
 						query: {
 							...(projectId === STANDALONE_WORKSPACE_ID ? {} : { project: projectId }),
 							limit: pageSize,
-							offset,
+							cursor,
 						},
 					},
 				});
@@ -62,8 +63,8 @@ export function ArtifactLibrary({
 						projectId === STANDALONE_WORKSPACE_ID ? !session.projectId : session.projectId === projectId,
 					),
 				);
-				if (page.length < pageSize) break;
-			}
+				cursor = data?.nextCursor;
+			} while (cursor);
 			// Some daemon versions omit additional agents from the session list.
 			const children = await Promise.all(
 				sessions
