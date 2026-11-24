@@ -40,5 +40,44 @@ data. Preserve the running production daemon during build verification.
 - ASB owns installation and lifecycle. This workflow changes neither listener
   authentication nor the private security profile nor the desktop artifact.
 
-Implementation, commands and verification results will be recorded here and in
-the change ledger with the implementing commit.
+## Commands
+
+Install Git, Python 3.11+, and Docker Desktop with Linux containers (or Engine
+with Buildx). Deployment also needs the configured, updated ASB CLI.
+
+```bash
+./deploy-asb-daemon.sh agent-sandbox   # Fetch private main, build everything, install
+./build-asb-daemon.sh                 # Build only; no sandbox/ASB CLI needed
+./deploy-asb-daemon.sh agent-sandbox --bundle /path/to/bundle.tar.gz
+```
+
+PowerShell 7.4+: use the same names with `.\\` and `.ps1`. `--ref HEAD` selects
+the current committed checkout, `--no-tunnel` keeps an existing forward, and
+`--rebuild` re-exports using Docker's existing build caches. The final build
+output is an absolute artifact path. See [DAEMON.md](DAEMON.md) for cache paths,
+rollback behavior and the explicitly selected legacy `--builder reuse` option.
+
+Behind a network proxy, use Docker's standard client `proxies` configuration
+(`~/.docker/config.json` or your selected `DOCKER_CONFIG`). Docker supplies its
+predefined proxy build arguments; Node's build-time downloader honors them.
+Do not put proxy credentials in this Dockerfile or persist them with `ENV`.
+The builder neither relaxes ASB egress nor creates an external listener.
+
+## Implementation
+
+- Plan: `ce21fb7fcc`.
+- Complete Docker builder, packaging, host routing and quickstart: `caafae632b`.
+- Verification results and follow-up commits are recorded in the change ledger.
+
+## Checks
+
+```bash
+python3 -m unittest discover -s scripts -p test_asb_daemon.py
+bash -n build-asb-daemon.sh deploy-asb-daemon.sh
+```
+
+These exercise complete/reproducible packaging, executable and symlink modes,
+rejection of escaping links and incompatible/missing runtime files, a real Git
+snapshot with uncommitted/secret-file exclusion, comma/space-containing export
+paths, checksum cache validation, sandbox-free Docker routing, and direct deploy
+without Docker/Git. Actual container execution is a separate verification step.

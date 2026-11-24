@@ -1,9 +1,15 @@
 This private copy includes **AO Remote**, an account-free desktop thin client
-for an upstream AO daemon on a self-hosted machine. Start with the
+for our private AO daemon on a self-hosted machine. Start with the
 [thin-client guide and trim ledger](docs/thin-client/README.md).
 Run `./install-thin-client.sh` to install dependencies and build, then
 `./run-thin-client.sh` to launch (on Windows, `.\install-thin-client.ps1` and
 `.\run-thin-client.ps1`). Development commands remain in the guide.
+
+To build **all daemon/runtime components** in Docker and install our fork in ASB,
+run `./deploy-asb-daemon.sh <sandbox>` (Windows: `.\deploy-asb-daemon.ps1 <sandbox>`).
+Build alone with `./build-asb-daemon.sh`; no existing ASB runtime is needed.
+Requires Docker, Git and Python 3.11+, plus the ASB CLI for deployment.
+See the [daemon quickstart](docs/thin-client/DAEMON.md#quick-commands).
 
 <div align="center">
 
