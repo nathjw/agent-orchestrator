@@ -94,7 +94,7 @@ an isolated interactive frame. No external navigation or resources are granted.
 
 ## User behavior
 
-- **Artifacts** beneath a project's Orchestrator lists that project's output,
+- **Artifacts**, first beneath a project, lists that project's output,
   grouped by task/session and additional agent. **Artifacts** beneath a host's
   Sessions lists standalone output. Search includes filenames and owner names;
   retained archived output is available with **Show archived**, off by default.
@@ -240,3 +240,19 @@ Both rebuilt/audited desktop archives match:
 `605b30c30a2590d686a73c87e9c81eb0a8c7c745c80626918a9d7c1d3f214b74`.
 The existing app process and ASB daemon were left running; close/reopen the
 checkout desktop to load the refinements.
+
+
+### Project ordering, icon alignment and handoff feedback
+
+`0aad2577d1` moves Artifacts before Orchestrator and gives Orchestrator the AO
+mascot; working/attention markers remain at its row end. Equal icon slots and
+shared standalone submenu positioning align label columns. `d02f98a690` hides
+refresh alerts while Chat is arriving/controller ownership is transitioning,
+and clears the separate stale remote-refresh flag when the normal live-page
+query succeeds after handoff. Actual post-transition failures stay visible;
+older-history success does not erase a failed live refresh. Preserve both the
+UI guard and successful-live-read cache recovery in future upstream merges.
+
+285 affected tests, typecheck, native navigation/alignment/artifact scope and
+matching root/lab package audits pass. Exact evidence/limits are in VALIDATION.md.
+The daemon and API are unchanged; restart the rebuilt desktop to load these fixes.

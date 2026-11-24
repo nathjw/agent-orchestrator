@@ -1161,3 +1161,25 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   artifact/composer scope pass. Full default native smoke/its earlier OS focus
   gap is not relabelled as passed. See the follow-up in
   [ARTIFACTS-AND-CHAT-POLISH.md](ARTIFACTS-AND-CHAT-POLISH.md) for evidence/merge seams.
+
+
+## Project navigation and handoff refresh state
+
+- `0aad2577d1`: Artifacts is the first project child, then Orchestrator, pinned
+  tasks and active tasks. The orchestrator uses the existing mascot and retains
+  working/attention indicators at the row end. Artifact/mascot icon slots match
+  session indicator width; the standalone artifact row uses the shared submenu
+  offset as standalone sessions. This is private sidebar presentation only.
+- `d02f98a690`: Chat suppresses transient refresh alerts during optimistic arrival
+  and controller handoff. A successful live-page query now clears the separate
+  remote refresh-error flag, including the normal query invalidation performed
+  after a switch. Older-history reads and failed live reads retain failures.
+  The transition lifecycle, API errors and actual post-handoff alerts are intact.
+- Preserve the private project ordering and shared status components when merging
+  sidebar changes. Preserve both the Chat handoff guard and live-page recovery
+  in `useConversation.ts`; hiding every refresh error would mask genuine failures.
+
+- 285 affected tests, typecheck and the real isolated native artifact/composer
+  scope pass, including measured alignment and row-order checks. Root/lab thin
+  packages are rebuilt, audited and identical. VALIDATION.md records evidence,
+  exact archive hash and retained default-smoke/platform gaps. No daemon update.

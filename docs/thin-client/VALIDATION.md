@@ -1490,3 +1490,28 @@ inference, macOS/Windows native runs and remote CI were not rerun for this UI pa
 Root and independent lab packages pass the capability audit and match with
 app.asar SHA-256 `605b30c30a2590d686a73c87e9c81eb0a8c7c745c80626918a9d7c1d3f214b74`.
 The current desktop process was left running. Close/reopen it to use this build.
+
+### Project navigation and handoff refresh alerts
+
+`0aad2577d1` / `d02f98a690`: 285 tests in the complete eight affected navigation,
+conversation, remote-session and interface-switch suites pass, with frontend
+typecheck. Tests retain genuine remote-load errors, recover stale refresh flags
+on successful live reads, preserve them on failed/older reads, and suppress only
+handoff-time refresh alerts. No Go, daemon/API or persistence changes were made.
+
+The explicit artifact/composer native scope passes with scratch data. It checks
+Artifacts/Orchestrator order, the mascot image, and actual label alignment within
+one pixel for project Artifacts, Orchestrator, task rows and standalone Artifacts.
+Screenshot review:
+`/var/tmp/ao-max-validation/ao-thin-smoke-evidence-9Lx9Jp`.
+The first native attempt used an ambiguous task locator matching the board and
+sidebar; it was scoped to the sidebar and the full targeted rerun passed.
+CSP probe denial and shutdown-time connection refusals are expected; there are
+zero unexpected page errors. The full default smoke and its later Terminal
+focus checks were not rerun. No new real ASB/model calls or non-Linux native
+checks were needed or performed for these client changes.
+
+Root/lab thin packages pass the capability audit and match with app.asar SHA-256
+`920ad041da6ab415785fbc37ff2562e418e8182052b4062cd8e6dc94f080f73a`.
+The existing desktop and remote daemon remain running. Close/reopen the desktop
+to load its rebuilt package.

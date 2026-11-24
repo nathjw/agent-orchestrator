@@ -275,7 +275,8 @@ sessions on their owning host. Restore the project first if its registration is
 archived. Native provider history and retention still determine resume availability;
 the upstream unavailable-restore explanation remains authoritative.
 
-Project children show orchestrators first, then pinned tasks, then active tasks
+Project children show **Artifacts** first, then **Orchestrator** with the AO
+mascot icon, then pinned tasks and active tasks
 ordered by the upstream attention-state priority. Ready-to-merge tasks stay in
 the active list. Only unpinned Merged tasks sit under **Completed (N)**, initially
 collapsed; a task still working or waiting for input also stays active.
