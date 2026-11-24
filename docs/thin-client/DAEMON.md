@@ -757,3 +757,50 @@ cost, task-agent/worktree file review and explicit steer-versus-queue guidance.
   alignment. Close and reopen it with `./run-thin-client.sh` to load the new UI.
   Existing native agents keep loaded instructions; fresh launches/restores use
   the new steering guidance. Full checks and exact limits are in VALIDATION.md.
+
+## Messaging joins rollout (2026-11-24)
+
+Production `agent-sandbox` runs source
+`a4a401256a5b723b593bbf8fa873c60a79333a59`, profile `ao_local`, for quiet progress,
+exact request results, callback inspection and deterministic joined assignment
+reporting. [Behavior/evaluation](MESSAGING-EVAL.md).
+
+```sh
+./deploy-asb-daemon.sh agent-sandbox --bundle \
+  /home/nathanw/.ao/fork-builds/artifacts/a4a401256a5b723b593bbf8fa873c60a79333a59-local-linux-x64.tar.gz \
+  --no-tunnel
+```
+
+- Bundle SHA-256:
+  `7965e6912654ccd9a4901ebfc260b9e30e231cbfb4df333c4a43d900cef48b73`.
+  Bundled and actual running executable SHA-256:
+  `7c0f447b0d24ff1110924098c43c39b8180979b6cef91033ea75ebf49aa00a83`.
+  Readiness reports `ready`; live process PID is `449298`.
+- The complete archive was built with explicit `--builder reuse` for this
+  iteration, reusing the matching runtime from `3462f3c305`: Node 22.23.5,
+  tmux 3.8, libevent 2.1.13-stable, ncurses 6.6 and utf8proc 2.12.0. Runtime
+  inputs are unchanged. Docker remains the default source-to-bundle build;
+  [CONTAINER-BUILD.md](CONTAINER-BUILD.md) contains its portable commands.
+- New additive migration `20261124123854815` installs member bindings and saved
+  dispatch text. Storage compatibility is now
+  `ao-sqlite-8d486fb963aa5a8af190d02632e80c3bf1ad8e40`; the old marker was
+  `ao-sqlite-b74046e4bb8d719fcdc5d6f7d69d0035ab88bfaf`. Do not assume an old
+  binary alone can roll back a changed schema. The consistent pre-update backup
+  remains available at
+  `/data/.config/harness/orchestrator/data/private-update-backups/messaging-join-20261124T132629Z`.
+- Before activation there were zero queued/running turns, blocked inputs, active
+  sessions and tmux sockets. All existing 79 sessions, eight projects, 63
+  conversations, 756 messages, 171 turns, 2,111 activities, 77 branches and six
+  work requests are preserved. Session tuning/native IDs, project configuration,
+  app settings, all 35 artifact hashes and host identity match the baseline.
+  SQLite quick_check is `ok`; the new table and dispatch column are present.
+- Loopback sessions/identity return 200. Unauthenticated project access on the
+  existing port 3011 still returns 401, while its identity probe returns 200.
+  The desktop's existing SSH forward on local 3012 remains healthy. No production
+  test session or model prompt was created. The separate evaluation daemon and
+  its four completed agents were stopped; retained evidence is isolated from
+  production data.
+- The root thin package is rebuilt and audited. Close and reopen the desktop
+  with `./run-thin-client.sh` to load the passive progress display. Already
+  running native agents retain their loaded instructions; fresh launches use
+  the updated coordination guidance. Full validation is in VALIDATION.md.

@@ -1326,3 +1326,50 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   restored to disabled. No production deployment or data mutation occurred.
 - See [CONTAINER-BUILD.md](CONTAINER-BUILD.md) for commands, exact bundle hash,
   evidence, network requirements and native Windows/macOS/arm64 verification gaps.
+
+## Messaging refinement and automatic joined assignment results
+
+- Plan `1e5cbf5701`; core `4e22b84d8fc5`; native timeline fixture `c5caf60e4e`;
+  coordination comments/gate cleanup `a4a401256a`. The owner confirmed an explicit
+  saved join: selected children end, one lead synthesis runs, then the daemon
+  returns that result to the original caller. Ordinary turn callbacks remain.
+- `ao send --progress --notify none` records one idempotent turnless Chat notice
+  without provider/controller input. Normal send is explicitly documented as
+  waking its recipient even with `--notify none`. No routine acknowledgement,
+  starting or completion pings; actionable blockers/corrections still use the
+  existing semantic send/steer path. Terminal progress targets are refused.
+- `ao work result` returns the exact correlated response, bounded excerpts and
+  registered artifact links. `ao work get` derives callback queued/processing/
+  finished state from durable records. No latest-turn substitution or polling.
+- `ao work join` transactionally binds up to 16 selected request IDs before
+  launch, consumes their individual callbacks, and persists its exact synthesis
+  dispatch frame before delivery. The ordinary work outbox tracks that summary
+  turn and automatically delivers `[AO assignment result]` to the original
+  caller; the lead need not remember `ao report --done`. Missing members,
+  failures, input fences and uncertain delivery remain explicit. Chat leads only;
+  no workflow DSL or implicit task/PR completion. Later done reports also
+  supersede older waiting checkpoints in the same batch, retaining history and
+  acknowledging every claimed record.
+- Merge seams: coordination service/daemon adapters, CLI HTTP commands, strict
+  app-API DTOs plus regenerated OpenAPI/TS, migration
+  `20261124123854815_coordination_join_members.sql` and sqlc queries, shared
+  `agent.progress` timeline display, and concise `ao_local` standing/embedded
+  instructions. Preserve atomic reservation and immutable replay text. Native
+  delivery and permissions fences are reused. Upstream command classification
+  is metadata only; private telemetry stays disabled. The preserved SQLite
+  vacuum test accounts for an extra pointer-map page separately from its bounded
+  freelist reclamation. No new desktop execution/IPC, listener, auth exemption,
+  Cloud, telemetry, browser or updater capability.
+- Complete affected ordinary Go suites, private focused/race checks, pinned
+  new-code lint, generated contracts, typecheck, 65 timeline tests and 129 thin
+  tests pass. The real isolated ASB assignment used the same prompt/folder/
+  settings: seven total turns versus eleven; two lead turns versus six; no manual
+  pings, roster/transcript checks, word-count calls or final report. Synthesis and
+  artifact were delivered automatically in 1.763 seconds. A real duplicate
+  progress test persisted one notice with no new model turn/message. Owned eval
+  agents/daemon were stopped and history retained separately from production.
+- Full evidence, limitations and operational rollout:
+  [MESSAGING-EVAL.md](MESSAGING-EVAL.md), [VALIDATION.md](VALIDATION.md),
+  [DAEMON.md](DAEMON.md). Keep raw provider history and credential-bearing service
+  logs outside Git. Desktop/native platform gaps are recorded with their exact
+  evidence rather than inferred from compilation.

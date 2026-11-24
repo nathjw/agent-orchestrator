@@ -1,4 +1,30 @@
-# Completed work: artifact discovery and Chat controls
+# Current work: messaging refinement and joined assignment reporting
+
+Authorized 2026-11-24, including the owner's explicit saved-join confirmation.
+Design, implementation and ASB comparison: [MESSAGING-EVAL.md](MESSAGING-EVAL.md).
+
+- [x] Remove redundant ping instructions and explain normal-send wake behavior.
+- [x] Add passive progress, exact results/artifact links and callback inspection.
+- [x] Discourage repeated polling/history checks and exact approximate-length polishing.
+- [x] Supersede stale waiting checkpoints while preserving report history/acks.
+- [x] Add saved joins with one lead synthesis and automatic original-caller delivery.
+- [x] Run affected full ordinary suites, private/race checks, lint, contracts and UI tests.
+- [x] Evaluate the same assignment/settings/folder on ASB without altering the original.
+- [x] Build/audit matching thin packages and deploy/verify the idle, backed-up ASB daemon.
+- [ ] Finish the complete native smoke and final documentation/fixture commit.
+
+Shipped core `4e22b84d8fc5`, native progress fixture `c5caf60e4e`, cleanup and
+production daemon `a4a401256a`. ASB now runs the verified bundle with existing
+data/settings/artifacts/host identity preserved. The evaluation used seven total
+model turns versus eleven, and two lead turns versus six, with no manual pings,
+roster/transcript checks, word-count calls or final done report. The final
+synthesis and artifact reached the caller automatically in 1.763 seconds.
+The checkout's thin package is rebuilt; close/reopen the desktop to load it.
+Exact checks, evidence and limits: VALIDATION.md and DAEMON.md.
+
+---
+
+# Previous work: artifact discovery and Chat controls
 
 Goal accepted 2026-11-24. Plan and checklist:
 [ARTIFACTS-AND-CHAT-POLISH.md](ARTIFACTS-AND-CHAT-POLISH.md).

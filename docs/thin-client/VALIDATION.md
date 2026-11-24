@@ -1853,3 +1853,51 @@ source/artifact identity and maintenance commands.
   natively in this pass. The cross-platform wrappers keep the existing Python
   entry point; all Linux permissions/symlinks are now created inside Docker,
   and only the finished archive/checksum are exported to the host filesystem.
+
+## Messaging refinement and explicit joins (2026-11-24)
+
+Core `4e22b84d8fc5`; native notice fixture `c5caf60e4e`; contract comments and
+input-gate release cleanup `a4a401256a`. Design, commands, merge seams and the
+original/new workflow comparison: [MESSAGING-EVAL.md](MESSAGING-EVAL.md).
+
+- Complete affected ordinary Go suites pass: HTTP/controllers/spec contracts,
+  coordination, reports, CLI, SQLite/migrations/store, daemon, session manager,
+  embedded skill assets and CLI command classification. The ordinary lane
+  retains upstream expectations; private `ao_local` focused tests and race tests
+  for coordination/reports/daemon also pass. This does not claim every preserved
+  upstream suite passes under the intentionally reduced private profile.
+- Tests cover join-before-child reservation, one synthesis and one final
+  callback, restart/retry, immutable deferred dispatch frames, failed children,
+  stopped/read-only leads, wrong callers, stolen/duplicate/nested/cyclic member
+  IDs, exact-turn result reads and callback queued/processing/finished states.
+  Real SQLite progress tests prove no model messages/turns and one record for
+  duplicate IDs. Strict DTO/CLI flag tests retain error envelopes and fences.
+  Final progress tests pass again after the gate-release cleanup.
+- API generation and drift checks, frontend typecheck, all 65 timeline tests
+  and all 129 thin tests in 25 files pass. Pinned golangci-lint v2.14.0 reports
+  zero new issues against `bc7f8b0c03`. `git diff --check` passes.
+- Adding the migration moved SQLite's pointer-map boundary in the preserved
+  telemetry-vacuum fixture. It now measures the bounded 256 reclaimed freelist
+  pages separately from physical file shrinkage; SQLite can also remove a
+  pointer-map page. Private telemetry remains disabled. CLI classification
+  metadata retains new paths for the ordinary upstream lane only.
+- An actual ASB run used the same human prompt, folder and settings in a new
+  isolated project. It completed with seven model turns versus eleven in the
+  original run, two lead turns versus six, no manual pings/roster/transcript/
+  word-count calls and no manual final report. The joined synthesis/artifact
+  reached its caller automatically 1.763 seconds after turn completion. The
+  recipient began processing 11 ms after queueing. Generated child briefs varied,
+  so the observed 6m30s versus 4m07s is not a controlled speed benchmark.
+- A separate real quiet-progress test sent one notice twice: one activity, no
+  additional messages or turns. The exact joined-result endpoint returned its
+  final Chat response and registered artifact. Owned evaluation agents and the
+  isolated daemon were then stopped; their data/artifact remain under
+  `/data/.config/harness/orchestrator/messaging-eval-20261124`. Production was
+  untouched during evaluation. Private evidence is in `/tmp/ao-messaging-eval`.
+
+Detailed local logs: `/tmp/ao-messaging-full-go-final.log`,
+`/tmp/ao-messaging-private-go.log`, `/tmp/ao-messaging-race.log`,
+`/tmp/ao-messaging-progress-final.log`, `/tmp/ao-messaging-typecheck.log`,
+`/tmp/ao-messaging-ui-tests.log`, `/tmp/ao-messaging-lint.log` and
+`/tmp/ao-messaging-lab-build.log`. Native desktop/package evidence and production
+activation are recorded below after their respective checks complete.

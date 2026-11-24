@@ -27,6 +27,8 @@ distinct from the full upstream desktop.
   reversible locking, retained history and merge seams.
 - [Deterministic completion messages](DETERMINISTIC-MESSAGING.md): explicit caller
   notification choices, correlated work outcomes and durable queued wakeups.
+- [Messaging refinement and evaluation](MESSAGING-EVAL.md): quiet progress,
+  exact request results, saved joins and automatic final assignment reporting.
 - [Reports and remote artifacts](REPORTS-AND-ARTIFACTS.md): TLDR workflow diagnosis,
   prompt/final-result delivery, artifact actions and upstream merge seams.
 - [Artifact discovery and Chat controls](ARTIFACTS-AND-CHAT-POLISH.md): grouped artifact libraries,

@@ -110,9 +110,34 @@ task agents, plus the installed using-ao command guide:
   waiter just to detect another AO agent's completion.
 - Treat completion as a turn outcome; inspect the response before deciding that
   the wider task is done. Use stable request IDs when recovering delivery.
-- Opt out for acknowledgements/status messages that need no response, avoiding
-  conversational notification loops.
+- Avoid routine acknowledgements/start/completion pings. Normal send still wakes
+  the recipient with `--notify none`. Use `--progress --notify none` for useful
+  human-visible notices that should not become model input.
 - Respect locks, archives and human approval boundaries.
+
+## Explicit synthesis joins and quiet progress
+
+Refinement `4e22b84d8fc5` adds `ao work join`, `ao work result` and
+`ao send --progress`; see [MESSAGING-EVAL.md](MESSAGING-EVAL.md) for the verified
+commands, end-to-end evaluation and merge seams.
+
+A saved join reserves 1–16 child request IDs before dispatch, consumes those
+individual callbacks, then runs exactly one synthesis turn on its Chat lead.
+Its original caller receives that turn's result and artifact references through
+the ordinary durable callback path. This explicitly declared stage removes the
+need for the joined lead to remember a final `ao report --done`. It does not
+change ordinary turn-completion semantics or assert that a wider task succeeded.
+Missing members remain inspectable; failed members stay failures. Stops, locks,
+archives and approvals remain fences. Replays reuse the persisted synthesis
+frame and delivery identity rather than regenerating a different message.
+
+Quiet progress is a turnless system activity on a Chat recipient, not an agent
+message. It does not invoke the provider, wake/resume a controller or generate an
+acknowledgement. Terminal recipients are refused. Request result reads and
+callback-state inspection use existing durable facts; no status polling or LLM
+inference is introduced. Older same-worker waiting checkpoints are omitted from
+a delivery batch containing a later final report, while durable history and all
+claimed-record acknowledgements are preserved.
 
 ## Implementation and validation sequence
 
