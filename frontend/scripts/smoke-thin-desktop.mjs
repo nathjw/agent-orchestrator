@@ -857,12 +857,13 @@ try {
  const versions = page.getByRole("menuitem").filter({hasText:/Nov 21/});
  await versions.click();
  await expect(page.getByRole("heading",{name:"TLDR synthesis",exact:true})).toBeVisible();
- await page.getByRole("button",{name:"Restore this version",exact:true}).click();
+ await expect(page.getByRole("menu")).toHaveCount(0);
+ await page.getByRole("button",{name:"Restore this version",exact:true}).press("Enter");
  await expect.poll(()=>artifactRestores.length).toBe(1);
  await page.screenshot({path:join(evidence,"remote-artifact.png")});
  await openArtifactMenu();
  await page.getByRole("menuitem",{name:"Delete artifact",exact:true}).click();
- await page.getByRole("dialog",{name:"Delete artifact?",exact:true}).getByRole("button",{name:"Delete artifact",exact:true}).click();
+ await page.getByRole("dialog",{name:"Delete artifact?",exact:true}).getByRole("button",{name:"Delete artifact",exact:true}).press("Enter");
  await expect.poll(()=>artifactDeleted).toBe(true);
  await page.getByRole("button",{name:"Close inspector panel",exact:true}).click();
 	const composer = page.getByRole("combobox", { name: "Message the agent" });
