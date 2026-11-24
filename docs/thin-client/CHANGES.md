@@ -1256,3 +1256,34 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   native suite (including terminal input/paste/fullscreen) pass. Full frontend/Go
   attempts and remaining baseline,
   environment, race-timeout and platform gaps are recorded in VALIDATION.md.
+
+## Live cost, task-agent worktrees and Chat polish
+
+- Plan `15295e2a6e`; live Claude cost `0433b55d1c`; task-agent file/review actions
+  and linked-worktree service/API `2885260ed1`; artifact typography and explicit
+  steering guidance `ad2b2c8eea`; Chat column alignment `37cfdfb225`.
+  [Design, behavior and merge seams](LIVE-COST-AND-WORKTREE-REVIEW.md).
+- Preserve the live bridge's reuse of the installed pricing helper, explicit
+  partial/unknown states, subscription annotations, final native fallback and
+  redacted compatibility failures. Do not move rates, credentials or provider
+  requests into Electron. New helper-version updates require the real-module
+  regression, including direct/all-Anthropic routes.
+- Keep task-agent file actions host-scoped and absolute identities intact.
+  External checkout access is private-profile/read-only and limited to live
+  Git-registered worktrees of the session's repository, with a common-directory
+  check and filesystem-order confinement on every read. Keep absolute writes
+  rejected, stored session roots unchanged and the original upstream boundary.
+  Never replace an unresolvable file with a main-checkout basename match.
+- Compact artifact styling is scoped to expanded thin artifacts. Both Chat
+  columns reserve the same quick-jump gutter at each Appearance width. Standing
+  guidance and embedded command examples recommend steering for corrections
+  to active work and queuing for independent follow-up; notification policy
+  remains separate. Existing native processes retain their loaded instructions.
+- Full affected default Go/UI suites, private focused/race checks, actual ASB
+  Git tests, a genuine Claude CLI with mock-provider live pricing, native
+  Electron workflows and matching root/lab package audits pass. The native
+  scenarios began in `3462f3c305`; `5c4bf7fc5d` and `c063420f99` preserve both
+  settings-dismissal/default behavior and four-width geometry, and wait for the
+  inspector's final layout. Production ASB runs `3462f3c305`; root/lab desktop
+  archives match. Idle backup and all preserved-data checks pass.
+  See VALIDATION.md for evidence and exact private-suite/platform limits.

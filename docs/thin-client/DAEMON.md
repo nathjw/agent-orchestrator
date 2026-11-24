@@ -736,3 +736,40 @@ bundle test and desktop validation.
   it with `./run-thin-client.sh` if its previous process is still running.
   Compatibility holds and full-suite/platform gaps remain as documented in
   [VALIDATION.md](VALIDATION.md#dependency-security-refresh-2026-11-24).
+
+## Live cost and linked-worktree rollout (2026-11-24)
+
+Production `agent-sandbox` now runs source
+`3462f3c305d2a6be488363212d508649f5741456`, profile `ao_local`, for live Claude
+cost, task-agent/worktree file review and explicit steer-versus-queue guidance.
+[Implementation and merge seams](LIVE-COST-AND-WORKTREE-REVIEW.md).
+
+```sh
+./deploy-asb-daemon.sh --sandbox agent-sandbox --bundle \
+  /home/nathanw/.ao/fork-builds/artifacts/3462f3c305d2a6be488363212d508649f5741456-local-linux-x64.tar.gz \
+  --no-tunnel
+```
+
+- Bundle SHA-256:
+  `89410cebf89f8b3cb375c3eb069402ffd143ed0fd84e7449f820ae0dfecb6a09`.
+  Bundled and actual running executable SHA-256:
+  `b05afd5bced054e5c3a68873bf8988182d3ae2070f830464a11a54e96cd30ebe`.
+- The compatible ACP/tmux resources come from `42bc9826e9`: Node 22.23.5,
+  tmux 3.8, libevent 2.1.13-stable, ncurses 6.6 and utf8proc 2.12.0.
+  The storage marker remains
+  `ao-sqlite-b74046e4bb8d719fcdc5d6f7d69d0035ab88bfaf`; no migration is added.
+- Before activation, zero running/queued turns, blocked inputs, active sessions
+  and tmux sockets were confirmed. Consistent backup, baseline and verification:
+  `/data/.config/harness/orchestrator/data/private-update-backups/live-cost-worktree-20261124T110038Z`.
+- Readiness and the live process's executable identity match. SQLite integrity
+  and preservation pass for all 79 sessions, eight projects, 63 conversations,
+  756 messages, 171 turns, 2,111 activities, 77 branches and six coordination
+  requests. Exact session tuning/native IDs, project configs, app settings,
+  35 artifact hashes and host identity remain unchanged.
+- Primary sessions/identity reads succeed; unauthenticated project reads on
+  port 3011 still return 401. The existing desktop SSH forward on local 3012
+  remains healthy. No production model request or test session was created.
+- The root thin desktop is rebuilt and audited, including the later Chat-column
+  alignment. Close and reopen it with `./run-thin-client.sh` to load the new UI.
+  Existing native agents keep loaded instructions; fresh launches/restores use
+  the new steering guidance. Full checks and exact limits are in VALIDATION.md.

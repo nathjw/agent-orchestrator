@@ -27,6 +27,17 @@ arrives, and every thirty seconds while idle. The existing native USD reading
 bridges a short persistence delay. Unsupported older endpoints fall back quietly
 to native cost, without repeated requests.
 
+Live-estimate follow-up `0433b55d1c` also handles direct/all-Anthropic routes
+whose helper defers to Claude's end-of-turn total. While a durable turn is
+running (or no native total exists), the guarded bridge reuses the installed
+helper's scanner and rates for an explicitly partial transcript estimate.
+Measured cost can therefore appear before the first turn completes and rise
+on subsequent polls. Claude must record usage before it can be priced; current
+generation and unrecorded overhead can still be absent. The final native total
+resumes its normal authority when available. Details, helper compatibility
+seams and genuine-CLI/mock-provider evidence:
+[LIVE-COST-AND-WORKTREE-REVIEW.md](LIVE-COST-AND-WORKTREE-REVIEW.md).
+
 ## Configuration and meaning
 
 ASB already has `~/.claude/status_line_pricing.py`, so no ASB/config repository

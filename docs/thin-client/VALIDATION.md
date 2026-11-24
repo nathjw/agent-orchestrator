@@ -1736,3 +1736,86 @@ production test sessions, prompts or inference calls were created. See
 [DAEMON.md](DAEMON.md#dependency-security-refresh-rollout-2026-11-24) for the
 command and provenance. Deployment output stays private because it may contain
 pairing material.
+
+## Live Claude cost, worktree review and Chat polish, 2026-11-24
+
+Plan `15295e2a6e`; live cost `0433b55d1c`; worktree/file actions `2885260ed1`;
+artifact text and communication guidance `ad2b2c8eea`; native coverage
+`3462f3c305`; Chat alignment `37cfdfb225`. The owner added column alignment to
+the same goal. Design, limitations and merge seams:
+[LIVE-COST-AND-WORKTREE-REVIEW.md](LIVE-COST-AND-WORKTREE-REVIEW.md).
+
+- Complete affected ordinary Go suites pass: Claude plugin, Session Manager,
+  session services and all HTTP/spec/controller/envelope packages
+  (`/tmp/ao-live-cost-go-upstream-suites.log`). The same touched packages pass
+  `go vet`. Focused `ao_local` profile, cost, prompt and worktree checks pass,
+  as do the corresponding race checks (`ao-live-cost-go-private-focused.log`,
+  `ao-live-cost-go-race.log` under `/tmp`). The complete session service suite
+  also passes with `ao_local`.
+- Running the entire affected suite with `ao_local` is **not green**: preserved
+  upstream capability and launch expectations include Cloud/browser/telemetry,
+  pairing, prompts and interface-handoff cases that differ under the private
+  profile (`/tmp/ao-live-cost-go-suites.log`). No full private-suite pass or
+  repair of unrelated upstream/profile expectations is claimed.
+- The installed real pricing module is exercised with
+  `AO_CLAUDE_COST_HELPER_TEST=/home/nathanw/code/agent-sandbox-config/agents/octopus/config/status_line_pricing.py`.
+  First-turn direct/API-proxy/subscription estimates, subsequent active turns,
+  native final-total takeover and streaming/subagent deduplication pass. All
+  rates/HTTP inputs for these tests are loopback fixtures. Normal helper/error,
+  cancellation, coverage and credential-redaction regressions remain enabled.
+- A **genuine Claude CLI** in a disposable ASB config/workspace used a local
+  mock Anthropic provider. The provider held its second model step open; while
+  Claude was still running and no final result existed, its real transcript
+  produced a positive USD estimate through the new bridge. The CLI then exited
+  successfully and its owned process/files were removed. There was no paid
+  inference or production AO session. Evidence:
+  `/tmp/ao-live-cost-native-claude.log`.
+- Real Git tests cover a task agent and its lead viewing a registered external
+  worktree's committed, working and untracked changes, without modifying either
+  checkout or session metadata. Unrelated repositories, prefix lookalikes,
+  existing/missing symlink escapes, removed worktrees and writes are rejected.
+  NUL-delimited registration handles a newline in a worktree directory name.
+  The same static test binary passes on ASB's actual Git/filesystem and removes
+  its fixtures (`/tmp/ao-live-cost-asb-worktree-tests.log`). The original failure
+  occurred on another host and its particular history was not replayed.
+- Frontend typecheck passes. The complete ten affected UI suites pass **871
+  tests** (`/tmp/ao-live-cost-ui-suites.log`); all 25 thin-client files pass
+  **129 tests** (`ao-live-cost-thin-tests.log`). Following the alignment change,
+  the complete ChatWorkspace suite passes 292 tests
+  (`ao-live-cost-alignment-tests.log`). No repository-wide frontend or native
+  macOS/Windows result is claimed.
+- Independent lab/root Linux x64 packages match app.asar SHA-256
+  `17bc2e18f264a2a357655f3514503f35ba581a40bf4586b5368fa8f0bef4d9e8`.
+  Capability audits pass: 649 archive entries, 88,133 bytes of main-process code,
+  no excluded runtime/SDK. The lab installed its own locked dependencies and
+  used scratch AO state; the user's desktop process/data were left intact.
+- The native desktop runs prove cost refresh while the first turn is active,
+  task-agent file and Review actions opening the linked worktree's actual diff,
+  14px artifact body/15px first-heading text, and input/transcript edge alignment
+  within one pixel at all four Appearance widths. The complete workflow suite
+  retains artifact copy/edit/history/restore/delete, notifications, task-agent
+  locks/forks/interfaces, terminal paste/fullscreen and isolated-render network
+  denials. One early artifact-copy check failed; temporary fixture-only
+  instrumentation confirmed the expected write/readback on repetition, and a
+  subsequent uninstrumented full run passed. No clipboard/focus guard changed.
+  The geometry fixture now waits for settings dismissal and preserves the
+  earlier unset-default assertion before changing widths.
+
+The final complete uninstrumented native run reports `ok: true`,
+`osSandbox: true`, `errors: []` in `/tmp/ao-live-cost-native-final.log`.
+Evidence: `/var/tmp/ao-live-cost-lab-tmp/ao-thin-smoke-evidence-aWNc6N`.
+The Normal-width alignment and task-agent linked-worktree screenshots were
+visually reviewed. Explicit keyboard activation in the focused fixture window
+and settled inspector geometry are recorded by `c063420f99`; no app permission
+or focus guard was relaxed. The temporary desktop worktree was removed after
+verification; evidence remains outside it.
+
+The private daemon bundle is built from `3462f3c305d2a6be488363212d508649f5741456`
+with unchanged storage compatibility and the `42bc9826e9` ACP/tmux runtime.
+Bundle SHA-256 `89410cebf89f8b3cb375c3eb069402ffd143ed0fd84e7449f820ae0dfecb6a09`;
+executable SHA-256 `b05afd5bced054e5c3a68873bf8988182d3ae2070f830464a11a54e96cd30ebe`.
+Production rollout and preservation results are recorded separately in DAEMON.md.
+After the idle/backup rollout, the actual running executable matches that hash,
+`ao status` reports ready, SQLite quick_check is `ok`, all baseline records and
+protected settings/artifact/identity hashes match, and the existing desktop
+forward is healthy. No production prompts or test sessions were created.

@@ -148,6 +148,18 @@ renderer allowlist limited to connected proxy capabilities, not all loopback
 ports or arbitrary HTTPS. Do not relax host authentication, identity checking,
 origin checking, sandboxing, or frame restrictions to make a feature work.
 
+## Linked worktree review
+
+Private linked-worktree review adds read-only access through the authenticated
+session file API to another live Git worktree registered by the session's own
+repository. Each read revalidates its common Git directory and symlink-aware
+containment. Arbitrary `/data` paths and other repositories remain outside that
+boundary. The UI preserves the host and absolute file identity, never retargets
+the session, hides editing and cannot turn the read flag into write permission:
+the daemon rejects absolute write requests. No desktop filesystem/IPC authority
+or unauthenticated route is added. See
+[the implementation and merge seams](LIVE-COST-AND-WORKTREE-REVIEW.md).
+
 ## Remote artifact files
 
 The private main process maps a session-owned `ao-preview-artifact` file URL
