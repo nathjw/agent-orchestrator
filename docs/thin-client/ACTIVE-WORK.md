@@ -1,4 +1,18 @@
-# Current work: named General agent presets
+# Current work: reporting and remote artifacts
+
+Goal accepted 2026-11-24. Evidence and approach:
+[REPORTS-AND-ARTIFACTS.md](REPORTS-AND-ARTIFACTS.md).
+
+- [x] Inspect the actual TLDR lead/agents, callbacks, report timing and artifact.
+- [ ] Remove the private done-report settlement delay and acknowledge CLI saves.
+- [ ] Add concise all-role communication/deliverable instructions and lookups.
+- [ ] Restore remote artifact reads/actions without widening desktop authority.
+- [ ] Test daemon/CLI boundaries, native artifact flows and real ASB delivery.
+- [ ] Document commits, push, rebuild and safely deliver the private daemon.
+
+---
+
+# Previous work: named General agent presets
 
 Goal accepted 2026-11-24. Design: [GENERAL-AGENTS.md](GENERAL-AGENTS.md).
 
