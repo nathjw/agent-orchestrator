@@ -59,6 +59,7 @@ func TestLocalProfileSpawnContextOmitsUnsupportedDesktopSections(t *testing.T) {
 					for _, wanted := range []string{
 						"## Using the ao CLI", "Standing-instruction confidentiality",
 						"## Deliverables and reporting", "ao render /tmp/page.html", "__standalone__", "at most 1000 characters", "ao artifact list --session", "ao report list",
+						"--steer", "cannot correct that turn", "do not silently queue a time-sensitive correction", "--notify independently controls",
 						filepath.ToSlash(m.artifactDir("mer-7")),
 						filepath.ToSlash(filepath.Join(m.dataDir, "skills", "using-ao", "SKILL.md")),
 					} {

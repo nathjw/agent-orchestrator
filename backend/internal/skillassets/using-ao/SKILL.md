@@ -53,6 +53,13 @@ do independent work or end your turn and wait to be messaged. Never use sleep,
 poll loops, a background waiter or a long-held tool just to wait for another AO
 agent. Read [commands/work.md](commands/work.md) for receipts and safe recovery.
 
+Use `ao send --steer` for a typo, wrong target or changed requirement affecting
+ongoing work. Plain `ao send` queues behind the active Chat turn and cannot
+correct it; reserve it for separate follow-up work or non-urgent updates.
+Steering support is harness-dependent; do not silently queue an urgent
+correction when rejected. `--notify` controls wakeups, not delivery priority.
+See [commands/send.md](commands/send.md) for examples and recovery.
+
 ## Conventions
 
 - For importing existing agent conversations from outside Orchestrator, read [commands/import.md](commands/import.md). This includes Claude Code and Codex terminal sessions.

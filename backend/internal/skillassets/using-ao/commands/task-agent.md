@@ -10,7 +10,7 @@ ao task-agent list TASK_ID
 ao task-agent create TASK_ID --name 'Second review' --prompt 'Review concurrency only; report findings here' --notify on-completion
 ao session get AGENT_ID --transcript 50 --json
 ao task-agent terminal-history AGENT_ID
-ao send --session AGENT_ID --message 'Check cancellation as well' --notify on-completion
+ao send --session AGENT_ID --steer --message 'Correction: check cancellation in the current review as well' --notify on-completion
 ao task-agent lock AGENT_ID
 ao task-agent unlock AGENT_ID
 ao task-agent archive AGENT_ID
@@ -22,6 +22,9 @@ called by an agent on the private daemon. Opt-in needs a nonempty prompt. The
 daemon sends a turn-end receipt without a child-authored completion ping. Then
 continue other work or end your turn; never sleep/poll waiting for the agent.
 See [work.md](work.md) for request IDs, inspection and recovery.
+Use `--steer` for corrections to ongoing work. Plain send queues a separate
+follow-up after the current Chat turn; it cannot correct that turn. See
+[send.md](send.md) for delivery choices and harness limitations.
 
 Create accepts `--agent`, `--model`, `--effort`, `--permissions`, and `--mode chat`
 or `--mode tui`. Omitted choices use the task's project defaults. Use

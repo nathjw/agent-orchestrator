@@ -7,6 +7,19 @@ running turn, the message is queued and delivered as its own turn after the
 current turn ends; it does not reach the running turn. To correct or redirect
 an agent mid-turn, use `--steer`.
 
+Choose based on when the information matters:
+
+| Situation | Delivery | Effect |
+|---|---|---|
+| Typo in a brief, wrong branch/file, changed requirement for ongoing work | `--steer` | Adds guidance to the active Chat turn, or starts a turn when idle |
+| Independent review, next step after the current job, non-urgent report | Plain send | Runs separately after the active Chat turn ends |
+
+Do not queue a correction the worker needs now: it may finish the entire job
+before reading it. Steering cannot undo work already performed and does not
+confirm the recipient acted on it. If the harness rejects steering, explain the
+limitation; do not silently queue a time-sensitive correction or kill/restart
+the agent. `--notify` selects completion wakeups independently of delivery mode.
+
 ## Syntax
 
 ```
