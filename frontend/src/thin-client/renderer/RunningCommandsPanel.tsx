@@ -14,9 +14,29 @@ function commandFor(activity: ConversationActivity) {
 	);
 }
 
-/** Only unresolved shell work in live turns, never a process inventory inferred from history. */
+// DSH sends shell/job results as ACP text content rather than detail.output.
+function outputFor(activity: ConversationActivity) {
+	if (activity.detail?.output) return activity.detail.output;
+	const content = activity.detail?.content;
+	if (!Array.isArray(content)) return "";
+	return content
+		.flatMap((entry: unknown) => {
+			if (!entry || typeof entry !== "object") return [];
+			const item = entry as Record<string, unknown>;
+			const text = item.type === "content" ? item.content : item;
+			if (!text || typeof text !== "object") return [];
+			const block = text as Record<string, unknown>;
+			return block.type === "text" && typeof block.text === "string" ? [block.text] : [];
+		})
+		.join("\n");
+}
+
+type RunningCommand = ConversationActivity & { backgroundJobId?: string };
+
+/** Only unresolved shell work/waits in live turns, never liveness inferred from a completed launch. */
 export function runningCommands(snapshot: ConversationSnapshot) {
 	if (!["busy", "ready"].includes(snapshot.controller.state)) return [];
+	const rolledBack = new Set(snapshot.turns.filter((turn) => turn.rolledBack).map((turn) => turn.id));
 	const live = new Set(
 		snapshot.turns.filter((turn) => turn.state === "running" && !turn.rolledBack).map((turn) => turn.id),
 	);
@@ -30,16 +50,56 @@ export function runningCommands(snapshot: ConversationSnapshot) {
 			)
 			.map((item) => item.turnId),
 	);
-	return snapshot.items.filter(
-		(item): item is ConversationActivity =>
-			item.kind === "activity" &&
-			(item.activityKind === "command" || item.activityKind === "mcp_tool") &&
-			Boolean(item.turnId && live.has(item.turnId)) &&
-			(item.status === "running" || (item.status === "pending" && !blocked.has(item.turnId))) &&
-			typeof item.detail?.exitCode !== "number" &&
-			!item.detail?.signal &&
-			Boolean(commandFor(item)),
-	);
+	const jobs = new Map<string, { launch?: ConversationActivity; output?: string }>();
+	const commands: RunningCommand[] = [];
+	for (const item of [...snapshot.items].sort((a, b) => a.sequence - b.sequence)) {
+		if (
+			item.kind !== "activity" ||
+			(item.activityKind !== "command" && item.activityKind !== "mcp_tool") ||
+			(item.turnId && rolledBack.has(item.turnId))
+		) continue;
+		const command = commandFor(item);
+		const output = outputFor(item);
+		// These are the two launch receipts observed in DSH's Process Tests session.
+		const startedJob = item.status === "completed" && command
+			? (output.match(/^started background job ([\w.:-]+)\s*$/m)?.[1] ??
+				output.match(/^\[still running after \d+ms; moved to background job ([\w.:-]+)\]\s*$/m)?.[1])
+			: undefined;
+		if (startedJob) jobs.set(startedJob, { launch: item });
+		const input = inputFor(item);
+		const jobId = [item.detail?.toolName, item.detail?.providerToolName, item.summary].includes("job_output") &&
+			typeof input.job_id === "string" && input.job_id.trim() ? input.job_id : undefined;
+		if (jobId && item.status === "completed" && output) {
+			jobs.set(jobId, { ...jobs.get(jobId), output });
+		}
+		if (
+			!item.turnId || !live.has(item.turnId) ||
+			!(item.status === "running" || (item.status === "pending" && !blocked.has(item.turnId))) ||
+			typeof item.detail?.exitCode === "number" || item.detail?.signal
+		) continue;
+		if (jobId && input.wait === true) {
+			const job = jobs.get(jobId);
+			// Keep the wait's own identity/status. The launch is display context only,
+			// and may be absent from a paginated snapshot or belong to an earlier turn.
+			commands.push({
+				...item,
+				backgroundJobId: jobId,
+				createdAt: job?.launch?.createdAt ?? item.createdAt,
+				detail: {
+					...job?.launch?.detail,
+					...item.detail,
+					command: (job?.launch && commandFor(job.launch)) ?? `Background job ${jobId}`,
+					cwd: job?.launch?.detail?.cwd ?? item.detail?.cwd,
+					input: job?.launch ? inputFor(job.launch) : input,
+					content: item.detail?.content,
+					output: output || job?.output,
+				},
+			});
+		} else if (command) {
+			commands.push(item);
+		}
+	}
+	return commands;
 }
 
 /** Kept above the composer so a quiet, blocking shell never vanishes in a long transcript. */
@@ -61,6 +121,7 @@ export function RunningCommandsPanel({
 	if (!active) return null;
 	const firstStarted = Math.min(...commands.map((command) => Date.parse(command.createdAt)).filter(Number.isFinite));
 	const label = `${commands.length} command${commands.length === 1 ? "" : "s"} in progress`;
+	const backgroundOnly = commands.every((command) => command.backgroundJobId);
 	return (
 		<section aria-label="Commands in progress" className="rounded-lg bg-surface px-3 py-2">
 			<details className="group/commands">
@@ -72,7 +133,7 @@ export function RunningCommandsPanel({
 					<div className="min-w-0 flex-1">
 						<div className="flex items-center gap-2 text-caption">
 							<span role="status">{label}</span>
-							<span className="text-muted-foreground">Waiting for result</span>
+							<span className="text-muted-foreground">{backgroundOnly ? "Waiting for background process" : "Waiting for result"}</span>
 						</div>
 						<code className="block truncate text-caption text-muted-foreground">{commandFor(commands[0])}</code>
 					</div>
@@ -98,15 +159,15 @@ export function RunningCommandsPanel({
 									? input.workdir
 									: undefined);
 						const started = Date.parse(activity.createdAt);
-						const output = detail?.output;
+						const output = outputFor(activity);
 						const command = commandFor(activity)!;
 						return (
 							<article key={activity.id} aria-label={`Command: ${activity.summary}`} className="min-w-0">
 								<div className="mb-1 flex items-center gap-2 text-caption text-muted-foreground">
 									<SquareTerminal aria-hidden="true" className="size-3.5" />
 									<span className="min-w-0 flex-1 truncate">
-										{activity.detail?.nestedAgent ? "Subagent command" : "Command"}
-										{detail?.processId !== undefined
+										{activity.backgroundJobId ? `Background command · Job ${activity.backgroundJobId}` : activity.detail?.nestedAgent ? "Subagent command" : "Command"}
+										{activity.backgroundJobId ? "" : detail?.processId !== undefined
 											? ` · Process ${detail.processId}`
 											: detail?.terminalId
 												? ` · Terminal ${detail.terminalId}`
