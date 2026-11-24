@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import { cloudArtifactFileUrl, useCloudArtifactAccess, usePinnedArtifactUrl } from "../hooks/useCloudArtifacts";
 import { CLOUD_TEXT_ARTIFACT, CloudArtifactAccessError, sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFiles";
-import { artifactContentUrl } from "../lib/artifact-content-url";
+import { artifactContentRoot, artifactContentUrl } from "../lib/artifact-content-url";
 import { fileMediaKind, mediaCrossOrigin } from "../lib/file-media";
 import type { ArtifactRow } from "../lib/artifacts";
 import { isMermaidPath, isRasterImagePath, isSvgPath } from "../lib/image-files";
@@ -212,7 +212,7 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 					style={{ width: MARKDOWN_PAGE_WIDTH, height: PAGE_HEIGHT, transform: `scale(${width / MARKDOWN_PAGE_WIDTH})` }}
 				>
 					<MarkdownFileView
-						artifactOrigin={cloud ? access.data?.replace(/\/+$/, "") : contentUrl ? new URL(rawUrl ?? contentUrl).origin : undefined}
+						artifactOrigin={cloud ? access.data?.replace(/\/+$/, "") : artifactContentRoot(rawUrl ?? contentUrl, row.path)}
 						content={content}
 						filePath={row.path}
 						presentation="thumbnail"

@@ -54,6 +54,12 @@ export class RemoteRegistry {
 		return connected.proxy.previewUrl(sessionId, sourceUrl);
 	}
 
+	apiBase(hostId: string): string {
+		const connected = [...this.live.values()].find(({ view }) => view.hostId === hostId);
+		if (!connected) throw new Error(`Host ${hostId} is not connected`);
+		return connected.view.base;
+	}
+
 	isAgentBrowserUrl(url: string): boolean {
 		return [...this.live.values()].some(({ proxy }) => proxy.isAgentBrowserUrl(url));
 	}

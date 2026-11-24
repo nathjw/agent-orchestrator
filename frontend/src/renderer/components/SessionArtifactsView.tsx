@@ -18,6 +18,7 @@ import type { ArtifactMenuAction, ArtifactMenuActions } from "../lib/artifact-me
 import { ArtifactZoomContext, ArtifactZoomController, MAX_ARTIFACT_ZOOM, MIN_ARTIFACT_ZOOM, ZOOM_CONTROLS_REVEAL_PX, applyZoomShortcut, useArtifactZoomState, useArtifactZoomTarget, wheelZoomFactor, zoomShortcut } from "../lib/artifact-zoom";
 import { aoBridge } from "../lib/bridge";
 import { fileMediaKind } from "../lib/file-media";
+import { artifactContentRoot } from "../lib/artifact-content-url";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
 import { artifactChangeError, canChangeSessionArtifacts, type ArtifactRow } from "../lib/artifacts";
 import { sessionUiKey } from "../lib/hosts";
@@ -466,13 +467,7 @@ function ArtifactViewerBody({
 	// An error from one version's restore does not belong to the next one looked at.
 	const resetRestore = restore.reset;
 	useEffect(() => resetRestore(), [previewVersion, resetRestore]);
-	const artifactOrigin = useMemo(() => {
-		try {
-			return artifact.rawUrl ? new URL(artifact.rawUrl).origin : undefined;
-		} catch {
-			return undefined;
-		}
-	}, [artifact.rawUrl]);
+	const artifactOrigin = useMemo(() => artifactContentRoot(artifact.rawUrl, artifact.path), [artifact.rawUrl, artifact.path]);
 	return (
 		<div className="flex h-full min-h-0">
 			<div className="relative min-h-0 min-w-0 flex-1">

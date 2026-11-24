@@ -108,7 +108,7 @@ const UPSTREAM_SESSION_WINDOW = 32 << 20;
 // handshake, the identity probe), and how often a live session is pinged.
 const UPSTREAM_TIMING = { openMs: 5_000, pingMs: 10_000 };
 
-function previewHostForSession(id: string, label = "ao-preview"): string {
+export function previewHostForSession(id: string, label = "ao-preview"): string {
 	const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
 	let bits = 0;
 	let value = 0;

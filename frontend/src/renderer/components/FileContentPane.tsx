@@ -28,6 +28,7 @@ import { markFileViewerPerformance } from "../lib/file-viewer-performance";
 import { fileMediaKind, type FileMediaKind } from "../lib/file-media";
 import { rememberedFileDisplayMode, useUiStore, type FileDisplayMode } from "../stores/ui-store";
 import { isAbsoluteFileReference } from "../lib/workspace-file-path";
+import { artifactContentRoot } from "../lib/artifact-content-url";
 import { statusLabel, statusTone } from "../lib/workspace-file-status";
 import {
 	canSplitCompare,
@@ -430,7 +431,7 @@ export function FileContentPane({
 	);
 
 	const renderedView = markdownAvailable
-		? <MarkdownFileView content={detail.content} filePath={path} hostId={hostId} sessionId={sessionId} artifactOrigin={artifactOriginOf(source)} snapshotSource={source.kind === "snapshot" ? source : undefined} truncated={detail.contentTruncated} version={query.dataUpdatedAt} />
+		? <MarkdownFileView content={detail.content} filePath={path} hostId={hostId} sessionId={sessionId} artifactOrigin={artifactOriginOf(source, path)} snapshotSource={source.kind === "snapshot" ? source : undefined} truncated={detail.contentTruncated} version={query.dataUpdatedAt} />
 		: canRenderTable(path, detail) ? <TableFileView content={detail.content} path={path} />
 		: canRenderMermaid(path, detail) ? <div className="p-3"><MermaidBlock code={detail.content} /></div>
 		: <SvgFileView content={detail.content} path={path} />;
@@ -658,15 +659,10 @@ export function FileContentPane({
 	);
 }
 
-function artifactOriginOf(source: FilesSource): string | undefined {
+function artifactOriginOf(source: FilesSource, path: string): string | undefined {
 	if (source.kind !== "artifact") return undefined;
 	if (source.artifactRoot) return source.artifactRoot.replace(/\/+$/, "");
-	if (!source.rawUrl) return undefined;
-	try {
-		return new URL(source.rawUrl).origin;
-	} catch {
-		return undefined;
-	}
+	return artifactContentRoot(source.rawUrl, path);
 }
 
 function CompleteFileView({ annotationReady = true, annotationRange, annotation, commitSha, detail, editing, markdownEditing = false, mediaKind, onContentReady, onEditChange, onRevealLineConsumed, revealLine, scope, sessionId, hostId, source, version }: { annotationReady?: boolean; annotationRange?: FileAnnotationRange; annotation: FileAnnotationModel; commitSha?: string; detail: WorkspaceFileDetail; editing: boolean; markdownEditing?: boolean; mediaKind?: FileMediaKind; onContentReady?: () => void; onEditChange: (content: string) => void; onRevealLineConsumed?: (requestKey: number) => void; revealLine?: { line: number; requestKey: number }; scope: WorkspaceDiffScope; sessionId: string; hostId?: string; source: FilesSource; version: number | string }) {

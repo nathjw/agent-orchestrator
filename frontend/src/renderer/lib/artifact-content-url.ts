@@ -1,5 +1,24 @@
 import { getApiBaseUrl } from "./api-client";
 
+/** Artifact-directory root, retaining the remote API capability and source query. */
+export function artifactContentRoot(rawUrl: string | undefined, path: string): string | undefined {
+	if (!rawUrl || !path) return undefined;
+	try {
+		const url = new URL(rawUrl);
+		const parts = url.pathname.split("/");
+		const fileParts = path.split("/");
+		if (parts.slice(-fileParts.length).map(decodeURIComponent).join("/") !== path) return undefined;
+		url.pathname = `${parts.slice(0, -fileParts.length).join("/")}/`;
+		if (url.hostname.startsWith("ao-preview-artifact.") && url.hostname.endsWith(".localhost")) return url.origin;
+		url.searchParams.delete("artifactVersion");
+		url.searchParams.delete("v");
+		url.hash = "";
+		return url.toString();
+	} catch {
+		return undefined;
+	}
+}
+
 /** `savedVersion` reads that kept version of the file instead of its current content. */
 export function artifactContentUrl(sessionId: string, path: string, rawUrl?: string, savedVersion?: number): string | undefined {
 	if (!rawUrl) return undefined;

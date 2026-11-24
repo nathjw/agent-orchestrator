@@ -6,6 +6,7 @@ import { resolve, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 // Run after thin:package in an isolated worktree. Only disposable fixture data is used.
 const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
 const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
@@ -22,6 +23,14 @@ const terminalInputs = [];
 let terminalOpened = false;
 let showReviewerFixture = false;
 let showCostFixture = false;
+let artifactDeleted = false;
+let artifactText = "# TLDR synthesis\n\nTwo task agents agree.\n\n![Evidence](images/evidence.png)\n";
+const originalArtifactText = artifactText;
+const artifactWrites = [];
+const artifactRestores = [];
+const artifactFingerprint = text => createHash("sha256").update(text).digest("hex");
+const artifactNativeUrl = "http://ao-preview-artifact.onww623ffvzwk43tnfxw4.localhost:3001/tldr-synthesis.md?raw=true";
+const artifactVersion = (version, text, source = "agent") => ({ version, size: Buffer.byteLength(text), source, harness: "codex", fileFingerprint: artifactFingerprint(text), createdAt: version === 1 ? "2026-11-21T00:00:00Z" : "2026-11-22T00:00:00Z" });
 const requests = [];
 const launches = [];
 let notifications = [];
@@ -231,8 +240,38 @@ const server = createServer(async (req, res) => {
 				config: projectConfig,
 			},
 		});
+
+ if (path.startsWith("/api/v1/sessions/smoke-session/preview/files/")) {
+  const query = new URL(req.url, "http://host").searchParams;
+  assert.equal(query.get("source"), "artifact"); assert.equal(query.get("raw"), "true");
+  if (path.endsWith("/images/evidence.png")) {
+   res.writeHead(200, {"content-type":"image/png"});
+   return res.end(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1kAAAAASUVORK5CYII=", "base64"));
+  }
+  res.writeHead(200, {"content-type":"text/markdown; charset=utf-8"});
+  return res.end(query.get("artifactVersion") === "1" ? originalArtifactText : artifactText);
+ }
+ if (path === "/api/v1/sessions/smoke-session/artifact-files") {
+  if (req.method === "PUT") {
+   const body = await readBody(req);
+   assert.equal(body.path, "tldr-synthesis.md"); assert.equal(body.expectedFileFingerprint, artifactFingerprint(artifactText));
+   artifactWrites.push(body); artifactText = body.content;
+   return send({path:body.path, size:Buffer.byteLength(artifactText), fileFingerprint:artifactFingerprint(artifactText)});
+  }
+  if (req.method === "DELETE") { assert.equal(new URL(req.url,"http://host").searchParams.get("path"), "tldr-synthesis.md"); artifactDeleted = true; return send({}); }
+ }
+ if (path === "/api/v1/sessions/smoke-session/artifact-versions/restore") {
+  const body = await readBody(req); assert.equal(body.version, 1); artifactRestores.push(body); artifactText = originalArtifactText;
+  return send({path:body.path,version:artifactVersion(3,artifactText,"user")});
+ }
+ if (path === "/api/v1/sessions/smoke-session/artifact-versions/1") return send({path:"tldr-synthesis.md", content:originalArtifactText, truncated:false, binary:false, version:artifactVersion(1,originalArtifactText)});
+ if (path === "/api/v1/sessions/smoke-session/artifact-versions" || path === "/api/v1/sessions/smoke-session/artifact-versions/sync") {
+  if(req.method === "POST") await readBody(req);
+  return send({path:"tldr-synthesis.md",mediaVersions:true,versions:[artifactVersion(2,artifactText,"user"),artifactVersion(1,originalArtifactText)]});
+ }
 	const smokeSession = {
 		id: "smoke-session",
+		artifactFiles: artifactDeleted ? [] : [{id:"smoke-artifact",name:"tldr-synthesis.md",path:"tldr-synthesis.md",kind:"markdown",size:Buffer.byteLength(artifactText),updatedAt:"2026-11-22T00:00:00Z",registered:true,rawUrl:artifactNativeUrl}],
 		projectId: "smoke-project",
 		harness: showCostFixture ? "claude-code" : "codex",
 		kind: "worker",
@@ -264,12 +303,13 @@ const server = createServer(async (req, res) => {
 					terminalHandleId: "smoke-pty",
 					displayName: "Smoke terminal",
 				},
-			].map((session) => ({ ...session, prs: session.id === "smoke-session" ? session.prs : [], isTerminated: archivedSessionIds.has(session.id) })),
+			].map((session) => ({ ...session, artifactFiles: session.id === "smoke-session" ? session.artifactFiles : [], prs: session.id === "smoke-session" ? session.prs : [], isTerminated: archivedSessionIds.has(session.id) })),
 		});
 	if (path === "/api/v1/sessions/smoke-terminal")
 		return send({
 			session: {
 				...smokeSession,
+                artifactFiles: [],
 				id: "smoke-terminal",
 				mode: "tui",
 				terminalHandleId: "smoke-pty",
@@ -307,6 +347,7 @@ const server = createServer(async (req, res) => {
 				{ id: "smoke-prompt", turnId: "smoke-thought-turn", role: "user", origin: "human", text: "Remote smoke request", sequence: 3 },
 				{ id: "smoke-progress", turnId: "smoke-thought-turn", role: "assistant", text: "Checking the remote implementation", sequence: 14 },
 				{ id: "smoke-message", turnId: "smoke-thought-turn", role: "assistant", text: "Remote smoke reply", sequence: 26 },
+                { id:"smoke-artifact-link",turnId:"smoke-thought-turn",role:"assistant",text:"[Read TLDR report](ao://sessions/smoke-project/smoke-session/artifacts/tldr-synthesis.md)",sequence:27 },
 			],
 			activities: [
 				...Array.from({ length: 20 }, (_, index) => ({ id: `smoke-thought-${index}`, turnId: "smoke-thought-turn", activityKind: "reasoning", status: "completed", sequence: index + (index < 10 ? 4 : 6), revision: 0, summary: "Reasoning", detail: { text: `Remote model thinking trace ${index + 1}` }, createdAt: "2026-11-22T00:00:00Z" })),
@@ -789,6 +830,35 @@ try {
 	await work.getByText("10 thinking responses", { exact: true }).last().click();
 	await expect(page.getByText("Remote model thinking trace 20", { exact: true })).toBeVisible();
 	await page.screenshot({ path: join(evidence, "thinking.png") });
+
+ await page.getByRole("link", {name:"Read TLDR report", exact:true}).click();
+ await expect(page.getByRole("heading", {name:"TLDR synthesis",exact:true})).toBeVisible();
+ await expect.poll(()=>page.getByRole("img",{name:"Evidence",exact:true}).evaluate(image=>image.complete && image.naturalWidth > 0)).toBe(true);
+ await page.getByRole("button",{name:"tldr-synthesis.md",exact:true}).click();
+ await expect(page.getByRole("menuitem",{name:"Show in File Manager",exact:true})).toHaveCount(0);
+ await expect(page.getByRole("menuitem",{name:"Open in Terminal",exact:true})).toHaveCount(0);
+ await page.getByRole("menuitem",{name:"Copy as Markdown",exact:true}).click();
+ await expect.poll(()=>app.evaluate(({clipboard})=>clipboard.readText())).toBe(originalArtifactText);
+ await page.getByRole("button",{name:"tldr-synthesis.md",exact:true}).click();
+ await page.getByRole("menuitem",{name:"Edit file",exact:true}).click();
+ const artifactEditor = page.locator(".cm-content[contenteditable=true]").last();
+ await artifactEditor.fill("# Edited synthesis\n\nVerified authenticated remote save.");
+ await page.getByRole("button",{name:"Save",exact:true}).click();
+ await expect.poll(()=>artifactWrites.length).toBe(1);
+ await expect(page.getByRole("heading",{name:"Edited synthesis",exact:true})).toBeVisible();
+ await page.getByRole("button",{name:"tldr-synthesis.md",exact:true}).click();
+ await page.getByRole("menuitem",{name:"Version history",exact:true}).hover();
+ const versions = page.getByRole("menuitem").filter({hasText:/Nov 21/});
+ await versions.click();
+ await expect(page.getByRole("heading",{name:"TLDR synthesis",exact:true})).toBeVisible();
+ await page.getByRole("button",{name:"Restore this version",exact:true}).click();
+ await expect.poll(()=>artifactRestores.length).toBe(1);
+ await page.screenshot({path:join(evidence,"remote-artifact.png")});
+ await page.getByRole("button",{name:"tldr-synthesis.md",exact:true}).click();
+ await page.getByRole("menuitem",{name:"Delete artifact",exact:true}).click();
+ await page.getByRole("dialog",{name:"Delete artifact?",exact:true}).getByRole("button",{name:"Delete artifact",exact:true}).click();
+ await expect.poll(()=>artifactDeleted).toBe(true);
+ await page.getByRole("button",{name:"Close inspector panel",exact:true}).click();
 	const composer = page.getByRole("combobox", { name: "Message the agent" });
 	await composer.fill("Remote-only smoke message");
 	await composer.press("Enter");
@@ -1024,6 +1094,7 @@ try {
 			navigation: true,
 			originalBranding: true,
 			remoteNotifications: true,
+            remoteArtifacts: {view:true,relativeImages:true,copy:true,edit:true,history:true,restore:true,delete:true},
 			reviewerChat: true,
 			projectSettings: true,
 			projectDefaults: true,

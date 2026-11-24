@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { RemoteRegistry } from "../main/remote-registry";
 import { startRemoteProxy } from "../main/remote-proxy";
+import { thinArtifactUrl } from "./artifact-url";
 import { sealSavedPasswords, setPasswordCipher } from "../main/remotes-store";
 import { readUiSettings, writeUiSettings } from "../main/ui-settings";
 import { ThinClientHosts } from "./hosts";
@@ -146,7 +147,7 @@ void app.whenReady().then(async () => {
 		}
 	});
 	handle("thin:preview", (hostId, sessionId, url) =>
-		registry.previewUrl(textArgument(hostId), textArgument(sessionId), textArgument(url)),
+		thinArtifactUrl(registry.apiBase(textArgument(hostId)), textArgument(sessionId), textArgument(url)),
 	);
 	handle("thin:resolvePreview", (hostId, sessionId, url) =>
 		registry.resolvePreviewUrl(textArgument(hostId), textArgument(sessionId), textArgument(url)),

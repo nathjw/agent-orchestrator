@@ -83,7 +83,9 @@ export function resolveArtifactImageSrc(artifactOrigin: string, markdownFilePath
 	if (isAbsoluteMarkdownAssetSrc(rawSrc)) return rawSrc;
 	const assetPath = resolveMarkdownAssetPath(markdownFilePath, rawSrc);
 	if (!assetPath) return undefined;
-	return `${artifactOrigin}/${assetPath.split("/").map(encodeURIComponent).join("/")}`;
+	const url = new URL(artifactOrigin);
+	url.pathname = `${url.pathname.replace(/\/+$/, "")}/${assetPath.split("/").map(encodeURIComponent).join("/")}`;
+	return url.toString();
 }
 
 export function resolveMarkdownImageSrc(

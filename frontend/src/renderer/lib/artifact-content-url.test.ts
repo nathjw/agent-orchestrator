@@ -20,3 +20,10 @@ describe("artifactContentUrl", () => {
 		expect(artifactContentUrl("s1", "chart.png", directUrl)).toBe(directUrl);
 	});
 });
+
+it("keeps authenticated API roots for relative artifact images", async () => {
+ const { artifactContentRoot } = await import("./artifact-content-url");
+ const raw = "http://127.0.0.1:41000/capability/api/v1/sessions/default-47/preview/files/docs/report.md?source=artifact&raw=true&artifactVersion=2";
+ expect(artifactContentRoot(raw, "docs/report.md")).toBe("http://127.0.0.1:41000/capability/api/v1/sessions/default-47/preview/files/?source=artifact&raw=true");
+ expect(artifactContentRoot(raw, "other.md")).toBeUndefined();
+});

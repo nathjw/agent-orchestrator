@@ -97,3 +97,8 @@ describe("resolveArtifactImageSrc", () => {
 		expect(resolveArtifactImageSrc(origin, "report.md", "https://example.com/a.png")).toBe("https://example.com/a.png");
 	});
 });
+
+it("resolves images through the same artifact capability and source route", () => {
+ expect(resolveArtifactImageSrc("http://127.0.0.1:41000/capability/api/v1/sessions/default-47/preview/files/?source=artifact&raw=true", "docs/report.md", "../images/chart.png"))
+  .toBe("http://127.0.0.1:41000/capability/api/v1/sessions/default-47/preview/files/images/chart.png?source=artifact&raw=true");
+});
