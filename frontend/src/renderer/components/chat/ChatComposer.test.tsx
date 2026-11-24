@@ -400,7 +400,7 @@ describe("send keys", () => {
  it("preserves selected transcript text when the window regains focus", () => {
   const {field}=renderComposer({autoFocusKey:"session-1"});field.blur();
   const text=document.createElement("p");text.textContent="selected transcript";document.body.append(text);
-  const range=document.createRange();range.selectNodeContents(text);window.getSelection()!.addRange(range);
+  const range=document.createRange();range.selectNodeContents(text);window.getSelection()!.removeAllRanges();window.getSelection()!.addRange(range);
   act(()=>window.dispatchEvent(new Event("focus")));
   expect(document.activeElement).not.toBe(field);expect(window.getSelection()!.toString()).toBe("selected transcript");
   window.getSelection()!.removeAllRanges();text.remove();

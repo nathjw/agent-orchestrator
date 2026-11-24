@@ -1506,7 +1506,7 @@ describe("HarnessSettingsSection", () => {
 		const row = await findAgentRow("codex");
 		expect(within(row).queryByRole("button", { name: "Update" })).toBeNull();
 		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
-		await userEvent.click(within(row).getByRole("button", { name: "Update manually" }));
+		await userEvent.click(await within(row).findByRole("button", { name: "Update manually" }));
 		expect(openExternal).toHaveBeenCalledWith("https://github.com/openai/codex");
 		expect(within(row).getByText("Installation method could not be verified. Manage this CLI using its original installer.")).toBeInTheDocument();
 		expect(screen.queryByRole("dialog")).toBeNull();

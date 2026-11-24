@@ -746,15 +746,15 @@ function rendererUrl(): string {
 }
 
 function preloadPath(): string {
-	return path.join(__dirname, "preload.js");
+	return path.join(__dirname, "preload.cjs");
 }
 
 function annotatePreloadPath(): string {
-	return path.join(__dirname, "annotate-preload.js");
+	return path.join(__dirname, "annotate-preload.cjs");
 }
 
 function privacyGuidePreloadPath(): string {
-	return path.join(__dirname, "privacy-guide-preload.js");
+	return path.join(__dirname, "privacy-guide-preload.cjs");
 }
 
 // Runtime window/taskbar icon for Linux and Windows, and the unpackaged macOS

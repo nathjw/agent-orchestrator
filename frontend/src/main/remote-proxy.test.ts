@@ -1011,7 +1011,7 @@ describe("startRemoteProxy streams", () => {
 		const received: Buffer[] = [];
 		const socket = netConnect(Number(proxyUrl.port), "127.0.0.1");
 		await new Promise<void>((resolve) => socket.on("connect", () => resolve()));
-		socket.on("data", (d) => received.push(d));
+		socket.on("data", (d) => received.push(Buffer.isBuffer(d) ? d : Buffer.from(d)));
 		socket.write(
 			`GET ${proxyUrl.pathname}/mux HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: app://renderer\r\nSec-Fetch-Site: cross-site\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGVzdA==\r\nSec-WebSocket-Version: 13\r\n\r\n`,
 		);

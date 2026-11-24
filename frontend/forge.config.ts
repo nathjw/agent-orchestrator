@@ -213,14 +213,8 @@ const config: ForgeConfig = {
 		// precompiled Assets.car ships as an extra resource instead.
 		icon: "assets/icon",
 		extraResource: extraResourcesForPlatform(process.platform),
-		afterCopyExtraResources: [(buildPath, _version, platform, _arch, callback) => {
-			if (platform !== "darwin") return callback();
-			try {
-				labelMacBundle(buildPath);
-				callback();
-			} catch (error) {
-				callback(error as Error);
-			}
+		afterCopyExtraResources: [({ buildPath, platform }) => {
+			if (platform === "darwin") labelMacBundle(buildPath);
 		}],
 		// Notarization. Two paths:
 		//  - CI: an App Store Connect API key. APPLE_API_KEY is a PATH to the .p8

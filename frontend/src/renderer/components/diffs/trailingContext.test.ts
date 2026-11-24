@@ -4,7 +4,7 @@ import { endsAtLastHunk, hydratedCopy, patchIdentity, stableFileDiff } from "./t
 
 function parse(path: string, body: string): FileDiffMetadata {
 	const patch = `diff --git a/${path} b/${path}\nindex 1111111..2222222 100644\n--- a/${path}\n+++ b/${path}\n${body}`;
-	const [file] = parsePatchFiles(patch, `test:${path}:${body.length}`, true).flatMap((entry) => entry.files);
+	const [file] = parsePatchFiles(patch, { cacheKeyPrefix: `test:${path}:${body.length}`, throwOnError: true }).flatMap((entry) => entry.files);
 	if (!file) throw new Error("patch did not parse");
 	return file;
 }
@@ -30,7 +30,7 @@ describe("endsAtLastHunk", () => {
 
 	it("ignores new files, which never get the trailing row", () => {
 		const patch = "diff --git a/NEW.md b/NEW.md\nnew file mode 100644\nindex 0000000..3333333\n--- /dev/null\n+++ b/NEW.md\n@@ -0,0 +1,2 @@\n+one\n+two\n";
-		const [file] = parsePatchFiles(patch, "test:new", true).flatMap((entry) => entry.files);
+		const [file] = parsePatchFiles(patch, { cacheKeyPrefix: "test:new", throwOnError: true }).flatMap((entry) => entry.files);
 		expect(file && endsAtLastHunk(file)).toBe(false);
 	});
 });

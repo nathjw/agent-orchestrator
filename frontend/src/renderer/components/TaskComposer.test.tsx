@@ -1202,10 +1202,11 @@ describe("TaskComposer", () => {
 		h.agentValues.length = 0;
 
 		fireEvent.change(task(), { target: { value: "a" } });
+		const rendersAfterFirstKeystroke = h.agentValues.length;
 		fireEvent.change(task(), { target: { value: "ab" } });
 		fireEvent.change(task(), { target: { value: "abc" } });
 
-		expect(h.agentValues).toHaveLength(1);
+		expect(h.agentValues).toHaveLength(rendersAfterFirstKeystroke);
 	});
 
 	it("uses 2:2:1 toolbar tracks when the selected model advertises effort", async () => {

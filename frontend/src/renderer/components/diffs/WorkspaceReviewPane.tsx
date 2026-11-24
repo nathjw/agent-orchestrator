@@ -107,7 +107,7 @@ function parseGroupPatch(workspaceVersion: string | undefined, scope: WorkspaceD
 	// both outer slices and the metadata-based workspace version.
 	if (cached?.patch === patch) return cached.files;
 	const prefix = repository ? `${repository}/` : "";
-	const files = parsePatchFiles(patch, key, true).flatMap((entry) => entry.files);
+	const files = parsePatchFiles(patch, { cacheKeyPrefix: key, throwOnError: true }).flatMap((entry) => entry.files);
 	for (const file of files) {
 		if (prefix && !file.name.startsWith(prefix)) file.name = prefix + file.name;
 		if (prefix && file.prevName && !file.prevName.startsWith(prefix)) file.prevName = prefix + file.prevName;

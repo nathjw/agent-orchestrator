@@ -187,7 +187,7 @@ function ShellOutlet({ startingChat }: { startingChat: ReactNode }) {
 	);
 }
 
-function captureSessionViewCrash(error: Error) {
+function captureSessionViewCrash(error: unknown) {
 	void captureRendererException(error, { source: "react-error-boundary", operation: "session_view" });
 }
 

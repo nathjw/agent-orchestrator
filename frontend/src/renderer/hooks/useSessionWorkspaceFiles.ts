@@ -1004,7 +1004,7 @@ export async function prefetchDefaultWorkspaceReviewDiffs(queryClient: QueryClie
 			for (const group of response.groups) {
 				if (group.truncated || endOfFile.length >= REVIEW_PREFETCH_EOF_MAX) continue;
 				const prefix = group.repository ? `${group.repository}/` : "";
-				const parsed = parsePatchFiles(group.patch, `${target.workspaceVersion ?? ""}:${target.scope}:${group.patch.length}`, true).flatMap((entry) => entry.files);
+				const parsed = parsePatchFiles(group.patch, { cacheKeyPrefix: `${target.workspaceVersion ?? ""}:${target.scope}:${group.patch.length}`, throwOnError: true }).flatMap((entry) => entry.files);
 				for (const metadata of parsed) {
 					if (endOfFile.length >= REVIEW_PREFETCH_EOF_MAX) break;
 					if (prefix && !metadata.name.startsWith(prefix)) metadata.name = prefix + metadata.name;

@@ -31,7 +31,7 @@ function cachedMetadata(detail: WorkspaceFileDetail): FileDiffMetadata | null {
 	const existing = metadataCache.get(key);
 	if (existing) return existing;
 	try {
-		const parsed = parsePatchFiles(detail.diff, detail.fileFingerprint || detail.path, true);
+		const parsed = parsePatchFiles(detail.diff, { cacheKeyPrefix: detail.fileFingerprint || detail.path, throwOnError: true });
 		const metadata = parsed.flatMap((patch) => patch.files)[0] ?? null;
 		if (!metadata) return null;
 		metadataCache.set(key, metadata);

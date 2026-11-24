@@ -366,7 +366,7 @@ export function connectBrowserRuntime(
 				next.destroy();
 			});
 		});
-		next.on("data", (chunk) => consume(chunk, next, epoch, handshake));
+		next.on("data", (chunk) => consume(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk), next, epoch, handshake));
 		next.on("error", (error) => log(`browser-runtime-link: error: ${error.message}`));
 		let connectionTornDown = false;
 		const tearDownConnection = () => {

@@ -24,6 +24,7 @@ const terminalInputs = [];
 let terminalOpened = false;
 let showReviewerFixture = false;
 let showCostFixture = false;
+let showRichOutputFixture = false;
 let showLibraryFixture = false;
 let showLiveThinkingFixture = false;
 let showRunningCommandsFixture = false;
@@ -378,7 +379,7 @@ const server = createServer(async (req, res) => {
 				{ id: "smoke-old-reply", turnId: "smoke-old-turn", role: "assistant", text: "Earlier response passage. ".repeat(150), sequence: 2 },
 				{ id: "smoke-prompt", turnId: "smoke-thought-turn", role: "user", origin: "human", text: "Remote smoke request", sequence: 3 },
 				{ id: "smoke-progress", turnId: "smoke-thought-turn", role: "assistant", text: "Checking the remote implementation", sequence: 14 },
-				{ id: "smoke-message", turnId: "smoke-thought-turn", role: "assistant", text: "Remote smoke reply\n\n[Read TLDR report](ao://sessions/smoke-project/smoke-session/artifacts/tldr-synthesis.md)", sequence: 26 },
+				{ id: "smoke-message", turnId: "smoke-thought-turn", role: "assistant", text: "Remote smoke reply\n\n[Read TLDR report](ao://sessions/smoke-project/smoke-session/artifacts/tldr-synthesis.md)" + (showRichOutputFixture ? "\n\n$$\\frac{1}{2} + x^2$$\n\n```mermaid\nflowchart LR\n A[Updated renderers] --> B[Ready]\n```" : ""), sequence: 26 },
 			],
 			activities: [
 				...Array.from({ length: 20 }, (_, index) => ({ id: `smoke-thought-${index}`, turnId: "smoke-thought-turn", activityKind: "reasoning", status: "completed", sequence: index + (index < 10 ? 4 : 6), revision: 0, summary: "Reasoning", detail: { text: `Remote model thinking trace ${index + 1}` }, createdAt: "2026-11-22T00:00:00Z" })),
@@ -927,7 +928,11 @@ try {
  backgroundWaitPhase=2;await page.reload();await runningPanel.getByText("1 command in progress",{exact:true}).click();
  await expect(runningPanel.getByText("Background check still running…",{exact:true})).toBeVisible();
  backgroundWaitPhase=3;await page.reload();await expect(runningPanel).toHaveCount(0);
- backgroundWaitPhase=0;showRenderFixture=true;await page.reload();await expect(runningPanel).toHaveCount(0);
+ backgroundWaitPhase=0;showRichOutputFixture=true;await page.reload();await expect(runningPanel).toHaveCount(0);
+ await expect(page.locator(".katex").first()).toBeVisible();
+ await expect(page.getByTestId("mermaid-diagram").locator("svg")).toBeVisible({timeout:30000});
+ await page.screenshot({path:join(evidence,"updated-renderers.png")});
+ showRichOutputFixture=false;showRenderFixture=true;await page.reload();
  const renderedPage=page.frameLocator('iframe[title="Remote rendered page"]');
  await expect(renderedPage.getByRole("heading",{name:"Remote page works",exact:true})).toBeVisible();
  const renderFrame=page.frames().find(frame=>frame.url().includes("ao-render-"));
@@ -1029,7 +1034,7 @@ try {
  await expect.poll(()=>artifactDeleted).toBe(true);
  if(artifactFocus){
   assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({scope:"artifact and composer UI",evidence,archiveToggle:true,nestedAgents:true,ownerOverview:true,singleBreadcrumb:true,transcriptLinks:true,artifactActions:true,thinkingAfterModel:true,thinkingPersisted:true,thinkingShared:true,runningCommands:true,backgroundWaits:true,renderPadding:true,renderNetworkBlocked:true,errors}));
+  console.log(JSON.stringify({scope:"artifact and composer UI",evidence,archiveToggle:true,nestedAgents:true,ownerOverview:true,singleBreadcrumb:true,transcriptLinks:true,artifactActions:true,thinkingAfterModel:true,thinkingPersisted:true,thinkingShared:true,runningCommands:true,backgroundWaits:true,updatedRenderers:true,renderPadding:true,renderNetworkBlocked:true,errors}));
   return;
  }
  await page.getByRole("button",{name:"Close inspector panel",exact:true}).click();

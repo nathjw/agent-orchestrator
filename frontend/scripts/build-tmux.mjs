@@ -25,26 +25,26 @@ const TMUX = {
 };
 const LIBEVENT = {
 	name: "libevent",
-	version: "2.1.12-stable",
-	url: "https://github.com/libevent/libevent/releases/download/release-2.1.12-stable/libevent-2.1.12-stable.tar.gz",
-	sha256: "92e6de1be9ec176428fd2367677e61ceffc2ee1cb119035037a27d346b0403bb",
-	directory: "libevent-2.1.12-stable",
+	version: "2.1.13-stable",
+	url: "https://github.com/libevent/libevent/releases/download/release-2.1.13-stable/libevent-2.1.13-stable.tar.gz",
+	sha256: "f7e9383b8c0baa81b687e5b5eecc01beefaf1b19b64151d95ed61647fe7a315c",
+	directory: "libevent-2.1.13-stable",
 	license: "LICENSE",
 };
 const NCURSES = {
 	name: "ncurses",
-	version: "6.5",
-	url: "https://invisible-mirror.net/archives/ncurses/ncurses-6.5.tar.gz",
-	sha256: "136d91bc269a9a5785e5f9e980bc76ab57428f604ce3e5a5a90cebc767971cc6",
-	directory: "ncurses-6.5",
+	version: "6.6",
+	url: "https://invisible-mirror.net/archives/ncurses/ncurses-6.6.tar.gz",
+	sha256: "355b4cbbed880b0381a04c46617b7656e362585d52e9cf84a67e2009b749ff11",
+	directory: "ncurses-6.6",
 	license: "COPYING",
 };
 const UTF8PROC = {
 	name: "utf8proc",
-	version: "2.10.0",
-	url: "https://github.com/JuliaStrings/utf8proc/archive/refs/tags/v2.10.0.tar.gz",
-	sha256: "6f4f1b639daa6dca9f80bc5db1233e9cbaa31a67790887106160b33ef743f136",
-	directory: "utf8proc-2.10.0",
+	version: "2.12.0",
+	url: "https://github.com/JuliaStrings/utf8proc/releases/download/v2.12.0/utf8proc-2.12.0.tar.gz",
+	sha256: "a393fbef160835fb315bc3e91ba8d86f7a73a7cec9e6198b6c60b848b498bfeb",
+	directory: "utf8proc-2.12.0",
 	license: "LICENSE.md",
 };
 const SOURCES = [TMUX, LIBEVENT, NCURSES, UTF8PROC];
@@ -161,7 +161,7 @@ async function build() {
 	run("make", ["-j", jobs], { cwd: ncursesDir, env: commonEnv });
 	// Runtime.Attach always presents xterm-256color. Generate its fallback
 	// with the matching pinned tic/infocmp we just built: macOS's older host
-	// tools cannot compile the ncurses 6.5 entry. Rebuilding embeds the entry
+	// tools cannot compile the bundled ncurses entry. Rebuilding embeds the entry
 	// into libtinfo so the shipped binary needs no host terminfo database.
 	const ncursesBuildDir = join(ncursesDir, "ncurses");
 	const fallback = run(

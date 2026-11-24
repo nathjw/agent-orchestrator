@@ -287,6 +287,9 @@ export default defineConfig({
 	],
 	test: {
 		environment: "jsdom",
+		// Preserve v4's explicit mock lifecycle: preload tests capture module-load
+		// bridge registration before their own per-test cleanup. v5 clears by default.
+		clearMocks: false,
 		silent: "passed-only",
 		testTimeout: 20_000,
 		// Anchor node_modules at any depth: a bare "node_modules/**" replaces

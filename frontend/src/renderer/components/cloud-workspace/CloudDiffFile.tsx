@@ -11,7 +11,7 @@ import { AO_PIERRE_SURFACE_CSS, PIERRE_HIGHLIGHTER } from "../diffs/pierreTheme"
 function metadataForPath(patch: string, path: string): FileDiffMetadata | null {
 	if (!patch) return null;
 	try {
-		const files = parsePatchFiles(patch, path, true).flatMap((entry) => entry.files);
+		const files = parsePatchFiles(patch, { cacheKeyPrefix: path, throwOnError: true }).flatMap((entry) => entry.files);
 		return files.find((file) => file.name === path || file.prevName === path) ?? null;
 	} catch {
 		return null;

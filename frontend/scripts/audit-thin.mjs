@@ -18,8 +18,8 @@ const excludedFiles = files.filter((file) =>
 	/\/(?:node_modules|daemon|tmux|cloudflared|acp-runtime|agent-browser)(?:\/|$)/.test(file),
 );
 assert.deepEqual(excludedFiles, [], "The thin artifact contains an excluded execution runtime");
-const main = readEntry(".vite/build/main.js");
-const preload = readEntry(".vite/build/preload.js");
+const main = readEntry(".vite/build/main.cjs");
+const preload = readEntry(".vite/build/preload.cjs");
 assert.doesNotMatch(
 	main,
 	/node:child_process|electron-updater|@workos|posthog-js|@sentry\//,

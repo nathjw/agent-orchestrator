@@ -169,7 +169,7 @@ void app.whenReady().then(async () => {
 		icon: app.isPackaged ? path.join(process.resourcesPath, "icon.png") : path.join(__dirname, "../../assets/icon.png"),
 		backgroundColor: "#171717",
 		webPreferences: {
-			preload: path.join(__dirname, "preload.js"),
+			preload: path.join(__dirname, "preload.cjs"),
 			sandbox: true,
 			contextIsolation: true,
 			nodeIntegration: false,

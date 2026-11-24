@@ -362,7 +362,7 @@ function $composerTokens(): ComposerSentToken[] {
 }
 
 function $insertComposerToken(trigger: ComposerTrigger, value: string): boolean {
-	const node = $getNodeByKey<LexicalNode>(trigger.nodeKey);
+	const node = $getNodeByKey(trigger.nodeKey);
 	if (!$isTextNode(node)) return false;
 	const text = node.getTextContent();
 	const expected = `${trigger.kind === "skill" ? "/" : "@"}${trigger.query}`;
@@ -695,8 +695,9 @@ const EditorBridge = forwardRef<
 					}
 					const letters = Array.from(run.prefix + text);
 					const nodes = run.keys.map((key) => $getNodeByKey(key)).filter($isTextNode);
-					let last: TextNode | null = $getNodeByKey<TextNode>(run.anchor);
-					if (!last) return;
+					const anchor = $getNodeByKey(run.anchor);
+					if (!$isTextNode(anchor)) return;
+					let last: TextNode = anchor;
 					const keys: NodeKey[] = [];
 					let arriving = 0;
 					letters.forEach((letter, index) => {
