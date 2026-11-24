@@ -9,8 +9,10 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
-# Go
+# Python build helpers
 __pycache__/
+
+# Go
 .go/
 bin/
 *.test

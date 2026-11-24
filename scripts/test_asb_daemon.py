@@ -154,6 +154,17 @@ class BuildTests(unittest.TestCase):
             self.assertEqual(error.exception.code, 2)
             build.assert_not_called()
 
+    def test_build_failure_never_reaches_asb_install(self):
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(sys, "argv", ["asb-daemon.py", "deploy", "test-sandbox"]), \
+                patch.dict(os.environ, AO_FORK_BUILD_DIR=temp), \
+                patch.object(builder.shutil, "which", return_value="asb"), \
+                patch.object(builder, "build_container", side_effect=ValueError("build failed")), \
+                patch.object(builder, "run") as run:
+            with self.assertRaisesRegex(ValueError, "build failed"):
+                builder.main()
+            run.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
