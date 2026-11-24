@@ -1383,3 +1383,28 @@ Gaps: complete unrelated frontend/repository suites, native macOS/Windows builds
 paid Claude inference and remote CI were not run. Private Actions stay disabled;
 no publishing/release workflow was executed. The user must restart their current
 thin desktop to load its rebuilt package.
+
+### General settings UI cleanup
+
+`fc4f477ff1` (presentation/copy), `a95067bc21` (native test focus/evidence).
+106 focused tests in 23 files pass (`/tmp/ao-presets-polish-tests.log`), followed
+by nine overlapping label checks (`...polish-final-copy-tests.log`). Final full
+frontend typecheck passes (`...polish-typecheck-final.log`).
+
+The complete native smoke passes (`/tmp/ao-presets-polish-native-final.log`),
+including actual global/project settings edits and normal Terminal keyboard and
+menu paste. The initial attempt failed its later paste count; the rerun explicitly
+focuses the fixture window, matching the existing paste capability's precondition.
+The app paste guard is unchanged. Native evidence:
+`/var/tmp/ao-max-validation/ao-thin-smoke-evidence-pbweut`.
+A separate 900px window check passes (`...polish-narrow.log`): card bounds stay
+inside the main area, no horizontal overflow, height 157px. Readable inherited
+labels and compact cards are captured under
+`/var/tmp/ao-max-validation/ao-thin-smoke-evidence-ZwGtlP`.
+
+Root/lab builds and artifact audits pass with the same app.asar SHA-256
+`443771d15d6cc029aceba1517f40364ad0dbfe67ba0673a6d06696dc46ebd386`.
+Only disposable fixtures were used; no live host settings or sessions changed.
+The running desktop needs restart. No backend/provider change or daemon update
+was needed. Native macOS/Windows, unrelated repository-wide suites and remote CI
+were not rerun for this UI-only pass.

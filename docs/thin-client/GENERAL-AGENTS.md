@@ -165,3 +165,45 @@ user to configure.
 Gaps: no complete unrelated frontend/repository suite, macOS/Windows native
 packaging, paid Claude model call or remote CI run. Private CI remains disabled;
 no publishing, release automation or new desktop execution capability is added.
+
+
+## UI wording and layout pass (2026-11-24)
+
+`fc4f477ff1` simplifies the General editor after the owner's second-pass review.
+Each entry uses the same grouped settings surface as the existing project roles,
+with three rows: Name (including a quiet remove icon), Agent (harness/model/effort
+controls together) and Approval. Inherited lists use compact rows with readable
+approval and effort names, rather than raw enum values. Model IDs remain exact,
+with long values truncated visually and available in a tooltip.
+
+Explanations are reduced to the short purpose of each section. The interface
+uses Add agent, Customize and Use project defaults. CLI usage stays in the agent
+instructions and documentation. Required-field errors are short and specific.
+Redundant effort-support and template-storage paragraphs are removed; inline
+catalog/effort diagnostics remain when relevant. Storage, inheritance, autosave,
+launch settings, approval enforcement and the daemon contracts are unchanged.
+
+`a95067bc21` makes the existing native paste check focus its fixture window before
+using the focused-window-only paste action, and scrolls inherited settings into
+view for screenshot evidence. An initial full smoke reached the new controls
+successfully but failed its later keyboard-paste count; no app paste guard was
+relaxed. Verification of this presentation pass uses isolated native app data,
+including a 900px window check; no live daemon update is needed.
+
+Validation: 106 focused thin/settings tests pass, with a final nine-test rerun
+for the action labels (overlapping coverage), and frontend typecheck passes.
+The complete sandboxed native Electron smoke passes after its window-focus
+precondition, including normal keyboard/context-menu Terminal paste, fullscreen,
+project override/reset and the simplified settings controls. Final evidence:
+`/var/tmp/ao-max-validation/ao-thin-smoke-evidence-pbweut`; no unexpected renderer
+errors. A separate native check at 900px width passes with no horizontal overflow
+and 157px-tall agent cards; readable High effort/Bypass permissions inheritance
+is shown in `/var/tmp/ao-max-validation/ao-thin-smoke-evidence-ZwGtlP`.
+
+The checkout and isolated lab are rebuilt/audited and have identical app.asar
+SHA-256 `443771d15d6cc029aceba1517f40364ad0dbfe67ba0673a6d06696dc46ebd386`.
+The lab uses independent locked dependencies and disposable data; the user's
+open app/data were left intact. Restart the desktop to load the updated UI.
+The daemon remains the verified `35081484cf` deployment. Native Windows/macOS,
+unrelated whole-repository suites and remote CI were not rerun for this
+presentation-only change.

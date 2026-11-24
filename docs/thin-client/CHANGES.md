@@ -1092,3 +1092,21 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   needs a restart for the new UI. DAEMON.md/VALIDATION.md record exact hashes,
   fixture cleanup and platform/CI gaps. No local execution, Cloud, telemetry,
   browser, updater or new network listener is added to the thin artifact.
+
+## General settings UI cleanup
+
+- `fc4f477ff1` reduces each General agent to three familiar grouped rows:
+  Name with a quiet remove icon, Agent with harness/model/effort together, and
+  Approval. Inherited entries display readable effort/approval names. Controls,
+  host-scoped saves, inheritance and launch configuration stay unchanged.
+- Copy is shorter: Add agent, Customize, Use project defaults, concise validation
+  and one-line section descriptions. CLI examples remain in agent instructions
+  and docs. Redundant effort/storage explanations are removed from settings.
+- `a95067bc21` focuses the scratch Electron window before the existing native
+  keyboard paste check and captures inherited settings after scrolling into view.
+  An initial smoke failed that later paste check; its full rerun passes without
+  changing the app's focused-window-only paste guard.
+- 106 focused tests, final affected-label checks, typecheck, the full native
+  Electron smoke, a 900px-width check and root/lab package audits pass. Archives
+  match. GENERAL-AGENTS.md records screenshots, exact hashes and platform gaps.
+  The rebuilt checkout desktop needs restart; the private daemon is unchanged.

@@ -204,8 +204,8 @@ saved model/effort tuning.
 
 The **General agents** list on that page is daemon-owned instead: add named
 presets such as Deepseek and Claude with explicit harness, model, effort and
-approvals. Projects inherit the host's list until **Customize for project** is
-selected in project Agents settings. **Use global defaults** removes the project
+approvals. Projects inherit the host's list until **Customize** is
+selected in project Agents settings. **Use project defaults** removes the project
 override; removing every entry from a customized list deliberately leaves it
 empty. Existing running agents and the automatic reviewer flow stay unchanged.
 `ao agent-preset list/get` discovers effective settings; `ao spawn --preset NAME`

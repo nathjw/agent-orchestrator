@@ -14,6 +14,9 @@ checks, pinned new-code lint, typecheck and 990 UI tests pass. Real local-model
 ASB and full native Electron checks pass. The private daemon is deployed and
 verified after backup; the checkout thin package is rebuilt and audited, with
 the same archive as the isolated lab. Details and exact gaps: GENERAL-AGENTS.md.
+Follow-up UI/copy cleanup: `fc4f477ff1`, native test focus/evidence `a95067bc21`.
+Compact settings, 900px review, affected checks, packaging/audits and the full
+native smoke pass. The rebuilt desktop needs restart; daemon contracts stay the same.
 
 ---
 
