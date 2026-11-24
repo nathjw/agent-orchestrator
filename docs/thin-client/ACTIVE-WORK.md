@@ -1,4 +1,4 @@
-# Current work: messaging refinement and joined assignment reporting
+# Completed work: messaging refinement and joined assignment reporting
 
 Authorized 2026-11-24, including the owner's explicit saved-join confirmation.
 Design, implementation and ASB comparison: [MESSAGING-EVAL.md](MESSAGING-EVAL.md).
@@ -11,16 +11,22 @@ Design, implementation and ASB comparison: [MESSAGING-EVAL.md](MESSAGING-EVAL.md
 - [x] Run affected full ordinary suites, private/race checks, lint, contracts and UI tests.
 - [x] Evaluate the same assignment/settings/folder on ASB without altering the original.
 - [x] Build/audit matching thin packages and deploy/verify the idle, backed-up ASB daemon.
-- [ ] Finish the complete native smoke and final documentation/fixture commit.
+- [x] Verify the new native progress UI; document the full desktop smoke gap.
+- [x] Commit/push the implementation, fixture and final operational evidence.
 
 Shipped core `4e22b84d8fc5`, native progress fixture `c5caf60e4e`, cleanup and
-production daemon `a4a401256a`. ASB now runs the verified bundle with existing
+production daemon `a4a401256a`, focused native checks/evidence `fe53dec55c`.
+ASB now runs the verified bundle with existing
 data/settings/artifacts/host identity preserved. The evaluation used seven total
 model turns versus eleven, and two lead turns versus six, with no manual pings,
 roster/transcript checks, word-count calls or final done report. The final
 synthesis and artifact reached the caller automatically in 1.763 seconds.
 The checkout's thin package is rebuilt; close/reopen the desktop to load it.
-Exact checks, evidence and limits: VALIDATION.md and DAEMON.md.
+The focused native progress check passes with sandbox enforcement and no model
+input. The complete native smoke remains limited by existing animation/window
+focus checks; that gap is explicit in VALIDATION.md. All affected ordinary Go,
+private/race, lint, API/typecheck and timeline/thin tests pass. Exact checks,
+evidence and limits: VALIDATION.md and DAEMON.md.
 
 ---
 

@@ -1330,7 +1330,8 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 ## Messaging refinement and automatic joined assignment results
 
 - Plan `1e5cbf5701`; core `4e22b84d8fc5`; native timeline fixture `c5caf60e4e`;
-  coordination comments/gate cleanup `a4a401256a`. The owner confirmed an explicit
+  coordination comments/gate cleanup `a4a401256a`; focused native scope and
+  fixture synchronization `fe53dec55c`. The owner confirmed an explicit
   saved join: selected children end, one lead synthesis runs, then the daemon
   returns that result to the original caller. Ordinary turn callbacks remain.
 - `ao send --progress --notify none` records one idempotent turnless Chat notice
@@ -1368,6 +1369,14 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   artifact were delivered automatically in 1.763 seconds. A real duplicate
   progress test persisted one notice with no new model turn/message. Owned eval
   agents/daemon were stopped and history retained separately from production.
+- Focused native progress checks pass with OS sandbox enforcement, no response
+  controls and no submitted model prompt. Linux lab/root packages match and
+  audits pass. The complete native smoke retains an explicit environment gap
+  in existing animation/window-focus checks; no full native pass is claimed.
+  The idle, backed-up production ASB now runs `a4a401256a`; all protected-data,
+  actual-executable, readiness and listener-auth checks pass. Restart the rebuilt
+  desktop to load its progress renderer. The owned temporary lab is removed;
+  evidence remains outside its checkout.
 - Full evidence, limitations and operational rollout:
   [MESSAGING-EVAL.md](MESSAGING-EVAL.md), [VALIDATION.md](VALIDATION.md),
   [DAEMON.md](DAEMON.md). Keep raw provider history and credential-bearing service

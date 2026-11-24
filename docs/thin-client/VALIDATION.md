@@ -1940,4 +1940,5 @@ The focused native run passes with `ok: true`, `osSandbox: true`,
 `/var/tmp/ao-messaging-lab-tmp/ao-thin-smoke-evidence-bUsNeP`. The renderer's
 seccomp/no-new-privileges/PID-namespace assertions pass, and the notice has no
 response controls. No product preference or security guard was changed for this
-check. The owned desktop worktree can be removed without losing this evidence.
+check. Fixture synchronization/focused scope: `fe53dec55c`. The owned desktop
+worktree was removed after verification; evidence remains outside its checkout.
