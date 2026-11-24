@@ -1245,8 +1245,12 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   by removing tests or weakening packaging patch tripwires.
 - Keep the compiler command/target in native runtime cache identity. The portable
   tmux build was verified on real ASB in an isolated terminal; no system packages
-  were installed and no production daemon/session was restarted. The exact
-  managed bundle is built and ready for the normal deployment procedure.
+  were installed. After the owner's separate rollout approval, production ASB
+  was updated to the exact `42bc9826e9` managed bundle using the idle/backup
+  procedure. Running executable identity, readiness, database integrity, all
+  baseline data/settings/artifact hashes, listener authentication and the
+  existing desktop SSH forward pass. See DAEMON.md for the private backup path
+  and provenance; there were no new code or schema changes during rollout.
 - Independent root/lab thin packages match and pass capability/fuse audits;
   actual Electron 45 math/diagram rendering, artifact editing and the complete
   native suite (including terminal input/paste/fullscreen) pass. Full frontend/Go

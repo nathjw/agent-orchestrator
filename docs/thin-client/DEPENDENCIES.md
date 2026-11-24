@@ -181,8 +181,12 @@ suites retain the separately documented baseline/environment failures.
 
 The exact private daemon bundle has been tested on ASB in a disposable directory
 and a separate tmux socket. Its schema fence matches the installed daemon, and
-all scratch files/processes are removed. Production ASB was **not deployed or
-restarted** during this dependency pass. Bundle:
+all scratch files/processes are removed. Following the owner's rollout approval,
+production `agent-sandbox` was updated on 2026-11-24. The running executable
+matches this bundle; readiness, database integrity, retained data and the
+existing desktop SSH forward pass. The consistent backup and preservation
+evidence are recorded in [DAEMON.md](DAEMON.md#dependency-security-refresh-rollout-2026-11-24).
+Bundle:
 
 ```text
 ~/.ao/fork-builds/artifacts/42bc9826e97058d762ccf4e8ae50777ef0577e07-local-linux-x64.tar.gz
@@ -190,11 +194,12 @@ SHA-256 df301714355bac2e07dfda54be473ef3b290632e84e7e56d2bd0fa15fae43930
 ```
 
 Follow the existing idle/backup deployment procedure in [DAEMON.md](DAEMON.md).
-The normal command for this already built artifact is:
+The completed rollout used this command, retaining the existing SSH forward:
 
 ```bash
 ./deploy-asb-daemon.sh --sandbox agent-sandbox --bundle \
-  "$HOME/.ao/fork-builds/artifacts/42bc9826e97058d762ccf4e8ae50777ef0577e07-local-linux-x64.tar.gz"
+  "$HOME/.ao/fork-builds/artifacts/42bc9826e97058d762ccf4e8ae50777ef0577e07-local-linux-x64.tar.gz" \
+  --no-tunnel
 ```
 
 Fresh native runtime build: use `npm --prefix frontend run build:acp-runtime`

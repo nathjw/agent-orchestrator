@@ -1637,7 +1637,8 @@ Exact versions, compatibility holds, overrides and reproduction/deployment notes
   0.17.1 targeting glibc 2.28; actual imported glibc symbols stop at 2.27 and it
   executes on ASB glibc 2.39. Sources/digests and compiler-cache details are in
   DEPENDENCIES.md. No ASB system packages were installed; scratch resources and
-  the test server were removed. **Production was not deployed/restarted.**
+  the test server were removed. Production deployment followed separately after
+  the owner's approval; see the rollout verification below.
 
 ### Passing checks
 
@@ -1707,5 +1708,31 @@ Exact versions, compatibility holds, overrides and reproduction/deployment notes
 - No macOS/Windows native runs, paid inference, external harness upgrades,
   excluded-product validation or private remote CI/publishing were performed.
   The user's running desktop was left open; close it and run
-  `./run-thin-client.sh` to use the rebuilt package. The prepared daemon bundle
-  requires the separate normal deployment command documented in DEPENDENCIES.md.
+  `./run-thin-client.sh` to use the rebuilt package. The daemon rollout below is
+  complete; these test and platform limitations remain unchanged.
+
+### Production rollout verification
+
+After explicit owner approval, the exact bundle above was deployed to
+`agent-sandbox` with `--no-tunnel`. Before activation, the idle check found no
+running/queued turns, blocked inputs, active sessions or tmux sockets. A
+consistent SQLite backup passed quick_check. The private backup directory
+contains `ao.db`, `baseline.json` and post-rollout `verification.json`:
+`/data/.config/harness/orchestrator/data/private-update-backups/dependency-refresh-20261124T094658Z`.
+
+The running process resolves to the new release and its `/proc/<pid>/exe` hash
+matches the documented executable. `ao status --json` reports `ready` and exits
+zero; the active runtime reports Node 22.23.5 and the expected tmux manifest.
+SQLite quick_check remains `ok`. Baseline ID preservation passes for all 79
+sessions, eight projects, 63 conversations, 756 messages, 171 turns, 2,111
+activities, 77 branches and six coordination requests. Exact session tuning and
+native IDs, project configs, persistent app settings, 35 artifact hashes and host
+identity are unchanged.
+
+Primary sessions/identity and secondary identity routes return 200. An
+unauthenticated request for projects on port 3011 returns 401. The existing
+desktop SSH forward on local 3012 still reaches the host identity route. No
+production test sessions, prompts or inference calls were created. See
+[DAEMON.md](DAEMON.md#dependency-security-refresh-rollout-2026-11-24) for the
+command and provenance. Deployment output stays private because it may contain
+pairing material.

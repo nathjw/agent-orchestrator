@@ -693,3 +693,46 @@ The isolated test daemon was stopped after owned fixtures were terminated.
 [ARTIFACTS-AND-CHAT-POLISH.md](ARTIFACTS-AND-CHAT-POLISH.md) records real DSH
 Auto/Bypass artifact writes, DSH/OpenCode handoffs and `ao render` verification,
 backup location, merge seams and exact limits.
+
+## Dependency security refresh rollout (2026-11-24)
+
+Production `agent-sandbox` now runs source
+`42bc9826e97058d762ccf4e8ae50777ef0577e07`, profile `ao_local`, replacing
+`4df158fc2725be76110f0e8e866c4448f4be6273`. Dependency versions, compatibility
+holds and build provenance are documented in [DEPENDENCIES.md](DEPENDENCIES.md).
+The owner explicitly approved this production rollout after the isolated ASB
+bundle test and desktop validation.
+
+```sh
+./deploy-asb-daemon.sh --sandbox agent-sandbox --bundle \
+  /home/nathanw/.ao/fork-builds/artifacts/42bc9826e97058d762ccf4e8ae50777ef0577e07-local-linux-x64.tar.gz \
+  --no-tunnel
+```
+
+- Bundle SHA-256:
+  `df301714355bac2e07dfda54be473ef3b290632e84e7e56d2bd0fa15fae43930`.
+- Executable SHA-256, checked through the live process's `/proc/<pid>/exe`:
+  `d94a237eb0c8692aa4e3cae48401f7d15892a2967c100d7ce2ddb3718f68c186`.
+- Runtime: Node 22.23.5, tmux 3.8, libevent 2.1.13-stable, ncurses 6.6 and
+  utf8proc 2.12.0. The portable tmux build was already exercised on ASB; no
+  system package installation was required. The schema compatibility marker is
+  unchanged: `ao-sqlite-b74046e4bb8d719fcdc5d6f7d69d0035ab88bfaf`.
+- Before activation, there were zero running/queued turns, active sessions,
+  blocked inputs or tmux sockets. Consistent SQLite backup, baseline
+  and post-rollout `verification.json`:
+  `/data/.config/harness/orchestrator/data/private-update-backups/dependency-refresh-20261124T094658Z`.
+  The backup and metadata are private (directory 0700, files 0600).
+- The running daemon reports `ready`; its process resolves to the new immutable
+  release. SQLite quick_check is `ok`. All baseline IDs remain: 79 sessions,
+  eight projects, 63 conversations, 756 messages, 171 turns, 2,111 activities,
+  77 branches and six coordination requests. Exact session tuning/native IDs,
+  project configs, persistent app settings, all 35 artifact hashes and host
+  identity match the baseline.
+- Loopback sessions/identity routes respond successfully. The authenticated
+  listener on 3011 rejects unauthenticated project requests with 401 and retains
+  its public identity probe. The existing desktop SSH forward on local 3012
+  remains healthy. No production test session or model request was needed.
+- The root desktop package was already rebuilt and audited. Close and reopen
+  it with `./run-thin-client.sh` if its previous process is still running.
+  Compatibility holds and full-suite/platform gaps remain as documented in
+  [VALIDATION.md](VALIDATION.md#dependency-security-refresh-2026-11-24).
