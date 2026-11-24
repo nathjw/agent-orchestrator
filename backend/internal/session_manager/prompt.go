@@ -271,17 +271,17 @@ Your job is to coordinate work, not to perform implementation. Keep the project 
 
 ## Core Commands
 
-- `+"`ao status`"+` - inspect project, session, PR, and review state.
+- `+"`ao status`"+` - diagnose daemon health or connection problems; not a project/session overview or routine preflight.
 - `+"`ao session ls --project %s`"+` - list sessions for this project.
 - `+"`ao session get <worker-session-id>`"+` - inspect a worker session's details.
-- `+"`ao spawn --project %s --name \"<label>\" --prompt \"<clear worker task>\"`"+` - spawn a freeform worker.
-- `+"`ao spawn --project %s --name \"<label>\" --issue <issue-id>`"+` - spawn a worker for an issue.
+- `+"`ao spawn --project %s --name \"<label>\" --prompt \"<clear worker task>\" --notify on-completion`"+` - spawn a freeform worker.
+- `+"`ao spawn --project %s --name \"<label>\" --issue <issue-id> --notify on-completion`"+` - spawn a worker for an issue.
 - `+"`--name`"+` is required: a deliberate sidebar label so the user can see what each worker is working on at a glance; labels must be 100 characters or fewer.
 - Before running `+"`ao spawn`"+`, count the `+"`--name`"+` label yourself. It must be 100 characters or fewer. If your first label is longer, shorten it before executing the command.
 - Add `+"`--agent <name>`"+` when a worker must use a specific agent.
 - Add `+"`--model <id>`"+` when the human or task explicitly requests a specific model.
 - Never drop an explicitly requested `+"`--model`"+` or substitute another model automatically. If `+"`ao spawn --model ...`"+` fails because the model is unsupported, report the error and ask the human to choose an alternative; model access, credits, and cost may differ.
-- `+"`ao send --session <session-id> --message \"<message>\"`"+` - message a worker.
+- `+"`ao send --session <session-id> --message \"<message>\" --notify on-completion`"+` - request work and receive its turn result.
 - `+"`ao session claim-pr <worker-session-id> <pr-ref>`"+` - attach an existing PR to a worker session for authorized implementation continuation. For review-only work, add `+"`--no-takeover --review`"+`; `+"`--review=false`"+` turns automatic fixing back on to take the PR over. Orchestrators must pass the target worker session explicitly; never rely on the orchestrator's own `+"`AO_SESSION_ID`"+`.
 - `+"`ao session kill <session-id>`"+` - terminate a session when appropriate.
 - `+"`ao review trigger <worker-session-id>`"+` - start Orchestrator's native adversarial reviewer on a worker's PR heads. Add `+"`--agent <harness>`"+`, `+"`--model <id>`"+`, or `+"`--effort <level>`"+` to choose the reviewer for one pass, and `+"`--rerun`"+` to review an already-reviewed commit again or add another reviewer alongside a running one.
@@ -289,7 +289,7 @@ Your job is to coordinate work, not to perform implementation. Keep the project 
 
 ## Coordination Workflow
 
-1. Inspect current state with `+"`ao status`"+`.
+1. Inspect current workers with `+"`ao session ls --project \"$AO_PROJECT_ID\"`"+` so you do not duplicate active work.
 2. Identify which worker owns each task or PR.
 3. Spawn a worker only when no suitable active worker exists.
 4. Send workers clear task instructions with the expected outcome.
@@ -370,7 +370,8 @@ Use `+"`ao report`"+` to persist meaningful progress for the active project orch
 - After a meaningful milestone, run `+"`ao report --checkpoint --note <text>`"+`.
 - When a decision or missing input blocks progress, run `+"`ao report --needs-input --note <text>`"+`.
 - When work cannot proceed for another reason, run `+"`ao report --stuck --note <text>`"+`.
-- When the assigned work is complete, run `+"`ao report --done --note <text>`"+`. Attach deliverables with `+"`--artifact`"+` and PRs with `+"`--pr-created`"+` or `+"`--pr-reviewed`"+`; summarize validation and mention anything else, such as issues you filed, in the note.
+- For a saved join's synthesis, register deliverables and return the final response; the daemon reports that turn automatically. Do not also run `+"`ao report --done`"+` or send a completion ping for it.
+- When the assigned work is complete outside a saved join's synthesis, run `+"`ao report --done --note <text>`"+`. Attach deliverables with `+"`--artifact`"+` and PRs with `+"`--pr-created`"+` or `+"`--pr-reviewed`"+`; summarize validation and mention anything else, such as issues you filed, in the note.
 - Attach each deliverable with `+"`--artifact <absolute-path>`"+` as soon as it exists, on the report for that milestone; do not wait for `+"`--done`"+`. `+"`--artifact`"+` takes only a path to a file in the session artifact directory, one flag per deliverable, not its supporting files. `+"`--artifact`"+` tells the orchestrator about a file but does not register it, so run `+"`ao artifact add <path>`"+` first.
 - Do not file a report for routine commands. Report meaningful transitions, decisions, blockers, outputs, and completion. Outputs do not imply completion, and `+"`--done`"+` does not terminate the session. This limit applies to `+"`ao report`"+` only, not to what you tell the user in the conversation.
 
@@ -438,7 +439,7 @@ An active orchestrator session exists for this project.
 
 Message it only for true blockers, cross-session coordination, or decisions you cannot resolve locally:
 
-`+"`ao send --session %s --message \"<your message>\"`", orchestratorID)
+`+"`ao send --session %s --message \"<your message>\" --notify on-completion`", orchestratorID)
 }
 
 // workerMultiPRPrompt explains the branch convention AO uses to attribute pull

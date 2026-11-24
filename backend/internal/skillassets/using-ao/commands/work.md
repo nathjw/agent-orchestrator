@@ -61,12 +61,14 @@ turn, bounded to 16,384 characters for Chat; Terminal retains its bounded excerp
 ## One synthesis after several children
 
 Register a join **before launching** its declared requests so even fast children
-cannot create duplicate lead wakeups. Choose unique stable request IDs:
+cannot create duplicate lead wakeups. IDs are host-wide: prefix them with the
+lead session ID and a fresh assignment label. Replace `review-1` for each new
+assignment; reuse the same IDs only for exact retries:
 
 ```bash
-ao work join --request JOB-a --request JOB-b --message 'Compare both reviews, verify disagreements, save report.md and return the synthesis' --notify on-completion
-ao task-agent create TASK_ID --name 'First review' --preset Deepseek --prompt 'Review the change' --notify on-completion --request-id JOB-a
-ao task-agent create TASK_ID --name 'Second review' --preset Claude --prompt 'Review the change' --notify on-completion --request-id JOB-b
+ao work join --request "${AO_SESSION_ID}-review-1-a" --request "${AO_SESSION_ID}-review-1-b" --message 'Compare both reviews, verify disagreements, save and register report.md and return the synthesis' --notify on-completion
+ao task-agent create "$AO_SESSION_ID" --name 'First review' --preset Deepseek --prompt 'Review the change' --notify on-completion --request-id "${AO_SESSION_ID}-review-1-a"
+ao task-agent create "$AO_SESSION_ID" --name 'Second review' --preset Claude --prompt 'Review the change' --notify on-completion --request-id "${AO_SESSION_ID}-review-1-b"
 ```
 
 Then end your turn. The daemon collects both outcomes, queues one synthesis on
@@ -75,6 +77,8 @@ artifacts to the lead's tracked original caller. Use `--report-to SESSION_ID`
 when there is no tracked caller. Do not also run `ao report --done` or send a
 completion ping for the joined synthesis. Failed/interrupted children are
 included honestly; a completed synthesis does not assert that they succeeded.
+When delegating this workflow to another lead, ask it to register deliverables
+and return its final response; do not add a manual done-report instruction.
 
 Joins accept 1–16 owned child request IDs. They may be registered after launch,
 but already delivered callbacks cannot be withdrawn. A member can belong to one

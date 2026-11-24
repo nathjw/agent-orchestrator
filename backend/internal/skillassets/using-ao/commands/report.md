@@ -26,6 +26,11 @@ Only main project workers submit reports. Additional task agents return their
 result to the caller in their final response; a requested completion callback is
 automatic. Orchestrators do not report to themselves.
 
+For a saved `ao work join` synthesis, register deliverables and return the final
+response. The daemon automatically sends that turn's result/artifacts to the
+original caller; do not also submit `ao report --done` or a completion ping for
+it. Ordinary project assignments still use the reports below.
+
 Notes and free-form text are limited to 1000 characters. Use one short summary
 sentence and attach the detailed deliverable; do not squeeze the document into
 the note. Successful submission prints the saved report ID (or returns it with
