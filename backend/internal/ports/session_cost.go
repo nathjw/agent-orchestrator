@@ -14,6 +14,7 @@ type SessionCostRequest struct {
 	WorkspacePath       string
 	Env                 map[string]string
 	NativeCost          *float64
+	Running             bool
 	SubscriptionMetered bool
 }
 

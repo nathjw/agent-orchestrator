@@ -47,9 +47,9 @@ function ClaudeSessionCostMeter({ sessionId, hostId, usage, running }: Props) {
 	useEffect(() => {
 		const before = previous.current;
 		previous.current = { running, cost: usage?.cost, tokens: usage?.totalTokens };
-		// A completed turn must not wait for the idle poll. Claude's usage update
-		// can arrive just after completion, so refresh again when it settles.
-		if (canRead && query.data !== null && query.data?.supported !== false && !running && (before.running || before.cost !== usage?.cost || before.tokens !== usage?.totalTokens)) {
+		// Turn transitions and measured usage must not wait for the next poll.
+		// Claude's final USD reading can arrive just after completion.
+		if (canRead && query.data !== null && query.data?.supported !== false && (before.running !== running || before.cost !== usage?.cost || before.tokens !== usage?.totalTokens)) {
 			void query.refetch({ cancelRefetch: false });
 		}
 	}, [canRead, running, usage?.cost, usage?.totalTokens, query.data, query.refetch]);
@@ -79,7 +79,7 @@ function ClaudeSessionCostMeter({ sessionId, hostId, usage, running }: Props) {
 					</TooltipTrigger>
 				<TooltipContent className="max-w-sm space-y-1 border border-(--color-border-overlay) shadow-none">
 					<p className="font-medium">{label} estimate (USD)</p>
-					<p>{cost?.source === "status-line" ? "Uses your Claude status-line pricing helper and this native session's transcript, including its subagents." : "Claude Code's reported estimate. Proxy prices and actual charges can differ."}</p>
+					<p>{cost?.source === "status-line" || cost?.source === "transcript" ? "Uses your Claude status-line pricing helper and this native session's transcript, including its subagents." : "Claude Code's reported estimate. Proxy prices and actual charges can differ."}</p>
 					{cost?.subscriptionMetered ? <p>Subscription usage consumes plan limits; its value is separate from API spend.</p> : null}
 					{cost?.warnings?.map((warning) => <p key={warning}>{warning}</p>)}
 					{query.isError ? <p>Could not refresh pricing from this session's host.</p> : null}

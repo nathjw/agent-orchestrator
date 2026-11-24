@@ -46,6 +46,13 @@ func (m *Manager) SessionCost(ctx context.Context, id domain.SessionID) (domain.
 			}
 			limits := conversation.RateLimits
 			request.SubscriptionMetered = limits != nil && (limits.PrimaryUsedPercent >= 0 || limits.SecondaryUsedPercent >= 0)
+			if turns, ok := m.store.(interface {
+				ListVisibleRunningTurnProviderIDs(context.Context, string) ([]string, error)
+			}); ok {
+				if running, turnErr := turns.ListVisibleRunningTurnProviderIDs(ctx, conversation.ID); turnErr == nil {
+					request.Running = len(running) > 0
+				}
+			}
 		}
 	}
 	return reader.ReadSessionCost(ctx, request)

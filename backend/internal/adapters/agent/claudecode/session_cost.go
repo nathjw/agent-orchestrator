@@ -64,6 +64,7 @@ func (p *Plugin) ReadSessionCost(ctx context.Context, request ports.SessionCostR
 		"module": module, "transcript": path, "sessionId": request.NativeSessionID,
 		"configDir": dir, "workspace": request.WorkspacePath, "cache": cache,
 		"subscriptionMetered": request.SubscriptionMetered, "env": request.Env,
+		"live": request.Running || result.Amount == nil,
 	})
 	if err != nil {
 		return result, err
@@ -94,6 +95,8 @@ func (p *Plugin) ReadSessionCost(ctx context.Context, request ports.SessionCostR
 		WebCalls         int      `json:"web_calls"`
 		OnSubscription   bool     `json:"on_subscription"`
 		ProxyConfigured  *bool    `json:"_aoProxyConfigured"`
+		Transcript       bool     `json:"_aoTranscript"`
+		LiveUnavailable  bool     `json:"_aoLiveUnavailable"`
 	}
 	if json.Unmarshal(output.Bytes(), &estimate) != nil || !validCost(estimate.BilledUSD) || !validCost(estimate.SubscriptionUSD) || estimate.WebCalls < 0 {
 		result.Incomplete = true
@@ -109,9 +112,17 @@ func (p *Plugin) ReadSessionCost(ctx context.Context, request ports.SessionCostR
 		result.Warnings = append(result.Warnings, "Proxy rates unavailable; Claude's estimate may differ from proxy charges.")
 	}
 	if estimate.Deferred {
+		if estimate.LiveUnavailable {
+			result.Warnings = append(result.Warnings, "Live transcript pricing unavailable; waiting for Claude's next reported estimate.")
+			result.Incomplete = true
+		}
 		return result, nil
 	}
 	result.Source = "status-line"
+	if estimate.Transcript {
+		result.Source = "transcript"
+		result.Warnings = append(result.Warnings, "Transcript estimate: usage appears as Claude records it; current output and unrecorded harness/web costs may be missing.")
+	}
 	// The helper's per-route annotations outrank the session's quota signal.
 	result.SubscriptionMetered = estimate.OnSubscription
 	result.Amount = estimate.BilledUSD

@@ -76,3 +76,37 @@ func TestSessionCostUnknownAndUnsupportedDoNotInvokeReader(t *testing.T) {
 		t.Fatalf("unsupported cost = %+v, calls = %d, err = %v", cost, agent.calls, err)
 	}
 }
+
+type costConversationStore struct {
+	*fakeStore
+	running []string
+}
+
+func (s costConversationStore) ConversationForSession(context.Context, domain.SessionID) (domain.ConversationRecord, error) {
+	amount := 2.0
+	return domain.ConversationRecord{ID: "conversation", SessionID: "mer-7", Usage: &domain.ConversationUsage{Currency: "USD", Cost: &amount}}, nil
+}
+
+func (s costConversationStore) ListVisibleRunningTurnProviderIDs(context.Context, string) ([]string, error) {
+	return s.running, nil
+}
+
+func TestSessionCostRequestsLiveEstimateDuringLaterTurns(t *testing.T) {
+	m, st, _, _ := newManager()
+	agent := &costAgent{}
+	m.agents = singleAgent{agent: agent}
+	st.sessions["mer-7"] = domain.SessionRecord{ID: "mer-7", ProjectID: "mer", Mode: domain.SessionModeChat, Harness: domain.HarnessClaudeCode}
+	for _, running := range []bool{true, false} {
+		store := costConversationStore{fakeStore: st}
+		if running {
+			store.running = []string{"active-provider-turn"}
+		}
+		m.store = store
+		if _, err := m.SessionCost(t.Context(), "mer-7"); err != nil {
+			t.Fatal(err)
+		}
+		if agent.request.Running != running || agent.request.NativeCost == nil || *agent.request.NativeCost != 2 {
+			t.Fatalf("live request lost the running state or previous native total: %+v", agent.request)
+		}
+	}
+}

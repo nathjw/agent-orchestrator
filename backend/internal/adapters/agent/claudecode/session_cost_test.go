@@ -177,3 +177,90 @@ func TestSessionCostRealStatusLineModule(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionCostRealHelperBeforeFirstTurnCompletes(t *testing.T) {
+	module := os.Getenv("AO_CLAUDE_COST_HELPER_TEST")
+	if module == "" {
+		t.Skip("set AO_CLAUDE_COST_HELPER_TEST to the installed status_line_pricing.py")
+	}
+	helper, err := os.ReadFile(module)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range []string{"direct", "proxy-api", "proxy-subscription"} {
+		t.Run(route, func(t *testing.T) {
+			request, path := costFixture(t)
+			request.NativeCost = nil
+			request.Running = true
+			request.Env["ANTHROPIC_BASE_URL"] = ""
+			request.SubscriptionMetered = route == "proxy-api" // Route annotation must override quota hints.
+			dir := request.Env["CLAUDE_CONFIG_DIR"]
+			if err := os.WriteFile(filepath.Join(dir, "status_line_pricing.py"), helper, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]any{
+					"model_name": "claude-fable-5", "model_info": map[string]any{
+						"litellm_provider": "anthropic", "subscription_passthrough": route == "proxy-subscription",
+					},
+				}}})
+			}))
+			defer server.Close()
+			if route != "direct" {
+				request.Env["ANTHROPIC_BASE_URL"] = server.URL
+			}
+			request.Env["ANTHROPIC_AUTH_TOKEN"] = "fixture-only"
+			request.Env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = "claude-fable-5"
+			line := func(id string, input, output int) string {
+				record, _ := json.Marshal(map[string]any{"type": "assistant", "requestId": id, "message": map[string]any{
+					"id": id, "model": "claude-fable-5", "usage": map[string]int{"input_tokens": input, "output_tokens": output},
+				}})
+				return string(record) + "\n"
+			}
+			if err := os.WriteFile(path, []byte(line("main", 100, 10)+line("main", 100, 20)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			sub := strings.TrimSuffix(path, ".jsonl") + "/subagents"
+			if err := os.MkdirAll(sub, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(sub, "child.jsonl"), []byte(line("child", 50, 10)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for _, output := range []int{20, 30, 30} {
+				if output != 20 {
+					file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+					if err != nil {
+						t.Fatal(err)
+					}
+					_, err = file.WriteString(line("main", 100, output))
+					_ = file.Close()
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				cost, err := (&Plugin{}).ReadSessionCost(t.Context(), request)
+				want := 150*0.00001 + float64(output+10)*0.00005
+				billed, plan := want, 0.0
+				if route == "proxy-subscription" {
+					billed, plan = 0, want
+				}
+				if err != nil || cost.Source != "transcript" || !cost.Incomplete || cost.Amount == nil || math.Abs(*cost.Amount-billed) > 1e-10 || cost.SubscriptionAmount == nil || math.Abs(*cost.SubscriptionAmount-plan) > 1e-10 || cost.SubscriptionMetered != (route == "proxy-subscription") {
+					t.Fatalf("live cost = %+v, err=%v; want billed=%g plan=%g", cost, err, billed, plan)
+				}
+			}
+			// A prior result must not freeze the estimate during a later turn.
+			native := 7.0
+			request.NativeCost = &native
+			cost, err := (&Plugin{}).ReadSessionCost(t.Context(), request)
+			if err != nil || cost.Source != "transcript" {
+				t.Fatalf("later active turn lost live cost: %+v, %v", cost, err)
+			}
+			request.Running = false
+			cost, err = (&Plugin{}).ReadSessionCost(t.Context(), request)
+			if err != nil || cost.Source != "claude" || cost.Amount == nil || *cost.Amount != native || cost.Incomplete {
+				t.Fatalf("final native total did not take over: %+v, %v", cost, err)
+			}
+		})
+	}
+}
