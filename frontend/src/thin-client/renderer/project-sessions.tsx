@@ -17,8 +17,8 @@ export function projectSessionGroups(sessions: WorkspaceSession[]) {
 		completed: tasks.filter((session) => !session.isPinned && completed(session)).sort(recent),
 	};
 }
-export function ProjectSessions({ sessions, selectedId, searching, renderSession }: {
-	sessions: WorkspaceSession[]; selectedId?: string; searching: boolean;
+export function ProjectSessions({ sessions, selectedId, searching, renderSession, artifactsItem }: {
+	artifactsItem?: ReactNode; sessions: WorkspaceSession[]; selectedId?: string; searching: boolean;
 	renderSession: (session: WorkspaceSession) => ReactNode;
 }) {
 	const groups = projectSessionGroups(sessions);
@@ -27,7 +27,9 @@ export function ProjectSessions({ sessions, selectedId, searching, renderSession
 	useEffect(() => { if (selectedCompleted) setExpanded(true); }, [selectedCompleted, selectedId]);
 	const visible = expanded || (searching && groups.completed.length > 0);
 	return <>
-		{[...groups.orchestrators, ...groups.pinned, ...groups.active].map(renderSession)}
+		{groups.orchestrators.map(renderSession)}
+ {artifactsItem}
+ {[...groups.pinned, ...groups.active].map(renderSession)}
 		{groups.completed.length > 0 && <SidebarMenuSubItem>
 			<button type="button" aria-expanded={visible} onClick={() => setExpanded(!expanded)}
 				className="flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-sidebar-accent">

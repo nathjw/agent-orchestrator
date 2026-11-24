@@ -1,3 +1,4 @@
+import { Package } from "../../renderer/components/app-icons";
 import { ProjectSessions } from "./project-sessions";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -62,6 +63,8 @@ type Props = {
 	onSelectHost: (hostId: string) => void;
 	onPanel: (panel: ThinPanel) => void;
 	onProject: (projectId: string, hostId: string) => void;
+	activeArtifacts?: string;
+	onArtifacts?: (projectId: string, hostId: string) => void;
 	onSession: (projectId: string, sessionId: string, hostId: string) => void;
 	onNewSession: (projectId?: string, hostId?: string) => void;
 	onProjectSettings: (projectId: string, hostId: string) => void;
@@ -245,6 +248,7 @@ export function ThinSidebar(props: Props) {
 							</div>
 							{sessionsOpen && (
 								<SidebarMenu>
+									{host && <SidebarMenuItem><SidebarMenuButton isActive={props.activeArtifacts===STANDALONE_WORKSPACE_ID && activeHostId===host.hostId} onClick={() => props.onArtifacts?.(STANDALONE_WORKSPACE_ID,host.hostId)} disabled={host.status!=="connected"} aria-label={`Standalone artifacts on ${host.label}`}><Package/>Artifacts</SidebarMenuButton></SidebarMenuItem>}
 									{scratchpads.map((workspace) => (
 										<SidebarMenuItem key={`${workspace.hostId}:${workspace.id}`}>
 											<SidebarMenuSub className="mx-0 border-0 px-0">
@@ -368,7 +372,7 @@ export function ThinSidebar(props: Props) {
 												{hosts.length > 1 && <p className="truncate pl-9 text-2xs text-passive">{item.label}</p>}
 												{expanded && (
 													<SidebarMenuSub className="mx-0 ml-4 border-0 px-0">
-														<ProjectSessions sessions={workspace.sessions} searching={Boolean(query)}
+														<ProjectSessions artifactsItem={<SidebarMenuSubItem><SidebarMenuButton isActive={props.activeArtifacts===workspace.id && activeHostId===item.hostId} onClick={() => props.onArtifacts?.(workspace.id,item.hostId)} disabled={item.status!=="connected"} aria-label={`Artifacts in ${workspace.name} on ${item.label}`}><Package/>Artifacts</SidebarMenuButton></SidebarMenuSubItem>} sessions={workspace.sessions} searching={Boolean(query)}
 															selectedId={workspace.hostId === activeHostId ? activeSessionId : undefined}
 															renderSession={(session) => renderSession(workspace, session)} />
 													</SidebarMenuSub>

@@ -12,6 +12,7 @@ import { lazy, Suspense, useEffect } from "react";
 import { TooltipProvider } from "../../renderer/components/ui/tooltip";
 import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import { ThinShell } from "./Shell";
+import { ArtifactLibrary } from "./ArtifactLibrary";
 import { useWorkspaceSession } from "../../renderer/hooks/useWorkspaceQuery";
 import { useHostConnection } from "../../renderer/hooks/useHostConnection";
 import { clientForSessionHost } from "../../renderer/lib/host-clients";
@@ -196,8 +197,10 @@ const projectSession = createRoute({
 		);
 	},
 });
+const artifacts = createRoute({getParentRoute:()=>shell,path:"/host/$hostId/artifacts",component:function StandaloneArtifacts(){const {hostId}=artifacts.useParams();return <ArtifactLibrary hostId={hostId}/>;}});
+const projectArtifacts = createRoute({getParentRoute:()=>shell,path:"/host/$hostId/project/$projectId/artifacts",component:function ProjectArtifacts(){const {hostId,projectId}=projectArtifacts.useParams();return <ArtifactLibrary key={`${hostId}:${projectId}`} hostId={hostId} projectId={projectId}/>;}});
 const routeTree = root.addChildren([
-	shell.addChildren([home, newChat, project, session, projectSession]),
+	shell.addChildren([home, newChat, project, session, projectSession, artifacts, projectArtifacts]),
 ]);
 
 export function createThinRouter(queryClient: QueryClient) {

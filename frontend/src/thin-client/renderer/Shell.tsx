@@ -2,7 +2,7 @@ import { CollapsedSidebar } from "./CollapsedSidebar";
 import { Archive } from "./Archive";
 import { ArchiveModalHost } from "../../renderer/components/ArchiveModalHost";
 import { ChatWidthPicker, useChatWidth } from "./chat-width";
-import { Outlet, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
+import { Outlet, useNavigate, useParams, useRouterState, useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ShellProvider, type ShellContextValue } from "../../renderer/lib/shell-context";
@@ -49,11 +49,13 @@ export function ThinShell() {
 	const chatWidth = useChatWidth();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
+ const thinRouter=useRouter();
 	const { hosts, listed, error, refresh } = useHosts();
 	const { data: workspaces = [], failedHostIds } = useRemoteWorkspaces({
 		cachedHostIds: hosts.map((host) => host.hostId),
 	});
 	const route = useParams({ strict: false }) as { hostId?: string; projectId?: string; sessionId?: string };
+	const artifactRoute=useRouterState({select:state=>state.location.pathname.endsWith("/artifacts")});
 	const searchHost = useRouterState({ select: (state) => (state.location.search as { host?: string }).host });
 	const [panel, setPanel] = useState<ThinPanel | null>(null);
 	const [selectedHost, setSelectedHost] = useState("");
@@ -254,6 +256,7 @@ export function ThinShell() {
 					activeHostId={route.hostId}
 					activeProjectId={route.projectId}
 					activeSessionId={route.sessionId}
+ activeArtifacts={artifactRoute && !panel && !settings ? route.projectId ?? STANDALONE_WORKSPACE_ID : undefined}
 					panel={visiblePanel}
 					error={error}
 					onHome={() =>
@@ -279,6 +282,7 @@ export function ThinShell() {
 					}
 					onProject={openProject}
 					onSession={openSession}
+ onArtifacts={(projectId,target)=>afterDefaultsSaved(()=>{setPanel(null);closeSettings();setSelectedHost(target);thinRouter.history.push(projectId===STANDALONE_WORKSPACE_ID?`/host/${encodeURIComponent(target)}/artifacts`:`/host/${encodeURIComponent(target)}/project/${encodeURIComponent(projectId)}/artifacts`);})}
 					onNewSession={newSession}
 					onProjectSettings={(projectId, target) => useUiStore.getState().openProjectSettings(projectId, target)}
 					onArchiveProject={(projectId, target) => afterDefaultsSaved(() => setArchiveTarget({ projectId, hostId: target }))}
