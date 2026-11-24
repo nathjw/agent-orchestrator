@@ -1,3 +1,4 @@
+import { RemoteRenderFrame } from "../../../thin-client/renderer/RemoteRenderFrame";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { Code2, Download, ExternalLink, FilePlus, FileText, Loader2, Maximize2, WrapText } from "@/components/app-icons";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -301,6 +302,9 @@ export function RenderFrame(props: { render: RenderRef } | { artifact: ArtifactR
 	// The local daemon has no copy of a remote host's render, and the remote
 	// proxy URL must not reach the page: its path carries the proxy's capability
 	// token, which the page could read from its own location.
+	if (remoteHost && import.meta.env.VITE_AO_THIN_CLIENT === "1") {
+		return <RemoteRenderFrame title={page.title} height={page.height} resource={"render" in props ? {renderId:props.render.id} : {artifactPath:props.artifact.path}} />;
+	}
 	if (remoteHost) {
 		return (
 			<p className="text-xs text-muted-foreground">

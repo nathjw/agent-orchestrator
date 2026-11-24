@@ -1,3 +1,4 @@
+import type { RemoteRenderResource } from "./render-resource";
 import type { ActiveProxy } from "./remote-proxy";
 import type { RemoteEntry } from "./remotes-store";
 
@@ -52,6 +53,15 @@ export class RemoteRegistry {
 		const connected = [...this.live.values()].find(({ view }) => view.hostId === hostId);
 		if (!connected) throw new Error(`Host ${hostId} is not connected`);
 		return connected.proxy.previewUrl(sessionId, sourceUrl);
+	}
+
+	renderUrl(hostId: string, sessionId: string, resource: RemoteRenderResource): string {
+		const connected = [...this.live.values()].find(({view}) => view.hostId === hostId);
+		if (!connected?.proxy.renderUrl) throw new Error("This host is not connected for rendering.");
+		return connected.proxy.renderUrl(sessionId,resource);
+	}
+	isRenderUrl(url: string): boolean {
+		return [...this.live.values()].some(({proxy}) => proxy.isRenderUrl?.(url) === true);
 	}
 
 	apiBase(hostId: string): string {

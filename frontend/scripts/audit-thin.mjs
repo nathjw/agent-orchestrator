@@ -39,7 +39,8 @@ const excludedModules = modules.filter(
 );
 assert.deepEqual(excludedModules, [], "A disabled cloud/telemetry/browser implementation entered the renderer build");
 const html = readEntry(".vite/renderer/main_window/thin-client.html").replaceAll("&#39;", "'");
-assert.match(html, /frame-src 'none'/);
+assert.match(html, /frame-src http:\/\/\*\.localhost:\*/);
+assert.match(main, /connect-src 'none'/);
 assert.match(html, /object-src 'none'/);
 assert.deepEqual(
 	readFileSync(path.join(path.dirname(archive), "icon.png")),

@@ -94,7 +94,8 @@ it("starts a sandboxed remote shell with a closed IPC, permission and network su
 		"thin:hosts:remove",
 		"thin:hosts:disconnect",
 		"thin:hosts:connect",
-		"thin:preview",
+		"thin:render",
+ "thin:preview",
 		"thin:resolvePreview",
 		"thin:externalUrl",
 	]);

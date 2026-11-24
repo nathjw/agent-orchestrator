@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld("ao", {
 		remove: (url: string) => invoke("thin:hosts:remove", url),
 		connect: (url: string, hostId?: string) => invoke("thin:hosts:connect", url, hostId),
 		disconnect: (url: string) => invoke("thin:hosts:disconnect", url),
+		renderUrl: (hostId: string, sessionId: string, resource: unknown) => invoke("thin:render",hostId,sessionId,resource),
 		previewUrl: (hostId: string, sessionId: string, url: string) => invoke("thin:preview", hostId, sessionId, url),
 		resolvePreviewUrl: (hostId: string, sessionId: string, url: string) =>
 			invoke("thin:resolvePreview", hostId, sessionId, url),

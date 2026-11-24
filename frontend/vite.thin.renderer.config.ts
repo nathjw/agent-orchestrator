@@ -42,7 +42,7 @@ const csp = [
 	"font-src 'self' data:",
 	"connect-src 'self' blob: data: http://127.0.0.1:* ws://127.0.0.1:*",
 	"media-src 'self' blob: http://127.0.0.1:*",
-	"frame-src 'none'",
+	"frame-src http://*.localhost:*",
 	"object-src 'none'",
 	"base-uri 'none'",
 	"form-action 'none'",

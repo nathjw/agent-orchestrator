@@ -1986,3 +1986,31 @@ describe("remote mobile control browser boundary", () => {
 		expect(fetchSites[1]).toBeUndefined();
 	});
 });
+
+describe("render-only origins", () => {
+ it("serves only one document without exposing the API capability or accepting writes", async () => {
+  const {port,seen}=await startUpstream(()=>({status:200,body:"<h1>Safe render</h1>",headers:{"content-type":"text/html","set-cookie":"secret=x","content-security-policy":"sandbox allow-scripts allow-forms"}}));
+  proxy=await startRemoteProxy({label:"box",url:`http://127.0.0.1:${port}`,password:"pw"});
+  const address=proxy.renderUrl!("session-1",{renderId:"r1"});const url=new URL(address);
+  expect(address).not.toContain(new URL(proxy.base).pathname);
+  expect(url.hostname).toMatch(/^ao-render-[a-f0-9]{32}\.localhost$/);
+  expect(proxy.isRenderUrl!(address)).toBe(true);
+  expect(proxy.isRenderUrl!(proxy.base+"/api/v1/sessions")).toBe(false);
+  const request=(path:string,method="GET")=>new Promise<{status:number;headers:IncomingMessage["headers"]}>((resolve,reject)=>{
+   const req=httpRequest({hostname:"127.0.0.1",port:Number(url.port),path,method,headers:{Host:url.host}},res=>{res.resume();res.on("end",()=>resolve({status:res.statusCode??0,headers:res.headers}));});req.on("error",reject);req.end();
+  });
+  const doc=await request("/");expect(doc.status).toBe(200);
+  expect(doc.headers["content-security-policy"]).toContain("connect-src 'none'");
+  expect(doc.headers["content-security-policy"]).toContain("sandbox allow-scripts;");
+  expect(doc.headers["content-security-policy"]).toContain("worker-src 'none'");
+  expect(doc.headers["set-cookie"]).toBeUndefined();
+  expect(seen).toHaveLength(1);expect(seen[0]).toMatchObject({url:"/api/v1/sessions/session-1/renders/r1",auth:"Bearer pw"});
+  for(const [method,path] of [["POST","/"],["GET","/api/v1/sessions"],["GET",new URL(proxy.base).pathname+"/api/v1/sessions"],["GET","/?other=1"]])expect((await request(path,method)).status).toBe(404);
+  expect(seen).toHaveLength(1);
+  expect(proxy.isRenderUrl!(address+"?other=1")).toBe(false);
+  expect(proxy.isRenderUrl!(address.replace(url.port,"1"))).toBe(false);
+  const artifact=new URL(proxy.renderUrl!("session-1",{artifactPath:"pages/report.html"}));
+  await new Promise<void>((resolve,reject)=>httpRequest({hostname:"127.0.0.1",port:Number(artifact.port),path:"/",headers:{Host:artifact.host}},res=>{res.resume();res.on("end",resolve);}).on("error",reject).end());
+  expect(seen.at(-1)?.url).toBe("/api/v1/sessions/session-1/preview/files/pages/report.html?source=artifact&raw=true");
+ });
+});

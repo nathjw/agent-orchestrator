@@ -23,13 +23,26 @@ const terminalInputs = [];
 let terminalOpened = false;
 let showReviewerFixture = false;
 let showCostFixture = false;
+let showLibraryFixture = false;
+let showLiveThinkingFixture = false;
+let showRenderFixture = false;
+let showLeadWorkingFixture = false;
 let artifactDeleted = false;
 let artifactText = "# TLDR synthesis\n\nTwo task agents agree.\n\n![Evidence](images/evidence.png)\n";
 const originalArtifactText = artifactText;
 const artifactWrites = [];
 const artifactRestores = [];
 const artifactFingerprint = text => createHash("sha256").update(text).digest("hex");
-const artifactNativeUrl = "http://ao-preview-artifact.onww623ffvzwk43tnfxw4.localhost:3001/tldr-synthesis.md?raw=true";
+const nativeArtifactUrl = (sessionId,file) => {
+ const alphabet="abcdefghijklmnopqrstuvwxyz234567";let bits=0,value=0,encoded="";
+ for(const byte of Buffer.from(sessionId)){value=(value<<8)|byte;bits+=8;while(bits>=5)encoded+=alphabet[(value>>>(bits-=5))&31];}
+ if(bits)encoded+=alphabet[(value<<(5-bits))&31];
+ return `http://ao-preview-artifact.${encoded.match(/.{1,50}/g).join(".")}.localhost:3001/${file}?raw=true`;
+};
+const artifactNativeUrl=nativeArtifactUrl("smoke-session","tldr-synthesis.md");
+const libraryArtifact=(id,file)=>({id:`artifact-${id}`,name:file,path:file,kind:"markdown",size:30,updatedAt:"2026-11-22T00:00:00Z",registered:true,rawUrl:nativeArtifactUrl(id,file)});
+const libraryChild={id:"smoke-library-child",projectId:"smoke-project",taskParentId:"smoke-session",harness:"opencode-v2",kind:"task_agent",mode:"chat",displayName:"Archived research agent",isTerminated:true,taskAgentArchived:true,status:"exited",statusReadiness:"ready",activity:{state:"exited"},createdAt:"2026-11-22T00:00:00Z",updatedAt:"2026-11-22T00:00:00Z",artifactFiles:[libraryArtifact("smoke-library-child","archived-report.md")]};
+
 const artifactVersion = (version, text, source = "agent") => ({ version, size: Buffer.byteLength(text), source, harness: "codex", fileFingerprint: artifactFingerprint(text), createdAt: version === 1 ? "2026-11-21T00:00:00Z" : "2026-11-22T00:00:00Z" });
 const requests = [];
 const launches = [];
@@ -119,7 +132,7 @@ const server = createServer(async (req, res) => {
 		return send(path === "/api/v1/sessions" ? { session: { id } } : { workerId: id });
 	}
 
-    if (path === "/api/v1/sessions/smoke-session/task-agents") return send({agents:taskAgents});
+    if (path === "/api/v1/sessions/smoke-session/task-agents") return send({agents:showLibraryFixture?[...taskAgents,libraryChild]:taskAgents});
     const extra = taskAgents.find(agent => path === `/api/v1/sessions/${agent.id}` || path.startsWith(`/api/v1/sessions/${agent.id}/`));
     if (extra) {
         if (path.endsWith("/task-agent") && req.method === "PATCH") {
@@ -241,6 +254,13 @@ const server = createServer(async (req, res) => {
 			},
 		});
 
+ if(path === "/api/v1/sessions/smoke-session/renders/smoke-render"){
+  res.writeHead(200,{"content-type":"text/html","content-security-policy":"sandbox allow-scripts allow-forms; worker-src 'none'"});
+  return res.end("<!doctype html><html><body><h1>Remote page works</h1><script>document.body.dataset.scriptRan='yes';</script></body></html>");
+ }
+ if(path.startsWith("/api/v1/sessions/smoke-library-child/preview/files/") || path.startsWith("/api/v1/sessions/smoke-standalone/preview/files/")){
+  res.writeHead(200,{"content-type":"text/markdown"});return res.end(path.includes("smoke-library-child")?"# Archived research output\nRetained artifact.":"# Standalone artifact output\nRetained scratch artifact.");
+ }
  if (path.startsWith("/api/v1/sessions/smoke-session/preview/files/")) {
   const query = new URL(req.url, "http://host").searchParams;
   assert.equal(query.get("source"), "artifact"); assert.equal(query.get("raw"), "true");
@@ -286,11 +306,12 @@ const server = createServer(async (req, res) => {
 		updatedAt: "2026-11-21T00:00:00Z",
 		prs: showReviewerFixture ? [{ url: "https://github.com/fixture/repo/pull/1", htmlUrl: "https://github.com/fixture/repo/pull/1", number: 1, title: "Fixture change", state: "open", headSha: "fixture-sha", baseBranch: "main", checks: [] }] : [],
 		...(showReviewerFixture ? { reviewerHarness: "opencode-v2" } : {}),
-		activity: { state: "idle" },
+		activity: { state: showLeadWorkingFixture ? "active" : "idle" },
 	};
 	if (path === "/api/v1/sessions")
 		return send({
 			sessions: projectArchived ? [] : [
+                ...(showLibraryFixture?[{...smokeSession,id:"smoke-standalone",projectId:null,displayName:"Scratch artifact session",artifactFiles:[libraryArtifact("smoke-standalone","scratch-report.md")]}]:[]),
 				smokeSession,
 				{ ...smokeSession, id: "smoke-orchestrator", kind: "orchestrator", displayName: "default-1" },
 				{ ...smokeSession, id: "smoke-pinned", isPinned: true, pinnedAt: "2026-11-22T00:00:00Z", displayName: "Smoke pinned" },
@@ -303,7 +324,7 @@ const server = createServer(async (req, res) => {
 					terminalHandleId: "smoke-pty",
 					displayName: "Smoke terminal",
 				},
-			].map((session) => ({ ...session, artifactFiles: session.id === "smoke-session" ? session.artifactFiles : [], prs: session.id === "smoke-session" ? session.prs : [], isTerminated: archivedSessionIds.has(session.id) })),
+			].map((session) => ({ ...session, artifactFiles: ["smoke-session","smoke-standalone"].includes(session.id) ? session.artifactFiles : [], prs: session.id === "smoke-session" ? session.prs : [], isTerminated: archivedSessionIds.has(session.id) })),
 		});
 	if (path === "/api/v1/sessions/smoke-terminal")
 		return send({
@@ -337,9 +358,9 @@ const server = createServer(async (req, res) => {
 			harness: showCostFixture ? "claude-code" : "codex",
 			mode: "chat",
 			controller: "ready",
-			latestSequence: 26,
+			latestSequence: showLiveThinkingFixture || showRenderFixture ? 28 : 26,
 			activeBranchId: "root",
-			turns: [{ id: "smoke-old-turn", state: "completed", requestedAt: "2026-11-21T00:00:00Z", completedAt: "2026-11-21T00:00:05Z" }, { id: "smoke-thought-turn", state: "completed", requestedAt: "2026-11-22T00:00:00Z", startedAt: "2026-11-22T00:00:00Z", completedAt: "2026-11-22T00:00:05Z" }],
+			turns: [{ id: "smoke-old-turn", state: "completed", requestedAt: "2026-11-21T00:00:00Z", completedAt: "2026-11-21T00:00:05Z" }, { id: "smoke-thought-turn", state: showLiveThinkingFixture ? "running" : "completed", requestedAt: "2026-11-22T00:00:00Z", startedAt: "2026-11-22T00:00:00Z", completedAt: "2026-11-22T00:00:05Z" }],
 			usage: { contextUsed: 156000, contextWindow: 1000000, inputTokens: 0, outputTokens: 0, cachedTokens: 0, totalTokens: 0 },
 			messages: [
 				{ id: "smoke-old-prompt", turnId: "smoke-old-turn", role: "user", origin: "human", text: "Earlier remote prompt", sequence: 1 },
@@ -350,6 +371,8 @@ const server = createServer(async (req, res) => {
 			],
 			activities: [
 				...Array.from({ length: 20 }, (_, index) => ({ id: `smoke-thought-${index}`, turnId: "smoke-thought-turn", activityKind: "reasoning", status: "completed", sequence: index + (index < 10 ? 4 : 6), revision: 0, summary: "Reasoning", detail: { text: `Remote model thinking trace ${index + 1}` }, createdAt: "2026-11-22T00:00:00Z" })),
+                ...(showLiveThinkingFixture?[{id:"smoke-live-thought",turnId:"smoke-thought-turn",activityKind:"reasoning",status:"running",sequence:27,revision:0,summary:"Reasoning",detail:{text:"Streaming private thinking"},createdAt:"2026-11-22T00:00:00Z"}]:[]),
+                ...(showRenderFixture?[{id:"smoke-render-activity",turnId:"smoke-thought-turn",activityKind:"system",status:"completed",sequence:28,revision:0,summary:"Rendered page",detail:{event:"render",render:{id:"smoke-render",title:"Remote rendered page",height:300,path:"/api/v1/sessions/smoke-session/renders/smoke-render"}},createdAt:"2026-11-22T00:00:00Z"}]:[]),
 				{ id: "smoke-command", turnId: "smoke-thought-turn", activityKind: "command", status: "completed", sequence: 15, revision: 0, summary: "Read implementation", detail: { command: "cat implementation.ts" }, createdAt: "2026-11-22T00:00:00Z" },
 			],
 		});
@@ -830,6 +853,47 @@ try {
 	await expect(page.getByText("Remote model thinking trace 20", { exact: true })).toBeVisible();
 	await page.screenshot({ path: join(evidence, "thinking.png") });
 
+
+ showLeadWorkingFixture=true; await page.reload();
+ await expect(page.getByLabel("Agent working",{exact:true}).first()).toBeVisible();
+ showLeadWorkingFixture=false;showLiveThinkingFixture=true;await page.reload();
+ const liveThinking=page.locator("details").filter({has:page.getByText("Streaming private thinking",{exact:true})}).last();
+ await expect(liveThinking).toHaveAttribute("open","");
+ const collapseThinking=page.getByRole("checkbox",{name:"Keep thinking collapsed",exact:true});
+ await expect(collapseThinking).not.toBeChecked();await collapseThinking.check();
+ await expect(liveThinking).not.toHaveAttribute("open","");
+ await expect(page.getByText("Streaming private thinking",{exact:true})).not.toBeVisible();
+ await collapseThinking.uncheck();await expect(liveThinking).toHaveAttribute("open","");
+ showLiveThinkingFixture=false;showRenderFixture=true;await page.reload();
+ const renderedPage=page.frameLocator('iframe[title="Remote rendered page"]');
+ await expect(renderedPage.getByRole("heading",{name:"Remote page works",exact:true})).toBeVisible();
+ const renderFrame=page.frames().find(frame=>frame.url().includes("ao-render-"));
+ assert.ok(renderFrame);assert.equal(new URL(renderFrame.url()).pathname,"/");
+ assert.match(new URL(renderFrame.url()).hostname,/^ao-render-[0-9a-f]{32}\.localhost$/);
+ const isolation=await renderFrame.evaluate(()=>{let parentReadable=false;try{parentReadable=Boolean(parent.document);}catch{}return {bridge:typeof window.ao,parentReadable,scriptRan:document.body.dataset.scriptRan,origin:window.origin};});
+ assert.deepEqual(isolation,{bridge:"undefined",parentReadable:false,scriptRan:"yes",origin:"null"});
+ const frameNetworkBlocked=await renderFrame.evaluate(async url=>{try{await fetch(url);return false;}catch{return true;}},`http://127.0.0.1:${sentinel.address().port}/render-probe`);
+ assert.equal(frameNetworkBlocked,true);assert.equal(sentinelHits,0);
+ await page.screenshot({path:join(evidence,"remote-render.png")});
+ showRenderFixture=false;showLibraryFixture=true;await page.reload();
+ await page.getByRole("button",{name:"Artifacts in Smoke project on ASB smoke",exact:true}).click();
+ await expect(page).toHaveURL(/project\/smoke-project\/artifacts$/);
+ await expect(page.getByRole("heading",{name:"Archived research agent",exact:true})).toBeVisible();
+ const artifactReadsStart=requests.length;
+ await page.getByRole("button",{name:"archived-report.md",exact:true}).click();
+ await expect(page.getByRole("heading",{name:"Archived research output",exact:true})).toBeVisible();
+ assert.equal(requests.slice(artifactReadsStart).some(([method,path])=>method==="POST" && /resume-agent|conversation\/messages/.test(path)),false);
+ await page.getByRole("button",{name:"All artifacts",exact:true}).click();
+ await page.screenshot({path:join(evidence,"project-artifact-library.png")});
+ await page.getByRole("button",{name:"Standalone artifacts on ASB smoke",exact:true}).click();
+ await expect(page).toHaveURL(/host\/smoke-asb\/artifacts$/);
+ await expect(page.getByRole("heading",{name:"Scratch artifact session",exact:true})).toBeVisible();
+ await expect(page.getByRole("heading",{name:"Archived research agent",exact:true})).toHaveCount(0);
+ await page.getByRole("button",{name:"scratch-report.md",exact:true}).click();
+ await expect(page.getByRole("heading",{name:"Standalone artifact output",exact:true})).toBeVisible();
+ await page.screenshot({path:join(evidence,"standalone-artifact-library.png")});
+ showLibraryFixture=false;
+ await page.getByRole("complementary").getByRole("button",{name:"Smoke agent",exact:true}).click();await page.reload();
  const openArtifactMenu = async () => {
   await page.getByRole("button",{name:"tldr-synthesis.md",exact:true}).press("ArrowDown");
   await expect(page.getByRole("menu").last()).toBeVisible();
@@ -1102,6 +1166,7 @@ try {
 			originalBranding: true,
 			remoteNotifications: true,
             remoteArtifacts: {view:true,relativeImages:true,copy:true,edit:true,history:true,restore:true,delete:true},
+            artifactLibraries:true, archivedAgentArtifacts:true, thinkingOptOut:true, leadTabSpinner:true, isolatedRemoteRender:true, renderNetworkBlocked:true,
 			reviewerChat: true,
 			projectSettings: true,
 			projectDefaults: true,

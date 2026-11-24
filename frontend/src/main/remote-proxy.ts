@@ -1,3 +1,4 @@
+import { remoteRenderPath, REMOTE_RENDER_CSP, type RemoteRenderResource } from "./render-resource";
 import {
 	createServer,
 	request as httpRequest,
@@ -38,6 +39,8 @@ import type { RemoteEntry } from "./remotes-store";
 // stripped before forwarding: the remote daemon and its logs never see it.
 export type ActiveProxy = {
 	base: string;
+	renderUrl?: (sessionId: string, resource: RemoteRenderResource) => string;
+	isRenderUrl?: (url: string) => boolean;
 	listeningAddress?: string;
 	previewUrl: (sessionId: string, sourceUrl: string) => string;
 	resolvePreviewUrl: (sessionId: string, viewedUrl: string) => string;
@@ -52,7 +55,7 @@ export type ActiveProxy = {
 
 // "agent" is the host's agent browser (the Chromium the session's agent drives),
 // streamed through the daemon's agent-browser route.
-type PreviewTarget = { sessionId: string; kind: "static" | "app" | "artifact" | "agent"; entry: string };
+type PreviewTarget = { sessionId: string; kind: "static" | "app" | "artifact" | "agent" | "render"; entry: string };
 
 // What both loopback servers hand the shared handler: HTTP/1.1 requests from
 // the plain server, and HTTP/1.1 or HTTP/2 ones from the TLS server.
@@ -205,6 +208,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 	const prefix = upstream.pathname.replace(/\/+$/, "");
 	const server: Server = createServer();
 	const previewHosts = new Map<string, PreviewTarget>(); // by hostname: see previewPath
+	const renderHosts = new Map<string,string>();
 	const artifactHosts = new Map<string, { host: string; sourceHref: string }>();
 	const previewSessions = new Map<string, { host: string; sourceUrl: string; sourceHref: string; url: string }>();
 	const tunnels = new Set<() => void>();
@@ -231,6 +235,10 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		// The target is a path: "//x" names no host, and must not throw as one.
 		const parsed = new URL(`http://localhost${rawUrl}`);
 		const asset = target.kind === "static" ? previewAssetPath(target.entry, parsed.pathname) : parsed.pathname.replace(/^\/+/, "");
+		if (target.kind === "render") {
+			if (parsed.pathname !== "/" || parsed.search) return null;
+			return { path: prefix + target.entry, kind: target.kind };
+		}
 		if (target.kind === "agent") {
 			return { path: `${prefix}/api/v1/sessions/${encodeURIComponent(target.sessionId)}/agent-browser/${asset}${parsed.search}`, kind: target.kind };
 		}
@@ -568,13 +576,20 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		// The host confines legacy API documents with this final CSP policy.
 		// Only our separately routed preview origins can shed that API-origin
 		// sandbox. Keep every upstream app policy, including its own sandbox.
-		if (kind !== undefined && upstreamHeaders["x-ao-preview-api-sandbox"] === "1") {
+		if (kind !== undefined && kind !== "render" && upstreamHeaders["x-ao-preview-api-sandbox"] === "1") {
 			const policy = headers["content-security-policy"];
 			const sandbox = "sandbox allow-scripts allow-forms";
 			if (typeof policy === "string") {
 				if (policy === sandbox) delete headers["content-security-policy"];
 				else if (policy.endsWith(`, ${sandbox}`)) headers["content-security-policy"] = policy.slice(0, -sandbox.length - 2);
 			}
+		}
+		if (kind === "render") {
+			headers["content-security-policy"] = REMOTE_RENDER_CSP;
+			headers["referrer-policy"] = "no-referrer";
+			headers["cache-control"] = "no-store";
+			headers["content-type"] = "text/html; charset=utf-8";
+			delete headers["content-disposition"];
 		}
 		delete headers["x-ao-preview-api-sandbox"];
 		// CORS adds an Origin variant; it must not replace the host's encoding
@@ -708,7 +723,8 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		// HTTP/2 carries the host in :authority rather than a Host header.
 		const host = req.headers.host ?? (req as Http2ServerRequest).authority;
 		const preview = previewPath(host, req.url, req.method, scheme);
-		const path = preview?.path ?? stripToken(req.url);
+		const renderOrigin = host && previewHosts.get(host.toLowerCase().replace(/:\d+$/, ""))?.kind === "render";
+		const path = renderOrigin ? preview?.path ?? null : preview?.path ?? stripToken(req.url);
 		if (path === null) {
 			res.writeHead(404, {
 				"content-type": "application/json",
@@ -761,6 +777,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 
 	const handleUpgrade = (req: IncomingMessage, socket: Socket, head: Buffer, scheme: "http" | "https"): void => {
 		const preview = previewPath(req.headers.host, req.url, req.method, scheme);
+		if (req.headers.host && previewHosts.get(req.headers.host.toLowerCase().replace(/:\d+$/, ""))?.kind === "render") { socket.destroy(); return; }
 		// Static preview hosts never tunnel sockets. In particular a path
 		// containing the control token must not fall back to the daemon mux.
 		if (preview && preview.kind !== "app" && preview.kind !== "agent") {
@@ -849,6 +866,22 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 	log(`started on 127.0.0.1:${port} (previews on ${securePort}) for ${upstream.host}`);
 	return {
 		base: `http://127.0.0.1:${port}/${token}`,
+		renderUrl: (sessionId, resource) => {
+			const entry = remoteRenderPath(sessionId, resource);
+			let host = renderHosts.get(entry);
+			if (!host) {
+				host = `ao-render-${randomBytes(16).toString("hex")}.localhost`;
+				renderHosts.set(entry, host);
+				previewHosts.set(host, { sessionId, kind: "render", entry });
+			}
+			return `http://${host}:${port}/`;
+		},
+		isRenderUrl: (raw) => {
+			try {
+				const url = new URL(raw);
+				return url.protocol === "http:" && !url.username && !url.password && url.port === String(port) && url.pathname === "/" && !url.search && previewHosts.get(url.hostname)?.kind === "render";
+			} catch { return false; }
+		},
 		listeningAddress,
 		previewUrl: (sessionId, sourceUrl) => {
 			if (!sessionId || sessionId.length > 256) throw new Error("invalid preview session");

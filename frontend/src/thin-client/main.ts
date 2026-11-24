@@ -75,7 +75,8 @@ void app.whenReady().then(async () => {
 	);
 	session.defaultSession.on("will-download", (event) => event.preventDefault());
 	session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
-		callback({ cancel: !rendererRequestAllowed(details.url, proxyBases.values(), devOrigin) });
+		const render = registry.isRenderUrl(details.url);
+		callback({cancel: details.resourceType === "subFrame" ? !render : !(render || rendererRequestAllowed(details.url,proxyBases.values(),devOrigin))});
 	});
 	const assets = path.resolve(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}`);
 	const contentTypes: Record<string, string> = {
@@ -146,6 +147,7 @@ void app.whenReady().then(async () => {
 			throw error;
 		}
 	});
+	handle("thin:render", (hostId,sessionId,resource) => registry.renderUrl(textArgument(hostId),textArgument(sessionId),resource));
 	handle("thin:preview", (hostId, sessionId, url) =>
 		thinArtifactUrl(registry.apiBase(textArgument(hostId)), textArgument(sessionId), textArgument(url)),
 	);
