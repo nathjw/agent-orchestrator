@@ -27,8 +27,8 @@ export function ProjectSessions({ sessions, selectedId, searching, renderSession
 	useEffect(() => { if (selectedCompleted) setExpanded(true); }, [selectedCompleted, selectedId]);
 	const visible = expanded || (searching && groups.completed.length > 0);
 	return <>
+		{artifactsItem}
 		{groups.orchestrators.map(renderSession)}
- {artifactsItem}
  {[...groups.pinned, ...groups.active].map(renderSession)}
 		{groups.completed.length > 0 && <SidebarMenuSubItem>
 			<button type="button" aria-expanded={visible} onClick={() => setExpanded(!expanded)}

@@ -248,7 +248,7 @@ export function ThinSidebar(props: Props) {
 							</div>
 							{sessionsOpen && (
 								<SidebarMenu>
-									{host && <SidebarMenuItem><ArtifactNavRow active={props.activeArtifacts===STANDALONE_WORKSPACE_ID && activeHostId===host.hostId} onOpen={() => props.onArtifacts?.(STANDALONE_WORKSPACE_ID,host.hostId)} disabled={host.status!=="connected"} label={`Standalone artifacts on ${host.label}`} /></SidebarMenuItem>}
+									{host && <SidebarMenuItem><SidebarMenuSub className="mx-0 border-0 px-0"><SidebarMenuSubItem><ArtifactNavRow active={props.activeArtifacts===STANDALONE_WORKSPACE_ID && activeHostId===host.hostId} onOpen={() => props.onArtifacts?.(STANDALONE_WORKSPACE_ID,host.hostId)} disabled={host.status!=="connected"} label={`Standalone artifacts on ${host.label}`} /></SidebarMenuSubItem></SidebarMenuSub></SidebarMenuItem>}
 									{scratchpads.map((workspace) => (
 										<SidebarMenuItem key={`${workspace.hostId}:${workspace.id}`}>
 											<SidebarMenuSub className="mx-0 border-0 px-0">
@@ -458,6 +458,7 @@ function RemoteSessionRow({
 }) {
 	const markRead = useSessionReadStore((state) => state.markRead);
 	const indicator = getSessionRowIndicator(session);
+	const orchestrator = session.kind === "orchestrator";
 	useEffect(() => {
 		const updated = Date.parse(session.updatedAt);
 		if (active && Number.isFinite(updated)) markRead(sessionReadKey(session), updated);
@@ -475,7 +476,11 @@ function RemoteSessionRow({
 				)}
 			>
 				<NavRowHighlight active={active} />
-				<SessionStatusDot session={session} indicator={indicator} />
+				{orchestrator ? (
+					<span className="relative z-[1] inline-flex w-5 shrink-0 items-center justify-center" data-orchestrator-icon>
+						<AOMascot className="size-4" />
+					</span>
+				) : <SessionStatusDot session={session} indicator={indicator} />}
 				<span
 					className={cn(
 						"relative z-[1] min-w-0 flex-1 truncate",
@@ -484,6 +489,7 @@ function RemoteSessionRow({
 				>
 					{session.title}
 				</span>
+				{orchestrator && indicator && <SessionStatusDot session={session} indicator={indicator} />}
 			</button>
 		</SidebarMenuSubItem>
 	);
@@ -492,6 +498,6 @@ function RemoteSessionRow({
 function ArtifactNavRow({ active, disabled, label, onOpen }: { active: boolean; disabled: boolean; label: string; onOpen: () => void }) {
  return <button type="button" aria-label={label} aria-current={active ? "page" : undefined} disabled={disabled} onClick={onOpen}
   className={cn(NAV_ROW_HIGHLIGHT_HOST_CLASS,"flex h-8 w-full items-center gap-1.5 rounded-lg px-1.5 text-left text-sm disabled:opacity-50",active ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>
-  <NavRowHighlight active={active}/><Package aria-hidden="true" className="relative z-[1] size-icon-md shrink-0"/><span className="relative z-[1] truncate">Artifacts</span>
+  <NavRowHighlight active={active}/><span className="relative z-[1] inline-flex w-5 shrink-0 items-center justify-center"><Package aria-hidden="true" className="size-icon-md"/></span><span className="relative z-[1] truncate">Artifacts</span>
  </button>;
 }

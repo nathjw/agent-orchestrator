@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
 import { SidebarProvider } from "../../renderer/components/ui/sidebar";
@@ -125,12 +125,17 @@ it("offers only the retained settings and excludes unscoped local projects", () 
 		expect(screen.queryByRole("button", { name: label })).toBeNull();
 });
 
-it("puts the orchestrator and pinned task first and reveals completed tasks on demand or search", () => {
+it("puts artifacts, the orchestrator and pinned tasks first and reveals completed tasks on demand or search", () => {
 	const task = (id: string, extra: Partial<WorkspaceSession> = {}): WorkspaceSession => ({ id, title: id, workspaceId: "p", workspaceName: "P", provider: "codex", status: "working", kanbanColumn: "building", updatedAt: "2026-11-22T00:00:00Z", prs: [], ...extra });
-	setup({ workspaces: [{ id: "p", name: "P", hostId: "b", path: "/p", sessions: [task("Completed task", { status: "exited", scmStatus: "merged", kanbanColumn: "ready" }), task("Ready to merge", { status: "mergeable", kanbanColumn: "ready" }), task("Active task"), task("Pinned task", { isPinned: true }), task("Orchestrator", { kind: "orchestrator" })] }] });
+	setup({ workspaces: [{ id: "p", name: "P", hostId: "b", path: "/p", sessions: [task("Completed task", { status: "exited", scmStatus: "merged", kanbanColumn: "ready" }), task("Ready to merge", { status: "mergeable", kanbanColumn: "ready" }), task("Active task"), task("Pinned task", { isPinned: true }), task("Orchestrator", { kind: "orchestrator", activity: { state: "active", lastActivityAt: "2026-11-24T00:00:00Z" } })] }] });
 	expect(screen.queryByRole("button", { name: "Completed task" })).not.toBeInTheDocument();
 	expect(screen.getByRole("button", { name: "Ready to merge" })).toBeVisible();
 	const rows = screen.getAllByRole("button").map((button) => button.textContent);
+	const artifacts = screen.getByRole("button", { name: "Artifacts in P on Host B" });
+	expect(Array.from(artifacts.closest("ul")!.querySelectorAll("button")).slice(0, 2).map(row => row.textContent)).toEqual(["Artifacts", "Orchestrator"]);
+	const orchestrator = within(artifacts.closest("ul")!).getByRole("button", { name: "Orchestrator" });
+	expect(orchestrator.querySelector("[data-orchestrator-icon] img")).toBeInTheDocument();
+	expect(orchestrator.querySelector("[data-session-spinner]")).toBeInTheDocument();
 	expect(rows.indexOf("Orchestrator")).toBeLessThan(rows.indexOf("Pinned task"));
 	expect(rows.indexOf("Pinned task")).toBeLessThan(rows.indexOf("Active task"));
 	fireEvent.click(screen.getByRole("button", { name: "Completed (1)" }));

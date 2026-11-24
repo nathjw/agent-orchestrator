@@ -542,6 +542,14 @@ try {
 	const projectRows = await page.getByRole("complementary").getByRole("button").allTextContents();
 	assert.ok(projectRows.indexOf("Orchestrator") < projectRows.indexOf("Smoke pinned"));
 	assert.ok(projectRows.indexOf("Smoke pinned") < projectRows.indexOf("Smoke agent"));
+	const artifactRow = page.getByRole("button", { name: "Artifacts in Smoke project on ASB smoke", exact: true });
+	assert.deepEqual(await artifactRow.evaluate(row => Array.from(row.closest("ul").querySelectorAll("button")).slice(0,2).map(button=>button.textContent)),["Artifacts","Orchestrator"]);
+	const orchestratorRow = page.getByRole("complementary").getByRole("button", { name: "Orchestrator", exact: true });
+	await expect(orchestratorRow.locator("[data-orchestrator-icon] img")).toBeVisible();
+	const labelLeft = async (row,label) => row.evaluate((button,text)=>Array.from(button.querySelectorAll("span")).find(span=>span.textContent===text).getBoundingClientRect().left,label);
+	const taskLabelLeft = await labelLeft(page.getByRole("button",{name:"Smoke pinned",exact:true}),"Smoke pinned");
+	assert.ok(Math.abs(await labelLeft(artifactRow,"Artifacts")-taskLabelLeft)<1);
+	assert.ok(Math.abs(await labelLeft(orchestratorRow,"Orchestrator")-taskLabelLeft)<1);
 	await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke ready", exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Completed (1)", exact: true }).click();
 	await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke merged", exact: true })).toBeVisible();
@@ -894,6 +902,7 @@ try {
  assert.equal(frameNetworkBlocked,true);assert.equal(sentinelHits,0);
  await page.screenshot({path:join(evidence,"remote-render.png")});
  showRenderFixture=false;showLibraryFixture=true;await page.reload();
+ assert.ok(Math.abs(await labelLeft(page.getByRole("button",{name:"Standalone artifacts on ASB smoke",exact:true}),"Artifacts")-await labelLeft(page.getByRole("button",{name:"Scratch artifact session",exact:true}),"Scratch artifact session"))<1);
  await expect(page.getByRole("button",{name:"Artifacts in Smoke project on ASB smoke",exact:true})).not.toHaveAttribute("aria-current");
  await page.getByRole("button",{name:"Artifacts in Smoke project on ASB smoke",exact:true}).click();
  await expect(page).toHaveURL(/project\/smoke-project\/artifacts$/);
