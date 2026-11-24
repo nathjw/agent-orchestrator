@@ -872,6 +872,8 @@ try {
  assert.match(new URL(renderFrame.url()).hostname,/^ao-render-[0-9a-f]{32}\.localhost$/);
  const isolation=await renderFrame.evaluate(()=>{let parentReadable=false;try{parentReadable=Boolean(parent.document);}catch{}return {bridge:typeof window.ao,parentReadable,scriptRan:document.body.dataset.scriptRan,origin:window.origin};});
  assert.deepEqual(isolation,{bridge:"undefined",parentReadable:false,scriptRan:"yes",origin:"null"});
+ const rtcBlocked=await renderFrame.evaluate(()=>{try{const peer=new RTCPeerConnection();peer.close();return false;}catch(error){return error.name==="SecurityError";}});
+ assert.equal(rtcBlocked,true,"Opaque render frames must not create WebRTC connections");
  const frameNetworkBlocked=await renderFrame.evaluate(async url=>{try{await fetch(url);return false;}catch{return true;}},`http://127.0.0.1:${sentinel.address().port}/render-probe`);
  assert.equal(frameNetworkBlocked,true);assert.equal(sentinelHits,0);
  await page.screenshot({path:join(evidence,"remote-render.png")});

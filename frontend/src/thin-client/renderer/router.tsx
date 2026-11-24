@@ -197,7 +197,7 @@ const projectSession = createRoute({
 		);
 	},
 });
-const artifacts = createRoute({getParentRoute:()=>shell,path:"/host/$hostId/artifacts",component:function StandaloneArtifacts(){const {hostId}=artifacts.useParams();return <ArtifactLibrary hostId={hostId}/>;}});
+const artifacts = createRoute({getParentRoute:()=>shell,path:"/host/$hostId/artifacts",component:function StandaloneArtifacts(){const {hostId}=artifacts.useParams();return <ArtifactLibrary key={hostId} hostId={hostId}/>;}});
 const projectArtifacts = createRoute({getParentRoute:()=>shell,path:"/host/$hostId/project/$projectId/artifacts",component:function ProjectArtifacts(){const {hostId,projectId}=projectArtifacts.useParams();return <ArtifactLibrary key={`${hostId}:${projectId}`} hostId={hostId} projectId={projectId}/>;}});
 const routeTree = root.addChildren([
 	shell.addChildren([home, newChat, project, session, projectSession, artifacts, projectArtifacts]),
