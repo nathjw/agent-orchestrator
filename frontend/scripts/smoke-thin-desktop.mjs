@@ -608,21 +608,6 @@ try {
 	await expect(page).toHaveURL(/host\/smoke-asb\/project\/smoke-project\/session\/smoke-session/);
 	await expect(inbox).toHaveCount(0);
 	await expect(page.getByText("Remote smoke reply", { exact: true })).toBeVisible({ timeout: 30000 });
-	// A narrower column must share the transcript's centre even though the
-	// transcript reserves room for its quick-jump rail on the right.
-	for (const width of ["Normal", "Wide", "Wider", "Full width"]) {
-		await page.getByRole("button", {name:"Appearance",exact:true}).click();
-		await page.getByRole("button", {name:"Chat width",exact:true}).click();
-		await page.getByRole("menuitem", {name:width,exact:true}).click();
-		await page.getByRole("button", {name:"Back to sessions",exact:true}).press("Enter");
-		await expect(page.getByRole("button", {name:"Back to sessions",exact:true})).toHaveCount(0);
-		await expect.poll(async () => {
-			const transcript = await page.locator("[data-chat-transcript-column]:visible").last().boundingBox();
-			const composer = await page.locator("[data-chat-composer-column]:visible").last().boundingBox();
-			return transcript && composer ? Math.max(Math.abs(transcript.x-composer.x),Math.abs(transcript.x+transcript.width-composer.x-composer.width)) : Infinity;
-		}).toBeLessThan(1);
-		await page.screenshot({path:join(evidence,`chat-column-alignment-${width.replaceAll(" ","-").toLowerCase()}.png`)});
-	}
 	await topbar.getByRole("button", { name: "Notifications", exact: true }).click();
 	await inbox.getByRole("listitem").filter({ hasText: "Smoke change merged" }).hover();
 	await inbox.getByRole("button", { name: "Clear notification: ASB smoke: Smoke change merged", exact: true }).click();
@@ -889,6 +874,21 @@ try {
 	await page.getByRole("complementary").getByRole("button", { name: "Smoke agent", exact: true }).click();
 	await expect(page.getByText("Remote smoke reply", { exact: true })).toBeVisible();
 	await expect(page.getByText("156k of 1M", { exact: true })).toBeVisible();
+	// A narrower column must share the transcript's centre even though the
+	// transcript reserves room for its quick-jump rail on the right.
+	for (const width of ["Normal", "Wide", "Wider", "Full width"]) {
+		await page.getByRole("button", {name:"Appearance",exact:true}).click();
+		await page.getByRole("button", {name:"Chat width",exact:true}).click();
+		await page.getByRole("menuitem", {name:width,exact:true}).click();
+		await page.getByRole("button", {name:"Back to sessions",exact:true}).press("Enter");
+		await expect(page.getByRole("button", {name:"Back to sessions",exact:true})).toHaveCount(0);
+		await expect.poll(async () => {
+			const transcript = await page.locator("[data-chat-transcript-column]:visible").last().boundingBox();
+			const composer = await page.locator("[data-chat-composer-column]:visible").last().boundingBox();
+			return transcript && composer ? Math.max(Math.abs(transcript.x-composer.x),Math.abs(transcript.x+transcript.width-composer.x-composer.width)) : Infinity;
+		}).toBeLessThan(1);
+		await page.screenshot({path:join(evidence,`chat-column-alignment-${width.replaceAll(" ","-").toLowerCase()}.png`)});
+	}
 	await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
 	await expect.poll(() => page.getByRole("main").evaluate((element) => element.getBoundingClientRect().left)).toBe(56);
 	const tabInset = await page.getByTestId("session-terminal-region").evaluate((element) => parseFloat(getComputedStyle(element).paddingLeft));
@@ -1045,7 +1045,7 @@ try {
  await expect(page.getByRole("menuitem",{name:"Open in Terminal",exact:true})).toHaveCount(0);
  await app.evaluate(async ({clipboard,ClipboardItem})=>{globalThis.__aoArtifactClipboard=await Promise.all((await clipboard.read()).filter(item=>item.types.length>0).map(async item=>new ClipboardItem(Object.fromEntries(await Promise.all(item.types.map(async type=>[type,await item.getType(type)]))))));});
  try {
-  await page.getByRole("menuitem",{name:"Copy as Markdown",exact:true}).click();
+  await page.getByRole("menuitem",{name:"Copy as Markdown",exact:true}).press("Enter");
   await expect.poll(()=>app.evaluate(({clipboard})=>clipboard.readText())).toBe(originalArtifactText);
  } finally { await app.evaluate(async ({clipboard})=>{await clipboard.write(globalThis.__aoArtifactClipboard);delete globalThis.__aoArtifactClipboard;}); }
  await openArtifactMenu();
@@ -1138,7 +1138,10 @@ try {
     await page.getByRole("menuitem",{name:"Chat UI",exact:true}).click();
     await expect(page.locator('[role="menu"]')).toHaveCount(0);
     await page.screenshot({path:join(evidence,"task-agent-start.png")});
-    await agentSurface.getByRole("button",{name:"Send message",exact:true}).click();
+    await app.evaluate(({BrowserWindow})=>{const window=BrowserWindow.getAllWindows()[0];window.show();window.focus();});
+    await expect.poll(()=>page.evaluate(()=>document.hasFocus())).toBe(true);
+    await expect(agentSurface.getByRole("button",{name:"Send message",exact:true})).toBeEnabled();
+    await agentSurface.getByRole("button",{name:"Send message",exact:true}).press("Enter");
     await expect(page.getByText("Independent review history",{exact:true})).toBeVisible({timeout:20000});
     showLinkedWorktreeFixture=true;
     await page.reload();
@@ -1149,6 +1152,10 @@ try {
     await expect(linkedReview.getByText("Read only",{exact:true})).toBeVisible();
     await expect.poll(()=>requests.some(([method,path])=>method==="GET" && path==="/api/v1/sessions/smoke-session/workspace/file")).toBe(true);
     await expect(linkedReview).toContainText("export const linked = true;");
+    await expect.poll(async()=>{
+        const pane=await linkedReview.boundingBox();const main=await page.getByRole("main").boundingBox();
+        return pane&&main?pane.x+pane.width-main.x-main.width:Infinity;
+    }).toBeLessThan(1);
     await page.screenshot({path:join(evidence,"task-agent-linked-worktree.png")});
     await page.getByRole("button",{name:"Close inspector panel",exact:true}).click();
     await agentSurface.getByRole("button",{name:/Open src\/linked.ts in Files/}).click();
