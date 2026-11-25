@@ -706,6 +706,17 @@ type Project struct {
 	Kind          string
 }
 
+type ProjectWorkQueue struct {
+	ProjectID      string
+	Running        bool
+	Generation     int64
+	Revision       int64
+	CompletionRule string
+	Error          string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
 type Report struct {
 	ID                 string
 	SessionID          string
@@ -1151,6 +1162,40 @@ type UsageSource struct {
 
 type UsageTierRepair struct {
 	UsageSourceID int64
+}
+
+type WorkQueueItem struct {
+	ID               string
+	ProjectID        string
+	LaneID           string
+	Position         int64
+	Prompt           string
+	SettingsJson     string
+	CreationHash     string
+	State            string
+	Phase            string
+	Outcome          string
+	Error            string
+	LeadSessionID    string
+	OrchestratorID   string
+	Attempt          string
+	DispatchID       string
+	DispatchAccepted bool
+	CancelRequested  bool
+	ResumeGeneration int64
+	Revision         int64
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	StartedAt        sql.NullTime
+	CompletedAt      sql.NullTime
+}
+
+type WorkQueueLane struct {
+	ID        string
+	ProjectID string
+	Name      string
+	Position  int64
+	CreatedAt time.Time
 }
 
 type WorkspaceRepo struct {

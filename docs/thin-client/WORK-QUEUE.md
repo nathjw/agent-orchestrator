@@ -82,3 +82,43 @@ shutdown does not turn paused/cancelled work back into new work. This is a small
 explicit queue workflow, not a general automation language. Other harnesses keep
 existing generic behavior; real harness validation targets Claude Code,
 OpenCode 2 and dsh (local model where possible).
+
+## Storage milestone and resume design notes
+
+The first storage slice adds only queue tables/indices/triggers and generated
+queries. The existing CDC vocabulary has a database CHECK constraint; widening
+it would require rebuilding the shared event table. Automatic review rejected
+that data-integrity risk. Queue facts instead use its existing project-scoped
+`session_updated` envelope with `payload.workQueueChanged=true`. Subscribers must
+recognize that marker explicitly, without interpreting it as a session-status
+change. Existing event rows, sequence watermarks and shared triggers are untouched.
+
+Storage checks pass: complete SQLite/domain suites and race-enabled queue tests
+for concurrent claims, strict lane head order, immutable admitted items, replay
+conflicts, atomic moves, stale writers and a stopped queue's close/reopen recovery.
+The new migration is `20261125221305777_project_work_queue.sql`.
+
+Resume must preserve requested-work relationships, not merely reopen a CLI.
+Stopping a controller normally ends its turn as interrupted; while the queue is
+paused, defer reconciliation/callbacks for its owned coordination requests. On
+resume, register a durable continuation for each interrupted leaf request with a
+stable generation-specific ID, suppress its extra callback, and forward its exact
+result/binding into the original request. Original joins/callers then receive one
+correct result after resumed work really ends. Continuation links form a bounded,
+acyclic chain across repeated pauses; completed work is never replayed. Failed or
+ambiguous deliveries remain explicit, not silently converted to success.
+
+Use an internal, callback-suppressed tracked input for the orchestrator startup
+turn (not public self-send), so both Chat and Terminal have an exact startup-end
+receipt. Queue lead spawns should defer their initial prompt until the session is
+ready, including Terminal mode: a stop during workspace preparation must not let
+an argv prompt begin later. A stable lead create ID still prevents duplicates.
+
+Queue-owned session hold is derived from queue/item facts at the daemon boundary;
+do not store another copy of session display status. Preserve existing lock,
+archive and stop behavior. New task-agent/reviewer creation and callbacks honor
+the hold. Release an item's lane only on its configured durable completion
+milestone or after confirmed cancellation. PR policies must not mistake a
+not-yet-observed PR for a no-PR response; generic response work uses the explicit
+requested-turn policy. Native unresolved input/checkpoint evidence must block
+completion rather than guessing an agent is finished from idle.

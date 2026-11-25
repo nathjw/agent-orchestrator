@@ -1,0 +1,417 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+)
+
+// EnsureWorkQueue creates a stopped queue and its first lane exactly once.
+func (s *Store) EnsureWorkQueue(ctx context.Context, project domain.ProjectID, laneID string, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "initialize project work queue", func(q *gen.Queries) error {
+		if _, err := q.GetProjectWorkQueue(ctx, string(project)); err == nil {
+			return nil
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err := q.InsertProjectWorkQueue(ctx, gen.InsertProjectWorkQueueParams{ProjectID: string(project), CreatedAt: now, UpdatedAt: now}); err != nil {
+			return err
+		}
+		return q.InsertWorkQueueLane(ctx, gen.InsertWorkQueueLaneParams{ID: laneID, ProjectID: string(project), Name: "Lane 1", Position: 1024, CreatedAt: now})
+	})
+}
+
+// GetWorkQueue returns durable scheduling intent, never derived agent status.
+func (s *Store) GetWorkQueue(ctx context.Context, project domain.ProjectID) (domain.ProjectWorkQueue, bool, error) {
+	r, err := s.qr.GetProjectWorkQueue(ctx, string(project))
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ProjectWorkQueue{}, false, nil
+	}
+	return workQueueFromGen(r), err == nil, err
+}
+
+// ListScheduledWorkQueues includes stopped queues with unfinished stop work.
+func (s *Store) ListScheduledWorkQueues(ctx context.Context) ([]domain.ProjectWorkQueue, error) {
+	rows, err := s.qr.ListScheduledWorkQueues(ctx)
+	out := make([]domain.ProjectWorkQueue, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, workQueueFromGen(r))
+	}
+	return out, err
+}
+
+// SetWorkQueueRunning changes intent with an optimistic revision fence.
+func (s *Store) SetWorkQueueRunning(ctx context.Context, project domain.ProjectID, revision int64, running bool, rule string, now time.Time) (domain.ProjectWorkQueue, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var out domain.ProjectWorkQueue
+	err := s.inTx(ctx, "set queue intent", func(q *gen.Queries) error {
+		r, err := q.GetProjectWorkQueue(ctx, string(project))
+		if err != nil {
+			return err
+		}
+		if r.Revision != revision {
+			return domain.ErrWorkQueueConflict
+		}
+		if rule != r.CompletionRule {
+			active, err := q.ListActiveWorkQueueItems(ctx, string(project))
+			if err != nil {
+				return err
+			}
+			if len(active) > 0 {
+				return domain.ErrWorkQueueConflict
+			}
+		}
+		n, err := q.UpdateProjectWorkQueue(ctx, gen.UpdateProjectWorkQueueParams{ProjectID: string(project), Revision: revision, Running: running, CompletionRule: rule, UpdatedAt: now})
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return domain.ErrWorkQueueConflict
+		}
+		r, err = q.GetProjectWorkQueue(ctx, string(project))
+		out = workQueueFromGen(r)
+		return err
+	})
+	return out, err
+}
+
+// SetWorkQueueError records a changed startup diagnostic without a CDC feedback loop.
+func (s *Store) SetWorkQueueError(ctx context.Context, project domain.ProjectID, message string, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.qw.SetProjectWorkQueueError(ctx, gen.SetProjectWorkQueueErrorParams{ProjectID: string(project), Error: message, UpdatedAt: now})
+}
+
+// ListWorkQueueLanes returns the stable lane order.
+func (s *Store) ListWorkQueueLanes(ctx context.Context, project domain.ProjectID) ([]domain.WorkQueueLane, error) {
+	rows, err := s.qr.ListWorkQueueLanes(ctx, string(project))
+	out := make([]domain.WorkQueueLane, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, laneFromGen(r))
+	}
+	return out, err
+}
+
+// CreateWorkQueueLane enforces the bounded project lane count transactionally.
+func (s *Store) CreateWorkQueueLane(ctx context.Context, lane domain.WorkQueueLane) (domain.WorkQueueLane, error) {
+	if err := domain.ValidateWorkQueueLaneName(lane.Name); err != nil {
+		return lane, err
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	err := s.inTx(ctx, "add queue lane", func(q *gen.Queries) error {
+		rows, err := q.ListWorkQueueLanes(ctx, string(lane.ProjectID))
+		if err != nil {
+			return err
+		}
+		if len(rows) >= 16 {
+			return fmt.Errorf("a project can have at most 16 lanes")
+		}
+		for _, r := range rows {
+			if r.Position >= lane.Position {
+				lane.Position = r.Position + 1024
+			}
+		}
+		return q.InsertWorkQueueLane(ctx, gen.InsertWorkQueueLaneParams{ID: lane.ID, ProjectID: string(lane.ProjectID), Name: lane.Name, Position: lane.Position, CreatedAt: lane.CreatedAt})
+	})
+	return lane, err
+}
+
+// RenameWorkQueueLane changes only its display name.
+func (s *Store) RenameWorkQueueLane(ctx context.Context, project domain.ProjectID, id, name string) error {
+	if err := domain.ValidateWorkQueueLaneName(name); err != nil {
+		return err
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.RenameWorkQueueLane(ctx, gen.RenameWorkQueueLaneParams{ID: id, ProjectID: string(project), Name: name})
+	return queueChanged(n, err)
+}
+
+// DeleteWorkQueueLane retains nonempty lanes and the project's final lane.
+func (s *Store) DeleteWorkQueueLane(ctx context.Context, project domain.ProjectID, id string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.DeleteEmptyWorkQueueLane(ctx, gen.DeleteEmptyWorkQueueLaneParams{ID: id, ProjectID: string(project)})
+	return queueChanged(n, err)
+}
+
+// CreateWorkQueueItem preserves one immutable create-request identity across retries.
+func (s *Store) CreateWorkQueueItem(ctx context.Context, item domain.WorkQueueItem) (domain.WorkQueueItem, error) {
+	if err := validateQueueItem(item); err != nil {
+		return item, err
+	}
+	data, err := json.Marshal(item.Settings)
+	if err != nil {
+		return item, err
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	err = s.inTx(ctx, "add queue item", func(q *gen.Queries) error {
+		old, err := q.GetWorkQueueItem(ctx, item.ID)
+		if err == nil {
+			if old.ProjectID != string(item.ProjectID) || old.CreationHash != item.CreationHash {
+				return domain.ErrWorkQueueConflict
+			}
+			item, err = itemFromGen(old)
+			return err
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		count, err := q.CountPendingWorkQueueItems(ctx, string(item.ProjectID))
+		if err != nil {
+			return err
+		}
+		if count >= 1000 {
+			return fmt.Errorf("a project can have at most 1,000 unfinished work items")
+		}
+		pos, err := q.NextWorkQueueItemPosition(ctx, item.LaneID)
+		if err != nil {
+			return err
+		}
+		err = q.InsertWorkQueueItem(ctx, gen.InsertWorkQueueItemParams{ID: item.ID, ProjectID: string(item.ProjectID), LaneID: item.LaneID, Position: pos, Prompt: item.Prompt, SettingsJson: string(data), CreationHash: item.CreationHash, CreatedAt: item.CreatedAt, UpdatedAt: item.CreatedAt})
+		if err != nil {
+			return err
+		}
+		row, err := q.GetWorkQueueItem(ctx, item.ID)
+		if err != nil {
+			return err
+		}
+		item, err = itemFromGen(row)
+		return err
+	})
+	return item, err
+}
+
+// GetWorkQueueItem reads an assignment without admitting work.
+func (s *Store) GetWorkQueueItem(ctx context.Context, id string) (domain.WorkQueueItem, bool, error) {
+	r, err := s.qr.GetWorkQueueItem(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.WorkQueueItem{}, false, nil
+	}
+	if err != nil {
+		return domain.WorkQueueItem{}, false, err
+	}
+	item, err := itemFromGen(r)
+	return item, err == nil, err
+}
+
+// WorkQueueItemForSession resolves the lead or an additional shared-checkout agent.
+// The client-request link also works before the spawn call returns its lead ID.
+func (s *Store) WorkQueueItemForSession(ctx context.Context, id domain.SessionID) (domain.WorkQueueItem, bool, error) {
+	r, err := s.qr.FindWorkQueueItemForSession(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.WorkQueueItem{}, false, nil
+	}
+	if err != nil {
+		return domain.WorkQueueItem{}, false, err
+	}
+	item, err := itemFromGen(r)
+	return item, err == nil, err
+}
+
+// ListWorkQueueItems returns a bounded project page, active/pending first.
+func (s *Store) ListWorkQueueItems(ctx context.Context, project domain.ProjectID) ([]domain.WorkQueueItem, error) {
+	rows, err := s.qr.ListProjectWorkQueueItems(ctx, string(project))
+	if err != nil {
+		return nil, err
+	}
+	return queueItemsFromGen(rows)
+}
+
+// ListActiveWorkQueueItems reads only occupied lanes (at most sixteen).
+func (s *Store) ListActiveWorkQueueItems(ctx context.Context, project domain.ProjectID) ([]domain.WorkQueueItem, error) {
+	rows, err := s.qr.ListActiveWorkQueueItems(ctx, string(project))
+	if err != nil {
+		return nil, err
+	}
+	return queueItemsFromGen(rows)
+}
+
+// EditWorkQueueItem fences mutable briefs against concurrent claims and edits.
+func (s *Store) EditWorkQueueItem(ctx context.Context, item domain.WorkQueueItem) error {
+	if err := validateQueueItem(item); err != nil {
+		return err
+	}
+	data, err := json.Marshal(item.Settings)
+	if err != nil {
+		return err
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "edit pending queue item", func(q *gen.Queries) error {
+		old, err := q.GetWorkQueueItem(ctx, item.ID)
+		if err != nil {
+			return err
+		}
+		if old.LaneID != item.LaneID {
+			item.Position, err = q.NextWorkQueueItemPosition(ctx, item.LaneID)
+			if err != nil {
+				return err
+			}
+		} else {
+			item.Position = old.Position
+		}
+		n, err := q.EditPendingWorkQueueItem(ctx, gen.EditPendingWorkQueueItemParams{ID: item.ID, ProjectID: string(item.ProjectID), Revision: item.Revision, LaneID: item.LaneID, Position: item.Position, Prompt: item.Prompt, SettingsJson: string(data), UpdatedAt: item.UpdatedAt})
+		return queueChanged(n, err)
+	})
+}
+
+// DeleteWorkQueueItem can never delete an admitted or completed assignment.
+func (s *Store) DeleteWorkQueueItem(ctx context.Context, project domain.ProjectID, id string, revision int64) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.DeletePendingWorkQueueItem(ctx, gen.DeletePendingWorkQueueItemParams{ID: id, ProjectID: string(project), Revision: revision})
+	return queueChanged(n, err)
+}
+
+// ClaimWorkQueueItem atomically reserves a lane and the project's startup slot.
+func (s *Store) ClaimWorkQueueItem(ctx context.Context, project domain.ProjectID, attempt, dispatchID string, now time.Time) (domain.WorkQueueItem, bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	r, err := s.qw.ClaimNextWorkQueueItem(ctx, gen.ClaimNextWorkQueueItemParams{ProjectID: string(project), Attempt: attempt, DispatchID: dispatchID, Now: sql.NullTime{Time: now, Valid: true}})
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.WorkQueueItem{}, false, nil
+	}
+	if err != nil {
+		return domain.WorkQueueItem{}, false, err
+	}
+	item, err := itemFromGen(r)
+	return item, err == nil, err
+}
+
+// UpdateWorkQueueItem changes workflow facts with a revision fence; late writers
+// cannot reset a completed/cancelled assignment or rewrite its saved brief.
+func (s *Store) UpdateWorkQueueItem(ctx context.Context, item domain.WorkQueueItem) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.UpdateWorkQueueItemWorkflow(ctx, gen.UpdateWorkQueueItemWorkflowParams{ID: item.ID, Revision: item.Revision, State: item.State, Phase: item.Phase, Outcome: item.Outcome, Error: item.Error, LeadSessionID: string(item.LeadSessionID), OrchestratorID: string(item.OrchestratorID), Attempt: item.Attempt, DispatchID: item.DispatchID, DispatchAccepted: item.DispatchAccepted, CancelRequested: item.CancelRequested, ResumeGeneration: item.ResumeGeneration, UpdatedAt: item.UpdatedAt, StartedAt: queueNullTime(item.StartedAt), CompletedAt: queueNullTime(item.CompletedAt)})
+	return queueChanged(n, err)
+}
+
+// MoveWorkQueueItem atomically moves one pending item and rebuilds its target
+// lane's pending order. Concurrent claim/edit invalidates the whole operation.
+func (s *Store) MoveWorkQueueItem(ctx context.Context, project domain.ProjectID, id, laneID, beforeID string, revision int64, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "move queue item", func(q *gen.Queries) error {
+		item, err := q.GetWorkQueueItem(ctx, id)
+		if err != nil {
+			return err
+		}
+		if item.ProjectID != string(project) || item.State != "pending" || item.Revision != revision {
+			return domain.ErrWorkQueueConflict
+		}
+		lanes, err := q.ListWorkQueueLanes(ctx, string(project))
+		if err != nil {
+			return err
+		}
+		valid := false
+		for _, l := range lanes {
+			valid = valid || l.ID == laneID
+		}
+		if !valid {
+			return domain.ErrWorkQueueConflict
+		}
+		rows, err := q.ListPendingWorkQueueLaneItems(ctx, laneID)
+		if err != nil {
+			return err
+		}
+		ordered := make([]gen.WorkQueueItem, 0, len(rows)+1)
+		inserted := false
+		for _, r := range rows {
+			if r.ID == id {
+				continue
+			}
+			if r.ID == beforeID {
+				ordered = append(ordered, item)
+				inserted = true
+			}
+			ordered = append(ordered, r)
+		}
+		if !inserted {
+			if beforeID != "" && beforeID != id {
+				return domain.ErrWorkQueueConflict
+			}
+			ordered = append(ordered, item)
+		}
+		for i, r := range ordered {
+			n, err := q.SetPendingWorkQueueItemPosition(ctx, gen.SetPendingWorkQueueItemPositionParams{ID: r.ID, Revision: r.Revision, LaneID: laneID, Position: int64(i+1) * 1024, UpdatedAt: now})
+			if err := queueChanged(n, err); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+func queueChanged(n int64, err error) error {
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return domain.ErrWorkQueueConflict
+	}
+	return nil
+}
+func validateQueueItem(item domain.WorkQueueItem) error {
+	if err := domain.ValidateWorkQueuePrompt(item.Prompt); err != nil {
+		return err
+	}
+	if err := item.Settings.Validate(); err != nil {
+		return err
+	}
+	data, err := json.Marshal(item.Settings)
+	if err != nil {
+		return err
+	}
+	if len(data) > 65536 {
+		return fmt.Errorf("agent settings exceed 64 KiB")
+	}
+	return nil
+}
+func queueNullTime(t *time.Time) sql.NullTime {
+	if t == nil {
+		return sql.NullTime{}
+	}
+	return sql.NullTime{Time: *t, Valid: true}
+}
+func queueTime(t sql.NullTime) *time.Time {
+	if !t.Valid {
+		return nil
+	}
+	return &t.Time
+}
+func workQueueFromGen(r gen.ProjectWorkQueue) domain.ProjectWorkQueue {
+	return domain.ProjectWorkQueue{ProjectID: domain.ProjectID(r.ProjectID), Running: r.Running, Generation: r.Generation, Revision: r.Revision, CompletionRule: r.CompletionRule, Error: r.Error, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+}
+func laneFromGen(r gen.WorkQueueLane) domain.WorkQueueLane {
+	return domain.WorkQueueLane{ID: r.ID, ProjectID: domain.ProjectID(r.ProjectID), Name: r.Name, Position: r.Position, CreatedAt: r.CreatedAt}
+}
+func itemFromGen(r gen.WorkQueueItem) (domain.WorkQueueItem, error) {
+	var settings domain.WorkQueueSettings
+	if err := json.Unmarshal([]byte(r.SettingsJson), &settings); err != nil {
+		return domain.WorkQueueItem{}, fmt.Errorf("decode queue item settings: %w", err)
+	}
+	return domain.WorkQueueItem{ID: r.ID, CreationHash: r.CreationHash, ProjectID: domain.ProjectID(r.ProjectID), LaneID: r.LaneID, Position: r.Position, Prompt: r.Prompt, Settings: settings, State: r.State, Phase: r.Phase, Outcome: r.Outcome, Error: r.Error, LeadSessionID: domain.SessionID(r.LeadSessionID), OrchestratorID: domain.SessionID(r.OrchestratorID), Attempt: r.Attempt, DispatchID: r.DispatchID, DispatchAccepted: r.DispatchAccepted, CancelRequested: r.CancelRequested, ResumeGeneration: r.ResumeGeneration, Revision: r.Revision, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, StartedAt: queueTime(r.StartedAt), CompletedAt: queueTime(r.CompletedAt)}, nil
+}
+func queueItemsFromGen(rows []gen.WorkQueueItem) ([]domain.WorkQueueItem, error) {
+	out := make([]domain.WorkQueueItem, 0, len(rows))
+	for _, r := range rows {
+		item, err := itemFromGen(r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}

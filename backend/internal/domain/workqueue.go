@@ -1,0 +1,127 @@
+package domain
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// ErrWorkQueueConflict fences stale edits and workflow transitions.
+var ErrWorkQueueConflict = errors.New("work queue changed; refresh and try again")
+
+// WorkQueueSettings snapshots the execution choices for one queued assignment.
+// It contains no project environment, credentials or mutable project reference.
+type WorkQueueSettings struct {
+	Lead       RoleOverride   `json:"lead"`
+	TaskAgents []AgentPreset  `json:"taskAgents"`
+	Reviewer   ReviewerConfig `json:"reviewer"`
+	AutoReview bool           `json:"autoReview"`
+	Mode       SessionMode    `json:"mode" enum:"chat,tui"`
+}
+
+// Validate bounds settings before any queue item can reserve a lane.
+func (s WorkQueueSettings) Validate() error {
+	if !s.Lead.Harness.IsKnown() {
+		return fmt.Errorf("choose a lead harness")
+	}
+	if s.Lead.AgentConfig.Model == "" && s.Lead.AgentConfig.Mode == "" {
+		return fmt.Errorf("choose a lead model")
+	}
+	if err := s.Lead.AgentConfig.Validate(); err != nil {
+		return fmt.Errorf("lead: %w", err)
+	}
+	if s.Lead.AgentConfig.Permissions == "" {
+		return fmt.Errorf("choose a lead approval setting")
+	}
+	if _, err := ParseSessionMode(string(s.Mode)); err != nil {
+		return err
+	}
+	if err := ValidateAgentPresets(s.TaskAgents); err != nil {
+		return err
+	}
+	if s.AutoReview && !s.Reviewer.Harness.IsKnown() {
+		return fmt.Errorf("choose a reviewer harness")
+	}
+	if err := s.Reviewer.AgentConfig.Validate(); err != nil {
+		return fmt.Errorf("reviewer: %w", err)
+	}
+	return nil
+}
+
+// ProjectWorkQueue contains durable queue intent, independently of agent status.
+type ProjectWorkQueue struct {
+	ProjectID      ProjectID `json:"projectId"`
+	Running        bool      `json:"running"`
+	Generation     int64     `json:"generation"`
+	Revision       int64     `json:"revision"`
+	CompletionRule string    `json:"completionRule" enum:"ready,merged,turn"`
+	Error          string    `json:"error,omitempty"`
+	CreatedAt      time.Time `json:"createdAt"`
+	UpdatedAt      time.Time `json:"updatedAt"`
+}
+
+// WorkQueueLane is one independently sequential stream in a project queue.
+type WorkQueueLane struct {
+	ID        string    `json:"id"`
+	ProjectID ProjectID `json:"projectId"`
+	Name      string    `json:"name"`
+	Position  int64     `json:"position"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// WorkQueueItem is an assignment's durable history, not a stored session status.
+type WorkQueueItem struct {
+	ID               string            `json:"id"`
+	CreationHash     string            `json:"-"`
+	ProjectID        ProjectID         `json:"projectId"`
+	LaneID           string            `json:"laneId"`
+	Position         int64             `json:"position"`
+	Prompt           string            `json:"prompt"`
+	Settings         WorkQueueSettings `json:"settings"`
+	State            string            `json:"state" enum:"pending,in_progress,completed"`
+	Phase            string            `json:"phase" enum:"pending,starting,running,stopping,paused,blocked,completed"`
+	Outcome          string            `json:"outcome,omitempty" enum:"completed,cancelled"`
+	Error            string            `json:"error,omitempty"`
+	LeadSessionID    SessionID         `json:"leadSessionId,omitempty"`
+	OrchestratorID   SessionID         `json:"orchestratorId,omitempty"`
+	Attempt          string            `json:"-"`
+	DispatchID       string            `json:"-"`
+	DispatchAccepted bool              `json:"-"`
+	CancelRequested  bool              `json:"cancelRequested"`
+	ResumeGeneration int64             `json:"-"`
+	Revision         int64             `json:"revision"`
+	CreatedAt        time.Time         `json:"createdAt"`
+	UpdatedAt        time.Time         `json:"updatedAt"`
+	StartedAt        *time.Time        `json:"startedAt,omitempty"`
+	CompletedAt      *time.Time        `json:"completedAt,omitempty"`
+}
+
+// WorkQueueView is the bounded project screen snapshot.
+type WorkQueueView struct {
+	Queue    ProjectWorkQueue  `json:"queue"`
+	Lanes    []WorkQueueLane   `json:"lanes"`
+	Items    []WorkQueueItem   `json:"items"`
+	Defaults WorkQueueSettings `json:"defaults"`
+	HasMore  bool              `json:"hasMore"`
+}
+
+// ValidateWorkQueuePrompt rejects empty or unbounded briefs without rewriting them.
+func ValidateWorkQueuePrompt(prompt string) error {
+	if strings.TrimSpace(prompt) == "" || len(prompt) > 102400 || strings.ContainsRune(prompt, '\x00') {
+		return fmt.Errorf("enter a prompt of at most 100 KiB")
+	}
+	return nil
+}
+
+// ValidateWorkQueueLaneName keeps names readable in navigation and menus.
+func ValidateWorkQueueLaneName(name string) error {
+	if name == "" || name != strings.TrimSpace(name) || len([]rune(name)) > 60 || strings.ContainsFunc(name, unicode.IsControl) {
+		return fmt.Errorf("use a lane name of 1–60 characters")
+	}
+	return nil
+}
+
+// WorkQueueLeadRequestID gives retries one immutable lead creation identity.
+func WorkQueueLeadRequestID(id string) string { return "queue-lead-" + id }
