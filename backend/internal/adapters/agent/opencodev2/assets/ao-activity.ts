@@ -62,7 +62,10 @@ async function persistModelRequest(input) {
       }
     } catch { /* first request or invalid old observation */ }
     if (!Array.isArray(requests)) requests = []
-    requests.push({ id: randomUUID(), at: new Date().toISOString(), kind: input.kind ?? "primary", model: input.model, body, ...(redacted.length ? { redactedFields: redacted } : {}) })
+    // The body already contains its public model identifier. Hook model objects
+    // are opaque SDK metadata and must not become part of the capture journal.
+    for (const previous of requests) delete previous.model
+    requests.push({ id: randomUUID(), at: new Date().toISOString(), kind: input.kind ?? "primary", body, ...(redacted.length ? { redactedFields: redacted } : {}) })
     const encode = () => JSON.stringify({ version: 1, ownerSessionId: owner, nativeId: native, truncated, requests })
     const sizes = requests.map(item => Buffer.byteLength(JSON.stringify(item)))
     let bytes = sizes.reduce((sum, size) => sum + size + 1, 512)
