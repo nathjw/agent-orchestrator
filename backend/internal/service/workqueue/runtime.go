@@ -111,7 +111,7 @@ func (r SessionRuntime) Capture(ctx context.Context, i domain.WorkQueueItem, gen
 		return err
 	}
 	if !found || snapshot.Generation != generation {
-		snapshot = domain.WorkQueuePause{Generation: generation}
+		snapshot = domain.WorkQueuePause{Generation: generation, CapturedAt: time.Now().UTC()}
 		rows, err := r.Store.ListSessions(ctx, i.ProjectID)
 		if err != nil {
 			return err
@@ -204,6 +204,7 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 	for _, id := range snapshot.Agents {
 		resume[id] = true
 	}
+	resumed := map[domain.SessionID]bool{}
 	for _, rec := range rows {
 		if !resume[rec.ID] || rec.IsTerminated || rec.TaskAgentArchived || rec.TaskAgentLocked {
 			continue
@@ -219,12 +220,13 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 			if _, err = r.Sessions.ResumeAgent(ctx, rec.ID); err != nil {
 				return err
 			}
+			resumed[rec.ID] = true
 		}
 	}
 
 	tracked := map[domain.SessionID]bool{}
 	for _, w := range requests {
-		if w.Phase == "running" {
+		if w.Phase == "running" || w.Outcome == "completed" && w.CompletedAt != nil && !w.CompletedAt.Before(snapshot.CapturedAt) {
 			tracked[w.TargetSessionID] = true
 		}
 		if _, err = r.Coordination.ContinueQueueWork(ctx, i.ID, generation, w); err != nil {
@@ -247,6 +249,9 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 			}
 		}
 		if rec == nil || rec.IsTerminated || rec.TaskAgentArchived || rec.TaskAgentLocked {
+			continue
+		}
+		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI && !resumed[id] {
 			continue
 		}
 		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat && !interrupted[id] {

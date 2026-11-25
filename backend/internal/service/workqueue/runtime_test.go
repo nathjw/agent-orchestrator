@@ -3,8 +3,12 @@ package workqueue
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 type readySessions struct {
@@ -72,6 +76,80 @@ func TestReadyRequiresTaskPRReviewAndSettledOwnedWork(t *testing.T) {
 			got, err := runtime.Ready(t.Context(), domain.WorkQueueItem{ID: "item", ProjectID: "p", LeadSessionID: "lead"})
 			if err != nil || got != tc.want {
 				t.Fatal(got, err)
+			}
+		})
+	}
+}
+
+type resumeSessions struct {
+	queueSessions
+	resumed int
+}
+
+func (s *resumeSessions) SpawnOrchestrator(context.Context, domain.ProjectID, bool, domain.SessionMode, domain.PermissionMode) (domain.Session, error) {
+	return domain.Session{SessionRecord: domain.SessionRecord{ID: "orchestrator"}, StatusReadiness: "ready"}, nil
+}
+func (s *resumeSessions) Get(_ context.Context, id domain.SessionID) (domain.Session, error) {
+	return domain.Session{SessionRecord: domain.SessionRecord{ID: id}, StatusReadiness: "ready"}, nil
+}
+func (s *resumeSessions) ResumeAgent(_ context.Context, id domain.SessionID) (sessionsvc.ResumeAgentOutcome, error) {
+	s.resumed++
+	return sessionsvc.ResumeAgentOutcome{Session: domain.Session{SessionRecord: domain.SessionRecord{ID: id}}}, nil
+}
+
+type resumeStore struct {
+	runtimeStore
+	snapshot domain.WorkQueuePause
+	rows     []domain.SessionRecord
+	requests []domain.CoordinationWork
+	cleared  bool
+}
+
+func (s *resumeStore) GetWorkQueuePause(context.Context, string) (domain.WorkQueuePause, bool, error) {
+	return s.snapshot, true, nil
+}
+func (s *resumeStore) ListSessions(context.Context, domain.ProjectID) ([]domain.SessionRecord, error) {
+	return s.rows, nil
+}
+func (s *resumeStore) ListWorkQueueOwnedRequests(context.Context, string) ([]domain.CoordinationWork, error) {
+	return s.requests, nil
+}
+func (s *resumeStore) ListInterruptedSessions(context.Context, []domain.SessionID) (map[domain.SessionID]bool, error) {
+	return map[domain.SessionID]bool{}, nil
+}
+func (s *resumeStore) GetCoordinationWork(context.Context, string) (domain.CoordinationWork, bool, error) {
+	return domain.CoordinationWork{}, false, nil
+}
+func (s *resumeStore) ClearWorkQueuePause(context.Context, string) error {
+	s.cleared = true
+	return nil
+}
+func TestResumeDoesNotReplayLiveOrCompletedTerminalWork(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		exited, completedAfter bool
+		wantInputs             int
+	}{{"adopt a live native turn", false, false, 0}, {"completed while daemon detached", true, true, 0}, {"explicit stop interrupted untracked native work", true, false, 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := sqlitetest.MustOpen(t)
+			sessions := &resumeSessions{}
+			now := time.Now().UTC()
+			activity := domain.ActivityActive
+			if tc.exited {
+				activity = domain.ActivityExited
+			}
+			store := &resumeStore{snapshot: domain.WorkQueuePause{CapturedAt: now, Agents: []domain.SessionID{"lead"}, Active: []domain.SessionID{"lead"}}, rows: []domain.SessionRecord{{ID: "lead", Mode: domain.SessionModeTUI, Activity: domain.Activity{State: activity}}}}
+			if tc.completedAfter {
+				done := now.Add(time.Second)
+				store.requests = []domain.CoordinationWork{{ID: "completed", TargetSessionID: "lead", Phase: "finished", Outcome: "completed", CompletedAt: &done}}
+			}
+			runtime := SessionRuntime{Sessions: sessions, Store: store, Coordination: coordination.New(coordination.Deps{Store: st})}
+			if err := runtime.Resume(t.Context(), domain.WorkQueueItem{ID: "item", ProjectID: "p", LeadSessionID: "lead"}, 2); err != nil {
+				t.Fatal(err)
+			}
+			requests, err := st.ListOutstandingCoordinationWork(t.Context(), 100)
+			if err != nil || len(requests) != tc.wantInputs || !store.cleared {
+				t.Fatal("native work was replayed or its continuation lost", len(requests), err, store.cleared)
 			}
 		})
 	}

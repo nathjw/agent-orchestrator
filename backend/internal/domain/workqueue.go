@@ -153,6 +153,7 @@ func WorkQueueLeadRequestID(id string) string { return "queue-lead-" + id }
 // WorkQueuePause retains which controllers the queue actually stopped.
 // Starting must never resurrect tabs the user had already stopped or locked.
 type WorkQueuePause struct {
+	CapturedAt time.Time   `json:"capturedAt"`
 	Generation int64       `json:"generation"`
 	Agents     []SessionID `json:"agents"`
 	Active     []SessionID `json:"active"`
