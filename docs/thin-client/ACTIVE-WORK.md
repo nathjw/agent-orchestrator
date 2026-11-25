@@ -3,7 +3,7 @@
 Owner goal 2026-11-25. Plan: [INSPECTION-AND-CONTROL.md](INSPECTION-AND-CONTROL.md).
 Required cost support is Claude Code; other providers' cost is optional.
 
-- [ ] Markdown heading scale, standalone change viewing and task-agent links.
+- [x] Markdown heading scale, standalone change viewing and task-agent links.
 - [ ] Remote Browser panel and its explicit security boundary.
 - [ ] Individual/task/project/host stop controls with retained history.
 - [ ] Durable OpenCode questions and answers.

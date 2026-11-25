@@ -47,6 +47,23 @@ private session/store suites and applicable HTTP cases pass. The full upstream
 HTTP suites under `ao_local` still expect excluded Cloud/mobile/telemetry/browser
 capabilities and fail those unrelated expectations; preserve them for upstream.
 
+## OpenCode questions
+
+The existing ACP form protocol and durable answer flow support ordinary
+OpenCode questions. OpenCode 2.1.4 can refuse a question before sending it to
+AO: its credential-word filter also rejects benign choices containing words
+such as "token". The resulting "question couldn't be shown" message describes
+that upstream refusal, not a missing desktop question UI. See the
+[upstream diagnosis](https://github.com/anomalyco/opencode/issues/61283).
+ACP-only guidance says to retry once with neutral wording, never request
+credentials, and use an ordinary reply if the tool still refuses.
+
+AO now recognizes OpenCode's `q0` / `q0_custom` choice pairs without changing
+their wire identifiers. Required questions accept a nonblank Other answer;
+multi-question forms use the existing paged UI and answer history. Unrelated
+schema properties are not marked as alternate answers. Full affected ACP,
+OpenCode adapter suites, question UI tests and frontend typecheck pass.
+
 ## Context inspector
 
 Click the existing context indicator to open a wide main-area inspector. Show a

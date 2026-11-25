@@ -21,6 +21,30 @@ function activity(detail: ConversationActivity["detail"]): ConversationActivity 
 	};
 }
 
+it("presents OpenCode numbered questions one at a time and submits a required Other answer", async () => {
+	const user = userEvent.setup();
+	const onResolve = vi.fn();
+	const marker = (questionId: string) => ({ _askUserQuestionCustomAnswer: { questionId, isCustomAnswer: true } });
+	render(<ElicitationDock activity={activity({ inputMode: "form", message: "Questions", schema: {
+		type: "object", required: ["q0", "q1"], properties: {
+			q0: { type: "string", title: "Language", description: "Which language?", oneOf: [{ const: "Go", title: "Go" }] },
+			q0_custom: { type: "string", title: "Language (other)", _meta: marker("q0") },
+			q1: { type: "string", title: "Platform", description: "Which platform?", oneOf: [{ const: "Linux", title: "Linux" }] },
+			q1_custom: { type: "string", title: "Platform (other)", _meta: marker("q1") },
+		},
+	} })} onResolve={onResolve} />);
+	expect(screen.getByText("Which language?")).toBeInTheDocument();
+	expect(screen.queryByText("Which platform?")).not.toBeInTheDocument();
+	await user.click(screen.getByRole("button", { name: "Next" }));
+	expect(screen.getByText("Choose an answer.")).toBeInTheDocument();
+	await user.type(screen.getByLabelText("Language (other)"), "Rust");
+	await user.click(screen.getByRole("button", { name: "Next" }));
+	expect(screen.getByText("Which platform?")).toBeInTheDocument();
+	await user.click(screen.getByRole("radio", { name: /Linux/ }));
+	await user.click(screen.getByRole("button", { name: "Continue" }));
+	expect(onResolve).toHaveBeenCalledWith("request-1", "accept", { q0_custom: "Rust", q1: "Linux" });
+});
+
 /** The marker claude-agent-acp puts on the Other field it adds after each question. */
 function otherAnswerFor(questionId: string) {
 	return { _askUserQuestionCustomAnswer: { questionId, isCustomAnswer: true } };

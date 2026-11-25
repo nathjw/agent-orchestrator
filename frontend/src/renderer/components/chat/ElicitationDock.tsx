@@ -794,7 +794,7 @@ function claudeQuestionGroups(properties: PropertyEntry[]): PropertyEntry[][] | 
 
 	const groups = new Map<number, { question?: PropertyEntry; custom?: PropertyEntry }>();
 	for (const entry of properties) {
-		const match = /^question_(\d+)(_custom)?$/.exec(entry[0]);
+		const match = /^(?:question_|q)(\d+)(_custom)?$/.exec(entry[0]);
 		if (!match) return undefined;
 		const index = Number(match[1]);
 		const group = groups.get(index) ?? {};

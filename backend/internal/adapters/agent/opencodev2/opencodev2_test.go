@@ -251,7 +251,7 @@ func TestPrepareACPConfigContentPreservesUserConfigAndConstrainsTheBuiltInAgent(
 				t.Fatalf("user/v2 config = %#v", config)
 			}
 			build := config.Agents["build"]
-			if build.Mode != "primary" || build.System != "AO standing rules" || build.Description != "preserve me" {
+			if build.Mode != "primary" || !strings.HasPrefix(build.System, "AO standing rules\n\n") || !strings.Contains(build.System, "retry once") || !strings.Contains(build.System, "Never request credential values") || build.Description != "preserve me" {
 				t.Fatalf("build agent = %#v", build)
 			}
 			var raw struct {

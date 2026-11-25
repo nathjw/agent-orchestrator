@@ -261,7 +261,7 @@ func PrepareACPConfigContent(existing, systemPrompt string, _ ports.PermissionMo
 	// merge, so writing it would clear file-defined build-agent rules.
 	agent["mode"] = "primary"
 	if systemPrompt != "" {
-		agent["system"] = systemPrompt
+		agent["system"] = systemPrompt + "\n\n" + acpQuestionGuidance
 	}
 	raw, err := json.Marshal(agent)
 	if err != nil {
@@ -282,6 +282,8 @@ func PrepareACPConfigContent(existing, systemPrompt string, _ ports.PermissionMo
 	}
 	return string(data), nil
 }
+
+const acpQuestionGuidance = "Use the question tool for user choices. If OpenCode says a question couldn't be shown, retry once with neutral question/choice wording: its ACP filter blocks password/secret/token/API-key/credential words. Never request credential values. If retrying fails, ask in your reply."
 
 func aoAgentName(sessionID string) string {
 	name := strings.Map(func(r rune) rune {

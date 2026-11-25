@@ -4,6 +4,20 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Recorded standalone file changes
+
+- Implemented in `6ee278e222`. Completed session-attributed edits outside the
+  scratch workspace resolve to bounded read-only recorded snapshots. No live
+  arbitrary host file access is added. Preserve exact session/path attribution,
+  revision fences, size limits and the UI's no-watch/no-preview/no-edit boundary.
+- Merge seams: workspace resolution/file/revision services, one generated SQL
+  lookup and the optional `recordedChange` file source. The generated API adds
+  only a resolution kind. No migration or filesystem-root expansion is needed.
+- Full ordinary session/store/HTTP suites, private session/store and applicable
+  HTTP cases, 596 affected frontend tests, typecheck and pinned new-code lint
+  passed. Full upstream private HTTP expectations for excluded capabilities
+  remain an explicit validation gap; see INSPECTION-AND-CONTROL.md.
+
 ## Artifact links and Markdown headings
 
 - Implemented in `2721c5db20`. Artifact Markdown retains 14px body text with a
