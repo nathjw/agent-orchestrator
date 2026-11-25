@@ -537,6 +537,50 @@ const artifactFocus = process.env.AO_THIN_SMOKE_ARTIFACTS_ONLY === "1";
 const progressFocus = process.env.AO_THIN_SMOKE_PROGRESS_ONLY === "1";
 const harnessMenuFocus = process.env.AO_THIN_SMOKE_HARNESS_MENU_ONLY === "1";
 const inspectionFocus = process.env.AO_THIN_SMOKE_INSPECTION_ONLY === "1";
+async function verifyCollapsedNavigation(page, app, initialWidth) {
+	await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
+	const collapsed = page.getByRole("complementary", { name: "Collapsed navigation", exact: true });
+	await expect(collapsed).toBeVisible();
+	const railBox = await collapsed.boundingBox();
+	assert.ok(railBox && railBox.width === 48);
+	await expect.poll(() => page.getByRole("main").evaluate((element) => element.getBoundingClientRect().left)).toBe(56);
+	const controls = await Promise.all(["Expand sidebar", "Go back", "Go forward"].map((name) => collapsed.getByRole("button", { name, exact: true }).boundingBox()));
+	assert.ok(controls.every((box) => box && box.x >= railBox.x && box.x + box.width <= railBox.x + railBox.width));
+	assert.ok(controls[0].y + controls[0].height <= controls[1].y && controls[1].y + controls[1].height <= controls[2].y);
+	const beforeBack = page.url();
+	await collapsed.getByRole("button", { name: "Go back", exact: true }).click();
+	await expect(page).not.toHaveURL(beforeBack);
+	await expect(collapsed.getByRole("button", { name: "Go forward", exact: true })).toBeEnabled();
+	await collapsed.getByRole("button", { name: "Go forward", exact: true }).click();
+	await expect(page).toHaveURL(beforeBack);
+	await page.screenshot({ path: join(evidence, "collapsed-navigation.png") });
+	// Expansion must start at the reserved rail width, without first removing a
+	// separate 48px column and then growing a second layout placeholder from zero.
+	await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].focus());
+	await page.evaluate((expectedWidth) => {
+		window.__thinExpansion = { samples: [], done: false };
+		// Arm on the actual gesture: Playwright's actionability checks may take
+		// longer than the animation window before dispatching the click.
+		document.querySelector('[data-thin-collapsed-sidebar] [aria-label="Expand sidebar"]').addEventListener("click", () => {
+			const started = performance.now();
+			const measure = () => {
+				const left = document.querySelector("main").getBoundingClientRect().left;
+				window.__thinExpansion.samples.push(left);
+				const elapsed = performance.now() - started;
+				if (elapsed < 5000 && (elapsed < 700 || Math.abs(left - expectedWidth) >= 1)) setTimeout(measure, 16);
+				else window.__thinExpansion.done = true;
+			};
+			measure();
+		}, { once: true, capture: true });
+	}, initialWidth);
+	await collapsed.getByRole("button", { name: "Expand sidebar", exact: true }).click();
+	await expect(collapsed).toHaveCount(0);
+	await expect.poll(() => page.evaluate(() => window.__thinExpansion.done), { timeout: 10000 }).toBe(true);
+	const expansion = await page.evaluate(() => window.__thinExpansion.samples);
+	assert.ok(expansion.length >= 2, `Expansion was not sampled: ${expansion}`);
+	assert.ok(Math.min(...expansion) >= 55, `Expansion moved backwards: ${expansion}`);
+	assert.ok(Math.abs(expansion.at(-1) - initialWidth) < 1);
+}
 async function runSmoke() {
 try {
 	const env = { ...process.env, AO_DATA_DIR: state, ELECTRON_ENABLE_LOGGING: "1" };
@@ -556,6 +600,9 @@ try {
 	const page = await app.firstWindow();
 	const sandbox = await app.evaluate(({ BrowserWindow }) => {
 		const contents = BrowserWindow.getAllWindows()[0].webContents;
+		// The fixture can be covered while the owner uses their desktop. Keep
+		// animation sampling active; this changes only the disposable test window.
+		contents.setBackgroundThrottling(false);
 		return {
 			argv: process.argv,
 			rendererPid: contents.getOSProcessId(),
@@ -662,6 +709,11 @@ try {
 	await expect(progressNotice).toContainText("Recorded without waking the agent");
 	await expect(progressNotice.getByRole("button")).toHaveCount(0);
 	await page.screenshot({path:join(evidence,"passive-agent-progress.png")});
+ if (process.env.AO_THIN_SMOKE_NAVIGATION_ONLY === "1") {
+  const width=await page.locator('[data-slot="sidebar-container"]').evaluate(element=>element.getBoundingClientRect().width);
+  await verifyCollapsedNavigation(page,app,width);
+  assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"collapsed navigation",ok:true,osSandbox:sandbox.enabled,evidence,errors}));return;
+ }
  if (inspectionFocus) {
   await page.getByRole("button",{name:"Inspect context",exact:true}).click();
   const inspector=page.getByRole("region",{name:"Session inspection"});
@@ -1020,45 +1072,7 @@ try {
 		page.getByRole("complementary").getByRole("button", { name: "Smoke terminal", exact: true }),
 	).toHaveCount(0);
 	await search.press("Escape");
-	await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
-	const collapsed = page.getByRole("complementary", { name: "Collapsed navigation", exact: true });
-	await expect(collapsed).toBeVisible();
-	const railBox = await collapsed.boundingBox();
-	assert.ok(railBox && railBox.width === 48);
-	await expect.poll(() => page.getByRole("main").evaluate((element) => element.getBoundingClientRect().left)).toBe(56);
-	const controls = await Promise.all(["Expand sidebar", "Go back", "Go forward"].map((name) => collapsed.getByRole("button", { name, exact: true }).boundingBox()));
-	assert.ok(controls.every((box) => box && box.x >= railBox.x && box.x + box.width <= railBox.x + railBox.width));
-	assert.ok(controls[0].y + controls[0].height <= controls[1].y && controls[1].y + controls[1].height <= controls[2].y);
-	const beforeBack = page.url();
-	await collapsed.getByRole("button", { name: "Go back", exact: true }).click();
-	await expect(page).not.toHaveURL(beforeBack);
-	await expect(collapsed.getByRole("button", { name: "Go forward", exact: true })).toBeEnabled();
-	await collapsed.getByRole("button", { name: "Go forward", exact: true }).click();
-	await expect(page).toHaveURL(beforeBack);
-	await page.screenshot({ path: join(evidence, "collapsed-navigation.png") });
-	// Expansion must start at the reserved rail width, without first removing a
-	// separate 48px column and then growing a second layout placeholder from zero.
-	await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].focus());
-	await page.evaluate(() => {
-		window.__thinExpansion = { samples: [], done: false };
-		// Arm on the actual gesture: Playwright's actionability checks may take
-		// longer than the animation window before dispatching the click.
-		document.querySelector('[aria-label="Expand sidebar"]').addEventListener("pointerdown", () => {
-			const started = performance.now();
-			const measure = () => {
-				window.__thinExpansion.samples.push(document.querySelector("main").getBoundingClientRect().left);
-				if (performance.now() - started < 700) requestAnimationFrame(measure);
-				else window.__thinExpansion.done = true;
-			};
-			measure();
-		}, { once: true });
-	});
-	await collapsed.getByRole("button", { name: "Expand sidebar", exact: true }).click();
-	await expect(collapsed).toHaveCount(0);
-	await expect.poll(() => page.evaluate(() => window.__thinExpansion.done)).toBe(true);
-	const expansion = await page.evaluate(() => window.__thinExpansion.samples);
-	assert.ok(expansion.length > 3 && Math.min(...expansion) >= 55, `Expansion moved backwards: ${expansion}`);
-	assert.ok(Math.abs(expansion.at(-1) - initialWidth) < 1);
+	await verifyCollapsedNavigation(page, app, initialWidth);
 	await page.getByRole("complementary").getByRole("button", { name: "Smoke agent", exact: true }).click();
 	await expect(
 		page.getByRole("complementary").getByRole("button", { name: "Smoke agent", exact: true }),
