@@ -181,6 +181,27 @@ def verify_checksum(artifact):
         return expected[0] == hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def check_docker(executable):
+    if not shutil.which(executable):
+        raise ValueError("Docker is required. Install/start Docker Desktop (Linux containers) or Docker Engine with Buildx, then rerun this command.")
+    problems = []
+    try:
+        run([executable, "buildx", "version"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    except subprocess.CalledProcessError:
+        problems.append("Docker Buildx is unavailable. Install the Buildx plugin for your Docker installation (Ubuntu docker.io: sudo apt install docker-buildx).")
+    try:
+        engine = run([executable, "info", "--format", "{{.OSType}}"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if engine.stdout.strip() != "linux":
+            problems.append("The Docker engine must run Linux containers.")
+    except subprocess.CalledProcessError as error:
+        if "permission denied" in (error.stderr or "").lower():
+            problems.append("Your user cannot access the Docker engine. Configure Docker socket access, then log out and back in. Check that docker info works in this terminal.")
+        else:
+            problems.append("The Docker engine is unavailable. Start Docker Engine/Desktop and check the selected Docker context; docker info must work in this terminal.")
+    if problems:
+        raise ValueError("Cannot build the daemon bundle:\n- " + "\n- ".join(problems) + "\nNo bundle was deployed. An existing bundle can be installed with --bundle /path/to/bundle.tar.gz.")
+
+
 def build_container(args, cache):
     if args.ref.startswith("origin/"):
         git("fetch", "origin", args.ref.removeprefix("origin/"))
@@ -191,11 +212,7 @@ def build_container(args, cache):
     if not args.rebuild and verify_checksum(artifact):
         print("Using cached complete Docker bundle " + commit, file=sys.stderr)
         return artifact
-    if not shutil.which(args.docker):
-        raise ValueError("Docker is required. Install/start Docker Desktop (Linux containers) or Docker Engine with Buildx, then rerun this command.")
-    run([args.docker, "buildx", "version"], stdout=sys.stderr)
-    if output([args.docker, "info", "--format", "{{.OSType}}"]) != "linux":
-        raise ValueError("The Docker engine must run Linux containers")
+    check_docker(args.docker)
     # A narrow committed snapshot excludes .git, credentials, untracked files,
     # node_modules and locally built runtimes on every host OS.
     with tempfile.TemporaryDirectory(prefix="ao-docker-build-", dir=cache) as temporary:

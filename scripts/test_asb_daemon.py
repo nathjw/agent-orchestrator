@@ -86,6 +86,29 @@ class PackagingTests(unittest.TestCase):
 
 
 class BuildTests(unittest.TestCase):
+    def test_preflight_reports_missing_buildx_and_engine_permissions_together(self):
+        def failed(command, **_kwargs):
+            raise subprocess.CalledProcessError(1, command, stderr="permission denied: private daemon diagnostic" if command[1] == "info" else "unknown command")
+        with patch.object(builder.shutil, "which", return_value="docker"), patch.object(builder, "run", side_effect=failed):
+            with self.assertRaises(ValueError) as error:
+                builder.check_docker("docker")
+        message = str(error.exception)
+        self.assertIn("Docker Buildx is unavailable", message)
+        self.assertIn("Your user cannot access", message)
+        self.assertIn("No bundle was deployed", message)
+        self.assertNotIn("private daemon diagnostic", message)
+
+    def test_preflight_distinguishes_stopped_engine_and_non_linux_containers(self):
+        for failure in ("stopped", "windows"):
+            with self.subTest(failure=failure):
+                def result(command, **_kwargs):
+                    if command[1] == "info" and failure == "stopped":
+                        raise subprocess.CalledProcessError(1, command, stderr="cannot connect")
+                    return subprocess.CompletedProcess(command, 0, "windows" if command[1] == "info" else "version")
+                with patch.object(builder.shutil, "which", return_value="docker"), patch.object(builder, "run", side_effect=result):
+                    with self.assertRaisesRegex(ValueError, "engine is unavailable" if failure == "stopped" else "Linux containers"):
+                        builder.check_docker("docker")
+
     def test_docker_build_uses_committed_snapshot_without_asb_and_reuses_checked_cache(self):
         with tempfile.TemporaryDirectory(prefix="ao test,") as temp:
             stage = Path(temp)

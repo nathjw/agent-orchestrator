@@ -52,6 +52,13 @@ data. Preserve the running production daemon during build verification.
 Install Git, Python 3.11+, and Docker Desktop with Linux containers (or Engine
 with Buildx). Deployment also needs the configured, updated ASB CLI.
 
+With Ubuntu's `docker.io` package, install `docker-buildx` as well. The invoking
+user must be able to run both `docker buildx version` and `docker info`. If an
+administrator adds the user to the `docker` group, log out and back in before
+retrying. The script reports Buildx and engine-access failures together and
+does not change host packages, groups or permissions. `--bundle` avoids Docker
+entirely when installing an already built archive.
+
 ```bash
 ./deploy-asb-daemon.sh agent-sandbox   # Fetch private main, build everything, install
 ./build-asb-daemon.sh                 # Build only; no sandbox/ASB CLI needed
