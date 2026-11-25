@@ -2127,3 +2127,127 @@ Fix `0b20884446`; native regression `76638489f6`.
 - This is Linux x64 native coverage. Windows/macOS and the unrelated complete
   desktop smoke were not rerun; their earlier recorded gaps remain. No backend
   or protocol changed, so no daemon bundle/deployment was needed.
+
+## Remote inspection and controls (2026-11-25)
+
+Plan/merge map: INSPECTION-AND-CONTROL.md. Implementation: `2721c5db20`
+(artifact links/headings), `6ee278e222` (recorded standalone edits), `4f3659c616`
+(OpenCode questions), `934b26c148` (scoped stops), `9b2c5d8df0` (remote browser),
+`bca6bddae9` (inspection foundation), `2b68fa5a41` (views/aggregation),
+`7dee0d1d78` (long browser paths), `1ac3517eae` (context sources/timeline fit).
+
+- Complete affected ordinary Go suites pass: session insights, native inspection,
+  Claude Code, OpenCode 2, dsh, session manager, SQLite migrations/store, all HTTP
+  packages/spec parity and daemon. The final cost aggregation correction passes
+  the complete store/service suites. Focused inspection race checks pass. Pinned
+  golangci-lint v2.14.0 reports zero issues. Foundation runtime tests: 53 passed.
+  Evidence: `/tmp/ao-insights-complete-go-v5.log`,
+  `/tmp/ao-insights-deploy-cost-final.log`, `/tmp/ao-insights-final-race.log`,
+  `/tmp/ao-insights-deploy-lint.log`.
+- Frontend typecheck passes. All 364 tests across 35 affected UI suites passed
+  before the final polish; the entire thin suite passes again afterwards
+  (29 files, 143 tests). Root installer completes its locked installs, tests,
+  typecheck, package and capability audit. Final standalone audit reports zero
+  dependency vulnerabilities. Evidence: `/tmp/ao-insights-ui-v7.log`,
+  `/tmp/ao-insights-source-groups-tests.log`,
+  `/tmp/ao-insights-source-groups-typecheck.log`,
+  `/tmp/ao-insights-root-install-final.log`,
+  `/tmp/ao-insights-root-package-final-v2.log`.
+- The native Electron lab at `/var/tmp/ao-inspection-lab-20261125` used its own
+  real npm installs and disposable AO profile. The sandboxed inspection scope
+  passes context totals, system text, complete tool input schemas, source filters,
+  search, expanded native child hierarchy, command output, default fit/4x zoom,
+  main-area containment, Escape and timeline reopening, without submitting a
+  model prompt. Board badges show aggregated tokens/Claude USD and explicitly
+  include archived tabs/reviewers. Evidence:
+  `/tmp/ao-insights-native-board-and-inspection-v2.log`,
+  `/tmp/ao-thin-smoke-evidence-AgYUf2`. Screenshots were visually reviewed.
+- Root and isolated-lab app.asar match SHA-256
+  `6a7ea49f92cd3d6668e989d8bb7132a5b996e2d1add82cf392337c392ee1db7a`.
+  Capability audit: 649 entries, 88,133 main-process bytes, no excluded runtime
+  or SDK modules. No invoking-worktree Electron launch or real desktop profile
+  was used. Restart the installed checkout's app to load these UI changes.
+
+### Real ASB experiments
+
+All experiments used a separate daemon/data directory beneath
+`/data/.config/harness/orchestrator/inspection-eval-20261125/insights-live`,
+primary loopback port 3141. No production model request/test session was created.
+
+- Claude's first request returned cost in about two seconds, before completing
+  at 15.803 seconds; live allocation exposed nine categories. Its saved request
+  reconstructed all retained references. A real native Agent child contributes
+  two spans under its exact scoped ACP parent; the same recorded request was
+  reused after restart to check the join without another model call.
+- Explicit Claude stop/resume restores cumulative USD: 0.1974276 became
+  0.2018294 after another tiny request. Summing SDK-query maxima would overcount.
+  SQL retains one maximum per native conversation; source query IDs remain
+  provenance, not evidence of a new bill. No intermediate/tool-specific cost
+  is invented.
+- Real OpenCode 2 delivers and persists a question/answer, and both OpenCode 2
+  and dsh return native context text/timeline events with actual 2026 timestamps.
+  Task stop interrupts a lead and dsh child running real shell sleeps. Individual,
+  project and scratch-host stops retain histories/workspaces and do not auto-resume;
+  an archived child remains in the task usage aggregate. Logs:
+  `/tmp/ao-insights-local-native-resumed.log`,
+  `/tmp/ao-insights-stops-native-resumed.log`,
+  `/tmp/ao-insights-native-cost-resume.log`.
+- Real remote Chrome streams pixels and receives clicks, typing and Backspace
+  from the Electron Browser panel. The authenticated fixture host/proxy relays
+  its browser socket over SSH to the real scratch ASB daemon; the page itself
+  is served only on ASB loopback. No model prompt/external website is involved.
+  Evidence: `/tmp/ao-insights-real-browser-desktop-fixed-v2.log`,
+  `/tmp/ao-thin-smoke-evidence-vvPtTc/remote-asb-browser.png`.
+- That combined test found Chrome's SingletonSocket exceeded Linux's Unix socket
+  path limit under a normal AO-owned profile. `7dee0d1d78` sets the browser's
+  working directory to its private profile tmp directory and TMPDIR to `.`.
+  Every file remains under AO state, with the normal Chrome sandbox and pipe-only
+  CDP. The native regression deliberately uses a profile longer than 108 bytes
+  and passes real pixels, pointer, text and Backspace:
+  `/tmp/ao-insights-browser-native-long.log`. Origin/command/ownership tests pass.
+
+### Coverage limits
+
+Claude exposes the latest recorded model request: system instructions, complete
+native tool definitions (including schemas), retained messages and tool results.
+Instructions/memory injected into those messages remain visible as their actual
+text. OpenCode 2 and dsh currently expose versioned conversation histories, not
+complete system/tool/compaction payloads; the UI labels that partial coverage.
+The inspector does not claim that visible chat is the full request. Encoded
+attachments and thinking contents are explicitly omitted; reads have size caps.
+Historical per-model-call payload selection is not implemented by this view.
+
+The complete unfiltered upstream `ao_local` HTTP suite still expects intentionally
+excluded Cloud/mobile/browser-automation/telemetry capabilities; those tests are
+preserved, not claimed passed. This goal has Linux x64 native coverage, not native
+Windows/macOS runs or a complete unrelated upstream frontend/CI pass. The complete
+portable bundle build has a separate explicit private CI run; no release publish
+workflow is involved. Production source, hashes, backup and data checks are in
+DAEMON.md.
+
+The complete isolated native desktop smoke also passes after correcting its
+stale 15px heading expectation to the requested 20px scale. It covers native
+Terminal paste/fullscreen, Chat/Terminal launch/switch/fork, notifications,
+artifacts and history/actions, archive/restore, settings/defaults, thinking,
+widths, navigation and blocked local/render networking: `ok: true`,
+`osSandbox: true`, `errors: []`. Log:
+`/tmp/ao-insights-full-native-final-v2.log`; evidence:
+`/tmp/ao-thin-smoke-evidence-OB3Lp3`. Expected CSP refusals and the deliberate
+409 switching fixture are boundary assertions, not ignored failures.
+
+The six evaluation agents, scratch daemon and ASB loopback web fixture are
+stopped; retained histories/evidence remain separate from production. The test
+SSH forward on local 3151 is closed. Production's local 3012 forward is retained.
+Private bundle run
+[45621745842](https://github.com/nathjw/agent-orchestrator/actions/runs/45621745842)
+built exact source `1ac3517eaeb4f1e51329326a82d05c718fcbfece` and passed its
+complete-component scratch smoke. Actions were restored to disabled immediately
+after this explicit run. No release publishing or deployment job was invoked.
+
+Production rollout passes final source/runtime/executable, SQLite integrity,
+primary/secondary authentication and saved-data checks. All 94 baseline sessions,
+eight projects, 49 artifact hashes, three pairings, settings/project configs and
+native identities survive. Final log: `/tmp/ao-insights-production-verify-final.log`;
+source/bundle hashes and both backups are recorded in DAEMON.md. The owned
+Electron lab is removed after proving all five modified files were retained in
+the root checkout. The user's desktop data and unrelated worktrees were untouched.

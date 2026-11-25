@@ -1625,3 +1625,28 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   counters, all stop scopes, archive membership and retained history/workspaces.
   Native Electron visual review, final packaging and production deployment remain
   the active delivery steps; do not infer their completion from this entry.
+
+## Final inspection UI and remote browser path correction (2026-11-25)
+
+- `1ac3517eae` adds explicit System prompts / Tool definitions / Messages source
+  filters, neutral unused-context allocation, readable allocation labels and a
+  timeline that fits its pane at default zoom. The native fixture covers real
+  input schemas, search, native children, zoom and dismissal; the board also
+  verifies aggregated task tokens/Claude cost, including archived membership.
+- `7dee0d1d78` fixes Chrome's Unix socket length failure under long ASB AO paths.
+  Keep its private cwd and relative TMPDIR together: moving temp files outside AO
+  state or disabling the Chromium sandbox is not an acceptable merge resolution.
+  Native long-profile and full Electron-to-ASB pixel/control checks pass.
+- Context coverage is provider-owned: Claude's latest saved model request includes
+  system prompts and full tool schemas. OpenCode 2/dsh expose partial native
+  histories; do not imply unseen system/tool context was reconstructed. Thinking/
+  opaque attachments and historical per-model-call selection remain explicit
+  coverage limits. See VALIDATION.md for exact tests and native evidence.
+
+- Native follow-up `0b40678ed1` verifies task-board token/USD badges and updates
+  the stale artifact heading smoke expectation to the new 20px scale. The complete
+  Electron smoke passes, including actual native Terminal paste/fullscreen;
+  focused inspection and real remote-browser checks pass independently.
+- The final complete bundle is built by explicit private Actions run 45621745842
+  from `1ac3517eae`. Actions are restored to disabled; no release workflow or
+  publishing path is used. Production identities/data checks are in DAEMON.md.

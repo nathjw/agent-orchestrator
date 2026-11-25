@@ -1,19 +1,36 @@
-# Active goal: remote inspection and agent controls
+# Completed work: remote inspection and agent controls
 
 Owner goal 2026-11-25. Plan: [INSPECTION-AND-CONTROL.md](INSPECTION-AND-CONTROL.md).
 Required cost support is Claude Code; other providers' cost is optional.
 
 - [x] Markdown heading scale, standalone change viewing and task-agent links.
-- [x] Remote Browser panel, security boundary and native sandboxed ASB browser
-  validation (combined Electron review remains in the final validation step).
+- [x] Remote Browser panel, security boundary and real Electron-to-ASB browser
+  pixels/controls, including the long AO profile-path regression.
 - [x] Individual/task/project/host stop controls with retained history, including
   live task/host shutdown and stopped-session inspection checks on scratch ASB.
 - [x] Durable OpenCode questions and answers, including a real ASB form.
 - [x] Context breakdown with searchable recorded source text.
 - [x] Expandable session timeline, request/tool/native-subagent detail and usage.
-- [x] Board task token/cost totals including archived agents (combined native
-  UI/board validation remains in the final step).
-- [ ] Affected tests, native/ASB checks, documentation, builds, safe rollout and pushes.
+- [x] Board task token/cost totals including archived agents and native board checks.
+- [x] Affected tests, native/ASB checks, documentation, builds, safe rollout and pushes.
+
+
+Implementation and final polish: `2721c5db20`, `6ee278e222`, `4f3659c616`,
+`934b26c148`, `9b2c5d8df0`, `bca6bddae9`, `2b68fa5a41`, `7dee0d1d78`,
+`1ac3517eae`; native fixture follow-up `0b40678ed1`. Affected full backend
+suites, focused race checks, typecheck, the full thin suite, complete native
+Electron smoke, real ASB harness/control/browser experiments and the complete
+Docker bundle CI smoke pass. Root/lab desktop archives match and are audited.
+Final daemon `1ac3517eae` is deployed/verified with all 94 sessions, settings,
+artifacts and pairings preserved. Scratch agents/daemon/browser and owned lab
+are stopped/removed. Details and exact provider/platform coverage: VALIDATION.md,
+DAEMON.md and INSPECTION-AND-CONTROL.md.
+
+The owner's context clarification adds explicit System prompts and Tool
+definitions filters. Claude exposes its latest saved model request; OpenCode 2
+and dsh currently expose partial native histories. Hidden payloads, omitted
+thinking/attachments and lack of historical per-model-call selection remain
+explicit limitations rather than a claim that the chat transcript is complete.
 
 ---
 

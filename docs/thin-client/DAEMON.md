@@ -926,3 +926,58 @@ session-owned artifact links. [Diagnosis and isolated test](MESSAGING-EVAL.md).
 - Fresh launches receive the new standing instructions. Existing native
   processes keep loaded text; use a fresh orchestrator/session for a new check.
   No desktop rebuild is needed. Task strategy and permissions are unchanged.
+
+## Remote inspection and controls rollout (2026-11-25)
+
+Production `agent-sandbox` runs complete private bundle source
+`1ac3517eaeb4f1e51329326a82d05c718fcbfece`, profile `ao_local`, PID `74793`
+at verification. This includes the earlier inspection/control changes and the
+ASB Chrome long-profile socket fix. Later fixture/docs commits do not change
+its daemon/runtime source. Restart the rebuilt desktop with `./run-thin-client.sh`
+to load the inspector, source filters and timeline/board UI.
+
+- Bundle SHA-256:
+  `2b5ee02cb6d3094bc2ebff84779ad02ecc6555837b417ea3deb795c46e9ff7e6`.
+  The actual running executable matches bundled SHA-256:
+  `d5b0ae0c3c91a0a5cd640852e79ca8d937f62d2ccc62755107c9654345617a8e`.
+- The explicit private Docker build and complete-component smoke passed in
+  [run 45621745842](https://github.com/nathjw/agent-orchestrator/actions/runs/45621745842).
+  Artifact `15026226462` contains the full daemon, ACP runtime, Node, tmux and
+  pinned ASB browser installer payload. Actions are restored to disabled.
+  No release publication or deployment workflow was run.
+- ACP runtime signature:
+  `d166f236179284359462b0dbc7666465d269b607136023f6cd0450df7f0ff383`.
+  Runtime Node 22.23.5 / tmux 3.8; remote Chrome 158.0.8127.88 remains sandboxed,
+  root-installed, with pipe-only CDP and no debugging TCP port. `7dee0d1d78`
+  keeps Chrome's Unix socket paths short inside its private AO profile.
+- Schema compatibility:
+  `ao-sqlite-ada4d6aa00e066f5ee7369c29c22630562f03614`.
+  This goal adds migration `20261125102251464_conversation_usage_samples.sql`.
+  Reverting to a pre-inspection binary requires restoring the matching consistent
+  pre-migration database/state, not simply replacing the executable. That original
+  backup remains at
+  `/data/.config/harness/orchestrator/data/private-update-backups/inspection-20261125T124657Z`.
+- A fresh idle check/consistent final backup is retained at
+  `/data/.config/harness/orchestrator/data/private-update-backups/inspection-20261125T132408Z`.
+  All 94 then-existing sessions, eight projects, conversation/turn/message/activity/
+  reviewer IDs, exact app settings/project configs, native bindings, 49 artifact
+  file hashes, host identity and three paired device hashes are preserved.
+  SQLite integrity_check is `ok`; the usage-sample migration is present. Derived
+  search DB/WAL/SHM files may rebuild and are not canonical session state.
+- Primary API, task usage and authenticated secondary API pass. Unauthenticated
+  secondary project/session requests still return 401. The desktop's existing
+  local SSH forward on `127.0.0.1:3012` is healthy. No production model prompt or
+  test session was created. Existing native controllers retain their loaded
+  code/instructions until naturally reopened; the rollout does not resume agents.
+- The separate six-agent ASB evaluation and loopback web fixture are stopped;
+  their histories/evidence are retained outside production. The temporary 3151
+  SSH forward and owned Electron lab worktree are removed. The real desktop
+  profile and unrelated worktrees remain untouched.
+
+The Context view includes Claude's actual saved system prompts, full native tool
+schemas and retained request messages/tool results, with source filters. Other
+harness exports currently provide partial context; coverage notes and the latest-
+request/historical limits are documented in VALIDATION.md. USD remains measured
+Claude spend, never inferred per-tool billing. Root/lab desktop packages match
+and pass the capability audit; the full native desktop smoke and separate real
+Electron-to-ASB browser control check pass.

@@ -201,7 +201,7 @@ two native child spans under its exact Agent call. The same saved request was
 used after a scratch-daemon restart to validate the join without a second model
 call. OpenCode's real question form was delivered, answered and retained; both
 OpenCode 2 and dsh returned native context text and timeline timestamps from
-2026. Combined Electron review and final production delivery remain pending.
+2026. Native Electron checks now cover source filters, full tool schemas, request/tool/native-child details, task-board usage and the real ASB browser pixel/control path. Final rollout identities are in DAEMON.md; exact coverage and limits are in VALIDATION.md.
 
 ## Delivery and validation
 
@@ -214,3 +214,15 @@ OpenCode 2 and dsh returned native context text and timeline timestamps from
   thin package; build the complete daemon bundle when runtime inputs change.
 - Deploy only after validation and a fresh idle/backup check, preserve production
   data/identity, document capability gaps, and push cohesive commits as work goes.
+
+## Context source clarification
+
+The owner requested system prompts, tool definitions and injected context as well
+as conversation text. Claude sources include the actual saved system instructions,
+complete tool descriptors/input schemas and retained user/assistant/tool-result
+messages. The UI has explicit source filters so these are easy to find. Source
+text is the native recorded model input, not a reconstructed approximation of
+what AO might have supplied. OpenCode 2/dsh exports do not currently expose the
+complete system/tool/compaction payload; retain the visible coverage warning.
+The current view selects Claude's latest saved model request, not every historic
+model invocation. Thinking/opaque encoded attachments remain explicitly omitted.
