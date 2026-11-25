@@ -1,7 +1,7 @@
 import { ChevronRight } from "@/components/app-icons";
 import { ContextMenu as ContextMenuPrimitive } from "radix-ui";
 import { cn } from "../../lib/utils";
-import { composeMenuCloseAutoFocus, useMenuReturnTarget } from "./menu-focus";
+import { composeMenuCloseAutoFocus, preserveSubmenuPointerGrace, useMenuReturnTarget } from "./menu-focus";
 import {
 	actionMenuContentClass,
 	actionMenuItemClass,
@@ -47,6 +47,8 @@ export function ContextMenuContent({
 export function ContextMenuItem({
 	className,
 	inset,
+	onPointerMove,
+	onPointerLeave,
 	...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.Item> & { inset?: boolean }) {
 	return (
@@ -56,6 +58,14 @@ export function ContextMenuItem({
 				inset && "pl-8",
 				className,
 			)}
+			onPointerMove={(event) => {
+				onPointerMove?.(event);
+				preserveSubmenuPointerGrace(event);
+			}}
+			onPointerLeave={(event) => {
+				onPointerLeave?.(event);
+				preserveSubmenuPointerGrace(event);
+			}}
 			{...props}
 		/>
 	);

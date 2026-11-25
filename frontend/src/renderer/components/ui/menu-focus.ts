@@ -192,6 +192,55 @@ export function skipFocusHopToSibling(event: PointerEvent<HTMLElement>) {
 	}
 }
 
+// A settings picker can be a separate menu root inside a tab's action menu.
+// Radix's own submenu grace only protects rows in its immediate parent: an
+// outer menu row can still take focus during a diagonal move to the submenu.
+let submenuPointerGrace: { contentId: string; x: number; y: number; lastX: number; direction: number; until: number } | undefined;
+
+/** Remember the pointer's route from an open trigger toward its side panel. */
+export function rememberSubmenuPointerGrace(event: PointerEvent<HTMLElement>) {
+	if (event.defaultPrevented || event.pointerType !== "mouse") return;
+	const contentId = event.currentTarget.getAttribute("aria-controls");
+	const content = contentId ? document.getElementById(contentId) : null;
+	if (!contentId || !content) return;
+	const direction = content.dataset.side === "left" ? -1 : 1;
+	submenuPointerGrace = {
+		contentId, direction, x: event.clientX - direction * 5, y: event.clientY,
+		lastX: event.clientX, until: Date.now() + 1000,
+	};
+}
+
+/** Keep ancestor rows from stealing focus while the mouse heads into a submenu. */
+export function preserveSubmenuPointerGrace(event: PointerEvent<HTMLElement>) {
+	if (event.defaultPrevented || event.pointerType !== "mouse") return;
+	const grace = submenuPointerGrace;
+	if (!grace) return;
+	const content = document.getElementById(grace.contentId);
+	if (!content || Date.now() > grace.until ||
+		(event.type !== "pointerleave" && event.currentTarget.getAttribute("aria-controls") === grace.contentId)) {
+		submenuPointerGrace = undefined;
+		return;
+	}
+	const target = event.type === "pointerleave" ? event.relatedTarget : event.target;
+	if (target instanceof Node && content.contains(target)) {
+		submenuPointerGrace = undefined;
+		if (!content.contains(event.currentTarget)) event.preventDefault();
+		return;
+	}
+	const rect = content.getBoundingClientRect();
+	const distance = ((grace.direction === 1 ? rect.left : rect.right) - grace.x) * grace.direction;
+	const progress = (event.clientX - grace.x) * grace.direction / distance;
+	const top = grace.y + (rect.top - 4 - grace.y) * progress;
+	const bottom = grace.y + (rect.bottom + 4 - grace.y) * progress;
+	if (distance <= 0 || progress < 0 || progress > 1 || event.clientY < top || event.clientY > bottom ||
+		(event.clientX - grace.lastX) * grace.direction < -1) {
+		submenuPointerGrace = undefined;
+		return;
+	}
+	grace.lastX = event.clientX;
+	event.preventDefault();
+}
+
 /**
  * Set by a menu root that is non-modal only to spare the page a restyle, not to
  * let clicks through. Its content then makes an outside click do what a modal

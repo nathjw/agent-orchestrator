@@ -11,6 +11,61 @@ import {
 	OptionMenuSubTrigger,
 	OptionMenuTrigger,
 } from "./option-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./dropdown-menu";
+
+async function openNestedHarnessMenu(side: "left" | "right") {
+	const user = userEvent.setup();
+	render(
+		<DropdownMenu>
+			<DropdownMenuTrigger>Tab actions</DropdownMenuTrigger>
+			<DropdownMenuContent>
+				<OptionMenu>
+					<OptionMenuTrigger>Switch harness</OptionMenuTrigger>
+					<OptionMenuContent>
+						<OptionMenuSub closeOnSelect>
+							<OptionMenuSubTrigger>Harness</OptionMenuSubTrigger>
+							<OptionMenuSubContent><OptionMenuItem>OpenCode</OptionMenuItem></OptionMenuSubContent>
+						</OptionMenuSub>
+					</OptionMenuContent>
+				</OptionMenu>
+				<DropdownMenuItem>Archive tab</DropdownMenuItem>
+			</DropdownMenuContent>
+		</DropdownMenu>,
+	);
+	await user.click(screen.getByRole("button", { name: "Tab actions" }));
+	await user.click(screen.getByRole("button", { name: "Switch harness" }));
+	const trigger = screen.getByRole("menuitem", { name: "Harness" });
+	await user.click(trigger);
+	const choice = screen.getByRole("menuitem", { name: "OpenCode" });
+	const submenu = choice.closest<HTMLElement>('[role="menu"]')!;
+	submenu.dataset.side = side;
+	vi.spyOn(submenu, "getBoundingClientRect").mockReturnValue(new DOMRect(side === "right" ? 620 : 100, 128, 200, 320));
+	return { user, trigger, choice, outerRow: screen.getByRole("menuitem", { name: "Archive tab" }) };
+}
+
+it.each(["right", "left"] as const)("keeps the harness submenu open across an ancestor row toward the %s panel", async (side) => {
+	const { user, trigger, choice, outerRow } = await openNestedHarnessMenu(side);
+	fireEvent.pointerLeave(trigger, { pointerType: "mouse", clientX: side === "right" ? 500 : 420, clientY: 160, relatedTarget: outerRow });
+	fireEvent.pointerMove(outerRow, { pointerType: "mouse", clientX: side === "right" ? 560 : 360, clientY: 245 });
+	expect(choice).toBeVisible();
+	expect(trigger).toHaveFocus();
+	await user.keyboard("{Escape}");
+	await waitFor(() => expect(screen.queryByRole("menuitem", { name: "OpenCode" })).not.toBeInTheDocument());
+});
+
+it.each(["away", "expired"])("allows an ancestor row to dismiss the picker when pointer grace is %s", async (reason) => {
+	const { trigger, outerRow } = await openNestedHarnessMenu("right");
+	const clock = vi.spyOn(Date, "now").mockReturnValue(1000);
+	try {
+		fireEvent.pointerLeave(trigger, { pointerType: "mouse", clientX: 500, clientY: 160, relatedTarget: outerRow });
+		if (reason === "expired") clock.mockReturnValue(2001);
+		fireEvent.pointerMove(outerRow, { pointerType: "mouse", clientX: reason === "away" ? 450 : 560, clientY: 245 });
+		await waitFor(() => expect(screen.queryByRole("menuitem", { name: "OpenCode" })).not.toBeInTheDocument());
+		expect(outerRow).toHaveFocus();
+	} finally {
+		clock.mockRestore();
+	}
+});
 
 it.each(["pointer", "keyboard"])("closes only the opted-in submenu after a %s selection", async (input) => {
 	const user = userEvent.setup();

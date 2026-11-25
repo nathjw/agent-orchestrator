@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight } from "@/components/app-icons";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
 import { cn } from "../../lib/utils";
 import { GHOST_PILL_CLASS } from "./button";
-import { ShieldOutsideClick, skipFocusHopToSibling, swallowClickAfter } from "./menu-focus";
+import { preserveSubmenuPointerGrace, rememberSubmenuPointerGrace, ShieldOutsideClick, skipFocusHopToSibling, swallowClickAfter } from "./menu-focus";
 
 const SURFACE =
 	"settings-menu-surface min-w-[14rem] rounded-(--radius-settings-panel) border border-(--color-border-overlay) bg-settings-menu shadow-(--shadow-popover)";
@@ -174,6 +174,7 @@ export function OptionMenuItem({
 	active,
 	searchActive,
 	radio,
+	onPointerMove,
 	onPointerLeave,
 	onSelect,
 	...props
@@ -192,8 +193,13 @@ export function OptionMenuItem({
 			data-active={active || undefined}
 			data-search-active={searchActive || undefined}
 			className={cn(ROW, className)}
+			onPointerMove={(event) => {
+				onPointerMove?.(event);
+				preserveSubmenuPointerGrace(event);
+			}}
 			onPointerLeave={(event) => {
 				onPointerLeave?.(event);
+				preserveSubmenuPointerGrace(event);
 				skipFocusHopToSibling(event);
 			}}
 			onSelect={(event) => {
@@ -264,6 +270,7 @@ export function OptionMenuSubTrigger({
 	onClick,
 	onKeyDown,
 	onPointerMove,
+	onPointerLeave,
 	...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.SubTrigger> & {
 	label?: string;
@@ -286,10 +293,16 @@ export function OptionMenuSubTrigger({
 				onKeyDown?.(e);
 			}}
 			onPointerMove={(e) => {
+				onPointerMove?.(e);
+				preserveSubmenuPointerGrace(e);
 				// A real move, not the zero-movement one a browser sends when the
 				// page changes under a resting pointer.
-				if (e.movementX || e.movementY) allowReopen?.();
-				onPointerMove?.(e);
+				if (!e.defaultPrevented && (e.movementX || e.movementY)) allowReopen?.();
+			}}
+			onPointerLeave={(e) => {
+				onPointerLeave?.(e);
+				rememberSubmenuPointerGrace(e);
+				preserveSubmenuPointerGrace(e);
 			}}
 			{...props}
 		>
