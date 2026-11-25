@@ -86,6 +86,41 @@ class PackagingTests(unittest.TestCase):
 
 
 class BuildTests(unittest.TestCase):
+    def test_working_directory_snapshot_includes_source_without_changing_branch_or_index(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            for name in builder.CONTAINER_SOURCES:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if path.suffix:
+                    path.write_text("original\n")
+                else:
+                    path.mkdir(exist_ok=True)
+                    (path / "tracked.go").write_text("original\n")
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(root), "-c", "user.name=Test", "-c", "user.email=test@localhost", "commit", "-qm", "fixture"], check=True)
+            original_index = (root / ".git/index").read_bytes()
+            (root / "backend/tracked.go").write_text("modified source\n")
+            (root / "backend/new.go").write_text("new source\n")
+            (root / "backend/secret.env").write_text("must not enter build\n")
+            (root / "backend/credentials.json").write_text("must not enter build\n")
+            (root / "backend/local-binary").write_bytes(b"binary output")
+            cache = root / "cache"
+            cache.mkdir()
+            with patch.object(builder, "ROOT", root):
+                head = builder.git("rev-parse", "HEAD")
+                snapshot = builder.source_snapshot(None, cache)
+                self.assertEqual(snapshot, builder.source_snapshot(None, cache))
+                self.assertEqual(builder.git("rev-parse", "HEAD"), head)
+                self.assertEqual((root / ".git/index").read_bytes(), original_index)
+                self.assertEqual(builder.git("show", snapshot + ":backend/tracked.go"), "modified source")
+                self.assertEqual(builder.git("show", snapshot + ":backend/new.go"), "new source")
+                files = builder.git("ls-tree", "-r", "--name-only", snapshot)
+                for excluded in ("secret.env", "credentials.json", "local-binary"):
+                    self.assertNotIn(excluded, files)
+                self.assertEqual(builder.source_snapshot("HEAD", cache), head)
+
     def test_preflight_reports_missing_buildx_and_engine_permissions_together(self):
         def failed(command, **_kwargs):
             raise subprocess.CalledProcessError(1, command, stderr="permission denied: private daemon diagnostic" if command[1] == "info" else "unknown command")

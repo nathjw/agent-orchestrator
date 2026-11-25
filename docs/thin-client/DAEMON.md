@@ -95,8 +95,12 @@ Docker builds Linux x64 for the current ASB guest, including on an Apple Silicon
 host through Docker Desktop's Linux emulation. This does not build Electron or
 install provider CLIs; those remain managed by your ASB agent profiles.
 
-The default ref is `origin/main`, fetched on the host before building. For your
-current **committed** checkout, add `--ref HEAD`. Uncommitted files are excluded.
+By default, both scripts build source from this checkout's **working directory**,
+including uncommitted changes and new source files. They do not fetch or select
+`origin/main`. A temporary Git index records a reproducible local snapshot without
+changing your branch or staged work. Ignored files, untracked environment/key/
+credential files and non-source binaries are excluded. Add `--ref HEAD` to build
+only the current commit, or use another explicit committed ref.
 Builds need internet access to download pinned toolchains/dependencies on their
 first run; subsequent builds reuse Docker layer and dependency caches. A valid
 cached bundle skips Docker entirely. `--rebuild` re-exports using those layers.
@@ -128,10 +132,11 @@ implementation and verification. `scripts/asb-container/Dockerfile` invokes the
 existing pinned ACP/tmux scripts in Debian Bookworm (glibc 2.36, older than the
 Ubuntu 24.04 guest). It compiles a static `ao_local` daemon and rejects Unreal
 provider dependencies. The resulting archive contains only
-`resources/{daemon,acp-runtime,tmux}` and bundle metadata. Node and patched ACP
-adapters are included; Electron, browser tools and Cloud tooling are excluded.
+`resources/{daemon,acp-runtime,tmux,browser}` and bundle metadata. Node, patched ACP
+adapters and the remote ASB Chrome payload/installer are included; Electron,
+desktop browser execution and Cloud tooling are excluded.
 
-Only a narrow committed Git snapshot enters Docker. `.git`, credentials, local
+Only a narrow source snapshot enters Docker. `.git`, credentials, local
 state and prebuilt host resources do not. Private Git access stays on the host;
 no GitHub credential, SSH key, ASB API or service data enters the builder. Docker
 may use an existing selected context or `DOCKER_HOST`; this script creates no

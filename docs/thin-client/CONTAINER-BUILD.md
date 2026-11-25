@@ -22,9 +22,13 @@ only the daemon, ACP runtime (including Node and patched adapters), tmux and its
 licenses, and the existing bundle provenance. Do not build or ship Electron,
 Cloud tooling, browser tooling, or provider CLI executables.
 
-Build a committed Git snapshot. Send only the required tracked source paths to
+Build a snapshot of the current working directory by default, including modified
+tracked files and new source files. Send only the required source paths to
 Docker, without `.git`, credentials, local state, build outputs or host runtime
-files. Resolve source version and storage compatibility on the host; do not give
+files. Ignored files, untracked environment/key/credential files and untracked
+non-source binaries are excluded. A temporary Git index creates a deterministic
+local snapshot object; the user's branch, commits and index stay unchanged. An
+explicit `--ref` selects committed source instead. Resolve source version and storage compatibility on the host; do not give
 the builder private Git credentials or access to the ASB service/data directory.
 Export a checksummed tarball through BuildKit's local exporter. Cache independent
 Go, ACP and native builds so ordinary daemon changes do not rebuild everything.
@@ -60,13 +64,13 @@ does not change host packages, groups or permissions. `--bundle` avoids Docker
 entirely when installing an already built archive.
 
 ```bash
-./deploy-asb-daemon.sh agent-sandbox   # Fetch private main, build everything, install
+./deploy-asb-daemon.sh agent-sandbox   # Build this working directory, install
 ./build-asb-daemon.sh                 # Build only; no sandbox/ASB CLI needed
 ./deploy-asb-daemon.sh agent-sandbox --bundle /path/to/bundle.tar.gz
 ```
 
 PowerShell 7.4+: use the same names with `.\` and `.ps1`. `--ref HEAD` selects
-the current committed checkout, `--no-tunnel` keeps an existing forward, and
+only the current commit (excluding uncommitted work), `--no-tunnel` keeps an existing forward, and
 `--rebuild` re-exports using Docker's existing build caches. The final build
 output is an absolute artifact path. See [DAEMON.md](DAEMON.md) for cache paths,
 rollback behavior and the explicitly selected legacy `--builder reuse` option.
