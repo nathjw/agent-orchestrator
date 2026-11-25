@@ -58,8 +58,16 @@ func (s *Store) SetWorkQueueRunning(ctx context.Context, project domain.ProjectI
 		if err != nil {
 			return err
 		}
-		if r.Revision != revision {
+		if running && r.Revision != revision {
 			return domain.ErrWorkQueueConflict
+		}
+		if !running {
+			revision = r.Revision
+			rule = r.CompletionRule
+		}
+		if r.Running == running && r.CompletionRule == rule && r.Error == "" {
+			out = workQueueFromGen(r)
+			return nil
 		}
 		if rule != r.CompletionRule {
 			active, err := q.ListActiveWorkQueueItems(ctx, string(project))

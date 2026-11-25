@@ -81,7 +81,7 @@ var ErrTaskAgentReadOnly = errors.New("task agent is locked or archived; explici
 
 // ExecutionBlocked is independent of activity: reading history never clears it.
 func (s SessionRecord) ExecutionBlocked() bool {
-	return s.TaskAgentLocked || s.TaskAgentArchived || s.TaskAgentStopPending
+	return s.TaskAgentLocked || s.TaskAgentArchived || s.TaskAgentStopPending || s.WorkQueueHeld
 }
 
 // SessionOutputType is the durable summary of what kind of output a session
@@ -431,6 +431,9 @@ type SessionRecord struct {
 	TaskAgentArchived bool      `json:"taskAgentArchived,omitempty"`
 	// TaskAgentStopPending pins shared resources until shutdown is confirmed.
 	TaskAgentStopPending bool `json:"taskAgentStopPending,omitempty"`
+	// WorkQueueHeld is derived from queue intent, never stored as session status.
+	WorkQueueHeld  bool `json:"-"`
+	WorkQueueOwned bool `json:"-"`
 	// Terminal output is read through the task-agent history route, not every list.
 	TaskAgentTerminalOutput     string    `json:"-"`
 	TaskAgentTerminalGeneration string    `json:"-"`

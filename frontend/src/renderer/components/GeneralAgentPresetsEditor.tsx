@@ -32,8 +32,10 @@ export function generalAgentPresetsError(presets: AgentPreset[]): string | undef
 }
 
 /** Shares the project's catalog/effort/permission controls and save lifecycle. */
-export function GeneralAgentPresetsEditor({ value, inherited = [], scope, hostId, onChange, onValidityChange }: {
-	value: AgentPreset[] | undefined;
+export function GeneralAgentPresetsEditor({ value, inherited = [], scope, hostId, onChange, onValidityChange, title = "General agents", description = "Agents you can ask for by name." }: {
+	title?: string;
+ description?: string;
+ value: AgentPreset[] | undefined;
 	inherited?: AgentPreset[];
 	scope: "global" | "project";
 	hostId?: string;
@@ -51,9 +53,9 @@ export function GeneralAgentPresetsEditor({ value, inherited = [], scope, hostId
 	useEffect(() => onValidityChange(valid), [onValidityChange, valid]);
 	const patch = (index: number, change: Partial<AgentPreset>) => onChange((current) => (current ?? inherited).map((preset, i) => i === index ? { ...preset, ...change } : preset));
 	const patchConfig = (index: number, change: Partial<AgentPreset["agentConfig"]>) => onChange((current) => (current ?? inherited).map((preset, i) => i === index ? { ...preset, agentConfig: { ...preset.agentConfig, ...change } } : preset));
-	return <ProjectSettingsSection title="General agents">
+	return <ProjectSettingsSection title={title}>
 		<p className="px-(--settings-row-inset) text-sm text-settings-muted">
-			Agents you can ask for by name.
+			{description}
 		</p>
 		{scope === "project" && <div className="flex flex-wrap items-center justify-between gap-2 px-(--settings-row-inset)">
 			<p className="text-sm text-settings-muted">{inherits ? "Using project defaults" : "Custom for this project"}</p>

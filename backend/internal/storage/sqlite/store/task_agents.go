@@ -45,7 +45,12 @@ func (s *Store) SetTaskAgentTerminalOutput(ctx context.Context, id domain.Sessio
 
 // TaskAgentInputBlocked reads the durable input fence, including parent archival.
 func (s *Store) TaskAgentInputBlocked(ctx context.Context, id domain.SessionID) (bool, error) {
-	return s.qr.TaskAgentInputBlocked(ctx, id)
+	blocked, err := s.qr.TaskAgentInputBlocked(ctx, id)
+	if err != nil || blocked {
+		return blocked, err
+	}
+	rec, found, err := s.GetSession(ctx, id)
+	return found && rec.WorkQueueHeld, err
 }
 
 // prepareTaskAgentDeletion extends the existing explicit parent deletion. The

@@ -1,0 +1,340 @@
+package workqueue
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+)
+
+type fakeRuntime struct {
+	starting                 bool
+	leads                    map[string]domain.SessionRecord
+	work                     map[string]domain.CoordinationWork
+	ready                    map[string]bool
+	stops, resumes, launches int
+	stopError                error
+	lastSettings             domain.WorkQueueSettings
+}
+
+func (r *fakeRuntime) Orchestrator(context.Context, domain.ProjectID) (domain.SessionID, error) {
+	return "orchestrator", nil
+}
+func (r *fakeRuntime) Startup(_ context.Context, i domain.WorkQueueItem) (domain.CoordinationWork, error) {
+	if w, ok := r.work[i.DispatchID]; ok {
+		return w, nil
+	}
+	w := domain.CoordinationWork{ID: i.DispatchID, Phase: "pending"}
+	r.work[w.ID] = w
+	return w, nil
+}
+func (r *fakeRuntime) Launch(_ context.Context, i domain.WorkQueueItem) (domain.CoordinationWork, error) {
+	id := domain.WorkQueueLeadRequestID(i.ID)
+	if w, ok := r.work[id]; ok {
+		return w, nil
+	}
+	r.launches++
+	r.lastSettings = i.Settings
+	lead := domain.SessionRecord{ID: domain.SessionID("lead-" + i.ID), ClientRequestCommitted: true}
+	r.leads[i.ID] = lead
+	w := domain.CoordinationWork{ID: id, Phase: "running", TargetSessionID: lead.ID}
+	r.work[id] = w
+	return w, nil
+}
+func (r *fakeRuntime) Work(_ context.Context, id string) (domain.CoordinationWork, bool, error) {
+	w, ok := r.work[id]
+	return w, ok, nil
+}
+func (r *fakeRuntime) Lead(_ context.Context, id string) (domain.SessionRecord, bool, error) {
+	v, ok := r.leads[id]
+	return v, ok, nil
+}
+func (r *fakeRuntime) Stop(_ context.Context, _ domain.WorkQueueItem, _ int64) error {
+	r.stops++
+	return r.stopError
+}
+func (r *fakeRuntime) Resume(_ context.Context, _ domain.WorkQueueItem, _ int64) error {
+	r.resumes++
+	return nil
+}
+func (r *fakeRuntime) Ready(_ context.Context, i domain.WorkQueueItem) (bool, error) {
+	return r.ready[i.ID], nil
+}
+func (r *fakeRuntime) Cancel(context.Context, string) error { return nil }
+func settingsFixture() domain.WorkQueueSettings {
+	return domain.WorkQueueSettings{Lead: domain.RoleOverride{Harness: domain.HarnessOpenCode, AgentConfig: domain.AgentConfig{Model: "local/deepseek", Effort: "max", Permissions: domain.PermissionModeBypassPermissions}}, Mode: domain.SessionModeChat, TaskAgents: []domain.AgentPreset{}}
+}
+func fixture(t *testing.T) (*Service, *sqlite.Store, *fakeRuntime) {
+	t.Helper()
+	st := sqlitetest.MustOpen(t)
+	if err := st.UpsertProject(t.Context(), domain.ProjectRecord{ID: "p", Path: t.TempDir(), RegisteredAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	rt := &fakeRuntime{leads: map[string]domain.SessionRecord{}, work: map[string]domain.CoordinationWork{}, ready: map[string]bool{}}
+	svc := New(Deps{Store: st, Runtime: rt, Defaults: func(context.Context, domain.ProjectRecord) (domain.WorkQueueSettings, error) {
+		return settingsFixture(), nil
+	}})
+	if _, err := svc.View(t.Context(), "p"); err != nil {
+		t.Fatal(err)
+	}
+	return svc, st, rt
+}
+func view(t *testing.T, s *Service) domain.WorkQueueView {
+	t.Helper()
+	v, err := s.View(t.Context(), "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+func add(t *testing.T, s *Service, id, lane string) domain.WorkQueueItem {
+	t.Helper()
+	v, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: id, LaneID: lane, Prompt: "Implement " + id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+func read(t *testing.T, s *Service, id string) domain.WorkQueueItem {
+	t.Helper()
+	v, err := s.Item(t.Context(), "p", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+func sweep(t *testing.T, s *Service, n int) {
+	t.Helper()
+	for range n {
+		if _, err := s.Reconcile(t.Context(), "p"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+func start(t *testing.T, s *Service) {
+	t.Helper()
+	if _, err := s.SetRunning(t.Context(), "p", view(t, s).Queue.Revision, true); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestSchedulingRequiresStartAndSerializesOrchestrator(t *testing.T) {
+	s, _, rt := fixture(t)
+	v := view(t, s)
+	a := v.Lanes[0].ID
+	b, err := s.AddLane(t.Context(), "p", "Parallel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := add(t, s, "first", a)
+	second := add(t, s, "second", a)
+	parallel := add(t, s, "parallel", b.ID)
+	sweep(t, s, 4)
+	if read(t, s, first.ID).State != "pending" {
+		t.Fatal("stopped queue admitted work")
+	}
+	start(t, s)
+	sweep(t, s, 6)
+	first = read(t, s, first.ID)
+	if first.Phase != "starting" || read(t, s, parallel.ID).State != "pending" {
+		t.Fatal("two orchestrator startups")
+	}
+	if _, err = s.Launch(t.Context(), first.ID, "wrong", "orchestrator"); err == nil {
+		t.Fatal("accepted stale token")
+	}
+	if _, err = s.Launch(t.Context(), first.ID, first.Attempt, "stranger"); err == nil {
+		t.Fatal("accepted another caller")
+	}
+	for range 2 {
+		if _, err = s.Launch(t.Context(), first.ID, first.Attempt, "orchestrator"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rt.launches != 1 {
+		t.Fatal("duplicated lead")
+	}
+	sweep(t, s, 5)
+	if read(t, s, parallel.ID).Phase != "starting" || read(t, s, second.ID).State != "pending" {
+		t.Fatal("lane order or parallelism lost")
+	}
+	rt.ready[first.ID] = true
+	sweep(t, s, 2)
+	if read(t, s, first.ID).State != "completed" {
+		t.Fatal("ready task did not release lane")
+	}
+	if read(t, s, second.ID).State != "pending" {
+		t.Fatal("second orchestrator startup still reserved")
+	}
+}
+func TestStopWinsStaleClientAndDoesNotFreeLaneUntilConfirmed(t *testing.T) {
+	s, _, rt := fixture(t)
+	i := add(t, s, "stop", view(t, s).Lanes[0].ID)
+	start(t, s)
+	sweep(t, s, 3)
+	i = read(t, s, i.ID)
+	if _, err := s.Launch(t.Context(), i.ID, i.Attempt, "orchestrator"); err != nil {
+		t.Fatal(err)
+	}
+	sweep(t, s, 2)
+	if _, err := s.SetRunning(t.Context(), "p", 1, false); err != nil {
+		t.Fatal("stale stop rejected", err)
+	}
+	rt.stopError = errors.New("controller busy")
+	sweep(t, s, 1)
+	i = read(t, s, i.ID)
+	if i.Phase != "stopping" || i.State != "in_progress" || i.Error == "" {
+		t.Fatalf("false stop confirmation: %+v", i)
+	}
+	if _, err := s.Launch(t.Context(), i.ID, i.Attempt, "orchestrator"); err == nil {
+		t.Fatal("late launch bypassed stop")
+	}
+	rt.stopError = nil
+	sweep(t, s, 1)
+	i = read(t, s, i.ID)
+	if i.Phase != "paused" {
+		t.Fatal("not paused")
+	}
+	stopped := rt.stops
+	sweep(t, s, 3)
+	if rt.stops != stopped {
+		t.Fatal("repeated process shutdown on unchanged snapshot")
+	}
+	start(t, s)
+	sweep(t, s, 2)
+	if rt.resumes != 1 || read(t, s, i.ID).LeadSessionID != i.LeadSessionID {
+		t.Fatal("resume replaced native task")
+	}
+}
+func TestCancellationRetainsHistoryAndWaitsForProvisioning(t *testing.T) {
+	s, _, rt := fixture(t)
+	i := add(t, s, "cancel", view(t, s).Lanes[0].ID)
+	start(t, s)
+	sweep(t, s, 3)
+	i = read(t, s, i.ID)
+	rt.leads[i.ID] = domain.SessionRecord{ID: "late-lead"}
+	sweep(t, s, 1)
+	i = read(t, s, i.ID)
+	if err := s.Cancel(t.Context(), "p", i.ID, i.Revision); err != nil {
+		t.Fatal(err)
+	}
+	sweep(t, s, 2)
+	if read(t, s, i.ID).State == "completed" {
+		t.Fatal("released before startup settled")
+	}
+	lead := rt.leads[i.ID]
+	lead.ClientRequestCommitted = true
+	rt.leads[i.ID] = lead
+	sweep(t, s, 1)
+	done := read(t, s, i.ID)
+	if done.Outcome != "cancelled" || done.CompletedAt == nil || done.Prompt == "" {
+		t.Fatalf("cancelled history lost %+v", done)
+	}
+	if err := s.Delete(t.Context(), "p", done.ID, done.Revision); err == nil {
+		t.Fatal("deleted admitted history")
+	}
+}
+func TestCreateReplayFreezesDefaultsAndListBoundsPrompts(t *testing.T) {
+	s, _, _ := fixture(t)
+	v := view(t, s)
+	in := ItemInput{ClientRequestID: "same", LaneID: v.Lanes[0].ID, Prompt: strings.Repeat("x", 10000)}
+	first, err := s.Create(t.Context(), "p", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.d.Defaults = func(context.Context, domain.ProjectRecord) (domain.WorkQueueSettings, error) {
+		v := settingsFixture()
+		v.Lead.AgentConfig.Model = "changed"
+		return v, nil
+	}
+	again, err := s.Create(t.Context(), "p", in)
+	if err != nil || again.Settings.Lead.AgentConfig.Model != first.Settings.Lead.AgentConfig.Model {
+		t.Fatal("retry resolved newer defaults", err)
+	}
+	if len(view(t, s).Items[0].PromptPreview) > 600 {
+		t.Fatal("unbounded list prompt")
+	}
+	in.Prompt = "different"
+	if _, err = s.Create(t.Context(), "p", in); err == nil {
+		t.Fatal("conflicting create accepted")
+	}
+}
+func TestStartupWithoutLaunchIsVisibleAndDoesNotSkipLaneHead(t *testing.T) {
+	s, _, rt := fixture(t)
+	i := add(t, s, "broken", view(t, s).Lanes[0].ID)
+	next := add(t, s, "next", i.LaneID)
+	start(t, s)
+	sweep(t, s, 3)
+	i = read(t, s, i.ID)
+	rt.work[i.DispatchID] = domain.CoordinationWork{ID: i.DispatchID, Phase: "finished", Outcome: "completed"}
+	sweep(t, s, 5)
+	failed := read(t, s, i.ID)
+	if failed.State != "pending" || failed.Error == "" || read(t, s, next.ID).State != "pending" {
+		t.Fatal("startup silently skipped")
+	}
+	if err := s.Retry(t.Context(), "p", failed.ID, failed.Revision); err != nil {
+		t.Fatal(err)
+	}
+	sweep(t, s, 1)
+	if read(t, s, i.ID).Attempt == i.Attempt {
+		t.Fatal("retry reused an ended startup")
+	}
+}
+func TestQueuePresetSnapshotAndLaunchSettings(t *testing.T) {
+	s, st, rt := fixture(t)
+	settings := settingsFixture()
+	settings.AutoReview = true
+	settings.Reviewer = domain.ReviewerConfig{Harness: domain.ReviewerClaudeCode, AgentConfig: domain.AgentConfig{Model: "sonnet", Permissions: domain.PermissionModeBypassPermissions}}
+	settings.TaskAgents = []domain.AgentPreset{{Name: "Cross check", Harness: domain.HarnessOpenCode, AgentConfig: settings.Lead.AgentConfig}}
+	i, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: "settings", LaneID: view(t, s).Lanes[0].ID, Prompt: "Implement", Settings: &settings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start(t, s)
+	sweep(t, s, 3)
+	i = read(t, s, i.ID)
+	if _, err = s.Launch(t.Context(), i.ID, i.Attempt, "orchestrator"); err != nil {
+		t.Fatal(err)
+	}
+	if rt.lastSettings.Reviewer.AgentConfig.Permissions != domain.PermissionModeBypassPermissions || rt.lastSettings.Lead.AgentConfig.Effort != "max" {
+		t.Fatal("launch dropped saved settings")
+	}
+	rec, err := st.CreateSession(t.Context(), domain.SessionRecord{ID: "snapshot-lead", ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessOpenCode, ClientRequestID: domain.CoordinationWorkDeliveryID(domain.WorkQueueLeadRequestID(i.ID)), CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	presets, found, err := s.Presets(t.Context(), rec.ID)
+	if err != nil || !found || len(presets) != 1 || presets[0].Name != "Cross check" {
+		t.Fatal(fmt.Sprint(presets, found, err))
+	}
+}
+
+func (r *fakeRuntime) Starting(id string) bool {
+	rec, found := r.leads[id]
+	return r.starting || found && !rec.ClientRequestCommitted
+}
+
+func TestCancelWaitsForSpawnBeforeItsSeedRowExists(t *testing.T) {
+	s, _, rt := fixture(t)
+	i := add(t, s, "pre-seed", view(t, s).Lanes[0].ID)
+	start(t, s)
+	sweep(t, s, 3)
+	i = read(t, s, i.ID)
+	rt.starting = true
+	if err := s.Cancel(t.Context(), "p", i.ID, i.Revision); err != nil {
+		t.Fatal(err)
+	}
+	sweep(t, s, 2)
+	if read(t, s, i.ID).State == "completed" {
+		t.Fatal("cancellation released an in-flight seedless spawn")
+	}
+	rt.starting = false
+	sweep(t, s, 1)
+	if read(t, s, i.ID).Outcome != "cancelled" {
+		t.Fatal("settled cancellation did not finish")
+	}
+}

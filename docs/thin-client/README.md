@@ -33,6 +33,8 @@ distinct from the full upstream desktop.
   prompt/final-result delivery, artifact actions and upstream merge seams.
 - [Artifact discovery and Chat controls](ARTIFACTS-AND-CHAT-POLISH.md): grouped artifact libraries,
   session-owned DSH writes, thinking controls, stop-first handoff and isolated remote renders.
+- [Project work queues](WORK-QUEUE.md): daemon-scheduled parallel lanes, saved
+  agent settings, deterministic startup and safe stop/resume.
 - [General agent presets](GENERAL-AGENTS.md): named global defaults, project
   overrides and CLI discovery/spawning.
 - [Claude Chat session cost](SESSION-COST.md): existing status-line pricing,

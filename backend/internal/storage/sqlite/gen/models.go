@@ -1164,6 +1164,14 @@ type UsageTierRepair struct {
 	UsageSourceID int64
 }
 
+type WorkQueueContinuation struct {
+	OriginalRequestID    string
+	ReplacementRequestID string
+	ItemID               string
+	Generation           int64
+	CreatedAt            time.Time
+}
+
 type WorkQueueItem struct {
 	ID               string
 	ProjectID        string
@@ -1196,6 +1204,12 @@ type WorkQueueLane struct {
 	Name      string
 	Position  int64
 	CreatedAt time.Time
+}
+
+type WorkQueuePause struct {
+	ItemID       string
+	Generation   int64
+	SnapshotJson string
 }
 
 type WorkspaceRepo struct {

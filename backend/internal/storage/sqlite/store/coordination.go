@@ -79,6 +79,11 @@ func (s *Store) ReserveCoordinationWork(ctx context.Context, work domain.Coordin
 		}); err != nil {
 			return err
 		}
+		if work.WakeState == "unavailable" {
+			if err := q.SuppressWorkQueueCallback(ctx, work.ID); err != nil {
+				return err
+			}
+		}
 		for _, id := range input.AfterRequests {
 			if err := q.InsertCoordinationJoinMember(ctx, gen.InsertCoordinationJoinMemberParams{RequestID: id, JoinRequestID: work.ID, LeadSessionID: string(work.TargetSessionID)}); err != nil {
 				return err
@@ -199,6 +204,12 @@ func (s *Store) FinishCoordinationWork(ctx context.Context, id, outcome, excerpt
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	if outcome == "interrupted" || outcome == "cancelled" {
+		held, err := queueRequestHeld(ctx, s.qw, id)
+		if err != nil || held {
+			return err
+		}
+	}
 	_, err := s.qw.FinishCoordinationWork(ctx, coordinationFinishParams(id, outcome, excerpt, message, now))
 	return err
 }
@@ -348,6 +359,12 @@ func recordCoordinationBoundary(ctx context.Context, q *gen.Queries, rec domain.
 	message := ""
 	if outcome != "completed" {
 		message = "Native turn " + outcome
+	}
+	if outcome != "completed" {
+		held, err := queueRequestHeld(ctx, q, id)
+		if err != nil || held {
+			return err
+		}
 	}
 	_, err = q.FinishCoordinationWork(ctx, coordinationFinishParams(id, outcome, signal.FinalAssistantMessage, message, at))
 	return err

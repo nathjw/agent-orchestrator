@@ -1,0 +1,107 @@
+package coordination
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
+
+type noSelfLease struct{ t *testing.T }
+
+func (g noSelfLease) AcquireSessionInput(domain.SessionID) (func(), bool) {
+	g.t.Fatal("internal self input tried to hold its own caller lease")
+	return func() {}, false
+}
+func TestQueueStartupTracksOneTurnWithoutSelfCallback(t *testing.T) {
+	svc, st, msg, caller, _ := coordinationFixture(t)
+	svc.d.InputGate = noSelfLease{t}
+	for range 2 {
+		w, err := svc.TrackQueueInput(t.Context(), "queue-start", caller, "Run the saved launch once")
+		if err != nil || w.WakeState != "unavailable" {
+			t.Fatal(w, err)
+		}
+	}
+	for range 3 {
+		if err := svc.Process(t.Context(), "queue-start"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(msg.deliveries) != 1 {
+		t.Fatal("startup duplicated", msg.deliveries)
+	}
+	st.mu.Lock()
+	st.turns[string(caller)+":work:queue-start"] = domain.ConversationTurn{ID: "startup-turn", State: domain.TurnStateCompleted}
+	st.mu.Unlock()
+	for range 3 {
+		if err := svc.Process(t.Context(), "queue-start"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(msg.deliveries) != 1 {
+		t.Fatal("startup woke itself")
+	}
+}
+func TestQueuePausedTurnWaitsForItsDurableContinuation(t *testing.T) {
+	svc, st, msg, caller, target := coordinationFixture(t)
+	held := false
+	svc.d.HoldWork = func(context.Context, domain.CoordinationWork) (bool, error) { return held, nil }
+	w, err := svc.Submit(t.Context(), Input{RequestID: "queue-original", CallerSessionID: caller, TargetSessionID: target, Operation: "send", Message: "Implement the assignment", NotificationPolicy: "on-completion"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	held = true
+	st.mu.Lock()
+	st.turns[string(target)+":work:"+w.ID] = domain.ConversationTurn{ID: w.TargetTurnID, State: domain.TurnStateInterrupted}
+	st.mu.Unlock()
+	if err = svc.Process(t.Context(), w.ID); err != nil {
+		t.Fatal(err)
+	}
+	current, _, _ := st.GetCoordinationWork(t.Context(), w.ID)
+	if current.Phase != "running" {
+		t.Fatal("reported pause as completion")
+	}
+	// Continuations require a queue FK; seed its ordinary saved item.
+	p, _, err := st.GetSession(t.Context(), target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = st.EnsureWorkQueue(t.Context(), p.ProjectID, "queue-lane", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	settings := domain.WorkQueueSettings{Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "fixture", Permissions: domain.PermissionModeAuto}}, Mode: domain.SessionModeChat}
+	if _, err = st.CreateWorkQueueItem(t.Context(), domain.WorkQueueItem{ID: "queue-item", ProjectID: p.ProjectID, LaneID: "queue-lane", CreationHash: "hash", Prompt: "Implement", Settings: settings, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err = svc.ContinueQueueWork(t.Context(), "queue-item", 3, current); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replacement, found, err := st.WorkQueueContinuation(t.Context(), w.ID)
+	if err != nil || !found {
+		t.Fatal(replacement, found, err)
+	}
+	held = false
+	if err = svc.Process(t.Context(), replacement); err != nil {
+		t.Fatal(err)
+	}
+	st.mu.Lock()
+	turn := st.turns[string(target)+":work:"+replacement]
+	turn.State = domain.TurnStateCompleted
+	st.turns[string(target)+":work:"+replacement] = turn
+	st.mu.Unlock()
+	for _, id := range []string{replacement, w.ID, w.ID, replacement} {
+		if err = svc.Process(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	current, _, _ = st.GetCoordinationWork(t.Context(), w.ID)
+	if current.Outcome != "completed" || current.TargetTurnID != turn.ID || current.WakeState != "accepted" {
+		t.Fatal("wrong original result", current)
+	}
+	if len(msg.deliveries) != 3 {
+		t.Fatal("expected original input, continuation, one callback", msg.deliveries)
+	}
+}

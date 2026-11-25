@@ -1,0 +1,388 @@
+package workqueue
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+)
+
+// SetRunning saves user intent before any asynchronous process operation.
+// Stop remains authoritative even when a second client has a stale revision.
+func (s *Service) SetRunning(ctx context.Context, project domain.ProjectID, revision int64, running bool) (domain.ProjectWorkQueue, error) {
+	if _, err := s.project(ctx, project, true); err != nil {
+		return domain.ProjectWorkQueue{}, err
+	}
+	q, err := s.d.Store.SetWorkQueueRunning(ctx, project, revision, running, "ready", s.d.Now().UTC())
+	s.Wake()
+	return q, changed(err)
+}
+
+// Cancel retains history and stops descendants before releasing their lane.
+func (s *Service) Cancel(ctx context.Context, project domain.ProjectID, id string, revision int64) error {
+	if _, err := s.project(ctx, project, true); err != nil {
+		return err
+	}
+	i, err := s.Item(ctx, project, id)
+	if err != nil {
+		return err
+	}
+	if i.State != "in_progress" || i.Revision != revision {
+		return changed(domain.ErrWorkQueueConflict)
+	}
+	i.CancelRequested = true
+	i.Phase = "stopping"
+	i.UpdatedAt = s.d.Now().UTC()
+	err = s.d.Store.UpdateWorkQueueItem(ctx, i)
+	s.Wake()
+	return changed(err)
+}
+
+// Retry clears a pending error; admitted work keeps its identity and workspace.
+func (s *Service) Retry(ctx context.Context, project domain.ProjectID, id string, revision int64) error {
+	if _, err := s.project(ctx, project, true); err != nil {
+		return err
+	}
+	i, err := s.Item(ctx, project, id)
+	if err != nil {
+		return err
+	}
+	if i.Revision != revision || i.State == "completed" {
+		return changed(domain.ErrWorkQueueConflict)
+	}
+	if i.State == "pending" {
+		returnErr := s.d.Store.EditWorkQueueItem(ctx, i)
+		s.Wake()
+		return changed(returnErr)
+	}
+	if i.Phase != "blocked" {
+		return changed(domain.ErrWorkQueueConflict)
+	}
+	i.Phase = "paused"
+	i.Error = ""
+	i.UpdatedAt = s.d.Now().UTC()
+	err = s.d.Store.UpdateWorkQueueItem(ctx, i)
+	s.Wake()
+	return changed(err)
+}
+
+// Launch is called only by the saved startup's project orchestrator.
+func (s *Service) Launch(ctx context.Context, id, attempt string, caller domain.SessionID) (domain.WorkQueueItem, error) {
+	i, err := s.Item(ctx, "", id)
+	if err != nil {
+		return i, err
+	}
+	q, ok, err := s.d.Store.GetWorkQueue(ctx, i.ProjectID)
+	if err != nil {
+		return i, err
+	}
+	if !ok || !q.Running || i.CancelRequested || i.Attempt != attempt || i.OrchestratorID != caller || caller == "" {
+		return i, apierr.Conflict("WORK_QUEUE_LAUNCH_FENCED", "This startup is no longer active. Do not spawn a replacement lead.", nil)
+	}
+	if i.Phase != "starting" && i.Phase != "running" {
+		return i, apierr.Conflict("WORK_QUEUE_LAUNCH_FENCED", "This work item cannot be started", nil)
+	}
+	work, err := s.d.Runtime.Launch(ctx, i)
+	if err != nil {
+		return i, err
+	}
+	if work.TargetSessionID != "" && (work.Phase == "running" || work.Phase == "finished") {
+		for range 3 {
+			current, err := s.Item(ctx, i.ProjectID, id)
+			if err != nil {
+				return current, err
+			}
+			if current.State == "completed" || current.Attempt != attempt {
+				break
+			}
+			current.LeadSessionID = work.TargetSessionID
+			queue, _, err := s.d.Store.GetWorkQueue(ctx, current.ProjectID)
+			if err != nil {
+				return current, err
+			}
+			if queue.Running && !current.CancelRequested && current.Phase == "starting" {
+				current.Phase = "running"
+				current.DispatchAccepted = true
+			}
+			_, err = s.save(ctx, current)
+			if err == nil {
+				break
+			}
+			if !errors.Is(err, domain.ErrWorkQueueConflict) {
+				return current, err
+			}
+		}
+	}
+	s.Wake()
+	return s.Item(ctx, i.ProjectID, id)
+}
+
+// HoldWork defers queue-owned callbacks and interrupted outcomes while paused.
+func (s *Service) HoldWork(ctx context.Context, w domain.CoordinationWork) (bool, error) {
+	st, ok := s.d.Store.(interface {
+		WorkQueueItemForRequest(context.Context, string) (domain.WorkQueueItem, bool, error)
+	})
+	if !ok {
+		return false, nil
+	}
+	i, found, err := st.WorkQueueItemForRequest(ctx, w.ID)
+	if err != nil || !found {
+		return false, err
+	}
+	if i.State == "completed" {
+		return i.CancelRequested, nil
+	}
+	q, _, err := s.d.Store.GetWorkQueue(ctx, i.ProjectID)
+	return !q.Running || i.CancelRequested || i.Phase == "paused" || i.Phase == "stopping", err
+}
+
+// Start listens for coalesced CDC wakeups; the safety sweep recovers missed
+// notifications. A slow host/project cannot block scheduling another project.
+func (s *Service) Start(ctx context.Context) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		var workers sync.WaitGroup
+		var busy sync.Map
+		defer workers.Wait()
+		for {
+			queues, err := s.d.Store.ListScheduledWorkQueues(ctx)
+			if err != nil && ctx.Err() == nil {
+				slog.Warn("work queue: list", "error", err)
+			}
+			for _, q := range queues {
+				dirty := &atomic.Bool{}
+				if existing, loaded := busy.LoadOrStore(q.ProjectID, dirty); loaded {
+					if pending, ok := existing.(*atomic.Bool); ok {
+						pending.Store(true)
+					}
+					continue
+				}
+				workers.Add(1)
+				go func(project domain.ProjectID) {
+					defer workers.Done()
+					defer func() {
+						busy.Delete(project)
+						if dirty.Load() {
+							s.Wake()
+						}
+					}()
+					changed, err := s.Reconcile(ctx, project)
+					if err != nil && ctx.Err() == nil && !errors.Is(err, domain.ErrWorkQueueConflict) {
+						_ = s.d.Store.SetWorkQueueError(ctx, project, domain.BoundCoordinationText(err.Error(), 1000), s.d.Now().UTC())
+					}
+					if changed || errors.Is(err, domain.ErrWorkQueueConflict) {
+						s.Wake()
+					}
+				}(q.ProjectID)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-s.wake:
+			case <-ticker.C:
+			}
+		}
+	}()
+	return done
+}
+
+// Reconcile advances persisted facts, never relying on a remembered agent ping.
+func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool, error) {
+	q, ok, err := s.d.Store.GetWorkQueue(ctx, project)
+	if err != nil || !ok {
+		return false, err
+	}
+	p, ok, err := s.d.Store.GetProject(ctx, string(project))
+	if err != nil || !ok {
+		return false, err
+	}
+	if !p.ArchivedAt.IsZero() && q.Running {
+		q, err = s.d.Store.SetWorkQueueRunning(ctx, project, q.Revision, false, "ready", s.d.Now().UTC())
+		if err != nil {
+			return false, err
+		}
+	}
+	items, err := s.d.Store.ListActiveWorkQueueItems(ctx, project)
+	if err != nil {
+		return false, err
+	}
+	changedAny := false
+	for _, i := range items {
+		changed, err := s.reconcileItem(ctx, q, i)
+		changedAny = changedAny || changed
+		if err != nil {
+			return changedAny, err
+		}
+	}
+	q, _, err = s.d.Store.GetWorkQueue(ctx, project)
+	if err != nil || !q.Running || q.Error != "" {
+		return changedAny, err
+	}
+	attempt := s.d.NewID()
+	_, claimed, err := s.d.Store.ClaimWorkQueueItem(ctx, project, attempt, "queue-start-"+attempt, s.d.Now().UTC())
+	return changedAny || claimed, err
+}
+func (s *Service) save(ctx context.Context, i domain.WorkQueueItem) (bool, error) {
+	i.UpdatedAt = s.d.Now().UTC()
+	err := s.d.Store.UpdateWorkQueueItem(ctx, i)
+	return err == nil, err
+}
+func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, i domain.WorkQueueItem) (bool, error) {
+	lead, found, err := s.d.Runtime.Lead(ctx, i.ID)
+	if err != nil {
+		return false, err
+	}
+	if found && i.LeadSessionID != lead.ID {
+		i.LeadSessionID = lead.ID
+		return s.save(ctx, i)
+	}
+	// Re-read intent after potentially slow runtime calls.
+	q, _, err = s.d.Store.GetWorkQueue(ctx, i.ProjectID)
+	if err != nil {
+		return false, err
+	}
+	if !q.Running || i.CancelRequested || i.Phase == "stopping" {
+		if s.d.Runtime.Starting(i.ID) {
+			i.Phase = "stopping"
+			if i.Error == "Waiting for task startup to settle" {
+				return false, nil
+			}
+			i.Error = "Waiting for task startup to settle"
+			return s.save(ctx, i)
+		}
+		if i.Phase == "paused" && !i.CancelRequested {
+			return false, nil
+		}
+		if found {
+			if err := s.d.Runtime.Stop(ctx, i, q.Generation); err != nil {
+				i.Phase = "stopping"
+				message := domain.BoundCoordinationText(err.Error(), 1000)
+				if message == i.Error {
+					return false, nil
+				}
+				i.Error = message
+				return s.save(ctx, i)
+			}
+		}
+		if i.CancelRequested {
+			if err := s.d.Runtime.Cancel(ctx, i.ID); err != nil {
+				return false, err
+			}
+			now := s.d.Now().UTC()
+			i.State = "completed"
+			i.Phase = "completed"
+			i.Outcome = "cancelled"
+			i.CompletedAt = &now
+		} else {
+			i.Phase = "paused"
+		}
+		i.Error = ""
+		return s.save(ctx, i)
+	}
+	if i.Phase == "paused" {
+		if !found {
+			i.Phase = "starting"
+			i.Attempt = s.d.NewID()
+			i.DispatchID = "queue-start-" + i.Attempt
+			i.DispatchAccepted = false
+			i.OrchestratorID = ""
+			return s.save(ctx, i)
+		}
+		if err := s.d.Runtime.Resume(ctx, i, q.Generation); err != nil {
+			i.Phase = "blocked"
+			i.Error = domain.BoundCoordinationText(err.Error(), 1000)
+			return s.save(ctx, i)
+		}
+		i.Phase = "running"
+		i.ResumeGeneration = q.Generation
+		i.Error = ""
+		return s.save(ctx, i)
+	}
+	if i.Phase == "blocked" {
+		if found {
+			ready, err := s.d.Runtime.Ready(ctx, i)
+			// Retain the existing blocked diagnostic until readiness is proven.
+			if err == nil && ready {
+				now := s.d.Now().UTC()
+				i.State = "completed"
+				i.Phase = "completed"
+				i.Outcome = "completed"
+				i.CompletedAt = &now
+				i.Error = ""
+				return s.save(ctx, i)
+			}
+		}
+		return false, nil
+	}
+	root, rootFound, err := s.d.Runtime.Work(ctx, domain.WorkQueueLeadRequestID(i.ID))
+	if err != nil {
+		return false, err
+	}
+	if i.Phase == "starting" {
+		if rootFound && (root.Phase == "running" || root.Phase == "finished") && root.TargetSessionID != "" {
+			i.LeadSessionID = root.TargetSessionID
+			i.Phase = "running"
+			i.DispatchAccepted = true
+			return s.save(ctx, i)
+		}
+		if i.OrchestratorID == "" {
+			id, err := s.d.Runtime.Orchestrator(ctx, i.ProjectID)
+			if err != nil {
+				return false, err
+			}
+			i.OrchestratorID = id
+			return s.save(ctx, i)
+		}
+		dispatch, err := s.d.Runtime.Startup(ctx, i)
+		if err != nil {
+			return false, err
+		}
+		if dispatch.Phase == "finished" && !rootFound {
+			i.State = "pending"
+			i.Phase = "pending"
+			i.Error = "Orchestrator ended without starting this item. Retry to start it again."
+			if dispatch.ErrorMessage != "" {
+				i.Error += " " + domain.BoundCoordinationText(dispatch.ErrorMessage, 700)
+			}
+			return s.save(ctx, i)
+		}
+		if rootFound && root.Phase == "finished" {
+			i.Phase = "blocked"
+			i.Error = "Task startup failed: " + root.ErrorMessage
+			return s.save(ctx, i)
+		}
+		return false, nil
+	}
+	if rootFound && root.Phase == "finished" && root.Outcome != "completed" && i.ResumeGeneration == 0 {
+		i.Phase = "blocked"
+		i.Error = fmt.Sprintf("Task request %s. %s", root.Outcome, root.ErrorMessage)
+		return s.save(ctx, i)
+	}
+	if found {
+		ready, err := s.d.Runtime.Ready(ctx, i)
+		if err != nil {
+			i.Phase = "blocked"
+			i.Error = domain.BoundCoordinationText(err.Error(), 1000)
+			return s.save(ctx, i)
+		}
+		if ready {
+			now := s.d.Now().UTC()
+			i.State = "completed"
+			i.Phase = "completed"
+			i.Outcome = "completed"
+			i.CompletedAt = &now
+			i.Error = ""
+			return s.save(ctx, i)
+		}
+	}
+	return false, nil
+}

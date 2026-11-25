@@ -163,6 +163,23 @@ func schemaName(_ reflect.Type, defaultName string) string {
 // by projectOperations(). Add an entry when a new contract type is introduced;
 // the drift test fails until the spec is regenerated, which flags the gap.
 var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names include reset-credit contracts; no credential value is stored here.
+	"ControllersWorkQueueResponse":                         "WorkQueueResponse",
+	"ControllersWorkQueueItemRequest":                      "WorkQueueItemRequest",
+	"ControllersWorkQueueItemResponse":                     "WorkQueueItemResponse",
+	"ControllersWorkQueueStateResponse":                    "WorkQueueStateResponse",
+	"ControllersWorkQueueRunningRequest":                   "WorkQueueRunningRequest",
+	"ControllersWorkQueueLaneRequest":                      "WorkQueueLaneRequest",
+	"ControllersWorkQueueLaneResponse":                     "WorkQueueLaneResponse",
+	"ControllersWorkQueueRevisionRequest":                  "WorkQueueRevisionRequest",
+	"ControllersWorkQueueMoveRequest":                      "WorkQueueMoveRequest",
+	"ControllersWorkQueueLaunchRequest":                    "WorkQueueLaunchRequest",
+	"ControllersWorkQueueActionResponse":                   "WorkQueueActionResponse",
+	"ControllersWorkQueuePresetsResponse":                  "WorkQueuePresetsResponse",
+	"DomainProjectWorkQueue":                               "ProjectWorkQueue",
+	"DomainWorkQueueLane":                                  "WorkQueueLane",
+	"DomainWorkQueueItem":                                  "WorkQueueItem",
+	"DomainWorkQueueItemSummary":                           "WorkQueueItemSummary",
+	"DomainWorkQueueSettings":                              "WorkQueueSettings",
 	"DomainAutoSpawnPause":                                 "AutoSpawnPause",
 	"DomainChatExcerptSnapshot":                            "ChatExcerptSnapshot",
 	"DomainChatExcerptRange":                               "ChatExcerptRange",
@@ -616,7 +633,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersCoordinationProgressResponse":     "CoordinationProgressResponse",
 	"ControllersCoordinationResultResponse":       "CoordinationResultResponse",
 	"ControllersCoordinationJoinRequest":          "CoordinationJoinRequest",
-	"CoordinationSpawnSpec":                       "CoordinationSpawnSpec",
+	"ControllersCoordinationSpawnRequest":         "CoordinationSpawnSpec",
 	"ControllersClearNotificationsResponse":       "ClearNotificationsResponse",
 	"ControllersUsageHookMetadata":                "UsageHookMetadata",
 	"ControllersListUsageSessionsQuery":           "ListUsageSessionsQuery",
@@ -869,6 +886,7 @@ func operations() []operation {
 	ops = append(ops, notificationOperations()...)
 	ops = append(ops, reportOperations()...)
 	ops = append(ops, coordinationOperations()...)
+	ops = append(ops, workQueueOperations()...)
 	ops = append(ops, usageOperations()...)
 	ops = append(ops, pushOperations()...)
 	ops = append(ops, importOperations()...)
@@ -4612,5 +4630,32 @@ func awakeOperations() []operation {
 		common(http.MethodPost, "/api/v1/awake/recover", "recoverAwake", nil, nil),
 		common(http.MethodDelete, "/api/v1/awake/history", "clearAwakeHistory", nil, nil),
 		common(http.MethodPost, "/api/v1/awake/downloads", "awakeDownloads", controllers.AwakeDownloadsRequest{}, nil),
+	}
+}
+
+func workQueueOperations() []operation {
+	project := []any{controllers.WorkQueueProjectIDParam{}}
+	item := []any{controllers.WorkQueueProjectIDParam{}, controllers.WorkQueueItemIDParam{}}
+	lane := []any{controllers.WorkQueueProjectIDParam{}, controllers.WorkQueueLaneIDParam{}}
+	makeOp := func(method, path, id, summary string, params []any, body any, response any, status int) operation {
+		return operation{method: method, path: path, id: id, tag: "projects", summary: summary, pathParams: params, reqBody: body,
+			resps: []respUnit{{status, response}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}}}
+	}
+	base := "/api/v1/projects/{projectId}/work-queue"
+	return []operation{
+		makeOp("GET", base, "getProjectWorkQueue", "Read a project's work queue and frozen defaults", project, nil, controllers.WorkQueueResponse{}, 200),
+		makeOp("PUT", base, "setProjectWorkQueueRunning", "Start or stop a project work queue", project, controllers.WorkQueueRunningRequest{}, controllers.WorkQueueStateResponse{}, 202),
+		makeOp("POST", base+"/lanes", "createWorkQueueLane", "Add a sequential lane", project, controllers.WorkQueueLaneRequest{}, controllers.WorkQueueLaneResponse{}, 201),
+		makeOp("PUT", base+"/lanes/{laneId}", "renameWorkQueueLane", "Rename a lane", lane, controllers.WorkQueueLaneRequest{}, controllers.WorkQueueActionResponse{}, 200),
+		makeOp("DELETE", base+"/lanes/{laneId}", "deleteWorkQueueLane", "Delete an empty lane", lane, nil, controllers.WorkQueueActionResponse{}, 200),
+		makeOp("POST", base+"/items", "createWorkQueueItem", "Save a pending work item", project, controllers.WorkQueueItemRequest{}, controllers.WorkQueueItemResponse{}, 201),
+		makeOp("GET", base+"/items/{itemId}", "getWorkQueueItem", "Read a full saved work item", item, nil, controllers.WorkQueueItemResponse{}, 200),
+		makeOp("PUT", base+"/items/{itemId}", "editWorkQueueItem", "Edit a pending work item", item, controllers.WorkQueueItemRequest{}, controllers.WorkQueueItemResponse{}, 200),
+		makeOp("DELETE", base+"/items/{itemId}", "deleteWorkQueueItem", "Delete a pending work item", append(append([]any{}, item...), controllers.WorkQueueDeleteQuery{}), nil, controllers.WorkQueueActionResponse{}, 200),
+		makeOp("POST", base+"/items/{itemId}/move", "moveWorkQueueItem", "Move a pending item atomically", item, controllers.WorkQueueMoveRequest{}, controllers.WorkQueueActionResponse{}, 200),
+		makeOp("POST", base+"/items/{itemId}/cancel", "cancelWorkQueueItem", "Cancel admitted work and stop its agents", item, controllers.WorkQueueRevisionRequest{}, controllers.WorkQueueActionResponse{}, 202),
+		makeOp("POST", base+"/items/{itemId}/retry", "retryWorkQueueItem", "Retry an item needing attention", item, controllers.WorkQueueRevisionRequest{}, controllers.WorkQueueActionResponse{}, 202),
+		makeOp("POST", "/api/v1/work-queue/items/{itemId}/launch", "launchWorkQueueItem", "Start one saved item from its orchestrator", []any{controllers.WorkQueueItemIDParam{}}, controllers.WorkQueueLaunchRequest{}, controllers.WorkQueueItemResponse{}, 202),
+		makeOp("GET", "/api/v1/sessions/{sessionId}/work-queue-presets", "getWorkQueuePresets", "Read queue-owned task-agent preset snapshots", []any{controllers.SessionIDParam{}}, nil, controllers.WorkQueuePresetsResponse{}, 200),
 	}
 }

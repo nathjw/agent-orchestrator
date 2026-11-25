@@ -110,7 +110,8 @@ func (c *CoordinationController) submit(w http.ResponseWriter, r *http.Request) 
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid work request body", nil)
 		return
 	}
-	work, err := c.Svc.Submit(r.Context(), coordinationsvc.Input(input))
+
+	work, err := c.Svc.Submit(r.Context(), input.input())
 	if err != nil {
 		if work.ID != "" {
 			accepted := apierr.New(apierr.KindUnavailable, "WORK_ACCEPTED_PENDING", "Work was recorded; inspect or retry its original request ID", map[string]any{"workRequestId": work.ID})

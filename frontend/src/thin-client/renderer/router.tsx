@@ -13,6 +13,7 @@ import { TooltipProvider } from "../../renderer/components/ui/tooltip";
 import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import { ThinShell } from "./Shell";
 import { ArtifactLibrary } from "./ArtifactLibrary";
+import { WorkQueue } from "./WorkQueue";
 import { useWorkspaceSession } from "../../renderer/hooks/useWorkspaceQuery";
 import { useHostConnection } from "../../renderer/hooks/useHostConnection";
 import { clientForSessionHost } from "../../renderer/lib/host-clients";
@@ -203,8 +204,9 @@ const artifactSearch = (search: Record<string, unknown>) => ({
 });
 const artifacts = createRoute({getParentRoute:()=>shell,path:"/host/$hostId/artifacts",validateSearch:artifactSearch,component:function StandaloneArtifacts(){const {hostId}=artifacts.useParams();const selection=artifacts.useSearch() as ReturnType<typeof artifactSearch>;return <ArtifactLibrary key={hostId} hostId={hostId} {...selection}/>;}});
 const projectArtifacts = createRoute({getParentRoute:()=>shell,path:"/host/$hostId/project/$projectId/artifacts",validateSearch:artifactSearch,component:function ProjectArtifacts(){const {hostId,projectId}=projectArtifacts.useParams();const selection=projectArtifacts.useSearch() as ReturnType<typeof artifactSearch>;return <ArtifactLibrary key={`${hostId}:${projectId}`} hostId={hostId} projectId={projectId} {...selection}/>;}});
+const queue = createRoute({getParentRoute:()=>shell,path:"/host/$hostId/project/$projectId/queue",component:function ProjectQueue(){const {hostId,projectId}=queue.useParams();return <WorkQueue key={`${hostId}:${projectId}`} hostId={hostId} projectId={projectId}/>;}});
 const routeTree = root.addChildren([
-	shell.addChildren([home, newChat, project, session, projectSession, artifacts, projectArtifacts]),
+	shell.addChildren([home, newChat, project, session, projectSession, artifacts, projectArtifacts, queue]),
 ]);
 
 export function createThinRouter(queryClient: QueryClient) {

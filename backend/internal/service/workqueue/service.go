@@ -1,0 +1,323 @@
+// Package workqueue owns project queue intent and durable scheduling.
+package workqueue
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+)
+
+// Store is the queue's transactional persistence boundary.
+type Store interface {
+	GetProject(context.Context, string) (domain.ProjectRecord, bool, error)
+	EnsureWorkQueue(context.Context, domain.ProjectID, string, time.Time) error
+	GetWorkQueue(context.Context, domain.ProjectID) (domain.ProjectWorkQueue, bool, error)
+	ListScheduledWorkQueues(context.Context) ([]domain.ProjectWorkQueue, error)
+	SetWorkQueueRunning(context.Context, domain.ProjectID, int64, bool, string, time.Time) (domain.ProjectWorkQueue, error)
+	SetWorkQueueError(context.Context, domain.ProjectID, string, time.Time) error
+	ListWorkQueueLanes(context.Context, domain.ProjectID) ([]domain.WorkQueueLane, error)
+	CreateWorkQueueLane(context.Context, domain.WorkQueueLane) (domain.WorkQueueLane, error)
+	RenameWorkQueueLane(context.Context, domain.ProjectID, string, string) error
+	DeleteWorkQueueLane(context.Context, domain.ProjectID, string) error
+	CreateWorkQueueItem(context.Context, domain.WorkQueueItem) (domain.WorkQueueItem, error)
+	GetWorkQueueItem(context.Context, string) (domain.WorkQueueItem, bool, error)
+	WorkQueueItemForSession(context.Context, domain.SessionID) (domain.WorkQueueItem, bool, error)
+	ListWorkQueueItems(context.Context, domain.ProjectID) ([]domain.WorkQueueItem, error)
+	ListActiveWorkQueueItems(context.Context, domain.ProjectID) ([]domain.WorkQueueItem, error)
+	EditWorkQueueItem(context.Context, domain.WorkQueueItem) error
+	DeleteWorkQueueItem(context.Context, domain.ProjectID, string, int64) error
+	MoveWorkQueueItem(context.Context, domain.ProjectID, string, string, string, int64, time.Time) error
+	ClaimWorkQueueItem(context.Context, domain.ProjectID, string, string, time.Time) (domain.WorkQueueItem, bool, error)
+	UpdateWorkQueueItem(context.Context, domain.WorkQueueItem) error
+}
+
+// Deps injects host role defaults and the ordinary session execution boundary.
+type Deps struct {
+	Store    Store
+	Defaults func(context.Context, domain.ProjectRecord) (domain.WorkQueueSettings, error)
+	Now      func() time.Time
+	NewID    func() string
+	Runtime  Runtime
+}
+
+// Service keeps UI requests independent from the scheduler's lifetime.
+type Service struct {
+	d    Deps
+	wake chan struct{}
+}
+
+// New constructs the queue service without starting any agent.
+func New(d Deps) *Service {
+	if d.Now == nil {
+		d.Now = time.Now
+	}
+	if d.NewID == nil {
+		d.NewID = uuid.NewString
+	}
+	return &Service{d: d, wake: make(chan struct{}, 1)}
+}
+
+// Wake coalesces durable-change notifications for the scheduler.
+func (s *Service) Wake() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+// ItemInput is an immutable create intent or a revision-fenced pending edit.
+type ItemInput struct {
+	ClientRequestID string                    `json:"clientRequestId,omitempty" maxLength:"64"`
+	LaneID          string                    `json:"laneId"`
+	Prompt          string                    `json:"prompt" maxLength:"102400"`
+	Settings        *domain.WorkQueueSettings `json:"settings,omitempty"`
+	Revision        int64                     `json:"revision,omitempty"`
+}
+
+func (s *Service) project(ctx context.Context, id domain.ProjectID, write bool) (domain.ProjectRecord, error) {
+	p, ok, err := s.d.Store.GetProject(ctx, string(id))
+	if err != nil {
+		return p, err
+	}
+	if !ok {
+		return p, apierr.NotFound("PROJECT_NOT_FOUND", "Project not found")
+	}
+	if write && !p.ArchivedAt.IsZero() {
+		return p, apierr.Conflict("PROJECT_ARCHIVED", "Restore this project before changing its queue", nil)
+	}
+	if err := s.d.Store.EnsureWorkQueue(ctx, id, s.d.NewID(), s.d.Now().UTC()); err != nil {
+		return p, err
+	}
+	return p, nil
+}
+func (s *Service) defaults(ctx context.Context, p domain.ProjectRecord) (domain.WorkQueueSettings, error) {
+	out, err := s.d.Defaults(ctx, p)
+	out.Mode = domain.NormalizeSessionMode(out.Mode)
+	if out.TaskAgents == nil {
+		out.TaskAgents = []domain.AgentPreset{}
+	}
+	return out, err
+}
+
+// View reads a bounded project queue screen and current launch defaults.
+func (s *Service) View(ctx context.Context, id domain.ProjectID) (domain.WorkQueueView, error) {
+	var out domain.WorkQueueView
+	p, err := s.project(ctx, id, false)
+	if err != nil {
+		return out, err
+	}
+	out.Queue, _, err = s.d.Store.GetWorkQueue(ctx, id)
+	if err != nil {
+		return out, err
+	}
+	out.Lanes, err = s.d.Store.ListWorkQueueLanes(ctx, id)
+	if err != nil {
+		return out, err
+	}
+	rows, err := s.d.Store.ListWorkQueueItems(ctx, id)
+	if err != nil {
+		return out, err
+	}
+	out.HasMore = len(rows) > 1000
+	if out.HasMore {
+		rows = rows[:1000]
+	}
+	out.Items = make([]domain.WorkQueueItemSummary, 0, len(rows))
+	for _, r := range rows {
+		out.Items = append(out.Items, summary(r))
+	}
+	out.Defaults, err = s.defaults(ctx, p)
+	return out, err
+}
+func summary(r domain.WorkQueueItem) domain.WorkQueueItemSummary {
+	return domain.WorkQueueItemSummary{
+		ID: r.ID, ProjectID: r.ProjectID, LaneID: r.LaneID, Position: r.Position, PromptPreview: domain.BoundCoordinationText(r.Prompt, 512), Lead: r.Settings.Lead,
+		TaskAgentCount: len(r.Settings.TaskAgents), AutoReview: r.Settings.AutoReview, Mode: r.Settings.Mode, State: r.State, Phase: r.Phase, Outcome: r.Outcome, Error: r.Error,
+		LeadSessionID: r.LeadSessionID, CancelRequested: r.CancelRequested, Revision: r.Revision, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, StartedAt: r.StartedAt, CompletedAt: r.CompletedAt}
+}
+
+// Item reads one full saved prompt and its frozen settings.
+func (s *Service) Item(ctx context.Context, project domain.ProjectID, id string) (domain.WorkQueueItem, error) {
+	r, ok, err := s.d.Store.GetWorkQueueItem(ctx, id)
+	if err != nil {
+		return r, err
+	}
+	if !ok || (project != "" && r.ProjectID != project) {
+		return r, apierr.NotFound("WORK_ITEM_NOT_FOUND", "Work item not found")
+	}
+	return r, nil
+}
+func (s *Service) lane(ctx context.Context, project domain.ProjectID, id string) error {
+	rows, err := s.d.Store.ListWorkQueueLanes(ctx, project)
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		if r.ID == id {
+			return nil
+		}
+	}
+	return apierr.NotFound("WORK_LANE_NOT_FOUND", "Lane not found")
+}
+
+// Create saves one idempotent pending assignment.
+func (s *Service) Create(ctx context.Context, project domain.ProjectID, in ItemInput) (domain.WorkQueueItem, error) {
+	var out domain.WorkQueueItem
+	p, err := s.project(ctx, project, true)
+	if err != nil {
+		return out, err
+	}
+	if !domain.ValidCoordinationRequestID(in.ClientRequestID) || len(in.ClientRequestID) > 64 {
+		return out, invalid(fmt.Errorf("a safe client request ID of at most 64 characters is required"))
+	}
+	data, _ := json.Marshal(struct {
+		Project domain.ProjectID
+		Input   ItemInput
+	}{project, in})
+	hash := sha256.Sum256(data)
+	fingerprint := hex.EncodeToString(hash[:])
+	id := "wq-" + in.ClientRequestID
+	if old, ok, err := s.d.Store.GetWorkQueueItem(ctx, id); err != nil {
+		return out, err
+	} else if ok {
+		if old.CreationHash != fingerprint || old.ProjectID != project {
+			return out, changed(domain.ErrWorkQueueConflict)
+		}
+		return old, nil
+	}
+	if err := domain.ValidateWorkQueuePrompt(in.Prompt); err != nil {
+		return out, invalid(err)
+	}
+	if err := s.lane(ctx, project, in.LaneID); err != nil {
+		return out, err
+	}
+	settings := in.Settings
+	if settings == nil {
+		v, err := s.defaults(ctx, p)
+		if err != nil {
+			return out, err
+		}
+		settings = &v
+	}
+	if err := settings.Validate(); err != nil {
+		return out, invalid(err)
+	}
+	out, err = s.d.Store.CreateWorkQueueItem(ctx, domain.WorkQueueItem{ID: id, ProjectID: project, LaneID: in.LaneID, Prompt: in.Prompt, Settings: *settings, CreationHash: fingerprint, CreatedAt: s.d.Now().UTC()})
+	s.Wake()
+	return out, changed(err)
+}
+
+// Edit changes only revision-matched pending work.
+func (s *Service) Edit(ctx context.Context, project domain.ProjectID, id string, in ItemInput) (domain.WorkQueueItem, error) {
+	if _, err := s.project(ctx, project, true); err != nil {
+		return domain.WorkQueueItem{}, err
+	}
+	r, err := s.Item(ctx, project, id)
+	if err != nil {
+		return r, err
+	}
+	if err := domain.ValidateWorkQueuePrompt(in.Prompt); err != nil {
+		return r, invalid(err)
+	}
+	if err := s.lane(ctx, project, in.LaneID); err != nil {
+		return r, err
+	}
+	r.Prompt = in.Prompt
+	r.LaneID = in.LaneID
+	r.Revision = in.Revision
+	r.UpdatedAt = s.d.Now().UTC()
+	if in.Settings != nil {
+		r.Settings = *in.Settings
+	}
+	if err := r.Settings.Validate(); err != nil {
+		return r, invalid(err)
+	}
+	if err := s.d.Store.EditWorkQueueItem(ctx, r); err != nil {
+		return r, changed(err)
+	}
+	s.Wake()
+	return s.Item(ctx, project, id)
+}
+
+// Delete removes only a pending item.
+func (s *Service) Delete(ctx context.Context, project domain.ProjectID, id string, revision int64) error {
+	if _, err := s.project(ctx, project, true); err != nil {
+		return err
+	}
+	defer s.Wake()
+	return changed(s.d.Store.DeleteWorkQueueItem(ctx, project, id, revision))
+}
+
+// Move atomically reorders or moves pending work.
+func (s *Service) Move(ctx context.Context, project domain.ProjectID, id, lane, before string, revision int64) error {
+	if _, err := s.project(ctx, project, true); err != nil {
+		return err
+	}
+	defer s.Wake()
+	return changed(s.d.Store.MoveWorkQueueItem(ctx, project, id, lane, before, revision, s.d.Now().UTC()))
+}
+
+// AddLane appends a bounded sequential lane.
+func (s *Service) AddLane(ctx context.Context, project domain.ProjectID, name string) (domain.WorkQueueLane, error) {
+	var out domain.WorkQueueLane
+	if _, err := s.project(ctx, project, true); err != nil {
+		return out, err
+	}
+	name = strings.TrimSpace(name)
+	if err := domain.ValidateWorkQueueLaneName(name); err != nil {
+		return out, invalid(err)
+	}
+	out, err := s.d.Store.CreateWorkQueueLane(ctx, domain.WorkQueueLane{ID: s.d.NewID(), ProjectID: project, Name: name, CreatedAt: s.d.Now().UTC()})
+	s.Wake()
+	return out, changed(err)
+}
+
+// RenameLane changes a lane display name.
+func (s *Service) RenameLane(ctx context.Context, project domain.ProjectID, id, name string) error {
+	if _, err := s.project(ctx, project, true); err != nil {
+		return err
+	}
+	name = strings.TrimSpace(name)
+	if err := domain.ValidateWorkQueueLaneName(name); err != nil {
+		return invalid(err)
+	}
+	return changed(s.d.Store.RenameWorkQueueLane(ctx, project, id, name))
+}
+
+// DeleteLane removes an empty lane while retaining the last lane.
+func (s *Service) DeleteLane(ctx context.Context, project domain.ProjectID, id string) error {
+	if _, err := s.project(ctx, project, true); err != nil {
+		return err
+	}
+	return changed(s.d.Store.DeleteWorkQueueLane(ctx, project, id))
+}
+func invalid(err error) error { return apierr.Invalid("INVALID_WORK_QUEUE", err.Error(), nil) }
+func changed(err error) error {
+	if errors.Is(err, domain.ErrWorkQueueConflict) {
+		return apierr.Conflict("WORK_QUEUE_CHANGED", "The queue changed. Refresh and try again.", nil)
+	}
+	return err
+}
+
+// Presets exposes the frozen task-agent profiles to a queue-owned session.
+func (s *Service) Presets(ctx context.Context, id domain.SessionID) ([]domain.AgentPreset, bool, error) {
+	i, found, err := s.d.Store.WorkQueueItemForSession(ctx, id)
+	if err != nil || !found {
+		return []domain.AgentPreset{}, false, err
+	}
+	out := i.Settings.TaskAgents
+	if out == nil {
+		out = []domain.AgentPreset{}
+	}
+	return out, true, nil
+}

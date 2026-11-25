@@ -242,3 +242,97 @@ func TestWorkQueueStopAndStartupIdentitySurviveRestart(t *testing.T) {
 		t.Fatal("restart admitted work in stopped queue", err)
 	}
 }
+
+func TestWorkQueueContinuationPreservesOriginalReceiptAndExactTurn(t *testing.T) {
+	s, p := queueFixture(t)
+	item := queueItem(t, s, p, "continuation", "lane-a")
+	enableQueue(t, s, p)
+	lead, err := s.CreateSession(t.Context(), domain.SessionRecord{ProjectID: p, Kind: domain.KindWorker, Harness: domain.HarnessOpenCode, ClientRequestID: "work:queue-lead-" + item.ID, Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir()}, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := coordinatedRequest("original", "caller", lead.ID)
+	if _, _, err = s.ReserveCoordinationWork(t.Context(), original); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.AcceptCoordinationChatTurn(t.Context(), original.ID, "old-turn", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	q, _, _ := s.GetWorkQueue(t.Context(), p)
+	if _, err = s.SetWorkQueueRunning(t.Context(), p, q.Revision, false, "ready", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.FinishCoordinationWork(t.Context(), original.ID, "interrupted", "", "paused", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	w, _, _ := s.GetCoordinationWork(t.Context(), original.ID)
+	if w.Phase != "running" {
+		t.Fatal("pause prematurely finished child request")
+	}
+	replacement := coordinatedRequest("replacement", "caller", lead.ID)
+	for range 2 {
+		if id, err := s.ReserveWorkQueueContinuation(t.Context(), original.ID, item.ID, 3, replacement); err != nil || id != replacement.ID {
+			t.Fatal("continuation replay", id, err)
+		}
+	}
+	next, _, _ := s.GetCoordinationWork(t.Context(), replacement.ID)
+	if next.WakeState != "unavailable" {
+		t.Fatal("internal continuation would send a duplicate wake")
+	}
+	if err = s.AcceptCoordinationChatTurn(t.Context(), replacement.ID, "new-turn", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.FinishCoordinationWork(t.Context(), replacement.ID, "completed", "continued result", "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.ForwardWorkQueueContinuation(t.Context(), original.ID); err != nil {
+		t.Fatal(err)
+	}
+	w, _, _ = s.GetCoordinationWork(t.Context(), original.ID)
+	if w.Phase != "finished" || w.TargetTurnID != "new-turn" || w.ResultExcerpt != "continued result" || w.WakeState != "pending" {
+		t.Fatalf("wrong forwarded receipt %+v", w)
+	}
+}
+
+func TestWorkQueueDerivedInputHoldAndPauseSnapshot(t *testing.T) {
+	s, p := queueFixture(t)
+	item := queueItem(t, s, p, "hold", "lane-a")
+	enableQueue(t, s, p)
+	_, _, err := s.ClaimWorkQueueItem(t.Context(), p, "attempt", "dispatch", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lead, err := s.CreateSession(t.Context(), domain.SessionRecord{ProjectID: p, Kind: domain.KindWorker, Harness: domain.HarnessOpenCode, ClientRequestID: "work:queue-lead-" + item.ID, Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir()}, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := s.CreateSession(t.Context(), domain.SessionRecord{ProjectID: p, TaskParentID: lead.ID, Kind: domain.KindWorker, Harness: domain.HarnessOpenCode, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, _, _ := s.GetWorkQueue(t.Context(), p)
+	if _, err = s.SetWorkQueueRunning(t.Context(), p, q.Revision, false, "ready", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []domain.SessionID{lead.ID, child.ID} {
+		rec, _, err := s.GetSession(t.Context(), id)
+		if err != nil || !rec.WorkQueueOwned || !rec.ExecutionBlocked() {
+			t.Fatalf("paused execution not fenced %s %+v %v", id, rec, err)
+		}
+		blocked, err := s.TaskAgentInputBlocked(t.Context(), id)
+		if err != nil || !blocked {
+			t.Fatal("terminal input bypassed queue hold", err)
+		}
+	}
+	pause := domain.WorkQueuePause{Generation: 2, Agents: []domain.SessionID{lead.ID}, Active: []domain.SessionID{lead.ID}, Reviewer: true}
+	if err = s.SaveWorkQueuePause(t.Context(), item.ID, 2, pause); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SaveWorkQueuePause(t.Context(), item.ID, 2, domain.WorkQueuePause{}); err != nil {
+		t.Fatal(err)
+	}
+	got, found, err := s.GetWorkQueuePause(t.Context(), item.ID)
+	if err != nil || !found || len(got.Agents) != 1 || !got.Reviewer {
+		t.Fatal("stop retry erased captured controllers", got, found, err)
+	}
+}

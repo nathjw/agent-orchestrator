@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
 	Bot,
 	Archive,
+	Columns2,
 	ChevronDown,
 	ChevronRight,
 	MoreVertical,
@@ -65,6 +66,8 @@ type Props = {
 	onSelectHost: (hostId: string) => void;
 	onPanel: (panel: ThinPanel) => void;
 	onProject: (projectId: string, hostId: string) => void;
+	activeQueue?: string;
+	onQueue?: (projectId: string, hostId: string) => void;
 	activeArtifacts?: string;
 	onArtifacts?: (projectId: string, hostId: string) => void;
 	onSession: (projectId: string, sessionId: string, hostId: string) => void;
@@ -375,7 +378,7 @@ export function ThinSidebar(props: Props) {
 												{hosts.length > 1 && <p className="truncate pl-9 text-2xs text-passive">{item.label}</p>}
 												{expanded && (
 													<SidebarMenuSub className="mx-0 ml-4 border-0 px-0">
-														<ProjectSessions artifactsItem={<SidebarMenuSubItem><ArtifactNavRow active={props.activeArtifacts===workspace.id && activeHostId===item.hostId} onOpen={() => props.onArtifacts?.(workspace.id,item.hostId)} disabled={item.status!=="connected"} label={`Artifacts in ${workspace.name} on ${item.label}`} /></SidebarMenuSubItem>} sessions={workspace.sessions} searching={Boolean(query)}
+														<ProjectSessions queueItem={<SidebarMenuSubItem><button type="button" aria-label={`Work queue in ${workspace.name} on ${item.label}`} disabled={item.status!=="connected"} onClick={()=>props.onQueue?.(workspace.id,item.hostId)} aria-current={props.activeQueue===workspace.id&&activeHostId===item.hostId?"page":undefined} className={cn(NAV_ROW_HIGHLIGHT_HOST_CLASS,"flex h-8 w-full items-center gap-1.5 rounded-lg px-1.5 text-left text-sm disabled:opacity-50",props.activeQueue===workspace.id&&activeHostId===item.hostId?"text-foreground":"text-muted-foreground hover:text-foreground")}><NavRowHighlight active={props.activeQueue===workspace.id&&activeHostId===item.hostId}/><span className="relative z-[1] inline-flex w-5 shrink-0 justify-center"><Columns2 className="size-icon-md"/></span><span className="relative z-[1]">Work queue</span></button></SidebarMenuSubItem>} artifactsItem={<SidebarMenuSubItem><ArtifactNavRow active={props.activeArtifacts===workspace.id && activeHostId===item.hostId} onOpen={() => props.onArtifacts?.(workspace.id,item.hostId)} disabled={item.status!=="connected"} label={`Artifacts in ${workspace.name} on ${item.label}`} /></SidebarMenuSubItem>} sessions={workspace.sessions} searching={Boolean(query)}
 															selectedId={workspace.hostId === activeHostId ? activeSessionId : undefined}
 															renderSession={(session) => renderSession(workspace, session)} />
 													</SidebarMenuSub>

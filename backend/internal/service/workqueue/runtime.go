@@ -1,0 +1,317 @@
+package workqueue
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
+	reviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+)
+
+// Runtime delegates all process and requested-turn work to existing services.
+type Runtime interface {
+	Orchestrator(context.Context, domain.ProjectID) (domain.SessionID, error)
+	Startup(context.Context, domain.WorkQueueItem) (domain.CoordinationWork, error)
+	Launch(context.Context, domain.WorkQueueItem) (domain.CoordinationWork, error)
+	Work(context.Context, string) (domain.CoordinationWork, bool, error)
+	Starting(string) bool
+	Lead(context.Context, string) (domain.SessionRecord, bool, error)
+	Stop(context.Context, domain.WorkQueueItem, int64) error
+	Resume(context.Context, domain.WorkQueueItem, int64) error
+	Ready(context.Context, domain.WorkQueueItem) (bool, error)
+	Cancel(context.Context, string) error
+}
+
+type runtimeStore interface {
+	GetCoordinationWork(context.Context, string) (domain.CoordinationWork, bool, error)
+	GetSessionByClientRequestID(context.Context, string) (domain.SessionRecord, bool, error)
+	ListSessions(context.Context, domain.ProjectID) ([]domain.SessionRecord, error)
+	ListWorkQueueOwnedRequests(context.Context, string) ([]domain.CoordinationWork, error)
+	WorkQueueContinuation(context.Context, string) (string, bool, error)
+	ListCurrentHeadReviewRunsForSession(context.Context, domain.SessionID) ([]domain.CurrentHeadReviewRun, error)
+	CancelWorkQueueRequests(context.Context, string, time.Time) error
+	SaveWorkQueuePause(context.Context, string, int64, domain.WorkQueuePause) error
+	GetWorkQueuePause(context.Context, string) (domain.WorkQueuePause, bool, error)
+	ConversationForSession(context.Context, domain.SessionID) (domain.ConversationRecord, error)
+	LatestVisibleUserTurnSettled(context.Context, string, domain.SessionID) (bool, error)
+	ListInterruptedSessions(context.Context, []domain.SessionID) (map[domain.SessionID]bool, error)
+}
+
+// SessionRuntime reuses the ordinary task, review and deterministic-work APIs.
+type SessionRuntime struct {
+	Reviews      reviewsvc.Manager
+	Sessions     *sessionsvc.Service
+	Coordination *coordination.Service
+	Store        runtimeStore
+}
+
+// Orchestrator resolves the ordinary project orchestrator.
+func (r SessionRuntime) Orchestrator(ctx context.Context, p domain.ProjectID) (domain.SessionID, error) {
+	v, err := r.Sessions.SpawnOrchestrator(ctx, p, false, "", "")
+	return v.ID, err
+}
+
+// Startup records one exact daemon-owned launch instruction.
+func (r SessionRuntime) Startup(ctx context.Context, i domain.WorkQueueItem) (domain.CoordinationWork, error) {
+	message := fmt.Sprintf("[AO project work queue] Start the saved work item by running this exact command once:\nao work-queue launch %s --attempt %s\nThe daemon supplies its saved prompt and agent settings. Return after the command succeeds. Do not inspect APIs, rewrite the brief, spawn a separate lead, poll, sleep, or manually report completion. A failed command must be reported, not bypassed.", i.ID, i.Attempt)
+	return r.Coordination.TrackQueueInput(ctx, i.DispatchID, i.OrchestratorID, message)
+}
+
+// Launch starts the saved assignment with a stable lead identity.
+func (r SessionRuntime) Launch(ctx context.Context, i domain.WorkQueueItem) (domain.CoordinationWork, error) {
+	name := strings.Split(strings.TrimSpace(i.Prompt), "\n")[0]
+	name = domain.BoundCoordinationText(name, 90)
+	settings := i.Settings
+	return r.Coordination.Submit(ctx, coordination.Input{RequestID: domain.WorkQueueLeadRequestID(i.ID), CallerSessionID: i.OrchestratorID, Operation: "spawn", NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{
+		ProjectID: i.ProjectID, Kind: domain.KindWorker, Harness: settings.Lead.Harness, Mode: settings.Mode, ApprovalMode: settings.Lead.AgentConfig.Permissions,
+		Prompt: i.Prompt, Model: settings.Lead.AgentConfig.Model, Effort: settings.Lead.AgentConfig.Effort, AgentMode: settings.Lead.AgentConfig.Mode, EffortOverride: true, AgentConfigResolved: true,
+		ReviewerOverride: &settings.Reviewer, AutoReviewOverride: &settings.AutoReview, DeferInitialPrompt: true, DisplayName: name, DisplayNameExplicit: true,
+	}})
+}
+
+// Work reads a durable requested-turn receipt.
+func (r SessionRuntime) Work(ctx context.Context, id string) (domain.CoordinationWork, bool, error) {
+	return r.Store.GetCoordinationWork(ctx, id)
+}
+
+// Lead finds an existing lead before considering a replacement.
+func (r SessionRuntime) Lead(ctx context.Context, item string) (domain.SessionRecord, bool, error) {
+	return r.Store.GetSessionByClientRequestID(ctx, domain.CoordinationWorkDeliveryID(domain.WorkQueueLeadRequestID(item)))
+}
+
+// Stop captures running controllers before stopping the entire task.
+func (r SessionRuntime) Stop(ctx context.Context, i domain.WorkQueueItem, generation int64) error {
+	snapshot, found, err := r.Store.GetWorkQueuePause(ctx, i.ID)
+	if err != nil {
+		return err
+	}
+	if !found || snapshot.Generation != generation {
+		snapshot = domain.WorkQueuePause{Generation: generation}
+		rows, err := r.Store.ListSessions(ctx, i.ProjectID)
+		if err != nil {
+			return err
+		}
+		for _, rec := range rows {
+			if rec.ID != i.LeadSessionID && rec.TaskParentID != i.LeadSessionID {
+				continue
+			}
+			if rec.IsTerminated || rec.TaskAgentLocked || rec.TaskAgentArchived || rec.Activity.State == domain.ActivityExited && rec.HibernatedAt == nil {
+				continue
+			}
+			snapshot.Agents = append(snapshot.Agents, rec.ID)
+			if rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked || rec.Activity.State == domain.ActivityWaitingInput || rec.Metadata.ConversationCheckpointUnsettled {
+				snapshot.Active = append(snapshot.Active, rec.ID)
+			}
+		}
+		runs, err := r.Store.ListCurrentHeadReviewRunsForSession(ctx, i.LeadSessionID)
+		if err != nil {
+			return err
+		}
+		for _, run := range runs {
+			if run.Status == domain.ReviewRunRunning {
+				snapshot.Reviewer = true
+			}
+		}
+		if err := r.Store.SaveWorkQueuePause(ctx, i.ID, generation, snapshot); err != nil {
+			return err
+		}
+	}
+	out, err := r.Sessions.StopAgents(ctx, sessionsvc.StopAgentsRequest{Scope: "task", SessionID: i.LeadSessionID})
+	if err != nil {
+		return err
+	}
+	for _, a := range out.Agents {
+		if a.State == "failed" {
+			return fmt.Errorf("%s: %s", a.SessionID, a.Error)
+		}
+	}
+	return nil
+}
+
+// Resume restores only captured controllers and interrupted assignments.
+func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, generation int64) error {
+	snapshot, found, err := r.Store.GetWorkQueuePause(ctx, i.ID)
+	if err != nil {
+		return err
+	}
+	if !found {
+		snapshot = domain.WorkQueuePause{Agents: []domain.SessionID{i.LeadSessionID}}
+	}
+	resume := map[domain.SessionID]bool{}
+	for _, id := range snapshot.Agents {
+		resume[id] = true
+	}
+	rows, err := r.Store.ListSessions(ctx, i.ProjectID)
+	if err != nil {
+		return err
+	}
+	for _, rec := range rows {
+		if !resume[rec.ID] || rec.IsTerminated || rec.TaskAgentArchived || rec.TaskAgentLocked {
+			continue
+		}
+		if rec.Activity.State == domain.ActivityExited && rec.HibernatedAt == nil {
+			if _, err = r.Sessions.ResumeAgent(ctx, rec.ID); err != nil {
+				return err
+			}
+		}
+	}
+	requests, err := r.Store.ListWorkQueueOwnedRequests(ctx, i.ID)
+	if err != nil {
+		return err
+	}
+	if len(requests) > 1000 {
+		return fmt.Errorf("too many requests to resume safely")
+	}
+	tracked := map[domain.SessionID]bool{}
+	for _, w := range requests {
+		if w.Phase == "running" {
+			tracked[w.TargetSessionID] = true
+		}
+		if _, err = r.Coordination.ContinueQueueWork(ctx, i.ID, generation, w); err != nil {
+			return err
+		}
+	}
+	interrupted, err := r.Store.ListInterruptedSessions(ctx, snapshot.Active)
+	if err != nil {
+		return err
+	}
+	for _, id := range snapshot.Active {
+		if !resume[id] || tracked[id] {
+			continue
+		}
+		var rec *domain.SessionRecord
+		for index := range rows {
+			if rows[index].ID == id {
+				rec = &rows[index]
+				break
+			}
+		}
+		if rec == nil || rec.IsTerminated || rec.TaskAgentArchived || rec.TaskAgentLocked {
+			continue
+		}
+		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat && !interrupted[id] {
+			continue
+		}
+		hash := sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d", i.ID, id, generation)))
+		if _, err = r.Coordination.TrackQueueInput(ctx, "queue-resume-"+hex.EncodeToString(hash[:20]), id, "[AO work queue resumed] Continue your existing assignment from its saved state. The queue paused your previous turn. Preserve completed work and continue toward its original deliverable."); err != nil {
+			return err
+		}
+	}
+	root, ok, err := r.Work(ctx, domain.WorkQueueLeadRequestID(i.ID))
+	if err != nil {
+		return err
+	}
+	if ok && root.Phase == "finished" && root.Outcome != "completed" {
+		hash := sha256.Sum256([]byte(fmt.Sprintf("%s/retry/%d", i.ID, generation)))
+		if _, err = r.Coordination.TrackQueueInput(ctx, "queue-retry-"+hex.EncodeToString(hash[:20]), i.LeadSessionID, "[AO work queue retry] Continue the saved assignment in this task. Inspect its retained error and work, correct the problem, and finish the original deliverable without repeating completed work."); err != nil {
+			return err
+		}
+	}
+	if snapshot.Reviewer && r.Reviews != nil {
+		if _, err = r.Reviews.TriggerRequested(ctx, i.LeadSessionID, reviewsvc.TriggerRequest{Source: domain.ReviewTriggerManual}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Ready requires settled task, PR and current-head review evidence.
+func (r SessionRuntime) Ready(ctx context.Context, i domain.WorkQueueItem) (bool, error) {
+	task, err := r.Sessions.Get(ctx, i.LeadSessionID)
+	if err != nil {
+		return false, err
+	}
+	if task.Metadata.ConversationCheckpointUnsettled {
+		return false, nil
+	}
+	merged := task.Status == domain.StatusMerged
+	if !merged && (task.KanbanColumn != domain.KanbanReady || len(task.PRs) == 0) {
+		return false, nil
+	}
+	// Do not infer completion from an idle controller or an early absent PR.
+	requests, err := r.Store.ListWorkQueueOwnedRequests(ctx, i.ID)
+	if err != nil {
+		return false, err
+	}
+	if len(requests) > 1000 {
+		return false, fmt.Errorf("too many requests to verify completion safely")
+	}
+	for _, w := range requests {
+		if w.Phase != "finished" {
+			return false, nil
+		}
+		if w.Outcome == "delivery_unknown" || w.WakeState == "delivery_unknown" {
+			return false, fmt.Errorf("request %s has uncertain delivery; inspect its receipt before continuing", w.ID)
+		}
+		if w.WakeState == "pending" || w.WakeState == "dispatching" {
+			return false, nil
+		}
+	}
+	rows, err := r.Store.ListSessions(ctx, i.ProjectID)
+	if err != nil {
+		return false, err
+	}
+	for _, rec := range rows {
+		if rec.ID != i.LeadSessionID && rec.TaskParentID != i.LeadSessionID {
+			continue
+		}
+		if rec.TaskAgentLocked || rec.TaskAgentArchived || rec.IsTerminated {
+			continue
+		}
+		if rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked || rec.Metadata.ConversationCheckpointUnsettled {
+			return false, nil
+		}
+		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+			conv, err := r.Store.ConversationForSession(ctx, rec.ID)
+			if errors.Is(err, domain.ErrNoConversation) {
+				continue
+			}
+			if err != nil {
+				return false, err
+			}
+			settled, err := r.Store.LatestVisibleUserTurnSettled(ctx, conv.ID, rec.ID)
+			if err != nil || !settled {
+				return false, err
+			}
+		}
+	}
+	if merged || !task.AutoReviewEnabled {
+		return true, nil
+	}
+	runs, err := r.Store.ListCurrentHeadReviewRunsForSession(ctx, task.ID)
+	if err != nil {
+		return false, err
+	}
+	for _, pr := range task.PRs {
+		if pr.Merged {
+			continue
+		}
+		approved := false
+		for _, run := range runs {
+			if run.PRURL == pr.URL && run.Harness == task.ReviewerHarness && run.Verdict == domain.VerdictApproved && (run.Status == domain.ReviewRunComplete || run.Status == domain.ReviewRunDelivered) {
+				approved = true
+			}
+		}
+		if !approved {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// Cancel consumes cancelled requests after confirmed shutdown.
+func (r SessionRuntime) Cancel(ctx context.Context, id string) error {
+	return r.Store.CancelWorkQueueRequests(ctx, id, time.Now().UTC())
+}
+
+// Starting retains a lane while its lead spawn call can still create a controller.
+func (r SessionRuntime) Starting(item string) bool {
+	return r.Coordination.QueueRequestInFlight(domain.WorkQueueLeadRequestID(item))
+}

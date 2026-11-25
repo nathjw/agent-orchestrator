@@ -2,7 +2,10 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"strings"
 
@@ -51,6 +54,9 @@ func newAgentPresetCommand(ctx *commandContext) *cobra.Command {
 				id = sess.ProjectID
 			}
 		}
+		if global {
+			return ctx.loadAgentPresetsWithoutQueue(cmd.Context(), "")
+		}
 		return ctx.loadAgentPresets(cmd.Context(), id)
 	}
 	cmd.AddCommand(&cobra.Command{Use: "list", Short: "List effective presets and their source as JSON", Args: noArgs, RunE: func(cmd *cobra.Command, _ []string) error {
@@ -79,6 +85,24 @@ func newAgentPresetCommand(ctx *commandContext) *cobra.Command {
 }
 
 func (c *commandContext) loadAgentPresets(ctx context.Context, projectID string) (agentPresetList, error) {
+	if sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID")); sessionID != "" && projectID != "" && projectID == strings.TrimSpace(os.Getenv("AO_PROJECT_ID")) {
+		var saved struct {
+			Found  bool          `json:"found"`
+			Agents []agentPreset `json:"agents"`
+		}
+		if err := c.getJSON(ctx, "sessions/"+url.PathEscape(sessionID)+"/work-queue-presets", &saved); err != nil {
+			var oldDaemon apiResponseError
+			if !errors.As(err, &oldDaemon) || (oldDaemon.StatusCode != http.StatusNotFound && oldDaemon.StatusCode != http.StatusNotImplemented) {
+				return agentPresetList{}, err
+			}
+		}
+		if saved.Found {
+			return agentPresetList{Source: "work-queue", ProjectID: projectID, Agents: saved.Agents}, nil
+		}
+	}
+	return c.loadAgentPresetsWithoutQueue(ctx, projectID)
+}
+func (c *commandContext) loadAgentPresetsWithoutQueue(ctx context.Context, projectID string) (agentPresetList, error) {
 	result := agentPresetList{Source: "global", ProjectID: projectID, Agents: []agentPreset{}}
 	if projectID != "" {
 		project, err := c.fetchProjectDetails(ctx, projectID)

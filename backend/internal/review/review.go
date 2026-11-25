@@ -322,6 +322,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	if !ok {
 		return TriggerResult{}, fmt.Errorf("%w: worker session %q", ErrNotFound, workerID)
 	}
+	if worker.ExecutionBlocked() {
+		return TriggerResult{}, fmt.Errorf("%w: session execution is paused", ErrInvalid)
+	}
 	if source == domain.ReviewTriggerAuto {
 		if reason := autoReviewSessionReason(worker, e.clock()); reason != "" {
 			return TriggerResult{SkipReason: reason}, nil
@@ -767,6 +770,8 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 
 func autoReviewSessionReason(worker domain.SessionRecord, now time.Time) string {
 	switch {
+	case worker.ExecutionBlocked():
+		return "execution_paused"
 	case !worker.AutoReviewEnabled:
 		return "disabled"
 	case worker.Kind != domain.KindWorker:
@@ -1962,6 +1967,9 @@ func (e *Engine) projectReviewerSelection(
 	ctx stdctx.Context,
 	worker domain.SessionRecord,
 ) (domain.ReviewerHarness, domain.AgentConfig, error) {
+	if worker.WorkQueueOwned && worker.ReviewerHarness != "" {
+		return worker.ReviewerHarness, worker.ReviewerConfig, nil
+	}
 	var cfg domain.ProjectConfig
 	if e.projects != nil {
 		if proj, ok, err := e.projects.GetProject(ctx, string(worker.ProjectID)); err != nil {

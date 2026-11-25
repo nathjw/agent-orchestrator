@@ -3,11 +3,11 @@
 Owner goal 2026-11-26. Plan: [WORK-QUEUE.md](WORK-QUEUE.md).
 
 - [x] Durable lane/item storage, frozen settings records and transactional state changes.
-- [ ] Resolve/default live role settings and apply the frozen snapshots at launch.
-- [ ] Event-driven scheduler, serialized orchestrator handoff and idempotent leads.
+- [x] Resolve/default live role settings and apply the frozen snapshots at launch.
+- [x] Event-driven scheduler, serialized orchestrator handoff and idempotent leads.
 - [ ] Stop/resume/cancel, completion evidence and restart/failure recovery.
-- [ ] Project queue screen and familiar per-item agent settings controls.
-- [ ] APIs/CLI/guidance, migrations and generated contracts.
+- [x] Project queue screen and familiar per-item agent settings controls.
+- [x] APIs/CLI/guidance, migrations and generated contracts.
 - [ ] Tests, isolated native/ASB evaluation, documentation and commits/pushes.
 - [ ] Build/audit and safe deployment with protected-data verification.
 

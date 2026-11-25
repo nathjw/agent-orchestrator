@@ -34,13 +34,11 @@ surface. The thin desktop owns presentation only.
   unrelated lanes forever. Ambiguous provider delivery is retained as uncertain,
   never used to create duplicate work. Reconcile durable dispatch/create facts
   after restart; ordinary session unknown probes are not proof of completion.
-- Completion policy is explicit. Initial default: task ready to merge after any
-  configured automatic review. Also support waiting for merge and requested-turn
-  completion where appropriate. PR/review/turn events drive these transitions;
-  never infer success from an idle/exited process or require a remembered ping.
-  Work without a PR can finish through the exact tracked assignment result,
-  provided declared child work and required review are settled. The owner's
-  completion-policy clarification is pending at planning time.
+- Completion policy is owner-confirmed: task ready to merge after any configured
+  automatic review. PR/review/turn events drive this transition; never infer
+  success from an idle/exited process or require a remembered ping. Work without
+  a tracked PR does not automatically free a lane in this first version. Merge
+  and requested-turn policies are reserved storage vocabulary, not exposed choices.
 - Pause/cancel fences late startup commands and late child/reviewer creation.
   Resume preserves native sessions and supplies one idempotent continuation when
   interruption requires new input. An idle/completed turn is not replayed as the
@@ -122,3 +120,70 @@ milestone or after confirmed cancellation. PR policies must not mistake a
 not-yet-observed PR for a no-PR response; generic response work uses the explicit
 requested-turn policy. Native unresolved input/checkpoint evidence must block
 completion rather than guessing an agent is finished from idle.
+
+
+## Implementation and upstream merge seams
+
+- Storage: `20261125221305777_project_work_queue.sql` (committed in
+  `426661a768`) adds queues, lanes, frozen item settings and unique admission
+  constraints. The new continuation migration adds request replacement links
+  and first-write-wins pre-stop controller snapshots. No shared event table or
+  existing migration is rebuilt.
+- `service/workqueue` owns CRUD, bounded summaries, intent generations, lane
+  admission and reconciliation. The daemon subscribes to coalesced CDC events;
+  a 30-second safety sweep recovers missed notifications. Per-project runners
+  retain a dirty flag so an event arriving during reconciliation is not lost.
+  A slow project does not block other projects.
+- `SessionRuntime` delegates to existing Session, Coordination and Review
+  services. `ao work-queue launch ITEM --attempt TOKEN` accepts only the saved
+  orchestrator and current running attempt. Stable `queue-lead-ITEM` work IDs
+  and ordinary session create IDs prevent duplicate leads. The startup slot is
+  released only after the prompt has a durable acceptance receipt.
+- Lead approval/model/effort and reviewer configuration are seeded before any
+  controller starts. Queue-owned reviewer selection uses its saved configuration
+  directly. `ao agent-preset` reads item-owned named task-agent profiles when
+  invoked inside the queue's project, including its task-agent tabs; global
+  lookups remain explicit. These profiles are available choices, not an automatic
+  instruction to create that many agents.
+- Stop saves intent before process shutdown. Existing input fences derive a
+  queue hold from the item and queue; there is no persisted session display
+  status. Stops capture only live controllers, plus whether work/review was
+  active. Already stopped, locked and archived agents are not resurrected.
+  Start reopens captured controllers and records idempotent continuation inputs
+  for interrupted requested work. Replacement receipts forward exact results
+  into the original request, preserving joins and one caller notification.
+- Cancellation retains item/session/worktree history and releases its lane only
+  after scoped task shutdown, including its reviewer, is confirmed. Startup still
+  provisioning stays Stopping until settled. An ended orchestrator turn that did
+  not launch anything leaves a visible pending error; Retry is explicit and the
+  failing head is not skipped. Ambiguous native delivery is never blindly replayed.
+- Ready requires an actual Ready task/PR read model, settled owned requests,
+  inactive/settled native and Chat work, and approval from the selected reviewer
+  against each current open PR head when automatic review is enabled. A merged
+  task also finishes. Ordinary requested-turn callbacks retain their existing
+  narrower meaning and do not by themselves advance a lane.
+- API shapes live in `controllers/dto.go`; routes are in `controllers/work_queue.go`
+  and registered in `specgen/build.go`. The ordinary work-request DTO deliberately
+  excludes queue-only execution flags. The CLI is HTTP-only and contains no
+  scheduler or runtime code.
+- Thin UI: `renderer/WorkQueue.tsx` and the host/project `/queue` route. Navigation
+  stays Artifacts, Orchestrator, Work queue, then tasks. Item editors stay inside
+  the main area and use the Appearance width and shared agent controls. Item
+  creation uses a stable retry ID. Mutations use revisions; stale Stop remains
+  authoritative. Completed/cancelled history is collapsed, and old daemons get
+  an explicit upgrade message. Queue CDC markers invalidate queue queries only;
+  reconnect and disconnected-stream fallback refresh them as well.
+
+### Validation in progress
+
+Real migrated SQLite tests cover concurrent admission, close/reopen recovery,
+strict lane order, pending-only edits/deletion, stale writers, exact continuation
+forwarding and derived lead/child input holds. Scheduler tests cover stopped
+queues, one orchestrator startup, parallel lanes, launch-token fencing, replayed
+launches, failed shutdown, retained native identity, cancellation while startup
+settles, frozen presets and default-independent create retries. Coordination tests
+cover internal self-input leases/callback suppression and one final caller receipt
+following a resumed child turn. UI tests cover lane ordering, state labels,
+start/stop confirmation, retained links/history, stable prompt retry IDs and
+old-daemon messaging. Full affected suites, lint and native/ASB evaluation results
+will be recorded below before rollout.

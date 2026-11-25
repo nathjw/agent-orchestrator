@@ -45,6 +45,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserstream"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
+	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
 	"github.com/aoagents/agent-orchestrator/backend/internal/codexops"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
@@ -96,6 +97,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/terminaltitle"
 	usagesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/usage"
+	workqueuesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
@@ -854,9 +856,21 @@ func Run(buildVersion string) (retErr error) {
 		return errors.New("wire work coordination: session manager lacks semantic input support")
 	}
 	hookActivity := hookprocess.New(lcStack.LCM, store, runtimeAdapter, nil, log)
+	var workQueueSvc *workqueuesvc.Service
 	coordinationSvc := coordinationsvc.New(coordinationsvc.Deps{
 		Store: store, Spawner: sessionSvc, InputGate: coordinationSessions, Log: log,
 		Messenger: coordinationDelivery{sessions: coordinationSessions, chat: chatSvc, store: store},
+		OnProcessed: func(string) {
+			if workQueueSvc != nil {
+				workQueueSvc.Wake()
+			}
+		},
+		HoldWork: func(ctx context.Context, w domain.CoordinationWork) (bool, error) {
+			if workQueueSvc == nil {
+				return false, nil
+			}
+			return workQueueSvc.HoldWork(ctx, w)
+		},
 		Artifacts: coordinationArtifacts(store), Progress: recordCoordinationProgress(store),
 		NativeSupported: func(harness domain.AgentHarness) bool {
 			agent, found := agents.Agent(harness)
@@ -873,9 +887,14 @@ func Run(buildVersion string) (retErr error) {
 			})
 		},
 	})
+	workQueueSvc = workqueuesvc.New(workqueuesvc.Deps{Store: store, Defaults: workQueueDefaults(settingsSvc, domain.AgentHarness(cfg.Agent)), Runtime: workqueuesvc.SessionRuntime{Sessions: sessionSvc, Coordination: coordinationSvc, Store: store, Reviews: reviewSvc}})
+	unsubscribeQueue := cdcPipe.Broadcaster.Subscribe(func(cdc.Event) { workQueueSvc.Wake(); coordinationSvc.Wake() })
+	defer unsubscribeQueue()
+	workQueueDone := workQueueSvc.Start(ctx)
 	coordinationDone := coordinationSvc.Start(ctx)
 	defer func() {
 		stop()
+		<-workQueueDone
 		<-coordinationDone
 		<-reportDeliveryDone
 	}()
@@ -1331,6 +1350,7 @@ func Run(buildVersion string) (retErr error) {
 		Notifications:      notifier,
 		Reports:            reportSvc,
 		Coordination:       coordinationSvc,
+		WorkQueue:          workQueueSvc,
 		NotificationStream: notificationHub,
 		Push:               pushRegistry,
 		Presence:           presenceTracker,

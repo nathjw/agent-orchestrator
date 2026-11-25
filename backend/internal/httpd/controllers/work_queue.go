@@ -1,0 +1,199 @@
+package controllers
+
+import (
+	"context"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	workqueuesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
+)
+
+// WorkQueueService owns saved briefs and admission; controllers never run agents.
+type WorkQueueService interface {
+	View(context.Context, domain.ProjectID) (domain.WorkQueueView, error)
+	Item(context.Context, domain.ProjectID, string) (domain.WorkQueueItem, error)
+	Create(context.Context, domain.ProjectID, workqueuesvc.ItemInput) (domain.WorkQueueItem, error)
+	Edit(context.Context, domain.ProjectID, string, workqueuesvc.ItemInput) (domain.WorkQueueItem, error)
+	Delete(context.Context, domain.ProjectID, string, int64) error
+	Move(context.Context, domain.ProjectID, string, string, string, int64) error
+	AddLane(context.Context, domain.ProjectID, string) (domain.WorkQueueLane, error)
+	RenameLane(context.Context, domain.ProjectID, string, string) error
+	DeleteLane(context.Context, domain.ProjectID, string) error
+	SetRunning(context.Context, domain.ProjectID, int64, bool) (domain.ProjectWorkQueue, error)
+	Cancel(context.Context, domain.ProjectID, string, int64) error
+	Retry(context.Context, domain.ProjectID, string, int64) error
+	Launch(context.Context, string, string, domain.SessionID) (domain.WorkQueueItem, error)
+	Presets(context.Context, domain.SessionID) ([]domain.AgentPreset, bool, error)
+}
+
+// WorkQueueController exposes authenticated queue administration and launch routes.
+type WorkQueueController struct{ Svc WorkQueueService }
+
+// Register mounts queue routes on the existing app API.
+func (c *WorkQueueController) Register(r chi.Router) {
+	r.Get("/projects/{projectId}/work-queue", c.view)
+	r.Put("/projects/{projectId}/work-queue", c.running)
+	r.Post("/projects/{projectId}/work-queue/lanes", c.lane)
+	r.Put("/projects/{projectId}/work-queue/lanes/{laneId}", c.lane)
+	r.Delete("/projects/{projectId}/work-queue/lanes/{laneId}", c.lane)
+	r.Post("/projects/{projectId}/work-queue/items", c.item)
+	r.Get("/projects/{projectId}/work-queue/items/{itemId}", c.item)
+	r.Put("/projects/{projectId}/work-queue/items/{itemId}", c.item)
+	r.Delete("/projects/{projectId}/work-queue/items/{itemId}", c.item)
+	r.Post("/projects/{projectId}/work-queue/items/{itemId}/move", c.move)
+	r.Post("/projects/{projectId}/work-queue/items/{itemId}/cancel", c.action)
+	r.Post("/projects/{projectId}/work-queue/items/{itemId}/retry", c.action)
+	r.Post("/work-queue/items/{itemId}/launch", c.launch)
+	r.Get("/sessions/{sessionId}/work-queue-presets", c.presets)
+}
+func (c *WorkQueueController) available(w http.ResponseWriter, r *http.Request) bool {
+	if c.Svc != nil {
+		return true
+	}
+	apispec.NotImplemented(w, r, r.Method, r.URL.Path)
+	return false
+}
+func queueProject(r *http.Request) domain.ProjectID {
+	return domain.ProjectID(chi.URLParam(r, "projectId"))
+}
+func queueReply(w http.ResponseWriter, r *http.Request, status int, v any, err error) {
+	if err != nil {
+		envelope.WriteErrorWithCode(w, r, err, "WORK_QUEUE_FAILED", "Unable to update the work queue")
+		return
+	}
+	envelope.WriteJSON(w, status, v)
+}
+func queueDecode(w http.ResponseWriter, r *http.Request, v any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 196608)
+	if err := decodeJSONStrict(r, v); err != nil {
+		envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_JSON", "Invalid work queue request", nil)
+		return false
+	}
+	return true
+}
+func (c *WorkQueueController) view(w http.ResponseWriter, r *http.Request) {
+	if !c.available(w, r) {
+		return
+	}
+	v, err := c.Svc.View(r.Context(), queueProject(r))
+	queueReply(w, r, 200, WorkQueueResponse(v), err)
+}
+func (c *WorkQueueController) running(w http.ResponseWriter, r *http.Request) {
+	if !c.available(w, r) {
+		return
+	}
+	var in WorkQueueRunningRequest
+	if !queueDecode(w, r, &in) {
+		return
+	}
+	if in.Revision < 1 {
+		envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_REVISION", "A queue revision is required", nil)
+		return
+	}
+	v, err := c.Svc.SetRunning(r.Context(), queueProject(r), in.Revision, in.Running)
+	queueReply(w, r, 202, WorkQueueStateResponse{Queue: v}, err)
+}
+func (c *WorkQueueController) item(w http.ResponseWriter, r *http.Request) {
+	if !c.available(w, r) {
+		return
+	}
+	p, id := queueProject(r), chi.URLParam(r, "itemId")
+	var v domain.WorkQueueItem
+	var err error
+	status := 200
+	switch r.Method {
+	case http.MethodGet:
+		v, err = c.Svc.Item(r.Context(), p, id)
+	case http.MethodDelete:
+		revision, _ := strconv.ParseInt(r.URL.Query().Get("revision"), 10, 64)
+		err = c.Svc.Delete(r.Context(), p, id, revision)
+		queueReply(w, r, 200, WorkQueueActionResponse{OK: err == nil}, err)
+		return
+	default:
+		var in WorkQueueItemRequest
+		if !queueDecode(w, r, &in) {
+			return
+		}
+		if r.Method == http.MethodPost {
+			status = 201
+			v, err = c.Svc.Create(r.Context(), p, workqueuesvc.ItemInput(in))
+		} else {
+			v, err = c.Svc.Edit(r.Context(), p, id, workqueuesvc.ItemInput(in))
+		}
+	}
+	queueReply(w, r, status, WorkQueueItemResponse{Item: v}, err)
+}
+func (c *WorkQueueController) lane(w http.ResponseWriter, r *http.Request) {
+	if !c.available(w, r) {
+		return
+	}
+	p, id := queueProject(r), chi.URLParam(r, "laneId")
+	var err error
+	if r.Method == http.MethodDelete {
+		err = c.Svc.DeleteLane(r.Context(), p, id)
+	} else {
+		var in WorkQueueLaneRequest
+		if !queueDecode(w, r, &in) {
+			return
+		}
+		if r.Method == http.MethodPost {
+			v, err := c.Svc.AddLane(r.Context(), p, in.Name)
+			queueReply(w, r, 201, WorkQueueLaneResponse{Lane: v}, err)
+			return
+		}
+		err = c.Svc.RenameLane(r.Context(), p, id, in.Name)
+	}
+	queueReply(w, r, 200, WorkQueueActionResponse{OK: err == nil}, err)
+}
+func (c *WorkQueueController) move(w http.ResponseWriter, r *http.Request) {
+	if !c.available(w, r) {
+		return
+	}
+	var in WorkQueueMoveRequest
+	if !queueDecode(w, r, &in) {
+		return
+	}
+	err := c.Svc.Move(r.Context(), queueProject(r), chi.URLParam(r, "itemId"), in.LaneID, in.BeforeID, in.Revision)
+	queueReply(w, r, 200, WorkQueueActionResponse{OK: err == nil}, err)
+}
+func (c *WorkQueueController) action(w http.ResponseWriter, r *http.Request) {
+	if !c.available(w, r) {
+		return
+	}
+	var in WorkQueueRevisionRequest
+	if !queueDecode(w, r, &in) {
+		return
+	}
+	p, id := queueProject(r), chi.URLParam(r, "itemId")
+	var err error
+	if strings.HasSuffix(r.URL.Path, "/cancel") {
+		err = c.Svc.Cancel(r.Context(), p, id, in.Revision)
+	} else {
+		err = c.Svc.Retry(r.Context(), p, id, in.Revision)
+	}
+	queueReply(w, r, 202, WorkQueueActionResponse{OK: err == nil}, err)
+}
+func (c *WorkQueueController) launch(w http.ResponseWriter, r *http.Request) {
+	if !c.available(w, r) {
+		return
+	}
+	var in WorkQueueLaunchRequest
+	if !queueDecode(w, r, &in) {
+		return
+	}
+	v, err := c.Svc.Launch(r.Context(), chi.URLParam(r, "itemId"), in.Attempt, in.CallerSessionID)
+	queueReply(w, r, 202, WorkQueueItemResponse{Item: v}, err)
+}
+func (c *WorkQueueController) presets(w http.ResponseWriter, r *http.Request) {
+	if !c.available(w, r) {
+		return
+	}
+	v, found, err := c.Svc.Presets(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")))
+	queueReply(w, r, 200, WorkQueuePresetsResponse{Found: found, Agents: v}, err)
+}

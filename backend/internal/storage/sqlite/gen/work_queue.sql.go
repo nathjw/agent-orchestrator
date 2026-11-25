@@ -146,6 +146,50 @@ func (q *Queries) EditPendingWorkQueueItem(ctx context.Context, arg EditPendingW
 	return result.RowsAffected()
 }
 
+const findWorkQueueItemForRequest = `-- name: FindWorkQueueItemForRequest :one
+SELECT i.id, i.project_id, i.lane_id, i.position, i.prompt, i.settings_json, i.creation_hash, i.state, i.phase, i.outcome, i.error, i.lead_session_id, i.orchestrator_id, i.attempt, i.dispatch_id, i.dispatch_accepted, i.cancel_requested, i.resume_generation, i.revision, i.created_at, i.updated_at, i.started_at, i.completed_at FROM work_queue_items i
+JOIN coordination_work_requests w ON w.id = ?1
+LEFT JOIN sessions caller ON caller.id = w.caller_session_id
+LEFT JOIN sessions target ON target.id = w.target_session_id
+WHERE i.dispatch_id = w.id OR w.id = 'queue-lead-' || i.id
+ OR caller.id = i.lead_session_id OR target.id = i.lead_session_id
+ OR caller.task_parent_id = i.lead_session_id OR target.task_parent_id = i.lead_session_id
+ OR caller.client_request_id = 'work:queue-lead-' || i.id
+ OR target.client_request_id = 'work:queue-lead-' || i.id
+LIMIT 1
+`
+
+func (q *Queries) FindWorkQueueItemForRequest(ctx context.Context, requestID string) (WorkQueueItem, error) {
+	row := q.db.QueryRowContext(ctx, findWorkQueueItemForRequest, requestID)
+	var i WorkQueueItem
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.LaneID,
+		&i.Position,
+		&i.Prompt,
+		&i.SettingsJson,
+		&i.CreationHash,
+		&i.State,
+		&i.Phase,
+		&i.Outcome,
+		&i.Error,
+		&i.LeadSessionID,
+		&i.OrchestratorID,
+		&i.Attempt,
+		&i.DispatchID,
+		&i.DispatchAccepted,
+		&i.CancelRequested,
+		&i.ResumeGeneration,
+		&i.Revision,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.StartedAt,
+		&i.CompletedAt,
+	)
+	return i, err
+}
+
 const findWorkQueueItemForSession = `-- name: FindWorkQueueItemForSession :one
 SELECT i.id, i.project_id, i.lane_id, i.position, i.prompt, i.settings_json, i.creation_hash, i.state, i.phase, i.outcome, i.error, i.lead_session_id, i.orchestrator_id, i.attempt, i.dispatch_id, i.dispatch_accepted, i.cancel_requested, i.resume_generation, i.revision, i.created_at, i.updated_at, i.started_at, i.completed_at FROM work_queue_items i JOIN sessions s ON s.id=?1
 LEFT JOIN sessions p ON p.id=s.task_parent_id
@@ -184,6 +228,50 @@ func (q *Queries) FindWorkQueueItemForSession(ctx context.Context, sessionID dom
 	return i, err
 }
 
+const forwardWorkQueueContinuation = `-- name: ForwardWorkQueueContinuation :execrows
+UPDATE coordination_work_requests SET phase = 'finished', outcome = ?1, result_excerpt = ?2,
+ error_message = ?3, target_turn_id = ?4, target_launch_id = ?5,
+ target_native_id = ?6, target_provider_turn_id = ?7, target_mode = ?8,
+ accepted_at = ?9, completed_at = ?10, updated_at = ?11
+WHERE id = ?12 AND phase <> 'finished'
+`
+
+type ForwardWorkQueueContinuationParams struct {
+	Outcome              string
+	ResultExcerpt        string
+	ErrorMessage         string
+	TargetTurnID         string
+	TargetLaunchID       string
+	TargetNativeID       string
+	TargetProviderTurnID string
+	TargetMode           string
+	AcceptedAt           sql.NullTime
+	CompletedAt          sql.NullTime
+	UpdatedAt            time.Time
+	OriginalID           string
+}
+
+func (q *Queries) ForwardWorkQueueContinuation(ctx context.Context, arg ForwardWorkQueueContinuationParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, forwardWorkQueueContinuation,
+		arg.Outcome,
+		arg.ResultExcerpt,
+		arg.ErrorMessage,
+		arg.TargetTurnID,
+		arg.TargetLaunchID,
+		arg.TargetNativeID,
+		arg.TargetProviderTurnID,
+		arg.TargetMode,
+		arg.AcceptedAt,
+		arg.CompletedAt,
+		arg.UpdatedAt,
+		arg.OriginalID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getProjectWorkQueue = `-- name: GetProjectWorkQueue :one
 SELECT project_id, running, generation, revision, completion_rule, error, created_at, updated_at FROM project_work_queues WHERE project_id=?
 `
@@ -202,6 +290,17 @@ func (q *Queries) GetProjectWorkQueue(ctx context.Context, projectID string) (Pr
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const getWorkQueueContinuation = `-- name: GetWorkQueueContinuation :one
+SELECT replacement_request_id FROM work_queue_continuations WHERE original_request_id = ?
+`
+
+func (q *Queries) GetWorkQueueContinuation(ctx context.Context, originalRequestID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getWorkQueueContinuation, originalRequestID)
+	var replacement_request_id string
+	err := row.Scan(&replacement_request_id)
+	return replacement_request_id, err
 }
 
 const getWorkQueueItem = `-- name: GetWorkQueueItem :one
@@ -239,6 +338,17 @@ func (q *Queries) GetWorkQueueItem(ctx context.Context, id string) (WorkQueueIte
 	return i, err
 }
 
+const getWorkQueuePause = `-- name: GetWorkQueuePause :one
+SELECT snapshot_json FROM work_queue_pauses WHERE item_id = ? ORDER BY generation DESC LIMIT 1
+`
+
+func (q *Queries) GetWorkQueuePause(ctx context.Context, itemID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getWorkQueuePause, itemID)
+	var snapshot_json string
+	err := row.Scan(&snapshot_json)
+	return snapshot_json, err
+}
+
 const insertProjectWorkQueue = `-- name: InsertProjectWorkQueue :exec
 INSERT INTO project_work_queues(project_id,created_at,updated_at) VALUES(?,?,?) ON CONFLICT DO NOTHING
 `
@@ -251,6 +361,30 @@ type InsertProjectWorkQueueParams struct {
 
 func (q *Queries) InsertProjectWorkQueue(ctx context.Context, arg InsertProjectWorkQueueParams) error {
 	_, err := q.db.ExecContext(ctx, insertProjectWorkQueue, arg.ProjectID, arg.CreatedAt, arg.UpdatedAt)
+	return err
+}
+
+const insertWorkQueueContinuation = `-- name: InsertWorkQueueContinuation :exec
+INSERT INTO work_queue_continuations(original_request_id,replacement_request_id,item_id,generation,created_at)
+VALUES (?, ?, ?, ?, ?)
+`
+
+type InsertWorkQueueContinuationParams struct {
+	OriginalRequestID    string
+	ReplacementRequestID string
+	ItemID               string
+	Generation           int64
+	CreatedAt            time.Time
+}
+
+func (q *Queries) InsertWorkQueueContinuation(ctx context.Context, arg InsertWorkQueueContinuationParams) error {
+	_, err := q.db.ExecContext(ctx, insertWorkQueueContinuation,
+		arg.OriginalRequestID,
+		arg.ReplacementRequestID,
+		arg.ItemID,
+		arg.Generation,
+		arg.CreatedAt,
+	)
 	return err
 }
 
@@ -531,6 +665,67 @@ func (q *Queries) ListWorkQueueLanes(ctx context.Context, projectID string) ([]W
 	return items, nil
 }
 
+const listWorkQueueOwnedRequests = `-- name: ListWorkQueueOwnedRequests :many
+SELECT w.id, w.request_hash, w.caller_session_id, w.operation, w.payload_json, w.target_session_id, w.target_mode, w.phase, w.target_turn_id, w.target_launch_id, w.target_native_id, w.target_provider_turn_id, w.outcome, w.result_excerpt, w.error_message, w.wake_state, w.wake_error, w.created_at, w.updated_at, w.accepted_at, w.completed_at, w.wake_accepted_at, w.dispatch_started_at, w.dispatch_message FROM coordination_work_requests w
+LEFT JOIN sessions caller ON caller.id = w.caller_session_id
+LEFT JOIN sessions target ON target.id = w.target_session_id
+JOIN work_queue_items i ON i.id = ?1
+WHERE w.id = 'queue-lead-' || i.id
+ OR caller.id = i.lead_session_id OR target.id = i.lead_session_id
+ OR caller.task_parent_id = i.lead_session_id OR target.task_parent_id = i.lead_session_id
+ OR caller.client_request_id = 'work:queue-lead-' || i.id
+ OR target.client_request_id = 'work:queue-lead-' || i.id
+ORDER BY w.created_at, w.id LIMIT 1001
+`
+
+func (q *Queries) ListWorkQueueOwnedRequests(ctx context.Context, itemID string) ([]CoordinationWorkRequest, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkQueueOwnedRequests, itemID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CoordinationWorkRequest{}
+	for rows.Next() {
+		var i CoordinationWorkRequest
+		if err := rows.Scan(
+			&i.ID,
+			&i.RequestHash,
+			&i.CallerSessionID,
+			&i.Operation,
+			&i.PayloadJson,
+			&i.TargetSessionID,
+			&i.TargetMode,
+			&i.Phase,
+			&i.TargetTurnID,
+			&i.TargetLaunchID,
+			&i.TargetNativeID,
+			&i.TargetProviderTurnID,
+			&i.Outcome,
+			&i.ResultExcerpt,
+			&i.ErrorMessage,
+			&i.WakeState,
+			&i.WakeError,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.AcceptedAt,
+			&i.CompletedAt,
+			&i.WakeAcceptedAt,
+			&i.DispatchStartedAt,
+			&i.DispatchMessage,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const nextWorkQueueItemPosition = `-- name: NextWorkQueueItemPosition :one
 SELECT CAST(COALESCE(MAX(position),0)+1024 AS INTEGER) FROM work_queue_items WHERE lane_id=?
 `
@@ -558,6 +753,21 @@ func (q *Queries) RenameWorkQueueLane(ctx context.Context, arg RenameWorkQueueLa
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const saveWorkQueuePause = `-- name: SaveWorkQueuePause :exec
+INSERT INTO work_queue_pauses(item_id,generation,snapshot_json) VALUES (?,?,?) ON CONFLICT DO NOTHING
+`
+
+type SaveWorkQueuePauseParams struct {
+	ItemID       string
+	Generation   int64
+	SnapshotJson string
+}
+
+func (q *Queries) SaveWorkQueuePause(ctx context.Context, arg SaveWorkQueuePauseParams) error {
+	_, err := q.db.ExecContext(ctx, saveWorkQueuePause, arg.ItemID, arg.Generation, arg.SnapshotJson)
+	return err
 }
 
 const setPendingWorkQueueItemPosition = `-- name: SetPendingWorkQueueItemPosition :execrows
@@ -598,6 +808,16 @@ type SetProjectWorkQueueErrorParams struct {
 
 func (q *Queries) SetProjectWorkQueueError(ctx context.Context, arg SetProjectWorkQueueErrorParams) error {
 	_, err := q.db.ExecContext(ctx, setProjectWorkQueueError, arg.Error, arg.UpdatedAt, arg.ProjectID)
+	return err
+}
+
+const suppressWorkQueueCallback = `-- name: SuppressWorkQueueCallback :exec
+UPDATE coordination_work_requests SET wake_state = 'unavailable', wake_error = 'Managed by project work queue'
+WHERE id = ? AND wake_state = 'pending'
+`
+
+func (q *Queries) SuppressWorkQueueCallback(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, suppressWorkQueueCallback, id)
 	return err
 }
 

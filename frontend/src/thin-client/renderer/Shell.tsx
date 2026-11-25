@@ -58,7 +58,8 @@ export function ThinShell() {
 		cachedHostIds: hosts.map((host) => host.hostId),
 	});
 	const route = useParams({ strict: false }) as { hostId?: string; projectId?: string; sessionId?: string };
-	const artifactRoute=useRouterState({select:state=>state.location.pathname.endsWith("/artifacts")});
+	const queueRoute=useRouterState({select:state=>state.location.pathname.endsWith("/queue")});
+ const artifactRoute=useRouterState({select:state=>state.location.pathname.endsWith("/artifacts")});
 	const searchHost = useRouterState({ select: (state) => (state.location.search as { host?: string }).host });
 	const inspectionLocation = useRouterState({ select: (state) => state.location.href });
 	const [panel, setPanel] = useState<ThinPanel | null>(null);
@@ -289,6 +290,8 @@ export function ThinShell() {
 					}
 					onProject={openProject}
 					onSession={openSession}
+ activeQueue={!panel && queueRoute ? route.projectId : undefined}
+ onQueue={(projectId,target)=>afterDefaultsSaved(()=>{setPanel(null);closeSettings();setSelectedHost(target);thinRouter.history.push(`/host/${encodeURIComponent(target)}/project/${encodeURIComponent(projectId)}/queue`);})}
  onArtifacts={(projectId,target)=>afterDefaultsSaved(()=>{setPanel(null);closeSettings();setSelectedHost(target);thinRouter.history.push(projectId===STANDALONE_WORKSPACE_ID?`/host/${encodeURIComponent(target)}/artifacts`:`/host/${encodeURIComponent(target)}/project/${encodeURIComponent(projectId)}/artifacts`);})}
 					onNewSession={newSession}
 					onProjectSettings={(projectId, target) => useUiStore.getState().openProjectSettings(projectId, target)}

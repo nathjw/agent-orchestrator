@@ -23,13 +23,53 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessioninsights"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systemcheck"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
+	workqueuesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 )
 
 // SubmitCoordinationRequest explicitly registers one turn-completion callback.
-type SubmitCoordinationRequest coordinationsvc.Input
+type SubmitCoordinationRequest struct {
+	RequestID          string                    `json:"requestId" minLength:"1" maxLength:"96"`
+	CallerSessionID    domain.SessionID          `json:"callerSessionId"`
+	NotificationPolicy string                    `json:"notificationPolicy" enum:"on-completion"`
+	Operation          string                    `json:"operation" enum:"spawn,send,steer"`
+	TargetSessionID    domain.SessionID          `json:"targetSessionId,omitempty"`
+	Message            string                    `json:"message,omitempty" maxLength:"102400"`
+	Spawn              *CoordinationSpawnRequest `json:"spawn,omitempty"`
+	AfterRequests      []string                  `json:"afterRequests,omitempty" maxItems:"16"`
+}
+
+// CoordinationSpawnRequest deliberately excludes internal queue launch flags.
+type CoordinationSpawnRequest struct {
+	TaskParentID        domain.SessionID       `json:"taskParentId,omitempty"`
+	ProjectID           domain.ProjectID       `json:"projectId,omitempty"`
+	IssueID             domain.IssueID         `json:"issueId,omitempty"`
+	TrackerProvider     domain.TrackerProvider `json:"trackerProvider,omitempty"`
+	Kind                domain.SessionKind     `json:"kind,omitempty"`
+	Harness             domain.AgentHarness    `json:"harness,omitempty"`
+	Branch              string                 `json:"branch,omitempty"`
+	BaseBranch          string                 `json:"baseBranch,omitempty"`
+	Mode                domain.SessionMode     `json:"mode,omitempty"`
+	ApprovalMode        domain.PermissionMode  `json:"approvalMode,omitempty"`
+	Prompt              string                 `json:"prompt,omitempty"`
+	Model               string                 `json:"model,omitempty"`
+	Effort              string                 `json:"effort,omitempty"`
+	EffortOverride      bool                   `json:"effortOverride,omitempty"`
+	AccountID           string                 `json:"accountId,omitempty"`
+	RequestedOutput     domain.RequestedOutput `json:"requestedOutput,omitempty"`
+	DisplayName         string                 `json:"displayName"`
+	DisplayNameExplicit bool                   `json:"displayNameExplicit,omitempty"`
+}
+
+func (r SubmitCoordinationRequest) input() coordinationsvc.Input {
+	out := coordinationsvc.Input{RequestID: r.RequestID, CallerSessionID: r.CallerSessionID, NotificationPolicy: r.NotificationPolicy, Operation: r.Operation, TargetSessionID: r.TargetSessionID, Message: r.Message, AfterRequests: r.AfterRequests}
+	if p := r.Spawn; p != nil {
+		out.Spawn = &coordinationsvc.SpawnSpec{TaskParentID: p.TaskParentID, ProjectID: p.ProjectID, IssueID: p.IssueID, TrackerProvider: p.TrackerProvider, Kind: p.Kind, Harness: p.Harness, Branch: p.Branch, BaseBranch: p.BaseBranch, Mode: p.Mode, ApprovalMode: p.ApprovalMode, Prompt: p.Prompt, Model: p.Model, Effort: p.Effort, EffortOverride: p.EffortOverride, AccountID: p.AccountID, RequestedOutput: p.RequestedOutput, DisplayName: p.DisplayName, DisplayNameExplicit: p.DisplayNameExplicit}
+	}
+	return out
+}
 
 // CoordinationProgressRequest records information without model input.
 type CoordinationProgressRequest coordinationsvc.ProgressInput
@@ -4811,4 +4851,85 @@ type TaskUsageResponse struct {
 // TaskUsageQuery limits totals to a project.
 type TaskUsageQuery struct {
 	ProjectID string `query:"projectId,omitempty"`
+}
+
+// WorkQueueResponse contains the bounded project queue screen.
+type WorkQueueResponse domain.WorkQueueView
+
+// WorkQueueItemRequest contains a pending brief and frozen launch settings.
+type WorkQueueItemRequest workqueuesvc.ItemInput
+
+// WorkQueueItemResponse returns one complete saved assignment.
+type WorkQueueItemResponse struct {
+	Item domain.WorkQueueItem `json:"item"`
+}
+
+// WorkQueueStateResponse returns durable scheduling intent.
+type WorkQueueStateResponse struct {
+	Queue domain.ProjectWorkQueue `json:"queue"`
+}
+
+// WorkQueueRunningRequest changes scheduling intent with a revision fence.
+type WorkQueueRunningRequest struct {
+	Running  bool  `json:"running"`
+	Revision int64 `json:"revision" minimum:"1"`
+}
+
+// WorkQueueLaneRequest names a sequential lane.
+type WorkQueueLaneRequest struct {
+	Name string `json:"name" maxLength:"60"`
+}
+
+// WorkQueueLaneResponse returns one saved lane.
+type WorkQueueLaneResponse struct {
+	Lane domain.WorkQueueLane `json:"lane"`
+}
+
+// WorkQueueRevisionRequest fences a mutation against concurrent admission.
+type WorkQueueRevisionRequest struct {
+	Revision int64 `json:"revision" minimum:"1"`
+}
+
+// WorkQueueMoveRequest moves pending work before another item.
+type WorkQueueMoveRequest struct {
+	Revision int64  `json:"revision" minimum:"1"`
+	LaneID   string `json:"laneId"`
+	BeforeID string `json:"beforeId,omitempty"`
+}
+
+// WorkQueueLaunchRequest identifies the exact daemon-issued startup.
+type WorkQueueLaunchRequest struct {
+	Attempt         string           `json:"attempt"`
+	CallerSessionID domain.SessionID `json:"callerSessionId"`
+}
+
+// WorkQueueActionResponse acknowledges a completed queue mutation.
+type WorkQueueActionResponse struct {
+	OK bool `json:"ok"`
+}
+
+// WorkQueuePresetsResponse returns an item-owned task-agent preset snapshot.
+type WorkQueuePresetsResponse struct {
+	Found  bool                 `json:"found"`
+	Agents []domain.AgentPreset `json:"agents"`
+}
+
+// WorkQueueItemIDParam names a saved work item.
+type WorkQueueItemIDParam struct {
+	ItemID string `path:"itemId"`
+}
+
+// WorkQueueLaneIDParam names a project lane.
+type WorkQueueLaneIDParam struct {
+	LaneID string `path:"laneId"`
+}
+
+// WorkQueueDeleteQuery fences deletion against a concurrent claim.
+type WorkQueueDeleteQuery struct {
+	Revision int64 `query:"revision" required:"true" minimum:"1"`
+}
+
+// WorkQueueProjectIDParam names the owning project.
+type WorkQueueProjectIDParam struct {
+	ProjectID string `path:"projectId"`
 }

@@ -1219,7 +1219,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// override) and validate the model before any durable state is created. A
 	// model the harness cannot honor should not leave a seed row behind.
 	explicitModel := cfg.AgentConfig.Model != ""
-	agentConfig := applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, project.Config), cfg.AgentConfig)
+	agentConfig := EffectiveSpawnAgentConfig(cfg, project.Config)
 	if err := validateSpawnModel(cfg.Harness, agentConfig.Model); err != nil {
 		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w: %s", ErrUnsupportedModel, err.Error())
 	}
@@ -6373,7 +6373,7 @@ func normalizeWorkspacePath(p string) string {
 // ---- helpers ----
 
 func seedRecord(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, now time.Time) domain.SessionRecord {
-	return domain.SessionRecord{
+	rec := domain.SessionRecord{
 		ProjectID:           cfg.ProjectID,
 		TaskParentID:        cfg.TaskParentID,
 		IssueID:             cfg.IssueID,
@@ -6390,13 +6390,21 @@ func seedRecord(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, now t
 		// Resolved before this point and persisted here. There is no UPDATE
 		// statement that can change it afterwards.
 		Mode:              domain.NormalizeSessionMode(cfg.RequestedMode),
-		Metadata:          domain.SessionMetadata{Permissions: applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, projectConfig), cfg.AgentConfig).Permissions},
+		Metadata:          domain.SessionMetadata{Permissions: EffectiveSpawnAgentConfig(cfg, projectConfig).Permissions},
 		RequestedOutput:   cfg.RequestedOutput,
 		OutputType:        domain.SessionOutputNone,
 		AutoReviewEnabled: cfg.TaskParentID == "" && projectConfig.AutoReview,
 		AutoInjectReview:  cfg.TaskParentID == "",
 		AutoInjectCI:      cfg.TaskParentID == "",
 	}
+	if cfg.ReviewerOverride != nil {
+		rec.ReviewerHarness = cfg.ReviewerOverride.Harness
+		rec.ReviewerConfig = cfg.ReviewerOverride.AgentConfig
+	}
+	if cfg.AutoReviewOverride != nil {
+		rec.AutoReviewEnabled = *cfg.AutoReviewOverride
+	}
+	return rec
 }
 
 func defaultSessionBranch(id domain.SessionID, kind domain.SessionKind, prefix, branchNamespace string) string {

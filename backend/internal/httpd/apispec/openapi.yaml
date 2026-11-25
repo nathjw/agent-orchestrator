@@ -5562,6 +5562,685 @@ paths:
       summary: Create a cue for a project
       tags:
       - cues
+  /api/v1/projects/{projectId}/work-queue:
+    get:
+      operationId: getProjectWorkQueue
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkQueueResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read a project's work queue and frozen defaults
+      tags:
+      - projects
+    put:
+      operationId: setProjectWorkQueueRunning
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkQueueRunningRequest'
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkQueueStateResponse'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Start or stop a project work queue
+      tags:
+      - projects
+  /api/v1/projects/{projectId}/work-queue/items:
+    post:
+      operationId: createWorkQueueItem
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkQueueItemRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkQueueItemResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Save a pending work item
+      tags:
+      - projects
+  /api/v1/projects/{projectId}/work-queue/items/{itemId}:
+    delete:
+      operationId: deleteWorkQueueItem
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: itemId
+        required: true
+        schema:
+          type: string
+      - in: query
+        name: revision
+        required: true
+        schema:
+          format: int64
+          minimum: 1
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkQueueActionResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Delete a pending work item
+      tags:
+      - projects
+    get:
+      operationId: getWorkQueueItem
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: itemId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkQueueItemResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read a full saved work item
+      tags:
+      - projects
+    put:
+      operationId: editWorkQueueItem
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: itemId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkQueueItemRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkQueueItemResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Edit a pending work item
+      tags:
+      - projects
+  /api/v1/projects/{projectId}/work-queue/items/{itemId}/cancel:
+    post:
+      operationId: cancelWorkQueueItem
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: itemId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkQueueRevisionRequest'
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkQueueActionResponse'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Cancel admitted work and stop its agents
+      tags:
+      - projects
+  /api/v1/projects/{projectId}/work-queue/items/{itemId}/move:
+    post:
+      operationId: moveWorkQueueItem
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: itemId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkQueueMoveRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkQueueActionResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Move a pending item atomically
+      tags:
+      - projects
+  /api/v1/projects/{projectId}/work-queue/items/{itemId}/retry:
+    post:
+      operationId: retryWorkQueueItem
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: itemId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkQueueRevisionRequest'
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkQueueActionResponse'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Retry an item needing attention
+      tags:
+      - projects
+  /api/v1/projects/{projectId}/work-queue/lanes:
+    post:
+      operationId: createWorkQueueLane
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkQueueLaneRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkQueueLaneResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Add a sequential lane
+      tags:
+      - projects
+  /api/v1/projects/{projectId}/work-queue/lanes/{laneId}:
+    delete:
+      operationId: deleteWorkQueueLane
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: laneId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkQueueActionResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Delete an empty lane
+      tags:
+      - projects
+    put:
+      operationId: renameWorkQueueLane
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: laneId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkQueueLaneRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkQueueActionResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Rename a lane
+      tags:
+      - projects
   /api/v1/projects/archived:
     get:
       operationId: listArchivedProjects
@@ -13621,6 +14300,57 @@ paths:
       summary: Read a bounded session timeline without thinking content
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/work-queue-presets:
+    get:
+      operationId: getWorkQueuePresets
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkQueuePresetsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read queue-owned task-agent preset snapshots
+      tags:
+      - projects
   /api/v1/sessions/{sessionId}/workspace/branches:
     get:
       operationId: listSessionWorkspaceBranches
@@ -16131,6 +16861,61 @@ paths:
       summary: Record a Chat timeline notice without waking any agent
       tags:
       - coordination
+  /api/v1/work-queue/items/{itemId}/launch:
+    post:
+      operationId: launchWorkQueueItem
+      parameters:
+      - in: path
+        name: itemId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkQueueLaunchRequest'
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkQueueItemResponse'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Start one saved item from its orchestrator
+      tags:
+      - projects
   /api/v1/work-requests:
     get:
       operationId: listCoordinationWork
@@ -23710,6 +24495,41 @@ components:
       - sessionPrefix
       - folderMissing
       type: object
+    ProjectWorkQueue:
+      properties:
+        completionRule:
+          enum:
+          - ready
+          - merged
+          - turn
+          type: string
+        createdAt:
+          format: date-time
+          type: string
+        error:
+          type: string
+        generation:
+          format: int64
+          type: integer
+        projectId:
+          type: string
+        revision:
+          format: int64
+          type: integer
+        running:
+          type: boolean
+        updatedAt:
+          format: date-time
+          type: string
+      required:
+      - projectId
+      - running
+      - generation
+      - revision
+      - completionRule
+      - createdAt
+      - updatedAt
+      type: object
     PromoteQueuedTurnResponse:
       properties:
         activityId:
@@ -28105,6 +28925,350 @@ components:
           type: string
       required:
       - status
+      type: object
+    WorkQueueActionResponse:
+      properties:
+        ok:
+          type: boolean
+      required:
+      - ok
+      type: object
+    WorkQueueItem:
+      properties:
+        cancelRequested:
+          type: boolean
+        completedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        createdAt:
+          format: date-time
+          type: string
+        error:
+          type: string
+        id:
+          type: string
+        laneId:
+          type: string
+        leadSessionId:
+          type: string
+        orchestratorId:
+          type: string
+        outcome:
+          enum:
+          - completed
+          - cancelled
+          type: string
+        phase:
+          enum:
+          - pending
+          - starting
+          - running
+          - stopping
+          - paused
+          - blocked
+          - completed
+          type: string
+        position:
+          format: int64
+          type: integer
+        projectId:
+          type: string
+        prompt:
+          type: string
+        revision:
+          format: int64
+          type: integer
+        settings:
+          $ref: '#/components/schemas/WorkQueueSettings'
+        startedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        state:
+          enum:
+          - pending
+          - in_progress
+          - completed
+          type: string
+        updatedAt:
+          format: date-time
+          type: string
+      required:
+      - id
+      - projectId
+      - laneId
+      - position
+      - prompt
+      - settings
+      - state
+      - phase
+      - cancelRequested
+      - revision
+      - createdAt
+      - updatedAt
+      type: object
+    WorkQueueItemRequest:
+      properties:
+        clientRequestId:
+          maxLength: 64
+          type: string
+        laneId:
+          type: string
+        prompt:
+          maxLength: 102400
+          type: string
+        revision:
+          format: int64
+          type: integer
+        settings:
+          $ref: '#/components/schemas/WorkQueueSettings'
+      required:
+      - laneId
+      - prompt
+      type: object
+    WorkQueueItemResponse:
+      properties:
+        item:
+          $ref: '#/components/schemas/WorkQueueItem'
+      required:
+      - item
+      type: object
+    WorkQueueItemSummary:
+      properties:
+        autoReview:
+          type: boolean
+        cancelRequested:
+          type: boolean
+        completedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        createdAt:
+          format: date-time
+          type: string
+        error:
+          type: string
+        id:
+          type: string
+        laneId:
+          type: string
+        lead:
+          $ref: '#/components/schemas/RoleOverride'
+        leadSessionId:
+          type: string
+        mode:
+          enum:
+          - chat
+          - tui
+          type: string
+        outcome:
+          enum:
+          - completed
+          - cancelled
+          type: string
+        phase:
+          enum:
+          - pending
+          - starting
+          - running
+          - stopping
+          - paused
+          - blocked
+          - completed
+          type: string
+        position:
+          format: int64
+          type: integer
+        projectId:
+          type: string
+        promptPreview:
+          type: string
+        revision:
+          format: int64
+          type: integer
+        startedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        state:
+          enum:
+          - pending
+          - in_progress
+          - completed
+          type: string
+        taskAgentCount:
+          type: integer
+        updatedAt:
+          format: date-time
+          type: string
+      required:
+      - id
+      - projectId
+      - laneId
+      - position
+      - promptPreview
+      - lead
+      - taskAgentCount
+      - autoReview
+      - mode
+      - state
+      - phase
+      - cancelRequested
+      - revision
+      - createdAt
+      - updatedAt
+      type: object
+    WorkQueueLane:
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        id:
+          type: string
+        name:
+          type: string
+        position:
+          format: int64
+          type: integer
+        projectId:
+          type: string
+      required:
+      - id
+      - projectId
+      - name
+      - position
+      - createdAt
+      type: object
+    WorkQueueLaneRequest:
+      properties:
+        name:
+          maxLength: 60
+          type: string
+      required:
+      - name
+      type: object
+    WorkQueueLaneResponse:
+      properties:
+        lane:
+          $ref: '#/components/schemas/WorkQueueLane'
+      required:
+      - lane
+      type: object
+    WorkQueueLaunchRequest:
+      properties:
+        attempt:
+          type: string
+        callerSessionId:
+          type: string
+      required:
+      - attempt
+      - callerSessionId
+      type: object
+    WorkQueueMoveRequest:
+      properties:
+        beforeId:
+          type: string
+        laneId:
+          type: string
+        revision:
+          format: int64
+          minimum: 1
+          type: integer
+      required:
+      - revision
+      - laneId
+      type: object
+    WorkQueuePresetsResponse:
+      properties:
+        agents:
+          items:
+            $ref: '#/components/schemas/AgentPreset'
+          type: array
+        found:
+          type: boolean
+      required:
+      - found
+      - agents
+      type: object
+    WorkQueueResponse:
+      properties:
+        defaults:
+          $ref: '#/components/schemas/WorkQueueSettings'
+        hasMore:
+          type: boolean
+        items:
+          items:
+            $ref: '#/components/schemas/WorkQueueItemSummary'
+          type: array
+        lanes:
+          items:
+            $ref: '#/components/schemas/WorkQueueLane'
+          type: array
+        queue:
+          $ref: '#/components/schemas/ProjectWorkQueue'
+      required:
+      - queue
+      - lanes
+      - items
+      - defaults
+      - hasMore
+      type: object
+    WorkQueueRevisionRequest:
+      properties:
+        revision:
+          format: int64
+          minimum: 1
+          type: integer
+      required:
+      - revision
+      type: object
+    WorkQueueRunningRequest:
+      properties:
+        revision:
+          format: int64
+          minimum: 1
+          type: integer
+        running:
+          type: boolean
+      required:
+      - running
+      - revision
+      type: object
+    WorkQueueSettings:
+      properties:
+        autoReview:
+          type: boolean
+        lead:
+          $ref: '#/components/schemas/RoleOverride'
+        mode:
+          enum:
+          - chat
+          - tui
+          type: string
+        reviewer:
+          $ref: '#/components/schemas/DomainReviewerConfig'
+        taskAgents:
+          items:
+            $ref: '#/components/schemas/AgentPreset'
+          type: array
+      required:
+      - lead
+      - taskAgents
+      - reviewer
+      - autoReview
+      - mode
+      type: object
+    WorkQueueStateResponse:
+      properties:
+        queue:
+          $ref: '#/components/schemas/ProjectWorkQueue'
+      required:
+      - queue
       type: object
     WorkspaceBranchResponse:
       properties:

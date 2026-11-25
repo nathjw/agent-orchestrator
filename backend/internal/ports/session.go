@@ -68,6 +68,8 @@ type SpawnConfig struct {
 	EffortOverride bool
 	// AgentConfigResolved means AgentConfig already contains the fully merged
 	// project/role/task settings and may intentionally clear inherited values.
+	ReviewerOverride    *domain.ReviewerConfig
+	AutoReviewOverride  *bool
 	AgentConfigResolved bool
 	// AgentAccountID is the provider account the agent runs under. Empty uses
 	// the provider's default account.

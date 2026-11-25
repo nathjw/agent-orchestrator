@@ -76,3 +76,51 @@ SELECT * FROM work_queue_items WHERE lane_id=? AND state='pending' ORDER BY posi
 
 -- name: SetPendingWorkQueueItemPosition :execrows
 UPDATE work_queue_items SET lane_id=?,position=?,revision=revision+1,updated_at=? WHERE id=? AND state='pending' AND revision=?;
+
+-- name: FindWorkQueueItemForRequest :one
+SELECT i.* FROM work_queue_items i
+JOIN coordination_work_requests w ON w.id = sqlc.arg(request_id)
+LEFT JOIN sessions caller ON caller.id = w.caller_session_id
+LEFT JOIN sessions target ON target.id = w.target_session_id
+WHERE i.dispatch_id = w.id OR w.id = 'queue-lead-' || i.id
+ OR caller.id = i.lead_session_id OR target.id = i.lead_session_id
+ OR caller.task_parent_id = i.lead_session_id OR target.task_parent_id = i.lead_session_id
+ OR caller.client_request_id = 'work:queue-lead-' || i.id
+ OR target.client_request_id = 'work:queue-lead-' || i.id
+LIMIT 1;
+
+-- name: ListWorkQueueOwnedRequests :many
+SELECT w.* FROM coordination_work_requests w
+LEFT JOIN sessions caller ON caller.id = w.caller_session_id
+LEFT JOIN sessions target ON target.id = w.target_session_id
+JOIN work_queue_items i ON i.id = sqlc.arg(item_id)
+WHERE w.id = 'queue-lead-' || i.id
+ OR caller.id = i.lead_session_id OR target.id = i.lead_session_id
+ OR caller.task_parent_id = i.lead_session_id OR target.task_parent_id = i.lead_session_id
+ OR caller.client_request_id = 'work:queue-lead-' || i.id
+ OR target.client_request_id = 'work:queue-lead-' || i.id
+ORDER BY w.created_at, w.id LIMIT 1001;
+
+-- name: GetWorkQueueContinuation :one
+SELECT replacement_request_id FROM work_queue_continuations WHERE original_request_id = ?;
+
+-- name: InsertWorkQueueContinuation :exec
+INSERT INTO work_queue_continuations(original_request_id,replacement_request_id,item_id,generation,created_at)
+VALUES (?, ?, ?, ?, ?);
+
+-- name: SuppressWorkQueueCallback :exec
+UPDATE coordination_work_requests SET wake_state = 'unavailable', wake_error = 'Managed by project work queue'
+WHERE id = ? AND wake_state = 'pending';
+
+-- name: ForwardWorkQueueContinuation :execrows
+UPDATE coordination_work_requests SET phase = 'finished', outcome = sqlc.arg(outcome), result_excerpt = sqlc.arg(result_excerpt),
+ error_message = sqlc.arg(error_message), target_turn_id = sqlc.arg(target_turn_id), target_launch_id = sqlc.arg(target_launch_id),
+ target_native_id = sqlc.arg(target_native_id), target_provider_turn_id = sqlc.arg(target_provider_turn_id), target_mode = sqlc.arg(target_mode),
+ accepted_at = sqlc.arg(accepted_at), completed_at = sqlc.arg(completed_at), updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(original_id) AND phase <> 'finished';
+
+-- name: SaveWorkQueuePause :exec
+INSERT INTO work_queue_pauses(item_id,generation,snapshot_json) VALUES (?,?,?) ON CONFLICT DO NOTHING;
+
+-- name: GetWorkQueuePause :one
+SELECT snapshot_json FROM work_queue_pauses WHERE item_id = ? ORDER BY generation DESC LIMIT 1;

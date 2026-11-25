@@ -149,6 +149,9 @@ const inspectionItems = [
  {...inspectionBase,id:"inspect-result",parentId:"inspect-tool-0",kind:"tool_result",role:"tool",title:"Tool result · shell",text:"working tree clean",raw:inspectionResult,rawSource:"native",startedAt:inspectionTime(730),endedAt:inspectionTime(730)},
  {...inspectionBase,id:"inspect-response",parentId:"inspect-model",kind:"assistant_response",role:"assistant",title:"Assistant response",text:"The review is complete. No regressions found.",raw:{role:"assistant",content:"The review is complete. No regressions found."},rawSource:"native",startedAt:inspectionTime(1970),endedAt:inspectionTime(1980)},
 ];
+const queueSettingsFixture={lead:{agent:"codex",agentConfig:{model:"fixture-model",effort:"low",permissions:"auto"}},taskAgents:[],reviewer:{harness:"codex",agentConfig:{model:"fixture-model",effort:"low",permissions:"auto"}},autoReview:false,mode:"chat"};
+const queueFixture={queue:{projectId:"smoke-project",running:false,generation:0,revision:1,completionRule:"ready",createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()},defaults:queueSettingsFixture,lanes:[{id:"queue-lane-a",projectId:"smoke-project",name:"Main lane",position:1024,createdAt:new Date().toISOString()}],items:[],hasMore:false};
+const queueBriefs=new Map();
 const server = createServer(async (req, res) => {
 	const path = new URL(req.url, "http://host").pathname;
 	requests.push([req.method, path]);
@@ -164,6 +167,18 @@ const server = createServer(async (req, res) => {
 	)
 		return send({ hostId: "smoke-asb", token: "aod_smoke-device", credential: "pairing-code" });
 	if (req.headers.authorization !== "Bearer aod_smoke-device") return send({ code: "BAD_PASSWORD" }, 401);
+
+ if(path==="/api/v1/projects/smoke-project/work-queue"){
+  if(req.method==="PUT"){const body=await readBody(req);assert.equal(body.revision,queueFixture.queue.revision);queueFixture.queue.running=body.running;queueFixture.queue.generation++;queueFixture.queue.revision++;return send({queue:queueFixture.queue});}
+  return send(queueFixture);
+ }
+ if(path==="/api/v1/projects/smoke-project/work-queue/lanes"&&req.method==="POST"){
+  const body=await readBody(req);const lane={id:`queue-lane-${queueFixture.lanes.length}`,projectId:"smoke-project",name:body.name,position:(queueFixture.lanes.length+1)*1024,createdAt:new Date().toISOString()};queueFixture.lanes.push(lane);return send({lane});
+ }
+ if(path==="/api/v1/projects/smoke-project/work-queue/items"&&req.method==="POST"){
+  const body=await readBody(req);const item={id:`wq-${body.clientRequestId}`,projectId:"smoke-project",laneId:body.laneId,position:(queueFixture.items.length+1)*1024,prompt:body.prompt,settings:body.settings,state:"pending",phase:"pending",revision:1,cancelRequested:false,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()};queueBriefs.set(item.id,item);queueFixture.items.push({...item,promptPreview:item.prompt,lead:item.settings.lead,taskAgentCount:item.settings.taskAgents.length,autoReview:item.settings.autoReview,mode:item.settings.mode});return send({item});
+ }
+ if(path.startsWith("/api/v1/projects/smoke-project/work-queue/items/")&&req.method==="GET"){return send({item:queueBriefs.get(path.split("/").pop())});}
  if (/^\/api\/v1\/sessions\/[^/]+\/context$/.test(path)) return send({sessionId:"smoke-session",live:true,observedAt:inspectionTime(1980),usage:{contextUsed:156000,contextWindow:1000000,inputTokens:1000,outputTokens:200,cachedTokens:0,totalTokens:1200},allocation:{categories:[{name:"Messages",tokens:102000},{name:"System prompt",tokens:32000},{name:"Tools",tokens:22000},{name:"Free space",tokens:844000}],memoryFiles:[{path:"AGENTS.md",tokens:840}],systemTools:[{name:"Read",tokens:240},{name:"Bash",tokens:340}]},text:{source:"claude-native-request",modelId:"claude-opus-5-5",observedAt:inspectionTime(1970),complete:true,sources:inspectionSources,warnings:[]},warnings:[]});
  if (/^\/api\/v1\/sessions\/[^/]+\/timeline$/.test(path)) return send({sessionId:"smoke-session",items:inspectionItems,usage:Array.from({length:5},(_,i)=>({at:inspectionTime(200+i*400),turnId:"inspect-request",contextUsed:40000+i*29000,contextWindow:1000000,contextReported:true,cost:.25+i*.45,currency:"USD",sourceEpoch:"claude-sdk:fixture",epochKnown:true})),oldestSequence:1,hasMore:false,warnings:[]});
  if (path === "/api/v1/usage/tasks") return send({tasks:[{sessionId:"smoke-session",agents:4,tokens:1560000,cost:2.05,currency:"USD",incomplete:false,costIncomplete:true}]});
@@ -539,6 +554,7 @@ let clipboardSaved=false;
 const artifactFocus = process.env.AO_THIN_SMOKE_ARTIFACTS_ONLY === "1";
 const progressFocus = process.env.AO_THIN_SMOKE_PROGRESS_ONLY === "1";
 const harnessMenuFocus = process.env.AO_THIN_SMOKE_HARNESS_MENU_ONLY === "1";
+const queueFocus = process.env.AO_THIN_SMOKE_QUEUE_ONLY === "1";
 const inspectionFocus = process.env.AO_THIN_SMOKE_INSPECTION_ONLY === "1";
 async function verifyCollapsedNavigation(page, app, initialWidth) {
 	await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
@@ -716,6 +732,18 @@ try {
   const width=await page.locator('[data-slot="sidebar-container"]').evaluate(element=>element.getBoundingClientRect().width);
   await verifyCollapsedNavigation(page,app,width);
   assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"collapsed navigation",ok:true,osSandbox:sandbox.enabled,evidence,errors}));return;
+ }
+ if(queueFocus){
+  const queueNav=page.getByRole("button",{name:"Work queue in Smoke project on ASB smoke",exact:true});
+  await queueNav.click();await expect(page.getByRole("heading",{name:/Work queue/})).toBeVisible();await expect(queueNav).toHaveAttribute("aria-current","page");
+  await page.getByRole("button",{name:"Lane",exact:true}).click();await page.getByRole("textbox",{name:"Lane name"}).fill("Cross-checks");await page.getByRole("button",{name:"Save",exact:true}).click();await expect(page.getByRole("heading",{name:"Cross-checks",exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Work item",exact:true}).click();const editor=page.getByRole("dialog",{name:"New work item"});await expect(editor).toBeVisible();
+  const mainBox=await page.getByRole("main").boundingBox();const editorBox=await editor.boundingBox();assert.ok(editorBox.x>=mainBox.x&&editorBox.x+editorBox.width<=mainBox.x+mainBox.width+1,"Queue editor overlaps sidebar");
+  await editor.getByRole("textbox",{name:"Work item prompt"}).fill("Implement cancellation without losing task history");await expect(editor.getByRole("button",{name:"Add to queue",exact:true})).toBeEnabled();
+  await page.screenshot({path:join(evidence,"work-queue-editor.png")});await editor.getByRole("button",{name:"Add to queue",exact:true}).click();await expect(editor).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Implement cancellation without losing task history",exact:true})).toBeVisible();await page.getByRole("button",{name:"Start queue",exact:true}).click();await expect(page.getByRole("button",{name:"Stop queue",exact:true})).toBeVisible();assert.equal(queueFixture.queue.running,true);
+  await page.screenshot({path:join(evidence,"work-queue-lanes.png")});await page.reload();await expect(page.getByRole("button",{name:"Stop queue",exact:true})).toBeVisible();await page.getByRole("button",{name:"Stop queue",exact:true}).click();await expect(page.getByRole("button",{name:"Start queue",exact:true})).toBeVisible();assert.equal(queueFixture.queue.running,false);
+  assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"project work queue",ok:true,osSandbox:sandbox.enabled,lanes:true,promptAndSavedSettings:true,startStop:true,reload:true,mainAreaEditor:true,noAgentStarted:true,evidence,errors}));return;
  }
  if (inspectionFocus) {
   await page.getByRole("button",{name:"Inspect context",exact:true}).click();

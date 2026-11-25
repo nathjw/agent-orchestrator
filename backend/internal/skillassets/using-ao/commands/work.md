@@ -96,3 +96,15 @@ guarantees currently require the managed OpenCode 2 or DSH bridge and its
 per-launch protocol acknowledgement. Explicitly relaunch an older Terminal to
 load the hooks, or choose Chat / `--notify none`. Unsupported native harnesses
 fail before promising an outcome they cannot identify reliably.
+
+
+## Project work queues
+
+When the daemon sends an `[AO project work queue]` message, execute its exact
+`ao work-queue launch ITEM --attempt TOKEN` command once, then end the startup
+turn. It starts one new lead with the saved prompt, lane and agent settings.
+Do not rediscover APIs, rewrite the brief, spawn a separate lead or poll for it.
+The daemon advances the lane when the task is ready to merge after automatic
+review. Stop pauses its owned agents; Start resumes them. No manual status ping
+or completion command is needed. `ao agent-preset list` in a queue-owned lead or
+task-agent tab returns that item's frozen task-agent profiles.

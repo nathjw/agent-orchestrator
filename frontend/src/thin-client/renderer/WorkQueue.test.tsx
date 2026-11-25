@@ -1,0 +1,39 @@
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { components } from "../../api/schema";
+import { WorkQueue, orderedQueueItems, workQueuePhase } from "./WorkQueue";
+
+const mocks=vi.hoisted(()=>({get:vi.fn(),post:vi.fn(),put:vi.fn(),delete:vi.fn()}));
+vi.mock("../../renderer/hooks/useHostConnection",()=>({useHostConnection:()=>({baseUrl:"http://fixture.localhost"})}));
+vi.mock("../../renderer/hooks/useAgentReadinessQuery",()=>({useAgentReadinessQuery:()=>({data:{agents:[]}})}));
+vi.mock("../../renderer/lib/host-clients",()=>({clientForSessionHost:()=>({GET:mocks.get,POST:mocks.post,PUT:mocks.put,DELETE:mocks.delete})}));
+vi.mock("@tanstack/react-router",()=>({Link:({children,params}:{children:React.ReactNode;params:{sessionId:string}})=><a href={`#task/${params.sessionId}`}>{children}</a>}));
+vi.mock("../../renderer/components/CreateProjectAgentSheet",()=>({RequiredAgentField:({label,value}:{label:string;value:string})=><span aria-label={label}>{value}</span>}));
+vi.mock("../../renderer/components/settings/ProjectAgentRoleControls",()=>({AgentModelField:()=>null}));
+vi.mock("../../renderer/components/settings/ProjectRolePermissions",()=>({ProjectRolePermissions:()=>null}));
+vi.mock("../../renderer/components/GeneralAgentPresetsEditor",()=>({GeneralAgentPresetsEditor:()=>null}));
+type Summary=components["schemas"]["WorkQueueItemSummary"];
+const settings={lead:{agent:"opencode-v2",agentConfig:{model:"local/deepseek",effort:"max",permissions:"bypass-permissions"}},reviewer:{harness:"claude-code",agentConfig:{model:"sonnet"}},autoReview:true,mode:"chat" as const,taskAgents:[]};
+const make=(id:string,extra:Partial<Summary>={}):Summary=>({id,projectId:"p",laneId:"a",position:1024,promptPreview:`Implement ${id}`,lead:settings.lead,taskAgentCount:0,autoReview:true,mode:"chat",state:"pending",phase:"pending",cancelRequested:false,revision:1,createdAt:"2026-11-26T00:00:00Z",updatedAt:"2026-11-26T00:00:00Z",...extra});
+let data:components["schemas"]["WorkQueueResponse"];
+beforeEach(()=>{
+ vi.clearAllMocks();data={queue:{projectId:"p",running:false,generation:0,revision:3,completionRule:"ready",createdAt:"",updatedAt:""},defaults:settings,hasMore:false,lanes:[{id:"a",projectId:"p",name:"Main",position:1024,createdAt:""},{id:"b",projectId:"p",name:"Parallel",position:2048,createdAt:""}],items:[make("first"),make("done",{state:"completed",phase:"completed",outcome:"completed",leadSessionId:"lead-done"})]};
+ mocks.get.mockImplementation(async()=>({data}));for(const fn of [mocks.post,mocks.put,mocks.delete])fn.mockResolvedValue({data:{ok:true}});
+});
+afterEach(cleanup);
+async function setup(){const cache=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});render(<QueryClientProvider client={cache}><WorkQueue hostId="host" projectId="p"/></QueryClientProvider>);await screen.findByRole("heading",{name:/Work queue/});return userEvent.setup();}
+it("orders active work before pending work and explains stop/cancel phases",()=>{
+ const active=make("active",{state:"in_progress",phase:"running",position:4000});expect(orderedQueueItems([make("later",{position:2000}),active,make("first")],"a").map(i=>i.id)).toEqual(["active","first","later"]);
+ expect(workQueuePhase(active,false)).toBe("Stopping");expect(workQueuePhase({...active,phase:"paused"},false)).toBe("Paused");expect(workQueuePhase({...active,cancelRequested:true},true)).toBe("Cancelling");
+});
+it("starts only through the daemon with the displayed queue revision",async()=>{const user=await setup();await user.click(screen.getByRole("button",{name:"Start queue"}));expect(mocks.put).toHaveBeenCalledWith("/api/v1/projects/{projectId}/work-queue",expect.objectContaining({params:{path:{projectId:"p"}},body:{running:true,revision:3}}));});
+it("confirms stopping running work without deleting tasks",async()=>{
+ data.queue.running=true;data.items=[make("active",{state:"in_progress",phase:"running",leadSessionId:"lead"})];const user=await setup();await user.click(screen.getByRole("button",{name:"Stop queue"}));const confirm=screen.getByRole("alertdialog",{name:"Stop work queue?"});expect(mocks.put).not.toHaveBeenCalled();await user.click(within(confirm).getByRole("button",{name:"Confirm"}));expect(mocks.put).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({body:{running:false,revision:3}}));expect(mocks.delete).not.toHaveBeenCalled();
+});
+it("keeps completed work collapsed and preserves task links",async()=>{await setup();const summary=screen.getByText("Completed · 1");expect(screen.getByRole("link",{name:"Open task",hidden:true})).not.toBeVisible();fireEvent.click(summary);expect(screen.getByRole("link",{name:"Open task"})).toHaveAttribute("href","#task/lead-done");});
+it("creates a saved prompt with explicit frozen settings and a stable retry ID",async()=>{
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));const dialog=screen.getByRole("dialog",{name:"New work item"});expect(within(dialog).getByRole("button",{name:"Add to queue"})).toBeDisabled();await user.type(within(dialog).getByRole("textbox",{name:"Work item prompt"}),"Fix cancellation");mocks.post.mockResolvedValueOnce({error:{message:"The queue changed. Refresh and try again."}});await user.click(within(dialog).getByRole("button",{name:"Add to queue"}));await within(dialog).findByText("The queue changed. Refresh and try again.");await user.click(within(dialog).getByRole("button",{name:"Add to queue"}));expect(mocks.post).toHaveBeenCalledTimes(2);const first=mocks.post.mock.calls[0][1].body;expect(first).toMatchObject({prompt:"Fix cancellation",laneId:"a",settings,clientRequestId:expect.any(String)});expect(mocks.post.mock.calls[1][1].body.clientRequestId).toBe(first.clientRequestId);
+});
+it("provides a clear upgrade message when the connected daemon lacks queues",async()=>{mocks.get.mockResolvedValue({error:{message:"not implemented"},response:{status:501}});const cache=new QueryClient({defaultOptions:{queries:{retry:false}}});render(<QueryClientProvider client={cache}><WorkQueue hostId="old" projectId="p"/></QueryClientProvider>);expect(await screen.findByRole("alert")).toHaveTextContent("Update this host’s daemon to use work queues.");});

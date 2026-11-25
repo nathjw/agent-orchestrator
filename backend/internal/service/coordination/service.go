@@ -60,6 +60,11 @@ type SpawnSpec struct {
 	RequestedOutput     domain.RequestedOutput `json:"requestedOutput,omitempty"`
 	DisplayName         string                 `json:"displayName"`
 	DisplayNameExplicit bool                   `json:"displayNameExplicit,omitempty"`
+	AgentConfigResolved bool                   `json:"agentConfigResolved,omitempty"`
+	AgentMode           string                 `json:"agentMode,omitempty"`
+	ReviewerOverride    *domain.ReviewerConfig `json:"reviewerOverride,omitempty"`
+	AutoReviewOverride  *bool                  `json:"autoReviewOverride,omitempty"`
+	DeferInitialPrompt  bool                   `json:"deferInitialPrompt,omitempty"`
 }
 
 func (spec SpawnSpec) config(caller domain.SessionID, requestID, requestHash string) ports.SpawnConfig {
@@ -67,14 +72,20 @@ func (spec SpawnSpec) config(caller domain.SessionID, requestID, requestHash str
 	if kind == "" {
 		kind = domain.KindWorker
 	}
-	return ports.SpawnConfig{TaskParentID: spec.TaskParentID, ProjectID: spec.ProjectID, IssueID: spec.IssueID,
+	cfg := ports.SpawnConfig{TaskParentID: spec.TaskParentID, ProjectID: spec.ProjectID, IssueID: spec.IssueID,
 		CoordinationRequestID: requestID, CoordinationPrompt: spec.Prompt,
 		ParentSessionID: caller, TrackerProvider: spec.TrackerProvider, Kind: kind, Harness: spec.Harness,
 		Branch: spec.Branch, BaseBranch: spec.BaseBranch, RequireNewBranch: spec.Branch != "" && spec.BaseBranch != "",
-		RequestedMode: spec.Mode, AgentConfig: ports.AgentConfig{Model: spec.Model, Effort: spec.Effort, Permissions: spec.ApprovalMode},
+		RequestedMode: spec.Mode, AgentConfig: ports.AgentConfig{Model: spec.Model, Effort: spec.Effort, Permissions: spec.ApprovalMode, Mode: spec.AgentMode},
 		EffortOverride: spec.EffortOverride, AgentAccountID: spec.AccountID, RequestedOutput: spec.RequestedOutput,
 		DisplayName: spec.DisplayName, DisplayNameExplicit: spec.DisplayNameExplicit,
-		ClientRequestID: domain.CoordinationWorkDeliveryID(requestID), ClientRequestHash: requestHash}
+		ClientRequestID: domain.CoordinationWorkDeliveryID(requestID), ClientRequestHash: requestHash,
+		AgentConfigResolved: spec.AgentConfigResolved, ReviewerOverride: spec.ReviewerOverride, AutoReviewOverride: spec.AutoReviewOverride}
+	if spec.DeferInitialPrompt {
+		cfg.CoordinationRequestID = ""
+		cfg.CoordinationPrompt = ""
+	}
+	return cfg
 }
 
 // Store owns durable request identity, outcomes, native evidence and wakeups.
@@ -129,6 +140,8 @@ type Deps struct {
 	Log                 *slog.Logger
 	RecoverNativeEvents func(context.Context) error
 	Artifacts           func(context.Context, domain.SessionID) ([]domain.CoordinationArtifact, error)
+	OnProcessed         func(string)
+	HoldWork            func(context.Context, domain.CoordinationWork) (bool, error)
 	Progress            func(context.Context, ProgressInput, domain.SessionRecord, domain.SessionRecord) (string, error)
 }
 
@@ -390,10 +403,28 @@ func (s *Service) Process(ctx context.Context, id string) error {
 	if _, busy := s.inFlight.LoadOrStore(id, struct{}{}); busy {
 		return nil
 	}
-	defer s.inFlight.Delete(id)
+	defer func() {
+		s.inFlight.Delete(id)
+		if s.d.OnProcessed != nil {
+			s.d.OnProcessed(id)
+		}
+	}()
 	w, err := s.Get(ctx, id)
 	if err != nil {
 		return err
+	}
+	if s.d.HoldWork != nil {
+		held, err := s.d.HoldWork(ctx, w)
+		if err != nil || held {
+			return err
+		}
+	}
+	if st, ok := s.d.Store.(queueContinuationStore); ok && w.Phase != "finished" {
+		if _, linked, err := st.WorkQueueContinuation(ctx, w.ID); err != nil {
+			return err
+		} else if linked {
+			return st.ForwardWorkQueueContinuation(ctx, w.ID)
+		}
 	}
 	if w.Phase == "finished" {
 		return s.deliverWake(ctx, w)
@@ -433,7 +464,7 @@ func (s *Service) Process(ctx context.Context, id string) error {
 	if !found || blocked {
 		return s.finish(ctx, w, "cancelled", "", "Caller stopped or became read-only before dispatch")
 	}
-	if s.d.InputGate != nil {
+	if s.d.InputGate != nil && (w.CallerSessionID != w.TargetSessionID || w.WakeState != "unavailable") {
 		release, admitted := s.d.InputGate.AcquireSessionInput(caller.ID)
 		if !admitted {
 			return nil
@@ -494,6 +525,12 @@ func (s *Service) Process(ctx context.Context, id string) error {
 		return nil
 	}
 	defer s.targetFlight.Delete(w.TargetSessionID)
+	if s.d.HoldWork != nil {
+		held, err := s.d.HoldWork(ctx, w)
+		if err != nil || held {
+			return err
+		}
+	}
 	return s.dispatch(ctx, w, input)
 }
 
@@ -530,7 +567,7 @@ func (s *Service) dispatch(ctx context.Context, w domain.CoordinationWork, input
 			return nil
 		}
 		if err := s.requireNativeProtocol(ctx, target); err != nil {
-			if w.Operation == "spawn" && s.d.Now().Sub(target.CreatedAt) < 30*time.Second {
+			if (w.Operation == "spawn" && s.d.Now().Sub(target.CreatedAt) < 30*time.Second) || (w.WakeState == "unavailable" && s.d.Now().Sub(w.CreatedAt) < 30*time.Second) {
 				return nil
 			}
 			return s.finish(ctx, w, "failed", "", err.Error())
@@ -638,6 +675,12 @@ func (s *Service) observeChat(ctx context.Context, w domain.CoordinationWork) (b
 }
 
 func (s *Service) finish(ctx context.Context, w domain.CoordinationWork, outcome, excerpt, message string) error {
+	if (outcome == "interrupted" || outcome == "cancelled") && s.d.HoldWork != nil {
+		held, err := s.d.HoldWork(ctx, w)
+		if err != nil || held {
+			return err
+		}
+	}
 	return s.d.Store.FinishCoordinationWork(ctx, w.ID, outcome, excerpt, message, s.d.Now().UTC())
 }
 

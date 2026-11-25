@@ -1107,7 +1107,22 @@ func (s *Store) GetSession(ctx context.Context, id domain.SessionID) (domain.Ses
 	if err != nil {
 		return domain.SessionRecord{}, false, fmt.Errorf("get session %s: %w", id, err)
 	}
-	return getSessionRowToRecord(row), true, nil
+	rec := getSessionRowToRecord(row)
+	if rec.TaskParentID != "" || strings.HasPrefix(rec.ClientRequestID, "work:queue-lead-") {
+		item, found, err := s.WorkQueueItemForSession(ctx, rec.ID)
+		if err != nil {
+			return domain.SessionRecord{}, false, err
+		}
+		if found {
+			rec.WorkQueueOwned = true
+			queue, _, err := s.GetWorkQueue(ctx, item.ProjectID)
+			if err != nil {
+				return domain.SessionRecord{}, false, err
+			}
+			rec.WorkQueueHeld = item.CancelRequested || item.State == "in_progress" && !queue.Running
+		}
+	}
+	return rec, true, nil
 }
 
 // GetSessionByAutomationRunID returns the unique session spawned for a durable

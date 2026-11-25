@@ -157,6 +157,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				invalidate(["remote-workspaces", hostId]);
 				invalidate(["project", hostId]);
 				invalidate(["project-config", hostId]);
+ if (reconnect) invalidate(["project-work-queue", hostId]);
 				if (reconnect) invalidate(["remote-conversation", hostId]);
 				if (reconnect) invalidate(["reviewer-conversation", hostId]);
 				invalidate(["session-scm-summary", hostId]);
@@ -169,6 +170,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			};
 			// While the stream is down, poll what the stream would have refreshed.
 			const pollRemote = (hostId: string) => {
+ invalidate(["project-work-queue",hostId]);
 				refreshRemote(hostId);
 				invalidate(["reviewer-conversation", hostId]);
 				refreshOpenRemoteChats(hostId);
@@ -209,9 +211,10 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 								const decoded = JSON.parse(String((event as MessageEvent).data)) as {
 									type?: unknown;
 									sessionId?: unknown;
-									payload?: { conversationId?: unknown; reviewId?: unknown; interfaceTransitionId?: unknown; shellTerminalHandleId?: unknown };
+									payload?: { conversationId?: unknown; reviewId?: unknown; interfaceTransitionId?: unknown; shellTerminalHandleId?: unknown; workQueueChanged?: unknown };
 								};
 								const payload = typeof decoded.payload === "object" && decoded.payload !== null ? decoded.payload : undefined;
+								if (payload?.workQueueChanged === true) { invalidate(["project-work-queue",hostId]); return; }
 								const sessionId = typeof decoded.sessionId === "string" && decoded.sessionId ? decoded.sessionId : undefined;
 								if (typeof payload?.reviewId === "string") {
 									invalidate(["reviewer-conversation", hostId, payload.reviewId]);

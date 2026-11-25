@@ -100,11 +100,35 @@ type WorkQueueItem struct {
 
 // WorkQueueView is the bounded project screen snapshot.
 type WorkQueueView struct {
-	Queue    ProjectWorkQueue  `json:"queue"`
-	Lanes    []WorkQueueLane   `json:"lanes"`
-	Items    []WorkQueueItem   `json:"items"`
-	Defaults WorkQueueSettings `json:"defaults"`
-	HasMore  bool              `json:"hasMore"`
+	Queue    ProjectWorkQueue       `json:"queue"`
+	Lanes    []WorkQueueLane        `json:"lanes"`
+	Items    []WorkQueueItemSummary `json:"items"`
+	Defaults WorkQueueSettings      `json:"defaults"`
+	HasMore  bool                   `json:"hasMore"`
+}
+
+// WorkQueueItemSummary bounds list responses without repeating every saved brief.
+type WorkQueueItemSummary struct {
+	ID              string       `json:"id"`
+	ProjectID       ProjectID    `json:"projectId"`
+	LaneID          string       `json:"laneId"`
+	Position        int64        `json:"position"`
+	PromptPreview   string       `json:"promptPreview"`
+	Lead            RoleOverride `json:"lead"`
+	TaskAgentCount  int          `json:"taskAgentCount"`
+	AutoReview      bool         `json:"autoReview"`
+	Mode            SessionMode  `json:"mode" enum:"chat,tui"`
+	State           string       `json:"state" enum:"pending,in_progress,completed"`
+	Phase           string       `json:"phase" enum:"pending,starting,running,stopping,paused,blocked,completed"`
+	Outcome         string       `json:"outcome,omitempty" enum:"completed,cancelled"`
+	Error           string       `json:"error,omitempty"`
+	LeadSessionID   SessionID    `json:"leadSessionId,omitempty"`
+	CancelRequested bool         `json:"cancelRequested"`
+	Revision        int64        `json:"revision"`
+	CreatedAt       time.Time    `json:"createdAt"`
+	UpdatedAt       time.Time    `json:"updatedAt"`
+	StartedAt       *time.Time   `json:"startedAt,omitempty"`
+	CompletedAt     *time.Time   `json:"completedAt,omitempty"`
 }
 
 // ValidateWorkQueuePrompt rejects empty or unbounded briefs without rewriting them.
@@ -125,3 +149,12 @@ func ValidateWorkQueueLaneName(name string) error {
 
 // WorkQueueLeadRequestID gives retries one immutable lead creation identity.
 func WorkQueueLeadRequestID(id string) string { return "queue-lead-" + id }
+
+// WorkQueuePause retains which controllers the queue actually stopped.
+// Starting must never resurrect tabs the user had already stopped or locked.
+type WorkQueuePause struct {
+	Generation int64       `json:"generation"`
+	Agents     []SessionID `json:"agents"`
+	Active     []SessionID `json:"active"`
+	Reviewer   bool        `json:"reviewer"`
+}
