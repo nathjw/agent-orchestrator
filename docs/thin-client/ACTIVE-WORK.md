@@ -1,3 +1,17 @@
+# Active goal: project work queue
+
+Owner goal 2026-11-26. Plan: [WORK-QUEUE.md](WORK-QUEUE.md).
+
+- [ ] Durable lanes/items, frozen role settings and transactional state changes.
+- [ ] Event-driven scheduler, serialized orchestrator handoff and idempotent leads.
+- [ ] Stop/resume/cancel, completion evidence and restart/failure recovery.
+- [ ] Project queue screen and familiar per-item agent settings controls.
+- [ ] APIs/CLI/guidance, migrations and generated contracts.
+- [ ] Tests, isolated native/ASB evaluation, documentation and commits/pushes.
+- [ ] Build/audit and safe deployment with protected-data verification.
+
+---
+
 # Completed work: consistent context and timeline inspection
 
 Owner goal 2026-11-26. Plan: [CONTEXT-TIMELINE.md](CONTEXT-TIMELINE.md).
