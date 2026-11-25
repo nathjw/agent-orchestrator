@@ -1,4 +1,19 @@
-# Completed work: explicit artifact handoffs
+# Completed work: harness submenu pointer navigation
+
+Fix `0b20884446`; native regression `76638489f6`. The outer tab menu no longer
+steals focus during a diagonal mouse route into the harness list. Pointer grace
+covers nested option/dropdown/context rows, both opening directions and expiry;
+selection and keyboard dismissal retain their existing behavior.
+
+All 185 affected UI tests, full typecheck, real Linux native ellipsis/right-click
+flows, root/lab packaging and capability audits pass. The rebuilt archives match;
+the isolated lab is removed and evidence is in VALIDATION.md. Close and reopen
+the thin desktop to load the fix. ASB/daemon state and task behavior are unchanged.
+Merge context: CHANGES.md.
+
+---
+
+# Previous work: explicit artifact handoffs
 
 Authorized 2026-11-25 after the owner's next default-project run. Shipped
 `422785f946`: every requested artifact uses the owning agent's supplied root,

@@ -1443,3 +1443,26 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   original run and staged files remain intact. Production now runs `422785f946`
   after an idle backup; binary/guide, integrity, protected-data and authentication
   verification pass. Fresh launches receive the guidance; no desktop rebuild.
+
+## Harness submenu pointer navigation (2026-11-25)
+
+- Fix `0b20884446`; native regression scope `76638489f6`. Reproduced in the real
+  thin desktop: a diagonal move toward a lower harness crosses a tab-menu row.
+  That ancestor menu takes focus and dismisses the independently rooted picker;
+  Radix's immediate-parent submenu grace does not cover the outer row.
+- Existing `ui/menu-focus.ts` now records an open option submenu's pointer route.
+  Option/dropdown/context rows preserve focus while a mouse moves toward its
+  visible side panel within a bounded one-second triangle. Left-opening panels
+  are supported. Entering the panel, returning to the trigger, reversing/leaving
+  the route, expiry or removed content releases the guard. Clicks and keyboard
+  handling remain with the existing primitives; no persistent open override.
+- Merge seams are the existing option-trigger leave handler and shared menu-row
+  move/leave handlers. Preserve consumer callbacks/default prevention, selection
+  close behavior and ordinary focus return. No layout/styling, API, daemon,
+  permissions, desktop IPC or remote/local execution capability changed.
+- All 185 affected UI tests in 29 files and full frontend typecheck pass. Native
+  regression passes slow gap/diagonal traversal, selection, Cancel and Escape
+  from both the ellipsis and right-click tab menus. Before/after screenshots were
+  visually reviewed. Root/lab packages match and capability audits pass. Exact
+  evidence/platform limits are in VALIDATION.md. The lab is removed; restart the
+  rebuilt thin desktop to load the fix. No ASB daemon update is required.

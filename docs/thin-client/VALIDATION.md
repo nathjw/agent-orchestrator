@@ -2010,3 +2010,40 @@ tuning, settings, 41 artifact hashes, host identity and existing listener/deskto
 forward behavior. Evaluation writes were isolated; the original production run
 and its staged files were retained unchanged. Source/bundle/backup identities
 are recorded in DAEMON.md.
+
+## Harness submenu pointer navigation (2026-11-25)
+
+Fix `0b20884446`; native regression `76638489f6`.
+
+- A real native reproduction failed before the fix when moving diagonally from
+  the Agent row toward a lower harness. The outer tab menu retained focus while
+  the nested picker disappeared. Evidence:
+  `/var/tmp/ao-harness-menu-tmp/ao-thin-smoke-evidence-xHflzo`;
+  `/tmp/ao-harness-menu-before-lower.log`. A straight route alone passed, so the
+  regression explicitly crosses ancestor-menu rows on a slow diagonal.
+- All 185 tests in 29 files pass: the complete thin-client suite plus affected
+  option-menu, menu-focus, terminal agent control and Chat agent-picker suites.
+  New nested-menu tests cover both opening directions, travel toward the panel,
+  moving away, expiration and Escape. Existing selection/keyboard/focus tests
+  retain their assertions. Full frontend typecheck and whitespace checks pass.
+  Logs: `/tmp/ao-harness-menu-tests.log`,
+  `/tmp/ao-harness-menu-typecheck.log`.
+- The native scope `AO_THIN_SMOKE_HARNESS_MENU_ONLY=1` passes slow horizontal and
+  diagonal routes, selecting a harness, Cancel and Escape in both dropdown and
+  context tab menus: `ok: true`, `osSandbox: true`, `errors: []`.
+  Log: `/tmp/ao-harness-menu-final-native.log`; screenshots:
+  `/var/tmp/ao-harness-menu-tmp/ao-thin-smoke-evidence-BZ63w1`.
+  Both after-crossing screenshots were visually reviewed. An early fixture
+  repetition needed the tab's actual provider-qualified accessible name and a
+  wait for each asynchronous Escape dismissal; no product guard was relaxed.
+- The lab had its own locked install and scratch profile. Root/lab app.asar
+  SHA-256 matches:
+  `e424ac0c9a22bc1832ab08569ef0c0fa8628f19d4e767569c1e8b61c2a376e49`.
+  Both audits pass: 649 entries, 88,133 main-process bytes, no excluded runtime
+  or SDK. Native checks use the configured Chromium sandbox. The user's app,
+  profile and ASB service were not restarted or mutated. The owned lab checkout
+  was removed; evidence is outside it. Close/reopen the rebuilt desktop to load
+  the UI change.
+- This is Linux x64 native coverage. Windows/macOS and the unrelated complete
+  desktop smoke were not rerun; their earlier recorded gaps remain. No backend
+  or protocol changed, so no daemon bundle/deployment was needed.
