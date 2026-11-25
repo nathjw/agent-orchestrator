@@ -37,6 +37,14 @@ it("separates measured allocation from searchable request text and never sends w
 				observedAt: "2026-11-25T00:00:00Z",
 				sources: [
 					{ id: "sys", title: "System", kind: "system", text: "Native rules", bytes: 12, truncated: false },
+					{
+						id: "tool",
+						title: "Read",
+						kind: "tool",
+						text: '{"name":"Read","description":"Read a file","input_schema":{"type":"object"}}',
+						bytes: 80,
+						truncated: false,
+					},
 					{ id: "user", title: "User", kind: "message", text: "Review change", bytes: 13, truncated: false },
 				],
 			},
@@ -44,6 +52,11 @@ it("separates measured allocation from searchable request text and never sends w
 	});
 	open("context");
 	expect(await screen.findByText("Native rules")).toBeVisible();
+	fireEvent.click(screen.getByRole("button", { name: "Tool definitions (1)" }));
+	expect(await screen.findByText(/"input_schema"/)).toBeVisible();
+	fireEvent.click(screen.getByRole("button", { name: "System prompts (1)" }));
+	expect(await screen.findByText("Native rules")).toBeVisible();
+	fireEvent.click(screen.getByRole("button", { name: "All (3)" }));
 	fireEvent.change(screen.getByRole("textbox", { name: "Search context text" }), { target: { value: "Review change" } });
 	expect(await screen.findByText("Review change")).toBeVisible();
 	expect(screen.queryByText("Native rules")).not.toBeInTheDocument();

@@ -13,12 +13,20 @@ import {
 	visibleTimeline,
 	type ContextView,
 	type TimelineItem,
- type TimelineView,
+	type TimelineView,
 	type UsagePoint,
 } from "./inspection-model";
 
 const count = (n: number) => n.toLocaleString();
 const stamp = (value?: string) => (value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : "Time unavailable");
+const allocationLabels: Record<string, string> = {
+	memoryFiles: "Memory files",
+	mcpTools: "MCP tools",
+	systemTools: "Tools",
+	systemPromptSections: "System prompt",
+	agents: "Agents",
+	skills: "Skills",
+};
 
 // Kept inside Shell's main area: neither the sidebar nor another host is covered.
 export function SessionInsights() {
@@ -82,6 +90,7 @@ export function SessionInsights() {
 }
 function ContextInspector({ hostId, sessionId }: { hostId: string; sessionId: string }) {
 	const [search, setSearch] = useState("");
+	const [kind, setKind] = useState("all");
 	const [selected, setSelected] = useState("");
 	const query = useQuery({
 		queryKey: ["session-context", hostId, sessionId],
@@ -94,8 +103,19 @@ function ContextInspector({ hostId, sessionId }: { hostId: string; sessionId: st
 		},
 	});
 	const data = query.data;
-	const sources = (data?.text.sources ?? []).filter((source) =>
-		`${source.title} ${source.kind} ${source.text}`.toLowerCase().includes(search.toLowerCase()),
+	const allSources = data?.text.sources ?? [];
+	const sourceGroup = (source: (typeof allSources)[number]) =>
+		source.kind === "system"
+			? "system"
+			: source.kind === "tool" && data?.text.source === "claude-native-request"
+				? "tools"
+				: source.kind === "message"
+					? "messages"
+					: "other";
+	const sources = allSources.filter(
+		(source) =>
+			(kind === "all" || sourceGroup(source) === kind) &&
+			`${source.title} ${source.kind} ${source.text}`.toLowerCase().includes(search.toLowerCase()),
 	);
 	const source = sources.find((s) => s.id === selected) ?? sources[0];
 	return (
@@ -134,6 +154,28 @@ function ContextInspector({ hostId, sessionId }: { hostId: string; sessionId: st
 								value={search}
 								onChange={(e) => setSearch(e.target.value)}
 							/>
+							<nav aria-label="Context sources" className="mt-2 flex flex-wrap gap-1">
+								{[
+									["all", "All"],
+									["system", "System prompts"],
+									["tools", "Tool definitions"],
+									["messages", "Messages"],
+									["other", "Other context"],
+								].map(([value, label]) => {
+									const total = value === "all" ? allSources.length : allSources.filter((item) => sourceGroup(item) === value).length;
+									return total ? (
+										<button
+											key={value}
+											type="button"
+											aria-pressed={kind === value}
+											onClick={() => setKind(value!)}
+											className={`rounded px-2 py-1 text-[11px] ${kind === value ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/50"}`}
+										>
+											{label} ({total})
+										</button>
+									) : null;
+								})}
+							</nav>
 							<div className="mt-2 min-h-0 overflow-auto">
 								{sources.map((item) => (
 									<button
@@ -225,7 +267,12 @@ function Allocation({ data }: { data: ContextView }) {
 					.map(([key, value]) => (
 						<details key={key} className="min-w-48 max-w-full text-xs">
 							<summary className="cursor-pointer text-muted-foreground">
-								{key.replace(/([A-Z])/g, " $1")} ({(value as unknown[]).length})
+								{allocationLabels[key] ??
+									key
+										.replace(/([A-Z])/g, " $1")
+										.toLowerCase()
+										.replace(/^./, (letter) => letter.toUpperCase())}{" "}
+								({(value as unknown[]).length})
 							</summary>
 							<ul className="mt-2 max-h-44 overflow-auto rounded-md bg-muted/30 p-3">
 								{(value as unknown[]).map((entry, index) => {
@@ -253,6 +300,8 @@ function TimelineInspector({ hostId, sessionId }: { hostId: string; sessionId: s
 	const [filter, setFilter] = useState("");
 	const [zoom, setZoom] = useState(1);
 	const [scrollTop, setScrollTop] = useState(0);
+	const scroller = useRef<HTMLDivElement>(null);
+	const [viewportWidth, setViewportWidth] = useState(0);
 	const [now, setNow] = useState(Date.now());
 	useEffect(() => {
 		const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -277,6 +326,16 @@ function TimelineInspector({ hostId, sessionId }: { hostId: string; sessionId: s
 		},
 		getNextPageParam: (last) => (last.hasMore && last.oldestSequence > 0 ? last.oldestSequence : undefined),
 	});
+	useEffect(() => {
+		const node = scroller.current;
+		if (!node) return;
+		const measure = () => setViewportWidth(node.clientWidth);
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(node);
+		return () => observer.disconnect();
+	}, [query.isPending]);
 	const items = useMemo(() => {
 		const map = new Map<string, TimelineItem>();
 		for (const page of [...(query.data?.pages ?? [])].reverse()) for (const item of page.items) map.set(item.id, item);
@@ -354,17 +413,23 @@ function TimelineInspector({ hostId, sessionId }: { hostId: string; sessionId: s
 					<div className="flex min-h-0 flex-1 flex-col lg:flex-row">
 						<div className="flex min-h-0 min-w-0 flex-1 flex-col">
 							<div
+								ref={scroller}
+								data-testid="timeline-scroller"
 								className="min-h-44 flex-1 overflow-auto border-y border-border"
 								onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
 							>
-								<div style={{ minWidth: 300 + Math.max(550, 700 * zoom) }}>
+								<div style={{ minWidth: "100%", width: viewportWidth ? 280 + Math.max(120, viewportWidth - 280) * zoom : "100%" }}>
 									<div className="sticky top-0 z-20 flex h-9 bg-background text-[11px] text-muted-foreground">
 										<div className="sticky left-0 z-20 w-[280px] shrink-0 bg-background px-4 py-2">
 											{items.length} events · {durationLabel(span)}
 										</div>
 										<div className="relative flex-1">
 											{[0, 0.25, 0.5, 0.75, 1].map((f) => (
-												<span key={f} className="absolute py-2" style={{ left: `${f * 96}%` }}>
+												<span
+													key={f}
+													className="absolute whitespace-nowrap py-2"
+													style={{ left: `${f * 100}%`, transform: f ? `translateX(-${f === 1 ? 100 : 50}%)` : undefined }}
+												>
 													{durationLabel(span * f)}
 												</span>
 											))}
@@ -408,7 +473,7 @@ function TimelineInspector({ hostId, sessionId }: { hostId: string; sessionId: s
 													type="button"
 													aria-label={`${row.kind}: ${row.title}`}
 													onClick={() => setSelected(row.id)}
-													className="relative h-full flex-1 text-left"
+													className="relative h-full flex-1 overflow-hidden text-left"
 												>
 													<span
 														className={`absolute top-2 h-5 min-w-1 rounded ${row.kind === "request" ? "bg-blue-400/40" : row.kind === "subagent" ? "bg-violet-400/70" : row.status === "failed" ? "bg-destructive/60" : row.kind === "assistant" ? "bg-emerald-400/60" : "bg-muted-foreground/35"} ${running ? "animate-pulse" : ""}`}
@@ -521,7 +586,8 @@ function UsageCharts({ points, start, end }: { points: UsagePoint[]; start: numb
 				);
 			})}
 			<p className="col-span-2 text-[10px] text-muted-foreground">
-				Cost is cumulative for the native session, including resumed queries. It is not a per-tool charge. Gaps and unobserved history are not estimated.
+				Cost is cumulative for the native session, including resumed queries. It is not a per-tool charge. Gaps and unobserved history are
+				not estimated.
 			</p>
 		</div>
 	);

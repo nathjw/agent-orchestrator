@@ -3,7 +3,7 @@ export type ContextView = components["schemas"]["SessionContextResponse"];
 export type TimelineView = components["schemas"]["SessionTimelineResponse"];
 export type TimelineItem = components["schemas"]["InspectionTimelineItem"];
 export type UsagePoint = components["schemas"]["InspectionUsagePoint"];
-export type Category = { name: string; tokens: number; color: string };
+export type Category = { name: string; tokens: number; color: string; free: boolean };
 const colors = ["bg-blue-400", "bg-violet-400", "bg-emerald-400", "bg-amber-400", "bg-rose-400", "bg-cyan-400", "bg-slate-400"];
 // Only named provider token counts become slices; bytes and percentages are
 // never converted to token counts. SDKs may call this field tokens or tokenCount.
@@ -21,11 +21,12 @@ export function contextCategories(raw: unknown): Category[] {
 			if (record?.isDeferred === true || record?.kind === "deferred") return [];
 			const tokens = typeof value === "number" ? value : (record?.tokens ?? record?.tokenCount);
 			const name = record?.name ?? record?.label ?? key;
+			const free = record?.kind === "free" || /^free\b/i.test(String(name));
 			return typeof tokens === "number" && Number.isFinite(tokens) && tokens >= 0
-				? [{ name: String(name), tokens, color: colors[i % colors.length]! }]
+				? [{ name: String(name), tokens, free, color: free ? "bg-muted-foreground/15" : colors[i % colors.length]! }]
 				: [];
 		})
-		.sort((a, b) => b.tokens - a.tokens);
+		.sort((a, b) => Number(a.free) - Number(b.free) || b.tokens - a.tokens);
 }
 export function timelineRange(items: TimelineItem[], now: number) {
 	const starts = items.map((item) => Date.parse(item.startedAt)).filter(Number.isFinite);

@@ -26,6 +26,17 @@ describe("inspection presentation", () => {
 			["System", 10],
 		]);
 	});
+	it("puts unused context last and excludes deferred capacity from allocation", () => {
+		const categories = contextCategories({
+			categories: [
+				{ name: "Free space", tokens: 900, kind: "free" },
+				{ name: "Deferred tools", tokens: 400, isDeferred: true },
+				{ name: "Messages", tokens: 100 },
+			],
+		});
+		expect(categories.map((c) => c.name)).toEqual(["Messages", "Free space"]);
+		expect(categories[1]?.color).toBe("bg-muted-foreground/15");
+	});
 	it("keeps hierarchy compact until a request is expanded and finds hidden children", () => {
 		const items = [item("request"), item("tool", "request"), item("child", "tool")];
 		expect(visibleTimeline(items, new Set(), "").map((r) => r.item.id)).toEqual(["request"]);

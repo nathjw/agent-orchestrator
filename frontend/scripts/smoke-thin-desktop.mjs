@@ -142,7 +142,7 @@ const server = createServer(async (req, res) => {
 	)
 		return send({ hostId: "smoke-asb", token: "aod_smoke-device", credential: "pairing-code" });
 	if (req.headers.authorization !== "Bearer aod_smoke-device") return send({ code: "BAD_PASSWORD" }, 401);
- if (/^\/api\/v1\/sessions\/[^/]+\/context$/.test(path)) return send({sessionId:"smoke-session",live:true,observedAt:inspectionTime(1980),usage:{contextUsed:156000,contextWindow:1000000,inputTokens:1000,outputTokens:200,cachedTokens:0,totalTokens:1200},allocation:{categories:[{name:"Messages",tokens:102000},{name:"System prompt",tokens:32000},{name:"Tools",tokens:22000},{name:"Free space",tokens:844000}],memoryFiles:[{path:"AGENTS.md",tokens:840}],systemTools:[{name:"Read",tokens:240},{name:"Bash",tokens:340}]},text:{source:"claude-native-request",modelId:"claude-opus-5-5",observedAt:inspectionTime(1970),complete:true,sources:[{id:"system",kind:"system",title:"System prompt",text:"Native system instructions for the workspace.",bytes:45,truncated:false},{id:"request",kind:"message",title:"User message",text:"Retained native message: review the changes.",bytes:42,truncated:false}],warnings:["Thinking and encoded attachments are omitted."]},warnings:[]});
+ if (/^\/api\/v1\/sessions\/[^/]+\/context$/.test(path)) return send({sessionId:"smoke-session",live:true,observedAt:inspectionTime(1980),usage:{contextUsed:156000,contextWindow:1000000,inputTokens:1000,outputTokens:200,cachedTokens:0,totalTokens:1200},allocation:{categories:[{name:"Messages",tokens:102000},{name:"System prompt",tokens:32000},{name:"Tools",tokens:22000},{name:"Free space",tokens:844000}],memoryFiles:[{path:"AGENTS.md",tokens:840}],systemTools:[{name:"Read",tokens:240},{name:"Bash",tokens:340}]},text:{source:"claude-native-request",modelId:"claude-opus-5-5",observedAt:inspectionTime(1970),complete:true,sources:[{id:"system",kind:"system",title:"System prompt",text:"Native system instructions for the workspace.",bytes:45,truncated:false},{id:"read-tool",kind:"tool",title:"Read",text:'{"name":"Read","description":"Read a file","input_schema":{"type":"object","properties":{"file_path":{"type":"string"}}}}',bytes:140,truncated:false},{id:"request",kind:"message",title:"User message",text:"Retained native message: review the changes.",bytes:42,truncated:false}],warnings:["Thinking and encoded attachments are omitted."]},warnings:[]});
  if (/^\/api\/v1\/sessions\/[^/]+\/timeline$/.test(path)) return send({sessionId:"smoke-session",items:inspectionItems,usage:Array.from({length:5},(_,i)=>({at:inspectionTime(200+i*400),turnId:"inspect-request",contextUsed:40000+i*29000,contextWindow:1000000,contextReported:true,cost:.25+i*.45,currency:"USD",sourceEpoch:"claude-sdk:fixture",epochKnown:true})),oldestSequence:1,hasMore:false,warnings:[]});
  if (path === "/api/v1/usage/tasks") return send({tasks:[{sessionId:"smoke-session",agents:4,tokens:1560000,cost:2.05,currency:"USD",incomplete:false,costIncomplete:true}]});
 	if ((path === "/api/v1/sessions" || path === "/api/v1/orchestrators/delegate") && req.method === "POST") {
@@ -643,7 +643,13 @@ try {
   await page.getByRole("button",{name:"Inspect context",exact:true}).click();
   const inspector=page.getByRole("region",{name:"Session inspection"});
   await expect(inspector.getByRole("heading",{name:"Context allocation"})).toBeVisible();
-  await expect(inspector.getByText("156,000",{exact:true})).toBeVisible();
+  await expect(inspector.getByText(/156,000 of 1,000,000 tokens/)).toBeVisible();
+  await inspector.getByRole("button",{name:"System prompts (1)",exact:true}).click();
+  await expect(inspector.getByText("Native system instructions for the workspace.",{exact:true})).toBeVisible();
+  await inspector.getByRole("button",{name:"Tool definitions (1)",exact:true}).click();
+  await expect(inspector.getByText(/"input_schema"/)).toBeVisible();
+  await page.screenshot({path:join(evidence,"session-tool-definitions.png")});
+  await inspector.getByRole("button",{name:"All (3)",exact:true}).click();
   await inspector.getByRole("textbox",{name:"Search context text"}).fill("Retained native");
   await expect(inspector.getByText("Retained native message: review the changes.",{exact:true})).toBeVisible();
   await page.screenshot({path:join(evidence,"session-context-inspector.png")});
@@ -655,9 +661,10 @@ try {
   await inspector.getByRole("button",{name:"git status",exact:true}).click();
   await expect(inspector.getByText("working tree clean",{exact:true})).toBeVisible();
   await expect(inspector.getByRole("button",{name:"Read the changed files",exact:true})).toBeVisible();
+  await expect.poll(()=>inspector.getByTestId("timeline-scroller").evaluate(n=>n.scrollWidth<=n.clientWidth+1)).toBe(true);
   await page.screenshot({path:join(evidence,"session-timeline-inspector.png")});
   await inspector.getByRole("combobox").selectOption("4");
-  await expect.poll(()=>inspector.locator("[class*=overflow-auto]").evaluateAll(nodes=>nodes.some(n=>n.scrollWidth>n.clientWidth))).toBe(true);
+  await expect.poll(()=>inspector.getByTestId("timeline-scroller").evaluate(n=>n.scrollWidth>n.clientWidth)).toBe(true);
   const box=await inspector.boundingBox();assert.ok(box.x>120,"Inspector must remain inside the main area");
   await page.keyboard.press("Escape");await expect(inspector).toHaveCount(0);
   await page.getByRole("button",{name:"Session actions",exact:true}).click();
