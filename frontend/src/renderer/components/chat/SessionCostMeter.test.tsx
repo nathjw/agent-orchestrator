@@ -79,15 +79,23 @@ describe("Claude session cost", () => {
 		expect(await screen.findByText("Cost unavailable")).toBeInTheDocument();
 		expect(screen.queryByText(/\$0\.00/)).not.toBeInTheDocument();
 	});
-	it("shows a native streaming increase immediately even while the cost read retains its previous total", async () => {
+	it.each([0.09, 0.01])("keeps newer streamed native cost ahead of an in-flight read, then accepts a fresh API total of %s", async (nextAmount) => {
 		get.mockResolvedValue({ data: estimate({ amount: 0.03, source: "claude" }), response: { status: 200 } });
 		const usage = { contextUsed: 1, contextWindow: 10, inputTokens: 1, outputTokens: 1, cachedTokens: 0, totalTokens: 2, cost: 0.03, currency: "USD" };
 		const view = show({ usage, running: true });
 		await screen.findByLabelText("Session cost: $0.03 USD estimated");
+		const request = Promise.withResolvers<{ data: Cost; response: { status: number } }>();
+		get.mockReturnValueOnce(request.promise);
+		const client = clients.at(-1)!;
+		let pending = Promise.resolve();
+		await act(async () => { pending = client.refetchQueries({ queryKey: ["session-cost", "asb-host", "task-1"] }); });
 		view.rerender(<QueryClientProvider client={clients.at(-1)!}><SessionCostMeter sessionId="task-1" hostId="asb-host" harness="claude-code" running usage={{ ...usage, cost: 0.07 }} /></QueryClientProvider>);
 		expect(screen.getByLabelText("Session cost: $0.07 USD estimated")).toBeInTheDocument();
-		await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+		await act(async () => { request.resolve({ data: estimate({ amount: 0.03, source: "claude" }), response: { status: 200 } }); await pending; });
 		expect(screen.getByLabelText("Session cost: $0.07 USD estimated")).toBeInTheDocument();
+		get.mockResolvedValue({ data: estimate({ amount: nextAmount, source: "claude" }), response: { status: 200 } });
+		await act(async () => { await client.refetchQueries({ queryKey: ["session-cost", "asb-host", "task-1"] }); });
+		expect(await screen.findByLabelText(`Session cost: $${nextAmount.toFixed(2)} USD estimated`)).toBeInTheDocument();
 	});
 	it("keeps proxy-specific helper pricing ahead of Claude's native estimate", async () => {
 		get.mockResolvedValue({ data: estimate({ amount: 0.02 }), response: { status: 200 } });
@@ -101,16 +109,16 @@ describe("Claude session cost", () => {
 		view.rerender(<QueryClientProvider client={clients.at(-1)!}><SessionCostMeter sessionId="task-1" hostId="asb-host" harness="claude-code" running={false} /></QueryClientProvider>);
 		expect(await screen.findByLabelText("Session cost: $15.00 USD estimated")).toBeInTheDocument();
 	});
-	it("shows and refreshes measured cost while the first turn is still running", async () => {
+	it("shows and refreshes measured cost within one second while a quiet first turn is still running", async () => {
 		vi.useFakeTimers();
 		get.mockResolvedValue({ data: estimate({ source: "claude", amount: undefined }), response: { status: 200 } });
 		await act(async () => { show({ running: true }); await vi.advanceTimersByTimeAsync(1); });
 		expect(screen.getByText("Cost pending")).toBeInTheDocument();
 		get.mockResolvedValue({ data: estimate({ source: "transcript", amount: 0.03, incomplete: true, warnings: ["Current output may be missing."] }), response: { status: 200 } });
-		await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
 		await vi.waitFor(() => expect(screen.getByLabelText("Partial Session cost: $0.03 USD estimated")).toBeInTheDocument());
 		get.mockResolvedValue({ data: estimate({ source: "transcript", amount: 0.07, incomplete: true }), response: { status: 200 } });
-		await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
 		await vi.waitFor(() => expect(screen.getByLabelText("Partial Session cost: $0.07 USD estimated")).toBeInTheDocument());
 	});
 	it.each([

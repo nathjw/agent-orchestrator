@@ -27,20 +27,27 @@ export function SessionCostMeter(props: Props) {
 
 function ClaudeSessionCostMeter({ sessionId, hostId, usage, running }: Props) {
 	const canRead = Boolean(sessionId && ((hostId && hostId !== LOCAL_HOST) || hasTrustedApiBaseUrl()));
+	const fallback = usage?.currency === "USD" && validAmount(usage.cost) ? usage.cost : undefined;
+	const native = useRef({ amount: fallback, revision: 0 });
+	if (native.current.amount !== fallback) native.current = { amount: fallback, revision: native.current.revision + 1 };
 	const query = useQuery({
 		queryKey: ["session-cost", hostId ?? "local", sessionId],
 		enabled: canRead,
 		queryFn: async () => {
+			const nativeRevision = native.current.revision;
 			const { data, error, response } = await clientForSessionHost(hostId).GET(
 				"/api/v1/sessions/{sessionId}/cost", { params: { path: { sessionId } } },
 			);
 			// Older daemon: retain the already-supported provider cost projection.
 			if (response.status === 404 || response.status === 501) return null;
 			if (error) throw error;
-			return data;
+			if (!data) throw new Error("Empty session cost response");
+			return { ...data, nativeRevision };
 		},
 		staleTime: 3_000,
-		refetchInterval: (q) => q.state.data?.supported === false || q.state.data === null ? false : running ? 5_000 : 30_000,
+		// A cost-only update need not coincide with chat/activity invalidation
+		// (for example, while a shell waits), so keep its running fallback prompt.
+		refetchInterval: (q) => q.state.data?.supported === false || q.state.data === null ? false : running ? 1_000 : 30_000,
 		retry: false,
 	});
 	const previous = useRef({ running, cost: usage?.cost, tokens: usage?.totalTokens });
@@ -54,17 +61,18 @@ function ClaudeSessionCostMeter({ sessionId, hostId, usage, running }: Props) {
 		}
 	}, [canRead, running, usage?.cost, usage?.totalTokens, query.data, query.refetch]);
 	if (query.data?.supported === false) return null;
-	const fallback = usage?.currency === "USD" && validAmount(usage.cost) ? usage.cost : undefined;
 	const cost: SessionCost | undefined = query.data ?? (fallback !== undefined ? {
 		supported: true, incomplete: false, subscriptionMetered: false,
 		amount: fallback, currency: "USD", source: "claude",
 	} : undefined);
 	// SSE can deliver Claude's result just before its database write is visible
 	// to the cost read. Keep that measured estimate while the read catches up.
-	// Native totals also stream during a prompt. A completed cost request may
-	// still contain the preceding reading; don't hold the new one behind polling.
+	// Don't let an in-flight read replace a newer streamed native total. A read
+	// started afterward can know more than the chat snapshot during a quiet tool;
+	// it wins even if the amount decreased (for example, after a provider reset).
 	// Proxy/helper prices remain authoritative when they supply their own total.
-	const amount = cost?.source === "claude" && fallback !== undefined ? fallback : validAmount(cost?.amount) ? cost.amount : undefined;
+	const newerNative = native.current.revision > (query.data?.nativeRevision ?? -1);
+	const amount = cost?.source === "claude" && fallback !== undefined && (newerNative || !validAmount(cost.amount)) ? fallback : validAmount(cost?.amount) ? cost.amount : undefined;
 	const subscription = validAmount(cost?.subscriptionAmount) ? cost.subscriptionAmount : undefined;
 	const label = cost?.source === "claude" && cost.subscriptionMetered ? "Plan value" : "Session cost";
 	const partial = Boolean(cost?.incomplete);

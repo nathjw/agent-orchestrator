@@ -22,7 +22,7 @@ defers. No pricing collector, external price catalogue or telemetry is enabled.
 The shared Chat composer displays the host-scoped result beside context usage,
 labels estimates, separates subscription value and explains incomplete coverage.
 Unsupported harnesses do not request or display this feature. It refreshes every
-five seconds while a turn runs, immediately when it settles or native usage
+one second while a turn runs, immediately when it settles or native usage
 arrives, and every thirty seconds while idle. The existing native USD reading
 bridges a short persistence delay. Unsupported older endpoints fall back quietly
 to native cost, without repeated requests.
@@ -58,7 +58,9 @@ build patch; verify it whenever upgrading that runtime or Claude CLI.
 Final native cost publishes immediately, before the slower SDK context query.
 That later context-only update cannot overwrite a newer cost. The client also
 shows a newer streamed native total while its cost API read retains an older
-reading. An actual proxy/helper total remains authoritative. No model rates,
+reading. A one-second running cost poll covers quiet tools where a usage-only
+write does not trigger a conversation/activity refresh. An actual proxy/helper
+total remains authoritative. No model rates,
 provider credentials, provider calls or local execution move into the desktop.
 
 The owner's ASB regression used `claude-opus-5-5`, absent from the installed
