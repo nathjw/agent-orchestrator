@@ -38,6 +38,34 @@ resumes its normal authority when available. Details, helper compatibility
 seams and genuine-CLI/mock-provider evidence:
 [LIVE-COST-AND-WORKTREE-REVIEW.md](LIVE-COST-AND-WORKTREE-REVIEW.md).
 
+### Native cost during a long request
+
+The pinned SDK's optional structured usage reader now supplies Claude's own
+accumulated USD estimate between model calls. One AO prompt can contain many
+such calls: cost no longer depends on the prompt ending or the helper knowing
+the current model's price. Assistant/stream-stop events coalesce into an
+asynchronous read; unchanged totals emit nothing. Native subagent and auxiliary
+calls follow Claude's own accounting. This is an estimate, not an invoice, and
+unfinished model output is only included when Claude records it.
+
+Reads never block the message stream, allow one request at a time, and time out
+after two seconds. Unsupported/malformed APIs fall back to the existing helper
+and final-result path, with a generic diagnostic that omits provider errors.
+Results from a closed/replaced controller or preceding final result are ignored.
+The experimental SDK method is deliberately isolated in the pinned runtime
+build patch; verify it whenever upgrading that runtime or Claude CLI.
+
+Final native cost publishes immediately, before the slower SDK context query.
+That later context-only update cannot overwrite a newer cost. The client also
+shows a newer streamed native total while its cost API read retains an older
+reading. An actual proxy/helper total remains authoritative. No model rates,
+provider credentials, provider calls or local execution move into the desktop.
+
+The owner's ASB regression used `claude-opus-5-5`, absent from the installed
+helper catalogue. In a real two-tool first prompt, native cost appeared at
+2.258 seconds, increased at 5.611 seconds, and the turn ended at 18.505 seconds.
+The separate scratch daemon used the rebuilt runtime; production stayed running.
+
 ## Configuration and meaning
 
 ASB already has `~/.claude/status_line_pricing.py`, so no ASB/config repository

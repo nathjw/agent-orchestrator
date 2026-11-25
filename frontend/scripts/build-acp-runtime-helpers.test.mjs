@@ -20,6 +20,7 @@ import {
 	patchClaudeContextWindowProbe,
 	patchClaudeFoldedPromptSettlement,
 	patchClaudeHibernationCheck,
+	patchClaudeLiveCost,
 	patchClaudeRetryDetails,
 	patchClaudeStaleIdleDebt,
 	patchClaudeSteerSettlement,
@@ -30,6 +31,7 @@ import {
 const temporaryDirectories = [];
 
 afterEach(() => {
+	vi.useRealTimers();
 	for (const directory of temporaryDirectories.splice(0)) {
 		rmSync(directory, { recursive: true, force: true });
 	}
@@ -237,7 +239,7 @@ describe("patchClaudeContextUsage", () => {
 			updates.push(notification.update);
 			await sendUpdate?.();
 		}, state);
-		await vi.waitFor(() => expect(updates.length + errors.length).toBeGreaterThan(0));
+		await vi.waitFor(() => expect(updates.length + errors.length).toBeGreaterThanOrEqual(2));
 		return { updates, errors, state };
 	}
 
@@ -251,11 +253,11 @@ describe("patchClaudeContextUsage", () => {
 		await run.call({ logger: { error: () => {} } }, session, (notification) => {
 			updates.push(notification.update);
 		}, state);
-		expect(updates).toEqual([]);
+		expect(updates).toEqual([{ sessionUpdate: "usage_update", used: 9, size: 100, cost: { amount: 1.5, currency: "USD" } }]);
 
 		resolveSnapshot({ totalTokens: 17, rawMaxTokens: 200 });
-		await vi.waitFor(() => expect(updates).toHaveLength(1));
-		expect(updates[0]).toMatchObject({ sessionUpdate: "usage_update", used: 17, size: 200, cost: { amount: 1.5 } });
+		await vi.waitFor(() => expect(updates).toHaveLength(2));
+		expect(updates[1]).toEqual({ sessionUpdate: "usage_update", used: 17, size: 200 });
 		expect(session.contextWindowAuthoritative).toBe(true);
 		expect(state.read()).toBe(17);
 	});
@@ -268,7 +270,7 @@ describe("patchClaudeContextUsage", () => {
 		]) {
 			const session = claudeSession(getContextUsage);
 			const { updates } = await publish(run, session);
-			expect(updates.map(({ used, size }) => [used, size])).toEqual([[9, 100]]);
+			expect(updates.map(({ used, size }) => [used, size])).toEqual([[9, 100], [9, 100]]);
 			expect(session.contextWindowAuthoritative).toBe(false);
 		}
 	});
@@ -281,7 +283,7 @@ describe("patchClaudeContextUsage", () => {
 			return { totalTokens: 17, rawMaxTokens: 200 };
 		});
 		const { updates } = await publish(run, session);
-		expect(updates.map(({ used, size }) => [used, size])).toEqual([[17, 1000]]);
+		expect(updates.map(({ used, size }) => [used, size])).toEqual([[9, 100], [17, 1000]]);
 		expect(session.contextWindowAuthoritative).toBe(false);
 	});
 
@@ -289,8 +291,124 @@ describe("patchClaudeContextUsage", () => {
 		const run = patchedUsageBlock();
 		const session = claudeSession(async () => ({ totalTokens: 17, rawMaxTokens: 200 }));
 		const { errors } = await publish(run, session, async () => { throw new Error("closed"); });
-		await vi.waitFor(() => expect(errors).toHaveLength(1));
-		expect(errors[0][0]).toBe("Failed to publish Claude context usage:");
+		await vi.waitFor(() => expect(errors).toHaveLength(2));
+		expect(errors.map(([message]) => message)).toEqual(["Failed to publish Claude cost usage.", "Failed to publish Claude context usage:"]);
+	});
+});
+
+describe("patchClaudeLiveCost", () => {
+	function reader(readUsage) {
+		vi.useFakeTimers();
+		const path = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(path, `session.aoCostRevision = (session.aoCostRevision ?? 0) + 1;
+        let pendingWorkerShutdown = false;
+                switch (message.type) { default: break; }`);
+		expect(patchClaudeLiveCost(path)).toBe(true);
+		expect(patchClaudeLiveCost(path)).toBe(false);
+		const source = readFileSync(path, "utf8");
+		const start = source.indexOf("// AO: publish native cost");
+		const end = source.indexOf("let pendingWorkerShutdown", start);
+		const updates = [];
+		const errors = [];
+		const session = { query: { usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: readUsage }, contextWindowSize: 1_000_000 };
+		let current = true;
+		const queue = new Function("session", "sendUpdate", "isCurrentConsumer", `
+			const params = { sessionId: "first-long-request" };
+			let lastAssistantTotalUsage = 1234;
+			${source.slice(start, end)}
+			return queueClaudeCostUpdate;
+		`).call({ logger: { error: message => errors.push(message) } }, session,
+			async notification => updates.push(notification), () => current);
+		return { queue, session, updates, errors, detach: () => { current = false; } };
+	}
+	const usage = amount => ({ session: { total_cost_usd: amount, model_usage: { "claude-opus-5-5": { costUSD: amount } } } });
+
+	it("streams successive native estimates during the first prompt and coalesces duplicate blocks", async () => {
+		const read = vi.fn().mockResolvedValue(usage(0.03));
+		const state = reader(read);
+		for (let i = 0; i < 20; i++) state.queue();
+		await vi.advanceTimersByTimeAsync(100);
+		expect(read).toHaveBeenCalledOnce();
+		expect(state.updates).toEqual([{ sessionId: "first-long-request", update: {
+			sessionUpdate: "usage_update", used: 1234, size: 1_000_000, cost: { amount: 0.03, currency: "USD" },
+		} }]);
+		read.mockResolvedValue(usage(0.07));
+		state.queue();
+		await vi.advanceTimersByTimeAsync(100);
+		expect(state.updates.map(x => x.update.cost.amount)).toEqual([0.03, 0.07]);
+		state.queue();
+		await vi.advanceTimersByTimeAsync(100);
+		expect(state.updates).toHaveLength(2);
+	});
+
+	it("keeps one read in flight and follows up when another model call finishes", async () => {
+		let resolve;
+		const read = vi.fn().mockImplementationOnce(() => new Promise(r => { resolve = r; })).mockResolvedValue(usage(0.08));
+		const state = reader(read);
+		state.queue();
+		await vi.advanceTimersByTimeAsync(100);
+		for (let i = 0; i < 10; i++) state.queue();
+		expect(read).toHaveBeenCalledOnce();
+		resolve(usage(0.03));
+		await vi.advanceTimersByTimeAsync(100);
+		expect(read).toHaveBeenCalledTimes(2);
+		expect(state.updates.map(x => x.update.cost.amount)).toEqual([0.03, 0.08]);
+	});
+
+	it.each(["result", "closed", "detached"])("drops a late reading after %s", async reason => {
+		let resolve;
+		const state = reader(() => new Promise(r => { resolve = r; }));
+		state.queue();
+		await vi.advanceTimersByTimeAsync(100);
+		if (reason === "result") state.session.aoCostRevision = 1;
+		if (reason === "closed") state.session.queryClosed = true;
+		if (reason === "detached") state.detach();
+		resolve(usage(0.03));
+		await vi.advanceTimersByTimeAsync(1);
+		expect(state.updates).toEqual([]);
+	});
+
+	it("retains a meaningful zero but waits when no model usage exists", async () => {
+		const read = vi.fn().mockResolvedValue({ session: { total_cost_usd: 0, model_usage: {} } });
+		const state = reader(read);
+		state.queue();
+		await vi.advanceTimersByTimeAsync(100);
+		expect(state.updates).toEqual([]);
+		read.mockResolvedValue(usage(0));
+		state.queue();
+		await vi.advanceTimersByTimeAsync(100);
+		expect(state.updates[0].update.cost.amount).toBe(0);
+	});
+
+	it.each([undefined, null, { session: { total_cost_usd: -1 } }, usage(Number.NaN), usage(Infinity)])("falls back when the optional API is absent or incompatible: %j", async response => {
+		const state = reader(response === undefined ? undefined : async () => response);
+		state.queue();
+		await vi.advanceTimersByTimeAsync(100);
+		expect(state.updates).toEqual([]);
+		state.queue();
+		await vi.advanceTimersByTimeAsync(100);
+		expect(state.errors.length).toBeLessThanOrEqual(1);
+	});
+
+	it("bounds an unresponsive control read and never logs provider error text", async () => {
+		for (const read of [vi.fn(() => new Promise(() => {})), vi.fn(async () => { throw new Error("secret-provider-token"); })]) {
+			const state = reader(read);
+			state.queue();
+			await vi.advanceTimersByTimeAsync(2100);
+			state.queue();
+			await vi.advanceTimersByTimeAsync(2100);
+			expect(read).toHaveBeenCalledOnce();
+			expect(state.updates).toEqual([]);
+			expect(state.errors).toEqual(["Live Claude cost unavailable; retaining transcript/result estimates."]);
+		}
+	});
+
+	it("rejects drift at each live-reader insertion point", () => {
+		const path = join(temporaryDirectory(), "acp-agent.js");
+		for (const fixture of ["let pendingWorkerShutdown = false;", "switch (message.type) {}", "session.aoCostRevision = 1;"]) {
+			writeFileSync(path, fixture);
+			expect(() => patchClaudeLiveCost(path)).toThrow("live cost patch");
+		}
 	});
 });
 

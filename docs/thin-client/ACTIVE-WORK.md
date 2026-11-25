@@ -1,3 +1,24 @@
+# Active work: Claude cost during the first request
+
+Authorized 2026-11-25. The owner's ASB session recorded usage throughout one
+long prompt, but its `claude-opus-5-5` model is absent from the installed helper's
+price catalogue. Native USD also waited behind the asynchronous context probe,
+and the client could prefer an older cost read over a newer streamed total.
+
+- [x] Verify the pinned SDK's optional structured usage reader during a real
+  multi-call Claude request; native cost arrived before the request completed.
+- [x] Add bounded, coalesced native cost reads between model calls, with safe
+  fallback for older/incompatible CLIs and stale-read protection.
+- [x] Publish final cost before the slow context query; display newer streamed
+  native readings immediately while preserving proxy-specific helper prices.
+- [ ] Complete affected suites, a scratch ASB multi-call evaluation and packaging.
+- [ ] Commit/push, safely update the idle backed-up ASB install, and record evidence.
+
+No price table or new desktop execution/provider access is added. Merge seams:
+`build-acp-runtime-helpers.mjs` and the shared `SessionCostMeter`.
+
+---
+
 # Completed work: harness submenu pointer navigation
 
 Fix `0b20884446`; native regression `76638489f6`. The outer tab menu no longer

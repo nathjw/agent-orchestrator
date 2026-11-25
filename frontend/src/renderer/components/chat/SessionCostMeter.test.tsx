@@ -79,6 +79,21 @@ describe("Claude session cost", () => {
 		expect(await screen.findByText("Cost unavailable")).toBeInTheDocument();
 		expect(screen.queryByText(/\$0\.00/)).not.toBeInTheDocument();
 	});
+	it("shows a native streaming increase immediately even while the cost read retains its previous total", async () => {
+		get.mockResolvedValue({ data: estimate({ amount: 0.03, source: "claude" }), response: { status: 200 } });
+		const usage = { contextUsed: 1, contextWindow: 10, inputTokens: 1, outputTokens: 1, cachedTokens: 0, totalTokens: 2, cost: 0.03, currency: "USD" };
+		const view = show({ usage, running: true });
+		await screen.findByLabelText("Session cost: $0.03 USD estimated");
+		view.rerender(<QueryClientProvider client={clients.at(-1)!}><SessionCostMeter sessionId="task-1" hostId="asb-host" harness="claude-code" running usage={{ ...usage, cost: 0.07 }} /></QueryClientProvider>);
+		expect(screen.getByLabelText("Session cost: $0.07 USD estimated")).toBeInTheDocument();
+		await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+		expect(screen.getByLabelText("Session cost: $0.07 USD estimated")).toBeInTheDocument();
+	});
+	it("keeps proxy-specific helper pricing ahead of Claude's native estimate", async () => {
+		get.mockResolvedValue({ data: estimate({ amount: 0.02 }), response: { status: 200 } });
+		show({ running: true, usage: { contextUsed: 1, contextWindow: 10, inputTokens: 1, outputTokens: 1, cachedTokens: 0, totalTokens: 2, cost: 0.07, currency: "USD" } });
+		expect(await screen.findByLabelText("Session cost: $0.02 USD estimated")).toBeInTheDocument();
+	});
 	it("refreshes as a turn completes without waiting for the idle poll", async () => {
 		const view = show({ running: true });
 		await screen.findByLabelText("Session cost: $12.34 USD estimated");

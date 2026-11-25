@@ -90,7 +90,8 @@ export function patchClaudeRetryDetails(adapterPath) {
  *
  * The snapshot can take a second or more on a large conversation, so it is
  * published after the result instead of before it: the turn settles at once
- * and the usage update follows.
+ * and the context update follows. The result's cost must publish immediately:
+ * waiting for that snapshot also delayed the first visible session cost.
  */
 export function patchClaudeContextUsage(adapterPath) {
 	const source = readFileSync(adapterPath, "utf8");
@@ -132,9 +133,24 @@ if (lastAssistantTotalUsage !== null) {
 `;
 
 const CLAUDE_CONTEXT_USAGE_BLOCK = `${CLAUDE_CONTEXT_USAGE_MARKER}
+                            session.aoCostRevision = (session.aoCostRevision ?? 0) + 1;
                             if (lastAssistantTotalUsage !== null) {
                                 const messageUsage = lastAssistantTotalUsage;
                                 const resultModelId = session.models.currentModelId;
+                                try {
+                                    await sendUpdate({
+                                        sessionId: params.sessionId,
+                                        update: {
+                                            sessionUpdate: "usage_update",
+                                            used: messageUsage,
+                                            size: session.contextWindowSize,
+                                            cost: { amount: message.total_cost_usd, currency: "USD" },
+                                            ...(message.origin && { _meta: { "_claude/origin": message.origin } }),
+                                        },
+                                    });
+                                } catch {
+                                    this.logger.error('Failed to publish Claude cost usage.');
+                                }
                                 void (async () => {
                                     let used = messageUsage;
                                     let contextUsageTimer;
@@ -170,10 +186,6 @@ const CLAUDE_CONTEXT_USAGE_BLOCK = `${CLAUDE_CONTEXT_USAGE_MARKER}
                                                 sessionUpdate: "usage_update",
                                                 used,
                                                 size: session.contextWindowSize,
-                                                cost: {
-                                                    amount: message.total_cost_usd,
-                                                    currency: "USD",
-                                                },
                                                 ...(message.origin && {
                                                     _meta: { "_claude/origin": message.origin },
                                                 }),
@@ -185,6 +197,101 @@ const CLAUDE_CONTEXT_USAGE_BLOCK = `${CLAUDE_CONTEXT_USAGE_MARKER}
                                 })();
                             }
                             `;
+
+/**
+ * The pinned SDK can read Claude's accumulated /usage total between model calls,
+ * before an ACP prompt ends. Reuse its own prices (including new model ids and
+ * native subagents), without waiting for a transcript/helper pricing catalogue.
+ * This experimental API is optional: coalesce reads, bound them, and fall back
+ * to the existing transcript/result path on older or incompatible CLIs.
+ */
+export function patchClaudeLiveCost(adapterPath) {
+	const source = readFileSync(adapterPath, "utf8");
+	if (source.includes(CLAUDE_LIVE_COST_MARKER)) return false;
+	const declaration = "        let pendingWorkerShutdown = false;";
+	const dispatch = "                switch (message.type) {";
+	for (const anchor of [declaration, dispatch, "session.aoCostRevision = (session.aoCostRevision ?? 0) + 1;"]) {
+		if (source.indexOf(anchor) < 0 || source.indexOf(anchor, source.indexOf(anchor) + 1) >= 0) {
+			throw new Error("claude-agent-acp no longer matches AO's live cost patch");
+		}
+	}
+	writeFileSync(adapterPath, source
+		.replace(declaration, CLAUDE_LIVE_COST_READER + declaration)
+		.replace(dispatch, `                if (message.type === "assistant" ||
+                    (message.type === "stream_event" && message.event.type === "message_stop")) {
+                    queueClaudeCostUpdate();
+                }
+${dispatch}`));
+	return true;
+}
+
+const CLAUDE_LIVE_COST_MARKER = "// AO: publish native cost between model calls, including the first prompt.";
+const CLAUDE_LIVE_COST_READER = `        ${CLAUDE_LIVE_COST_MARKER}
+        let aoCostScheduled = false;
+        let aoCostPending = false;
+        let aoCostDirty = false;
+        let aoCostDisabled = false;
+        let aoLastCost;
+        const queueClaudeCostUpdate = () => {
+            if (aoCostDisabled || session.queryClosed || !isCurrentConsumer()) return;
+            const readUsage = session.query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
+            if (typeof readUsage !== "function") {
+                aoCostDisabled = true;
+                return;
+            }
+            aoCostDirty = true;
+            if (aoCostScheduled || aoCostPending) return;
+            aoCostScheduled = true;
+            // One API response can emit several assistant blocks and stream stops.
+            const scheduled = setTimeout(() => {
+                aoCostScheduled = false;
+                if (session.queryClosed || !isCurrentConsumer() || aoCostDisabled || lastAssistantTotalUsage === null) return;
+                aoCostDirty = false;
+                aoCostPending = true;
+                const revision = session.aoCostRevision;
+                void (async () => {
+                    let timeout;
+                    try {
+                        const usage = await Promise.race([
+                            readUsage.call(session.query),
+                            new Promise((_, reject) => {
+                                timeout = setTimeout(() => reject(new Error('Claude cost read timed out')), 2000);
+                            }),
+                        ]);
+                        const amount = usage?.session?.total_cost_usd;
+                        const models = usage?.session?.model_usage;
+                        if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0 ||
+                            !models || typeof models !== "object" || Array.isArray(models)) {
+                            throw new Error('Unsupported Claude usage shape');
+                        }
+                        // No priced model call yet is unknown, not measured zero.
+                        if (Object.keys(models).length === 0 || amount === aoLastCost ||
+                            session.queryClosed || !isCurrentConsumer() ||
+                            revision !== session.aoCostRevision || lastAssistantTotalUsage === null) return;
+                        await sendUpdate({
+                            sessionId: params.sessionId,
+                            update: {
+                                sessionUpdate: "usage_update",
+                                used: lastAssistantTotalUsage,
+                                size: session.contextWindowSize,
+                                cost: { amount, currency: "USD" },
+                            },
+                        });
+                        aoLastCost = amount;
+                    } catch {
+                        // Never expose SDK/provider errors: they can contain credentials.
+                        aoCostDisabled = true;
+                        this.logger.error('Live Claude cost unavailable; retaining transcript/result estimates.');
+                    } finally {
+                        clearTimeout(timeout);
+                        aoCostPending = false;
+                        if (aoCostDirty && !aoCostDisabled) queueClaudeCostUpdate();
+                    }
+                })();
+            }, 100);
+            scheduled.unref?.();
+        };
+`;
 
 function collapseWhitespace(text) {
 	return text.replace(/\s+/g, " ").trim();
