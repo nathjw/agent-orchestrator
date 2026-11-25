@@ -3,10 +3,10 @@ import { decodePath } from "./workspace-file-path";
 
 export type SessionLinkTarget = { projectId: string; sessionId: string };
 export type ArtifactLinkTarget = SessionLinkTarget & { path: string };
-export type ResolvedSessionLink = SessionLinkTarget & { isTerminated: boolean };
+export type ResolvedSessionLink = SessionLinkTarget & { isTerminated: boolean; taskParentId?: string };
 export type SessionLinkWorkspace = {
 	id: string;
-	sessions: Array<{ id: string; isTerminated?: boolean; status?: string }>;
+	sessions: Array<{ id: string; isTerminated?: boolean; status?: string; taskParentId?: string }>;
 };
 
 const SESSION_LINK_PREFIX = "ao://sessions/";
@@ -184,7 +184,7 @@ export function resolveSessionLink(value: string, workspaces: SessionLinkWorkspa
 	for (const workspace of workspaces) {
 		if (workspace.id !== target.projectId) continue;
 		const session = workspace.sessions.find((candidate) => candidate.id === target.sessionId);
-		if (session) return { projectId: target.projectId, sessionId: target.sessionId, isTerminated: session.isTerminated === true || session.status === "terminated" };
+		if (session) return { projectId: target.projectId, sessionId: target.sessionId, isTerminated: session.isTerminated === true || session.status === "terminated", ...(session.taskParentId ? { taskParentId: session.taskParentId } : {}) };
 	}
 	return undefined;
 }

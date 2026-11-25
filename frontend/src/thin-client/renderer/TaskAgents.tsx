@@ -68,6 +68,7 @@ const keyFor = (hostId: string | undefined, taskId: string) => [
 const tabKey = (id: string) => `task-agent:${id}`;
 const frozenAgent = (agent: Agent, parent?: WorkspaceSession) =>
 	Boolean(
+		agent.isTerminated ||
 		agent.taskAgentLocked ||
 			agent.taskAgentArchived ||
 			agent.taskAgentStopPending ||

@@ -85,10 +85,11 @@
 	letter-spacing: normal;
 }
 
-.ao-artifact-prose .markdown-body.ao-markdown h1 { font-size: 15px; }
-.ao-artifact-prose .markdown-body.ao-markdown :is(h2, h3) { font-size: 14px; }
+.ao-artifact-prose .markdown-body.ao-markdown h1 { font-size: 20px; }
+.ao-artifact-prose .markdown-body.ao-markdown h2 { font-size: 18px; }
+.ao-artifact-prose .markdown-body.ao-markdown h3 { font-size: 16px; }
 .ao-artifact-prose .markdown-body.ao-markdown :is(h4, h5, h6) {
-	font-size: 12px;
+	font-size: 14px;
 	color: var(--color-text-muted);
 }
 

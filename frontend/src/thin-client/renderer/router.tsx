@@ -197,8 +197,12 @@ const projectSession = createRoute({
 		);
 	},
 });
-const artifacts = createRoute({getParentRoute:()=>shell,path:"/host/$hostId/artifacts",component:function StandaloneArtifacts(){const {hostId}=artifacts.useParams();return <ArtifactLibrary key={hostId} hostId={hostId}/>;}});
-const projectArtifacts = createRoute({getParentRoute:()=>shell,path:"/host/$hostId/project/$projectId/artifacts",component:function ProjectArtifacts(){const {hostId,projectId}=projectArtifacts.useParams();return <ArtifactLibrary key={`${hostId}:${projectId}`} hostId={hostId} projectId={projectId}/>;}});
+const artifactSearch = (search: Record<string, unknown>) => ({
+	owner: typeof search.owner === "string" ? search.owner : undefined,
+	path: typeof search.path === "string" ? search.path : undefined,
+});
+const artifacts = createRoute({getParentRoute:()=>shell,path:"/host/$hostId/artifacts",validateSearch:artifactSearch,component:function StandaloneArtifacts(){const {hostId}=artifacts.useParams();const selection=artifacts.useSearch() as ReturnType<typeof artifactSearch>;return <ArtifactLibrary key={hostId} hostId={hostId} {...selection}/>;}});
+const projectArtifacts = createRoute({getParentRoute:()=>shell,path:"/host/$hostId/project/$projectId/artifacts",validateSearch:artifactSearch,component:function ProjectArtifacts(){const {hostId,projectId}=projectArtifacts.useParams();const selection=projectArtifacts.useSearch() as ReturnType<typeof artifactSearch>;return <ArtifactLibrary key={`${hostId}:${projectId}`} hostId={hostId} projectId={projectId} {...selection}/>;}});
 const routeTree = root.addChildren([
 	shell.addChildren([home, newChat, project, session, projectSession, artifacts, projectArtifacts]),
 ]);

@@ -7,7 +7,23 @@ vi.mock("../../renderer/hooks/useHostConnection", () => ({
 const mocks = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock("../../renderer/lib/host-clients", () => ({ clientForSessionHost: () => ({ GET: mocks.get }) }));
 vi.mock("../../renderer/lib/bridge", () => ({ aoBridge: { remotes: { previewUrl: vi.fn() } } }));
+vi.mock("../../renderer/components/SessionArtifactsView", () => ({
+	SessionArtifactsView: ({ session, request, renderBreadcrumb }: { session: { id: string }; request?: { path: string }; renderBreadcrumb?: () => React.ReactNode }) => <><div aria-label="Selected artifact">{session.id}: {request?.path}</div>{renderBreadcrumb?.()}</>,
+}));
 type Session = components["schemas"]["ControllersSessionView"];
+it("opens an explicitly linked archived task-agent artifact without showing archived groups by default", async () => {
+	const { render, screen } = await import("@testing-library/react");
+	const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+	const { ArtifactLibrary } = await import("./ArtifactLibrary");
+	const lead = { id: "lead", projectId: "project", kind: "worker", artifactFiles: [] };
+	const child = { ...lead, id: "child", taskParentId: "lead", taskAgentArchived: true, isTerminated: true, artifactFiles: [{ path: "report.md", name: "report.md" }] };
+	mocks.get.mockImplementation(async path => path.endsWith("task-agents") ? { data: { agents: [child] } } : { data: { sessions: [lead, child] } });
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const view = render(<QueryClientProvider client={client}><ArtifactLibrary hostId="host" projectId="project" owner="child" path="report.md" /></QueryClientProvider>);
+	expect(await screen.findByLabelText("Selected artifact")).toHaveTextContent("child: report.md");
+	expect(screen.getByRole("link", { name: "View transcript for child" })).toHaveAttribute("href", "#/host/host/project/project/session/lead?agent=child");
+	view.unmount(); client.clear(); mocks.get.mockReset();
+});
 it("keeps archived artifacts and groups agent output with its task, orchestrator first", () => {
 	const make = (id: string, extra: Partial<Session> = {}): Session =>
 		({

@@ -4,6 +4,10 @@ Owner goal, 2026-11-25. Implement in small commits and keep the shared upstream
 UI/services where possible. This document is the design and merge map; record
 implementing commits and final evidence in the change ledger.
 
+Harness-specific support and live validation are required only for Claude Code,
+OpenCode and dsh, per the owner's clarification. Preserve other harnesses'
+existing generic behavior; do not spend this goal adding their integrations.
+
 ## Fixes and controls
 
 1. Raise artifact Markdown headings modestly while retaining the 14px body.
@@ -19,9 +23,9 @@ implementing commits and final evidence in the change ledger.
    and prevent queued/background work from immediately restarting stopped agents.
 5. Diagnose OpenCode's unsupported question path with the real installed harness;
    connect it to the existing durable question/answer UI and cancellation flow.
-6. Restore the Browser panel for a remote daemon. The browsing location is being
-   clarified with the owner. Prefer remote execution/view/control through the
-   authenticated connection. Do not bring back local agents, Cloud, telemetry,
+6. Restore the Browser panel with owner-confirmed remote ASB execution and
+   streamed view/control through the authenticated connection. Do not bring
+   back local agents, Cloud, telemetry,
    updater services or unrestricted app-frame browsing. Record the exact newly
    authorized browser boundary and test it explicitly.
 

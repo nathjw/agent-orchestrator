@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { useHostConnection } from "../../renderer/hooks/useHostConnection";
@@ -61,12 +61,19 @@ export function artifactSessionGroups(
 export function ArtifactLibrary({
 	hostId,
 	projectId = STANDALONE_WORKSPACE_ID,
+	owner,
+	path,
 }: {
 	hostId: string;
 	projectId?: string;
+	owner?: string;
+	path?: string;
 }) {
 	const connection = useHostConnection(hostId);
 	const [selection, setSelection] = useState<{ sessionId: string; path?: string; key: number } | null>(null);
+	useEffect(() => {
+		setSelection(owner ? { sessionId: owner, path, key: Date.now() } : null);
+	}, [owner, path]);
 	const [search, setSearch] = useState("");
 	const [showArchived, setShowArchived] = useState(false);
 	const query = useQuery({

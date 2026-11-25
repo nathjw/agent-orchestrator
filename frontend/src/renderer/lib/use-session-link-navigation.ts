@@ -3,10 +3,17 @@ import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { useCloudProjectsQuery, useCloudSessionsQuery, remoteWorkspaceQueryKey, toCloudWorkspace, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useUiStore } from "../stores/ui-store";
-import type { WorkspaceSummary } from "../types/workspace";
+import { STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
+import { clientForSessionHost } from "./host-clients";
 import { LOCAL_HOST } from "./hosts";
 import { useNavigateToSession } from "./navigate-to-session";
 import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "./session-links";
+
+function openAgentArtifactLibrary(hostId: string, projectId: string | undefined, sessionId: string, path: string) {
+	const project = projectId && projectId !== STANDALONE_WORKSPACE_ID ? `/project/${encodeURIComponent(projectId)}` : "";
+	const search = new URLSearchParams({ owner: sessionId, path });
+	window.location.hash = `/host/${encodeURIComponent(hostId)}${project}/artifacts?${search}`;
+}
 
 export type SessionLinkSource = {
 	ready: boolean;
@@ -88,6 +95,29 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 		}
 		const resolved = resolveSessionLink(url, source.workspaces);
 		if (!resolved) {
+			// Navigation intentionally omits task agents and archived sessions.
+			// An explicit link is verified by its owning daemon, not that list.
+			if (remoteHostId) {
+				void (async () => {
+					try {
+						const { data, error } = await clientForSessionHost(remoteHostId).GET("/api/v1/sessions/{sessionId}", { params: { path: { sessionId: target.sessionId } } });
+						const session = data?.session;
+						if (error || !session || session.id !== target.sessionId || (session.projectId || STANDALONE_WORKSPACE_ID) !== target.projectId) throw new Error("Unverified session");
+						if (session.isTerminated && !artifact && !session.taskParentId) throw new Error("Archived session");
+						if (artifact && session.taskParentId && import.meta.env.VITE_AO_THIN_CLIENT === "1") {
+							// The lead inspector owns its own artifacts; open the verified
+							// child's library directly, including retained archived output.
+							openAgentArtifactLibrary(remoteHostId, session.projectId, session.id, artifact.path);
+						} else {
+							if (artifact) requestWorkspaceFileOpen(session.id, artifact.path, remoteHostId, "artifact");
+							navigateToSession(target.projectId, session.id, remoteHostId);
+						}
+					} catch {
+						showGlobalToast("That session is missing or is not accessible on this host.", undefined, { tone: "error", placement: "top-center", dismissible: true, dedupeKey: "session-link:error" });
+					}
+				})();
+				return true;
+			}
 			showGlobalToast("That session is missing or is not accessible in this Orchestrator workspace.", undefined, {
 				tone: "error",
 				placement: "top-center",
@@ -97,7 +127,7 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 			return false;
 		}
 		// A terminated session's artifacts are still served, so its artifact links still open.
-		if (resolved.isTerminated && !artifact) {
+		if (resolved.isTerminated && !artifact && !resolved.taskParentId) {
 			showGlobalToast(`Session ${resolved.sessionId} is terminated`, undefined, {
 				placement: "top-center",
 				dismissible: true,
@@ -105,6 +135,10 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 				dedupeKey: `session-link:${remoteHostId ? `${remoteHostId}:` : ""}${resolved.projectId}:${resolved.sessionId}`,
 			});
 			return false;
+		}
+		if (artifact && resolved.taskParentId && remoteHostId && import.meta.env.VITE_AO_THIN_CLIENT === "1") {
+			openAgentArtifactLibrary(remoteHostId, resolved.projectId, resolved.sessionId, artifact.path);
+			return true;
 		}
 		if (artifact) requestWorkspaceFileOpen(resolved.sessionId, artifact.path, remoteHostId, "artifact");
 		if (remoteHostId) navigateToSession(resolved.projectId, resolved.sessionId, remoteHostId);

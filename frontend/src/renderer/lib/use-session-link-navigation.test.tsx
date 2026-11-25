@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
 import { useSessionLinkNavigation } from "./use-session-link-navigation";
 
-const mocks = vi.hoisted(() => ({ navigate: vi.fn(), workspace: vi.fn(), cloudProjects: vi.fn(), cloudSessions: vi.fn() }));
+const mocks = vi.hoisted(() => ({ navigate: vi.fn(), workspace: vi.fn(), cloudProjects: vi.fn(), cloudSessions: vi.fn(), get: vi.fn() }));
+vi.mock("./host-clients", () => ({ clientForSessionHost: () => ({ GET: mocks.get }) }));
 vi.mock("./navigate-to-session", () => ({ useNavigateToSession: () => mocks.navigate }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => mocks.workspace(),
@@ -23,6 +24,7 @@ vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ ready: true, org:
 
 describe("useSessionLinkNavigation", () => {
 	beforeEach(() => {
+		mocks.get.mockReset();
 		mocks.navigate.mockReset();
 		mocks.workspace.mockClear();
 		mocks.cloudProjects.mockClear();
@@ -37,6 +39,56 @@ describe("useSessionLinkNavigation", () => {
 				{ id: "project", sessions: [{ id: "session", title: "renamed", isTerminated: false }, { id: "terminated", isTerminated: true }] },
 			],
 		});
+	});
+	afterEach(() => { vi.unstubAllEnvs(); window.location.hash = ""; });
+
+	function remoteLink() {
+		const client = new QueryClient();
+		client.setQueryData(["remote-workspaces", "box-a"], [{ id: "project", sessions: [] }]);
+		const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+		return renderHook(() => useSessionLinkNavigation("box-a"), { wrapper });
+	}
+
+	it("verifies an omitted task agent and opens its retained artifact with the right owner", async () => {
+		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+		mocks.get.mockResolvedValue({ data: { session: { id: "agent", projectId: "project", taskParentId: "lead", isTerminated: true, taskAgentArchived: true } } });
+		const { result } = remoteLink();
+		await act(async () => expect(result.current("ao://sessions/project/agent/artifacts/my%20report.md")).toBe(true));
+		expect(mocks.get).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}", { params: { path: { sessionId: "agent" } } });
+		expect(window.location.hash).toBe("#/host/box-a/project/project/artifacts?owner=agent&path=my+report.md");
+		expect(mocks.navigate).not.toHaveBeenCalled();
+		expect(useUiStore.getState().globalToasts).toEqual([]);
+	});
+
+	it("opens a verified task-agent transcript omitted from navigation", async () => {
+		mocks.get.mockResolvedValue({ data: { session: { id: "agent", projectId: "project", taskParentId: "lead" } } });
+		const { result } = remoteLink();
+		await act(async () => result.current("ao://sessions/project/agent"));
+		expect(mocks.navigate).toHaveBeenCalledWith("project", "agent", "box-a");
+	});
+	it("also uses the agent's artifact owner when the task agent is already cached", async () => {
+		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+		const client = new QueryClient();
+		client.setQueryData(["remote-workspaces", "box-a"], [{ id: "project", sessions: [{ id: "agent", taskParentId: "lead" }] }]);
+		const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+		const { result } = renderHook(() => useSessionLinkNavigation("box-a"), { wrapper });
+		act(() => expect(result.current("ao://sessions/project/agent/artifacts/report.md")).toBe(true));
+		expect(window.location.hash).toBe("#/host/box-a/project/project/artifacts?owner=agent&path=report.md");
+		expect(mocks.get).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ data: { session: { id: "agent", projectId: "different-project" } } },
+		{ data: { session: { id: "other", projectId: "project" } } },
+		{ error: { code: "NOT_FOUND" } },
+		{ error: { code: "UNAUTHORIZED" } },
+	])("does not open an unverified remote owner: %j", async response => {
+		mocks.get.mockResolvedValue(response);
+		const { result } = remoteLink();
+		await act(async () => result.current("ao://sessions/project/agent/artifacts/report.md"));
+		expect(mocks.navigate).not.toHaveBeenCalled();
+		expect(window.location.hash).toBe("");
+		expect(useUiStore.getState().globalToasts.at(-1)?.tone).toBe("error");
 	});
 
 	it("selects the exact cross-project session by stable ID", () => {
