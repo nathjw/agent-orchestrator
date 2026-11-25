@@ -1602,3 +1602,26 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   adding query maxima. Source query UUIDs remain provenance/deduplication facts,
   not evidence of a new bill. This correction is required with the inspection
   views; fresh streamed readings also outrank cached generic native fallback.
+
+## Context, timeline and task usage views (2026-11-25)
+
+- Implementation `2b68fa5a41`, on inspection foundation `bca6bddae9`. The thin
+  Context meter and Session timeline overflow entry open a main-area inspector
+  with searchable text, measured allocation, expandable/virtualized spans,
+  zoom/filter/detail, and context/cost observations. Thinking is omitted from
+  the timeline payload. A reviewer never accidentally inspects its worker.
+- Native readers cover Claude Code, OpenCode 2 and dsh. Preserve native directory/
+  identity validation, bounded reads and the distinction between Claude's saved
+  model request and other harnesses' partial recorded histories. Claude children
+  attach by exact ACP scope/native binding and explicit parent tool relation.
+- Board totals include archived task agents/reviewers, normalized tokens and
+  explicit partial-counter fallbacks. Claude costs use cumulative native totals
+  rather than summed resumed-query readings; host pricing, subscription separation
+  and binding-fenced caches remain daemon-owned. No public price service or local
+  desktop execution is added.
+- Current affected backend suites, frontend typecheck, 364 UI tests and nine
+  bundle tests pass. Real ASB checks cover all three harnesses, a durable OpenCode
+  question, in-flight Claude allocation/cost, native child spans, resumed cost
+  counters, all stop scopes, archive membership and retained history/workspaces.
+  Native Electron visual review, final packaging and production deployment remain
+  the active delivery steps; do not infer their completion from this entry.
