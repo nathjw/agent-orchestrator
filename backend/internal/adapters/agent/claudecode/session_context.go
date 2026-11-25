@@ -9,10 +9,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeinspection"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -23,17 +23,15 @@ const contextTextLimit = 4 << 20
 var _ ports.AgentNativeContextReader = (*Plugin)(nil)
 
 type contextRecord struct {
-	Type        string   `json:"type"`
-	SessionID   string   `json:"sessionId"`
-	QuerySource string   `json:"querySource"`
-	ShapeHash   string   `json:"shapeHash"`
-	Hash        string   `json:"hash"`
-	Timestamp   string   `json:"timestamp"`
-	Keep        int      `json:"keep"`
-	Tail        []string `json:"tail"`
-	Params      struct {
-		Model string `json:"model"`
-	} `json:"params"`
+	Type          string          `json:"type"`
+	SessionID     string          `json:"sessionId"`
+	QuerySource   string          `json:"querySource"`
+	ShapeHash     string          `json:"shapeHash"`
+	Hash          string          `json:"hash"`
+	Timestamp     string          `json:"timestamp"`
+	Keep          int             `json:"keep"`
+	Tail          []string        `json:"tail"`
+	Params        json.RawMessage `json:"params"`
 	Shape         json.RawMessage `json:"shape"`
 	Message       json.RawMessage `json:"message"`
 	APIBlockIndex *int            `json:"apiBlockIndex"`
@@ -115,7 +113,11 @@ func readClaudeContext(ctx context.Context, path, nativeID string) (domain.Nativ
 		out.Warnings = []string{"This Claude transcript has no recorded model requests."}
 		return out, nil
 	}
-	out.ModelID = latest.Params.Model
+	var params struct {
+		Model string `json:"model"`
+	}
+	_ = json.Unmarshal(latest.Params, &params)
+	out.ModelID = params.Model
 	out.ObservedAt, _ = time.Parse(time.RFC3339Nano, latest.Timestamp)
 	needed := map[string]bool{}
 	for _, hash := range messages {
@@ -202,7 +204,7 @@ func readClaudeContext(ctx context.Context, path, nativeID string) (domain.Nativ
 	}
 	flushAssistant()
 	budget := contextTextLimit
-	add := func(id, kind, title, role, text string) {
+	add := func(id, kind, title, role, text string, raw json.RawMessage) {
 		original := len(text)
 		truncated := original > budget
 		if truncated {
@@ -213,7 +215,10 @@ func readClaudeContext(ctx context.Context, path, nativeID string) (domain.Nativ
 			out.Complete = false
 		}
 		budget -= len(text)
-		out.Sources = append(out.Sources, domain.ContextSource{ID: id, Kind: kind, Title: title, Role: role, Text: text, Bytes: int64(original), Truncated: truncated})
+		out.Sources = append(out.Sources, domain.ContextSource{ID: id, Kind: kind, Title: title, Role: role, Raw: raw, RawSource: "native", Text: text, Bytes: int64(original), Truncated: truncated})
+	}
+	if len(latest.Params) > 0 {
+		add("request-settings", "request_settings", "Request settings", "system", nativeinspection.JSON(latest.Params), latest.Params)
 	}
 	var requestShape struct {
 		System json.RawMessage   `json:"system"`
@@ -223,7 +228,7 @@ func readClaudeContext(ctx context.Context, path, nativeID string) (domain.Nativ
 		out.Complete = false
 		out.Warnings = append(out.Warnings, "The request's system/tool shape is missing.")
 	} else {
-		add("system", "system", "System instructions", "system", contextBlockText(requestShape.System))
+		add("system", "system_prompt", "System prompt", "system", contextBlockText(requestShape.System), requestShape.System)
 		for i, tool := range requestShape.Tools {
 			var descriptor struct {
 				Name string `json:"name"`
@@ -231,7 +236,7 @@ func readClaudeContext(ctx context.Context, path, nativeID string) (domain.Nativ
 			_ = json.Unmarshal(tool, &descriptor)
 			var pretty bytes.Buffer
 			_ = json.Indent(&pretty, tool, "", "  ")
-			add(fmt.Sprintf("tool-%d", i), "tool", descriptor.Name, "tool", pretty.String())
+			add(fmt.Sprintf("tool-%d", i), "tool_definition", descriptor.Name, "system", pretty.String(), tool)
 		}
 	}
 	missing := 0
@@ -244,7 +249,7 @@ func readClaudeContext(ctx context.Context, path, nativeID string) (domain.Nativ
 			missing++
 			continue
 		}
-		add(fmt.Sprintf("message-%d", i), "message", fmt.Sprintf("%s message %d", message.Role, i+1), message.Role, contextBlockText(message.Content))
+		out.Sources = append(out.Sources, nativeinspection.Sources(fmt.Sprintf("message-%d", i), message.Role, message.Content)...)
 	}
 	if missingPrefix || missing > 0 {
 		out.Complete = false
@@ -253,7 +258,14 @@ func readClaudeContext(ctx context.Context, path, nativeID string) (domain.Nativ
 	if budget == 0 {
 		out.Warnings = append(out.Warnings, "Context text is bounded to 4 MiB; some sections are truncated.")
 	}
-	out.Warnings = append(out.Warnings, "Thinking and opaque attachment contents are omitted from the text view.")
+	out.Sources = nativeinspection.BoundSources(out.Sources)
+	for _, source := range out.Sources {
+		if source.Truncated {
+			out.Complete = false
+			out.Warnings = append(out.Warnings, "Some context sections reached the bounded raw/text reader limit.")
+			break
+		}
+	}
 	return out, nil
 }
 
@@ -274,41 +286,4 @@ func canonicalContextMessage(role string, content json.RawMessage) (string, json
 	return fmt.Sprintf("%x", sha256.Sum256(data)), data
 }
 
-func contextBlockText(raw json.RawMessage) string {
-	var text string
-	if json.Unmarshal(raw, &text) == nil {
-		return text
-	}
-	var blocks []json.RawMessage
-	if json.Unmarshal(raw, &blocks) != nil {
-		return ""
-	}
-	var result strings.Builder
-	for _, rawBlock := range blocks {
-		var block struct {
-			Type      string          `json:"type"`
-			Text      string          `json:"text"`
-			Name      string          `json:"name"`
-			Input     json.RawMessage `json:"input"`
-			Content   json.RawMessage `json:"content"`
-			ToolUseID string          `json:"tool_use_id"`
-		}
-		if json.Unmarshal(rawBlock, &block) != nil {
-			continue
-		}
-		switch block.Type {
-		case "text", "input_text", "output_text":
-			result.WriteString(block.Text)
-		case "tool_use":
-			fmt.Fprintf(&result, "Tool: %s\n%s", block.Name, block.Input)
-		case "tool_result":
-			fmt.Fprintf(&result, "Tool result: %s\n%s", block.ToolUseID, contextBlockText(block.Content))
-		case "thinking", "redacted_thinking":
-			result.WriteString("[Thinking omitted]")
-		default:
-			fmt.Fprintf(&result, "[%s attachment omitted]", block.Type)
-		}
-		result.WriteByte('\n')
-	}
-	return result.String()
-}
+func contextBlockText(raw json.RawMessage) string { return nativeinspection.ContentText(raw) }

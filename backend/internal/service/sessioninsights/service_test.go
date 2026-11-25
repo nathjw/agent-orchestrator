@@ -68,16 +68,16 @@ func TestTimelinePagingFiltersThinkingAndRetainsToolDetail(t *testing.T) {
 			{ID: "tool", TurnID: "t", Kind: domain.ActivityKindMCPTool, Summary: "Agent", CreatedAt: now, Detail: []byte(`{"tool":"Agent","input":{"prompt":"Cross check"},"output":[{"type":"thinking","thinking":"secret nested"},{"type":"text","text":"Result"}]}`)},
 		}}, samples: []domain.ConversationUsageSample{{SampledAt: now, SourceEpoch: "claude-sdk:q", EpochKnown: true, CostReported: true, Usage: domain.ConversationUsage{Cost: &cost, Currency: "USD"}}}}
 	out, err := New(st, nil, nil).Timeline(t.Context(), "s", 77)
-	if err != nil || st.before != 77 || !out.HasMore || out.OldestSequence != 50 || len(out.Items) != 3 || len(out.Usage) != 1 || *out.Usage[0].Cost != cost {
+	if err != nil || st.before != 77 || !out.HasMore || out.OldestSequence != 50 || len(out.Items) != 4 || len(out.Usage) != 1 || *out.Usage[0].Cost != cost {
 		t.Fatalf("timeline: %+v %v", out, err)
 	}
 	encoded, _ := json.Marshal(out)
 	for _, bad := range []string{"secret thought", "secret nested", "thinking"} {
-		if strings.Contains(string(encoded), bad) {
-			t.Fatalf("exposed %s", bad)
+		if !strings.Contains(string(encoded), bad) {
+			t.Fatalf("missing %s", bad)
 		}
 	}
-	if !strings.Contains(string(encoded), "Cross check") || out.Items[2].Kind != "subagent" {
+	if !strings.Contains(string(encoded), "Cross check") || out.Items[3].Kind != "subagent" {
 		t.Fatal("lost native tool details")
 	}
 }
@@ -94,16 +94,67 @@ func TestNativeChildJoinsScopedAgentCallWithoutExposingReasoningOrCrossingBindin
 	now := time.Now()
 	st := &insightStore{record: domain.SessionRecord{ID: "s"}, rows: chatsvc.ConversationRows{Conversation: domain.ConversationRecord{ID: "c"}, ActiveBranch: domain.ConversationBranch{ID: "branch", ProviderScopeID: "scope", ProviderConversationID: "native"}, Turns: []domain.ConversationTurn{{ID: "turn", BranchID: "branch", RequestedAt: now}}, Activities: []domain.ConversationActivity{{ID: "agent", TurnID: "turn", ProviderItemID: "acp:10:scope:root4:tool", Kind: domain.ActivityKindReasoning, Summary: "Agent", CreatedAt: now, Detail: []byte(`{"providerToolName":"Agent","input":{"prompt":"Check"}}`)}, {ID: "thinking", TurnID: "turn", Kind: domain.ActivityKindReasoning, Summary: "secret thought", CreatedAt: now}}}}
 	out, err := New(st, nativeTimelineReader{"native"}, nil).Timeline(t.Context(), "s", 0)
-	if err != nil || len(out.Items) != 4 || out.Items[1].Kind != "subagent" || out.Items[2].ParentID != "agent" || out.Items[3].ParentID != "native-child:a:request" {
+	if err != nil || len(out.Items) != 5 || out.Items[1].Kind != "subagent" || out.Items[3].ParentID != "agent" || out.Items[4].ParentID != "native-child:a:request" {
 		t.Fatalf("scoped native join: %+v %v", out, err)
 	}
 	out, err = New(st, nativeTimelineReader{"replaced"}, nil).Timeline(t.Context(), "s", 0)
-	if err != nil || len(out.Items) != 2 || len(out.Warnings) != 1 {
+	if err != nil || len(out.Items) != 3 || len(out.Warnings) != 1 {
 		t.Fatal("crossed native binding", out, err)
 	}
 	for _, bad := range []string{"acp:11:other:scope4:tool", "acp:10:scope:root99:tool", "acp:-1:x4:tool"} {
 		if _, ok := nativeItemID(bad, "scope"); ok {
 			t.Fatal("accepted foreign/malformed provider scope", bad)
+		}
+	}
+}
+
+type recordedTimelineReader struct {
+	nativeTimelineReader
+	items []domain.InspectionTimelineItem
+}
+
+func (f recordedTimelineReader) NativeTimeline(context.Context, domain.SessionID) (domain.NativeTimelineSnapshot, error) {
+	return domain.NativeTimelineSnapshot{BindingID: f.binding, Items: f.items}, nil
+}
+func TestNativeRequestsRetainOtherBranchesQueuedAndNotYetPersistedTurns(t *testing.T) {
+	now := time.Now().UTC()
+	st := &insightStore{record: domain.SessionRecord{ID: "s"}, rows: chatsvc.ConversationRows{
+		Conversation: domain.ConversationRecord{ID: "c"}, ActiveBranch: domain.ConversationBranch{ID: "current", ProviderConversationID: "native"},
+		Turns: []domain.ConversationTurn{
+			{ID: "old", BranchID: "old", State: domain.TurnStateCompleted, RequestedAt: now.Add(-time.Hour)},
+			{ID: "recorded", BranchID: "current", State: domain.TurnStateCompleted, RequestedAt: now},
+			{ID: "queued", BranchID: "current", State: domain.TurnStateQueued, RequestedAt: now.Add(time.Minute)},
+			{ID: "pending", BranchID: "current", State: domain.TurnStateRunning, RequestedAt: now.Add(time.Minute)},
+		}, Messages: []domain.ConversationMessage{{ID: "pending-message", TurnID: "pending", Role: domain.MessageRoleUser, Text: "Still visible", CreatedAt: now.Add(time.Minute)}},
+	}}
+	reader := recordedTimelineReader{nativeTimelineReader: nativeTimelineReader{binding: "native"}, items: []domain.InspectionTimelineItem{
+		{ID: "native:request", Kind: "request", StartedAt: now},
+		{ID: "native:system", ParentID: "native:request", Kind: "system_prompt", Role: "system", Raw: json.RawMessage(`{"system":"Rules"}`), StartedAt: now},
+	}}
+	out, err := New(st, reader, nil).Timeline(t.Context(), "s", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, item := range out.Items {
+		ids[item.ID] = true
+	}
+	for _, id := range []string{"old", "queued", "pending", "pending-message", "native:request", "native:system"} {
+		if !ids[id] {
+			t.Fatalf("lost %s: %+v", id, out.Items)
+		}
+	}
+	if ids["recorded"] {
+		t.Fatal("duplicated AO request alongside richer native request")
+	}
+	reader.binding = "foreign"
+	out, err = New(st, reader, nil).Timeline(t.Context(), "s", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range out.Items {
+		if strings.HasPrefix(item.ID, "native:") {
+			t.Fatal("foreign native history escaped binding fence")
 		}
 	}
 }

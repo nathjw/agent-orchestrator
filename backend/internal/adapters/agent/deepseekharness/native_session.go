@@ -34,6 +34,12 @@ type NativeSessionSnapshot struct {
 	} `json:"header"`
 	Events              []NativeSessionEvent `json:"events"`
 	InheritedEventCount int                  `json:"inheritedEventCount"`
+	Projection          *struct {
+		Messages []json.RawMessage `json:"messages"`
+		Header   json.RawMessage   `json:"header"`
+		Context  json.RawMessage   `json:"context"`
+	} `json:"projection"`
+	ProjectionWarning string `json:"projectionWarning"`
 }
 
 // NativeSessionEvent is one validated record read through DSH persistence.

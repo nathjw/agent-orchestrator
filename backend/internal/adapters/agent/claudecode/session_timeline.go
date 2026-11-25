@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeinspection"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -110,168 +109,182 @@ func (p *Plugin) ReadNativeTimeline(ctx context.Context, ref ports.NativeInspect
 }
 
 func readClaudeTimeline(ctx context.Context, path, nativeID, prefix string) (domain.NativeTimelineSnapshot, []nativeChild, error) {
-	out := domain.NativeTimelineSnapshot{Items: []domain.InspectionTimelineItem{}, Warnings: []string{}}
-	file, err := os.Open(path)
+	b := nativeinspection.New()
+	children := []nativeChild{}
+	f, err := os.Open(path)
 	if err != nil {
-		return out, nil, err
+		return b.Snapshot, nil, err
 	}
-	defer func() { _ = file.Close() }()
-	info, err := file.Stat()
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
 	if err != nil {
-		return out, nil, err
+		return b.Snapshot, nil, err
 	}
 	if !info.Mode().IsRegular() || info.Size() > contextScanLimit {
-		out.Warnings = append(out.Warnings, "Native timeline exceeds the bounded reader.")
-		return out, nil, nil
+		b.Snapshot.Warnings = append(b.Snapshot.Warnings, "Native timeline exceeds the bounded reader.")
+		return b.Snapshot, nil, nil
 	}
-	scanner := bufio.NewScanner(io.NewSectionReader(file, 0, info.Size()))
+	scanner := bufio.NewScanner(io.NewSectionReader(f, 0, info.Size()))
 	scanner.Buffer(make([]byte, 64<<10), 8<<20)
-	request := -1
+	request, model := -1, -1
 	tools := map[string]int{}
-	children := []nativeChild{}
-	budget := 4 << 20
-	text := func(value string) string {
-		if len(value) > min(budget, 64<<10) {
-			value = value[:min(budget, 64<<10)]
-			for !utf8.ValidString(value) {
-				value = value[:len(value)-1]
-			}
+	models := map[string]string{}
+	shapes := map[string]json.RawMessage{}
+	shapeBytes := 0
+	line := 0
+	parent := func() string {
+		if model >= 0 {
+			return b.Snapshot.Items[model].ID
 		}
-		budget -= len(value)
-		return value
+		if request >= 0 {
+			return b.Snapshot.Items[request].ID
+		}
+		return ""
 	}
+	add := func(item domain.InspectionTimelineItem) bool { return b.Add(item) }
 	for scanner.Scan() {
 		if err := ctx.Err(); err != nil {
-			return out, children, err
+			return b.Snapshot, children, err
 		}
-		if len(out.Items) >= 2000 || budget <= 0 {
-			out.Warnings = append(out.Warnings, "Native timeline detail reached its display limit.")
-			break
+		line++
+		raw := scanner.Bytes()
+		var r struct {
+			timelineRecord
+			ID          string          `json:"id"`
+			QuerySource string          `json:"querySource"`
+			RequestRef  string          `json:"requestRef"`
+			ShapeHash   string          `json:"shapeHash"`
+			Shape       json.RawMessage `json:"shape"`
 		}
-		var record timelineRecord
-		if json.Unmarshal(scanner.Bytes(), &record) != nil || record.SessionID != nativeID || (record.Type != "user" && record.Type != "assistant") {
+		if json.Unmarshal(raw, &r) != nil || r.SessionID != nativeID {
 			continue
 		}
-		at, err := time.Parse(time.RFC3339Nano, record.Timestamp)
+		if r.Type == "api-request-shape" {
+			if shapeBytes+len(r.Shape) <= 4<<20 {
+				shapes[r.ShapeHash] = append(json.RawMessage(nil), r.Shape...)
+				shapeBytes += len(r.Shape)
+			}
+			continue
+		}
+		at, err := time.Parse(time.RFC3339Nano, r.Timestamp)
 		if err != nil {
 			continue
 		}
-		var blocks []timelineBlock
-		if json.Unmarshal(record.Message.Content, &blocks) != nil {
-			var plain string
-			if json.Unmarshal(record.Message.Content, &plain) == nil {
-				blocks = []timelineBlock{{Type: "text", Text: plain}}
+		if r.Type == "api-request" {
+			if model >= 0 && b.Snapshot.Items[model].EndedAt == nil {
+				b.Complete(model, at, "completed", "")
 			}
-		}
-		parent := ""
-		if request >= 0 {
-			parent = out.Items[request].ID
-		}
-		if record.Type == "user" {
-			var prompt strings.Builder
-			for _, block := range blocks {
-				if block.Type == "text" {
-					prompt.WriteString(block.Text)
-				}
+			id := r.ID
+			if id == "" {
+				id = fmt.Sprint(line)
 			}
-			if prompt.Len() > 0 {
-				if request >= 0 && out.Items[request].EndedAt == nil {
-					end := at
-					out.Items[request].EndedAt = &end
-					out.Items[request].Status = "recovered"
+			pid := ""
+			if request >= 0 {
+				pid = b.Snapshot.Items[request].ID
+			}
+			model = len(b.Snapshot.Items)
+			item := domain.InspectionTimelineItem{ID: prefix + "model:" + id, ParentID: pid, Kind: "model_request", Title: "Model request", Status: "running", StartedAt: at, Raw: raw, RawSource: "native"}
+			if r.QuerySource != "" && r.QuerySource != "sdk" && r.QuerySource != "repl_main_thread" {
+				item.Title = "System request · " + r.QuerySource
+			}
+			if !add(item) {
+				break
+			}
+			models[id] = item.ID
+			var shape struct {
+				System json.RawMessage   `json:"system"`
+				Tools  []json.RawMessage `json:"tools"`
+			}
+			if json.Unmarshal(shapes[r.ShapeHash], &shape) == nil {
+				if len(shape.System) > 0 {
+					add(domain.InspectionTimelineItem{ID: item.ID + ":system", ParentID: item.ID, Kind: "system_prompt", Role: "system", Title: "System prompt", Text: contextBlockText(shape.System), Raw: shape.System, RawSource: "native", StartedAt: at, EndedAt: &at, Status: "completed"})
 				}
-				request = len(out.Items)
-				body := text(prompt.String())
-				title := body
-				if len(title) > 100 {
-					title = title[:100]
-					for !utf8.ValidString(title) {
-						title = title[:len(title)-1]
+				for n, tool := range shape.Tools {
+					var d struct {
+						Name string `json:"name"`
 					}
-				}
-				out.Items = append(out.Items, domain.InspectionTimelineItem{ID: prefix + record.UUID, Kind: "request", Title: title, Text: body, Status: "running", StartedAt: at})
-			}
-			for _, block := range blocks {
-				if block.Type != "tool_result" {
-					continue
-				}
-				index, found := tools[block.ToolUseID]
-				if !found {
-					continue
-				}
-				end := at
-				out.Items[index].EndedAt = &end
-				out.Items[index].Status = "completed"
-				if block.IsError {
-					out.Items[index].Status = "failed"
-				}
-				out.Items[index].Text = text(nativeBlockText(block.Content))
-				var result struct {
-					AgentID string `json:"agentId"`
-				}
-				_ = json.Unmarshal(record.ToolUseResult, &result)
-				if result.AgentID != "" && out.Items[index].Kind == "subagent" {
-					children = append(children, nativeChild{result.AgentID, out.Items[index].ID})
+					_ = json.Unmarshal(tool, &d)
+					add(domain.InspectionTimelineItem{ID: fmt.Sprintf("%s:definition:%d", item.ID, n), ParentID: item.ID, Kind: "tool_definition", Role: "system", Title: d.Name, Text: nativeinspection.JSON(tool), Raw: tool, RawSource: "native", StartedAt: at, EndedAt: &at, Status: "completed"})
 				}
 			}
 			continue
 		}
-		for i, block := range blocks {
-			switch block.Type {
-			case "text":
-				if block.Text == "" {
-					continue
+		if r.Type != "user" && r.Type != "assistant" {
+			continue
+		}
+		if r.UUID == "" {
+			r.UUID = fmt.Sprintf("record-%d", line)
+		}
+		sources := nativeinspection.Sources(prefix+r.UUID, r.Message.Role, r.Message.Content)
+		if r.Type == "user" {
+			prompt := []string{}
+			for _, s := range sources {
+				if s.Kind == "user_request" {
+					prompt = append(prompt, s.Text)
 				}
-				end := at
-				out.Items = append(out.Items, domain.InspectionTimelineItem{ID: fmt.Sprintf("%s%s:%d", prefix, record.UUID, i), ParentID: parent, Kind: "assistant", Title: "Response", Text: text(block.Text), Status: "completed", StartedAt: at, EndedAt: &end})
-			case "tool_use":
-				kind := "tool"
-				if block.Name == "Agent" || block.Name == "Task" {
-					kind = "subagent"
+			}
+			if len(prompt) > 0 {
+				if request >= 0 && b.Snapshot.Items[request].EndedAt == nil {
+					b.Complete(request, at, "recovered", "")
 				}
-				detail := json.RawMessage(nil)
-				if len(block.Input) <= 32<<10 && json.Valid(block.Input) {
-					detail = block.Input
-					budget -= len(detail)
+				model = -1
+				request = len(b.Snapshot.Items)
+				if !add(domain.InspectionTimelineItem{ID: prefix + r.UUID, Kind: "request", Title: strings.Join(prompt, "\n\n"), Text: strings.Join(prompt, "\n\n"), Raw: raw, RawSource: "native", Role: "user", Status: "running", StartedAt: at}) {
+					break
 				}
-				tools[block.ID] = len(out.Items)
-				out.Items = append(out.Items, domain.InspectionTimelineItem{ID: prefix + block.ID, NativeID: block.ID, ParentID: parent, Kind: kind, Title: block.Name, Detail: detail, Status: "running", StartedAt: at})
 			}
 		}
-		if record.Message.StopReason == "end_turn" && request >= 0 {
-			end := at
-			out.Items[request].EndedAt = &end
-			out.Items[request].Status = "completed"
+		for i, s := range sources {
+			pid := parent()
+			if r.RequestRef != "" && models[r.RequestRef] != "" {
+				pid = models[r.RequestRef]
+			}
+			item := domain.InspectionTimelineItem{ID: fmt.Sprintf("%s%s:block:%d", prefix, r.UUID, i), ParentID: pid, Kind: s.Kind, Role: s.Role, Title: s.Title, Text: s.Text, Raw: s.Raw, RawSource: "native", StartedAt: at, EndedAt: &at, Status: "completed"}
+			var block timelineBlock
+			_ = json.Unmarshal(s.Raw, &block)
+			if s.Kind == "tool_call" {
+				item.ID = prefix + block.ID
+				item.NativeID = block.ID
+				item.Title = block.Name
+				item.Detail = block.Input
+				item.EndedAt = nil
+				item.Status = "running"
+				if block.Name == "Agent" || block.Name == "Task" {
+					item.Kind = "subagent"
+				}
+				tools[block.ID] = len(b.Snapshot.Items)
+			}
+			if s.Kind == "tool_result" {
+				if index, ok := tools[block.ToolUseID]; ok {
+					status := "completed"
+					if block.IsError {
+						status = "failed"
+					}
+					b.Complete(index, at, status, "")
+					item.ParentID = b.Snapshot.Items[index].ID
+					var result struct {
+						AgentID string `json:"agentId"`
+					}
+					_ = json.Unmarshal(r.ToolUseResult, &result)
+					if result.AgentID != "" && b.Snapshot.Items[index].Kind == "subagent" {
+						children = append(children, nativeChild{result.AgentID, b.Snapshot.Items[index].ID})
+					}
+				}
+			}
+			if !add(item) {
+				break
+			}
+		}
+		if r.Message.StopReason != "" && model >= 0 {
+			b.Complete(model, at, "completed", "")
+		}
+		if r.Message.StopReason == "end_turn" && request >= 0 {
+			b.Complete(request, at, "completed", "")
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return out, children, err
+		return b.Snapshot, children, err
 	}
-	sort.SliceStable(out.Items, func(i, j int) bool { return out.Items[i].StartedAt.Before(out.Items[j].StartedAt) })
-
-	bounded := nativeinspection.New()
-	for _, item := range out.Items {
-		if !bounded.Add(item) {
-			break
-		}
-	}
-	bounded.Snapshot.Warnings = append(bounded.Snapshot.Warnings, out.Warnings...)
-	return bounded.Snapshot, children, nil
-}
-func nativeBlockText(raw json.RawMessage) string {
-	var plain string
-	if json.Unmarshal(raw, &plain) == nil {
-		return plain
-	}
-	var blocks []timelineBlock
-	if json.Unmarshal(raw, &blocks) != nil {
-		return ""
-	}
-	var out strings.Builder
-	for _, block := range blocks {
-		if block.Type == "text" {
-			out.WriteString(block.Text)
-		}
-	}
-	return out.String()
+	sort.SliceStable(b.Snapshot.Items, func(i, j int) bool { return b.Snapshot.Items[i].StartedAt.Before(b.Snapshot.Items[j].StartedAt) })
+	return b.Snapshot, children, nil
 }

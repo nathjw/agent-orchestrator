@@ -3,14 +3,13 @@ package nativeinspection
 
 import (
 	"encoding/json"
-	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
-// Builder enforces shared text/item limits and omits structured thinking data.
+// Builder enforces shared text/item limits for recorded data, including thinking.
 type Builder struct {
 	Snapshot         domain.NativeTimelineSnapshot
 	remaining        int
@@ -22,27 +21,8 @@ func New() *Builder {
 	return &Builder{Snapshot: domain.NativeTimelineSnapshot{Items: []domain.InspectionTimelineItem{}, Warnings: []string{}}, remaining: 4 << 20}
 }
 
-// Text extracts only literal text content, never reasoning or encoded attachments.
-func Text(raw json.RawMessage) string {
-	var plain string
-	if json.Unmarshal(raw, &plain) == nil {
-		return plain
-	}
-	var blocks []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if json.Unmarshal(raw, &blocks) != nil {
-		return ""
-	}
-	var text strings.Builder
-	for _, block := range blocks {
-		if block.Type == "text" {
-			text.WriteString(block.Text)
-		}
-	}
-	return text.String()
-}
+// Text extracts readable content without discarding plaintext thinking.
+func Text(raw json.RawMessage) string { return ContentText(raw) }
 
 // Add retains one bounded span with a real native timestamp.
 func (b *Builder) Add(item domain.InspectionTimelineItem) bool {
@@ -79,6 +59,15 @@ func (b *Builder) Add(item domain.InspectionTimelineItem) bool {
 		}
 		b.remaining -= len(item.Detail)
 	}
+	if len(item.Raw) > min(b.remaining, 256<<10) || !json.Valid(item.Raw) {
+		if len(item.Raw) > 0 {
+			item.Truncated = true
+		}
+		item.Raw = nil
+	} else {
+		item.Raw = append(json.RawMessage(nil), item.Raw...)
+		b.remaining -= len(item.Raw)
+	}
 	b.Snapshot.Items = append(b.Snapshot.Items, item)
 	return true
 }
@@ -90,40 +79,13 @@ func cut(text string, limit int) string {
 	return text
 }
 
-// SafeDetail removes typed reasoning/signature content from structured tool data.
+// SafeDetail retains valid recorded JSON, including thinking. The caller owns
+// size/identity checks; no process environment or transport headers are supplied.
 func SafeDetail(raw json.RawMessage) json.RawMessage {
-	var value any
-	if json.Unmarshal(raw, &value) != nil {
+	if !json.Valid(raw) {
 		return nil
 	}
-	var clean func(any) any
-	clean = func(v any) any {
-		switch x := v.(type) {
-		case map[string]any:
-			if kind, _ := x["type"].(string); kind == "reasoning" || kind == "thinking" || kind == "redacted_thinking" {
-				return map[string]any{"type": "omitted"}
-			}
-			result := map[string]any{}
-			for key, value := range x {
-				switch strings.ToLower(key) {
-				case "reasoning", "thinking", "signature", "encrypted_content":
-					continue
-				}
-				result[key] = clean(value)
-			}
-			return result
-		case []any:
-			result := make([]any, 0, len(x))
-			for _, item := range x {
-				result = append(result, clean(item))
-			}
-			return result
-		default:
-			return v
-		}
-	}
-	result, _ := json.Marshal(clean(value))
-	return result
+	return append(json.RawMessage(nil), raw...)
 }
 
 // Title sets a bounded label on an existing request.

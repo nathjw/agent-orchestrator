@@ -14,6 +14,7 @@ import (
 )
 
 var _ ports.AgentNativeTimelineReader = (*Plugin)(nil)
+var _ ports.AgentNativeInspectionContextReader = (*Plugin)(nil)
 
 type inspectionMessage struct {
 	ID      string `json:"id"`
@@ -24,118 +25,222 @@ type inspectionMessage struct {
 		Created   int64 `json:"created"`
 		Completed int64 `json:"completed"`
 	} `json:"time"`
-	Content []struct {
-		ID   string `json:"id"`
-		Type string `json:"type"`
-		Text string `json:"text"`
-		Name string `json:"name"`
-		Time struct {
-			Created   int64 `json:"created"`
-			Completed int64 `json:"completed"`
-		} `json:"time"`
-		State struct {
-			Input   json.RawMessage `json:"input"`
-			Content json.RawMessage `json:"content"`
-			Status  string          `json:"status"`
-		} `json:"state"`
-	} `json:"content"`
+	Content []json.RawMessage `json:"content"`
 }
 
-// ReadNativeTimeline uses OpenCode's existing versioned export, never its mutable
-// database or model API. Export identity and working directory remain verified.
-func (p *Plugin) ReadNativeTimeline(ctx context.Context, ref ports.NativeInspectionRequest) (domain.NativeTimelineSnapshot, error) {
+func (p *Plugin) inspectionExport(ctx context.Context, ref ports.NativeInspectionRequest) (map[string]any, string, error) {
 	id := ref.NativeSessionID
 	if strings.HasPrefix(id, "ao-harness:") {
 		var err error
 		id, err = opencodeidentity.Decode(domain.HarnessOpenCodeV2, id)
 		if err != nil {
-			return domain.NativeTimelineSnapshot{}, err
+			return nil, "", err
 		}
 	}
 	doc, err := p.exportSession(ctx, id, ref.WorkspacePath, ref.Env)
 	if err != nil {
-		return domain.NativeTimelineSnapshot{}, err
+		return nil, "", err
 	}
-	if _, err := validateNativeExport(doc, id, ref.WorkspacePath); err != nil {
+	if _, err = validateNativeExport(doc, id, ref.WorkspacePath); err != nil {
+		return nil, "", err
+	}
+	return doc, id, nil
+}
+
+// ReadNativeTimeline reads bounded provider-owned spans without admitting work.
+func (p *Plugin) ReadNativeTimeline(ctx context.Context, ref ports.NativeInspectionRequest) (domain.NativeTimelineSnapshot, error) {
+	doc, id, err := p.inspectionExport(ctx, ref)
+	if err != nil {
 		return domain.NativeTimelineSnapshot{}, err
 	}
 	out := openCodeTimeline(doc)
 	out.BindingID = ref.NativeSessionID
+	captures, warning := readRequestCapture(ctx, ref, id)
+	if warning != "" {
+		out.Warnings = append(out.Warnings, warning)
+	}
+	return addCapturedRequests(out, captures), nil
+}
+
+// ReadNativeInspectionContext projects recorded provider input without prompting.
+func (p *Plugin) ReadNativeInspectionContext(ctx context.Context, ref ports.NativeInspectionRequest) (domain.NativeContextSnapshot, error) {
+	doc, id, err := p.inspectionExport(ctx, ref)
+	if err != nil {
+		return domain.NativeContextSnapshot{}, err
+	}
+	captures, warning := readRequestCapture(ctx, ref, id)
+	if len(captures) > 0 {
+		latest := captures[len(captures)-1]
+		for i := len(captures) - 1; i >= 0; i-- {
+			if captures[i].Kind == "primary" {
+				latest = captures[i]
+				break
+			}
+		}
+		at, _ := time.Parse(time.RFC3339Nano, latest.At)
+		out := domain.NativeContextSnapshot{Source: "opencode-recorded-request", ObservedAt: at, Complete: true, Sources: nativeinspection.RequestSources(latest.Body)}
+		if warning != "" {
+			out.Warnings = append(out.Warnings, warning)
+		}
+		for _, s := range out.Sources {
+			if s.Truncated {
+				out.Complete = false
+			}
+		}
+		return out, nil
+	}
+	out := nativeinspection.ContextFromTimeline(openCodeTimeline(doc), "native-recorded-history")
+	out.Warnings = append(out.Warnings, "This run predates full request capture. Its recorded messages, thinking and tools are available; initial system/tool definitions were not saved. Fresh provider launches capture future request bodies.")
 	return out, nil
 }
 func openCodeTimeline(doc map[string]any) domain.NativeTimelineSnapshot {
-	builder := nativeinspection.New()
+	b := nativeinspection.New()
 	events, _ := doc["messages"].([]any)
-	request := ""
-	requestIndex := -1
-	for _, raw := range events {
-		data, err := json.Marshal(raw)
+	request := -1
+	for _, event := range events {
+		raw, err := json.Marshal(event)
 		if err != nil {
 			continue
 		}
-		var event inspectionMessage
-		if json.Unmarshal(data, &event) != nil {
+		var e inspectionMessage
+		if json.Unmarshal(raw, &e) != nil {
 			continue
 		}
-		at := time.Time{}
-		if event.Time.Created > 0 {
-			at = time.UnixMilli(event.Time.Created)
+		if e.Time.Created <= 0 {
+			continue
 		}
-		switch event.Type {
+		at := time.UnixMilli(e.Time.Created)
+		parent := ""
+		if request >= 0 {
+			parent = b.Snapshot.Items[request].ID
+		}
+		base := domain.InspectionTimelineItem{ID: "native:" + e.ID, ParentID: parent, StartedAt: at, EndedAt: &at, Status: "completed", Raw: raw, RawSource: "native"}
+		switch e.Type {
 		case "user":
-			request = "native:" + event.ID
-			requestIndex = len(builder.Snapshot.Items)
-			if !builder.Add(domain.InspectionTimelineItem{ID: request, Kind: "request", Title: event.Text, Text: event.Text, Status: "running", StartedAt: at}) {
-				return builder.Snapshot
-			}
+			request = len(b.Snapshot.Items)
+			base.Kind = "request"
+			base.Title = e.Text
+			base.Text = e.Text
+			base.ParentID = ""
+			base.Status = "running"
+			base.EndedAt = nil
+			b.Add(base)
+			user := base
+			user.ID += ":prompt"
+			user.ParentID = base.ID
+			user.Kind = "user_request"
+			user.Role = "user"
+			user.Title = "User request"
+			user.Status = "completed"
+			user.EndedAt = &at
+			b.Add(user)
 		case "idle":
-			if requestIndex >= 0 && requestIndex < len(builder.Snapshot.Items) && !at.IsZero() {
-				item := &builder.Snapshot.Items[requestIndex]
-				item.EndedAt = &at
-				item.Status = "completed"
-				if event.Outcome != "" && event.Outcome != "success" && event.Outcome != "completed" {
-					item.Status = event.Outcome
-				}
-			}
+			b.Complete(request, at, "completed", "")
+		case "system":
+			base.Kind = "system_message"
+			base.Role = "system"
+			base.Title = "System message"
+			base.Text = e.Text
+			b.Add(base)
+		case "model-switched", "agent-switched":
+			base.Kind = "request_settings"
+			base.Role = "system"
+			base.Title = "Agent/model settings"
+			base.Text = nativeinspection.JSON(raw)
+			b.Add(base)
 		case "assistant":
-			end := (*time.Time)(nil)
-			if event.Time.Completed > 0 {
-				value := time.UnixMilli(event.Time.Completed)
-				end = &value
+			gen := base
+			gen.ID = "native:generation:" + e.ID
+			gen.Kind = "model_request"
+			gen.Title = "Model response cycle"
+			gen.Raw = nil
+			gen.RawSource = "native-generation"
+			if e.Time.Completed > 0 {
+				end := time.UnixMilli(e.Time.Completed)
+				gen.EndedAt = &end
+			} else {
+				gen.Status = "running"
+				gen.EndedAt = nil
 			}
-			for index, block := range event.Content {
-				item := domain.InspectionTimelineItem{ID: fmt.Sprintf("native:%s:%d", event.ID, index), ParentID: request, StartedAt: at, EndedAt: end, Status: "completed"}
-				switch block.Type {
+			b.Add(gen)
+			for i, block := range e.Content {
+				var v struct {
+					Type string `json:"type"`
+					ID   string `json:"id"`
+					Name string `json:"name"`
+					Text string `json:"text"`
+					Time struct {
+						Created   int64 `json:"created"`
+						Completed int64 `json:"completed"`
+					} `json:"time"`
+					State struct {
+						Input   json.RawMessage `json:"input"`
+						Content json.RawMessage `json:"content"`
+						Status  string          `json:"status"`
+					} `json:"state"`
+				}
+				if json.Unmarshal(block, &v) != nil {
+					continue
+				}
+				item := base
+				item.ID = fmt.Sprintf("native:%s:%d", e.ID, i)
+				item.ParentID = gen.ID
+				item.Role = "assistant"
+				item.Raw = block
+				item.EndedAt = gen.EndedAt
+				switch v.Type {
 				case "text":
-					item.Kind = "assistant"
-					item.Title = "Response"
-					item.Text = block.Text
+					item.Kind = "assistant_response"
+					item.Title = "Assistant response"
+					item.Text = v.Text
+				case "reasoning", "thinking":
+					item.Kind = "thinking"
+					item.Title = "Thinking"
+					item.Text = v.Text
 				case "tool":
-					item.ID = "native:" + block.ID
-					item.NativeID = block.ID
-					item.Kind = "tool"
-					item.Title = block.Name
-					item.Status = block.State.Status
-					item.Text = nativeinspection.Text(block.State.Content)
-					item.Detail = block.State.Input
-					if block.Name == "task" {
+					item.ID = "native:" + v.ID
+					item.NativeID = v.ID
+					item.Kind = "tool_call"
+					item.Title = v.Name
+					item.Status = v.State.Status
+					item.Detail = v.State.Input
+					item.Text = nativeinspection.JSON(v.State.Input)
+					if v.Name == "task" {
 						item.Kind = "subagent"
 					}
-					if block.Time.Created > 0 {
-						item.StartedAt = time.UnixMilli(block.Time.Created)
+					if v.Time.Created > 0 {
+						item.StartedAt = time.UnixMilli(v.Time.Created)
 					}
-					if block.Time.Completed > 0 {
-						value := time.UnixMilli(block.Time.Completed)
-						item.EndedAt = &value
+					if v.Time.Completed > 0 {
+						end := time.UnixMilli(v.Time.Completed)
+						item.EndedAt = &end
+					} else if v.State.Status != "completed" && v.State.Status != "error" {
+						item.EndedAt = nil
 					}
+					b.Add(item)
+					if len(v.State.Content) > 0 {
+						result := item
+						result.ID += ":result"
+						result.NativeID = ""
+						result.ParentID = item.ID
+						result.Kind = "tool_result"
+						result.Role = "tool"
+						result.Title = "Tool result"
+						result.Detail = nil
+						result.Raw = v.State.Content
+						result.Text = nativeinspection.ContentText(v.State.Content)
+						if item.EndedAt != nil {
+							result.StartedAt = *item.EndedAt
+						}
+						b.Add(result)
+					}
+					continue
 				default:
 					continue
 				}
-				if !builder.Add(item) {
-					return builder.Snapshot
-				}
+				b.Add(item)
 			}
 		}
 	}
-	return builder.Snapshot
+	return b.Snapshot
 }

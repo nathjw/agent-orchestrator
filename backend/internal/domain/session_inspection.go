@@ -27,16 +27,19 @@ type ConversationUsageSample struct {
 }
 
 // ContextSource is model-visible text retained by the harness. Bytes describe
-// text size, never an invented token allocation. Opaque/thinking blocks may be
-// summarized explicitly; their encoded data is not sent to the desktop.
+// text size, never an invented token allocation. Raw retains the recorded JSON;
+// semantic Kind and Role need not match a provider's transport envelope role.
 type ContextSource struct {
-	ID        string `json:"id"`
-	Kind      string `json:"kind"`
-	Title     string `json:"title"`
-	Role      string `json:"role,omitempty"`
-	Text      string `json:"text"`
-	Bytes     int64  `json:"bytes"`
-	Truncated bool   `json:"truncated"`
+	ID         string          `json:"id"`
+	Kind       string          `json:"kind"`
+	Title      string          `json:"title"`
+	Role       string          `json:"role,omitempty"`
+	NativeRole string          `json:"nativeRole,omitempty"`
+	Raw        json.RawMessage `json:"raw,omitempty"`
+	RawSource  string          `json:"rawSource,omitempty"`
+	Text       string          `json:"text"`
+	Bytes      int64           `json:"bytes"`
+	Truncated  bool            `json:"truncated"`
 }
 
 // NativeContextSnapshot is the latest recorded model request, not an AO replay
@@ -60,7 +63,7 @@ type InspectionOwnerCost struct {
 }
 
 // InspectionTimelineItem is one timed recorded request, response or tool span.
-// Native children use explicit parent tool IDs; thinking never enters this DTO.
+// Native children use explicit parent tool IDs. Thinking is included when recorded.
 type InspectionTimelineItem struct {
 	ID        string          `json:"id"`
 	NativeID  string          `json:"nativeId,omitempty"`
@@ -72,6 +75,9 @@ type InspectionTimelineItem struct {
 	EndedAt   *time.Time      `json:"endedAt,omitempty"`
 	Text      string          `json:"text,omitempty"`
 	Detail    json.RawMessage `json:"detail,omitempty"`
+	Raw       json.RawMessage `json:"raw,omitempty"`
+	RawSource string          `json:"rawSource,omitempty"`
+	Role      string          `json:"role,omitempty"`
 	Truncated bool            `json:"truncated"`
 }
 

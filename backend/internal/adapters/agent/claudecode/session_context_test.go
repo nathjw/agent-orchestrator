@@ -45,16 +45,16 @@ func TestClaudeContextReconstructsLatestRequestWithoutAuxiliaryOrOtherSessionDat
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !out.Complete || out.ModelID != "claude-opus-5-5" || out.ObservedAt.IsZero() || len(out.Sources) != 4 {
+	if !out.Complete || out.ModelID != "claude-opus-5-5" || out.ObservedAt.IsZero() || len(out.Sources) != 7 {
 		t.Fatal(out)
 	}
 	encoded, _ := json.Marshal(out)
-	for _, wanted := range []string{"Native system rules", "Retained request", "Visible result", "Read"} {
+	for _, wanted := range []string{"Native system rules", "Retained request", "Visible result", "Read", "private thought", "opaque-secret-bytes"} {
 		if !strings.Contains(string(encoded), wanted) {
 			t.Fatal("missing retained source", wanted)
 		}
 	}
-	for _, forbidden := range []string{"private thought", "opaque-secret-bytes", "foreign", "auxiliary"} {
+	for _, forbidden := range []string{"foreign", "auxiliary"} {
 		if strings.Contains(string(encoded), forbidden) {
 			t.Fatal("exposed omitted or unrelated context", forbidden)
 		}
@@ -93,8 +93,8 @@ func TestClaudeContextResolvesOrdinaryMessagesWithCanonicalBlockHashes(t *testin
 		t.Fatalf("reconstruct native message groups: %+v %v", out, err)
 	}
 	encoded, _ := json.Marshal(out)
-	if !strings.Contains(string(encoded), "Grouped reply") || !strings.Contains(string(encoded), "Retained") || strings.Contains(string(encoded), "omit me") {
-		t.Fatalf("native group content missing or thinking exposed: %s", encoded)
+	if !strings.Contains(string(encoded), "Grouped reply") || !strings.Contains(string(encoded), "Retained") || !strings.Contains(string(encoded), "omit me") {
+		t.Fatalf("native group content or thinking missing: %s", encoded)
 	}
 }
 

@@ -15,7 +15,7 @@ const require = createRequire(realpathSync(request.binary));
 const load = name => import(pathToFileURL(require.resolve(name)).href);
 const { Context } = await load('@deepseek-ai/cordis');
 const persistence = await load('@deepseek-ai/dsh-session-persistence-jsonl');
-const { buildForkSeed, SessionSeq } = await load('@deepseek-ai/dsh-session');
+const { buildForkSeed, SessionSeq, Session } = await load('@deepseek-ai/dsh-session');
 const ctx = new Context();
 const fiber = ctx.plugin(persistence, { root: request.home + '/sessions' });
 await fiber.await();
@@ -41,7 +41,12 @@ try {
   const source = await read(request.id);
   validate(source, request.id, request.cwd);
   if (request.operation === 'read') {
-    console.log(JSON.stringify(source));
+    let projection, projectionWarning;
+    try {
+      const session = Session.create(source.header.id, source.events, source.header, source.inheritedEventCount);
+      projection = { messages: session.deriveMessages(), header: session.requestHeader(), context: session.requestContext() };
+    } catch { projectionWarning = 'The installed harness could not project this recorded context.'; }
+    console.log(JSON.stringify({ ...source, projection, projectionWarning }));
   } else if (request.operation === 'fork') {
     if (!source.events.length || request.cut) throw new Error('only current native context can be forked');
     let open = false;

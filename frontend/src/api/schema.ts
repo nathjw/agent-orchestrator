@@ -6534,6 +6534,9 @@ export interface components {
             bytes: number;
             id: string;
             kind: string;
+            nativeRole?: string;
+            raw?: unknown;
+            rawSource?: string;
             role?: string;
             text: string;
             title: string;
@@ -7684,6 +7687,9 @@ export interface components {
             kind: string;
             nativeId?: string;
             parentId?: string;
+            raw?: unknown;
+            rawSource?: string;
+            role?: string;
             /** Format: date-time */
             startedAt: string;
             status: string;

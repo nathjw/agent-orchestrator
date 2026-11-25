@@ -177,10 +177,17 @@ type AgentNativeTimelineReader interface {
 	ReadNativeTimeline(context.Context, NativeInspectionRequest) (domain.NativeTimelineSnapshot, error)
 }
 
+// AgentNativeInspectionContextReader projects provider-owned recorded context
+// using the verified identity, workspace and launch configuration.
+type AgentNativeInspectionContextReader interface {
+	ReadNativeInspectionContext(context.Context, NativeInspectionRequest) (domain.NativeContextSnapshot, error)
+}
+
 // NativeInspectionRequest supplies only daemon-resolved native state and launch environment.
 type NativeInspectionRequest struct {
 	NativeSessionRef
-	WorkspacePath string
-	DataDir       string
-	Env           map[string]string
+	OwnerSessionID domain.SessionID
+	WorkspacePath  string
+	DataDir        string
+	Env            map[string]string
 }

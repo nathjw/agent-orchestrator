@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -82,6 +81,7 @@ type UsagePoint struct {
 // TimelineView is a bounded page of spans and usage points.
 type TimelineView struct {
 	nativeParents    map[string]string
+	currentTurns     map[string]bool
 	expectedNativeID string
 	SessionID        domain.SessionID `json:"sessionId"`
 	Items            []TimelineItem   `json:"items"`
@@ -150,7 +150,7 @@ func (s *Service) Context(ctx context.Context, id domain.SessionID) (ContextView
 		}
 	}
 
-	if out.Text.Source == "unavailable" {
+	if out.Text.Source == "unavailable" || out.Text.Source == "" {
 		if reader, ok := s.native.(interface {
 			NativeTimeline(context.Context, domain.SessionID) (domain.NativeTimelineSnapshot, error)
 		}); ok {
@@ -158,16 +158,12 @@ func (s *Service) Context(ctx context.Context, id domain.SessionID) (ContextView
 			native, readErr := reader.NativeTimeline(readCtx, id)
 			cancel()
 			if readErr == nil && len(native.Items) > 0 {
-				out.Text = domain.NativeContextSnapshot{Source: "native-recorded-history", Sources: []domain.ContextSource{}, Warnings: append(native.Warnings, "Native conversation text is available; hidden system instructions, compaction and tool definitions are not exposed as a complete model request.")}
+				out.Text = domain.NativeContextSnapshot{Source: "native-recorded-history", Sources: []domain.ContextSource{}, Warnings: append(native.Warnings, "Recorded native history is available; exact model request coverage varies by harness.")}
 				for _, item := range native.Items {
-					text := item.Text
-					if len(item.Detail) > 0 {
-						text += "\n" + string(item.Detail)
-					}
-					if text == "" {
+					if item.Kind == "request" || item.Kind == "model_request" {
 						continue
 					}
-					out.Text.Sources = append(out.Text.Sources, domain.ContextSource{ID: item.ID, Kind: item.Kind, Title: item.Title, Text: text, Bytes: int64(len(text)), Truncated: item.Truncated})
+					out.Text.Sources = append(out.Text.Sources, domain.ContextSource{ID: item.ID, Kind: item.Kind, Role: item.Role, Title: item.Title, Text: item.Text, Raw: item.Raw, RawSource: item.RawSource, Bytes: int64(len(item.Raw)), Truncated: item.Truncated})
 					if item.StartedAt.After(out.Text.ObservedAt) {
 						out.Text.ObservedAt = item.StartedAt
 					}
@@ -175,7 +171,7 @@ func (s *Service) Context(ctx context.Context, id domain.SessionID) (ContextView
 			}
 		}
 	}
-	if out.Text.Source == "unavailable" && rec.ID != "" {
+	if (out.Text.Source == "unavailable" || out.Text.Source == "") && rec.ID != "" {
 		rows, readErr := s.store.LoadConversationSnapshotPage(ctx, rec.ID, 0, 0, 200)
 		if readErr != nil {
 			return out, readErr
@@ -189,18 +185,14 @@ func (s *Service) Context(ctx context.Context, id domain.SessionID) (ContextView
 }
 
 func recordedContext(rows chatsvc.ConversationRows) domain.NativeContextSnapshot {
-	out := domain.NativeContextSnapshot{Source: "recorded-conversation", Sources: []domain.ContextSource{}, Warnings: []string{"Conversation text is not the complete model context. Hidden system instructions, compaction and native tool definitions may be unavailable."}}
-	budget := 4 << 20
-	for _, m := range rows.Messages {
-		text, truncated := boundedText(m.Text, min(budget, 64<<10))
-		budget -= len(text)
-		if budget <= 0 {
-			out.Warnings = append(out.Warnings, "Recorded text reached its size limit.")
-			break
+	out := domain.NativeContextSnapshot{Source: "recorded-conversation", Sources: []domain.ContextSource{}, Warnings: []string{"Recorded AO events are not the complete model context. Native system prompts, tool schemas and exact model inputs may be unavailable."}}
+	for _, item := range timelineItems(rows) {
+		if item.Kind == "request" {
+			continue
 		}
-		out.Sources = append(out.Sources, domain.ContextSource{ID: m.ID, Kind: "message", Title: fmt.Sprintf("%s message", m.Role), Role: string(m.Role), Text: text, Bytes: int64(len(m.Text)), Truncated: truncated})
-		if m.CreatedAt.After(out.ObservedAt) {
-			out.ObservedAt = m.CreatedAt
+		out.Sources = append(out.Sources, domain.ContextSource{ID: item.ID, Kind: item.Kind, Role: item.Role, Title: item.Title, Text: item.Text, Raw: item.Raw, RawSource: item.RawSource, Bytes: int64(len(item.Raw)), Truncated: item.Truncated})
+		if item.StartedAt.After(out.ObservedAt) {
+			out.ObservedAt = item.StartedAt
 		}
 	}
 	return out
@@ -222,6 +214,12 @@ func (s *Service) Timeline(ctx context.Context, id domain.SessionID, before int6
 		return out, err
 	}
 	out.Items = timelineItems(rows)
+	out.currentTurns = map[string]bool{}
+	for _, turn := range rows.Turns {
+		if rows.ActiveBranch.ID != "" && turn.BranchID == rows.ActiveBranch.ID {
+			out.currentTurns[turn.ID] = true
+		}
+	}
 	out.nativeParents = makeNativeParents(rows, out.Items)
 	out.expectedNativeID = rows.ActiveBranch.ProviderConversationID
 	out.OldestSequence = rows.OldestSequence
@@ -275,7 +273,21 @@ func timelineItems(rows chatsvc.ConversationRows) []TimelineItem {
 		if m.Streaming {
 			status = "running"
 		}
-		item := TimelineItem{ID: m.ID, ParentID: m.TurnID, Kind: string(m.Role), Title: string(m.Role), Status: status, StartedAt: m.CreatedAt, Text: text, Truncated: truncated}
+		var raw json.RawMessage
+		if len(m.Text) <= min(budget, 256<<10) {
+			raw, _ = json.Marshal(m)
+		}
+		if len(raw) > min(budget, 256<<10) || len(raw) == 0 {
+			raw = nil
+			truncated = true
+		} else {
+			budget -= len(raw)
+		}
+		kind, title := "user_request", "User request"
+		if m.Role == domain.MessageRoleAssistant {
+			kind, title = "assistant_response", "Assistant response"
+		}
+		item := TimelineItem{Raw: raw, RawSource: "ao-event", Role: string(m.Role), ID: m.ID, ParentID: m.TurnID, Kind: kind, Title: title, Status: status, StartedAt: m.CreatedAt, Text: text, Truncated: truncated}
 		if !m.Streaming {
 			item.EndedAt = &end
 		}
@@ -293,20 +305,42 @@ func timelineItems(rows chatsvc.ConversationRows) []TimelineItem {
 			tool, _ = data["tool"].(string)
 		}
 		nativeAgent := tool == "Agent" || tool == "Task" || tool == "task"
-		if a.Kind == domain.ActivityKindReasoning && !nativeAgent {
-			continue
-		}
+
 		budget -= len(detail)
 		output, truncated := boundedText(a.CommandOutput, min(budget, 64<<10))
 		budget -= len(output)
 		kind := string(a.Kind)
+		if a.Kind == domain.ActivityKindReasoning {
+			kind = "thinking"
+			if output == "" {
+				if text, ok := data["text"].(string); ok {
+					output, truncated = boundedText(text, min(budget, 64<<10))
+				} else {
+					output, truncated = boundedText(a.Summary, min(budget, 64<<10))
+				}
+				budget -= len(output)
+			}
+		}
+		if a.Kind == domain.ActivityKindCommand || a.Kind == domain.ActivityKindMCPTool {
+			kind = "tool_call"
+		}
 		// Native agent tools remain linked to their request and retain their actual
 		// tool arguments/results. Nested spans are supplied by native readers.
 		if nativeAgent {
 			kind = "subagent"
 		}
 		end := a.UpdatedAt
-		item := TimelineItem{ID: a.ID, NativeID: a.ProviderItemID, ParentID: a.TurnID, Kind: kind, Title: a.Summary, Status: string(a.Status), StartedAt: a.CreatedAt, Text: output, Detail: detail, Truncated: truncated || len(a.Detail) > len(detail)}
+		var raw json.RawMessage
+		if len(a.Detail)+len(a.CommandOutput)+len(a.Summary) <= min(budget, 256<<10) {
+			raw, _ = json.Marshal(a)
+		}
+		if len(raw) > min(budget, 256<<10) {
+			raw = nil
+			truncated = true
+		} else {
+			budget -= len(raw)
+		}
+		item := TimelineItem{Raw: raw, RawSource: "ao-event", ID: a.ID, NativeID: a.ProviderItemID, ParentID: a.TurnID, Kind: kind, Title: a.Summary, Status: string(a.Status), StartedAt: a.CreatedAt, Text: output, Detail: detail, Truncated: truncated || len(a.Detail) > len(detail)}
 		if a.Status != domain.ActivityStatusRunning {
 			item.EndedAt = &end
 		}
@@ -346,38 +380,10 @@ func boundedText(text string, limit int) (string, bool) {
 	return text, true
 }
 func safeDetail(raw []byte, limit int) json.RawMessage {
-	var value any
-	if len(raw) > limit || json.Unmarshal(raw, &value) != nil {
+	if len(raw) > limit || !json.Valid(raw) {
 		return nil
 	}
-	var clean func(any) any
-	clean = func(v any) any {
-		switch x := v.(type) {
-		case map[string]any:
-			if kind, _ := x["type"].(string); kind == "thinking" || kind == "reasoning" || kind == "redacted_thinking" {
-				return map[string]any{"type": "omitted"}
-			}
-			out := map[string]any{}
-			for k, v := range x {
-				lower := strings.ToLower(k)
-				if lower == "thinking" || lower == "reasoning" || lower == "signature" || lower == "encrypted_content" {
-					continue
-				}
-				out[k] = clean(v)
-			}
-			return out
-		case []any:
-			out := make([]any, 0, len(x))
-			for _, v := range x {
-				out = append(out, clean(v))
-			}
-			return out
-		default:
-			return v
-		}
-	}
-	data, _ := json.Marshal(clean(value))
-	return data
+	return append(json.RawMessage(nil), raw...)
 }
 
 // Native children supplement their exact parent tool; native root history is
@@ -406,6 +412,44 @@ func (s *Service) withNativeTimeline(ctx context.Context, id domain.SessionID, o
 		if out.Items == nil {
 			out.Items = []TimelineItem{}
 		}
+		return out
+	}
+	hasNativeRoot := false
+	var latestNativeRequest time.Time
+	for _, item := range native.Items {
+		if item.Kind == "request" && !strings.HasPrefix(item.ID, "native-child:") {
+			hasNativeRoot = true
+			if item.StartedAt.After(latestNativeRequest) {
+				latestNativeRequest = item.StartedAt
+			}
+		}
+	}
+	if hasNativeRoot && len(out.currentTurns) > 0 {
+		byID := map[string]TimelineItem{}
+		for _, item := range out.Items {
+			byID[item.ID] = item
+		}
+		kept := []TimelineItem{}
+		for _, item := range out.Items {
+			root := item
+			seen := map[string]bool{}
+			for root.ParentID != "" && !seen[root.ID] {
+				seen[root.ID] = true
+				p, ok := byID[root.ParentID]
+				if !ok {
+					break
+				}
+				root = p
+			}
+			// Native persistence can lag admission of a new turn. Keep its AO
+			// events until a native request at that time is actually recorded.
+			awaitingNative := root.StartedAt.After(latestNativeRequest.Add(2 * time.Second))
+			if !out.currentTurns[root.ID] || root.Status == "queued" || awaitingNative {
+				kept = append(kept, item)
+			}
+		}
+		out.Items = kept
+		out.Items = append(out.Items, native.Items...)
 		return out
 	}
 	parents := out.nativeParents

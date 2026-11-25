@@ -14,6 +14,12 @@ func (m *Manager) NativeContext(ctx context.Context, id domain.SessionID) (domai
 	if err != nil {
 		return domain.NativeContextSnapshot{}, err
 	}
+	if ref.NativeSessionID == "" {
+		return domain.NativeContextSnapshot{Source: "unavailable", Sources: []domain.ContextSource{}}, nil
+	}
+	if reader, ok := agent.(ports.AgentNativeInspectionContextReader); ok {
+		return reader.ReadNativeInspectionContext(ctx, ref)
+	}
 	reader, supported := agent.(ports.AgentNativeContextReader)
 	if !supported {
 		return domain.NativeContextSnapshot{Source: "unavailable", Sources: []domain.ContextSource{}, Warnings: []string{"The harness does not expose its complete model request. Recorded conversation text is shown separately."}}, nil
@@ -58,7 +64,7 @@ func (m *Manager) inspectionRef(ctx context.Context, id domain.SessionID) (ports
 		return nil, ports.NativeInspectionRequest{}, err
 	}
 	m.applyImportedConfigEnv(ctx, rec, env)
-	ref := ports.NativeInspectionRequest{NativeSessionRef: ports.NativeSessionRef{NativeSessionID: rec.Metadata.ProviderConversationID}, WorkspacePath: rec.Metadata.WorkspacePath, DataDir: m.dataDir, Env: env}
+	ref := ports.NativeInspectionRequest{OwnerSessionID: rec.ID, NativeSessionRef: ports.NativeSessionRef{NativeSessionID: rec.Metadata.ProviderConversationID}, WorkspacePath: rec.Metadata.WorkspacePath, DataDir: m.dataDir, Env: env}
 	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
 		ref.NativeSessionID = rec.Metadata.AgentSessionID
 	}

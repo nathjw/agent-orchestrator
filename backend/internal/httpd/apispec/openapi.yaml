@@ -19156,6 +19156,11 @@ components:
           type: string
         kind:
           type: string
+        nativeRole:
+          type: string
+        raw: {}
+        rawSource:
+          type: string
         role:
           type: string
         text:
@@ -22152,6 +22157,11 @@ components:
         nativeId:
           type: string
         parentId:
+          type: string
+        raw: {}
+        rawSource:
+          type: string
+        role:
           type: string
         startedAt:
           format: date-time

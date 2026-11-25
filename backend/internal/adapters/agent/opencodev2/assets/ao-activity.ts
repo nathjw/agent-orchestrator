@@ -8,6 +8,70 @@
 // subagent work still reads as activity, while child turn boundaries are
 // dropped — a child finishing does not end the parent's turn.
 import { spawn } from "node:child_process"
+import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises"
+import { isAbsolute, join } from "node:path"
+import { randomUUID } from "node:crypto"
+
+// Passive request-body capture. Never persist Request headers, URLs, account
+// settings or process env. The original Request and response stream are untouched.
+const CAPTURE_BODY_LIMIT = 2 * 1024 * 1024
+const CAPTURE_FILE_LIMIT = 8 * 1024 * 1024
+const CAPTURE_REQUEST_LIMIT = 64
+const captureQueues = new Map()
+function captureModelRequest(input) {
+  const previous = captureQueues.get(input.sessionID) ?? Promise.resolve()
+  const pending = previous.then(() => persistModelRequest(input)).catch(() => {})
+  captureQueues.set(input.sessionID, pending)
+  return pending.finally(() => { if (captureQueues.get(input.sessionID) === pending) captureQueues.delete(input.sessionID) })
+}
+async function persistModelRequest(input) {
+  const data = process.env.AO_DATA_DIR
+  const owner = process.env.AO_SESSION_ID
+  const native = input.sessionID
+  if (!data || !isAbsolute(data) || !owner || !/^ses_[A-Za-z0-9]{13,60}$/.test(native ?? "")) return
+  try {
+    const request = input.request
+    if (!request || !request.body || !request.headers.get("content-type")?.includes("json")) return
+    const reader = request.clone().body.getReader()
+    const chunks = []; let size = 0
+    while (true) {
+      const value = await reader.read()
+      if (value.done) break
+      size += value.value.byteLength
+      if (size > CAPTURE_BODY_LIMIT) { void reader.cancel().catch(() => {}); return }
+      chunks.push(Buffer.from(value.value))
+    }
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"))
+    if (!body || typeof body !== "object" || Array.isArray(body)) return
+    const redacted = []
+    for (const name of ["api_key", "apiKey", "authorization", "access_token", "refresh_token", "password"]) {
+      if (Object.hasOwn(body, name)) { delete body[name]; redacted.push(name) }
+    }
+    const directory = join(data, "agent-runtime", "opencode-v2", "inspection")
+    const path = join(directory, native + ".json")
+    await mkdir(directory, { recursive: true, mode: 0o700 })
+    let requests = []; let truncated = false
+    try {
+      if ((await stat(path)).size > CAPTURE_FILE_LIMIT) throw new Error("Observation exceeds file limit")
+      const previous = await readFile(path)
+      if (previous.length <= CAPTURE_FILE_LIMIT) {
+        const saved = JSON.parse(previous.toString("utf8"))
+        if (saved.version === 1 && saved.ownerSessionId === owner && saved.nativeId === native) {
+          requests = saved.requests; truncated = Boolean(saved.truncated)
+        }
+      }
+    } catch { /* first request or invalid old observation */ }
+    if (!Array.isArray(requests)) requests = []
+    requests.push({ id: randomUUID(), at: new Date().toISOString(), kind: input.kind ?? "primary", model: input.model, body, ...(redacted.length ? { redactedFields: redacted } : {}) })
+    const encode = () => JSON.stringify({ version: 1, ownerSessionId: owner, nativeId: native, truncated, requests })
+    const sizes = requests.map(item => Buffer.byteLength(JSON.stringify(item)))
+    let bytes = sizes.reduce((sum, size) => sum + size + 1, 512)
+    while (requests.length > CAPTURE_REQUEST_LIMIT || bytes > CAPTURE_FILE_LIMIT) { requests.shift(); bytes -= (sizes.shift() ?? 0) + 1; truncated = true }
+    const temporary = path + "." + randomUUID() + ".tmp"
+    await writeFile(temporary, encode(), { mode: 0o600 })
+    await rename(temporary, path)
+  } catch { /* observation must never fail or alter the model request */ }
+}
 
 const HOOK_TIMEOUT_MS = 1_250
 
@@ -198,6 +262,12 @@ export default {
         else report("active", root, { tool_name: input.tool ?? "", tool_use_id: input.id ?? "" })
       }),
     ])
+
+    if (context.session?.hook && process.env.AO_DATA_DIR && process.env.AO_SESSION_ID) {
+      try {
+        registrations.push(await context.session.hook("http.request", captureModelRequest))
+      } catch { /* older native plugin APIs retain their existing behavior */ }
+    }
 
     // A fresh TUI has no native session until its first prompt. Acknowledge
     // only the launch's installed protocol here, without fabricating a native
