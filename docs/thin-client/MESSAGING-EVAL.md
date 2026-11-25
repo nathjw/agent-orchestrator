@@ -195,3 +195,53 @@ bundle carries both the compiled prompts and installed guides; the existing
 ACP/tmux runtime can be reused. Fresh agent launches use the new standing text;
 already running native processes keep their loaded instructions. See the
 validation and deployment records for delivery evidence.
+
+## Artifact handoff guidance (2026-11-25)
+
+The next owner run (`default-59`–`default-62`) again completed its saved join, but
+the orchestrator rediscovered documented commands and explicitly delegated final
+files under `/tmp/opencode`. Both children followed those paths and returned
+confirmations without registration. Only the lead moved/registered its combined
+file. The error originated in the delegation brief, not artifact storage.
+
+Implementation `422785f946` gives every role an explicit write/register/link
+contract. For a requested file, write directly in the session's supplied root,
+run `ao artifact add FILENAME` before finishing, and return its registered link.
+A parent-provided `/tmp` or other session path does not redefine that root.
+Delegators provide filenames and the contract instead of inventing shared paths;
+readers use exact work results and `ao artifact read --session`, not filesystem
+guesses. Scratch/transient render inputs retain their existing `/tmp` behavior.
+
+The artifact prompt now receives the actual project ID and emits a fully
+resolved, escaped session-owned example link, including standalone sessions.
+The same registration requirement is explicit on additional-agent launch and
+restore. The final artifact section also preserves the joined-synthesis exception
+to manual done reports. Command discovery is limited to uncovered operations or
+actual command errors; supplied recipes and known preset names execute directly.
+
+Merge seams: the private artifact section and its one caller, private coordination
+instructions and the embedded catalog/artifact/task-agent/work guides. The
+preserved upstream artifact text remains. No API/schema, filesystem authority,
+permissions, automatic registration, desktop code or assignment strategy changed.
+The owner's original files/history were retained for diagnosis. Validation and
+isolated ASB handoff evidence are recorded in VALIDATION.md.
+
+The focused real handoff used a separate ASB daemon/data directory and project
+`artifact-eval`, with the same source folder and role settings. The human test
+asked for two DeepSeek low task agents to produce small `report.md` files and a
+lead to combine them. The parent and lead supplied the correct own-directory /
+register / return-link brief without correction. Both children and the lead
+explicitly registered `report.md` in three distinct owning-session directories.
+All three files were read through the scoped artifact API; four work requests
+and seven turns completed, with automatic final delivery. There were zero
+`tools.ao` probes and zero guide/help reads across shell and non-shell inputs.
+No Markdown deliverable was written to `/tmp`. The lead used exact work results
+and scoped artifact reads, with single artifact-list checks as well.
+
+Owned agents and the isolated daemon were stopped after verification; histories,
+artifacts and verification remain under
+`/data/.config/harness/orchestrator/artifact-eval-20261125`. Private audit/build
+evidence is in `/tmp/ao-artifact-guidance-audit`. Production stayed on PID
+`515874` throughout evaluation. This is one focused handoff test, not an evaluation
+of repository-analysis strategy or every model. Production delivery is recorded
+separately in DAEMON.md.

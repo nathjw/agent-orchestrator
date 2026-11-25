@@ -1969,3 +1969,44 @@ permissions and the desktop are unchanged.
   83 sessions, eight projects, protected settings, 38 artifacts and host identity
   are preserved; SQLite integrity and existing listener/desktop-forward checks
   pass. Desktop code is unchanged; no model test prompt was sent.
+
+## Artifact handoff guidance (2026-11-25)
+
+Implementation `422785f946`; context and merge seams are in MESSAGING-EVAL.md.
+
+- Full ordinary `session_manager` / `skillassets` suites pass (88.292 seconds
+  for session manager). Private `ao_local` prompt/guide checks pass. The existing
+  all-role/interface matrix now checks a resolved owning-session artifact link;
+  task-agent spawn/restore checks ensure the child's artifact section has its
+  own root/link and excludes the parent's root. Standalone links resolve to
+  `__standalone__` without a discovery placeholder.
+- Pinned golangci-lint v2.14.0 reports zero new issues against `c8bc1b7dec`.
+  Formatting/whitespace pass. Logs: `/tmp/ao-artifact-guidance-default-tests.log`,
+  `/tmp/ao-artifact-guidance-private-tests.log`,
+  `/tmp/ao-artifact-guidance-lint.log`.
+- Actual local-model ASB evaluation: `artifact-eval-1` orchestrator,
+  `artifact-eval-2` lead, `artifact-eval-3` and `-4` DSH/DeepSeek low children.
+  Four tracked requests and seven model turns completed. Both children and the
+  lead registered their own `report.md`, with three distinct roots/content
+  hashes, three actual registration commands and successful scoped API reads.
+  The saved join returned the synthesis/artifact automatically. There were no
+  guide/help reads, `tools.ao` probes or temporary Markdown deliverable writes.
+  The lead also made single artifact-list checks; this is not a claim of zero
+  status/metadata inspection. `verification.json` records `ok: true`.
+- The test used an isolated loopback daemon/data directory; production remained
+  on PID `515874` until the separate rollout. All four owned evaluation agents
+  and their daemon were stopped. Retained ASB evidence:
+  `/data/.config/harness/orchestrator/artifact-eval-20261125`;
+  private host evidence: `/tmp/ao-artifact-guidance-audit`. The owner's original
+  run/history and incorrectly staged files were left intact for diagnosis.
+- No frontend/API/schema or permission change occurred. Native desktop/platform
+  gaps above are unchanged. The focused test verifies artifact handoff rather
+  than changing or evaluating the lead's task strategy. Production activation
+  and data preservation are recorded separately in DAEMON.md.
+
+Production verification passes for actual executable/readiness, installed strict
+artifact guides, SQLite integrity, all existing record IDs, session/project
+tuning, settings, 41 artifact hashes, host identity and existing listener/desktop
+forward behavior. Evaluation writes were isolated; the original production run
+and its staged files were retained unchanged. Source/bundle/backup identities
+are recorded in DAEMON.md.

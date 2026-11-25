@@ -834,3 +834,36 @@ No desktop, permissions, task strategy, protocol or migration changed.
 - Fresh agent launches use the compiled guidance; already-running native
   processes retain loaded instructions. The daemon installs its embedded guides
   at startup. No desktop rebuild/restart or model test prompt was needed.
+
+## Artifact handoff guidance rollout (2026-11-25)
+
+Production runs source `422785f946d8a32cffae8b96b1c7da8ae92edbb3`, profile
+`ao_local`, with explicit own-root/write/register/link instructions and resolved
+session-owned artifact links. [Diagnosis and isolated test](MESSAGING-EVAL.md).
+
+- Bundle SHA-256:
+  `cb611cceada0307b0a01b9a6d7b3a834905d4d66303066b05be842605cc4ddfe`.
+  Bundled and actual running executable SHA-256:
+  `3621610dbaacd140823df85a0a3531fb9b2d97e76e76cdd3312ffef8b1edaf2f`.
+  PID `535286` is ready; installed guides contain the strict artifact contract.
+- Explicit runtime reuse from `75082fdfc4` retains Node 22.23.5/tmux 3.8;
+  Docker remains the default builder. No migration, API or runtime input changed.
+  Storage compatibility remains
+  `ao-sqlite-8d486fb963aa5a8af190d02632e80c3bf1ad8e40`.
+- Idle checks found zero running/queued turns, blocked inputs, active sessions
+  and tmux sockets. Consistent backup, baseline and verification:
+  `/data/.config/harness/orchestrator/data/private-update-backups/artifact-guidance-20261124T235848Z`
+  (UTC timestamp).
+- All 87 sessions, eight projects, 69 conversations, 839 messages, 185 turns,
+  2,308 activities, 85 branches and 14 work requests are preserved. Session
+  tuning/native IDs, project configs, settings, 41 artifact hashes and host
+  identity match. SQLite quick_check is `ok`; existing listener authentication
+  and the desktop's local 3012 SSH forward remain healthy.
+- The separate local-model test passed before rollout: both children and the
+  lead explicitly registered their own report, with zero guide/help reads,
+  AO-tool probes or temporary Markdown handoffs. Its four agents and daemon are
+  stopped; evidence is retained separately. No production model/test prompt was
+  sent and the owner's original run/files were not repaired or rewritten.
+- Fresh launches receive the new standing instructions. Existing native
+  processes keep loaded text; use a fresh orchestrator/session for a new check.
+  No desktop rebuild is needed. Task strategy and permissions are unchanged.

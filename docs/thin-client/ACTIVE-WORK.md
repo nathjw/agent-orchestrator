@@ -1,4 +1,22 @@
-# Completed work: focused CLI guidance
+# Completed work: explicit artifact handoffs
+
+Authorized 2026-11-25 after the owner's next default-project run. Shipped
+`422785f946`: every requested artifact uses the owning agent's supplied root,
+is explicitly registered before completion and is returned as a registered link.
+Delegators pass filenames/that contract; readers use scoped artifact commands.
+Known command recipes execute without AO-source/help/guide-directory rediscovery.
+
+Full affected ordinary suites, private ownership/link checks and pinned lint pass.
+An isolated ASB local-model handoff completed seven turns/four work requests:
+both children and the lead registered `report.md` in three distinct roots, with
+zero AO-tool probes, guide/help reads or temporary Markdown handoffs. The updated
+production daemon and guides are verified with protected data intact. A fresh
+orchestrator/session loads the rules; the desktop and task strategy are unchanged.
+Details: [MESSAGING-EVAL.md](MESSAGING-EVAL.md), VALIDATION.md and DAEMON.md.
+
+---
+
+# Previous work: focused CLI guidance
 
 Authorized 2026-11-25 after the owner's repeat run. Shipped `75082fdfc4`: direct
 shell invocation, accurate daemon/project discovery, copyable notification

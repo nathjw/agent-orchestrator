@@ -1407,3 +1407,39 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   Delivery and preserved-data evidence are in VALIDATION.md and DAEMON.md;
   the audit/context is in MESSAGING-EVAL.md. No claim is made that a model
   rerun was performed for this text-only follow-up.
+
+## Explicit artifact handoff contract (2026-11-25)
+
+- Core `422785f946`, after the owner's `default-59`–`default-62` run. The parent
+  brief assigned final child files in `/tmp/opencode`; children returned file
+  confirmations without registration. Preserve the diagnostic run, not its
+  incorrect handoff recipe.
+- Private role guidance now requires every requested file, including task-agent
+  outputs, to be written directly in the agent's own supplied artifact root,
+  registered once before turn completion and returned as a registered link.
+  Delegators pass a filename/contract rather than shared `/tmp` paths or their
+  own root. Child readers use work results and scoped artifact reads. A raw path,
+  file confirmation, report attachment or legacy root-file listing is not
+  registration. No registration step is waived by the task-agent report exemption.
+- The private artifact prompt gets the project ID at its one call site and
+  supplies an escaped canonical link with actual project/session ownership;
+  standalone sessions receive their resolved `__standalone__` link. Existing
+  spawn/restore coverage now checks root/link ownership. Missing data-dir context
+  omits artifact instructions rather than producing a bogus root path.
+- Known AO recipes execute without source/guide-directory/help verification;
+  unknown operations and actual errors retain scoped help. Known presets are
+  used directly. The last artifact-section manual-report ambiguity is removed
+  for extra agents and joined synthesis.
+- Merge seams are existing private prompt/embedded-guide text and one internal
+  signature/caller. Preserve upstream artifact text, private capabilities,
+  DSH's scoped write recipe and transient renders. No API/migration, permission,
+  filesystem authority, automatic registration or desktop change. Actual task
+  research/review strategy is unchanged. Tests, model handoff and deployment
+  evidence are in VALIDATION.md and DAEMON.md.
+- The isolated real local-model handoff passed: seven turns, four completed
+  requests, three explicitly registered reports in distinct owning roots and
+  successful scoped reads. Zero AO-tool probes, guide/help reads or temporary
+  Markdown handoffs occurred. Evaluation agents/daemon are stopped; the owner's
+  original run and staged files remain intact. Production now runs `422785f946`
+  after an idle backup; binary/guide, integrity, protected-data and authentication
+  verification pass. Fresh launches receive the guidance; no desktop rebuild.
