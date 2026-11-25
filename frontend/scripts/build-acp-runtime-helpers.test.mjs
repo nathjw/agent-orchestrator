@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { randomUUID } from "node:crypto";
 import {
 	existsSync,
 	mkdirSync,
@@ -20,6 +21,7 @@ import {
 	patchClaudeContextWindowProbe,
 	patchClaudeFoldedPromptSettlement,
 	patchClaudeHibernationCheck,
+	patchClaudeContextInspection,
 	patchClaudeLiveCost,
 	patchClaudeRetryDetails,
 	patchClaudeStaleIdleDebt,
@@ -115,6 +117,38 @@ describe("patchClaudeRetryDetails", () => {
 		expect(patched).toContain("message.retry_delay_ms / 1000");
 		expect(patched).toContain("Trying again in ${retryDelay}.");
 		expect(patched).toContain("details: retryDetails");
+	});
+});
+
+describe("patchClaudeContextInspection", () => {
+	function inspector(session) {
+		const path = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(path, "connection.onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => agent.goal(ctx.params));");
+		expect(patchClaudeContextInspection(path)).toBe(true);
+		expect(patchClaudeContextInspection(path)).toBe(false);
+		const handlers = new Map();
+		const connection = { onRequest: (method, _parser, handler) => { handlers.set(method, handler); return connection; } };
+		new Function("connection", "agent", "RequestError", "GOAL_CONTROL_METHOD", "parseGoalRequest", readFileSync(path, "utf8"))(
+			connection, { sessions: { s: session } }, { invalidParams: (_data, message) => new Error(message) }, "goal", params => params);
+		return (id = "s") => handlers.get("_ao/session/context_usage")({ params: { sessionId: id } });
+	}
+	it("reads an existing query without prompting and keeps the native category data", async () => {
+		const data = { totalTokens: 17, rawMaxTokens: 200, categories: [{ name: "System", tokens: 3 }] };
+		const query = { getContextUsage: vi.fn().mockResolvedValue(data) };
+		const read = inspector({ query, aoUsageQuery: query, aoUsageEpoch: "claude-sdk:one" });
+		expect(await read()).toMatchObject({ contextUsage: data, sourceEpoch: "claude-sdk:one", observedAt: expect.any(String) });
+		expect(query.getContextUsage).toHaveBeenCalledOnce();
+		await expect(read("missing")).rejects.toThrow("Live Claude context unavailable");
+	});
+	it("rejects replaced queries and keeps raw provider errors out of the response", async () => {
+		let finish;
+		const session = { query: { getContextUsage: () => new Promise(resolve => { finish = resolve; }) } };
+		const read = inspector(session);
+		const pending = read(); session.query = {}; finish({ totalTokens: 1 });
+		await expect(pending).rejects.toThrow("last recorded snapshot");
+		const failed = inspector({ query: { getContextUsage: () => Promise.reject(new Error("private credential")) } });
+		await expect(failed()).rejects.toThrow("last recorded snapshot");
+		await expect(failed()).rejects.not.toThrow("private credential");
 	});
 });
 
@@ -253,11 +287,12 @@ describe("patchClaudeContextUsage", () => {
 		await run.call({ logger: { error: () => {} } }, session, (notification) => {
 			updates.push(notification.update);
 		}, state);
-		expect(updates).toEqual([{ sessionUpdate: "usage_update", used: 9, size: 100, cost: { amount: 1.5, currency: "USD" } }]);
+		expect(updates).toHaveLength(1);
+		expect(updates[0]).toMatchObject({ sessionUpdate: "usage_update", used: 9, size: 100, cost: { amount: 1.5, currency: "USD" }, _meta: { "_ao/usageObservedAt": expect.any(String) } });
 
 		resolveSnapshot({ totalTokens: 17, rawMaxTokens: 200 });
 		await vi.waitFor(() => expect(updates).toHaveLength(2));
-		expect(updates[1]).toEqual({ sessionUpdate: "usage_update", used: 17, size: 200 });
+		expect(updates[1]).toMatchObject({ sessionUpdate: "usage_update", used: 17, size: 200, _meta: { "_ao/contextUsage": { totalTokens: 17, rawMaxTokens: 200 } } });
 		expect(session.contextWindowAuthoritative).toBe(true);
 		expect(state.read()).toBe(17);
 	});
@@ -300,7 +335,8 @@ describe("patchClaudeLiveCost", () => {
 	function reader(readUsage) {
 		vi.useFakeTimers();
 		const path = join(temporaryDirectory(), "acp-agent.js");
-		writeFileSync(path, `session.aoCostRevision = (session.aoCostRevision ?? 0) + 1;
+		writeFileSync(path, `import { randomUUID } from "node:crypto";
+session.aoCostRevision = (session.aoCostRevision ?? 0) + 1;
         let pendingWorkerShutdown = false;
                 switch (message.type) { default: break; }`);
 		expect(patchClaudeLiveCost(path)).toBe(true);
@@ -312,14 +348,15 @@ describe("patchClaudeLiveCost", () => {
 		const errors = [];
 		const session = { query: { usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: readUsage }, contextWindowSize: 1_000_000 };
 		let current = true;
-		const queue = new Function("session", "sendUpdate", "isCurrentConsumer", `
+		const attach = () => new Function("session", "sendUpdate", "isCurrentConsumer", "randomUUID", `
 			const params = { sessionId: "first-long-request" };
 			let lastAssistantTotalUsage = 1234;
 			${source.slice(start, end)}
 			return queueClaudeCostUpdate;
 		`).call({ logger: { error: message => errors.push(message) } }, session,
-			async notification => updates.push(notification), () => current);
-		return { queue, session, updates, errors, detach: () => { current = false; } };
+			async notification => updates.push(notification), () => current, randomUUID);
+		const queue = attach();
+		return { queue, attach, session, updates, errors, detach: () => { current = false; } };
 	}
 	const usage = amount => ({ session: { total_cost_usd: amount, model_usage: { "claude-opus-5-5": { costUSD: amount } } } });
 
@@ -329,16 +366,26 @@ describe("patchClaudeLiveCost", () => {
 		for (let i = 0; i < 20; i++) state.queue();
 		await vi.advanceTimersByTimeAsync(100);
 		expect(read).toHaveBeenCalledOnce();
-		expect(state.updates).toEqual([{ sessionId: "first-long-request", update: {
+		expect(state.updates).toMatchObject([{ sessionId: "first-long-request", update: {
 			sessionUpdate: "usage_update", used: 1234, size: 1_000_000, cost: { amount: 0.03, currency: "USD" },
+			_meta: { "_ao/usageEpoch": expect.stringMatching(/^claude-sdk:/), "_ao/usageObservedAt": expect.any(String) },
 		} }]);
 		read.mockResolvedValue(usage(0.07));
 		state.queue();
 		await vi.advanceTimersByTimeAsync(100);
 		expect(state.updates.map(x => x.update.cost.amount)).toEqual([0.03, 0.07]);
+		expect(state.updates[0].update._meta["_ao/usageEpoch"]).toBe(state.updates[1].update._meta["_ao/usageEpoch"]);
 		state.queue();
 		await vi.advanceTimersByTimeAsync(100);
 		expect(state.updates).toHaveLength(2);
+	});
+
+	it("retains the query counter epoch across consumers and replaces it for a new query", () => {
+		const state = reader(vi.fn());
+		const first = state.session.aoUsageEpoch;
+		state.attach(); expect(state.session.aoUsageEpoch).toBe(first);
+		state.session.query = { usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: vi.fn() };
+		state.attach(); expect(state.session.aoUsageEpoch).not.toBe(first);
 	});
 
 	it("keeps one read in flight and follows up when another model call finishes", async () => {
@@ -406,7 +453,7 @@ describe("patchClaudeLiveCost", () => {
 	it("rejects drift at each live-reader insertion point", () => {
 		const path = join(temporaryDirectory(), "acp-agent.js");
 		for (const fixture of ["let pendingWorkerShutdown = false;", "switch (message.type) {}", "session.aoCostRevision = 1;"]) {
-			writeFileSync(path, fixture);
+			writeFileSync(path, 'import { randomUUID } from "node:crypto";\n' + fixture);
 			expect(() => patchClaudeLiveCost(path)).toThrow("live cost patch");
 		}
 	});

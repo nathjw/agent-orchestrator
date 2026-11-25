@@ -1,0 +1,57 @@
+package store_test
+
+import (
+	"encoding/json"
+	"math"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
+
+func TestMeasuredUsageSamplesPreserveHistoryAndOwnerScope(t *testing.T) {
+	s, session, conversation := seededChatConversation(t)
+	before, err := s.LoadConversationSnapshot(t.Context(), conversation.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	amount := 0.25
+	sample := domain.ConversationUsageSample{ID: "point-one", ConversationID: conversation.ID, Owner: domain.SessionConversationOwner(session.ID), Harness: domain.HarnessClaudeCode, ControllerGeneration: "gen-one", SourceEpoch: "claude-sdk:query-one", EpochKnown: true, SampledAt: testNow, ContextReported: true, CostReported: true,
+		Usage: domain.ConversationUsage{ContextUsed: 5000, ContextWindow: 1000000, Cost: &amount, Currency: "USD"}, ContextDetails: json.RawMessage(`{"categories":[{"name":"Messages","tokens":5000}]}`)}
+	if err := s.RecordConversationUsageSample(t.Context(), sample); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordConversationUsageSample(t.Context(), sample); err != nil {
+		t.Fatal(err)
+	}
+	sample.ID = "point-two"
+	sample.SampledAt = sample.SampledAt.Add(time.Second)
+	sample.Usage.ContextUsed = 2000
+	sample.ContextDetails = nil
+	sample.CostReported = false
+	if err := s.RecordConversationUsageSample(t.Context(), sample); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.ConversationUsageSamples(t.Context(), conversation.ID, sample.Owner, 100)
+	if err != nil || len(rows) != 2 || rows[0].ID != "point-two" || !rows[0].EpochKnown || rows[0].Usage.Cost == nil || *rows[0].Usage.Cost != amount || rows[0].CostReported {
+		t.Fatal(rows, err)
+	}
+	if rows, err := s.ConversationUsageSamples(t.Context(), conversation.ID, domain.ReviewConversationOwner(string(session.ID)), 100); err != nil || len(rows) != 0 {
+		t.Fatal("cross-owner read", rows, err)
+	}
+	latest, found, err := s.LatestContextDetails(t.Context(), conversation.ID, sample.Owner)
+	if err != nil || !found || latest.ID != "point-one" || !json.Valid(latest.ContextDetails) {
+		t.Fatal(latest, found, err)
+	}
+	after, err := s.LoadConversationSnapshot(t.Context(), conversation.ID)
+	if err != nil || after.Conversation.LatestSequence != before.Conversation.LatestSequence || len(after.Activities) != len(before.Activities) {
+		t.Fatal("usage created visible work", after, err)
+	}
+	for _, value := range []float64{-1, math.NaN(), math.Inf(1)} {
+		sample.ID = "invalid"
+		sample.Usage.Cost = &value
+		if err := s.RecordConversationUsageSample(t.Context(), sample); err == nil {
+			t.Fatal("accepted invalid measurement", value)
+		}
+	}
+}

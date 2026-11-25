@@ -1,6 +1,10 @@
 package ports
 
-import "context"
+import (
+	"context"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
 
 // FreshNativeSessionIDMode describes who chooses a new provider conversation's
 // native identity.
@@ -95,6 +99,12 @@ type AgentNativeSessionProber interface {
 // conversation cannot be resumed.
 type AgentTranscriptLocator interface {
 	LocateTranscript(ctx context.Context, ref NativeSessionRef) (path string, ok bool, err error)
+}
+
+// AgentNativeContextReader reads recorded model input without launching a CLI
+// or generating a model request. All paths come from a daemon-resolved ref.
+type AgentNativeContextReader interface {
+	ReadNativeContext(context.Context, NativeSessionRef) (domain.NativeContextSnapshot, error)
 }
 
 // ImportedSessionRelocation describes an imported native session that AO is

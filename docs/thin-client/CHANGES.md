@@ -1557,3 +1557,25 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   visually reviewed. Root/lab packages match and capability audits pass. Exact
   evidence/platform limits are in VALIDATION.md. The lab is removed; restart the
   rebuilt thin desktop to load the fix. No ASB daemon update is required.
+
+## Remote controls and inspection foundation (2026-11-25)
+
+- Implementing commits: recorded changes `6ee278e222`, OpenCode questions
+  `4f3659c616`, scoped stops `934b26c148`, remote browser `9b2c5d8df0`.
+  Earlier artifact resolution/heading adjustment: `2721c5db20`.
+- Preserve the additive remote-browser adapter and thin pixel/control replacements;
+  do not restore upstream local browsing. Browser packaging uses a separate
+  pinned official Chrome payload, normal sandbox and pipe-only CDP. ASB bundle
+  prerequisites live in agent-sandbox `c59373f` and config `5d653da`.
+- Inspection foundation adds measured usage facts, source-query epochs, bounded
+  existing-controller context reads and Claude saved-request reconstruction.
+  Keep usage outside activity/idle accounting, and never sum cumulative samples
+  or infer a counter reset from a daemon/controller restart. Generated SQL comes
+  from the new migration/queries. Runtime patch drift guards and tests remain
+  required when upgrading Claude ACP/SDK.
+- Required harness integrations are Claude Code, OpenCode and dsh. Claude alone
+  requires monetary cost. Existing other-harness generic behavior is retained.
+- Full affected foundation Go suites and 53 runtime tests pass; the real Claude
+  ASB request reconstructs 44 source sections/58,406 text bytes with all message
+  references resolved. Thinking and encoded attachments remain omitted explicitly.
+  Combined Electron integration, inspection views and final rollout are pending.

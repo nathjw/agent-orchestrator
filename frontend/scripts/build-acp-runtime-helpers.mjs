@@ -145,7 +145,11 @@ const CLAUDE_CONTEXT_USAGE_BLOCK = `${CLAUDE_CONTEXT_USAGE_MARKER}
                                             used: messageUsage,
                                             size: session.contextWindowSize,
                                             cost: { amount: message.total_cost_usd, currency: "USD" },
-                                            ...(message.origin && { _meta: { "_claude/origin": message.origin } }),
+                                            _meta: {
+                                                ...(message.origin && { "_claude/origin": message.origin }),
+                                                "_ao/usageEpoch": session.aoUsageEpoch,
+                                                "_ao/usageObservedAt": new Date().toISOString(),
+                                            },
                                         },
                                     });
                                 } catch {
@@ -153,6 +157,7 @@ const CLAUDE_CONTEXT_USAGE_BLOCK = `${CLAUDE_CONTEXT_USAGE_MARKER}
                                 }
                                 void (async () => {
                                     let used = messageUsage;
+                                    let contextDetails;
                                     let contextUsageTimer;
                                     try {
                                         const contextUsage = await Promise.race([
@@ -161,6 +166,7 @@ const CLAUDE_CONTEXT_USAGE_BLOCK = `${CLAUDE_CONTEXT_USAGE_MARKER}
                                                 contextUsageTimer = setTimeout(() => reject(new Error('Claude SDK context usage timed out')), 2000);
                                             }),
                                         ]);
+                                        contextDetails = contextUsage;
                                         if (Number.isFinite(contextUsage.totalTokens) && contextUsage.totalTokens > 0 &&
                                             Number.isFinite(contextUsage.rawMaxTokens) && contextUsage.rawMaxTokens > 0) {
                                             used = contextUsage.totalTokens;
@@ -186,9 +192,12 @@ const CLAUDE_CONTEXT_USAGE_BLOCK = `${CLAUDE_CONTEXT_USAGE_MARKER}
                                                 sessionUpdate: "usage_update",
                                                 used,
                                                 size: session.contextWindowSize,
-                                                ...(message.origin && {
-                                                    _meta: { "_claude/origin": message.origin },
-                                                }),
+                                                _meta: {
+                                                    ...(message.origin && { "_claude/origin": message.origin }),
+                                                    "_ao/usageEpoch": session.aoUsageEpoch,
+                                                    "_ao/usageObservedAt": new Date().toISOString(),
+                                                    ...(contextDetails && { "_ao/contextUsage": contextDetails }),
+                                                },
                                             },
                                         });
                                     } catch (error) {
@@ -208,6 +217,7 @@ const CLAUDE_CONTEXT_USAGE_BLOCK = `${CLAUDE_CONTEXT_USAGE_MARKER}
 export function patchClaudeLiveCost(adapterPath) {
 	const source = readFileSync(adapterPath, "utf8");
 	if (source.includes(CLAUDE_LIVE_COST_MARKER)) return false;
+	if (!source.includes('import { randomUUID } from "node:crypto";')) throw new Error("claude-agent-acp UUID import changed");
 	const declaration = "        let pendingWorkerShutdown = false;";
 	const dispatch = "                switch (message.type) {";
 	for (const anchor of [declaration, dispatch, "session.aoCostRevision = (session.aoCostRevision ?? 0) + 1;"]) {
@@ -227,6 +237,12 @@ ${dispatch}`));
 
 const CLAUDE_LIVE_COST_MARKER = "// AO: publish native cost between model calls, including the first prompt.";
 const CLAUDE_LIVE_COST_READER = `        ${CLAUDE_LIVE_COST_MARKER}
+        // The SDK query object owns the cumulative counter. Reattaching a
+        // consumer/daemon preserves its epoch; replacing the query starts one.
+        if (session.aoUsageQuery !== session.query) {
+            session.aoUsageQuery = session.query;
+            session.aoUsageEpoch = "claude-sdk:" + randomUUID();
+        }
         let aoCostScheduled = false;
         let aoCostPending = false;
         let aoCostDirty = false;
@@ -275,6 +291,10 @@ const CLAUDE_LIVE_COST_READER = `        ${CLAUDE_LIVE_COST_MARKER}
                                 used: lastAssistantTotalUsage,
                                 size: session.contextWindowSize,
                                 cost: { amount, currency: "USD" },
+                                _meta: {
+                                    "_ao/usageEpoch": session.aoUsageEpoch,
+                                    "_ao/usageObservedAt": new Date().toISOString(),
+                                },
                             },
                         });
                         aoLastCost = amount;
@@ -425,6 +445,41 @@ const CLAUDE_WINDOW_PROBE = `
                                                 }
                                             })();
                                         }`;
+
+// Read the SDK's retained-context allocation on demand without a model request.
+export function patchClaudeContextInspection(adapterPath) {
+	const source = readFileSync(adapterPath, "utf8");
+	const method = '"_ao/session/context_usage"';
+	if (source.includes(method)) return false;
+	const marker = ".onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => agent.goal(ctx.params))";
+	if (source.indexOf(marker) < 0 || source.indexOf(marker, source.indexOf(marker) + 1) >= 0) throw new Error("claude-agent-acp context inspection registration changed");
+	const registration = `.onRequest(${method}, { parse: params => params }, async (ctx) => {
+            const id = ctx.params?.sessionId;
+            const session = typeof id === "string" && Object.hasOwn(agent.sessions, id) ? agent.sessions[id] : undefined;
+            if (!session || session.queryClosed || typeof session.query?.getContextUsage !== "function") {
+                throw RequestError.invalidParams(undefined, "Live Claude context unavailable.");
+            }
+            const query = session.query;
+            let timeout;
+            try {
+                const contextUsage = await Promise.race([
+                    query.getContextUsage(),
+                    new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error('Context unavailable')), 2000); }),
+                ]);
+                if (session.query !== query || session.queryClosed) throw new Error('Context replaced');
+                return {
+                    contextUsage,
+                    sourceEpoch: session.aoUsageQuery === query ? session.aoUsageEpoch : undefined,
+                    observedAt: new Date().toISOString(),
+                };
+            } catch {
+                throw RequestError.invalidParams(undefined, "Live context is busy or unavailable; use the last recorded snapshot.");
+            } finally { clearTimeout(timeout); }
+        })
+        `;
+	writeFileSync(adapterPath, source.replace(marker, registration + marker));
+	return true;
+}
 
 // Reuse the pinned bridge's native task registry. Ending its process loses the
 // task monitor even when a background shell's process group survives. Claude

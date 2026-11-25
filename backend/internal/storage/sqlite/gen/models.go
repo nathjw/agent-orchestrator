@@ -445,6 +445,32 @@ type ConversationTurn struct {
 	ArtifactsJson         string
 }
 
+type ConversationUsageSample struct {
+	ID                   string
+	ConversationID       string
+	OwnerKind            string
+	OwnerID              string
+	BranchID             string
+	TurnID               string
+	ControllerGeneration string
+	Harness              string
+	ModelID              string
+	SampledAt            time.Time
+	SourceEpoch          string
+	EpochKnown           int64
+	ContextReported      int64
+	CostReported         int64
+	ContextUsed          int64
+	ContextWindow        int64
+	InputTokens          int64
+	OutputTokens         int64
+	CachedTokens         int64
+	TotalTokens          int64
+	Cost                 sql.NullFloat64
+	Currency             string
+	ContextDetailsJson   sql.NullString
+}
+
 type CoordinationJoinMember struct {
 	RequestID     string
 	JoinRequestID string

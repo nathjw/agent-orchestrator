@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -652,6 +653,17 @@ type ChatUsage struct {
 	// provider did not report money (common for subscription-backed sessions).
 	Cost     *float64
 	Currency string
+	// Optional inspection facts. A provider epoch identifies one cumulative
+	// counter lifetime; controller generations alone cannot establish that.
+	SourceEpoch    string
+	ObservedAt     time.Time
+	ContextDetails json.RawMessage
+}
+
+// ChatContextInspector is an optional read of an already-running provider. It
+// must not start/resume a harness or generate a model request.
+type ChatContextInspector interface {
+	InspectContext(context.Context) (ChatUsage, error)
 }
 
 // ChatRateLimits is the account's quota position.

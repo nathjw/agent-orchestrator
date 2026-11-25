@@ -835,6 +835,7 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 			ContextUsed: int64(update.UsageUpdate.Used), ContextWindow: int64(update.UsageUpdate.Size),
 			ContextKnown: true,
 		}
+		applyUsageInspection(update.UsageUpdate.Meta, usage)
 		if update.UsageUpdate.Cost != nil {
 			cost := update.UsageUpdate.Cost.Amount
 			usage.Cost = &cost

@@ -128,6 +128,14 @@ the visible chat the complete model context. Read bounded native data on the
 owning daemon; no model call or provider credential is needed to read text.
 Other harnesses may expose less: show exactly what is available and label gaps.
 
+Usage observations have their own append-only bounded read path; they never
+change agent activity or conversation sequence. Claude cumulative readings carry
+the native query's UUID epoch, which survives consumer reattachment. Controller
+generations are not billing epochs. An existing-controller-only context read has
+a two-second provider deadline and cannot start or wake an agent. Request text
+uses validated native identity, canonical message hashes and strict file/text
+bounds. Missing references and omitted thinking/encoded attachments are explicit.
+
 ## Session timeline
 
 Add a Timeline view for every agent context (orchestrator, task lead, task agent,

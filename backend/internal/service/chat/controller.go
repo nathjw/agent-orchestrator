@@ -3783,10 +3783,14 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		if event.Usage == nil {
 			return nil
 		}
-		// Overwrites rather than appends. Deliberately not reported as activity
-		// either: token accounting arriving is not the agent doing work, and
-		// treating it as such would keep a finished session looking busy.
-		return c.store.RecordUsage(ctx, c.conversation.ID, c.mergeUsage(*event.Usage))
+		// The live readout overwrites; separate measured samples support
+		// inspection. Neither counts as agent activity or keeps a turn busy.
+		usage := c.mergeUsage(*event.Usage)
+		if err := c.store.RecordUsage(ctx, c.conversation.ID, usage); err != nil {
+			return err
+		}
+		c.recordUsageSample(ctx, *event.Usage, usage)
+		return nil
 
 	case ports.ChatEventRateLimits:
 		if event.RateLimits == nil {
