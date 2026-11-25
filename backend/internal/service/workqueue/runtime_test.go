@@ -2,6 +2,7 @@ package workqueue
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -84,9 +85,11 @@ func TestReadyRequiresTaskPRReviewAndSettledOwnedWork(t *testing.T) {
 type resumeSessions struct {
 	queueSessions
 	resumed int
+	started int
 }
 
 func (s *resumeSessions) SpawnOrchestrator(context.Context, domain.ProjectID, bool, domain.SessionMode, domain.PermissionMode) (domain.Session, error) {
+	s.started++
 	return domain.Session{SessionRecord: domain.SessionRecord{ID: "orchestrator"}, StatusReadiness: "ready"}, nil
 }
 func (s *resumeSessions) Get(_ context.Context, id domain.SessionID) (domain.Session, error) {
@@ -152,5 +155,15 @@ func TestResumeDoesNotReplayLiveOrCompletedTerminalWork(t *testing.T) {
 				t.Fatal("native work was replayed or its continuation lost", len(requests), err, store.cleared)
 			}
 		})
+	}
+}
+
+func TestResumeRejectsUncertainDeliveryBeforeStartingAnyController(t *testing.T) {
+	sessions := &resumeSessions{}
+	store := &resumeStore{requests: []domain.CoordinationWork{{ID: "uncertain", Phase: "finished", Outcome: "delivery_unknown"}}}
+	runtime := SessionRuntime{Sessions: sessions, Store: store}
+	err := runtime.Resume(t.Context(), domain.WorkQueueItem{ID: "item", ProjectID: "p", LeadSessionID: "lead"}, 2)
+	if err == nil || !strings.Contains(err.Error(), "uncertain delivery") || sessions.started != 0 || sessions.resumed != 0 {
+		t.Fatal("uncertain work was replayed", err, sessions.started, sessions.resumed)
 	}
 }

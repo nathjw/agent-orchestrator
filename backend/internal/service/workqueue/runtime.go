@@ -170,9 +170,6 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 	if !found {
 		snapshot = domain.WorkQueuePause{Agents: []domain.SessionID{i.LeadSessionID}}
 	}
-	if _, err = r.Orchestrator(ctx, i.ProjectID); err != nil {
-		return err
-	}
 	requests, err := r.Store.ListWorkQueueOwnedRequests(ctx, i.ID)
 	if err != nil {
 		return err
@@ -180,6 +177,15 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 	if len(requests) > 1000 {
 		return fmt.Errorf("too many requests to resume safely")
 	}
+	for _, w := range requests {
+		if w.Outcome == "delivery_unknown" || w.WakeState == "delivery_unknown" {
+			return fmt.Errorf("request %s has uncertain delivery; inspect its history and cancel the item rather than retrying unproven input", w.ID)
+		}
+	}
+	if _, err = r.Orchestrator(ctx, i.ProjectID); err != nil {
+		return err
+	}
+
 	rows, err := r.Store.ListSessions(ctx, i.ProjectID)
 	if err != nil {
 		return err
@@ -267,7 +273,7 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 		return err
 	}
 	if ok && root.Phase == "finished" && root.Outcome != "completed" {
-		hash := sha256.Sum256([]byte(fmt.Sprintf("%s/retry/%d", i.ID, generation)))
+		hash := sha256.Sum256([]byte(fmt.Sprintf("%s/retry/%s/%d", i.ID, i.Attempt, generation)))
 		if _, err = r.Coordination.TrackQueueInput(ctx, "queue-retry-"+hex.EncodeToString(hash[:20]), i.LeadSessionID, "[AO work queue retry] Continue the saved assignment in this task. Inspect its retained error and work, correct the problem, and finish the original deliverable without repeating completed work."); err != nil {
 			return err
 		}

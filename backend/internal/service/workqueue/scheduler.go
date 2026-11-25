@@ -61,9 +61,19 @@ func (s *Service) Retry(ctx context.Context, project domain.ProjectID, id string
 		s.Wake()
 		return changed(returnErr)
 	}
+	if i.Phase == "stopping" {
+		i.Error = ""
+		_, err := s.save(ctx, i)
+		s.Wake()
+		return changed(err)
+	}
 	if i.Phase != "blocked" {
 		return changed(domain.ErrWorkQueueConflict)
 	}
+	if i.LeadSessionID == "" {
+		return apierr.Conflict("WORK_QUEUE_REPLACEMENT_REQUIRED", "Cancel this item and add a new work item to retry its saved launch.", nil)
+	}
+	i.Attempt = s.d.NewID()
 	i.Phase = "paused"
 	i.Error = ""
 	i.UpdatedAt = s.d.Now().UTC()

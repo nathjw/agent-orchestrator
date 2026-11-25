@@ -193,6 +193,12 @@ func TestStopWinsStaleClientAndDoesNotFreeLaneUntilConfirmed(t *testing.T) {
 	if _, err := s.Launch(t.Context(), i.ID, i.Attempt, "orchestrator"); err == nil {
 		t.Fatal("late launch bypassed stop")
 	}
+	if err := s.Retry(t.Context(), "p", i.ID, i.Revision); err != nil {
+		t.Fatal("stop failure could not be retried", err)
+	}
+	if view(t, s).Queue.Running {
+		t.Fatal("retrying shutdown restarted the queue")
+	}
 	rt.stopError = nil
 	sweep(t, s, 1)
 	i = read(t, s, i.ID)
