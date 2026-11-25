@@ -501,6 +501,7 @@ let app;
 let clipboardSaved=false;
 const artifactFocus = process.env.AO_THIN_SMOKE_ARTIFACTS_ONLY === "1";
 const progressFocus = process.env.AO_THIN_SMOKE_PROGRESS_ONLY === "1";
+const harnessMenuFocus = process.env.AO_THIN_SMOKE_HARNESS_MENU_ONLY === "1";
 async function runSmoke() {
 try {
 	const env = { ...process.env, AO_DATA_DIR: state, ELECTRON_ENABLE_LOGGING: "1" };
@@ -631,6 +632,61 @@ try {
 	showPassiveProgressFixture = false;
 	await page.reload();
 	await expect(progressNotice).toHaveCount(0);
+	if (harnessMenuFocus) {
+		for (const via of ["dropdown", "contextmenu"]) {
+			if (via === "dropdown") await page.getByRole("button", { name: "Session actions", exact: true }).click();
+			else await page.getByRole("tab", { name: /^Smoke agent ·/ }).click({ button: "right" });
+			await page.getByRole("menu").getByRole("button", { name: "Switch to another agent", exact: true }).click();
+			const harnessRow = page.getByRole("menuitem", { name: /^Agent.*Codex/ });
+			await harnessRow.hover();
+			const choice = page.getByRole("menuitemradio", { name: "OpenCode 2", exact: true });
+			await expect(choice).toBeVisible();
+			const submenu = choice.locator('xpath=ancestor::*[@role="menu"][1]');
+			const rowBox = await harnessRow.boundingBox();
+			const menuBox = await submenu.boundingBox();
+			const side = await submenu.getAttribute("data-side");
+			assert.ok(rowBox && menuBox);
+			const right = side === "right";
+			const startX = right ? rowBox.x + rowBox.width - 1 : rowBox.x + 1;
+			const endX = right ? menuBox.x + 1 : menuBox.x + menuBox.width - 1;
+			const y = rowBox.y + rowBox.height / 2;
+			await page.screenshot({ path: join(evidence, `harness-submenu-${via}-before-crossing.png`) });
+			await page.mouse.move(startX, y);
+			for (let step = 1; step <= 10; step++) {
+				await page.mouse.move(startX + (endX - startX) * step / 10, y);
+				await page.waitForTimeout(60);
+				await expect(choice).toBeVisible();
+			}
+			await choice.hover();
+			await expect(choice).toBeVisible();
+			await harnessRow.hover();
+			await expect(choice).toBeVisible();
+			const choiceBox = await page.getByRole("menuitemradio", { name: "Pi", exact: true }).boundingBox();
+			assert.ok(choiceBox);
+			const diagonalStartX = rowBox.x + rowBox.width / 2;
+			const diagonalEndX = right ? menuBox.x + 12 : menuBox.x + menuBox.width - 12;
+			const diagonalEndY = choiceBox.y + choiceBox.height / 2;
+			await page.mouse.move(diagonalStartX, y);
+			for (let step = 1; step <= 20; step++) {
+				await page.mouse.move(diagonalStartX + (diagonalEndX - diagonalStartX) * step / 20, y + (diagonalEndY - y) * step / 20);
+				await page.waitForTimeout(30);
+				await expect(choice).toBeVisible();
+			}
+			await page.screenshot({ path: join(evidence, `harness-submenu-${via}-after-crossing.png`) });
+			await choice.click();
+			await expect(page.getByRole("button", { name: "Switch", exact: true })).toBeEnabled();
+			await page.getByRole("button", { name: "Cancel", exact: true }).click();
+			for (let escape = 0; escape < 4 && await page.getByRole("menu").count(); escape++) {
+				const count = await page.getByRole("menu").count();
+				await page.keyboard.press("Escape");
+				await expect.poll(() => page.getByRole("menu").count()).toBeLessThan(count);
+			}
+			await expect(page.getByRole("menu")).toHaveCount(0);
+		}
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({ scope: "harness submenu pointer crossing", ok: true, dropdown: true, contextmenu: true, selection: true, keyboardDismissal: true, osSandbox: sandbox.enabled, evidence, errors }));
+		return;
+	}
 	await topbar.getByRole("button", { name: "Notifications", exact: true }).click();
 	await inbox.getByRole("listitem").filter({ hasText: "Smoke change merged" }).hover();
 	await inbox.getByRole("button", { name: "Clear notification: ASB smoke: Smoke change merged", exact: true }).click();
