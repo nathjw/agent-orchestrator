@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -53,7 +54,10 @@ func TestHeadlessBrowserIntegration(t *testing.T) {
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
-	view, err := (Driver{Binary: binary}).Open(ctx, t.TempDir())
+	// Real ASB profiles exceed the Unix socket path limit. Chrome must still
+	// start with its sandbox and retain its temporary files under AO state.
+	profile := filepath.Join(t.TempDir(), strings.Repeat("nested-profile-", 10))
+	view, err := (Driver{Binary: binary}).Open(ctx, profile)
 	if err != nil {
 		t.Fatal(err)
 	}

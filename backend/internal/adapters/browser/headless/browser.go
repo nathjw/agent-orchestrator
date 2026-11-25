@@ -74,7 +74,11 @@ func (d Driver) Open(ctx context.Context, profile string) (ports.RemoteBrowserVi
 	}
 	cmd := aoprocess.CommandContext(processCtx, d.Binary, args...)
 	aoprocess.ConfigureTreeCancellation(cmd)
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "HOME=" + filepath.Join(profile, "home"), "XDG_CONFIG_HOME=" + filepath.Join(profile, "config"), "XDG_CACHE_HOME=" + filepath.Join(profile, "cache"), "TMPDIR=" + filepath.Join(profile, "tmp")}
+	// Chromium binds its singleton Unix socket under TMPDIR. Absolute AO data
+	// paths can exceed Linux's 108-byte socket limit. A private working directory
+	// keeps that socket path short while every file remains under the AO profile.
+	cmd.Dir = filepath.Join(profile, "tmp")
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "HOME=" + filepath.Join(profile, "home"), "XDG_CONFIG_HOME=" + filepath.Join(profile, "config"), "XDG_CACHE_HOME=" + filepath.Join(profile, "cache"), "TMPDIR=."}
 	// fd 3 receives CDP commands; fd 4 sends responses. No browser listener,
 	// daemon bearer token, provider credentials or inherited config enters it.
 	cmd.ExtraFiles = []*os.File{commandRead, responseWrite}
