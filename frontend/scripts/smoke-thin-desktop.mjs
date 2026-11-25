@@ -590,6 +590,10 @@ try {
 	await page.getByRole("button", { name: "Smoke project", exact: true }).click();
 	await expect(page).toHaveURL(/host\/smoke-asb\/project\/smoke-project/);
 	await expect(page.getByText("Loading project…", { exact: true })).toHaveCount(0, { timeout: 20000 });
+	await expect(page.getByText("Task total", { exact: true })).toBeVisible();
+	const taskUsage = page.getByLabel(/^Task total across 4 agents, including archived tabs and reviewers\./);
+	await expect(taskUsage).toContainText("1.6M tok");
+	await expect(taskUsage).toContainText("$2.05");
 	await expect(page.getByRole("button", { name: "Smoke project", exact: true })).toHaveAttribute(
 		"aria-current",
 		"page",
@@ -1138,7 +1142,7 @@ try {
  await page.getByRole("button",{name:/^tldr-synthesis\.md/}).first().click();
  await expect(page.getByRole("heading",{name:"TLDR synthesis",exact:true})).toBeVisible();
  const artifactType=await page.locator(".ao-artifact-prose .markdown-body").evaluate(element=>({body:getComputedStyle(element).fontSize,h1:getComputedStyle(element.querySelector("h1")).fontSize}));
- assert.deepEqual(artifactType,{body:"14px",h1:"15px"});
+ assert.deepEqual(artifactType,{body:"14px",h1:"20px"});
  await page.screenshot({path:join(evidence,"artifact-chat-typography.png")});
  await expect(crumbs).toHaveCount(1);
  await crumbs.getByRole("button",{name:"Artifacts",exact:true}).click();
