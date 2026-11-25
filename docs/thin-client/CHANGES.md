@@ -4,6 +4,35 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Native Claude cost before prompt completion
+
+- Implemented in `235e869f36`, with client freshness/quiet-turn follow-up
+  `c68998c514`. The owner's real `claude-opus-5-5` session had
+  transcript usage but no matching helper price, so the first estimate waited
+  for the final result. Native cost also waited behind the context snapshot,
+  and an older API reading could hide a newer streamed total in the client.
+- `frontend/scripts/build-acp-runtime-helpers.mjs` adds a guarded patch for the
+  pinned SDK's optional structured usage reader. Assistant/stream-stop events
+  coalesce reads with one in flight, a two-second timeout, unchanged-value
+  suppression and result/controller revision guards. Unsupported APIs use the
+  existing transcript/result fallback; provider exception text is discarded.
+- Final cost publishes before the asynchronous context query, whose later
+  update carries context only. `SessionCostMeter` shows streamed native totals
+  immediately while retaining authoritative proxy/helper pricing. Existing
+  credentials, rates and accounting stay on the daemon host. No desktop
+  execution, telemetry, local daemon, provider SDK or provider network access
+  is added; no storage/API contract changes.
+- `c68998c514` polls quiet running turns once per second and records the native
+  reading revision at API request start. A newer streamed total wins over an
+  older in-flight response; a subsequent fresh API total wins over a stale chat
+  snapshot, including legitimate lower totals. Unsupported endpoints still stop
+  polling, idle polling stays at 30 seconds, and no model price is inferred by
+  the renderer.
+- Upgrade seam: recheck both exact-match runtime patches and the experimental
+  SDK method when updating Claude/ACP. Rebuild the complete ASB runtime bundle;
+  a daemon-only rebuild cannot install this fix. Detail/evidence:
+  [SESSION-COST.md](SESSION-COST.md), VALIDATION.md and DAEMON.md.
+
 ## Baseline
 
 - Upstream: `v0.15.3` / `dec37bc994`.

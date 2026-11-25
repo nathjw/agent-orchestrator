@@ -1,5 +1,56 @@
 # Thin desktop validation
 
+## Native in-flight Claude cost (2026-11-25)
+
+Implementation `235e869f36`, client follow-up `c68998c514`. Full affected
+frontend script/thin suites plus the shared meter: **448 tests in 43 files
+passed** on Node 24.22.3. Full frontend
+typecheck, patched real adapter syntax, thin packaging and capability audit
+passed (649 archive entries, 88,133 bytes of main-process code, no excluded
+runtime/SDK modules). The initial restricted run blocked test subprocesses and
+loopback fixtures (`EPERM`); the same complete suite passed with those local
+capabilities enabled. No unrelated code change was needed.
+
+Regressions cover first-prompt updates, duplicated assistant blocks, one read
+in flight, trailing updates, unchanged totals, meaningful zero, unsupported or
+malformed usage, timeouts, credential-safe errors, late results after completion
+or teardown, immediate final cost before context resolution, and immediate UI
+updates despite an older in-flight cost API response. A subsequent fresh API
+reading wins over an older chat snapshot, including legitimate lower totals;
+quiet running tools get a one-second cost refresh. Proxy-specific helper pricing stays
+authoritative. This change has no layout change or new desktop authority.
+
+The authenticated local SDK 0.3.232 / Claude CLI 2.1.332 probe returned
+$0.1132506 at 2.194s and $0.1364458 at 3.555s, before its request ended at
+11.899s. An isolated ASB
+daemon with the rebuilt runtime and real `claude-opus-5-5` returned $0.0676192
+at **2.258s while its first durable turn was running**, $0.0744478 at 5.611s,
+and $0.0793816 on completion at 18.505s. Conversation usage and the cost API
+agreed. The installed external helper lacked this model's price, so this
+explicitly exercises native estimation rather than the older known-rate fixture.
+Only a separate scratch session ran; production PID 535286 was unchanged.
+
+Private local evidence: `/tmp/ao-live-cost-20261125/` (`sdk-probe.jsonl`,
+`asb-eval.jsonl`, full test/typecheck/build logs). Remote retained scratch data:
+`/data/.config/harness/orchestrator/live-cost-eval-20261125/eval.json`.
+The tests use official authenticated harness flows; no raw credential HTTP probe
+or copied credential file was used. Native Windows/macOS execution and provider
+pricing accuracy are outside this Linux test; incomplete model output remains
+limited by when Claude records its own usage. The optional experimental SDK API
+is pinned/guarded and retains the helper/result fallback.
+
+The complete source-`235e869f36` bundle also passed the clean Docker build and
+scratch smoke in [private run 45556248537](https://github.com/nathjw/agent-orchestrator/actions/runs/45556248537)
+(4m15s). Its ACP signature matches the locally evaluated runtime exactly.
+Actions was restored to disabled afterward. Production deployment and protected
+data verification are recorded in DAEMON.md. The final source-`c68998c514` thin
+desktop rebuilt and audited successfully; `app.asar` SHA-256 is
+`5b11e3c9c3cfd426b51432285f54afd4196712e6c2b213e224b2881ba6245bd5`.
+Close/reopen that desktop to load its display changes; no native Windows/macOS
+run is claimed.
+
+---
+
 Baseline: upstream `v0.15.3`. Tested on Linux x64 with Node 24.22.3, the pinned
 frontend lockfile, and Electron 44.7.0. No backend or remote-host changes.
 

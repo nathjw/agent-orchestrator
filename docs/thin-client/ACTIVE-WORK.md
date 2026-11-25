@@ -1,4 +1,4 @@
-# Active work: Claude cost during the first request
+# Completed work: Claude cost during the first request
 
 Authorized 2026-11-25. The owner's ASB session recorded usage throughout one
 long prompt, but its `claude-opus-5-5` model is absent from the installed helper's
@@ -11,8 +11,17 @@ and the client could prefer an older cost read over a newer streamed total.
   fallback for older/incompatible CLIs and stale-read protection.
 - [x] Publish final cost before the slow context query; display newer streamed
   native readings immediately while preserving proxy-specific helper prices.
-- [ ] Complete affected suites, a scratch ASB multi-call evaluation and packaging.
-- [ ] Commit/push, safely update the idle backed-up ASB install, and record evidence.
+- [x] Complete affected suites, a scratch ASB multi-call evaluation and packaging.
+- [x] Commit/push, safely update the idle backed-up ASB install, and record evidence.
+
+Runtime fix `235e869f36`; final client refresh/freshness fix `c68998c514`.
+The real ASB first-prompt test returned cost at 2.258s, before completion at
+18.505s. All 448 affected frontend tests, typecheck, full runtime/desktop builds
+and audits pass. Production has the verified complete bundle, all protected
+data/settings/artifacts/identity are intact, and the idle Claude controller was
+reloaded with its original native conversation. Close/reopen the rebuilt thin
+desktop to load its final display changes. Detail: SESSION-COST.md,
+VALIDATION.md and DAEMON.md.
 
 No price table or new desktop execution/provider access is added. Merge seams:
 `build-acp-runtime-helpers.mjs` and the shared `SessionCostMeter`.

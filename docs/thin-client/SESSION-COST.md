@@ -97,6 +97,10 @@ telemetry runtime or desktop execution authority is enabled.
 
 ## Commits and merge seams
 
+- `235e869f36`: guarded native SDK costs between model calls and immediate final
+  cost publication before the slower context snapshot.
+- `c68998c514`: one-second quiet-turn refresh and freshness ordering between
+  native chat readings and cost API responses, including lower/reset totals.
 - `2e0cfd3ec6`: domain/optional agent port, Claude bridge, Session Manager/service
   delegation, `GET /api/v1/sessions/{sessionId}/cost`, generated API contract,
   shared composer meter and tests.

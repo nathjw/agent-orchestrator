@@ -5,6 +5,38 @@ original desktop-only scope: the desktop remains remote-only, while ASB may run
 our narrowly patched backend. Existing host data and authentication stay intact.
 The builder now selects the compile-time [local security profile](DAEMON-SECURITY.md).
 
+## Native in-flight Claude cost update (2026-11-25)
+
+Installed source `235e869f36634714ee0bea298935aab542a21406` after the isolated
+real-model cost evaluation and the clean Docker build/scratch smoke in
+[run 45556248537](https://github.com/nathjw/agent-orchestrator/actions/runs/45556248537).
+This update replaces the ACP runtime as well as the daemon: rebuilding Go alone
+would retain the old end-of-prompt-only cost behavior. Node 22.23.5, tmux 3.8,
+`ao_local`, storage compatibility and listener authentication stay unchanged.
+
+- Bundle SHA-256: `80ce29aac8ec27b29f066ff714020939b9154040b53da74c7bd8cc9d41c81e22`.
+- Running daemon SHA-256: `d5fb2448a291360381ad6d84731c28f1e983cf17e73fcedff47d731b0de989ca`.
+- ACP signature: `914777e55ccb8da6035a8d67484193e2d2ef00d4a0bdd0c0826192ad2895136c`,
+  identical to the real-model scratch evaluation runtime.
+- Verified production PID: `652957`; readiness and actual executable match.
+  Primary sessions/identity return 200; unauthenticated secondary projects return
+  401 and the existing exact identity probe returns 200. Existing tunnel retained.
+- Fresh idle backup:
+  `/data/.config/harness/orchestrator/data/private-update-backups/live-claude-cost-20261125T055515Z`.
+  SQLite integrity, all protected IDs (93 sessions, 8 projects, 74 conversations,
+  887 messages, 193 turns, 2,415 activities, 91 branches, 18 work requests),
+  session tuning, project config, settings, 49 artifact hashes and pairing
+  identity verified intact, including after the idle provider reload.
+
+The service uses `KillMode=process`; persistent providers survive daemon restarts.
+The sole live idle Claude controller, `standalone-12`, was therefore stopped
+through `exit-agent` after backup and resumed after installation. Its native
+conversation ID/history stayed unchanged; host PID moved from 645521 to 654578,
+and the adapter loads from the new runtime. No user request was sent. The scratch
+daemon was stopped after its completed test; retained evidence is under
+`/data/.config/harness/orchestrator/live-cost-eval-20261125`. Private local build,
+deployment and verification logs are in `/tmp/ao-live-cost-20261125`.
+
 ## Quick commands
 
 Install Git, Python 3.11+, and Docker Desktop (Linux containers) or Docker Engine
