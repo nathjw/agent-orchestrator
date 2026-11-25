@@ -2,6 +2,7 @@
 import argparse
 import csv
 import importlib.util
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -37,6 +38,10 @@ def fixture(root):
         path.chmod(0o755 if filename in ("daemon/ao", "acp-runtime/node/bin/node", "tmux/bin/tmux") else 0o644)
     (root / "acp-runtime/.ao-acp-runtime.json").write_text(json.dumps({"signature": "c" * 64}))
     (root / "tmux/VERSIONS.json").write_text(json.dumps({"platform": "linux", "arch": "x64", "tmux": "test"}))
+    (root / "browser").mkdir(exist_ok=True)
+    (root / "browser/chrome.deb").write_bytes(b"pinned browser package")
+    (root / "browser/install.py").write_text("# test installer\n")
+    (root / "browser/manifest.json").write_text(json.dumps({"target": "linux/amd64", "version": "1.2.3.4", "sha256": hashlib.sha256(b"pinned browser package").hexdigest()}))
 
 
 class PackagingTests(unittest.TestCase):
@@ -64,7 +69,7 @@ class PackagingTests(unittest.TestCase):
             self.assertFalse(builder.verify_checksum(artifact))
 
     def test_rejects_missing_executable_wrong_arch_and_escaping_symlink(self):
-        for failure in ("missing", "architecture", "link"):
+        for failure in ("missing", "architecture", "browser", "link"):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp) / "resources"
                 fixture(root)
@@ -72,6 +77,8 @@ class PackagingTests(unittest.TestCase):
                     (root / "acp-runtime/node/bin/node").unlink()
                 elif failure == "architecture":
                     (root / "tmux/VERSIONS.json").write_text('{"platform":"darwin","arch":"arm64"}')
+                elif failure == "browser":
+                    (root / "browser/chrome.deb").write_bytes(b"tampered browser package")
                 else:
                     (root / "escape").symlink_to("../../outside")
                 with self.assertRaises(ValueError):

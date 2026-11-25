@@ -32,10 +32,16 @@ ARG SOURCE_DATE
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     python3 scripts/asb-container/package.py daemon
 
+FROM tools AS browser
+COPY scripts/asb-browser/ scripts/asb-browser/
+RUN --mount=type=cache,target=/work/.cache/browser \
+    python3 scripts/asb-browser/prepare.py /work/resources/browser --cache /work/.cache/browser
+
 FROM tools AS package
 COPY --from=daemon /work/resources/daemon/ resources/daemon/
 COPY --from=acp /work/frontend/resources/acp-runtime/ resources/acp-runtime/
 COPY --from=tmux /work/frontend/tmux/ resources/tmux/
+COPY --from=browser /work/resources/browser/ resources/browser/
 COPY scripts/asb-container/package.py scripts/asb-container/package.py
 ARG SOURCE_COMMIT
 ARG SCHEMA_COMPATIBILITY

@@ -1,5 +1,12 @@
 # Self-contained ASB bundle builds
 
+The complete bundle also carries a checksum-pinned remote browser package and
+Ubuntu ASB installer (`scripts/asb-browser`). Nothing executes or installs that
+browser on the build/desktop OS. ASB config prepares it before bundle activation
+with its bounded verification timeout; see DAEMON.md for required ASB/config
+commits. Update the browser manifest during security refreshes. Runtime-reuse
+builds may reuse ACP/tmux while staging the browser pin from the selected source.
+
 ## Plan
 
 Replace the default runtime-reuse build with a Docker BuildKit build. A fresh

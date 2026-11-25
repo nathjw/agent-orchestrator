@@ -11,8 +11,8 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 export const THIN_REPLACEMENTS = {
 	"src/renderer/lib/telemetry": "src/thin-client/renderer/no-telemetry.ts",
 	"src/renderer/lib/sentry": "src/thin-client/renderer/no-sentry.ts",
-	"src/renderer/components/BrowserPanel": "src/thin-client/renderer/no-browser.tsx",
-	"src/renderer/hooks/useBrowserView": "src/thin-client/renderer/no-browser-view.ts",
+	"src/renderer/components/BrowserPanel": "src/thin-client/renderer/RemoteBrowser.tsx",
+	"src/renderer/hooks/useBrowserView": "src/thin-client/renderer/useRemoteBrowser.ts",
 	"src/renderer/lib/cloud-session": "src/thin-client/renderer/no-cloud-session.ts",
 	"src/renderer/hooks/useCloudCp": "src/thin-client/renderer/no-cloud.ts",
 };

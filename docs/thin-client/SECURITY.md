@@ -19,6 +19,16 @@ plan and apply to every future upstream merge.
 
 ## Enforcement
 
+The owner additionally authorizes a **remote ASB Browser panel** (2026-11-25).
+The thin renderer receives JPEG pixels and sends a bounded set of navigation,
+pointer, key and explicit-paste commands through its authenticated host proxy.
+It never loads the remote page's HTML, runs page scripts, imports browser/CDP
+libraries, exposes a webview or starts a local browser. No preload capability,
+local clipboard-read permission or arbitrary renderer network grant is added.
+Remote Chrome execution and its private pipe are described in
+[INSPECTION-AND-CONTROL.md](INSPECTION-AND-CONTROL.md). The upstream local browser
+module remains excluded from the artifact audit.
+
 The thin Electron entry point imports only the remote transport, credential
 store, UI preferences, and its own explicit IPC handlers. It never imports
 `frontend/src/main.ts`. Preload exposes named operations, not a generic IPC,

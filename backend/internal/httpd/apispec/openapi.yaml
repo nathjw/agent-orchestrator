@@ -12464,6 +12464,65 @@ paths:
       summary: Switch an idle Chat session to another provider
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/remote-browser:
+    get:
+      operationId: remoteBrowserStream
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "101":
+          content:
+            application/json:
+              schema:
+                additionalProperties: {}
+                type: object
+          description: Switching Protocols
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "426":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Upgrade Required
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Stream and control a sandboxed browser on the daemon host over an authenticated
+        WebSocket
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/renders:
     post:
       operationId: publishSessionRender

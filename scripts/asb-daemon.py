@@ -20,7 +20,7 @@ RUNTIME_INPUTS = ["frontend/acp-runtime", "frontend/scripts/build-acp-runtime.mj
 RUNTIME_DIRS = ("resources/acp-runtime", "resources/tmux")
 RELEASE_REPO = "Untrivial-ai/agent-orchestrator"  # forge.config.ts DEFAULT_RELEASE_REPO
 RELEASE_DEB = "agent-orchestrator-linux-x64.deb"
-CONTAINER_SOURCES = ("backend", *RUNTIME_INPUTS, "scripts/asb-container")
+CONTAINER_SOURCES = ("backend", *RUNTIME_INPUTS, "scripts/asb-container", "scripts/asb-browser")
 
 
 def run(args, **kwargs):
@@ -305,6 +305,10 @@ print(json.dumps({"version":subprocess.check_output([r+"/daemon/ao","version"],t
             if "CGO_ENABLED=0" not in build_info or "ao_local" not in build_info:
                 raise ValueError("Daemon build did not retain static-build provenance")
             metadata = {"formatVersion": 1, "profile": "ao_local", "sourceCommit": commit, "compatibility": schema(commit), "previousExecutableSHA256": info["sha256"], "previousCompatibility": schema(previous_commit) if previous_commit else "", "runtimeSourceCommit": runtime_commit, "acpSignature": acp["signature"], "tmux": tmux}
+            browser_prepare = source / "scripts/asb-browser/prepare.py"
+            if browser_prepare.is_file():
+                run([sys.executable, browser_prepare, resources / "browser", "--cache", cache / "browser"])
+                metadata["browser"] = json.loads((resources / "browser/manifest.json").read_text())
             (resources / "asb-bundle.json").write_text(json.dumps(metadata, indent=2) + "\n", newline="\n")
             artifact.parent.mkdir(parents=True, exist_ok=True)
             with artifact.open("wb") as target, gzip.GzipFile(fileobj=target, mode="wb", mtime=0) as compressed, tarfile.open(fileobj=compressed, mode="w") as archive:
@@ -330,6 +334,10 @@ print(json.dumps({"version":subprocess.check_output([r+"/daemon/ao","version"],t
                     add(member, runtime_tar.extractfile(member) if member.isreg() else None)
                 add_local(resources / "daemon", 0o700)
                 add_local(resources / "daemon" / "ao", 0o700)
+                if (resources / "browser").is_dir():
+                    add_local(resources / "browser", 0o700)
+                    for browser_file in sorted((resources / "browser").iterdir()):
+                        add_local(browser_file, 0o600)
                 add_local(resources / "asb-bundle.json", 0o600)
             with artifact.open("rb") as stream:
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()

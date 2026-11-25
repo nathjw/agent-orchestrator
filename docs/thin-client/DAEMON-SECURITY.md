@@ -34,6 +34,24 @@ ASB owns SSH and VM egress policy; this build does not relax that policy.
 
 ## Remaining authority and limits
 
+The owner-authorized remote Browser panel adds one session-scoped WebSocket
+route, `/api/v1/sessions/{sessionId}/remote-browser`. It uses the existing app
+listener authentication and terminal Origin/preview-host gate. A plain HTTP read
+does not launch anything. The owning session must exist and be writable; one
+view leases its isolated profile beneath AO_DATA_DIR. Disconnect or daemon
+shutdown cancels its browser process tree. No additional network listener,
+unauthenticated route, desktop browser owner, arbitrary CDP/evaluation command,
+profile import, file navigation, download or computer-use tool is enabled.
+
+The private ASB bundle contains a checksum-pinned official Chrome package and
+installer. ASB extracts it into a versioned root-owned `/opt/ao-remote-browser`
+directory, keeps the root-owned `4755` sandbox helper and installs missing Ubuntu
+24.04 libraries. Package maintainer scripts, Google update jobs and repositories
+are not installed. Chrome receives an AO-owned profile/cache/home/temp root,
+background-network/update/metrics suppression and only the existing proxy's
+credential-free host/port; provider/daemon credentials are not inherited. ASB's
+egress allowlist still governs browser requests. No `--no-sandbox` fallback exists.
+
 The daemon intentionally executes agents, shell commands, Git, workspace scripts,
 terminal input and explicitly requested installers in ASB. Project approvals and
 agent permissions remain meaningful; removing those abilities would remove its

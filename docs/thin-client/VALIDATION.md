@@ -1,5 +1,34 @@
 # Thin desktop validation
 
+## Remote browser and scoped controls — in progress (2026-11-25)
+
+Stop controls `934b26c148`: full Session Manager, session, Chat, coordination and
+HTTP suites passed; 197 affected frontend tests, typecheck, schema drift, focused
+race tests and pinned new-code lint passed. Deferred work and joins also honor
+an explicitly exited caller. Native combined UI/ASB control evaluation remains.
+
+The remote Browser adapter/service/HTTP/daemon suites pass, including request/spec
+parity, Origin/preview-host fencing and disconnect cleanup. Focused race tests,
+136 thin frontend tests, typecheck, six bundle tests and pinned new-code lint
+pass. The real ASB Chrome 158.0.8127.88 test rendered the fixture's actual colored
+pixels, accepted pointer/text input and Backspace, and confirmed shutdown with
+the normal sandbox and download prohibition intact. No external model/website
+was needed. A Chromium test-harness-only flag caused an early failed experiment;
+it was removed, and the final native test passes in 0.55 seconds. Keep the final
+native test, not the discarded flag or diagnostic overrides.
+
+ASB `c59373f`: Linux/Windows builds and vet pass. The host's full suite fails the
+pre-existing target-package guard because its local apt catalogue omits
+`dnsutils`. The **entire** build/vet/test sequence passes on the real Ubuntu 24.04
+ASB target, including that unchanged guard. The source/tests ran in isolated
+`inspection-eval-20261125/asb-source`, without modifying production sessions.
+All 28 unrelated dirty OAuth files in the original ASB checkout were verified
+byte-for-byte intact after its fast-forward. ASB config `5d653da` is pushed.
+
+Combined Electron review, complete final packaging/audit and private-daemon
+production rollout remain pending for the larger inspection goal. This record
+does not claim the running production daemon or current desktop is updated yet.
+
 ## Native in-flight Claude cost (2026-11-25)
 
 Implementation `235e869f36`, client follow-up `c68998c514`. Full affected

@@ -4,6 +4,23 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Scoped agent stop controls
+
+- Implemented in `934b26c148`. Stop one agent or all agents in a task, project
+  or host through overflow menus. Group scopes include reviewers and additional
+  task agents; history, workspaces, native identities and artifacts stay intact.
+  Reuse the existing ExitAgent fence/controller shutdown, cancel queued prompts
+  and stop callers before children, with a second membership read for late spawns.
+- Explicitly exited callers are also fenced from deferred coordination dispatch
+  and saved joins; completion notifications remain pending until an explicit
+  resume. Do not reintroduce automatic restart through an alternative send path.
+- Results distinguish confirmed/already stopped agents from failures. Keep the
+  outside-menu confirmation/result dialog, safe error codes, owning-host routing
+  and retry. Failed/unknown runtime probes must never count as a successful stop.
+- Full lifecycle/chat/coordination/HTTP suites, new race regressions, 197 affected
+  frontend tests, typecheck, schema drift and pinned new-code lint passed. Native
+  UI/ASB integration remains part of this goal's final evaluation and rollout.
+
 ## OpenCode question forms
 
 - Implemented in `4f3659c616`. Recognize OpenCode's paired `qN` / `qN_custom`

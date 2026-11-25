@@ -4159,6 +4159,20 @@ func sessionOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/remote-browser", id: "remoteBrowserStream", tag: "sessions",
+			summary:    "Stream and control a sandboxed browser on the daemon host over an authenticated WebSocket",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps: []respUnit{
+				{http.StatusSwitchingProtocols, map[string]any{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusUpgradeRequired, envelope.APIError{}},
+				{http.StatusServiceUnavailable, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPost, path: "/api/v1/sessions/stop-agents", id: "stopAgents", tag: "sessions",
 			summary: "Stop agents while preserving sessions, conversations and workspaces",
 			reqBody: controllers.StopAgentsRequest{},

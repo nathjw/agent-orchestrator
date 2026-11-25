@@ -79,6 +79,7 @@ type APIDeps struct {
 	LifetimeSessions  func(context.Context) (int64, error)
 	Mobile            *controllers.MobileController
 	BrowserLive       *BrowserLiveHub
+	RemoteBrowser     RemoteBrowserService
 	Browser           controllers.BrowserService
 	BrowserChrome     controllers.BrowserChromeService
 	// Panes relays split-pane requests from agents to the desktop window.

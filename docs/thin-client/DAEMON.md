@@ -1,5 +1,27 @@
 # Private daemon in ASB
 
+## Remote Browser runtime (2026-11-25)
+
+The private bundle now includes `resources/browser`: a pinned official Linux x64
+Chrome package, manifest and installer. ASB config `5d653da` verifies/installs it
+before activating a bundle; ASB `c59373f` adds the bounded
+`bundle.verifyTimeoutSeconds` setting (600 seconds for first-install libraries).
+Update/build ASB and pull its config on other hosts before deploying this bundle.
+The root build/deploy commands stay the same. Docker stages the browser itself;
+runtime-reuse builds stage the selected source's pin alongside reused ACP/tmux.
+
+The installer runs only in Ubuntu 24.04 ASB. It extracts trusted binaries into
+root-owned `/opt/ao-remote-browser`, preserves the Chromium sandbox helper,
+installs missing libraries, and never runs Chrome package maintainer/update
+scripts. Browser state stays under the daemon data directory. An explicitly
+configured `AO_REMOTE_BROWSER_BINARY` can name another compatible absolute host
+binary; no renderer chooses executable paths or arguments. No desktop browser
+or debug listener is added. See INSPECTION-AND-CONTROL.md and DAEMON-SECURITY.md.
+
+Native ASB pixels, mouse/text/Backspace and sandboxed shutdown pass against a
+loopback fixture. The private app/daemon rollout for this goal is still pending;
+the production daemon has not yet been switched to this source.
+
 Status: implemented and live-tested, authorized 2026-11-22. This extends the
 original desktop-only scope: the desktop remains remote-only, while ASB may run
 our narrowly patched backend. Existing host data and authentication stay intact.

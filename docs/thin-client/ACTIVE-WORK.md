@@ -4,7 +4,8 @@ Owner goal 2026-11-25. Plan: [INSPECTION-AND-CONTROL.md](INSPECTION-AND-CONTROL.
 Required cost support is Claude Code; other providers' cost is optional.
 
 - [x] Markdown heading scale, standalone change viewing and task-agent links.
-- [ ] Remote Browser panel and its explicit security boundary.
+- [x] Remote Browser panel, security boundary and native sandboxed ASB browser
+  validation (combined Electron review remains in the final validation step).
 - [x] Individual/task/project/host stop controls with retained history (native
   integration checks remain in the final validation step).
 - [ ] Durable OpenCode questions and answers.

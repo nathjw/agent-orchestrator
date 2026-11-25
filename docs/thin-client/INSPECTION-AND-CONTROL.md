@@ -85,6 +85,33 @@ multi-question forms use the existing paged UI and answer history. Unrelated
 schema properties are not marked as alternate answers. Full affected ACP,
 OpenCode adapter suites, question UI tests and frontend typecheck pass.
 
+## Remote Browser panel
+
+The additive thin `RemoteBrowser` / `useRemoteBrowser` replacements retain the
+upstream inspector/pop-out placement. Web content runs in ASB Chromium and only
+JPEG frames plus navigation metadata reach the desktop. URL/back/forward/reload,
+pointer, keyboard and explicit paste use a small typed command allowlist. No raw
+CDP, evaluation, file URLs, downloads, local webviews or local execution are
+exposed. The first version has one viewport per session; upstream native tab,
+DevTools, profile-import and annotation automation are not restored.
+
+The daemon's new adapter speaks CDP over inherited pipes, never a debugging
+socket. It launches only a host-configured binary with a minimal environment,
+an isolated AO-owned profile and Chromium's normal sandbox. Its app WebSocket
+uses existing bearer/device auth and the terminal's exact Origin boundary. It
+closes the browser process tree on disconnect and daemon shutdown. Unknown
+sessions, locked/archived agents and competing viewers cannot launch a browser.
+
+Docker and runtime-reuse builds stage a pinned official Chrome `.deb`, SHA-256,
+and a separate Ubuntu ASB installer. ASB installs trusted binaries beneath /opt,
+preserves the setuid sandbox helper, skips package updater/maintainer scripts,
+and checks prerequisites before activating the bundle. The optional ASB bundle
+verification timeout is bounded to ten minutes for first-install dependencies.
+The desktop package contains none of these executables. Keep the pin current
+when refreshing dependencies. The native ASB test verifies actual page pixels,
+mouse focus and typed input against a loopback fixture with downloads denied;
+it runs without sandbox-disabling flags or external model calls.
+
 ## Context inspector
 
 Click the existing context indicator to open a wide main-area inspector. Show a
