@@ -421,6 +421,11 @@ func workspaceDegradedCode(err error) string {
 // (see WorkspaceFileSection) since a partially staged file's staged and
 // unstaged changes are different diffs.
 func (s *Service) GetWorkspaceFile(ctx context.Context, id domain.SessionID, rawPath string, section WorkspaceFileSection) (WorkspaceFileDetail, error) {
+	if change, found, err := s.recordedWorkspaceChange(ctx, id, rawPath); err != nil {
+		return WorkspaceFileDetail{}, err
+	} else if found {
+		return change.detail(id), nil
+	}
 	target, err := s.resolveWorkspaceFileTarget(ctx, id, rawPath)
 	if err != nil {
 		return WorkspaceFileDetail{}, err

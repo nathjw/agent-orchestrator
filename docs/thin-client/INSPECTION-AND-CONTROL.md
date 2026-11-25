@@ -29,6 +29,24 @@ existing generic behavior; do not spend this goal adding their integrations.
    updater services or unrestricted app-frame browsing. Record the exact newly
    authorized browser boundary and test it explicitly.
 
+## Recorded standalone changes
+
+The first file-access fix adds `recorded_change` resolution for completed
+structured edits attributed to a standalone AO session. The existing file and
+revision endpoints return bounded saved text/patches from SQLite; no named host
+file is opened. Reads are version-fenced and read-only. The UI labels these as
+recorded changes and disables editing, live-file reads, watchers and previews.
+Workspace/artifact ownership and unrelated absolute-path rejection stay intact.
+
+The SQL candidate filter uses the writer's JSON string encoding and verifies the
+exact path again when decoding; it does not expand a filesystem root. Tests
+cover same-path attribution, failed/running edits, quoted/Unicode paths, malformed
+payloads, body text impersonating paths, deleted host files, size caps and stale
+revision fences. Ordinary session/store/HTTP suites and API drift checks pass;
+private session/store suites and applicable HTTP cases pass. The full upstream
+HTTP suites under `ao_local` still expect excluded Cloud/mobile/telemetry/browser
+capabilities and fail those unrelated expectations; preserve them for upstream.
+
 ## Context inspector
 
 Click the existing context indicator to open a wide main-area inspector. Show a

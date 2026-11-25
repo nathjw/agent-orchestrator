@@ -425,6 +425,20 @@ func (s *Service) GetWorkspaceFileRevision(ctx context.Context, id domain.Sessio
 	if side != WorkspaceBlobBefore && side != WorkspaceBlobAfter {
 		return WorkspaceFileRevision{}, apierr.Invalid("INVALID_WORKSPACE_REVISION_SIDE", "side must be before or after", nil)
 	}
+	if change, found, readErr := s.recordedWorkspaceChange(ctx, id, rawPath); readErr != nil {
+		return WorkspaceFileRevision{}, readErr
+	} else if found {
+		if workspaceVersion != "" && workspaceVersion != change.version {
+			return WorkspaceFileRevision{}, apierr.Conflict("WORKSPACE_SNAPSHOT_STALE", "The recorded change was updated", map[string]any{"workspaceVersion": change.version})
+		}
+		text, exists := change.NewText, change.Status != "deleted"
+		if side == WorkspaceBlobBefore {
+			text, exists = change.OldText, change.Status != "added"
+		}
+		content, truncated := recordedText(text, maxWorkspaceFileBytes)
+		result := WorkspaceFileRevision{SessionID: id, Path: rawPath, Side: side, WorkspaceVersion: change.version, Encoding: "utf-8"}
+		return completeWorkspaceFileRevision(result, []byte(content), int64(len(content)), exists, truncated, expectedRevision)
+	}
 	// Unversioned live text reads are independent of Git comparison metadata.
 	// Snapshot-fenced and historical reads retain the complete validation path.
 	fastWorktree := side == WorkspaceBlobAfter && workspaceVersion == "" && (resolvedScope == WorkspaceDiffCombined || resolvedScope == WorkspaceDiffUncommitted || resolvedScope == WorkspaceDiffUnstaged || resolvedScope == WorkspaceDiffUntracked)

@@ -5,6 +5,24 @@
 -- insert. Both statements run inside one store-level transaction so two
 -- concurrent writers cannot mint the same position.
 
+-- name: SelectSessionRecordedFileChange :one
+-- Only completed, structured edits attributed to this AO session. This is a
+-- stored snapshot read, never permission to read the named host file.
+SELECT activity.id, activity.updated_at, activity.detail_json
+FROM conversation_activities AS activity
+JOIN conversation_turns AS turn ON turn.id = activity.turn_id
+WHERE turn.handled_by_session_id = sqlc.arg(session_id)
+  AND activity.kind = 'file_change' AND activity.status = 'completed'
+  AND length(activity.detail_json) <= 4194304
+  -- Structured edit payloads and path_key share Go's JSON string encoding.
+  -- This is only a candidate filter; the service also verifies the exact path.
+  AND instr(CASE
+    WHEN json_type(CASE WHEN json_valid(activity.detail_json) THEN activity.detail_json ELSE '{}' END, '$.files') = 'array'
+    THEN json(json_extract(activity.detail_json, '$.files')) ELSE '[]'
+  END, sqlc.arg(path_key)) > 0
+ORDER BY activity.updated_at DESC, activity.sequence DESC
+LIMIT 1;
+
 -- name: InsertConversation :exec
 INSERT INTO conversations (
     id, scope, project_id, session_id, current_session_id, latest_sequence,

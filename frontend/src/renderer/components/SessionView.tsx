@@ -2548,6 +2548,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 				openCenterFile(resolved.path, options);
 				return;
 			}
+			if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && resolved?.kind === "recorded_change") {
+				setLinkedWorktreePath(undefined);
+				openCenterFile(resolved.path, { ...options, source: { kind: "workspace", recordedChange: true } });
+				return;
+			}
 			if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && resolved?.kind === "linked_worktree") {
 				setLinkedWorktreePath(reference);
 				prepareFilesInspector();

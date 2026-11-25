@@ -4,6 +4,22 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Artifact links and Markdown headings
+
+- Implemented in `2721c5db20`. Artifact Markdown retains 14px body text with a
+  clearer 20/18/16px heading hierarchy. Scope stays on thin artifact documents.
+- Remote links absent from the sidebar are verified with their owning daemon's
+  session API, including project/ID checks. Task-agent artifacts open that
+  child's artifact library directly; they no longer rely on the lead's artifact
+  inspector. Deep links preserve owner/path, including archived output, while
+  ordinary session artifact behavior stays unchanged. Terminated task-agent
+  surfaces remain read-only.
+- Merge seams: `use-session-link-navigation.ts`, optional parent identity in
+  `session-links.ts`, thin artifact route/search props and the artifact CSS.
+  No browser capability, new IPC, local execution or daemon route was added.
+- 192 affected thin/link tests and frontend typecheck passed. Wider goal checks
+  and native review are tracked in INSPECTION-AND-CONTROL.md and VALIDATION.md.
+
 ## Native Claude cost before prompt completion
 
 - Implemented in `235e869f36`, with client freshness/quiet-turn follow-up

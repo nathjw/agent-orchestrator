@@ -986,7 +986,6 @@ func (q *Queries) IncrementUsageMessageSummary(ctx context.Context, arg Incremen
 }
 
 const insertConversation = `-- name: InsertConversation :exec
-
 INSERT INTO conversations (
     id, scope, project_id, session_id, current_session_id, latest_sequence,
     active_branch_id, created_at, updated_at
@@ -1005,12 +1004,6 @@ type InsertConversationParams struct {
 	UpdatedAt        time.Time
 }
 
-// Chat conversation storage.
-//
-// Ordering has a single writer: NextConversationSequence bumps and returns
-// latest_sequence, and callers use that value for the row they are about to
-// insert. Both statements run inside one store-level transaction so two
-// concurrent writers cannot mint the same position.
 func (q *Queries) InsertConversation(ctx context.Context, arg InsertConversationParams) error {
 	_, err := q.db.ExecContext(ctx, insertConversation,
 		arg.ID,
@@ -4869,6 +4862,50 @@ func (q *Queries) SelectSessionForActivityProviderItem(ctx context.Context, prov
 	var current_session_id *domain.SessionID
 	err := row.Scan(&current_session_id)
 	return current_session_id, err
+}
+
+const selectSessionRecordedFileChange = `-- name: SelectSessionRecordedFileChange :one
+
+SELECT activity.id, activity.updated_at, activity.detail_json
+FROM conversation_activities AS activity
+JOIN conversation_turns AS turn ON turn.id = activity.turn_id
+WHERE turn.handled_by_session_id = ?1
+  AND activity.kind = 'file_change' AND activity.status = 'completed'
+  AND length(activity.detail_json) <= 4194304
+  -- Structured edit payloads and path_key share Go's JSON string encoding.
+  -- This is only a candidate filter; the service also verifies the exact path.
+  AND instr(CASE
+    WHEN json_type(CASE WHEN json_valid(activity.detail_json) THEN activity.detail_json ELSE '{}' END, '$.files') = 'array'
+    THEN json(json_extract(activity.detail_json, '$.files')) ELSE '[]'
+  END, ?2) > 0
+ORDER BY activity.updated_at DESC, activity.sequence DESC
+LIMIT 1
+`
+
+type SelectSessionRecordedFileChangeParams struct {
+	SessionID domain.SessionID
+	PathKey   string
+}
+
+type SelectSessionRecordedFileChangeRow struct {
+	ID         string
+	UpdatedAt  time.Time
+	DetailJson string
+}
+
+// Chat conversation storage.
+//
+// Ordering has a single writer: NextConversationSequence bumps and returns
+// latest_sequence, and callers use that value for the row they are about to
+// insert. Both statements run inside one store-level transaction so two
+// concurrent writers cannot mint the same position.
+// Only completed, structured edits attributed to this AO session. This is a
+// stored snapshot read, never permission to read the named host file.
+func (q *Queries) SelectSessionRecordedFileChange(ctx context.Context, arg SelectSessionRecordedFileChangeParams) (SelectSessionRecordedFileChangeRow, error) {
+	row := q.db.QueryRowContext(ctx, selectSessionRecordedFileChange, arg.SessionID, arg.PathKey)
+	var i SelectSessionRecordedFileChangeRow
+	err := row.Scan(&i.ID, &i.UpdatedAt, &i.DetailJson)
+	return i, err
 }
 
 const selectSpanningPlanCopiesOnActivePath = `-- name: SelectSpanningPlanCopiesOnActivePath :many

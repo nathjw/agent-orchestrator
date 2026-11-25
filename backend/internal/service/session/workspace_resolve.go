@@ -25,6 +25,8 @@ const (
 	WorkspacePathKindOutside WorkspacePathKind = "outside"
 	// WorkspacePathKindLinked is a file in another registered Git worktree.
 	WorkspacePathKindLinked WorkspacePathKind = "linked_worktree"
+	// WorkspacePathKindRecorded is a retained edit snapshot, not a live host file.
+	WorkspacePathKindRecorded WorkspacePathKind = "recorded_change"
 )
 
 // WorkspacePathResolution is a path reduced to the root that owns it. Path is
@@ -78,6 +80,11 @@ func (s *Service) ResolveWorkspacePath(ctx context.Context, id domain.SessionID,
 	} else if found {
 		// Keep the caller's reference, rather than exposing another host path.
 		return WorkspacePathResolution{SessionID: id, Kind: WorkspacePathKindLinked, Path: trimmed}, nil
+	}
+	if _, found, err := s.recordedWorkspaceChange(ctx, id, trimmed); err != nil {
+		return WorkspacePathResolution{}, err
+	} else if found {
+		return WorkspacePathResolution{SessionID: id, Kind: WorkspacePathKindRecorded, Path: trimmed}, nil
 	}
 	return WorkspacePathResolution{SessionID: id, Kind: WorkspacePathKindOutside}, nil
 }

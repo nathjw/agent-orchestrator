@@ -381,6 +381,16 @@ describe("FileContentPane", () => {
 		expect(screen.queryByRole("button", { name: /edit file/i })).not.toBeInTheDocument();
 		expect(putMock).not.toHaveBeenCalled();
 	});
+	it("shows an outside scratch file's recorded edit with no live host read or editing", async () => {
+		const path = "/data/elsewhere/report.txt";
+		getMock.mockResolvedValue({ data: { sessionId: "sess-1", path, status: "modified", content: "saved edit", contentTruncated: false, size: 10, binary: false, diff: "", editable: true, fileFingerprint: "fixture" } });
+		renderWithQuery(<FileContentPane annotation={noopAnnotation()} path={path} sessionId="sess-1" source={{ kind: "workspace", recordedChange: true }} initialMode="file" split={false} />);
+		expect(await screen.findByText("saved edit")).toBeInTheDocument();
+		expect(screen.getByText(/This shows the agent’s saved edit/)).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /edit file/i })).not.toBeInTheDocument();
+		expect(getMock.mock.calls.every(([url]) => !String(url).endsWith("/revision"))).toBe(true);
+		expect(putMock).not.toHaveBeenCalled();
+	});
 
 	it("renders the diff view for a changed file", async () => {
 		getMock.mockResolvedValue({

@@ -183,12 +183,13 @@ export function FileContentPane({
 	const [draft, setDraft] = useState("");
 	const [saving, setSaving] = useState(false);
 	const [saveError, setSaveError] = useState("");
+	const recordedChange = source.kind === "workspace" && Boolean(source.recordedChange);
 	// Warm syntax highlighting without withholding readable file contents.
 	const sourceHighlightReady = usePierreFileHighlightReady(path);
 	useEffect(() => {
-		if (!path || source.kind !== "workspace" || commitSha) return;
+		if (!path || source.kind !== "workspace" || recordedChange || commitSha) return;
 		return subscribeWorkspaceFileChanges(sessionId, queryClient, hostId);
-	}, [path, source.kind, commitSha, sessionId, queryClient, hostId]);
+	}, [path, source.kind, recordedChange, commitSha, sessionId, queryClient, hostId]);
 	// A background refetch mid-selection would re-render the pane out from under
 	// an active native text selection.
 	const [selectionOrMenuActive, setSelectionOrMenuActive] = useState(false);
@@ -197,14 +198,14 @@ export function FileContentPane({
 	// Ordinary file tabs are confined to session-relative paths. The explicit
 	// linked-worktree review delegates its absolute reference to Git-confined,
 	// read-only daemon endpoints; that flag alone grants no host access.
-	const outsideWorkspace = source.kind === "workspace" && !source.linkedWorktree && isAbsoluteFileReference(path ?? "");
+	const outsideWorkspace = source.kind === "workspace" && !source.linkedWorktree && !recordedChange && isAbsoluteFileReference(path ?? "");
 	const queryResult = useQuery({
 		...sessionSourceFileQueryOptions(sessionId, source, path ?? "", t(source.kind === "artifact" ? "files.error.loadArtifact" : "files.error.loadWorkspaceFile"), scope, commitSha, previousPath, hostId),
 		refetchOnWindowFocus: true,
 		enabled: Boolean(path) && !outsideWorkspace && !selectionOrMenuActive,
 	});
 	const query = { ...queryResult, data: useSelectionSnapshot(selectionPane, queryResult.data, selectionIdentity) };
-	const canReadLiveText = Boolean(path) && !fileMediaKind(path ?? "") && !outsideWorkspace && mode === "file" && !editing && !initialEditing && !selectionOrMenuActive && source.kind === "workspace" && !commitSha && (scope === "combined" || scope === "uncommitted" || scope === "unstaged" || scope === "untracked");
+	const canReadLiveText = Boolean(path) && !fileMediaKind(path ?? "") && !outsideWorkspace && !recordedChange && mode === "file" && !editing && !initialEditing && !selectionOrMenuActive && source.kind === "workspace" && !commitSha && (scope === "combined" || scope === "uncommitted" || scope === "unstaged" || scope === "untracked");
 	const liveTextResult = useQuery({
 		...sessionSourceFileRevisionQueryOptions({ path: path ?? "", scope, sessionId, hostId, side: "after", source }),
 		enabled: canReadLiveText,
@@ -397,7 +398,7 @@ export function FileContentPane({
 	const fileName = path.split("/").pop() || path;
 	const newerLiveText = canReadLiveText && liveText.data?.exists && !liveText.data.binary && !liveText.data.truncated && liveText.dataUpdatedAt >= query.dataUpdatedAt && liveText.data.content !== detail.content;
 	const displayDetail = newerLiveText ? { ...detail, content: liveText.data!.content, size: liveText.data!.size, fileFingerprint: liveText.data!.revision } : detail;
-	const editable = source.kind !== "snapshot" && !newerLiveText && detail.editable && Boolean(detail.fileFingerprint) && !(source.kind === "artifact" && source.readOnly) && !(source.kind === "workspace" && source.linkedWorktree);
+	const editable = source.kind !== "snapshot" && !newerLiveText && !recordedChange && detail.editable && Boolean(detail.fileFingerprint) && !(source.kind === "artifact" && source.readOnly) && !(source.kind === "workspace" && source.linkedWorktree);
 	const effectiveMode =
 		mediaOnly || (detail.status === "unmodified" && mode === "diff") || (mode === "rendered" && !renderedAvailable)
 			? "file"
@@ -481,7 +482,7 @@ export function FileContentPane({
 	const pathSegments = detail.path.split("/");
 	// HTML has no Rich preview here: its rendered view is the session's Browser,
 	// which serves the live workspace file, so not for a commit or deleted file.
-	const browserPage = openInBrowser && source.kind === "workspace" && !commitSha && !detail.deleted && /\.html?$/i.test(detail.path);
+	const browserPage = openInBrowser && source.kind === "workspace" && !recordedChange && !commitSha && !detail.deleted && /\.html?$/i.test(detail.path);
 	// Mode switches and file actions share one row and one gap.
 	const toolbarActions = (
 		<div className="flex shrink-0 items-center gap-0.5">
@@ -618,6 +619,7 @@ export function FileContentPane({
 		return (
 			<div ref={selectionPane} data-selection-toolbar-scope="" className={cn("relative min-w-0", mediaPreview && "flex h-full min-h-0 flex-col")}>
 				{toolbarNode}
+				{recordedChange ? <p className="border-b border-border px-3 py-2 text-xs text-muted-foreground">Recorded change · This shows the agent’s saved edit, not the current file on the host.</p> : null}
 				<EditProvider createEditor={createReviewEditor}>
 				{effectiveMode === "diff" ? (
 					<AoDiffFile annotationRange={annotationRange} annotationReady={annotationReady}
@@ -650,6 +652,7 @@ export function FileContentPane({
 	return (
 		<div ref={selectionPane} data-selection-toolbar-scope="" className={cn("relative min-w-0", mediaPreview && "flex h-full min-h-0 flex-col")}>
 			{toolbarNode}
+			{recordedChange ? <p className="border-b border-border px-3 py-2 text-xs text-muted-foreground">Recorded change · This shows the agent’s saved edit, not the current file on the host.</p> : null}
 			<EditProvider createEditor={createReviewEditor}>
 			{effectiveMode === "rendered" && renderedAvailable ? renderedView : fileView}
 			</EditProvider>

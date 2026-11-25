@@ -82,6 +82,15 @@ available; the existing owner-only file fallback remains when it is not.
 
 ## What still has authority
 
+The standalone recorded-change viewer may display an absolute path outside its
+scratch directory only when a completed structured edit is durably attributed
+to that exact AO session. It returns the saved edit text/patch from SQLite,
+never the current host file. The path is not a grant to read blobs, edit, follow
+symlinks, launch previews or watch external directories. Both sides are bounded
+and snapshot-fenced. Unrelated paths remain rejected; the UI labels the saved
+snapshot explicitly. This additive `ao_local` exception changes no desktop
+filesystem or process authority.
+
 New-project templates are nonsecret renderer preferences, scoped by verified
 host ID inside the isolated Electron profile. The client copies their role
 settings into authenticated remote project API requests; templates do not add a

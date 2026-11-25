@@ -1136,7 +1136,7 @@ type ConversationSearchResponse struct {
 // absolute reference. It is empty when Kind is outside.
 type WorkspacePathResolutionResponse struct {
 	SessionID domain.SessionID             `json:"sessionId"`
-	Kind      sessionsvc.WorkspacePathKind `json:"kind" enum:"workspace,artifact,outside,linked_worktree"`
+	Kind      sessionsvc.WorkspacePathKind `json:"kind" enum:"workspace,artifact,outside,linked_worktree,recorded_change"`
 	Path      string                       `json:"path"`
 }
 

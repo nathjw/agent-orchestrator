@@ -10039,7 +10039,7 @@ export interface components {
         };
         WorkspacePathResolutionResponse: {
             /** @enum {string} */
-            kind: "workspace" | "artifact" | "outside" | "linked_worktree";
+            kind: "workspace" | "artifact" | "outside" | "linked_worktree" | "recorded_change";
             path: string;
             sessionId: string;
         };

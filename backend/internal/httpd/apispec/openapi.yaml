@@ -28219,6 +28219,7 @@ components:
           - artifact
           - outside
           - linked_worktree
+          - recorded_change
           type: string
         path:
           type: string
