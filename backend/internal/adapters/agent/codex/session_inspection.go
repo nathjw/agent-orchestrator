@@ -37,6 +37,9 @@ func (p *Plugin) ReadNativeInspectionContext(ctx context.Context, ref ports.Nati
 	if err != nil {
 		return domain.NativeContextSnapshot{}, err
 	}
+	if timeline.BindingID == "" {
+		return domain.NativeContextSnapshot{Source: "unavailable"}, nil
+	}
 	out := nativeinspection.ContextFromTimeline(timeline, "codex-native-context")
 	out.Warnings = append(out.Warnings, "Codex records instructions, tool additions and rollout items; unrecorded built-in schemas and exact wire-request boundaries may be unavailable.")
 	return out, nil

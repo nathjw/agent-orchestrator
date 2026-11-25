@@ -6,7 +6,19 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
+
+func TestCodexMissingRolloutAllowsRecordedConversationFallback(t *testing.T) {
+	p := &Plugin{}
+	out, err := p.ReadNativeInspectionContext(t.Context(), ports.NativeInspectionRequest{
+		NativeSessionRef: ports.NativeSessionRef{NativeSessionID: "missing", ConfigDir: t.TempDir()},
+	})
+	if err != nil || out.Source != "unavailable" {
+		t.Fatalf("missing rollout masked AO history: %+v %v", out, err)
+	}
+}
 
 func TestCodexInspectionRetainsInstructionsDefinitionsThinkingAndToolAttribution(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rollout.jsonl")
