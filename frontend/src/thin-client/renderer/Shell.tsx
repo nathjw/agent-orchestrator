@@ -33,6 +33,7 @@ import { HostsForm } from "./HostsForm";
 import { useHosts } from "./useHosts";
 import { ThinSidebar, type ThinPanel } from "./Sidebar";
 import { SessionInsights } from "./SessionInsights";
+import { useSessionInsightsStore } from "../../renderer/stores/session-insights-store";
 import { AgentStopDialog } from "./AgentStopDialog";
 import { SidebarProvider } from "../../renderer/components/ui/sidebar";
 import { TitlebarNav } from "../../renderer/components/TitlebarNav";
@@ -59,6 +60,7 @@ export function ThinShell() {
 	const route = useParams({ strict: false }) as { hostId?: string; projectId?: string; sessionId?: string };
 	const artifactRoute=useRouterState({select:state=>state.location.pathname.endsWith("/artifacts")});
 	const searchHost = useRouterState({ select: (state) => (state.location.search as { host?: string }).host });
+	const inspectionLocation = useRouterState({ select: (state) => state.location.href });
 	const [panel, setPanel] = useState<ThinPanel | null>(null);
 	const [selectedHost, setSelectedHost] = useState("");
 	const settings = useUiStore((state) => state.settingsModal);
@@ -90,13 +92,15 @@ export function ThinShell() {
 		cloud: disabledCloud,
 	});
 	const afterDefaultsSaved = (action: () => void) => {
+		useSessionInsightsStore.getState().close();
+		const proceed = action;
 		if ((panel === "defaults" || panel === "sessionDefaults") && (defaultsSave.dirty || defaultsSave.requestPending) && !defaultsSave.unsaveable) {
-			pendingDefaultsNavigation.current = action;
+			pendingDefaultsNavigation.current = proceed;
 			if (!defaultsSave.requestPending)
 				(document.getElementById("project-settings-form") as HTMLFormElement | null)?.requestSubmit();
 		} else {
 			pendingDefaultsNavigation.current = undefined;
-			action();
+			proceed();
 		}
 	};
 	useEffect(() => {
@@ -331,7 +335,7 @@ export function ThinShell() {
 					}
 				/>
 				<main className="relative flex min-h-0 min-w-0 flex-1 flex-col" style={{ "--ao-chat-max-width": chatWidth.maxWidth } as import("react").CSSProperties}>
- <SessionInsights />
+ <SessionInsights navigationKey={`${inspectionLocation}|${visiblePanel ?? ""}|${settings?.scope ?? ""}|${settings?.scope === "global" ? settings.section ?? "" : ""}`} />
 					{message && (
 						<div role="alert" className="flex items-center justify-between border-b border-destructive/40 bg-destructive/10 p-3 text-sm">
 							<span>{message}</span>

@@ -37,6 +37,8 @@ distinct from the full upstream desktop.
   overrides and CLI discovery/spawning.
 - [Claude Chat session cost](SESSION-COST.md): existing status-line pricing,
   host-owned estimates, subscription separation and coverage warnings.
+- [Consistent context and timeline](CONTEXT-TIMELINE.md): native requests, raw/parsed
+  inspection, thinking, semantic types and exact provider coverage.
 - [Remote inspection and controls](INSPECTION-AND-CONTROL.md): current goal for
   context/timeline views, board usage, stop controls, browsing and related fixes.
 - [Live cost and worktree review](LIVE-COST-AND-WORKTREE-REVIEW.md): in-flight

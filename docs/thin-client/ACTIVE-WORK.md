@@ -3,11 +3,11 @@
 Owner goal 2026-11-26. Plan: [CONTEXT-TIMELINE.md](CONTEXT-TIMELINE.md).
 
 - [x] Inspect the owner's ASB task and reproduce provider parsing differences.
-- [ ] Fix router/panel navigation and expose Context/Timeline menu icons.
-- [ ] Preserve raw JSON and plaintext thinking, with consistent semantic types.
-- [ ] Improve Claude, OpenCode 2, dsh and Codex native context/timeline readers.
-- [ ] Include available system/tool context and model request/response hierarchy.
-- [ ] Improve raw/parsed controls, formatting, item icons and coverage labels.
+- [x] Fix router/panel navigation and expose Context/Timeline menu icons.
+- [x] Preserve raw JSON and plaintext thinking, with consistent semantic types.
+- [x] Improve Claude, OpenCode 2, dsh and Codex native context/timeline readers.
+- [x] Include available system/tool context and model request/response hierarchy.
+- [x] Improve raw/parsed controls, formatting, item icons and coverage labels.
 - [ ] Complete tests, native/ASB review, documentation, builds, safe rollout/pushes.
 
 ---
@@ -40,7 +40,8 @@ artifacts and pairings preserved. Scratch agents/daemon/browser and owned lab
 are stopped/removed. Details and exact provider/platform coverage: VALIDATION.md,
 DAEMON.md and INSPECTION-AND-CONTROL.md.
 
-The owner's context clarification adds explicit System prompts and Tool
+Historical coverage note (superseded by the 2026-11-26 goal above): the owner's
+context clarification adds explicit System prompts and Tool
 definitions filters. Claude exposes its latest saved model request; OpenCode 2
 and dsh currently expose partial native histories. Hidden payloads, omitted
 thinking/attachments and lack of historical per-model-call selection remain

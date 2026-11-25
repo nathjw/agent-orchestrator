@@ -43,3 +43,74 @@ thinking, call/result correlation, bounds, identities and navigation; run affect
 suites/typecheck plus isolated native Electron review. Build/audit the desktop,
 build/deploy the required daemon after backup/idle checks, and record implementing
 commits and precise coverage in the ledger. Preserve the owner's example sessions.
+
+## Implementation and merge seams
+
+Daemon implementation: `0872b4ff1b`. The shared `nativeinspection` helpers keep
+semantic type, native role, recorded JSON and source provenance separate. Preserve
+`Raw`/`RawSource` in the generated API and avoid flattening mixed tool-result/user
+messages back into one user request. The owner's instruction explicitly includes
+recorded thinking in both views; it supersedes the omission in the earlier
+inspection goal. Encrypted reasoning remains opaque recorded data.
+
+| Harness | Context source | Timeline coverage |
+| --- | --- | --- |
+| Claude Code | Latest saved request, resolved system/tool references, messages and request settings | Recorded requests/model calls, system/tool catalogs, assistant text, thinking, exact call/result and child-agent links |
+| OpenCode 2 | Latest captured primary provider body on fresh launches; native history fallback for older runs | Native generations/thinking/tools/results plus captured primary and auxiliary request bodies, system instructions and tool definitions |
+| dsh | Native `Session.create(...).deriveMessages()` projection, request header and current context | Request/step loops with system prompt and tool catalog in force, injected instructions/runtime context, thinking and call/result pairs |
+| Codex | Verified rollout instructions, tool additions and native items | Turn boundaries, system/developer/runtime context, custom/function calls/results and recorded reasoning; exact wire calls and unrecorded built-in schemas unavailable |
+
+OpenCode's supported `context.session.hook("http.request", ...)` observes a cloned
+Fetch Request body. It never consumes or mutates the outgoing Request or response
+stream. The observer records no headers, URL, environment or account settings.
+Known top-level credential fields in a JSON body are removed. Files stay under
+`AO_DATA_DIR/agent-runtime/opencode-v2/inspection`, with directory mode 0700 and
+atomic mode-0600 writes, serialized per native session. Limits: 2 MiB/body,
+64 recent requests and 8 MiB/journal. Invalid/oversized/non-JSON observations fail
+open for model execution; they cannot manufacture missing request history.
+Resume/reopen a provider to load the updated observer. Existing sessions and raw
+native histories are never rewritten. Exact AO owner/native ID checks guard
+journal reads; new hooks stay optional for older SDKs.
+
+Dsh inspection uses its pure persistence projection, not profile initialization,
+network calls or an agent resume. `request/header.reason` is a string while turn
+completion reasons are objects; retain the raw union or the whole header silently
+disappears. Codex verifies the native session header and working directory before
+reading rollout content. Claude reference/hash and OpenCode export identity
+checks remain authoritative. Never join children or request bodies by an unrelated
+session's timestamp or a provider-ID suffix.
+
+The service prefers rich native history for the current verified branch, retaining
+other branches, queued requests and AO turns not yet present in native persistence.
+Raw/parsed records share bounded response budgets (4 MiB, 2,000 items; individual
+large fields are explicitly truncated/omitted without emitting invalid JSON).
+Provider token categories remain measured facts. Every harness also gets a
+consistent recorded-text breakdown in UTF-8 bytes, never an estimated token chart.
+
+The thin-only content component owns icons, semantic labels, paragraph spacing,
+input-before-result formatting and the view toggle. Context starts with JSON;
+Timeline starts with parsed text. Sidebar navigation explicitly dismisses the
+inspector, including same-session clicks and settings panels without a URL change;
+router location changes also dismiss it. Keep these seams in `ThinShell`,
+`SessionInsights`, the shared session menu's thin guard and task-agent menus.
+
+## Validation and retained evidence
+
+Read-only parser executables ran **inside ASB** against the owner's `default-69`
+examples, so private native recordings were not copied off the sandbox. Claude,
+OpenCode 2, dsh and Codex identity/classification checks passed. Dsh exposes 27
+native tool definitions and three model steps in this example. A separate fresh
+OpenCode/local-DeepSeek request in an empty scratch daemon captured four primary/
+title requests and 11 tool definitions; owner binding, private file mode and
+absence of transport headers/URLs were verified. Production sessions were not
+prompted, restarted or changed by these checks.
+
+Affected full Go suites, race-enabled reader/service suites, pinned new-code lint,
+generated contract checks, frontend typecheck and all 147 thin tests pass. The
+isolated Electron fixture verifies the actual native sandbox, raw/parsed defaults,
+system/schema/thinking records, tool order, nested child spans, zoom, navigation
+and menu icons without submitting any prompt. Its menu action test waits for
+Radix's closing menu to unmount before clicking the next navigation item.
+
+Final packaging/rollout identities and test evidence are recorded in VALIDATION.md
+and DAEMON.md. No Windows/macOS native execution is claimed for this goal.

@@ -36,25 +36,48 @@ it("separates measured allocation from searchable request text and never sends w
 				complete: true,
 				observedAt: "2026-11-25T00:00:00Z",
 				sources: [
-					{ id: "sys", title: "System", kind: "system", text: "Native rules", bytes: 12, truncated: false },
+					{
+						id: "sys",
+						title: "System",
+						kind: "system_prompt",
+						raw: "Native rules",
+						rawSource: "native",
+						text: "Native rules",
+						bytes: 12,
+						truncated: false,
+					},
 					{
 						id: "tool",
 						title: "Read",
-						kind: "tool",
+						kind: "tool_definition",
+						raw: { name: "Read", input_schema: { type: "object" } },
+						rawSource: "native",
 						text: '{"name":"Read","description":"Read a file","input_schema":{"type":"object"}}',
 						bytes: 80,
 						truncated: false,
 					},
-					{ id: "user", title: "User", kind: "message", text: "Review change", bytes: 13, truncated: false },
+					{
+						id: "user",
+						title: "User",
+						kind: "user_request",
+						role: "user",
+						raw: { role: "user", content: "Review change" },
+						rawSource: "native",
+						text: "Review change",
+						bytes: 13,
+						truncated: false,
+					},
 				],
 			},
 		},
 	});
 	open("context");
+	expect(await screen.findByRole("button", { name: "Raw JSON" })).toHaveAttribute("aria-pressed", "true");
+	fireEvent.click(screen.getByRole("button", { name: "Parsed text" }));
 	expect(await screen.findByText("Native rules")).toBeVisible();
 	fireEvent.click(screen.getByRole("button", { name: "Tool definitions (1)" }));
-	expect(await screen.findByText(/"input_schema"/)).toBeVisible();
-	fireEvent.click(screen.getByRole("button", { name: "System prompts (1)" }));
+	expect(await screen.findByRole("heading", { name: "Input schema" })).toBeVisible();
+	fireEvent.click(screen.getByRole("button", { name: "System & context (1)" }));
 	expect(await screen.findByText("Native rules")).toBeVisible();
 	fireEvent.click(screen.getByRole("button", { name: "All (3)" }));
 	fireEvent.change(screen.getByRole("textbox", { name: "Search context text" }), { target: { value: "Review change" } });
@@ -84,5 +107,20 @@ it("starts compact, expands requests and shows tool details", async () => {
 	expect(screen.queryByRole("button", { name: /^git status$/ })).not.toBeInTheDocument();
 	fireEvent.click(screen.getByRole("button", { name: "Expand Review code" }));
 	fireEvent.click(await screen.findByRole("button", { name: /^git status$/ }));
-	expect(await screen.findByText(/"output": "clean"/)).toBeVisible();
+	expect(await screen.findByText("clean", { exact: true })).toBeVisible();
+});
+it("closes inspection when router or sidebar-panel location changes without a hashchange", async () => {
+	get.mockResolvedValue({ data: { sessionId: "child", items: [], usage: [], warnings: [], hasMore: false, oldestSequence: 0 } });
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	useSessionInsightsStore.getState().open({ hostId: "asb", sessionId: "child", view: "timeline" });
+	const element = (navigationKey: string) => (
+		<QueryClientProvider client={client}>
+			<SessionInsights navigationKey={navigationKey} />
+		</QueryClientProvider>
+	);
+	const view = render(element("session|"));
+	expect(screen.getByRole("region", { name: "Session inspection" })).toBeVisible();
+	view.rerender(element("session|appearance"));
+	await waitFor(() => expect(useSessionInsightsStore.getState().target).toBeUndefined());
+	expect(screen.queryByRole("region", { name: "Session inspection" })).not.toBeInTheDocument();
 });

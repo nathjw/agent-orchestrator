@@ -1,5 +1,7 @@
 import {
 	Archive,
+	Brain,
+	Clock3,
 	GitFork,
 	Loader2,
 	Lock,
@@ -306,7 +308,7 @@ export function useTaskAgents(
 				title: interfaceUi.switchAction.reason,
 				onSelect: interfaceUi.switchAction.run,
 			});
- if (hostId) entries.push({kind:"item",id:"timeline",label:"Session timeline",onSelect:()=>useSessionInsightsStore.getState().open({hostId,sessionId:agent.id,title:agent.displayName||agent.id,view:"timeline"})});
+ if (hostId) for (const view of ["context", "timeline"] as const) entries.push({kind:"item",id:view,label:`Session ${view}`,icon:view === "context" ? <Brain aria-hidden="true" /> : <Clock3 aria-hidden="true" />,onSelect:()=>useSessionInsightsStore.getState().open({hostId,sessionId:agent.id,title:agent.displayName||agent.id,view})});
 		if (stopped && !frozen)
 			entries.push({
 				kind: "item",

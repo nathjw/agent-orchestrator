@@ -17,6 +17,8 @@ import {
 	type UsagePoint,
 } from "./inspection-model";
 
+import { InspectionContent, InspectionIcon, contextGroups, inspectionType, requestSourceLabel } from "./inspection-content";
+
 const count = (n: number) => n.toLocaleString();
 const stamp = (value?: string) => (value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : "Time unavailable");
 const allocationLabels: Record<string, string> = {
@@ -29,10 +31,15 @@ const allocationLabels: Record<string, string> = {
 };
 
 // Kept inside Shell's main area: neither the sidebar nor another host is covered.
-export function SessionInsights() {
+export function SessionInsights({ navigationKey }: { navigationKey?: string }) {
 	const target = useSessionInsightsStore((s) => s.target);
 	const close = useSessionInsightsStore((s) => s.close);
 	const header = useRef<HTMLButtonElement>(null);
+	const previousLocation = useRef(navigationKey);
+	useEffect(() => {
+		if (previousLocation.current !== navigationKey) close();
+		previousLocation.current = navigationKey;
+	}, [navigationKey, close]);
 	useEffect(() => {
 		if (!target) return;
 		const trigger = document.activeElement;
@@ -105,13 +112,9 @@ function ContextInspector({ hostId, sessionId }: { hostId: string; sessionId: st
 	const data = query.data;
 	const allSources = data?.text.sources ?? [];
 	const sourceGroup = (source: (typeof allSources)[number]) =>
-		source.kind === "system"
-			? "system"
-			: source.kind === "tool" && data?.text.source === "claude-native-request"
-				? "tools"
-				: source.kind === "message"
-					? "messages"
-					: "other";
+		source.kind === "tool" && data?.text.source === "claude-native-request"
+			? "definitions"
+			: inspectionType(source.kind, source.role).group;
 	const sources = allSources.filter(
 		(source) =>
 			(kind === "all" || sourceGroup(source) === kind) &&
@@ -145,7 +148,7 @@ function ContextInspector({ hostId, sessionId }: { hostId: string; sessionId: st
 					<div className="grid min-h-0 flex-1 grid-cols-[minmax(200px,30%)_minmax(0,1fr)]">
 						<aside className="flex min-h-0 flex-col border-r border-border p-3">
 							<div className="mb-2 flex items-center justify-between text-xs font-medium">
-								<span>Recorded text</span>
+								<span>Context records</span>
 								<span className="text-muted-foreground">{sources.length} sections</span>
 							</div>
 							<Input
@@ -155,13 +158,7 @@ function ContextInspector({ hostId, sessionId }: { hostId: string; sessionId: st
 								onChange={(e) => setSearch(e.target.value)}
 							/>
 							<nav aria-label="Context sources" className="mt-2 flex flex-wrap gap-1">
-								{[
-									["all", "All"],
-									["system", "System prompts"],
-									["tools", "Tool definitions"],
-									["messages", "Messages"],
-									["other", "Other context"],
-								].map(([value, label]) => {
+								{contextGroups.map(([value, label]) => {
 									const total = value === "all" ? allSources.length : allSources.filter((item) => sourceGroup(item) === value).length;
 									return total ? (
 										<button
@@ -185,9 +182,12 @@ function ContextInspector({ hostId, sessionId }: { hostId: string; sessionId: st
 										aria-pressed={source?.id === item.id}
 										className={`mb-1 w-full rounded-md px-3 py-2 text-left text-xs hover:bg-muted/50 ${source?.id === item.id ? "bg-muted" : ""}`}
 									>
-										<span className="block truncate font-medium">{item.title}</span>
+										<span className="flex items-center gap-2 font-medium">
+											<InspectionIcon kind={item.kind} role={item.role} />
+											<span className="truncate">{item.title}</span>
+										</span>
 										<span className="text-muted-foreground">
-											{item.kind} · {count(item.bytes)} bytes{item.truncated ? " · truncated" : ""}
+											{inspectionType(item.kind, item.role).label} · {count(item.bytes)} bytes{item.truncated ? " · truncated" : ""}
 										</span>
 									</button>
 								))}
@@ -198,10 +198,10 @@ function ContextInspector({ hostId, sessionId }: { hostId: string; sessionId: st
 								<>
 									<h2 className="mb-1 text-sm font-medium">{source.title}</h2>
 									<p className="mb-4 text-xs text-muted-foreground">
-										{data.text.source === "claude-native-request" ? "Latest recorded model request" : "Available recorded text"} ·{" "}
-										{stamp(data.text.observedAt)} · {data.text.complete ? "References resolved" : "Partial coverage"}
+										{requestSourceLabel(data.text.source)} · {stamp(data.text.observedAt)} ·{" "}
+										{data.text.complete ? "References resolved" : "Partial coverage"}
 									</p>
-									<pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed">{source.text}</pre>
+									<InspectionContent kind={source.kind} text={source.text} raw={source.raw} rawSource={source.rawSource} defaultRaw />
 								</>
 							) : (
 								<p className="text-sm text-muted-foreground">
@@ -257,10 +257,21 @@ function Allocation({ data }: { data: ContextView }) {
 					</div>
 				</>
 			) : (
-				<p className="text-xs text-muted-foreground">
-					This harness reports the total without a category breakdown. Text size below is in bytes, not estimated tokens.
-				</p>
+				<>
+					<div className="mb-2 h-3 overflow-hidden rounded-full bg-muted" aria-label="Reported context usage">
+						<div
+							className="h-full bg-blue-400"
+							style={{
+								width: `${data.usage?.contextWindow ? Math.min(100, (data.usage.contextUsed / data.usage.contextWindow) * 100) : 0}%`,
+							}}
+						/>
+					</div>
+					<p className="text-xs text-muted-foreground">
+						This harness reports the total without token categories. The breakdown below uses recorded text bytes.
+					</p>
+				</>
 			)}
+			<RecordedTextAllocation sources={data.text.sources} initiallyOpen={!categories.length} />
 			<div className="mt-3 flex flex-wrap gap-x-5 gap-y-2">
 				{Object.entries(allocation)
 					.filter(([key, value]) => key !== "categories" && key !== "gridRows" && Array.isArray(value))
@@ -292,6 +303,39 @@ function Allocation({ data }: { data: ContextView }) {
 					))}
 			</div>
 		</>
+	);
+}
+function RecordedTextAllocation({ sources, initiallyOpen = false }: { sources: ContextView["text"]["sources"]; initiallyOpen?: boolean }) {
+	const [open, setOpen] = useState(initiallyOpen);
+	const groups = new Map<string, { kind: string; bytes: number; records: number }>();
+	for (const source of sources) {
+		const type = inspectionType(source.kind, source.role);
+		const old = groups.get(type.label) ?? { kind: source.kind, bytes: 0, records: 0 };
+		old.bytes += new TextEncoder().encode(source.text).length;
+		old.records++;
+		groups.set(type.label, old);
+	}
+	const total = [...groups.values()].reduce((n, g) => n + g.bytes, 0);
+	return (
+		<details className="mt-3 text-xs" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+			<summary className="cursor-pointer text-muted-foreground">Recorded text by type · {count(total)} UTF-8 bytes</summary>
+			<p className="my-2 text-[11px] text-muted-foreground">
+				Size of the text records below, not token allocation. Missing native records are not counted.
+			</p>
+			<div className="grid grid-cols-2 gap-x-6 gap-y-2">
+				{[...groups]
+					.sort((a, b) => b[1].bytes - a[1].bytes)
+					.map(([label, g]) => (
+						<div key={label} className="flex items-center gap-2">
+							<InspectionIcon kind={g.kind} />
+							<span className="flex-1">
+								{label} ({g.records})
+							</span>
+							<span className="tabular-nums text-muted-foreground">{count(g.bytes)} B</span>
+						</div>
+					))}
+			</div>
+		</details>
 	);
 }
 function TimelineInspector({ hostId, sessionId }: { hostId: string; sessionId: string }) {
@@ -349,7 +393,7 @@ function TimelineInspector({ hostId, sessionId }: { hostId: string; sessionId: s
 		item?.text ||
 		(item?.kind === "request"
 			? items
-					.filter((child) => child.parentId === item.id && child.kind === "user")
+					.filter((child) => child.parentId === item.id && ["user", "user_request"].includes(child.kind))
 					.map((child) => child.text)
 					.filter(Boolean)
 					.join("\n\n")
@@ -377,7 +421,11 @@ function TimelineInspector({ hostId, sessionId }: { hostId: string; sessionId: s
 						setScrollTop(0);
 					}}
 				/>
-				<Button variant="quiet" size="sm" onClick={() => setExpanded(new Set(items.filter((i) => i.kind === "request").map((i) => i.id)))}>
+				<Button
+					variant="quiet"
+					size="sm"
+					onClick={() => setExpanded(new Set(items.filter((i) => ["request", "model_request"].includes(i.kind)).map((i) => i.id)))}
+				>
 					Expand requests
 				</Button>
 				<Button variant="quiet" size="sm" onClick={() => setExpanded(new Set())}>
@@ -465,7 +513,10 @@ function TimelineInspector({ hostId, sessionId }: { hostId: string; sessionId: s
 														onClick={() => setSelected(row.id)}
 														title={row.title}
 													>
-														{row.title || row.kind}
+														<span className="flex items-center gap-2">
+															<InspectionIcon kind={row.kind} role={row.role} />
+															<span className="truncate">{row.title || inspectionType(row.kind).label}</span>
+														</span>
 													</button>
 													{running ? <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-status-working" /> : null}
 												</div>
@@ -476,7 +527,7 @@ function TimelineInspector({ hostId, sessionId }: { hostId: string; sessionId: s
 													className="relative h-full flex-1 overflow-hidden text-left"
 												>
 													<span
-														className={`absolute top-2 h-5 min-w-1 rounded ${row.kind === "request" ? "bg-blue-400/40" : row.kind === "subagent" ? "bg-violet-400/70" : row.status === "failed" ? "bg-destructive/60" : row.kind === "assistant" ? "bg-emerald-400/60" : "bg-muted-foreground/35"} ${running ? "animate-pulse" : ""}`}
+														className={`absolute top-2 h-5 min-w-1 rounded ${["request", "model_request"].includes(row.kind) ? "bg-blue-400/40" : row.kind === "subagent" ? "bg-violet-400/70" : row.status === "failed" ? "bg-destructive/60" : row.kind === "thinking" ? "bg-amber-400/60" : ["assistant", "assistant_response"].includes(row.kind) ? "bg-emerald-400/60" : "bg-muted-foreground/35"} ${running ? "animate-pulse" : ""}`}
 														style={{ left: `${Math.min(start, 99.5)}%`, width: `${Math.min(width, 100 - start)}%` }}
 													/>
 												</button>
@@ -491,7 +542,7 @@ function TimelineInspector({ hostId, sessionId }: { hostId: string; sessionId: s
 							</div>
 							<UsageCharts points={usage} start={range.start} end={range.end} />
 							<div className="flex items-center justify-between gap-3 px-5 py-2 text-xs text-muted-foreground">
-								<span>Blue requests · green replies · purple harness agents · gray tools. Thinking omitted.</span>
+								<span>Blue requests · green responses · amber thinking · purple harness agents · gray tools.</span>
 								{query.hasNextPage ? (
 									<Button variant="quiet" size="sm" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
 										Load older
@@ -504,27 +555,27 @@ function TimelineInspector({ hostId, sessionId }: { hostId: string; sessionId: s
 								<>
 									<h2 className="text-sm font-medium">{item.title}</h2>
 									<p className="mt-2 text-xs text-muted-foreground">
-										{item.kind} · {item.status} ·{" "}
+										{inspectionType(item.kind, item.role).label} · {item.status} ·{" "}
 										{durationLabel((item.endedAt ? Date.parse(item.endedAt) : now) - Date.parse(item.startedAt))}
 									</p>
 									<p className="mt-1 text-xs text-muted-foreground">{stamp(item.startedAt)}</p>
 									{item.truncated ? <p className="mt-2 text-xs text-status-needs-you">Detail is truncated.</p> : null}
-									{selectedText ? (
-										<div className="mt-4">
-											<h3 className="mb-2 text-xs font-medium text-muted-foreground">
-												{["request", "user"].includes(item.kind) ? "Request" : item.kind === "assistant" ? "Response" : "Output"}
-											</h3>
-											<pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed">{selectedText}</pre>
-										</div>
-									) : null}
-									{item.detail ? (
-										<div className="mt-4">
-											<h3 className="mb-2 text-xs font-medium text-muted-foreground">Tool details</h3>
-											<pre className="whitespace-pre-wrap break-words rounded-md bg-muted/30 p-3 font-mono text-xs leading-relaxed">
-												{JSON.stringify(item.detail, null, 2)}
-											</pre>
-										</div>
-									) : null}
+									<InspectionContent
+										kind={item.kind}
+										text={selectedText}
+										raw={item.raw}
+										rawSource={item.rawSource}
+										detail={item.detail}
+										resultText={
+											items.some((child) => child.parentId === item.id && child.kind === "tool_result")
+												? items
+														.filter((child) => child.parentId === item.id && child.kind === "tool_result")
+														.map((child) => child.text)
+														.filter(Boolean)
+														.join("\n\n")
+												: undefined
+										}
+									/>
 								</>
 							) : (
 								<p className="text-sm text-muted-foreground">Select a request, response or tool to inspect its recorded details.</p>

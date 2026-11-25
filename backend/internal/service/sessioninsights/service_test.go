@@ -57,7 +57,7 @@ func TestContextKeepsRecordedTextSeparateFromMeasuredAllocation(t *testing.T) {
 		t.Fatal("missing session reached live reader")
 	}
 }
-func TestTimelinePagingFiltersThinkingAndRetainsToolDetail(t *testing.T) {
+func TestTimelinePagingIncludesThinkingAndRetainsToolDetail(t *testing.T) {
 	now := time.Now().UTC()
 	cost := 1.25
 	st := &insightStore{record: domain.SessionRecord{ID: "s"}, rows: chatsvc.ConversationRows{Conversation: domain.ConversationRecord{ID: "c"}, OldestSequence: 50, HasMoreBefore: true,
@@ -90,7 +90,7 @@ func (f nativeTimelineReader) NativeContext(context.Context, domain.SessionID) (
 func (f nativeTimelineReader) NativeTimeline(context.Context, domain.SessionID) (domain.NativeTimelineSnapshot, error) {
 	return domain.NativeTimelineSnapshot{BindingID: f.binding, Items: []domain.InspectionTimelineItem{{ID: "native-child:a:request", ParentID: "native:tool", Kind: "request", Title: "Child request", StartedAt: time.Now()}, {ID: "native-child:a:tool", ParentID: "native-child:a:request", Kind: "tool", Title: "Read", StartedAt: time.Now()}}}, nil
 }
-func TestNativeChildJoinsScopedAgentCallWithoutExposingReasoningOrCrossingBindings(t *testing.T) {
+func TestNativeChildJoinsScopedAgentCallWithoutCrossingBindings(t *testing.T) {
 	now := time.Now()
 	st := &insightStore{record: domain.SessionRecord{ID: "s"}, rows: chatsvc.ConversationRows{Conversation: domain.ConversationRecord{ID: "c"}, ActiveBranch: domain.ConversationBranch{ID: "branch", ProviderScopeID: "scope", ProviderConversationID: "native"}, Turns: []domain.ConversationTurn{{ID: "turn", BranchID: "branch", RequestedAt: now}}, Activities: []domain.ConversationActivity{{ID: "agent", TurnID: "turn", ProviderItemID: "acp:10:scope:root4:tool", Kind: domain.ActivityKindReasoning, Summary: "Agent", CreatedAt: now, Detail: []byte(`{"providerToolName":"Agent","input":{"prompt":"Check"}}`)}, {ID: "thinking", TurnID: "turn", Kind: domain.ActivityKindReasoning, Summary: "secret thought", CreatedAt: now}}}}
 	out, err := New(st, nativeTimelineReader{"native"}, nil).Timeline(t.Context(), "s", 0)

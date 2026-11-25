@@ -1,7 +1,7 @@
 import { useCallback, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Archive, Code2, Copy, ExternalLink, GitBranch, GitFork, Pencil, Pin, PinOff, Play, Square } from "@/components/app-icons";
+import { Archive, Brain, Clock3, Code2, Copy, ExternalLink, GitBranch, GitFork, Pencil, Pin, PinOff, Play, Square } from "@/components/app-icons";
 import type { OpenTarget } from "../../shared/editor-handoff";
 import { resumeAgentOnOpen, useCanResumeAgent } from "../hooks/useCanResumeAgent";
 import { conversationQueryKey } from "../hooks/useConversation";
@@ -115,7 +115,9 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 			},
 		);
 	}
- if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && session.hostId && !session.cloud) entries.push({kind:"item", id:"session-timeline",label:"Session timeline",onSelect:()=>useSessionInsightsStore.getState().open({hostId:session.hostId!,sessionId:session.id,title:session.title,view:"timeline"})});
+ if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && session.hostId && !session.cloud) {
+  for (const view of ["context", "timeline"] as const) entries.push({kind:"item", id:`session-${view}`,label:`Session ${view}`,icon:view === "context" ? <Brain aria-hidden="true" /> : <Clock3 aria-hidden="true" />,onSelect:()=>useSessionInsightsStore.getState().open({hostId:session.hostId!,sessionId:session.id,title:session.title,view})});
+ }
 	if (canResume) {
 		entries.push({ kind: "item", id: "session-resume", icon: <Play aria-hidden="true" />, label: t("command.resumeAgent"), onSelect: resume });
 	}

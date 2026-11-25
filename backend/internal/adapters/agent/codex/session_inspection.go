@@ -27,6 +27,7 @@ func (p *Plugin) ReadNativeTimeline(ctx context.Context, ref ports.NativeInspect
 	}
 	out, err := readCodexInspection(ctx, path, ref.NativeSessionID, ref.WorkspacePath)
 	out.BindingID = ref.NativeSessionID
+	out.Warnings = append(out.Warnings, "Codex rollout records include saved instructions and tool additions. Exact wire-request boundaries and unrecorded built-in tool schemas are unavailable.")
 	return out, err
 }
 

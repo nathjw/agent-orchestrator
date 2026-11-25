@@ -223,3 +223,22 @@ sandbox in `RemoteRenderFrame.tsx`. Test hostile inline scripts in the native
 Electron build as well as transport routing and artifact audits.
 
 Engine rationale: [Chromium connection allowlists](https://developer.chrome.com/docs/modern-web-guidance/guides/security/restrict-outbound-connections). Native verification uses an owned UDP STUN sentinel; constructors and local ICE candidates can still exist without network traffic.
+
+## Explicit native request inspection (2026-11-26)
+
+The owner requests recorded thinking and raw context/timeline JSON across Claude,
+OpenCode 2, dsh and Codex. These are privileged session data, read only by the
+owning daemon and served through the existing authenticated remote API. Nothing
+is uploaded, sent to telemetry, written to the desktop filesystem by a new API,
+or used to start/resume an agent. Existing native identity/workspace and scoped
+child-link fences remain in place. Raw is labelled native, native projection,
+provider request body or AO event; missing data is never called a full request.
+
+The passive OpenCode body observer stores bounded private mode-0600 journals
+under the daemon's AO data directory. It excludes headers, endpoint URLs,
+environments and account settings, and removes known top-level credential fields.
+Prompt text/tool results can themselves contain sensitive user data, just as native
+harness recordings already can; retain the same host access boundary and backup
+handling. Per-owner/native identity checks, atomic writes and size/count limits
+are required merge invariants. No new outbound call, IPC authority or listener is
+introduced. See CONTEXT-TIMELINE.md for precise caps, coverage and lifecycle.

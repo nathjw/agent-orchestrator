@@ -59,6 +59,9 @@ func (p *Plugin) ReadNativeTimeline(ctx context.Context, ref ports.NativeInspect
 	if warning != "" {
 		out.Warnings = append(out.Warnings, warning)
 	}
+	if len(captures) == 0 {
+		out.Warnings = append(out.Warnings, "Exact model request bodies were not recorded for this run. Initial system prompts and tool definitions may be unavailable; fresh provider launches capture future requests.")
+	}
 	return addCapturedRequests(out, captures), nil
 }
 

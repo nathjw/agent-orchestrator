@@ -118,14 +118,33 @@ const readBody = async (req) => {
 const inspectionEpoch = Date.now() - 34 * 60 * 1000;
 const inspectionTime = (seconds) => new Date(inspectionEpoch + seconds * 1000).toISOString();
 const inspectionBase = {status:"completed", truncated:false};
+const inspectionSystem="Native system instructions for the workspace.";
+const inspectionTool={name:"Read",description:"Read a file",input_schema:{type:"object",properties:{file_path:{type:"string"}}}};
+const inspectionThinking={type:"thinking",thinking:"Compare input and results."};
+const inspectionCall={type:"tool_use",id:"inspect-call",name:"shell",input:{command:"git status"}};
+const inspectionResult={type:"tool_result",tool_use_id:"inspect-call",content:[{type:"text",text:"working tree clean"}]};
+const inspectionSources=[
+ {id:"system",kind:"system_prompt",role:"system",title:"System prompt",text:inspectionSystem,raw:[{type:"text",text:inspectionSystem}]},
+ {id:"read-tool",kind:"tool_definition",role:"system",title:"Read",text:JSON.stringify(inspectionTool,null,2),raw:inspectionTool},
+ {id:"request",kind:"user_request",role:"user",title:"User request",text:"Retained native message: review the changes.",raw:{role:"user",content:"Retained native message: review the changes."}},
+ {id:"thinking",kind:"thinking",role:"assistant",title:"Thinking",text:inspectionThinking.thinking,raw:inspectionThinking},
+ {id:"call",kind:"tool_call",role:"assistant",title:"git status",text:JSON.stringify(inspectionCall.input,null,2),raw:inspectionCall},
+ {id:"result",kind:"tool_result",role:"tool",title:"Tool result · shell",text:"working tree clean",raw:inspectionResult},
+ {id:"response",kind:"assistant_response",role:"assistant",title:"Assistant response",text:"The review is complete.",raw:{role:"assistant",content:"The review is complete."}},
+].map(s=>({...s,bytes:Buffer.byteLength(s.text),rawSource:"native",truncated:false}));
 const inspectionItems = [
- {...inspectionBase,id:"inspect-request",kind:"request",title:"Review the workspace changes",startedAt:inspectionTime(0),endedAt:inspectionTime(1980)},
- {...inspectionBase,id:"inspect-user",parentId:"inspect-request",kind:"user",title:"Request",text:"Review the workspace changes and cross-check with a native agent.",startedAt:inspectionTime(0),endedAt:inspectionTime(0)},
- {...inspectionBase,id:"inspect-agent",parentId:"inspect-request",kind:"subagent",title:"Independent review",startedAt:inspectionTime(100),endedAt:inspectionTime(700),detail:{prompt:"Check the edge cases"}},
+ {...inspectionBase,id:"inspect-request",kind:"request",title:"Review the workspace changes",raw:{prompt:"Review the workspace changes"},rawSource:"native",startedAt:inspectionTime(0),endedAt:inspectionTime(1980)},
+ {...inspectionBase,id:"inspect-user",parentId:"inspect-request",kind:"user_request",role:"user",title:"User request",text:"Review the workspace changes and cross-check with a native agent.",raw:inspectionSources[2].raw,rawSource:"native",startedAt:inspectionTime(0),endedAt:inspectionTime(0)},
+ {...inspectionBase,id:"inspect-model",parentId:"inspect-request",kind:"model_request",title:"Model request",raw:{model:"fixture-model",system:inspectionSystem,tools:[inspectionTool],messages:[inspectionSources[2].raw]},rawSource:"provider-request-body",startedAt:inspectionTime(50),endedAt:inspectionTime(1980)},
+ {...inspectionBase,id:"inspect-system",parentId:"inspect-model",kind:"system_prompt",role:"system",title:"System prompt",text:inspectionSystem,raw:inspectionSources[0].raw,rawSource:"native",startedAt:inspectionTime(50),endedAt:inspectionTime(50)},
+ {...inspectionBase,id:"inspect-definition",parentId:"inspect-model",kind:"tool_definition",role:"system",title:"Read",text:JSON.stringify(inspectionTool,null,2),raw:inspectionTool,rawSource:"native",startedAt:inspectionTime(50),endedAt:inspectionTime(50)},
+ {...inspectionBase,id:"inspect-thinking",parentId:"inspect-model",kind:"thinking",role:"assistant",title:"Thinking",text:inspectionThinking.thinking,raw:inspectionThinking,rawSource:"native",startedAt:inspectionTime(55),endedAt:inspectionTime(70)},
+ {...inspectionBase,id:"inspect-agent",parentId:"inspect-model",kind:"subagent",title:"Independent review",startedAt:inspectionTime(100),endedAt:inspectionTime(700),detail:{prompt:"Check the edge cases"}},
  {...inspectionBase,id:"inspect-native-request",parentId:"inspect-agent",kind:"request",title:"Check the edge cases",startedAt:inspectionTime(101),endedAt:inspectionTime(690)},
- {...inspectionBase,id:"inspect-native-tool",parentId:"inspect-native-request",kind:"tool",title:"Read the changed files",startedAt:inspectionTime(130),endedAt:inspectionTime(180),detail:{path:"src/main.go"}},
- ...Array.from({length:28},(_,i)=>({...inspectionBase,id:`inspect-tool-${i}`,parentId:"inspect-request",kind:"command",title:i===0?"git status":"Inspect workspace",text:i===0?"working tree clean":"Recorded command output",detail:{command:i===0?"git status":"go test ./..."},startedAt:inspectionTime(710+i*40),endedAt:inspectionTime(730+i*40)})),
- {...inspectionBase,id:"inspect-response",parentId:"inspect-request",kind:"assistant",title:"Response",text:"The review is complete. No regressions found.",startedAt:inspectionTime(1970),endedAt:inspectionTime(1980)},
+ {...inspectionBase,id:"inspect-native-tool",parentId:"inspect-native-request",kind:"tool_call",title:"Read the changed files",startedAt:inspectionTime(130),endedAt:inspectionTime(180),detail:{path:"src/main.go"}},
+ ...Array.from({length:28},(_,i)=>({...inspectionBase,id:`inspect-tool-${i}`,parentId:"inspect-model",kind:"tool_call",role:"assistant",title:i===0?"git status":"Inspect workspace",text:JSON.stringify({command:i===0?"git status":"go test ./..."}),detail:{command:i===0?"git status":"go test ./..."},raw:i===0?inspectionCall:{type:"tool_use",name:"shell",input:{command:"go test ./..."}},rawSource:"native",startedAt:inspectionTime(710+i*40),endedAt:inspectionTime(730+i*40)})),
+ {...inspectionBase,id:"inspect-result",parentId:"inspect-tool-0",kind:"tool_result",role:"tool",title:"Tool result · shell",text:"working tree clean",raw:inspectionResult,rawSource:"native",startedAt:inspectionTime(730),endedAt:inspectionTime(730)},
+ {...inspectionBase,id:"inspect-response",parentId:"inspect-model",kind:"assistant_response",role:"assistant",title:"Assistant response",text:"The review is complete. No regressions found.",raw:{role:"assistant",content:"The review is complete. No regressions found."},rawSource:"native",startedAt:inspectionTime(1970),endedAt:inspectionTime(1980)},
 ];
 const server = createServer(async (req, res) => {
 	const path = new URL(req.url, "http://host").pathname;
@@ -142,7 +161,7 @@ const server = createServer(async (req, res) => {
 	)
 		return send({ hostId: "smoke-asb", token: "aod_smoke-device", credential: "pairing-code" });
 	if (req.headers.authorization !== "Bearer aod_smoke-device") return send({ code: "BAD_PASSWORD" }, 401);
- if (/^\/api\/v1\/sessions\/[^/]+\/context$/.test(path)) return send({sessionId:"smoke-session",live:true,observedAt:inspectionTime(1980),usage:{contextUsed:156000,contextWindow:1000000,inputTokens:1000,outputTokens:200,cachedTokens:0,totalTokens:1200},allocation:{categories:[{name:"Messages",tokens:102000},{name:"System prompt",tokens:32000},{name:"Tools",tokens:22000},{name:"Free space",tokens:844000}],memoryFiles:[{path:"AGENTS.md",tokens:840}],systemTools:[{name:"Read",tokens:240},{name:"Bash",tokens:340}]},text:{source:"claude-native-request",modelId:"claude-opus-5-5",observedAt:inspectionTime(1970),complete:true,sources:[{id:"system",kind:"system",title:"System prompt",text:"Native system instructions for the workspace.",bytes:45,truncated:false},{id:"read-tool",kind:"tool",title:"Read",text:'{"name":"Read","description":"Read a file","input_schema":{"type":"object","properties":{"file_path":{"type":"string"}}}}',bytes:140,truncated:false},{id:"request",kind:"message",title:"User message",text:"Retained native message: review the changes.",bytes:42,truncated:false}],warnings:["Thinking and encoded attachments are omitted."]},warnings:[]});
+ if (/^\/api\/v1\/sessions\/[^/]+\/context$/.test(path)) return send({sessionId:"smoke-session",live:true,observedAt:inspectionTime(1980),usage:{contextUsed:156000,contextWindow:1000000,inputTokens:1000,outputTokens:200,cachedTokens:0,totalTokens:1200},allocation:{categories:[{name:"Messages",tokens:102000},{name:"System prompt",tokens:32000},{name:"Tools",tokens:22000},{name:"Free space",tokens:844000}],memoryFiles:[{path:"AGENTS.md",tokens:840}],systemTools:[{name:"Read",tokens:240},{name:"Bash",tokens:340}]},text:{source:"claude-native-request",modelId:"claude-opus-5-5",observedAt:inspectionTime(1970),complete:true,sources:inspectionSources,warnings:[]},warnings:[]});
  if (/^\/api\/v1\/sessions\/[^/]+\/timeline$/.test(path)) return send({sessionId:"smoke-session",items:inspectionItems,usage:Array.from({length:5},(_,i)=>({at:inspectionTime(200+i*400),turnId:"inspect-request",contextUsed:40000+i*29000,contextWindow:1000000,contextReported:true,cost:.25+i*.45,currency:"USD",sourceEpoch:"claude-sdk:fixture",epochKnown:true})),oldestSequence:1,hasMore:false,warnings:[]});
  if (path === "/api/v1/usage/tasks") return send({tasks:[{sessionId:"smoke-session",agents:4,tokens:1560000,cost:2.05,currency:"USD",incomplete:false,costIncomplete:true}]});
 	if ((path === "/api/v1/sessions" || path === "/api/v1/orchestrators/delegate") && req.method === "POST") {
@@ -648,22 +667,43 @@ try {
   const inspector=page.getByRole("region",{name:"Session inspection"});
   await expect(inspector.getByRole("heading",{name:"Context allocation"})).toBeVisible();
   await expect(inspector.getByText(/156,000 of 1,000,000 tokens/)).toBeVisible();
-  await inspector.getByRole("button",{name:"System prompts (1)",exact:true}).click();
-  await expect(inspector.getByText("Native system instructions for the workspace.",{exact:true})).toBeVisible();
+  await expect(inspector.getByRole("button",{name:"Raw JSON",exact:true})).toHaveAttribute("aria-pressed","true");
+  await inspector.getByRole("button",{name:"System & context (1)",exact:true}).click();
+  await expect(inspector.locator("pre")).toContainText(inspectionSystem);
+  await inspector.getByRole("button",{name:"Parsed text",exact:true}).click();
+  await expect(inspector.getByText(inspectionSystem,{exact:true})).toBeVisible();
   await inspector.getByRole("button",{name:"Tool definitions (1)",exact:true}).click();
-  await expect(inspector.getByText(/"input_schema"/)).toBeVisible();
+  await expect(inspector.getByRole("heading",{name:"Input schema",exact:true})).toBeVisible();
+  await inspector.getByRole("button",{name:"Raw JSON",exact:true}).click();
+  await expect(inspector.locator("pre")).toContainText('"input_schema"');
   await page.screenshot({path:join(evidence,"session-tool-definitions.png")});
-  await inspector.getByRole("button",{name:"All (3)",exact:true}).click();
+  await inspector.getByRole("button",{name:"All (7)",exact:true}).click();
   await inspector.getByRole("textbox",{name:"Search context text"}).fill("Retained native");
-  await expect(inspector.getByText("Retained native message: review the changes.",{exact:true})).toBeVisible();
+  await expect(inspector.locator("pre")).toContainText("Retained native message: review the changes.");
+  await inspector.getByRole("button",{name:"Parsed text",exact:true}).click();
   await page.screenshot({path:join(evidence,"session-context-inspector.png")});
+  await inspector.getByRole("textbox",{name:"Search context text"}).fill("");
+  await inspector.getByRole("button",{name:"Thinking (1)",exact:true}).click();
+  await expect(inspector.getByText(inspectionThinking.thinking,{exact:true})).toBeVisible();
+  await inspector.getByRole("button",{name:"Raw JSON",exact:true}).click();
+  await expect(inspector.locator("pre")).toContainText('"thinking"');
+  await page.screenshot({path:join(evidence,"session-context-thinking.png")});
   await inspector.getByRole("button",{name:"Timeline",exact:true}).click();
-  await expect(inspector.getByRole("button",{name:"Review the workspace changes",exact:true})).toBeVisible();
   await inspector.getByRole("button",{name:"Expand Review the workspace changes",exact:true}).click();
+  await inspector.getByRole("button",{name:"Expand Model request",exact:true}).click();
+  await inspector.getByRole("button",{name:"System prompt",exact:true}).click();
+  await expect(inspector.getByText(inspectionSystem,{exact:true})).toBeVisible();
+  await inspector.getByRole("button",{name:"Thinking",exact:true}).click();
+  await expect(inspector.getByText(inspectionThinking.thinking,{exact:true})).toBeVisible();
+  await inspector.getByRole("button",{name:"Raw JSON",exact:true}).click();
+  await expect(inspector.locator("pre")).toContainText('"thinking"');
+  await inspector.getByRole("button",{name:"Parsed text",exact:true}).click();
   await inspector.getByRole("button",{name:"Expand Independent review",exact:true}).click();
   await inspector.getByRole("button",{name:"Expand Check the edge cases",exact:true}).click();
   await inspector.getByRole("button",{name:"git status",exact:true}).click();
   await expect(inspector.getByText("working tree clean",{exact:true})).toBeVisible();
+  const inputHeading=inspector.getByRole("heading",{name:"Input",exact:true}),resultHeading=inspector.getByRole("heading",{name:"Result",exact:true});
+  assert.ok((await inputHeading.boundingBox()).y<(await resultHeading.boundingBox()).y,"Tool input must precede result");
   await expect(inspector.getByRole("button",{name:"Read the changed files",exact:true})).toBeVisible();
   await expect.poll(()=>inspector.getByTestId("timeline-scroller").evaluate(n=>n.scrollWidth<=n.clientWidth+1)).toBe(true);
   await page.screenshot({path:join(evidence,"session-timeline-inspector.png")});
@@ -672,13 +712,21 @@ try {
   const box=await inspector.boundingBox();assert.ok(box.x>120,"Inspector must remain inside the main area");
   await page.keyboard.press("Escape");await expect(inspector).toHaveCount(0);
   await page.getByRole("button",{name:"Session actions",exact:true}).click();
-  await page.getByRole("menuitem",{name:"Session timeline",exact:true}).click();
-  await expect(page.getByRole("region",{name:"Session inspection"})).toBeVisible();
-  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menuitem",{name:"Session timeline",exact:true}).locator("svg")).toBeVisible();
+  const contextMenu=page.getByRole("menuitem",{name:"Session context",exact:true});await expect(contextMenu.locator("svg")).toBeVisible();await contextMenu.click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(inspector).toBeVisible();const originalURL=page.url();
+  await page.getByRole("button",{name:"Appearance",exact:true}).click();await expect(inspector).toHaveCount(0);assert.equal(page.url(),originalURL);
+  await page.getByRole("complementary").getByRole("button",{name:"Smoke agent",exact:true}).click();
+  await page.getByRole("button",{name:"Inspect context",exact:true}).click();await expect(inspector).toBeVisible();
+  await page.getByRole("complementary").getByRole("button",{name:"Smoke agent",exact:true}).click();await expect(inspector).toHaveCount(0);assert.equal(page.url(),originalURL);
+  await page.getByRole("button",{name:"Inspect context",exact:true}).click();
+  await page.getByRole("button",{name:"Smoke project",exact:true}).click();await expect(inspector).toHaveCount(0);await expect(page).toHaveURL(/project\/smoke-project$/);
   assert.equal(requests.some(([method,path])=>method==="POST"&&path.endsWith("/conversation/messages")),false);
   assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({scope:"context and session timeline",ok:true,osSandbox:sandbox.enabled,nativeChildrenExpanded:true,noPromptSubmitted:true,evidence,errors}));return;
+  console.log(JSON.stringify({scope:"context and session timeline",ok:true,osSandbox:sandbox.enabled,nativeChildrenExpanded:true,rawAndParsed:true,thinking:true,systemAndDefinitions:true,navigation:true,menuIcons:true,noPromptSubmitted:true,evidence,errors}));return;
  }
+
 	if (progressFocus) {
 		assert.deepEqual(errors, []);
 		assert.equal(requests.some(([method, path]) => method === "POST" && path.endsWith("/conversation/messages")), false);
