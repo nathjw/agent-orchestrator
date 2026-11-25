@@ -149,3 +149,18 @@ func (s *Store) GetWorkQueuePause(ctx context.Context, item string) (domain.Work
 	err = json.Unmarshal([]byte(data), &out)
 	return out, err == nil, err
 }
+
+// AdvanceWorkQueueEpoch fences recovery inputs while preserving scheduling intent.
+func (s *Store) AdvanceWorkQueueEpoch(ctx context.Context, project domain.ProjectID, now time.Time) (domain.ProjectWorkQueue, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	row, err := s.qw.AdvanceWorkQueueEpoch(ctx, gen.AdvanceWorkQueueEpochParams{ProjectID: string(project), UpdatedAt: now})
+	return workQueueFromGen(row), err
+}
+
+// ClearWorkQueuePause consumes a snapshot only after restoration has succeeded.
+func (s *Store) ClearWorkQueuePause(ctx context.Context, item string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.qw.ClearWorkQueuePause(ctx, item)
+}

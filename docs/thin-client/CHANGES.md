@@ -4,6 +4,32 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Project work queues
+
+- Storage plan `224a5ea2dc`, transactional persistence `426661a768`, implementation
+  `a38b68ed42`. `WORK-QUEUE.md` records the workflow, API/runtime seams and evidence.
+  Preserve the owner-confirmed Ready-to-merge completion policy, current-head
+  review evidence, sequential lane reservations and the single project startup
+  constraint. Do not replace daemon events with agent pings or UI polling.
+- Frozen per-item lead, task-agent preset and reviewer settings seed ordinary
+  sessions before launch. Keep exact effort/approval intent, per-session reviewer
+  overrides, queue-scoped preset discovery and ordinary spawn idempotency.
+- Stop/cancel uses existing scoped process shutdown and input fences. Preserve
+  captured controllers, request continuations and exact-result forwarding so saved
+  joins receive one correct callback after resumed work. Startup attempts and
+  revisions fence late commands and writes; uncertain provider delivery never
+  authorizes a duplicate lead. Queue state is not a stored session display status.
+- New tables/triggers are additive. Queue changes use the existing CDC envelope
+  with `workQueueChanged:true`; the shared event history remains untouched.
+  The thin renderer adds only remote API/UI surfaces and keeps Artifacts first,
+  Orchestrator second and Work queue third. No desktop execution or Cloud path
+  is restored. Preserve upstream source and its excluded-capability tests.
+- Native testing found a reconnect-time client construction bug; ASB testing
+  found asynchronous orchestrator publication ahead of input readiness. Both
+  have explicit regression tests and follow-up fixes. Restart checkpoints retain
+  desired Running/Stopped intent and adopt known live controllers without treating
+  unknown probes as proof of death. Final fix/rollout references follow below.
+
 ## Scoped agent stop controls
 
 - Implemented in `934b26c148`. Stop one agent or all agents in a task, project

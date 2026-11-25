@@ -17,6 +17,7 @@ import (
 
 // Runtime delegates all process and requested-turn work to existing services.
 type Runtime interface {
+	Capture(context.Context, domain.WorkQueueItem, int64) error
 	Orchestrator(context.Context, domain.ProjectID) (domain.SessionID, error)
 	Startup(context.Context, domain.WorkQueueItem) (domain.CoordinationWork, error)
 	Launch(context.Context, domain.WorkQueueItem) (domain.CoordinationWork, error)
@@ -39,15 +40,25 @@ type runtimeStore interface {
 	CancelWorkQueueRequests(context.Context, string, time.Time) error
 	SaveWorkQueuePause(context.Context, string, int64, domain.WorkQueuePause) error
 	GetWorkQueuePause(context.Context, string) (domain.WorkQueuePause, bool, error)
+	ClearWorkQueuePause(context.Context, string) error
 	ConversationForSession(context.Context, domain.SessionID) (domain.ConversationRecord, error)
 	LatestVisibleUserTurnSettled(context.Context, string, domain.SessionID) (bool, error)
 	ListInterruptedSessions(context.Context, []domain.SessionID) (map[domain.SessionID]bool, error)
 }
 
+type queueSessions interface {
+	SpawnOrchestrator(context.Context, domain.ProjectID, bool, domain.SessionMode, domain.PermissionMode) (domain.Session, error)
+	StopAgents(context.Context, sessionsvc.StopAgentsRequest) (sessionsvc.StopAgentsResult, error)
+	ResumeAgent(context.Context, domain.SessionID) (sessionsvc.ResumeAgentOutcome, error)
+	Get(context.Context, domain.SessionID) (domain.Session, error)
+}
+
+var errRecoveryPending = errors.New("session recovery is still checking controller ownership")
+
 // SessionRuntime reuses the ordinary task, review and deterministic-work APIs.
 type SessionRuntime struct {
 	Reviews      reviewsvc.Manager
-	Sessions     *sessionsvc.Service
+	Sessions     queueSessions
 	Coordination *coordination.Service
 	Store        runtimeStore
 }
@@ -55,6 +66,13 @@ type SessionRuntime struct {
 // Orchestrator resolves the ordinary project orchestrator.
 func (r SessionRuntime) Orchestrator(ctx context.Context, p domain.ProjectID) (domain.SessionID, error) {
 	v, err := r.Sessions.SpawnOrchestrator(ctx, p, false, "", "")
+	if err == nil && v.StatusReadiness == "checking" {
+		return "", errRecoveryPending
+	}
+	if err == nil && v.Activity.State == domain.ActivityExited && v.HibernatedAt == nil && !v.IsTerminated {
+		resumed, resumeErr := r.Sessions.ResumeAgent(ctx, v.ID)
+		return resumed.Session.ID, resumeErr
+	}
 	return v.ID, err
 }
 
@@ -86,8 +104,8 @@ func (r SessionRuntime) Lead(ctx context.Context, item string) (domain.SessionRe
 	return r.Store.GetSessionByClientRequestID(ctx, domain.CoordinationWorkDeliveryID(domain.WorkQueueLeadRequestID(item)))
 }
 
-// Stop captures running controllers before stopping the entire task.
-func (r SessionRuntime) Stop(ctx context.Context, i domain.WorkQueueItem, generation int64) error {
+// Capture saves the controllers owned before a stop or daemon detach.
+func (r SessionRuntime) Capture(ctx context.Context, i domain.WorkQueueItem, generation int64) error {
 	snapshot, found, err := r.Store.GetWorkQueuePause(ctx, i.ID)
 	if err != nil {
 		return err
@@ -123,6 +141,14 @@ func (r SessionRuntime) Stop(ctx context.Context, i domain.WorkQueueItem, genera
 			return err
 		}
 	}
+	return nil
+}
+
+// Stop captures ownership before stopping the ordinary task and reviewer.
+func (r SessionRuntime) Stop(ctx context.Context, i domain.WorkQueueItem, generation int64) error {
+	if err := r.Capture(ctx, i, generation); err != nil {
+		return err
+	}
 	out, err := r.Sessions.StopAgents(ctx, sessionsvc.StopAgentsRequest{Scope: "task", SessionID: i.LeadSessionID})
 	if err != nil {
 		return err
@@ -144,23 +170,8 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 	if !found {
 		snapshot = domain.WorkQueuePause{Agents: []domain.SessionID{i.LeadSessionID}}
 	}
-	resume := map[domain.SessionID]bool{}
-	for _, id := range snapshot.Agents {
-		resume[id] = true
-	}
-	rows, err := r.Store.ListSessions(ctx, i.ProjectID)
-	if err != nil {
+	if _, err = r.Orchestrator(ctx, i.ProjectID); err != nil {
 		return err
-	}
-	for _, rec := range rows {
-		if !resume[rec.ID] || rec.IsTerminated || rec.TaskAgentArchived || rec.TaskAgentLocked {
-			continue
-		}
-		if rec.Activity.State == domain.ActivityExited && rec.HibernatedAt == nil {
-			if _, err = r.Sessions.ResumeAgent(ctx, rec.ID); err != nil {
-				return err
-			}
-		}
 	}
 	requests, err := r.Store.ListWorkQueueOwnedRequests(ctx, i.ID)
 	if err != nil {
@@ -169,6 +180,48 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 	if len(requests) > 1000 {
 		return fmt.Errorf("too many requests to resume safely")
 	}
+	rows, err := r.Store.ListSessions(ctx, i.ProjectID)
+	if err != nil {
+		return err
+	}
+	if !found {
+		for _, w := range requests {
+			if w.Phase != "finished" && w.TargetSessionID != "" {
+				snapshot.Agents = append(snapshot.Agents, w.TargetSessionID)
+			}
+		}
+		for _, rec := range rows {
+			if rec.ID != i.LeadSessionID && rec.TaskParentID != i.LeadSessionID {
+				continue
+			}
+			if rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked || rec.Metadata.ConversationCheckpointUnsettled {
+				snapshot.Agents = append(snapshot.Agents, rec.ID)
+				snapshot.Active = append(snapshot.Active, rec.ID)
+			}
+		}
+	}
+	resume := map[domain.SessionID]bool{}
+	for _, id := range snapshot.Agents {
+		resume[id] = true
+	}
+	for _, rec := range rows {
+		if !resume[rec.ID] || rec.IsTerminated || rec.TaskAgentArchived || rec.TaskAgentLocked {
+			continue
+		}
+		live, err := r.Sessions.Get(ctx, rec.ID)
+		if err != nil {
+			return err
+		}
+		if live.StatusReadiness == "checking" {
+			return errRecoveryPending
+		}
+		if rec.Activity.State == domain.ActivityExited && rec.HibernatedAt == nil {
+			if _, err = r.Sessions.ResumeAgent(ctx, rec.ID); err != nil {
+				return err
+			}
+		}
+	}
+
 	tracked := map[domain.SessionID]bool{}
 	for _, w := range requests {
 		if w.Phase == "running" {
@@ -219,7 +272,7 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 			return err
 		}
 	}
-	return nil
+	return r.Store.ClearWorkQueuePause(ctx, i.ID)
 }
 
 // Ready requires settled task, PR and current-head review evidence.

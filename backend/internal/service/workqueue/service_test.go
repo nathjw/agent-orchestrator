@@ -338,3 +338,43 @@ func TestCancelWaitsForSpawnBeforeItsSeedRowExists(t *testing.T) {
 		t.Fatal("settled cancellation did not finish")
 	}
 }
+
+func (r *fakeRuntime) Capture(context.Context, domain.WorkQueueItem, int64) error { return nil }
+
+func TestRecoveryPreservesIntentAndNativeLeadAcrossDaemonRestart(t *testing.T) {
+	s, _, rt := fixture(t)
+	i := add(t, s, "restart", view(t, s).Lanes[0].ID)
+	start(t, s)
+	sweep(t, s, 3)
+	i = read(t, s, i.ID)
+	if _, err := s.Launch(t.Context(), i.ID, i.Attempt, "orchestrator"); err != nil {
+		t.Fatal(err)
+	}
+	sweep(t, s, 2)
+	before := read(t, s, i.ID)
+	if err := s.PrepareShutdown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !view(t, s).Queue.Running || read(t, s, i.ID).Phase != "paused" {
+		t.Fatal("shutdown changed desired scheduling intent")
+	}
+	if err := s.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	sweep(t, s, 2)
+	after := read(t, s, i.ID)
+	if after.Phase != "running" || after.LeadSessionID != before.LeadSessionID || rt.launches != 1 || rt.resumes != 1 {
+		t.Fatal("restart replaced or duplicated work", after, rt.launches, rt.resumes)
+	}
+	if _, err := s.SetRunning(t.Context(), "p", 1, false); err != nil {
+		t.Fatal(err)
+	}
+	sweep(t, s, 1)
+	if err := s.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	sweep(t, s, 2)
+	if view(t, s).Queue.Running || read(t, s, i.ID).Phase != "paused" {
+		t.Fatal("recovery overrode explicit Stop")
+	}
+}

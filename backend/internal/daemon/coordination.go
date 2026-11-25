@@ -114,7 +114,7 @@ func (d coordinationDelivery) Steer(ctx context.Context, id domain.SessionID, me
 }
 
 func coordinationDeliveryError(err error) error {
-	if errors.Is(err, sessionmanager.ErrComposerBusy) || errors.Is(err, sessionmanager.ErrStartupPending) || errors.Is(err, sessionmanager.ErrOperationInProgress) || errors.Is(err, sessionmanager.ErrAwaitingDecision) {
+	if errors.Is(err, chatsvc.ErrNoController) || errors.Is(err, sessionmanager.ErrComposerBusy) || errors.Is(err, sessionmanager.ErrStartupPending) || errors.Is(err, sessionmanager.ErrOperationInProgress) || errors.Is(err, sessionmanager.ErrAwaitingDecision) {
 		return fmt.Errorf("%w: %w", coordinationsvc.ErrDeliveryDeferred, err)
 	}
 	if errors.Is(err, sessionmanager.ErrDeliveryUnconfirmed) || errors.Is(err, sessionmanager.ErrSemanticAcceptanceUnsupported) ||

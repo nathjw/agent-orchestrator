@@ -546,6 +546,12 @@ func (s *Service) dispatch(ctx context.Context, w domain.CoordinationWork, input
 	if !found || blocked {
 		return s.finish(ctx, w, "cancelled", "", "Target stopped or became read-only before accepting the request")
 	}
+	if target.ProvisionState.IsProvisioning() {
+		return nil
+	}
+	if target.ProvisionState == domain.SessionProvisionFailed {
+		return s.finish(ctx, w, "failed", "", "Target session could not finish starting")
+	}
 	mode := domain.NormalizeSessionMode(target.Mode)
 	recovering := w.Phase == "dispatching"
 	if recovering {

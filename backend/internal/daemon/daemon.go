@@ -890,6 +890,9 @@ func Run(buildVersion string) (retErr error) {
 	workQueueSvc = workqueuesvc.New(workqueuesvc.Deps{Store: store, Defaults: workQueueDefaults(settingsSvc, domain.AgentHarness(cfg.Agent)), Runtime: workqueuesvc.SessionRuntime{Sessions: sessionSvc, Coordination: coordinationSvc, Store: store, Reviews: reviewSvc}})
 	unsubscribeQueue := cdcPipe.Broadcaster.Subscribe(func(cdc.Event) { workQueueSvc.Wake(); coordinationSvc.Wake() })
 	defer unsubscribeQueue()
+	if err := workQueueSvc.Recover(ctx); err != nil {
+		return fmt.Errorf("recover project work queues: %w", err)
+	}
 	workQueueDone := workQueueSvc.Start(ctx)
 	coordinationDone := coordinationSvc.Start(ctx)
 	defer func() {
@@ -1702,6 +1705,13 @@ func Run(buildVersion string) (retErr error) {
 	<-previewDone
 	// Daemon replacement detaches providers. Desktop exit stops processes
 	// while keeping the sessions and worktrees available for resume.
+	<-workQueueDone
+	<-coordinationDone
+	queueShutdownCtx, queueShutdownCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	if err := workQueueSvc.PrepareShutdown(queueShutdownCtx); err != nil {
+		log.Error("work queue recovery checkpoint", "err", err)
+	}
+	queueShutdownCancel()
 	chatStopTimeout := cfg.ShutdownTimeout
 	if srv.StopAgentsRequested() {
 		chatStopTimeout = max(chatStopTimeout, 30*time.Second)

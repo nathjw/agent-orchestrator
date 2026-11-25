@@ -105,3 +105,32 @@ func TestQueuePausedTurnWaitsForItsDurableContinuation(t *testing.T) {
 		t.Fatal("expected original input, continuation, one callback", msg.deliveries)
 	}
 }
+
+func TestQueueStartupWaitsForAsynchronousOrchestratorProvisioning(t *testing.T) {
+	svc, st, msg, _, target := coordinationFixture(t)
+	rec, _, err := st.GetSession(t.Context(), target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.ProvisionState = domain.SessionProvisionProvisioning
+	st.overrides[target] = rec
+	w, err := svc.TrackQueueInput(t.Context(), "queue-start-provisioning", target, "Run the exact launch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = svc.Process(t.Context(), w.ID); err != nil {
+		t.Fatal(err)
+	}
+	saved, _, _ := st.GetCoordinationWork(t.Context(), w.ID)
+	if len(msg.deliveries) != 0 || saved.Phase != "pending" {
+		t.Fatal("provisioning became an unavailable controller error", saved, msg.deliveries)
+	}
+	rec.ProvisionState = domain.SessionProvisionReady
+	st.overrides[target] = rec
+	if err = svc.Process(t.Context(), w.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.deliveries) != 1 {
+		t.Fatal("ready orchestrator was not given its saved startup")
+	}
+}

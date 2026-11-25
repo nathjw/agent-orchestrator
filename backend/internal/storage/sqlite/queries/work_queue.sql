@@ -124,3 +124,9 @@ INSERT INTO work_queue_pauses(item_id,generation,snapshot_json) VALUES (?,?,?) O
 
 -- name: GetWorkQueuePause :one
 SELECT snapshot_json FROM work_queue_pauses WHERE item_id = ? ORDER BY generation DESC LIMIT 1;
+
+-- name: AdvanceWorkQueueEpoch :one
+UPDATE project_work_queues SET generation=generation+1, revision=revision+1, updated_at=? WHERE project_id=? RETURNING *;
+
+-- name: ClearWorkQueuePause :exec
+DELETE FROM work_queue_pauses WHERE item_id=?;

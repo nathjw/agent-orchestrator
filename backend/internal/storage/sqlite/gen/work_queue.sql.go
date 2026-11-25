@@ -13,6 +13,31 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
+const advanceWorkQueueEpoch = `-- name: AdvanceWorkQueueEpoch :one
+UPDATE project_work_queues SET generation=generation+1, revision=revision+1, updated_at=? WHERE project_id=? RETURNING project_id, running, generation, revision, completion_rule, error, created_at, updated_at
+`
+
+type AdvanceWorkQueueEpochParams struct {
+	UpdatedAt time.Time
+	ProjectID string
+}
+
+func (q *Queries) AdvanceWorkQueueEpoch(ctx context.Context, arg AdvanceWorkQueueEpochParams) (ProjectWorkQueue, error) {
+	row := q.db.QueryRowContext(ctx, advanceWorkQueueEpoch, arg.UpdatedAt, arg.ProjectID)
+	var i ProjectWorkQueue
+	err := row.Scan(
+		&i.ProjectID,
+		&i.Running,
+		&i.Generation,
+		&i.Revision,
+		&i.CompletionRule,
+		&i.Error,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const claimNextWorkQueueItem = `-- name: ClaimNextWorkQueueItem :one
 UPDATE work_queue_items SET state='in_progress',phase='starting',attempt=?1,dispatch_id=?2,dispatch_accepted=FALSE,orchestrator_id='',error='',revision=revision+1,started_at=?3,updated_at=?3
 WHERE id=(SELECT i.id FROM work_queue_items i JOIN project_work_queues q ON q.project_id=i.project_id
@@ -64,6 +89,15 @@ func (q *Queries) ClaimNextWorkQueueItem(ctx context.Context, arg ClaimNextWorkQ
 		&i.CompletedAt,
 	)
 	return i, err
+}
+
+const clearWorkQueuePause = `-- name: ClearWorkQueuePause :exec
+DELETE FROM work_queue_pauses WHERE item_id=?
+`
+
+func (q *Queries) ClearWorkQueuePause(ctx context.Context, itemID string) error {
+	_, err := q.db.ExecContext(ctx, clearWorkQueuePause, itemID)
+	return err
 }
 
 const countPendingWorkQueueItems = `-- name: CountPendingWorkQueueItems :one

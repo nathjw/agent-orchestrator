@@ -176,7 +176,7 @@ func (s *Service) Start(ctx context.Context) <-chan struct{} {
 						}
 					}()
 					changed, err := s.Reconcile(ctx, project)
-					if err != nil && ctx.Err() == nil && !errors.Is(err, domain.ErrWorkQueueConflict) {
+					if err != nil && ctx.Err() == nil && !errors.Is(err, domain.ErrWorkQueueConflict) && !errors.Is(err, errRecoveryPending) {
 						_ = s.d.Store.SetWorkQueueError(ctx, project, domain.BoundCoordinationText(err.Error(), 1000), s.d.Now().UTC())
 					}
 					if changed || errors.Is(err, domain.ErrWorkQueueConflict) {
@@ -290,6 +290,15 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 	}
 	if i.Phase == "paused" {
 		if !found {
+			active, err := s.d.Store.ListActiveWorkQueueItems(ctx, i.ProjectID)
+			if err != nil {
+				return false, err
+			}
+			for _, other := range active {
+				if other.ID != i.ID && other.Phase == "starting" {
+					return false, nil
+				}
+			}
 			i.Phase = "starting"
 			i.Attempt = s.d.NewID()
 			i.DispatchID = "queue-start-" + i.Attempt
@@ -298,11 +307,30 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 			return s.save(ctx, i)
 		}
 		if err := s.d.Runtime.Resume(ctx, i, q.Generation); err != nil {
+			if errors.Is(err, errRecoveryPending) {
+				return false, nil
+			}
 			i.Phase = "blocked"
 			i.Error = domain.BoundCoordinationText(err.Error(), 1000)
 			return s.save(ctx, i)
 		}
+		root, found, err := s.d.Runtime.Work(ctx, domain.WorkQueueLeadRequestID(i.ID))
+		if err != nil {
+			return false, err
+		}
 		i.Phase = "running"
+		if found && (root.Phase == "pending" || root.Phase == "dispatching") {
+			active, err := s.d.Store.ListActiveWorkQueueItems(ctx, i.ProjectID)
+			if err != nil {
+				return false, err
+			}
+			for _, other := range active {
+				if other.ID != i.ID && other.Phase == "starting" {
+					return false, nil
+				}
+			}
+			i.Phase = "starting"
+		}
 		i.ResumeGeneration = q.Generation
 		i.Error = ""
 		return s.save(ctx, i)

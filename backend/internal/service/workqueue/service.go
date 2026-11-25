@@ -19,6 +19,7 @@ import (
 
 // Store is the queue's transactional persistence boundary.
 type Store interface {
+	AdvanceWorkQueueEpoch(context.Context, domain.ProjectID, time.Time) (domain.ProjectWorkQueue, error)
 	GetProject(context.Context, string) (domain.ProjectRecord, bool, error)
 	EnsureWorkQueue(context.Context, domain.ProjectID, string, time.Time) error
 	GetWorkQueue(context.Context, domain.ProjectID) (domain.ProjectWorkQueue, bool, error)
@@ -303,6 +304,15 @@ func (s *Service) DeleteLane(ctx context.Context, project domain.ProjectID, id s
 }
 func invalid(err error) error { return apierr.Invalid("INVALID_WORK_QUEUE", err.Error(), nil) }
 func changed(err error) error {
+	if err != nil {
+		message := err.Error()
+		if strings.Contains(message, "UNIQUE constraint failed: work_queue_lanes.project_id, work_queue_lanes.name") {
+			return apierr.Invalid("WORK_QUEUE_LANE_NAME_TAKEN", "A lane with that name already exists.", nil)
+		}
+		if strings.HasPrefix(message, "a project can have at most") || message == "agent settings exceed 64 KiB" {
+			return invalid(err)
+		}
+	}
 	if errors.Is(err, domain.ErrWorkQueueConflict) {
 		return apierr.Conflict("WORK_QUEUE_CHANGED", "The queue changed. Refresh and try again.", nil)
 	}

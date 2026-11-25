@@ -187,3 +187,53 @@ following a resumed child turn. UI tests cover lane ordering, state labels,
 start/stop confirmation, retained links/history, stable prompt retry IDs and
 old-daemon messaging. Full affected suites, lint and native/ASB evaluation results
 will be recorded below before rollout.
+
+
+## Native and ASB evaluation
+
+The first native run found eager remote-client construction during reload;
+client creation now occurs only when a connected query/mutation runs. The actual
+sandboxed Electron check passes queue navigation, lane creation, saved prompt
+creation, model/effort controls, Start/Stop, reload and main-area editor bounds.
+No model input is sent by that fixture. Screenshots are retained locally under
+`/var/tmp/ao-queue-lab-tmp/ao-thin-smoke-evidence-YuOo0h`.
+
+The first ASB run found that the asynchronous orchestrator row preceded its Chat
+controller. Dispatch now waits for durable provisioning and treats unpublished
+controllers as input backpressure. Regression tests cover both boundaries.
+The corrected real OpenCode/local-DeepSeek evaluation passed in 65.2 seconds:
+three saved items across two lanes; at most one orchestrator startup; two leads
+running in parallel; the second item in the first lane remained pending; stale
+revision Stop paused both tasks; Start retained both leads and registered a
+continuation for the interrupted exact request; cancellation confirmed shutdown
+before the next lead started. All three test items were then cancelled and the
+queue stopped. Production stayed on PID `154313` throughout. The separate
+`work-queue-eval` project used `/data/workspace/default` and the default project's
+role settings; metadata verified DeepSeek Max and bypass approvals. Private
+traces/scripts/data stay in `/data/.config/harness/orchestrator/work-queue-eval-20261126`
+and `/tmp/ao-work-queue-eval`, never in Git.
+
+Queue readiness is independently exercised with the actual runtime adapter:
+no PR, building status, missing/wrong/changes-requested reviews, unfinished child
+requests, undelivered callbacks, unresolved native checkpoints, active task
+agents and queued Chat input all prevent advancement. Approved current-head
+review and settled work allow it; a merged task still waits for its active child
+work. This evaluation did not create or publish a real PR.
+
+Shutdown checkpoints advance a queue epoch and save its live controller snapshot
+before Chat detaches, retaining desired intent. On boot, running items are fenced
+while controller recovery finishes, then ordinary session services adopt or
+resume them. Snapshot consumption follows successful restoration. Interrupted
+startup attempts remain explicit/retryable. User Stop survives every restart.
+
+Ordinary complete affected backend suites pass, as do focused private-profile
+queue/security checks, race suites, pinned new-code lint, generated contract
+drift/typecheck and 211 affected UI tests. The complete preserved upstream
+`ao_local` suites still expect capabilities this fork excludes (Cloud/link/mobile
+restore, telemetry, Unreal and local browser automation); their broad private run
+fails for those expectations. They were retained, not skipped or represented as
+passing. Native coverage for this feature is the explicit queue fixture; the
+pre-existing complete smoke's unrelated task-agent interface-switch stall is not
+claimed fixed. Native macOS/Windows runners and hosted private CI are unavailable;
+private repository Actions remains disabled. Final production verification is
+recorded separately below.
