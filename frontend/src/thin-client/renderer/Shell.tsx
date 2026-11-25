@@ -32,6 +32,7 @@ import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import { HostsForm } from "./HostsForm";
 import { useHosts } from "./useHosts";
 import { ThinSidebar, type ThinPanel } from "./Sidebar";
+import { AgentStopDialog } from "./AgentStopDialog";
 import { SidebarProvider } from "../../renderer/components/ui/sidebar";
 import { TitlebarNav } from "../../renderer/components/TitlebarNav";
 import { Plus } from "../../renderer/components/app-icons";
@@ -237,6 +238,7 @@ export function ThinShell() {
 	};
 	const visiblePanel = panel ?? (listed && hosts.length === 0 ? "hosts" : null);
 	return (
+		<><AgentStopDialog />
 		<ShellProvider value={shell}>
 			<SidebarProvider
 				open={sidebarOpen}
@@ -437,5 +439,6 @@ export function ThinShell() {
 				)}
 			</SidebarProvider>
 		</ShellProvider>
+		</>
 	);
 }

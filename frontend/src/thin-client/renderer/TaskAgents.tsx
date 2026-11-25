@@ -5,6 +5,7 @@ import {
 	Lock,
 	Pencil,
 	Play,
+	Square,
 } from "../../renderer/components/app-icons";
 import { SessionPaneTab } from "../../renderer/components/CenterPane";
 import { AgentAvatar } from "../../renderer/components/AgentAvatar";
@@ -49,6 +50,7 @@ import {
 } from "../../renderer/lib/terminal-font-size";
 import { LOCAL_HOST, sessionUiKey } from "../../renderer/lib/hosts";
 import { useResolvedTheme, useUiStore } from "../../renderer/stores/ui-store";
+import { useAgentStopStore } from "../../renderer/stores/agent-stop-store";
 import type { WorkspaceSession } from "../../renderer/types/workspace";
 
 type Agent = components["schemas"]["ControllersSessionView"];
@@ -312,6 +314,8 @@ export function useTaskAgents(
 				disabled: pending,
 				onSelect: () => action("resume"),
 			});
+		if (!frozen && hostId) entries.push({ kind: "item", id: "stop", label: "Stop agent", icon: <Square aria-hidden="true" />, disabled: pending,
+			onSelect: () => useAgentStopStore.getState().request({ scope: "agent", hostId, sessionId: agent.id, label: agent.displayName || agent.id }) });
 		if (agent.taskAgentStopPending)
 			entries.push({
 				kind: "item",

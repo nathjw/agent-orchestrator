@@ -304,7 +304,7 @@ func (s *Service) requireSession(ctx context.Context, id domain.SessionID) (doma
 }
 
 func (s *Service) executionBlocked(ctx context.Context, rec domain.SessionRecord) (bool, error) {
-	if rec.IsTerminated || rec.ExecutionBlocked() {
+	if rec.IsTerminated || rec.ExecutionBlocked() || (rec.Activity.State == domain.ActivityExited && rec.HibernatedAt == nil) {
 		return true, nil
 	}
 	if rec.TaskParentID == "" {

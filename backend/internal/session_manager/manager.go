@@ -3512,6 +3512,10 @@ func (m *Manager) relaunchRestoredSession(ctx context.Context, rec domain.Sessio
 // terminal identity, and provider-native conversation remain available for an
 // exact ResumeAgentWithMode call.
 func (m *Manager) ExitAgent(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
+	return m.exitAgent(ctx, id, false)
+}
+
+func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, allowExited bool) (domain.SessionRecord, error) {
 	if err := m.beginAgentOperation(ctx, id, agentOperationExit); err != nil {
 		if errors.Is(err, errAgentOperationInProgress) {
 			err = ErrAgentExitInProgress
@@ -3535,7 +3539,7 @@ func (m *Manager) ExitAgent(ctx context.Context, id domain.SessionID) (domain.Se
 	if rec.IsTerminated {
 		return domain.SessionRecord{}, fmt.Errorf("exit agent %s: %w", id, ErrTerminated)
 	}
-	if rec.Activity.State == domain.ActivityExited {
+	if rec.Activity.State == domain.ActivityExited && !allowExited {
 		return domain.SessionRecord{}, fmt.Errorf("exit agent %s: %w", id, ErrAgentExited)
 	}
 	if err := m.retainTaskAgentTerminal(ctx, rec); err != nil {
@@ -3544,8 +3548,19 @@ func (m *Manager) ExitAgent(ctx context.Context, id domain.SessionID) (domain.Se
 	if err := m.releaseTerminalRuntime(ctx, rec); err != nil {
 		return domain.SessionRecord{}, fmt.Errorf("exit agent %s: %w", id, err)
 	}
-	if err := m.stopAgentController(ctx, rec); err != nil {
-		return domain.SessionRecord{}, fmt.Errorf("exit agent %s: %w", id, err)
+	// A confirmed exited TUI may no longer have a pane. A sleeping Chat still
+	// owns a persistent provider host and must pass through StopChat.
+	if rec.Activity.State != domain.ActivityExited || domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat || rec.Metadata.RuntimeHandleID != "" {
+		if err := m.stopAgentController(ctx, rec); err != nil {
+			return domain.SessionRecord{}, fmt.Errorf("exit agent %s: %w", id, err)
+		}
+	}
+	if chat, ok := m.chat.(interface {
+		CancelTaskAgentWork(context.Context, domain.SessionID) error
+	}); ok {
+		if err := chat.CancelTaskAgentWork(ctx, id); err != nil {
+			return domain.SessionRecord{}, fmt.Errorf("exit agent %s: cancel queued work: %w", id, err)
+		}
 	}
 	if err := m.recordAgentExited(ctx, rec); err != nil {
 		return domain.SessionRecord{}, fmt.Errorf("exit agent %s: record exit: %w", id, err)

@@ -4,6 +4,21 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## OpenCode question forms
+
+- Implemented in `4f3659c616`. Recognize OpenCode's paired `qN` / `qN_custom`
+  choices, mark only genuine alternate-answer fields and reuse the shared paged
+  form/history UI. Preserve provider field identifiers and metadata. Regression
+  tests cover required Other answers, multiple selection and unrelated fields.
+- The installed OpenCode 2.1.4 can reject forms before contacting AO, including
+  harmless credential-word false positives. ACP-only recovery guidance suggests
+  one neutral-wording retry then a normal reply, without soliciting credentials
+  or bypassing the native filter. No model call is added by AO. Diagnosis and
+  the primary upstream source are in INSPECTION-AND-CONTROL.md.
+- Full affected ACP/OpenCode adapter suites, 36 question UI tests and frontend
+  typecheck passed. Required harness-specific scope is Claude Code, OpenCode and
+  dsh; Claude alone is required for cost. Keep other generic harness behavior.
+
 ## Recorded standalone file changes
 
 - Implemented in `6ee278e222`. Completed session-attributed edits outside the

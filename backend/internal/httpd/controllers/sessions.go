@@ -220,6 +220,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions", c.list)
 	r.Post("/sessions", c.spawn)
 	r.Post("/sessions/cleanup", c.cleanup)
+	r.Post("/sessions/stop-agents", c.stopAgents)
 	r.Get("/sessions/{sessionId}", c.get)
 	r.Get("/sessions/{sessionId}/task-agents", c.taskAgents)
 	r.Patch("/sessions/{sessionId}/task-agent", c.manageTaskAgent)

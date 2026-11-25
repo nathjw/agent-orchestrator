@@ -14651,6 +14651,49 @@ paths:
       summary: Clean up terminated session workspaces
       tags:
       - sessions
+  /api/v1/sessions/stop-agents:
+    post:
+      operationId: stopAgents
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StopAgentsRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StopAgentsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Stop agents while preserving sessions, conversations and workspaces
+      tags:
+      - sessions
   /api/v1/settings:
     get:
       operationId: getSettings
@@ -26592,6 +26635,49 @@ components:
       required:
       - outcome
       - duplicate
+      type: object
+    StopAgentsRequest:
+      properties:
+        projectId:
+          type: string
+        scope:
+          enum:
+          - agent
+          - task
+          - project
+          - host
+          type: string
+        sessionId:
+          type: string
+      required:
+      - scope
+      type: object
+    StopAgentsResponse:
+      properties:
+        agents:
+          items:
+            $ref: '#/components/schemas/StoppedAgent'
+          type: array
+      required:
+      - agents
+      type: object
+    StoppedAgent:
+      properties:
+        error:
+          type: string
+        errorCode:
+          type: string
+        sessionId:
+          type: string
+        state:
+          enum:
+          - stopped
+          - already_stopped
+          - failed
+          type: string
+      required:
+      - sessionId
+      - state
       type: object
     SubmitAgentUILoginCodeRequest:
       properties:

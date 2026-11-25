@@ -47,6 +47,27 @@ private session/store suites and applicable HTTP cases pass. The full upstream
 HTTP suites under `ao_local` still expect excluded Cloud/mobile/telemetry/browser
 capabilities and fail those unrelated expectations; preserve them for upstream.
 
+## Stop controls
+
+The additive `/sessions/stop-agents` operation selects one agent, a task, a
+project or this host. Task/project/host scopes also stop reviewers; caller-first
+ordering and a second membership read include children spawned just before a
+lead stopped. The existing input-operation fence and authenticated provider
+shutdown are reused. Explicitly exited callers remain excluded from automatic
+completion wakeups. Confirmed shutdown also cancels queued Chat prompts.
+
+History, artifacts, native conversation identities and workspaces are retained.
+Resume remains explicit. Partial failures include each affected session and a
+safe error code/message; an unknown process probe never becomes a successful
+stop. The UI keeps failures visible for retry. No new persisted status, migration,
+desktop process execution or arbitrary host endpoint is introduced.
+
+Merge seams: Session Manager's existing ExitAgent, the optional service/controller
+operation, the shared session menu and thin project/host/task-agent menus. The
+confirmation/result dialog lives outside the menus so closing one cannot lose a
+stop result. The original ExitAgent endpoint keeps its already-exited conflict;
+the group operation is retryable and also closes retained idle Chat providers.
+
 ## OpenCode questions
 
 The existing ACP form protocol and durable answer flow support ordinary

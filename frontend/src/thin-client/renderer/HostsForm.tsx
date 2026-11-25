@@ -4,6 +4,9 @@ import type { RemoteHost } from "../../renderer/hooks/useRemoteHosts";
 import { requestRemoteHostsRefresh } from "./useHosts";
 import { Button } from "../../renderer/components/ui/button";
 import { Input } from "../../renderer/components/ui/input";
+import { MoreVertical, Square } from "../../renderer/components/app-icons";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../renderer/components/ui/dropdown-menu";
+import { useAgentStopStore } from "../../renderer/stores/agent-stop-store";
 
 export function HostsForm({ hosts, onSaved }: { hosts: RemoteHost[]; onSaved: () => void }) {
 	const [label, setLabel] = useState("");
@@ -83,6 +86,9 @@ export function HostsForm({ hosts, onSaved }: { hosts: RemoteHost[]; onSaved: ()
 					>
 						Forget
 					</Button>
+					<DropdownMenu><DropdownMenuTrigger asChild><Button variant="quiet" size="icon-sm" aria-label={`Actions for ${host.label}`}><MoreVertical aria-hidden="true" /></Button></DropdownMenuTrigger>
+						<DropdownMenuContent align="end"><DropdownMenuItem disabled={host.status !== "connected"} onSelect={() => useAgentStopStore.getState().request({ scope: "host", hostId: host.hostId, label: host.label })}><Square aria-hidden="true" />Stop all host agents</DropdownMenuItem></DropdownMenuContent>
+					</DropdownMenu>
 				</div>
 			))}
 			<form className="flex flex-col gap-3" onSubmit={(event) => void save(event)}>

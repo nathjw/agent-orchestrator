@@ -12,6 +12,7 @@ import {
 	Search,
 	Server,
 	Settings,
+	Square,
 } from "../../renderer/components/app-icons";
 import { AOMascot } from "../../renderer/components/AOMascot";
 import { NavRowHighlight, NAV_ROW_HIGHLIGHT_HOST_CLASS } from "../../renderer/components/NavRowHighlight";
@@ -46,6 +47,7 @@ import { isLinuxPlatform, isMacPlatform } from "../../renderer/lib/platform";
 import { getSessionRowIndicator } from "../../renderer/lib/session-presentation";
 import { cn } from "../../renderer/lib/utils";
 import { sessionReadKey, useSessionReadStore } from "../../renderer/stores/session-read-store";
+import { useAgentStopStore } from "../../renderer/stores/agent-stop-store";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../../renderer/types/workspace";
 
 export type ThinPanel = "hosts" | "harnesses" | "defaults" | "sessionDefaults" | "archive" | "appearance";
@@ -360,6 +362,7 @@ export function ThinSidebar(props: Props) {
 																	Project settings
 																</DropdownMenuItem>
 																<DropdownMenuItem disabled={item.status !== "connected"} onSelect={() => props.onSessionArchive(workspace.id, item.hostId)}><Archive aria-hidden="true" />Archived sessions</DropdownMenuItem>
+																<DropdownMenuItem disabled={item.status !== "connected"} onSelect={() => useAgentStopStore.getState().request({ scope: "project", hostId: item.hostId, projectId: workspace.id, label: workspace.name })}><Square aria-hidden="true" />Stop all project agents</DropdownMenuItem>
 																<DropdownMenuItem disabled={item.status !== "connected"}
 																	onSelect={() => props.onArchiveProject(workspace.id, item.hostId)}>
 																	<Archive aria-hidden="true" />

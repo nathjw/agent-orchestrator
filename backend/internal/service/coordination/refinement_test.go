@@ -69,6 +69,24 @@ func TestJoinDeclaredBeforeChildrenSurvivesRestartAndSendsOneSynthesisAndFinalRe
 	}
 }
 
+func TestExplicitlyStoppedCallerCancelsUndispatchedWork(t *testing.T) {
+	svc, st, msg, caller, target := coordinationFixture(t)
+	w, err := svc.Join(t.Context(), JoinInput{RequestID: "pending-stop", LeadSessionID: caller, ReportTo: target, NotificationPolicy: "on-completion", Requests: []string{"not-submitted"}, Message: "Summarize later"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, _, _ := st.GetSession(t.Context(), caller)
+	rec.Activity.State = domain.ActivityExited
+	st.overrides[caller] = rec
+	if err := svc.Process(t.Context(), w.ID); err != nil {
+		t.Fatal(err)
+	}
+	w, err = svc.Get(t.Context(), w.ID)
+	if err != nil || w.Outcome != "cancelled" || len(msg.deliveries) != 0 {
+		t.Fatal(w, err, msg.deliveries)
+	}
+}
+
 func TestJoinRejectsStealingMembersAndNestedOrConflictingJoins(t *testing.T) {
 	svc, _, _, parent, lead := coordinationFixture(t)
 	in := JoinInput{RequestID: "join", LeadSessionID: lead, ReportTo: parent, NotificationPolicy: "on-completion", Requests: []string{"child"}, Message: "Summarize"}

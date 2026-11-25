@@ -1,7 +1,7 @@
 import { useCallback, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Archive, Code2, Copy, ExternalLink, GitBranch, GitFork, Pencil, Pin, PinOff, Play } from "@/components/app-icons";
+import { Archive, Code2, Copy, ExternalLink, GitBranch, GitFork, Pencil, Pin, PinOff, Play, Square } from "@/components/app-icons";
 import type { OpenTarget } from "../../shared/editor-handoff";
 import { resumeAgentOnOpen, useCanResumeAgent } from "../hooks/useCanResumeAgent";
 import { conversationQueryKey } from "../hooks/useConversation";
@@ -11,6 +11,9 @@ import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { useUiStore } from "../stores/ui-store";
+import { useAgentStopStore } from "../stores/agent-stop-store";
+import { clientForSessionHost } from "../lib/host-clients";
+import { apiErrorException } from "../lib/api-error-exception";
 import { isOrchestratorSession, primaryPR, type WorkspaceSession } from "../types/workspace";
 import { MenuEntries, type MenuEntry } from "./menu-model";
 import { OpenTargetIcon } from "./OpenTargetIcon";
@@ -113,6 +116,16 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	}
 	if (canResume) {
 		entries.push({ kind: "item", id: "session-resume", icon: <Play aria-hidden="true" />, label: t("command.resumeAgent"), onSelect: resume });
+	}
+	if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && session.hostId && !session.cloud && !session.isTerminated) {
+		if (session.activity?.state === "exited") entries.push({
+			kind: "item", id: "session-resume-remote", icon: <Play aria-hidden="true" />, label: "Resume agent",
+			onSelect: () => { void clientForSessionHost(session.hostId).POST("/api/v1/sessions/{sessionId}/resume-agent", { params: { path: { sessionId: session.id } } }).then(({ error }) => { if (error) throw apiErrorException(error); }).catch((error: unknown) => showGlobalToast("Could not resume agent", error instanceof Error ? error.message : undefined, "error")).finally(() => { void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) }); void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id, session.hostId) }); }); },
+		});
+		entries.push({ kind: "item", id: "session-stop-agent", icon: <Square aria-hidden="true" />, label: "Stop agent",
+			onSelect: () => useAgentStopStore.getState().request({ scope: "agent", hostId: session.hostId!, sessionId: session.id, label: session.title }) });
+		if (session.kind === "worker" && session.workspaceId !== "__standalone__" && !session.taskParentId) entries.push({ kind: "item", id: "session-stop-task", icon: <Square aria-hidden="true" />, label: "Stop all task agents",
+			onSelect: () => useAgentStopStore.getState().request({ scope: "task", hostId: session.hostId!, sessionId: session.id, label: session.title }) });
 	}
 	// Forks at the latest finished turn; terminal sessions have no turn rows,
 	// so this is their way to fork. A session that can't be forked shows the
