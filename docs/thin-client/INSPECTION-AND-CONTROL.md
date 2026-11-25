@@ -1,0 +1,79 @@
+# Remote inspection and agent controls
+
+Owner goal, 2026-11-25. Implement in small commits and keep the shared upstream
+UI/services where possible. This document is the design and merge map; record
+implementing commits and final evidence in the change ledger.
+
+## Fixes and controls
+
+1. Raise artifact Markdown headings modestly while retaining the 14px body.
+2. Resolve task-agent session/artifact links through their owning host and lead,
+   including archived agents. Do not mistake absence from navigation for access
+   denial; verify the target with its daemon before opening it.
+3. Let standalone sessions inspect files they actually changed outside their
+   scratch checkout. Keep reads confined to verified session changes, bounded
+   and read-only; do not turn file resolution into an arbitrary-host-file API.
+4. Add Stop agent and scoped Stop all agents actions in session/task, project
+   and host overflow menus. Use existing lifecycle services, retain workspaces,
+   native history and artifacts, include task agents/reviewers, report failures,
+   and prevent queued/background work from immediately restarting stopped agents.
+5. Diagnose OpenCode's unsupported question path with the real installed harness;
+   connect it to the existing durable question/answer UI and cancellation flow.
+6. Restore the Browser panel for a remote daemon. The browsing location is being
+   clarified with the owner. Prefer remote execution/view/control through the
+   authenticated connection. Do not bring back local agents, Cloud, telemetry,
+   updater services or unrestricted app-frame browsing. Record the exact newly
+   authorized browser boundary and test it explicitly.
+
+## Context inspector
+
+Click the existing context indicator to open a wide main-area inspector. Show a
+compact stacked usage bar, ranked categories with counts/percentages, and a
+searchable text/detail pane. Keep measured provider counts separate from source
+text whose token allocation is unavailable. Preserve keyboard access, empty,
+loading and unsupported states; never make estimates look authoritative.
+
+The pinned Claude SDK exposes categories, system/tool/message breakdowns and
+memory/skill entries. Claude's actual ASB transcripts also contain request shapes
+(system prompt/tool definitions), content-addressed message blobs, and request
+keep/tail references. Reconstruct the latest recorded request rather than call
+the visible chat the complete model context. Read bounded native data on the
+owning daemon; no model call or provider credential is needed to read text.
+Other harnesses may expose less: show exactly what is available and label gaps.
+
+## Session timeline
+
+Add a Timeline view for every agent context (orchestrator, task lead, task agent,
+standalone). Use a zoomable time ruler and hierarchical rows: user request,
+model responses, tool calls and native harness subagents. Start compact, expand
+one request/agent at a time, filter noisy activity, and keep a selected item's
+request/response/tool detail in a separate pane. Exclude thinking text from this
+view and its payload. Show ongoing work distinctly and keep completed history
+inspectable without loading the whole transcript into the DOM.
+
+Overlay measured context and cumulative cost on the same time axis where facts
+exist. Do not invent intermediate prices, timestamps or per-tool charges. A
+tool's surrounding model spend is not the tool's own price. Prefer existing
+durable turn/activity/native usage facts; retain any new observations as measured
+facts through the daemon storage boundary, not derived display state.
+
+## Board totals
+
+Show task-level tokens and estimated cost on board cards, aggregating the lead,
+task agents (including archived agents) and reviewer without double-counting
+native subagent usage. Claude Code is the required cost source; other harness
+costs are optional, per the owner's clarification. Show incomplete coverage and
+subscription value separately from API spend. Historical archived agents must
+not need to be restarted to read their usage.
+
+## Delivery and validation
+
+- Ship the small fixes first, then remote browsing/stop controls, then the shared
+  inspection data and larger views. Preserve upstream source and tests.
+- Add focused behavior/security tests, then full affected suites/typecheck and
+  generated API/SQL checks where contracts change. Test real OpenCode questions,
+  remote viewing and native context/usage on isolated ASB data where practical.
+- Review the real Electron UI in an isolated worktree/profile. Rebuild/audit the
+  thin package; build the complete daemon bundle when runtime inputs change.
+- Deploy only after validation and a fresh idle/backup check, preserve production
+  data/identity, document capability gaps, and push cohesive commits as work goes.

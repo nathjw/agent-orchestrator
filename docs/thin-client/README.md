@@ -37,6 +37,8 @@ distinct from the full upstream desktop.
   overrides and CLI discovery/spawning.
 - [Claude Chat session cost](SESSION-COST.md): existing status-line pricing,
   host-owned estimates, subscription separation and coverage warnings.
+- [Remote inspection and controls](INSPECTION-AND-CONTROL.md): current goal for
+  context/timeline views, board usage, stop controls, browsing and related fixes.
 - [Live cost and worktree review](LIVE-COST-AND-WORKTREE-REVIEW.md): in-flight
   Claude estimates, task-agent file actions, confined linked-worktree diffs,
   compact artifact text, aligned chat columns and steer-versus-queue guidance.
