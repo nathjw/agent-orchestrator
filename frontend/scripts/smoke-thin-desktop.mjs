@@ -1038,15 +1038,20 @@ try {
 	await page.screenshot({ path: join(evidence, "collapsed-navigation.png") });
 	// Expansion must start at the reserved rail width, without first removing a
 	// separate 48px column and then growing a second layout placeholder from zero.
+	await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].focus());
 	await page.evaluate(() => {
 		window.__thinExpansion = { samples: [], done: false };
-		const started = performance.now();
-		const measure = () => {
-			window.__thinExpansion.samples.push(document.querySelector("main").getBoundingClientRect().left);
-			if (performance.now() - started < 700) requestAnimationFrame(measure);
-			else window.__thinExpansion.done = true;
-		};
-		requestAnimationFrame(measure);
+		// Arm on the actual gesture: Playwright's actionability checks may take
+		// longer than the animation window before dispatching the click.
+		document.querySelector('[aria-label="Expand sidebar"]').addEventListener("pointerdown", () => {
+			const started = performance.now();
+			const measure = () => {
+				window.__thinExpansion.samples.push(document.querySelector("main").getBoundingClientRect().left);
+				if (performance.now() - started < 700) requestAnimationFrame(measure);
+				else window.__thinExpansion.done = true;
+			};
+			measure();
+		}, { once: true });
 	});
 	await collapsed.getByRole("button", { name: "Expand sidebar", exact: true }).click();
 	await expect(collapsed).toHaveCount(0);
