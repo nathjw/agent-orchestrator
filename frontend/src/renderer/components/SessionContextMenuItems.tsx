@@ -11,6 +11,7 @@ import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { useUiStore } from "../stores/ui-store";
+import { useSessionInsightsStore } from "../stores/session-insights-store";
 import { useAgentStopStore } from "../stores/agent-stop-store";
 import { clientForSessionHost } from "../lib/host-clients";
 import { apiErrorException } from "../lib/api-error-exception";
@@ -114,6 +115,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 			},
 		);
 	}
+ if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && session.hostId && !session.cloud) entries.push({kind:"item", id:"session-timeline",label:"Session timeline",onSelect:()=>useSessionInsightsStore.getState().open({hostId:session.hostId!,sessionId:session.id,title:session.title,view:"timeline"})});
 	if (canResume) {
 		entries.push({ kind: "item", id: "session-resume", icon: <Play aria-hidden="true" />, label: t("command.resumeAgent"), onSelect: resume });
 	}

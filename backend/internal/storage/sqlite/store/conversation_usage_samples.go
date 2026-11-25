@@ -83,3 +83,20 @@ func usageSampleFromRow(row gen.ConversationUsageSample) domain.ConversationUsag
 		BranchID: row.BranchID, TurnID: row.TurnID, ControllerGeneration: row.ControllerGeneration, Harness: domain.AgentHarness(row.Harness), ModelID: row.ModelID,
 		SampledAt: row.SampledAt, SourceEpoch: row.SourceEpoch, EpochKnown: row.EpochKnown != 0, ContextReported: row.ContextReported != 0, CostReported: row.CostReported != 0, Usage: u, ContextDetails: json.RawMessage(row.ContextDetailsJson.String)}
 }
+
+// InspectionOwnerCosts batches recorded USD readings without waking providers.
+func (s *Store) InspectionOwnerCosts(ctx context.Context) ([]domain.InspectionOwnerCost, error) {
+	rows, err := s.qr.ListInspectionOwnerCosts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.InspectionOwnerCost, 0, len(rows))
+	for _, row := range rows {
+		amount := row.Amount
+		if math.IsNaN(amount) || math.IsInf(amount, 0) || amount < 0 {
+			return nil, errors.New("invalid recorded cost aggregate")
+		}
+		out = append(out, domain.InspectionOwnerCost{Owner: domain.ConversationOwner{Kind: domain.ConversationOwnerKind(row.OwnerKind), ID: row.OwnerID}, NativeID: row.NativeID, Amount: amount, EpochsKnown: row.EpochsKnown != 0})
+	}
+	return out, nil
+}

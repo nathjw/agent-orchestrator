@@ -60,6 +60,7 @@ export function ReviewerChatSurface({
 			assetBaseUrl={remoteBase}
 			remoteHostId={hostId}
 			snapshot={snapshot}
+ inspectionSessionId={null}
 			newWorkDisabled={hostUnreachable}
 			composerLockedPlaceholder={hostUnreachable ? t("remote.offlineCopy") : undefined}
 			savedCopy={hostUnreachable}

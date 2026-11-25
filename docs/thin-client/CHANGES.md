@@ -1570,7 +1570,7 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 - Inspection foundation adds measured usage facts, source-query epochs, bounded
   existing-controller context reads and Claude saved-request reconstruction.
   Keep usage outside activity/idle accounting, and never sum cumulative samples
-  or infer a counter reset from a daemon/controller restart. Generated SQL comes
+  or infer a counter reset from a daemon/controller or SDK-query restart. Generated SQL comes
   from the new migration/queries. Runtime patch drift guards and tests remain
   required when upgrading Claude ACP/SDK.
 - Required harness integrations are Claude Code, OpenCode and dsh. Claude alone
@@ -1579,3 +1579,26 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   ASB request reconstructs 44 source sections/58,406 text bytes with all message
   references resolved. Thinking and encoded attachments remain omitted explicitly.
   Combined Electron integration, inspection views and final rollout are pending.
+
+## Working-directory bundle source and diagnostics (2026-11-25)
+
+- Docker preflight diagnostics: `3990ffb17e`. Missing Buildx, socket access,
+  unavailable engines and non-Linux containers get actionable errors together;
+  raw Docker diagnostics are not copied into the error. Eight tests pass.
+- Owner-requested build/deploy default: `f07261c6f3`. Both root entry points use
+  current working source, including uncommitted tracked changes and new source
+  files, with no implicit `origin/main` fetch. A temporary index/local snapshot
+  object retains reproducible hashes without changing the branch or user index.
+  Ignored/local binary and untracked environment/key/credential files stay out.
+  Explicit `--ref` retains committed-source builds. Nine build tests pass.
+- Inspection foundation is `bca6bddae9`: append-only usage measurements, native
+  query epochs, bounded existing-controller context reads, and Claude request
+  reconstruction. It adds one migration; rollback across that schema boundary
+  requires a consistent pre-update database backup.
+
+- The live cost resume check found Claude restores cumulative totals across SDK
+  query replacements: USD 0.1974276 became 0.2018294 after another request.
+  Aggregation therefore keeps a maximum per native conversation rather than
+  adding query maxima. Source query UUIDs remain provenance/deduplication facts,
+  not evidence of a new bill. This correction is required with the inspection
+  views; fresh streamed readings also outrank cached generic native fallback.

@@ -36,6 +36,7 @@ type APIDeps struct {
 	AgentAccounts      controllers.AgentAccountService
 	Projects           projectsvc.Manager
 	Sessions           controllers.SessionService
+	SessionInsights    controllers.SessionInsightsService
 	ArtifactVersions   controllers.ArtifactVersionService
 	Automations        controllers.AutomationService
 	DesktopWorkspaces  controllers.DesktopWorkspaceService
@@ -220,6 +221,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		sessionForks: &controllers.SessionForksController{Svc: deps.SessionForks},
 		sessions: &controllers.SessionsController{
 			Svc:                      deps.Sessions,
+			Insights:                 deps.SessionInsights,
 			Projects:                 deps.Projects,
 			Activity:                 deps.Activity,
 			PRRefresh:                deps.PRRefresh,

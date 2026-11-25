@@ -194,6 +194,7 @@ type UsageHookRecorder interface {
 // SessionsController owns the session routes. Nil keeps routes registered but
 // returns OpenAPI-backed 501s.
 type SessionsController struct {
+	Insights SessionInsightsService
 	Svc      SessionService
 	Projects interface {
 		Get(context.Context, domain.ProjectID) (projectsvc.GetResult, error)
@@ -218,10 +219,13 @@ type SessionsController struct {
 // Register mounts the session routes on the supplied router.
 func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions", c.list)
+	r.Get("/usage/tasks", c.taskUsage)
 	r.Post("/sessions", c.spawn)
 	r.Post("/sessions/cleanup", c.cleanup)
 	r.Post("/sessions/stop-agents", c.stopAgents)
 	r.Get("/sessions/{sessionId}", c.get)
+	r.Get("/sessions/{sessionId}/context", c.sessionContext)
+	r.Get("/sessions/{sessionId}/timeline", c.sessionTimeline)
 	r.Get("/sessions/{sessionId}/task-agents", c.taskAgents)
 	r.Patch("/sessions/{sessionId}/task-agent", c.manageTaskAgent)
 	r.Get("/sessions/{sessionId}/task-agent/terminal-history", c.taskAgentTerminalHistory)

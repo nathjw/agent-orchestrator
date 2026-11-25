@@ -32,6 +32,7 @@ import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import { HostsForm } from "./HostsForm";
 import { useHosts } from "./useHosts";
 import { ThinSidebar, type ThinPanel } from "./Sidebar";
+import { SessionInsights } from "./SessionInsights";
 import { AgentStopDialog } from "./AgentStopDialog";
 import { SidebarProvider } from "../../renderer/components/ui/sidebar";
 import { TitlebarNav } from "../../renderer/components/TitlebarNav";
@@ -330,6 +331,7 @@ export function ThinShell() {
 					}
 				/>
 				<main className="relative flex min-h-0 min-w-0 flex-1 flex-col" style={{ "--ao-chat-max-width": chatWidth.maxWidth } as import("react").CSSProperties}>
+ <SessionInsights />
 					{message && (
 						<div role="alert" className="flex items-center justify-between border-b border-destructive/40 bg-destructive/10 p-3 text-sm">
 							<span>{message}</span>

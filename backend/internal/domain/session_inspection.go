@@ -6,8 +6,8 @@ import (
 )
 
 // ConversationUsageSample is an observed provider reading. It never changes
-// session status. Cost is cumulative only within a known provider source epoch;
-// a daemon/controller restart is not evidence of a new billing epoch.
+// session status. SourceEpoch identifies a provider query, not a fresh bill:
+// Claude restores cumulative native-session cost when that query is resumed.
 type ConversationUsageSample struct {
 	ID                   string            `json:"id"`
 	ConversationID       string            `json:"conversationId"`
@@ -48,4 +48,36 @@ type NativeContextSnapshot struct {
 	Complete   bool            `json:"complete"`
 	Sources    []ContextSource `json:"sources"`
 	Warnings   []string        `json:"warnings,omitempty"`
+}
+
+// InspectionOwnerCost is one cumulative maximum for a native conversation.
+// Reopened SDK queries can restore the same counters and must never be summed.
+type InspectionOwnerCost struct {
+	NativeID    string
+	Owner       ConversationOwner
+	Amount      float64
+	EpochsKnown bool
+}
+
+// InspectionTimelineItem is one timed recorded request, response or tool span.
+// Native children use explicit parent tool IDs; thinking never enters this DTO.
+type InspectionTimelineItem struct {
+	ID        string          `json:"id"`
+	NativeID  string          `json:"nativeId,omitempty"`
+	ParentID  string          `json:"parentId,omitempty"`
+	Kind      string          `json:"kind"`
+	Title     string          `json:"title"`
+	Status    string          `json:"status"`
+	StartedAt time.Time       `json:"startedAt"`
+	EndedAt   *time.Time      `json:"endedAt,omitempty"`
+	Text      string          `json:"text,omitempty"`
+	Detail    json.RawMessage `json:"detail,omitempty"`
+	Truncated bool            `json:"truncated"`
+}
+
+// NativeTimelineSnapshot contains bounded native spans and explicit gaps.
+type NativeTimelineSnapshot struct {
+	BindingID string                   `json:"-"`
+	Items     []InspectionTimelineItem `json:"items"`
+	Warnings  []string                 `json:"warnings"`
 }

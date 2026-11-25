@@ -653,8 +653,8 @@ type ChatUsage struct {
 	// provider did not report money (common for subscription-backed sessions).
 	Cost     *float64
 	Currency string
-	// Optional inspection facts. A provider epoch identifies one cumulative
-	// counter lifetime; controller generations alone cannot establish that.
+	// Optional inspection facts. SourceEpoch identifies a native query. A new
+	// query can restore old counters; it does not prove a fresh billing epoch.
 	SourceEpoch    string
 	ObservedAt     time.Time
 	ContextDetails json.RawMessage

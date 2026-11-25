@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -53,5 +54,24 @@ func TestMeasuredUsageSamplesPreserveHistoryAndOwnerScope(t *testing.T) {
 		if err := s.RecordConversationUsageSample(t.Context(), sample); err == nil {
 			t.Fatal("accepted invalid measurement", value)
 		}
+	}
+}
+
+func TestOwnerCostsKeepOneCumulativeNativeTotalAcrossResumedQueries(t *testing.T) {
+	s, session, conversation := seededChatConversation(t)
+	for i, reading := range []struct {
+		epoch  string
+		known  bool
+		amount float64
+	}{{"", false, 100}, {"claude-sdk:a", true, 1}, {"claude-sdk:a", true, 2}, {"claude-sdk:a", true, 1.5}, {"claude-sdk:b", true, 2.25}} {
+		amount := reading.amount
+		err := s.RecordConversationUsageSample(t.Context(), domain.ConversationUsageSample{ID: fmt.Sprint(i), ConversationID: conversation.ID, Owner: domain.SessionConversationOwner(session.ID), ControllerGeneration: "gen", Harness: domain.HarnessClaudeCode, SampledAt: testNow.Add(time.Duration(i) * time.Second), SourceEpoch: reading.epoch, EpochKnown: reading.known, CostReported: true, Usage: domain.ConversationUsage{Cost: &amount, Currency: "USD"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := s.InspectionOwnerCosts(t.Context())
+	if err != nil || len(rows) != 1 || rows[0].Amount != 2.25 || !rows[0].EpochsKnown {
+		t.Fatalf("cumulative counters doubled: %+v %v", rows, err)
 	}
 }

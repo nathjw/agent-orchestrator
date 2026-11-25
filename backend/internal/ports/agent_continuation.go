@@ -171,3 +171,16 @@ type AgentImportedSessionRelocator interface {
 type AgentImportedSessionPreparer interface {
 	PrepareImportedSession(context.Context, ImportedSessionRelocation) (NativeSessionRef, error)
 }
+
+// AgentNativeTimelineReader reads recorded provider spans without prompting.
+type AgentNativeTimelineReader interface {
+	ReadNativeTimeline(context.Context, NativeInspectionRequest) (domain.NativeTimelineSnapshot, error)
+}
+
+// NativeInspectionRequest supplies only daemon-resolved native state and launch environment.
+type NativeInspectionRequest struct {
+	NativeSessionRef
+	WorkspacePath string
+	DataDir       string
+	Env           map[string]string
+}

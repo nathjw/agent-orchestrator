@@ -185,3 +185,59 @@ func (q *Queries) ListConversationUsageSamples(ctx context.Context, arg ListConv
 	}
 	return items, nil
 }
+
+const listInspectionOwnerCosts = `-- name: ListInspectionOwnerCosts :many
+WITH counters AS (
+ SELECT samples.owner_kind, samples.owner_id,
+        COALESCE(NULLIF(branch.provider_conversation_id, ''), samples.branch_id) AS native_id,
+        CASE WHEN samples.epoch_known = 1 THEN samples.source_epoch ELSE 'unknown' END AS epoch,
+        MAX(samples.cost) AS amount, MIN(samples.epoch_known) AS epoch_known
+ FROM conversation_usage_samples samples
+ LEFT JOIN conversation_branches branch ON branch.id = samples.branch_id
+ WHERE samples.cost_reported = 1 AND samples.currency = 'USD'
+   AND samples.cost IS NOT NULL AND samples.harness = 'claude-code'
+ GROUP BY samples.owner_kind, samples.owner_id, native_id, epoch
+)
+SELECT owner_kind, owner_id, CAST(native_id AS TEXT) AS native_id,
+       CAST(COALESCE(MAX(CASE WHEN epoch_known = 1 THEN amount END), MAX(amount), 0.0) AS REAL) AS amount,
+       CAST(MAX(epoch_known) AS INTEGER) AS epochs_known
+FROM counters
+GROUP BY owner_kind, owner_id, native_id
+`
+
+type ListInspectionOwnerCostsRow struct {
+	OwnerKind   string
+	OwnerID     string
+	NativeID    string
+	Amount      float64
+	EpochsKnown int64
+}
+
+func (q *Queries) ListInspectionOwnerCosts(ctx context.Context) ([]ListInspectionOwnerCostsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listInspectionOwnerCosts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListInspectionOwnerCostsRow{}
+	for rows.Next() {
+		var i ListInspectionOwnerCostsRow
+		if err := rows.Scan(
+			&i.OwnerKind,
+			&i.OwnerID,
+			&i.NativeID,
+			&i.Amount,
+			&i.EpochsKnown,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

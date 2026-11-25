@@ -130,8 +130,9 @@ Other harnesses may expose less: show exactly what is available and label gaps.
 
 Usage observations have their own append-only bounded read path; they never
 change agent activity or conversation sequence. Claude cumulative readings carry
-the native query's UUID epoch, which survives consumer reattachment. Controller
-generations are not billing epochs. An existing-controller-only context read has
+the native query's UUID, which survives consumer reattachment. Neither a new
+query nor a controller generation proves a billing reset: Claude restores its
+cumulative session cost after an explicit stop/resume. An existing-controller-only context read has
 a two-second provider deadline and cannot start or wake an agent. Request text
 uses validated native identity, canonical message hashes and strict file/text
 bounds. Missing references and omitted thinking/encoded attachments are explicit.
@@ -160,6 +161,47 @@ native subagent usage. Claude Code is the required cost source; other harness
 costs are optional, per the owner's clarification. Show incomplete coverage and
 subscription value separately from API spend. Historical archived agents must
 not need to be restarted to read their usage.
+
+## Implemented inspection boundary
+
+The thin Context button and Session timeline menu open one inspector within the
+main area. Context separates measured category/token counts from searchable
+source text. Claude reconstructs its latest saved model request; OpenCode 2 and
+dsh read their versioned native histories and explicitly label missing system,
+tool-definition and compaction coverage. Other harnesses keep recorded AO text.
+Read-only native exports may run the installed harness's persistence command;
+they never start/resume an agent, send a prompt or run a model request. A reviewer
+has a separate owner, so its meter does not incorrectly inspect the worker.
+
+Timeline pages contain up to 200 conversation messages plus their tools; native
+readers cap text at 4 MiB and spans at 2,000. Rows are virtualized, requests start
+collapsed, and zoom/search/selected detail stay independent of the chat layout.
+Only measured usage points are plotted. Structured thinking/signatures and
+reasoning activities are omitted from the payload. ACP Agent calls sometimes
+arrive with a reasoning kind: the exact typed Agent/Task tool name distinguishes
+these real tool calls from thinking. Scope-aware length-prefixed item IDs and
+the current native binding fence attach Claude child transcripts to the correct
+parent; no suffix/filename-only ownership guess is accepted.
+
+Task totals batch normalized native tokens across the lead and every additional
+agent, including archived rows. Reviewers and harnesses without a native usage
+binding can contribute their last reported Chat counter, marked incomplete;
+that counter never also contributes when normalized usage exists. Known native
+children are already counted in their harness's usage binding. Claude USD uses
+one cumulative maximum per native conversation, across reopened queries. Cached host
+pricing replaces only its overlapping current native conversation, preserving
+older ones after a switch. Four concurrent pricing helpers share a six-second
+read budget and a 30-second cache fenced by native identity. Subscription value
+stays separate. Costs remain labelled as recorded subtotals because unobserved
+historical queries cannot be reconstructed by summing snapshots.
+
+Native ASB evidence: a real Claude request returned measured allocation and cost
+while working, reconstructed complete retained request references, and returned
+two native child spans under its exact Agent call. The same saved request was
+used after a scratch-daemon restart to validate the join without a second model
+call. OpenCode's real question form was delivered, answered and retained; both
+OpenCode 2 and dsh returned native context text and timeline timestamps from
+2026. Combined Electron review and final production delivery remain pending.
 
 ## Delivery and validation
 

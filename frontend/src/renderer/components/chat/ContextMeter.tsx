@@ -13,6 +13,7 @@
  * required, which matters for something glanced at rather than studied.
  */
 
+import { useSessionInsightsStore } from "../../stores/session-insights-store";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
@@ -109,6 +110,9 @@ export function ContextMeter({
 	rateLimits,
 	compactsAt,
 	className,
+ sessionId,
+ hostId,
+ sessionTitle,
 }: {
 	pending?: boolean;
 	usage?: ConversationUsage;
@@ -116,6 +120,9 @@ export function ContextMeter({
 	/** The size at which the agent compacts on its own, such as Claude Code's "200k". */
 	compactsAt?: string;
 	className?: string;
+ sessionId?: string;
+ hostId?: string;
+ sessionTitle?: string;
 }) {
 	const quota = rateLimits ? worstWindow(rateLimits) : undefined;
 	const hasContext = usage !== undefined && (usage.contextUsed > 0 || usage.contextWindow > 0);
@@ -123,6 +130,8 @@ export function ContextMeter({
 	// becomes furniture, and this one has to be noticed on the day it matters.
 	const showQuota = quota !== undefined && quota.percent >= QUOTA_WARN;
 
+ const inspect = import.meta.env.VITE_AO_THIN_CLIENT === "1" && hostId && sessionId ? () => useSessionInsightsStore.getState().open({hostId,sessionId,title:sessionTitle,view:"context"}) : undefined;
+ if (!hasContext && !showQuota && inspect) return <button type="button" onClick={inspect} className="rounded px-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">{pending ? "Context usage pending" : "Inspect context"}</button>;
 	if (!hasContext && !showQuota) return import.meta.env.VITE_AO_THIN_CLIENT === "1" && pending
 		? <span className="text-xs text-muted-foreground" title="Waiting for the harness to report measured context usage. Some harnesses report it only after a model response completes.">Context usage pending</span> : null;
 
@@ -132,14 +141,14 @@ export function ContextMeter({
 		// throws rather than degrading.
 		<TooltipProvider>
 			<div className={cn("flex shrink-0 items-center gap-2", className)}>
-				{usage && hasContext ? <ContextReadout usage={usage} compactsAt={compactsAt} /> : null}
+				{usage && hasContext ? inspect ? <button type="button" aria-label="Inspect context" className="rounded px-1 hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring" onClick={inspect}><ContextReadout usage={usage} compactsAt={compactsAt} focusable={false} /></button> : <ContextReadout usage={usage} compactsAt={compactsAt} /> : null}
 				{showQuota && quota ? <QuotaWarning quota={quota} limits={rateLimits} /> : null}
 			</div>
 		</TooltipProvider>
 	);
 }
 
-function ContextReadout({ usage, compactsAt }: { usage: ConversationUsage; compactsAt?: string }) {
+function ContextReadout({ usage, compactsAt, focusable = true }: { usage: ConversationUsage; compactsAt?: string; focusable?: boolean }) {
 	const compactsLine = compactsAt ? <p>Compacts on its own at {compactsAt.toUpperCase()}</p> : null;
 	const { contextUsed, contextWindow } = usage;
 	// A border separates the tooltip without the layered shadow's hover halos.
@@ -158,7 +167,7 @@ function ContextReadout({ usage, compactsAt }: { usage: ConversationUsage; compa
 						aria-label={`Context ${contextUsed.toLocaleString()} / unknown`}
 						className={cn("relative inline-flex h-7 shrink-0 items-center justify-center rounded-full text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", import.meta.env.VITE_AO_THIN_CLIENT === "1" ? "gap-2" : "w-7")}
 						data-context-meter=""
-						tabIndex={0}
+						tabIndex={focusable ? 0 : -1}
 					>
 						<svg aria-hidden="true" className="size-5" viewBox="0 0 24 24">
 							<circle cx="12" cy="12" fill="none" r="9" stroke="currentColor" strokeWidth="3" />
@@ -194,7 +203,7 @@ function ContextReadout({ usage, compactsAt }: { usage: ConversationUsage; compa
 					// encoding, so a screen reader has to get the same value sighted
 					// users get from its length.
 					role="progressbar"
-					tabIndex={0}
+					tabIndex={focusable ? 0 : -1}
 					aria-valuemin={0}
 					aria-valuemax={100}
 					aria-valuenow={percent}

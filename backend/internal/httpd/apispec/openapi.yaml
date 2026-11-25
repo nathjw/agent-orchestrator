@@ -8367,6 +8367,46 @@ paths:
       summary: Keep a viewed chat awake or release its view lease
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/context:
+    get:
+      operationId: getSessionContext
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionContextResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Inspect measured context and recorded source text without starting
+        an agent
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/conversation:
     get:
       operationId: getSessionConversation
@@ -13530,6 +13570,57 @@ paths:
       summary: List a task's independent agents including archived history
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/timeline:
+    get:
+      operationId: getSessionTimeline
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - in: query
+        name: before
+        schema:
+          format: int64
+          minimum: 0
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionTimelineResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read a bounded session timeline without thinking content
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/workspace/branches:
     get:
       operationId: listSessionWorkspaceBranches
@@ -15896,6 +15987,37 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: List resident memory of each live session's runtime process tree
+      tags:
+      - usage
+  /api/v1/usage/tasks:
+    get:
+      operationId: getTaskUsage
+      parameters:
+      - in: query
+        name: projectId
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskUsageResponse'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read task tokens and recorded Claude cost including archived child
+        agents and reviewers
       tags:
       - usage
   /api/v1/work-joins:
@@ -19025,6 +19147,31 @@ components:
         disabled:
           type: boolean
       type: object
+    ContextSource:
+      properties:
+        bytes:
+          format: int64
+          type: integer
+        id:
+          type: string
+        kind:
+          type: string
+        role:
+          type: string
+        text:
+          type: string
+        title:
+          type: string
+        truncated:
+          type: boolean
+      required:
+      - id
+      - kind
+      - title
+      - text
+      - bytes
+      - truncated
+      type: object
     ControllersBrowserChromeChannel:
       properties:
         available:
@@ -21444,6 +21591,40 @@ components:
       - turnId
       - deliveredWithTurnId
       type: object
+    DomainConversationUsage:
+      properties:
+        cachedTokens:
+          format: int64
+          type: integer
+        contextUsed:
+          format: int64
+          type: integer
+        contextWindow:
+          format: int64
+          type: integer
+        cost:
+          type:
+          - "null"
+          - number
+        currency:
+          type: string
+        inputTokens:
+          format: int64
+          type: integer
+        outputTokens:
+          format: int64
+          type: integer
+        totalTokens:
+          format: int64
+          type: integer
+      required:
+      - contextUsed
+      - contextWindow
+      - inputTokens
+      - outputTokens
+      - cachedTokens
+      - totalTokens
+      type: object
     DomainReviewerConfig:
       properties:
         agentConfig:
@@ -21955,6 +22136,73 @@ components:
           type: string
       required:
       - path
+      type: object
+    InspectionTimelineItem:
+      properties:
+        detail: {}
+        endedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        id:
+          type: string
+        kind:
+          type: string
+        nativeId:
+          type: string
+        parentId:
+          type: string
+        startedAt:
+          format: date-time
+          type: string
+        status:
+          type: string
+        text:
+          type: string
+        title:
+          type: string
+        truncated:
+          type: boolean
+      required:
+      - id
+      - kind
+      - title
+      - status
+      - startedAt
+      - truncated
+      type: object
+    InspectionUsagePoint:
+      properties:
+        at:
+          format: date-time
+          type: string
+        contextReported:
+          type: boolean
+        contextUsed:
+          format: int64
+          type: integer
+        contextWindow:
+          format: int64
+          type: integer
+        cost:
+          type:
+          - "null"
+          - number
+        currency:
+          type: string
+        epochKnown:
+          type: boolean
+        sourceEpoch:
+          type: string
+        turnId:
+          type: string
+      required:
+      - at
+      - contextUsed
+      - contextWindow
+      - contextReported
+      - epochKnown
       type: object
     InstallJob:
       properties:
@@ -22880,6 +23128,31 @@ components:
       - hostname
       - location
       - lastError
+      type: object
+    NativeContextSnapshot:
+      properties:
+        complete:
+          type: boolean
+        modelId:
+          type: string
+        observedAt:
+          format: date-time
+          type: string
+        source:
+          type: string
+        sources:
+          items:
+            $ref: '#/components/schemas/ContextSource'
+          type: array
+        warnings:
+          items:
+            type: string
+          type: array
+      required:
+      - source
+      - observedAt
+      - complete
+      - sources
       type: object
     NotificationEnvelope:
       properties:
@@ -24411,6 +24684,32 @@ components:
       - behind
       - conflicts
       type: object
+    SessionContextResponse:
+      properties:
+        allocation: {}
+        live:
+          type: boolean
+        observedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        sessionId:
+          type: string
+        text:
+          $ref: '#/components/schemas/NativeContextSnapshot'
+        usage:
+          $ref: '#/components/schemas/DomainConversationUsage'
+        warnings:
+          items:
+            type: string
+          type: array
+      required:
+      - sessionId
+      - live
+      - text
+      - warnings
+      type: object
     SessionCostResponse:
       properties:
         amount:
@@ -25406,6 +25705,35 @@ components:
       - tool
       - startedAt
       - failed
+      type: object
+    SessionTimelineResponse:
+      properties:
+        hasMore:
+          type: boolean
+        items:
+          items:
+            $ref: '#/components/schemas/InspectionTimelineItem'
+          type: array
+        oldestSequence:
+          format: int64
+          type: integer
+        sessionId:
+          type: string
+        usage:
+          items:
+            $ref: '#/components/schemas/InspectionUsagePoint'
+          type: array
+        warnings:
+          items:
+            type: string
+          type: array
+      required:
+      - sessionId
+      - items
+      - usage
+      - oldestSequence
+      - hasMore
+      - warnings
       type: object
     SessionWait:
       properties:
@@ -26968,6 +27296,45 @@ components:
           type: array
       required:
       - agents
+      type: object
+    TaskUsage:
+      properties:
+        agents:
+          type: integer
+        cost:
+          type:
+          - "null"
+          - number
+        costIncomplete:
+          type: boolean
+        currency:
+          type: string
+        incomplete:
+          type: boolean
+        sessionId:
+          type: string
+        subscriptionValue:
+          type:
+          - "null"
+          - number
+        tokens:
+          type:
+          - "null"
+          - integer
+      required:
+      - sessionId
+      - agents
+      - incomplete
+      - costIncomplete
+      type: object
+    TaskUsageResponse:
+      properties:
+        tasks:
+          items:
+            $ref: '#/components/schemas/TaskUsage'
+          type: array
+      required:
+      - tasks
       type: object
     TelemetryIdentityResponse:
       properties:

@@ -3043,6 +3043,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inspect measured context and recorded source text without starting an agent */
+        get: operations["getSessionContext"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/conversation": {
         parameters: {
             query?: never;
@@ -4522,6 +4539,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a bounded session timeline without thinking content */
+        get: operations["getSessionTimeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/workspace/branches": {
         parameters: {
             query?: never;
@@ -5298,6 +5332,23 @@ export interface paths {
         };
         /** List resident memory of each live session's runtime process tree */
         get: operations["listSessionMemory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/usage/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read task tokens and recorded Claude cost including archived child agents and reviewers */
+        get: operations["getTaskUsage"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6478,6 +6529,16 @@ export interface components {
         ContainerReapConfig: {
             disabled?: boolean;
         };
+        ContextSource: {
+            /** Format: int64 */
+            bytes: number;
+            id: string;
+            kind: string;
+            role?: string;
+            text: string;
+            title: string;
+            truncated: boolean;
+        };
         ControllersBrowserChromeChannel: {
             available: boolean;
             manifestPath: string;
@@ -7400,6 +7461,22 @@ export interface components {
             steerActivityId?: string;
             turnId: string;
         };
+        DomainConversationUsage: {
+            /** Format: int64 */
+            cachedTokens: number;
+            /** Format: int64 */
+            contextUsed: number;
+            /** Format: int64 */
+            contextWindow: number;
+            cost?: null | number;
+            currency?: string;
+            /** Format: int64 */
+            inputTokens: number;
+            /** Format: int64 */
+            outputTokens: number;
+            /** Format: int64 */
+            totalTokens: number;
+        };
         DomainReviewerConfig: {
             agentConfig?: components["schemas"]["AgentConfig"];
             harness: string;
@@ -7598,6 +7675,35 @@ export interface components {
         };
         InitializeRepositoryResult: {
             path: string;
+        };
+        InspectionTimelineItem: {
+            detail?: unknown;
+            /** Format: date-time */
+            endedAt?: null | string;
+            id: string;
+            kind: string;
+            nativeId?: string;
+            parentId?: string;
+            /** Format: date-time */
+            startedAt: string;
+            status: string;
+            text?: string;
+            title: string;
+            truncated: boolean;
+        };
+        InspectionUsagePoint: {
+            /** Format: date-time */
+            at: string;
+            contextReported: boolean;
+            /** Format: int64 */
+            contextUsed: number;
+            /** Format: int64 */
+            contextWindow: number;
+            cost?: null | number;
+            currency?: string;
+            epochKnown: boolean;
+            sourceEpoch?: string;
+            turnId?: string;
         };
         InstallJob: {
             /** @description Human-readable install command, e.g. "brew install tmux", for display even before/without output. */
@@ -7942,6 +8048,15 @@ export interface components {
             ready: boolean;
             running: boolean;
             supported: boolean;
+        };
+        NativeContextSnapshot: {
+            complete: boolean;
+            modelId?: string;
+            /** Format: date-time */
+            observedAt: string;
+            source: string;
+            sources: components["schemas"]["ContextSource"][];
+            warnings?: string[];
         };
         NotificationEnvelope: {
             notification: components["schemas"]["NotificationResponse"];
@@ -8555,6 +8670,16 @@ export interface components {
             remoteHead?: string;
             unpushed: number;
         };
+        SessionContextResponse: {
+            allocation?: unknown;
+            live: boolean;
+            /** Format: date-time */
+            observedAt?: null | string;
+            sessionId: string;
+            text: components["schemas"]["NativeContextSnapshot"];
+            usage?: components["schemas"]["DomainConversationUsage"];
+            warnings: string[];
+        };
         SessionCostResponse: {
             amount?: null | number;
             currency?: string;
@@ -8931,6 +9056,15 @@ export interface components {
             /** Format: date-time */
             startedAt: string;
             tool: string;
+        };
+        SessionTimelineResponse: {
+            hasMore: boolean;
+            items: components["schemas"]["InspectionTimelineItem"][];
+            /** Format: int64 */
+            oldestSequence: number;
+            sessionId: string;
+            usage: components["schemas"]["InspectionUsagePoint"][];
+            warnings: string[];
         };
         SessionWait: {
             /** @enum {string} */
@@ -9552,6 +9686,19 @@ export interface components {
         };
         TaskAgentsResponse: {
             agents: components["schemas"]["ControllersSessionView"][];
+        };
+        TaskUsage: {
+            agents: number;
+            cost?: null | number;
+            costIncomplete: boolean;
+            currency?: string;
+            incomplete: boolean;
+            sessionId: string;
+            subscriptionValue?: null | number;
+            tokens?: null | number;
+        };
+        TaskUsageResponse: {
+            tasks: components["schemas"]["TaskUsage"][];
         };
         TelemetryIdentityResponse: {
             cloudUserId?: string;
@@ -20807,6 +20954,56 @@ export interface operations {
             };
         };
     };
+    getSessionContext: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionContextResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     getSessionConversation: {
         parameters: {
             query?: {
@@ -26876,6 +27073,67 @@ export interface operations {
             };
         };
     };
+    getSessionTimeline: {
+        parameters: {
+            query?: {
+                before?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionTimelineResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     listSessionWorkspaceBranches: {
         parameters: {
             query?: never;
@@ -29560,6 +29818,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ListSessionMemoryResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getTaskUsage: {
+        parameters: {
+            query?: {
+                projectId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskUsageResponse"];
                 };
             };
             /** @description Internal Server Error */

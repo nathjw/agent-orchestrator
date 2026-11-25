@@ -1,0 +1,475 @@
+// Package sessioninsights assembles read-only inspection views from durable
+// conversation facts and optional native readers. It never admits agent work.
+package sessioninsights
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+)
+
+// Store is the bounded durable inspection read boundary.
+type Store interface {
+	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
+	ConversationForSession(context.Context, domain.SessionID) (domain.ConversationRecord, error)
+	LoadConversationSnapshotPage(context.Context, string, int64, int64, int64) (chatsvc.ConversationRows, error)
+	ConversationUsageSamples(context.Context, string, domain.ConversationOwner, int64) ([]domain.ConversationUsageSample, error)
+	LatestContextDetails(context.Context, string, domain.ConversationOwner) (domain.ConversationUsageSample, bool, error)
+}
+
+// NativeReader resolves text through the owning provider adapter.
+type NativeReader interface {
+	NativeContext(context.Context, domain.SessionID) (domain.NativeContextSnapshot, error)
+}
+
+// LiveReader optionally reads an existing controller without admission.
+type LiveReader interface {
+	InspectLiveContext(context.Context, domain.ConversationOwner) (ports.ChatUsage, bool)
+}
+
+// Service assembles context, timeline and task usage views.
+type Service struct {
+	costs  nativeCostCache
+	usage  UsageReader
+	store  Store
+	native NativeReader
+	live   LiveReader
+}
+
+// New constructs read-only inspection services.
+func New(store Store, native NativeReader, live LiveReader) *Service {
+	return &Service{store: store, native: native, live: live}
+}
+
+// ContextView keeps measured token allocation separate from text coverage.
+type ContextView struct {
+	SessionID  domain.SessionID             `json:"sessionId"`
+	Usage      *domain.ConversationUsage    `json:"usage,omitempty"`
+	Allocation json.RawMessage              `json:"allocation,omitempty"`
+	ObservedAt *time.Time                   `json:"observedAt,omitempty"`
+	Live       bool                         `json:"live"`
+	Text       domain.NativeContextSnapshot `json:"text"`
+	Warnings   []string                     `json:"warnings"`
+}
+
+// TimelineItem is the provider-neutral timed span used by the view.
+type TimelineItem = domain.InspectionTimelineItem
+
+// UsagePoint is one measurement; cost is cumulative within SourceEpoch.
+type UsagePoint struct {
+	At              time.Time `json:"at"`
+	TurnID          string    `json:"turnId,omitempty"`
+	ContextUsed     int64     `json:"contextUsed"`
+	ContextWindow   int64     `json:"contextWindow"`
+	ContextReported bool      `json:"contextReported"`
+	Cost            *float64  `json:"cost,omitempty"`
+	Currency        string    `json:"currency,omitempty"`
+	SourceEpoch     string    `json:"sourceEpoch,omitempty"`
+	EpochKnown      bool      `json:"epochKnown"`
+}
+
+// TimelineView is a bounded page of spans and usage points.
+type TimelineView struct {
+	nativeParents    map[string]string
+	expectedNativeID string
+	SessionID        domain.SessionID `json:"sessionId"`
+	Items            []TimelineItem   `json:"items"`
+	Usage            []UsagePoint     `json:"usage"`
+	OldestSequence   int64            `json:"oldestSequence"`
+	HasMore          bool             `json:"hasMore"`
+	Warnings         []string         `json:"warnings"`
+}
+
+func (s *Service) conversation(ctx context.Context, id domain.SessionID) (domain.ConversationRecord, error) {
+	_, found, err := s.store.GetSession(ctx, id)
+	if err != nil {
+		return domain.ConversationRecord{}, err
+	}
+	if !found {
+		return domain.ConversationRecord{}, apierr.NotFound("SESSION_NOT_FOUND", "Session not found")
+	}
+	rec, err := s.store.ConversationForSession(ctx, id)
+	if errors.Is(err, domain.ErrNoConversation) {
+		return domain.ConversationRecord{}, nil
+	}
+	return rec, err
+}
+
+// Context reads the latest available measured allocation and source text.
+func (s *Service) Context(ctx context.Context, id domain.SessionID) (ContextView, error) {
+	out := ContextView{SessionID: id, Warnings: []string{}, Text: domain.NativeContextSnapshot{Source: "unavailable", Sources: []domain.ContextSource{}}}
+	rec, err := s.conversation(ctx, id)
+	if err != nil {
+		return out, err
+	}
+	out.Usage = rec.Usage
+	owner := domain.SessionConversationOwner(id)
+	if s.live != nil && rec.ID != "" {
+		if usage, ok := s.live.InspectLiveContext(ctx, owner); ok {
+			out.Live = true
+			out.Allocation = usage.ContextDetails
+			at := usage.ObservedAt
+			out.ObservedAt = &at
+			if out.Usage == nil {
+				out.Usage = &domain.ConversationUsage{}
+			}
+			copied := *out.Usage
+			copied.ContextUsed = usage.ContextUsed
+			copied.ContextWindow = usage.ContextWindow
+			out.Usage = &copied
+		}
+	}
+	if len(out.Allocation) == 0 && rec.ID != "" {
+		sample, found, readErr := s.store.LatestContextDetails(ctx, rec.ID, owner)
+		if readErr != nil {
+			return out, readErr
+		}
+		if found {
+			out.Allocation = sample.ContextDetails
+			at := sample.SampledAt
+			out.ObservedAt = &at
+		}
+	}
+	if s.native != nil {
+		text, readErr := s.native.NativeContext(ctx, id)
+		if readErr == nil {
+			out.Text = text
+		} else {
+			out.Warnings = append(out.Warnings, "Native request text could not be read; the recorded conversation remains available.")
+		}
+	}
+
+	if out.Text.Source == "unavailable" {
+		if reader, ok := s.native.(interface {
+			NativeTimeline(context.Context, domain.SessionID) (domain.NativeTimelineSnapshot, error)
+		}); ok {
+			readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			native, readErr := reader.NativeTimeline(readCtx, id)
+			cancel()
+			if readErr == nil && len(native.Items) > 0 {
+				out.Text = domain.NativeContextSnapshot{Source: "native-recorded-history", Sources: []domain.ContextSource{}, Warnings: append(native.Warnings, "Native conversation text is available; hidden system instructions, compaction and tool definitions are not exposed as a complete model request.")}
+				for _, item := range native.Items {
+					text := item.Text
+					if len(item.Detail) > 0 {
+						text += "\n" + string(item.Detail)
+					}
+					if text == "" {
+						continue
+					}
+					out.Text.Sources = append(out.Text.Sources, domain.ContextSource{ID: item.ID, Kind: item.Kind, Title: item.Title, Text: text, Bytes: int64(len(text)), Truncated: item.Truncated})
+					if item.StartedAt.After(out.Text.ObservedAt) {
+						out.Text.ObservedAt = item.StartedAt
+					}
+				}
+			}
+		}
+	}
+	if out.Text.Source == "unavailable" && rec.ID != "" {
+		rows, readErr := s.store.LoadConversationSnapshotPage(ctx, rec.ID, 0, 0, 200)
+		if readErr != nil {
+			return out, readErr
+		}
+		out.Text = recordedContext(rows)
+	}
+	if !out.Live {
+		out.Warnings = append(out.Warnings, "Showing the last reported allocation. Inspecting never starts an agent or sends a model request.")
+	}
+	return out, nil
+}
+
+func recordedContext(rows chatsvc.ConversationRows) domain.NativeContextSnapshot {
+	out := domain.NativeContextSnapshot{Source: "recorded-conversation", Sources: []domain.ContextSource{}, Warnings: []string{"Conversation text is not the complete model context. Hidden system instructions, compaction and native tool definitions may be unavailable."}}
+	budget := 4 << 20
+	for _, m := range rows.Messages {
+		text, truncated := boundedText(m.Text, min(budget, 64<<10))
+		budget -= len(text)
+		if budget <= 0 {
+			out.Warnings = append(out.Warnings, "Recorded text reached its size limit.")
+			break
+		}
+		out.Sources = append(out.Sources, domain.ContextSource{ID: m.ID, Kind: "message", Title: fmt.Sprintf("%s message", m.Role), Role: string(m.Role), Text: text, Bytes: int64(len(m.Text)), Truncated: truncated})
+		if m.CreatedAt.After(out.ObservedAt) {
+			out.ObservedAt = m.CreatedAt
+		}
+	}
+	return out
+}
+
+// Timeline pages durable events and supplements exact native child spans.
+func (s *Service) Timeline(ctx context.Context, id domain.SessionID, before int64) (TimelineView, error) {
+	out := TimelineView{SessionID: id, Items: []TimelineItem{}, Usage: []UsagePoint{}, Warnings: []string{}}
+	rec, err := s.conversation(ctx, id)
+	if err != nil {
+		return out, err
+	}
+	if rec.ID == "" {
+		out.Warnings = append(out.Warnings, "No recorded conversation yet.")
+		return s.withNativeTimeline(ctx, id, out), nil
+	}
+	rows, err := s.store.LoadConversationSnapshotPage(ctx, rec.ID, before, 0, 200)
+	if err != nil {
+		return out, err
+	}
+	out.Items = timelineItems(rows)
+	out.nativeParents = makeNativeParents(rows, out.Items)
+	out.expectedNativeID = rows.ActiveBranch.ProviderConversationID
+	out.OldestSequence = rows.OldestSequence
+	out.HasMore = rows.HasMoreBefore
+	samples, err := s.store.ConversationUsageSamples(ctx, rec.ID, domain.SessionConversationOwner(id), 2000)
+	if err != nil {
+		return out, err
+	}
+	for i := len(samples) - 1; i >= 0; i-- {
+		sample := samples[i]
+		var cost *float64
+		if sample.CostReported && sample.Usage.Currency == "USD" {
+			cost = sample.Usage.Cost
+		}
+		out.Usage = append(out.Usage, UsagePoint{At: sample.SampledAt, TurnID: sample.TurnID, ContextUsed: sample.Usage.ContextUsed, ContextWindow: sample.Usage.ContextWindow, ContextReported: sample.ContextReported, Cost: cost, Currency: sample.Usage.Currency, SourceEpoch: sample.SourceEpoch, EpochKnown: sample.EpochKnown})
+	}
+	if len(samples) == 2000 {
+		out.Warnings = append(out.Warnings, "Only the latest 2,000 usage observations are shown.")
+	}
+	return s.withNativeTimeline(ctx, id, out), nil
+}
+
+func timelineItems(rows chatsvc.ConversationRows) []TimelineItem {
+	items := make([]TimelineItem, 0, len(rows.Turns)+len(rows.Messages)+len(rows.Activities))
+	titles := map[string]string{}
+	for _, m := range rows.Messages {
+		if m.Role == domain.MessageRoleUser && titles[m.TurnID] == "" {
+			titles[m.TurnID], _ = boundedText(m.Text, 100)
+		}
+	}
+	for _, t := range rows.Turns {
+		title := titles[t.ID]
+		if title == "" {
+			title = "Request"
+		}
+		start := t.RequestedAt
+		if t.StartedAt != nil {
+			start = *t.StartedAt
+		}
+		items = append(items, TimelineItem{ID: t.ID, Kind: "request", Title: title, Status: string(t.State), StartedAt: start, EndedAt: t.CompletedAt})
+	}
+	budget := 4 << 20
+	for _, m := range rows.Messages {
+		if budget <= 0 {
+			break
+		}
+		text, truncated := boundedText(m.Text, min(budget, 64<<10))
+		budget -= len(text)
+		end := m.UpdatedAt
+		status := "completed"
+		if m.Streaming {
+			status = "running"
+		}
+		item := TimelineItem{ID: m.ID, ParentID: m.TurnID, Kind: string(m.Role), Title: string(m.Role), Status: status, StartedAt: m.CreatedAt, Text: text, Truncated: truncated}
+		if !m.Streaming {
+			item.EndedAt = &end
+		}
+		items = append(items, item)
+	}
+	for _, a := range rows.Activities {
+		if a.Kind == domain.ActivityKindUsage || budget <= 0 {
+			continue
+		}
+		detail := safeDetail(a.Detail, min(budget, 64<<10))
+		var data map[string]any
+		_ = json.Unmarshal(detail, &data)
+		tool, _ := data["providerToolName"].(string)
+		if tool == "" {
+			tool, _ = data["tool"].(string)
+		}
+		nativeAgent := tool == "Agent" || tool == "Task" || tool == "task"
+		if a.Kind == domain.ActivityKindReasoning && !nativeAgent {
+			continue
+		}
+		budget -= len(detail)
+		output, truncated := boundedText(a.CommandOutput, min(budget, 64<<10))
+		budget -= len(output)
+		kind := string(a.Kind)
+		// Native agent tools remain linked to their request and retain their actual
+		// tool arguments/results. Nested spans are supplied by native readers.
+		if nativeAgent {
+			kind = "subagent"
+		}
+		end := a.UpdatedAt
+		item := TimelineItem{ID: a.ID, NativeID: a.ProviderItemID, ParentID: a.TurnID, Kind: kind, Title: a.Summary, Status: string(a.Status), StartedAt: a.CreatedAt, Text: output, Detail: detail, Truncated: truncated || len(a.Detail) > len(detail)}
+		if a.Status != domain.ActivityStatusRunning {
+			item.EndedAt = &end
+		}
+		items = append(items, item)
+	}
+	providers := map[string]int{}
+	for i, item := range items {
+		if item.NativeID != "" {
+			providers[item.NativeID] = i
+		}
+	}
+	for i := range items {
+		var detail map[string]any
+		if json.Unmarshal(items[i].Detail, &detail) != nil {
+			continue
+		}
+		parent, _ := detail["parentProviderItemId"].(string)
+		if index, found := providers[parent]; found && items[index].ParentID == items[i].ParentID {
+			items[i].ParentID = items[index].ID
+		}
+	}
+	sort.SliceStable(items, func(i, j int) bool { return items[i].StartedAt.Before(items[j].StartedAt) })
+	return items
+}
+
+func boundedText(text string, limit int) (string, bool) {
+	if limit < 0 {
+		limit = 0
+	}
+	if len(text) <= limit {
+		return text, false
+	}
+	text = text[:limit]
+	for !utf8.ValidString(text) {
+		text = text[:len(text)-1]
+	}
+	return text, true
+}
+func safeDetail(raw []byte, limit int) json.RawMessage {
+	var value any
+	if len(raw) > limit || json.Unmarshal(raw, &value) != nil {
+		return nil
+	}
+	var clean func(any) any
+	clean = func(v any) any {
+		switch x := v.(type) {
+		case map[string]any:
+			if kind, _ := x["type"].(string); kind == "thinking" || kind == "reasoning" || kind == "redacted_thinking" {
+				return map[string]any{"type": "omitted"}
+			}
+			out := map[string]any{}
+			for k, v := range x {
+				lower := strings.ToLower(k)
+				if lower == "thinking" || lower == "reasoning" || lower == "signature" || lower == "encrypted_content" {
+					continue
+				}
+				out[k] = clean(v)
+			}
+			return out
+		case []any:
+			out := make([]any, 0, len(x))
+			for _, v := range x {
+				out = append(out, clean(v))
+			}
+			return out
+		default:
+			return v
+		}
+	}
+	data, _ := json.Marshal(clean(value))
+	return data
+}
+
+// Native children supplement their exact parent tool; native root history is
+// used only where AO has no recorded rows (for example a Terminal session).
+func (s *Service) withNativeTimeline(ctx context.Context, id domain.SessionID, out TimelineView) TimelineView {
+	reader, ok := s.native.(interface {
+		NativeTimeline(context.Context, domain.SessionID) (domain.NativeTimelineSnapshot, error)
+	})
+	if !ok {
+		return out
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	native, err := reader.NativeTimeline(ctx, id)
+	if err != nil {
+		out.Warnings = append(out.Warnings, "Native history is unavailable; recorded AO events are still shown.")
+		return out
+	}
+	if out.expectedNativeID != "" && native.BindingID != out.expectedNativeID {
+		out.Warnings = append(out.Warnings, "The native binding changed during inspection; refresh to read its child history.")
+		return out
+	}
+	out.Warnings = append(out.Warnings, native.Warnings...)
+	if len(out.Items) == 0 {
+		out.Items = native.Items
+		if out.Items == nil {
+			out.Items = []TimelineItem{}
+		}
+		return out
+	}
+	parents := out.nativeParents
+	if parents == nil {
+		parents = map[string]string{}
+	}
+	for _, item := range native.Items {
+		if strings.HasPrefix(item.ID, "native-child:") {
+			if mapped, found := parents[item.ParentID]; found {
+				item.ParentID = mapped
+				parents[item.ID] = item.ID
+				out.Items = append(out.Items, item)
+			}
+		}
+	}
+	return out
+}
+
+// The native read is for the current binding only. ACP's scoped opaque IDs are
+// decoded with their exact branch scope, never by suffix or cross-branch guess.
+func makeNativeParents(rows chatsvc.ConversationRows, items []TimelineItem) map[string]string {
+	result := map[string]string{}
+	present := map[string]bool{}
+	for _, item := range items {
+		present[item.ID] = true
+	}
+	current := map[string]bool{}
+	for _, turn := range rows.Turns {
+		if rows.ActiveBranch.ID != "" && turn.BranchID == rows.ActiveBranch.ID {
+			current[turn.ID] = true
+		}
+	}
+	for _, activity := range rows.Activities {
+		if !present[activity.ID] || !current[activity.TurnID] {
+			continue
+		}
+		raw, ok := nativeItemID(activity.ProviderItemID, rows.ActiveBranch.ProviderScopeID)
+		if ok {
+			result["native:"+raw] = activity.ID
+		}
+	}
+	return result
+}
+func nativeItemID(id, scope string) (string, bool) {
+	if id == "" {
+		return "", false
+	}
+	if !strings.HasPrefix(id, "acp:") {
+		return id, true
+	}
+	encoded := strings.TrimPrefix(id, "acp:")
+	parts := [2]string{}
+	for i := range parts {
+		index := strings.IndexByte(encoded, ':')
+		if index <= 0 {
+			return "", false
+		}
+		length, err := strconv.Atoi(encoded[:index])
+		if err != nil || length < 0 || length > len(encoded)-index-1 {
+			return "", false
+		}
+		encoded = encoded[index+1:]
+		parts[i] = encoded[:length]
+		encoded = encoded[length:]
+	}
+	return parts[1], encoded == "" && (parts[0] == scope || parts[0] == scope+":root") && parts[1] != ""
+}

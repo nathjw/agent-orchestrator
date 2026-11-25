@@ -50,6 +50,7 @@ import {
 } from "../../renderer/lib/terminal-font-size";
 import { LOCAL_HOST, sessionUiKey } from "../../renderer/lib/hosts";
 import { useResolvedTheme, useUiStore } from "../../renderer/stores/ui-store";
+import { useSessionInsightsStore } from "../../renderer/stores/session-insights-store";
 import { useAgentStopStore } from "../../renderer/stores/agent-stop-store";
 import type { WorkspaceSession } from "../../renderer/types/workspace";
 
@@ -305,6 +306,7 @@ export function useTaskAgents(
 				title: interfaceUi.switchAction.reason,
 				onSelect: interfaceUi.switchAction.run,
 			});
+ if (hostId) entries.push({kind:"item",id:"timeline",label:"Session timeline",onSelect:()=>useSessionInsightsStore.getState().open({hostId,sessionId:agent.id,title:agent.displayName||agent.id,view:"timeline"})});
 		if (stopped && !frozen)
 			entries.push({
 				kind: "item",

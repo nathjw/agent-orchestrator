@@ -6,12 +6,13 @@ Required cost support is Claude Code; other providers' cost is optional.
 - [x] Markdown heading scale, standalone change viewing and task-agent links.
 - [x] Remote Browser panel, security boundary and native sandboxed ASB browser
   validation (combined Electron review remains in the final validation step).
-- [x] Individual/task/project/host stop controls with retained history (native
-  integration checks remain in the final validation step).
-- [ ] Durable OpenCode questions and answers.
-- [ ] Context breakdown with searchable recorded source text.
-- [ ] Expandable session timeline, request/tool/native-subagent detail and usage.
-- [ ] Board task token/cost totals including archived agents.
+- [x] Individual/task/project/host stop controls with retained history, including
+  live task/host shutdown and stopped-session inspection checks on scratch ASB.
+- [x] Durable OpenCode questions and answers, including a real ASB form.
+- [x] Context breakdown with searchable recorded source text.
+- [x] Expandable session timeline, request/tool/native-subagent detail and usage.
+- [x] Board task token/cost totals including archived agents (combined native
+  UI/board validation remains in the final step).
 - [ ] Affected tests, native/ASB checks, documentation, builds, safe rollout and pushes.
 
 ---

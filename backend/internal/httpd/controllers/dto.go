@@ -20,6 +20,7 @@ import (
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionimport"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessioninsights"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systemcheck"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
@@ -4789,4 +4790,25 @@ type TaskAgentActionRequest struct {
 // TaskAgentTerminalHistoryResponse is a bounded durable screen retained on stop.
 type TaskAgentTerminalHistoryResponse struct {
 	Output string `json:"output"`
+}
+
+// SessionContextResponse reports measured allocation and bounded source text.
+type SessionContextResponse sessioninsights.ContextView
+
+// SessionTimelineResponse is a bounded read-only timeline without thinking.
+type SessionTimelineResponse sessioninsights.TimelineView
+
+// SessionTimelineQuery selects the page preceding a durable sequence.
+type SessionTimelineQuery struct {
+	Before int64 `query:"before,omitempty" minimum:"0"`
+}
+
+// TaskUsageResponse batches board totals, including archived additional agents.
+type TaskUsageResponse struct {
+	Tasks []sessioninsights.TaskUsage `json:"tasks"`
+}
+
+// TaskUsageQuery limits totals to a project.
+type TaskUsageQuery struct {
+	ProjectID string `query:"projectId,omitempty"`
 }

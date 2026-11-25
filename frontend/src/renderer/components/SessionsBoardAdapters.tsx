@@ -1,3 +1,4 @@
+import { TaskUsageBadge } from "../../thin-client/renderer/TaskUsageBadge";
 import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -380,6 +381,7 @@ function DesktopSessionCard({
 			footer={
 				<>
 					{footer}
+{import.meta.env.VITE_AO_THIN_CLIENT === "1" && session.hostId ? <TaskUsageBadge hostId={session.hostId} projectId={session.workspaceId} sessionId={session.id} /> : null}
 				</>
 			}
 			interactive={interactive}

@@ -18,9 +18,10 @@ runtime-reuse option for machines that need it.
 Use the existing pinned ACP and tmux build scripts inside a Debian Bookworm
 container, whose glibc is older than the Ubuntu ASB guest. Compile the Go daemon
 with `CGO_ENABLED=0` and `ao_local`; reject the embedded Unreal dependency. Ship
-only the daemon, ACP runtime (including Node and patched adapters), tmux and its
-licenses, and the existing bundle provenance. Do not build or ship Electron,
-Cloud tooling, browser tooling, or provider CLI executables.
+the daemon, ACP runtime (including Node and patched adapters), tmux and its
+licenses, the pinned remote ASB Chrome payload/installer, and bundle provenance.
+Do not build or ship Electron, Cloud tooling, desktop browser execution, or
+provider CLI executables.
 
 Build a snapshot of the current working directory by default, including modified
 tracked files and new source files. Send only the required source paths to
