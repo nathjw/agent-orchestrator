@@ -18,7 +18,10 @@ if (process.platform === "linux") {
 		stdio: "inherit",
 	});
 }
-const { _electron, expect } = require("@playwright/test");
+const { _electron, expect: nativeExpect } = require("@playwright/test");
+// Cold Electron reloads also reconnect the authenticated loopback proxy. Keep
+// the ordinary assertions intact without imposing a unit-test startup deadline.
+const expect = nativeExpect.configure({ timeout: 15000 });
 const { WebSocketServer } = require("ws");
 const terminalInputs = [];
 let terminalOpened = false;
