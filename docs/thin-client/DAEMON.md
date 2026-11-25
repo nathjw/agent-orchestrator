@@ -984,13 +984,13 @@ Electron-to-ASB browser control check pass.
 
 ## Context/timeline rollout — 2026-11-26
 
-- Production runs source `57b8706743bda2644ee088cc4cb0bb4363e405a0`,
-  `ao_local`, verified PID 141678. Running executable SHA-256:
-  `d5515ed55c1cc064867069b1892ea5a701392c2ff80b9a88104a9e0300646e23`.
+- Production runs source `b44f30ed51147e57e99b128ff16efc858d9be28f`,
+  `ao_local`, verified PID 154313. Running executable SHA-256:
+  `6682a31b7c25cf2e3f3c36651042fca1c9afbe83bb0f19fbc2417fd045cd5b76`.
 - Complete installable bundle:
-  `~/.ao/fork-builds/artifacts/57b8706743bda2644ee088cc4cb0bb4363e405a0-local-linux-x64.tar.gz`.
+  `~/.ao/fork-builds/artifacts/b44f30ed51147e57e99b128ff16efc858d9be28f-local-linux-x64.tar.gz`.
   Archive SHA-256:
-  `c86293166028609d7653f46649c1b65c295c01c4ae975afa13149f138881ae0d`.
+  `354351388f8a99b01ab520781855bd582ee9f13cc12c993eb722dfbaccd5c054`.
 - The local native-Go reuse builder was used with the prior verified bundle from
   `1ac3517eae`. Every runtime input was unchanged; all ACP/tmux archive entries,
   modes, link targets and bytes were independently compared with that baseline.
@@ -1003,7 +1003,7 @@ Electron-to-ASB browser control check pass.
 - No schema migration. Compatibility remains
   `ao-sqlite-ada4d6aa00e066f5ee7369c29c22630562f03614`.
 - Fresh idle-checked consistent SQLite/state/artifact backup:
-  `/data/.config/harness/orchestrator/data/private-update-backups/context-timeline-20261125T153231Z`.
+  `/data/.config/harness/orchestrator/data/private-update-backups/context-timeline-20261125T160346Z`.
   Verification preserves all 101 sessions/eight projects, conversation/history/
   reviewer IDs, 53 artifact file hashes, exact app settings/project configs,
   native bindings, host identity and all three paired credential hashes.

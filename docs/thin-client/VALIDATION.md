@@ -2254,7 +2254,8 @@ the root checkout. The user's desktop data and unrelated worktrees were untouche
 
 ## Consistent context and timeline — 2026-11-26
 
-Source `0872b4ff1b` / `57b8706743`; native test timing fix `be13c1df90`.
+Source `0872b4ff1b` / `57b8706743`; Codex fallback `e287c7fad7`;
+native test timing/selection fixes `be13c1df90` / `8f8398ddc2`.
 Node 24.22.3, Go 1.27.4, pinned golangci-lint 2.14.0, Linux x64.
 
 - Complete affected Go suites pass: shared native inspection, Claude Code, Codex,
@@ -2302,6 +2303,36 @@ opaque reasoning or recovery of old unrecorded wire requests is claimed.
 
 The first full desktop smoke attempted to measure a sidebar animation before
 Playwright dispatched its click. The sample finished with only the pre-click
-56px value while the final UI correctly expanded. The fixture now arms on the
-actual pointer gesture and focuses its isolated window; the no-backwards-layout
-assertion is preserved. Final complete smoke result is appended below.
+56px value while the final UI correctly expanded. The fixture now scopes the visible collapsed rail, arms on its actual click
+and measures through the settled width with a bounded timer. Its disposable
+window keeps rendering when covered; no product setting changes. The focused
+real native navigation check passes with the original no-backwards-layout and
+final-width assertions. Final complete smoke result is appended below.
+
+
+Final native result: **focused inspection and collapsed-navigation pass; full
+monolithic smoke does not pass**. The full run cleared settings/defaults, sidebar
+and widths, thinking, running/background shells, Markdown/Mermaid, isolated render
+network denial, artifact libraries/actions, live cost and linked-worktree review.
+It then timed out at task-agent `Switch to Terminal UI`, waiting for
+`[role="menu"]` to unmount (script `agentAction`, 15-second timeout). The captured
+UI showed the task-agent tab and a blank main area. This is a remaining broad
+regression/fixture investigation; its cause is not established and no full-pass
+claim is made. Evidence: `/tmp/ao-thin-smoke-evidence-PbCwgu/`, log
+`/tmp/ao-inspection-v2-native-all.log`. Native test-only reload deadline `fb41360cb3`
+allows proxy reconnection; behavior/security assertions remain intact.
+
+Final source `b44f30ed51` also passes the real-Fetch request-capture race suite,
+including exclusion of opaque SDK model metadata and unchanged outgoing request
+body/headers. Codex missing-rollout fallback `e287c7fad7` passes race-enabled
+Codex/sessioninsights suites. Final pinned lint reports zero new issues. The
+final bundle passes component/readiness smoke and deployed example/protected-data
+checks again. All scratch ASB agents/daemon and owned Electron lab are stopped;
+the owned worktree is removed, preserving private evidence and the user's app.
+
+Repeat the relevant native checks after `thin:package` in an isolated worktree:
+
+```bash
+AO_THIN_SMOKE_INSPECTION_ONLY=1 npm run thin:smoke
+AO_THIN_SMOKE_NAVIGATION_ONLY=1 npm run thin:smoke
+```

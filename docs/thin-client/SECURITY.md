@@ -236,7 +236,9 @@ provider request body or AO event; missing data is never called a full request.
 
 The passive OpenCode body observer stores bounded private mode-0600 journals
 under the daemon's AO data directory. It excludes headers, endpoint URLs,
-environments and account settings, and removes known top-level credential fields.
+environments and account settings, and removes known top-level credential fields. Opaque SDK model objects are
+excluded from journals and removed when an older journal is next rewritten
+(`b44f30ed51`); the body already carries its public model identifier.
 Prompt text/tool results can themselves contain sensitive user data, just as native
 harness recordings already can; retain the same host access boundary and backup
 handling. Per-owner/native identity checks, atomic writes and size/count limits

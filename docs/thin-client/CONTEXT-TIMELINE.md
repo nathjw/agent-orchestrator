@@ -46,7 +46,9 @@ commits and precise coverage in the ledger. Preserve the owner's example session
 
 ## Implementation and merge seams
 
-Daemon implementation: `0872b4ff1b`. The shared `nativeinspection` helpers keep
+Daemon implementation: `0872b4ff1b`; UI and coverage labels: `57b8706743`;
+missing Codex rollout fallback: `e287c7fad7`; capture metadata minimization:
+`b44f30ed51`. The shared `nativeinspection` helpers keep
 semantic type, native role, recorded JSON and source provenance separate. Preserve
 `Raw`/`RawSource` in the generated API and avoid flattening mixed tool-result/user
 messages back into one user request. The owner's instruction explicitly includes
@@ -63,7 +65,8 @@ inspection goal. Encrypted reasoning remains opaque recorded data.
 OpenCode's supported `context.session.hook("http.request", ...)` observes a cloned
 Fetch Request body. It never consumes or mutates the outgoing Request or response
 stream. The observer records no headers, URL, environment or account settings.
-Known top-level credential fields in a JSON body are removed. Files stay under
+Known top-level credential fields in a JSON body are removed. Opaque SDK model
+metadata is excluded; the body already contains its public model identifier. Files stay under
 `AO_DATA_DIR/agent-runtime/opencode-v2/inspection`, with directory mode 0700 and
 atomic mode-0600 writes, serialized per native session. Limits: 2 MiB/body,
 64 recent requests and 8 MiB/journal. Invalid/oversized/non-JSON observations fail
@@ -114,3 +117,7 @@ Radix's closing menu to unmount before clicking the next navigation item.
 
 Final packaging/rollout identities and test evidence are recorded in VALIDATION.md
 and DAEMON.md. No Windows/macOS native execution is claimed for this goal.
+
+Codex currently uses the existing plain-JSONL rollout locator. If no supported
+rollout is available (including compressed-only histories), retain recorded AO
+conversation context rather than presenting an empty native view.

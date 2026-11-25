@@ -1,4 +1,4 @@
-# Active goal: consistent context and timeline inspection
+# Completed work: consistent context and timeline inspection
 
 Owner goal 2026-11-26. Plan: [CONTEXT-TIMELINE.md](CONTEXT-TIMELINE.md).
 
@@ -8,7 +8,19 @@ Owner goal 2026-11-26. Plan: [CONTEXT-TIMELINE.md](CONTEXT-TIMELINE.md).
 - [x] Improve Claude, OpenCode 2, dsh and Codex native context/timeline readers.
 - [x] Include available system/tool context and model request/response hierarchy.
 - [x] Improve raw/parsed controls, formatting, item icons and coverage labels.
-- [ ] Complete tests, native/ASB review, documentation, builds, safe rollout/pushes.
+- [x] Run affected checks/native ASB review, document validation gaps, build, safely deploy and push.
+
+
+Implemented in `0872b4ff1b` / `57b8706743`, with follow-ups `e287c7fad7` and
+`b44f30ed51`. Final daemon `b44f30ed51` is deployed; the thin desktop is rebuilt
+and audited. All four owner examples and protected-data checks pass. See
+VALIDATION.md / DAEMON.md for exact evidence, identities and coverage limits.
+
+Known follow-up outside this inspection goal: the broad native desktop smoke
+stops during task-agent Chat-to-Terminal switching, waiting for its menu to
+unmount while the main area is blank. Cause remains unconfirmed. Focused native
+Context/Timeline and collapsed-navigation checks pass; do not claim a complete
+monolithic native smoke pass.
 
 ---
 

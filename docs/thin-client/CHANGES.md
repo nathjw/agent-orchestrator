@@ -1655,7 +1655,8 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 
 - Plan `33897f35d5`; daemon/native reader and API implementation `0872b4ff1b`;
   thin UI, coverage labels and merge documentation `57b8706743`; native fixture
-  timing correction `be13c1df90`. This explicitly supersedes the earlier omission
+  timing corrections `be13c1df90` / `8f8398ddc2`; missing Codex rollout fallback
+  `e287c7fad7`; capture metadata minimization `b44f30ed51`. This explicitly supersedes the earlier omission
   of thinking and extends native inspection to Codex at the owner's request.
 - Preserve raw recorded JSON/provenance, semantic role/type and tool call/result
   separation. Context defaults to Raw JSON; Timeline defaults to Parsed text.
@@ -1676,9 +1677,14 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   atomic capture journals and exclusion of transport credentials. No new desktop
   execution, IPC capability, outbound service or listener. See CONTEXT-TIMELINE.md
   and SECURITY.md for the exact merge invariants and evidence.
-- Final bundle source `57b8706743` is deployed to ASB. All 101 sessions, eight
+- Final bundle source `b44f30ed51` is deployed to ASB. All 101 sessions, eight
   projects, 53 artifact files, app/project settings, native identities and three
   pairings are verified intact. All four owner examples pass deployed API checks;
   no production prompt was sent. Exact hashes, backup and runtime provenance are
   recorded in DAEMON.md. Desktop install/audit and isolated focused native checks
   pass; full final native rerun is recorded separately in VALIDATION.md.
+
+- Full desktop smoke reached task-agent interface switching, then failed waiting
+  for its menu to unmount after Chat-to-Terminal. This broad-suite gap remains
+  explicitly recorded; focused inspection/navigation, affected suites and real
+  ASB checks pass. No full native smoke pass is claimed for this revision.
