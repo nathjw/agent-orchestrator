@@ -1,3 +1,17 @@
+# Active goal: consistent context and timeline inspection
+
+Owner goal 2026-11-26. Plan: [CONTEXT-TIMELINE.md](CONTEXT-TIMELINE.md).
+
+- [x] Inspect the owner's ASB task and reproduce provider parsing differences.
+- [ ] Fix router/panel navigation and expose Context/Timeline menu icons.
+- [ ] Preserve raw JSON and plaintext thinking, with consistent semantic types.
+- [ ] Improve Claude, OpenCode 2, dsh and Codex native context/timeline readers.
+- [ ] Include available system/tool context and model request/response hierarchy.
+- [ ] Improve raw/parsed controls, formatting, item icons and coverage labels.
+- [ ] Complete tests, native/ASB review, documentation, builds, safe rollout/pushes.
+
+---
+
 # Completed work: remote inspection and agent controls
 
 Owner goal 2026-11-25. Plan: [INSPECTION-AND-CONTROL.md](INSPECTION-AND-CONTROL.md).
