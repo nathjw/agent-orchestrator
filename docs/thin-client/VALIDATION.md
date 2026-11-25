@@ -2251,3 +2251,57 @@ native identities survive. Final log: `/tmp/ao-insights-production-verify-final.
 source/bundle hashes and both backups are recorded in DAEMON.md. The owned
 Electron lab is removed after proving all five modified files were retained in
 the root checkout. The user's desktop data and unrelated worktrees were untouched.
+
+## Consistent context and timeline — 2026-11-26
+
+Source `0872b4ff1b` / `57b8706743`; native test timing fix `be13c1df90`.
+Node 24.22.3, Go 1.27.4, pinned golangci-lint 2.14.0, Linux x64.
+
+- Complete affected Go suites pass: shared native inspection, Claude Code, Codex,
+  dsh, OpenCode 2, sessioninsights, Session Manager and all HTTP/spec/controller/
+  daemon tests. Race-enabled native-reader/service suites pass. API regeneration,
+  contract drift checks and pinned new-code lint pass. Regression coverage keeps
+  thinking/raw fidelity, source bounds, call/result attribution, native identity,
+  foreign-binding refusal and pending/queued/other-branch turns.
+- All 147 thin tests in 30 files and 48 shared fork/remote-session tests pass,
+  plus full frontend typecheck. An early shared test overlapped the installer's
+  node_modules replacement and saw missing diff modules; its clean rerun passes.
+- The documented root installer packages/audits successfully. Root and pristine
+  isolated-lab `app.asar` match SHA-256
+  `b1fab794cf1a2f0c4d4f9464a4bc8b01a6fde6c1015a003832348a9d01353643`.
+  Capability audit: 649 archive entries, 88,133 bytes main-process code, no
+  excluded runtime/SDK modules. No production desktop profile was launched.
+- Focused actual Electron inspection passes with the real Linux namespace/seccomp
+  sandbox: JSON/parsed defaults, system/schema and thinking visibility, input
+  before result, native children, default-fit timeline/zoom, Context/Timeline
+  menu icons, Escape, route/settings/same-session navigation, no model prompt
+  and no renderer errors. Synthetic evidence:
+  `/tmp/ao-thin-smoke-evidence-eVfB1o/` (context, thinking, schemas and timeline).
+- Read-only parser binaries executed inside ASB on the four owner's native
+  examples. A rejected raw-record export was replaced with in-sandbox execution;
+  only counts/pass-fail were returned. Real dsh exposes 27 schemas and three
+  model steps. Fresh isolated OpenCode/local-DeepSeek captured four primary/title
+  requests, 11 schemas, system prompt and call/result records; verified owner,
+  mode 0600, no transport URL/header persistence, unchanged model response.
+- The final complete bundle passes bundled Node/ACP syntax, native tmux control
+  and fresh-data daemon readiness/API smoke. Runtime archive entries are byte-
+  identical to the trusted baseline; exact source/profile/runtime signature and
+  SHA-256 checks pass. It was built locally with supported runtime reuse, not a
+  new Docker/CI build; no fresh container build is claimed for this goal.
+- Final deployed API checks pass against all four examples, including native
+  Codex system/tool additions, dsh system/27 schemas and Claude saved request
+  records; thinking is present where recorded. No production work was admitted.
+  Backup and complete protected-data/authentication verification pass; see DAEMON.md.
+
+Private local logs: `/tmp/ao-inspection-v2-*` (affected/race/contract/UI tests,
+installer, native UI, bundle smoke, deployment and examples). Private raw ASB
+recordings/evaluation data remain under
+`/data/.config/harness/orchestrator/inspection-eval-20261126`, never committed.
+No native Windows/macOS run, provider-unreported token categories, decryption of
+opaque reasoning or recovery of old unrecorded wire requests is claimed.
+
+The first full desktop smoke attempted to measure a sidebar animation before
+Playwright dispatched its click. The sample finished with only the pre-click
+56px value while the final UI correctly expanded. The fixture now arms on the
+actual pointer gesture and focuses its isolated window; the no-backwards-layout
+assertion is preserved. Final complete smoke result is appended below.

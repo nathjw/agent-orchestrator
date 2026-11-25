@@ -981,3 +981,41 @@ request/historical limits are documented in VALIDATION.md. USD remains measured
 Claude spend, never inferred per-tool billing. Root/lab desktop packages match
 and pass the capability audit; the full native desktop smoke and separate real
 Electron-to-ASB browser control check pass.
+
+## Context/timeline rollout — 2026-11-26
+
+- Production runs source `57b8706743bda2644ee088cc4cb0bb4363e405a0`,
+  `ao_local`, verified PID 141678. Running executable SHA-256:
+  `d5515ed55c1cc064867069b1892ea5a701392c2ff80b9a88104a9e0300646e23`.
+- Complete installable bundle:
+  `~/.ao/fork-builds/artifacts/57b8706743bda2644ee088cc4cb0bb4363e405a0-local-linux-x64.tar.gz`.
+  Archive SHA-256:
+  `c86293166028609d7653f46649c1b65c295c01c4ae975afa13149f138881ae0d`.
+- The local native-Go reuse builder was used with the prior verified bundle from
+  `1ac3517eae`. Every runtime input was unchanged; all ACP/tmux archive entries,
+  modes, link targets and bytes were independently compared with that baseline.
+  ACP signature remains
+  `d166f236179284359462b0dbc7666465d269b607136023f6cd0450df7f0ff383`;
+  bundled Node 22.23.5 and tmux 3.8 pass native scratch smoke. The ordinary Docker
+  default remains unchanged. This host's process lacks Docker socket access;
+  automatic approval rejected broad repository Actions enabling. No repository
+  security setting changed and Actions remains disabled.
+- No schema migration. Compatibility remains
+  `ao-sqlite-ada4d6aa00e066f5ee7369c29c22630562f03614`.
+- Fresh idle-checked consistent SQLite/state/artifact backup:
+  `/data/.config/harness/orchestrator/data/private-update-backups/context-timeline-20261125T153231Z`.
+  Verification preserves all 101 sessions/eight projects, conversation/history/
+  reviewer IDs, 53 artifact file hashes, exact app settings/project configs,
+  native bindings, host identity and all three paired credential hashes.
+  SQLite integrity is `ok`. Primary API and authenticated secondary pass;
+  unauthenticated secondary session requests still return 401. Existing desktop
+  forward `127.0.0.1:3012` is retained (`--no-tunnel` deployment).
+- Read-only deployed checks cover default-70 Claude, default-71 OpenCode 2,
+  default-73 dsh and default-74 Codex under the owner's default-69 task. All expose
+  raw JSON and classified tool calls/results; saved system/tool definitions are
+  present for Claude, dsh and Codex. OpenCode's historical partial coverage is
+  labelled; a fresh separate local-model evaluation verifies future capture.
+- Scratch agents/daemon at port 3141 are stopped; their histories remain under
+  `inspection-eval-20261126/live`. No production prompt or example mutation was
+  needed. Existing provider processes load new observation code on their next
+  ordinary reopen; the updater does not admit work to force capture.

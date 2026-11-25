@@ -1650,3 +1650,35 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 - The final complete bundle is built by explicit private Actions run 45621745842
   from `1ac3517eae`. Actions are restored to disabled; no release workflow or
   publishing path is used. Production identities/data checks are in DAEMON.md.
+
+## Consistent context and timeline inspection (2026-11-26)
+
+- Plan `33897f35d5`; daemon/native reader and API implementation `0872b4ff1b`;
+  thin UI, coverage labels and merge documentation `57b8706743`; native fixture
+  timing correction `be13c1df90`. This explicitly supersedes the earlier omission
+  of thinking and extends native inspection to Codex at the owner's request.
+- Preserve raw recorded JSON/provenance, semantic role/type and tool call/result
+  separation. Context defaults to Raw JSON; Timeline defaults to Parsed text.
+  Shared icons/type labels, paragraph spacing and input-before-result detail
+  replace flattened messages. Context and Timeline both appear with icons in
+  main/task-agent menus. Router, panel and same-session sidebar intent dismiss
+  the main-area inspector.
+- Keep native request/system/tool records: Claude saved request/hash references,
+  dsh pure current-context/header projection, verified Codex rollout records and
+  optional passive OpenCode `http.request` body capture on new provider launches.
+  Existing OpenCode runs cannot recover unrecorded wire bodies; Codex built-in
+  schemas/model-call boundaries may be absent. These limits are visible.
+- Exact provider allocation remains token-based; a consistent UTF-8 recorded-text
+  breakdown is separately labelled in bytes. Never convert bytes into token
+  categories or zero-fill unrecorded context. Current native branch history does
+  not displace queued, other-branch or not-yet-persisted AO turns.
+- Preserve identity/workspace/owner fences, bounded reads/responses, mode-0600
+  atomic capture journals and exclusion of transport credentials. No new desktop
+  execution, IPC capability, outbound service or listener. See CONTEXT-TIMELINE.md
+  and SECURITY.md for the exact merge invariants and evidence.
+- Final bundle source `57b8706743` is deployed to ASB. All 101 sessions, eight
+  projects, 53 artifact files, app/project settings, native identities and three
+  pairings are verified intact. All four owner examples pass deployed API checks;
+  no production prompt was sent. Exact hashes, backup and runtime provenance are
+  recorded in DAEMON.md. Desktop install/audit and isolated focused native checks
+  pass; full final native rerun is recorded separately in VALIDATION.md.
