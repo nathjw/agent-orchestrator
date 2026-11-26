@@ -16886,6 +16886,61 @@ paths:
       summary: Record a Chat timeline notice without waking any agent
       tags:
       - coordination
+  /api/v1/work-queue/items/{itemId}/inspect:
+    get:
+      operationId: inspectWorkQueueItem
+      parameters:
+      - in: path
+        name: itemId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkQueueInspectionResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Inspect the caller's saved queue workflow and receipts
+      tags:
+      - projects
   /api/v1/work-queue/items/{itemId}/launch:
     post:
       operationId: launchWorkQueueItem
@@ -16939,6 +16994,67 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Start one saved item from its orchestrator
+      tags:
+      - projects
+  /api/v1/work-queue/items/{itemId}/message:
+    post:
+      operationId: messageWorkQueueLead
+      parameters:
+      - in: path
+        name: itemId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkQueueMessageRequest'
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoordinationWorkResponse'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Guide this item's existing lead with a completion callback
       tags:
       - projects
   /api/v1/work-requests:
@@ -28958,6 +29074,31 @@ components:
       required:
       - ok
       type: object
+    WorkQueueInspectionResponse:
+      properties:
+        item:
+          $ref: '#/components/schemas/WorkQueueItem'
+        lead:
+          $ref: '#/components/schemas/ControllersSessionView'
+        queue:
+          $ref: '#/components/schemas/ProjectWorkQueue'
+        requests:
+          items:
+            $ref: '#/components/schemas/CoordinationWork'
+          type: array
+        reviews:
+          items:
+            $ref: '#/components/schemas/WorkQueueReviewView'
+          type: array
+        workflow:
+          type: string
+      required:
+      - item
+      - queue
+      - requests
+      - workflow
+      - reviews
+      type: object
     WorkQueueItem:
       properties:
         cancelRequested:
@@ -29196,6 +29337,26 @@ components:
       - attempt
       - callerSessionId
       type: object
+    WorkQueueMessageRequest:
+      properties:
+        delivery:
+          enum:
+          - steer
+          - queue
+          type: string
+        message:
+          maxLength: 2048
+          minLength: 1
+          type: string
+        requestId:
+          maxLength: 96
+          minLength: 1
+          type: string
+      required:
+      - requestId
+      - message
+      - delivery
+      type: object
     WorkQueueMoveRequest:
       properties:
         beforeId:
@@ -29247,6 +29408,31 @@ components:
       - items
       - defaults
       - hasMore
+      type: object
+    WorkQueueReviewView:
+      properties:
+        failedAutoRuns:
+          type: integer
+        harness:
+          type: string
+        id:
+          type: string
+        prUrl:
+          type: string
+        retryBlocked:
+          type: boolean
+        status:
+          type: string
+        verdict:
+          type: string
+      required:
+      - id
+      - prUrl
+      - harness
+      - status
+      - verdict
+      - failedAutoRuns
+      - retryBlocked
       type: object
     WorkQueueRevisionRequest:
       properties:

@@ -1,0 +1,351 @@
+package workqueue
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+)
+
+func TestEndedWorkWithoutPRHoldsLaneAndRecoversOnRealProgress(t *testing.T) {
+	s, _, rt := fixture(t)
+	first := add(t, s, "first", view(t, s).Lanes[0].ID)
+	next := add(t, s, "next", first.LaneID)
+	start(t, s)
+	sweep(t, s, 3)
+	i := read(t, s, first.ID)
+	if _, err := s.Launch(t.Context(), i.ID, i.Attempt, "orchestrator"); err != nil {
+		t.Fatal(err)
+	}
+	rt.progress = map[string]Progress{i.ID: {State: "needs_attention", Boundary: "turn-1", Reason: missingPRAttention}}
+	sweep(t, s, 20)
+	if got := read(t, s, i.ID); got.Phase != "blocked" || got.Error != missingPRAttention {
+		t.Fatal("idle missing PR was not surfaced", got)
+	}
+	if read(t, s, next.ID).State != "pending" || len(rt.notices) != 1 {
+		t.Fatal("attention released the lane or duplicated a notice", rt.notices)
+	}
+	rt.progress[i.ID] = Progress{State: "active"}
+	sweep(t, s, 2)
+	if got := read(t, s, i.ID); got.Phase != "running" || got.Error != "" {
+		t.Fatal("corrective work did not clear this attention state", got)
+	}
+	rt.progress[i.ID] = Progress{State: "needs_attention", Boundary: "turn-2", Reason: missingPRAttention}
+	sweep(t, s, 10)
+	if len(rt.notices) != 2 {
+		t.Fatal("new ended work did not get its own notice", rt.notices)
+	}
+	rt.progress[i.ID] = Progress{State: "waiting"}
+	sweep(t, s, 2)
+	if read(t, s, i.ID).Phase != "running" {
+		t.Fatal("observed PR did not resume milestone checks")
+	}
+	rt.ready[i.ID] = true
+	sweep(t, s, 2)
+	if read(t, s, i.ID).State != "completed" {
+		t.Fatal("normal milestone completion was lost")
+	}
+}
+
+func TestStopDuringProgressReadCannotRecordOrSendAttention(t *testing.T) {
+	s, st, rt := fixture(t)
+	i := add(t, s, "item", view(t, s).Lanes[0].ID)
+	start(t, s)
+	sweep(t, s, 3)
+	i = read(t, s, i.ID)
+	if _, err := s.Launch(t.Context(), i.ID, i.Attempt, "orchestrator"); err != nil {
+		t.Fatal(err)
+	}
+	rt.progress = map[string]Progress{i.ID: {State: "needs_attention", Boundary: "turn", Reason: missingPRAttention}}
+	rt.progressHook = func() {
+		q := view(t, s).Queue
+		if _, err := st.SetWorkQueueRunning(t.Context(), "p", q.Revision, false, "ready", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sweep(t, s, 1)
+	if got := read(t, s, i.ID); got.Error == missingPRAttention || len(rt.notices) != 0 {
+		t.Fatal("Stop lost to late progress read", got, rt.notices)
+	}
+}
+
+type progressStore struct {
+	readyStore
+	work   domain.CoordinationWork
+	latest domain.ConversationTurn
+}
+
+func (s progressStore) LatestConversationTurn(context.Context, string) (domain.ConversationTurn, error) {
+	return s.latest, nil
+}
+
+func (s progressStore) GetCoordinationWork(context.Context, string) (domain.CoordinationWork, bool, error) {
+	return s.work, s.work.ID != "", nil
+}
+
+func TestProgressRequiresDurableCompletionAndSettledOwnership(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*readySessions, *progressStore)
+		want   string
+	}{
+		{"ended without PR", func(*readySessions, *progressStore) {}, "needs_attention"},
+		{"active lead", func(s *readySessions, _ *progressStore) { s.task.Activity.State = domain.ActivityActive }, "active"},
+		{"stopped lead", func(s *readySessions, _ *progressStore) { s.task.Activity.State = domain.ActivityExited }, "unknown"},
+		{"unknown lead", func(s *readySessions, _ *progressStore) { s.task.Activity.State = "" }, "unknown"},
+		{"recovering controller", func(s *readySessions, _ *progressStore) { s.task.StatusReadiness = "checking" }, "unknown"},
+		{"pending approval", func(s *readySessions, _ *progressStore) { s.task.Activity.State = domain.ActivityBlocked }, "unknown"},
+		{"locked lead", func(s *readySessions, _ *progressStore) { s.task.TaskAgentLocked = true }, "unknown"},
+		{"unsettled checkpoint", func(s *readySessions, _ *progressStore) { s.task.Metadata.ConversationCheckpointUnsettled = true }, "unknown"},
+		{"unsettled turn", func(_ *readySessions, s *progressStore) { s.settled = false }, "active"},
+		{"human turn running", func(s *readySessions, st *progressStore) {
+			s.task.Mode = domain.SessionModeChat
+			st.latest = domain.ConversationTurn{ID: "human", State: domain.TurnStateRunning}
+		}, "active"},
+		{"human interrupted", func(s *readySessions, st *progressStore) {
+			s.task.Mode = domain.SessionModeChat
+			st.latest = domain.ConversationTurn{ID: "human", State: domain.TurnStateInterrupted}
+		}, "unknown"},
+		{"active child", func(_ *readySessions, s *progressStore) {
+			s.agents = append(s.agents, domain.SessionRecord{ID: "child", TaskParentID: "lead", Activity: domain.Activity{State: domain.ActivityActive}})
+		}, "active"},
+		{"callback pending", func(_ *readySessions, s *progressStore) { s.requests[0].WakeState = "pending" }, "active"},
+		{"follow-up pending", func(_ *readySessions, s *progressStore) {
+			s.requests = append(s.requests, domain.CoordinationWork{ID: "followup", Phase: "dispatching"})
+		}, "active"},
+		{"PR observed", func(s *readySessions, _ *progressStore) {
+			s.task.PRs = []domain.PRFacts{{URL: "https://example.test/pr/1"}}
+		}, "waiting"},
+		{"CI pending", func(s *readySessions, _ *progressStore) { s.task.PRs = []domain.PRFacts{{CI: domain.CIPending}} }, "waiting"},
+		{"CI failed", func(s *readySessions, _ *progressStore) { s.task.PRs = []domain.PRFacts{{CI: domain.CIFailing}} }, "needs_attention"},
+		{"draft PR", func(s *readySessions, _ *progressStore) { s.task.PRs = []domain.PRFacts{{Draft: true}} }, "needs_attention"},
+		{"closed unmerged PR", func(s *readySessions, _ *progressStore) { s.task.PRs = []domain.PRFacts{{Closed: true}} }, "needs_attention"},
+		{"changes requested", func(s *readySessions, _ *progressStore) {
+			s.task.PRs = []domain.PRFacts{{Review: domain.ReviewChangesRequest}}
+		}, "needs_attention"},
+		{"merge conflicts", func(s *readySessions, _ *progressStore) {
+			s.task.PRs = []domain.PRFacts{{Mergeability: domain.MergeConflicting}}
+		}, "needs_attention"},
+		{"review running", func(s *readySessions, st *progressStore) {
+			s.task.PRs = []domain.PRFacts{{}}
+			s.task.AutoReviewEnabled = true
+			st.reviews = []domain.CurrentHeadReviewRun{{Status: domain.ReviewRunRunning}}
+		}, "active"},
+		{"review retry pending", func(s *readySessions, st *progressStore) {
+			s.task.PRs = []domain.PRFacts{{}}
+			s.task.AutoReviewEnabled = true
+			st.reviews = []domain.CurrentHeadReviewRun{{Status: domain.ReviewRunFailed, FailedAutoRuns: 1}}
+		}, "waiting"},
+		{"review retries exhausted", func(s *readySessions, st *progressStore) {
+			s.task.PRs = []domain.PRFacts{{}}
+			s.task.AutoReviewEnabled = true
+			st.reviews = []domain.CurrentHeadReviewRun{{Status: domain.ReviewRunFailed, FailedAutoRuns: domain.AutoReviewFailedRetryLimit}}
+		}, "needs_attention"},
+		{"review requests changes", func(s *readySessions, st *progressStore) {
+			s.task.PRs = []domain.PRFacts{{}}
+			s.task.AutoReviewEnabled = true
+			st.reviews = []domain.CurrentHeadReviewRun{{Status: domain.ReviewRunComplete, Verdict: domain.VerdictChangesRequested}}
+		}, "needs_attention"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := domain.CoordinationWork{ID: "queue-lead-item", Phase: "finished", Outcome: "completed", TargetTurnID: "turn-1", WakeState: "accepted"}
+			st := progressStore{readyStore: readyStore{settled: true, requests: []domain.CoordinationWork{root}, agents: []domain.SessionRecord{{ID: "lead", Mode: domain.SessionModeChat}}}, work: root}
+			sessions := readySessions{task: domain.Session{SessionRecord: domain.SessionRecord{ID: "lead", Activity: domain.Activity{State: domain.ActivityIdle}}, StatusReadiness: "ready"}}
+			tc.change(&sessions, &st)
+			got, err := (SessionRuntime{Sessions: sessions, Store: st}).Progress(t.Context(), domain.WorkQueueItem{ID: "item", LeadSessionID: "lead"})
+			if err != nil || got.State != tc.want {
+				t.Fatal(got, err)
+			}
+		})
+	}
+}
+
+func TestAttentionNoticeIsDurableAndHeldByQueueStop(t *testing.T) {
+	s, st, _ := fixture(t)
+	i := add(t, s, "item", view(t, s).Lanes[0].ID)
+	start(t, s)
+	sweep(t, s, 3)
+	i = read(t, s, i.ID)
+	rt := SessionRuntime{Store: st, Sessions: readySessions{task: domain.Session{Mode: domain.SessionModeChat}}, Coordination: coordination.New(coordination.Deps{Store: st})}
+	progress := Progress{State: "needs_attention", Reason: missingPRAttention, Boundary: "stable-boundary"}
+	for range 10 {
+		if err := rt.NotifyAttention(t.Context(), i, progress); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := st.ListOutstandingCoordinationWork(t.Context(), 100)
+	if err != nil || len(rows) != 1 {
+		t.Fatal("notice was not idempotent", len(rows), err)
+	}
+	owned, found, err := st.WorkQueueItemForRequest(t.Context(), rows[0].ID)
+	if err != nil || !found || owned.ID != i.ID {
+		t.Fatal("attention is not owned for Stop/cancel fencing", owned, found, err)
+	}
+	if _, err := s.SetRunning(t.Context(), "p", view(t, s).Queue.Revision, false); err != nil {
+		t.Fatal(err)
+	}
+	held, err := s.HoldWork(t.Context(), rows[0])
+	if err != nil || !held {
+		t.Fatal("stopped queue could wake its orchestrator", held, err)
+	}
+}
+
+func TestTerminalAttentionPinsCLIAndWaitsForLead(t *testing.T) {
+	s, st, _ := fixture(t)
+	i := add(t, s, "item", view(t, s).Lanes[0].ID)
+	start(t, s)
+	sweep(t, s, 3)
+	i = read(t, s, i.ID)
+	rt := SessionRuntime{Store: st, Sessions: readySessions{task: domain.Session{Mode: domain.SessionModeTUI}},
+		CLIPath: "/tmp/owner's build/ao", Coordination: coordination.New(coordination.Deps{Store: st})}
+	if err := rt.NotifyAttention(t.Context(), i, Progress{Boundary: "turn", Reason: missingPRAttention}); err != nil {
+		t.Fatal(err)
+	}
+	work, found, err := st.GetCoordinationWork(t.Context(), "queue-attention-"+i.ID+"-turn")
+	if err != nil || !found {
+		t.Fatal(work, found, err)
+	}
+	var input coordination.Input
+	if err := json.Unmarshal([]byte(work.PayloadJSON), &input); err != nil {
+		t.Fatal(err)
+	}
+	command, err := rt.cliCommand()
+	if err != nil || !strings.Contains(input.Message, command+" work-queue inspect "+i.ID) || !strings.Contains(input.Message, "--delivery queue") || strings.Contains(input.Message, "Use work_queue_inspect") {
+		t.Fatal("Terminal attention did not pin CLI supervision", input.Message, err)
+	}
+}
+
+type queueMessageSink struct{ calls int }
+
+func (m *queueMessageSink) Submit(context.Context, domain.SessionID, string, string, domain.SessionID) error {
+	m.calls++
+	return nil
+}
+func (m *queueMessageSink) Steer(context.Context, domain.SessionID, string, string, domain.SessionID, bool) (string, error) {
+	m.calls++
+	return "steered-turn", nil
+}
+
+func TestCorrectiveMessageHasDurableCompletionAndKeepsItsIdentity(t *testing.T) {
+	st := sqlitetest.MustOpen(t)
+	caller, err := st.CreateSession(t.Context(), domain.SessionRecord{Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lead, err := st.CreateSession(t.Context(), domain.SessionRecord{Kind: domain.KindWorker, Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := &queueMessageSink{}
+	rt := SessionRuntime{Store: st, Coordination: coordination.New(coordination.Deps{Store: st, Messenger: sink})}
+	i := domain.WorkQueueItem{ID: "item", OrchestratorID: caller.ID, LeadSessionID: lead.ID, Settings: domain.WorkQueueSettings{AutoMerge: true}}
+	first, err := rt.Message(t.Context(), i, "fix-pr", "Push this branch and open its PR.", "steer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var input coordination.Input
+	if err := json.Unmarshal([]byte(first.PayloadJSON), &input); err != nil {
+		t.Fatal(err)
+	}
+	if input.NotificationPolicy != "on-completion" || input.Operation != "steer" || input.TargetSessionID != lead.ID || !strings.Contains(input.Message, "Auto merge is enabled") {
+		t.Fatal("lost saved scope or callback", input)
+	}
+	again, err := rt.Message(t.Context(), i, "fix-pr", "Push this branch and open its PR.", "steer")
+	if err != nil || again.ID != first.ID || sink.calls != 1 {
+		t.Fatal("exact retry repeated work", err, sink.calls)
+	}
+	if _, err := rt.Message(t.Context(), i, "fix-pr", "Different work", "steer"); err == nil {
+		t.Fatal("changed request reused identity")
+	}
+	if _, err := rt.Message(t.Context(), i, "max-length", strings.Repeat("x", 2048), "queue"); err != nil {
+		t.Fatal("documented message budget failed", err)
+	}
+}
+
+func TestSavedQueueLaunchRetainsLegacyBytesAndRejectsForeignOwnership(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		caller    domain.SessionID
+		project   domain.ProjectID
+		wantError bool
+	}{
+		{"legacy launch", "orchestrator", "p", false},
+		{"foreign caller", "other", "p", true},
+		{"foreign project", "orchestrator", "other", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := sqlitetest.MustOpen(t)
+			payload, _ := json.Marshal(coordination.Input{CallerSessionID: tc.caller, Operation: "spawn", NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{ProjectID: tc.project, Prompt: "Original brief before queue context was added"}})
+			_, _, err := st.ReserveCoordinationWork(t.Context(), domain.CoordinationWork{ID: "queue-lead-item", CallerSessionID: tc.caller, Operation: "spawn", PayloadJSON: string(payload), RequestHash: "legacy-hash", CreatedAt: time.Now()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			saved, err := (SessionRuntime{Store: st}).Launch(t.Context(), domain.WorkQueueItem{ID: "item", ProjectID: "p", OrchestratorID: "orchestrator"})
+			if (err != nil) != tc.wantError {
+				t.Fatal(saved, err)
+			}
+			if !tc.wantError && (saved.PayloadJSON != string(payload) || saved.RequestHash != "legacy-hash") {
+				t.Fatal("upgrade rewrote accepted work", saved)
+			}
+		})
+	}
+}
+
+func TestSupervisionRejectsForeignCallersAndStoppedQueue(t *testing.T) {
+	s, st, rt := fixture(t)
+	item := add(t, s, "item", view(t, s).Lanes[0].ID)
+	start(t, s)
+	sweep(t, s, 3)
+	item = read(t, s, item.ID)
+	caller, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "p", Kind: domain.KindOrchestrator, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lead, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item.OrchestratorID = caller.ID
+	item.LeadSessionID = lead.ID
+	item.Phase = "running"
+	if err := st.UpdateWorkQueueItem(t.Context(), item); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []domain.SessionID{caller.ID, lead.ID} {
+		if _, err := s.Inspect(t.Context(), item.ID, id); err != nil {
+			t.Fatal("owned read rejected", id, err)
+		}
+	}
+	if _, err := s.Inspect(t.Context(), item.ID, other.ID); err == nil {
+		t.Fatal("unrelated read allowed")
+	}
+	for _, id := range []domain.SessionID{lead.ID, other.ID, ""} {
+		if _, err := s.Message(t.Context(), item.ID, id, "fix", "continue", "queue"); err == nil {
+			t.Fatal("unrelated correction allowed", id)
+		}
+	}
+	if _, err := s.Message(t.Context(), item.ID, caller.ID, "fix", "continue", "queue"); err != nil {
+		t.Fatal(err)
+	}
+	if rt.messages != 1 {
+		t.Fatal("scope failure reached runtime", rt.messages)
+	}
+	if _, err := s.SetRunning(t.Context(), "p", view(t, s).Queue.Revision, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Message(t.Context(), item.ID, caller.ID, "fix-2", "continue", "queue"); err == nil {
+		t.Fatal("stopped queue accepted new work")
+	}
+	if rt.messages != 1 {
+		t.Fatal("Stop did not fence correction", rt.messages)
+	}
+}

@@ -201,6 +201,8 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao work-queue":                  {},
 	"ao work-queue list":             {},
 	"ao work-queue launch":           {},
+	"ao work-queue inspect":          {},
+	"ao work-queue message":          {},
 	"ao session":                     {},
 	"ao session claim-pr":            {},
 	"ao session cleanup":             {},

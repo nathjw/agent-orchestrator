@@ -83,6 +83,7 @@ JOIN coordination_work_requests w ON w.id = sqlc.arg(request_id)
 LEFT JOIN sessions caller ON caller.id = w.caller_session_id
 LEFT JOIN sessions target ON target.id = w.target_session_id
 WHERE i.dispatch_id = w.id OR w.id = 'queue-lead-' || i.id
+ OR substr(w.id,1,length('queue-attention-' || i.id || '-')) = 'queue-attention-' || i.id || '-'
  OR caller.id = i.lead_session_id OR target.id = i.lead_session_id
  OR caller.task_parent_id = i.lead_session_id OR target.task_parent_id = i.lead_session_id
  OR caller.client_request_id = 'work:queue-lead-' || i.id

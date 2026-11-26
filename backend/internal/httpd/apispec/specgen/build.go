@@ -173,6 +173,9 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersWorkQueueRevisionRequest":                  "WorkQueueRevisionRequest",
 	"ControllersWorkQueueMoveRequest":                      "WorkQueueMoveRequest",
 	"ControllersWorkQueueLaunchRequest":                    "WorkQueueLaunchRequest",
+	"ControllersWorkQueueInspectionResponse":               "WorkQueueInspectionResponse",
+	"ControllersWorkQueueMessageRequest":                   "WorkQueueMessageRequest",
+	"ControllersWorkQueueReviewView":                       "WorkQueueReviewView",
 	"ControllersWorkQueueActionResponse":                   "WorkQueueActionResponse",
 	"ControllersWorkQueuePresetsResponse":                  "WorkQueuePresetsResponse",
 	"DomainProjectWorkQueue":                               "ProjectWorkQueue",
@@ -4651,6 +4654,10 @@ func workQueueOperations() []operation {
 			resps: []respUnit{{status, response}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}}}
 	}
 	base := "/api/v1/projects/{projectId}/work-queue"
+	inspect := makeOp("GET", "/api/v1/work-queue/items/{itemId}/inspect", "inspectWorkQueueItem", "Inspect the caller's saved queue workflow and receipts", []any{controllers.WorkQueueItemIDParam{}}, nil, controllers.WorkQueueInspectionResponse{}, 200)
+	inspect.resps = append(inspect.resps, respUnit{http.StatusForbidden, envelope.APIError{}})
+	message := makeOp("POST", "/api/v1/work-queue/items/{itemId}/message", "messageWorkQueueLead", "Guide this item's existing lead with a completion callback", []any{controllers.WorkQueueItemIDParam{}}, controllers.WorkQueueMessageRequest{}, controllers.CoordinationWorkResponse{}, 202)
+	message.resps = append(message.resps, respUnit{http.StatusForbidden, envelope.APIError{}})
 	return []operation{
 		makeOp("GET", base, "getProjectWorkQueue", "Read a project's work queue and frozen defaults", project, nil, controllers.WorkQueueResponse{}, 200),
 		makeOp("PUT", base, "setProjectWorkQueueRunning", "Start or stop a project work queue", project, controllers.WorkQueueRunningRequest{}, controllers.WorkQueueStateResponse{}, 202),
@@ -4665,6 +4672,7 @@ func workQueueOperations() []operation {
 		makeOp("POST", base+"/items/{itemId}/cancel", "cancelWorkQueueItem", "Cancel admitted work and stop its agents", item, controllers.WorkQueueRevisionRequest{}, controllers.WorkQueueActionResponse{}, 202),
 		makeOp("POST", base+"/items/{itemId}/retry", "retryWorkQueueItem", "Retry an item needing attention", item, controllers.WorkQueueRevisionRequest{}, controllers.WorkQueueActionResponse{}, 202),
 		makeOp("POST", "/api/v1/work-queue/items/{itemId}/launch", "launchWorkQueueItem", "Start one saved item from its orchestrator", []any{controllers.WorkQueueItemIDParam{}}, controllers.WorkQueueLaunchRequest{}, controllers.WorkQueueItemResponse{}, 202),
+		inspect, message,
 		makeOp("GET", "/api/v1/sessions/{sessionId}/work-queue-presets", "getWorkQueuePresets", "Read queue-owned task-agent preset snapshots", []any{controllers.SessionIDParam{}}, nil, controllers.WorkQueuePresetsResponse{}, 200),
 	}
 }

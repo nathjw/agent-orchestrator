@@ -1,5 +1,10 @@
 # Project work queue
 
+Queue-owned publishing guidance, sandbox-safe supervision tools and durable
+incomplete-work notices are documented in
+[Queue workflow follow-through](QUEUE-FOLLOW-THROUGH.md), implemented in
+`bd45d7be00`. Keep its saved-workflow and Stop/cancel boundaries when merging.
+
 Owner goal, 2026-11-26. A project queue has named parallel lanes; each lane runs
 one work item at a time. A daemon service schedules work, and its project
 orchestrator starts each new lead. Existing tasks/reviews remain the execution

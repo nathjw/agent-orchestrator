@@ -22,6 +22,17 @@ type WorkQueueSettings struct {
 	Mode       SessionMode    `json:"mode" enum:"chat,tui"`
 }
 
+// WorkQueueWorkflowInstructions carries the user's saved queue workflow across
+// initial launch, controller restore and corrective messages. A task's freeform
+// prompt does not remove this explicitly configured project workflow.
+func WorkQueueWorkflowInstructions(item WorkQueueItem) string {
+	finish := "Reach a PR ready to merge after any configured automatic review; leave merging to the user."
+	if item.Settings.AutoMerge {
+		finish = "Auto merge is enabled: the daemon merges after its review/check guards pass. Keep addressing feedback until the tracked PR is merged; do not merge it yourself."
+	}
+	return fmt.Sprintf("## Project work queue workflow\n\nUser-configured item %s, project %s authorizes: implement, verify, commit the task branch, push it and open/update its PR. Track the PR with work_queue_claim_pr(itemId, pr); branch discovery alone is insufficient. Terminal equivalent: ao session claim-pr PR --no-takeover. Address CI and configured reviews. %s An ended turn, local commit or artifact is not a finished item. The saved queue workflow supplies publishing authority; do not ask again just because the brief is freeform. Direct human read-only, local-only, review-only, do-not-publish or Stop restrictions still win: report conflicts. Keep work in the existing lead; never replace it to bypass a blocker. Use normal harness approvals, requesting an outside-sandbox Git/AO command when needed.", item.ID, item.ProjectID, finish)
+}
+
 // Validate bounds settings before any queue item can reserve a lane.
 func (s WorkQueueSettings) Validate() error {
 	if !s.Lead.Harness.IsKnown() {

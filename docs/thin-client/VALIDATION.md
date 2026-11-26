@@ -6,8 +6,9 @@ Owner-requested activation is limited to **Private test builds** and **Private A
 bundle**. GitHub read-back verifies these two are active, repository Actions is
 enabled, and all other 21 registered workflows remain `disabled_manually`.
 
-The documentation branch starts at verified main `7b51914547`. Workflow YAML and
-the entire frontend remain byte-identical to that base. Both private workflow
+The documentation branch started at main `7b51914547` and now includes main
+`716e879591`. Workflow YAML and the entire frontend match that current main.
+Both private workflow
 definitions pass actionlint; whitespace checks pass. Product tests are not rerun
 for this settings/documentation change. The ready PR triggers the existing
 combined native-desktop and complete-daemon checks; hosted outcomes are recorded

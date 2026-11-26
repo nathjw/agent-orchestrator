@@ -24,6 +24,33 @@ type fakeRuntime struct {
 	merges                   int
 	merged                   map[string]bool
 	lastSettings             domain.WorkQueueSettings
+	progress                 map[string]Progress
+	notices                  map[string]bool
+	messages                 int
+	progressHook             func()
+}
+
+func (r *fakeRuntime) Inspect(_ context.Context, i domain.WorkQueueItem) (Inspection, error) {
+	return Inspection{Item: i, Requests: []domain.CoordinationWork{}}, nil
+}
+func (r *fakeRuntime) Message(_ context.Context, i domain.WorkQueueItem, id, message, delivery string) (domain.CoordinationWork, error) {
+	r.messages++
+	return domain.CoordinationWork{ID: id, TargetSessionID: i.LeadSessionID}, nil
+}
+func (r *fakeRuntime) Progress(_ context.Context, i domain.WorkQueueItem) (Progress, error) {
+	if r.progressHook != nil {
+		hook := r.progressHook
+		r.progressHook = nil
+		hook()
+	}
+	return r.progress[i.ID], nil
+}
+func (r *fakeRuntime) NotifyAttention(_ context.Context, i domain.WorkQueueItem, p Progress) error {
+	if r.notices == nil {
+		r.notices = map[string]bool{}
+	}
+	r.notices[i.ID+":"+p.Boundary] = true
+	return nil
 }
 
 func (r *fakeRuntime) Orchestrator(context.Context, domain.ProjectID) (domain.SessionID, error) {

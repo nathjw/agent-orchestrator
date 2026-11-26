@@ -19,6 +19,34 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   `local_only`. The owner explicitly approved `allowed_actions: all`; both
   private workflows remain active and the other 21 remain disabled. Their
   existing action SHA pins are preserved.
+- Main `716e879591` is merged into the branch, preserving both the queue
+  follow-through entries and these activation notes. The PR's own changes
+  remain documentation-only against that current main.
+
+## Queue workflow follow-through
+
+- `bd45d7be00` supplies explicit queue publishing/review context to the saved lead
+  and supervision context to its orchestrator. Generic freeform sessions and
+  extra agents retain their own scope; direct human restrictions and normal
+  harness approvals still win. Existing accepted launch payloads are preserved.
+- Scoped inspection, registered-artifact reading, corrective messaging and PR
+  tracking use the existing AO tool server. Corrections target only the saved
+  lead, require idempotent request identity and always subscribe to completion.
+  Terminal orchestration uses the pinned CLI equivalent. PR claim retains
+  repository/ownership checks and disables takeover; it does not push or merge.
+- Durable settled work with no PR or a known PR/review blocker produces Needs
+  attention and one notice per actual request/PR boundary. The lane stays held.
+  Unknown, active, interrupted and waiting-input states cannot prove completion.
+  Preserve Stop/cancel fences, immutable accepted requests, existing review/merge
+  gates and the exclusion of attention records from child settlement.
+- Merge seams: queue runtime/scheduler, coordination ownership query, private
+  standing prompts, CLI/MCP/controller contracts and generated API/SQL. No new
+  listener, migration, generic executor, approval bypass or desktop runtime.
+  Complete affected suites, private-profile checks, races, vet, pinned lint and
+  frontend typecheck pass. The local daemon is updated with history/settings
+  preserved; an actual attention-to-existing-lead follow-up was verified.
+  See [the implementation record](QUEUE-FOLLOW-THROUGH.md) for deployment and
+  the historical direct-to-main completion limitation.
 
 ## All GitHub Actions paused (2026-11-26)
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -366,6 +367,9 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 				i.Error = ""
 				return s.save(ctx, i)
 			}
+			if strings.HasPrefix(i.Error, workflowAttentionPrefix) {
+				return s.reconcileAttention(ctx, i)
+			}
 		}
 		return false, nil
 	}
@@ -439,6 +443,42 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 			i.Error = ""
 			return s.save(ctx, i)
 		}
+		return s.reconcileAttention(ctx, i)
+	}
+	return false, nil
+}
+
+func (s *Service) reconcileAttention(ctx context.Context, i domain.WorkQueueItem) (bool, error) {
+	progress, err := s.d.Runtime.Progress(ctx, i)
+	if err != nil {
+		return false, err
+	}
+	queue, found, err := s.d.Store.GetWorkQueue(ctx, i.ProjectID)
+	if err != nil {
+		return false, err
+	}
+	current, foundItem, err := s.d.Store.GetWorkQueueItem(ctx, i.ID)
+	if err != nil {
+		return false, err
+	}
+	if !found || !foundItem || !queue.Running || current.CancelRequested || current.State != "in_progress" || current.Phase == "paused" || current.Phase == "stopping" {
+		return false, nil
+	}
+	if current.Revision != i.Revision {
+		return false, domain.ErrWorkQueueConflict
+	}
+	if progress.State == "needs_attention" {
+		if i.Phase != "blocked" || i.Error != progress.Reason {
+			i.Phase, i.Error = "blocked", progress.Reason
+			return s.save(ctx, i)
+		}
+		// The runtime saves one notification identity per ended request boundary;
+		// repeated CDC events/restarts return that record rather than waking again.
+		return false, s.d.Runtime.NotifyAttention(ctx, i, progress)
+	}
+	if strings.HasPrefix(i.Error, workflowAttentionPrefix) && (progress.State == "active" || progress.State == "waiting") {
+		i.Phase, i.Error = "running", ""
+		return s.save(ctx, i)
 	}
 	return false, nil
 }

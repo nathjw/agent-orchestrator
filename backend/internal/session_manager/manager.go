@@ -6726,6 +6726,13 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	}
 	if localprofile.Enabled {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, deterministicCoordinationPrompt)
+		queuePrompt, err := m.queueWorkflowPrompt(ctx, kind, projectID, sessionID)
+		if err != nil {
+			return "", err
+		}
+		if queuePrompt != "" {
+			cfg.AdditionalSections = append(cfg.AdditionalSections, queuePrompt)
+		}
 	}
 	if pointer := strings.TrimSpace(m.aoSkillPointer(chat)); pointer != "" {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, pointer)

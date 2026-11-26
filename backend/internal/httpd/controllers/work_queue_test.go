@@ -9,8 +9,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	workqueuesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
 )
 
 type queueHTTPFake struct {
@@ -20,6 +22,54 @@ type queueHTTPFake struct {
 	caller      domain.SessionID
 	calls       int
 	err         error
+}
+
+func (f *queueHTTPFake) Inspect(_ context.Context, id string, caller domain.SessionID) (workqueuesvc.Inspection, error) {
+	f.id = id
+	f.caller = caller
+	f.calls++
+	return workqueuesvc.Inspection{Item: domain.WorkQueueItem{ID: id, State: "in_progress"}, Requests: []domain.CoordinationWork{}}, f.err
+}
+func (f *queueHTTPFake) Message(_ context.Context, id string, caller domain.SessionID, requestID, message, delivery string) (domain.CoordinationWork, error) {
+	f.id = id
+	f.caller = caller
+	f.calls++
+	return domain.CoordinationWork{ID: requestID, TargetSessionID: "saved-lead", RequestHash: "private-hash", PayloadJSON: "private-payload"}, f.err
+}
+
+func TestQueueSupervisionHTTPUsesCallerContextAndStrictMessages(t *testing.T) {
+	f := &queueHTTPFake{}
+	r := chi.NewRouter()
+	r.Use(caller.Middleware)
+	(&WorkQueueController{Svc: f}).Register(r)
+	for _, body := range []string{`{"requestId":"fix","message":"continue","delivery":"queue","callerSessionId":"forged"}`, `{"requestId":"fix","message":"continue","delivery":"queue","targetSessionId":"other"}`} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/work-queue/items/item/message", strings.NewReader(body)))
+		if w.Code != 400 || f.calls != 0 {
+			t.Fatal("forged scope reached service", w.Code, f.calls)
+		}
+	}
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		path := "/work-queue/items/item/inspect"
+		body := ""
+		if method == http.MethodPost {
+			path = "/work-queue/items/item/message"
+			body = `{"requestId":"fix","message":"continue","delivery":"queue"}`
+		}
+		request := httptest.NewRequest(method, path, strings.NewReader(body))
+		request.Header.Set(caller.Header, "saved-orchestrator")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, request)
+		if (w.Code != 200 && w.Code != 202) || f.caller != "saved-orchestrator" || strings.Contains(w.Body.String(), "private-") {
+			t.Fatal("scope or redaction lost", w.Code, w.Body.String(), f.caller)
+		}
+	}
+	f.err = apierr.Forbidden("WORK_QUEUE_SCOPE", "Unrelated session")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/work-queue/items/item/inspect", nil))
+	if w.Code != 403 || !strings.Contains(w.Body.String(), "WORK_QUEUE_SCOPE") {
+		t.Fatal("scope envelope lost", w.Code, w.Body.String())
+	}
 }
 
 func (f *queueHTTPFake) Launch(_ context.Context, id, attempt string, caller domain.SessionID) (domain.WorkQueueItem, error) {
