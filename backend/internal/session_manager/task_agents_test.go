@@ -67,6 +67,39 @@ func TestTaskAgentSpawnUsesExistingCheckoutAndIndependentPrompt(t *testing.T) {
 	}
 }
 
+func TestStandaloneSessionAgentsShareWorkspaceAndArchiveWithParent(t *testing.T) {
+	for _, mode := range []domain.SessionMode{domain.SessionModeChat, domain.SessionModeTUI} {
+		t.Run(string(mode), func(t *testing.T) {
+			m, st, _ := newChatManager(&recordingLauncher{})
+			m.dataDir = t.TempDir()
+			m.store = &taskAgentTestStore{st}
+			ws := m.workspace.(*fakeWorkspace)
+			parent := domain.SessionRecord{ID: "standalone-main", Kind: domain.KindWorker, Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir()}}
+			st.sessions[parent.ID] = parent
+			var ids []domain.SessionID
+			for _, name := range []string{"Research", "Cross check"} {
+				rec, _, _, err := m.Spawn(t.Context(), ports.SpawnConfig{TaskParentID: parent.ID, DisplayName: name, Harness: domain.HarnessClaudeCode, RequestedMode: mode})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if rec.ProjectID != "" || rec.TaskParentID != parent.ID || rec.Kind != domain.KindTaskAgent || rec.Metadata.WorkspacePath != parent.Metadata.WorkspacePath || ws.createCount != 0 {
+					t.Fatalf("standalone agent did not borrow parent workspace: %+v", rec)
+				}
+				ids = append(ids, rec.ID)
+			}
+			if _, err := m.Kill(t.Context(), parent.ID); err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range ids {
+				rec := st.sessions[id]
+				if !rec.TaskAgentArchived || rec.Activity.State != domain.ActivityExited || rec.TaskAgentStopPending {
+					t.Fatalf("parent archive left a running tab: %+v", rec)
+				}
+			}
+		})
+	}
+}
+
 func taskAgentLifecycleFixture(t *testing.T) (*Manager, *taskAgentTestStore, *fakeRuntime, *fakeWorkspace) {
 	t.Helper()
 	m, st, rt, ws := newManager()

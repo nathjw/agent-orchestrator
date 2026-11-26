@@ -291,6 +291,21 @@ it("uses the normal task/session start page with a fixed task target", async () 
 	);
 });
 
+it("opens multiple standalone agent tabs and creates more in the same session", async () => {
+	agents.push({ ...agents[0], id: "extra-3", displayName: "Research", mode: "tui", terminalHandleId: "research-terminal" });
+	setup({ ...parent, workspaceId: "__standalone__", workspaceName: "Sessions" });
+	fireEvent.click(await screen.findByRole("tab", { name: "Cross-check" }));
+	expect(screen.getByText("Editable chat")).toBeInTheDocument();
+	fireEvent.click(screen.getByRole("tab", { name: "Research" }));
+	expect(screen.getByText("Live terminal")).toBeInTheDocument();
+	fireEvent.click(screen.getByRole("button", { name: "Add task agent" }));
+	expect(mocks.launchOptions).toHaveBeenLastCalledWith(expect.objectContaining({
+		projectId: "__standalone__",
+		hostId: "asb",
+		taskAgent: expect.objectContaining({ parentId: "task-1" }),
+	}));
+});
+
 it("offers the existing interface switch from the agent tab menu", async () => {
 	setup();
 	fireEvent.click(await screen.findByRole("tab", { name: "Cross-check" }));

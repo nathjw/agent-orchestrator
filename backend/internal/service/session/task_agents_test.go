@@ -61,3 +61,37 @@ func TestTaskAgentProjectTeardownStopsExtrasBeforeTheirParents(t *testing.T) {
 		t.Fatalf("teardown raced parent and child: %v", commands.killed)
 	}
 }
+
+func TestStandaloneSessionAgentsSpawnAndStayUnderTheirParent(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["standalone-1"] = domain.SessionRecord{ID: "standalone-1", Kind: domain.KindWorker, Metadata: domain.SessionMetadata{WorkspacePath: "/shared/session"}}
+	st.sessions["standalone-2"] = domain.SessionRecord{ID: "standalone-2", Kind: domain.KindTaskAgent, TaskParentID: "standalone-1"}
+	st.sessions["standalone-3"] = domain.SessionRecord{ID: "standalone-3", Kind: domain.KindTaskAgent, TaskParentID: "standalone-1", TaskAgentArchived: true}
+	st.sessions["standalone-4"] = domain.SessionRecord{ID: "standalone-4", Kind: domain.KindWorker}
+	st.sessions["standalone-5"] = domain.SessionRecord{ID: "standalone-5", Kind: domain.KindTaskAgent, TaskParentID: "standalone-4"}
+	commands := &fakeCommander{}
+	svc := &Service{store: st, manager: commands}
+	_, _, _, err := svc.Spawn(t.Context(), ports.SpawnConfig{TaskParentID: "standalone-1", DisplayName: "Another tab", Harness: domain.HarnessCodex})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if commands.spawnedCfg.ProjectID != "" || commands.spawnedCfg.TaskParentID != "standalone-1" {
+		t.Fatalf("lost standalone parent: %+v", commands.spawnedCfg)
+	}
+	agents, err := svc.TaskAgents(t.Context(), "standalone-1")
+	if err != nil || len(agents) != 2 {
+		t.Fatalf("standalone roster = %+v, %v", agents, err)
+	}
+	for _, agent := range agents {
+		if agent.TaskParentID != "standalone-1" {
+			t.Fatalf("roster includes another parent's agent: %+v", agent)
+		}
+	}
+	page, err := svc.ListPage(t.Context(), ListFilter{})
+	if err != nil || len(page.Sessions) != 2 {
+		t.Fatalf("root sessions include extra tabs: %+v, %v", page, err)
+	}
+	if _, err := svc.TaskAgents(t.Context(), "standalone-2"); err == nil {
+		t.Fatal("nested agent roster accepted")
+	}
+}

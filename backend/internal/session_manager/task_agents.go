@@ -24,8 +24,8 @@ func (m *Manager) taskAgentParent(ctx context.Context, id domain.SessionID) (dom
 	if !ok {
 		return rec, ErrNotFound
 	}
-	if rec.Kind != domain.KindWorker || rec.TaskParentID != "" || rec.ProjectID == "" || rec.IsTerminated || rec.IsTaskPreparation || rec.ProvisionState.IsProvisioning() || rec.ProvisionState == domain.SessionProvisionFailed {
-		return rec, fmt.Errorf("additional agents require an active project task with a ready checkout")
+	if rec.Kind != domain.KindWorker || rec.TaskParentID != "" || rec.IsTerminated || rec.IsTaskPreparation || rec.ProvisionState.IsProvisioning() || rec.ProvisionState == domain.SessionProvisionFailed {
+		return rec, fmt.Errorf("additional agents require an active session with a ready workspace")
 	}
 	info, err := os.Stat(rec.Metadata.WorkspacePath)
 	if err != nil {
@@ -193,7 +193,7 @@ func (m *Manager) retainTaskAgentTerminal(ctx context.Context, rec domain.Sessio
 }
 
 func (m *Manager) archiveTaskAgents(ctx context.Context, parent domain.SessionRecord) error {
-	if parent.TaskParentID != "" || parent.ProjectID == "" {
+	if parent.TaskParentID != "" {
 		return nil
 	}
 	recs, err := m.store.ListSessions(ctx, parent.ProjectID)

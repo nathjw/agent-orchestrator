@@ -403,8 +403,8 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		if err != nil {
 			return domain.Session{}, 0, 0, err
 		}
-		if parent.Kind != domain.KindWorker || parent.ProjectID == "" || parent.IsTerminated || parent.IsTaskPreparation || parent.ProvisionState == domain.SessionProvisionFailed || parent.ProvisionState.IsProvisioning() || parent.Metadata.WorkspacePath == "" {
-			return domain.Session{}, 0, 0, apierr.Conflict("TASK_AGENT_PARENT_UNAVAILABLE", "Additional agents need an active task with a ready checkout", nil)
+		if parent.Kind != domain.KindWorker || parent.TaskParentID != "" || parent.IsTerminated || parent.IsTaskPreparation || parent.ProvisionState == domain.SessionProvisionFailed || parent.ProvisionState.IsProvisioning() || parent.Metadata.WorkspacePath == "" {
+			return domain.Session{}, 0, 0, apierr.Conflict("TASK_AGENT_PARENT_UNAVAILABLE", "Additional agents need an active session with a ready workspace", nil)
 		}
 		if strings.TrimSpace(cfg.DisplayName) == "" {
 			return domain.Session{}, 0, 0, apierr.Invalid("TASK_AGENT_NAME_REQUIRED", "Give the additional agent a name", nil)

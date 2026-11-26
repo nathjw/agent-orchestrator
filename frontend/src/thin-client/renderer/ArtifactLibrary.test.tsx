@@ -11,17 +11,17 @@ vi.mock("../../renderer/components/SessionArtifactsView", () => ({
 	SessionArtifactsView: ({ session, request, renderBreadcrumb }: { session: { id: string }; request?: { path: string }; renderBreadcrumb?: () => React.ReactNode }) => <><div aria-label="Selected artifact">{session.id}: {request?.path}</div>{renderBreadcrumb?.()}</>,
 }));
 type Session = components["schemas"]["ControllersSessionView"];
-it("opens an explicitly linked archived task-agent artifact without showing archived groups by default", async () => {
+it.each(["project", undefined])("opens an explicitly linked archived agent artifact for %s without showing archived groups by default", async (projectId) => {
 	const { render, screen } = await import("@testing-library/react");
 	const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
 	const { ArtifactLibrary } = await import("./ArtifactLibrary");
-	const lead = { id: "lead", projectId: "project", kind: "worker", artifactFiles: [] };
+	const lead = { id: "lead", projectId, kind: "worker", artifactFiles: [] };
 	const child = { ...lead, id: "child", taskParentId: "lead", taskAgentArchived: true, isTerminated: true, artifactFiles: [{ path: "report.md", name: "report.md" }] };
-	mocks.get.mockImplementation(async path => path.endsWith("task-agents") ? { data: { agents: [child] } } : { data: { sessions: [lead, child] } });
+	mocks.get.mockImplementation(async path => path.endsWith("task-agents") ? { data: { agents: [child] } } : { data: { sessions: [lead] } });
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	const view = render(<QueryClientProvider client={client}><ArtifactLibrary hostId="host" projectId="project" owner="child" path="report.md" /></QueryClientProvider>);
+	const view = render(<QueryClientProvider client={client}><ArtifactLibrary hostId="host" projectId={projectId ?? "__standalone__"} owner="child" path="report.md" /></QueryClientProvider>);
 	expect(await screen.findByLabelText("Selected artifact")).toHaveTextContent("child: report.md");
-	expect(screen.getByRole("link", { name: "View transcript for child" })).toHaveAttribute("href", "#/host/host/project/project/session/lead?agent=child");
+	expect(screen.getByRole("link", { name: "View transcript for child" })).toHaveAttribute("href", projectId ? "#/host/host/project/project/session/lead?agent=child" : "#/host/host/session/lead?agent=child");
 	view.unmount(); client.clear(); mocks.get.mockReset();
 });
 it("keeps archived artifacts and groups agent output with its task, orchestrator first", () => {
@@ -48,12 +48,27 @@ it("keeps archived artifacts and groups agent output with its task, orchestrator
 	expect(groups[1].agents[0]).toMatchObject({ id: "child-1", taskAgentArchived: true });
 });
 
+it("keeps standalone artifacts usable on hosts that only support project agents", async () => {
+	const { render, screen } = await import("@testing-library/react");
+	const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+	const { ArtifactLibrary } = await import("./ArtifactLibrary");
+	const lead = { id: "standalone", kind: "worker", artifactFiles: [{ path: "report.md", name: "report.md" }] };
+	mocks.get.mockImplementation(async path => path.endsWith("task-agents")
+		? { error: { code: "TASK_REQUIRED", message: "Choose a project task" }, response: { status: 400 } }
+		: { data: { sessions: [lead] } });
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const view = render(<QueryClientProvider client={client}><ArtifactLibrary hostId="host" projectId="__standalone__" /></QueryClientProvider>);
+	expect(await screen.findByRole("button", { name: "report.md" })).toBeVisible();
+	view.unmount(); client.clear(); mocks.get.mockReset();
+});
+
 it("uses the daemon's bounded cursor pagination, retaining earlier pages", async () => {
 	const { render, screen } = await import("@testing-library/react");
 	const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
 	const { ArtifactLibrary } = await import("./ArtifactLibrary");
 	const { clientForSessionHost } = await import("../../renderer/lib/host-clients");
 	const get = vi.mocked(clientForSessionHost("fixture").GET);
+	get.mockResolvedValue({ data: { agents: [] } } as never);
 	get.mockResolvedValueOnce({
 		data: {
 			sessions: [

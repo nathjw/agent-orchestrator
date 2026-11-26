@@ -2147,3 +2147,22 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   coverage. The initial CI-related graph-discovery command exited with signal
   143 before results. macOS/Windows packaging and the remote daemon Docker bundle
   remain remote CI checks; local Docker socket access was denied.
+
+## Agent tabs for standalone sessions (2026-11-27)
+
+- Standalone sessions reuse the existing task-agent create/list/manage and
+  shared-workspace lifecycle. The service and manager accept a ready standalone
+  worker as a parent, borrow its scratch folder, and stop/archive its extra tabs
+  before parent cleanup. Each tab keeps its own Chat/Terminal identity and history.
+- Additive migration `20261126145606325_standalone_session_agents.sql` replaces
+  only the parent-insert trigger with NULL-safe project ownership matching.
+  Parent kind, ready-workspace, preparation, nesting and active-state checks stay
+  enforced. Permanent deletion preserves standalone child number floors before
+  the existing cascade, preventing reuse of old session IDs.
+- Explicit agent links route to the standalone parent with that tab selected.
+  Standalone artifact libraries discover agents omitted from root session lists,
+  retain archived deliverables, and tolerate older hosts' unsupported rosters.
+- Preserve these narrow seams when merging upstream; keep the normal session
+  creation controls, host-scoped transport, durable task-agent guards and borrowed
+  workspace rules. Each host needs the new private daemon/migration. No desktop
+  process, filesystem, IPC, Cloud or authentication capability changes.

@@ -129,14 +129,14 @@ beforeEach(() => {
 });
 
 describe("NewChatPage", () => {
-	it("starts an extra agent through the same chat page with its name and a fixed parent", async () => {
+	it.each(["proj-1", STANDALONE_WORKSPACE_ID])("starts an extra agent in %s through the same chat page with its name and a fixed parent", async (projectId) => {
 		h.launch.mockResolvedValue("proj-2");
 		const onCreated = vi.fn();
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		render(<QueryClientProvider client={queryClient}><NewChatPage projectId="proj-1" hostId="asb" taskAgent={{ parentId: "task-1", onCreated, onCancel: vi.fn() }} /></QueryClientProvider>);
+		render(<QueryClientProvider client={queryClient}><NewChatPage projectId={projectId} hostId="asb" taskAgent={{ parentId: "task-1", onCreated, onCancel: vi.fn() }} /></QueryClientProvider>);
 		expect(h.workspace?.uiSessionId).toBe("new-chat:asb:task-agent:task-1");
 		fireEvent.change(screen.getByLabelText("Agent name"), { target: { value: "Second review" } });
-		expect(h.launchOptions).toHaveBeenLastCalledWith({ projectId: "proj-1", hostId: "asb", taskParentId: "task-1", taskAgentName: "Second review" });
+		expect(h.launchOptions).toHaveBeenLastCalledWith({ projectId, hostId: "asb", taskParentId: "task-1", taskAgentName: "Second review" });
 		await act(async () => { await h.workspace!.onSend!("Review cancellation"); });
 		await waitFor(() => expect(onCreated).toHaveBeenCalledWith("proj-2"));
 		expect(h.navigate).not.toHaveBeenCalled();

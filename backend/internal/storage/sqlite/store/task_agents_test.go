@@ -136,6 +136,75 @@ func TestTaskAgentRejectsInvalidParentBeforePublishingSession(t *testing.T) {
 	}
 }
 
+func TestStandaloneTaskAgentsPersistAndNeverReuseDeletedIDs(t *testing.T) {
+	ctx := t.Context()
+	s := newTestStore(t)
+	parent := sampleRecord("")
+	parent.Metadata.WorkspacePath = t.TempDir()
+	parent, err := s.CreateSession(ctx, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var children []domain.SessionRecord
+	for range 2 {
+		child := sampleRecord("")
+		child.Kind, child.TaskParentID = domain.KindTaskAgent, parent.ID
+		child, err = s.CreateSession(ctx, child)
+		if err != nil {
+			t.Fatal(err)
+		}
+		children = append(children, child)
+	}
+	roster, err := s.ListSessions(ctx, "")
+	if err != nil || len(roster) != 3 {
+		t.Fatalf("NULL-project roster = %+v, %v", roster, err)
+	}
+	for _, child := range children {
+		saved, found, err := s.GetSession(ctx, child.ID)
+		if err != nil || !found || saved.Kind != domain.KindTaskAgent || saved.TaskParentID != parent.ID || saved.ProjectID != "" {
+			t.Fatalf("standalone association = %+v, %v", saved, err)
+		}
+	}
+	seedProject(t, s, "other")
+	mismatch := sampleRecord("other")
+	mismatch.TaskParentID = parent.ID
+	if _, err := s.CreateSession(ctx, mismatch); err == nil {
+		t.Fatal("project agent accepted under standalone parent")
+	}
+	parent.IsTerminated = true
+	if err := s.UpdateSession(ctx, parent); err != nil {
+		t.Fatal(err)
+	}
+	for _, child := range children {
+		blocked, err := s.TaskAgentInputBlocked(ctx, child.ID)
+		if err != nil || !blocked {
+			t.Fatalf("parent archive did not fence standalone child: %v, %v", blocked, err)
+		}
+		if err := s.SetTaskAgentState(ctx, child.ID, false, true, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		child.Activity.State = domain.ActivityExited
+		if err := s.UpdateSession(ctx, child); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if deleted, err := s.DeleteTerminatedSession(ctx, parent.ID); err != nil || !deleted {
+		t.Fatalf("delete standalone parent = %v, %v", deleted, err)
+	}
+	for _, child := range children {
+		if _, found, err := s.GetSession(ctx, child.ID); err != nil || found {
+			t.Fatalf("parent deletion left child %s: %v, %v", child.ID, found, err)
+		}
+	}
+	next, err := s.CreateSession(ctx, sampleRecord(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.ID == parent.ID || next.ID == children[0].ID || next.ID == children[1].ID {
+		t.Fatalf("reused a standalone parent/child ID: %s", next.ID)
+	}
+}
+
 func TestTaskAgentHistorySurvivesReopenAndPreventsAutomaticParentExpiry(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
