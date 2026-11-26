@@ -35,6 +35,10 @@ type Runtime interface {
 	MergeReady(context.Context, domain.WorkQueueItem) (bool, error)
 	Merge(context.Context, domain.WorkQueueItem, int64) error
 	Cancel(context.Context, string) error
+	Inspect(context.Context, domain.WorkQueueItem) (Inspection, error)
+	Message(context.Context, domain.WorkQueueItem, string, string, string) (domain.CoordinationWork, error)
+	Progress(context.Context, domain.WorkQueueItem) (Progress, error)
+	NotifyAttention(context.Context, domain.WorkQueueItem, Progress) error
 }
 
 type runtimeStore interface {
@@ -54,6 +58,7 @@ type runtimeStore interface {
 	ClearWorkQueuePause(context.Context, string) error
 	ConversationForSession(context.Context, domain.SessionID) (domain.ConversationRecord, error)
 	LatestVisibleUserTurnSettled(context.Context, string, domain.SessionID) (bool, error)
+	LatestConversationTurn(context.Context, string) (domain.ConversationTurn, error)
 	ListInterruptedSessions(context.Context, []domain.SessionID) (map[domain.SessionID]bool, error)
 }
 
@@ -109,30 +114,47 @@ func (r SessionRuntime) Startup(ctx context.Context, i domain.WorkQueueItem) (do
 		message := fmt.Sprintf("[AO project work queue] Start the saved work item by calling the AO work_queue_launch tool once with these exact arguments:\n%s\nThe tool reaches the daemon outside the shell sandbox; do not run a shell command for this launch. The daemon supplies its saved prompt and agent settings. Return after the tool succeeds. Do not inspect APIs, rewrite the brief, spawn a separate lead, poll, sleep, or manually report completion. Report a tool failure instead of bypassing it.", args)
 		return r.Coordination.TrackQueueInput(ctx, i.DispatchID, i.OrchestratorID, message)
 	}
+	command, err := r.cliCommand()
+	if err != nil {
+		return domain.CoordinationWork{}, err
+	}
+	message := fmt.Sprintf("[AO project work queue] Start the saved work item by running this exact command once:\n%s work-queue launch %s --attempt %s\nUse this executable even if your PATH contains an older ao. The daemon supplies its saved prompt and agent settings. Return after the command succeeds. Do not inspect APIs, rewrite the brief, spawn a separate lead, poll, sleep, or manually report completion. A failed command must be reported, not bypassed.", command, i.ID, i.Attempt)
+	return r.Coordination.TrackQueueInput(ctx, i.DispatchID, i.OrchestratorID, message)
+}
+
+func (r SessionRuntime) cliCommand() (string, error) {
 	executable := r.CLIPath
 	if executable == "" {
 		var err error
 		executable, err = os.Executable()
 		if err != nil {
-			return domain.CoordinationWork{}, err
+			return "", err
 		}
 	}
 	command := "'" + strings.ReplaceAll(executable, "'", `'"'"'`) + "'"
 	if runtime.GOOS == "windows" {
 		command = "& '" + strings.ReplaceAll(executable, "'", "''") + "'"
 	}
-	message := fmt.Sprintf("[AO project work queue] Start the saved work item by running this exact command once:\n%s work-queue launch %s --attempt %s\nUse this executable even if your PATH contains an older ao. The daemon supplies its saved prompt and agent settings. Return after the command succeeds. Do not inspect APIs, rewrite the brief, spawn a separate lead, poll, sleep, or manually report completion. A failed command must be reported, not bypassed.", command, i.ID, i.Attempt)
-	return r.Coordination.TrackQueueInput(ctx, i.DispatchID, i.OrchestratorID, message)
+	return command, nil
 }
 
 // Launch starts the saved assignment with a stable lead identity.
 func (r SessionRuntime) Launch(ctx context.Context, i domain.WorkQueueItem) (domain.CoordinationWork, error) {
+	if saved, found, err := r.Work(ctx, domain.WorkQueueLeadRequestID(i.ID)); err != nil {
+		return saved, err
+	} else if found {
+		var input coordination.Input
+		if saved.CallerSessionID != i.OrchestratorID || saved.Operation != "spawn" || json.Unmarshal([]byte(saved.PayloadJSON), &input) != nil || input.NotificationPolicy != "on-completion" || input.Spawn == nil || input.Spawn.ProjectID != i.ProjectID {
+			return saved, fmt.Errorf("saved queue launch does not belong to this orchestrator/project")
+		}
+		return saved, nil
+	}
 	name := strings.Split(strings.TrimSpace(i.Prompt), "\n")[0]
 	name = domain.BoundCoordinationText(name, 90)
 	settings := i.Settings
 	return r.Coordination.Submit(ctx, coordination.Input{RequestID: domain.WorkQueueLeadRequestID(i.ID), CallerSessionID: i.OrchestratorID, Operation: "spawn", NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{
 		ProjectID: i.ProjectID, Kind: domain.KindWorker, Harness: settings.Lead.Harness, Mode: settings.Mode, ApprovalMode: settings.Lead.AgentConfig.Permissions,
-		Prompt: i.Prompt, Model: settings.Lead.AgentConfig.Model, Effort: settings.Lead.AgentConfig.Effort, AgentMode: settings.Lead.AgentConfig.Mode, EffortOverride: true, AgentConfigResolved: true,
+		Prompt: i.Prompt + "\n\n" + domain.WorkQueueWorkflowInstructions(i), Model: settings.Lead.AgentConfig.Model, Effort: settings.Lead.AgentConfig.Effort, AgentMode: settings.Lead.AgentConfig.Mode, EffortOverride: true, AgentConfigResolved: true,
 		ReviewerOverride: &settings.Reviewer, AutoReviewOverride: &settings.AutoReview, DeferInitialPrompt: true, DisplayName: name, DisplayNameExplicit: true,
 	}})
 }
@@ -358,52 +380,9 @@ func (r SessionRuntime) ready(ctx context.Context, i domain.WorkQueueItem, compl
 	if !merged && (task.KanbanColumn != domain.KanbanReady || len(task.PRs) == 0) {
 		return false, nil
 	}
-	// Do not infer completion from an idle controller or an early absent PR.
-	requests, err := r.Store.ListWorkQueueOwnedRequests(ctx, i.ID)
-	if err != nil {
+	settled, err := r.settledOwnedWork(ctx, i)
+	if err != nil || !settled {
 		return false, err
-	}
-	if len(requests) > 1000 {
-		return false, fmt.Errorf("too many requests to verify completion safely")
-	}
-	for _, w := range requests {
-		if w.Phase != "finished" {
-			return false, nil
-		}
-		if w.Outcome == "delivery_unknown" || w.WakeState == "delivery_unknown" {
-			return false, fmt.Errorf("request %s has uncertain delivery; inspect its receipt before continuing", w.ID)
-		}
-		if w.WakeState == "pending" || w.WakeState == "dispatching" {
-			return false, nil
-		}
-	}
-	rows, err := r.Store.ListSessions(ctx, i.ProjectID)
-	if err != nil {
-		return false, err
-	}
-	for _, rec := range rows {
-		if rec.ID != i.LeadSessionID && rec.TaskParentID != i.LeadSessionID {
-			continue
-		}
-		if rec.TaskAgentLocked || rec.TaskAgentArchived || rec.IsTerminated {
-			continue
-		}
-		if rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked || rec.Metadata.ConversationCheckpointUnsettled {
-			return false, nil
-		}
-		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
-			conv, err := r.Store.ConversationForSession(ctx, rec.ID)
-			if errors.Is(err, domain.ErrNoConversation) {
-				continue
-			}
-			if err != nil {
-				return false, err
-			}
-			settled, err := r.Store.LatestVisibleUserTurnSettled(ctx, conv.ID, rec.ID)
-			if err != nil || !settled {
-				return false, err
-			}
-		}
 	}
 	var runs []domain.CurrentHeadReviewRun
 	if i.Settings.AutoMerge || (!merged && (task.AutoReviewEnabled || i.Settings.AutoReview)) {
@@ -438,6 +417,57 @@ func (r SessionRuntime) ready(ctx context.Context, i domain.WorkQueueItem, compl
 		}
 		if !approved {
 			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// settledOwnedWork is shared by milestone completion and incomplete-turn detection.
+func (r SessionRuntime) settledOwnedWork(ctx context.Context, i domain.WorkQueueItem) (bool, error) {
+	requests, err := r.Store.ListWorkQueueOwnedRequests(ctx, i.ID)
+	if err != nil {
+		return false, err
+	}
+	if len(requests) > 1000 {
+		return false, fmt.Errorf("too many requests to verify completion safely")
+	}
+	for _, w := range requests {
+		if w.Phase != "finished" {
+			return false, nil
+		}
+		if w.Outcome == "delivery_unknown" || w.WakeState == "delivery_unknown" {
+			return false, fmt.Errorf("request %s has uncertain delivery; inspect its receipt before continuing", w.ID)
+		}
+		if w.WakeState == "pending" || w.WakeState == "dispatching" {
+			return false, nil
+		}
+	}
+	rows, err := r.Store.ListSessions(ctx, i.ProjectID)
+	if err != nil {
+		return false, err
+	}
+	for _, rec := range rows {
+		if rec.ID != i.LeadSessionID && rec.TaskParentID != i.LeadSessionID {
+			continue
+		}
+		if rec.TaskAgentLocked || rec.TaskAgentArchived || rec.IsTerminated {
+			continue
+		}
+		if rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked || rec.Activity.State == domain.ActivityWaitingInput || rec.Metadata.ConversationCheckpointUnsettled {
+			return false, nil
+		}
+		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+			conv, err := r.Store.ConversationForSession(ctx, rec.ID)
+			if errors.Is(err, domain.ErrNoConversation) {
+				continue
+			}
+			if err != nil {
+				return false, err
+			}
+			settled, err := r.Store.LatestVisibleUserTurnSettled(ctx, conv.ID, rec.ID)
+			if err != nil || !settled {
+				return false, err
+			}
 		}
 	}
 	return true, nil

@@ -38,6 +38,8 @@ distinct from the full upstream desktop.
   session-owned DSH writes, thinking controls, stop-first handoff and isolated remote renders.
 - [Project work queues](WORK-QUEUE.md): daemon-scheduled parallel lanes, saved
   agent settings, deterministic startup, safe stop/resume and optional PR merging.
+- [Queue workflow follow-through](QUEUE-FOLLOW-THROUGH.md): publishing context,
+  scoped supervision tools and durable Needs attention notices.
 - [General agent presets](GENERAL-AGENTS.md): named global defaults, project
   overrides and CLI discovery/spawning.
 - [Claude Chat session cost](SESSION-COST.md): existing status-line pricing,

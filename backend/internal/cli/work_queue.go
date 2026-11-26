@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 func newWorkQueueCommand(ctx *commandContext) *cobra.Command {
@@ -38,7 +40,47 @@ func newWorkQueueCommand(ctx *commandContext) *cobra.Command {
 	}}
 	launch.Flags().StringVar(&attempt, "attempt", "", "Exact saved startup attempt supplied by the daemon")
 	cmd.AddCommand(launch)
+	cmd.AddCommand(&cobra.Command{Use: "inspect <item-id>", Short: "Read this session's saved queue workflow, lead and receipts", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		var out any
+		if err := ctx.inspectQueueItem(cmd.Context(), args[0], &out); err != nil {
+			return err
+		}
+		return writeJSON(cmd.OutOrStdout(), out)
+	}})
+	var requestID, message, delivery string
+	messageCmd := &cobra.Command{Use: "message <item-id>", Short: "Guide its existing lead and receive a completion notification", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		out, err := ctx.messageQueueItem(cmd.Context(), args[0], requestID, message, delivery)
+		if err != nil {
+			return err
+		}
+		return writeJSON(cmd.OutOrStdout(), out)
+	}}
+	messageCmd.Flags().StringVar(&requestID, "request-id", "", "Stable identity for this correction; reuse it only for an exact retry")
+	messageCmd.Flags().StringVar(&message, "message", "", "The next concrete step for the existing lead")
+	messageCmd.Flags().StringVar(&delivery, "delivery", "", "steer corrects active work; queue waits for its current turn")
+	cmd.AddCommand(messageCmd)
 	return cmd
+}
+
+func (c *commandContext) inspectQueueItem(ctx context.Context, item string, out any) error {
+	if callerSession() == "" || item == "" || len(item) > 128 {
+		return usageError{fmt.Errorf("a valid itemId and AO_SESSION_ID are required")}
+	}
+	return c.getJSON(ctx, "work-queue/items/"+url.PathEscape(item)+"/inspect", out)
+}
+
+func (c *commandContext) messageQueueItem(ctx context.Context, item, requestID, message, delivery string) (any, error) {
+	if callerSession() == "" || item == "" || len(item) > 128 || !domain.ValidCoordinationRequestID(requestID) || strings.TrimSpace(message) == "" || len(message) > 2048 || (delivery != "steer" && delivery != "queue") {
+		return nil, usageError{fmt.Errorf("provide itemId, --request-id, --message and --delivery steer or queue in an AO session")}
+	}
+	body := struct {
+		RequestID string `json:"requestId"`
+		Message   string `json:"message"`
+		Delivery  string `json:"delivery"`
+	}{requestID, message, delivery}
+	var out any
+	err := c.postSetupJSON(ctx, "work-queue/items/"+url.PathEscape(item)+"/message", body, &out)
+	return out, err
 }
 
 // launchWorkQueueItem keeps shell and MCP launches on the same daemon boundary.

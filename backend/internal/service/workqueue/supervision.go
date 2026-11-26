@@ -1,0 +1,320 @@
+package workqueue
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
+)
+
+const workflowAttentionPrefix = "Queue workflow needs attention: "
+const missingPRAttention = workflowAttentionPrefix + "worker finished its turn without a pull request. Waiting for orchestrator follow-up."
+
+// Inspection is a read-only, item-scoped view of the saved workflow and receipts.
+type Inspection struct {
+	Item     domain.WorkQueueItem
+	Queue    domain.ProjectWorkQueue
+	Lead     *domain.Session
+	Requests []domain.CoordinationWork
+	Reviews  []domain.CurrentHeadReviewRun
+}
+
+// Progress distinguishes proven ended work from active or uncertain ownership.
+type Progress struct {
+	State    string
+	Boundary string
+	Reason   string
+}
+
+func (s *Service) supervisionItem(ctx context.Context, id string, caller domain.SessionID, write bool) (domain.WorkQueueItem, error) {
+	item, err := s.Item(ctx, "", id)
+	if err != nil {
+		return item, err
+	}
+	if caller == "" {
+		return item, apierr.Forbidden("WORK_QUEUE_SCOPE", "An attributed queue session is required")
+	}
+	session, found, err := s.d.Store.GetSession(ctx, caller)
+	if err != nil {
+		return item, err
+	}
+	if !found || session.ProjectID != item.ProjectID || (caller == item.OrchestratorID && session.Kind != domain.KindOrchestrator) || (write && (session.IsTerminated || session.TaskAgentLocked || session.TaskAgentArchived)) {
+		return item, apierr.Forbidden("WORK_QUEUE_SCOPE", "The caller does not belong to this active queue workflow")
+	}
+	if caller != item.OrchestratorID {
+		owned, found, err := s.d.Store.WorkQueueItemForSession(ctx, caller)
+		if err != nil {
+			return item, err
+		}
+		if write || !found || owned.ID != item.ID || owned.ProjectID != item.ProjectID {
+			return item, apierr.Forbidden("WORK_QUEUE_SCOPE", "Only this item's orchestrator can supervise its lead")
+		}
+	}
+	if write {
+		if _, err := s.project(ctx, item.ProjectID, true); err != nil {
+			return item, err
+		}
+		q, found, err := s.d.Store.GetWorkQueue(ctx, item.ProjectID)
+		if err != nil {
+			return item, err
+		}
+		if !found || !q.Running || item.State != "in_progress" || item.CancelRequested || item.Phase == "paused" || item.Phase == "stopping" || item.LeadSessionID == "" {
+			return item, apierr.Conflict("WORK_QUEUE_HELD", "The item is stopped, cancelled, complete or has no lead; do not restart or replace it", nil)
+		}
+	}
+	return item, nil
+}
+
+// Inspect never starts/resumes a controller or reads unrelated sessions.
+func (s *Service) Inspect(ctx context.Context, id string, caller domain.SessionID) (Inspection, error) {
+	item, err := s.supervisionItem(ctx, id, caller, false)
+	if err != nil {
+		return Inspection{}, err
+	}
+	out, err := s.d.Runtime.Inspect(ctx, item)
+	if err != nil {
+		return out, err
+	}
+	out.Item = item
+	out.Queue, _, err = s.d.Store.GetWorkQueue(ctx, item.ProjectID)
+	return out, err
+}
+
+// Message can only guide the existing lead. Notification is mandatory; caller,
+// target, publishing scope and launch settings cannot be supplied by the tool.
+func (s *Service) Message(ctx context.Context, id string, caller domain.SessionID, requestID, message, delivery string) (domain.CoordinationWork, error) {
+	if !domain.ValidCoordinationRequestID(requestID) || strings.TrimSpace(message) == "" || len(message) > 2048 || (delivery != "steer" && delivery != "queue") {
+		return domain.CoordinationWork{}, apierr.Invalid("WORK_QUEUE_MESSAGE", "Provide a stable requestId, a message up to 2048 bytes, and delivery steer or queue", nil)
+	}
+	item, err := s.supervisionItem(ctx, id, caller, true)
+	if err != nil {
+		return domain.CoordinationWork{}, err
+	}
+	work, err := s.d.Runtime.Message(ctx, item, requestID, message, delivery)
+	if err == nil {
+		s.Wake()
+	}
+	return work, err
+}
+
+// Inspect returns the existing lead and bounded receipts without resuming it.
+func (r SessionRuntime) Inspect(ctx context.Context, item domain.WorkQueueItem) (Inspection, error) {
+	out := Inspection{Item: item, Requests: []domain.CoordinationWork{}}
+	if item.LeadSessionID != "" {
+		lead, err := r.Sessions.Get(ctx, item.LeadSessionID)
+		if err != nil {
+			return out, err
+		}
+		out.Lead = &lead
+		if len(lead.PRs) > 0 {
+			out.Reviews, err = r.Store.ListCurrentHeadReviewRunsForSession(ctx, item.LeadSessionID)
+			if err != nil {
+				return out, err
+			}
+		}
+	}
+	requests, err := r.Store.ListWorkQueueOwnedRequests(ctx, item.ID)
+	if err != nil {
+		return out, err
+	}
+	if len(requests) > 100 {
+		requests = requests[len(requests)-100:]
+	}
+	rows, err := r.Store.ListSessions(ctx, item.ProjectID)
+	if err != nil {
+		return out, err
+	}
+	owned := map[domain.SessionID]bool{item.LeadSessionID: true}
+	for _, row := range rows {
+		if row.ProjectID == item.ProjectID && row.TaskParentID == item.LeadSessionID {
+			owned[row.ID] = true
+		}
+	}
+	for _, request := range requests {
+		request, err = r.Coordination.Get(ctx, request.ID)
+		if err != nil {
+			return out, err
+		}
+		request.ResultExcerpt = domain.BoundCoordinationText(request.ResultExcerpt, 4096)
+		if !owned[request.TargetSessionID] {
+			request.Artifacts = nil
+		}
+		out.Requests = append(out.Requests, request)
+	}
+	return out, nil
+}
+
+// Message reserves one exact corrective request and its completion subscription.
+func (r SessionRuntime) Message(ctx context.Context, item domain.WorkQueueItem, requestID, message, delivery string) (domain.CoordinationWork, error) {
+	hash := sha256.Sum256([]byte(requestID))
+	id := "queue-followup-" + item.ID + "-" + hex.EncodeToString(hash[:12])
+	if saved, found, err := r.Work(ctx, id); err != nil {
+		return saved, err
+	} else if found {
+		// Include the human-facing request in the hash even after an upgrade.
+		var input coordination.Input
+		if saved.CallerSessionID != item.OrchestratorID || json.Unmarshal([]byte(saved.PayloadJSON), &input) != nil || input.NotificationPolicy != "on-completion" || input.TargetSessionID != item.LeadSessionID || !strings.HasSuffix(input.Message, "\n\nFollow-up:\n"+message) || input.Operation != map[string]string{"queue": "send", "steer": "steer"}[delivery] {
+			return saved, apierr.Conflict("WORK_QUEUE_MESSAGE_REUSED", "This requestId already describes different work", nil)
+		}
+		return saved, nil
+	}
+	operation := "send"
+	if delivery == "steer" {
+		operation = "steer"
+	}
+	return r.Coordination.Submit(ctx, coordination.Input{RequestID: id, CallerSessionID: item.OrchestratorID,
+		NotificationPolicy: "on-completion", Operation: operation, TargetSessionID: item.LeadSessionID,
+		Message: domain.WorkQueueWorkflowInstructions(item) + "\n\nFollow-up:\n" + message})
+}
+
+// Progress classifies only durable turn/PR facts; uncertain ownership stays unknown.
+func (r SessionRuntime) Progress(ctx context.Context, item domain.WorkQueueItem) (Progress, error) {
+	unknown := Progress{State: "unknown"}
+	task, err := r.Sessions.Get(ctx, item.LeadSessionID)
+	if err != nil {
+		return unknown, err
+	}
+	if task.IsTerminated || task.TaskAgentLocked || task.TaskAgentArchived || task.Metadata.ConversationCheckpointUnsettled || task.StatusReadiness == "checking" || task.StatusReadiness == "unavailable" {
+		return unknown, nil
+	}
+	if task.Activity.State == domain.ActivityExited || task.Activity.State == domain.ActivityBlocked || task.Activity.State == domain.ActivityWaitingInput {
+		return unknown, nil
+	}
+	if task.Activity.State == domain.ActivityActive {
+		return Progress{State: "active"}, nil
+	}
+	if task.Activity.State != domain.ActivityIdle {
+		return unknown, nil
+	}
+	reason := missingPRAttention
+	var reviewBoundaries []string
+	if len(task.PRs) > 0 {
+		reason = ""
+		for _, pr := range task.PRs {
+			if pr.Merged {
+				continue
+			}
+			switch {
+			case pr.Closed:
+				reason = workflowAttentionPrefix + "the pull request was closed without merging."
+			case pr.Draft:
+				reason = workflowAttentionPrefix + "the pull request is still a draft."
+			case pr.CI == domain.CIFailing:
+				reason = workflowAttentionPrefix + "CI is failing and the worker is idle."
+			case pr.Review == domain.ReviewChangesRequest || pr.ReviewComments:
+				reason = workflowAttentionPrefix + "review feedback still needs addressing."
+			case pr.Mergeability == domain.MergeConflicting:
+				reason = workflowAttentionPrefix + "the pull request has merge conflicts."
+			}
+			if reason != "" {
+				break
+			}
+		}
+		if item.Settings.AutoReview || task.AutoReviewEnabled {
+			runs, err := r.Store.ListCurrentHeadReviewRunsForSession(ctx, item.LeadSessionID)
+			if err != nil {
+				return unknown, err
+			}
+			selected := item.Settings.Reviewer.Harness
+			if selected == "" {
+				selected = task.ReviewerHarness
+			}
+			for _, run := range runs {
+				if selected != "" && run.Harness != selected {
+					continue
+				}
+				reviewBoundaries = append(reviewBoundaries, run.ID+":"+string(run.Status)+":"+string(run.Verdict))
+				if run.Status == domain.ReviewRunRunning {
+					return Progress{State: "active"}, nil
+				}
+				if reason == "" && run.Verdict == domain.VerdictChangesRequested {
+					reason = workflowAttentionPrefix + "the current-head automatic review requests changes."
+				}
+				if reason == "" && run.Status == domain.ReviewRunFailed && (run.FailedAutoRuns >= domain.AutoReviewFailedRetryLimit || run.AutoRetryBlocked) {
+					reason = workflowAttentionPrefix + "automatic review failed and its retries are blocked. Inspect the review blocker; do not relax permissions."
+				}
+			}
+		}
+		if reason == "" {
+			return Progress{State: "waiting"}, nil
+		}
+	}
+	root, found, err := r.Work(ctx, domain.WorkQueueLeadRequestID(item.ID))
+	if err != nil || !found || root.Phase != "finished" {
+		return unknown, err
+	}
+	settled, err := r.settledOwnedWork(ctx, item)
+	if err != nil {
+		return unknown, err
+	}
+	if !settled {
+		return Progress{State: "active"}, nil
+	}
+	requests, err := r.Store.ListWorkQueueOwnedRequests(ctx, item.ID)
+	if err != nil {
+		return unknown, err
+	}
+	var boundaries []string
+	if domain.NormalizeSessionMode(task.Mode) == domain.SessionModeChat {
+		conversation, err := r.Store.ConversationForSession(ctx, item.LeadSessionID)
+		if err != nil {
+			return unknown, err
+		}
+		turn, err := r.Store.LatestConversationTurn(ctx, conversation.ID)
+		if err != nil {
+			return unknown, err
+		}
+		if !turn.State.Terminal() {
+			return Progress{State: "active"}, nil
+		}
+		if turn.State == domain.TurnStateRecovered || turn.State == domain.TurnStateInterrupted || turn.State == domain.TurnStateCancelled {
+			return unknown, nil
+		}
+		boundaries = append(boundaries, "lead-turn:"+turn.ID+":"+string(turn.State))
+	}
+	for _, work := range requests {
+		boundaries = append(boundaries, work.ID+":"+work.TargetTurnID+":"+work.Phase+":"+work.Outcome)
+	}
+	for _, pr := range task.PRs {
+		boundaries = append(boundaries, fmt.Sprintf("%s:%s:%t:%t:%s:%s:%s:%s:%s:%s", pr.URL, pr.HeadSHA, pr.Draft, pr.Closed, pr.CI, pr.Review, pr.Mergeability, pr.CIChangedAt, pr.StateChangedAt, pr.LastReviewAt))
+	}
+	boundaries = append(boundaries, reviewBoundaries...)
+	sort.Strings(boundaries)
+	hash := sha256.Sum256([]byte(item.Attempt + "\n" + strings.Join(boundaries, "\n")))
+	return Progress{State: "needs_attention", Boundary: hex.EncodeToString(hash[:12]), Reason: reason}, nil
+}
+
+// NotifyAttention saves one idempotent, queue-fenced orchestrator input per boundary.
+func (r SessionRuntime) NotifyAttention(ctx context.Context, item domain.WorkQueueItem, progress Progress) error {
+	id := "queue-attention-" + item.ID + "-" + progress.Boundary
+	if saved, found, err := r.Work(ctx, id); err != nil {
+		return err
+	} else if found {
+		if saved.CallerSessionID != item.OrchestratorID || saved.TargetSessionID != item.OrchestratorID || saved.Operation != "send" {
+			return fmt.Errorf("saved attention notice does not belong to this orchestrator")
+		}
+		return nil
+	}
+	orchestrator, err := r.Sessions.Get(ctx, item.OrchestratorID)
+	if err != nil {
+		return err
+	}
+	guidance := fmt.Sprintf("Use work_queue_inspect with itemId %s, then work_queue_message with requestId followup-%s to guide this lead through the next missing step. Use delivery steer for an active Chat correction, otherwise queue.", item.ID, progress.Boundary)
+	if domain.NormalizeSessionMode(orchestrator.Mode) == domain.SessionModeTUI {
+		command, err := r.cliCommand()
+		if err != nil {
+			return err
+		}
+		guidance = fmt.Sprintf("Use this executable even if PATH has an older ao:\n%s work-queue inspect %s\nThen guide this lead with:\n%s work-queue message %s --request-id followup-%s --message '<next concrete step>' --delivery queue\nUse --delivery steer only for an active Chat correction.", command, item.ID, command, item.ID, progress.Boundary)
+	}
+	message := fmt.Sprintf("[AO project work queue: needs attention]\nItem %s, existing lead %s: %s\nA completed prompt is not a completed queue workflow. %s Every message has a completion callback. Inspect the saved completion target and honour human restrictions. For a closed PR, explicit restrictions or a permanent permission/model/review blocker, report it to the human instead of reopening, relaxing permissions or repeatedly retrying. If the item is complete, stopped or cancelled, do not send work. Do not poll, sleep, spawn another lead or merely summarize the incomplete result.", item.ID, item.LeadSessionID, progress.Reason, guidance)
+	_, err = r.Coordination.TrackQueueInput(ctx, id, item.OrchestratorID, message)
+	return err
+}

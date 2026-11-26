@@ -19,7 +19,8 @@ missing stalled-work handling prevented the configured queue workflow finishing.
   restrictions. No generic shell/CLI/API proxy, new listener or blanket Bypass.
 - Every corrective message is a durable coordination request with completion
   notification. Stable caller-supplied request identity makes retry idempotent.
-  Use steer for an active correction; queue for work that should wait.
+  Use steer for an active Chat correction; queue for work that should wait or
+  for a Terminal lead.
 - Detect a completed requested turn with settled children and no PR as Needs
   attention. Keep the lane reserved and deliver one durable, idempotent notice to
   the original orchestrator for that ended request boundary. Never use an unknown
@@ -47,3 +48,47 @@ missing stalled-work handling prevented the configured queue workflow finishing.
    only idle controllers that need new tool definitions, and validate the existing
    worker's authorized workflow without duplicate leads or blind retries. ASB
    deployment is separate unless needed for the authorized validation.
+
+## Implementation
+
+`domain.WorkQueueWorkflowInstructions` is the shared saved-workflow context.
+Fresh queue launches and corrective messages include it; `ao_local` standing
+instructions add it only to the actual queue-owned lead. Freeform tasks and
+extra agents do not inherit publishing authority. Existing accepted launch
+payloads remain byte-identical across upgrades. Direct human restrictions and
+normal harness approvals remain authoritative.
+
+The existing AO stdio server exposes `work_queue_inspect`,
+`work_queue_read_artifact`, `work_queue_message` and `work_queue_claim_pr`.
+Inspection and messaging use attributed, project-scoped daemon routes. Only the
+original orchestrator can send corrections, only to the saved lead, while its
+queue is running. Every correction requires a stable request ID and receives
+an automatic completion callback. Exact retries reuse their receipt; changing
+the message or delivery under that ID fails. Inputs cannot set another caller,
+target, notification policy or approval mode.
+
+Artifact reads require a registered lead/owned-agent artifact and use the
+existing confined preview-file reader. Inspection bounds result excerpts and
+recent receipts. PR tracking targets the saved lead and uses the existing SCM
+repository/ownership checks with takeover disabled; it neither publishes nor
+merges. This matters when an agent creates a branch different from the initial
+task branch. Terminal orchestrators receive a pinned executable for
+`ao work-queue inspect/message`; `ao artifact read` and
+`ao session claim-pr PR --no-takeover` remain their existing equivalents.
+
+The scheduler reconciles durable request, turn, PR and current-head review facts.
+An idle lead with settled owned work and no PR, or a known actionable PR/review
+blocker, holds its lane as Needs attention. Active, interrupted, recovering,
+blocked-on-input and uncertain states do not prove a missing publication step.
+Pending CI/review retries are allowed to proceed. A hash of exact turn/request
+and PR/review boundaries names a single durable notice to the original
+orchestrator. Stop/cancel owns that notice through the existing coordination
+hold fence; attention records are excluded from child-settlement accounting.
+Actual follow-up work clears this particular attention diagnostic; unrelated
+startup/merge failures retain their existing explicit Retry behavior.
+
+Merge seams: queue runtime/scheduler, coordination ownership SQL, session-manager
+prompt assembly, scoped controller/CLI/MCP helpers and generated API artifacts.
+No migration, generic shell/HTTP proxy, new listener or desktop execution is
+introduced. CLI command classification is updated for completeness; private
+telemetry remains disabled. Upstream source and tests remain available.

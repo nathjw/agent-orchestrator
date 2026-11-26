@@ -118,7 +118,8 @@ func (c *commandContext) handleMCP(ctx context.Context, state *mcpState, line []
 	case "ping":
 		resp.Result = map[string]any{}
 	case "tools/list":
-		tools := append(append([]map[string]any{}, mcpTools...), c.cuaTools(ctx, state)...)
+		tools := append(append([]map[string]any{}, mcpTools...), queueSupervisionTools...)
+		tools = append(tools, c.cuaTools(ctx, state)...)
 		resp.Result = map[string]any{"tools": tools}
 	case "tools/call":
 		var p struct {
@@ -133,6 +134,8 @@ func (c *commandContext) handleMCP(ctx context.Context, state *mcpState, line []
 			resp.Result = c.callHTMLRender(ctx, p.Arguments)
 		case "work_queue_launch":
 			resp.Result = c.callWorkQueueLaunch(ctx, p.Arguments)
+		case "work_queue_inspect", "work_queue_read_artifact", "work_queue_message", "work_queue_claim_pr":
+			resp.Result = c.callQueueSupervision(ctx, p.Name, p.Arguments)
 		default:
 			if c.cuaTools(ctx, state) != nil && state.cuaNames[p.Name] {
 				resp.Result = c.callCua(ctx, p.Name, p.Arguments)

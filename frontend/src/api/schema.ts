@@ -5565,6 +5565,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/work-queue/items/{itemId}/inspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inspect the caller's saved queue workflow and receipts */
+        get: operations["inspectWorkQueueItem"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/work-queue/items/{itemId}/launch": {
         parameters: {
             query?: never;
@@ -5576,6 +5593,23 @@ export interface paths {
         put?: never;
         /** Start one saved item from its orchestrator */
         post: operations["launchWorkQueueItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/work-queue/items/{itemId}/message": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Guide this item's existing lead with a completion callback */
+        post: operations["messageWorkQueueLead"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10213,6 +10247,14 @@ export interface components {
         WorkQueueActionResponse: {
             ok: boolean;
         };
+        WorkQueueInspectionResponse: {
+            item: components["schemas"]["WorkQueueItem"];
+            lead?: components["schemas"]["ControllersSessionView"];
+            queue: components["schemas"]["ProjectWorkQueue"];
+            requests: components["schemas"]["CoordinationWork"][];
+            reviews: components["schemas"]["WorkQueueReviewView"][];
+            workflow: string;
+        };
         WorkQueueItem: {
             cancelRequested: boolean;
             /** Format: date-time */
@@ -10305,6 +10347,12 @@ export interface components {
             attempt: string;
             callerSessionId: string;
         };
+        WorkQueueMessageRequest: {
+            /** @enum {string} */
+            delivery: "steer" | "queue";
+            message: string;
+            requestId: string;
+        };
         WorkQueueMoveRequest: {
             beforeId?: string;
             laneId: string;
@@ -10322,6 +10370,15 @@ export interface components {
             items: components["schemas"]["WorkQueueItemSummary"][];
             lanes: components["schemas"]["WorkQueueLane"][];
             queue: components["schemas"]["ProjectWorkQueue"];
+        };
+        WorkQueueReviewView: {
+            failedAutoRuns: number;
+            harness: string;
+            id: string;
+            prUrl: string;
+            retryBlocked: boolean;
+            status: string;
+            verdict: string;
         };
         WorkQueueRevisionRequest: {
             /** Format: int64 */
@@ -31334,6 +31391,82 @@ export interface operations {
             };
         };
     };
+    inspectWorkQueueItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkQueueInspectionResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     launchWorkQueueItem: {
         parameters: {
             query?: never;
@@ -31360,6 +31493,86 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    messageWorkQueueLead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkQueueMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoordinationWorkResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

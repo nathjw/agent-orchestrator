@@ -20,6 +20,7 @@ import (
 
 // Store is the queue's transactional persistence boundary.
 type Store interface {
+	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 	AdvanceWorkQueueEpoch(context.Context, domain.ProjectID, time.Time) (domain.ProjectWorkQueue, error)
 	GetProject(context.Context, string) (domain.ProjectRecord, bool, error)
 	EnsureWorkQueue(context.Context, domain.ProjectID, string, time.Time) error

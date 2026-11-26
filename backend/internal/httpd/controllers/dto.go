@@ -4903,6 +4903,34 @@ type WorkQueueLaunchRequest struct {
 	CallerSessionID domain.SessionID `json:"callerSessionId"`
 }
 
+// WorkQueueInspectionResponse exposes only the attributed item's existing work.
+type WorkQueueInspectionResponse struct {
+	Item     domain.WorkQueueItem      `json:"item"`
+	Queue    domain.ProjectWorkQueue   `json:"queue"`
+	Lead     *SessionView              `json:"lead,omitempty"`
+	Requests []domain.CoordinationWork `json:"requests"`
+	Workflow string                    `json:"workflow"`
+	Reviews  []WorkQueueReviewView     `json:"reviews"`
+}
+
+// WorkQueueReviewView is a bounded current-head review fact, not a new review.
+type WorkQueueReviewView struct {
+	ID             string                 `json:"id"`
+	PRURL          string                 `json:"prUrl"`
+	Harness        domain.ReviewerHarness `json:"harness"`
+	Status         domain.ReviewRunStatus `json:"status"`
+	Verdict        domain.ReviewVerdict   `json:"verdict"`
+	FailedAutoRuns int                    `json:"failedAutoRuns"`
+	RetryBlocked   bool                   `json:"retryBlocked"`
+}
+
+// WorkQueueMessageRequest guides an existing lead with a mandatory callback.
+type WorkQueueMessageRequest struct {
+	RequestID string `json:"requestId" minLength:"1" maxLength:"96"`
+	Message   string `json:"message" minLength:"1" maxLength:"2048"`
+	Delivery  string `json:"delivery" enum:"steer,queue"`
+}
+
 // WorkQueueActionResponse acknowledges a completed queue mutation.
 type WorkQueueActionResponse struct {
 	OK bool `json:"ok"`

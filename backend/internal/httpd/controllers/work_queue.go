@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -30,6 +31,8 @@ type WorkQueueService interface {
 	Retry(context.Context, domain.ProjectID, string, int64) error
 	Launch(context.Context, string, string, domain.SessionID) (domain.WorkQueueItem, error)
 	Presets(context.Context, domain.SessionID) ([]domain.AgentPreset, bool, error)
+	Inspect(context.Context, string, domain.SessionID) (workqueuesvc.Inspection, error)
+	Message(context.Context, string, domain.SessionID, string, string, string) (domain.CoordinationWork, error)
 }
 
 // WorkQueueController exposes authenticated queue administration and launch routes.
@@ -50,6 +53,8 @@ func (c *WorkQueueController) Register(r chi.Router) {
 	r.Post("/projects/{projectId}/work-queue/items/{itemId}/cancel", c.action)
 	r.Post("/projects/{projectId}/work-queue/items/{itemId}/retry", c.action)
 	r.Post("/work-queue/items/{itemId}/launch", c.launch)
+	r.Get("/work-queue/items/{itemId}/inspect", c.inspect)
+	r.Post("/work-queue/items/{itemId}/message", c.message)
 	r.Get("/sessions/{sessionId}/work-queue-presets", c.presets)
 }
 func (c *WorkQueueController) available(w http.ResponseWriter, r *http.Request) bool {
@@ -189,6 +194,38 @@ func (c *WorkQueueController) launch(w http.ResponseWriter, r *http.Request) {
 	}
 	v, err := c.Svc.Launch(r.Context(), chi.URLParam(r, "itemId"), in.Attempt, in.CallerSessionID)
 	queueReply(w, r, 202, WorkQueueItemResponse{Item: v}, err)
+}
+
+func (c *WorkQueueController) inspect(w http.ResponseWriter, r *http.Request) {
+	if !c.available(w, r) {
+		return
+	}
+	out, err := c.Svc.Inspect(r.Context(), chi.URLParam(r, "itemId"), domain.SessionID(caller.From(r.Context())))
+	response := WorkQueueInspectionResponse{Item: out.Item, Queue: out.Queue, Requests: out.Requests}
+	response.Reviews = make([]WorkQueueReviewView, 0, len(out.Reviews))
+	for _, review := range out.Reviews {
+		response.Reviews = append(response.Reviews, WorkQueueReviewView{ID: review.ID, PRURL: review.PRURL, Harness: review.Harness, Status: review.Status, Verdict: review.Verdict, FailedAutoRuns: review.FailedAutoRuns, RetryBlocked: review.AutoRetryBlocked})
+	}
+	if out.Item.State == "in_progress" {
+		response.Workflow = domain.WorkQueueWorkflowInstructions(out.Item)
+	}
+	if out.Lead != nil {
+		view := sessionView(r, *out.Lead)
+		response.Lead = &view
+	}
+	queueReply(w, r, 200, response, err)
+}
+
+func (c *WorkQueueController) message(w http.ResponseWriter, r *http.Request) {
+	if !c.available(w, r) {
+		return
+	}
+	var in WorkQueueMessageRequest
+	if !queueDecode(w, r, &in) {
+		return
+	}
+	work, err := c.Svc.Message(r.Context(), chi.URLParam(r, "itemId"), domain.SessionID(caller.From(r.Context())), in.RequestID, in.Message, in.Delivery)
+	queueReply(w, r, 202, CoordinationWorkResponse{Request: work}, err)
 }
 func (c *WorkQueueController) presets(w http.ResponseWriter, r *http.Request) {
 	if !c.available(w, r) {

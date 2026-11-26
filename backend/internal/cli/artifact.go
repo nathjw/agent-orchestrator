@@ -108,32 +108,44 @@ func newArtifactReadCommand(ctx *commandContext) *cobra.Command {
 			return err
 		}
 		file := args[0]
-		if strings.Contains(file, "\\") || strings.HasPrefix(file, "/") {
-			return usageError{errors.New("use a path relative to the session's artifact directory")}
-		}
-		parts := strings.Split(file, "/")
-		for i, part := range parts {
-			if part == "" || part == "." || part == ".." {
-				return usageError{errors.New("invalid artifact path")}
-			}
-			parts[i] = url.PathEscape(part)
-		}
-		response := rawAPIResponse{Limit: 4 << 20}
-		if err := ctx.getJSON(cmd.Context(), "sessions/"+url.PathEscape(id)+"/preview/files/"+strings.Join(parts, "/")+"?source=artifact&raw=true", &response); err != nil {
+		response, err := ctx.readTextArtifact(cmd.Context(), id, file)
+		if err != nil {
 			return err
 		}
-		if !utf8.Valid(response.Data) || strings.IndexByte(string(response.Data), 0) >= 0 {
-			return errors.New("artifact is binary; open it in the desktop")
-		}
-		return writeJSON(cmd.OutOrStdout(), struct {
-			SessionID string `json:"sessionId"`
-			Path      string `json:"path"`
-			Content   string `json:"content"`
-		}{id, file, string(response.Data)})
+		return writeJSON(cmd.OutOrStdout(), response)
 	}}
 	cmd.Flags().StringVar(&sessionID, "session", "", "Session to inspect (defaults to AO_SESSION_ID)")
 	cmd.Flags().Bool("json", false, "Output JSON (already the default)")
 	return cmd
+}
+
+type textArtifactResponse struct {
+	SessionID string `json:"sessionId"`
+	Path      string `json:"path"`
+	Content   string `json:"content"`
+	Truncated bool   `json:"truncated,omitempty"`
+}
+
+func (c *commandContext) readTextArtifact(ctx context.Context, id, file string) (textArtifactResponse, error) {
+	var out textArtifactResponse
+	if strings.Contains(file, "\\") || strings.HasPrefix(file, "/") {
+		return out, usageError{errors.New("use a path relative to the session's artifact directory")}
+	}
+	parts := strings.Split(file, "/")
+	for i, part := range parts {
+		if part == "" || part == "." || part == ".." {
+			return out, usageError{errors.New("invalid artifact path")}
+		}
+		parts[i] = url.PathEscape(part)
+	}
+	response := rawAPIResponse{Limit: 4 << 20}
+	if err := c.getJSON(ctx, "sessions/"+url.PathEscape(id)+"/preview/files/"+strings.Join(parts, "/")+"?source=artifact&raw=true", &response); err != nil {
+		return out, err
+	}
+	if !utf8.Valid(response.Data) || strings.IndexByte(string(response.Data), 0) >= 0 {
+		return out, errors.New("artifact is binary; open it in the desktop")
+	}
+	return textArtifactResponse{SessionID: id, Path: file, Content: string(response.Data)}, nil
 }
 
 func (c *commandContext) artifactAdd(ctx context.Context, out io.Writer, paths []string) error {
