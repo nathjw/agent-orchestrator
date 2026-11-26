@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { Coins, Layers3 } from "lucide-react";
 import { clientForHost } from "../../renderer/lib/host-clients";
 import { apiErrorException } from "../../renderer/lib/api-error-exception";
 import { formatTokenCount } from "../../renderer/lib/format-token-count";
@@ -29,31 +30,44 @@ export function TaskUsageBadge({ hostId, projectId, sessionId }: { hostId?: stri
 			: "Claude USD estimate.",
 	];
 	return (
-		<span
-			className="mt-1 flex flex-wrap items-center gap-x-2 text-[11px] tabular-nums text-muted-foreground"
+		<div
+			className="flex flex-wrap items-start gap-x-3 gap-y-1.5 border-t border-border/60 bg-muted/20 px-3.5 py-2 text-[11px] leading-4 text-muted-foreground"
 			title={notes.join(" ")}
 			aria-label={notes.join(" ")}
 		>
-			<span>Task total</span>
-			{usage.tokens != null ? (
-				<span>
-					{formatTokenCount(usage.tokens)}
-					{usage.incomplete ? "+" : ""}
+			<span className="shrink-0 text-[10px] font-medium uppercase tracking-wide">Task total</span>
+			<span className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-x-3 gap-y-1.5">
+				{usage.tokens != null ? (
+					<span className="inline-flex items-center gap-1 whitespace-nowrap font-medium tabular-nums text-foreground/80">
+						<Layers3 aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+						<span>
+							{formatTokenCount(usage.tokens)}
+							{usage.incomplete ? "+" : ""}
+						</span>
+					</span>
+				) : null}
+				{usage.cost != null ? (
+					<span className="inline-flex items-center gap-1 whitespace-nowrap font-medium tabular-nums text-foreground/80">
+						<Coins aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+						<span>
+							≈
+							{new Intl.NumberFormat(undefined, {
+								style: "currency",
+								currency: "USD",
+								minimumFractionDigits: 2,
+								maximumFractionDigits: 3,
+							}).format(usage.cost)}
+							{usage.costIncomplete ? "+" : ""}
+						</span>
+					</span>
+				) : null}
+			</span>
+			{usage.subscriptionValue != null ? (
+				<span className="inline-flex w-full items-center justify-end gap-1 whitespace-nowrap tabular-nums">
+					<Coins aria-hidden="true" className="size-3 shrink-0" />
+					Subscription value ≈${usage.subscriptionValue.toFixed(2)}
 				</span>
 			) : null}
-			{usage.cost != null ? (
-				<span>
-					≈
-					{new Intl.NumberFormat(undefined, {
-						style: "currency",
-						currency: "USD",
-						minimumFractionDigits: 2,
-						maximumFractionDigits: 3,
-					}).format(usage.cost)}
-					{usage.costIncomplete ? "+" : ""}
-				</span>
-			) : null}
-			{usage.subscriptionValue != null ? <span>Subscription value ≈${usage.subscriptionValue.toFixed(2)}</span> : null}
-		</span>
+		</div>
 	);
 }
