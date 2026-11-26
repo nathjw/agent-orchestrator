@@ -4,6 +4,31 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## New work item navigation drafts (2026-11-27)
+
+- `58f65bb18d` retains a New work item draft in a thin-only renderer store keyed
+  by verified host ID and project ID. Returning to Work queue reopens the editor
+  with its exact prompt, lane, lead/reviewer settings, task-agent presets and
+  automatic review/merge choices. Changed project defaults do not replace it.
+- Cancel, Close and Escape discard it. Successful submission clears only the
+  matching draft, even after navigation; a late response cannot erase a newer
+  draft. Failed submissions preserve the stable client request ID for retries.
+  Drafts are memory-only, so renderer reload or desktop shutdown clears them.
+- `68f49a91ed` additionally retains pending submission state and failures with
+  the draft. Prompt/settings edits and closing stay blocked across navigation
+  until the response settles. The store also rejects picker updates while
+  submitting. Deferred success/failure tests reproduce the reviewed race,
+  attempt prompt/lane/interface/review/merge edits without cancelling first,
+  and verify successful clearing or visible failure with the same retry ID.
+  The native fixture defers its POST across sidebar navigation and checks the
+  restored form's lock before releasing the response.
+- Preserve this UI store and functional settings updates on upstream merges.
+  No daemon storage, API, IPC, local execution or desktop capability is added;
+  saved work items retain their existing edit/read-only behavior.
+- All 197 thin tests, 44 shared picker/preset tests and frontend typecheck pass
+  on pinned Node 24.22.3. The native queue fixture exercises leaving through
+  project navigation, restoring the form and clearing it after submission.
+
 ## New work item automation defaults (2026-11-27)
 
 - `3bd0c94908` defaults Automatic review and Auto merge on in the thin client's
@@ -2097,6 +2122,32 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   Post-rebase suites, typechecks, package/audit and the native fixture pass
   against `4316c4b298`; matching screenshots were refreshed from that base.
 
+## Host-scoped agent favourites (2026-11-27)
+
+- `8b034af819` keys model favourites and their saved settings by the picker's
+  owning host ID. The favourites list and model-row stars use the same scoped
+  store across new sessions, active chats and harness switching. Switching hosts
+  updates mounted readers immediately; starring/removing the same model on one
+  host leaves the other host's settings intact.
+- The legacy unscoped list remains preserved for the full local desktop, but
+  is not assigned to any remote host because its owner cannot be recovered.
+  Remote lists start empty. Keep host propagation through both picker levels
+  and separate host storage when reconciling upstream picker changes.
+- These remain nonsecret renderer preferences in the isolated desktop profile.
+  No daemon, transport, preload, filesystem or execution authority changes.
+- Node 24.22.3 verification: all 197 thin tests, 42 focused picker/store tests,
+  frontend/E2E typechecks, Linux thin packaging/capability audit and all 9 daemon
+  bundle script tests pass. A sandboxed two-host Electron fixture reproduces
+  the leak on the base and verifies separate favourites, active-chat reads,
+  renderer reload, full restart and independent removal after the fix, with no
+  JavaScript exceptions. Matching screenshots are session artifacts.
+- The explicit broader frontend run has 1,337 passing, 53 failing and 3 skipped
+  tests; all 53 failure signatures reproduce on the unchanged base in browser
+  profile SQLite bindings, browser-runtime token races and renderer translation
+  coverage. The initial CI-related graph-discovery command exited with signal
+  143 before results. macOS/Windows packaging and the remote daemon Docker bundle
+  remain remote CI checks; local Docker socket access was denied.
+
 ## Work queue card automatic review indicator (2026-11-27)
 
 - `c1927ba2f6` shows **Auto review** with the existing shield-check icon on
@@ -2113,3 +2164,5 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   timeouts cleared on a full thin-suite rerun. Broader upstream checks retain
   browser-import native-binding and localization failures reproduced on clean
   `2037cc5b5e`; Windows/macOS packaging and remote CI remain separate checks.
+- Merge from `0ca5a24979` preserves the host-favourites ledger and pending-item
+  draft handling; the card indicator applies without implementation conflicts.

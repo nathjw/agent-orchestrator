@@ -205,6 +205,17 @@ Cloud/account, updater and local-execution actions. When upstream changes these
 rows or status indicators, reconcile the shared presentation files as well as
 the original sidebar. See implementing commit `09d09ef0b7` in the change ledger.
 
+## Agent favourites
+
+Model stars and their saved effort, fast and thinking settings belong to the
+host where they were starred. The chat input, new-session picker and harness
+switcher show that host's favourites, independently of the other connected
+hosts. They survive reconnecting and desktop restarts in this desktop profile.
+
+The previous shared list did not record a host. It stays preserved in storage,
+but remote hosts start with an empty list: star the models again on each host
+to save the right configuration there.
+
 ## Project agents and defaults
 
 Open a project's **⋮ → Project settings → Agents**. This uses the original
@@ -311,6 +322,15 @@ upstream searchable archive browser. It can read history and restore tasks/gener
 sessions on their owning host. Restore the project first if its registration is
 archived. Native provider history and retention still determine resume availability;
 the upstream unavailable-restore explanation remains authoritative.
+
+The **New work item** editor keeps its prompt, lane and launch settings when
+navigating elsewhere. Returning to that project's **Work queue** reopens the
+draft. Drafts are separate for each host/project and live only in this running
+desktop; reloading or quitting clears them. **Cancel**, the close button and
+Escape discard the draft. A successful **Add to queue** clears it; a failed
+submission retains the same draft and retry identity. Pending submission keeps the
+form locked across navigation until the response arrives. Failures unlock it
+and remain visible after returning, so retry cannot silently replace unsent edits.
 
 Project children show **Work queue**, **Artifacts**, then **Orchestrator** with
 the AO mascot icon. Tasks follow the Board's status order: Building, Validating,

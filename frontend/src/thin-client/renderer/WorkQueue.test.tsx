@@ -1,9 +1,10 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { components } from "../../api/schema";
 import { WorkQueue, orderedQueueItems, workQueuePhase } from "./WorkQueue";
+import { useWorkQueueDraftStore } from "./work-queue-drafts";
 
 const mocks=vi.hoisted(()=>({get:vi.fn(),post:vi.fn(),put:vi.fn(),delete:vi.fn(),connected:true}));
 vi.mock("../../renderer/hooks/useHostConnection",()=>({useHostConnection:()=>({baseUrl:mocks.connected?"http://fixture.localhost":undefined})}));
@@ -19,11 +20,12 @@ const settings={lead:{agent:"opencode-v2",agentConfig:{model:"local/deepseek",ef
 const make=(id:string,extra:Partial<Summary>={}):Summary=>({id,projectId:"p",laneId:"a",position:1024,promptPreview:`Implement ${id}`,lead:settings.lead,taskAgentCount:0,autoReview:true,mode:"chat",state:"pending",phase:"pending",cancelRequested:false,revision:1,createdAt:"2026-11-26T00:00:00Z",updatedAt:"2026-11-26T00:00:00Z",...extra});
 let data:components["schemas"]["WorkQueueResponse"];
 beforeEach(()=>{
+ useWorkQueueDraftStore.setState({drafts:{}});
  vi.clearAllMocks();mocks.connected=true;data={autoMergeSupported:true,queue:{projectId:"p",running:false,generation:0,revision:3,completionRule:"ready",createdAt:"",updatedAt:""},defaults:settings,hasMore:false,lanes:[{id:"a",projectId:"p",name:"Main",position:1024,createdAt:""},{id:"b",projectId:"p",name:"Parallel",position:2048,createdAt:""}],items:[make("first"),make("done",{state:"completed",phase:"completed",outcome:"completed",leadSessionId:"lead-done"})]};
  mocks.get.mockImplementation(async()=>({data}));for(const fn of [mocks.post,mocks.put,mocks.delete])fn.mockResolvedValue({data:{ok:true}});
 });
 afterEach(cleanup);
-async function setup(){const cache=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});render(<QueryClientProvider client={cache}><WorkQueue hostId="host" projectId="p"/></QueryClientProvider>);await screen.findByRole("heading",{name:/Work queue/});return userEvent.setup();}
+async function setup(hostId="host",projectId="p"){const cache=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});render(<QueryClientProvider client={cache}><WorkQueue hostId={hostId} projectId={projectId}/></QueryClientProvider>);await screen.findByRole("heading",{name:/Work queue/});return userEvent.setup();}
 it("orders active work before pending work and explains stop/cancel phases",()=>{
  const active=make("active",{state:"in_progress",phase:"running",position:4000});expect(orderedQueueItems([make("later",{position:2000}),active,make("first")],"a").map(i=>i.id)).toEqual(["active","first","later"]);
  expect(workQueuePhase(active,false)).toBe("Stopping");expect(workQueuePhase({...active,phase:"paused"},false)).toBe("Paused");expect(workQueuePhase({...active,cancelRequested:true},true)).toBe("Cancelling");
@@ -88,4 +90,106 @@ it.each([{autoReview:false,autoMerge:false},{autoReview:true,autoMerge:true},{au
 it("labels completed automatic work as Merged while retaining cancellation labels",()=>{
  expect(workQueuePhase(make("merged",{state:"completed",phase:"completed",outcome:"completed",autoMerge:true}),true)).toBe("Merged");
  expect(workQueuePhase(make("cancelled",{state:"completed",phase:"completed",outcome:"cancelled",autoMerge:true}),true)).toBe("Cancelled");
+});
+
+it("reopens the complete new-item draft after navigating away, without replacing its launch settings",async()=>{
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
+ const prompt="Fix cancellation\nKeep the saved context. ";
+ await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),prompt);
+ await user.selectOptions(screen.getByRole("combobox",{name:"Work item lane"}),"b");
+ await user.selectOptions(screen.getByRole("combobox",{name:"Lead interface"}),"tui");
+ await user.click(screen.getByRole("checkbox",{name:"Automatic review"}));
+ await user.click(screen.getByRole("checkbox",{name:"Auto merge"}));
+ cleanup();data.defaults={...settings,lead:{agent:"codex",agentConfig:{model:"different"}}};
+ await setup();
+ const dialog=within(screen.getByRole("dialog",{name:"New work item"}));
+ expect(dialog.getByRole("textbox",{name:"Work item prompt"})).toHaveValue(prompt);
+ expect(dialog.getByRole("combobox",{name:"Work item lane"})).toHaveValue("b");
+ expect(dialog.getByRole("combobox",{name:"Lead interface"})).toHaveValue("tui");
+ expect(dialog.getByRole("checkbox",{name:"Automatic review"})).not.toBeChecked();
+ expect(dialog.getByRole("checkbox",{name:"Auto merge"})).not.toBeChecked();
+ expect(mocks.post).not.toHaveBeenCalled();
+ await user.click(dialog.getByRole("button",{name:"Add to queue"}));
+ expect(mocks.post.mock.calls[0][1].body).toMatchObject({prompt,laneId:"b",settings:{...settings,mode:"tui",autoReview:false,autoMerge:false}});
+ await waitFor(()=>expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+ cleanup();await setup();expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("keeps drafts separate by both host and project",async()=>{
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
+ await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Original project draft");
+ for(const [host,project] of [["other-host","p"],["host","other-project"]]){
+  cleanup();await setup(host,project);expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button",{name:"Work item"}));
+  expect(screen.getByRole("textbox",{name:"Work item prompt"})).toHaveValue("");
+  await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),`${host}/${project}`);
+ }
+ cleanup();await setup();expect(screen.getByRole("textbox",{name:"Work item prompt"})).toHaveValue("Original project draft");
+ cleanup();await setup("other-host","p");expect(screen.getByRole("textbox",{name:"Work item prompt"})).toHaveValue("other-host/p");
+});
+
+it.each(["Cancel","Close work item","Escape"])("discards a draft through %s, including after returning to the queue",async action=>{
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
+ await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Discard this draft");
+ if(action==="Escape")await user.keyboard("{Escape}");else await user.click(screen.getByRole("button",{name:action}));
+ cleanup();await setup();expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+ await user.click(screen.getByRole("button",{name:"Work item"}));expect(screen.getByRole("textbox",{name:"Work item prompt"})).toHaveValue("");
+ expect(mocks.post).not.toHaveBeenCalled();
+});
+
+it("retains the retry ID after a failed submission and navigation",async()=>{
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
+ await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Retry this exact item");
+ mocks.post.mockResolvedValueOnce({error:{message:"Try again"}});
+ await user.click(screen.getByRole("button",{name:"Add to queue"}));await screen.findByText("Try again");
+ const first=mocks.post.mock.calls[0][1].body;
+ cleanup();await setup();await user.click(screen.getByRole("button",{name:"Add to queue"}));
+ expect(mocks.post.mock.calls[1][1].body).toEqual(first);
+ await waitFor(()=>expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+});
+
+
+it.each(["success","failure"])("locks the restored draft until its pending submission settles: %s",async outcome=>{
+ let finish!:(value:unknown)=>void;
+ mocks.post.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
+ await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Save while away");
+ await user.click(screen.getByRole("button",{name:"Add to queue"}));
+ const submitted=mocks.post.mock.calls[0][1].body;
+ cleanup();await setup();
+ const prompt=screen.getByRole("textbox",{name:"Work item prompt"});
+ expect(prompt).toHaveValue("Save while away");
+ await user.type(prompt," unsent edit");
+ await user.selectOptions(screen.getByRole("combobox",{name:"Work item lane"}),"b");
+ await user.selectOptions(screen.getByRole("combobox",{name:"Lead interface"}),"tui");
+ await user.click(screen.getByRole("checkbox",{name:"Automatic review"}));
+ await user.click(screen.getByRole("checkbox",{name:"Auto merge"}));
+ expect(prompt).toHaveValue(submitted.prompt);
+ expect(prompt).toHaveAttribute("readonly");
+ expect(screen.getByRole("combobox",{name:"Work item lane"})).toHaveValue(submitted.laneId);
+ expect(screen.getByRole("combobox",{name:"Work item lane"})).toBeDisabled();
+ expect(screen.getByRole("combobox",{name:"Lead interface"})).toHaveValue(submitted.settings.mode);
+ expect(screen.getByRole("combobox",{name:"Lead interface"})).toBeDisabled();
+ expect(screen.getByRole("checkbox",{name:"Automatic review"})).toBeChecked();
+ expect(screen.getByRole("checkbox",{name:"Automatic review"})).toBeDisabled();
+ expect(screen.getByRole("checkbox",{name:"Auto merge"})).toBeChecked();
+ expect(screen.getByRole("checkbox",{name:"Auto merge"})).toBeDisabled();
+ expect(screen.getByRole("button",{name:"Add to queue"})).toBeDisabled();
+ expect(screen.getByRole("button",{name:"Cancel"})).toBeDisabled();
+ expect(screen.getByRole("button",{name:"Close work item"})).toBeDisabled();
+ await user.keyboard("{Escape}");expect(screen.getByRole("dialog",{name:"New work item"})).toBeVisible();
+ expect(mocks.post).toHaveBeenCalledTimes(1);
+ await act(async()=>finish(outcome==="success"?{data:{}}:{error:{message:"Submission failed"}}));
+ if(outcome==="success"){
+  await waitFor(()=>expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  cleanup();await setup();expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+ }else{
+  await screen.findByText("Submission failed");
+  expect(prompt).not.toHaveAttribute("readonly");
+  expect(screen.getByRole("button",{name:"Add to queue"})).toBeEnabled();
+  cleanup();await setup();await screen.findByText("Submission failed");
+  await user.click(screen.getByRole("button",{name:"Add to queue"}));
+  expect(mocks.post.mock.calls[1][1].body).toEqual(submitted);
+  await waitFor(()=>expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+ }
 });

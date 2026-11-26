@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { components } from "../../api/schema";
 import type { AgentModelCatalog } from "../../renderer/hooks/useAgentModelsQuery";
 import { WorkQueue } from "./WorkQueue";
+import { useWorkQueueDraftStore } from "./work-queue-drafts";
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock("../../renderer/hooks/useHostConnection", () => ({ useHostConnection: () => ({ baseUrl: "http://fixture.localhost" }) }));
@@ -44,6 +45,7 @@ const defaults: components["schemas"]["WorkQueueSettings"] = {
 	taskAgents: [], autoReview: true, mode: "chat",
 };
 beforeEach(() => {
+	useWorkQueueDraftStore.setState({ drafts: {} });
 	vi.clearAllMocks();
 	window.localStorage.clear();
 	api.get.mockResolvedValue({ data: {

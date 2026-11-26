@@ -180,20 +180,51 @@ describe("AgentModelPicker", () => {
 		}
 	});
 
+	it("switches favourites and model stars with the owning host and scopes both toggle controls", async () => {
+		const user = userEvent.setup();
+		const queryClient = new QueryClient();
+		const a = { harness: "claude-code", row: "opus", model: "opus", label: "Opus", effort: "high" };
+		const b = { harness: "claude-code", row: "sonnet", model: "sonnet", label: "Sonnet", effort: "max" };
+		toggleModelFavorite(a, "picker-host-a");
+		toggleModelFavorite(b, "picker-host-b");
+		const current: PickerSource = {
+			models: [{ id: "opus", label: "Opus" }, { id: "sonnet", label: "Sonnet" }], modelId: "opus", modelLabel: "Opus",
+			onPickModel: vi.fn(), efforts: [{ value: "high", label: "High" }], effort: "high",
+		};
+		const picker = (hostId: string) => <QueryClientProvider client={queryClient}>
+			<AgentModelPicker currentHarness="claude-code" current={current} agentSwitch={{ projectId: "", hostId, onPendingChange: vi.fn() }} />
+		</QueryClientProvider>;
+		const view = render(picker("picker-host-a"));
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		expect(screen.getByRole("menuitemradio", { name: "Opus, Claude Code" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitemradio", { name: "Sonnet, Claude Code" })).not.toBeInTheDocument();
+		view.rerender(picker("picker-host-b"));
+		expect(screen.queryByRole("menuitemradio", { name: "Opus, Claude Code" })).not.toBeInTheDocument();
+		const savedRow = screen.getByRole("menuitemradio", { name: "Sonnet, Claude Code" });
+		await user.click(within(savedRow).getByRole("button", { name: "Remove from favourites" }));
+		expect(screen.queryByRole("menuitemradio", { name: "Sonnet, Claude Code" })).not.toBeInTheDocument();
+		await user.click(screen.getByRole("menuitem", { name: /Model.*Opus/ }));
+		const modelRow = await screen.findByRole("menuitemradio", { name: /^Opus/ });
+		await user.click(within(modelRow).getByRole("button", { name: "Add to favourites" }));
+		expect(within(modelRow).getByRole("button", { name: "Remove from favourites" })).toBeInTheDocument();
+		expect(JSON.parse(localStorage.getItem("ao.chat.modelFavorites.host.picker-host-a")!)).toEqual([a]);
+		expect(JSON.parse(localStorage.getItem("ao.chat.modelFavorites.host.picker-host-b")!)).toEqual([expect.objectContaining({ row: "opus", effort: "high" })]);
+	});
+
 	it("names each favourite's agent when the same model is saved for different agents", async () => {
 		const user = userEvent.setup();
 		const favorites = [
 			{ harness: "claude-code", row: "opus", model: "opus", label: "Opus" },
 			{ harness: "cursor", row: "claude-opus-4-8", model: "claude-opus-4-8-high", label: "Opus" },
 		];
-		favorites.forEach(toggleModelFavorite);
+		favorites.forEach((favorite) => toggleModelFavorite(favorite));
 		try {
 			open();
 			await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 			expect(screen.getByRole("menuitemradio", { name: "Opus, Claude Code" })).toBeInTheDocument();
 			expect(screen.getByRole("menuitemradio", { name: "Opus, Cursor" })).toBeInTheDocument();
 		} finally {
-			act(() => favorites.forEach(toggleModelFavorite));
+			act(() => favorites.forEach((favorite) => toggleModelFavorite(favorite)));
 		}
 	});
 
@@ -233,7 +264,7 @@ describe("AgentModelPicker", () => {
 			{ harness: "opencode", row: "gpt-x", model: "gpt-x", label: "GPT X" },
 			{ harness: "opencode-v2", row: "gpt-x", model: "gpt-x", label: "GPT X" },
 		];
-		favorites.forEach(toggleModelFavorite);
+		favorites.forEach((favorite) => toggleModelFavorite(favorite));
 		try {
 			open();
 			await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
@@ -242,7 +273,7 @@ describe("AgentModelPicker", () => {
 			expect(within(first).getByText("OpenCode")).toHaveAttribute("aria-hidden", "true");
 			expect(within(second).getByText("OpenCode 2")).toHaveAttribute("aria-hidden", "true");
 		} finally {
-			act(() => favorites.forEach(toggleModelFavorite));
+			act(() => favorites.forEach((favorite) => toggleModelFavorite(favorite)));
 		}
 	});
 
