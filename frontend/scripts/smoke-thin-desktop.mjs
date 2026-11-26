@@ -740,6 +740,77 @@ try {
 	}
 	await page.getByRole("button", { name: "Completed (1)", exact: true }).click();
 	await page.screenshot({ path: join(evidence, "connected.png") });
+	if (process.env.AO_THIN_SMOKE_COMPOSER_ONLY === "1") {
+		const resize = (width, height) => app.evaluate(({ BrowserWindow }, size) => {
+			BrowserWindow.getAllWindows()[0].setSize(...size);
+		}, [width, height]);
+		await resize(1440, 1000);
+		const editor = page.getByRole("combobox", { name: "Message the agent", exact: true });
+		const height = async () => (await editor.boundingBox()).height;
+		const prompt = Array.from({ length: 100 }, (_, i) => `Line ${i + 1}: Describe the task and its expected behavior.`).join("\n");
+		const checkWelcomeFits = async () => {
+			await expect.poll(() => editor.evaluate(field => {
+				const dock = field.closest(".cursor-chat-composer-dock");
+				const frame = dock.parentElement;
+				const padding = getComputedStyle(frame);
+				const dockRect = dock.getBoundingClientRect();
+				const frameRect = frame.getBoundingClientRect();
+				return dockRect.top >= frameRect.top + parseFloat(padding.paddingTop) &&
+					dockRect.bottom <= frameRect.bottom - parseFloat(padding.paddingBottom);
+			})).toBe(true);
+		};
+		await page.getByRole("button", { name: "New general session on ASB smoke", exact: true }).click();
+		await expect(page.getByRole("heading", { name: "What do you want to work on?", exact: true })).toBeVisible();
+		await expect.poll(height).toBe(72);
+		// Exercise normal typing and soft wrapping before inserting a multiline draft.
+		await editor.pressSequentially("A long task description with several details. ".repeat(15));
+		await expect.poll(height).toBeGreaterThan(72);
+		await editor.fill(prompt);
+		await expect.poll(height).toBeGreaterThan(500);
+		await checkWelcomeFits();
+		const welcomeHeight = await height();
+		await expect.poll(() => editor.evaluate(field => {
+			const dock = field.closest(".cursor-chat-composer-dock");
+			const frame = dock.parentElement;
+			const padding = getComputedStyle(frame);
+			return frame.clientHeight - parseFloat(padding.paddingTop) - parseFloat(padding.paddingBottom) - dock.offsetHeight;
+		})).toBeLessThan(15);
+		await page.screenshot({ path: join(evidence, "composer-welcome-long.png") });
+		await resize(1000, 700);
+		await expect.poll(height).toBeLessThan(welcomeHeight - 200);
+		await checkWelcomeFits();
+		await page.screenshot({ path: join(evidence, "composer-welcome-small-window.png") });
+		await resize(1440, 1000);
+		await expect.poll(height).toBe(welcomeHeight);
+		await editor.fill("");
+		await expect.poll(height).toBe(72);
+		await editor.fill(prompt);
+		await page.getByRole("complementary").getByRole("button", { name: "Smoke agent", exact: true }).click();
+		await expect(page.getByText("Remote smoke reply", { exact: true })).toBeVisible();
+		await expect.poll(height).toBe(72);
+		await editor.fill(prompt.split("\n").slice(0, 8).join("\n"));
+		await expect.poll(height).toBeGreaterThan(160);
+		assert.ok(await height() < 320, "An active draft should grow only as far as its content needs");
+		await editor.fill(prompt);
+		await expect.poll(height).toBe(320);
+		assert.ok(await editor.evaluate(field => field.scrollHeight > field.clientHeight), "Excess text must scroll inside the editor");
+		await page.screenshot({ path: join(evidence, "composer-active-long.png") });
+		await resize(1000, 700);
+		await expect.poll(height).toBe(320);
+		await expect(page.locator(".cursor-chat-timeline")).toBeVisible();
+		await editor.fill("");
+		await expect.poll(height).toBe(72);
+		// A restored start-page draft gets its available-space cap again.
+		await page.getByRole("button", { name: "New general session on ASB smoke", exact: true }).click();
+		await expect(editor).toContainText("Line 100:");
+		await checkWelcomeFits();
+		await resize(1440, 1000);
+		await expect.poll(height).toBe(welcomeHeight);
+		assert.deepEqual(errors, []);
+		assert.equal(launches.length, 0, "Editing a prompt must not launch an agent");
+		console.log(JSON.stringify({ scope: "composer height", welcomeHeight, activeMaxHeight: 320, restoredDraft: true, resize: true, clear: true, evidence, errors }));
+		return;
+	}
 	if (projectMenuFocus) {
 		const nav = page.getByRole("complementary");
 		const rows = await artifactRow.evaluate(row => Array.from(row.closest("ul").querySelectorAll("button")).map(button => button.textContent));
