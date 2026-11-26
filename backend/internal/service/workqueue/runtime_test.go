@@ -224,3 +224,39 @@ func TestCodexChatStartupUsesPinnedCLITransport(t *testing.T) {
 		t.Fatal("existing dispatch changed after an interface switch", err)
 	}
 }
+
+func TestLaunchUsesSavedTitleAndKeepsUntitledFallback(t *testing.T) {
+	for _, tc := range []struct{ name, title, want string }{
+		{"titled", "Cancel safely", "Cancel safely"},
+		{"full title", strings.Repeat("界", 120), strings.Repeat("界", 120)},
+		{"untitled", "", "Original prompt heading"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := sqlitetest.MustOpen(t)
+			caller, err := st.CreateSession(t.Context(), domain.SessionRecord{Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Retain the actual durable launch without starting a provider process.
+			coord := coordination.New(coordination.Deps{Store: st, HoldWork: func(context.Context, domain.CoordinationWork) (bool, error) { return true, nil }})
+			rt := SessionRuntime{Store: st, Coordination: coord}
+			item := domain.WorkQueueItem{ID: "item", ProjectID: "p", OrchestratorID: caller.ID, Title: tc.title, Prompt: "Original prompt heading\nFull instructions", Settings: settingsFixture()}
+			work, err := rt.Launch(t.Context(), item)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var input coordination.Input
+			if err := json.Unmarshal([]byte(work.PayloadJSON), &input); err != nil {
+				t.Fatal(err)
+			}
+			if input.Spawn == nil || input.Spawn.DisplayName != tc.want || !input.Spawn.DisplayNameExplicit || !strings.HasPrefix(input.Spawn.Prompt, item.Prompt+"\n\n") {
+				t.Fatal("launch lost title or brief", input.Spawn)
+			}
+			item.Title = "Changed after acceptance"
+			again, err := rt.Launch(t.Context(), item)
+			if err != nil || again.PayloadJSON != work.PayloadJSON {
+				t.Fatal("retry rewrote accepted launch", again, err)
+			}
+		})
+	}
+}

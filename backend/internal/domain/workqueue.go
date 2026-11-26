@@ -90,6 +90,7 @@ type WorkQueueItem struct {
 	ProjectID        ProjectID         `json:"projectId"`
 	LaneID           string            `json:"laneId"`
 	Position         int64             `json:"position"`
+	Title            string            `json:"title,omitempty" maxLength:"120"`
 	Prompt           string            `json:"prompt"`
 	Settings         WorkQueueSettings `json:"settings"`
 	State            string            `json:"state" enum:"pending,in_progress,completed"`
@@ -126,6 +127,7 @@ type WorkQueueItemSummary struct {
 	ProjectID       ProjectID    `json:"projectId"`
 	LaneID          string       `json:"laneId"`
 	Position        int64        `json:"position"`
+	Title           string       `json:"title,omitempty" maxLength:"120"`
 	PromptPreview   string       `json:"promptPreview"`
 	Lead            RoleOverride `json:"lead"`
 	TaskAgentCount  int          `json:"taskAgentCount"`
@@ -143,6 +145,14 @@ type WorkQueueItemSummary struct {
 	UpdatedAt       time.Time    `json:"updatedAt"`
 	StartedAt       *time.Time   `json:"startedAt,omitempty"`
 	CompletedAt     *time.Time   `json:"completedAt,omitempty"`
+}
+
+// ValidateWorkQueueTitle bounds optional single-line display titles.
+func ValidateWorkQueueTitle(title string) error {
+	if len([]rune(title)) > 120 || strings.ContainsFunc(title, unicode.IsControl) {
+		return fmt.Errorf("use a single-line title of at most 120 characters")
+	}
+	return nil
 }
 
 // ValidateWorkQueuePrompt rejects empty or unbounded briefs without rewriting them.

@@ -2,6 +2,8 @@ package workqueue
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -502,5 +504,79 @@ func TestAutoMergeDoesNotRefetchForEveryUnrelatedChatEvent(t *testing.T) {
 	sweep(t, s, 1)
 	if read(t, s, i.ID).State != "completed" {
 		t.Fatal("backoff delayed confirmed completion")
+	}
+}
+
+func TestTitlePersistsAcrossCreateEditAndAdmission(t *testing.T) {
+	s, st, _ := fixture(t)
+	in := ItemInput{ClientRequestID: "titled", LaneID: view(t, s).Lanes[0].ID, Title: "  Cancel safely  ", Prompt: "Keep the full brief independent of its title."}
+	item, err := s.Create(t.Context(), "p", in)
+	if err != nil || item.Title != "Cancel safely" || view(t, s).Items[0].Title != item.Title {
+		t.Fatal("title lost on create/list", item, err)
+	}
+	if again, err := s.Create(t.Context(), "p", in); err != nil || again.ID != item.ID || again.Title != item.Title {
+		t.Fatal("exact create retry changed title", again, err)
+	}
+	changed := in
+	changed.Title = "Another title"
+	if _, err := s.Create(t.Context(), "p", changed); err == nil {
+		t.Fatal("changed title reused create identity")
+	}
+	in.Title, in.Revision = "Edited title", item.Revision
+	item, err = s.Edit(t.Context(), "p", item.ID, in)
+	if err != nil || item.Title != in.Title || read(t, s, item.ID).Title != in.Title {
+		t.Fatal("edit did not persist title", item, err)
+	}
+	if _, err := s.Edit(t.Context(), "p", item.ID, in); err == nil {
+		t.Fatal("stale edit accepted")
+	}
+	in.Title, in.Revision = "", item.Revision
+	item, err = s.Edit(t.Context(), "p", item.ID, in)
+	if err != nil || item.Title != "" || item.Prompt != in.Prompt {
+		t.Fatal("title could not be cleared independently", item, err)
+	}
+	in.Title, in.Revision = "Launch title", item.Revision
+	item, err = s.Edit(t.Context(), "p", item.ID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start(t, s)
+	claimed, ok, err := st.ClaimWorkQueueItem(t.Context(), "p", "attempt", "dispatch", time.Now())
+	if err != nil || !ok || claimed.Title != "Launch title" {
+		t.Fatal("admission lost title", claimed, ok, err)
+	}
+	in.Title, in.Revision = "Too late", claimed.Revision
+	if _, err := s.Edit(t.Context(), "p", item.ID, in); err == nil || read(t, s, item.ID).Title != "Launch title" {
+		t.Fatal("admitted title was mutable")
+	}
+}
+
+func TestTitleValidationOnCreateAndEdit(t *testing.T) {
+	s, _, _ := fixture(t)
+	item := add(t, s, "valid", view(t, s).Lanes[0].ID)
+	for n, title := range []string{"invalid\ntitle", strings.Repeat("x", 121)} {
+		in := ItemInput{ClientRequestID: fmt.Sprintf("invalid-%d", n), LaneID: item.LaneID, Prompt: item.Prompt, Title: title, Revision: item.Revision}
+		if _, err := s.Create(t.Context(), "p", in); err == nil {
+			t.Fatal("invalid create title accepted")
+		}
+		if _, err := s.Edit(t.Context(), "p", item.ID, in); err == nil {
+			t.Fatal("invalid edit title accepted")
+		}
+	}
+}
+
+func TestUntitledCreateRetainsLegacyFingerprint(t *testing.T) {
+	s, st, _ := fixture(t)
+	lane := view(t, s).Lanes[0].ID
+	// This is the pre-title request shape, including its original field order.
+	legacy := fmt.Sprintf(`{"Project":"p","Input":{"clientRequestId":"legacy","laneId":%q,"prompt":"Original brief"}}`, lane)
+	hash := sha256.Sum256([]byte(legacy))
+	_, err := st.CreateWorkQueueItem(t.Context(), domain.WorkQueueItem{ID: "wq-legacy", ProjectID: "p", LaneID: lane, Prompt: "Original brief", Settings: settingsFixture(), CreationHash: hex.EncodeToString(hash[:]), CreatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: "legacy", LaneID: lane, Prompt: "Original brief"})
+	if err != nil || item.Title != "" {
+		t.Fatal("upgrade broke an untitled create retry", item, err)
 	}
 }

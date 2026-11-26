@@ -1196,6 +1196,7 @@ type WorkQueueItem struct {
 	UpdatedAt        time.Time
 	StartedAt        sql.NullTime
 	CompletedAt      sql.NullTime
+	Title            string
 }
 
 type WorkQueueLane struct {

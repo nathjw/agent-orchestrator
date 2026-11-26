@@ -29159,6 +29159,9 @@ components:
           - in_progress
           - completed
           type: string
+        title:
+          maxLength: 120
+          type: string
         updatedAt:
           format: date-time
           type: string
@@ -29191,6 +29194,9 @@ components:
           type: integer
         settings:
           $ref: '#/components/schemas/WorkQueueSettings'
+        title:
+          maxLength: 120
+          type: string
       required:
       - laneId
       - prompt
@@ -29271,6 +29277,9 @@ components:
           type: string
         taskAgentCount:
           type: integer
+        title:
+          maxLength: 120
+          type: string
         updatedAt:
           format: date-time
           type: string
