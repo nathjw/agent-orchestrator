@@ -1,0 +1,113 @@
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { components } from "../../api/schema";
+import type { AgentModelCatalog } from "../../renderer/hooks/useAgentModelsQuery";
+import { WorkQueue } from "./WorkQueue";
+
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+vi.mock("../../renderer/hooks/useHostConnection", () => ({ useHostConnection: () => ({ baseUrl: "http://fixture.localhost" }) }));
+vi.mock("../../renderer/hooks/useAgentReadinessQuery", () => ({ useAgentReadinessQuery: () => ({ data: { agents: [] } }) }));
+vi.mock("../../renderer/lib/host-clients", () => ({ clientForSessionHost: () => ({ GET: api.get, POST: api.post }) }));
+vi.mock("../../renderer/hooks/useAgentModelsQuery", () => ({
+	agentModelsQueryOptions: (agent: string) => ({
+		queryKey: ["fixture-models", agent],
+		queryFn: async (): Promise<AgentModelCatalog> => ({
+			agentId: agent,
+			selectionMode: "catalog",
+			customModelEntry: "none",
+			allowCustom: false, fetchedAt: "2026-11-26T00:00:00Z", source: "native", stale: false,
+			models: [
+				{ id: `${agent}/default`, label: "Default model", isDefault: true, efforts: ["low", "high"], defaultEffort: "low" },
+				{ id: `${agent}/alternate`, label: "Alternate model", efforts: ["low", "high"] },
+			],
+		}),
+	}),
+	agentModelsQueryKey: (agent: string) => ["fixture-models", agent],
+	refreshAgentModels: vi.fn(), revalidateAgentModels: vi.fn(),
+}));
+vi.mock("../../renderer/hooks/useOfferedModels", () => ({ useOfferedModels: (_agent: string, models: unknown[]) => ({ models: models ?? [] }) }));
+vi.mock("../../renderer/hooks/useCloudModelCatalog", () => ({ useCloudModelCatalog: () => ({}), cloudCatalogAsAgentCatalog: vi.fn() }));
+vi.mock("../../renderer/components/CreateProjectAgentSheet", () => ({
+	RequiredAgentField: ({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) =>
+		<select aria-label={label} value={value} onChange={event => onChange(event.target.value)}>
+			<option value="opencode-v2">OpenCode</option><option value="claude-code">Claude Code</option><option value="deepseek-harness">DSH</option>
+		</select>,
+}));
+vi.mock("../../renderer/components/settings/ProjectRolePermissions", () => ({ ProjectRolePermissions: () => null }));
+vi.mock("../../renderer/components/GeneralAgentPresetsEditor", () => ({ GeneralAgentPresetsEditor: () => null }));
+
+const defaults: components["schemas"]["WorkQueueSettings"] = {
+	lead: { agent: "opencode-v2", agentConfig: { model: "opencode-v2/default", effort: "high", permissions: "bypass-permissions" } },
+	reviewer: { harness: "opencode-v2", agentConfig: { model: "opencode-v2/default", effort: "high", permissions: "auto" } },
+	taskAgents: [], autoReview: true, mode: "chat",
+};
+beforeEach(() => {
+	vi.clearAllMocks();
+	window.localStorage.clear();
+	api.get.mockResolvedValue({ data: {
+		queue: { running: false, revision: 1 }, defaults,
+		lanes: [{ id: "lane", name: "Main" }], items: [], hasMore: false,
+	} });
+	api.post.mockResolvedValue({ data: {} });
+});
+afterEach(cleanup);
+
+async function editor() {
+	const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	render(<QueryClientProvider client={cache}><WorkQueue hostId="host" projectId="project" /></QueryClientProvider>);
+	const user = userEvent.setup();
+	await user.click(await screen.findByRole("button", { name: "Work item" }));
+	const dialog = within(screen.getByRole("dialog", { name: "New work item" }));
+	await user.type(dialog.getByRole("textbox", { name: "Work item prompt" }), "Fix the regression");
+	await waitFor(() => expect(dialog.getByRole("button", { name: "Lead model" })).toBeEnabled());
+	return { user, dialog };
+}
+
+it("saves model changes for both roles without losing effort or approvals", async () => {
+	const { user, dialog } = await editor();
+	for (const role of ["Lead", "Reviewer"]) {
+		const picker = dialog.getByRole("button", { name: `${role} model` });
+		await user.click(picker);
+		await user.click(screen.getByRole("menuitem", { name: "Alternate model" }));
+		expect(picker).toHaveTextContent("Alternate model");
+	}
+	await user.click(dialog.getByRole("button", { name: "Add to queue" }));
+	expect(api.post.mock.calls[0][1].body.settings).toMatchObject({
+		lead: { agentConfig: { model: "opencode-v2/alternate", effort: "high", permissions: "bypass-permissions" } },
+		reviewer: { agentConfig: { model: "opencode-v2/alternate", effort: "high", permissions: "auto" } },
+	});
+});
+
+it.each(["Lead", "Reviewer"])("can queue after changing the %s harness and uses its concrete model and effort", async role => {
+	const { user, dialog } = await editor();
+	await user.selectOptions(dialog.getByLabelText(`${role} harness`), "claude-code");
+	const picker = dialog.getByRole("button", { name: `${role} model` });
+	await waitFor(() => expect(picker).toHaveTextContent("Default model"));
+	await user.click(picker);
+	await user.click(screen.getByRole("menuitem", { name: "Alternate model" }));
+	expect(picker).toHaveTextContent("Alternate model");
+	await user.click(picker);
+	await user.click(screen.getByRole("menuitem", { name: "Default model" }));
+	await waitFor(() => expect(dialog.getByRole("button", { name: "Add to queue" })).toBeEnabled());
+	await user.click(dialog.getByRole("button", { name: "Add to queue" }));
+	const saved = api.post.mock.calls[0][1].body.settings;
+	expect(role === "Lead" ? saved.lead : saved.reviewer).toMatchObject({
+		[role === "Lead" ? "agent" : "harness"]: "claude-code",
+		agentConfig: { model: "claude-code/default", effort: "low", permissions: role === "Lead" ? "bypass-permissions" : "auto" },
+	});
+});
+
+// An untouched catalog default must be saved too: model and effort defaults can
+// arrive from separate picker effects immediately after the harness changes.
+it.each(["Lead", "Reviewer"])("can queue immediately after changing the %s harness", async role => {
+	const { user, dialog } = await editor();
+	await user.selectOptions(dialog.getByLabelText(`${role} harness`), "claude-code");
+	await waitFor(() => expect(dialog.getByRole("button", { name: "Add to queue" })).toBeEnabled());
+	await user.click(dialog.getByRole("button", { name: "Add to queue" }));
+	const saved = api.post.mock.calls[0][1].body.settings;
+	expect(role === "Lead" ? saved.lead : saved.reviewer).toMatchObject({
+		agentConfig: { model: "claude-code/default", permissions: role === "Lead" ? "bypass-permissions" : "auto" },
+	});
+});

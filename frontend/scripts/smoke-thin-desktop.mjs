@@ -740,7 +740,18 @@ try {
   await page.getByRole("button",{name:"Work item",exact:true}).click();const editor=page.getByRole("dialog",{name:"New work item"});await expect(editor).toBeVisible();
   const mainBox=await page.getByRole("main").boundingBox();const editorBox=await editor.boundingBox();assert.ok(editorBox.x>=mainBox.x&&editorBox.x+editorBox.width<=mainBox.x+mainBox.width+1,"Queue editor overlaps sidebar");
   await editor.getByRole("textbox",{name:"Work item prompt"}).fill("Implement cancellation without losing task history");await expect(editor.getByRole("button",{name:"Add to queue",exact:true})).toBeEnabled();
+  // Exercise real picker callbacks: model changes clear mode and harness changes
+  // persist the concrete default model before submitting.
+  await editor.getByRole("button",{name:"Lead model",exact:true}).click();await page.getByRole("menuitem",{name:"Fixture alternate",exact:true}).click();await expect(editor.getByRole("button",{name:"Lead model",exact:true})).toHaveText("Fixture alternate");
+  await editor.getByRole("button",{name:"Lead harness",exact:true}).click();await page.getByRole("menuitem",{name:"OpenCode 2",exact:true}).click();await expect(editor.getByRole("button",{name:"Add to queue",exact:true})).toBeEnabled();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  const automaticReview=editor.getByRole("checkbox",{name:"Automatic review",exact:true});await automaticReview.focus();await page.keyboard.press("Space");await expect(automaticReview).toBeChecked();
+  await editor.getByRole("button",{name:"Reviewer harness",exact:true}).click();await page.getByRole("menuitem",{name:"OpenCode 2",exact:true}).click();
+  await editor.getByRole("button",{name:/Reviewer.*Effort/i}).click();await page.getByRole("menuitemradio",{name:"High",exact:true}).click();
+  await editor.getByRole("button",{name:"Reviewer model",exact:true}).click();await page.getByRole("menuitem",{name:"Fixture alternate",exact:true}).click();await expect(editor.getByRole("button",{name:"Reviewer model",exact:true})).toHaveText("Fixture alternate");
   await page.screenshot({path:join(evidence,"work-queue-editor.png")});await editor.getByRole("button",{name:"Add to queue",exact:true}).click();await expect(editor).toHaveCount(0);
+  assert.deepEqual(queueFixture.items[0].lead,{agent:"opencode-v2",agentConfig:{permissions:"auto",model:"fixture-model"}});
+  assert.deepEqual(queueBriefs.get(queueFixture.items[0].id).settings.reviewer,{harness:"opencode-v2",agentConfig:{permissions:"auto",model:"fixture-alternate",mode:"",effort:"high"}});
   await expect(page.getByRole("button",{name:"Implement cancellation without losing task history",exact:true})).toBeVisible();await page.getByRole("button",{name:"Start queue",exact:true}).click();await expect(page.getByRole("button",{name:"Stop queue",exact:true})).toBeVisible();assert.equal(queueFixture.queue.running,true);
   await page.screenshot({path:join(evidence,"work-queue-lanes.png")});await page.reload();await expect(page.getByRole("button",{name:"Stop queue",exact:true})).toBeVisible();await page.getByRole("button",{name:"Stop queue",exact:true}).click();await expect(page.getByRole("button",{name:"Start queue",exact:true})).toBeVisible();assert.equal(queueFixture.queue.running,false);
   assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"project work queue",ok:true,osSandbox:sandbox.enabled,lanes:true,promptAndSavedSettings:true,startStop:true,reload:true,mainAreaEditor:true,noAgentStarted:true,evidence,errors}));return;
