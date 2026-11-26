@@ -5,6 +5,57 @@ with a shared, sandbox-compatible transport for normal `ao` commands. Cover
 Codex, Claude Code, OpenCode and dsh, fresh and restored Chat/Terminal sessions,
 and native reviewers. Retain the unrelated HTML/browser tools.
 
+## Final main rollout (2026-11-27)
+
+PRs [#6](https://github.com/nathanw-io/agent-orchestrator/pull/6) and
+[#7](https://github.com/nathanw-io/agent-orchestrator/pull/7) are merged. All five
+private build jobs passed for each: Linux, Windows, both Mac desktops and the
+complete daemon Docker bundle/smoke check. The final deployed code is main
+`4da037c48464ac0b99bfd627c6ff1c834624f7d4`, including the cancelled-session archive
+fix `a4786fe059`. Subsequent rollout documentation does not change that code.
+
+- Both daemons use executable SHA-256
+  `5979df0f42444e46b325bb0278c0eece400e7623e49981b32cc8cbbca34dcc1f`.
+  Complete bundle SHA-256:
+  `0623bd44116a03e609388d8b362f4c9cf2a5506187f9e74d24b15cb9ae08ad87`.
+  The exact main daemon was built against the matching, checksummed runtime from
+  the successful PR #6 Docker build. ACP/tmux/browser inputs and SQLite
+  compatibility are unchanged; no migration or dependency change was needed.
+- Local `ao-host.service`: PID `1174086`, release
+  `~/.ao/local-host/releases/20261126135406-4da037c48464`. Its latest online backup
+  is `data/private-update-backups/agent-cli-transport-20261126T135406Z` beneath
+  `~/.ao/local-host`. All eight original sessions, native identities, messages,
+  settings, saved review results and 161 artifact hashes are preserved.
+- ASB `asb-harness-orchestrator.service`: PID `481222`, source/hash verified from
+  the actual process. Backup:
+  `/data/.config/harness/orchestrator/data/private-update-backups/agent-cli-transport-20261126T135409Z`.
+  All 108 original sessions, eight projects, 70 artifact files, three pairings,
+  exact settings, native/reviewer identities and all three frozen queue items
+  pass preservation checks. SQLite integrity and authenticated secondary API
+  checks pass; the existing SSH forward remains in use.
+- Existing transport-equipped providers were retained during daemon replacement.
+  The actual local Codex orchestrator and ASB OpenCode orchestrator pass ordinary
+  CLI status/session/preset calls with their original native launch credentials.
+  Earlier Claude and dsh evidence remains recorded below. No production model
+  prompt was sent for rollout checks. Idle Claude may hibernate normally.
+- The requested cancelled navigation task, `agent-orchestrator-3`, is now archived
+  through the normal API; its cancellation hold remains intact. Its history and
+  artifacts remain. The clean worktree was released after saving a validated
+  snapshot and transcript under
+  `~/.ao/local-host/data/private-update-backups/cancelled-navigation-session-20261126T135515Z`.
+  The source snapshot is commit `0b111cfb8470a470da4ac38871c19a3169f10eb0`.
+- The thin client is rebuilt from the same main code, audited (649 archive entries,
+  no excluded SDK/runtime modules) and running against both saved hosts. Package
+  `app.asar` SHA-256:
+  `53a57012456975f211648a6d76a34c8f1bda244d12df71277800a7e308d9a111`.
+  A stale instance from this checkout was closed. Only the derived remote-view
+  IndexedDB/quota cache was backed up and regenerated after an open failure;
+  preferences, Local Storage, Session Storage and credentials were retained.
+  Cache backup: `~/.ao/thin-client/profile-backups/remote-view-cache-20261126T140854Z`.
+- Local `main` now tracks private `origin/main`. Its previous upstream-tracking
+  tip is retained as `upstream-main-before-private-sync-080a1a2a58`; it was not
+  reset or pushed over. The earlier stage records below are historical.
+
 ## Contract and plan
 
 - The CLI remains an HTTP API client, with no direct storage/runtime execution.

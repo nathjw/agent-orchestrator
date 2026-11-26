@@ -1,5 +1,11 @@
 # Private daemon in ASB
 
+The latest verified rollout runs main `4da037c484` on ASB and the separate local
+service, with the rebuilt thin client connected to both. See
+[AGENT-CLI-TRANSPORT.md](AGENT-CLI-TRANSPORT.md#final-main-rollout-2026-11-27) for
+the exact executable/bundle hashes, backups, preservation checks and cancelled
+navigation-task cleanup. Earlier deployment entries below are historical.
+
 ## Remote Browser runtime (2026-11-25)
 
 The private bundle now includes `resources/browser`: a pinned official Linux x64

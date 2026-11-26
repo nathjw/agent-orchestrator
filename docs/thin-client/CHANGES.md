@@ -4,6 +4,18 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## CLI transport and cancelled-task rollout (2026-11-27)
+
+- PRs #6/#7 are merged, with all private platform and daemon bundle checks green.
+  Both local and ASB daemons run main `4da037c484`; the thin client is rebuilt,
+  audited and restarted. Existing data, settings, pairings and provider history
+  are verified; the requested cancelled navigation session is archived with its
+  artifacts/history retained and its clean checkout snapshotted before release.
+- [AGENT-CLI-TRANSPORT.md](AGENT-CLI-TRANSPORT.md) records exact binaries, bundle,
+  backups, native CLI checks, client/cache preservation and merge invariants.
+  Local main tracks private origin; its former upstream tip remains a backup
+  branch. This documentation-only follow-up does not require another deployment.
+
 ## Sandbox-compatible agent CLI (2026-11-26)
 
 - Follow-up `a4786fe059` permits only exact POST Stop/Archive routes through
