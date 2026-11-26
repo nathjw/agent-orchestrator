@@ -107,11 +107,16 @@ orchestrator was stopped/resumed through the ordinary session API so the new
 tool definition is loaded. AO conversation/message identities and Auto approvals
 are unchanged. A real MCP call with an invalid attempt returns the daemon's
 `WORK_QUEUE_LAUNCH_FENCED` envelope without admission. Full affected suites,
-private-profile and race checks, vet and pinned new-code lint pass. The original
-item has not been retried: automatic approval review requires explicit approval
-because its saved Auto merge option can lead to an external PR merge. Happy-path
-tool/HTTP dispatch is covered with local fixtures; actual item startup remains
-pending that approval.
+private-profile and race checks, vet and pinned new-code lint pass.
+
+The owner subsequently approved retrying the original Auto merge item. One Retry
+at `2026-11-26T08:51:55Z` created worker `agent-orchestrator-2` and reached Running
+in about 12 seconds. The orchestrator called `ao/work_queue_launch` once (4.173 s),
+then finished its startup turn; it used no launch shell, polling or replacement
+spawn. The worker's first turn is active, with its saved prompt/settings, Auto
+approval, automatic review and Auto merge unchanged. This verifies startup, not
+completion or merging of the requested change. Private evidence:
+`/tmp/ao-local-queue-{retry.log,e2e.json,retry-verified.json}`.
 
 ## Storage milestone and resume design notes
 

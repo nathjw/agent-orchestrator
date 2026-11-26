@@ -22,10 +22,11 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   suites, targeted private-profile/race checks, vet and pinned new-code lint pass.
   The local daemon is updated and its idle Codex conversation restored with
   history and Auto permissions preserved. Its new tool is available; an actual
-  stale-attempt call is rejected without starting work. The original item remains
-  pending until an explicitly authorized Retry: automatic approval review refused
-  the requested retry because that item has Auto merge enabled. See WORK-QUEUE.md
-  and DAEMON.md for the rollout and backup.
+  stale-attempt call is rejected without starting work. After the owner authorized
+  Retry with Auto merge, the original item started `agent-orchestrator-2` in about
+  12 seconds through one completed MCP launch call. Its saved prompt/settings and
+  automatic review/merge choices remain intact; the worker is active and the item
+  is Running. See WORK-QUEUE.md and DAEMON.md for the rollout and backup.
 
 ## Separately managed same-host daemon
 

@@ -114,8 +114,11 @@ history are retained; its idle controller was refreshed to load the new AO tool
 server. Auto approvals remain Auto. Localhost-only bind and authenticated access
 checks pass. Actual stale-attempt MCP dispatch is fenced; no user work was
 replayed. Evidence: `/tmp/ao-local-queue-{backup,activation,verification,restore}.log`.
-See WORK-QUEUE.md for why Codex Chat startup uses a saved-item tool and the
-explicit approval pending for retrying this Auto merge item. ASB is unchanged.
+After explicit owner approval, one Retry started `agent-orchestrator-2` in about
+12 seconds through one successful AO tool call, with saved prompt/settings and
+automatic review/merge unchanged. Its first turn is active; completion/merge has
+not been verified. See WORK-QUEUE.md and `/tmp/ao-local-queue-retry-verified.json`.
+ASB is unchanged.
 
 ### ASB bundle build and deployment
 
