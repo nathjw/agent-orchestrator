@@ -31,7 +31,8 @@ type MergeRequest struct {
 	Method string
 	// AllowNoChecks lets a PR that nothing checks merge, once the provider
 	// confirms nothing has started checking its head for a while. The PR view
-	// asks for it; the CLI doesn't, so `ao pr merge` still waits for checks.
+	// and opted-in work queue ask for it; the CLI does not, so `ao pr merge`
+	// still waits for checks.
 	AllowNoChecks bool
 	// BeforeMerge fences daemon-owned automation after fresh SCM checks and
 	// immediately before the remote mutation. HTTP clients cannot supply it.

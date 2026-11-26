@@ -73,6 +73,9 @@ func (s *Service) Retry(ctx context.Context, project domain.ProjectID, id string
 	if i.LeadSessionID == "" {
 		return apierr.Conflict("WORK_QUEUE_REPLACEMENT_REQUIRED", "Cancel this item and add a new work item to retry its saved launch.", nil)
 	}
+	s.mergeMu.Lock()
+	delete(s.mergeAfter, i.ID)
+	s.mergeMu.Unlock()
 	i.Attempt = s.d.NewID()
 	i.Phase = "paused"
 	i.Error = ""
@@ -244,6 +247,11 @@ func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool
 func (s *Service) save(ctx context.Context, i domain.WorkQueueItem) (bool, error) {
 	i.UpdatedAt = s.d.Now().UTC()
 	err := s.d.Store.UpdateWorkQueueItem(ctx, i)
+	if err == nil && i.State == "completed" {
+		s.mergeMu.Lock()
+		delete(s.mergeAfter, i.ID)
+		s.mergeMu.Unlock()
+	}
 	return err == nil, err
 }
 func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, i domain.WorkQueueItem) (bool, error) {
@@ -407,7 +415,7 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 	}
 	if found {
 		if i.Settings.AutoMerge {
-			if err := s.d.Runtime.Merge(ctx, i, q.Generation); err != nil {
+			if err := s.merge(ctx, i, q.Generation); err != nil {
 				if errors.Is(err, domain.ErrWorkQueueConflict) {
 					return false, err
 				}
@@ -433,4 +441,24 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 		}
 	}
 	return false, nil
+}
+
+// Coalesced chat/tool events must not repeatedly fetch GitHub while a ready
+// item awaits fresh checks. No delay is armed while agents/reviews still work.
+// Provider-confirmed completion is always read, even during this short backoff.
+func (s *Service) merge(ctx context.Context, i domain.WorkQueueItem, generation int64) error {
+	s.mergeMu.Lock()
+	after := s.mergeAfter[i.ID]
+	s.mergeMu.Unlock()
+	if s.d.Now().Before(after) {
+		return nil
+	}
+	ready, err := s.d.Runtime.MergeReady(ctx, i)
+	if err != nil || !ready {
+		return err
+	}
+	s.mergeMu.Lock()
+	s.mergeAfter[i.ID] = s.d.Now().Add(30 * time.Second)
+	s.mergeMu.Unlock()
+	return s.d.Runtime.Merge(ctx, i, generation)
 }

@@ -31,6 +31,7 @@ type Runtime interface {
 	Stop(context.Context, domain.WorkQueueItem, int64) error
 	Resume(context.Context, domain.WorkQueueItem, int64) error
 	Ready(context.Context, domain.WorkQueueItem) (bool, error)
+	MergeReady(context.Context, domain.WorkQueueItem) (bool, error)
 	Merge(context.Context, domain.WorkQueueItem, int64) error
 	Cancel(context.Context, string) error
 }
@@ -320,6 +321,12 @@ func (r SessionRuntime) Ready(ctx context.Context, i domain.WorkQueueItem) (bool
 	return r.ready(ctx, i, true)
 }
 
+// MergeReady is a read-only admission check; unlike Ready it does not require
+// the opted-in PRs to have merged already.
+func (r SessionRuntime) MergeReady(ctx context.Context, i domain.WorkQueueItem) (bool, error) {
+	return r.ready(ctx, i, false)
+}
+
 func (r SessionRuntime) ready(ctx context.Context, i domain.WorkQueueItem, completing bool) (bool, error) {
 	task, err := r.Sessions.Get(ctx, i.LeadSessionID)
 	if err != nil {
@@ -441,7 +448,7 @@ func (r SessionRuntime) Merge(ctx context.Context, i domain.WorkQueueItem, gener
 	if !i.Settings.AutoMerge {
 		return nil
 	}
-	ready, err := r.ready(ctx, i, false)
+	ready, err := r.MergeReady(ctx, i)
 	if err != nil || !ready {
 		return err
 	}
@@ -475,7 +482,7 @@ func (r SessionRuntime) Merge(ctx context.Context, i domain.WorkQueueItem, gener
 			if !found || tracked.SessionID != i.LeadSessionID || tracked.HeadSHA != pr.HeadSHA {
 				return prsvc.ErrPRHeadChanged
 			}
-			ready, err := r.ready(ctx, i, false)
+			ready, err := r.MergeReady(ctx, i)
 			if err != nil {
 				return err
 			}
@@ -505,7 +512,7 @@ func (r SessionRuntime) Merge(ctx context.Context, i domain.WorkQueueItem, gener
 			}
 			return err
 		}
-		_, err := r.Merger.Merge(ctx, prsvc.MergeRequest{PRID: strconv.Itoa(pr.Number), PRURL: pr.URL, ExpectedHeadSHA: pr.HeadSHA, BeforeMerge: guard})
+		_, err := r.Merger.Merge(ctx, prsvc.MergeRequest{PRID: strconv.Itoa(pr.Number), PRURL: pr.URL, ExpectedHeadSHA: pr.HeadSHA, AllowNoChecks: true, BeforeMerge: guard})
 		if err != nil {
 			if errors.Is(err, prsvc.ErrPRHeadChanged) || errors.Is(err, prsvc.ErrPRPreconditions) || errors.Is(err, prsvc.ErrPRNotMergeable) || errors.Is(err, prsvc.ErrPRStacked) {
 				continue

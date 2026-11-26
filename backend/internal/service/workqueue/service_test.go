@@ -70,6 +70,9 @@ func (r *fakeRuntime) Ready(_ context.Context, i domain.WorkQueueItem) (bool, er
 	return r.ready[i.ID] && (!i.Settings.AutoMerge || r.merged[i.ID]), nil
 }
 func (r *fakeRuntime) Cancel(context.Context, string) error { return nil }
+func (r *fakeRuntime) MergeReady(_ context.Context, i domain.WorkQueueItem) (bool, error) {
+	return r.ready[i.ID], nil
+}
 func (r *fakeRuntime) Merge(_ context.Context, i domain.WorkQueueItem, _ int64) error {
 	if !r.ready[i.ID] {
 		return nil
@@ -419,6 +422,8 @@ func TestAutoMergeKeepsLaneReservedUntilMergedAndPreservesChoice(t *testing.T) {
 	if read(t, s, first.ID).State != "in_progress" || read(t, s, next.ID).State != "pending" || rt.merges == 0 {
 		t.Fatal("ready work released merge lane")
 	}
+	now := s.d.Now().Add(time.Minute)
+	s.d.Now = func() time.Time { return now }
 	rt.mergeError = errors.New("auto merge forbidden")
 	sweep(t, s, 1)
 	blocked := read(t, s, first.ID)
@@ -434,5 +439,41 @@ func TestAutoMergeKeepsLaneReservedUntilMergedAndPreservesChoice(t *testing.T) {
 	sweep(t, s, 3)
 	if read(t, s, first.ID).State != "completed" || read(t, s, next.ID).State == "pending" {
 		t.Fatal("confirmed merge did not release lane")
+	}
+}
+
+func TestAutoMergeDoesNotRefetchForEveryUnrelatedChatEvent(t *testing.T) {
+	s, _, rt := fixture(t)
+	settings := settingsFixture()
+	settings.AutoMerge = true
+	i, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: "throttled", LaneID: view(t, s).Lanes[0].ID, Prompt: "Implement", Settings: &settings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start(t, s)
+	sweep(t, s, 3)
+	i = read(t, s, i.ID)
+	if _, err := s.Launch(t.Context(), i.ID, i.Attempt, "orchestrator"); err != nil {
+		t.Fatal(err)
+	}
+	sweep(t, s, 10)
+	if rt.merges != 0 {
+		t.Fatal("merged before agents settled")
+	}
+	rt.ready[i.ID] = true
+	sweep(t, s, 20)
+	if rt.merges != 1 {
+		t.Fatal("repeated merge checks for unrelated events", rt.merges)
+	}
+	now := s.d.Now().Add(time.Minute)
+	s.d.Now = func() time.Time { return now }
+	sweep(t, s, 1)
+	if rt.merges != 2 {
+		t.Fatal("never retried fresh provider readiness")
+	}
+	rt.merged = map[string]bool{i.ID: true}
+	sweep(t, s, 1)
+	if read(t, s, i.ID).State != "completed" {
+		t.Fatal("backoff delayed confirmed completion")
 	}
 }

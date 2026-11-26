@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -53,8 +54,10 @@ type Deps struct {
 
 // Service keeps UI requests independent from the scheduler's lifetime.
 type Service struct {
-	d    Deps
-	wake chan struct{}
+	d          Deps
+	wake       chan struct{}
+	mergeMu    sync.Mutex
+	mergeAfter map[string]time.Time
 }
 
 // New constructs the queue service without starting any agent.
@@ -65,7 +68,7 @@ func New(d Deps) *Service {
 	if d.NewID == nil {
 		d.NewID = uuid.NewString
 	}
-	return &Service{d: d, wake: make(chan struct{}, 1)}
+	return &Service{d: d, wake: make(chan struct{}, 1), mergeAfter: make(map[string]time.Time)}
 }
 
 // Wake coalesces durable-change notifications for the scheduler.

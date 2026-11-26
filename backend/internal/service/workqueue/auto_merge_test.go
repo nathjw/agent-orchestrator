@@ -39,6 +39,9 @@ func (s *mergeStore) GetPR(_ context.Context, url string) (domain.PullRequest, b
 }
 
 type queueSCM struct {
+	headFacts     ports.SCMHeadChecks
+	headErr       error
+	remoteMerged  map[string]bool
 	adjust        func(*ports.SCMObservation)
 	review        ports.SCMReviewObservation
 	store         *mergeStore
@@ -57,7 +60,7 @@ func (s *queueSCM) FetchPullRequests(_ context.Context, refs []ports.SCMPRRef) (
 	if s.advanced {
 		head = strings.Repeat("b", 40)
 	}
-	obs := ports.SCMObservation{Fetched: true, PR: ports.SCMPRObservation{URL: p.URL, Number: p.Number, HeadSHA: head, Merged: p.Merged}, CI: ports.SCMCIObservation{HeadSHA: head, Summary: string(domain.CIPassing)}, Mergeability: ports.SCMMergeabilityObservation{State: string(domain.MergeMergeable)}}
+	obs := ports.SCMObservation{Fetched: true, PR: ports.SCMPRObservation{URL: p.URL, Number: p.Number, HeadSHA: head, Merged: p.Merged || s.remoteMerged[p.URL]}, CI: ports.SCMCIObservation{HeadSHA: head, Summary: string(domain.CIPassing)}, Mergeability: ports.SCMMergeabilityObservation{State: string(domain.MergeMergeable)}}
 	if s.adjust != nil {
 		s.adjust(&obs)
 	}
@@ -69,6 +72,10 @@ func (s *queueSCM) FetchReviewThreads(context.Context, ports.SCMPRRef) (ports.SC
 	}
 	return s.review, nil
 }
+func (s *queueSCM) HeadChecks(context.Context, ports.SCMRepo, string) (ports.SCMHeadChecks, error) {
+	return s.headFacts, s.headErr
+}
+
 func (s *queueSCM) MergePullRequest(_ context.Context, req ports.SCMMergeRequest) (ports.SCMMergeResult, error) {
 	if req.ExpectedHeadSHA != strings.Repeat("a", 40) || req.Method != ports.SCMMergeSquash {
 		return ports.SCMMergeResult{}, errors.New("wrong head or merge method")
@@ -77,6 +84,7 @@ func (s *queueSCM) MergePullRequest(_ context.Context, req ports.SCMMergeRequest
 	if req.PR.Number == s.failNumber {
 		return ports.SCMMergeResult{}, errors.New("provider denied merge")
 	}
+	s.remoteMerged[req.PR.URL] = true
 	if s.confirm {
 		for j, p := range s.sessions.task.PRs {
 			if p.URL == req.PR.URL {
@@ -94,8 +102,8 @@ func autoMergeFixture(t *testing.T) (SessionRuntime, *mergeStore, *readySessions
 	url := "https://github.com/example/repo/pull/1"
 	sessions := &readySessions{task: domain.Session{SessionRecord: domain.SessionRecord{ID: "lead", AutoReviewEnabled: true, ReviewerHarness: domain.ReviewerClaudeCode}, KanbanColumn: domain.KanbanReady, PRs: []domain.PRFacts{{URL: url, Number: 1, HeadSHA: strings.Repeat("a", 40)}}}}
 	store := &mergeStore{readyStore: readyStore{requests: []domain.CoordinationWork{{ID: "work", Phase: "finished", Outcome: "completed", WakeState: "accepted"}}, agents: []domain.SessionRecord{{ID: "lead", Mode: domain.SessionModeTUI}}, reviews: []domain.CurrentHeadReviewRun{{PRURL: url, Harness: domain.ReviewerClaudeCode, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved}}, settled: true}, queue: domain.ProjectWorkQueue{ProjectID: "p", Running: true, Generation: 7}, item: domain.WorkQueueItem{ID: "item", ProjectID: "p", LeadSessionID: "lead", State: "in_progress", Phase: "running", Revision: 2, Settings: domain.WorkQueueSettings{AutoMerge: true, AutoReview: true, Reviewer: domain.ReviewerConfig{Harness: domain.ReviewerClaudeCode}}}, prs: map[string]domain.PullRequest{url: {URL: url, Number: 1, SessionID: "lead", HeadSHA: strings.Repeat("a", 40), Provider: "github", Host: "github.com", Repo: "example/repo"}}}
-	scm := &queueSCM{store: store, sessions: sessions, confirm: true}
-	merger := prsvc.NewActionService(prsvc.ActionDeps{Store: store, Reader: scm, Merger: scm})
+	scm := &queueSCM{store: store, sessions: sessions, confirm: true, remoteMerged: map[string]bool{}}
+	merger := prsvc.NewActionService(prsvc.ActionDeps{Store: store, Reader: scm, Merger: scm, HeadChecks: scm})
 	return SessionRuntime{Store: store, Sessions: sessions, Merger: merger}, store, sessions, scm
 }
 
@@ -111,10 +119,15 @@ func TestAutoMergeHoldsLaneUntilProviderConfirmedMerge(t *testing.T) {
 	if ready, err := r.Ready(t.Context(), st.item); err != nil || ready {
 		t.Fatal("successful request without durable facts released lane", ready, err)
 	}
-	scm.confirm = true
-	if err := r.Merge(t.Context(), st.item, 7); err != nil {
-		t.Fatal(err)
+	// A missing local write is not permission to repeat a remotely completed
+	// mutation. Fresh provider facts hold the lane until the observer catches up.
+	if err := r.Merge(t.Context(), st.item, 7); err != nil || scm.merges != 1 {
+		t.Fatal("repeated confirmed remote merge", scm.merges, err)
 	}
+	scm.sessions.task.PRs[0].Merged = true
+	p := st.prs[scm.sessions.task.PRs[0].URL]
+	p.Merged = true
+	st.prs[p.URL] = p
 	if ready, err := r.Ready(t.Context(), st.item); err != nil || !ready {
 		t.Fatal("confirmed merge did not release lane", ready, err)
 	}
@@ -252,6 +265,38 @@ func TestAutoMergeRetainsFreshProviderReadinessGuards(t *testing.T) {
 			}
 			if err := r.Merge(t.Context(), st.item, 7); err != nil || scm.merges != 0 {
 				t.Fatal("fresh blocker ignored", scm.merges, err)
+			}
+		})
+	}
+}
+
+func TestAutoMergeAllowsOnlyProviderConfirmedSettledAbsenceOfChecks(t *testing.T) {
+	for _, kind := range []string{"settled none", "recent push", "a suite started", "a status exists", "unknown age", "provider unreadable"} {
+		t.Run(kind, func(t *testing.T) {
+			r, st, _, scm := autoMergeFixture(t)
+			scm.adjust = func(o *ports.SCMObservation) { o.CI.Summary = string(domain.CIUnknown) }
+			scm.headFacts.Since = time.Now().Add(-time.Hour)
+			switch kind {
+			case "recent push":
+				scm.headFacts.Since = time.Now().Add(-10 * time.Second)
+			case "a suite started":
+				scm.headFacts.Started = 1
+			case "a status exists":
+				scm.headFacts.Statuses = 1
+			case "unknown age":
+				scm.headFacts.Since = time.Time{}
+			case "provider unreadable":
+				scm.headErr = errors.New("rate limited")
+			}
+			if err := r.Merge(t.Context(), st.item, 7); err != nil {
+				t.Fatal(err)
+			}
+			want := 0
+			if kind == "settled none" {
+				want = 1
+			}
+			if scm.merges != want {
+				t.Fatalf("remote merges=%d want=%d", scm.merges, want)
 			}
 		})
 	}

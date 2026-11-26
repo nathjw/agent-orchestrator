@@ -428,8 +428,8 @@ lane until every tracked PR is provider-confirmed merged and owned work settles.
 The daemon, not an agent prompt or desktop timer, will request squash merges
 through the existing guarded PR action service only after ordinary queue readiness
 and the selected current-head automatic review. Reuse fresh SCM checks, review,
-thread/conflict/stack rules and the atomic expected-head SHA guard. Keep the
-strict checks policy. Recheck queue intent, item cancellation, ownership and
+thread/conflict/stack rules and the atomic expected-head SHA guard. Retain all checks guards; a confirmed absence of checks uses the existing
+two-minute settling rule. Recheck queue intent, item cancellation, ownership and
 review/work readiness immediately before the remote mutation. Stop/cancel prevents
 new merge requests; a provider mutation already accepted cannot be recalled.
 
@@ -447,3 +447,17 @@ partial/multi-PR progress, errors and restart recovery. Run affected backend and
 UI suites/contracts, private/race checks, and a sandboxed native desktop fixture.
 Build the local client and a compatible ASB bundle, preserve live state/pairings
 on deployment, and record implementation refs and evidence in the ledger.
+
+
+The existing ASB documentation task reports unknown CI because no checks are
+configured. Automatic merging opts into the existing guarded no-checks path:
+the provider must confirm zero started checks/statuses and a known age of at
+least two minutes. Pending, failed, cancelled or unreadable checks remain
+blocked, as do drafts, conflicts and incomplete/negative review facts. This is
+not a force/admin merge or a change to the CLI's normal strict merge policy.
+
+Merge-readiness retries are rate-limited per item for 30 seconds after an actual
+eligible attempt, so unrelated chat/tool CDC events do not hammer the provider.
+Working agents do not arm that backoff. Confirmed merged facts are always read
+without waiting for it; explicit Retry clears it. The cache is process-local and
+safe to discard on restart because the guarded service rechecks provider facts.
