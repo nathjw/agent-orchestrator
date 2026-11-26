@@ -95,6 +95,16 @@ leaves it running. Local harnesses use their own host installations and auth.
 The bundled remote Browser service uses the explicitly selected system Chrome
 with its own daemon-owned profile, rather than the user's interactive profile.
 
+Installed source: `da6c055163fc4e6ee88bdc08e9f7f8c93349c372`; local daemon SHA-256:
+`29dd431e5e3ae56a6450bda3004a23e2a2ad9cb101761dca0a781f9774430aa6`.
+The private ASB bundle supplied the unchanged ACP/Node/tmux resources. Actual
+one-time pairing and a device-authenticated request survived a service restart;
+wrong-host requests returned 421, secondary control requests 404, and requests
+without credentials 401. The disposable verification device was revoked.
+Safe local evidence: `/tmp/ao-local-host-{smoke,verification}.log` and
+`~/.ao/local-host/verification.json`. No existing desktop or upstream data was
+modified, no agent prompt was sent, and ASB's daemon was not redeployed.
+
 ### ASB bundle build and deployment
 
 Install Git, Python 3.11+, and Docker Desktop (Linux containers) or Docker Engine

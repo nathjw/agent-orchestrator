@@ -16,7 +16,8 @@ distinct from the full upstream desktop.
 - [Validation record](VALIDATION.md): repeatable checks, native desktop evidence,
   intentional omissions, and exact test/platform gaps.
 - [Private daemon deployment](DAEMON.md): the authorized extension for building
-  and deploying the fork daemon into ASB, followed by effort and thinking support.
+  and deploying the fork daemon into ASB or a separately managed same-host
+  service, followed by effort and thinking support.
 - [Docker bundle builds](CONTAINER-BUILD.md): complete daemon/ACP/tmux builds for
   fresh hosts, using the root build/deploy scripts on Linux, macOS and Windows.
 - [Private daemon security profile](DAEMON-SECURITY.md): compile-time exclusions,

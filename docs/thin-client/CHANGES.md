@@ -4,6 +4,28 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Separately managed same-host daemon
+
+- `da6c055163` adds `ao remote-host enable --loopback-only` and its primary-only
+  control API. Reuse the authenticated secondary listener's existing
+  `StartLoopback`, device pairing, expected-host guard and control-route fence.
+  Persist both `LoopbackOnly` and `NoPublicTunnel`; restart and credential rotation
+  must never widen the bind or launch a connector. Refuse to relabel an already
+  LAN-bound listener. CLI status prints the local address without tunnel advice.
+- The owner explicitly authorized an independently managed daemon on the desktop
+  machine. Keep the desktop's execution exclusions: it connects through ordinary
+  explicit host pairing and never starts, adopts or shuts down that daemon.
+  This daemon's agents have the local user's authority outside ASB.
+- Installed under `~/.ao/local-host` as `ao-host.service`, using separate data and
+  the existing private ACP/Node/tmux runtime. Local Browser uses an explicitly
+  selected system Chrome with daemon-owned state. ASB remains on port 3012;
+  authenticated local access binds only `127.0.0.1:3011`.
+- Complete CLI/HTTP/API/mobile-bridge suites, private-profile restrictions,
+  targeted races, vet, pinned new-code lint, desktop typecheck and all 163 thin
+  tests pass. Actual code exchange, device access after restart, identity/control
+  fences and the existing ASB connection pass; the verification device was
+  revoked and no agent prompt was sent. No desktop rebuild was needed.
+
 ## Codex reviewer approval settings
 
 - `91e93324f3` honors explicit Codex reviewer approvals in Chat and fresh/restored
