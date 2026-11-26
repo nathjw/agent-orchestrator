@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
+	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 	reviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 )
@@ -29,10 +31,15 @@ type Runtime interface {
 	Stop(context.Context, domain.WorkQueueItem, int64) error
 	Resume(context.Context, domain.WorkQueueItem, int64) error
 	Ready(context.Context, domain.WorkQueueItem) (bool, error)
+	Merge(context.Context, domain.WorkQueueItem, int64) error
 	Cancel(context.Context, string) error
 }
 
 type runtimeStore interface {
+	GetProject(context.Context, string) (domain.ProjectRecord, bool, error)
+	GetWorkQueue(context.Context, domain.ProjectID) (domain.ProjectWorkQueue, bool, error)
+	GetWorkQueueItem(context.Context, string) (domain.WorkQueueItem, bool, error)
+	GetPR(context.Context, string) (domain.PullRequest, bool, error)
 	GetCoordinationWork(context.Context, string) (domain.CoordinationWork, bool, error)
 	GetSessionByClientRequestID(context.Context, string) (domain.SessionRecord, bool, error)
 	ListSessions(context.Context, domain.ProjectID) ([]domain.SessionRecord, error)
@@ -59,6 +66,9 @@ var errRecoveryPending = errors.New("session recovery is still checking controll
 
 // SessionRuntime reuses the ordinary task, review and deterministic-work APIs.
 type SessionRuntime struct {
+	Merger interface {
+		Merge(context.Context, prsvc.MergeRequest) (prsvc.MergeResult, error)
+	}
 	CLIPath      string
 	Reviews      reviewsvc.Manager
 	Sessions     queueSessions
@@ -307,6 +317,10 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 
 // Ready requires settled task, PR and current-head review evidence.
 func (r SessionRuntime) Ready(ctx context.Context, i domain.WorkQueueItem) (bool, error) {
+	return r.ready(ctx, i, true)
+}
+
+func (r SessionRuntime) ready(ctx context.Context, i domain.WorkQueueItem, completing bool) (bool, error) {
 	task, err := r.Sessions.Get(ctx, i.LeadSessionID)
 	if err != nil {
 		return false, err
@@ -315,6 +329,12 @@ func (r SessionRuntime) Ready(ctx context.Context, i domain.WorkQueueItem) (bool
 		return false, nil
 	}
 	merged := task.Status == domain.StatusMerged
+	if i.Settings.AutoMerge {
+		merged = allPRsMerged(task.PRs)
+		if completing && !merged {
+			return false, nil
+		}
+	}
 	if !merged && (task.KanbanColumn != domain.KanbanReady || len(task.PRs) == 0) {
 		return false, nil
 	}
@@ -365,12 +385,26 @@ func (r SessionRuntime) Ready(ctx context.Context, i domain.WorkQueueItem) (bool
 			}
 		}
 	}
-	if merged || !task.AutoReviewEnabled {
+	var runs []domain.CurrentHeadReviewRun
+	if i.Settings.AutoMerge || (!merged && (task.AutoReviewEnabled || i.Settings.AutoReview)) {
+		runs, err = r.Store.ListCurrentHeadReviewRunsForSession(ctx, task.ID)
+		if err != nil {
+			return false, err
+		}
+		if i.Settings.AutoMerge {
+			for _, run := range runs {
+				if run.Status == domain.ReviewRunRunning {
+					return false, nil
+				}
+			}
+		}
+	}
+	if merged || (!task.AutoReviewEnabled && !i.Settings.AutoReview) {
 		return true, nil
 	}
-	runs, err := r.Store.ListCurrentHeadReviewRunsForSession(ctx, task.ID)
-	if err != nil {
-		return false, err
+	reviewer := task.ReviewerHarness
+	if i.Settings.AutoMerge && i.Settings.AutoReview {
+		reviewer = i.Settings.Reviewer.Harness
 	}
 	for _, pr := range task.PRs {
 		if pr.Merged {
@@ -378,7 +412,7 @@ func (r SessionRuntime) Ready(ctx context.Context, i domain.WorkQueueItem) (bool
 		}
 		approved := false
 		for _, run := range runs {
-			if run.PRURL == pr.URL && run.Harness == task.ReviewerHarness && run.Verdict == domain.VerdictApproved && (run.Status == domain.ReviewRunComplete || run.Status == domain.ReviewRunDelivered) {
+			if run.PRURL == pr.URL && run.Harness == reviewer && run.Verdict == domain.VerdictApproved && (run.Status == domain.ReviewRunComplete || run.Status == domain.ReviewRunDelivered) {
 				approved = true
 			}
 		}
@@ -387,6 +421,99 @@ func (r SessionRuntime) Ready(ctx context.Context, i domain.WorkQueueItem) (bool
 		}
 	}
 	return true, nil
+}
+
+func allPRsMerged(prs []domain.PRFacts) bool {
+	if len(prs) == 0 {
+		return false
+	}
+	for _, pr := range prs {
+		if !pr.Merged {
+			return false
+		}
+	}
+	return true
+}
+
+// Merge applies the item's explicit permission through the ordinary guarded PR
+// service. Completion remains a separate read of provider-confirmed facts.
+func (r SessionRuntime) Merge(ctx context.Context, i domain.WorkQueueItem, generation int64) error {
+	if !i.Settings.AutoMerge {
+		return nil
+	}
+	ready, err := r.ready(ctx, i, false)
+	if err != nil || !ready {
+		return err
+	}
+	task, err := r.Sessions.Get(ctx, i.LeadSessionID)
+	if err != nil {
+		return err
+	}
+	if allPRsMerged(task.PRs) {
+		return nil
+	}
+	if r.Merger == nil {
+		return errors.New("auto merge is unavailable on this host")
+	}
+	for _, pr := range task.PRs {
+		if pr.Merged {
+			continue
+		}
+		// Capture this reviewed head; never retry an advanced head with old approval.
+		guard := func(ctx context.Context) error {
+			project, found, err := r.Store.GetProject(ctx, string(i.ProjectID))
+			if err != nil {
+				return err
+			}
+			if !found || !project.ArchivedAt.IsZero() {
+				return domain.ErrWorkQueueConflict
+			}
+			tracked, found, err := r.Store.GetPR(ctx, pr.URL)
+			if err != nil {
+				return err
+			}
+			if !found || tracked.SessionID != i.LeadSessionID || tracked.HeadSHA != pr.HeadSHA {
+				return prsvc.ErrPRHeadChanged
+			}
+			ready, err := r.ready(ctx, i, false)
+			if err != nil {
+				return err
+			}
+			if !ready {
+				return prsvc.ErrPRPreconditions
+			}
+			// Read Stop/cancel intent last, after potentially slow readiness work.
+			q, found, err := r.Store.GetWorkQueue(ctx, i.ProjectID)
+			if err != nil {
+				return err
+			}
+			if !found || !q.Running || q.Generation != generation {
+				return domain.ErrWorkQueueConflict
+			}
+			current, found, err := r.Store.GetWorkQueueItem(ctx, i.ID)
+			if err != nil {
+				return err
+			}
+			if !found || current.State != "in_progress" || current.Phase != "running" || current.CancelRequested || current.Revision != i.Revision || current.LeadSessionID != i.LeadSessionID || !current.Settings.AutoMerge {
+				return domain.ErrWorkQueueConflict
+			}
+			return ctx.Err()
+		}
+		if err := guard(ctx); err != nil {
+			if errors.Is(err, prsvc.ErrPRHeadChanged) || errors.Is(err, prsvc.ErrPRPreconditions) {
+				return nil
+			}
+			return err
+		}
+		_, err := r.Merger.Merge(ctx, prsvc.MergeRequest{PRID: strconv.Itoa(pr.Number), PRURL: pr.URL, ExpectedHeadSHA: pr.HeadSHA, BeforeMerge: guard})
+		if err != nil {
+			if errors.Is(err, prsvc.ErrPRHeadChanged) || errors.Is(err, prsvc.ErrPRPreconditions) || errors.Is(err, prsvc.ErrPRNotMergeable) || errors.Is(err, prsvc.ErrPRStacked) {
+				continue
+			}
+			return fmt.Errorf("auto merge for PR #%d: %w", pr.Number, err)
+		}
+	}
+	return nil
 }
 
 // Cancel consumes cancelled requests after confirmed shutdown.

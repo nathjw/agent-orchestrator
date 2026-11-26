@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -41,5 +42,23 @@ func TestWorkQueueSettingsValidation(t *testing.T) {
 		if ValidateWorkQueueLaneName(name) == nil {
 			t.Fatal("invalid lane name accepted")
 		}
+	}
+}
+
+// Old clients' immutable create hashes must remain valid after upgrading.
+func TestWorkQueueAutoMergeFalseRetainsLegacyJSON(t *testing.T) {
+	legacy := `{"lead":{"agent":"codex","agentConfig":{"model":"fixture","permissions":"auto"}},"taskAgents":[],"reviewer":{"harness":"","agentConfig":{}},"autoReview":false,"mode":"chat"}`
+	var settings WorkQueueSettings
+	if err := json.Unmarshal([]byte(legacy), &settings); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(settings)
+	if err != nil || string(encoded) != legacy {
+		t.Fatalf("legacy settings changed: %s %v", encoded, err)
+	}
+	settings.AutoMerge = true
+	encoded, err = json.Marshal(settings)
+	if err != nil || !strings.Contains(string(encoded), `"autoMerge":true`) {
+		t.Fatal(string(encoded), err)
 	}
 }

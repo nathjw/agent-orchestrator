@@ -33,6 +33,9 @@ type MergeRequest struct {
 	// confirms nothing has started checking its head for a while. The PR view
 	// asks for it; the CLI doesn't, so `ao pr merge` still waits for checks.
 	AllowNoChecks bool
+	// BeforeMerge fences daemon-owned automation after fresh SCM checks and
+	// immediately before the remote mutation. HTTP clients cannot supply it.
+	BeforeMerge func(context.Context) error `json:"-"`
 }
 
 // MergeResult is the successful outcome of a PR merge.

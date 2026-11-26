@@ -887,11 +887,39 @@ func Run(buildVersion string) (retErr error) {
 			})
 		},
 	})
+	var prActions prsvc.ActionManager
+	prReader := newMultiSCMProvider(cfg.GitLab, log)
+	prMerger := newMultiSCMMerger(cfg.GitLab, log)
+	if prReader != nil && prMerger != nil {
+		prActions = prsvc.NewActionService(prsvc.ActionDeps{
+			Store:         store,
+			Merger:        prMerger,
+			Reader:        prReader,
+			Resolver:      prReader,
+			Writer:        store,
+			MergeWriter:   store,
+			ThreadWriter:  store,
+			StateChanger:  prReader,
+			StateWriter:   store,
+			Commenter:     prReader,
+			CommentWriter: store,
+			Refresher:     reviewRefresher,
+			Attachments:   prReader,
+			Stacker:       prReader,
+			HeadChecks:    prReader,
+			Details:       store,
+			Lifecycle:     lcStack.LCM,
+			Logger:        log,
+		})
+	} else {
+		log.Warn("pr action service disabled: no usable SCM provider")
+	}
+
 	queueCLIPath, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("resolve queue CLI executable: %w", err)
 	}
-	workQueueSvc = workqueuesvc.New(workqueuesvc.Deps{Store: store, Defaults: workQueueDefaults(settingsSvc, domain.AgentHarness(cfg.Agent)), Runtime: workqueuesvc.SessionRuntime{CLIPath: queueCLIPath, Sessions: sessionSvc, Coordination: coordinationSvc, Store: store, Reviews: reviewSvc}})
+	workQueueSvc = workqueuesvc.New(workqueuesvc.Deps{Store: store, Defaults: workQueueDefaults(settingsSvc, domain.AgentHarness(cfg.Agent)), Runtime: workqueuesvc.SessionRuntime{CLIPath: queueCLIPath, Merger: prActions, Sessions: sessionSvc, Coordination: coordinationSvc, Store: store, Reviews: reviewSvc}})
 	unsubscribeQueue := cdcPipe.Broadcaster.Subscribe(func(cdc.Event) { workQueueSvc.Wake(); coordinationSvc.Wake() })
 	defer unsubscribeQueue()
 	if err := workQueueSvc.Recover(ctx); err != nil {
@@ -1151,33 +1179,6 @@ func Run(buildVersion string) (retErr error) {
 		}
 	}
 	lcStack.scmDone = startSCMObserver(ctx, store, lcStack.LCM, sessionSvc, cfg.GitLab, reviewRefresher, log)
-	var prActions prsvc.ActionManager
-	prReader := newMultiSCMProvider(cfg.GitLab, log)
-	prMerger := newMultiSCMMerger(cfg.GitLab, log)
-	if prReader != nil && prMerger != nil {
-		prActions = prsvc.NewActionService(prsvc.ActionDeps{
-			Store:         store,
-			Merger:        prMerger,
-			Reader:        prReader,
-			Resolver:      prReader,
-			Writer:        store,
-			MergeWriter:   store,
-			ThreadWriter:  store,
-			StateChanger:  prReader,
-			StateWriter:   store,
-			Commenter:     prReader,
-			CommentWriter: store,
-			Refresher:     reviewRefresher,
-			Attachments:   prReader,
-			Stacker:       prReader,
-			HeadChecks:    prReader,
-			Details:       store,
-			Lifecycle:     lcStack.LCM,
-			Logger:        log,
-		})
-	} else {
-		log.Warn("pr action service disabled: no usable SCM provider")
-	}
 
 	// Codex switch recovery is best effort and never blocks unrelated daemon
 	// startup. Its own credential gate still protects any local mutation.

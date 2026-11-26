@@ -112,7 +112,7 @@ func (s *Service) defaults(ctx context.Context, p domain.ProjectRecord) (domain.
 
 // View reads a bounded project queue screen and current launch defaults.
 func (s *Service) View(ctx context.Context, id domain.ProjectID) (domain.WorkQueueView, error) {
-	var out domain.WorkQueueView
+	out := domain.WorkQueueView{AutoMergeSupported: true}
 	p, err := s.project(ctx, id, false)
 	if err != nil {
 		return out, err
@@ -143,7 +143,7 @@ func (s *Service) View(ctx context.Context, id domain.ProjectID) (domain.WorkQue
 func summary(r domain.WorkQueueItem) domain.WorkQueueItemSummary {
 	return domain.WorkQueueItemSummary{
 		ID: r.ID, ProjectID: r.ProjectID, LaneID: r.LaneID, Position: r.Position, PromptPreview: domain.BoundCoordinationText(r.Prompt, 512), Lead: r.Settings.Lead,
-		TaskAgentCount: len(r.Settings.TaskAgents), AutoReview: r.Settings.AutoReview, Mode: r.Settings.Mode, State: r.State, Phase: r.Phase, Outcome: r.Outcome, Error: r.Error,
+		TaskAgentCount: len(r.Settings.TaskAgents), AutoReview: r.Settings.AutoReview, AutoMerge: r.Settings.AutoMerge, Mode: r.Settings.Mode, State: r.State, Phase: r.Phase, Outcome: r.Outcome, Error: r.Error,
 		LeadSessionID: r.LeadSessionID, CancelRequested: r.CancelRequested, Revision: r.Revision, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, StartedAt: r.StartedAt, CompletedAt: r.CompletedAt}
 }
 

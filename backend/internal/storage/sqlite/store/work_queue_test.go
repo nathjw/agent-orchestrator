@@ -336,3 +336,24 @@ func TestWorkQueueDerivedInputHoldAndPauseSnapshot(t *testing.T) {
 		t.Fatal("stop retry erased captured controllers", got, found, err)
 	}
 }
+
+func TestWorkQueueAutoMergePersistsInFrozenSettingsWithoutChangingLegacyDefaults(t *testing.T) {
+	s, p := queueFixture(t)
+	legacy := queueItem(t, s, p, "legacy", "lane-a")
+	if readQueueItem(t, s, legacy.ID).Settings.AutoMerge {
+		t.Fatal("existing work enabled automatic merge")
+	}
+	settings := queueSettings()
+	settings.AutoMerge = true
+	item, err := s.CreateWorkQueueItem(t.Context(), domain.WorkQueueItem{ID: "automatic", CreationHash: "automatic", ProjectID: p, LaneID: "lane-a", Prompt: "Implement and merge", Settings: settings, CreatedAt: time.Now()})
+	if err != nil || !readQueueItem(t, s, item.ID).Settings.AutoMerge {
+		t.Fatal("lost automatic merge setting", err)
+	}
+	item.Settings.AutoMerge = false
+	if err := s.EditWorkQueueItem(t.Context(), item); err != nil {
+		t.Fatal(err)
+	}
+	if readQueueItem(t, s, item.ID).Settings.AutoMerge {
+		t.Fatal("pending edit lost")
+	}
+}

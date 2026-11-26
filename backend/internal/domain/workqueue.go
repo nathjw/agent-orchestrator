@@ -18,6 +18,7 @@ type WorkQueueSettings struct {
 	TaskAgents []AgentPreset  `json:"taskAgents"`
 	Reviewer   ReviewerConfig `json:"reviewer"`
 	AutoReview bool           `json:"autoReview"`
+	AutoMerge  bool           `json:"autoMerge,omitempty"`
 	Mode       SessionMode    `json:"mode" enum:"chat,tui"`
 }
 
@@ -100,11 +101,12 @@ type WorkQueueItem struct {
 
 // WorkQueueView is the bounded project screen snapshot.
 type WorkQueueView struct {
-	Queue    ProjectWorkQueue       `json:"queue"`
-	Lanes    []WorkQueueLane        `json:"lanes"`
-	Items    []WorkQueueItemSummary `json:"items"`
-	Defaults WorkQueueSettings      `json:"defaults"`
-	HasMore  bool                   `json:"hasMore"`
+	AutoMergeSupported bool                   `json:"autoMergeSupported"`
+	Queue              ProjectWorkQueue       `json:"queue"`
+	Lanes              []WorkQueueLane        `json:"lanes"`
+	Items              []WorkQueueItemSummary `json:"items"`
+	Defaults           WorkQueueSettings      `json:"defaults"`
+	HasMore            bool                   `json:"hasMore"`
 }
 
 // WorkQueueItemSummary bounds list responses without repeating every saved brief.
@@ -117,6 +119,7 @@ type WorkQueueItemSummary struct {
 	Lead            RoleOverride `json:"lead"`
 	TaskAgentCount  int          `json:"taskAgentCount"`
 	AutoReview      bool         `json:"autoReview"`
+	AutoMerge       bool         `json:"autoMerge,omitempty"`
 	Mode            SessionMode  `json:"mode" enum:"chat,tui"`
 	State           string       `json:"state" enum:"pending,in_progress,completed"`
 	Phase           string       `json:"phase" enum:"pending,starting,running,stopping,paused,blocked,completed"`

@@ -1,0 +1,258 @@
+package workqueue
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
+)
+
+type mergeStore struct {
+	readyStore
+	queue    domain.ProjectWorkQueue
+	item     domain.WorkQueueItem
+	prs      map[string]domain.PullRequest
+	archived bool
+}
+
+func (s *mergeStore) GetProject(context.Context, string) (domain.ProjectRecord, bool, error) {
+	p := domain.ProjectRecord{ID: "p"}
+	if s.archived {
+		p.ArchivedAt = time.Now()
+	}
+	return p, true, nil
+}
+func (s *mergeStore) GetWorkQueue(context.Context, domain.ProjectID) (domain.ProjectWorkQueue, bool, error) {
+	return s.queue, true, nil
+}
+func (s *mergeStore) GetWorkQueueItem(context.Context, string) (domain.WorkQueueItem, bool, error) {
+	return s.item, true, nil
+}
+func (s *mergeStore) GetPR(_ context.Context, url string) (domain.PullRequest, bool, error) {
+	p, ok := s.prs[url]
+	return p, ok, nil
+}
+
+type queueSCM struct {
+	adjust        func(*ports.SCMObservation)
+	review        ports.SCMReviewObservation
+	store         *mergeStore
+	sessions      *readySessions
+	beforeRead    func()
+	reads, merges int
+	confirm       bool
+	failNumber    int
+	advanced      bool
+}
+
+func (s *queueSCM) FetchPullRequests(_ context.Context, refs []ports.SCMPRRef) ([]ports.SCMObservation, error) {
+	s.reads++
+	p := s.store.prs[refs[0].URL]
+	head := p.HeadSHA
+	if s.advanced {
+		head = strings.Repeat("b", 40)
+	}
+	obs := ports.SCMObservation{Fetched: true, PR: ports.SCMPRObservation{URL: p.URL, Number: p.Number, HeadSHA: head, Merged: p.Merged}, CI: ports.SCMCIObservation{HeadSHA: head, Summary: string(domain.CIPassing)}, Mergeability: ports.SCMMergeabilityObservation{State: string(domain.MergeMergeable)}}
+	if s.adjust != nil {
+		s.adjust(&obs)
+	}
+	return []ports.SCMObservation{obs}, nil
+}
+func (s *queueSCM) FetchReviewThreads(context.Context, ports.SCMPRRef) (ports.SCMReviewObservation, error) {
+	if s.beforeRead != nil {
+		s.beforeRead()
+	}
+	return s.review, nil
+}
+func (s *queueSCM) MergePullRequest(_ context.Context, req ports.SCMMergeRequest) (ports.SCMMergeResult, error) {
+	if req.ExpectedHeadSHA != strings.Repeat("a", 40) || req.Method != ports.SCMMergeSquash {
+		return ports.SCMMergeResult{}, errors.New("wrong head or merge method")
+	}
+	s.merges++
+	if req.PR.Number == s.failNumber {
+		return ports.SCMMergeResult{}, errors.New("provider denied merge")
+	}
+	if s.confirm {
+		for j, p := range s.sessions.task.PRs {
+			if p.URL == req.PR.URL {
+				s.sessions.task.PRs[j].Merged = true
+			}
+		}
+		p := s.store.prs[req.PR.URL]
+		p.Merged = true
+		s.store.prs[req.PR.URL] = p
+	}
+	return ports.SCMMergeResult{MergeCommitSHA: "merged"}, nil
+}
+func autoMergeFixture(t *testing.T) (SessionRuntime, *mergeStore, *readySessions, *queueSCM) {
+	t.Helper()
+	url := "https://github.com/example/repo/pull/1"
+	sessions := &readySessions{task: domain.Session{SessionRecord: domain.SessionRecord{ID: "lead", AutoReviewEnabled: true, ReviewerHarness: domain.ReviewerClaudeCode}, KanbanColumn: domain.KanbanReady, PRs: []domain.PRFacts{{URL: url, Number: 1, HeadSHA: strings.Repeat("a", 40)}}}}
+	store := &mergeStore{readyStore: readyStore{requests: []domain.CoordinationWork{{ID: "work", Phase: "finished", Outcome: "completed", WakeState: "accepted"}}, agents: []domain.SessionRecord{{ID: "lead", Mode: domain.SessionModeTUI}}, reviews: []domain.CurrentHeadReviewRun{{PRURL: url, Harness: domain.ReviewerClaudeCode, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved}}, settled: true}, queue: domain.ProjectWorkQueue{ProjectID: "p", Running: true, Generation: 7}, item: domain.WorkQueueItem{ID: "item", ProjectID: "p", LeadSessionID: "lead", State: "in_progress", Phase: "running", Revision: 2, Settings: domain.WorkQueueSettings{AutoMerge: true, AutoReview: true, Reviewer: domain.ReviewerConfig{Harness: domain.ReviewerClaudeCode}}}, prs: map[string]domain.PullRequest{url: {URL: url, Number: 1, SessionID: "lead", HeadSHA: strings.Repeat("a", 40), Provider: "github", Host: "github.com", Repo: "example/repo"}}}
+	scm := &queueSCM{store: store, sessions: sessions, confirm: true}
+	merger := prsvc.NewActionService(prsvc.ActionDeps{Store: store, Reader: scm, Merger: scm})
+	return SessionRuntime{Store: store, Sessions: sessions, Merger: merger}, store, sessions, scm
+}
+
+func TestAutoMergeHoldsLaneUntilProviderConfirmedMerge(t *testing.T) {
+	r, st, _, scm := autoMergeFixture(t)
+	if ready, err := r.Ready(t.Context(), st.item); err != nil || ready {
+		t.Fatal("ready-to-merge released automatic lane", ready, err)
+	}
+	scm.confirm = false
+	if err := r.Merge(t.Context(), st.item, 7); err != nil {
+		t.Fatal(err)
+	}
+	if ready, err := r.Ready(t.Context(), st.item); err != nil || ready {
+		t.Fatal("successful request without durable facts released lane", ready, err)
+	}
+	scm.confirm = true
+	if err := r.Merge(t.Context(), st.item, 7); err != nil {
+		t.Fatal(err)
+	}
+	if ready, err := r.Ready(t.Context(), st.item); err != nil || !ready {
+		t.Fatal("confirmed merge did not release lane", ready, err)
+	}
+	before := scm.merges
+	restarted := r
+	if err := restarted.Merge(t.Context(), st.item, 7); err != nil || scm.merges != before {
+		t.Fatal("replayed provider-confirmed merge", err)
+	}
+}
+
+func TestAutoMergeFencesAfterFreshSCMReads(t *testing.T) {
+	for _, kind := range []string{"stop", "cancel", "epoch", "archive", "ownership", "head", "agent activity", "review changed"} {
+		t.Run(kind, func(t *testing.T) {
+			r, st, _, scm := autoMergeFixture(t)
+			scm.beforeRead = func() {
+				switch kind {
+				case "stop":
+					st.queue.Running = false
+				case "cancel":
+					st.item.CancelRequested = true
+				case "epoch":
+					st.queue.Generation++
+				case "archive":
+					st.archived = true
+				case "ownership":
+					p := st.prs[scm.sessions.task.PRs[0].URL]
+					p.SessionID = "other"
+					st.prs[p.URL] = p
+				case "head":
+					p := st.prs[scm.sessions.task.PRs[0].URL]
+					p.HeadSHA = strings.Repeat("c", 40)
+					st.prs[p.URL] = p
+				case "agent activity":
+					st.agents[0].Activity.State = domain.ActivityActive
+				case "review changed":
+					st.reviews[0].Verdict = domain.VerdictChangesRequested
+				}
+			}
+			// Pass a value, as the scheduler does, so concurrent cancellation must be
+			// discovered in the store after the provider's potentially slow reads.
+			err := r.Merge(t.Context(), st.item, 7)
+			if scm.reads == 0 || scm.merges != 0 {
+				t.Fatalf("reads=%d remote mutations=%d err=%v", scm.reads, scm.merges, err)
+			}
+			if kind == "stop" || kind == "cancel" || kind == "epoch" || kind == "archive" {
+				if !errors.Is(err, domain.ErrWorkQueueConflict) {
+					t.Fatalf("missing queue fence: %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestAutoMergeRequiresOptInAndSelectedReview(t *testing.T) {
+	for _, kind := range []string{"off", "no review", "different review", "busy child", "running reviewer", "unreviewed head"} {
+		t.Run(kind, func(t *testing.T) {
+			r, st, _, scm := autoMergeFixture(t)
+			switch kind {
+			case "off":
+				st.item.Settings.AutoMerge = false
+			case "no review":
+				st.reviews = nil
+			case "different review":
+				st.reviews[0].Harness = domain.ReviewerCodex
+			case "busy child":
+				st.requests[0].Phase = "running"
+			case "running reviewer":
+				st.reviews = append(st.reviews, domain.CurrentHeadReviewRun{Harness: domain.ReviewerCodex, Status: domain.ReviewRunRunning})
+			case "unreviewed head":
+				scm.advanced = true
+			}
+			if err := r.Merge(t.Context(), st.item, 7); err != nil || scm.merges != 0 {
+				t.Fatalf("unauthorized merge: count=%d err=%v", scm.merges, err)
+			}
+		})
+	}
+}
+
+func TestAutoMergePartialMultiPRProgressIsNotReplayed(t *testing.T) {
+	r, st, sessions, scm := autoMergeFixture(t)
+	second := sessions.task.PRs[0]
+	second.URL = "https://github.com/example/repo/pull/2"
+	second.Number = 2
+	sessions.task.PRs = append(sessions.task.PRs, second)
+	pr := st.prs[sessions.task.PRs[0].URL]
+	pr.URL = second.URL
+	pr.Number = 2
+	st.prs[pr.URL] = pr
+	review := st.reviews[0]
+	review.PRURL = second.URL
+	st.reviews = append(st.reviews, review)
+	scm.failNumber = 2
+	if err := r.Merge(t.Context(), st.item, 7); err == nil {
+		t.Fatal("provider failure was hidden")
+	}
+	if ready, err := r.Ready(t.Context(), st.item); err != nil || ready {
+		t.Fatal("partial merge released lane", ready, err)
+	}
+	if !sessions.task.PRs[0].Merged || sessions.task.PRs[1].Merged {
+		t.Fatal("lost partial progress")
+	}
+	scm.failNumber = 0
+	if err := r.Merge(t.Context(), st.item, 7); err != nil {
+		t.Fatal(err)
+	}
+	if scm.merges != 3 {
+		t.Fatal("already merged PR was replayed", scm.merges)
+	}
+	if ready, err := r.Ready(t.Context(), st.item); err != nil || !ready {
+		t.Fatal(ready, err)
+	}
+}
+
+func TestAutoMergeRetainsFreshProviderReadinessGuards(t *testing.T) {
+	for _, kind := range []string{"CI pending", "draft", "conflict", "changes requested", "partial reviews"} {
+		t.Run(kind, func(t *testing.T) {
+			r, st, _, scm := autoMergeFixture(t)
+			scm.adjust = func(o *ports.SCMObservation) {
+				switch kind {
+				case "CI pending":
+					o.CI.Summary = string(domain.CIPending)
+				case "draft":
+					o.PR.Draft = true
+				case "conflict":
+					o.Mergeability.State = "conflicting"
+				}
+			}
+			if kind == "changes requested" {
+				scm.review.Decision = string(domain.ReviewChangesRequest)
+			}
+			if kind == "partial reviews" {
+				scm.review.Partial = true
+			}
+			if err := r.Merge(t.Context(), st.item, 7); err != nil || scm.merges != 0 {
+				t.Fatal("fresh blocker ignored", scm.merges, err)
+			}
+		})
+	}
+}

@@ -47,7 +47,7 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	window.localStorage.clear();
 	api.get.mockResolvedValue({ data: {
-		queue: { running: false, revision: 1 }, defaults,
+		autoMergeSupported: true, queue: { running: false, revision: 1 }, defaults,
 		lanes: [{ id: "lane", name: "Main" }], items: [], hasMore: false,
 	} });
 	api.post.mockResolvedValue({ data: {} });

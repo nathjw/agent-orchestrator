@@ -10237,6 +10237,7 @@ export interface components {
             item: components["schemas"]["WorkQueueItem"];
         };
         WorkQueueItemSummary: {
+            autoMerge?: boolean;
             autoReview: boolean;
             cancelRequested: boolean;
             /** Format: date-time */
@@ -10298,6 +10299,7 @@ export interface components {
             found: boolean;
         };
         WorkQueueResponse: {
+            autoMergeSupported: boolean;
             defaults: components["schemas"]["WorkQueueSettings"];
             hasMore: boolean;
             items: components["schemas"]["WorkQueueItemSummary"][];
@@ -10314,6 +10316,7 @@ export interface components {
             running: boolean;
         };
         WorkQueueSettings: {
+            autoMerge?: boolean;
             autoReview: boolean;
             lead: components["schemas"]["RoleOverride"];
             /** @enum {string} */

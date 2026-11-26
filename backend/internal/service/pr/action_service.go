@@ -241,6 +241,12 @@ func (s *ActionService) Merge(ctx context.Context, request MergeRequest) (MergeR
 		return MergeResult{}, ErrPRPreconditions
 	}
 
+	if request.BeforeMerge != nil {
+		if err := request.BeforeMerge(ctx); err != nil {
+			return MergeResult{}, err
+		}
+	}
+
 	out, err := s.merger.MergePullRequest(ctx, ports.SCMMergeRequest{PR: ref, ExpectedHeadSHA: expectedHead, Method: method})
 	if err != nil {
 		switch {

@@ -29038,6 +29038,8 @@ components:
       type: object
     WorkQueueItemSummary:
       properties:
+        autoMerge:
+          type: boolean
         autoReview:
           type: boolean
         cancelRequested:
@@ -29197,6 +29199,8 @@ components:
       type: object
     WorkQueueResponse:
       properties:
+        autoMergeSupported:
+          type: boolean
         defaults:
           $ref: '#/components/schemas/WorkQueueSettings'
         hasMore:
@@ -29212,6 +29216,7 @@ components:
         queue:
           $ref: '#/components/schemas/ProjectWorkQueue'
       required:
+      - autoMergeSupported
       - queue
       - lanes
       - items
@@ -29241,6 +29246,8 @@ components:
       type: object
     WorkQueueSettings:
       properties:
+        autoMerge:
+          type: boolean
         autoReview:
           type: boolean
         lead:

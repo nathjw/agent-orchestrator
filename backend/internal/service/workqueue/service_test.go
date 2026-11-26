@@ -20,6 +20,9 @@ type fakeRuntime struct {
 	ready                    map[string]bool
 	stops, resumes, launches int
 	stopError                error
+	mergeError               error
+	merges                   int
+	merged                   map[string]bool
 	lastSettings             domain.WorkQueueSettings
 }
 
@@ -64,9 +67,16 @@ func (r *fakeRuntime) Resume(_ context.Context, _ domain.WorkQueueItem, _ int64)
 	return nil
 }
 func (r *fakeRuntime) Ready(_ context.Context, i domain.WorkQueueItem) (bool, error) {
-	return r.ready[i.ID], nil
+	return r.ready[i.ID] && (!i.Settings.AutoMerge || r.merged[i.ID]), nil
 }
 func (r *fakeRuntime) Cancel(context.Context, string) error { return nil }
+func (r *fakeRuntime) Merge(_ context.Context, i domain.WorkQueueItem, _ int64) error {
+	if !r.ready[i.ID] {
+		return nil
+	}
+	r.merges++
+	return r.mergeError
+}
 func settingsFixture() domain.WorkQueueSettings {
 	return domain.WorkQueueSettings{Lead: domain.RoleOverride{Harness: domain.HarnessOpenCode, AgentConfig: domain.AgentConfig{Model: "local/deepseek", Effort: "max", Permissions: domain.PermissionModeBypassPermissions}}, Mode: domain.SessionModeChat, TaskAgents: []domain.AgentPreset{}}
 }
@@ -382,5 +392,47 @@ func TestRecoveryPreservesIntentAndNativeLeadAcrossDaemonRestart(t *testing.T) {
 	sweep(t, s, 2)
 	if view(t, s).Queue.Running || read(t, s, i.ID).Phase != "paused" {
 		t.Fatal("recovery overrode explicit Stop")
+	}
+}
+
+func TestAutoMergeKeepsLaneReservedUntilMergedAndPreservesChoice(t *testing.T) {
+	s, _, rt := fixture(t)
+	lane := view(t, s).Lanes[0].ID
+	settings := settingsFixture()
+	settings.AutoMerge = true
+	first, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: "merge-first", LaneID: lane, Prompt: "Implement", Settings: &settings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := add(t, s, "merge-next", lane)
+	if !read(t, s, first.ID).Settings.AutoMerge || !view(t, s).Items[0].AutoMerge {
+		t.Fatal("lost saved automatic merge choice")
+	}
+	start(t, s)
+	sweep(t, s, 3)
+	first = read(t, s, first.ID)
+	if _, err := s.Launch(t.Context(), first.ID, first.Attempt, "orchestrator"); err != nil {
+		t.Fatal(err)
+	}
+	rt.ready[first.ID] = true
+	sweep(t, s, 4)
+	if read(t, s, first.ID).State != "in_progress" || read(t, s, next.ID).State != "pending" || rt.merges == 0 {
+		t.Fatal("ready work released merge lane")
+	}
+	rt.mergeError = errors.New("auto merge forbidden")
+	sweep(t, s, 1)
+	blocked := read(t, s, first.ID)
+	if blocked.Phase != "blocked" || !strings.Contains(blocked.Error, "forbidden") {
+		t.Fatal("merge failure hidden", blocked)
+	}
+	rt.mergeError = nil
+	if err := s.Retry(t.Context(), "p", first.ID, blocked.Revision); err != nil {
+		t.Fatal(err)
+	}
+	sweep(t, s, 2)
+	rt.merged = map[string]bool{first.ID: true}
+	sweep(t, s, 3)
+	if read(t, s, first.ID).State != "completed" || read(t, s, next.ID).State == "pending" {
+		t.Fatal("confirmed merge did not release lane")
 	}
 }

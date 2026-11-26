@@ -406,6 +406,16 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 		return s.save(ctx, i)
 	}
 	if found {
+		if i.Settings.AutoMerge {
+			if err := s.d.Runtime.Merge(ctx, i, q.Generation); err != nil {
+				if errors.Is(err, domain.ErrWorkQueueConflict) {
+					return false, err
+				}
+				i.Phase = "blocked"
+				i.Error = domain.BoundCoordinationText(err.Error(), 1000)
+				return s.save(ctx, i)
+			}
+		}
 		ready, err := s.d.Runtime.Ready(ctx, i)
 		if err != nil {
 			i.Phase = "blocked"

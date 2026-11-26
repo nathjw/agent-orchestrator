@@ -19,7 +19,7 @@ const settings={lead:{agent:"opencode-v2",agentConfig:{model:"local/deepseek",ef
 const make=(id:string,extra:Partial<Summary>={}):Summary=>({id,projectId:"p",laneId:"a",position:1024,promptPreview:`Implement ${id}`,lead:settings.lead,taskAgentCount:0,autoReview:true,mode:"chat",state:"pending",phase:"pending",cancelRequested:false,revision:1,createdAt:"2026-11-26T00:00:00Z",updatedAt:"2026-11-26T00:00:00Z",...extra});
 let data:components["schemas"]["WorkQueueResponse"];
 beforeEach(()=>{
- vi.clearAllMocks();mocks.connected=true;data={queue:{projectId:"p",running:false,generation:0,revision:3,completionRule:"ready",createdAt:"",updatedAt:""},defaults:settings,hasMore:false,lanes:[{id:"a",projectId:"p",name:"Main",position:1024,createdAt:""},{id:"b",projectId:"p",name:"Parallel",position:2048,createdAt:""}],items:[make("first"),make("done",{state:"completed",phase:"completed",outcome:"completed",leadSessionId:"lead-done"})]};
+ vi.clearAllMocks();mocks.connected=true;data={autoMergeSupported:true,queue:{projectId:"p",running:false,generation:0,revision:3,completionRule:"ready",createdAt:"",updatedAt:""},defaults:settings,hasMore:false,lanes:[{id:"a",projectId:"p",name:"Main",position:1024,createdAt:""},{id:"b",projectId:"p",name:"Parallel",position:2048,createdAt:""}],items:[make("first"),make("done",{state:"completed",phase:"completed",outcome:"completed",leadSessionId:"lead-done"})]};
  mocks.get.mockImplementation(async()=>({data}));for(const fn of [mocks.post,mocks.put,mocks.delete])fn.mockResolvedValue({data:{ok:true}});
 });
 afterEach(cleanup);
@@ -40,4 +40,29 @@ it("provides a clear upgrade message when the connected daemon lacks queues",asy
 
 it("waits for host reconnection before constructing its API client",async()=>{
  mocks.connected=false;const cache=new QueryClient({defaultOptions:{queries:{retry:false}}});const tree=()=> <QueryClientProvider client={cache}><WorkQueue hostId="reconnecting" projectId="p"/></QueryClientProvider>;const view=render(tree());expect(screen.getByText("Loading work queue…")).toBeVisible();expect(mocks.get).not.toHaveBeenCalled();mocks.connected=true;view.rerender(tree());expect(await screen.findByRole("heading",{name:/Work queue/})).toBeVisible();
+});
+
+it("saves Auto merge only when selected and explains its completion milestone",async()=>{
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));const dialog=within(screen.getByRole("dialog",{name:"New work item"}));
+ const option=dialog.getByRole("checkbox",{name:"Auto merge"});expect(option).not.toBeChecked();
+ expect(dialog.getByText("Squash merge when ready. Keep this lane occupied until all PRs are merged.")).toBeVisible();
+ await user.type(dialog.getByRole("textbox",{name:"Work item prompt"}),"Implement and merge");await user.click(option);await user.click(dialog.getByRole("button",{name:"Add to queue"}));
+ expect(mocks.post.mock.calls[0][1].body.settings).toMatchObject({...settings,autoMerge:true});
+});
+it("keeps Auto merge unavailable on an older daemon",async()=>{
+ data.autoMergeSupported=false;
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
+ const dialog=within(screen.getByRole("dialog",{name:"New work item"}));expect(dialog.getByRole("checkbox",{name:"Auto merge"})).toBeDisabled();expect(dialog.getByText("Update this host’s daemon to enable automatic merging.")).toBeVisible();
+});
+it("edits the pending item's saved Auto merge choice",async()=>{
+ const item={...make("first"),prompt:"Saved brief",settings:{...settings,autoMerge:true},revision:7};
+ mocks.get.mockImplementation(async(path:string)=>({data:path.includes("/items/")?{item}:data}));
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Implement first"}));
+ const dialog=within(await screen.findByRole("dialog",{name:"Work item"}));const option=dialog.getByRole("checkbox",{name:"Auto merge"});expect(option).toBeChecked();await user.click(option);await user.click(dialog.getByRole("button",{name:"Save changes"}));
+ expect(mocks.put).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({body:expect.objectContaining({revision:7,settings:{...settings,autoMerge:false}})}));
+ expect(mocks.post).not.toHaveBeenCalled();
+});
+it("labels completed automatic work as Merged while retaining cancellation labels",()=>{
+ expect(workQueuePhase(make("merged",{state:"completed",phase:"completed",outcome:"completed",autoMerge:true}),true)).toBe("Merged");
+ expect(workQueuePhase(make("cancelled",{state:"completed",phase:"completed",outcome:"cancelled",autoMerge:true}),true)).toBe("Cancelled");
 });
