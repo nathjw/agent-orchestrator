@@ -4,6 +4,18 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## New work item automation defaults (2026-11-27)
+
+- `3bd0c94908` defaults Automatic review and Auto merge on in the thin client's
+  New work item editor, even when inherited project defaults are off. Either
+  choice can be disabled before saving. Hosts without automatic merge support
+  keep that option off and unavailable.
+- Editing existing items preserves their saved settings, including false or
+  absent Auto merge. Keep this creation-only initializer and the host capability
+  guard when reconciling upstream. The daemon/API defaults and merge guards are
+  unchanged. Component tests cover defaults, opt-out and saved choices; the
+  sandboxed Electron queue fixture now checks the initial enabled state.
+
 ## Sandbox-compatible agent CLI (2026-11-26)
 
 - Follow-up `a4786fe059` permits only exact POST Stop/Archive routes through
