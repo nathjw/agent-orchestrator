@@ -2,6 +2,22 @@ name: Private test builds
 
 # Build this fork's thin desktop and ao_local daemon without publishing or deploying.
 on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/private-test-builds.yml'
+      - '.github/workflows/private-asb-bundle.yml'
+      - 'frontend/**'
+      - 'packages/product-ui/**'
+      - 'packages/shared/**'
+      - 'backend/**'
+      - 'contracts/**'
+      - 'scripts/**'
+      - 'go.work*'
+      - '*asb-daemon*'
+      - '*thin-client*'
+      - 'docs/thin-client/TEST-BUILDS.md'
   workflow_dispatch:
     inputs:
       desktop:
@@ -18,7 +34,7 @@ permissions:
 
 jobs:
   desktop:
-    if: inputs.desktop
+    if: (github.event_name == 'pull_request' && !github.event.pull_request.draft) || inputs.desktop
     name: Thin desktop (${{ matrix.target }})
     strategy:
       fail-fast: false
@@ -128,6 +144,6 @@ jobs:
           compression-level: 0
 
   daemon:
-    if: inputs.daemon
+    if: (github.event_name == 'pull_request' && !github.event.pull_request.draft) || inputs.daemon
     name: Private remote daemon
     uses: ./.github/workflows/private-asb-bundle.yml

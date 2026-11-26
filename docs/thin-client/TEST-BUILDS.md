@@ -1,17 +1,21 @@
 # Private test builds
 
 The **Private test builds** GitHub Actions workflow builds this fork's remote-only
-desktop and complete private remote daemon from the selected branch's commit.
-Both are enabled by default; either checkbox can be cleared to build only one.
-It runs manually, uses read-only repository permissions, and needs no signing,
+desktop and complete private remote daemon on relevant pull requests and manual
+runs. Both components run for ready pull requests to `main` that change desktop,
+backend, runtime or build sources; draft pull requests are skipped. Opening,
+updating, reopening or marking a pull request ready starts the build.
+Manual runs default to both components; either checkbox can be cleared to build
+only one. The workflow uses read-only repository permissions and needs no signing,
 Cloud or ASB credentials. It creates downloadable test artifacts, with no release
 publication, automatic update or deployment.
 
 ## Start a build
 
-Once `.github/workflows/private-test-builds.yml` is on the default branch and
-Actions is enabled, open **Actions → Private test builds → Run workflow**, choose
-the branch to test and start the run. The command-line equivalent is:
+GitHub Actions must be enabled for the repository before either trigger can run.
+For a manual run, once `.github/workflows/private-test-builds.yml` is on the default
+branch, open **Actions → Private test builds → Run workflow**, choose the branch
+to test and start the run. The command-line equivalent is:
 
 ```bash
 gh workflow run private-test-builds.yml --ref main
@@ -21,7 +25,8 @@ Use `-f desktop=false` for only the daemon or `-f daemon=false` for only the
 desktop. The existing **Private ASB bundle** workflow also remains independently
 dispatchable. These commands do not change repository Actions settings.
 
-The build checks out the run's exact commit. Desktop downloads include that SHA
+The build checks out the run's exact commit. Pull request builds record GitHub's
+tested merge commit. Desktop downloads include that SHA
 in their names and `BUILD_INFO.json`; daemon provenance is in
 `resources/asb-bundle.json`. The desktop retains its source package version, so
 use the commit to distinguish test builds. Artifacts expire after **seven days**.

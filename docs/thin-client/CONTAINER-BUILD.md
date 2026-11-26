@@ -114,9 +114,9 @@ The combined **Private test builds** workflow builds this bundle alongside the
 remote-only desktop. See [TEST-BUILDS.md](TEST-BUILDS.md) for branch selection,
 artifact downloads and building just one component.
 
-`.github/workflows/private-asb-bundle.yml` is a manual-only job. With Actions
-enabled for this private fork, select **Actions → Private ASB bundle → Run
-workflow**, or run:
+`.github/workflows/private-asb-bundle.yml` can be dispatched manually or called
+by the combined private test-build workflow. With Actions enabled for this
+private fork, select **Actions → Private ASB bundle → Run workflow**, or run:
 
 ```bash
 gh workflow run private-asb-bundle.yml
