@@ -150,6 +150,15 @@ worker permissions are not inherited and another reviewer's identity/model is
 not replaced. There is no automatic sandbox downgrade after a `bwrap` failure.
 See the implementing commits and merge seams in CHANGES.md.
 
+Per-item Auto merge is explicit authorization for the ASB daemon to squash merge
+that task's tracked PRs after work/review and fresh provider readiness checks.
+The choice defaults off and is immutable after admission. Existing PR action
+credentials, branch protections, exact-head guards and listener authentication
+remain in force; queue Stop/cancel and project/PR ownership are rechecked before
+the mutation. Confirmed-empty checks use the existing settling guard, not an
+ignore-checks or admin override. No new desktop execution, filesystem or IPC
+capability is added. See WORK-QUEUE.md for rollout evidence and merge seams.
+
 The Electron main process holds remote host credentials and can access the
 selected host through upstream's authenticated API. The client deliberately
 permits remote project/session creation, agent setup, and terminal input: those

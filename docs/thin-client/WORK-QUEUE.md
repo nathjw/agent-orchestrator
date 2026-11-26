@@ -34,11 +34,12 @@ surface. The thin desktop owns presentation only.
   unrelated lanes forever. Ambiguous provider delivery is retained as uncertain,
   never used to create duplicate work. Reconcile durable dispatch/create facts
   after restart; ordinary session unknown probes are not proof of completion.
-- Completion policy is owner-confirmed: task ready to merge after any configured
-  automatic review. PR/review/turn events drive this transition; never infer
-  success from an idle/exited process or require a remembered ping. Work without
-  a tracked PR does not automatically free a lane in this first version. Merge
-  and requested-turn policies are reserved storage vocabulary, not exposed choices.
+- Default completion is task ready to merge after any configured automatic
+  review. Per-item **Auto merge** instead holds the lane until all tracked PRs
+  are merged and owned work settles. PR/review/turn events drive these transitions;
+  never infer success from an idle/exited process or require a remembered ping.
+  Work without a tracked PR does not automatically free a lane. The queue-wide
+  merged/requested-turn policy strings remain reserved storage vocabulary.
 - Pause/cancel fences late startup commands and late child/reviewer creation.
   Resume preserves native sessions and supplies one idempotent continuation when
   interruption requires new input. An idle/completed turn is not replayed as the
@@ -314,10 +315,13 @@ changed to make this feature appear green.
 
 Open **Project → Work queue**. Add lanes and work items, review the saved lead,
 task-agent profile and optional reviewer settings, then choose **Start queue**.
-Use an item's menu to edit/reorder/move/delete pending work, or cancel admitted
-work. **Stop queue** prevents admission immediately and stops its owned work;
+Select **Auto merge** in the item editor to opt that item into guarded squash
+merging; leave it off for Ready-to-merge completion. The lane stays occupied until
+all of an opted-in item's PRs are merged. Use an item's menu to
+edit/reorder/move/delete pending work, or cancel admitted work. **Stop queue**
+prevents admission immediately and stops its owned work;
 **Start queue** resumes it. Completed/cancelled history stays collapsed below its
-lane. The user-selected completion milestone is Ready to merge after automatic
+lane. The default completion milestone is Ready to merge after automatic
 review; an ordinary no-PR response alone does not complete a queue item.
 
 Close and reopen the rebuilt desktop with `./run-thin-client.sh` to load the UI.
@@ -461,3 +465,35 @@ eligible attempt, so unrelated chat/tool CDC events do not hammer the provider.
 Working agents do not arm that backoff. Confirmed merged facts are always read
 without waiting for it; explicit Retry clears it. The cache is process-local and
 safe to discard on restart because the guarded service rechecks provider facts.
+
+
+### Automatic merge rollout and verification
+
+Implemented in `816ebbd9b2` and `a19a700497`. The latter handles the real ASB
+repository's confirmed-empty checks and bounds eligible merge-readiness retries.
+The complete affected domain, queue, PR, daemon, SQLite/store, HTTP/spec/controller,
+CLI and SCM adapter suites pass. Private queue/PR services and daemon security
+checks, queue/PR race suites, final Auto merge race checks, vet, pinned new-code
+lint, frontend typecheck and all 163 thin tests pass. Raw provider mutations use
+in-process SCM fixtures with the real guarded ActionService and existing adapter
+fixtures; no production PR was merged as a validation step.
+
+The actual sandboxed Electron fixture verifies default-off opt-in, saved settings,
+opening an item again, model/harness/effort controls, lane controls, reload and the
+Merged completion label, without starting an agent. Evidence:
+`/var/tmp/ao-queue-automerge-lab-tmp/ao-thin-smoke-evidence-ZewR4l`.
+Root and isolated desktop archives match SHA-256
+`f91900d9ff3c18eeef4c3c760fc0994e26a70cb53401b4a0c06605e8f4edbb55`;
+the thin artifact audit passes (649 entries, unchanged 88,133-byte main process).
+Close/reopen the desktop with `./run-thin-client.sh` to use the new control.
+
+ASB runs `a19a7004974b2a9b9499a0c65f2744ee7ba2519c` at PID `375227`. Idle-checked backup:
+`/data/.config/harness/orchestrator/data/private-update-backups/work-queue-auto-merge-20261126T044320Z`.
+Verification preserves 108 sessions, 8 projects,
+70 artifact files, 3 pairings,
+settings/native identities, queue intent and all 3 frozen
+items. SQLite integrity/authentication checks and the existing SSH forward pass.
+The new capability is available; existing items remain opted out. Runtime inputs
+and storage compatibility remain unchanged. Stop queues before downgrading to a
+pre-feature daemon: schema compatibility does not imply support for saved Auto
+merge intent. No archived history or excluded upstream implementation is removed.

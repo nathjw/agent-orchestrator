@@ -21,6 +21,28 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
 ## Project work queues
 
+- Per-item Auto merge: `816ebbd9b2`; confirmed-empty checks, bounded retries and
+  missing-local-write coverage: `a19a700497`. Existing/new items default off and
+  false is omitted from settings JSON to preserve legacy create fingerprints.
+  Pending items can edit it; admitted items keep frozen settings. Auto merge
+  completes only after every tracked PR is confirmed merged and owned work settles.
+- Reuse the host PR ActionService and default squash method. Its fresh CI,
+  review, conflict, stack and expected-head guards remain. BeforeMerge rechecks
+  current item/queue intent, ownership and readiness after the provider reads;
+  preserve its nil/default manual-call behavior and JSON exclusion. New service
+  construction happens before queue startup so the dependency is available.
+- The explicit opt-in permits the existing conservative no-checks path only
+  after provider-confirmed zero started checks/statuses and a known age of two
+  minutes. No force/admin merge or CLI-policy change. Per-item retry backoff
+  prevents unrelated CDC traffic repeatedly fetching SCM; merged facts still
+  complete immediately and explicit Retry clears the cache.
+- Merge seams: domain settings/summary and generated API, queue runtime/scheduler,
+  the PR pre-mutation callback, daemon wiring and the thin WorkQueue surface.
+  Auto merge capability is advertised so older hosts keep the checkbox disabled.
+  Cards show the saved choice and completed opted-in items read Merged. No local
+  execution/IPC, Cloud, new listener or migration is introduced. Validation and
+  the preserved-state ASB deployment are recorded in WORK-QUEUE.md and DAEMON.md.
+
 - Work-item picker fix `ee12c4b7b0` merges lead/reviewer edits into current React
   state. Shared model controls can issue model, mode-clear and effort callbacks
   together; do not replace these functional updates with captured role objects.

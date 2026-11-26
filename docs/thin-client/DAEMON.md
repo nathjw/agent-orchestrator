@@ -1082,3 +1082,24 @@ ASB kernel/egress change or desktop rebuild is involved.
 - `codex-review-permissions-live-verification.json` in that backup directory
   records the preserved reviewer completing the retried pass with an approved
   verdict and GitHub review ID `6068391210`; its queue item then completed.
+
+
+## Per-item automatic merges (2026-11-26)
+
+Production runs `a19a7004974b2a9b9499a0c65f2744ee7ba2519c`, PID `375227`.
+Work-item Auto merge is explicit/default-off. The daemon reuses guarded squash
+merges and holds the lane until all PRs are merged. Confirmed-empty checks retain
+the existing settling rule; Stop/cancel fences are checked before mutation.
+WORK-QUEUE.md and CHANGES.md record implementation seams and complete validation.
+
+- Bundle SHA-256: `e90dc39075089dbfa8017aec319a769df0504b04dbc20bd399a4e9c9fdefa5f5`.
+- Executable SHA-256: `3b2e250946785d0f91656b0a6b827fb776f42599f1c24a9677f6ea18a92c392c`.
+- Runtime signature unchanged: `d166f236179284359462b0dbc7666465d269b607136023f6cd0450df7f0ff383`.
+- Storage compatibility unchanged: `ao-sqlite-3bec32b56c1dcc885663d989b33e00add8c33f87`.
+- Idle-checked backup: `/data/.config/harness/orchestrator/data/private-update-backups/work-queue-auto-merge-20261126T044320Z`.
+- Verification: `data/private-update-backups/work-queue-auto-merge-deploy-verification.json`.
+  All 108 sessions, eight projects, 70 artifact files, three pairings, exact
+  settings/native identities and three frozen queue items are preserved. The
+  capability is published and legacy work is not opted in; SQLite/authentication
+  and the existing SSH forward pass. No migration or production PR merge was
+  needed for rollout validation. Stop queues before a pre-feature downgrade.
