@@ -304,13 +304,16 @@ sessions on their owning host. Restore the project first if its registration is
 archived. Native provider history and retention still determine resume availability;
 the upstream unavailable-restore explanation remains authoritative.
 
-Project children show **Artifacts** first, then **Orchestrator** with the AO
-mascot icon, then pinned tasks and active tasks
-ordered by the upstream attention-state priority. Ready-to-merge tasks stay in
-the active list. Only unpinned Merged tasks sit under **Completed (N)**, initially
-collapsed; a task still working or waiting for input also stays active.
-Searching or opening a completed task reveals it.
-This grouping changes presentation while preserving session lifecycle state.
+Project children show **Work queue**, **Artifacts**, then **Orchestrator** with
+the AO mascot icon. Tasks follow the Board's status order: Building, Validating,
+In review, Ready. Within a status, the most recently active task comes first,
+using the agent activity timestamp and falling back to the session update time.
+Pins do not override this order. Task circles use the Board's status colors,
+including its needs-attention and merged overrides, and pulse while working.
+Ready-to-merge tasks stay active. Merged tasks sit under **Completed (N)**,
+initially collapsed, including pinned tasks; a task still working or waiting for
+input stays active. Searching or opening a completed task reveals it. This
+grouping changes presentation while preserving session lifecycle state.
 
 **Appearance → Chat width** provides Normal (48rem), Wide (64rem), Wider (80rem),
 and Full width. Full width is the default when no preference is saved; existing

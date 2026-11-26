@@ -1921,3 +1921,25 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   frontend attempt was stopped after unrelated failures: a missing native
   `better-sqlite3` binding and the optimistic-chat fixture's missing QueryClient.
   No full upstream suite, macOS/Windows native or live-host pass is claimed.
+
+## Project menu ordering and Board colors (2026-11-26)
+
+- `e9721ecb66` updates only the thin sidebar: Work queue, Artifacts and
+  Orchestrator precede tasks in the shared Board lane order (Building,
+  Validating, In review, Ready). Agent activity time sorts each lane newest
+  first, with update time as the fallback. Pins no longer override status or
+  keep merged tasks out of Completed. Merged tasks still working or waiting for
+  input stay active; search and route selection reveal completed tasks.
+- Task circles reuse `getSessionStatusDotView`, including Board attention/merged
+  overrides and working pulse. Orchestrators retain their mascot and activity
+  indicator. Preserve this thin-only choice when merging upstream sidebar
+  marker changes; no daemon, transport, preload or local execution boundary
+  changes are involved.
+- Verification: all 178 thin tests (32 files), frontend and E2E typechecks,
+  Linux thin production packaging and capability audit pass on Node 24.22.3.
+  `AO_THIN_SMOKE_PROJECT_MENU_ONLY=1 npm run thin:smoke` verifies ordered rows,
+  active/merged colors and the Completed disclosure in sandboxed Electron with
+  isolated fixture data, with no renderer errors. Matching before/after native
+  captures are session artifacts, not repository files. This is fixture
+  verification, not a live-host or macOS/Windows pass. Remote validation is
+  pending because all repository workflows were disabled at PR preparation.
