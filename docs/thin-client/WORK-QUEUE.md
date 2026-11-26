@@ -416,3 +416,34 @@ result in 22 seconds (04:03:08–04:03:30 UTC). Run
 queue item `wq-c7d699d5-8502-4e20-9d6c-4454852a89cd` then completed, freeing
 its lane. The original failed runs and conversation were retained. No desktop
 rebuild/restart or host sandbox-policy change is needed for this daemon fix.
+
+
+## Per-item automatic merge plan (2026-11-26)
+
+Add an opt-in Auto merge choice to saved work-item settings (off for existing
+and new items). Pending items may edit it; admitted settings stay frozen. An
+item without it retains Ready-to-merge completion. An item with it holds its
+lane until every tracked PR is provider-confirmed merged and owned work settles.
+
+The daemon, not an agent prompt or desktop timer, will request squash merges
+through the existing guarded PR action service only after ordinary queue readiness
+and the selected current-head automatic review. Reuse fresh SCM checks, review,
+thread/conflict/stack rules and the atomic expected-head SHA guard. Keep the
+strict checks policy. Recheck queue intent, item cancellation, ownership and
+review/work readiness immediately before the remote mutation. Stop/cancel prevents
+new merge requests; a provider mutation already accepted cannot be recalled.
+
+Store the choice in the existing settings JSON, omit false to preserve old
+create fingerprints, regenerate API types, and expose feature support so an older
+daemon cannot silently accept the option. Show Auto merge on cards and Merged
+on completed opted-in items. Unexpected merge errors hold the lane with an
+explicit Retry; changed heads/readiness wait for fresh events. Restart recovery
+uses provider facts instead of replaying a completed merge. No migration, local
+execution, agent permission change or Cloud capability is required.
+
+Validate saved/edit/retry behavior; ordinary and automatic completion milestones;
+current-head review and provider guards; Stop/cancel during fresh-state reads;
+partial/multi-PR progress, errors and restart recovery. Run affected backend and
+UI suites/contracts, private/race checks, and a sandboxed native desktop fixture.
+Build the local client and a compatible ASB bundle, preserve live state/pairings
+on deployment, and record implementation refs and evidence in the ledger.
