@@ -2096,6 +2096,32 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   the enabled Private test builds workflow supplies those runners. No daemon,
   preload, transport or local execution capabilities change.
 
+## Host settings beside host navigation (2026-11-27)
+
+- `3e5a89811c` moves Project defaults, Session defaults, Archive, Remote hosts
+  and Harnesses from the thin sidebar footer into each host heading's **⋮** menu.
+  Appearance stays in the footer. The existing project menu presentation is
+  reused; collapsed and offline hosts retain access to their settings menu.
+- Panel navigation carries the menu's host ID and waits for pending defaults
+  saves before changing hosts. Its host overrides the underlying route only
+  while the panel is open; Back to sessions preserves that route. Keep this
+  thin-only host ownership when merging upstream navigation changes. No daemon,
+  transport, preload or local execution capability changes are involved.
+- Node 24.22.3: all 195 thin tests (32 files), frontend/E2E typechecks, Linux
+  thin packaging and capability audit pass. The sandboxed two-host Electron
+  fixture checks all five menu entries, cross-host targeting, route preservation
+  and collapsed-host access, with no JavaScript exceptions. Native before/after
+  captures are registered session artifacts, not repository files.
+- Windows/macOS packaging and the private daemon bundle require remote CI.
+  The local Docker API refuses this account's socket access. Full upstream
+  suites were not rerun for this thin renderer change; their existing failures
+  are recorded above. No live-host validation is claimed.
+- Merging `1eba8a0b99` retained both appended ledger sections; the host menu
+  and the content-sized chat input implementation merged without code conflicts.
+- With no saved hosts, Appearance retains **Back to host setup**, returning to
+  the automatic pairing form. The native shell navigation test covers this both
+  on a fresh profile and after forgetting the final host.
+
 ## Content-sized chat inputs (2026-11-27)
 
 - `9d905d2135` lets the shared Lexical editor consume an inherited height cap.

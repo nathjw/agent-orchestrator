@@ -62,7 +62,7 @@ type Props = {
 	error: string;
 	onHome: () => void;
 	onSelectHost: (hostId: string) => void;
-	onPanel: (panel: ThinPanel) => void;
+	onPanel: (panel: ThinPanel, hostId?: string) => void;
 	onProject: (projectId: string, hostId: string) => void;
 	activeQueue?: string;
 	onQueue?: (projectId: string, hostId: string) => void;
@@ -341,13 +341,41 @@ export function ThinSidebar(props: Props) {
 										<ChevronRight aria-hidden="true" className={cn("size-icon-md", expanded && "rotate-90")} />
 									</button>
 									<SidebarMenuButton aria-label={item.label} isActive={hostId === item.hostId}
-										className="h-9 gap-2 rounded-lg pl-8 pr-2.5 text-sm font-semibold [&_svg]:size-icon-md"
+										className="h-9 gap-2 rounded-lg pl-8 pr-9 text-sm font-semibold [&_svg]:size-icon-md"
 										onClick={() => props.onSelectHost(item.hostId)}>
 										<Server aria-hidden="true" />
 										<span className="min-w-0 flex-1 truncate">{item.label}</span>
 										<span role="img" aria-label={status} title={status} className={cn("size-1.5 shrink-0 rounded-full",
 											item.status === "connected" ? "bg-status-ready" : item.status === "connecting" ? "animate-pulse bg-muted-foreground" : "bg-muted-foreground")} />
 									</SidebarMenuButton>
+									<div className="absolute inset-y-0 right-1 flex items-center">
+										<DropdownMenu>
+											<DropdownMenuTrigger asChild>
+												<Button size="icon-xs" variant="quiet"
+													className="sidebar-icon-action [&_svg]:size-icon-md"
+													aria-label={`Host settings for ${item.label}`}>
+													<MoreVertical aria-hidden="true" />
+												</Button>
+											</DropdownMenuTrigger>
+											<DropdownMenuContent side="right" align="start" aria-label={`Settings for ${item.label}`}>
+												<DropdownMenuItem onSelect={() => props.onPanel("defaults", item.hostId)}>
+													<Settings aria-hidden="true" />Project defaults
+												</DropdownMenuItem>
+												<DropdownMenuItem onSelect={() => props.onPanel("sessionDefaults", item.hostId)}>
+													<Settings aria-hidden="true" />Session defaults
+												</DropdownMenuItem>
+												<DropdownMenuItem onSelect={() => props.onPanel("archive", item.hostId)}>
+													<Archive aria-hidden="true" />Archive
+												</DropdownMenuItem>
+												<DropdownMenuItem onSelect={() => props.onPanel("hosts", item.hostId)}>
+													<Server aria-hidden="true" />Remote hosts
+												</DropdownMenuItem>
+												<DropdownMenuItem onSelect={() => props.onPanel("harnesses", item.hostId)}>
+													<Bot aria-hidden="true" />Harnesses
+												</DropdownMenuItem>
+											</DropdownMenuContent>
+										</DropdownMenu>
+									</div>
 								</div>
 								<div hidden={!expanded} className="ml-3 border-l border-sidebar-border pl-1">
 									{(item.status !== "connected" || props.failedHostIds.includes(item.hostId)) && (
@@ -407,35 +435,6 @@ export function ThinSidebar(props: Props) {
 				</SidebarContent>
 				<SidebarFooter className="gap-0.5 px-2 pb-3 pt-2">
 					<SidebarMenu className="gap-0.5">
-						<SidebarMenuItem><SidebarTopNavRow icon={<Archive aria-hidden="true" />} label="Archive" active={panel === "archive"} onClick={() => props.onPanel("archive")} /></SidebarMenuItem>
-						<SidebarMenuItem>
-							<SidebarTopNavRow
-								icon={<Server aria-hidden="true" />}
-								label="Remote hosts"
-								active={panel === "hosts"}
-								onClick={() => props.onPanel("hosts")}
-							/>
-						</SidebarMenuItem>
-						<SidebarMenuItem>
-							<SidebarTopNavRow
-								icon={<Bot aria-hidden="true" />}
-								label="Harnesses"
-								active={panel === "harnesses"}
-								onClick={() => props.onPanel("harnesses")}
-							/>
-						</SidebarMenuItem>
-						<SidebarMenuItem>
-							<SidebarTopNavRow
-								icon={<Settings aria-hidden="true" />}
-								label="Project defaults"
-								active={panel === "defaults"}
-								onClick={() => props.onPanel("defaults")}
-							/>
-						</SidebarMenuItem>
-						<SidebarMenuItem>
-							<SidebarTopNavRow icon={<Settings aria-hidden="true" />} label="Session defaults"
-								active={panel === "sessionDefaults"} onClick={() => props.onPanel("sessionDefaults")} />
-						</SidebarMenuItem>
 						<SidebarMenuItem>
 							<SidebarTopNavRow
 								icon={<Paintbrush aria-hidden="true" />}
