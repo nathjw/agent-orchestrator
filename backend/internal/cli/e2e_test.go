@@ -339,7 +339,8 @@ func TestE2E_SecondDaemonOnSameDataDir(t *testing.T) {
 
 func TestE2E_StaleRunFile(t *testing.T) {
 	e := newEnv(t)
-	// PID 2147483647 is never alive -> the CLI must classify this as stale.
+	// An unreachable endpoint is unhealthy. A missing PID alone is not proof
+	// of death because an agent may be in a different process namespace.
 	content := fmt.Sprintf(`{"pid":2147483647,"port":%d,"startedAt":"2020-01-01T00:00:00Z"}`, e.port)
 	if err := os.MkdirAll(filepath.Dir(e.runFile), 0o755); err != nil {
 		t.Fatal(err)
@@ -349,7 +350,8 @@ func TestE2E_StaleRunFile(t *testing.T) {
 	}
 
 	out, _ := e.run(t, "status", "--json")
-	mustContain(t, out, `"state": "stale"`)
+	mustContain(t, out, `"state": "unhealthy"`)
+	mustContain(t, out, `"error":`)
 
 	if out, code := e.run(t, "stop"); code != 0 || !strings.Contains(out, "stopped") {
 		t.Fatalf("stop stale: exit %d, out %s", code, out)
