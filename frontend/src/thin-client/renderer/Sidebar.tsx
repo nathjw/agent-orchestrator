@@ -81,6 +81,16 @@ const sectionClass =
 	"flex h-8 w-full min-w-0 items-center gap-2 rounded-md px-2.5 text-sm font-medium text-muted-foreground [&_svg]:size-icon-md [&_svg]:shrink-0";
 const standalone = (workspace: WorkspaceSummary) =>
 	workspace.id === STANDALONE_WORKSPACE_ID || workspace.kind === "standalone";
+const collapsedStorageKey = "ao.thin.sidebar.collapsed.v1";
+
+function readCollapsed(): ReadonlySet<string> {
+	try {
+		const saved: unknown = JSON.parse(localStorage.getItem(collapsedStorageKey) ?? "[]");
+		return new Set(Array.isArray(saved) ? saved.filter((key): key is string => typeof key === "string") : []);
+	} catch {
+		return new Set();
+	}
+}
 
 /** Reuse upstream presentation; every action is supplied by the remote-only shell. */
 export function ThinSidebar(props: Props) {
@@ -99,7 +109,14 @@ export function ThinSidebar(props: Props) {
 			scope.current?.querySelector<HTMLElement>('[data-slot="sidebar-container"]') ?? null,
 		],
 	});
-	const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+	const [collapsed, setCollapsed] = useState(readCollapsed);
+	useEffect(() => {
+		try {
+			localStorage.setItem(collapsedStorageKey, JSON.stringify([...collapsed]));
+		} catch {
+			// Keep navigation usable when desktop preference storage is unavailable.
+		}
+	}, [collapsed]);
 	const [searchOpen, setSearchOpen] = useState(false);
 	const [search, setSearch] = useState("");
 	const query = search.trim().toLocaleLowerCase();
@@ -122,16 +139,22 @@ export function ThinSidebar(props: Props) {
 	const activeWorkspaceKey = activeWorkspace ? JSON.stringify([activeWorkspace.hostId, activeWorkspace.id]) : undefined;
 	const activeSection = (activeProjectId && activeProjectId !== STANDALONE_WORKSPACE_ID) || (activeWorkspace && !standalone(activeWorkspace))
 		? "projects" : "sessions";
+	const navigationKey = JSON.stringify([activeHostId, activeProjectId, activeSessionId, props.activeArtifacts, props.activeQueue]);
+	const previousNavigation = useRef(navigationKey);
 	useEffect(() => {
+		// Restore saved choices on startup; only a new route reveals its ancestors.
+		if (previousNavigation.current === navigationKey) return;
+		previousNavigation.current = navigationKey;
 		if (!activeHostId) return;
 		setCollapsed((previous) => {
 			const next = new Set(previous);
 			next.delete(`host:${activeHostId}`);
 			next.delete(`${activeSection}:${activeHostId}`);
 			if (activeWorkspaceKey) next.delete(activeWorkspaceKey);
+			if (activeProjectId) next.delete(JSON.stringify([activeHostId, activeProjectId]));
 			return next;
 		});
-	}, [activeHostId, activeProjectId, activeSessionId, props.activeArtifacts, props.activeQueue, activeWorkspaceKey, activeSection]);
+	}, [navigationKey, activeHostId, activeProjectId, activeWorkspaceKey, activeSection]);
 	const renderSession = (workspace: WorkspaceSummary, session: WorkspaceSession) => (
 		<RemoteSessionRow
 			key={session.id}
@@ -344,7 +367,7 @@ export function ThinSidebar(props: Props) {
 												onClick={() => props.onNewSession(STANDALONE_WORKSPACE_ID, item.hostId)}><Plus aria-hidden="true" /></Button>
 										</div>
 										<div hidden={!sessionsOpen}>
-											<SidebarMenu>
+											<SidebarMenu className="pl-4">
 												<SidebarMenuItem><SidebarMenuSub className="mx-0 border-0 px-0"><SidebarMenuSubItem>
 													<ArtifactNavRow active={props.activeArtifacts === STANDALONE_WORKSPACE_ID && activeHostId === item.hostId}
 														onOpen={() => props.onArtifacts?.(STANDALONE_WORKSPACE_ID, item.hostId)} disabled={item.status !== "connected"} label={`Standalone artifacts on ${item.label}`} />

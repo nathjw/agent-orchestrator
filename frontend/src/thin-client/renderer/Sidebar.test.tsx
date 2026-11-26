@@ -1,12 +1,13 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
 import { SidebarProvider } from "../../renderer/components/ui/sidebar";
 import { TooltipProvider } from "../../renderer/components/ui/tooltip";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSession } from "../../renderer/types/workspace";
 import { ThinSidebar } from "./Sidebar";
 
-afterEach(cleanup);
+beforeEach(() => localStorage.clear());
+afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
 function setup(overrides: Partial<ComponentProps<typeof ThinSidebar>> = {}) {
 	const hosts = [
 		{ hostId: "a", label: "Host A", url: "https://a.test", status: "connected" as const },
@@ -241,6 +242,69 @@ it("keeps each host's Sessions and Projects disclosures independent", () => {
 	expect(screen.getByRole("button", { name: "Agent B" })).toBeVisible();
 	expect(screen.queryByRole("button", { name: "Standalone artifacts on Host B" })).toBeNull();
 	expect(screen.getByRole("button", { name: "Standalone artifacts on Host A" })).toBeVisible();
+});
+
+it("nests standalone artifacts with general sessions under the Sessions disclosure", () => {
+	const props = setup({ onArtifacts: vi.fn() });
+	props.rerender({ workspaces: [...props.workspaces, ...generalWorkspaces] });
+	const sessions = within(screen.getByRole("region", { name: "Sessions on Host B" }));
+	const artifacts = sessions.getByRole("button", { name: "Standalone artifacts on Host B" });
+	expect(sessions.getByRole("button", { name: "General B" }).closest('[data-sidebar="menu"]')).toBe(artifacts.closest('[data-sidebar="menu"]'));
+	fireEvent.click(artifacts);
+	expect(props.onArtifacts).toHaveBeenCalledWith(STANDALONE_WORKSPACE_ID, "b");
+	fireEvent.click(sessions.getByRole("button", { name: "Sessions" }));
+	expect(artifacts).not.toBeVisible();
+	expect(sessions.queryByRole("button", { name: "General B" })).toBeNull();
+	expect(screen.getByRole("button", { name: "Artifacts in Project B on Host B" })).toBeVisible();
+	fireEvent.click(sessions.getByRole("button", { name: "Sessions" }));
+	expect(artifacts).toBeVisible();
+});
+
+it("restores collapsed hosts and nested menus after remounting on the same route", () => {
+	setup();
+	fireEvent.click(within(screen.getByRole("region", { name: "Sessions on Host A" })).getByRole("button", { name: "Sessions" }));
+	fireEvent.click(within(screen.getByRole("region", { name: "Projects on Host A" })).getByRole("button", { name: "Projects" }));
+	fireEvent.click(screen.getByRole("button", { name: "Toggle Project B on Host B" }));
+	fireEvent.click(screen.getByRole("button", { name: "Toggle Host B" }));
+	cleanup();
+	setup();
+	expect(screen.getByRole("button", { name: "Toggle Host B" })).toHaveAttribute("aria-expanded", "false");
+	expect(screen.queryByRole("button", { name: "Standalone artifacts on Host A" })).toBeNull();
+	expect(screen.queryByRole("button", { name: "Project A" })).toBeNull();
+	fireEvent.click(screen.getByRole("button", { name: "Toggle Host B" }));
+	expect(screen.getByRole("button", { name: "Project B" })).toBeVisible();
+	expect(screen.queryByRole("button", { name: "Agent B" })).toBeNull();
+	fireEvent.click(screen.getByRole("button", { name: "Toggle Project B on Host B" }));
+	cleanup();
+	setup();
+	expect(screen.getByRole("button", { name: "Agent B" })).toBeVisible();
+});
+
+it("preserves saved collapse when the initial route's workspace loads later", () => {
+	const props = setup();
+	fireEvent.click(screen.getByRole("button", { name: "Toggle Host B" }));
+	const workspaces = props.workspaces;
+	cleanup();
+	const loading = setup({ workspaces: [] });
+	loading.rerender({ workspaces });
+	expect(screen.getByRole("button", { name: "Toggle Host B" })).toHaveAttribute("aria-expanded", "false");
+	expect(screen.queryByRole("button", { name: "Agent B" })).toBeNull();
+});
+
+it.each(["not JSON", "{}", "null", '[false,42]'])("ignores invalid saved collapse preferences: %s", (saved) => {
+	localStorage.setItem("ao.thin.sidebar.collapsed.v1", saved);
+	setup();
+	expect(screen.getByRole("button", { name: "Agent B" })).toBeVisible();
+});
+
+it("keeps collapse usable when preference storage is unavailable", () => {
+	vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("Storage unavailable"); });
+	vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("Storage unavailable"); });
+	setup();
+	fireEvent.click(screen.getByRole("button", { name: "Toggle Host B" }));
+	expect(screen.queryByRole("button", { name: "Project B" })).toBeNull();
+	fireEvent.click(screen.getByRole("button", { name: "Toggle Host B" }));
+	expect(screen.getByRole("button", { name: "Project B" })).toBeVisible();
 });
 
 it("temporarily reveals search matches in collapsed hosts and restores their expansion choices", () => {
