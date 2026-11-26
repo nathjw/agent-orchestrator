@@ -2051,6 +2051,37 @@ function ChatWorkspaceContent({
 			: EMPTY_CHAT_PLACEHOLDERS[Math.floor(Math.random() * EMPTY_CHAT_PLACEHOLDERS.length)],
 	);
 	const composerDockRef = useRef<HTMLDivElement>(null);
+	useLayoutEffect(() => {
+		if (import.meta.env.VITE_AO_THIN_CLIENT !== "1" || !conversationEmpty) return;
+		const dock = composerDockRef.current;
+		const placement = dock?.parentElement;
+		if (!dock || !placement) return;
+
+		// Grow into the welcome screen's spare space, keeping the heading, tray,
+		// attachments and settings visible. Their sizes can change independently
+		// of the window (for example when controls wrap or suggestions disappear).
+		const resize = () => {
+			const editor = dock.querySelector<HTMLElement>("[data-composer-editor]");
+			if (!editor || !placement.clientHeight) return;
+			const padding = getComputedStyle(placement);
+			const available = placement.clientHeight - parseFloat(padding.paddingTop) - parseFloat(padding.paddingBottom);
+			const chrome = dock.offsetHeight - editor.offsetHeight;
+			const field = editor.querySelector<HTMLElement>("[contenteditable]");
+			const minimum = field ? parseFloat(getComputedStyle(field).minHeight) || 0 : 0;
+			const height = `${Math.max(minimum, Math.floor(available - chrome - 12))}px`;
+			if (dock.style.getPropertyValue("--ao-composer-max-height") !== height) {
+				dock.style.setProperty("--ao-composer-max-height", height);
+			}
+		};
+		resize();
+		const observer = new ResizeObserver(resize);
+		observer.observe(placement);
+		observer.observe(dock);
+		return () => {
+			observer.disconnect();
+			dock.style.removeProperty("--ao-composer-max-height");
+		};
+	}, [conversationEmpty, uiSessionId, hideComposer]);
 	// The composer itself, not the dock: the dock also holds the welcome heading, which
 	// disappears on the first send, and sliding from the dock's top would make the
 	// composer jump up by the heading's height before it moved.
@@ -2144,6 +2175,7 @@ function ChatWorkspaceContent({
 			style={
 				{
 					"--chat-font-size": `${CHAT_FONT_SIZE_DEFAULT}px`,
+					...(import.meta.env.VITE_AO_THIN_CLIENT === "1" ? { "--ao-composer-max-height": "20rem" } : {}),
 				} as CSSProperties
 			}
 		>

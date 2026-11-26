@@ -332,6 +332,11 @@ the same width for Chat and Terminal, centred within the main content area;
 there is no creation-dialog overlay covering the sidebar. Chat itself
 has no width control.
 
+The start-page input grows with its text into the remaining vertical space,
+keeping its heading, settings and launch controls visible. Active-chat inputs
+grow to 20rem (320px at the default scale), twice the previous 10rem limit,
+then scroll internally. Clearing a draft returns the input to its compact height.
+
 The thin client displays project orchestrators as **Orchestrator** while retaining
 their IDs and stored names. Context usage shows actual abbreviated values such as
 **156k of 1M** beside the meter. Exact values and percentage remain in the tooltip;

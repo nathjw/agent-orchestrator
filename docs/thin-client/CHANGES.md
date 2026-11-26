@@ -2055,3 +2055,29 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   Windows/macOS packaging and the remote daemon bundle remain remote CI checks;
   the enabled Private test builds workflow supplies those runners. No daemon,
   preload, transport or local execution capabilities change.
+
+## Content-sized chat inputs (2026-11-27)
+
+- `9d905d2135` lets the shared Lexical editor consume an inherited height cap.
+  Thin `ChatWorkspace` sets an active-chat limit of 20rem, twice the previous
+  10rem cap. On the empty start screen it measures the remaining panel height
+  after the heading, settings, attachments and launch tray, updating the limit
+  on panel/control resize. Short and cleared drafts retain their compact size;
+  excess text scrolls inside the editor.
+- Keep the thin-only workspace sizing and shared editor's 10rem fallback when
+  merging upstream composer changes. The height observer disconnects and clears
+  the start-page override on navigation or the first send. No daemon, transport,
+  preload, local execution or persisted-setting changes are introduced.
+- Verification on Node 24.22.3: all 186 thin tests and all 620 tests in the five
+  shared ChatComposer/ChatWorkspace/NewChatPage suites, frontend/E2E typechecks,
+  Linux thin production packaging and capability audit pass. The sandboxed
+  Electron fixture checks soft wrapping, long multiline input, content growth,
+  scrolling, clear, window resize and saved-draft restoration with no renderer
+  errors. At 1440x1000 the start input reaches 683px and active chat caps at 320px.
+  Matching base/changed screenshots are registered session artifacts. Remote CI
+  is pending; macOS/Windows native jobs and the private daemon Docker bundle
+  remain remote validation gaps (local Docker socket access was denied).
+- Rebase onto the sidebar/artifact changes retained both appended ledger
+  sections; composer implementation and shared-source boundaries are unchanged.
+  Post-rebase suites, typechecks, package/audit and the native fixture pass
+  against `4316c4b298`; matching screenshots were refreshed from that base.

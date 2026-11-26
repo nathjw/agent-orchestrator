@@ -450,12 +450,12 @@ describe("send keys", () => {
 		expect(document.activeElement).not.toBe(field);
 	});
 
-	it("applies the natural-growth and seven-line scroll-cap styles", () => {
+	it("applies natural growth with an overridable scroll cap", () => {
 		const { field } = renderComposer();
 		expect(field).toHaveClass(
 			"chat-composer-scrollbar",
 			"min-h-[4.5rem]",
-			"max-h-40",
+			"max-h-[var(--ao-composer-max-height,10rem)]",
 			"overflow-y-auto",
 		);
 	});
