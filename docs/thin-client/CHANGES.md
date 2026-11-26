@@ -2192,6 +2192,13 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   creation controls, host-scoped transport, durable task-agent guards and borrowed
   workspace rules. Each host needs the new private daemon/migration. No desktop
   process, filesystem, IPC, Cloud or authentication capability changes.
+- Merged private main `d66171fda6`, retaining host-scoped settings and automatic
+  review card indicators; the append-only ledger keeps both concurrent entries.
+- Node 24.22.3 verification: all 217 thin tests after the main merge, 589 shared
+  composer/session tests, both typechecks, Linux packaging/capability audit and
+  the fresh sandboxed Electron standalone-tab/artifact flow pass. Private daemon
+  build, Go vet, sqlc drift and Linux CLI E2E pass. The registered session report
+  retains exact broad-suite baseline failures, timeout retries and platform gaps.
 
 ## Work queue card automatic review indicator (2026-11-27)
 
