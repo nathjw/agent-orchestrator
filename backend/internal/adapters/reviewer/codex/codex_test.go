@@ -178,3 +178,57 @@ func TestReviewRestoreCommandUsesNativeSessionIDAndReadOnlySandbox(t *testing.T)
 		t.Fatalf("restore permissions = %q, want auto", agent.gotRestore.Permissions)
 	}
 }
+
+func TestReviewerExplicitApprovalsApplyToFreshAndRestoredTerminals(t *testing.T) {
+	for _, tc := range []struct {
+		mode     ports.PermissionMode
+		want     ports.PermissionMode
+		readOnly bool
+	}{
+		{"", ports.PermissionModeAuto, true},
+		{ports.PermissionModeDefault, ports.PermissionModeAuto, true},
+		{ports.PermissionModeAuto, ports.PermissionModeAuto, false},
+		{ports.PermissionModeAcceptEdits, ports.PermissionModeAcceptEdits, false},
+		{ports.PermissionModeBypassPermissions, ports.PermissionModeBypassPermissions, false},
+	} {
+		t.Run(string(tc.mode), func(t *testing.T) {
+			agent := &captureAgent{}
+			r := &Reviewer{agent: agent}
+			inv := ports.ReviewInvocation{ReviewerID: "review-w1", AgentSessionID: "native-1", DataDir: "/ao/private", Prompt: "review", Config: ports.AgentConfig{Permissions: tc.mode}}
+			fresh, err := r.ReviewCommand(context.Background(), inv)
+			if err != nil {
+				t.Fatal(err)
+			}
+			restored, ok, err := r.ReviewRestoreCommand(context.Background(), inv)
+			if err != nil || !ok {
+				t.Fatalf("restore ok=%v err=%v", ok, err)
+			}
+			if agent.got.Permissions != tc.want || agent.gotRestore.Permissions != tc.want {
+				t.Fatalf("fresh/restored approvals=%q/%q, want %q", agent.got.Permissions, agent.gotRestore.Permissions, tc.want)
+			}
+			for _, argv := range [][]string{fresh.Argv, restored.Argv} {
+				if slices.Contains(argv, "read-only") != tc.readOnly {
+					t.Fatalf("readonly=%v argv=%q", tc.readOnly, argv)
+				}
+				if !slices.Contains(argv, `shell_environment_policy.set.AO_DATA_DIR="/ao/private"`) {
+					t.Fatalf("lost daemon routing: %q", argv)
+				}
+			}
+		})
+	}
+}
+
+func TestBypassReviewerDoesNotOverrideNativeBypassFlag(t *testing.T) {
+	binDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(binDir, "codex"), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+	got, err := New().ReviewCommand(context.Background(), ports.ReviewInvocation{Config: ports.AgentConfig{Permissions: ports.PermissionModeBypassPermissions}, Prompt: "review"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(got.Argv, "--dangerously-bypass-approvals-and-sandbox") || slices.Contains(got.Argv, "read-only") {
+		t.Fatalf("bypass reviewer argv=%q", got.Argv)
+	}
+}

@@ -918,7 +918,7 @@ func TestReviewerChatUsesItsOwnProviderHost(t *testing.T) {
 	}
 }
 
-func TestOpenCodeReviewerApprovalSettingControlsReadOnlyLaunch(t *testing.T) {
+func TestReviewerApprovalSettingControlsReadOnlyLaunch(t *testing.T) {
 	for _, tc := range []struct {
 		harness  domain.AgentHarness
 		mode     ports.PermissionMode
@@ -929,7 +929,12 @@ func TestOpenCodeReviewerApprovalSettingControlsReadOnlyLaunch(t *testing.T) {
 		{domain.HarnessOpenCodeV2, ports.PermissionModeAuto, false},
 		{domain.HarnessOpenCodeV2, ports.PermissionModeAcceptEdits, false},
 		{domain.HarnessOpenCodeV2, ports.PermissionModeBypassPermissions, false},
-		{domain.HarnessCodex, ports.PermissionModeBypassPermissions, true},
+		{domain.HarnessCodex, "", true},
+		{domain.HarnessCodex, ports.PermissionModeDefault, true},
+		{domain.HarnessCodex, ports.PermissionModeAuto, false},
+		{domain.HarnessCodex, ports.PermissionModeAcceptEdits, false},
+		{domain.HarnessCodex, ports.PermissionModeBypassPermissions, false},
+		{domain.HarnessClaudeCode, ports.PermissionModeBypassPermissions, true},
 	} {
 		t.Run(string(tc.harness)+"/"+string(tc.mode), func(t *testing.T) {
 			st := openStore(t)
@@ -7524,5 +7529,53 @@ func TestStartRejectsProviderPermissionBeforeDriverLaunch(t *testing.T) {
 	}
 	if launched {
 		t.Fatal("unsupported permission reached provider launch")
+	}
+}
+
+func TestCodexReviewerRestoreAppliesConfiguredApprovalsInsteadOfLegacyAuto(t *testing.T) {
+	for _, tc := range []struct {
+		saved, configured ports.PermissionMode
+		readOnly          bool
+	}{
+		{ports.PermissionModeAuto, ports.PermissionModeBypassPermissions, false},
+		{ports.PermissionModeBypassPermissions, ports.PermissionModeDefault, true},
+		{ports.PermissionModeBypassPermissions, ports.PermissionModeAuto, false},
+	} {
+		t.Run(string(tc.saved)+"/"+string(tc.configured), func(t *testing.T) {
+			ctx := context.Background()
+			st := openStore(t)
+			now := time.Now().UTC()
+			if err := st.UpsertReview(ctx, domain.Review{ID: "codex-restore", SessionID: testSession, ProjectID: testProject, Harness: domain.ReviewerCodex, CreatedAt: now, UpdatedAt: now}); err != nil {
+				t.Fatal(err)
+			}
+			conversation, err := st.CreateReviewConversation(ctx, "codex-restore-conversation", "codex-restore", testProject, testSession, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			settings := domain.ConversationSettings{ApprovalMode: tc.saved, Model: "saved-model", ReasoningEffort: "high"}
+			if err := st.SetConversationSettings(ctx, conversation.ID, settings, now); err != nil {
+				t.Fatal(err)
+			}
+			var resumed ports.ChatResumeConfig
+			provider := newFakeConversation()
+			provider.providerConversationID = "codex-native"
+			svc := chatsvc.New(chatsvc.Options{Store: st, Sessions: st, Drivers: fakeRegistry{driver: fakeDriver{conv: provider, resumeCfg: &resumed}}, Log: slog.New(slog.DiscardHandler), NewID: func() string { return "codex-restore-conversation" }})
+			owner := domain.ReviewConversationOwner("codex-restore")
+			t.Cleanup(func() { _ = svc.StopForOwner(context.Background(), owner) })
+			if _, err := svc.Start(ctx, chatsvc.StartConfig{Owner: owner, SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex, WorkspacePath: t.TempDir(), ProviderConversationID: "codex-native", Permissions: tc.configured}); err != nil {
+				t.Fatal(err)
+			}
+			if resumed.ReadOnly != tc.readOnly || resumed.Permissions != tc.configured || resumed.Model != "saved-model" || resumed.Effort != "high" {
+				t.Fatalf("resume settings=%+v", resumed)
+			}
+			saved, err := st.ConversationForReview(ctx, "codex-restore")
+			if err != nil {
+				t.Fatal(err)
+			}
+			settings.ApprovalMode = tc.configured
+			if saved.Settings != settings {
+				t.Fatalf("durable settings=%+v, want %+v", saved.Settings, settings)
+			}
+		})
 	}
 }

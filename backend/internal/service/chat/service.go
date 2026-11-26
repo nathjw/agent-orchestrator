@@ -827,11 +827,21 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if cfg.ProviderConversationID != "" {
 		cfg.Effort = conversation.Settings.ReasoningEffort
 	}
-	if cfg.ProviderConversationID != "" && conversation.Settings.ApprovalMode != "" {
+	// Reviewer approvals are fixed by their launch configuration, not editable in
+	// Chat. An explicit launch must also repair older conversations that recorded
+	// a hard-coded Auto policy instead of the configured reviewer permissions.
+	fixedReviewerPermissions := owner.Kind == domain.ConversationOwnerReview && cfg.Permissions != ""
+	if cfg.ProviderConversationID != "" && conversation.Settings.ApprovalMode != "" && !fixedReviewerPermissions {
 		cfg.Permissions = conversation.Settings.ApprovalMode
 	}
+	if fixedReviewerPermissions && conversation.Settings.ApprovalMode != cfg.Permissions {
+		conversation.Settings.ApprovalMode = cfg.Permissions
+		if err := s.store.SetConversationSettings(ctx, conversation.ID, conversation.Settings, s.now()); err != nil {
+			return nil, fmt.Errorf("record reviewer approval settings: %w", err)
+		}
+	}
 	if owner.Kind == domain.ConversationOwnerReview {
-		cfg.ReadOnly = cfg.Harness != domain.HarnessOpenCodeV2 || ports.NormalizePermissionMode(cfg.Permissions) == ports.PermissionModeDefault
+		cfg.ReadOnly = (cfg.Harness != domain.HarnessOpenCodeV2 && cfg.Harness != domain.HarnessCodex) || ports.NormalizePermissionMode(cfg.Permissions) == ports.PermissionModeDefault
 	}
 	if cfg.ProviderConversationID == "" {
 		if err := chatAdmissionError(driver, cfg.Harness, caps, cfg.Permissions); err != nil {

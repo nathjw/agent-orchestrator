@@ -44,9 +44,8 @@ var _ ports.ReviewerChatProfile = (*Reviewer)(nil)
 // ReviewChatHarness selects Codex's typed app-server driver for review runs.
 func (r *Reviewer) ReviewChatHarness() domain.AgentHarness { return domain.HarnessCodex }
 
-// ReviewCommand launches the reviewer with an enforced read-only filesystem
-// sandbox. Auto approval lets the headless session request the narrowly needed
-// network access for posting the review and reporting its result.
+// ReviewCommand keeps the default reviewer read-only, or uses an explicitly
+// configured approval posture. Bypass is never inferred from a sandbox failure.
 func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation) (ports.ReviewCommandSpec, error) {
 	argv, err := r.agent.GetLaunchCommand(ctx, ports.LaunchConfig{
 		Config:           inv.Config,
@@ -55,12 +54,12 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 		Prompt:           inv.Prompt,
 		SystemPrompt:     inv.SystemPrompt,
 		SystemPromptFile: inv.SystemPromptFile,
-		Permissions:      ports.PermissionModeAuto,
+		Permissions:      launchPermissions(inv.Config.Permissions),
 	})
 	if err != nil {
 		return ports.ReviewCommandSpec{}, err
 	}
-	extra, err := codexReadOnlyArgs(inv)
+	extra, err := codexReviewerArgs(inv)
 	if err != nil {
 		return ports.ReviewCommandSpec{}, err
 	}
@@ -70,11 +69,11 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 // ReviewRestoreCommand resumes the reviewer Codex conversation captured from
 // Codex hooks when AO recreates the reviewer pane after worker restore.
 func (r *Reviewer) ReviewRestoreCommand(ctx context.Context, inv ports.ReviewInvocation) (ports.ReviewCommandSpec, bool, error) {
-	cmd, ok, err := agentrestore.Command(ctx, r.agent, inv, agentrestore.Options{Permissions: ports.PermissionModeAuto})
+	cmd, ok, err := agentrestore.Command(ctx, r.agent, inv, agentrestore.Options{Permissions: launchPermissions(inv.Config.Permissions)})
 	if err != nil || !ok {
 		return cmd, ok, err
 	}
-	extra, err := codexReadOnlyArgs(inv)
+	extra, err := codexReviewerArgs(inv)
 	if err != nil {
 		return ports.ReviewCommandSpec{}, false, err
 	}
@@ -119,8 +118,11 @@ func insertBeforeLastArg(argv []string, extra ...string) []string {
 	return append(out, argv[len(argv)-1])
 }
 
-func codexReadOnlyArgs(inv ports.ReviewInvocation) ([]string, error) {
-	extra := []string{"--sandbox", "read-only"}
+func codexReviewerArgs(inv ports.ReviewInvocation) ([]string, error) {
+	var extra []string
+	if ports.NormalizePermissionMode(inv.Config.Permissions) == ports.PermissionModeDefault {
+		extra = append(extra, "--sandbox", "read-only")
+	}
 	// Shell commands inherit only Codex's core environment by default. Preserve
 	// the AO location overrides the reviewer needs to submit to this daemon.
 	values := map[string]string{
@@ -149,4 +151,13 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// The worker's default is full access; the reviewer's default must retain its
+// existing restricted launch. Explicit modes use the worker's native mapping.
+func launchPermissions(mode ports.PermissionMode) ports.PermissionMode {
+	if mode = ports.NormalizePermissionMode(mode); mode == ports.PermissionModeDefault {
+		return ports.PermissionModeAuto
+	}
+	return mode
 }
