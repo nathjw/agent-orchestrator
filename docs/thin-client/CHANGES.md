@@ -2021,3 +2021,25 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   footer navigation, with no renderer errors. Before/after captures are session
   artifacts. Native macOS/Windows and remote CI remain unverified; all repository
   workflows are manually disabled and were left unchanged.
+
+## Nested session artifacts and saved sidebar collapse (2026-11-27)
+
+- `16e1a42044` indents standalone Artifacts and general sessions beneath Sessions.
+  The existing Sessions disclosure hides both. Host and nested menu collapse
+  choices persist in the isolated desktop profile under verified host IDs;
+  startup and delayed workspace loading preserve them. Route changes still
+  reveal the destination, and search expansion remains temporary. Preserve these
+  thin-only navigation choices when merging upstream sidebar changes.
+- Node 24.22.3 verification: all 186 thin tests (32 files), frontend/E2E typechecks,
+  Linux thin production packaging and capability audit pass. The sandboxed
+  two-host Electron fixture checks indentation, Sessions collapse, saved collapse
+  after reload and a full quit/relaunch, with no JavaScript exceptions. Restart
+  logged one transient refused proxy request before reconnecting. Matching native
+  before/after captures are session artifacts, not repository files.
+- The broader upstream CI-related suite has 744 passing, 53 failing and 3 skipped
+  tests. All 53 failures reproduce on the clean base: missing native SQLite
+  bindings in browser-profile imports, browser-runtime token race assertions and
+  existing renderer translation coverage. No full upstream pass is claimed.
+  Windows/macOS packaging and the remote daemon bundle remain remote CI checks;
+  the enabled Private test builds workflow supplies those runners. No daemon,
+  preload, transport or local execution capabilities change.

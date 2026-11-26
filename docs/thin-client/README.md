@@ -279,6 +279,12 @@ The native mode label alone does not distinguish that policy from ordinary Auto.
 The **+ beside Sessions** starts a general session on that host, including when
 its Sessions list is empty. It does not inherit the selected project.
 
+The Sessions **Artifacts** row is indented with its general sessions and hides
+when Sessions is collapsed. Host, Sessions, Projects and project collapse choices
+are saved in this desktop profile across reloads and app restarts. Search reveals
+matches temporarily; navigating to a different session or project opens its
+ancestors. Reloading the current route preserves saved collapse choices.
+
 The **Starter prompts** section on Session defaults edits the suggestions under
 “What do you want to work on?” across hosts in this desktop. Each row has a
 short label and the text it puts into the composer. Edits save immediately;

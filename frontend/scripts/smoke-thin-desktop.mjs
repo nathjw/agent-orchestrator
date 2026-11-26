@@ -629,7 +629,7 @@ async function runSmoke() {
 try {
 	const env = { ...process.env, AO_DATA_DIR: state, ELECTRON_ENABLE_LOGGING: "1" };
 	delete env.CHROME_DEVEL_SANDBOX;
-	app = await _electron.launch({
+	const launchApp = () => _electron.launch({
 		executablePath,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
@@ -641,7 +641,8 @@ try {
 		env,
 		timeout: 30000,
 	});
-	const page = await app.firstWindow();
+	app = await launchApp();
+	let page = await app.firstWindow();
 	const sandbox = await app.evaluate(({ BrowserWindow }) => {
 		const contents = BrowserWindow.getAllWindows()[0].webContents;
 		// The fixture can be covered while the owner uses their desktop. Keep
@@ -666,15 +667,18 @@ try {
 		assert.ok(pids?.length > 1, "The renderer must have its own PID namespace");
 	}
 	const errors = [];
-	page.on("pageerror", (e) => errors.push(e.message));
-	page.on("console", (m) => {
-		if (
-			m.type() === "error" &&
-			!m.text().includes("ERR_BLOCKED_BY_CLIENT") &&
-			!m.text().includes("ERR_INCOMPLETE_CHUNKED_ENCODING")
-		)
-			console.log("renderer-error:", m.text().slice(0, 400));
-	});
+	const watchErrors = (page) => {
+		page.on("pageerror", (e) => errors.push(e.message));
+		page.on("console", (m) => {
+			if (
+				m.type() === "error" &&
+				!m.text().includes("ERR_BLOCKED_BY_CLIENT") &&
+				!m.text().includes("ERR_INCOMPLETE_CHUNKED_ENCODING")
+			)
+				console.log("renderer-error:", m.text().slice(0, 400));
+		});
+	};
+	watchErrors(page);
 	await expect(page.getByRole("heading", { name: "Remote hosts", exact: true })).toBeVisible({ timeout: 30000 });
 	await expect(page).toHaveTitle("Orchestrator");
 	assert.equal(await app.evaluate(({ app }) => app.getName()), "Orchestrator.inc");
@@ -760,6 +764,20 @@ try {
 		await expect(second.getByRole("button", { name: "Second general session", exact: true })).toBeVisible();
 		await first.getByRole("button", { name: "Smoke project", exact: true }).click();
 		await page.screenshot({ path: join(evidence, "host-tree-expanded.png") });
+		const sessions = first.getByRole("region", { name: "Sessions on ASB smoke", exact: true });
+		const artifacts = sessions.getByRole("button", { name: "Standalone artifacts on ASB smoke", exact: true });
+		const sessionToggle = sessions.getByRole("button", { name: "Sessions", exact: true });
+		assert.ok((await artifacts.boundingBox()).x > (await sessionToggle.boundingBox()).x + 10, "Artifacts must be indented under Sessions");
+		await sessionToggle.click();
+		await expect(artifacts).toHaveCount(0);
+		await expect(first.getByRole("button", { name: "Scratch artifact session", exact: true })).toHaveCount(0);
+		await expect(second.getByRole("button", { name: "Standalone artifacts on Second host", exact: true })).toBeVisible();
+		await page.screenshot({ path: join(evidence, "host-tree-sessions-collapsed.png") });
+		await page.reload();
+		await expect(sessionToggle).toHaveAttribute("aria-expanded", "false");
+		await expect(artifacts).toHaveCount(0);
+		await sessionToggle.click();
+		await expect(artifacts).toBeVisible();
 		await first.getByRole("button", { name: "Toggle Smoke project on ASB smoke", exact: true }).click();
 		await first.getByRole("button", { name: "Toggle ASB smoke", exact: true }).click();
 		await expect(first.getByRole("button", { name: "Smoke project", exact: true })).toHaveCount(0);
@@ -768,6 +786,10 @@ try {
 		await expect(second.getByRole("button", { name: "Second general session", exact: true })).toBeVisible();
 		await expect(page).toHaveURL(/host\/smoke-asb\/project\/smoke-project/);
 		await page.screenshot({ path: join(evidence, "host-tree-collapsed.png") });
+		await page.reload();
+		await expect(first.getByRole("button", { name: "Toggle ASB smoke", exact: true })).toHaveAttribute("aria-expanded", "false");
+		await expect(first.getByRole("button", { name: "Smoke project", exact: true })).toHaveCount(0);
+		await expect(second.getByRole("button", { name: "Second project", exact: true })).toBeVisible();
 		await first.getByRole("button", { name: "Toggle ASB smoke", exact: true }).click();
 		await expect(first.getByRole("button", { name: "Smoke agent", exact: true })).toHaveCount(0);
 		await nav.getByRole("button", { name: "Search", exact: true }).click();
@@ -786,6 +808,18 @@ try {
 		await page.getByRole("dialog", { name: "New project on Second host", exact: true }).press("Escape");
 		await second.getByRole("button", { name: "Second general session", exact: true }).click();
 		await expect(page).toHaveURL(/host\/smoke-second\/session\/smoke-standalone/);
+		await second.getByRole("button", { name: "Toggle Second host", exact: true }).click();
+		await app.close();
+		app = await launchApp();
+		page = await app.firstWindow();
+		watchErrors(page);
+		const restartedNav = page.getByRole("complementary", { name: "Navigation", exact: true });
+		for (const name of ["ASB smoke", "Second host"]) {
+			await expect(restartedNav.getByRole("button", { name: `Toggle ${name}`, exact: true })).toHaveAttribute("aria-expanded", "false");
+		}
+		await page.screenshot({ path: join(evidence, "host-tree-restarted.png") });
+		await restartedNav.getByRole("button", { name: "Toggle Second host", exact: true }).click();
+		await expect(restartedNav.getByRole("button", { name: "Second general session", exact: true })).toBeVisible();
 		assert.deepEqual(errors, []);
 		console.log(JSON.stringify({ scope: "host navigation tree", ok: true, osSandbox: sandbox.enabled, evidence, dataDir: state, hostUrls: [server.address().port, secondServer.address().port].map((port) => `http://127.0.0.1:${port}`), errors }));
 		return;
