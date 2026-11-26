@@ -2121,3 +2121,29 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   sections; composer implementation and shared-source boundaries are unchanged.
   Post-rebase suites, typechecks, package/audit and the native fixture pass
   against `4316c4b298`; matching screenshots were refreshed from that base.
+
+## Host-scoped agent favourites (2026-11-27)
+
+- `8b034af819` keys model favourites and their saved settings by the picker's
+  owning host ID. The favourites list and model-row stars use the same scoped
+  store across new sessions, active chats and harness switching. Switching hosts
+  updates mounted readers immediately; starring/removing the same model on one
+  host leaves the other host's settings intact.
+- The legacy unscoped list remains preserved for the full local desktop, but
+  is not assigned to any remote host because its owner cannot be recovered.
+  Remote lists start empty. Keep host propagation through both picker levels
+  and separate host storage when reconciling upstream picker changes.
+- These remain nonsecret renderer preferences in the isolated desktop profile.
+  No daemon, transport, preload, filesystem or execution authority changes.
+- Node 24.22.3 verification: all 197 thin tests, 42 focused picker/store tests,
+  frontend/E2E typechecks, Linux thin packaging/capability audit and all 9 daemon
+  bundle script tests pass. A sandboxed two-host Electron fixture reproduces
+  the leak on the base and verifies separate favourites, active-chat reads,
+  renderer reload, full restart and independent removal after the fix, with no
+  JavaScript exceptions. Matching screenshots are session artifacts.
+- The explicit broader frontend run has 1,337 passing, 53 failing and 3 skipped
+  tests; all 53 failure signatures reproduce on the unchanged base in browser
+  profile SQLite bindings, browser-runtime token races and renderer translation
+  coverage. The initial CI-related graph-discovery command exited with signal
+  143 before results. macOS/Windows packaging and the remote daemon Docker bundle
+  remain remote CI checks; local Docker socket access was denied.
