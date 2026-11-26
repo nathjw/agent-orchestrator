@@ -5,7 +5,6 @@ import {
 	Bot,
 	Archive,
 	Columns2,
-	ChevronDown,
 	ChevronRight,
 	MoreVertical,
 	Paintbrush,
@@ -18,7 +17,6 @@ import {
 import { AOMascot } from "../../renderer/components/AOMascot";
 import { NavRowHighlight, NAV_ROW_HIGHLIGHT_HOST_CLASS } from "../../renderer/components/NavRowHighlight";
 import { ProjectIcon } from "../../renderer/components/ProjectIcon";
-import { RemoteHostsSection } from "../../renderer/components/RemoteHostsSection";
 import { ResizeHandle } from "../../renderer/components/ResizeHandle";
 import { SidebarTopNavRow } from "../../renderer/components/SidebarNavigation";
 import { SessionStatusDot } from "../../renderer/components/SidebarSessionStatus";
@@ -76,7 +74,7 @@ type Props = {
 	onArchiveProject: (projectId: string, hostId: string) => void;
 	onSessionArchive: (projectId: string, hostId: string) => void;
 	onRetry: () => void;
-	createProjectAction: ReactNode;
+	createProjectAction: (host: RemoteHost) => ReactNode;
 };
 
 const sectionClass =
@@ -101,8 +99,6 @@ export function ThinSidebar(props: Props) {
 			scope.current?.querySelector<HTMLElement>('[data-slot="sidebar-container"]') ?? null,
 		],
 	});
-	const [projectsOpen, setProjectsOpen] = useState(true);
-	const [sessionsOpen, setSessionsOpen] = useState(true);
 	const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
 	const [searchOpen, setSearchOpen] = useState(false);
 	const [search, setSearch] = useState("");
@@ -118,21 +114,24 @@ export function ThinSidebar(props: Props) {
 		const sessions = workspace.sessions.filter((session) => session.title.toLocaleLowerCase().includes(query));
 		return sessions.length ? [{ ...workspace, sessions }] : [];
 	});
-	const projects = filtered.filter((workspace) => !standalone(workspace));
-	const scratchpads = filtered.filter(standalone);
+	const activeWorkspace = workspaces.find(
+		(item) =>
+			item.hostId === activeHostId &&
+			(item.id === activeProjectId || item.sessions.some((session) => session.id === activeSessionId)),
+	);
+	const activeWorkspaceKey = activeWorkspace ? JSON.stringify([activeWorkspace.hostId, activeWorkspace.id]) : undefined;
+	const activeSection = (activeProjectId && activeProjectId !== STANDALONE_WORKSPACE_ID) || (activeWorkspace && !standalone(activeWorkspace))
+		? "projects" : "sessions";
 	useEffect(() => {
-		const workspace = workspaces.find(
-			(item) =>
-				item.hostId === activeHostId &&
-				(item.id === activeProjectId || item.sessions.some((session) => session.id === activeSessionId)),
-		);
-		if (!workspace) return;
+		if (!activeHostId) return;
 		setCollapsed((previous) => {
 			const next = new Set(previous);
-			next.delete(`${workspace.hostId}:${workspace.id}`);
+			next.delete(`host:${activeHostId}`);
+			next.delete(`${activeSection}:${activeHostId}`);
+			if (activeWorkspaceKey) next.delete(activeWorkspaceKey);
 			return next;
 		});
-	}, [activeHostId, activeProjectId, activeSessionId]);
+	}, [activeHostId, activeProjectId, activeSessionId, props.activeArtifacts, props.activeQueue, activeWorkspaceKey, activeSection]);
 	const renderSession = (workspace: WorkspaceSummary, session: WorkspaceSession) => (
 		<RemoteSessionRow
 			key={session.id}
@@ -141,6 +140,103 @@ export function ThinSidebar(props: Props) {
 			onOpen={() => props.onSession(workspace.id, session.id, workspace.hostId!)}
 		/>
 	);
+	const renderProject = (item: RemoteHost, workspace: WorkspaceSummary) => {
+		const key = JSON.stringify([item.hostId, workspace.id]);
+		const expanded = query ? true : !collapsed.has(key);
+		const active =
+			!panel && activeHostId === item.hostId && activeProjectId === workspace.id && !activeSessionId;
+		return (
+			<SidebarMenuItem key={key}>
+				<div className="group/project relative flex items-center" data-project-drag-row="">
+					<SidebarMenuButton
+						aria-label={workspace.name}
+						aria-current={active ? "page" : undefined}
+						isActive={active}
+						className={cn(
+							NAV_ROW_HIGHLIGHT_HOST_CLASS,
+							"h-8 gap-2 rounded-lg pl-9 pr-16 text-sm font-medium text-muted-foreground hover:text-foreground",
+						)}
+						onClick={() => props.onProject(workspace.id, item.hostId)}
+					>
+						<NavRowHighlight active={active} />
+						<span className="relative z-[1] min-w-0 flex-1 truncate" data-project-label="">
+							{workspace.name}
+						</span>
+					</SidebarMenuButton>
+					<button
+						type="button"
+						aria-label={`Toggle ${workspace.name} on ${item.label}`}
+						aria-expanded={expanded}
+						className="absolute inset-y-0 left-0 z-10 flex w-9 items-center justify-center rounded-md text-muted-foreground"
+						data-project-folder=""
+						onClick={() => toggle(key)}
+					>
+						<ProjectIcon
+							name={workspace.name}
+							seed={workspace.path || workspace.id}
+							expanded={expanded}
+							className="size-icon-md group-hover/project:hidden"
+						/>
+						<ChevronRight
+							className={cn("hidden size-icon-md group-hover/project:block", expanded && "rotate-90")}
+						/>
+					</button>
+					<div className="absolute inset-y-0 right-1 flex items-center gap-0.5">
+						<Button
+							size="icon-xs"
+							variant="quiet"
+							className="sidebar-icon-action [&_svg]:size-icon-md"
+							aria-label={`New session in ${workspace.name} on ${item.label}`}
+							disabled={item.status !== "connected"}
+							onClick={() => props.onNewSession(workspace.id, item.hostId)}
+						>
+							<Plus aria-hidden="true" />
+						</Button>
+						<DropdownMenu>
+							<DropdownMenuTrigger asChild>
+								<Button
+									size="icon-xs"
+									variant="quiet"
+									className="sidebar-icon-action [&_svg]:size-icon-md"
+									aria-label={`Actions for ${workspace.name} on ${item.label}`}
+								>
+									<MoreVertical aria-hidden="true" />
+								</Button>
+							</DropdownMenuTrigger>
+							<DropdownMenuContent side="right" align="start">
+								<DropdownMenuItem
+									disabled={item.status !== "connected"}
+									onSelect={() => props.onProjectSettings(workspace.id, item.hostId)}
+								>
+									<Settings aria-hidden="true" />
+									Project settings
+								</DropdownMenuItem>
+								<DropdownMenuItem disabled={item.status !== "connected"} onSelect={() => props.onSessionArchive(workspace.id, item.hostId)}><Archive aria-hidden="true" />Archived sessions</DropdownMenuItem>
+								<DropdownMenuItem disabled={item.status !== "connected"} onSelect={() => useAgentStopStore.getState().request({ scope: "project", hostId: item.hostId, projectId: workspace.id, label: workspace.name })}><Square aria-hidden="true" />Stop all project agents</DropdownMenuItem>
+								<DropdownMenuItem disabled={item.status !== "connected"}
+									onSelect={() => props.onArchiveProject(workspace.id, item.hostId)}>
+									<Archive aria-hidden="true" />
+									Archive {workspace.kind === "workspace" ? "workspace" : "project"}
+								</DropdownMenuItem>
+							</DropdownMenuContent>
+						</DropdownMenu>
+					</div>
+				</div>
+				{expanded && (
+					<SidebarMenuSub className="mx-0 ml-4 border-0 px-0">
+						<ProjectSessions queueItem={<SidebarMenuSubItem><button type="button" aria-label={`Work queue in ${workspace.name} on ${item.label}`} disabled={item.status!=="connected"} onClick={()=>props.onQueue?.(workspace.id,item.hostId)} aria-current={props.activeQueue===workspace.id&&activeHostId===item.hostId?"page":undefined} className={cn(NAV_ROW_HIGHLIGHT_HOST_CLASS,"flex h-8 w-full items-center gap-1.5 rounded-lg px-1.5 text-left text-sm disabled:opacity-50",props.activeQueue===workspace.id&&activeHostId===item.hostId?"text-foreground":"text-muted-foreground hover:text-foreground")}><NavRowHighlight active={props.activeQueue===workspace.id&&activeHostId===item.hostId}/><span className="relative z-[1] inline-flex w-5 shrink-0 justify-center"><Columns2 className="size-icon-md"/></span><span className="relative z-[1]">Work queue</span></button></SidebarMenuSubItem>} artifactsItem={<SidebarMenuSubItem><ArtifactNavRow active={props.activeArtifacts===workspace.id && activeHostId===item.hostId} onOpen={() => props.onArtifacts?.(workspace.id,item.hostId)} disabled={item.status!=="connected"} label={`Artifacts in ${workspace.name} on ${item.label}`} /></SidebarMenuSubItem>} sessions={workspace.sessions} searching={Boolean(query)}
+							selectedId={workspace.hostId === activeHostId ? activeSessionId : undefined}
+							renderSession={(session) => renderSession(workspace, session)} />
+					</SidebarMenuSub>
+				)}
+			</SidebarMenuItem>
+		);
+	};
+	const toggle = (key: string) => setCollapsed((previous) => {
+		const next = new Set(previous);
+		next.has(key) ? next.delete(key) : next.add(key);
+		return next;
+	});
 	return (
 		<div ref={scope} className="contents">
 			<SidebarRoot
@@ -202,199 +298,84 @@ export function ThinSidebar(props: Props) {
 					)}
 				</SidebarHeader>
 				<SidebarContent className="scrollbar-none gap-3 px-2">
-					{hosts.length > 0 && (
-						<DropdownMenu>
-							<DropdownMenuTrigger asChild>
-								<SidebarMenuButton
-									aria-label="Choose remote host"
-									className="h-8 gap-2 rounded-lg px-2.5 text-sm text-muted-foreground [&_svg]:size-icon-md"
-								>
-									<Server aria-hidden="true" />
-									<span className="min-w-0 flex-1 truncate">{host?.label ?? "Choose host"}</span>
-									<span
-										aria-label={host?.status}
-										className={cn(
-											"size-1.5 shrink-0 rounded-full",
-											host?.status === "connected" ? "bg-status-ready" : "bg-muted-foreground",
-										)}
-									/>
-									<ChevronDown aria-hidden="true" />
-								</SidebarMenuButton>
-							</DropdownMenuTrigger>
-							<DropdownMenuContent align="start" className="min-w-52">
-								{hosts.map((item) => (
-									<DropdownMenuItem key={item.hostId} onSelect={() => props.onSelectHost(item.hostId)}>
-										{item.label}
-										<span className="ml-auto text-xs text-muted-foreground">{item.status}</span>
-									</DropdownMenuItem>
-								))}
-							</DropdownMenuContent>
-						</DropdownMenu>
-					)}
-					{(host || scratchpads.length > 0) && (
-						<section aria-label="Sessions">
-							<div className="flex items-center pr-1">
-							<button
-								type="button"
-								className={sectionClass}
-								aria-expanded={sessionsOpen}
-								onClick={() => setSessionsOpen(!sessionsOpen)}
-							>
-								<ChevronRight className={cn(sessionsOpen && "rotate-90")} />
-								Sessions
-							</button>
-							<Button
-								size="icon-xs" variant="quiet"
-								className="sidebar-icon-action shrink-0 [&_svg]:size-icon-md"
-								aria-label={`New general session on ${host?.label ?? "selected host"}`}
-								disabled={!host || host.status !== "connected"}
-								onClick={() => { if (host) props.onNewSession(STANDALONE_WORKSPACE_ID, host.hostId); }}
-							><Plus aria-hidden="true" /></Button>
-							</div>
-							{sessionsOpen && (
-								<SidebarMenu>
-									{host && <SidebarMenuItem><SidebarMenuSub className="mx-0 border-0 px-0"><SidebarMenuSubItem><ArtifactNavRow active={props.activeArtifacts===STANDALONE_WORKSPACE_ID && activeHostId===host.hostId} onOpen={() => props.onArtifacts?.(STANDALONE_WORKSPACE_ID,host.hostId)} disabled={host.status!=="connected"} label={`Standalone artifacts on ${host.label}`} /></SidebarMenuSubItem></SidebarMenuSub></SidebarMenuItem>}
-									{scratchpads.map((workspace) => (
-										<SidebarMenuItem key={`${workspace.hostId}:${workspace.id}`}>
-											<SidebarMenuSub className="mx-0 border-0 px-0">
-												{workspace.sessions
-													.filter((session) => !session.isTerminated)
-													.map((session) => renderSession(workspace, session))}
-											</SidebarMenuSub>
-										</SidebarMenuItem>
-									))}
-								</SidebarMenu>
-							)}
-						</section>
-					)}
-					<section aria-label="Projects" className="min-h-0">
-						<div className="flex items-center pr-1">
-							<button
-								type="button"
-								className={sectionClass}
-								aria-expanded={projectsOpen}
-								onClick={() => setProjectsOpen(!projectsOpen)}
-							>
-								<ChevronRight className={cn(projectsOpen && "rotate-90")} />
-								Projects
-							</button>
-							{props.createProjectAction}
-						</div>
-						{projectsOpen && (
-							<SidebarMenu className="gap-0.5">
-								<RemoteHostsSection
-									hosts={hosts}
-									workspaces={projects}
-									failedHostIds={props.failedHostIds}
-									onRetry={props.onRetry}
-									renderProject={(item, workspace) => {
-										const key = `${item.hostId}:${workspace.id}`;
-										const expanded = query ? true : !collapsed.has(key);
-										const active =
-											!panel && activeHostId === item.hostId && activeProjectId === workspace.id && !activeSessionId;
-										return (
-											<SidebarMenuItem key={key}>
-												<div className="group/project relative flex items-center" data-project-drag-row="">
-													<SidebarMenuButton
-														aria-label={workspace.name}
-														aria-current={active ? "page" : undefined}
-														isActive={active}
-														className={cn(
-															NAV_ROW_HIGHLIGHT_HOST_CLASS,
-															"h-8 gap-2 rounded-lg pl-9 pr-16 text-sm font-medium text-muted-foreground hover:text-foreground",
-														)}
-														onClick={() => props.onProject(workspace.id, item.hostId)}
-													>
-														<NavRowHighlight active={active} />
-														<span className="relative z-[1] min-w-0 flex-1 truncate" data-project-label="">
-															{workspace.name}
-														</span>
-													</SidebarMenuButton>
-													<button
-														type="button"
-														aria-label={`Toggle ${workspace.name} on ${item.label}`}
-														aria-expanded={expanded}
-														className="absolute inset-y-0 left-0 z-10 flex w-9 items-center justify-center rounded-md text-muted-foreground"
-														data-project-folder=""
-														onClick={() =>
-															setCollapsed((previous) => {
-																const next = new Set(previous);
-																next.has(key) ? next.delete(key) : next.add(key);
-																return next;
-															})
-														}
-													>
-														<ProjectIcon
-															name={workspace.name}
-															seed={workspace.path || workspace.id}
-															expanded={expanded}
-															className="size-icon-md group-hover/project:hidden"
-														/>
-														<ChevronRight
-															className={cn("hidden size-icon-md group-hover/project:block", expanded && "rotate-90")}
-														/>
-													</button>
-													<div className="absolute inset-y-0 right-1 flex items-center gap-0.5">
-														<Button
-															size="icon-xs"
-															variant="quiet"
-															className="sidebar-icon-action [&_svg]:size-icon-md"
-															aria-label={`New session in ${workspace.name} on ${item.label}`}
-															disabled={item.status !== "connected"}
-															onClick={() => props.onNewSession(workspace.id, item.hostId)}
-														>
-															<Plus aria-hidden="true" />
-														</Button>
-														<DropdownMenu>
-															<DropdownMenuTrigger asChild>
-																<Button
-																	size="icon-xs"
-																	variant="quiet"
-																	className="sidebar-icon-action [&_svg]:size-icon-md"
-																	aria-label={`Actions for ${workspace.name} on ${item.label}`}
-																>
-																	<MoreVertical aria-hidden="true" />
-																</Button>
-															</DropdownMenuTrigger>
-															<DropdownMenuContent side="right" align="start">
-																<DropdownMenuItem
-																	disabled={item.status !== "connected"}
-																	onSelect={() => props.onProjectSettings(workspace.id, item.hostId)}
-																>
-																	<Settings aria-hidden="true" />
-																	Project settings
-																</DropdownMenuItem>
-																<DropdownMenuItem disabled={item.status !== "connected"} onSelect={() => props.onSessionArchive(workspace.id, item.hostId)}><Archive aria-hidden="true" />Archived sessions</DropdownMenuItem>
-																<DropdownMenuItem disabled={item.status !== "connected"} onSelect={() => useAgentStopStore.getState().request({ scope: "project", hostId: item.hostId, projectId: workspace.id, label: workspace.name })}><Square aria-hidden="true" />Stop all project agents</DropdownMenuItem>
-																<DropdownMenuItem disabled={item.status !== "connected"}
-																	onSelect={() => props.onArchiveProject(workspace.id, item.hostId)}>
-																	<Archive aria-hidden="true" />
-																	Archive {workspace.kind === "workspace" ? "workspace" : "project"}
-																</DropdownMenuItem>
-															</DropdownMenuContent>
-														</DropdownMenu>
-													</div>
-												</div>
-												{hosts.length > 1 && <p className="truncate pl-9 text-2xs text-passive">{item.label}</p>}
-												{expanded && (
-													<SidebarMenuSub className="mx-0 ml-4 border-0 px-0">
-														<ProjectSessions queueItem={<SidebarMenuSubItem><button type="button" aria-label={`Work queue in ${workspace.name} on ${item.label}`} disabled={item.status!=="connected"} onClick={()=>props.onQueue?.(workspace.id,item.hostId)} aria-current={props.activeQueue===workspace.id&&activeHostId===item.hostId?"page":undefined} className={cn(NAV_ROW_HIGHLIGHT_HOST_CLASS,"flex h-8 w-full items-center gap-1.5 rounded-lg px-1.5 text-left text-sm disabled:opacity-50",props.activeQueue===workspace.id&&activeHostId===item.hostId?"text-foreground":"text-muted-foreground hover:text-foreground")}><NavRowHighlight active={props.activeQueue===workspace.id&&activeHostId===item.hostId}/><span className="relative z-[1] inline-flex w-5 shrink-0 justify-center"><Columns2 className="size-icon-md"/></span><span className="relative z-[1]">Work queue</span></button></SidebarMenuSubItem>} artifactsItem={<SidebarMenuSubItem><ArtifactNavRow active={props.activeArtifacts===workspace.id && activeHostId===item.hostId} onOpen={() => props.onArtifacts?.(workspace.id,item.hostId)} disabled={item.status!=="connected"} label={`Artifacts in ${workspace.name} on ${item.label}`} /></SidebarMenuSubItem>} sessions={workspace.sessions} searching={Boolean(query)}
-															selectedId={workspace.hostId === activeHostId ? activeSessionId : undefined}
-															renderSession={(session) => renderSession(workspace, session)} />
-													</SidebarMenuSub>
-												)}
-											</SidebarMenuItem>
-										);
-									}}
-								/>
-								{projects.length === 0 && (
-									<li className="px-2.5 py-2 text-xs text-passive">
-										{query ? "No matching projects or sessions" : "Your remote projects appear here"}
-									</li>
-								)}
-							</SidebarMenu>
-						)}
-					</section>
+					{hosts.map((item) => {
+						const hostWorkspaces = filtered.filter((workspace) => workspace.hostId === item.hostId);
+						const projects = hostWorkspaces.filter((workspace) => !standalone(workspace));
+						const scratchpads = hostWorkspaces.filter(standalone);
+						const expanded = Boolean(query) || !collapsed.has(`host:${item.hostId}`);
+						const projectsOpen = Boolean(query) || !collapsed.has(`projects:${item.hostId}`);
+						const sessionsOpen = Boolean(query) || !collapsed.has(`sessions:${item.hostId}`);
+						const status = item.status === "connected" ? "Connected"
+							: item.status === "connecting" ? "Connecting…"
+							: item.failureReason === "unauthorized" ? "Password rejected"
+							: item.failureReason === "incompatible" ? "Update AO" : "Offline";
+						return (
+							<section key={item.hostId} aria-label={item.label} data-host-id={item.hostId}>
+								<div className="relative flex items-center">
+									<button type="button" aria-label={`Toggle ${item.label}`} aria-expanded={expanded}
+										className="absolute inset-y-0 left-0 z-10 flex w-8 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+										onClick={() => toggle(`host:${item.hostId}`)}>
+										<ChevronRight aria-hidden="true" className={cn("size-icon-md", expanded && "rotate-90")} />
+									</button>
+									<SidebarMenuButton aria-label={item.label} isActive={hostId === item.hostId}
+										className="h-9 gap-2 rounded-lg pl-8 pr-2.5 text-sm font-semibold [&_svg]:size-icon-md"
+										onClick={() => props.onSelectHost(item.hostId)}>
+										<Server aria-hidden="true" />
+										<span className="min-w-0 flex-1 truncate">{item.label}</span>
+										<span role="img" aria-label={status} title={status} className={cn("size-1.5 shrink-0 rounded-full",
+											item.status === "connected" ? "bg-status-ready" : item.status === "connecting" ? "animate-pulse bg-muted-foreground" : "bg-muted-foreground")} />
+									</SidebarMenuButton>
+								</div>
+								<div hidden={!expanded} className="ml-3 border-l border-sidebar-border pl-1">
+									{(item.status !== "connected" || props.failedHostIds.includes(item.hostId)) && (
+										<Button variant="quiet" className="h-auto w-full justify-start whitespace-normal px-2.5 py-1.5 text-left text-xs text-muted-foreground"
+											aria-label={`Retry ${item.label}`} disabled={item.status === "connecting"} onClick={props.onRetry}>
+											{item.status === "connected" ? "Could not load projects and sessions. Retry" : `${status}${item.status === "offline" ? " · Retry" : ""}`}
+										</Button>
+									)}
+									<section aria-label={`Sessions on ${item.label}`}>
+										<div className="flex items-center pr-1">
+											<button type="button" className={sectionClass} aria-expanded={sessionsOpen}
+												onClick={() => toggle(`sessions:${item.hostId}`)}>
+												<ChevronRight aria-hidden="true" className={cn(sessionsOpen && "rotate-90")} />Sessions
+											</button>
+											<Button size="icon-xs" variant="quiet" className="sidebar-icon-action shrink-0 [&_svg]:size-icon-md"
+												aria-label={`New general session on ${item.label}`} disabled={item.status !== "connected"}
+												onClick={() => props.onNewSession(STANDALONE_WORKSPACE_ID, item.hostId)}><Plus aria-hidden="true" /></Button>
+										</div>
+										<div hidden={!sessionsOpen}>
+											<SidebarMenu>
+												<SidebarMenuItem><SidebarMenuSub className="mx-0 border-0 px-0"><SidebarMenuSubItem>
+													<ArtifactNavRow active={props.activeArtifacts === STANDALONE_WORKSPACE_ID && activeHostId === item.hostId}
+														onOpen={() => props.onArtifacts?.(STANDALONE_WORKSPACE_ID, item.hostId)} disabled={item.status !== "connected"} label={`Standalone artifacts on ${item.label}`} />
+												</SidebarMenuSubItem></SidebarMenuSub></SidebarMenuItem>
+												{scratchpads.map((workspace) => <SidebarMenuItem key={workspace.id}>
+													<SidebarMenuSub className="mx-0 border-0 px-0">{workspace.sessions.filter((session) => !session.isTerminated).map((session) => renderSession(workspace, session))}</SidebarMenuSub>
+												</SidebarMenuItem>)}
+											</SidebarMenu>
+										</div>
+									</section>
+									<section aria-label={`Projects on ${item.label}`} className="min-h-0">
+										<div className="flex items-center pr-1">
+											<button type="button" className={sectionClass} aria-expanded={projectsOpen}
+												onClick={() => toggle(`projects:${item.hostId}`)}>
+												<ChevronRight aria-hidden="true" className={cn(projectsOpen && "rotate-90")} />Projects
+											</button>
+											{props.createProjectAction(item)}
+										</div>
+										<div hidden={!projectsOpen}>
+											<SidebarMenu className="gap-0.5">
+												{projects.map((workspace) => renderProject(item, workspace))}
+												{projects.length === 0 && <li className="px-2.5 py-2 text-xs text-passive">
+													{query ? "No matching projects or sessions" : "Your remote projects appear here"}
+												</li>}
+											</SidebarMenu>
+										</div>
+									</section>
+								</div>
+							</section>
+						);
+					})}
 					{props.error && (
 						<p role="alert" className="px-2.5 text-xs text-destructive">
 							{props.error}

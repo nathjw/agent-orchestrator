@@ -1830,3 +1830,33 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   for its menu to unmount after Chat-to-Terminal. This broad-suite gap remains
   explicitly recorded; focused inspection/navigation, affected suites and real
   ASB checks pass. No full native smoke pass is claimed for this revision.
+
+
+## Host-grouped sidebar navigation (2026-11-26)
+
+- `frontend/src/thin-client/renderer/Sidebar.tsx` replaces the host dropdown and
+  combined project list with one visible, collapsible section per saved host.
+  Sessions, standalone artifacts and Projects belong to that host. Project and
+  section expansion choices remain independent when collapsing/reopening a host;
+  project rows no longer repeat the host in a small subtitle. Host names retain
+  the existing selection behavior for general actions and footer settings.
+- Search temporarily reveals loaded matches through collapsed ancestors, then
+  restores the previous expansion choices. Route changes reveal the owning host
+  and project without reopening collapsed hosts on routine workspace refreshes.
+  Connection/retry status remains host-scoped; rejected-host caches stay hidden.
+- `Shell.tsx` renders creation controls per host and binds directory initialization,
+  project registration, defaults and orchestrator startup to that explicit host.
+  Keep this binding when merging upstream shared project-creation changes.
+- Sidebar regression coverage includes duplicate IDs across hosts, general-session
+  ownership, independent nested collapse, search restoration, navigation reveal,
+  cached offline rows and rejected-host hiding. The isolated Electron fixture has
+  an `AO_THIN_SMOKE_HOST_TREE_ONLY=1` scope for two authenticated hosts, deliberate
+  ID collisions, collapse, search and per-host project browsing. No preload,
+  transport, daemon or local execution capability changes are introduced.
+
+- Verification: all 169 thin tests (32 files), frontend and E2E typechecks,
+  Linux production thin packaging/capability audit, and the final sandboxed
+  two-host Electron smoke pass with no renderer errors. The broad upstream
+  frontend attempt was stopped after unrelated failures: a missing native
+  `better-sqlite3` binding and the optimistic-chat fixture's missing QueryClient.
+  No full upstream suite, macOS/Windows native or live-host pass is claimed.

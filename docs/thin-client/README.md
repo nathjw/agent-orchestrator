@@ -171,9 +171,18 @@ lab's dependencies independent and remove its scratch outputs after verification
 ## Navigation and upstream UI reuse
 
 The thin sidebar uses upstream's titlebar/mascot, sidebar provider and controls,
-remote-host status section, project icons, row highlights, and session status
-indicators. It keeps Projects and Sessions, search within the loaded remote
-lists, host selection, project creation/settings, new sessions, and the Remote
+host connection indicators, project icons, row highlights, and session status
+indicators. Every saved host has a visible heading with its own Sessions and
+Projects sections. The host chevron collapses both sections together; section
+and project chevrons remain independent, and their choices survive collapsing
+the host. Clicking the host name selects it for the top New session action and
+host-scoped footer settings. Each section’s creation button uses its own host,
+including that host’s project defaults. Search temporarily reveals matches in
+collapsed hosts/projects and restores their expansion choices when cleared.
+Opening a session reveals its owning host and project. Offline hosts retain
+connection/retry status and allowed cached rows; password-rejected hosts hide
+cached rows. The sidebar keeps search within loaded remote lists, project
+creation/settings, new sessions, and the Remote
 Archive / Remote hosts / Harnesses / Project defaults / Session defaults / Appearance footer. Resize uses the upstream control. Collapsing leaves a 48px rail with Expand,
 Back and Forward stacked vertically.
 

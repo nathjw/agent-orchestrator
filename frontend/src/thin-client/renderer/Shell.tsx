@@ -70,7 +70,6 @@ export function ThinShell() {
 		hosts[0]?.hostId;
 	const sidebarOpen = useUiStore(sidebarIsVisible);
 	const host = hosts.find((item) => item.hostId === hostId);
-	const defaults = hostId ? readProjectDefaults(hostId) : undefined;
 	const projectSettings = settings?.scope === "project" ? settings : settings?.returnTo;
 	const projectSettingsHost = projectSettings?.hostId ?? route.hostId;
 	const newTask = useUiStore((state) => state.newTaskRequest);
@@ -174,7 +173,9 @@ export function ThinShell() {
 			setSelectedHost(target);
 			void navigate(sessionNavigateTarget(projectId, sessionId, target));
 		});
-	const createProject = async (input: CreateProjectInput) => {
+	const createProject = async (input: CreateProjectInput, hostId: string) => {
+		const host = hosts.find((item) => item.hostId === hostId);
+		const defaults = readProjectDefaults(hostId);
 		if (!hostId || host?.status !== "connected") throw new Error("Connect to this host before adding a project.");
 		const client = clientForHost(hostId);
 		const preset = defaults ? defaultsConfig(defaults) : undefined;
@@ -298,8 +299,10 @@ export function ThinShell() {
 					onArchiveProject={(projectId, target) => afterDefaultsSaved(() => setArchiveTarget({ projectId, hostId: target }))}
 					onSessionArchive={(projectId, target) => afterDefaultsSaved(() => useUiStore.getState().openArchive({ projectId, hostId: target }))}
 					onRetry={() => void refresh()}
-					createProjectAction={
-						hostId ? (
+					createProjectAction={(targetHost) => {
+						const hostId = targetHost.hostId;
+						const defaults = readProjectDefaults(hostId);
+						return (
 							<CreateProjectFlow
 								key={hostId}
 								mode="choose"
@@ -313,9 +316,9 @@ export function ThinShell() {
 										: undefined
 								}
 								hostId={hostId}
-								hostLabel={host?.label}
-								connected={host?.status === "connected"}
-								onCreateProject={createProject}
+								hostLabel={targetHost.label}
+								connected={targetHost.status === "connected"}
+								onCreateProject={(input) => createProject(input, hostId)}
 								onInitializeProject={async (path) => {
 									const { error } = await clientForHost(hostId).POST("/api/v1/projects/initialize", { body: { path } });
 									if (error) throw apiErrorException(error);
@@ -326,7 +329,7 @@ export function ThinShell() {
 										size="icon-xs"
 										variant="quiet"
 										className="sidebar-icon-action shrink-0 [&_svg]:size-icon-md"
-										aria-label={`Add project on ${host?.label}`}
+										aria-label={`Add project on ${targetHost.label}`}
 										disabled={disabled}
 										onClick={choosePath}
 									>
@@ -334,8 +337,8 @@ export function ThinShell() {
 									</Button>
 								)}
 							</CreateProjectFlow>
-						) : null
-					}
+						);
+					}}
 				/>
 				<main className="relative flex min-h-0 min-w-0 flex-1 flex-col" style={{ "--ao-chat-max-width": chatWidth.maxWidth } as import("react").CSSProperties}>
  <SessionInsights navigationKey={`${inspectionLocation}|${visiblePanel ?? ""}|${settings?.scope ?? ""}|${settings?.scope === "global" ? settings.section ?? "" : ""}`} />
