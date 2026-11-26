@@ -81,13 +81,9 @@ func TestMCPInitializeNegotiatesTheProtocolVersion(t *testing.T) {
 
 func TestMCPListsChatTools(t *testing.T) {
 	tools := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools
-	if len(tools) != 7 || tools[0].Name != "work_queue_launch" || tools[1].Name != "html_preview" || tools[2].Name != "html_render" {
+	if len(tools) != 2 || tools[0].Name != "html_preview" || tools[1].Name != "html_render" {
 		t.Fatalf("tools = %+v", tools)
 	}
-	if tools[0].Annotations["readOnlyHint"] != false || tools[0].Annotations["idempotentHint"] != true || !slices.Equal(tools[0].InputSchema.Required, []string{"itemId", "attempt"}) {
-		t.Fatal("saved-item launch tool lost its mutation/idempotency contract", tools[0])
-	}
-	tools = tools[1:3]
 	for _, tool := range tools {
 		// html_render can write an artifact file, so only html_preview is read-only.
 		preview := tool.Name == "html_preview"
@@ -108,6 +104,15 @@ func TestMCPListsChatTools(t *testing.T) {
 	if got := tools[1].InputSchema.Required; !slices.Equal(got, []string{"html", "title"}) || tools[1].InputSchema.Properties["height"] == nil ||
 		tools[1].InputSchema.Properties["artifact"]["type"] != "boolean" {
 		t.Errorf("html_render schema: required %q, properties %v", got, tools[1].InputSchema.Properties)
+	}
+}
+
+func TestMCPQueueWorkaroundsAreRemoved(t *testing.T) {
+	for _, name := range []string{"work_queue_launch", "work_queue_inspect", "work_queue_read_artifact", "work_queue_message", "work_queue_claim_pr"} {
+		reply := runMCP(t, mcpCall(name, map[string]any{}))[0]
+		if reply.Error == nil || reply.Error.Code != -32602 {
+			t.Fatalf("removed tool %s remained callable: %+v", name, reply)
+		}
 	}
 }
 

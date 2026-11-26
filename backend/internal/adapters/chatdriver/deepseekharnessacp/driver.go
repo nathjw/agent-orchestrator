@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/deepseekharness"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentcli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -84,7 +85,7 @@ func promptFailureCode(err error) domain.ConversationFailureCode {
 func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
 	args := []string{"--profile", acpProfile}
 	if !cfg.ReadOnly {
-		scope, err := deepseekharness.ArtifactSettingsArgs(ctx, cfg.DataDir, string(cfg.SessionID))
+		scope, err := deepseekharness.ArtifactSettingsArgs(ctx, cfg.DataDir, string(cfg.SessionID), agentcli.Mailbox(cfg.Env))
 		if err != nil {
 			return nil, nil, err
 		}

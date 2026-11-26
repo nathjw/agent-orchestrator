@@ -39,6 +39,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runtime/runtimeselect"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/systemexec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/telemetry/policyauthority"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentcli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/autoreview"
@@ -678,6 +679,14 @@ func Run(buildVersion string) (retErr error) {
 	agentSvc = agentsvc.NewWithDeps(agentDeps)
 
 	persistentHostsReconciled := make(chan struct{})
+	var cliTransport *agentcli.Broker
+	if localprofile.Enabled {
+		cliTransport, err = agentcli.New(cfg.DataDir, store)
+		if err != nil {
+			return fmt.Errorf("agent CLI transport: %w", err)
+		}
+		defer func() { _ = cliTransport.Close() }()
+	}
 	reviewerChatsRecovered := make(chan struct{})
 	reviewers, err := reviewer.NewResolver()
 	if err != nil {
@@ -688,7 +697,7 @@ func Run(buildVersion string) (retErr error) {
 		}
 		return fmt.Errorf("reviewer resolver: %w", err)
 	}
-	sessionSvc, reviewSvc, wiredSessMgr, err := startSession(ctx, cfg, runtimeAdapter, store, lcStack.LCM, lcStack.ArtifactVersions, messenger, telemetrySink, notificationWriter, agents, agentSvc, managedPreview, browserLifecycle, browserAuthority, chatLauncher{svc: chatSvc, persistentHostReconcileDone: persistentHostsReconciled}, reviewerChatsRecovered, settingsSvc, tracker, codexOperationGate, reviewers, reviewRefresher, log)
+	sessionSvc, reviewSvc, wiredSessMgr, err := startSession(ctx, cfg, runtimeAdapter, store, lcStack.LCM, lcStack.ArtifactVersions, messenger, telemetrySink, notificationWriter, agents, agentSvc, managedPreview, browserLifecycle, browserAuthority, chatLauncher{svc: chatSvc, persistentHostReconcileDone: persistentHostsReconciled}, reviewerChatsRecovered, settingsSvc, tracker, codexOperationGate, reviewers, reviewRefresher, log, cliTransport)
 	if err != nil {
 		stop()
 		lcStack.Stop()
@@ -1425,6 +1434,13 @@ func Run(buildVersion string) (retErr error) {
 			log.Error("cdc pipeline shutdown", "err", cdcErr)
 		}
 		return err
+	}
+	if cliTransport != nil {
+		go func() {
+			if err := cliTransport.Serve(ctx, srv.Handler()); err != nil && ctx.Err() == nil {
+				log.Error("agent CLI transport stopped", "error", err)
+			}
+		}()
 	}
 	browserLive.SetLoopbackBaseURL("http://" + srv.Addr().String())
 	previewDone := preview.NewPoller(store, sessionSvc, "http://"+srv.Addr().String(), preview.PollerConfig{Logger: log}).Start(ctx)

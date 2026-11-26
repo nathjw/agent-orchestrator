@@ -396,7 +396,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 }
 
 // aoMCPServers is the tool server every chat session gets: `ao mcp` from the
-// daemon's own binary, which gives the agent saved-item launch and HTML tools,
+// daemon's own binary, which gives the agent HTML tools,
 // and the computer-use tools while "Let agents use this computer" is
 // on, read like the system prompt when the chat starts or restores. Chat
 // Service keeps it for every later start and resume of the session (edit,

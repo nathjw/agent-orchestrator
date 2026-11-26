@@ -54,7 +54,7 @@ func TestQueueSupervisorGetsActionableToolGuidance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"work_queue_inspect", "work_queue_read_artifact", "work_queue_message", "Every message subscribes", "Do not poll"} {
+	for _, want := range []string{"ao work-queue inspect", "ao artifact read", "ao work-queue message", "Every message subscribes", "Do not poll"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatal("missing supervision guidance", want)
 		}

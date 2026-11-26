@@ -25,6 +25,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentcli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -124,6 +125,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	}
 
 	var providerArgs []string
+	if root := agentcli.Mailbox(cfg.Env); root != "" {
+		providerArgs = append(providerArgs, "--add-dir", root)
+	}
 	if err := appendSessionHookFlags(&providerArgs); err != nil {
 		return nil, err
 	}
@@ -164,6 +168,9 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	}
 
 	var providerArgs []string
+	if root := agentcli.Mailbox(cfg.Env); root != "" {
+		providerArgs = append(providerArgs, "--add-dir", root)
+	}
 	if err := appendSessionHookFlags(&providerArgs); err != nil {
 		return nil, false, err
 	}

@@ -65,7 +65,7 @@ terminal input and explicitly requested installers in ASB. Project approvals and
 agent permissions remain meaningful; removing those abilities would remove its
 purpose. An authenticated host client and sandbox agents retain that authority.
 
-`bd45d7be00` adds narrow queue-supervision tools to the existing AO stdio server.
+Historically, `bd45d7be00` added narrow queue-supervision tools to the AO stdio server.
 Inspection is scoped to the item's original orchestrator/owned agents; only its
 orchestrator can correct its saved lead in a running queue. Registered artifact
 reads retain the confined file boundary. PR tracking uses the ordinary SCM
@@ -73,6 +73,15 @@ ownership checks with takeover disabled. These tools cannot run arbitrary CLI,
 shell or HTTP operations, change approvals or launch a replacement worker.
 Durable Needs attention notices retain Stop/cancel delivery fences. See
 [QUEUE-FOLLOW-THROUGH.md](QUEUE-FOLLOW-THROUGH.md) for the contract and tests.
+
+Those queue MCP workarounds are now replaced by the
+[sandbox-compatible CLI transport](AGENT-CLI-TRANSPORT.md). It authenticates normal
+HTTP API calls over private Unix/named-pipe IPC, with signed filesystem envelopes
+for network-isolated Linux shells. Only a session's own mailbox is added to its
+filesystem grants; existing network and approval restrictions remain. Saved
+session/reviewer identities scope calls before the existing router/services.
+No TCP listener or arbitrary command executor is added. This does not sandbox
+hostile same-UID processes or remove the host's existing loopback API authority.
 
 External harness executables and their bundled dependencies are separate products.
 Their own update checks, telemetry, provider authentication and tool network calls

@@ -17,6 +17,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/processenv"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentcli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -305,6 +306,10 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	}
 
 	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly)
+	conv.cliMailbox = ""
+	if !cfg.ReadOnly {
+		conv.cliMailbox = agentcli.Mailbox(cfg.Env)
+	}
 	conv.readOnly = cfg.ReadOnly
 	conv.disableNetwork = cfg.DisableNetwork
 	conv.launchMode = cfg.Permissions
@@ -323,7 +328,12 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	// thread/start has no top-level effort field either; carry the durable AO
 	// choice as a config override like thread/resume does, so a fresh thread
 	// does not silently fall back to the provider default.
-	if config := threadConfig(cfg.Effort, cfg.MCPServers); len(config) > 0 {
+	config, err := conv.cliThreadConfig(ctx, cfg.Effort, cfg.MCPServers, cfg.Env, cfg.ReadOnly, cfg.AdditionalDirectories)
+	if err != nil {
+		_ = conv.Close()
+		return nil, err
+	}
+	if len(config) > 0 {
 		params["config"] = config
 	}
 	if cfg.SystemPrompt != "" {
@@ -381,6 +391,10 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		// The host preserved the already-initialized app-server connection and its
 		// loaded thread. Host replay bridges output and unresolved server requests
 		// across the daemon detach without waiting for the active turn to settle.
+		conv.cliMailbox = ""
+		if !cfg.ReadOnly {
+			conv.cliMailbox = agentcli.Mailbox(cfg.Env)
+		}
 		conv.readOnly = cfg.ReadOnly
 		conv.launchMode = cfg.Permissions
 		// Neither the tier nor the collaboration mode the thread was left on is
@@ -391,6 +405,10 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	}
 
 	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly)
+	conv.cliMailbox = ""
+	if !cfg.ReadOnly {
+		conv.cliMailbox = agentcli.Mailbox(cfg.Env)
+	}
 	conv.readOnly = cfg.ReadOnly
 	conv.launchMode = cfg.Permissions
 	params := map[string]any{
@@ -406,7 +424,12 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	// thread/resume has no top-level effort field. Codex exposes persistent
 	// reasoning effort as a config override, so carry the durable AO choice into
 	// the resumed thread instead of silently falling back to the provider default.
-	if config := threadConfig(cfg.Effort, cfg.MCPServers); len(config) > 0 {
+	config, err := conv.cliThreadConfig(ctx, cfg.Effort, cfg.MCPServers, cfg.Env, cfg.ReadOnly, cfg.AdditionalDirectories)
+	if err != nil {
+		_ = conv.Close()
+		return nil, err
+	}
+	if len(config) > 0 {
 		params["config"] = config
 	}
 	// Developer instructions are launch context, not durable conversation
@@ -520,6 +543,28 @@ func threadConfig(effort string, servers []ports.ChatMCPServerConfig) map[string
 	}
 	config["mcp_servers"] = mcpServers
 	return config
+}
+
+// cliThreadConfig grants only the signed IPC mailbox to network-isolated workers.
+// Read-only reviewers use Unix IPC and keep their filesystem read-only.
+func (c *conversation) cliThreadConfig(ctx context.Context, effort string, servers []ports.ChatMCPServerConfig, env map[string]string, readOnly bool, directories []string) (map[string]any, error) {
+	config := threadConfig(effort, servers)
+	if root := agentcli.Mailbox(env); root != "" && !readOnly {
+		var existing struct {
+			Config struct {
+				Sandbox struct {
+					Roots []string `json:"writable_roots"`
+				} `json:"sandbox_workspace_write"`
+			} `json:"config"`
+		}
+		if err := c.conn.request(ctx, "config/read", map[string]any{"includeLayers": false}, &existing); err != nil {
+			return nil, fmt.Errorf("read Codex sandbox configuration: %w", err)
+		}
+		roots := append(append(append([]string{}, existing.Config.Sandbox.Roots...), directories...), root)
+		c.cliWritableRoots = roots
+		config["sandbox_workspace_write.writable_roots"] = roots
+	}
+	return config, nil
 }
 
 // connect spawns app-server and completes the initialize handshake.
@@ -832,6 +877,10 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceProviderConversationID,
 		return nil, errors.New("side provider host already owns a conversation")
 	}
 	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly)
+	conv.cliMailbox = ""
+	if !cfg.ReadOnly {
+		conv.cliMailbox = agentcli.Mailbox(cfg.Env)
+	}
 	conv.readOnly = cfg.ReadOnly
 	conv.disableNetwork = cfg.DisableNetwork
 	conv.launchMode = cfg.Permissions
@@ -850,7 +899,12 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceProviderConversationID,
 	}
 	// Same overrides as thread/start and thread/resume: without the MCP servers
 	// a fresh fork has no AO tools until a restart resumes it.
-	if config := threadConfig(cfg.Effort, cfg.MCPServers); len(config) > 0 {
+	config, err := conv.cliThreadConfig(ctx, cfg.Effort, cfg.MCPServers, cfg.Env, cfg.ReadOnly, cfg.AdditionalDirectories)
+	if err != nil {
+		_ = conv.Close()
+		return nil, err
+	}
+	if len(config) > 0 {
 		params["config"] = config
 	}
 	if cfg.SystemPrompt != "" {

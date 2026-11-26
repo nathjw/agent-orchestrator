@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentcli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -53,7 +54,7 @@ func (p *Plugin) terminalCommand(ctx context.Context, cfg ports.LaunchConfig, na
 	if err != nil {
 		return nil, err
 	}
-	scope, err := ArtifactSettingsArgs(ctx, cfg.DataDir, cfg.SessionID)
+	scope, err := ArtifactSettingsArgs(ctx, cfg.DataDir, cfg.SessionID, agentcli.Mailbox(cfg.Env))
 	if err != nil {
 		return nil, err
 	}

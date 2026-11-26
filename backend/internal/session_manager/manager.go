@@ -23,6 +23,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentcli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -479,6 +480,7 @@ type Manager struct {
 	attachmentSuffix            func() (string, error)
 	dataDir                     string
 	runFilePath                 string
+	agentCLI                    *agentcli.Broker
 	clock                       func() time.Time
 	reconcileWorkers            int
 	defaultBranchRefreshTimeout time.Duration
@@ -943,7 +945,9 @@ type Deps struct {
 	// RunFilePath is exported to spawned agents as AO_RUN_FILE so their hook
 	// callbacks reach this daemon even when another AO daemon is also running.
 	RunFilePath string
-	Clock       func() time.Time
+	// AgentCLI issues protected local IPC credentials for agent shells.
+	AgentCLI *agentcli.Broker
+	Clock    func() time.Time
 	// LookPath overrides exec.LookPath for the pre-launch agent-binary check.
 	// Production wiring leaves this nil and the manager defaults to
 	// exec.LookPath; tests inject a stub so they need not seed real binaries.
@@ -1009,6 +1013,7 @@ func New(d Deps) *Manager {
 		attachmentSuffix:               randomSuffix,
 		dataDir:                        d.DataDir,
 		runFilePath:                    strings.TrimSpace(d.RunFilePath),
+		agentCLI:                       d.AgentCLI,
 		clock:                          d.Clock,
 		reconcileWorkers:               d.ReconcileWorkers,
 		defaultBranchRefreshTimeout:    defaultBranchRefreshTimeout,
@@ -6726,6 +6731,9 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	}
 	if localprofile.Enabled {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, deterministicCoordinationPrompt)
+		if m.agentCLI != nil {
+			cfg.AdditionalSections = append(cfg.AdditionalSections, "## AO CLI connection\n\nRun normal ao commands inside the shell: the host supplies a private, scoped transport that works without host PID visibility or general networking. Keep its AO_CLI_* environment intact and private. If a command fails, report its exact error; do not start a daemon, edit run files, disable the sandbox, or retry through a different host.")
+		}
 		queuePrompt, err := m.queueWorkflowPrompt(ctx, kind, projectID, sessionID)
 		if err != nil {
 			return "", err
@@ -7109,6 +7117,25 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 	deleteProtectedEnv(env, EnvRunFile, caseInsensitive)
 	if runFilePath != "" {
 		env[EnvRunFile] = runFilePath
+	}
+	agentcli.Clear(env)
+	// Blank inherited launch credentials even when there is no broker. A new
+	// provider must never act as the daemon's or another session's agent.
+	for _, key := range agentcli.EnvKeys {
+		env[key] = ""
+	}
+	if m.agentCLI != nil && id != "" {
+		// Legacy best-effort environment callers may log and retain this map on
+		// error. Leave an invalid, active transport so they cannot fall back to
+		// the unrestricted loopback API after credential issuance failed.
+		env[agentcli.EnvIdentity] = "unavailable"
+		cliEnv, err := m.agentCLI.Env(m.backgroundContext, agentcli.Principal{SessionID: string(id), ProjectID: string(project)})
+		if err != nil {
+			return env, fmt.Errorf("prepare agent CLI: %w", err)
+		}
+		for key, value := range cliEnv {
+			env[key] = value
+		}
 	}
 	deleteProtectedEnv(env, EnvDesktopApp, caseInsensitive)
 	if desktopOwnedDaemon() {

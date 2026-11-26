@@ -36,6 +36,7 @@ func Command(ctx context.Context, agent ports.Agent, inv ports.ReviewInvocation,
 	}
 	argv, ok, err := agent.GetRestoreCommand(ctx, ports.RestoreConfig{
 		Config: inv.Config,
+		Env:    inv.Env,
 		Session: ports.SessionRef{
 			ID:            inv.ReviewerID,
 			WorkspacePath: inv.WorkspacePath,

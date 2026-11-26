@@ -1,5 +1,10 @@
 # Queue workflow follow-through
 
+The queue MCP workaround described in the original rollout below is superseded
+by [the scoped CLI transport](AGENT-CLI-TRANSPORT.md). The same queue services,
+receipts and Stop/cancel fences remain; all four supported harnesses now use
+normal `ao work-queue`, `ao artifact` and `ao session claim-pr` commands.
+
 Owner-authorized repair, 2026-11-26. The local test-build worker committed its
 change but stopped before pushing/opening a PR. Its completion subscription
 worked; generic freeform publishing instructions, shell-only inspection and

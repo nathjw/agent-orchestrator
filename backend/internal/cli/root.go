@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentcli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
@@ -217,6 +218,17 @@ func NewRootCommand(deps Deps) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			if _, active, err := agentcli.Client(os.Getenv); err != nil {
+				return err
+			} else if active {
+				parts := strings.Fields(cmd.CommandPath())
+				if len(parts) > 1 {
+					switch parts[1] {
+					case "daemon", "start", "stop", "triage", "remote-host", "doctor":
+						return errors.New("host management is unavailable from an agent CLI connection")
+					}
+				}
+			}
 			if !localprofile.Enabled && shouldEmitCLIInvocation(cmd) {
 				ctx.emitCLIInvoked(cmd.Context(), cmd)
 			}

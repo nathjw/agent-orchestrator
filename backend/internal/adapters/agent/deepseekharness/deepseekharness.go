@@ -20,6 +20,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentcli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -100,7 +101,7 @@ func (p *Plugin) headlessLaunchCommand(ctx context.Context, cfg ports.LaunchConf
 	if err != nil {
 		return nil, err
 	}
-	scope, err := ArtifactSettingsArgs(ctx, cfg.DataDir, cfg.SessionID)
+	scope, err := ArtifactSettingsArgs(ctx, cfg.DataDir, cfg.SessionID, agentcli.Mailbox(cfg.Env))
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +150,7 @@ func (p *Plugin) headlessRestoreCommand(ctx context.Context, cfg ports.RestoreCo
 	if err != nil {
 		return nil, false, err
 	}
-	scope, err := ArtifactSettingsArgs(ctx, cfg.DataDir, cfg.Session.ID)
+	scope, err := ArtifactSettingsArgs(ctx, cfg.DataDir, cfg.Session.ID, agentcli.Mailbox(cfg.Env))
 	if err != nil {
 		return nil, false, err
 	}

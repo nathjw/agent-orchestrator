@@ -19,7 +19,7 @@ import (
 func reviewTexts(spec LaunchSpec) (prompt, systemPrompt string) {
 	systemPrompt = reviewSystemPrompt()
 	if localprofile.Enabled {
-		systemPrompt += fmt.Sprintf("\n\n## Reporting results\n\nYour lead is worker session `%s`. Complete the supplied review queue and use the exact `ao review submit --session %s --reviews -` command in your task instructions. That records the review and lets the daemon notify the worker automatically. Do not use `ao report`, send a duplicate completion ping, search logs for delivery, or run sleep/poll loops. Keep the review text in the submission; this restricted reviewer must not create artifact files or modify the checkout.", spec.WorkerID, spec.WorkerID)
+		systemPrompt += fmt.Sprintf("\n\n## Reporting results\n\nYour lead is worker session `%s`. Complete the supplied review queue and use the exact `ao review submit --session %s --reviews -` command in your task instructions. The CLI uses its daemon-issued private connection inside the sandbox; do not change its environment or start another daemon. That records the review and lets the daemon notify the worker automatically. Do not use `ao report`, send a duplicate completion ping, search logs for delivery, or run sleep/poll loops. Keep the review text in the submission; this restricted reviewer must not create artifact files or modify the checkout.", spec.WorkerID, spec.WorkerID)
 	}
 
 	queueText := reviewQueueText(spec)
@@ -41,6 +41,7 @@ Do these steps in order:
    - Run each command in steps 1 and 2 as its own shell call, in exactly the shape shown, with nothing before or after it (no cd, &&, ;, or redirection). A headless reviewer has no one to approve commands, so Orchestrator approves only that exact shape and refuses anything else.
    - Always use "event": "COMMENT": reviews are posted from the PR author's own account, and GitHub rejects both APPROVE and REQUEST_CHANGES on your own PR. State in the body whether you are requesting changes or approving; the machine-readable verdict goes to Orchestrator in step 2.
    - The printed number is the review id. If the call fails on the provider, leave the id empty.
+   - If this conversation already posted a review for this exact PR/head and only AO submission failed, reuse that existing review ID and findings. Verify the head is unchanged; do not post a duplicate or invent a new verdict.
 2. After every PR has its own GitHub review from step 1, record Orchestrator's bookkeeping for those already-posted reviews using one command. Pass JSON on stdin so nothing is ever written into the worktree (a file there could be committed onto the worker's branch). Include one object per PR/run from the queue:
 
     printf '%%s' '{ "reviews": [ { "runId": "<run-id>", "verdict": "<approved|changes_requested>", "githubReviewId": "<id-from-step-1-or-empty>", "body": "<your full review markdown>" } ] }' | ao review submit --session %s --reviews -

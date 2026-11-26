@@ -532,6 +532,9 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 	meta["claudeCode"] = claudeCode
 	// Also per session, so a choice made after the adapter started still applies.
 	options := map[string]any{}
+	if sandbox := claudecode.CLISandboxSettings(cfg.Env); sandbox != nil {
+		options["settings"] = map[string]any{"sandbox": sandbox}
+	}
 	if window := cfg.Env[claudeAutoCompactWindowEnv]; window != "" {
 		options["env"] = map[string]string{claudeAutoCompactWindowEnv: window}
 	}

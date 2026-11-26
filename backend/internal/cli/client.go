@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentcli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
@@ -184,8 +185,17 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 	if info == nil {
 		return daemonUnavailableError{message: "Orchestrator daemon is not running — start it with `ao start`", cause: errDaemonNotRunning}
 	}
-	if !c.deps.ProcessAlive(info.PID) {
-		return daemonUnavailableError{message: fmt.Sprintf("Orchestrator daemon is not running (stale run-file at %s) — start it with `ao start`", cfg.RunFilePath), cause: errDaemonNotRunning}
+	transport, agentConnection, err := agentcli.Client(os.Getenv)
+	if err != nil {
+		return err
+	}
+	if !agentConnection && !c.deps.ProcessAlive(info.PID) {
+		// PID namespaces can hide a healthy daemon. A matching health response
+		// proves ownership; an inaccessible process table does not prove death.
+		probe, err := c.readProbe(ctx, info.Port, "healthz")
+		if err != nil || verifyProbeOwner(probe, info.PID, "healthz") != nil {
+			return daemonUnavailableError{message: fmt.Sprintf("Orchestrator daemon is not running or cannot be reached at %s; its PID may be outside this shell's namespace", cfg.RunFilePath), cause: errDaemonNotRunning}
+		}
 	}
 
 	var reader io.Reader = http.NoBody
@@ -217,6 +227,9 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 	// Reuse the injected client's transport (keeps it stubbable in tests) but
 	// give daemon API calls far more headroom than the 2s status-probe timeout.
 	client := *c.deps.HTTPClient
+	if agentConnection {
+		client.Transport = transport
+	}
 	client.Timeout = timeout
 	resp, err := client.Do(req) // #nosec G704 -- request target is the fixed loopback daemon URL above.
 	if err != nil {

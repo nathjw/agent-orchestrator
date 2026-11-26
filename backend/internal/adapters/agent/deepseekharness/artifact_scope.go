@@ -16,7 +16,7 @@ import (
 // ArtifactSettingsArgs grants only this AO session's artifact directory. DSH's
 // workspace-write policy otherwise rejects it even when AO accepts permissions.
 // The overlay is launch scoped; it never edits DSH_HOME or disables its sandbox.
-func ArtifactSettingsArgs(ctx context.Context, dataDir, sessionID string) ([]string, error) {
+func ArtifactSettingsArgs(ctx context.Context, dataDir, sessionID string, extraRoots ...string) ([]string, error) {
 	if !localprofile.Enabled || dataDir == "" || sessionID == "" {
 		return nil, nil
 	}
@@ -40,7 +40,16 @@ func ArtifactSettingsArgs(ctx context.Context, dataDir, sessionID string) ([]str
 	if info.Mode()&os.ModeSymlink != 0 {
 		return nil, fmt.Errorf("deepseek-harness: artifact directory must not be a symlink")
 	}
-	overlay, err := json.Marshal([]map[string]any{{"id": "sandbox-policy", "config": map[string]any{"additionalWritableRoots": []string{root}}}})
+	roots := []string{root}
+	for _, extra := range extraRoots {
+		if extra != "" {
+			if !filepath.IsAbs(extra) {
+				return nil, fmt.Errorf("absolute CLI mailbox required")
+			}
+			roots = append(roots, extra)
+		}
+	}
+	overlay, err := json.Marshal([]map[string]any{{"id": "sandbox-policy", "config": map[string]any{"additionalWritableRoots": roots}}})
 	if err != nil {
 		return nil, err
 	}

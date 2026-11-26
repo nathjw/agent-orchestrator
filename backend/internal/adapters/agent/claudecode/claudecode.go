@@ -33,6 +33,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentcli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentruntime"
@@ -193,7 +194,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 		Binary:           binary,
 		SessionID:        cfg.SessionID,
 		NativeSessionID:  nativeSessionID,
-		ProviderArgs:     claudeLaunchSettingsArgs(cfg.Config.Launch, agentruntime.PermissionPolicy(permissions)),
+		ProviderArgs:     claudeLaunchSettingsArgs(cfg.Config.Launch, agentruntime.PermissionPolicy(permissions), cfg.Env),
 		Model:            cfg.Config.Model,
 		Effort:           cfg.Config.Effort,
 		Prompt:           cfg.Prompt,
@@ -209,7 +210,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 // settings: Ultracode, and the token count at which it compacts on its own.
 // They share one --settings flag with the auto-mode dialog guard (see
 // autoDefaultNudgeGuardArgs).
-func claudeLaunchSettingsArgs(options domain.AgentLaunchOptions, policy agentruntime.PermissionPolicy) []string {
+func claudeLaunchSettingsArgs(options domain.AgentLaunchOptions, policy agentruntime.PermissionPolicy, envs ...map[string]string) []string {
 	settings := autoDefaultNudgeGuardSettings(policy)
 	if settings == nil {
 		settings = map[string]any{}
@@ -220,6 +221,11 @@ func claudeLaunchSettingsArgs(options domain.AgentLaunchOptions, policy agentrun
 	if tokens := domain.AutoCompactTokens[options.AutoCompactWindow]; tokens > 0 {
 		settings["autoCompactEnabled"] = true
 		settings["autoCompactWindow"] = tokens
+	}
+	if len(envs) > 0 {
+		if sandbox := CLISandboxSettings(envs[0]); sandbox != nil {
+			settings["sandbox"] = sandbox
+		}
 	}
 	if len(settings) == 0 {
 		return nil
@@ -410,7 +416,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		Binary:           binary,
 		SessionID:        cfg.Session.ID,
 		Metadata:         cfg.Session.Metadata,
-		ProviderArgs:     claudeLaunchSettingsArgs(cfg.Config.Launch, agentruntime.PermissionPolicy(cfg.Permissions)),
+		ProviderArgs:     claudeLaunchSettingsArgs(cfg.Config.Launch, agentruntime.PermissionPolicy(cfg.Permissions), cfg.Env),
 		Model:            cfg.Config.Model,
 		Effort:           cfg.Config.Effort,
 		Prompt:           cfg.Prompt,
@@ -749,3 +755,17 @@ func (p *Plugin) InvalidateBinaryResolution() {
 func (*Plugin) SupportsTerminalVersionRefresh() bool { return true }
 
 var _ ports.AgentTerminalVersionRefresher = (*Plugin)(nil)
+
+// CLISandboxSettings permits only the signed IPC directory and, on macOS,
+// the exact Unix socket. It leaves the user's Bash sandbox configuration active.
+func CLISandboxSettings(env map[string]string) map[string]any {
+	root := agentcli.Mailbox(env)
+	if root == "" {
+		return nil
+	}
+	settings := map[string]any{"filesystem": map[string]any{"allowWrite": []string{root}}}
+	if runtime.GOOS == "darwin" {
+		settings["network"] = map[string]any{"allowUnixSockets": []string{env[agentcli.EnvSocket]}}
+	}
+	return settings
+}

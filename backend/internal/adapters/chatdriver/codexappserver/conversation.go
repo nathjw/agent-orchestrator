@@ -48,11 +48,13 @@ type conversation struct {
 	proc *process
 	log  *slog.Logger
 
-	threadID        string
-	historyParentID string
-	providerScopeID string
-	readOnly        bool
-	disableNetwork  bool
+	threadID         string
+	historyParentID  string
+	providerScopeID  string
+	readOnly         bool
+	disableNetwork   bool
+	cliMailbox       string
+	cliWritableRoots []string
 	// launchMode is the permission mode the thread started or resumed with;
 	// a turn without its own approval setting runs under it.
 	launchMode ports.PermissionMode
@@ -365,6 +367,15 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 		params["clientUserMessageId"] = msg.ClientMessageID
 	}
 	applyTurnSettings(params, msg.Settings, c.readOnly, c.disableNetwork)
+	if c.cliMailbox != "" {
+		if policy, ok := params["sandboxPolicy"].(map[string]any); ok && policy["type"] == "workspaceWrite" {
+			roots := append([]string{}, c.cliWritableRoots...)
+			if len(roots) == 0 {
+				roots = []string{c.cliMailbox}
+			}
+			policy["writableRoots"] = roots
+		}
+	}
 	// A service tier sticks to the thread once set, so leaving the fast tier
 	// has to be said: an explicit null returns the thread to its default.
 	if msg.Settings.Fast {

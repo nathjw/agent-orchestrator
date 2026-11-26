@@ -116,6 +116,9 @@ type ReviewInvocation struct {
 	// find this daemon. Some harnesses filter shell command environments, so
 	// adapters may need to pass this value through their own command config.
 	RunFilePath string
+	// Env carries protected launch context needed by sandbox-aware adapters.
+	// Adapters must never put signing credentials into argv or persisted config.
+	Env map[string]string
 	// Prompt and SystemPrompt are the review instructions AO authored centrally,
 	// mirroring the worker's LaunchConfig.Prompt / SystemPrompt split: SystemPrompt
 	// carries the standing reviewer role, Prompt the per-pass task. A prompt-driven
