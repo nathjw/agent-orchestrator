@@ -1943,3 +1943,21 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   captures are session artifacts, not repository files. This is fixture
   verification, not a live-host or macOS/Windows pass. Remote validation is
   pending because all repository workflows were disabled at PR preparation.
+
+## Board task usage footer styling (2026-11-26)
+
+- `ae0a533fa1` gives `TaskUsageBadge.tsx` a padded, subtly tinted footer with
+  a divider matching the shared session-card layout. A quiet Task total caption,
+  token/cost icons and tabular values distinguish the metrics. Wrapped metrics
+  stay right-aligned; subscription value keeps its own labelled row.
+- Formatting, partial-total markers, coverage explanations, host-scoped queries
+  and card navigation are preserved. Keep this thin-only footer when reconciling
+  upstream session-card footer changes; no daemon, transport or preload changes
+  are involved.
+- Verification on current main: all 178 thin tests, frontend/E2E typechecks,
+  Linux thin production packaging and capability audit pass with Node 24.22.3.
+  Sandboxed Electron checks cover light/dark themes at 1440px and 1050px, token-only,
+  token/cost, zero, partial and subscription totals, 14px inset, containment and
+  footer navigation, with no renderer errors. Before/after captures are session
+  artifacts. Native macOS/Windows and remote CI remain unverified; all repository
+  workflows are manually disabled and were left unchanged.
