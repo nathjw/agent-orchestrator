@@ -99,6 +99,12 @@ lock/archive, original queue caller, review-run/head and SCM ownership checks.
 This is a local capability boundary, not isolation between hostile processes
 running as the same OS user; the ordinary host loopback API remains unchanged.
 
+Providers started before this transport was installed need an idle Stop/Resume
+to receive the new launch environment. Upgrading the daemon cannot inject a
+credential into an already-running shell. Preserve active work and refresh it
+only after it becomes idle; providers that already have transport credentials
+survive subsequent daemon replacements without that refresh.
+
 ## Harness and merge seams
 
 - Session-manager runtime environment and reviewer launcher issue protected
@@ -219,3 +225,9 @@ Authenticated access remains strictly loopback-only on port 3011: identity is
 remains ready at PID `375227`. The isolated four-harness evaluation daemon and
 all its agents are stopped; 11 setup/evaluation session histories remain in
 `~/.ao/cli-transport-eval/evaluation-results.json` on ASB, outside production data.
+
+The change is published as private PR #6. The repository transfer left both
+previously selected private build workflows disabled; their owner-authorized
+selection is restored: only **Private test builds** and **Private ASB bundle**
+are active. All other workflows remain disabled. Remote build results must be
+checked separately from the local verification above.

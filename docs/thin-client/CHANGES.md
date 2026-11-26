@@ -29,6 +29,11 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   affected Go suites/races, private boundary checks, 178 thin tests and typecheck
   pass. The implementation record distinguishes existing broad-suite/lint and
   native-platform/container gaps from those passes.
+- Private PR #6 retains the normal PR workflow. After the repository transfer,
+  restore only the previously owner-authorized **Private test builds** and
+  **Private ASB bundle** workflow selection; the remaining workflows stay off.
+  A pre-transport provider needs an idle Stop/Resume to acquire credentials;
+  preserve active work until it can be refreshed.
 
 ## Private repository transfer (2026-11-26)
 
