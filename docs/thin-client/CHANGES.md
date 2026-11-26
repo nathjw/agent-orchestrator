@@ -2173,3 +2173,22 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   coverage. The initial CI-related graph-discovery command exited with signal
   143 before results. macOS/Windows packaging and the remote daemon Docker bundle
   remain remote CI checks; local Docker socket access was denied.
+
+## Work queue card automatic review indicator (2026-11-27)
+
+- `c1927ba2f6` shows **Auto review** with the existing shield-check icon on
+  queue cards whose saved `autoReview` setting is enabled, matching the
+  existing **Auto merge** row. Both choices render independently on pending,
+  active and completed cards through the shared thin `QueueCard` component.
+- Preserve the item-summary flag when merging upstream queue changes. This is
+  presentation only; no settings, scheduling, daemon API, preload or execution
+  capability changes are introduced.
+- Node 24.22.3 verification: all 192 thin tests, frontend/E2E typechecks, Linux
+  thin packaging and capability audit pass. Matching sandboxed Electron captures
+  use identical disposable queue fixtures with all four review/merge choices;
+  no JavaScript exceptions or agents were started. Initial parallel-install test
+  timeouts cleared on a full thin-suite rerun. Broader upstream checks retain
+  browser-import native-binding and localization failures reproduced on clean
+  `2037cc5b5e`; Windows/macOS packaging and remote CI remain separate checks.
+- Merge from `0ca5a24979` preserves the host-favourites ledger and pending-item
+  draft handling; the card indicator applies without implementation conflicts.
