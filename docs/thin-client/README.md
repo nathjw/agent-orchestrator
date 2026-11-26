@@ -317,7 +317,9 @@ navigating elsewhere. Returning to that project's **Work queue** reopens the
 draft. Drafts are separate for each host/project and live only in this running
 desktop; reloading or quitting clears them. **Cancel**, the close button and
 Escape discard the draft. A successful **Add to queue** clears it; a failed
-submission retains the same draft and retry identity.
+submission retains the same draft and retry identity. Pending submission keeps the
+form locked across navigation until the response arrives. Failures unlock it
+and remain visible after returning, so retry cannot silently replace unsent edits.
 
 Project children show **Work queue**, **Artifacts**, then **Orchestrator** with
 the AO mascot icon. Tasks follow the Board's status order: Building, Validating,

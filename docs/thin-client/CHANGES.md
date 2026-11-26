@@ -14,6 +14,14 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   matching draft, even after navigation; a late response cannot erase a newer
   draft. Failed submissions preserve the stable client request ID for retries.
   Drafts are memory-only, so renderer reload or desktop shutdown clears them.
+- `68f49a91ed` additionally retains pending submission state and failures with
+  the draft. Prompt/settings edits and closing stay blocked across navigation
+  until the response settles. The store also rejects picker updates while
+  submitting. Deferred success/failure tests reproduce the reviewed race,
+  attempt prompt/lane/interface/review/merge edits without cancelling first,
+  and verify successful clearing or visible failure with the same retry ID.
+  The native fixture defers its POST across sidebar navigation and checks the
+  restored form's lock before releasing the response.
 - Preserve this UI store and functional settings updates on upstream merges.
   No daemon storage, API, IPC, local execution or desktop capability is added;
   saved work items retain their existing edit/read-only behavior.
