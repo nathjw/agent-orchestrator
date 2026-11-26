@@ -346,7 +346,7 @@ consistent backup; all baseline session/project/history IDs, exact settings and
 host identity survive, and the running executable hash matches the bundle.
 
 PR experiment: temporary private draft
-`https://github.com/nathjw/agent-orchestrator/pull/1` on
+`https://github.com/nathanw-io/agent-orchestrator/pull/1` on
 `test/ao-pr-claim-20261123-1130` is closed and the remote/local temporary branch
 and creation worktree are removed. Its only diff was a four-line note. The
 existing daemon `4842b67b2a` claimed it with no previous owner (HTTP 200,

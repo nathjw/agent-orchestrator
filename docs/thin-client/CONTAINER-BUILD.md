@@ -136,7 +136,7 @@ to disabled after this change's one-off verification.
 
 ## Verified build (2026-11-24)
 
-[Run 45386322226](https://github.com/nathjw/agent-orchestrator/actions/runs/45386322226)
+[Run 45386322226](https://github.com/nathanw-io/agent-orchestrator/actions/runs/45386322226)
 passed in 4m53s from committed source `dbeb8332002a12579db72ac91122721a457b6524`.
 The fresh Docker build needed no prebuilt AO runtime or sandbox connection.
 It produced a 68,942,391-byte, 9,027-entry bundle with SHA-256

@@ -423,7 +423,9 @@ curl/sed/find execution remain outside that policy. See
 
 ## Repository and baseline
 
-- Private repository: <https://github.com/nathjw/agent-orchestrator>.
+- Private repository: <https://github.com/nathanw-io/agent-orchestrator>.
+- Transferred from `nathjw/agent-orchestrator` on 2026-11-26. Existing historical
+  references may use the previous owner; `origin` uses the transferred repository.
 - `origin`: the private repository. `upstream`: OrchestratorInc/agent-orchestrator.
 - Initial upstream baseline: tag `v0.15.3`, commit `dec37bc994`.
 - The local `thin-client` branch tracks private `origin/main`. The pre-existing

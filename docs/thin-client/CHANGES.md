@@ -4,6 +4,17 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Private repository transfer (2026-11-26)
+
+- The owner transferred the private copy from `nathjw/agent-orchestrator` to
+  `nathanw-io/agent-orchestrator`. The clone's shared `origin` fetch/push URL now
+  uses `https://github.com/nathanw-io/agent-orchestrator.git`; linked worktrees
+  inherit it. Branch tracking and the disabled upstream push URL are retained.
+- Current repository/build-guide links and historical evidence URLs use the new
+  address. Historical descriptions retain the owner at the time of the work.
+  Fetch and authenticated repository identity/privacy checks pass. No workflow,
+  credential, daemon binary or desktop capability changes are required.
+
 ## Private build workflows selectively enabled (2026-11-26)
 
 - The owner requested enabling only **Private test builds** and **Private ASB
@@ -1611,7 +1622,7 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   ASB's receipt. It does not guess an unmanaged upstream install's old schema.
 - Six local Python tests, all 27 existing CI-script tests, shell syntax and
   whitespace pass. Clean manual run
-  [45386322226](https://github.com/nathjw/agent-orchestrator/actions/runs/45386322226)
+  [45386322226](https://github.com/nathanw-io/agent-orchestrator/actions/runs/45386322226)
   built source `dbeb833200` in 4m53s and passed a fresh-data component/daemon
   smoke. The downloaded bundle passed again inside ASB with production PID
   `411488` unchanged. Node 22.23.5, tmux 3.8 and glibc <=2.36 are verified.

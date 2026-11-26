@@ -110,7 +110,7 @@ from an existing checkout:
 ./deploy-asb-daemon.sh agent-sandbox --bundle /path/to/bundle.tar.gz
 ```
 
-See the [daemon guide](https://github.com/nathjw/agent-orchestrator/blob/main/docs/thin-client/DAEMON.md)
-and [container build guide](https://github.com/nathjw/agent-orchestrator/blob/main/docs/thin-client/CONTAINER-BUILD.md)
+See the [daemon guide](https://github.com/nathanw-io/agent-orchestrator/blob/main/docs/thin-client/DAEMON.md)
+and [container build guide](https://github.com/nathanw-io/agent-orchestrator/blob/main/docs/thin-client/CONTAINER-BUILD.md)
 for host requirements, separate same-host service setup, deployment and rollback.
 These source links also work from this guide's copy inside a downloaded archive.
