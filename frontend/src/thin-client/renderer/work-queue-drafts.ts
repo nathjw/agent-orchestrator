@@ -6,6 +6,8 @@ export type WorkQueueDraft = {
 	prompt: string;
 	laneId: string;
 	settings: components["schemas"]["WorkQueueSettings"];
+	submitting?: boolean;
+	error?: string;
 };
 
 export const workQueueDraftKey = (hostId: string, projectId: string) => JSON.stringify([hostId, projectId]);
@@ -16,15 +18,21 @@ export const useWorkQueueDraftStore = create<{
 	drafts: Record<string, WorkQueueDraft>;
 	setDraft: (key: string, draft: WorkQueueDraft) => void;
 	updateDraft: (key: string, update: (draft: WorkQueueDraft) => WorkQueueDraft) => void;
+	setSubmission: (key: string, requestId: string, submitting: boolean, error?: string) => void;
 	clearDraft: (key: string, requestId?: string) => void;
 }>((set) => ({
 	drafts: {},
 	setDraft: (key, draft) => set(state => ({ drafts: { ...state.drafts, [key]: draft } })),
-	updateDraft: (key, update) => set(state => state.drafts[key]
+	updateDraft: (key, update) => set(state => state.drafts[key] && !state.drafts[key].submitting
 		? { drafts: { ...state.drafts, [key]: update(state.drafts[key]) } }
 		: state),
+	setSubmission: (key, requestId, submitting, error = "") => set(state => {
+		const draft = state.drafts[key];
+		if (!draft || draft.requestId !== requestId) return state;
+		return { drafts: { ...state.drafts, [key]: { ...draft, submitting, error } } };
+	}),
 	clearDraft: (key, requestId) => set(state => {
-		if (!state.drafts[key] || (requestId && state.drafts[key].requestId !== requestId)) return state;
+		if (!state.drafts[key] || (requestId ? state.drafts[key].requestId !== requestId : state.drafts[key].submitting)) return state;
 		const drafts = { ...state.drafts };
 		delete drafts[key];
 		return { drafts };

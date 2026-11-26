@@ -135,25 +135,48 @@ it("retains the retry ID after a failed submission and navigation",async()=>{
  await waitFor(()=>expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 });
 
-it("clears a submitted draft even if the queue unmounts before the response",async()=>{
+
+it.each(["success","failure"])("locks the restored draft until its pending submission settles: %s",async outcome=>{
  let finish!:(value:unknown)=>void;
  mocks.post.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
  const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
  await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Save while away");
- await user.click(screen.getByRole("button",{name:"Add to queue"}));cleanup();await setup();
- expect(screen.getByRole("textbox",{name:"Work item prompt"})).toHaveValue("Save while away");
- await act(async()=>finish({data:{}}));
- await waitFor(()=>expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-});
-
-it("does not let an old submission response erase a newer draft",async()=>{
- let finish!:(value:unknown)=>void;
- mocks.post.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
- const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
- await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"First submission");
- await user.click(screen.getByRole("button",{name:"Add to queue"}));cleanup();await setup();
- await user.click(screen.getByRole("button",{name:"Cancel"}));await user.click(screen.getByRole("button",{name:"Work item"}));
- await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"New draft");
- await act(async()=>finish({data:{}}));
- expect(screen.getByRole("textbox",{name:"Work item prompt"})).toHaveValue("New draft");
+ await user.click(screen.getByRole("button",{name:"Add to queue"}));
+ const submitted=mocks.post.mock.calls[0][1].body;
+ cleanup();await setup();
+ const prompt=screen.getByRole("textbox",{name:"Work item prompt"});
+ expect(prompt).toHaveValue("Save while away");
+ await user.type(prompt," unsent edit");
+ await user.selectOptions(screen.getByRole("combobox",{name:"Work item lane"}),"b");
+ await user.selectOptions(screen.getByRole("combobox",{name:"Lead interface"}),"tui");
+ await user.click(screen.getByRole("checkbox",{name:"Automatic review"}));
+ await user.click(screen.getByRole("checkbox",{name:"Auto merge"}));
+ expect(prompt).toHaveValue(submitted.prompt);
+ expect(prompt).toHaveAttribute("readonly");
+ expect(screen.getByRole("combobox",{name:"Work item lane"})).toHaveValue(submitted.laneId);
+ expect(screen.getByRole("combobox",{name:"Work item lane"})).toBeDisabled();
+ expect(screen.getByRole("combobox",{name:"Lead interface"})).toHaveValue(submitted.settings.mode);
+ expect(screen.getByRole("combobox",{name:"Lead interface"})).toBeDisabled();
+ expect(screen.getByRole("checkbox",{name:"Automatic review"})).toBeChecked();
+ expect(screen.getByRole("checkbox",{name:"Automatic review"})).toBeDisabled();
+ expect(screen.getByRole("checkbox",{name:"Auto merge"})).toBeChecked();
+ expect(screen.getByRole("checkbox",{name:"Auto merge"})).toBeDisabled();
+ expect(screen.getByRole("button",{name:"Add to queue"})).toBeDisabled();
+ expect(screen.getByRole("button",{name:"Cancel"})).toBeDisabled();
+ expect(screen.getByRole("button",{name:"Close work item"})).toBeDisabled();
+ await user.keyboard("{Escape}");expect(screen.getByRole("dialog",{name:"New work item"})).toBeVisible();
+ expect(mocks.post).toHaveBeenCalledTimes(1);
+ await act(async()=>finish(outcome==="success"?{data:{}}:{error:{message:"Submission failed"}}));
+ if(outcome==="success"){
+  await waitFor(()=>expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  cleanup();await setup();expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+ }else{
+  await screen.findByText("Submission failed");
+  expect(prompt).not.toHaveAttribute("readonly");
+  expect(screen.getByRole("button",{name:"Add to queue"})).toBeEnabled();
+  cleanup();await setup();await screen.findByText("Submission failed");
+  await user.click(screen.getByRole("button",{name:"Add to queue"}));
+  expect(mocks.post.mock.calls[1][1].body).toEqual(submitted);
+  await waitFor(()=>expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+ }
 });
