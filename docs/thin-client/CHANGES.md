@@ -2150,8 +2150,8 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 
 ## Agent tabs for standalone sessions (2026-11-27)
 
-- Standalone sessions reuse the existing task-agent create/list/manage and
-  shared-workspace lifecycle. The service and manager accept a ready standalone
+- `1418915850` makes standalone sessions reuse the existing task-agent
+  create/list/manage and shared-workspace lifecycle. The service and manager accept a ready standalone
   worker as a parent, borrow its scratch folder, and stop/archive its extra tabs
   before parent cleanup. Each tab keeps its own Chat/Terminal identity and history.
 - Additive migration `20261126145606325_standalone_session_agents.sql` replaces
