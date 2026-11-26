@@ -20,6 +20,7 @@ import (
 // session list). Renaming, renumbering, or deleting a shipped migration
 // produces exactly that class of failure, so this list is append-only.
 var shippedMigrations = map[int64]string{
+	20261126144808429: "20261126144808429_work_queue_item_title.sql",
 	20261125224635123: "20261125224635123_work_queue_continuations.sql",
 	20261125221305777: "20261125221305777_project_work_queue.sql",
 	20261125102251464: "20261125102251464_conversation_usage_samples.sql",

@@ -10281,6 +10281,7 @@ export interface components {
             startedAt?: null | string;
             /** @enum {string} */
             state: "pending" | "in_progress" | "completed";
+            title?: string;
             /** Format: date-time */
             updatedAt: string;
         };
@@ -10291,6 +10292,7 @@ export interface components {
             /** Format: int64 */
             revision?: number;
             settings?: components["schemas"]["WorkQueueSettings"];
+            title?: string;
         };
         WorkQueueItemResponse: {
             item: components["schemas"]["WorkQueueItem"];
@@ -10325,6 +10327,7 @@ export interface components {
             /** @enum {string} */
             state: "pending" | "in_progress" | "completed";
             taskAgentCount: number;
+            title?: string;
             /** Format: date-time */
             updatedAt: string;
         };

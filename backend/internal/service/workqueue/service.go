@@ -84,6 +84,7 @@ func (s *Service) Wake() {
 type ItemInput struct {
 	ClientRequestID string                    `json:"clientRequestId,omitempty" maxLength:"64"`
 	LaneID          string                    `json:"laneId"`
+	Title           string                    `json:"title,omitempty" maxLength:"120"`
 	Prompt          string                    `json:"prompt" maxLength:"102400"`
 	Settings        *domain.WorkQueueSettings `json:"settings,omitempty"`
 	Revision        int64                     `json:"revision,omitempty"`
@@ -146,7 +147,7 @@ func (s *Service) View(ctx context.Context, id domain.ProjectID) (domain.WorkQue
 }
 func summary(r domain.WorkQueueItem) domain.WorkQueueItemSummary {
 	return domain.WorkQueueItemSummary{
-		ID: r.ID, ProjectID: r.ProjectID, LaneID: r.LaneID, Position: r.Position, PromptPreview: domain.BoundCoordinationText(r.Prompt, 512), Lead: r.Settings.Lead,
+		ID: r.ID, ProjectID: r.ProjectID, LaneID: r.LaneID, Position: r.Position, Title: r.Title, PromptPreview: domain.BoundCoordinationText(r.Prompt, 512), Lead: r.Settings.Lead,
 		TaskAgentCount: len(r.Settings.TaskAgents), AutoReview: r.Settings.AutoReview, AutoMerge: r.Settings.AutoMerge, Mode: r.Settings.Mode, State: r.State, Phase: r.Phase, Outcome: r.Outcome, Error: r.Error,
 		LeadSessionID: r.LeadSessionID, CancelRequested: r.CancelRequested, Revision: r.Revision, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, StartedAt: r.StartedAt, CompletedAt: r.CompletedAt}
 }
@@ -200,6 +201,9 @@ func (s *Service) Create(ctx context.Context, project domain.ProjectID, in ItemI
 		}
 		return old, nil
 	}
+	if err := domain.ValidateWorkQueueTitle(in.Title); err != nil {
+		return out, invalid(err)
+	}
 	if err := domain.ValidateWorkQueuePrompt(in.Prompt); err != nil {
 		return out, invalid(err)
 	}
@@ -217,7 +221,7 @@ func (s *Service) Create(ctx context.Context, project domain.ProjectID, in ItemI
 	if err := settings.Validate(); err != nil {
 		return out, invalid(err)
 	}
-	out, err = s.d.Store.CreateWorkQueueItem(ctx, domain.WorkQueueItem{ID: id, ProjectID: project, LaneID: in.LaneID, Prompt: in.Prompt, Settings: *settings, CreationHash: fingerprint, CreatedAt: s.d.Now().UTC()})
+	out, err = s.d.Store.CreateWorkQueueItem(ctx, domain.WorkQueueItem{ID: id, ProjectID: project, LaneID: in.LaneID, Title: strings.TrimSpace(in.Title), Prompt: in.Prompt, Settings: *settings, CreationHash: fingerprint, CreatedAt: s.d.Now().UTC()})
 	s.Wake()
 	return out, changed(err)
 }
@@ -231,12 +235,16 @@ func (s *Service) Edit(ctx context.Context, project domain.ProjectID, id string,
 	if err != nil {
 		return r, err
 	}
+	if err := domain.ValidateWorkQueueTitle(in.Title); err != nil {
+		return r, invalid(err)
+	}
 	if err := domain.ValidateWorkQueuePrompt(in.Prompt); err != nil {
 		return r, invalid(err)
 	}
 	if err := s.lane(ctx, project, in.LaneID); err != nil {
 		return r, err
 	}
+	r.Title = strings.TrimSpace(in.Title)
 	r.Prompt = in.Prompt
 	r.LaneID = in.LaneID
 	r.Revision = in.Revision

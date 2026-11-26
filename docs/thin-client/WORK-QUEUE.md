@@ -558,3 +558,21 @@ The new capability is available; existing items remain opted out. Runtime inputs
 and storage compatibility remain unchanged. Stop queues before downgrading to a
 pre-feature daemon: schema compatibility does not imply support for saved Auto
 merge intent. No archived history or excluded upstream implementation is removed.
+
+## Item titles (2026-11-27)
+
+The New work item and pending-item editors accept an optional single-line title
+of up to 120 characters. Cards show the saved title above the prompt preview.
+The daemon uses that same title as the new lead session's explicit display name;
+the complete prompt remains the lead's brief. Pending titles can be edited or
+cleared. Once admitted, the title stays frozen with the saved launch settings.
+Untitled and existing items retain their prompt preview and prompt-based lead
+name, and already accepted launches are never renamed or replayed.
+
+Implemented in `61329f2e60`. A new additive SQLite migration stores titles with an
+empty default for existing rows. Title fields are optional in the API, and empty
+titles are omitted from create fingerprints to preserve legacy request retries.
+Regenerated SQL bindings and OpenAPI/frontend types are committed together.
+Use the matching private daemon bundle to save titles; older hosts continue to
+support untitled requests. This adds no listener, desktop execution or IPC
+capability. Deployment is separate from this implementation PR.

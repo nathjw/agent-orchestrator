@@ -178,7 +178,7 @@ const server = createServer(async (req, res) => {
   const body=await readBody(req);const lane={id:`queue-lane-${queueFixture.lanes.length}`,projectId:"smoke-project",name:body.name,position:(queueFixture.lanes.length+1)*1024,createdAt:new Date().toISOString()};queueFixture.lanes.push(lane);return send({lane});
  }
  if(path==="/api/v1/projects/smoke-project/work-queue/items"&&req.method==="POST"){
-  const body=await readBody(req);if(queueSubmissionGate)await queueSubmissionGate;const item={id:`wq-${body.clientRequestId}`,projectId:"smoke-project",laneId:body.laneId,position:(queueFixture.items.length+1)*1024,prompt:body.prompt,settings:body.settings,state:"pending",phase:"pending",revision:1,cancelRequested:false,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()};queueBriefs.set(item.id,item);queueFixture.items.push({...item,promptPreview:item.prompt,lead:item.settings.lead,taskAgentCount:item.settings.taskAgents.length,autoReview:item.settings.autoReview,autoMerge:item.settings.autoMerge,mode:item.settings.mode});return send({item});
+  const body=await readBody(req);if(queueSubmissionGate)await queueSubmissionGate;const item={id:`wq-${body.clientRequestId}`,projectId:"smoke-project",laneId:body.laneId,position:(queueFixture.items.length+1)*1024,title:body.title??"",prompt:body.prompt,settings:body.settings,state:"pending",phase:"pending",revision:1,cancelRequested:false,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()};queueBriefs.set(item.id,item);queueFixture.items.push({...item,promptPreview:item.prompt,lead:item.settings.lead,taskAgentCount:item.settings.taskAgents.length,autoReview:item.settings.autoReview,autoMerge:item.settings.autoMerge,mode:item.settings.mode});return send({item});
  }
  if(path.startsWith("/api/v1/projects/smoke-project/work-queue/items/")&&req.method==="GET"){return send({item:queueBriefs.get(path.split("/").pop())});}
  if (/^\/api\/v1\/sessions\/[^/]+\/context$/.test(path)) return send({sessionId:"smoke-session",live:true,observedAt:inspectionTime(1980),usage:{contextUsed:156000,contextWindow:1000000,inputTokens:1000,outputTokens:200,cachedTokens:0,totalTokens:1200},allocation:{categories:[{name:"Messages",tokens:102000},{name:"System prompt",tokens:32000},{name:"Tools",tokens:22000},{name:"Free space",tokens:844000}],memoryFiles:[{path:"AGENTS.md",tokens:840}],systemTools:[{name:"Read",tokens:240},{name:"Bash",tokens:340}]},text:{source:"claude-native-request",modelId:"claude-opus-5-5",observedAt:inspectionTime(1970),complete:true,sources:inspectionSources,warnings:[]},warnings:[]});
@@ -992,6 +992,7 @@ try {
   await editor.getByRole("checkbox",{name:"Auto merge",exact:true}).scrollIntoViewIfNeeded();await page.screenshot({path:join(evidence,"work-queue-defaults.png")});
   const mainBox=await page.getByRole("main").boundingBox();const editorBox=await editor.boundingBox();assert.ok(editorBox.x>=mainBox.x&&editorBox.x+editorBox.width<=mainBox.x+mainBox.width+1,"Queue editor overlaps sidebar");
   await editor.getByRole("textbox",{name:"Work item prompt"}).fill("Implement cancellation without losing task history");await expect(editor.getByRole("button",{name:"Add to queue",exact:true})).toBeEnabled();
+  await editor.getByRole("textbox",{name:"Work item title"}).fill("Safe queue cancellation");
   // Exercise real picker callbacks: model changes clear mode and harness changes
   // persist the concrete default model before submitting.
   await editor.getByRole("button",{name:"Lead model",exact:true}).click();await page.getByRole("menuitem",{name:"Fixture alternate",exact:true}).click();await expect(editor.getByRole("button",{name:"Lead model",exact:true})).toHaveText("Fixture alternate");
@@ -1007,6 +1008,7 @@ try {
   await page.getByRole("button",{name:"Artifacts in Smoke project on ASB smoke",exact:true}).press("Enter");await expect(page).toHaveURL(/project\/smoke-project\/artifacts$/);
   await expect(editor).toHaveCount(0);
   await queueNav.click();await expect(editor).toBeVisible();
+  await expect(editor.getByRole("textbox",{name:"Work item title"})).toHaveValue("Safe queue cancellation");
   await expect(editor.getByRole("textbox",{name:"Work item prompt"})).toHaveValue("Implement cancellation without losing task history");
   await expect(editor.getByRole("combobox",{name:"Work item lane",exact:true})).toHaveValue(queueFixture.lanes[1].id);
   await expect(editor.getByRole("button",{name:"Lead harness",exact:true})).toHaveText("OpenCode 2");
@@ -1014,7 +1016,7 @@ try {
   await expect(editor.getByRole("button",{name:/Reviewer.*Effort/i})).toContainText("High");
   await expect(automaticReview).toBeChecked();await expect(autoMerge).toBeChecked();
   await page.screenshot({path:join(evidence,"work-queue-draft-restored.png")});
-  await page.screenshot({path:join(evidence,"work-queue-editor.png")});
+  await editor.getByRole("textbox",{name:"Work item title"}).scrollIntoViewIfNeeded();await page.screenshot({path:join(evidence,"work-queue-editor.png")});
   let releaseSubmission;queueSubmissionGate=new Promise(resolve=>{releaseSubmission=resolve;});
   await editor.getByRole("button",{name:"Add to queue",exact:true}).click();
   await expect.poll(()=>requests.filter(([method,path])=>method==="POST"&&path==="/api/v1/projects/smoke-project/work-queue/items").length).toBe(1);
@@ -1024,20 +1026,23 @@ try {
   await pendingPrompt.press("End");await pendingPrompt.pressSequentially(" unsent edit");
   await expect(pendingPrompt).toHaveValue("Implement cancellation without losing task history");
   await expect(pendingPrompt).toHaveAttribute("readonly","");
+  await expect(editor.getByRole("textbox",{name:"Work item title"})).toBeDisabled();
   for(const name of ["Work item lane","Lead interface"])await expect(editor.getByRole("combobox",{name,exact:true})).toBeDisabled();
   for(const name of ["Lead harness","Lead model","Reviewer harness","Reviewer model","Add to queue","Cancel","Close work item"])await expect(editor.getByRole("button",{name,exact:true})).toBeDisabled();
   await expect(automaticReview).toBeDisabled();await expect(autoMerge).toBeDisabled();
   await page.screenshot({path:join(evidence,"work-queue-submitting-restored.png")});
   releaseSubmission();queueSubmissionGate=undefined;await expect(editor).toHaveCount(0);
   await page.getByRole("button",{name:"Artifacts in Smoke project on ASB smoke",exact:true}).press("Enter");await expect(page).toHaveURL(/project\/smoke-project\/artifacts$/);await queueNav.click();await expect(editor).toHaveCount(0);
+  assert.equal(queueBriefs.get(queueFixture.items[0].id).title,"Safe queue cancellation");await expect(page.getByText("Safe queue cancellation",{exact:true})).toBeVisible();
   assert.equal(queueBriefs.get(queueFixture.items[0].id).settings.autoMerge,true);await expect(page.getByText("Auto merge",{exact:true})).toBeVisible();
-  await page.getByRole("button",{name:"Implement cancellation without losing task history",exact:true}).click();const savedEditor=page.getByRole("dialog",{name:"Work item",exact:true});await expect(savedEditor.getByRole("checkbox",{name:"Auto merge",exact:true})).toBeChecked();await savedEditor.getByRole("button",{name:"Cancel",exact:true}).click();
+  await page.getByRole("button",{name:/Implement cancellation without losing task history/}).click();const savedEditor=page.getByRole("dialog",{name:"Work item",exact:true});await expect(savedEditor.getByRole("textbox",{name:"Work item title"})).toHaveValue("Safe queue cancellation");await expect(savedEditor.getByRole("checkbox",{name:"Auto merge",exact:true})).toBeChecked();await savedEditor.getByRole("button",{name:"Cancel",exact:true}).click();
   assert.deepEqual(queueFixture.items[0].lead,{agent:"opencode-v2",agentConfig:{permissions:"auto",model:"fixture-model"}});
   assert.deepEqual(queueBriefs.get(queueFixture.items[0].id).settings.reviewer,{harness:"opencode-v2",agentConfig:{permissions:"auto",model:"fixture-alternate",mode:"",effort:"high"}});
-  await expect(page.getByRole("button",{name:"Implement cancellation without losing task history",exact:true})).toBeVisible();await page.getByRole("button",{name:"Start queue",exact:true}).click();await expect(page.getByRole("button",{name:"Stop queue",exact:true})).toBeVisible();assert.equal(queueFixture.queue.running,true);
+  await expect(page.getByRole("button",{name:/Implement cancellation without losing task history/})).toBeVisible();await page.getByRole("button",{name:"Start queue",exact:true}).click();await expect(page.getByRole("button",{name:"Stop queue",exact:true})).toBeVisible();assert.equal(queueFixture.queue.running,true);
   await page.screenshot({path:join(evidence,"work-queue-lanes.png")});await page.reload();await expect(page.getByRole("button",{name:"Stop queue",exact:true})).toBeVisible();await page.getByRole("button",{name:"Stop queue",exact:true}).click();await expect(page.getByRole("button",{name:"Start queue",exact:true})).toBeVisible();assert.equal(queueFixture.queue.running,false);
-  Object.assign(queueFixture.items[0],{state:"completed",phase:"completed",outcome:"completed",autoMerge:true});await page.reload();await page.getByText("Completed · 1",{exact:true}).click();await expect(page.getByText("Merged",{exact:true})).toBeVisible();
-  assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"project work queue",ok:true,osSandbox:sandbox.enabled,lanes:true,promptAndSavedSettings:true,draftRestoredAfterNavigation:true,submissionLockedAfterNavigation:true,submittedDraftCleared:true,startStop:true,reload:true,mainAreaEditor:true,autoMergeSavedAndRestored:true,mergedLabel:true,noAgentStarted:true,evidence,errors}));return;
+  Object.assign(queueFixture.items[0],{state:"completed",phase:"completed",outcome:"completed",autoMerge:true});Object.assign(queueBriefs.get(queueFixture.items[0].id),{state:"completed",phase:"completed",outcome:"completed"});await page.reload();await page.getByText("Completed · 1",{exact:true}).click();await expect(page.getByText("Merged",{exact:true})).toBeVisible();
+  await page.getByRole("button",{name:/Implement cancellation without losing task history/}).click();const completedEditor=page.getByRole("dialog",{name:"Work item",exact:true});await expect(completedEditor.getByRole("textbox",{name:"Work item title"})).toHaveAttribute("readonly","");await expect(completedEditor.getByRole("textbox",{name:"Work item title"})).toHaveValue("Safe queue cancellation");
+  assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"project work queue",titleSavedAndRestored:true,ok:true,osSandbox:sandbox.enabled,lanes:true,promptAndSavedSettings:true,draftRestoredAfterNavigation:true,submissionLockedAfterNavigation:true,submittedDraftCleared:true,startStop:true,reload:true,mainAreaEditor:true,autoMergeSavedAndRestored:true,mergedLabel:true,noAgentStarted:true,evidence,errors}));return;
  }
  if (inspectionFocus) {
   await page.getByRole("button",{name:"Inspect context",exact:true}).click();

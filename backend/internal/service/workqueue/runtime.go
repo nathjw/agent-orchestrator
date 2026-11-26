@@ -137,8 +137,11 @@ func (r SessionRuntime) Launch(ctx context.Context, i domain.WorkQueueItem) (dom
 		}
 		return saved, nil
 	}
-	name := strings.Split(strings.TrimSpace(i.Prompt), "\n")[0]
-	name = domain.BoundCoordinationText(name, 90)
+	name := i.Title
+	if name == "" {
+		name = strings.Split(strings.TrimSpace(i.Prompt), "\n")[0]
+		name = domain.BoundCoordinationText(name, 90)
+	}
 	settings := i.Settings
 	return r.Coordination.Submit(ctx, coordination.Input{RequestID: domain.WorkQueueLeadRequestID(i.ID), CallerSessionID: i.OrchestratorID, Operation: "spawn", NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{
 		ProjectID: i.ProjectID, Kind: domain.KindWorker, Harness: settings.Lead.Harness, Mode: settings.Mode, ApprovalMode: settings.Lead.AgentConfig.Permissions,

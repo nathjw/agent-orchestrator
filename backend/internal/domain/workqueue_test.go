@@ -62,3 +62,16 @@ func TestWorkQueueAutoMergeFalseRetainsLegacyJSON(t *testing.T) {
 		t.Fatal(string(encoded), err)
 	}
 }
+
+func TestWorkQueueTitleValidation(t *testing.T) {
+	for _, title := range []string{"", "Cancel safely", strings.Repeat("界", 120)} {
+		if err := ValidateWorkQueueTitle(title); err != nil {
+			t.Errorf("valid title %q: %v", title, err)
+		}
+	}
+	for _, title := range []string{"line\nbreak", "tab\ttitle", "null\x00title", strings.Repeat("界", 121)} {
+		if ValidateWorkQueueTitle(title) == nil {
+			t.Errorf("invalid title accepted: %q", title)
+		}
+	}
+}

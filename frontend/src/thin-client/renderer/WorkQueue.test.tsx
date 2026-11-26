@@ -95,6 +95,7 @@ it("labels completed automatic work as Merged while retaining cancellation label
 it("reopens the complete new-item draft after navigating away, without replacing its launch settings",async()=>{
  const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
  const prompt="Fix cancellation\nKeep the saved context. ";
+ await user.type(screen.getByRole("textbox",{name:"Work item title"}),"Draft title");
  await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),prompt);
  await user.selectOptions(screen.getByRole("combobox",{name:"Work item lane"}),"b");
  await user.selectOptions(screen.getByRole("combobox",{name:"Lead interface"}),"tui");
@@ -103,6 +104,7 @@ it("reopens the complete new-item draft after navigating away, without replacing
  cleanup();data.defaults={...settings,lead:{agent:"codex",agentConfig:{model:"different"}}};
  await setup();
  const dialog=within(screen.getByRole("dialog",{name:"New work item"}));
+ expect(dialog.getByRole("textbox",{name:"Work item title"})).toHaveValue("Draft title");
  expect(dialog.getByRole("textbox",{name:"Work item prompt"})).toHaveValue(prompt);
  expect(dialog.getByRole("combobox",{name:"Work item lane"})).toHaveValue("b");
  expect(dialog.getByRole("combobox",{name:"Lead interface"})).toHaveValue("tui");
@@ -110,7 +112,7 @@ it("reopens the complete new-item draft after navigating away, without replacing
  expect(dialog.getByRole("checkbox",{name:"Auto merge"})).not.toBeChecked();
  expect(mocks.post).not.toHaveBeenCalled();
  await user.click(dialog.getByRole("button",{name:"Add to queue"}));
- expect(mocks.post.mock.calls[0][1].body).toMatchObject({prompt,laneId:"b",settings:{...settings,mode:"tui",autoReview:false,autoMerge:false}});
+ expect(mocks.post.mock.calls[0][1].body).toMatchObject({title:"Draft title",prompt,laneId:"b",settings:{...settings,mode:"tui",autoReview:false,autoMerge:false}});
  await waitFor(()=>expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
  cleanup();await setup();expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
@@ -166,6 +168,7 @@ it.each(["success","failure"])("locks the restored draft until its pending submi
  await user.click(screen.getByRole("checkbox",{name:"Auto merge"}));
  expect(prompt).toHaveValue(submitted.prompt);
  expect(prompt).toHaveAttribute("readonly");
+ expect(screen.getByRole("textbox",{name:"Work item title"})).toBeDisabled();
  expect(screen.getByRole("combobox",{name:"Work item lane"})).toHaveValue(submitted.laneId);
  expect(screen.getByRole("combobox",{name:"Work item lane"})).toBeDisabled();
  expect(screen.getByRole("combobox",{name:"Lead interface"})).toHaveValue(submitted.settings.mode);
@@ -192,4 +195,41 @@ it.each(["success","failure"])("locks the restored draft until its pending submi
   expect(mocks.post.mock.calls[1][1].body).toEqual(submitted);
   await waitFor(()=>expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
  }
+});
+
+it("shows a title above the full prompt preview while keeping untitled cards readable",async()=>{
+ data.items=[make("titled",{title:"Cancel safely",promptPreview:"Keep all task history intact."}),make("untitled")];
+ await setup();
+ const card=screen.getByText("Cancel safely").closest("article")!;
+ expect(within(card).getByRole("button",{name:"Cancel safely Keep all task history intact."})).toBeVisible();
+ expect(within(card).getByRole("button",{name:"Work item options: Cancel safely"})).toBeVisible();
+ expect(screen.getByRole("button",{name:"Implement untitled"})).toBeVisible();
+});
+it("saves an optional trimmed title independently of the prompt",async()=>{
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
+ const dialog=within(screen.getByRole("dialog",{name:"New work item"}));
+ const title=dialog.getByRole("textbox",{name:"Work item title"});expect(title).toHaveAttribute("maxlength","120");
+ await user.type(title,"  Cancel safely  ");expect(dialog.getByRole("button",{name:"Add to queue"})).toBeDisabled();
+ await user.type(dialog.getByRole("textbox",{name:"Work item prompt"}),"Keep all task history intact.");
+ await user.click(dialog.getByRole("button",{name:"Add to queue"}));
+ expect(mocks.post).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({body:expect.objectContaining({title:"Cancel safely",prompt:"Keep all task history intact."})}));
+});
+it("loads and edits a pending title, including clearing it",async()=>{
+ const item={...make("first"),title:"Original title",prompt:"Saved brief",settings,revision:7};
+ mocks.get.mockImplementation(async(path:string)=>({data:path.includes("/items/")?{item}:data}));
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Implement first"}));
+ const dialog=within(await screen.findByRole("dialog",{name:"Work item"}));
+ const title=dialog.getByRole("textbox",{name:"Work item title"});expect(title).toHaveValue("Original title");
+ await user.clear(title);await user.click(dialog.getByRole("button",{name:"Save changes"}));
+ expect(mocks.put).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({body:expect.objectContaining({title:undefined,prompt:"Saved brief",revision:7})}));
+});
+it("retains admitted titles as read-only saved launch data",async()=>{
+ const item={...make("active",{state:"in_progress",phase:"running"}),title:"Frozen title",prompt:"Saved brief",settings};
+ data.items=[{...item,promptPreview:"Saved brief"}];
+ mocks.get.mockImplementation(async(path:string)=>({data:path.includes("/items/")?{item}:data}));
+ const user=await setup();await user.click(screen.getByText("Frozen title"));
+ const dialog=within(await screen.findByRole("dialog",{name:"Work item"}));
+ expect(dialog.getByRole("textbox",{name:"Work item title"})).toHaveValue("Frozen title");
+ expect(dialog.getByRole("textbox",{name:"Work item title"})).toHaveAttribute("readonly");
+ expect(dialog.queryByRole("button",{name:"Save changes"})).toBeNull();
 });
