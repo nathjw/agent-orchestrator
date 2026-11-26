@@ -34,7 +34,7 @@ it("confirms stopping running work without deleting tasks",async()=>{
 });
 it("keeps completed work collapsed and preserves task links",async()=>{await setup();const summary=screen.getByText("Completed · 1");expect(screen.getByRole("link",{name:"Open task",hidden:true})).not.toBeVisible();fireEvent.click(summary);expect(screen.getByRole("link",{name:"Open task"})).toHaveAttribute("href","#task/lead-done");});
 it("creates a saved prompt with explicit frozen settings and a stable retry ID",async()=>{
- const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));const dialog=screen.getByRole("dialog",{name:"New work item"});expect(within(dialog).getByRole("button",{name:"Add to queue"})).toBeDisabled();await user.type(within(dialog).getByRole("textbox",{name:"Work item prompt"}),"Fix cancellation");mocks.post.mockResolvedValueOnce({error:{message:"The queue changed. Refresh and try again."}});await user.click(within(dialog).getByRole("button",{name:"Add to queue"}));await within(dialog).findByText("The queue changed. Refresh and try again.");await user.click(within(dialog).getByRole("button",{name:"Add to queue"}));expect(mocks.post).toHaveBeenCalledTimes(2);const first=mocks.post.mock.calls[0][1].body;expect(first).toMatchObject({prompt:"Fix cancellation",laneId:"a",settings,clientRequestId:expect.any(String)});expect(mocks.post.mock.calls[1][1].body.clientRequestId).toBe(first.clientRequestId);
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));const dialog=screen.getByRole("dialog",{name:"New work item"});expect(within(dialog).getByRole("button",{name:"Add to queue"})).toBeDisabled();await user.type(within(dialog).getByRole("textbox",{name:"Work item prompt"}),"Fix cancellation");mocks.post.mockResolvedValueOnce({error:{message:"The queue changed. Refresh and try again."}});await user.click(within(dialog).getByRole("button",{name:"Add to queue"}));await within(dialog).findByText("The queue changed. Refresh and try again.");await user.click(within(dialog).getByRole("button",{name:"Add to queue"}));expect(mocks.post).toHaveBeenCalledTimes(2);const first=mocks.post.mock.calls[0][1].body;expect(first).toMatchObject({prompt:"Fix cancellation",laneId:"a",settings:{...settings,autoMerge:true},clientRequestId:expect.any(String)});expect(mocks.post.mock.calls[1][1].body.clientRequestId).toBe(first.clientRequestId);
 });
 it("provides a clear upgrade message when the connected daemon lacks queues",async()=>{mocks.get.mockResolvedValue({error:{message:"not implemented"},response:{status:501}});const cache=new QueryClient({defaultOptions:{queries:{retry:false}}});render(<QueryClientProvider client={cache}><WorkQueue hostId="old" projectId="p"/></QueryClientProvider>);expect(await screen.findByRole("alert")).toHaveTextContent("Update this host’s daemon to use work queues.");});
 
@@ -42,24 +42,34 @@ it("waits for host reconnection before constructing its API client",async()=>{
  mocks.connected=false;const cache=new QueryClient({defaultOptions:{queries:{retry:false}}});const tree=()=> <QueryClientProvider client={cache}><WorkQueue hostId="reconnecting" projectId="p"/></QueryClientProvider>;const view=render(tree());expect(screen.getByText("Loading work queue…")).toBeVisible();expect(mocks.get).not.toHaveBeenCalled();mocks.connected=true;view.rerender(tree());expect(await screen.findByRole("heading",{name:/Work queue/})).toBeVisible();
 });
 
-it("saves Auto merge only when selected and explains its completion milestone",async()=>{
+it("defaults new items to automatic review and merge even when project defaults are off",async()=>{
+ data.defaults={...settings,autoReview:false,autoMerge:false};
  const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));const dialog=within(screen.getByRole("dialog",{name:"New work item"}));
- const option=dialog.getByRole("checkbox",{name:"Auto merge"});expect(option).not.toBeChecked();
+ expect(dialog.getByRole("checkbox",{name:"Automatic review"})).toBeChecked();
+ const option=dialog.getByRole("checkbox",{name:"Auto merge"});expect(option).toBeChecked();
  expect(dialog.getByText("Squash merge when ready. Keep this lane occupied until all PRs are merged.")).toBeVisible();
- await user.type(dialog.getByRole("textbox",{name:"Work item prompt"}),"Implement and merge");await user.click(option);await user.click(dialog.getByRole("button",{name:"Add to queue"}));
+ await user.type(dialog.getByRole("textbox",{name:"Work item prompt"}),"Implement and merge");await user.click(dialog.getByRole("button",{name:"Add to queue"}));
  expect(mocks.post.mock.calls[0][1].body.settings).toMatchObject({...settings,autoMerge:true});
+ expect(data.defaults).toEqual({...settings,autoReview:false,autoMerge:false});
+});
+it("allows both automatic defaults to be disabled for a new item",async()=>{
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));const dialog=within(screen.getByRole("dialog",{name:"New work item"}));
+ await user.click(dialog.getByRole("checkbox",{name:"Automatic review"}));await user.click(dialog.getByRole("checkbox",{name:"Auto merge"}));
+ await user.type(dialog.getByRole("textbox",{name:"Work item prompt"}),"Implement with manual review and merge");await user.click(dialog.getByRole("button",{name:"Add to queue"}));
+ expect(mocks.post.mock.calls[0][1].body.settings).toEqual({...settings,autoReview:false,autoMerge:false});
 });
 it("keeps Auto merge unavailable on an older daemon",async()=>{
- data.autoMergeSupported=false;
+ data.autoMergeSupported=false;data.defaults={...settings,autoMerge:true};
  const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
- const dialog=within(screen.getByRole("dialog",{name:"New work item"}));expect(dialog.getByRole("checkbox",{name:"Auto merge"})).toBeDisabled();expect(dialog.getByText("Update this host’s daemon to enable automatic merging.")).toBeVisible();
+ const dialog=within(screen.getByRole("dialog",{name:"New work item"}));expect(dialog.getByRole("checkbox",{name:"Auto merge"})).toBeDisabled();expect(dialog.getByRole("checkbox",{name:"Auto merge"})).not.toBeChecked();expect(dialog.getByText("Update this host’s daemon to enable automatic merging.")).toBeVisible();
 });
-it("edits the pending item's saved Auto merge choice",async()=>{
- const item={...make("first"),prompt:"Saved brief",settings:{...settings,autoMerge:true},revision:7};
+it.each([{autoReview:false,autoMerge:false},{autoReview:true,autoMerge:true},{autoReview:false}])("preserves and edits a pending item's saved choices: %j",async(saved)=>{
+ const item={...make("first"),prompt:"Saved brief",settings:{...settings,...saved},revision:7};
  mocks.get.mockImplementation(async(path:string)=>({data:path.includes("/items/")?{item}:data}));
  const user=await setup();await user.click(screen.getByRole("button",{name:"Implement first"}));
- const dialog=within(await screen.findByRole("dialog",{name:"Work item"}));const option=dialog.getByRole("checkbox",{name:"Auto merge"});expect(option).toBeChecked();await user.click(option);await user.click(dialog.getByRole("button",{name:"Save changes"}));
- expect(mocks.put).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({body:expect.objectContaining({revision:7,settings:{...settings,autoMerge:false}})}));
+ const dialog=within(await screen.findByRole("dialog",{name:"Work item"}));const review=dialog.getByRole("checkbox",{name:"Automatic review"});if(saved.autoReview)expect(review).toBeChecked();else expect(review).not.toBeChecked();
+ const option=dialog.getByRole("checkbox",{name:"Auto merge"});if(saved.autoMerge)expect(option).toBeChecked();else expect(option).not.toBeChecked();await user.click(review);await user.click(option);await user.click(dialog.getByRole("button",{name:"Save changes"}));
+ expect(mocks.put).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({body:expect.objectContaining({revision:7,settings:{...settings,autoReview:!saved.autoReview,autoMerge:!saved.autoMerge}})}));
  expect(mocks.post).not.toHaveBeenCalled();
 });
 it("labels completed automatic work as Merged while retaining cancellation labels",()=>{

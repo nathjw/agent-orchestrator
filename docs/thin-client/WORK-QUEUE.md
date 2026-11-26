@@ -375,14 +375,15 @@ changed to make this feature appear green.
 
 Open **Project → Work queue**. Add lanes and work items, review the saved lead,
 task-agent profile and optional reviewer settings, then choose **Start queue**.
-Select **Auto merge** in the item editor to opt that item into guarded squash
-merging; leave it off for Ready-to-merge completion. The lane stays occupied until
+New items default **Automatic review** and **Auto merge** on. Switch either off
+before adding the item when needed; Auto merge stays unavailable on hosts without
+support. Saved items retain their choices. With Auto merge off, items complete at
+Ready to merge. With it on, guarded squash merging keeps the lane occupied until
 all of an opted-in item's PRs are merged. Use an item's menu to
 edit/reorder/move/delete pending work, or cancel admitted work. **Stop queue**
 prevents admission immediately and stops its owned work;
 **Start queue** resumes it. Completed/cancelled history stays collapsed below its
-lane. The default completion milestone is Ready to merge after automatic
-review; an ordinary no-PR response alone does not complete a queue item.
+lane. An ordinary no-PR response alone does not complete a queue item.
 
 Close and reopen the rebuilt desktop with `./run-thin-client.sh` to load the UI.
 To build/deploy another revision, use the root scripts documented in DAEMON.md;
