@@ -182,9 +182,12 @@ Broad validation gaps are explicit:
   untouched base `1364836ae4`. The committed change has zero new findings.
 - The full Go race run reaches unrelated Cue interactive-shell failures on this
   host: bash prompt/history timing and an absent `zsh` executable. Baseline
-  interactive-history tests reproduce the failure. This is not a clean full-tree
-  pass. The invalid OpenCode fixture found by that run is repaired and its full
-  package passes on rerun.
+  interactive-history tests reproduce the failure. Two `pkg/agentcreds` keychain
+  account-isolation fixture failures also reproduce on the untouched base.
+  This is not a clean full-tree pass. The invalid OpenCode fixture found by that
+  run is repaired and its full package passes on rerun. All other package suites,
+  including SQLite/store, integration, Chat and session manager, finish passing;
+  no data race is reported.
 - A blanket `ao_local` run of preserved upstream tests expects features that the
   private profile deliberately excludes (browser CLI, Cloud/telemetry and Unreal,
   as well as different prompt/interface policies). Do not label that run passed;
