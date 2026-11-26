@@ -294,7 +294,7 @@ export function AgentModelPicker({
 	], [chatUnavailable, choices, currentHarness, readiness, terminal]);
 	const management = useAgentManagementMenu(undefined, hostId, agentSwitch.harnessView);
 	const [open, setOpen] = useState(false);
-	const favorites = useModelFavorites();
+	const favorites = useModelFavorites(hostId);
 	const keepCurrent = () => { if (pending) onPendingChange(undefined); };
 	// Cursor's command-line ids fold settings into the model; a running Cursor chat reports its own, kept as is.
 	const live = listsModelVariants(currentHarness) && current.efforts.length === 0 && current.thinking === undefined
@@ -513,7 +513,7 @@ export function AgentModelPicker({
 									{/* Read after the model and its settings, so they are not taken for the agent's. */}
 									<span className="sr-only">{t("agentSwitch.favoriteAgent", { agent: agentLabel(favorite.harness) })}</span>
 									{namesAgent(favorite) ? <span aria-hidden="true" className="ml-auto shrink-0 pl-3 text-muted-foreground">{agentLabel(favorite.harness)}</span> : null}
-									<FavoriteStar starred onToggle={() => toggleModelFavorite(favorite)} className={namesAgent(favorite) ? "ml-2" : undefined} />
+									<FavoriteStar starred onToggle={() => toggleModelFavorite(favorite, hostId)} className={namesAgent(favorite) ? "ml-2" : undefined} />
 								</OptionMenuItem>
 							))}
 							<div className={setups.length > 0 ? DIVIDER : undefined}>
@@ -555,7 +555,7 @@ export function AgentModelPicker({
 									<OptionMenuSub closeOnSelect>
 										<OptionMenuSubTrigger label={t("agentSwitch.model")} value={modelValue} />
 										<OptionMenuSubContent scrollable className={SUB_CLASS}>
-											<ModelRows source={shownHarness === "claude-code" ? { ...source, models: claudeOrder(mergeSameNamedModels(source.models, source.modelId)) } : source} harness={shownHarness} />
+											<ModelRows source={shownHarness === "claude-code" ? { ...source, models: claudeOrder(mergeSameNamedModels(source.models, source.modelId)) } : source} harness={shownHarness} hostId={hostId} />
 										</OptionMenuSubContent>
 									</OptionMenuSub>
 								) : null}
@@ -773,9 +773,9 @@ const SearchRow = memo(function SearchRow({ row, optionId, active, searchActive,
 });
 
 /** One agent's model list, with search on a long one and a star on each row. */
-function ModelRows({ source, harness }: { source: PickerSource; harness: string }) {
+function ModelRows({ source, harness, hostId }: { source: PickerSource; harness: string; hostId?: string }) {
 	const { t } = useTranslation();
-	const favorites = useModelFavorites();
+	const favorites = useModelFavorites(hostId);
 	return (
 		<ModelMenuChoices
 			models={source.models}
@@ -811,7 +811,7 @@ function ModelRows({ source, harness }: { source: PickerSource; harness: string 
 							{model.id ? (() => {
 								const starredAs = favorites.find((entry) => entry.harness === harness && (entry.row === model.id || model.aliases?.includes(entry.row)));
 								// Unstarring removes the favourite as it was saved, under whichever id.
-								return <FavoriteStar starred={Boolean(starredAs)} onToggle={() => toggleModelFavorite(starredAs ?? favoriteFor(harness, model, active ? source : undefined))} />;
+								return <FavoriteStar starred={Boolean(starredAs)} onToggle={() => toggleModelFavorite(starredAs ?? favoriteFor(harness, model, active ? source : undefined), hostId)} />;
 							})() : null}
 						</OptionMenuItem>
 					</Fragment>
