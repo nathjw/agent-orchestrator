@@ -115,17 +115,39 @@ it("uses upstream rejected-host behavior and disables creation for that host", (
 it("offers only the retained settings and excludes unscoped local projects", () => {
 	const props = setup({ workspaces: [{ id: "local", name: "Local project", path: "/local", sessions: [] }] });
 	expect(screen.queryByText("Local project")).toBeNull();
-	for (const [label, panel] of [
-		["Remote hosts", "hosts"],
-		["Harnesses", "harnesses"],
-		["Project defaults", "defaults"],
-		["Appearance", "appearance"],
-	]) {
-		fireEvent.click(screen.getByRole("button", { name: label }));
-		expect(props.onPanel).toHaveBeenLastCalledWith(panel);
-	}
+	fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+	expect(props.onPanel).toHaveBeenLastCalledWith("appearance");
+	for (const label of ["Project defaults", "Session defaults", "Archive", "Remote hosts", "Harnesses"])
+		expect(screen.queryByRole("button", { name: label })).toBeNull();
 	for (const label of [/sign in/i, /cloud/i, /updates/i, /local session/i])
 		expect(screen.queryByRole("button", { name: label })).toBeNull();
+});
+
+it.each([
+	["Project defaults", "defaults"],
+	["Session defaults", "sessionDefaults"],
+	["Archive", "archive"],
+	["Remote hosts", "hosts"],
+	["Harnesses", "harnesses"],
+])("opens %s for the menu's host instead of the selected host", async (label, panel) => {
+	const props = setup();
+	fireEvent.keyDown(screen.getByRole("button", { name: "Host settings for Host A" }), { key: "Enter" });
+	const menu = await screen.findByRole("menu");
+	expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+		"Project defaults", "Session defaults", "Archive", "Remote hosts", "Harnesses",
+	]);
+	fireEvent.click(within(menu).getByRole("menuitem", { name: label }));
+	expect(props.onPanel).toHaveBeenCalledWith(panel, "a");
+	expect(props.onSelectHost).not.toHaveBeenCalled();
+});
+
+it("keeps a collapsed offline host's settings menu available", async () => {
+	const props = setup({ hosts: [{ hostId: "b", label: "Host B", url: "https://b.test", status: "offline" }] });
+	fireEvent.click(screen.getByRole("button", { name: "Toggle Host B" }));
+	fireEvent.keyDown(screen.getByRole("button", { name: "Host settings for Host B" }), { key: "Enter" });
+	fireEvent.click(await screen.findByRole("menuitem", { name: "Remote hosts" }));
+	expect(props.onPanel).toHaveBeenCalledWith("hosts", "b");
+	expect(screen.getByRole("button", { name: "Toggle Host B" })).toHaveAttribute("aria-expanded", "false");
 });
 
 it("puts work queue, artifacts and the orchestrator before status-ordered tasks and collapses completed work", () => {

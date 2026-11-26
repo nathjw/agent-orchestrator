@@ -180,15 +180,18 @@ host connection indicators, project icons, row highlights, and session status
 indicators. Every saved host has a visible heading with its own Sessions and
 Projects sections. The host chevron collapses both sections together; section
 and project chevrons remain independent, and their choices survive collapsing
-the host. Clicking the host name selects it for the top New session action and
-host-scoped footer settings. Each section’s creation button uses its own host,
+the host. Clicking the host name selects it for the top New session action.
+Each host heading's **⋮** menu opens Project defaults, Session defaults, Archive,
+Remote hosts and Harnesses for that host, including when another host's project
+or session is open. The menu remains available while its host is collapsed or
+offline. Each section’s creation button uses its own host,
 including that host’s project defaults. Search temporarily reveals matches in
 collapsed hosts/projects and restores their expansion choices when cleared.
 Opening a session reveals its owning host and project. Offline hosts retain
 connection/retry status and allowed cached rows; password-rejected hosts hide
 cached rows. The sidebar keeps search within loaded remote lists, project
-creation/settings, new sessions, and the Remote
-Archive / Remote hosts / Harnesses / Project defaults / Session defaults / Appearance footer. Resize uses the upstream control. Collapsing leaves a 48px rail with Expand,
+creation/settings, new sessions, host settings menus and the Appearance footer.
+Resize uses the upstream control. Collapsing leaves a 48px rail with Expand,
 Back and Forward stacked vertically.
 
 Project boards and session headers retain upstream's notification bell beside
@@ -225,7 +228,7 @@ reviewer harnesses, models, supported effort levels and approval policies. These
 are settings on the selected ASB host. Upstream's save, validation and
 orchestrator-replacement behavior is retained.
 
-The global sidebar calls the sandbox-wide agent management page **Harnesses**;
+The host menu calls the sandbox-wide agent management page **Harnesses**;
 project role configuration stays **Agents**. Harnesses initially shows installed
 external harnesses, including those needing login. **Show all harnesses** reveals
 uninstalled/unknown external entries; this desktop remembers the choice.
@@ -274,7 +277,7 @@ model, preparation stops. Existing running sessions retain their historical mode
 
 ## Sessions, starter prompts and archiving
 
-**Session defaults** in the sidebar configures the harness, model, published
+**⋮ → Session defaults** beside a host configures the harness, model, published
 model effort and approvals for new general sessions on the selected host. It
 reuses the upstream agent settings controls and validation. These nonsecret
 preferences belong to this desktop and are scoped by verified host ID; project
@@ -311,7 +314,7 @@ safe worktree cleanup, optimistic navigation and error rollback. It stops the
 project's sessions and preserves original repositories and durable history;
 it is not permanent deletion of source files or history.
 
-Open **Archive** in the sidebar to list and restore archived projects/workspaces
+Open a host's **⋮ → Archive** to list and restore archived projects/workspaces
 on the selected host. Restore preserves their stored configuration and repository
 associations. Existing sessions remain archived and can be restored separately;
 configured project automation may run again. Missing original folders are flagged
