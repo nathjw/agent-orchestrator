@@ -205,6 +205,17 @@ Cloud/account, updater and local-execution actions. When upstream changes these
 rows or status indicators, reconcile the shared presentation files as well as
 the original sidebar. See implementing commit `09d09ef0b7` in the change ledger.
 
+## Agent favourites
+
+Model stars and their saved effort, fast and thinking settings belong to the
+host where they were starred. The chat input, new-session picker and harness
+switcher show that host's favourites, independently of the other connected
+hosts. They survive reconnecting and desktop restarts in this desktop profile.
+
+The previous shared list did not record a host. It stays preserved in storage,
+but remote hosts start with an empty list: star the models again on each host
+to save the right configuration there.
+
 ## Project agents and defaults
 
 Open a project's **⋮ → Project settings → Agents**. This uses the original
