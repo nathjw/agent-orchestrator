@@ -63,10 +63,12 @@ export function ThinShell() {
 	const searchHost = useRouterState({ select: (state) => (state.location.search as { host?: string }).host });
 	const inspectionLocation = useRouterState({ select: (state) => state.location.href });
 	const [panel, setPanel] = useState<ThinPanel | null>(null);
+	const [panelHostId, setPanelHostId] = useState<string>();
 	const [selectedHost, setSelectedHost] = useState("");
 	const settings = useUiStore((state) => state.settingsModal);
+	// A host menu overrides the underlying route only while its panel is open.
 	const hostId =
-		((settings?.scope === "global" ? settings.hostId : undefined) ?? route.hostId ?? searchHost ?? selectedHost) ||
+		((settings?.scope === "global" ? settings.hostId : undefined) ?? (panel ? panelHostId : undefined) ?? route.hostId ?? searchHost ?? selectedHost) ||
 		hosts[0]?.hostId;
 	const sidebarOpen = useUiStore(sidebarIsVisible);
 	const host = hosts.find((item) => item.hostId === hostId);
@@ -145,11 +147,12 @@ export function ThinShell() {
 	}, [newTask?.nonce]);
 	useEffect(() => {
 		if (settings?.scope === "global")
-			afterDefaultsSaved(() =>
+			afterDefaultsSaved(() => {
+				setPanelHostId(settings.hostId);
 				setPanel(
 					settings.section === "remoteHosts" ? "hosts" : settings.section === "harness" ? "harnesses" : "appearance",
-				),
-			);
+				);
+			});
 	}, [settings]);
 	const newSession = (projectId = route.projectId ?? STANDALONE_WORKSPACE_ID, target = hostId) =>
 		afterDefaultsSaved(() => {
@@ -283,8 +286,10 @@ export function ThinShell() {
 							void navigate({ to: "/", search: {} });
 						})
 					}
-					onPanel={(target) =>
+					onPanel={(target, targetHostId) =>
 						afterDefaultsSaved(() => {
+							setPanelHostId(targetHostId);
+							if (targetHostId) setSelectedHost(targetHostId);
 							setPanel(target);
 							closeSettings();
 						})

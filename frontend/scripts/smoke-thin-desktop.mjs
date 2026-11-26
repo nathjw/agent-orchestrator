@@ -556,7 +556,8 @@ server.on("upgrade", (req, socket, head) => {
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 // A second authenticated fixture deliberately reuses project/session IDs so the
 // host tree must preserve ownership even while the first host remains selected.
-const hostTreeFocus = process.env.AO_THIN_SMOKE_HOST_TREE_ONLY === "1";
+const hostSettingsFocus = process.env.AO_THIN_SMOKE_HOST_SETTINGS_ONLY === "1";
+const hostTreeFocus = hostSettingsFocus || process.env.AO_THIN_SMOKE_HOST_TREE_ONLY === "1";
 const secondRequests = [];
 const secondServer = hostTreeFocus ? createServer((req, res) => {
 	secondRequests.push([req.method, new URL(req.url, "http://host").pathname]);
@@ -643,6 +644,12 @@ try {
 	});
 	app = await launchApp();
 	let page = await app.firstWindow();
+	const openHostPanel = async (name, host = "ASB smoke") => {
+		await page.getByRole("complementary", { name: "Navigation", exact: true })
+			.getByRole("button", { name: `Host settings for ${host}`, exact: true }).click();
+		await page.getByRole("menuitem", { name, exact: true }).click();
+		await expect(page.getByRole("menu")).toHaveCount(0);
+	};
 	const sandbox = await app.evaluate(({ BrowserWindow }) => {
 		const contents = BrowserWindow.getAllWindows()[0].webContents;
 		// The fixture can be covered while the owner uses their desktop. Keep
@@ -746,7 +753,7 @@ try {
 		return;
 	}
 	if (hostTreeFocus) {
-		await page.getByRole("button", { name: "Remote hosts", exact: true }).click();
+		await openHostPanel("Remote hosts");
 		await page.getByLabel("Name", { exact: true }).fill("Second host");
 		await page.getByLabel("Address", { exact: true }).fill(`http://127.0.0.1:${secondServer.address().port}`);
 		await page.getByLabel("Pairing code or password", { exact: true }).fill("smoke-code");
@@ -764,6 +771,36 @@ try {
 		await expect(second.getByRole("button", { name: "Second general session", exact: true })).toBeVisible();
 		await first.getByRole("button", { name: "Smoke project", exact: true }).click();
 		await page.screenshot({ path: join(evidence, "host-tree-expanded.png") });
+		if (hostSettingsFocus) {
+			await second.getByRole("button", { name: "Host settings for Second host", exact: true }).click();
+			await page.screenshot({ path: join(evidence, "host-settings-menu.png") });
+			await page.keyboard.press("Escape");
+			await expect(page.getByRole("menu")).toHaveCount(0);
+			for (const [label, heading, description] of [
+				["Project defaults", "Project defaults", "Defaults for new projects created from this desktop on Second host."],
+				["Session defaults", "Session defaults", "For new general sessions on Second host from this desktop. Project sessions use their project's agent settings."],
+				["Archive", "Archive", "Archived work on Second host."],
+				["Harnesses", "Harnesses on Second host", null],
+				["Remote hosts", "Remote hosts", null],
+			]) {
+				await openHostPanel(label, "Second host");
+				await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+				if (description) await expect(page.getByText(description, { exact: true })).toBeVisible();
+				await expect(second.getByRole("button", { name: "Second host", exact: true })).toHaveAttribute("data-active", "true");
+				await expect(first.getByRole("button", { name: "ASB smoke", exact: true })).toHaveAttribute("data-active", "false");
+				await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+				await expect(page).toHaveURL(/host\/smoke-asb\/project\/smoke-project/);
+			}
+			assert.ok(secondRequests.some(([, path]) => path === "/api/v1/projects/archived"));
+			assert.ok(secondRequests.some(([, path]) => path === "/api/v1/agents/readiness"));
+			await second.getByRole("button", { name: "Toggle Second host", exact: true }).click();
+			await openHostPanel("Project defaults", "Second host");
+			await expect(page.getByText("Defaults for new projects created from this desktop on Second host.", { exact: true })).toBeVisible();
+			await expect(second.getByRole("button", { name: "Toggle Second host", exact: true })).toHaveAttribute("aria-expanded", "false");
+			assert.deepEqual(errors, []);
+			console.log(JSON.stringify({ scope: "host settings menu", ok: true, osSandbox: sandbox.enabled, evidence, dataDir: state, errors }));
+			return;
+		}
 		const sessions = first.getByRole("region", { name: "Sessions on ASB smoke", exact: true });
 		const artifacts = sessions.getByRole("button", { name: "Standalone artifacts on ASB smoke", exact: true });
 		const sessionToggle = sessions.getByRole("button", { name: "Sessions", exact: true });
@@ -1050,7 +1087,7 @@ try {
 	await expect.poll(() => projectConfig.generalAgents).toBeUndefined();
 	await page.screenshot({ path: join(evidence, "project-agent-settings.png") });
 	await settingsDialog.getByRole("button", { name: "Close settings", exact: true }).click();
-	await page.getByRole("button", { name: "Project defaults", exact: true }).click();
+	await openHostPanel("Project defaults");
 	await expect(page.getByRole("heading", { name: "Project defaults", exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Orchestrator model", exact: true }).click();
 	await page.getByRole("menuitem", { name: "Fixture model", exact: true }).click();
@@ -1087,7 +1124,7 @@ try {
 		)
 		.toBe("high");
 	await expect(page.getByRole("heading", { name: "Project defaults", exact: true })).toHaveCount(0);
-	await page.getByRole("button", { name: "Session defaults", exact: true }).click();
+	await openHostPanel("Session defaults");
 	await expect(page.getByRole("heading", { name: "Session defaults", exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Worker agent", exact: true }).click();
 	await page.getByRole("menuitem", { name: "Codex", exact: true }).click();
@@ -1153,7 +1190,7 @@ try {
 	assert.equal(launches[1].body.mode, "tui");
 	assert.equal(launches[1].body.projectId, "smoke-project");
 	await expect(page).toHaveURL(/session\/smoke-terminal$/);
-	await page.getByRole("button", { name: "Project defaults", exact: true }).click();
+	await openHostPanel("Project defaults");
 	await page.getByRole("button", { name: "Default session interface", exact: true }).click();
 	await page.getByRole("menuitem", { name: "Terminal UI", exact: true }).click();
 	await expect.poll(() => defaultInterface).toBe("tui");
@@ -1649,7 +1686,7 @@ try {
 	assert.equal(await page.getByTestId("session-terminal-region").evaluate((element) => parseFloat(getComputedStyle(element).paddingLeft)), 0);
 	await page.screenshot({ path: join(evidence, "collapsed-terminal.png") });
 	await page.getByRole("button", { name: "Expand sidebar", exact: true }).click();
-	await page.getByRole("button", { name: "Harnesses", exact: true }).click();
+	await openHostPanel("Harnesses");
 	const allHarnesses = page.getByRole("checkbox", { name: "Show all harnesses", exact: true });
 	await expect(allHarnesses).not.toBeChecked();
 	await expect(page.locator('button[data-agent="codex"]')).toBeVisible();
@@ -1661,7 +1698,7 @@ try {
 	await expect(page.locator('button[data-agent="unreal-agent"]')).toHaveCount(0);
 	await page.screenshot({ path: join(evidence, "harnesses-all.png") });
 	await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
-	await page.getByRole("button", { name: "Harnesses", exact: true }).click();
+	await openHostPanel("Harnesses");
 	await expect(allHarnesses).toBeChecked();
 	await allHarnesses.uncheck();
 	await expect(page.locator('button[data-agent="unreal-agent"]')).toHaveCount(0);
@@ -1669,7 +1706,7 @@ try {
 	await page.getByRole("button", { name: "dark", exact: true }).click();
 	await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
 	await page.screenshot({ path: join(evidence, "terminal-dark.png") });
-	await page.getByRole("button", { name: "Remote hosts", exact: true }).click();
+	await openHostPanel("Remote hosts");
 	await expect(page.getByRole("heading", { name: "Remote hosts", exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
 	await page.getByRole("button", { name: "Actions for Smoke project on ASB smoke", exact: true }).click();
@@ -1684,7 +1721,7 @@ try {
 	await expect(page.getByRole("button", { name: "Smoke project", exact: true })).toHaveCount(0);
 	await expect(page.getByRole("button", { name: "New general session on ASB smoke", exact: true })).toBeVisible();
 	await page.screenshot({ path: join(evidence, "project-archived.png") });
-	await page.getByRole("button", { name: "Archive", exact: true }).click();
+	await openHostPanel("Archive");
 	await expect(page.getByRole("heading", { name: "Archive", exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Restore Smoke project", exact: true }).click();
 	await expect.poll(() => projectArchived).toBe(false);
