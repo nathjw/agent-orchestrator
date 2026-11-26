@@ -1145,6 +1145,16 @@ ASB kernel/egress change or desktop rebuild is involved.
   verdict and GitHub review ID `6068391210`; its queue item then completed.
 
 
+## Local queue workflow follow-through (2026-11-26)
+
+The separately managed local service now runs `bd45d7be00`; ASB remains on its
+previous deployment. [QUEUE-FOLLOW-THROUGH.md](QUEUE-FOLLOW-THROUGH.md) records
+the exact executable, backup, preserved identities/settings, scoped tool probes
+and real attention-to-corrective-request verification. Only idle controllers
+were refreshed; active work was retained. No desktop rebuild or runtime bundle
+upgrade was required. The existing direct-to-main items are reported as a
+saved PR-workflow mismatch, not silently completed or given fabricated PRs.
+
 ## Per-item automatic merges (2026-11-26)
 
 Production runs `a19a7004974b2a9b9499a0c65f2744ee7ba2519c`, PID `375227`.

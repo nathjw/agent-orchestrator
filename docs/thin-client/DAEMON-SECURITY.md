@@ -65,6 +65,15 @@ terminal input and explicitly requested installers in ASB. Project approvals and
 agent permissions remain meaningful; removing those abilities would remove its
 purpose. An authenticated host client and sandbox agents retain that authority.
 
+`bd45d7be00` adds narrow queue-supervision tools to the existing AO stdio server.
+Inspection is scoped to the item's original orchestrator/owned agents; only its
+orchestrator can correct its saved lead in a running queue. Registered artifact
+reads retain the confined file boundary. PR tracking uses the ordinary SCM
+ownership checks with takeover disabled. These tools cannot run arbitrary CLI,
+shell or HTTP operations, change approvals or launch a replacement worker.
+Durable Needs attention notices retain Stop/cancel delivery fences. See
+[QUEUE-FOLLOW-THROUGH.md](QUEUE-FOLLOW-THROUGH.md) for the contract and tests.
+
 External harness executables and their bundled dependencies are separate products.
 Their own update checks, telemetry, provider authentication and tool network calls
 are not globally filtered by this Go profile. Model calls use the configured

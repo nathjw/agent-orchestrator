@@ -92,3 +92,51 @@ prompt assembly, scoped controller/CLI/MCP helpers and generated API artifacts.
 No migration, generic shell/HTTP proxy, new listener or desktop execution is
 introduced. CLI command classification is updated for completeness; private
 telemetry remains disabled. Upstream source and tests remain available.
+
+## Validation and local rollout
+
+Implemented in `bd45d7be008c30fe174161319a302a9523c7b1ab`, after the plan in
+`4def26875e`. Concurrent private-main workflow/docs changes were rebased in
+without altering them. The complete affected domain, queue, CLI, HTTP/spec,
+session-manager, skill-assets, SQLite and command-classification suites pass.
+Queue/CLI races, private-profile queue/tool/prompt checks, vet, pinned new-code
+lint and frontend typecheck pass. Tests cover scope rejection, mandatory callbacks,
+idempotency, legacy accepted payloads, terminal commands, artifact confinement,
+blocked PR/review states, new user-turn boundaries and Stop during reconciliation.
+
+The separate local `ao-host.service` runs this source at PID `876057`, from
+`~/.ao/local-host/releases/20261126101330-bd45d7be008c`. Executable SHA-256:
+`869882ee89da72aca64fb414682754c5f49f4e90a247329280dff436889b956c`.
+The existing private ACP/Node/tmux resources are reused. The desktop artifact
+does not need rebuilding. ASB deployment is unchanged by this rollout.
+
+Online SQLite backup, settings/pairings, conversation snapshots and artifact
+hashes were captured under
+`~/.ao/local-host/data/private-update-backups/queue-followthrough-20261126T101316Z`;
+integrity is `ok`. All three conversation identities/settings/history survive,
+including Auto approvals. Only idle controllers were stopped for tool refresh;
+the active test-build worker was preserved. The refreshed orchestrator was
+already handling its durable notice when a redundant resume correctly returned
+`AGENT_NOT_EXITED`. Authenticated access remains loopback-only on port 3011;
+identity returns 200, unauthenticated projects 401 and authenticated projects 200.
+All seven AO tools are available. Invalid delivery and unrelated artifact probes
+fail without sending work.
+
+The actual navigation item `wq-40cd050d-4574-4ab1-a62a-42e05d78de17` changed to
+Needs attention while its lane remained reserved. Its notice was accepted about
+351 ms after creation. The orchestrator inspected the saved item and sent a
+durable `queue-followup-…` request to the existing `agent-orchestrator-3`; that
+input was accepted about 96 ms after reservation with its completion callback
+pending. The follow-up completed and its callback was accepted about 23 ms later.
+The resulting new turn boundary produced one more attention notice; after
+inspection the orchestrator reported the permanent historical blocker without
+sending another retry. No replacement lead or queue Retry was needed.
+
+This historical item was already published directly to main under later human
+instructions, without a PR. The orchestrator correctly requested read-only
+ancestry/PR verification and an artifact documenting that mismatch. It explicitly
+forbade an empty PR, undoing delivered code or re-enabling owner-disabled Actions.
+The saved queue milestone remains PR-based: this repair does not fabricate a PR,
+retroactively mark direct pushes merged or remove existing SCM/review safeguards.
+This is a workflow restriction to report, not evidence that a completed turn
+should release the lane. No production PR was merged as a validation step.
