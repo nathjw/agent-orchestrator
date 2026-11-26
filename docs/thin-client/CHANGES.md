@@ -4,6 +4,23 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## New work item navigation drafts (2026-11-27)
+
+- `58f65bb18d` retains a New work item draft in a thin-only renderer store keyed
+  by verified host ID and project ID. Returning to Work queue reopens the editor
+  with its exact prompt, lane, lead/reviewer settings, task-agent presets and
+  automatic review/merge choices. Changed project defaults do not replace it.
+- Cancel, Close and Escape discard it. Successful submission clears only the
+  matching draft, even after navigation; a late response cannot erase a newer
+  draft. Failed submissions preserve the stable client request ID for retries.
+  Drafts are memory-only, so renderer reload or desktop shutdown clears them.
+- Preserve this UI store and functional settings updates on upstream merges.
+  No daemon storage, API, IPC, local execution or desktop capability is added;
+  saved work items retain their existing edit/read-only behavior.
+- All 197 thin tests, 44 shared picker/preset tests and frontend typecheck pass
+  on pinned Node 24.22.3. The native queue fixture exercises leaving through
+  project navigation, restoring the form and clearing it after submission.
+
 ## New work item automation defaults (2026-11-27)
 
 - `3bd0c94908` defaults Automatic review and Auto merge on in the thin client's

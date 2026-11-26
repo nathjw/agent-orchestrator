@@ -878,7 +878,7 @@ try {
   const autoMerge=editor.getByRole("checkbox",{name:"Auto merge",exact:true});await expect(autoMerge).toBeChecked();
   // Leave through the sidebar to look up context, then resume the same draft.
   await editor.getByRole("combobox",{name:"Work item lane",exact:true}).selectOption({label:"Cross-checks"});
-  await page.getByRole("button",{name:"Smoke project",exact:true}).click();await expect(page).toHaveURL(/project\/smoke-project$/);
+  await page.getByRole("button",{name:"Artifacts in Smoke project on ASB smoke",exact:true}).press("Enter");await expect(page).toHaveURL(/project\/smoke-project\/artifacts$/);
   await expect(editor).toHaveCount(0);
   await queueNav.click();await expect(editor).toBeVisible();
   await expect(editor.getByRole("textbox",{name:"Work item prompt"})).toHaveValue("Implement cancellation without losing task history");
@@ -889,7 +889,7 @@ try {
   await expect(automaticReview).toBeChecked();await expect(autoMerge).toBeChecked();
   await page.screenshot({path:join(evidence,"work-queue-draft-restored.png")});
   await page.screenshot({path:join(evidence,"work-queue-editor.png")});await editor.getByRole("button",{name:"Add to queue",exact:true}).click();await expect(editor).toHaveCount(0);
-  await page.getByRole("button",{name:"Smoke project",exact:true}).click();await expect(page).toHaveURL(/project\/smoke-project$/);await queueNav.click();await expect(editor).toHaveCount(0);
+  await page.getByRole("button",{name:"Artifacts in Smoke project on ASB smoke",exact:true}).press("Enter");await expect(page).toHaveURL(/project\/smoke-project\/artifacts$/);await queueNav.click();await expect(editor).toHaveCount(0);
   assert.equal(queueBriefs.get(queueFixture.items[0].id).settings.autoMerge,true);await expect(page.getByText("Auto merge",{exact:true})).toBeVisible();
   await page.getByRole("button",{name:"Implement cancellation without losing task history",exact:true}).click();const savedEditor=page.getByRole("dialog",{name:"Work item",exact:true});await expect(savedEditor.getByRole("checkbox",{name:"Auto merge",exact:true})).toBeChecked();await savedEditor.getByRole("button",{name:"Cancel",exact:true}).click();
   assert.deepEqual(queueFixture.items[0].lead,{agent:"opencode-v2",agentConfig:{permissions:"auto",model:"fixture-model"}});

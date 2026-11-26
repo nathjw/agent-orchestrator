@@ -312,6 +312,13 @@ sessions on their owning host. Restore the project first if its registration is
 archived. Native provider history and retention still determine resume availability;
 the upstream unavailable-restore explanation remains authoritative.
 
+The **New work item** editor keeps its prompt, lane and launch settings when
+navigating elsewhere. Returning to that project's **Work queue** reopens the
+draft. Drafts are separate for each host/project and live only in this running
+desktop; reloading or quitting clears them. **Cancel**, the close button and
+Escape discard the draft. A successful **Add to queue** clears it; a failed
+submission retains the same draft and retry identity.
+
 Project children show **Work queue**, **Artifacts**, then **Orchestrator** with
 the AO mascot icon. Tasks follow the Board's status order: Building, Validating,
 In review, Ready. Within a status, the most recently active task comes first,
