@@ -302,18 +302,11 @@ func (r SessionRuntime) NotifyAttention(ctx context.Context, item domain.WorkQue
 		}
 		return nil
 	}
-	orchestrator, err := r.Sessions.Get(ctx, item.OrchestratorID)
+	command, err := r.cliCommand()
 	if err != nil {
 		return err
 	}
-	guidance := fmt.Sprintf("Use work_queue_inspect with itemId %s, then work_queue_message with requestId followup-%s to guide this lead through the next missing step. Use delivery steer for an active Chat correction, otherwise queue.", item.ID, progress.Boundary)
-	if domain.NormalizeSessionMode(orchestrator.Mode) == domain.SessionModeTUI {
-		command, err := r.cliCommand()
-		if err != nil {
-			return err
-		}
-		guidance = fmt.Sprintf("Use this executable even if PATH has an older ao:\n%s work-queue inspect %s\nThen guide this lead with:\n%s work-queue message %s --request-id followup-%s --message '<next concrete step>' --delivery queue\nUse --delivery steer only for an active Chat correction.", command, item.ID, command, item.ID, progress.Boundary)
-	}
+	guidance := fmt.Sprintf("Use this executable even if PATH has an older ao:\n%s work-queue inspect %s\nThen guide this lead with:\n%s work-queue message %s --request-id followup-%s --message '<next concrete step>' --delivery queue\nUse --delivery steer only for an active Chat correction.", command, item.ID, command, item.ID, progress.Boundary)
 	message := fmt.Sprintf("[AO project work queue: needs attention]\nItem %s, existing lead %s: %s\nA completed prompt is not a completed queue workflow. %s Every message has a completion callback. Inspect the saved completion target and honour human restrictions. For a closed PR, explicit restrictions or a permanent permission/model/review blocker, report it to the human instead of reopening, relaxing permissions or repeatedly retrying. If the item is complete, stopped or cancelled, do not send work. Do not poll, sleep, spawn another lead or merely summarize the incomplete result.", item.ID, item.LeadSessionID, progress.Reason, guidance)
 	_, err = r.Coordination.TrackQueueInput(ctx, id, item.OrchestratorID, message)
 	return err

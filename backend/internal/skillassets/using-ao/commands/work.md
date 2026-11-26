@@ -100,25 +100,20 @@ fail before promising an outcome they cannot identify reliably.
 
 ## Project work queues
 
-When the daemon sends an `[AO project work queue]` message, use its exact
-`work_queue_launch` tool arguments (Codex Chat) or pinned CLI command once, then
-end the startup turn. It starts one lead with saved prompt/lane/agent settings
-and a completion subscription. An ended lead turn is not a finished queue item.
-Do not rediscover APIs, rewrite the brief, spawn a separate lead or poll for it.
-The daemon advances the lane when the task is ready to merge after automatic
-review, or after merging when Auto merge is enabled. A queued implementation
-must commit, push and open its PR, then address feedback; direct human local-only,
-read-only and Stop restrictions still win. Call `work_queue_claim_pr` with itemId
-and PR URL to attach it to the saved lead, even after creating another branch;
-it refuses another session's PR. No PR after settled work produces a
-Needs attention notice. Inspect with `work_queue_inspect`, read its registered
-reports with `work_queue_read_artifact`, and guide the same lead with
-`work_queue_message` using a stable requestId and delivery `steer` (active
-Chat correction) or `queue` (wait; also supports Terminal leads). Every follow-up subscribes to completion. These
-tools work outside a shell sandbox; do not retry failing shell CLI discovery.
-For unsandboxed shells, `ao work-queue inspect ITEM` and
+When the daemon sends an `[AO project work queue]` message, run its exact pinned
+`ao work-queue launch ITEM --attempt ATTEMPT` command once, then end the startup
+turn. The daemon supplies the saved prompt/settings and subscribes to completion.
+A completed turn is not a completed item: commit, push, open/track the PR with
+`ao session claim-pr PR --no-takeover`, and address CI/configured review feedback.
+The daemon advances the lane at Ready, or after merging when Auto merge is saved.
+Direct human local-only, read-only and Stop restrictions still win.
+
+Use `ao work-queue inspect ITEM`, `ao artifact read PATH --session SESSION` and
 `ao work-queue message ITEM --request-id ID --message TEXT --delivery steer|queue`
-use the same boundaries. Report a permanent blocker rather than repeatedly
-requesting the same failed action. Stop pauses its owned agents; Start resumes
-them. No status ping or completion command is needed. `ao agent-preset list` in a queue-owned lead or
-task-agent tab returns that item's frozen task-agent profiles.
+to inspect and guide the existing lead. Every follow-up subscribes to completion.
+Steer corrects active Chat work; queue waits and supports Terminal leads. Report
+permanent blockers without repeatedly requesting the failed action. Do not poll,
+sleep, rediscover APIs or spawn replacement leads. The CLI uses its protected
+local transport inside the sandbox. Legacy work_queue_* MCP tools are removed;
+translate old arguments to the corresponding CLI command without replaying work.
+`ao agent-preset list` in a queue-owned agent returns its frozen task-agent profiles.

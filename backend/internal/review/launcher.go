@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentcli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -155,6 +156,7 @@ type reviewerRuntime interface {
 // runtime. The reviewer reuses the worker's worktree (a fresh session worktree
 // would branch off the default branch and so would not contain the PR changes).
 type agentLauncher struct {
+	agentCLI   *agentcli.Broker
 	reviewers  ports.ReviewerResolver
 	runtime    reviewerRuntime
 	dataDir    string
@@ -178,6 +180,11 @@ type agentAuthResolver interface {
 
 // LauncherOption configures reviewer launcher behavior.
 type LauncherOption func(*agentLauncher)
+
+// WithAgentCLITransport connects reviewer shell commands to their scoped IPC.
+func WithAgentCLITransport(b *agentcli.Broker) LauncherOption {
+	return func(l *agentLauncher) { l.agentCLI = b }
+}
 
 // WithReviewerChat enables typed reviewer conversations for supporting
 // adapters. A nil controller intentionally keeps every reviewer on TUI.
@@ -500,6 +507,9 @@ func (l *agentLauncher) startReviewerChat(ctx context.Context, spec LaunchSpec, 
 	}
 	start := ReviewerChatStart{BatchID: spec.BatchID, ReviewID: spec.ReviewSessionID, WorkerID: spec.WorkerID, ProjectID: spec.ProjectID, Harness: profile.ReviewChatHarness(), Model: spec.AgentConfig.Model, Effort: spec.AgentConfig.Effort, DataDir: l.dataDir, WorkspacePath: spec.WorkspacePath, Env: l.runtimeEnv(ctx, spec, nil, nil), Prompt: prompt, SystemPrompt: string(systemPrompt), ProviderConversationID: providerID}
 	start.Permissions = spec.AgentConfig.Permissions
+	if err := l.addCLIEnv(ctx, spec, start.Env); err != nil {
+		return LaunchResult{}, err
+	}
 	start.Env["AO_REVIEW_TASK_PROMPT_ROOT"] = inv.TaskPromptRoot
 	if restore {
 		providerID, err = l.chat.RestoreReviewChat(ctx, start)
@@ -516,6 +526,10 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 	reviewer, ok := l.reviewers.Reviewer(spec.Harness)
 	if !ok {
 		return LaunchResult{}, fmt.Errorf("no reviewer adapter for harness %q", spec.Harness)
+	}
+	inv.Env = make(map[string]string)
+	if err := l.addCLIEnv(ctx, spec, inv.Env); err != nil {
+		return LaunchResult{}, err
 	}
 	// Some adapters deliver the task in argv rather than InitialMessage.
 	// A replacement must start idle regardless of the delivery strategy.
@@ -566,6 +580,10 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 		workingDirectory = spec.WorkspacePath
 	}
 	env := l.runtimeEnv(ctx, spec, cmd.Argv, cmd.Env)
+	agentcli.Clear(env)
+	for key, value := range inv.Env {
+		env[key] = value
+	}
 	argv := cmd.Argv
 	if strings.TrimSpace(spec.LaunchID) != "" {
 		executable, resolveErr := l.executable()
@@ -662,6 +680,24 @@ func outputContainsAny(output string, patterns []string) bool {
 		}
 	}
 	return false
+}
+
+func (l *agentLauncher) addCLIEnv(ctx context.Context, spec LaunchSpec, env map[string]string) error {
+	agentcli.Clear(env)
+	for _, key := range agentcli.EnvKeys {
+		env[key] = ""
+	}
+	if l.agentCLI == nil {
+		return nil
+	}
+	cliEnv, err := l.agentCLI.Env(ctx, agentcli.Principal{SessionID: string(spec.WorkerID), ProjectID: string(spec.ProjectID), ReviewID: spec.ReviewSessionID})
+	if err != nil {
+		return fmt.Errorf("prepare reviewer CLI: %w", err)
+	}
+	for key, value := range cliEnv {
+		env[key] = value
+	}
+	return nil
 }
 
 func (l *agentLauncher) runtimeEnv(ctx context.Context, spec LaunchSpec, argv []string, base map[string]string) map[string]string {

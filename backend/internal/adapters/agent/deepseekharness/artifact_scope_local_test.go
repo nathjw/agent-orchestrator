@@ -43,3 +43,25 @@ func TestLocalArtifactScopeIsSessionOwnedAndDoesNotDisableSandbox(t *testing.T) 
 		}
 	}
 }
+
+func TestCLIScopeAddsOnlyTheMailboxToArtifactGrant(t *testing.T) {
+	data := t.TempDir()
+	mailbox := filepath.Join(data, "agent-cli", "mailboxes", "0123456789abcdef0123456789abcdef")
+	args, err := ArtifactSettingsArgs(t.Context(), data, "lead", mailbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(args[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entries []struct {
+		ID     string `json:"id"`
+		Config struct {
+			Roots []string `json:"additionalWritableRoots"`
+		} `json:"config"`
+	}
+	if err := json.Unmarshal(raw, &entries); err != nil || len(entries) != 1 || entries[0].ID != "sandbox-policy" || len(entries[0].Config.Roots) != 2 || entries[0].Config.Roots[1] != mailbox {
+		t.Fatal("unexpected DSH sandbox grant", string(raw), err)
+	}
+}

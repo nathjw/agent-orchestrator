@@ -64,6 +64,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	}
 	argv, err := r.agent.GetLaunchCommand(ctx, ports.LaunchConfig{
 		Config: inv.Config,
+		Env:    inv.Env,
 		// Pin the same reviewer-native id we persist. Hooks can later replace
 		// it with Claude's reported id, but restore must never start from an id
 		// that the process was not launched with.

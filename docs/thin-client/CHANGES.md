@@ -4,6 +4,37 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Sandbox-compatible agent CLI (2026-11-26)
+
+- `9068a26744` adds the private, authenticated CLI IPC transport and removes the
+  five queue MCP workarounds. Codex, Claude Code, OpenCode and dsh use ordinary
+  `ao` commands in Chat/Terminal launch and restore paths, including native
+  reviewers. HTML/browser tools and scoped queue services remain. `e44276751d`
+  additionally confines standalone archive metadata to its own task.
+- Keep the launch wiring in `ao_local`, the private mailbox grants, signed
+  session/reviewer identities, durable dispatch receipts and existing service
+  fences. No general network/sandbox relaxation, TCP listener, desktop execution
+  or provider-secret persistence is added. See
+  [AGENT-CLI-TRANSPORT.md](AGENT-CLI-TRANSPORT.md) for the exact security contract.
+- `917e036f5e` and `42d7269199` align native E2E expectations with namespace-safe
+  liveness checks: an inaccessible PID and unreachable endpoint do not authorize
+  deleting an unverified run file. `a91a77f06f` corrects the existing OpenCode 2
+  restore-matrix fixture to use its current ID/directory/event export format.
+- Real Codex Linux worker/read-only reviewer shell checks pass, including review
+  submission. All four real Chat harnesses pass read-only CLI checks against an
+  isolated ASB daemon. That fixture is stopped; ASB production is unchanged.
+- The local daemon runs `e44276751d` with eight sessions, native identities,
+  settings, transcripts, saved reviews and all 161 artifact hashes preserved.
+  Five idle controllers were refreshed without sending a prompt. CLI E2E,
+  affected Go suites/races, private boundary checks, 178 thin tests and typecheck
+  pass. The implementation record distinguishes existing broad-suite/lint and
+  native-platform/container gaps from those passes.
+- Private PR #6 retains the normal PR workflow. After the repository transfer,
+  restore only the previously owner-authorized **Private test builds** and
+  **Private ASB bundle** workflow selection; the remaining workflows stay off.
+  A pre-transport provider needs an idle Stop/Resume to acquire credentials;
+  preserve active work until it can be refreshed.
+
 ## Private repository transfer (2026-11-26)
 
 - The owner transferred the private copy from `nathjw/agent-orchestrator` to

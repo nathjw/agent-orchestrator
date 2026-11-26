@@ -337,9 +337,10 @@ func TestE2E_SecondDaemonOnSameDataDir(t *testing.T) {
 	second.startDaemon(t)
 }
 
-func TestE2E_StaleRunFile(t *testing.T) {
+func TestE2E_UnreachableRunFileDoesNotProveDaemonDead(t *testing.T) {
 	e := newEnv(t)
-	// PID 2147483647 is never alive -> the CLI must classify this as stale.
+	// An unreachable endpoint is unhealthy. A missing PID alone is not proof
+	// of death because an agent may be in a different process namespace.
 	content := fmt.Sprintf(`{"pid":2147483647,"port":%d,"startedAt":"2020-01-01T00:00:00Z"}`, e.port)
 	if err := os.MkdirAll(filepath.Dir(e.runFile), 0o755); err != nil {
 		t.Fatal(err)
@@ -349,13 +350,14 @@ func TestE2E_StaleRunFile(t *testing.T) {
 	}
 
 	out, _ := e.run(t, "status", "--json")
-	mustContain(t, out, `"state": "stale"`)
+	mustContain(t, out, `"state": "unhealthy"`)
+	mustContain(t, out, `"error":`)
 
-	if out, code := e.run(t, "stop"); code != 0 || !strings.Contains(out, "stopped") {
-		t.Fatalf("stop stale: exit %d, out %s", code, out)
+	if out, code := e.run(t, "stop"); code != 1 || !strings.Contains(out, "ownership could not be verified") {
+		t.Fatalf("stop without endpoint identity: exit %d, out %s", code, out)
 	}
-	if _, err := os.Stat(e.runFile); !os.IsNotExist(err) {
-		t.Fatal("stale run-file should be removed")
+	if _, err := os.Stat(e.runFile); err != nil {
+		t.Fatal("an unverified run-file must be preserved", err)
 	}
 }
 

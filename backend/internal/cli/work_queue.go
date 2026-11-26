@@ -83,7 +83,7 @@ func (c *commandContext) messageQueueItem(ctx context.Context, item, requestID, 
 	return out, err
 }
 
-// launchWorkQueueItem keeps shell and MCP launches on the same daemon boundary.
+// launchWorkQueueItem keeps all saved-item launches on the same daemon boundary.
 // The caller comes from the session environment, never a tool-supplied identity.
 func (c *commandContext) launchWorkQueueItem(ctx context.Context, item, attempt string) (any, error) {
 	caller := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))

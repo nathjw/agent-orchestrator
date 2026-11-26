@@ -40,6 +40,8 @@ distinct from the full upstream desktop.
   agent settings, deterministic startup, safe stop/resume and optional PR merging.
 - [Queue workflow follow-through](QUEUE-FOLLOW-THROUGH.md): publishing context,
   scoped supervision tools and durable Needs attention notices.
+- [Sandbox-compatible CLI transport](AGENT-CLI-TRANSPORT.md): normal `ao` commands
+  for Codex, Claude Code, OpenCode and dsh; replaces the queue MCP workarounds.
 - [General agent presets](GENERAL-AGENTS.md): named global defaults, project
   overrides and CLI discovery/spawning.
 - [Claude Chat session cost](SESSION-COST.md): existing status-line pricing,

@@ -200,7 +200,7 @@ func TestStartupPinsCurrentCLIAndKeepsSavedDispatchAcrossUpgrades(t *testing.T) 
 	}
 }
 
-func TestCodexChatStartupUsesSavedItemToolOutsideShellSandbox(t *testing.T) {
+func TestCodexChatStartupUsesPinnedCLITransport(t *testing.T) {
 	st := sqlitetest.MustOpen(t)
 	coord := coordination.New(coordination.Deps{Store: st})
 	rt := SessionRuntime{Store: st, Coordination: coord, CLIPath: "/private/ao",
@@ -214,12 +214,8 @@ func TestCodexChatStartupUsesSavedItemToolOutsideShellSandbox(t *testing.T) {
 	if err := json.Unmarshal([]byte(w.PayloadJSON), &input); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(input.Message, "work_queue_launch tool") || strings.Contains(input.Message, "work-queue launch") || strings.Contains(input.Message, "/private/ao") {
-		t.Fatal("Codex Chat startup still depends on a sandboxed shell", input.Message)
-	}
-	var args map[string]string
-	if err := json.Unmarshal([]byte(strings.Split(input.Message, "\n")[1]), &args); err != nil || args["itemId"] != item.ID || args["attempt"] != item.Attempt || len(args) != 2 {
-		t.Fatal("MCP startup changed saved item identity", args, err)
+	if !strings.Contains(input.Message, "/private/ao") || !strings.Contains(input.Message, "work-queue launch wq-saved --attempt exact-attempt") || strings.Contains(input.Message, "work_queue_launch") {
+		t.Fatal("Codex Chat startup did not use the shared CLI transport", input.Message)
 	}
 	// A saved dispatch must remain byte-identical even if its interface changes.
 	rt.Sessions = readySessions{task: domain.Session{Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI}}

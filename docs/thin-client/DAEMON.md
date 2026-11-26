@@ -1147,6 +1147,12 @@ ASB kernel/egress change or desktop rebuild is involved.
 
 ## Local queue workflow follow-through (2026-11-26)
 
+The local service is subsequently updated to `e44276751d` with the shared
+sandbox-compatible CLI transport. See
+[AGENT-CLI-TRANSPORT.md](AGENT-CLI-TRANSPORT.md) for the exact binary, backup,
+preserved-session checks, native harness evidence and validation gaps. The
+historical rollout below describes the preceding version.
+
 The separately managed local service now runs `bd45d7be00`; ASB remains on its
 previous deployment. [QUEUE-FOLLOW-THROUGH.md](QUEUE-FOLLOW-THROUGH.md) records
 the exact executable, backup, preserved identities/settings, scoped tool probes
