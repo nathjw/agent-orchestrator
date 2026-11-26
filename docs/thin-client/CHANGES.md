@@ -4,6 +4,21 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Codex reviewer approval settings
+
+- `91e93324f3` honors explicit Codex reviewer approvals in Chat and fresh/restored
+  Terminal launches. Missing/default stays read-only; Bypass uses the native full
+  access policy only when explicitly configured. Do not infer Bypass from an OS
+  sandbox error or copy the worker's approvals into an implicit reviewer.
+- `52c3dbe7e4` carries the matching selected reviewer's approval setting through
+  startup recovery. Review identity/model/effort still come from its own saved
+  history; changing the selected harness never retargets an older reviewer.
+  Keep OpenCode's absent-policy restore behavior. Chat restores correct older
+  hard-coded Auto values from an explicit reviewer launch configuration.
+- Merge seams: Codex reviewer adapter, daemon Chat wrapper, Chat's review-owner
+  policy resolution and review-engine recovery. No schema, desktop capability,
+  kernel setting, listener authentication or ASB egress change is involved.
+
 ## Project work queues
 
 - Work-item picker fix `ee12c4b7b0` merges lead/reviewer edits into current React

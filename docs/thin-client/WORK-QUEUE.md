@@ -372,3 +372,47 @@ The rebuilt local package matches the verified native lab archive (SHA-256
 `43a974e3b642e8c154f5a4caef01d553ce1259d6ed9cc1cff93455de267089d2`),
 and the thin artifact audit passes. Close and reopen the desktop using
 `./run-thin-client.sh`. This form correction needs no daemon deployment.
+
+
+### Codex reviewer blocked by its inner sandbox (2026-11-26)
+
+The default project's lane-2 item 3 saved Codex / gpt-6.2-sol / Bypass correctly,
+but the daemon wrapper replaced its approval choice with Auto and the Chat service
+forced read-only. The reviewer could not even read task.md: Codex's inner bwrap
+sandbox failed to create its UID map inside ASB. One requested pass and the three
+bounded automatic retries failed without a submitted result. The queue correctly
+retained the lane instead of treating those replies as successful reviews.
+
+`91e93324f3` honors explicitly configured Codex reviewer approvals in both Chat
+and fresh/restored Terminal launches, retaining a restricted absent/default
+policy. An explicit launch also corrects the stale approval stored by older
+controllers. `52c3dbe7e4` fixes startup recovery dropping the matching selected
+reviewer's role approvals; it preserves the review's own native identity, model
+and effort. Another selected harness does not retarget a historical reviewer,
+and worker Bypass does not implicitly authorize reviewer Bypass. OpenCode's
+existing recovery behavior for an absent approval override stays intact.
+
+These are daemon changes, without a schema or runtime-input change. Preserve
+these seams during upstream merges: Codex reviewer launch/restore flags, the
+review Chat daemon wrapper, review-owner policy selection in Chat, and the
+review engine's persisted-controller recovery. Never respond to a sandbox failure
+by changing host UID policy, disabling ASB isolation, or automatically enabling
+Bypass. Only the user's explicit reviewer approval selection grants it.
+
+
+The complete affected ordinary reviewer-adapter, Chat, review core/service,
+daemon, Codex app-server and queue suites pass. Focused private-profile security
+and recovery checks, launch/recovery race suites, vet and pinned new-code lint
+also pass. The live final rollout runs `52c3dbe7e4` at PID `349067`, preserving
+106 sessions, eight projects, 65 artifact files, three paired devices, existing
+native identities, settings, queue Running intent and all three frozen work items.
+SQLite integrity and authenticated-listener refusal checks pass. ACP/tmux inputs
+and the storage compatibility ID are unchanged.
+
+The preserved Codex reviewer conversation now restores Bypass. Retrying only the
+blocked review read the task, ran git/gh inspection and submitted an approved
+result in 22 seconds (04:03:08–04:03:30 UTC). Run
+`e1428a36-98ef-459c-a1b5-36122b780216` recorded GitHub review `6068391210`;
+queue item `wq-c7d699d5-8502-4e20-9d6c-4454852a89cd` then completed, freeing
+its lane. The original failed runs and conversation were retained. No desktop
+rebuild/restart or host sandbox-policy change is needed for this daemon fix.

@@ -1058,3 +1058,27 @@ adds no migration. The final same-schema pre-update backup is
 `work-queue-cli-pin-deploy-verification.json` confirms PID `271559`, source/hash,
 all baseline state and the authenticated listener. Original pre-migration backup
 requirements above still apply to a rollback before the queue feature.
+
+
+## Codex reviewer approvals and restart recovery (2026-11-26)
+
+Production now runs `52c3dbe7e4c83fe54e57581f0ab70feac303e253`, PID `349067`.
+`91e93324f3` fixes hard-coded Auto/read-only overrides of explicit reviewer
+permissions; `52c3dbe7e4` carries the matching selected role's approvals through
+startup recovery. WORK-QUEUE.md records the live failure, tests and successful
+review retry. Native identities/model choices are retained; no migration,
+ASB kernel/egress change or desktop rebuild is involved.
+
+- Bundle SHA-256: `f51b8efc70ccbe5b8761a0f51e049be25ecb9616ce9a14261f026c5f18c935f4`.
+- Running executable SHA-256: `63261468cb7e7c71c447c4b7c50f79fdc53bbbed3fd1c43dabcbed196ace9ffe`.
+- Unchanged runtime signature: `d166f236179284359462b0dbc7666465d269b607136023f6cd0450df7f0ff383`.
+- Unchanged storage compatibility: `ao-sqlite-3bec32b56c1dcc885663d989b33e00add8c33f87`.
+- Idle-checked same-schema backup: `/data/.config/harness/orchestrator/data/private-update-backups/codex-review-permissions-20261126T040130Z`.
+- Final deployment verification: `data/private-update-backups/codex-review-permissions-deploy-verification.json`.
+  All 106 sessions, eight projects, 65 artifact files, three pairings, saved
+  settings, native identities and queue intent/frozen items pass preservation
+  checks. SQLite integrity is `ok`; unauthenticated secondary API requests are
+  still refused. The existing SSH forward is retained.
+- `codex-review-permissions-live-verification.json` in that backup directory
+  records the preserved reviewer completing the retried pass with an approved
+  verdict and GitHub review ID `6068391210`; its queue item then completed.

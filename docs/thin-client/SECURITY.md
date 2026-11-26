@@ -141,6 +141,15 @@ keep their launch posture, and other reviewer harnesses keep their policies.
 The Chat permission binding refuses unexpected requests under the restricted
 default rather than leaving an unattended reviewer waiting for approval.
 
+Codex reviewers likewise retain a read-only sandbox with missing/default
+approval settings. Explicit Auto, Accept edits and Bypass use Codex's native
+policies in Chat and Terminal; Bypass deliberately removes the inner Codex OS
+sandbox on ASB. It never disables the desktop/Chrome sandbox or ASB isolation.
+The matching selected reviewer's approval setting survives startup recovery;
+worker permissions are not inherited and another reviewer's identity/model is
+not replaced. There is no automatic sandbox downgrade after a `bwrap` failure.
+See the implementing commits and merge seams in CHANGES.md.
+
 The Electron main process holds remote host credentials and can access the
 selected host through upstream's authenticated API. The client deliberately
 permits remote project/session creation, agent setup, and terminal input: those
