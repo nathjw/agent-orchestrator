@@ -18,9 +18,13 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   deployment, signing credential, Cloud configuration or desktop execution
   capability is added. All action references are commit-pinned; artifacts expire
   after seven days. Keep the upstream full-desktop conductor workflow separate.
+- Follow-up `4ffa7a67d9` adds relevant ready-PR triggers to `main`, preserving
+  manual component selection and skipping drafts. Both components run on PRs;
+  record GitHub's tested merge commit in artifacts. Current private `main` merged
+  cleanly before publication, preserving its host-grouped sidebar and ledger.
 - Local Linux packaging/archive checks and the relevant suites pass; exact
   checks and remaining native/hosted gaps are in VALIDATION.md. Repository
-  Actions settings remain disabled; this change does not enable or dispatch CI.
+  Actions settings remain disabled; enabling them is a separate setting change.
 
 ## Codex Chat queue launches with Auto permissions
 

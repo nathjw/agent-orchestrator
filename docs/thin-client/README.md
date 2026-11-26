@@ -15,7 +15,7 @@ distinct from the full upstream desktop.
   remaining authority, and the audit required after an upstream merge.
 - [Validation record](VALIDATION.md): repeatable checks, native desktop evidence,
   intentional omissions, and exact test/platform gaps.
-- [Private test builds](TEST-BUILDS.md): manually build downloadable thin desktops
+- [Private test builds](TEST-BUILDS.md): PR and manual builds of thin desktops
   for Linux, Windows and macOS alongside the complete private remote daemon.
 - [Private daemon deployment](DAEMON.md): the authorized extension for building
   and deploying the fork daemon into ASB or a separately managed same-host

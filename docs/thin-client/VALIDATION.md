@@ -23,6 +23,23 @@ Implementation `70189aab9c`; Node 24.22.3, Linux x64.
   No Actions setting, release, installed desktop, daemon service or user data was
   changed. See TEST-BUILDS.md for dispatch/download instructions after publishing.
 
+### PR publication follow-up
+
+`4ffa7a67d9` adds relevant ready-PR triggers and draft skipping. Current private
+`main` merged cleanly before publication (`b028cc914f`). The complete thin suite
+now passes 169 tests; all 43 packaging/workflow tests, 27 CI-script tests, nine
+daemon packaging tests, frontend typecheck, actionlint and Linux packaging/audit
+pass again. Seven cases evaluating the actual job guards cover ready/draft PRs,
+each manual component combination and an unrelated event. New Bash blocks pass
+syntax checks. The package audit retains 649 entries and no excluded runtimes.
+
+The local Docker engine is inaccessible: its socket returns `permission denied`
+even outside the restricted shell. Full container, native Windows/macOS and
+hosted checks remain unverified. Broader preserved upstream backend/mobile/
+frontend suites were not rerun for this private CI change; the private variant's
+documented validation scope and existing gaps still apply. Repository Actions is
+disabled, independently of the new PR trigger; publication alone cannot start it.
+
 ## Remote browser and scoped controls — in progress (2026-11-25)
 
 Stop controls `934b26c148`: full Session Manager, session, Chat, coordination and
