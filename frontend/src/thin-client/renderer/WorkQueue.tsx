@@ -18,6 +18,8 @@ import { Input } from "../../renderer/components/ui/input";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../renderer/components/ui/dropdown-menu";
 import { ArrowDown, ArrowUp, ChevronRight, CircleCheck, Clock, Columns2, GitMerge, LoaderCircle, MoreVertical, Pause, Play, Plus, RefreshCw, Trash2, X } from "../../renderer/components/app-icons";
 
+import { useWorkQueueDraftStore, workQueueDraftKey, type WorkQueueDraft } from "./work-queue-drafts";
+
 type Item = components["schemas"]["WorkQueueItem"];
 type Summary = components["schemas"]["WorkQueueItemSummary"];
 type Settings = components["schemas"]["WorkQueueSettings"];
@@ -41,9 +43,15 @@ export function WorkQueue({hostId, projectId}: {hostId: string; projectId: strin
  const connection = useHostConnection(hostId);
  const client = () => clientForSessionHost(hostId);
  const cache = useQueryClient();
- const [busy, setBusy] = useState(false);
- const [error, setError] = useState("");
- const [editor, setEditor] = useState<{item?: Item; laneId: string} | null>(null);
+ const [actionBusy, setBusy] = useState(false);
+ const [actionError, setError] = useState("");
+ const draftKey = workQueueDraftKey(hostId,projectId);
+ const draft = useWorkQueueDraftStore(state=>state.drafts[draftKey]);
+ const {setDraft,updateDraft,setSubmission,clearDraft} = useWorkQueueDraftStore.getState();
+ const busy = actionBusy || Boolean(draft?.submitting);
+ const error = actionError || draft?.error || "";
+ const [itemEditor, setEditor] = useState<{item: Item; laneId: string} | null>(null);
+ const editor = itemEditor ?? (draft ? {laneId:draft.laneId,item:undefined} : null);
  const [laneEditor, setLaneEditor] = useState<{id?: string; name: string} | null>(null);
  const [confirmation, setConfirmation] = useState<{title: string; description: string; action: () => Promise<unknown>} | null>(null);
  const query = useQuery({queryKey:workQueueKey(hostId,projectId),enabled:Boolean(connection.baseUrl),retry:false,queryFn:async()=>{
@@ -52,8 +60,20 @@ export function WorkQueue({hostId, projectId}: {hostId: string; projectId: strin
   return data!;
  }});
  const data = query.data;
- const run = async (action: () => Promise<unknown>, after?: () => void) => {
-  setBusy(true);setError("");try { const result = await action() as {error?: {message?: string}} | undefined;if(result?.error) throw new Error(result.error.message ?? "The queue could not be updated.");await cache.invalidateQueries({queryKey:workQueueKey(hostId,projectId)});after?.(); }catch(cause){setError(cause instanceof Error?cause.message:"The queue could not be updated.");}finally{setBusy(false);}
+ const run = async (action: () => Promise<unknown>, after?: () => void, draftRequestId?: string) => {
+  setBusy(true);setError("");
+  if(draftRequestId)setSubmission(draftKey,draftRequestId,true);
+  let submissionError="";
+  try {
+   const result = await action() as {error?: {message?: string}} | undefined;
+   if(result?.error)throw new Error(result.error.message ?? "The queue could not be updated.");
+   await cache.invalidateQueries({queryKey:workQueueKey(hostId,projectId)});after?.();
+  }catch(cause){
+   submissionError=cause instanceof Error?cause.message:"The queue could not be updated.";setError(submissionError);
+  }finally{
+   if(draftRequestId)setSubmission(draftKey,draftRequestId,false,submissionError);
+   setBusy(false);
+  }
  };
  const path = {projectId};
  const setRunning = (running: boolean) => client().PUT("/api/v1/projects/{projectId}/work-queue",{params:{path},body:{running,revision:data!.queue.revision}});
@@ -63,13 +83,15 @@ export function WorkQueue({hostId, projectId}: {hostId: string; projectId: strin
  });
  const move = (item: Summary,laneId: string,beforeId?: string) => run(()=>client().POST("/api/v1/projects/{projectId}/work-queue/items/{itemId}/move",{params:{path:{...path,itemId:item.id}},body:{revision:item.revision,laneId,beforeId}}));
  if (!data) return <div className="p-8 text-sm text-muted-foreground">{query.error?<div role="alert" className="space-y-3"><p>{query.error.message}</p><Button variant="quiet" onClick={()=>void query.refetch()}>Try again</Button></div>:"Loading work queue…"}</div>;
+ const openNewItem = (laneId: string) => setDraft(draftKey,{requestId:crypto.randomUUID(),prompt:"",laneId,settings:structuredClone({...data.defaults,autoReview:true,autoMerge:data.autoMergeSupported})});
+ const closeEditor = () => {if(busy)return;if(!editor?.item)clearDraft(draftKey);setEditor(null);setError("");};
  const active = data.items.filter(item=>item.state==="in_progress");
  return <section className="flex min-h-0 flex-1 flex-col" aria-label="Project work queue">
   <header className="flex shrink-0 flex-wrap items-center justify-between gap-4 border-b border-border/50 px-6 py-4">
    <div><h1 className="flex items-center gap-2 text-base font-medium"><Columns2 className="size-4 text-muted-foreground"/>Work queue<span className={`ml-1 rounded-full px-2 py-0.5 text-xs ${data.queue.running?"bg-primary/10 text-primary":"bg-muted text-muted-foreground"}`}>{data.queue.running?"Running":"Stopped"}</span></h1><p className="mt-1 text-xs text-muted-foreground">One task at a time in each lane. Lanes run in parallel.</p></div>
    <div className="flex items-center gap-2"><Button variant="quiet" size="sm" disabled={busy||data.lanes.length>=16} onClick={()=>setLaneEditor({name:`Lane ${data.lanes.length+1}`})}><Plus/>Lane</Button>
     <Button variant="secondary" size="sm" disabled={busy} onClick={()=>data.queue.running&&active.length?setConfirmation({title:"Stop work queue?",description:"Running leads, task agents and reviewers in this queue will stop. Starting the queue resumes their work. History and worktrees are retained.",action:()=>setRunning(false)}):void run(()=>setRunning(!data.queue.running))}>{data.queue.running?<Pause/>:<Play/>}{data.queue.running?"Stop queue":"Start queue"}</Button>
-    <Button size="sm" disabled={busy} onClick={()=>setEditor({laneId:data.lanes[0].id})}><Plus/>Work item</Button></div>
+    <Button size="sm" disabled={busy} onClick={()=>openNewItem(data.lanes[0].id)}><Plus/>Work item</Button></div>
   </header>
   {!editor&&!laneEditor&&!confirmation&&(error||data.queue.error)&&<div role="alert" className="mx-6 mt-4 flex items-start justify-between gap-4 rounded-lg bg-destructive/10 p-3 text-sm text-destructive"><div><p>{error||data.queue.error}</p>{data.queue.error&&<Button variant="quiet" size="sm" disabled={busy} onClick={()=>void run(()=>setRunning(data.queue.running))}><RefreshCw/>Retry queue</Button>}</div>{error&&<button aria-label="Dismiss error" onClick={()=>setError("")}><X className="size-4"/></button>}</div>}
   <div className="flex-1 overflow-auto p-6">
@@ -83,7 +105,7 @@ export function WorkQueue({hostId, projectId}: {hostId: string; projectId: strin
        onRetry={()=>void run(()=>client().POST("/api/v1/projects/{projectId}/work-queue/items/{itemId}/retry",{params:{path:{...path,itemId:item.id}},body:{revision:item.revision}}))}
        onRemove={()=>setConfirmation(item.state==="pending"?{title:"Delete work item?",description:"This pending prompt will be removed from the queue.",action:()=>client().DELETE("/api/v1/projects/{projectId}/work-queue/items/{itemId}",{params:{path:{...path,itemId:item.id},query:{revision:item.revision}}})}:{title:"Cancel this work item?",description:"Its lead, task agents and reviewer will stop. The next pending item can start once shutdown is confirmed. History is retained.",action:()=>client().POST("/api/v1/projects/{projectId}/work-queue/items/{itemId}/cancel",{params:{path:{...path,itemId:item.id}},body:{revision:item.revision}})})}/>)}
        {!live.length&&<p className="px-2 py-6 text-center text-xs text-muted-foreground">No pending work</p>}
-       <Button variant="quiet" size="sm" className="w-full justify-start text-muted-foreground" disabled={busy} onClick={()=>setEditor({laneId:lane.id})}><Plus/>Add work</Button>
+       <Button variant="quiet" size="sm" className="w-full justify-start text-muted-foreground" disabled={busy} onClick={()=>openNewItem(lane.id)}><Plus/>Add work</Button>
       </div>
       {completed.length>0&&<details className="mt-4 border-t border-border/40 pt-3"><summary className="cursor-pointer text-xs text-muted-foreground">Completed · {completed.length}</summary><div className="mt-3 space-y-2">{completed.map(item=><QueueCard key={item.id} item={item} running={data.queue.running} busy={busy} hostId={hostId} projectId={projectId} lanes={[]} onOpen={()=>void openItem(item.id)}/>)}</div></details>}
      </section>;
@@ -93,7 +115,7 @@ export function WorkQueue({hostId, projectId}: {hostId: string; projectId: strin
   </div>
   {laneEditor&&<div role="dialog" aria-modal="true" aria-label={laneEditor.id?"Rename lane":"New lane"} className="absolute inset-0 z-20 flex items-center justify-center bg-background/90 p-6"><form className="w-full max-w-md rounded-xl border border-border bg-background p-5 shadow-lg" onSubmit={event=>{event.preventDefault();void run(()=>laneEditor.id?client().PUT("/api/v1/projects/{projectId}/work-queue/lanes/{laneId}",{params:{path:{...path,laneId:laneEditor.id}},body:{name:laneEditor.name}}):client().POST("/api/v1/projects/{projectId}/work-queue/lanes",{params:{path},body:{name:laneEditor.name}}),()=>setLaneEditor(null));}}><h2 className="mb-4 font-medium">{laneEditor.id?"Rename lane":"New lane"}</h2><Input aria-label="Lane name" autoFocus maxLength={60} value={laneEditor.name} onChange={e=>setLaneEditor({...laneEditor,name:e.target.value})}/><div className="mt-4 flex justify-end gap-2"><Button type="button" variant="quiet" onClick={()=>setLaneEditor(null)}>Cancel</Button><Button disabled={busy||!laneEditor.name.trim()}>Save</Button></div>{error&&<p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}</form></div>}
   {confirmation&&<div className="absolute inset-0 z-30 flex items-center justify-center bg-background/90 p-6" role="alertdialog" aria-modal="true" aria-label={confirmation.title}><div className="max-w-md rounded-xl border border-border bg-background p-5 shadow-lg"><h2 className="font-medium">{confirmation.title}</h2><p className="mt-2 text-sm text-muted-foreground">{confirmation.description}</p><div className="mt-5 flex justify-end gap-2"><Button variant="quiet" disabled={busy} onClick={()=>setConfirmation(null)}>Keep working</Button><Button disabled={busy} onClick={()=>void run(confirmation.action,()=>setConfirmation(null))}>Confirm</Button></div>{error&&<p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}</div></div>}
-  {editor&&<WorkQueueEditor key={editor.item?.id??editor.laneId} initial={editor.item} laneId={editor.laneId} lanes={data.lanes} defaults={data.defaults} autoMergeSupported={data.autoMergeSupported} hostId={hostId} projectId={projectId} busy={busy} error={error} onClose={()=>{setEditor(null);setError("");}} onSave={(prompt,laneId,settings,clientRequestId)=>void run(()=>editor.item?client().PUT("/api/v1/projects/{projectId}/work-queue/items/{itemId}",{params:{path:{...path,itemId:editor.item.id}},body:{prompt,laneId,settings,revision:editor.item.revision}}):client().POST("/api/v1/projects/{projectId}/work-queue/items",{params:{path},body:{prompt,laneId,settings,clientRequestId}}),()=>setEditor(null))}/>}
+  {editor&&<WorkQueueEditor key={editor.item?.id??draft?.requestId} draft={draft} onDraftChange={update=>updateDraft(draftKey,update)} initial={editor.item} laneId={editor.laneId} lanes={data.lanes} defaults={data.defaults} autoMergeSupported={data.autoMergeSupported} hostId={hostId} projectId={projectId} busy={busy} error={error} onClose={closeEditor} onSave={(prompt,laneId,settings,clientRequestId)=>void run(()=>editor.item?client().PUT("/api/v1/projects/{projectId}/work-queue/items/{itemId}",{params:{path:{...path,itemId:editor.item.id}},body:{prompt,laneId,settings,revision:editor.item.revision}}):client().POST("/api/v1/projects/{projectId}/work-queue/items",{params:{path},body:{prompt,laneId,settings,clientRequestId}}),()=>{if(!editor.item)clearDraft(draftKey,clientRequestId);setEditor(null);},editor.item?undefined:clientRequestId)}/>}
  </section>;
 }
 
@@ -111,8 +133,11 @@ function QueueCard({item,running,busy,hostId,projectId,lanes,onOpen,onMove,onUp,
  </article>;
 }
 
-function WorkQueueEditor({initial,laneId:initialLane,lanes,defaults,autoMergeSupported,hostId,projectId,busy,error,onClose,onSave}: {initial?:Item;laneId:string;lanes:Lane[];defaults:Settings;autoMergeSupported:boolean;hostId:string;projectId:string;busy:boolean;error:string;onClose:()=>void;onSave:(prompt:string,lane:string,settings:Settings,requestId:string)=>void}) {
- const [requestId]=useState(()=>crypto.randomUUID());const [prompt,setPrompt]=useState(initial?.prompt??"");const [laneId,setLaneId]=useState(initialLane);const [settings,setSettings]=useState<Settings>(()=>structuredClone(initial?.settings??{...defaults,autoReview:true,autoMerge:autoMergeSupported}));
+function WorkQueueEditor({draft,onDraftChange,initial,laneId:initialLane,lanes,defaults,autoMergeSupported,hostId,projectId,busy,error,onClose,onSave}: {draft?:WorkQueueDraft;onDraftChange:(update:(draft:WorkQueueDraft)=>WorkQueueDraft)=>void;initial?:Item;laneId:string;lanes:Lane[];defaults:Settings;autoMergeSupported:boolean;hostId:string;projectId:string;busy:boolean;error:string;onClose:()=>void;onSave:(prompt:string,lane:string,settings:Settings,requestId:string)=>void}) {
+ const [itemDraft,setItemDraft]=useState<WorkQueueDraft>(()=>({requestId:crypto.randomUUID(),prompt:initial?.prompt??"",laneId:initialLane,settings:structuredClone(initial?.settings??defaults)}));
+ const {requestId,prompt,laneId,settings}=initial?itemDraft:draft!;
+ const setForm=initial?setItemDraft:onDraftChange;
+ const setSettings=(update:Settings|((current:Settings)=>Settings))=>setForm(current=>({...current,settings:typeof update==="function"?update(current.settings):update}));
  const [leadValid,setLeadValid]=useState(true);const [reviewerValid,setReviewerValid]=useState(true);const [presetsValid,setPresetsValid]=useState(true);
  const readOnly=Boolean(initial&&initial.state!=="pending");
  const patch=(change:Partial<Settings>)=>setSettings(current=>({...current,...change}));
@@ -120,9 +145,9 @@ function WorkQueueEditor({initial,laneId:initialLane,lanes,defaults,autoMergeSup
   <div className="flex shrink-0 items-center justify-between border-b border-border/50 px-6 py-3"><h2 className="text-sm font-medium">{initial?readOnly?"Saved work item":"Edit work item":"New work item"}</h2><Button variant="quiet" size="icon-sm" aria-label="Close work item" disabled={busy} onClick={onClose}><X/></Button></div>
   <div className="min-h-0 flex-1 overflow-auto px-6 py-8"><div className="mx-auto w-full max-w-(--ao-chat-max-width) space-y-6">
    <div><h3 className="text-xl font-medium">What do you want to work on?</h3><p className="mt-2 text-sm text-muted-foreground">The orchestrator starts a new lead with this prompt when its lane is free.</p></div>
-   <textarea aria-label="Work item prompt" autoFocus={!readOnly} readOnly={readOnly} value={prompt} maxLength={102400} onChange={event=>setPrompt(event.target.value)} placeholder="Describe the change or issue to work on…" className="min-h-44 w-full resize-y rounded-xl border border-border bg-muted/15 p-4 text-sm leading-relaxed outline-none focus:border-primary/40"/>
+   <textarea aria-label="Work item prompt" autoFocus={!readOnly} readOnly={readOnly||busy} value={prompt} maxLength={102400} onChange={event=>{const prompt=event.target.value;setForm(current=>({...current,prompt}));}} placeholder="Describe the change or issue to work on…" className="min-h-44 w-full resize-y rounded-xl border border-border bg-muted/15 p-4 text-sm leading-relaxed outline-none focus:border-primary/40"/>
    <fieldset disabled={readOnly||busy} className="space-y-5 disabled:opacity-75">
-    <div className="flex flex-wrap items-center gap-5 text-sm"><label className="flex items-center gap-2">Lane<select aria-label="Work item lane" className="rounded-md border border-border bg-background px-3 py-1.5" value={laneId} onChange={event=>setLaneId(event.target.value)}>{lanes.map(lane=><option key={lane.id} value={lane.id}>{lane.name}</option>)}</select></label><label className="flex items-center gap-2">Interface<select aria-label="Lead interface" className="rounded-md border border-border bg-background px-3 py-1.5" value={settings.mode} onChange={event=>patch({mode:event.target.value as Settings["mode"]})}><option value="chat">Chat UI</option><option value="tui">Terminal UI</option></select></label></div>
+    <div className="flex flex-wrap items-center gap-5 text-sm"><label className="flex items-center gap-2">Lane<select aria-label="Work item lane" className="rounded-md border border-border bg-background px-3 py-1.5" value={laneId} onChange={event=>{const laneId=event.target.value;setForm(current=>({...current,laneId}));}}>{lanes.map(lane=><option key={lane.id} value={lane.id}>{lane.name}</option>)}</select></label><label className="flex items-center gap-2">Interface<select aria-label="Lead interface" className="rounded-md border border-border bg-background px-3 py-1.5" value={settings.mode} onChange={event=>patch({mode:event.target.value as Settings["mode"]})}><option value="chat">Chat UI</option><option value="tui">Terminal UI</option></select></label></div>
     <div className="rounded-xl bg-muted/20 p-4"><QueueRole role="worker" label="Lead" value={{harness:settings.lead.agent??"",agentConfig:settings.lead.agentConfig??{}}} hostId={hostId} projectId={projectId} onValidityChange={setLeadValid} onChange={update=>setSettings(current=>{
      const lead=update({harness:current.lead.agent??"",agentConfig:current.lead.agentConfig});
      return {...current,lead:{agent:lead.harness,agentConfig:lead.agentConfig}};
