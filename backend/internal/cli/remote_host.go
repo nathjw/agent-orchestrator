@@ -14,9 +14,11 @@ import (
 // remoteHostStatus mirrors the small part of the loopback mobile status API
 // needed to pair another client with a headless daemon.
 type remoteHostStatus struct {
-	Enabled       bool `json:"enabled"`
-	LoopbackOnly  bool `json:"loopbackOnly"`
-	AccountLinked bool `json:"accountLinked"`
+	Enabled        bool `json:"enabled"`
+	LoopbackOnly   bool `json:"loopbackOnly"`
+	NoPublicTunnel bool `json:"noPublicTunnel"`
+	Port           int  `json:"port"`
+	AccountLinked  bool `json:"accountLinked"`
 	// AccountLinkRefused: AO Cloud refused the machine's address under its
 	// account token, so the account's devices may not list it.
 	AccountLinkRefused       bool       `json:"accountLinkRefused"`
@@ -41,7 +43,7 @@ type remoteHostStatus struct {
 
 func newRemoteHostCommand(ctx *commandContext) *cobra.Command {
 	root := &cobra.Command{Use: "remote-host", Short: "Manage this machine's remote listener"}
-	var tunnel, tunnelOnly, showPassword bool
+	var tunnel, tunnelOnly, loopbackOnly, showPassword bool
 	for _, action := range []struct {
 		name, method, path string
 	}{
@@ -55,7 +57,9 @@ func newRemoteHostCommand(ctx *commandContext) *cobra.Command {
 			RunE: func(cmd *cobra.Command, _ []string) error {
 				var status remoteHostStatus
 				method, path := action.method, action.path
-				if action.name == "enable" && tunnelOnly {
+				if action.name == "enable" && loopbackOnly {
+					method, path = "POST", "mobile/enable-loopback-only"
+				} else if action.name == "enable" && tunnelOnly {
 					method, path = "POST", "mobile/enable-tunnel-only"
 				} else if action.name == "enable" && tunnel {
 					if err := ctx.doJSON(cmd.Context(), "GET", "mobile/status", nil, &status); err != nil {
@@ -92,6 +96,11 @@ func newRemoteHostCommand(ctx *commandContext) *cobra.Command {
 					}
 				}
 				publicAddress := false
+				if status.LoopbackOnly && status.NoPublicTunnel && status.Port > 0 {
+					if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Address: http://127.0.0.1:%d\n", status.Port); err != nil {
+						return err
+					}
+				}
 				for _, endpoint := range status.Endpoints {
 					scheme := "http"
 					if endpoint.Secure {
@@ -121,7 +130,7 @@ func newRemoteHostCommand(ctx *commandContext) *cobra.Command {
 						return err
 					}
 				}
-				if !publicAddress && ((tunnel || tunnelOnly) && action.name == "enable" || status.LoopbackOnly || status.Tunnel.Running || status.Tunnel.LastError != "" || status.Tunnel.Installing) {
+				if !publicAddress && ((tunnel || tunnelOnly) && action.name == "enable" || status.LoopbackOnly && !status.NoPublicTunnel || status.Tunnel.Running || status.Tunnel.LastError != "" || status.Tunnel.Installing) {
 					message := "Tunnel: starting; run `ao remote-host status` for the HTTPS address"
 					if !status.Tunnel.Supported {
 						flag := "--tunnel"
@@ -178,9 +187,19 @@ func newRemoteHostCommand(ctx *commandContext) *cobra.Command {
 			},
 		}
 		if action.name == "enable" {
+			cmd.Args = func(cmd *cobra.Command, args []string) error {
+				if err := noArgs(cmd, args); err != nil {
+					return err
+				}
+				if tunnel && tunnelOnly || loopbackOnly && (tunnel || tunnelOnly) {
+					return usageError{errors.New("choose only one of --loopback-only, --tunnel or --tunnel-only")}
+				}
+				return nil
+			}
 			cmd.Flags().BoolVar(&tunnel, "tunnel", false, "Start Orchestrator's managed Cloudflare tunnel for access beyond the LAN")
 			cmd.Flags().BoolVar(&tunnelOnly, "tunnel-only", false, "Bind only to loopback and start Orchestrator's managed Cloudflare tunnel")
-			cmd.MarkFlagsMutuallyExclusive("tunnel", "tunnel-only")
+			cmd.Flags().BoolVar(&loopbackOnly, "loopback-only", false, "Accept authenticated host connections only from this machine, without a tunnel")
+			cmd.MarkFlagsMutuallyExclusive("tunnel", "tunnel-only", "loopback-only")
 		}
 		if action.name == "status" {
 			cmd.Flags().BoolVar(&showPassword, "show-password", false, "Print the pairing password")

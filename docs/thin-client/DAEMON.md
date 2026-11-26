@@ -61,6 +61,42 @@ deployment and verification logs are in `/tmp/ao-live-cost-20261125`.
 
 ## Quick commands
 
+### Daemon on the desktop's host
+
+The owner also authorizes a separately managed private daemon on the desktop's
+host (2026-11-26). Add its authenticated address in **Remote hosts**, just like
+ASB. The thin application still owns no daemon or agent lifecycle. Agents on this
+host run with the host user's filesystem and network access, outside ASB.
+
+`ao remote-host enable --loopback-only` enables the existing paired-host API on
+`127.0.0.1:3011`, without a LAN bind or managed tunnel. It persists across restarts
+and retains normal device credentials and host identity checks. The primary API
+stays unauthenticated on `127.0.0.1:3001`; use the authenticated secondary address
+in the desktop. An already LAN-bound listener must be disabled before changing
+its bind mode. Existing ASB `remote-host enable` behavior is unchanged.
+
+This host's isolated installation is `~/.ao/local-host`, with a complete private
+daemon/ACP/Node/tmux runtime under `current/resources`, data under `data`, and
+the user service `ao-host.service`. The `ao` wrapper beside `data` supplies its
+data/run-file/port/runtime environment for both daemon and CLI commands:
+
+```bash
+~/.ao/local-host/ao status --json
+~/.ao/local-host/ao remote-host pair
+systemctl --user restart ao-host.service
+systemctl --user stop ao-host.service
+systemctl --user start ao-host.service
+```
+
+Pair **This host** at `http://127.0.0.1:3011` using the printed one-time code.
+The existing ASB SSH forward at `127.0.0.1:3012` remains separate. Service enablement
+starts this daemon with the user's systemd session; closing the thin desktop
+leaves it running. Local harnesses use their own host installations and auth.
+The bundled remote Browser service uses the explicitly selected system Chrome
+with its own daemon-owned profile, rather than the user's interactive profile.
+
+### ASB bundle build and deployment
+
 Install Git, Python 3.11+, and Docker Desktop (Linux containers) or Docker Engine
 with Buildx. Start Docker. For deployment, install the updated `agent-sandbox`
 CLI and use your normal ASB configuration. No host Go, Node, npm, compiler,

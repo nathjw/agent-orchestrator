@@ -4,6 +4,14 @@ The root bundle builder compiles the daemon with `-tags ao_local`. A plain
 upstream `go build` retains upstream behavior. The desktop remains remote-only;
 this profile applies to the executable running **inside ASB**.
 
+The owner additionally authorizes running this same profile as an independently
+managed daemon on the desktop host (2026-11-26). Explicit pairing to its
+`--loopback-only` authenticated listener uses the ordinary remote-host transport;
+the thin desktop never starts or adopts it. This mode binds only `127.0.0.1`,
+persists `LoopbackOnly` and `NoPublicTunnel`, and preserves normal authentication,
+identity and loopback-control-route fences. Agent execution then has this host
+user's authority and ASB's outer VM boundary does not apply. See DAEMON.md.
+
 The build tag selects constants in `backend/internal/localprofile`. These are
 compile-time restrictions: old settings, environment variables and API requests
 cannot switch excluded capabilities back on. Keep upstream implementations and

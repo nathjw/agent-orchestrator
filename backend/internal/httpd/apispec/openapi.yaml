@@ -4445,6 +4445,31 @@ paths:
       summary: Enable the authenticated LAN bridge without a managed public tunnel
       tags:
       - mobile
+  /api/v1/mobile/enable-loopback-only:
+    post:
+      operationId: enableMobileLoopbackOnly
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MobileStatusResponse'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+      summary: Enable authenticated host access on loopback without a managed tunnel
+      tags:
+      - mobile
   /api/v1/mobile/enable-tunnel-only:
     post:
       operationId: enableMobileTunnelOnly

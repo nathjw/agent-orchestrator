@@ -3,6 +3,8 @@ package controllers
 import (
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 
@@ -79,6 +81,105 @@ func TestLANOnlyRestoreDoesNotStartPublicTunnel(t *testing.T) {
 	}
 	if !restarted.LAN.Running() || tunnel.startedOn != 0 || !restarted.Status().NoPublicTunnel {
 		t.Fatal("restored LAN-only listener started a public tunnel or failed to bind")
+	}
+}
+
+func TestLoopbackOnlyPersistsWithoutTunnelAndRestores(t *testing.T) {
+	tunnel := &fakeTunnel{}
+	bridge := lanOnlyBridge(t, tunnel)
+	bridge.PickLANHosts = func() []string { return []string{"192.168.1.42"} }
+	before, err := bridge.EnableLoopbackOnly()
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := bridge.EnableLoopbackOnly()
+	if err != nil || after.Password != before.Password {
+		t.Fatal("repeat loopback enable failed or changed the pairing password")
+	}
+	state := loadLANOnlyState(t, bridge.ConfigPath)
+	if !state.Enabled || !state.LoopbackOnly || !state.NoPublicTunnel || bridge.LAN.(*fakeLAN).bindHost != "127.0.0.1" || tunnel.startedOn != 0 {
+		t.Fatal("loopback-only setup did not preserve local-only authenticated access")
+	}
+	if before.Host != "" || before.TailscaleHost != "" || len(before.Endpoints) != 0 {
+		t.Fatal("loopback-only setup advertised network endpoints")
+	}
+	restartedTunnel := &fakeTunnel{}
+	restarted := &BridgeService{LAN: &fakeLAN{}, ConfigPath: bridge.ConfigPath, DefaultPort: 3011, Tunnel: restartedTunnel}
+	if err := restarted.RestoreOnBoot(state); err != nil {
+		t.Fatal(err)
+	}
+	if !restarted.LAN.Running() || restarted.LAN.(*fakeLAN).bindHost != "127.0.0.1" || restartedTunnel.startedOn != 0 {
+		t.Fatal("restart widened the loopback listener or started a tunnel")
+	}
+	if _, err := restarted.Regenerate(); err != nil {
+		t.Fatal(err)
+	}
+	if restarted.LAN.(*fakeLAN).bindHost != "127.0.0.1" || !loadLANOnlyState(t, bridge.ConfigPath).NoPublicTunnel || restartedTunnel.startedOn != 0 {
+		t.Fatal("password rotation widened local-only access")
+	}
+}
+
+func TestLoopbackOnlyRefusesExistingLANListener(t *testing.T) {
+	bridge := lanOnlyBridge(t, &fakeTunnel{})
+	before, err := bridge.EnableLANOnly()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bridge.EnableLoopbackOnly(); err == nil {
+		t.Fatal("local-only setup accepted an existing LAN listener")
+	}
+	if bridge.Status().Password != before.Password || loadLANOnlyState(t, bridge.ConfigPath).LoopbackOnly {
+		t.Fatal("rejected setup changed the existing listener")
+	}
+}
+
+func TestLoopbackOnlyStopsExistingTunnelWithoutRotatingPassword(t *testing.T) {
+	tunnel := &fakeTunnel{}
+	bridge := lanOnlyBridge(t, tunnel)
+	before, err := bridge.EnableTunnelOnly()
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := bridge.EnableLoopbackOnly()
+	if err != nil || after.Password != before.Password || tunnel.stops != 1 || !loadLANOnlyState(t, bridge.ConfigPath).NoPublicTunnel {
+		t.Fatal("local-only setup failed to persistently stop the managed tunnel")
+	}
+}
+
+func TestLoopbackOnlyRefusesUnresolvedServeCleanup(t *testing.T) {
+	bridge := lanOnlyBridge(t, &fakeTunnel{})
+	if err := mobilebridge.Save(bridge.ConfigPath, mobilebridge.State{ServeCleanupPending: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bridge.EnableLoopbackOnly(); err == nil || bridge.LAN.Running() {
+		t.Fatal("local-only setup ignored an unresolved external proxy")
+	}
+}
+
+func TestLoopbackOnlyControlResponse(t *testing.T) {
+	for _, conflict := range []bool{false, true} {
+		bridge := lanOnlyBridge(t, &fakeTunnel{})
+		if conflict {
+			if _, err := bridge.EnableLANOnly(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		controller := &MobileController{Bridge: bridge}
+		response := httptest.NewRecorder()
+		controller.EnableLoopbackOnly(response, httptest.NewRequest(http.MethodPost, "/api/v1/mobile/enable-loopback-only", nil))
+		if conflict {
+			if response.Code != http.StatusConflict {
+				t.Fatalf("conflicting bind: status = %d", response.Code)
+			}
+			continue
+		}
+		var status MobileStatusResponse
+		if err := json.Unmarshal(response.Body.Bytes(), &status); err != nil {
+			t.Fatal(err)
+		}
+		if response.Code != http.StatusOK || !status.LoopbackOnly || !status.NoPublicTunnel || status.Warning != mobileUnencryptedWarning {
+			t.Fatal("local-only response lost its bind mode or warning")
+		}
 	}
 }
 

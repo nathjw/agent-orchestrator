@@ -24,7 +24,7 @@ func TestLocalProfileRefusesExcludedRoutesBeforeHandlers(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range []string{"/api/v1/identity", "/api/v1/mobile/enable-lan-only", "/api/v1/mobile/pairing-code", "/api/v1/remote-host/devices", "/api/v1/sessions/test/conversation", "/api/v1/agents/opencode-v2/models", "/api/v1/telemetry/identity"} {
+	for _, path := range []string{"/api/v1/identity", "/api/v1/mobile/enable-lan-only", "/api/v1/mobile/enable-loopback-only", "/api/v1/mobile/pairing-code", "/api/v1/remote-host/devices", "/api/v1/sessions/test/conversation", "/api/v1/agents/opencode-v2/models", "/api/v1/telemetry/identity"} {
 		rr := httptest.NewRecorder()
 		localProfileMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, path, nil))
 		if rr.Code != http.StatusNoContent {

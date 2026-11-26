@@ -25,6 +25,7 @@ type mobileBridge interface {
 	Status() MobileStatusResponse
 	Enable() (MobileStatusResponse, error)
 	EnableLANOnly() (MobileStatusResponse, error)
+	EnableLoopbackOnly() (MobileStatusResponse, error)
 	EnableTunnelOnly() (MobileStatusResponse, error)
 	Disable() error
 	Regenerate() (MobileStatusResponse, error)
@@ -211,6 +212,16 @@ func (c *MobileController) EnableLANOnly(w http.ResponseWriter, r *http.Request)
 	res, err := c.Bridge.EnableLANOnly()
 	if err != nil {
 		envelope.WriteAPIError(w, r, http.StatusInternalServerError, "internal", "MOBILE_ENABLE_LAN_ONLY", err.Error(), nil)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, withWarning(res))
+}
+
+// EnableLoopbackOnly exposes authenticated host access on this machine alone.
+func (c *MobileController) EnableLoopbackOnly(w http.ResponseWriter, r *http.Request) {
+	res, err := c.Bridge.EnableLoopbackOnly()
+	if err != nil {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "MOBILE_ENABLE_LOOPBACK_ONLY", err.Error(), nil)
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, withWarning(res))
@@ -1325,6 +1336,49 @@ func (b *BridgeService) EnableLANOnly() (MobileStatusResponse, error) {
 		return MobileStatusResponse{}, err
 	}
 	return b.enableWithPasswordLocked(pw, true, false)
+}
+
+// EnableLoopbackOnly uses the ordinary authenticated host API without LAN
+// exposure or a managed connector. It is also usable by the private profile.
+func (b *BridgeService) EnableLoopbackOnly() (MobileStatusResponse, error) {
+	b.transitionMu.Lock()
+	defer b.transitionMu.Unlock()
+	st, err := mobilebridge.Load(b.ConfigPath)
+	if err != nil {
+		return MobileStatusResponse{}, err
+	}
+	if b.LAN.Running() && !st.LoopbackOnly {
+		return MobileStatusResponse{}, errors.New("listener already exposed on LAN; run `ao remote-host disable` before loopback-only setup")
+	}
+	if st.ServeCleanupPending || (st.Enabled && st.SecurePairing) {
+		return MobileStatusResponse{}, errors.New("tailscale Serve may still be active; inspect it and run `ao remote-host disable` before loopback-only setup")
+	}
+	if t := b.tunnel(); t != nil {
+		t.Stop()
+	}
+	if b.LAN.Running() {
+		if _, err := b.LAN.StartLoopback(b.LAN.BoundPort()); err != nil {
+			return MobileStatusResponse{}, err
+		}
+		if !st.NoPublicTunnel {
+			st.NoPublicTunnel = true
+			if err := mobilebridge.Save(b.ConfigPath, st); err != nil {
+				return MobileStatusResponse{}, err
+			}
+		}
+		return b.Status(), nil
+	}
+	if st.SecurePairing {
+		st.SecurePairing = false
+		if err := mobilebridge.Save(b.ConfigPath, st); err != nil {
+			return MobileStatusResponse{}, err
+		}
+	}
+	pw, err := mobilebridge.GeneratePassword()
+	if err != nil {
+		return MobileStatusResponse{}, err
+	}
+	return b.enableWithPasswordLocked(pw, true, true)
 }
 
 // EnableTunnelOnly is for a headless host reached solely through a local

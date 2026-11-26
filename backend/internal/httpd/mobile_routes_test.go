@@ -28,6 +28,10 @@ func (fakeMobileBridge) EnableLANOnly() (controllers.MobileStatusResponse, error
 	return controllers.MobileStatusResponse{}, nil
 }
 
+func (fakeMobileBridge) EnableLoopbackOnly() (controllers.MobileStatusResponse, error) {
+	return controllers.MobileStatusResponse{}, nil
+}
+
 func (fakeMobileBridge) EnableTunnelOnly() (controllers.MobileStatusResponse, error) {
 	return controllers.MobileStatusResponse{}, nil
 }

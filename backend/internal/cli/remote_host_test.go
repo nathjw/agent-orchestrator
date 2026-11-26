@@ -70,6 +70,51 @@ func TestRemoteHostCLIUsesLocalControlAPI(t *testing.T) {
 	}
 }
 
+func TestRemoteHostCLILoopbackOnly(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var requests []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/v1/mobile/") {
+			requests = append(requests, r.Method+" "+r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/mobile/enable-loopback-only", "/api/v1/mobile/status":
+			_, _ = io.WriteString(w, `{"enabled":true,"loopbackOnly":true,"noPublicTunnel":true,"port":3011,"hostId":"host-a"}`)
+		case "/api/v1/mobile/pairing-code":
+			_, _ = io.WriteString(w, `{"code":"one-time-code"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "remote-host", "enable", "--loopback-only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(requests, ","); got != "POST /api/v1/mobile/enable-loopback-only,POST /api/v1/mobile/pairing-code" {
+		t.Fatalf("loopback-only requests = %s", got)
+	}
+	if !strings.Contains(out, "http://127.0.0.1:3011") || !strings.Contains(out, "one-time-code") || strings.Contains(out, "Tunnel") || strings.Contains(out, "Cloudflare") {
+		t.Fatalf("loopback-only output = %q", out)
+	}
+	out, _, err = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "remote-host", "status")
+	if err != nil || !strings.Contains(out, "http://127.0.0.1:3011") || strings.Contains(out, "Tunnel") {
+		t.Fatalf("loopback status = %q, err = %v", out, err)
+	}
+}
+
+func TestRemoteHostCLILoopbackFlagsConflict(t *testing.T) {
+	setConfigEnv(t)
+	for _, flag := range []string{"--tunnel", "--tunnel-only"} {
+		_, _, err := executeCLI(t, Deps{}, "remote-host", "enable", "--loopback-only", flag)
+		if err == nil || ExitCode(err) != 2 {
+			t.Fatalf("%s: expected usage error, got %v", flag, err)
+		}
+	}
+}
+
 func TestRemoteHostCLITunnelFromDisabledAndStatus(t *testing.T) {
 	cfg := setConfigEnv(t)
 	var requests []string

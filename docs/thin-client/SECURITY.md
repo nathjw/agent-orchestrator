@@ -92,6 +92,13 @@ available; the existing owner-only file fallback remains when it is not.
 
 ## What still has authority
 
+The owner explicitly authorizes a separately managed daemon on the same host
+(2026-11-26). The desktop can pair its authenticated loopback address as a host
+using the existing proxy. This adds no implicit local API path, local process
+launcher or daemon ownership to the thin artifact. Work sent to that paired host
+does execute on this machine with the daemon user's authority, outside ASB.
+See DAEMON.md for the isolated data directory and loopback-only listener.
+
 The standalone recorded-change viewer may display an absolute path outside its
 scratch directory only when a completed structured edit is durably attributed
 to that exact AO session. It returns the saved edit text/patch from SQLite,
