@@ -13,6 +13,11 @@ for this settings/documentation change. The ready PR triggers the existing
 combined native-desktop and complete-daemon checks; hosted outcomes are recorded
 on the PR and in the session report without assuming a successful build.
 
+The first PR run (`45797597731`) ended with `startup_failure` and zero jobs while
+the repository allowed only local action dependencies. After explicit owner
+approval, read-back verifies `allowed_actions: all`; the two private workflows
+are still the only active workflows. A follow-up PR push retriggers the build.
+
 ## All GitHub Actions paused (2026-11-26)
 
 Owner-requested GitHub settings update and documentation-only main publication.

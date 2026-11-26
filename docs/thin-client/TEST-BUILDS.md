@@ -17,6 +17,11 @@ At the owner's request, repository-wide GitHub Actions is enabled and only
 registered workflows remain individually `disabled_manually`. All workflow
 definitions remain in `.github/workflows` for future use.
 
+The repository's action dependency policy is `allowed_actions: all`, explicitly
+approved by the owner so the enabled builds can load GitHub's checkout, setup
+and artifact actions. The private workflow definitions still pin every action
+to its exact commit SHA.
+
 GitHub stores these enabled/disabled settings outside Git. Pushing a commit does
 not enable them. This branch records the selected enablement; opening its ready
 PR to `main` triggers the combined test build because this guide is a watched path.

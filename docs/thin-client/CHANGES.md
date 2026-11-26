@@ -15,6 +15,10 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
 - Workflow enabled state lives in GitHub settings. Source, host navigation and
   the thin-client/private-daemon boundaries remain intact. The earlier all-off
   entry below is the historical pause superseded by this selected activation.
+- The initial PR run stopped before jobs because the dependency policy was
+  `local_only`. The owner explicitly approved `allowed_actions: all`; both
+  private workflows remain active and the other 21 remain disabled. Their
+  existing action SHA pins are preserved.
 
 ## All GitHub Actions paused (2026-11-26)
 
