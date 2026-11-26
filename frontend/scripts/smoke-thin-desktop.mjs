@@ -548,6 +548,25 @@ server.on("upgrade", (req, socket, head) => {
 	});
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
+// A second authenticated fixture deliberately reuses project/session IDs so the
+// host tree must preserve ownership even while the first host remains selected.
+const hostTreeFocus = process.env.AO_THIN_SMOKE_HOST_TREE_ONLY === "1";
+const secondRequests = [];
+const secondServer = hostTreeFocus ? createServer((req, res) => {
+	secondRequests.push([req.method, new URL(req.url, "http://host").pathname]);
+	const end = res.end.bind(res);
+	res.end = (body, ...args) => end(typeof body === "string" ? body
+		.replaceAll("smoke-asb", "smoke-second")
+		.replaceAll("Smoke project", "Second project")
+		.replaceAll("Smoke agent", "Second agent")
+		.replaceAll("Scratch artifact session", "Second general session") : body, ...args);
+	if (req.url.startsWith("/api/v1/fs/dirs") && req.headers.authorization === "Bearer aod_smoke-device") {
+		res.writeHead(200, { "content-type": "application/json" });
+		return res.end(JSON.stringify({ path: "/remote/second", parent: "/remote", entries: [] }));
+	}
+	server.emit("request", req, res);
+}) : undefined;
+if (secondServer) await new Promise((resolve) => secondServer.listen(0, "127.0.0.1", resolve));
 const state = await mkdtemp(join(tmpdir(), "ao-thin-desktop-data-"));
 let app;
 let clipboardSaved=false;
@@ -700,6 +719,55 @@ try {
 	await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke merged", exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Completed (1)", exact: true }).click();
 	await page.screenshot({ path: join(evidence, "connected.png") });
+	if (hostTreeFocus) {
+		await page.getByRole("button", { name: "Remote hosts", exact: true }).click();
+		await page.getByLabel("Name", { exact: true }).fill("Second host");
+		await page.getByLabel("Address", { exact: true }).fill(`http://127.0.0.1:${secondServer.address().port}`);
+		await page.getByLabel("Pairing code or password", { exact: true }).fill("smoke-code");
+		await page.getByRole("button", { name: "Add host", exact: true }).click();
+		const nav = page.getByRole("complementary", { name: "Navigation", exact: true });
+		const first = nav.getByRole("region", { name: "ASB smoke", exact: true });
+		const second = nav.getByRole("region", { name: "Second host", exact: true });
+		await expect(first.getByRole("button", { name: "Smoke project", exact: true })).toBeVisible();
+		await expect(second.getByRole("button", { name: "Second project", exact: true })).toBeVisible();
+		await expect(first.getByRole("button", { name: "Second project", exact: true })).toHaveCount(0);
+		await expect(second.getByRole("button", { name: "Smoke project", exact: true })).toHaveCount(0);
+		showLibraryFixture = true;
+		await page.reload();
+		await expect(first.getByRole("button", { name: "Scratch artifact session", exact: true })).toBeVisible();
+		await expect(second.getByRole("button", { name: "Second general session", exact: true })).toBeVisible();
+		await first.getByRole("button", { name: "Smoke project", exact: true }).click();
+		await page.screenshot({ path: join(evidence, "host-tree-expanded.png") });
+		await first.getByRole("button", { name: "Toggle Smoke project on ASB smoke", exact: true }).click();
+		await first.getByRole("button", { name: "Toggle ASB smoke", exact: true }).click();
+		await expect(first.getByRole("button", { name: "Smoke project", exact: true })).toHaveCount(0);
+		await expect(first.getByRole("button", { name: "Scratch artifact session", exact: true })).toHaveCount(0);
+		await expect(second.getByRole("button", { name: "Second project", exact: true })).toBeVisible();
+		await expect(second.getByRole("button", { name: "Second general session", exact: true })).toBeVisible();
+		await expect(page).toHaveURL(/host\/smoke-asb\/project\/smoke-project/);
+		await page.screenshot({ path: join(evidence, "host-tree-collapsed.png") });
+		await first.getByRole("button", { name: "Toggle ASB smoke", exact: true }).click();
+		await expect(first.getByRole("button", { name: "Smoke agent", exact: true })).toHaveCount(0);
+		await nav.getByRole("button", { name: "Search", exact: true }).click();
+		const search = nav.getByRole("textbox", { name: "Search projects and sessions" });
+		await first.getByRole("button", { name: "Toggle ASB smoke", exact: true }).click();
+		await search.fill("Smoke agent");
+		await expect(first.getByRole("button", { name: "Smoke agent", exact: true })).toBeVisible();
+		await search.press("Escape");
+		await expect(first.getByRole("button", { name: "Smoke project", exact: true })).toHaveCount(0);
+		// The route still belongs to ASB smoke; creation must browse the second host.
+		await second.getByRole("button", { name: "Add project on Second host", exact: true }).click();
+		await expect(page.getByRole("dialog", { name: /Second host/ })).toBeVisible();
+		await page.getByRole("button", { name: /Open a local folder/ }).click();
+		await expect.poll(() => secondRequests.some(([method, path]) => method === "GET" && path === "/api/v1/fs/dirs")).toBe(true);
+		await page.getByRole("button", { name: "Close folder picker", exact: true }).click();
+		await page.getByRole("dialog", { name: "New project on Second host", exact: true }).press("Escape");
+		await second.getByRole("button", { name: "Second general session", exact: true }).click();
+		await expect(page).toHaveURL(/host\/smoke-second\/session\/smoke-standalone/);
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({ scope: "host navigation tree", ok: true, osSandbox: sandbox.enabled, evidence, dataDir: state, hostUrls: [server.address().port, secondServer.address().port].map((port) => `http://127.0.0.1:${port}`), errors }));
+		return;
+	}
 	const topbar = page.getByTestId("panel-topbar-controls");
 	await expect(topbar.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();
 	await expect.poll(() => notificationStreams.size).toBe(1);
@@ -1657,6 +1725,8 @@ try {
 	await app?.close();
 	for (const ws of wsServer.clients) ws.terminate();
 	wsServer.close();
+	secondServer?.closeAllConnections();
+	if (secondServer) await new Promise((resolve) => secondServer.close(resolve));
 	server.closeAllConnections();
 	sentinel.closeAllConnections();
 	await new Promise((r) => server.close(r));
