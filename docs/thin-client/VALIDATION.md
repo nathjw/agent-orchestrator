@@ -2336,3 +2336,28 @@ Repeat the relevant native checks after `thin:package` in an isolated worktree:
 AO_THIN_SMOKE_INSPECTION_ONLY=1 npm run thin:smoke
 AO_THIN_SMOKE_NAVIGATION_ONLY=1 npm run thin:smoke
 ```
+
+
+## Project work queues (2026-11-26)
+
+Shipped: storage `426661a768`, feature `a38b68ed42`, recovery/UI fixes `617f3e77a3`,
+native adoption `2cd2c8147a`, retry fences `098c78eff8`, current-CLI pin and production `b71d2f7bd7`.
+[WORK-QUEUE.md](WORK-QUEUE.md#final-rollout-and-validation-2026-11-26) contains exact
+commands/evidence, bundle/app hashes, protected-data verification and rollback.
+
+Complete affected ordinary suites, private queue/coordination services and focused
+security/API checks, race tests, private vet, pinned new-code lint, generated
+contract drift, frontend typecheck and 211 affected UI tests pass. Actual sandboxed
+Electron queue checks pass, and the root/lab archives match. Real local DeepSeek
+Max/bypass tests pass for OpenCode Chat lane scheduling/stop/resume/cancellation
+and DSH Terminal across running-daemon replacement, with retained native identity
+and zero prompt replay. Evaluation agents and daemon are stopped.
+
+The complete ordinary Go run was also attempted. `umask 0022` fixes this shell's
+credential-fixture permission failures; complete agent/integration packages then
+pass without weakening guards. Remaining agent registry, Cursor sidecar import,
+interactive shell and keychain failure groups reproduce on pre-queue `f57ab26452`
+in an independent checkout. Complete preserved upstream private-profile tests
+continue to expect excluded capabilities; focused private tests pass. Native
+macOS/Windows and hosted CI remain unavailable; Actions is still disabled. None
+of those wider checks is represented as passing.

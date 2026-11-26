@@ -237,3 +237,113 @@ pre-existing complete smoke's unrelated task-agent interface-switch stall is not
 claimed fixed. Native macOS/Windows runners and hosted private CI are unavailable;
 private repository Actions remains disabled. Final production verification is
 recorded separately below.
+
+
+## Final rollout and validation (2026-11-26)
+
+Implementation commits: `426661a768` (storage), `a38b68ed42` (scheduler/API/UI),
+`617f3e77a3` (startup/reconnect/recovery), `2cd2c8147a` (native adoption without
+replay), `098c78eff8` (explicit retries and uncertain-input fences), `b71d2f7bd7`
+(current CLI pin for preserved pre-upgrade orchestrators).
+
+A second real ASB evaluation used the complete `2cd2c8147a` bundle and DSH's local
+DeepSeek model in Terminal mode at Max effort/bypass permissions. The daemon
+restarted with its requested native turn in flight. The same lead and native
+identity were adopted, the exact original request completed, and there were zero
+unnecessary continuation inputs. Its no-PR response correctly did not advance a
+Ready-to-merge lane. Cancellation then confirmed shutdown. The check finished in
+63.667 seconds. All evaluation agents and the isolated daemon are now
+stopped; their private histories and evidence are retained outside production.
+
+Final production daemon: `b71d2f7bd74a83ca11bc53b3a15a744125f398f6`, PID `271559`.
+The later retry guard refuses uncertain deliveries before reopening any controller;
+shutdown retries keep the queue stopped, and explicit task retries use distinct
+receipts. A launch that failed before creating a lead requires cancellation and a
+new item; it does not reset an immutable coordination receipt.
+
+- Complete bundle SHA-256:
+  `739e7e24ee8515b13e37ebeb5c583b76d4e1c96876b739634c854084cc7c877b`.
+- Running executable SHA-256:
+  `4e7e717d9971de03ab97a54fefa8bbeaa749e7e904556c86ae9ae804f2570b44`.
+- Runtime signature remains
+  `d166f236179284359462b0dbc7666465d269b607136023f6cd0450df7f0ff383`;
+  ACP/Node/tmux resources are reused only after matching their build inputs.
+- Compatibility is now `ao-sqlite-3bec32b56c1dcc885663d989b33e00add8c33f87`.
+  Two additive migrations create the queue, continuation and pause tables. A
+  rollback must restore the pre-migration database/state with the previous
+  executable; replacing the binary alone does not roll back the schema.
+- Idle-checked consistent backup:
+  `/data/.config/harness/orchestrator/data/private-update-backups/work-queue-20261125T235049Z`.
+  Verification confirms all 101 sessions, eight projects, 53 artifact files,
+  three paired devices, exact settings/project configuration and native identities
+  are preserved. SQLite integrity is `ok`; the authenticated secondary listener
+  still refuses missing credentials. The default queue is stopped, with one lane
+  and no items; deployment starts no model work.
+- Final native queue fixture passes on the committed UI: navigation, lanes,
+  frozen prompt/settings, Start/Stop, reload, main-area bounds, real OS sandbox
+  and no renderer errors. Evidence:
+  `/var/tmp/ao-queue-lab-tmp/ao-thin-smoke-evidence-5JqX5D`.
+  Root and isolated app archives match SHA-256
+  `ce5d25d9d9145b9ec807e76685180b918f108c43fb0284e18af346259595c58e`.
+  Thin archive audit passes (649 entries, unchanged 88,133-byte Electron main;
+  no local daemon, excluded SDK/runtime or Cloud execution restored).
+- Frontend typecheck and 211 affected tests pass. Complete affected ordinary
+  SQLite/domain/session-manager/coordination/review/HTTP/CLI/daemon suites pass;
+  queue/coordination race suites, private-profile services and focused security/API
+  checks, private vet and pinned new-code lint pass. The final queue race pass
+  also covers the explicit retry guards.
+
+### Complete-suite gaps, reproduced on the pre-queue revision
+
+The complete ordinary `go test ./...` run was attempted. This shell's inherited
+`umask 0002` creates group-writable `testing.T.TempDir` directories; the credential
+filesystem guards correctly reject those. With CI's `umask 0022`, the complete
+agent and integration packages pass without changing any guard or test.
+
+Four other failure groups reproduce on unchanged pre-queue `f57ab26452` in an
+independent worktree: OpenCode 2's invalid native-session fixture in agent registry;
+Cursor WAL/sidecar import expectations; interactive Bash cue readiness (and missing
+zsh in the broader run); and account-scoped keychain fallback expectations. Logs
+are retained in `/tmp/ao-queue-go-all.log`, `/tmp/ao-queue-ci-umask.log` and
+`/tmp/ao-queue-baseline-failures.log`. These untouched failures are not labelled
+passing or silently skipped. The broader private-profile exclusions described
+above also remain. No unrelated account/security, Cursor or shell behavior was
+changed to make this feature appear green.
+
+## Using the queue
+
+Open **Project → Work queue**. Add lanes and work items, review the saved lead,
+task-agent profile and optional reviewer settings, then choose **Start queue**.
+Use an item's menu to edit/reorder/move/delete pending work, or cancel admitted
+work. **Stop queue** prevents admission immediately and stops its owned work;
+**Start queue** resumes it. Completed/cancelled history stays collapsed below its
+lane. The user-selected completion milestone is Ready to merge after automatic
+review; an ordinary no-PR response alone does not complete a queue item.
+
+Close and reopen the rebuilt desktop with `./run-thin-client.sh` to load the UI.
+To build/deploy another revision, use the root scripts documented in DAEMON.md;
+Docker remains the portable default. Deployment to this already paired host can
+use `./deploy-asb-daemon.sh agent-sandbox --bundle /path/to/bundle.tar.gz --no-tunnel`
+to retain its existing SSH forward. This rollout's temporary extra tunnel was
+closed; the production daemon keeps running.
+
+
+### Preserved orchestrators and CLI upgrades
+
+A final production-only compatibility probe found that `default-63`'s preserved
+provider processes still resolved their older pinned `ao` executable, which lacked
+`work-queue`. No model prompt was sent to discover this. `b71d2f7bd7` supplies the
+current daemon executable explicitly in each new startup command, safely quoting
+its path, so an existing orchestrator does not have to restart or repair PATH.
+Already saved startup receipts retain their original bytes across replacement;
+new dispatches get the new executable. Tests exercise real POSIX argument parsing
+with spaces, quotes and literal `$`, plus immutable dispatch replay across upgrades.
+The current CLI was also successfully checked inside the preserved orchestrator's
+actual old environment without sending model input.
+
+The follow-up deployment is idle-checked and verified at PID `271559`; its fresh
+same-schema backup is
+`/data/.config/harness/orchestrator/data/private-update-backups/work-queue-cli-pin-20261126T000351Z`.
+`work-queue-cli-pin-deploy-verification.json` confirms the running binary and all
+protected state. Keep the original pre-migration backup above for rollback to a
+pre-queue daemon. The desktop artifact is unchanged by this daemon-only pin.

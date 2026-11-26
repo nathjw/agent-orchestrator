@@ -28,7 +28,14 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   found asynchronous orchestrator publication ahead of input readiness. Both
   have explicit regression tests and follow-up fixes. Restart checkpoints retain
   desired Running/Stopped intent and adopt known live controllers without treating
-  unknown probes as proof of death. Final fix/rollout references follow below.
+  unknown probes as proof of death. Follow-ups: `617f3e77a3` fixes startup/reconnect and checkpoints restart intent;
+  `2cd2c8147a` adopts live native work without replay; `098c78eff8` keeps retries
+  explicit and fences uncertain input. `b71d2f7bd7` pins startup to the current executable for preserved older
+  orchestrators without changing saved receipt bytes or resetting sessions.
+  Production runs `b71d2f7bd7`; native
+  Electron, real OpenCode and DSH/restart evaluations pass. The default queue is
+  stopped and existing data/pairings are preserved. Exact evidence and reproduced
+  pre-existing test gaps are in WORK-QUEUE.md.
 
 ## Scoped agent stop controls
 

@@ -1019,3 +1019,42 @@ Electron-to-ASB browser control check pass.
   `inspection-eval-20261126/live`. No production prompt or example mutation was
   needed. Existing provider processes load new observation code on their next
   ordinary reopen; the updater does not admit work to force capture.
+
+
+## Project work queue rollout (2026-11-26)
+
+Production is updated to `b71d2f7bd74a83ca11bc53b3a15a744125f398f6` (`ao_local`),
+PID `271559`. The bundle is
+`~/.ao/fork-builds/artifacts/b71d2f7bd74a83ca11bc53b3a15a744125f398f6-local-linux-x64.tar.gz`;
+SHA-256 `739e7e24ee8515b13e37ebeb5c583b76d4e1c96876b739634c854084cc7c877b`.
+Executable hash `4e7e717d9971de03ab97a54fefa8bbeaa749e7e904556c86ae9ae804f2570b44`.
+
+This adds queue migrations `20261125221305777` and `20261125224635123` and advances
+compatibility to `ao-sqlite-3bec32b56c1dcc885663d989b33e00add8c33f87`. ACP runtime
+signature remains `d166f236179284359462b0dbc7666465d269b607136023f6cd0450df7f0ff383`;
+its inputs match the verified `1ac3517eae` baseline. The new bundle is complete,
+including ACP/Node, tmux and existing remote browser resources.
+
+Rollback requires the corresponding old database/state and executable. The
+idle-checked consistent pre-migration backup is
+`/data/.config/harness/orchestrator/data/private-update-backups/work-queue-20261125T235049Z`.
+Its manifest and `work-queue-deploy-verification.json` confirm SQLite integrity,
+all 101 sessions, eight projects, 53 artifact files, three pairings, exact settings
+and native identities. The default queue is stopped/empty; no inference starts
+as a deployment side effect. The temporary deployment tunnel is closed and the
+existing host forward remains available.
+
+Detailed implementation, native desktop evidence, real local-model OpenCode and
+DSH/restart evaluations, unchanged security boundaries and exact test gaps:
+[WORK-QUEUE.md](WORK-QUEUE.md).
+
+
+Upgrade compatibility follow-up `b71d2f7bd7` pins new startup commands to the
+current daemon's CLI path. Preserved provider processes may retain an old `ao`
+on PATH; the queue does not require resetting those sessions. Original saved
+startup receipts keep their exact message/identity across replacement. This fix
+adds no migration. The final same-schema pre-update backup is
+`/data/.config/harness/orchestrator/data/private-update-backups/work-queue-cli-pin-20261126T000351Z`;
+`work-queue-cli-pin-deploy-verification.json` confirms PID `271559`, source/hash,
+all baseline state and the authenticated listener. Original pre-migration backup
+requirements above still apply to a rollback before the queue feature.

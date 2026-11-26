@@ -1,15 +1,23 @@
-# Active goal: project work queue
+# Completed work: project work queue
 
 Owner goal 2026-11-26. Plan: [WORK-QUEUE.md](WORK-QUEUE.md).
 
 - [x] Durable lane/item storage, frozen settings records and transactional state changes.
 - [x] Resolve/default live role settings and apply the frozen snapshots at launch.
 - [x] Event-driven scheduler, serialized orchestrator handoff and idempotent leads.
-- [ ] Stop/resume/cancel, completion evidence and restart/failure recovery.
+- [x] Stop/resume/cancel, completion evidence and restart/failure recovery.
 - [x] Project queue screen and familiar per-item agent settings controls.
 - [x] APIs/CLI/guidance, migrations and generated contracts.
-- [ ] Tests, isolated native/ASB evaluation, documentation and commits/pushes.
-- [ ] Build/audit and safe deployment with protected-data verification.
+- [x] Tests, isolated native/ASB evaluation, documentation and commits/pushes.
+- [x] Build/audit and safe deployment with protected-data verification.
+
+Shipped and pushed through `b71d2f7bd7`. The root desktop is rebuilt/audited and
+matches the isolated native-tested package. Production ASB runs the final private
+bundle after an idle check and consistent backup; all protected data, settings,
+identity and pairings are verified. OpenCode Chat and DSH Terminal/restart flows
+pass with local DeepSeek Max/bypass settings. All evaluation agents and the
+isolated daemon are stopped. WORK-QUEUE.md records merge seams, exact hashes,
+backup/rollback requirements, tests and reproduced baseline suite gaps.
 
 ---
 
