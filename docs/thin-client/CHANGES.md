@@ -2034,6 +2034,21 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   artifacts. Native macOS/Windows and remote CI remain unverified; all repository
   workflows are manually disabled and were left unchanged.
 
+## Copy session name and ID (2026-11-27)
+
+- `1c6e3302cc` adds **Copy session name and ID** to the shared session menu
+  when built as the thin client. It copies the displayed name, a newline and
+  the full session ID through the existing write-only clipboard bridge, with
+  the existing success/failure toast. Chat and Terminal use the same entry.
+- Preserve the thin-client guard when merging upstream session-menu changes.
+  No daemon request, preload capability or clipboard-read permission is added.
+- Verification after rebase: all 189 thin tests, 44 shared menu/fork tests,
+  frontend/E2E typechecks, Linux packaging and capability audit pass using
+  Node 24.22.3. Native clipboard and remote CI results are recorded in the
+  session report.
+- Rebases preserve the sidebar-collapse and input-sizing ledger entries.
+  The copy action applies unchanged, with no implementation conflict.
+
 ## Nested session artifacts and saved sidebar collapse (2026-11-27)
 
 - `16e1a42044` indents standalone Artifacts and general sessions beneath Sessions.
