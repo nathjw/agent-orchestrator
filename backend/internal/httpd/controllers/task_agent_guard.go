@@ -42,6 +42,12 @@ func (c *SessionsController) TaskAgentMutationGuard(next http.Handler) http.Hand
 			next.ServeHTTP(w, r)
 			return
 		}
+		// Input fences must not prevent stopping or archiving an agent. The
+		// existing lifecycle handlers retain their ownership/worktree checks.
+		if r.Method == http.MethodPost && len(parts) == 5 && (parts[4] == "kill" || parts[4] == "exit-agent") {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if len(parts) > 4 {
 			switch parts[4] {
 			case "activity", "usage":
