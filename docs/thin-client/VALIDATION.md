@@ -1,5 +1,19 @@
 # Thin desktop validation
 
+## All GitHub Actions paused (2026-11-26)
+
+Owner-requested GitHub settings update and documentation-only main publication.
+Read-back verification reports repository Actions `enabled: false` and all 23
+registered workflows `disabled_manually`, including both private build workflows.
+No active or queued workflow runs were found.
+
+The source branch starts at verified main `2c6caa2dd6`; workflow definitions and
+the entire frontend remain byte-identical to that base. The local incident
+recovery revert is preserved on its separate branch. Whitespace checks pass;
+product tests are not rerun for this settings/documentation change. Remote main
+must still match the verified base immediately before the explicitly targeted,
+non-force push; final remote state is recorded in the session report.
+
 ## Private test-build workflow (2026-11-26)
 
 Implementation `70189aab9c`; Node 24.22.3, Linux x64.

@@ -4,6 +4,19 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## All GitHub Actions paused (2026-11-26)
+
+- The owner requested disabling all automation and recording the pause on
+  private `main`. GitHub now reports repository Actions `enabled: false` and
+  all 23 registered workflows `disabled_manually`. This includes the private
+  build workflows introduced by `70189aab9c` and `4ffa7a67d9`.
+- The enabled state is a GitHub setting. Workflow definitions, their triggers,
+  navigation changes and the private build boundaries are preserved. The Git
+  update documents the pause; future activation needs an explicit owner request.
+- The documentation branch starts at verified main `2c6caa2dd6`. The prepared
+  incident recovery commit remains local. Exact server-state and source checks
+  are recorded in VALIDATION.md.
+
 ## Private desktop and daemon test builds
 
 - `70189aab9c` adds the manual **Private test builds** workflow. Both components
