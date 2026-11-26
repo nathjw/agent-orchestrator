@@ -2078,6 +2078,9 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   are recorded above. No live-host validation is claimed.
 - Merging `1eba8a0b99` retained both appended ledger sections; the host menu
   and the content-sized chat input implementation merged without code conflicts.
+- With no saved hosts, Appearance retains **Back to host setup**, returning to
+  the automatic pairing form. The native shell navigation test covers this both
+  on a fresh profile and after forgetting the final host.
 
 ## Content-sized chat inputs (2026-11-27)
 

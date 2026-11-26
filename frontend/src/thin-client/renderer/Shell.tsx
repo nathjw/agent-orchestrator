@@ -363,7 +363,7 @@ export function ThinShell() {
 					)}
 					{visiblePanel && (
 						<div className="absolute inset-0 z-20 overflow-y-auto bg-background">
-							{hosts.length > 0 && (
+							{(hosts.length > 0 || visiblePanel !== "hosts") && (
 								<Button
 									className="m-3"
 									size="sm"
@@ -375,7 +375,7 @@ export function ThinShell() {
 										})
 									}
 								>
-									Back to sessions
+									{hosts.length > 0 ? "Back to sessions" : "Back to host setup"}
 								</Button>
 							)}
 							{visiblePanel === "hosts" ? (

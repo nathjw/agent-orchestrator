@@ -650,6 +650,14 @@ try {
 		await page.getByRole("menuitem", { name, exact: true }).click();
 		await expect(page.getByRole("menu")).toHaveCount(0);
 	};
+	const checkEmptyHostSetupNavigation = async () => {
+		await page.getByRole("button", { name: "Appearance", exact: true }).click();
+		await expect(page.getByRole("heading", { name: "Appearance", exact: true })).toBeVisible();
+		await page.screenshot({ path: join(evidence, "empty-host-appearance.png") });
+		await page.getByRole("button", { name: "Back to host setup", exact: true }).click();
+		await expect(page.getByRole("heading", { name: "Remote hosts", exact: true })).toBeVisible();
+		await expect(page.getByRole("textbox", { name: "Name", exact: true })).toBeVisible();
+	};
 	const sandbox = await app.evaluate(({ BrowserWindow }) => {
 		const contents = BrowserWindow.getAllWindows()[0].webContents;
 		// The fixture can be covered while the owner uses their desktop. Keep
@@ -700,6 +708,7 @@ try {
 		})),
 		{ node: "undefined", daemon: "undefined", cloud: "undefined", telemetry: "undefined" },
 	);
+	await checkEmptyHostSetupNavigation();
 	await page.getByLabel("Name", { exact: true }).fill("ASB smoke");
 	await page.getByLabel("Address", { exact: true }).fill(`http://127.0.0.1:${server.address().port}`);
 	await page.getByLabel("Pairing code or password", { exact: true }).fill("smoke-code");
@@ -868,8 +877,16 @@ try {
 			await openHostPanel("Project defaults", "Second host");
 			await expect(page.getByText("Defaults for new projects created from this desktop on Second host.", { exact: true })).toBeVisible();
 			await expect(second.getByRole("button", { name: "Toggle Second host", exact: true })).toHaveAttribute("aria-expanded", "false");
+			await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+			await openHostPanel("Remote hosts");
+			for (const remaining of [1, 0]) {
+				page.once("dialog", (dialog) => dialog.accept());
+				await page.getByRole("button", { name: "Forget", exact: true }).first().click();
+				await expect(page.getByRole("button", { name: "Forget", exact: true })).toHaveCount(remaining);
+			}
+			await checkEmptyHostSetupNavigation();
 			assert.deepEqual(errors, []);
-			console.log(JSON.stringify({ scope: "host settings menu", ok: true, osSandbox: sandbox.enabled, evidence, dataDir: state, errors }));
+			console.log(JSON.stringify({ scope: "host settings menu", ok: true, emptyHostSetupNavigation: true, forgotFinalHost: true, osSandbox: sandbox.enabled, evidence, dataDir: state, errors }));
 			return;
 		}
 		const sessions = first.getByRole("region", { name: "Sessions on ASB smoke", exact: true });
