@@ -110,6 +110,10 @@ without Docker/Git. Actual container execution is a separate verification step.
 
 ## Optional clean-runner builds
 
+The combined **Private test builds** workflow builds this bundle alongside the
+remote-only desktop. See [TEST-BUILDS.md](TEST-BUILDS.md) for branch selection,
+artifact downloads and building just one component.
+
 `.github/workflows/private-asb-bundle.yml` is a manual-only job. With Actions
 enabled for this private fork, select **Actions → Private ASB bundle → Run
 workflow**, or run:

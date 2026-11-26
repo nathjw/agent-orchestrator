@@ -3,6 +3,7 @@ name: Private ASB bundle
 # Explicit builds only: no release publishing, deployment, or production secrets.
 on:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
