@@ -159,5 +159,60 @@ its live model check used explicit bypass on that throwaway fixture only. This
 does not count as an ASB sandbox pass; actual sandbox coverage is the local
 Codex 0.172 check above. No production ASB project or daemon was modified.
 
-Full suite/rollout results and implementing commit references are recorded below
-after verification; do not infer a full CI pass from the focused checks above.
+## Suite results and local rollout
+
+Implementation: `9068a26744`, standalone metadata fence `e44276751d`, after plan
+`261b4ee42f`. The E2E status/ownership expectations are in `917e036f5e` and
+`42d7269199`; the pre-existing OpenCode restore fixture is repaired in
+`a91a77f06f`. No default branch or existing PR workflow was bypassed.
+
+The complete affected CLI, daemon, session-manager, review, coordination/queue,
+agent/Chat adapter and skill suites pass with race detection. Use the CI settings
+for broad runs, including `umask 0022` and
+`GOFLAGS='-gcflags=modernc.org/...=-race=false'` (our code remains race checked).
+The Linux native CLI E2E suite passes, including ordinary IPC commands and the
+new unreachable-endpoint/run-file preservation behavior. Private transport,
+private daemon security and dsh artifact/mailbox-grant checks pass. Go build/vet,
+178 thin tests and frontend typecheck pass. Windows transport tests cross-compile;
+no native Windows/macOS execution pass is claimed.
+
+Broad validation gaps are explicit:
+
+- The full pinned lint run reports 16 existing findings, reproduced on the
+  untouched base `1364836ae4`. The committed change has zero new findings.
+- The full Go race run reaches unrelated Cue interactive-shell failures on this
+  host: bash prompt/history timing and an absent `zsh` executable. Baseline
+  interactive-history tests reproduce the failure. This is not a clean full-tree
+  pass. The invalid OpenCode fixture found by that run is repaired and its full
+  package passes on rerun.
+- A blanket `ao_local` run of preserved upstream tests expects features that the
+  private profile deliberately excludes (browser CLI, Cloud/telemetry and Unreal,
+  as well as different prompt/interface policies). Do not label that run passed;
+  the focused private-boundary tests and affected compatible suites pass.
+- Docker fresh-install validation cannot access this host's Docker socket.
+  Native macOS/Windows and complete cross-platform package jobs require CI.
+  The desktop artifact itself is unchanged.
+
+The separately managed local `ao-host.service` runs source
+`e44276751d93625bd6525e91a61a7d9ab44ece0a`, PID `1130948`, from
+`~/.ao/local-host/releases/20261126125603-e44276751d93`. Executable SHA-256:
+`48d4fd7529a668836a430ddbf0257ff59ba1c09262e02b1bc712fc1c16f5e6dd`.
+Existing private ACP/Node/tmux resources are reused. The thin desktop needs no
+rebuild for this daemon/CLI change.
+
+The online SQLite/settings/pairing/transcript backup is
+`~/.ao/local-host/data/private-update-backups/agent-cli-transport-20261126T124816Z`;
+integrity/quick-check are `ok`. All eight session/native identities, harness/model/
+approval settings, retained messages and review results survive. All 161 artifact
+hashes match. Five previously idle controllers were stopped through the normal
+process-only API and resumed without a new prompt; already exited agents remain
+exited. Independent reviewer processes were stopped without archiving their
+retained reviews. The refreshed Codex orchestrator and Claude standalone provider
+both pass ordinary status/session/preset CLI calls using their own native launch
+credentials, which were kept private. No model prompt was sent during rollout.
+
+Authenticated access remains strictly loopback-only on port 3011: identity is
+200, unauthenticated projects 401, authenticated projects 200. ASB production
+remains ready at PID `375227`. The isolated four-harness evaluation daemon and
+all its agents are stopped; 11 setup/evaluation session histories remain in
+`~/.ao/cli-transport-eval/evaluation-results.json` on ASB, outside production data.
