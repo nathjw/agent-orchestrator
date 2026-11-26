@@ -10,16 +10,21 @@ only one. The workflow uses read-only repository permissions and needs no signin
 Cloud or ASB credentials. It creates downloadable test artifacts, with no release
 publication, automatic update or deployment.
 
-## Repository automation pause (2026-11-26)
+## Enabled workflows (2026-11-26)
 
-At the owner's request, repository-wide GitHub Actions is disabled and all 23
-registered workflows are individually `disabled_manually`, including **Private
-test builds** and **Private ASB bundle**. All workflow definitions remain in
-`.github/workflows` for future use.
+At the owner's request, repository-wide GitHub Actions is enabled and only
+**Private test builds** and **Private ASB bundle** are active. The other 21
+registered workflows remain individually `disabled_manually`. All workflow
+definitions remain in `.github/workflows` for future use.
+
+The repository's action dependency policy is `allowed_actions: all`, explicitly
+approved by the owner so the enabled builds can load GitHub's checkout, setup
+and artifact actions. The private workflow definitions still pin every action
+to its exact commit SHA.
 
 GitHub stores these enabled/disabled settings outside Git. Pushing a commit does
-not enable them. The build instructions below apply after the owner explicitly
-requests re-enabling the desired automation.
+not enable them. This branch records the selected enablement; opening its ready
+PR to `main` triggers the combined test build because this guide is a watched path.
 
 ## Start a build
 

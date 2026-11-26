@@ -4,6 +4,25 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Private build workflows selectively enabled (2026-11-26)
+
+- The owner requested enabling only **Private test builds** and **Private ASB
+  bundle**, with a feature-branch push and PR. GitHub reports these two workflows
+  active and repository Actions enabled; the other 21 workflows stay disabled.
+- The existing workflow definitions from `70189aab9c` and `4ffa7a67d9` are retained.
+  This documentation branch starts at main's shutdown record `7b51914547`; its
+  watched build-guide change starts the combined ready-PR build after publication.
+- Workflow enabled state lives in GitHub settings. Source, host navigation and
+  the thin-client/private-daemon boundaries remain intact. The earlier all-off
+  entry below is the historical pause superseded by this selected activation.
+- The initial PR run stopped before jobs because the dependency policy was
+  `local_only`. The owner explicitly approved `allowed_actions: all`; both
+  private workflows remain active and the other 21 remain disabled. Their
+  existing action SHA pins are preserved.
+- Main `716e879591` is merged into the branch, preserving both the queue
+  follow-through entries and these activation notes. The PR's own changes
+  remain documentation-only against that current main.
+
 ## Queue workflow follow-through
 
 - `bd45d7be00` supplies explicit queue publishing/review context to the saved lead

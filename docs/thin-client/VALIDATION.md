@@ -1,5 +1,24 @@
 # Thin desktop validation
 
+## Private build workflows selectively enabled (2026-11-26)
+
+Owner-requested activation is limited to **Private test builds** and **Private ASB
+bundle**. GitHub read-back verifies these two are active, repository Actions is
+enabled, and all other 21 registered workflows remain `disabled_manually`.
+
+The documentation branch started at main `7b51914547` and now includes main
+`716e879591`. Workflow YAML and the entire frontend match that current main.
+Both private workflow
+definitions pass actionlint; whitespace checks pass. Product tests are not rerun
+for this settings/documentation change. The ready PR triggers the existing
+combined native-desktop and complete-daemon checks; hosted outcomes are recorded
+on the PR and in the session report without assuming a successful build.
+
+The first PR run (`45797597731`) ended with `startup_failure` and zero jobs while
+the repository allowed only local action dependencies. After explicit owner
+approval, read-back verifies `allowed_actions: all`; the two private workflows
+are still the only active workflows. A follow-up PR push retriggers the build.
+
 ## All GitHub Actions paused (2026-11-26)
 
 Owner-requested GitHub settings update and documentation-only main publication.
