@@ -43,7 +43,7 @@ import {
 import type { RemoteHost } from "../../renderer/hooks/useRemoteHosts";
 import { useResizable } from "../../renderer/hooks/useResizable";
 import { isLinuxPlatform, isMacPlatform } from "../../renderer/lib/platform";
-import { getSessionRowIndicator } from "../../renderer/lib/session-presentation";
+import { getSessionRowIndicator, getSessionStatusDotView, getSessionStatusView } from "../../renderer/lib/session-presentation";
 import { cn } from "../../renderer/lib/utils";
 import { sessionReadKey, useSessionReadStore } from "../../renderer/stores/session-read-store";
 import { useAgentStopStore } from "../../renderer/stores/agent-stop-store";
@@ -445,6 +445,7 @@ function RemoteSessionRow({
 }) {
 	const markRead = useSessionReadStore((state) => state.markRead);
 	const indicator = getSessionRowIndicator(session);
+	const dot = getSessionStatusDotView(session);
 	const orchestrator = session.kind === "orchestrator";
 	useEffect(() => {
 		const updated = Date.parse(session.updatedAt);
@@ -467,7 +468,12 @@ function RemoteSessionRow({
 					<span className="relative z-[1] inline-flex w-5 shrink-0 items-center justify-center" data-orchestrator-icon>
 						<AOMascot className="size-4" />
 					</span>
-				) : <SessionStatusDot session={session} indicator={indicator} />}
+				) : (
+					<span aria-hidden="true" title={session.displayStatus ?? getSessionStatusView(session.status).label}
+						className="relative z-[1] inline-flex w-5 shrink-0 items-center justify-center">
+						<span data-session-status={session.status} className={cn("size-2 rounded-full", dot.className, dot.breathe && "animate-status-pulse")} />
+					</span>
+				)}
 				<span
 					className={cn(
 						"relative z-[1] min-w-0 flex-1 truncate",

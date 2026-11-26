@@ -27,20 +27,24 @@ it("shows honest pending context usage until provider measurements arrive during
 	expect(screen.queryByText("Context usage pending")).not.toBeInTheDocument();
 	expect(screen.getByRole("progressbar", { name: "Context window used" })).toHaveAttribute("aria-valuenow", "25");
 });
-it("orders orchestrators, pinned tasks and active state groups ahead of completed work", () => {
+it("orders tasks by Board status then latest activity, without pin overrides", () => {
 	const session = (id: string, extra: Partial<WorkspaceSession> = {}): WorkspaceSession => ({ id, workspaceId: "p", workspaceName: "P", title: id, provider: "opencode-v2", status: "working", kanbanColumn: "building", updatedAt: "2026-11-22T00:00:00Z", prs: [], ...extra });
 	const groups = projectSessionGroups([
 		session("ready-to-merge", { status: "mergeable", kanbanColumn: "ready" }),
 		session("done", { status: "merged", kanbanColumn: "ready" }),
-		session("work"), session("pin-done", { isPinned: true, status: "merged", kanbanColumn: "ready" }),
+		session("work", { updatedAt: "2026-11-25T00:00:00Z", activity: { state: "idle", lastActivityAt: "2026-11-20T00:00:00Z" } }),
+		session("pin-done", { isPinned: true, status: "merged", kanbanColumn: "ready" }),
 		session("attention", { status: "needs_input" }), session("orchestrator", { kind: "orchestrator" }),
+		session("recent-work", { activity: { state: "active", lastActivityAt: "2026-11-23T01:00:00+01:00" } }),
+		session("invalid-activity", { activity: { state: "idle", lastActivityAt: "invalid" } }),
+		session("validating", { kanbanColumn: "validating" }),
+		session("review", { kanbanColumn: "needs_review", isPinned: true, pinnedAt: "2026-11-26T00:00:00Z" }),
 		session("archived", { isTerminated: true }),
 		session("ready-but-working", { kanbanColumn: "ready", activity: { state: "active", lastActivityAt: "2026-11-22T00:00:00Z" } }),
 	]);
 	expect(groups.orchestrators.map((s) => s.id)).toEqual(["orchestrator"]);
-	expect(groups.pinned.map((s) => s.id)).toEqual(["pin-done"]);
-	expect(groups.active.map((s) => s.id)).toEqual(["ready-to-merge", "attention", "ready-but-working", "work"]);
-	expect(groups.completed.map((s) => s.id)).toEqual(["done"]);
+	expect(groups.active.map((s) => s.id)).toEqual(["recent-work", "attention", "invalid-activity", "work", "validating", "review", "ready-but-working", "ready-to-merge"]);
+	expect(groups.completed.map((s) => s.id)).toEqual(["done", "pin-done"]);
 });
 
 it("uses merged SCM facts for exited tasks while keeping ready or working tasks active", () => {
@@ -49,7 +53,9 @@ it("uses merged SCM facts for exited tasks while keeping ready or working tasks 
 		session("merged-exited", { scmStatus: "merged", activity: { state: "exited", lastActivityAt: "2026-11-22T00:00:00Z" } }),
 		session("ready-exited", { scmStatus: "mergeable" }),
 		session("merged-working", { status: "working", scmStatus: "merged", activity: { state: "active", lastActivityAt: "2026-11-22T00:00:00Z" } }),
+		session("merged-waiting", { scmStatus: "merged", activity: { state: "waiting_input", lastActivityAt: "2026-11-22T00:00:00Z" } }),
+		session("merged-blocked", { scmStatus: "merged", activity: { state: "blocked", lastActivityAt: "2026-11-22T00:00:00Z" } }),
 	]);
 	expect(groups.completed.map((s) => s.id)).toEqual(["merged-exited"]);
-	expect(groups.active.map((s) => s.id)).toEqual(expect.arrayContaining(["ready-exited", "merged-working"]));
+	expect(groups.active.map((s) => s.id)).toEqual(expect.arrayContaining(["ready-exited", "merged-working", "merged-waiting", "merged-blocked"]));
 });

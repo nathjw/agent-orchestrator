@@ -1,20 +1,28 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ChevronRight } from "../../renderer/components/app-icons";
 import { SidebarMenuSubItem } from "../../renderer/components/ui/sidebar";
-import { attentionZone, attentionZoneOrder } from "../../renderer/lib/session-presentation";
-import type { WorkspaceSession } from "../../renderer/types/workspace";
+import { boardKanbanColumnOrder } from "../../renderer/lib/session-presentation";
+import { toKanbanColumn, type WorkspaceSession } from "../../renderer/types/workspace";
 
 export function projectSessionGroups(sessions: WorkspaceSession[]) {
 	const live = sessions.filter((session) => !session.isTerminated);
-	const recent = (a: WorkspaceSession, b: WorkspaceSession) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id);
+	const lastActiveAt = (session: WorkspaceSession) => {
+		const activityAt = Date.parse(session.activity?.lastActivityAt ?? "");
+		return Number.isFinite(activityAt) ? activityAt : Date.parse(session.updatedAt) || 0;
+	};
+	const recent = (a: WorkspaceSession, b: WorkspaceSession) => lastActiveAt(b) - lastActiveAt(a) || a.id.localeCompare(b.id);
+	const statusOrder = (session: WorkspaceSession) => {
+		const column = toKanbanColumn(session.kanbanColumn, session.scmStatus ?? session.status);
+		const index = boardKanbanColumnOrder.indexOf(column);
+		return index < 0 ? boardKanbanColumnOrder.length : index;
+	};
 	const completed = (session: WorkspaceSession) => (session.status === "merged" || session.scmStatus === "merged")
 		&& !["active", "waiting_input", "blocked"].includes(session.activity?.state ?? "");
 	const tasks = live.filter((session) => session.kind !== "orchestrator");
 	return {
 		orchestrators: live.filter((session) => session.kind === "orchestrator").sort(recent),
-		pinned: tasks.filter((session) => session.isPinned).sort((a, b) => (b.pinnedAt ?? "").localeCompare(a.pinnedAt ?? "") || recent(a, b)),
-		active: tasks.filter((session) => !session.isPinned && !completed(session)).sort((a, b) => attentionZoneOrder.indexOf(attentionZone(a.status)) - attentionZoneOrder.indexOf(attentionZone(b.status)) || recent(a, b)),
-		completed: tasks.filter((session) => !session.isPinned && completed(session)).sort(recent),
+		active: tasks.filter((session) => !completed(session)).sort((a, b) => statusOrder(a) - statusOrder(b) || recent(a, b)),
+		completed: tasks.filter(completed).sort(recent),
 	};
 }
 export function ProjectSessions({ sessions, selectedId, searching, renderSession, artifactsItem, queueItem }: {
@@ -27,10 +35,10 @@ export function ProjectSessions({ sessions, selectedId, searching, renderSession
 	useEffect(() => { if (selectedCompleted) setExpanded(true); }, [selectedCompleted, selectedId]);
 	const visible = expanded || (searching && groups.completed.length > 0);
 	return <>
+		{queueItem}
 		{artifactsItem}
 		{groups.orchestrators.map(renderSession)}
- {queueItem}
- {[...groups.pinned, ...groups.active].map(renderSession)}
+		{groups.active.map(renderSession)}
 		{groups.completed.length > 0 && <SidebarMenuSubItem>
 			<button type="button" aria-expanded={visible} onClick={() => setExpanded(!expanded)}
 				className="flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-sidebar-accent">

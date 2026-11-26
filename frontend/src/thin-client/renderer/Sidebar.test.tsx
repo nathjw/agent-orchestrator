@@ -127,19 +127,21 @@ it("offers only the retained settings and excludes unscoped local projects", () 
 		expect(screen.queryByRole("button", { name: label })).toBeNull();
 });
 
-it("puts artifacts, the orchestrator and pinned tasks first and reveals completed tasks on demand or search", () => {
+it("puts work queue, artifacts and the orchestrator before status-ordered tasks and collapses completed work", () => {
 	const task = (id: string, extra: Partial<WorkspaceSession> = {}): WorkspaceSession => ({ id, title: id, workspaceId: "p", workspaceName: "P", provider: "codex", status: "working", kanbanColumn: "building", updatedAt: "2026-11-22T00:00:00Z", prs: [], ...extra });
 	setup({ workspaces: [{ id: "p", name: "P", hostId: "b", path: "/p", sessions: [task("Completed task", { status: "exited", scmStatus: "merged", kanbanColumn: "ready" }), task("Ready to merge", { status: "mergeable", kanbanColumn: "ready" }), task("Active task"), task("Pinned task", { isPinned: true }), task("Orchestrator", { kind: "orchestrator", activity: { state: "active", lastActivityAt: "2026-11-24T00:00:00Z" } })] }] });
 	expect(screen.queryByRole("button", { name: "Completed task" })).not.toBeInTheDocument();
 	expect(screen.getByRole("button", { name: "Ready to merge" })).toBeVisible();
 	const rows = screen.getAllByRole("button").map((button) => button.textContent);
 	const artifacts = screen.getByRole("button", { name: "Artifacts in P on Host B" });
-	expect(Array.from(artifacts.closest("ul")!.querySelectorAll("button")).slice(0, 2).map(row => row.textContent)).toEqual(["Artifacts", "Orchestrator"]);
+	expect(Array.from(artifacts.closest("ul")!.querySelectorAll("button")).map(row => row.textContent)).toEqual([
+		"Work queue", "Artifacts", "Orchestrator", "Active task", "Pinned task", "Ready to merge", "Completed (1)",
+	]);
 	const orchestrator = within(artifacts.closest("ul")!).getByRole("button", { name: "Orchestrator" });
 	expect(orchestrator.querySelector("[data-orchestrator-icon] img")).toBeInTheDocument();
 	expect(orchestrator.querySelector("[data-session-spinner]")).toBeInTheDocument();
 	expect(rows.indexOf("Orchestrator")).toBeLessThan(rows.indexOf("Pinned task"));
-	expect(rows.indexOf("Pinned task")).toBeLessThan(rows.indexOf("Active task"));
+	expect(rows.indexOf("Active task")).toBeLessThan(rows.indexOf("Pinned task"));
 	fireEvent.click(screen.getByRole("button", { name: "Completed (1)" }));
 	expect(screen.getByRole("button", { name: "Completed task" })).toBeVisible();
 	fireEvent.click(screen.getByRole("button", { name: "Completed (1)" }));
@@ -148,6 +150,29 @@ it("puts artifacts, the orchestrator and pinned tasks first and reveals complete
 	expect(screen.getByRole("button", { name: "Completed task" })).toBeVisible();
 });
 
+it.each([
+	["Building", { kanbanColumn: "building", activity: { state: "active", lastActivityAt: "" } }, "bg-status-working"],
+	["Validating", { kanbanColumn: "validating" }, "bg-status-validating"],
+	["In review", { kanbanColumn: "needs_review", scmStatus: "pr_open" }, "bg-status-in-review"],
+	["Ready", { kanbanColumn: "ready", scmStatus: "mergeable" }, "bg-status-ready"],
+	["Needs input", { status: "needs_input" }, "bg-status-needs-you"],
+	["CI failing", { displayStatus: "CI failing", kanbanColumn: "validating" }, "bg-status-needs-you"],
+	["Merged", { displayStatus: "Merged", scmStatus: "merged", kanbanColumn: "ready" }, "bg-status-merged"],
+	["Closed", { displayStatus: "Closed without merge", kanbanColumn: "ready" }, "bg-status-exited"],
+] satisfies [string, Partial<WorkspaceSession>, string][])("matches the Board color for %s task circles", (title, extra, color) => {
+	const task: WorkspaceSession = { id: "color-task", title, workspaceId: "p", workspaceName: "P", provider: "codex", status: "working", updatedAt: "2026-11-22T00:00:00Z", prs: [], ...extra };
+	setup({ workspaces: [{ id: "p", name: "P", hostId: "b", path: "/p", sessions: [task] }], activeSessionId: task.id });
+	const dot = screen.getByRole("button", { name: title }).querySelector("[data-session-status]");
+	expect(dot).toHaveClass("rounded-full", color);
+	if (task.activity?.state === "active") expect(dot).toHaveClass("animate-status-pulse");
+});
+
+it("reveals the selected completed task", () => {
+	const task: WorkspaceSession = { id: "done", title: "Finished task", workspaceId: "p", workspaceName: "P", provider: "codex", status: "merged", updatedAt: "2026-11-22T00:00:00Z", prs: [] };
+	setup({ activeSessionId: task.id, workspaces: [{ id: "p", name: "P", hostId: "b", path: "/p", sessions: [task] }] });
+	expect(screen.getByRole("button", { name: "Completed (1)" })).toHaveAttribute("aria-expanded", "true");
+	expect(screen.getByRole("button", { name: task.title })).toBeVisible();
+});
 
 it("keeps artifact navigation quiet unless its exact host and scope are active",()=>{
  setup();

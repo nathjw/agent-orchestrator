@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 // Run after thin:package in an isolated worktree. Only disposable fixture data is used.
 const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
 const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
+const projectMenuFocus = process.env.AO_THIN_SMOKE_PROJECT_MENU_ONLY === "1";
 const require = createRequire(join(frontend, "package.json"));
 const executablePath = require("electron");
 if (process.platform === "linux") {
@@ -381,10 +382,15 @@ const server = createServer(async (req, res) => {
 			sessions: projectArchived ? [] : [
                 ...(showLibraryFixture?[{...smokeSession,id:"smoke-standalone",projectId:null,displayName:"Scratch artifact session",artifactFiles:[libraryArtifact("smoke-standalone","scratch-report.md")]}]:[]),
 				smokeSession,
+				...(projectMenuFocus ? [
+					{ ...smokeSession, id: "smoke-recent", displayName: "Smoke recently active", activity: { state: "active", lastActivityAt: "2026-11-26T00:00:00Z" } },
+					{ ...smokeSession, id: "smoke-validating", displayName: "Smoke validating", kanbanColumn: "validating", displayStatus: "AO review" },
+					{ ...smokeSession, id: "smoke-review", displayName: "Smoke in review", kanbanColumn: "needs_review", displayStatus: "Review pending" },
+				] : []),
 				{ ...smokeSession, id: "smoke-orchestrator", kind: "orchestrator", displayName: "default-1" },
 				{ ...smokeSession, id: "smoke-pinned", isPinned: true, pinnedAt: "2026-11-22T00:00:00Z", displayName: "Smoke pinned" },
-				{ ...smokeSession, id: "smoke-completed", status: "mergeable", kanbanColumn: "ready", displayName: "Smoke ready" },
-				{ ...smokeSession, id: "smoke-merged", status: "exited", scmStatus: "merged", activity: { state: "exited" }, kanbanColumn: "ready", displayName: "Smoke merged" },
+				{ ...smokeSession, id: "smoke-completed", status: "mergeable", displayStatus: "Mergeable", kanbanColumn: "ready", displayName: "Smoke ready" },
+				{ ...smokeSession, id: "smoke-merged", status: "exited", scmStatus: "merged", displayStatus: "Merged", activity: { state: "exited" }, kanbanColumn: "ready", displayName: "Smoke merged" },
 				{
 					...smokeSession,
 					id: "smoke-terminal",
@@ -707,7 +713,7 @@ try {
 	assert.ok(projectRows.indexOf("Orchestrator") < projectRows.indexOf("Smoke pinned"));
 	assert.ok(projectRows.indexOf("Smoke pinned") < projectRows.indexOf("Smoke agent"));
 	const artifactRow = page.getByRole("button", { name: "Artifacts in Smoke project on ASB smoke", exact: true });
-	assert.deepEqual(await artifactRow.evaluate(row => Array.from(row.closest("ul").querySelectorAll("button")).slice(0,2).map(button=>button.textContent)),["Artifacts","Orchestrator"]);
+	assert.deepEqual(await artifactRow.evaluate(row => Array.from(row.closest("ul").querySelectorAll("button")).slice(0,3).map(button=>button.textContent)),["Work queue","Artifacts","Orchestrator"]);
 	const orchestratorRow = page.getByRole("complementary").getByRole("button", { name: "Orchestrator", exact: true });
 	await expect(orchestratorRow.locator("[data-orchestrator-icon] img")).toBeVisible();
 	const labelLeft = async (row,label) => row.evaluate((button,text)=>Array.from(button.querySelectorAll("span")).find(span=>span.textContent===text).getBoundingClientRect().left,label);
@@ -717,8 +723,24 @@ try {
 	await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke ready", exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Completed (1)", exact: true }).click();
 	await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke merged", exact: true })).toBeVisible();
+	if (projectMenuFocus) {
+		await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke merged", exact: true }).locator("[data-session-status]")).toHaveClass(/bg-status-merged/);
+		await page.screenshot({ path: join(evidence, "project-menu-completed.png") });
+	}
 	await page.getByRole("button", { name: "Completed (1)", exact: true }).click();
 	await page.screenshot({ path: join(evidence, "connected.png") });
+	if (projectMenuFocus) {
+		const nav = page.getByRole("complementary");
+		const rows = await artifactRow.evaluate(row => Array.from(row.closest("ul").querySelectorAll("button")).map(button => button.textContent));
+		assert.deepEqual(rows, ["Work queue", "Artifacts", "Orchestrator", "Smoke recently active", "Smoke pinned", "Smoke agent", "Smoke terminal", "Smoke validating", "Smoke in review", "Smoke ready", "Completed (1)"]);
+		for (const [label, color] of [["Smoke recently active", "bg-status-working"], ["Smoke validating", "bg-status-validating"], ["Smoke in review", "bg-status-in-review"], ["Smoke ready", "bg-status-ready"]]) {
+			await expect(nav.getByRole("button", { name: label, exact: true }).locator("[data-session-status]")).toHaveClass(new RegExp(color));
+		}
+		await expect(nav.getByRole("button", { name: "Smoke merged", exact: true })).toHaveCount(0);
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({ evidence, projectMenu: true, errors }));
+		return;
+	}
 	if (hostTreeFocus) {
 		await page.getByRole("button", { name: "Remote hosts", exact: true }).click();
 		await page.getByLabel("Name", { exact: true }).fill("Second host");
