@@ -125,7 +125,7 @@ export function SessionFileWorkspace({
 					active={active}
 					source={source}
 					previousPath={previousPath}
-					annotation={source?.kind === "snapshot" ? snapshotAnnotation : annotation}
+					annotation={source?.kind === "snapshot" || (source?.kind === "workspace" && source.recordedChange) ? snapshotAnnotation : annotation}
 					commitSha={commitSha}
 					hostId={hostId}
 					rememberDisplayMode

@@ -180,7 +180,7 @@ import {
 	inspectorMaxWidthCss,
 } from "../lib/inspector-width";
 
-type CenterFileOpenRequest = { path?: string; source?: FileOpenOptions["source"]; annotationRange?: FileOpenOptions["annotationRange"]; previousPath?: string; commitSha?: string; editing: boolean; key: number; line?: number; mode: FileViewMode; scope?: FileOpenOptions["scope"] };
+type CenterFileOpenRequest = { path?: string; source?: FileOpenOptions["source"]; sourceSessionId?: string; annotationRange?: FileOpenOptions["annotationRange"]; previousPath?: string; commitSha?: string; editing: boolean; key: number; line?: number; mode: FileViewMode; scope?: FileOpenOptions["scope"] };
 const EMPTY_AUXILIARY_TAB_ORDER: string[] = [];
 // Centre-file open requests take keys from this process-wide counter, not a
 // per-mount one: the display mode remembered for a request (ui-store) outlives a
@@ -1371,7 +1371,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 			taskAgents.clear();
 			const filePath = path;
 			// Live paths retain their existing identities; snapshots coexist with them.
-			path = sessionFileTabKey(path, options?.source);
+			path = sessionFileTabKey(path, options?.source, options?.sourceSessionId);
 			deactivatePRTab(uiSessionId);
 			setReviewerChatId(null);
 			setActiveShellTerminal(null);
@@ -1387,6 +1387,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 						[path]: {
 							path: filePath,
 							source: options?.source,
+							sourceSessionId: options?.sourceSessionId,
  annotationRange: options?.annotationRange ? {...options.annotationRange,requestKey:key}:undefined,
 							previousPath: options?.previousPath,
 							commitSha: options?.commitSha,
@@ -2066,7 +2067,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 				return { ...base, kind: "session", session, canArchive };
 			}
 			if (filePath) {
-				return { ...base, kind: "file", file: { path: request?.path ?? filePath, remote: Boolean(hostId || session?.cloud), sessionId, source: request?.source } };
+				return { ...base, kind: "file", file: { path: request?.path ?? filePath, remote: Boolean(hostId || session?.cloud), sessionId: request?.sourceSessionId ?? sessionId, source: request?.source } };
 			}
 			return { ...base, kind: "plain" };
 		};
@@ -2533,7 +2534,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 	);
 
 	const revealResolvedWorkspaceFile = useCallback(
-		async (rawPath: string, options?: FileOpenOptions) => {
+		async (rawPath: string, options?: FileOpenOptions, sourceSessionId = sessionId) => {
+			if (sourceSessionId !== sessionId) options = { ...options, sourceSessionId };
 			const reference = normalizeWorkspaceFileReference(rawPath);
 			if (!isAbsoluteFileReference(reference)) {
 				const data = await fetchWorkspaceFiles();
@@ -2542,7 +2544,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 			}
 			// The renderer is never told where a session's worktree lives, so the
 			// daemon decides which root an absolute path belongs to.
-			const resolved = await resolveSessionWorkspacePath(sessionId, reference, hostId);
+			const resolved = await resolveSessionWorkspacePath(sourceSessionId, reference, hostId);
 			if (resolved?.kind === "workspace") {
 				setLinkedWorktreePath(undefined);
 				openCenterFile(resolved.path, options);
@@ -2609,22 +2611,22 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 	useEffect(() => {
 		if (!workspaceFileOpenRequest || !session) return;
 		if (sessionUiKey(workspaceFileOpenRequest.sessionId, workspaceFileOpenRequest.hostId) !== uiSessionId) return;
-		const { line, nonce, path, source } = workspaceFileOpenRequest;
+		const { line, nonce, path, source, sourceSessionId } = workspaceFileOpenRequest;
 		if (source === "artifact") {
 			handleOpenArtifact({ path });
 		} else if (session.cloud) {
 			prepareFilesInspector();
 			openCenterFile(path, { mode: "file" });
 		} else {
-			handleOpenFile(path, line);
+			void revealResolvedWorkspaceFile(path, { line, mode: "file" }, sourceSessionId);
 		}
 		clearWorkspaceFileOpenRequest(nonce);
 	}, [
 		clearWorkspaceFileOpenRequest,
 		handleOpenArtifact,
-		handleOpenFile,
 		openCenterFile,
 		prepareFilesInspector,
+		revealResolvedWorkspaceFile,
 		session,
 		uiSessionId,
 		workspaceFileOpenRequest,
@@ -3206,7 +3208,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 														onInitialEditingConsumed={markCenterFileEditingConsumed}
 														onInitialLineConsumed={markCenterFileLineConsumed}
 														path={request?.path ?? fileKey}
-														sessionId={sessionId}
+														sessionId={request?.sourceSessionId ?? sessionId}
 														split={filesSplit}
 														scope={request?.scope}
 													/>

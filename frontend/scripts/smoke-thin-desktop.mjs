@@ -33,6 +33,7 @@ let showCostFixture = false;
 let showLiveCostFixture = false;
 let liveCostAmount = 0.03;
 let showLinkedWorktreeFixture = false;
+let showStandaloneRecordedFixture = false;
 let showRichOutputFixture = false;
 let showLibraryFixture = false;
 let showLiveThinkingFixture = false;
@@ -209,6 +210,11 @@ const server = createServer(async (req, res) => {
         : send({agents:taskAgents.filter(agent=>agent.taskParentId === "smoke-standalone")});
     const extra = taskAgents.find(agent => path === `/api/v1/sessions/${agent.id}` || path.startsWith(`/api/v1/sessions/${agent.id}/`));
     if (extra) {
+        const recorded = showStandaloneRecordedFixture && extra.projectId === null;
+        const changePath = recorded ? "/host/child-owned.ts" : "/data/fixture-worktree/src/linked.ts";
+        if (recorded && path.endsWith("/workspace/resolve")) return send({sessionId:extra.id,kind:"recorded_change",path:changePath});
+        if (recorded && path.endsWith("/workspace/file")) return send({sessionId:extra.id,path:changePath,status:"modified",content:"const childRecorded = true;\n",diff:"@@ -1 +1 @@\n-before\n+const childRecorded = true;\n",historical:true,editable:false,workspaceVersion:"recorded:child-edit",fileFingerprint:"child-recorded",additions:1,deletions:1,size:28,binary:false,contentTruncated:false});
+        if (recorded && path.endsWith("/workspace/file/revision")) return send({sessionId:extra.id,path:changePath,content:"const childRecorded = true;\n",exists:true,workspaceVersion:"recorded:child-edit",binary:false,truncated:false});
         if (path.endsWith("/task-agent") && req.method === "PATCH") {
             const body = await readBody(req);
             if (body.action === "rename") extra.displayName = body.name;
@@ -242,7 +248,7 @@ const server = createServer(async (req, res) => {
         }
         if (path.endsWith("/resume-agent") && req.method === "POST") { extra.activity={state:"idle"}; return send({session:extra,restoreMode:"native"}); }
         if (path.endsWith("/task-agent/terminal-history")) return send({output:"Saved task-agent terminal output"});
-        if (path.endsWith("/conversation")) return send({conversationId:`extra-conversation-${extra.id}`,sessionId:extra.id,harness:extra.harness,mode:"chat",controller:extra.activity.state==="exited"?"stopped":"ready",latestSequence:2,activeBranchId:"root",turns:showLinkedWorktreeFixture?[{id:"linked-turn",state:"completed",requestedAt:"2026-11-24T00:00:00Z",completedAt:"2026-11-24T00:00:05Z",diff:{files:[{path:"/data/fixture-worktree/src/linked.ts",status:"modified",additions:1,deletions:1}]}}]:[],messages:[{id:`${extra.id}-prompt`,...(showLinkedWorktreeFixture?{turnId:"linked-turn"}:{}),role:"user",origin:"human",text:"Independent instructions",sequence:1},{id:`${extra.id}-answer`,...(showLinkedWorktreeFixture?{turnId:"linked-turn"}:{}),role:"assistant",text:"Independent review history",sequence:2}],activities:[],settings:{model:"fixture-model",approvalMode:"bypass-permissions",reasoningEffort:"low"}});
+        if (path.endsWith("/conversation")) return send({conversationId:`extra-conversation-${extra.id}`,sessionId:extra.id,harness:extra.harness,mode:"chat",controller:extra.activity.state==="exited"?"stopped":"ready",latestSequence:2,activeBranchId:"root",turns:(showLinkedWorktreeFixture || recorded)?[{id:"linked-turn",state:"completed",requestedAt:"2026-11-24T00:00:00Z",completedAt:"2026-11-24T00:00:05Z",diff:{files:[{path:changePath,status:"modified",additions:1,deletions:1}]}}]:[],messages:[{id:`${extra.id}-prompt`,...((showLinkedWorktreeFixture || recorded)?{turnId:"linked-turn"}:{}),role:"user",origin:"human",text:"Independent instructions",sequence:1},{id:`${extra.id}-answer`,...((showLinkedWorktreeFixture || recorded)?{turnId:"linked-turn"}:{}),role:"assistant",text:"Independent review history",sequence:2}],activities:[],settings:{model:"fixture-model",approvalMode:"bypass-permissions",reasoningEffort:"low"}});
         if(path === `/api/v1/sessions/${extra.id}`) return send({session:extra});
     }
 	if (path === "/healthz") return send({ status: "ok", service: "agent-orchestrator-daemon", pid: 123 });
@@ -776,6 +782,17 @@ try {
 			await page.getByRole("tab",{name:"Research",exact:true}).click();
 			await expect(surface.getByText("Independent review history",{exact:true})).toBeVisible();
 			await expect(page.getByRole("complementary").getByRole("button",{name:"Research",exact:true})).toHaveCount(0);
+			showStandaloneRecordedFixture=true;
+			await page.reload();
+			await page.getByRole("tab",{name:"Research",exact:true}).click();
+			const fileRequestsStart=requests.length;
+			await surface.getByRole("button",{name:/Open .*child-owned.ts in Files/}).click();
+			await expect(page.getByText(/^Recorded change ·/)).toBeVisible();
+			await expect(page.getByRole("main")).toContainText("childRecorded");
+			const recordedOwner=taskAgents.find(agent=>agent.displayName === "Research").id;
+			assert.ok(requests.slice(fileRequestsStart).some(([method,path])=>method==="GET" && path===`/api/v1/sessions/${recordedOwner}/workspace/file`));
+			assert.equal(requests.slice(fileRequestsStart).some(([,path])=>path==="/api/v1/sessions/smoke-standalone/workspace/file"),false);
+			await page.screenshot({path:join(evidence,"session-agent-recorded-edit.png")});
 			taskAgents.find(agent=>agent.displayName === "Research").artifactFiles=[libraryArtifact(taskAgents[0].id,"research-report.md")];
 			await page.evaluate(()=>{window.location.hash="/host/smoke-asb/project/__standalone__/artifacts";});
 			await expect(page.getByRole("button",{name:"research-report.md",exact:true})).toBeVisible();

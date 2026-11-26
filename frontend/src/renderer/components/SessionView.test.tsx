@@ -665,7 +665,7 @@ vi.mock("./SessionFileExplorer", () => ({
 	},
 }));
 vi.mock("./SessionFileWorkspace", () => ({
-	SessionFileWorkspace: ({ annotation, initialEditing, initialLine, initialMode, initialRequestKey, onInitialLineConsumed, path, previousPath, scope, split }: {
+	SessionFileWorkspace: ({ annotation, initialEditing, initialLine, initialMode, initialRequestKey, onInitialLineConsumed, path, previousPath, scope, split, sessionId, source }: {
 		annotation: {
 			begin: (target: { path: string; scope: string; side: string; surface: string }) => void;
 			draftFor: (target: { path: string }) => string;
@@ -681,9 +681,11 @@ vi.mock("./SessionFileWorkspace", () => ({
 		previousPath?: string;
 		scope?: string;
 		split: boolean;
+		sessionId: string;
+		source?: { kind: string; recordedChange?: boolean };
 	}) => {
 		return (
-			<div data-previous-path={previousPath} data-editing={String(Boolean(initialEditing))} data-line={initialLine} data-mode={initialMode} data-request-key={initialRequestKey} data-split={String(split)} data-testid="session-file-workspace">
+			<div data-session-id={sessionId} data-recorded={String(Boolean(source?.recordedChange))} data-previous-path={previousPath} data-editing={String(Boolean(initialEditing))} data-line={initialLine} data-mode={initialMode} data-request-key={initialRequestKey} data-split={String(split)} data-testid="session-file-workspace">
 				{path}
 				{initialLine != null ? <button onClick={() => onInitialLineConsumed?.(path, initialRequestKey ?? 0)} type="button">consume initial line</button> : null}
 				<button onClick={() => annotation.begin({ path, scope: scope ?? "combined", side: "file", surface: "focused" })} type="button">header feedback</button>
@@ -6437,6 +6439,29 @@ describe("SessionView", () => {
 		expect(screen.getByRole("tab", { name: "from-command.ts" })).toHaveAttribute("aria-selected", "true");
 		expect(useUiStore.getState().workspaceFileOpenRequest).toBeNull();
 		expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("summary");
+	});
+
+	it("opens a child's recorded snapshot through its own session without replacing a sibling's tab", async () => {
+		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+		try {
+			const defaultGet = reviewGetMock.getMockImplementation()!;
+			reviewGetMock.mockImplementation(async (path: string, options: { params: { path: { sessionId: string } } }) =>
+				path === "/api/v1/sessions/{sessionId}/workspace/resolve"
+					? { data: { sessionId: options.params.path.sessionId, kind: "recorded_change", path: "/outside/child.ts" } }
+					: defaultGet(path, options));
+			render(<SessionView sessionId="sess-1" />);
+			for (const owner of ["child-1", "child-2"]) {
+				act(() => useUiStore.getState().requestWorkspaceFileOpen("sess-1", "/outside/child.ts", undefined, undefined, 8, owner));
+				await waitFor(() => expect(screen.getAllByTestId("session-file-workspace").some(node => node.dataset.sessionId === owner)).toBe(true));
+				expect(reviewGetMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/workspace/resolve", {
+					params: { path: { sessionId: owner }, query: { path: "/outside/child.ts" } },
+				});
+			}
+			expect(screen.getAllByTestId("session-file-workspace").map(node => node.dataset.sessionId)).toEqual(["child-1", "child-2"]);
+			for (const pane of screen.getAllByTestId("session-file-workspace")) expect(pane).toHaveAttribute("data-recorded", "true");
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 
 	it("opens a requested markdown artifact in the Artifacts view", () => {

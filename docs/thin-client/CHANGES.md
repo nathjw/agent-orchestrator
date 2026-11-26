@@ -2192,6 +2192,12 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   creation controls, host-scoped transport, durable task-agent guards and borrowed
   workspace rules. Each host needs the new private daemon/migration. No desktop
   process, filesystem, IPC, Cloud or authentication capability changes.
+- Review follow-up keeps standalone child file reads and tab identities scoped
+  to the child that recorded an edit. The parent hosts the pane; it never borrows
+  a sibling's or parent's saved edit. Standalone task-agent scratch handling uses
+  the existing bounded snapshot path, with no live outside-file reads or writes.
+  Child ownership, sibling isolation and stale-snapshot refusal have regressions;
+  the native fixture opens the child-owned edit through that child's API.
 - Merged private main `d66171fda6`, retaining host-scoped settings and automatic
   review card indicators; the append-only ledger keeps both concurrent entries.
 - Node 24.22.3 verification: all 217 thin tests after the main merge, 589 shared

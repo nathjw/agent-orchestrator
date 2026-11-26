@@ -220,6 +220,16 @@ it("opens task-agent files and review in the owning host's shared checkout", asy
 	expect(useUiStore.getState().inspectorSessions[sessionUiKey("task-1", "asb")]).toMatchObject({ isOpen: true, view: "files" });
 });
 
+it("retains the standalone child's attribution while opening files in the parent UI", async () => {
+	setup({ ...parent, workspaceId: "__standalone__" });
+	fireEvent.click(await screen.findByRole("tab", { name: "Cross-check" }));
+	const props = mocks.fileActions.mock.lastCall?.[0];
+	props.onOpenFile("/outside/child-owned.ts", 8);
+	expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({
+		sessionId: "task-1", hostId: "asb", sourceSessionId: "extra-2", path: "/outside/child-owned.ts", line: 8,
+	});
+});
+
 it("locks to readable history, then unlocks without starting the agent", async () => {
 	setup();
 	fireEvent.click(await screen.findByRole("tab", { name: "Cross-check" }));
