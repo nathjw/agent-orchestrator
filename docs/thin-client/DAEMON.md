@@ -105,6 +105,18 @@ Safe local evidence: `/tmp/ao-local-host-{smoke,verification}.log` and
 `~/.ao/local-host/verification.json`. No existing desktop or upstream data was
 modified, no agent prompt was sent, and ASB's daemon was not redeployed.
 
+Local queue fix: source `e12a3f799daca4f6d3da020beac855be23ae8edb` is now installed
+with daemon SHA-256
+`4cf95eb194a7be6a6fe09dc206bda8e9a2d4e5d3b383db12bb154953aa565081`.
+Backup: `~/.ao/local-host/data/private-update-backups/codex-queue-tool-20261126T074155Z`
+(SQLite integrity OK). The existing project, pending item, pairing and orchestrator
+history are retained; its idle controller was refreshed to load the new AO tool
+server. Auto approvals remain Auto. Localhost-only bind and authenticated access
+checks pass. Actual stale-attempt MCP dispatch is fenced; no user work was
+replayed. Evidence: `/tmp/ao-local-queue-{backup,activation,verification,restore}.log`.
+See WORK-QUEUE.md for why Codex Chat startup uses a saved-item tool and the
+explicit approval pending for retrying this Auto merge item. ASB is unchanged.
+
 ### ASB bundle build and deployment
 
 Install Git, Python 3.11+, and Docker Desktop (Linux containers) or Docker Engine

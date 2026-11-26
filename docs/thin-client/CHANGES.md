@@ -4,6 +4,29 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Codex Chat queue launches with Auto permissions
+
+- `e12a3f799d` adds the narrow `work_queue_launch` tool to the existing stdio AO
+  server. Codex Chat startup supplies its exact item/attempt arguments instead
+  of running a CLI in the shell sandbox, which can hide the healthy host daemon's
+  PID/network namespace and incorrectly report a stale run file. Terminal and
+  other harness startup retain their pinned executable; saved dispatches remain
+  byte-identical and explicit Retry creates a fresh attempt.
+- Both launch paths share the same daemon HTTP helper. Caller identity comes
+  from `AO_SESSION_ID`; tool arguments cannot rewrite prompt/settings or supply
+  another caller. Keep bounded/strict arguments and the existing attempt,
+  orchestrator, stopped/cancelled queue and duplicate-create fences. This is
+  neither a shell executor nor an arbitrary CLI/API bridge. No approval mode,
+  listener, browser capability or desktop artifact changes.
+- Complete affected CLI, queue, coordination, session-manager and controller
+  suites, targeted private-profile/race checks, vet and pinned new-code lint pass.
+  The local daemon is updated and its idle Codex conversation restored with
+  history and Auto permissions preserved. Its new tool is available; an actual
+  stale-attempt call is rejected without starting work. The original item remains
+  pending until an explicitly authorized Retry: automatic approval review refused
+  the requested retry because that item has Auto merge enabled. See WORK-QUEUE.md
+  and DAEMON.md for the rollout and backup.
+
 ## Separately managed same-host daemon
 
 - `da6c055163` adds `ao remote-host enable --loopback-only` and its primary-only

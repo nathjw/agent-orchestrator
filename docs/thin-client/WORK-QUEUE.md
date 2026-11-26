@@ -102,6 +102,17 @@ unchanged; explicit Retry creates the new dispatch. Terminal startup stays pinne
 to its daemon executable. Restart an idle older Codex controller after updating
 the daemon so its AO tool server uses the updated binary and tool list.
 
+Implemented in `e12a3f799d`. The local host's daemon is updated, and its idle
+orchestrator was stopped/resumed through the ordinary session API so the new
+tool definition is loaded. AO conversation/message identities and Auto approvals
+are unchanged. A real MCP call with an invalid attempt returns the daemon's
+`WORK_QUEUE_LAUNCH_FENCED` envelope without admission. Full affected suites,
+private-profile and race checks, vet and pinned new-code lint pass. The original
+item has not been retried: automatic approval review requires explicit approval
+because its saved Auto merge option can lead to an external PR merge. Happy-path
+tool/HTTP dispatch is covered with local fixtures; actual item startup remains
+pending that approval.
+
 ## Storage milestone and resume design notes
 
 The first storage slice adds only queue tables/indices/triggers and generated
