@@ -2192,3 +2192,24 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   `2037cc5b5e`; Windows/macOS packaging and remote CI remain separate checks.
 - Merge from `0ca5a24979` preserves the host-favourites ledger and pending-item
   draft handling; the card indicator applies without implementation conflicts.
+
+## Work queue item titles (2026-11-27)
+
+- `61329f2e60` adds optional titles to the thin queue editor and cards, and uses
+  the saved title as the lead session's explicit display name. Full prompts and
+  untitled items retain their existing behavior. Pending titles can be changed
+  or cleared; admitted titles and accepted launch payloads remain frozen.
+- Preserve the additive `work_queue_items.title` migration, optional API fields,
+  generated SQL/OpenAPI/frontend contracts and empty-title create fingerprints
+  when merging upstream queue changes. The compatible private daemon is needed
+  for title saves. No desktop authority, listener or preload capability changes.
+- Verification and native before/after evidence are recorded in the task's
+  registered report. Docker bundle and non-Linux desktop validation use the
+  private test-build workflow; local Docker access is unavailable. No live
+  daemon deployment or existing lead-session rename is included.
+- Merging the queue-draft and host-favourite fixes from `0ca5a24979` retains
+  both features. Titles now live in the same host/project-scoped in-memory draft
+  as prompts and settings, survive navigation, and freeze during submission.
+- Rebase implementation `ebcb96f1c7` onto `d66171fda6` retains the new
+  Automatic review card badge and host-grouped settings alongside titles,
+  including draft restoration and submission locks.
