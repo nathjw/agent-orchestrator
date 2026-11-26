@@ -94,6 +94,15 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	};
 
 	const entries: MenuEntry[] = [...workspaceEntries, { kind: "separator", id: "session-workspace-sep" }];
+	if (import.meta.env.VITE_AO_THIN_CLIENT === "1") {
+		entries.push({
+			kind: "item",
+			id: "session-copy-name-id",
+			icon: <Copy aria-hidden="true" />,
+			label: "Copy session name and ID",
+			onSelect: () => copyToClipboard(`${session.title}\n${session.id}`),
+		});
+	}
 	if (canRenameAndPin) {
 		entries.push(
 			{
