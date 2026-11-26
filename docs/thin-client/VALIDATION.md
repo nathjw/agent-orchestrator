@@ -142,7 +142,7 @@ limited by when Claude records its own usage. The optional experimental SDK API
 is pinned/guarded and retains the helper/result fallback.
 
 The complete source-`235e869f36` bundle also passed the clean Docker build and
-scratch smoke in [private run 45556248537](https://github.com/nathjw/agent-orchestrator/actions/runs/45556248537)
+scratch smoke in [private run 45556248537](https://github.com/nathanw-io/agent-orchestrator/actions/runs/45556248537)
 (4m15s). Its ACP signature matches the locally evaluated runtime exactly.
 Actions was restored to disabled afterward. Production deployment and protected
 data verification are recorded in DAEMON.md. The final source-`c68998c514` thin
@@ -1987,7 +1987,7 @@ source/artifact identity and maintenance commands.
   and prevention of ASB installation after build failure.
 - All 27 CI-script tests pass under Node 24.22.3; root shell syntax, Python
   compilation and `git diff --check` pass. No frontend/backend source changed.
-- [Manual run 45386322226](https://github.com/nathjw/agent-orchestrator/actions/runs/45386322226)
+- [Manual run 45386322226](https://github.com/nathanw-io/agent-orchestrator/actions/runs/45386322226)
   is green: clean Linux x64 Docker build, five Python tests at its source ref,
   private artifact upload and fresh-data daemon smoke on Ubuntu 24.04. The
   68,942,391-byte archive has source/runtime `dbeb833200`, profile `ao_local`,
@@ -2312,7 +2312,7 @@ The six evaluation agents, scratch daemon and ASB loopback web fixture are
 stopped; retained histories/evidence remain separate from production. The test
 SSH forward on local 3151 is closed. Production's local 3012 forward is retained.
 Private bundle run
-[45621745842](https://github.com/nathjw/agent-orchestrator/actions/runs/45621745842)
+[45621745842](https://github.com/nathanw-io/agent-orchestrator/actions/runs/45621745842)
 built exact source `1ac3517eaeb4f1e51329326a82d05c718fcbfece` and passed its
 complete-component scratch smoke. Actions were restored to disabled immediately
 after this explicit run. No release publishing or deployment job was invoked.

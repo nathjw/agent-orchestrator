@@ -31,7 +31,7 @@ The builder now selects the compile-time [local security profile](DAEMON-SECURIT
 
 Installed source `235e869f36634714ee0bea298935aab542a21406` after the isolated
 real-model cost evaluation and the clean Docker build/scratch smoke in
-[run 45556248537](https://github.com/nathjw/agent-orchestrator/actions/runs/45556248537).
+[run 45556248537](https://github.com/nathanw-io/agent-orchestrator/actions/runs/45556248537).
 This update replaces the ACP runtime as well as the daemon: rebuilding Go alone
 would retain the old end-of-prompt-only cost behavior. Node 22.23.5, tmux 3.8,
 `ao_local`, storage compatibility and listener authentication stay unchanged.
@@ -1002,7 +1002,7 @@ to load the inspector, source filters and timeline/board UI.
   The actual running executable matches bundled SHA-256:
   `d5b0ae0c3c91a0a5cd640852e79ca8d937f62d2ccc62755107c9654345617a8e`.
 - The explicit private Docker build and complete-component smoke passed in
-  [run 45621745842](https://github.com/nathjw/agent-orchestrator/actions/runs/45621745842).
+  [run 45621745842](https://github.com/nathanw-io/agent-orchestrator/actions/runs/45621745842).
   Artifact `15026226462` contains the full daemon, ACP runtime, Node, tmux and
   pinned ASB browser installer payload. Actions are restored to disabled.
   No release publication or deployment workflow was run.
