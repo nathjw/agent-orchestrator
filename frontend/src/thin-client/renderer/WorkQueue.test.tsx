@@ -33,6 +33,19 @@ it("confirms stopping running work without deleting tasks",async()=>{
  data.queue.running=true;data.items=[make("active",{state:"in_progress",phase:"running",leadSessionId:"lead"})];const user=await setup();await user.click(screen.getByRole("button",{name:"Stop queue"}));const confirm=screen.getByRole("alertdialog",{name:"Stop work queue?"});expect(mocks.put).not.toHaveBeenCalled();await user.click(within(confirm).getByRole("button",{name:"Confirm"}));expect(mocks.put).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({body:{running:false,revision:3}}));expect(mocks.delete).not.toHaveBeenCalled();
 });
 it("keeps completed work collapsed and preserves task links",async()=>{await setup();const summary=screen.getByText("Completed · 1");expect(screen.getByRole("link",{name:"Open task",hidden:true})).not.toBeVisible();fireEvent.click(summary);expect(screen.getByRole("link",{name:"Open task"})).toHaveAttribute("href","#task/lead-done");});
+it.each(["pending","in_progress","completed"] as const)("shows saved auto review and merge choices independently on %s cards",async(state)=>{
+ data.queue.running=true;
+ data.items=[{autoReview:true,autoMerge:true},{autoReview:true,autoMerge:false},{autoReview:false,autoMerge:true},{autoReview:false,autoMerge:false}].map((choices,index)=>make(`choice-${index}`,{...choices,state,phase:state==="in_progress"?"running":state}));
+ await setup();
+ if(state==="completed")fireEvent.click(screen.getByText("Completed · 4"));
+ for(const item of data.items){
+  const card=within(screen.getByRole("button",{name:item.promptPreview}).closest("article")!);
+  if(item.autoReview)expect(card.getByText("Auto review",{exact:true})).toBeVisible();
+  else expect(card.queryByText("Auto review",{exact:true})).not.toBeInTheDocument();
+  if(item.autoMerge)expect(card.getByText("Auto merge",{exact:true})).toBeVisible();
+  else expect(card.queryByText("Auto merge",{exact:true})).not.toBeInTheDocument();
+ }
+});
 it("creates a saved prompt with explicit frozen settings and a stable retry ID",async()=>{
  const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));const dialog=screen.getByRole("dialog",{name:"New work item"});expect(within(dialog).getByRole("button",{name:"Add to queue"})).toBeDisabled();await user.type(within(dialog).getByRole("textbox",{name:"Work item prompt"}),"Fix cancellation");mocks.post.mockResolvedValueOnce({error:{message:"The queue changed. Refresh and try again."}});await user.click(within(dialog).getByRole("button",{name:"Add to queue"}));await within(dialog).findByText("The queue changed. Refresh and try again.");await user.click(within(dialog).getByRole("button",{name:"Add to queue"}));expect(mocks.post).toHaveBeenCalledTimes(2);const first=mocks.post.mock.calls[0][1].body;expect(first).toMatchObject({prompt:"Fix cancellation",laneId:"a",settings:{...settings,autoMerge:true},clientRequestId:expect.any(String)});expect(mocks.post.mock.calls[1][1].body.clientRequestId).toBe(first.clientRequestId);
 });

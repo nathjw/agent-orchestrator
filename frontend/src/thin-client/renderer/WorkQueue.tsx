@@ -16,7 +16,7 @@ import { ProjectRolePermissions } from "../../renderer/components/settings/Proje
 import { Button } from "../../renderer/components/ui/button";
 import { Input } from "../../renderer/components/ui/input";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../renderer/components/ui/dropdown-menu";
-import { ArrowDown, ArrowUp, ChevronRight, CircleCheck, Clock, Columns2, GitMerge, LoaderCircle, MoreVertical, Pause, Play, Plus, RefreshCw, Trash2, X } from "../../renderer/components/app-icons";
+import { ArrowDown, ArrowUp, ChevronRight, CircleCheck, Clock, Columns2, GitMerge, LoaderCircle, MoreVertical, Pause, Play, Plus, RefreshCw, ShieldCheck, Trash2, X } from "../../renderer/components/app-icons";
 
 type Item = components["schemas"]["WorkQueueItem"];
 type Summary = components["schemas"]["WorkQueueItemSummary"];
@@ -105,6 +105,7 @@ function QueueCard({item,running,busy,hostId,projectId,lanes,onOpen,onMove,onUp,
   </div>
   <button type="button" className="line-clamp-4 w-full break-words text-left text-sm leading-relaxed hover:text-primary" onClick={onOpen}>{item.promptPreview}</button>
   <div className="mt-3 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"><AgentAvatar provider={item.lead.agent??""} className="size-3.5"/><span className="truncate" title={item.lead.agentConfig?.model}>{agentLabel(item.lead.agent??"")}{item.lead.agentConfig?.model?` · ${item.lead.agentConfig.model}`:""}</span></div>
+  {item.autoReview&&<p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground" title="This task’s PRs will be automatically reviewed."><ShieldCheck className="size-3.5"/>Auto review</p>}
   {item.autoMerge&&<p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground" title="This lane stays occupied until all of this task’s PRs are merged."><GitMerge className="size-3.5"/>Auto merge</p>}
   {item.error&&<p className="mt-2 break-words text-xs text-destructive">{item.error}</p>}
   {item.leadSessionId&&<Link to="/host/$hostId/project/$projectId/session/$sessionId" params={{hostId,projectId,sessionId:item.leadSessionId}} search={{}} className="mt-3 inline-flex items-center gap-1 text-xs text-primary hover:underline">Open task<ChevronRight className="size-3"/></Link>}
