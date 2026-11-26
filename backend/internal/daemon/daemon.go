@@ -887,7 +887,11 @@ func Run(buildVersion string) (retErr error) {
 			})
 		},
 	})
-	workQueueSvc = workqueuesvc.New(workqueuesvc.Deps{Store: store, Defaults: workQueueDefaults(settingsSvc, domain.AgentHarness(cfg.Agent)), Runtime: workqueuesvc.SessionRuntime{Sessions: sessionSvc, Coordination: coordinationSvc, Store: store, Reviews: reviewSvc}})
+	queueCLIPath, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("resolve queue CLI executable: %w", err)
+	}
+	workQueueSvc = workqueuesvc.New(workqueuesvc.Deps{Store: store, Defaults: workQueueDefaults(settingsSvc, domain.AgentHarness(cfg.Agent)), Runtime: workqueuesvc.SessionRuntime{CLIPath: queueCLIPath, Sessions: sessionSvc, Coordination: coordinationSvc, Store: store, Reviews: reviewSvc}})
 	unsubscribeQueue := cdcPipe.Broadcaster.Subscribe(func(cdc.Event) { workQueueSvc.Wake(); coordinationSvc.Wake() })
 	defer unsubscribeQueue()
 	if err := workQueueSvc.Recover(ctx); err != nil {

@@ -2,6 +2,9 @@ package workqueue
 
 import (
 	"context"
+	"encoding/json"
+	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -165,5 +168,34 @@ func TestResumeRejectsUncertainDeliveryBeforeStartingAnyController(t *testing.T)
 	err := runtime.Resume(t.Context(), domain.WorkQueueItem{ID: "item", ProjectID: "p", LeadSessionID: "lead"}, 2)
 	if err == nil || !strings.Contains(err.Error(), "uncertain delivery") || sessions.started != 0 || sessions.resumed != 0 {
 		t.Fatal("uncertain work was replayed", err, sessions.started, sessions.resumed)
+	}
+}
+
+func TestStartupPinsCurrentCLIAndKeepsSavedDispatchAcrossUpgrades(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable quoting check")
+	}
+	st := sqlitetest.MustOpen(t)
+	coord := coordination.New(coordination.Deps{Store: st})
+	path := "/runtime/with spaces 'quotes' $literal/ao"
+	rt := SessionRuntime{Store: st, Coordination: coord, CLIPath: path}
+	item := domain.WorkQueueItem{ID: "item", Attempt: "token", DispatchID: "queue-start-pin", OrchestratorID: "orchestrator"}
+	w, err := rt.Startup(t.Context(), item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var input coordination.Input
+	if err = json.Unmarshal([]byte(w.PayloadJSON), &input); err != nil {
+		t.Fatal(err)
+	}
+	command := strings.Split(input.Message, "\n")[1]
+	parsed, err := exec.CommandContext(t.Context(), "/bin/sh", "-c", "set -- "+command+"; printf '%s' \"$1\"").Output()
+	if err != nil || string(parsed) != path {
+		t.Fatal("startup used PATH or lost shell quoting", string(parsed), err)
+	}
+	rt.CLIPath = "/runtime/new-install/ao"
+	again, err := rt.Startup(t.Context(), item)
+	if err != nil || again.PayloadJSON != w.PayloadJSON || again.RequestHash != w.RequestHash {
+		t.Fatal("upgrade changed an existing dispatch", err)
 	}
 }

@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -57,6 +59,7 @@ var errRecoveryPending = errors.New("session recovery is still checking controll
 
 // SessionRuntime reuses the ordinary task, review and deterministic-work APIs.
 type SessionRuntime struct {
+	CLIPath      string
 	Reviews      reviewsvc.Manager
 	Sessions     queueSessions
 	Coordination *coordination.Service
@@ -78,7 +81,23 @@ func (r SessionRuntime) Orchestrator(ctx context.Context, p domain.ProjectID) (d
 
 // Startup records one exact daemon-owned launch instruction.
 func (r SessionRuntime) Startup(ctx context.Context, i domain.WorkQueueItem) (domain.CoordinationWork, error) {
-	message := fmt.Sprintf("[AO project work queue] Start the saved work item by running this exact command once:\nao work-queue launch %s --attempt %s\nThe daemon supplies its saved prompt and agent settings. Return after the command succeeds. Do not inspect APIs, rewrite the brief, spawn a separate lead, poll, sleep, or manually report completion. A failed command must be reported, not bypassed.", i.ID, i.Attempt)
+	// A queued dispatch keeps its original bytes across daemon replacement.
+	if saved, found, err := r.Work(ctx, i.DispatchID); err != nil || found {
+		return saved, err
+	}
+	executable := r.CLIPath
+	if executable == "" {
+		var err error
+		executable, err = os.Executable()
+		if err != nil {
+			return domain.CoordinationWork{}, err
+		}
+	}
+	command := "'" + strings.ReplaceAll(executable, "'", `'"'"'`) + "'"
+	if runtime.GOOS == "windows" {
+		command = "& '" + strings.ReplaceAll(executable, "'", "''") + "'"
+	}
+	message := fmt.Sprintf("[AO project work queue] Start the saved work item by running this exact command once:\n%s work-queue launch %s --attempt %s\nUse this executable even if your PATH contains an older ao. The daemon supplies its saved prompt and agent settings. Return after the command succeeds. Do not inspect APIs, rewrite the brief, spawn a separate lead, poll, sleep, or manually report completion. A failed command must be reported, not bypassed.", command, i.ID, i.Attempt)
 	return r.Coordination.TrackQueueInput(ctx, i.DispatchID, i.OrchestratorID, message)
 }
 
