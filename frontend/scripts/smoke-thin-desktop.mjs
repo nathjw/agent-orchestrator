@@ -876,7 +876,20 @@ try {
   await editor.getByRole("button",{name:/Reviewer.*Effort/i}).click();await page.getByRole("menuitemradio",{name:"High",exact:true}).click();
   await editor.getByRole("button",{name:"Reviewer model",exact:true}).click();await page.getByRole("menuitem",{name:"Fixture alternate",exact:true}).click();await expect(editor.getByRole("button",{name:"Reviewer model",exact:true})).toHaveText("Fixture alternate");
   const autoMerge=editor.getByRole("checkbox",{name:"Auto merge",exact:true});await expect(autoMerge).toBeChecked();
+  // Leave through the sidebar to look up context, then resume the same draft.
+  await editor.getByRole("combobox",{name:"Work item lane",exact:true}).selectOption({label:"Cross-checks"});
+  await page.getByRole("button",{name:"Smoke project",exact:true}).click();await expect(page).toHaveURL(/project\/smoke-project$/);
+  await expect(editor).toHaveCount(0);
+  await queueNav.click();await expect(editor).toBeVisible();
+  await expect(editor.getByRole("textbox",{name:"Work item prompt"})).toHaveValue("Implement cancellation without losing task history");
+  await expect(editor.getByRole("combobox",{name:"Work item lane",exact:true})).toHaveValue(queueFixture.lanes[1].id);
+  await expect(editor.getByRole("button",{name:"Lead harness",exact:true})).toHaveText("OpenCode 2");
+  await expect(editor.getByRole("button",{name:"Reviewer model",exact:true})).toHaveText("Fixture alternate");
+  await expect(editor.getByRole("button",{name:/Reviewer.*Effort/i})).toContainText("High");
+  await expect(automaticReview).toBeChecked();await expect(autoMerge).toBeChecked();
+  await page.screenshot({path:join(evidence,"work-queue-draft-restored.png")});
   await page.screenshot({path:join(evidence,"work-queue-editor.png")});await editor.getByRole("button",{name:"Add to queue",exact:true}).click();await expect(editor).toHaveCount(0);
+  await page.getByRole("button",{name:"Smoke project",exact:true}).click();await expect(page).toHaveURL(/project\/smoke-project$/);await queueNav.click();await expect(editor).toHaveCount(0);
   assert.equal(queueBriefs.get(queueFixture.items[0].id).settings.autoMerge,true);await expect(page.getByText("Auto merge",{exact:true})).toBeVisible();
   await page.getByRole("button",{name:"Implement cancellation without losing task history",exact:true}).click();const savedEditor=page.getByRole("dialog",{name:"Work item",exact:true});await expect(savedEditor.getByRole("checkbox",{name:"Auto merge",exact:true})).toBeChecked();await savedEditor.getByRole("button",{name:"Cancel",exact:true}).click();
   assert.deepEqual(queueFixture.items[0].lead,{agent:"opencode-v2",agentConfig:{permissions:"auto",model:"fixture-model"}});
@@ -884,7 +897,7 @@ try {
   await expect(page.getByRole("button",{name:"Implement cancellation without losing task history",exact:true})).toBeVisible();await page.getByRole("button",{name:"Start queue",exact:true}).click();await expect(page.getByRole("button",{name:"Stop queue",exact:true})).toBeVisible();assert.equal(queueFixture.queue.running,true);
   await page.screenshot({path:join(evidence,"work-queue-lanes.png")});await page.reload();await expect(page.getByRole("button",{name:"Stop queue",exact:true})).toBeVisible();await page.getByRole("button",{name:"Stop queue",exact:true}).click();await expect(page.getByRole("button",{name:"Start queue",exact:true})).toBeVisible();assert.equal(queueFixture.queue.running,false);
   Object.assign(queueFixture.items[0],{state:"completed",phase:"completed",outcome:"completed",autoMerge:true});await page.reload();await page.getByText("Completed · 1",{exact:true}).click();await expect(page.getByText("Merged",{exact:true})).toBeVisible();
-  assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"project work queue",ok:true,osSandbox:sandbox.enabled,lanes:true,promptAndSavedSettings:true,startStop:true,reload:true,mainAreaEditor:true,autoMergeSavedAndRestored:true,mergedLabel:true,noAgentStarted:true,evidence,errors}));return;
+  assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"project work queue",ok:true,osSandbox:sandbox.enabled,lanes:true,promptAndSavedSettings:true,draftRestoredAfterNavigation:true,submittedDraftCleared:true,startStop:true,reload:true,mainAreaEditor:true,autoMergeSavedAndRestored:true,mergedLabel:true,noAgentStarted:true,evidence,errors}));return;
  }
  if (inspectionFocus) {
   await page.getByRole("button",{name:"Inspect context",exact:true}).click();
