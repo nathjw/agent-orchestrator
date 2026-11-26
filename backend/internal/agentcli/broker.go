@@ -282,6 +282,11 @@ func filterListing(raw []byte, p Principal, projects bool) []byte {
 		}
 	}
 	body[key], _ = json.Marshal(filtered)
+	if !projects && p.ProjectID == "" {
+		// The unfiltered host archive summary contains other project names and
+		// counts. A standalone agent can only inspect its own task family.
+		delete(body, "archived")
+	}
 	encoded, _ := json.Marshal(body)
 	return encoded
 }

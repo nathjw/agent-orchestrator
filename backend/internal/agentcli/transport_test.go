@@ -227,6 +227,10 @@ func TestListingsCannotLeakOtherProjects(t *testing.T) {
 			t.Fatal(path, status, body)
 		}
 	}
+	standalone := filterListing([]byte(`{"sessions":[{"id":"lead"},{"id":"child","taskParentId":"lead"},{"id":"unrelated"}],"archived":{"byProject":{"other":3}}}`), Principal{SessionID: "lead"}, false)
+	if bytes.Contains(standalone, []byte("other")) || bytes.Contains(standalone, []byte("unrelated")) || !bytes.Contains(standalone, []byte("child")) {
+		t.Fatal("standalone listing exposed host-wide archive metadata or hid its child", string(standalone))
+	}
 }
 
 func TestCredentialsAndMailboxSurviveDaemonReplacement(t *testing.T) {
