@@ -34,6 +34,9 @@ func TestEveryRefreshHarnessResumesExactConversation(t *testing.T) {
 			if string(harness.Harness) == "mimo-code" {
 				nativeID = "ses_original"
 			}
+			if string(harness.Harness) == "opencode-v2" {
+				nativeID = "ses_0123456789abcdefghijklmn"
+			}
 			dir := t.TempDir()
 			home := t.TempDir()
 			workspace := t.TempDir()
@@ -59,6 +62,13 @@ func TestEveryRefreshHarnessResumesExactConversation(t *testing.T) {
 				label = "OpenHands CLI"
 			}
 			script := "#!/bin/sh\ncase \"$1\" in --version|-v|-V) echo '" + label + " " + version + "';; --help|help) printf 'Usage: goose [OPTIONS] COMMAND\\nsession Start sessions\\nrecipe Recipes\\n';; *) if [ \"$2\" = list ]; then printf '%s' '[{\"id\":\"" + nativeID + "\"}]'; else printf '%s' '{\"info\":{\"id\":\"" + nativeID + "\"}}'; fi;; esac\n"
+			if string(harness.Harness) == "opencode-v2" {
+				exported, err := json.Marshal(map[string]any{"info": map[string]any{"id": nativeID, "location": map[string]string{"directory": workspace}}, "messages": []any{}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				script = "#!/bin/sh\ncase \"$1\" in --version|-v|-V) echo 'opencode 2.0.0';; *) printf '%s' '" + string(exported) + "';; esac\n"
+			}
 			if string(harness.Harness) == "cline" {
 				history, err := json.Marshal([]map[string]string{{"sessionId": nativeID, "cwd": workspace}})
 				if err != nil {
