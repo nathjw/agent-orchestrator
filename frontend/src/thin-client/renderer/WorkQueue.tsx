@@ -112,7 +112,7 @@ function QueueCard({item,running,busy,hostId,projectId,lanes,onOpen,onMove,onUp,
 }
 
 function WorkQueueEditor({initial,laneId:initialLane,lanes,defaults,autoMergeSupported,hostId,projectId,busy,error,onClose,onSave}: {initial?:Item;laneId:string;lanes:Lane[];defaults:Settings;autoMergeSupported:boolean;hostId:string;projectId:string;busy:boolean;error:string;onClose:()=>void;onSave:(prompt:string,lane:string,settings:Settings,requestId:string)=>void}) {
- const [requestId]=useState(()=>crypto.randomUUID());const [prompt,setPrompt]=useState(initial?.prompt??"");const [laneId,setLaneId]=useState(initialLane);const [settings,setSettings]=useState<Settings>(()=>structuredClone(initial?.settings??defaults));
+ const [requestId]=useState(()=>crypto.randomUUID());const [prompt,setPrompt]=useState(initial?.prompt??"");const [laneId,setLaneId]=useState(initialLane);const [settings,setSettings]=useState<Settings>(()=>structuredClone(initial?.settings??{...defaults,autoReview:true,autoMerge:autoMergeSupported}));
  const [leadValid,setLeadValid]=useState(true);const [reviewerValid,setReviewerValid]=useState(true);const [presetsValid,setPresetsValid]=useState(true);
  const readOnly=Boolean(initial&&initial.state!=="pending");
  const patch=(change:Partial<Settings>)=>setSettings(current=>({...current,...change}));
