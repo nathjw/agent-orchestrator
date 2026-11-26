@@ -1,5 +1,24 @@
 # Project work queue
 
+## Archiving cancelled work (2026-11-26)
+
+`a4786fe059` repairs the HTTP input fence for cancelled queue leads. Cancellation
+correctly kept their input held, but the shared task-agent middleware also
+rejected Archive with `TASK_AGENT_READ_ONLY`. The lead remained stopped and
+visible instead of becoming archived.
+
+Only exact `POST /sessions/{id}/kill` and `POST /sessions/{id}/exit-agent` bypass
+that input fence. The existing lifecycle services still own shutdown, archive,
+worktree protection and artifact retention. Sending, resuming, restoring,
+switching interfaces and settings remain blocked; wrong methods and nested paths
+gain no exception. The cancellation/hold is never cleared to permit archival.
+
+Regression coverage includes locked tabs, archived tabs and cancelled queue
+leads. The complete HTTP/spec/controller, session service, session-manager and
+queue suites pass with race detection; complete Linux CLI E2E and new-code
+pinned lint pass. Keep these non-execution exceptions when merging changes to
+`TaskAgentMutationGuard`.
+
 Queue-owned publishing guidance, sandbox-safe supervision tools and durable
 incomplete-work notices are documented in
 [Queue workflow follow-through](QUEUE-FOLLOW-THROUGH.md), implemented in
