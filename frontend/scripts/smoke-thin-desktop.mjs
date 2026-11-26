@@ -828,6 +828,8 @@ try {
   await queueNav.click();await expect(page.getByRole("heading",{name:/Work queue/})).toBeVisible();await expect(queueNav).toHaveAttribute("aria-current","page");
   await page.getByRole("button",{name:"Lane",exact:true}).click();await page.getByRole("textbox",{name:"Lane name"}).fill("Cross-checks");await page.getByRole("button",{name:"Save",exact:true}).click();await expect(page.getByRole("heading",{name:"Cross-checks",exact:true})).toBeVisible();
   await page.getByRole("button",{name:"Work item",exact:true}).click();const editor=page.getByRole("dialog",{name:"New work item"});await expect(editor).toBeVisible();
+  await expect(editor.getByRole("checkbox",{name:"Automatic review",exact:true})).toBeChecked();await expect(editor.getByRole("checkbox",{name:"Auto merge",exact:true})).toBeChecked();
+  await editor.getByRole("checkbox",{name:"Auto merge",exact:true}).scrollIntoViewIfNeeded();await page.screenshot({path:join(evidence,"work-queue-defaults.png")});
   const mainBox=await page.getByRole("main").boundingBox();const editorBox=await editor.boundingBox();assert.ok(editorBox.x>=mainBox.x&&editorBox.x+editorBox.width<=mainBox.x+mainBox.width+1,"Queue editor overlaps sidebar");
   await editor.getByRole("textbox",{name:"Work item prompt"}).fill("Implement cancellation without losing task history");await expect(editor.getByRole("button",{name:"Add to queue",exact:true})).toBeEnabled();
   // Exercise real picker callbacks: model changes clear mode and harness changes
@@ -835,11 +837,11 @@ try {
   await editor.getByRole("button",{name:"Lead model",exact:true}).click();await page.getByRole("menuitem",{name:"Fixture alternate",exact:true}).click();await expect(editor.getByRole("button",{name:"Lead model",exact:true})).toHaveText("Fixture alternate");
   await editor.getByRole("button",{name:"Lead harness",exact:true}).click();await page.getByRole("menuitem",{name:"OpenCode 2",exact:true}).click();await expect(editor.getByRole("button",{name:"Add to queue",exact:true})).toBeEnabled();
   await expect(page.getByRole("menu")).toHaveCount(0);
-  const automaticReview=editor.getByRole("checkbox",{name:"Automatic review",exact:true});await automaticReview.focus();await page.keyboard.press("Space");await expect(automaticReview).toBeChecked();
+  const automaticReview=editor.getByRole("checkbox",{name:"Automatic review",exact:true});await expect(automaticReview).toBeChecked();
   await editor.getByRole("button",{name:"Reviewer harness",exact:true}).click();await page.getByRole("menuitem",{name:"OpenCode 2",exact:true}).click();
   await editor.getByRole("button",{name:/Reviewer.*Effort/i}).click();await page.getByRole("menuitemradio",{name:"High",exact:true}).click();
   await editor.getByRole("button",{name:"Reviewer model",exact:true}).click();await page.getByRole("menuitem",{name:"Fixture alternate",exact:true}).click();await expect(editor.getByRole("button",{name:"Reviewer model",exact:true})).toHaveText("Fixture alternate");
-  const autoMerge=editor.getByRole("checkbox",{name:"Auto merge",exact:true});await expect(autoMerge).not.toBeChecked();await autoMerge.focus();await page.keyboard.press("Space");await expect(autoMerge).toBeChecked();
+  const autoMerge=editor.getByRole("checkbox",{name:"Auto merge",exact:true});await expect(autoMerge).toBeChecked();
   await page.screenshot({path:join(evidence,"work-queue-editor.png")});await editor.getByRole("button",{name:"Add to queue",exact:true}).click();await expect(editor).toHaveCount(0);
   assert.equal(queueBriefs.get(queueFixture.items[0].id).settings.autoMerge,true);await expect(page.getByText("Auto merge",{exact:true})).toBeVisible();
   await page.getByRole("button",{name:"Implement cancellation without losing task history",exact:true}).click();const savedEditor=page.getByRole("dialog",{name:"Work item",exact:true});await expect(savedEditor.getByRole("checkbox",{name:"Auto merge",exact:true})).toBeChecked();await savedEditor.getByRole("button",{name:"Cancel",exact:true}).click();
