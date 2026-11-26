@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -95,6 +96,18 @@ func (r SessionRuntime) Startup(ctx context.Context, i domain.WorkQueueItem) (do
 	// A queued dispatch keeps its original bytes across daemon replacement.
 	if saved, found, err := r.Work(ctx, i.DispatchID); err != nil || found {
 		return saved, err
+	}
+	orchestrator, err := r.Sessions.Get(ctx, i.OrchestratorID)
+	if err != nil {
+		return domain.CoordinationWork{}, err
+	}
+	if orchestrator.Harness == domain.HarnessCodex && orchestrator.Mode == domain.SessionModeChat {
+		args, err := json.Marshal(map[string]string{"itemId": i.ID, "attempt": i.Attempt})
+		if err != nil {
+			return domain.CoordinationWork{}, err
+		}
+		message := fmt.Sprintf("[AO project work queue] Start the saved work item by calling the AO work_queue_launch tool once with these exact arguments:\n%s\nThe tool reaches the daemon outside the shell sandbox; do not run a shell command for this launch. The daemon supplies its saved prompt and agent settings. Return after the tool succeeds. Do not inspect APIs, rewrite the brief, spawn a separate lead, poll, sleep, or manually report completion. Report a tool failure instead of bypassing it.", args)
+		return r.Coordination.TrackQueueInput(ctx, i.DispatchID, i.OrchestratorID, message)
 	}
 	executable := r.CLIPath
 	if executable == "" {

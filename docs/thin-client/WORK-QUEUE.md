@@ -25,9 +25,10 @@ surface. The thin desktop owns presentation only.
   one starting item/project, including crash recovery and concurrent clients.
   Other lanes can run while the orchestrator starts one new item.
 - Send one bounded, idempotent startup request to the project's orchestrator.
-  It receives the exact `ao work-queue launch` command, not instructions to
-  discover APIs, rewrite the brief, poll, sleep or manually report completion.
-  That command starts the daemon-saved prompt/settings with a stable create ID;
+  Codex Chat receives an exact `work_queue_launch` AO tool call; other controllers
+  receive the pinned `ao work-queue launch` command. Neither requires discovering
+  APIs, rewriting the brief, polling, sleeping or manually reporting completion.
+  Both start the daemon-saved prompt/settings with a stable create ID;
   retries return the same lead. Persist the lead before releasing the startup
   slot. No uncorrelated text acknowledgement can mark an item started.
 - Orchestrator startup errors/ended-without-launch are explicit and do not block
@@ -81,6 +82,25 @@ shutdown does not turn paused/cancelled work back into new work. This is a small
 explicit queue workflow, not a general automation language. Other harnesses keep
 existing generic behavior; real harness validation targets Claude Code,
 OpenCode 2 and dsh (local model where possible).
+
+### Codex Auto and same-host queue startup (2026-11-26)
+
+The first local `agent-orchestrator` item reached its Codex Chat orchestrator,
+which ran the exact pinned CLI once. Its Auto shell returned a stale-run-file
+error even though the daemon was healthy: a sandboxed shell cannot rely on the
+host PID/network namespace. No lead was created; the item correctly stayed
+pending with an error instead of duplicating work or completing the lane.
+
+Codex Chat startup now uses the existing stdio AO MCP server, launched outside
+the shell sandbox. Its new `work_queue_launch` tool accepts only bounded item ID
+and attempt arguments. CLI and tool share the same HTTP launch helper, taking
+caller identity only from `AO_SESSION_ID`. The daemon still enforces saved
+settings, caller/attempt, queue Stop/cancel, and stable create-ID fences. No shell
+execution, arbitrary URL/API forwarding, new listener, default Bypass permission
+or general-purpose CLI bridge is added. Existing queued startup bytes remain
+unchanged; explicit Retry creates the new dispatch. Terminal startup stays pinned
+to its daemon executable. Restart an idle older Codex controller after updating
+the daemon so its AO tool server uses the updated binary and tool list.
 
 ## Storage milestone and resume design notes
 

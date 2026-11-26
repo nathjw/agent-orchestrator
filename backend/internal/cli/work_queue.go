@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"os"
@@ -29,16 +30,8 @@ func newWorkQueueCommand(ctx *commandContext) *cobra.Command {
 	}})
 	var attempt string
 	launch := &cobra.Command{Use: "launch <item-id>", Short: "Start the saved item using its exact daemon-owned settings", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		caller := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
-		if caller == "" || attempt == "" {
-			return usageError{fmt.Errorf("launch requires AO_SESSION_ID and the exact --attempt from the daemon startup message")}
-		}
-		request := struct {
-			Attempt         string `json:"attempt"`
-			CallerSessionID string `json:"callerSessionId"`
-		}{attempt, caller}
-		var out any
-		if err := ctx.postSetupJSON(cmd.Context(), "work-queue/items/"+url.PathEscape(args[0])+"/launch", request, &out); err != nil {
+		out, err := ctx.launchWorkQueueItem(cmd.Context(), args[0], attempt)
+		if err != nil {
 			return err
 		}
 		return writeJSON(cmd.OutOrStdout(), out)
@@ -46,4 +39,20 @@ func newWorkQueueCommand(ctx *commandContext) *cobra.Command {
 	launch.Flags().StringVar(&attempt, "attempt", "", "Exact saved startup attempt supplied by the daemon")
 	cmd.AddCommand(launch)
 	return cmd
+}
+
+// launchWorkQueueItem keeps shell and MCP launches on the same daemon boundary.
+// The caller comes from the session environment, never a tool-supplied identity.
+func (c *commandContext) launchWorkQueueItem(ctx context.Context, item, attempt string) (any, error) {
+	caller := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
+	if caller == "" || attempt == "" || item == "" {
+		return nil, usageError{fmt.Errorf("launch requires AO_SESSION_ID, an item ID and the exact attempt from the daemon startup message")}
+	}
+	request := struct {
+		Attempt         string `json:"attempt"`
+		CallerSessionID string `json:"callerSessionId"`
+	}{attempt, caller}
+	var out any
+	err := c.postSetupJSON(ctx, "work-queue/items/"+url.PathEscape(item)+"/launch", request, &out)
+	return out, err
 }

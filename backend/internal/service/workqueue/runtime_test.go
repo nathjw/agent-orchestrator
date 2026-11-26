@@ -178,7 +178,7 @@ func TestStartupPinsCurrentCLIAndKeepsSavedDispatchAcrossUpgrades(t *testing.T) 
 	st := sqlitetest.MustOpen(t)
 	coord := coordination.New(coordination.Deps{Store: st})
 	path := "/runtime/with spaces 'quotes' $literal/ao"
-	rt := SessionRuntime{Store: st, Coordination: coord, CLIPath: path}
+	rt := SessionRuntime{Store: st, Coordination: coord, CLIPath: path, Sessions: readySessions{}}
 	item := domain.WorkQueueItem{ID: "item", Attempt: "token", DispatchID: "queue-start-pin", OrchestratorID: "orchestrator"}
 	w, err := rt.Startup(t.Context(), item)
 	if err != nil {
@@ -197,5 +197,34 @@ func TestStartupPinsCurrentCLIAndKeepsSavedDispatchAcrossUpgrades(t *testing.T) 
 	again, err := rt.Startup(t.Context(), item)
 	if err != nil || again.PayloadJSON != w.PayloadJSON || again.RequestHash != w.RequestHash {
 		t.Fatal("upgrade changed an existing dispatch", err)
+	}
+}
+
+func TestCodexChatStartupUsesSavedItemToolOutsideShellSandbox(t *testing.T) {
+	st := sqlitetest.MustOpen(t)
+	coord := coordination.New(coordination.Deps{Store: st})
+	rt := SessionRuntime{Store: st, Coordination: coord, CLIPath: "/private/ao",
+		Sessions: readySessions{task: domain.Session{Harness: domain.HarnessCodex, Mode: domain.SessionModeChat}}}
+	item := domain.WorkQueueItem{ID: "wq-saved", Attempt: "exact-attempt", DispatchID: "queue-start-mcp", OrchestratorID: "orchestrator"}
+	w, err := rt.Startup(t.Context(), item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var input coordination.Input
+	if err := json.Unmarshal([]byte(w.PayloadJSON), &input); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(input.Message, "work_queue_launch tool") || strings.Contains(input.Message, "work-queue launch") || strings.Contains(input.Message, "/private/ao") {
+		t.Fatal("Codex Chat startup still depends on a sandboxed shell", input.Message)
+	}
+	var args map[string]string
+	if err := json.Unmarshal([]byte(strings.Split(input.Message, "\n")[1]), &args); err != nil || args["itemId"] != item.ID || args["attempt"] != item.Attempt || len(args) != 2 {
+		t.Fatal("MCP startup changed saved item identity", args, err)
+	}
+	// A saved dispatch must remain byte-identical even if its interface changes.
+	rt.Sessions = readySessions{task: domain.Session{Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI}}
+	again, err := rt.Startup(t.Context(), item)
+	if err != nil || again.PayloadJSON != w.PayloadJSON || again.RequestHash != w.RequestHash {
+		t.Fatal("existing dispatch changed after an interface switch", err)
 	}
 }

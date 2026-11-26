@@ -15,7 +15,7 @@ import (
 )
 
 // `ao mcp` is the stdio MCP server AO passes to every chat session, so the
-// agent sees html_preview and html_render in its tool list, and the computer
+// agent sees the saved work-item launcher, html_preview and html_render, and the computer
 // use tools when the session has computer use (mcp_cua.go). The agent's
 // harness spawns it outside the shell sandbox, so it reaches the loopback
 // daemon even when the agent's own shell commands cannot. Hand-written, and
@@ -131,6 +131,8 @@ func (c *commandContext) handleMCP(ctx context.Context, state *mcpState, line []
 			resp.Result = c.callHTMLPreview(ctx, p.Arguments)
 		case "html_render":
 			resp.Result = c.callHTMLRender(ctx, p.Arguments)
+		case "work_queue_launch":
+			resp.Result = c.callWorkQueueLaunch(ctx, p.Arguments)
 		default:
 			if c.cuaTools(ctx, state) != nil && state.cuaNames[p.Name] {
 				resp.Result = c.callCua(ctx, p.Name, p.Arguments)
@@ -175,6 +177,33 @@ func mcpToolError(err error) map[string]any {
 
 func mcpText(text string) map[string]any {
 	return map[string]any{"type": "text", "text": text}
+}
+
+func (c *commandContext) callWorkQueueLaunch(ctx context.Context, raw json.RawMessage) map[string]any {
+	var args struct {
+		ItemID  string `json:"itemId"`
+		Attempt string `json:"attempt"`
+	}
+	if len(raw) > 2048 {
+		return mcpToolError(errors.New("work queue launch arguments are too long"))
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&args); err != nil {
+		return mcpToolError(fmt.Errorf("invalid work queue launch arguments: %w", err))
+	}
+	if len(args.ItemID) > 128 || len(args.Attempt) > 128 {
+		return mcpToolError(errors.New("itemId and attempt must each be at most 128 bytes"))
+	}
+	result, err := c.launchWorkQueueItem(ctx, args.ItemID, args.Attempt)
+	if err != nil {
+		return mcpToolError(err)
+	}
+	text, err := json.Marshal(result)
+	if err != nil {
+		return mcpToolError(err)
+	}
+	return map[string]any{"content": []any{mcpText(string(text))}}
 }
 
 func (c *commandContext) callHTMLPreview(ctx context.Context, raw json.RawMessage) map[string]any {
@@ -254,6 +283,23 @@ var mcpHTMLSchema = map[string]any{
 }
 
 var mcpTools = []map[string]any{
+	{
+		"name": "work_queue_launch", "title": "Start saved work item",
+		"description": "Start only the daemon-saved work item and attempt supplied in an AO work queue startup message. " +
+			"Use this tool instead of a shell command: it reaches AO outside the shell sandbox. " +
+			"Saved prompt, agent settings, caller, queue state and duplicate protection are enforced by the daemon.",
+		"inputSchema": map[string]any{
+			"type": "object", "additionalProperties": false,
+			"properties": map[string]any{
+				"itemId":  map[string]any{"type": "string", "minLength": 1, "maxLength": 128},
+				"attempt": map[string]any{"type": "string", "minLength": 1, "maxLength": 128},
+			},
+			"required": []string{"itemId", "attempt"},
+		},
+		"annotations": map[string]any{
+			"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true,
+		},
+	},
 	{
 		"name":  "html_preview",
 		"title": "Preview HTML",
