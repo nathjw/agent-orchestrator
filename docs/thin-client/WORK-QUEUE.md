@@ -347,3 +347,28 @@ same-schema backup is
 `work-queue-cli-pin-deploy-verification.json` confirms the running binary and all
 protected state. Keep the original pre-migration backup above for rollback to a
 pre-queue daemon. The desktop artifact is unchanged by this daemon-only pin.
+
+
+### Work-item model picker correction (2026-11-26)
+
+`ee12c4b7b0` fixes lead/reviewer model selections reverting and Add to queue
+becoming unavailable after a harness change. The shared picker sends multiple
+callbacks for one selection (model, mode clearing, sometimes effort); the queue
+form previously rebuilt each role from the same render snapshot, so later updates
+overwrote earlier ones. Each callback now merges into the current role through a
+functional state update, including harness resets. Approval intent is retained.
+Keep this update boundary when merging shared picker changes from upstream.
+
+Five regressions use the actual model field/combobox and verify both roles,
+returning to a catalog default, immediate submission after a harness change,
+selected effort and approval preservation. Frontend typecheck, all 159 thin tests
+and 53 shared model-control/preset tests pass. The real sandboxed Electron queue
+fixture also changes both harnesses, changes models, explicitly selects reviewer
+effort, checks the submitted settings, starts/stops the fixture queue and reloads
+without renderer errors. It starts no agent and uses only scratch data. Evidence:
+`/var/tmp/ao-queue-model-lab-tmp/ao-thin-smoke-evidence-F7xX8C`.
+
+The rebuilt local package matches the verified native lab archive (SHA-256
+`43a974e3b642e8c154f5a4caef01d553ce1259d6ed9cc1cff93455de267089d2`),
+and the thin artifact audit passes. Close and reopen the desktop using
+`./run-thin-client.sh`. This form correction needs no daemon deployment.

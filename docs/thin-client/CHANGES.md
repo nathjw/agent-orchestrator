@@ -6,6 +6,14 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
 ## Project work queues
 
+- Work-item picker fix `ee12c4b7b0` merges lead/reviewer edits into current React
+  state. Shared model controls can issue model, mode-clear and effort callbacks
+  together; do not replace these functional updates with captured role objects.
+  Harness changes retain approvals while allowing the new catalog default to
+  persist. Real picker regression tests and the native queue fixture cover
+  changing both models/harnesses, selected effort and successful submission.
+  This is renderer-only; the existing private daemon remains compatible.
+
 - Storage plan `224a5ea2dc`, transactional persistence `426661a768`, implementation
   `a38b68ed42`. `WORK-QUEUE.md` records the workflow, API/runtime seams and evidence.
   Preserve the owner-confirmed Ready-to-merge completion policy, current-head
