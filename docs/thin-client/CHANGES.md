@@ -4,6 +4,24 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Private desktop and daemon test builds
+
+- `70189aab9c` adds the manual **Private test builds** workflow. Both components
+  default on: native thin desktops for Linux x64, Windows x64 and both Mac
+  architectures, plus the existing complete `ao_local` Linux x64 daemon bundle.
+- Desktop jobs use only the locked frontend/shared UI installs and `thin:*`
+  build boundary, then audit the result. Downloads retain the launchers, isolated
+  profile, sandbox helper, source identity and checksums. Archive before upload
+  to preserve Unix executable permissions and macOS app bundles.
+- The existing private daemon workflow gains `workflow_call`; retain its manual
+  entry, Docker builder, component smoke and separate artifact. No release,
+  deployment, signing credential, Cloud configuration or desktop execution
+  capability is added. All action references are commit-pinned; artifacts expire
+  after seven days. Keep the upstream full-desktop conductor workflow separate.
+- Local Linux packaging/archive checks and the relevant suites pass; exact
+  checks and remaining native/hosted gaps are in VALIDATION.md. Repository
+  Actions settings remain disabled; this change does not enable or dispatch CI.
+
 ## Codex Chat queue launches with Auto permissions
 
 - `e12a3f799d` adds the narrow `work_queue_launch` tool to the existing stdio AO

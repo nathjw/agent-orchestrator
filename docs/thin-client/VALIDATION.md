@@ -1,5 +1,28 @@
 # Thin desktop validation
 
+## Private test-build workflow (2026-11-26)
+
+Implementation `70189aab9c`; Node 24.22.3, Linux x64.
+
+- Both changed workflows pass actionlint 1.7.12. Every new Bash run block passes
+  `bash -n`, including the inline Node scripts.
+- Complete thin suite: 163 tests across 32 files. Packaging/release workflow
+  suites: 43 tests. CI-script suites: 27 tests. Private daemon build/packaging
+  suite: nine tests. All pass, as do full frontend typecheck and whitespace
+  checks. Restricted-shell subprocess output broke the first migration-script
+  run; the complete unchanged suite passes outside that sandbox.
+- A real Linux `thin:package` build and `thin:audit` pass: 649 archive entries,
+  88,133 main-process bytes, no excluded runtime/SDK modules. The workflow's
+  actual staging, tar and checksum commands pass against that package in scratch
+  storage. Checks cover source identity, launchers, sandbox helper, app archive,
+  executable modes and the archive digest. Scratch archives are removed.
+- Native Windows/macOS builds, interactive Electron smoke, a fresh full Docker
+  daemon build and hosted workflow execution were not run for this CI-only
+  change. The daemon builder/runtime are unchanged; its packaging tests pass.
+  GitHub's read-only permissions query confirms repository Actions is disabled.
+  No Actions setting, release, installed desktop, daemon service or user data was
+  changed. See TEST-BUILDS.md for dispatch/download instructions after publishing.
+
 ## Remote browser and scoped controls — in progress (2026-11-25)
 
 Stop controls `934b26c148`: full Session Manager, session, Chat, coordination and
