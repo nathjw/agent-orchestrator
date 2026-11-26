@@ -3406,3 +3406,45 @@ func TestFailedReviewLaunchKeepsArchivedReviewerHidden(t *testing.T) {
 		})
 	}
 }
+
+func TestRecoverChatReviewerRetainsIdentityAndAppliesOnlyMatchingReviewerApprovals(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		selected domain.ReviewerHarness
+		project  domain.ProjectConfig
+		want     ports.PermissionMode
+	}{
+		{name: "frozen queue reviewer", selected: domain.ReviewerCodex, want: ports.PermissionModeBypassPermissions},
+		{name: "matching project reviewer", project: domain.ProjectConfig{Reviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerCodex, AgentConfig: domain.AgentConfig{Permissions: ports.PermissionModeBypassPermissions}}}}, want: ports.PermissionModeBypassPermissions},
+		{name: "different selected reviewer", selected: domain.ReviewerOpenCodeV2},
+		{name: "worker bypass is not reviewer bypass"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			worker := liveWorker()
+			worker.Harness = domain.HarnessClaudeCode
+			worker.WorkQueueOwned = tc.name == "frozen queue reviewer"
+			worker.Metadata.Permissions = ports.PermissionModeBypassPermissions
+			worker.ReviewerHarness = tc.selected
+			if tc.selected != "" {
+				worker.ReviewerConfig = domain.AgentConfig{Model: "different-model", Effort: "high", Permissions: ports.PermissionModeBypassPermissions}
+			}
+			review := domain.Review{ID: "recover-codex", SessionID: worker.ID, Harness: domain.ReviewerCodex, InterfaceMode: domain.ReviewerInterfaceChat, AgentSessionID: "native-codex", ProviderConversationID: "native-codex"}
+			store := &fakeStore{review: &review, recoverableReviews: []domain.Review{review}}
+			launcher := &fakeLauncher{interfaceMode: domain.ReviewerInterfaceChat, handle: "review-chat:recover-codex"}
+			eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{cfg: tc.project}, launcher)
+			if err := eng.RecoverChatReviewers(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			got := launcher.gotSpec
+			if !launcher.restored || got.Harness != domain.ReviewerCodex || got.AgentSessionID != "native-codex" || got.ProviderConversationID != "native-codex" {
+				t.Fatalf("recovered wrong reviewer: %+v", got)
+			}
+			if got.AgentConfig != (domain.AgentConfig{Permissions: tc.want}) {
+				t.Fatalf("recovery config=%+v, want only permissions %q", got.AgentConfig, tc.want)
+			}
+			if launcher.spawned || len(store.runs) != 0 {
+				t.Fatal("recovery started new review work")
+			}
+		})
+	}
+}

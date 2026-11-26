@@ -829,7 +829,10 @@ func (c chatLauncher) startReviewChat(ctx context.Context, cfg reviewcore.Review
 	}
 	owner := domain.ReviewConversationOwner(cfg.ReviewID)
 	permissions := ports.PermissionModeAuto
-	if cfg.Harness == domain.HarnessOpenCodeV2 || cfg.Harness == domain.HarnessCodex {
+	switch cfg.Harness {
+	case domain.HarnessOpenCodeV2:
+		permissions = cfg.Permissions
+	case domain.HarnessCodex:
 		permissions = ports.NormalizePermissionMode(cfg.Permissions)
 	}
 	started, err := c.svc.StartChat(ctx, chatsvc.StartConfig{Owner: owner, SessionID: cfg.WorkerID, ProjectID: cfg.ProjectID, Kind: domain.KindWorker, Harness: cfg.Harness, DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: cfg.Env, Model: cfg.Model, Effort: cfg.Effort, Permissions: permissions, SystemPrompt: cfg.SystemPrompt, ProviderConversationID: cfg.ProviderConversationID})

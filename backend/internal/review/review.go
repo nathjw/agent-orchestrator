@@ -1036,8 +1036,9 @@ func (e *Engine) RestoreReviewer(ctx stdctx.Context, workerID domain.SessionID) 
 }
 
 // RecoverChatReviewers restores each durable chat reviewer by its persisted
-// review row. It must not re-resolve the worker's current reviewer preference:
-// that preference may have changed since this particular reviewer started.
+// review row. The worker's current preference must not replace its harness,
+// identity or model: that preference may have changed since this reviewer started.
+// A matching selected reviewer's explicit approval policy still applies.
 func (e *Engine) RecoverChatReviewers(ctx stdctx.Context) error {
 	reviews, err := e.store.ListRecoverableChatReviews(ctx)
 	if err != nil {
@@ -1120,7 +1121,18 @@ func (e *Engine) restorePersistedChatReviewerLocked(ctx stdctx.Context, worker d
 		return RestoreReviewerResult{}, err
 	}
 	defer releaseHarness()
-	launch, err := e.launcher.RestoreTerminal(ctx, LaunchSpec{ReviewSessionID: review.ID, LaunchID: launchID, WorkerID: worker.ID, ProjectID: worker.ProjectID, ProjectEnv: projectEnv, Harness: review.Harness, WorkspacePath: worker.Metadata.WorkspacePath, AgentSessionID: review.AgentSessionID, ProviderConversationID: review.ProviderConversationID, PreviousRuns: previousRuns, InterfaceMode: review.InterfaceMode})
+	// Recover this review's identity and model from its own persisted history.
+	// Apply the configured approval policy only when this is still the selected
+	// reviewer; never copy another reviewer's settings or the worker's permissions.
+	selected, selectedConfig, err := e.reviewerSelection(ctx, worker)
+	if err != nil {
+		return RestoreReviewerResult{}, err
+	}
+	config := domain.AgentConfig{}
+	if selected == review.Harness {
+		config.Permissions = selectedConfig.Permissions
+	}
+	launch, err := e.launcher.RestoreTerminal(ctx, LaunchSpec{ReviewSessionID: review.ID, LaunchID: launchID, WorkerID: worker.ID, ProjectID: worker.ProjectID, ProjectEnv: projectEnv, Harness: review.Harness, AgentConfig: config, WorkspacePath: worker.Metadata.WorkspacePath, AgentSessionID: review.AgentSessionID, ProviderConversationID: review.ProviderConversationID, PreviousRuns: previousRuns, InterfaceMode: review.InterfaceMode})
 	if err != nil {
 		return RestoreReviewerResult{}, fmt.Errorf("restore reviewer: %w", err)
 	}
