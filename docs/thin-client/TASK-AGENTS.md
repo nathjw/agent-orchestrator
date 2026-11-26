@@ -7,6 +7,21 @@ independent agent sessions beneath it, using the task's existing checkout. These
 sessions receive their own prompt, harness, model, effort, permission mode and
 interface; no main-agent transcript or reviewer brief is copied.
 
+Standalone sessions under **Sessions** support the same **+ Agent** tabs. They
+share the main session's scratch folder and use the normal session start screen,
+seeded by that host's Session defaults. Chat and Terminal, rename, fork, lock,
+archive/restore and retained history behave like project task tabs. Extra tabs
+stay beneath their main session; their registered deliverables appear in the
+standalone Artifacts library. Archiving the main session stops and archives its
+agents before cleanup, and explicit permanent deletion includes their histories.
+
+This needs an updated private daemon on each connected host, including migration
+`20261126145606325_standalone_session_agents.sql`. The additive migration changes
+the parent trigger to compare NULL project owners safely; existing project
+ownership, active-parent and ready-workspace checks remain in force. The desktop
+keeps standalone artifacts usable on older hosts that reject standalone rosters.
+No API shape, local execution capability or automatic coordination is added.
+
 Archive stops an additional agent and hides its tab without removing its history.
 Restore reveals it without starting it. Lock is independent of archive, stops the
 agent, cancels pending work and prevents input, automatic wake, resume and settings

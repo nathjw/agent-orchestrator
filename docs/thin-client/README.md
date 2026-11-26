@@ -27,7 +27,8 @@ distinct from the full upstream desktop.
 - [OpenCode/DSH forks and interface switching](FORK-HANDOFF.md): native provider
   contracts, experimental evidence, limitations and upstream merge seams.
 - [Independent task agents](TASK-AGENTS.md): shared-checkout subtabs, archive/restore,
-  reversible locking, retained history and merge seams.
+  reversible locking, retained history and merge seams for project tasks and
+  standalone sessions.
 - [Deterministic completion messages](DETERMINISTIC-MESSAGING.md): explicit caller
   notification choices, correlated work outcomes and durable queued wakeups.
 - [Messaging refinement and evaluation](MESSAGING-EVAL.md): quiet progress,

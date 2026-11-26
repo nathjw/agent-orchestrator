@@ -142,6 +142,8 @@ export type GlobalToastOptions = Pick<GlobalToast, "tone" | "placement" | "dismi
 
 export type WorkspaceFileOpenRequest = {
 	sessionId: string;
+	/** Session that recorded an edit, when its tab shares another session's UI. */
+	sourceSessionId?: string;
 	hostId?: string;
 	path: string;
 	/** "artifact" resolves `path` against the session's artifact files instead of its workspace. */
@@ -403,7 +405,7 @@ export type UiState = {
 	requestNewTask: (projectId: string, hostId?: string, options?: { report?: boolean }) => void;
 	openArchive: (request: Omit<ArchiveModalRequest, "nonce">) => void;
 	closeArchive: () => void;
-	requestWorkspaceFileOpen: (sessionId: string, path: string, hostId?: string, source?: "artifact", line?: number) => void;
+	requestWorkspaceFileOpen: (sessionId: string, path: string, hostId?: string, source?: "artifact", line?: number, sourceSessionId?: string) => void;
 	clearWorkspaceFileOpenRequest: (nonce: number) => void;
 	requestChatMessageFocus: (sessionId: string, messageId: string, text: string, reviewId?: string) => void;
 	clearChatMessageFocusRequest: (nonce: number) => void;
@@ -1023,7 +1025,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 			return { archiveModal: { ...request, nonce: archiveModalNonce } };
 		}),
 	closeArchive: () => set((state) => (state.archiveModal ? { archiveModal: null } : state)),
-	requestWorkspaceFileOpen: (sessionId, path, hostId, source, line) =>
+	requestWorkspaceFileOpen: (sessionId, path, hostId, source, line, sourceSessionId) =>
 		set((state) => ({
 			workspaceFileOpenRequest: {
 				sessionId,
@@ -1031,6 +1033,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 				...(hostId ? { hostId } : {}),
 				...(source ? { source } : {}),
 				...(line ? { line } : {}),
+				...(sourceSessionId ? { sourceSessionId } : {}),
 				nonce: (state.workspaceFileOpenRequest?.nonce ?? 0) + 1,
 			},
 		})),

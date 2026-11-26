@@ -2174,6 +2174,38 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   143 before results. macOS/Windows packaging and the remote daemon Docker bundle
   remain remote CI checks; local Docker socket access was denied.
 
+## Agent tabs for standalone sessions (2026-11-27)
+
+- `1418915850` makes standalone sessions reuse the existing task-agent
+  create/list/manage and shared-workspace lifecycle. The service and manager
+  accept a ready standalone worker as a parent, borrow its scratch folder, and stop/archive its extra tabs
+  before parent cleanup. Each tab keeps its own Chat/Terminal identity and history.
+- Additive migration `20261126145606325_standalone_session_agents.sql` replaces
+  only the parent-insert trigger with NULL-safe project ownership matching.
+  Parent kind, ready-workspace, preparation, nesting and active-state checks stay
+  enforced. Permanent deletion preserves standalone child number floors before
+  the existing cascade, preventing reuse of old session IDs.
+- Explicit agent links route to the standalone parent with that tab selected.
+  Standalone artifact libraries discover agents omitted from root session lists,
+  retain archived deliverables, and tolerate older hosts' unsupported rosters.
+- Preserve these narrow seams when merging upstream; keep the normal session
+  creation controls, host-scoped transport, durable task-agent guards and borrowed
+  workspace rules. Each host needs the new private daemon/migration. No desktop
+  process, filesystem, IPC, Cloud or authentication capability changes.
+- Review follow-up keeps standalone child file reads and tab identities scoped
+  to the child that recorded an edit. The parent hosts the pane; it never borrows
+  a sibling's or parent's saved edit. Standalone task-agent scratch handling uses
+  the existing bounded snapshot path, with no live outside-file reads or writes.
+  Child ownership, sibling isolation and stale-snapshot refusal have regressions;
+  the native fixture opens the child-owned edit through that child's API.
+- Merged private main `d66171fda6`, retaining host-scoped settings and automatic
+  review card indicators; the append-only ledger keeps both concurrent entries.
+- Node 24.22.3 verification: all 217 thin tests after the main merge, 589 shared
+  composer/session tests, both typechecks, Linux packaging/capability audit and
+  the fresh sandboxed Electron standalone-tab/artifact flow pass. Private daemon
+  build, Go vet, sqlc drift and Linux CLI E2E pass. The registered session report
+  retains exact broad-suite baseline failures, timeout retries and platform gaps.
+
 ## Work queue card automatic review indicator (2026-11-27)
 
 - `c1927ba2f6` shows **Auto review** with the existing shield-check icon on

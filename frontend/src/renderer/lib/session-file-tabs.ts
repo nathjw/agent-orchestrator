@@ -31,6 +31,7 @@ export function closeSessionFile(state: SessionFileTabState, path: string): Sess
 export const closeAllSessionFiles = (): SessionFileTabState => emptySessionFileTabs();
 
 /** Live paths keep their old identities; read-only revisions coexist with them. */
-export function sessionFileTabKey(path: string, source?: FilesSource): string {
+export function sessionFileTabKey(path: string, source?: FilesSource, sourceSessionId?: string): string {
+	if (sourceSessionId) return JSON.stringify(["session_file", sourceSessionId, source ?? { kind: "workspace" }, path]);
 	return source?.kind === "snapshot" ? JSON.stringify(["snapshot", source, path]) : path;
 }

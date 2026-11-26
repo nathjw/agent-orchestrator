@@ -1744,7 +1744,7 @@ func scratchDirectoryOnlyAOManaged(rootResolved, rel string) bool {
 }
 
 func isStandaloneScratchWorkspace(rec domain.SessionRecord) bool {
-	return rec.IsStandalone() && rec.Kind == domain.KindWorker
+	return rec.IsStandalone() && (rec.Kind == domain.KindWorker || (rec.Kind == domain.KindTaskAgent && rec.TaskParentID != ""))
 }
 
 func scratchWorkspaceFile(root string, id domain.SessionID, rel string) (WorkspaceFileDetail, error) {

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_SESSION_FILE_TABS, activateSessionFile, closeAllSessionFiles, closeSessionFile, openSessionFile } from "./session-file-tabs";
+import { EMPTY_SESSION_FILE_TABS, activateSessionFile, closeAllSessionFiles, closeSessionFile, openSessionFile, sessionFileTabKey } from "./session-file-tabs";
+
+it("keeps the same recorded path separate for each owning agent and the parent", () => {
+	const source = { kind: "workspace", recordedChange: true } as const;
+	const keys = [undefined, "child-1", "child-2"].map(owner => sessionFileTabKey("/outside/file.ts", source, owner));
+	expect(new Set(keys).size).toBe(3);
+});
 
 describe("session file tabs", () => {
 	it("opens each path once and activates it", () => {

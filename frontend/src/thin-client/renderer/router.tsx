@@ -142,10 +142,15 @@ function RemoteTaskSession({
 	const parentId = target.data?.taskParentId ?? direct.data?.taskParentId;
 	const workspaceId = target.data?.workspaceId ?? direct.data?.projectId;
 	useEffect(() => {
-		if (parentId && workspaceId)
-			void navigate({
+		if (!parentId) return;
+		void navigate(workspaceId && workspaceId !== STANDALONE_WORKSPACE_ID ? {
 				to: "/host/$hostId/project/$projectId/session/$sessionId",
 				params: { hostId, projectId: workspaceId, sessionId: parentId },
+				search: { agent: sessionId },
+				replace: true,
+			} : {
+				to: "/host/$hostId/session/$sessionId",
+				params: { hostId, sessionId: parentId },
 				search: { agent: sessionId },
 				replace: true,
 			});

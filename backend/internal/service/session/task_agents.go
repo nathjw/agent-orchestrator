@@ -14,8 +14,8 @@ func (s *Service) TaskAgents(ctx context.Context, id domain.SessionID) ([]domain
 	if err != nil {
 		return nil, err
 	}
-	if parent.TaskParentID != "" || parent.Kind != domain.KindWorker || parent.ProjectID == "" {
-		return nil, apierr.Invalid("TASK_REQUIRED", "Choose a project task", nil)
+	if parent.TaskParentID != "" || parent.Kind != domain.KindWorker {
+		return nil, apierr.Invalid("TASK_REQUIRED", "Choose a task or standalone session", nil)
 	}
 	recs, err := s.store.ListSessions(ctx, parent.ProjectID)
 	if err != nil {

@@ -41,6 +41,7 @@ import {
 } from "../../renderer/components/chat/SessionChatSurface";
 import { ChatWorkspace } from "../../renderer/components/chat/ChatWorkspace";
 import { TerminalPane } from "../../renderer/components/TerminalPane";
+import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import {
 	createTerminalMux,
 	muxUrlFromApiBase,
@@ -568,11 +569,12 @@ function TaskAgentSurface({
 	onWorkChange: (work: ConversationWorkState) => void;
 	fileSessionId: string;
 }) {
-	// Additional agents share their lead's checkout. File actions open that
-	// existing inspector, preserving the explicit host and absolute references.
+	// The parent hosts the file tab; standalone recorded edits remain attributed
+	// to the child that made them, rather than searching the parent's transcript.
 	const onOpenFile = useCallback((path: string, line?: number) => {
-		useUiStore.getState().requestWorkspaceFileOpen(fileSessionId, path, hostId, undefined, line);
-	}, [fileSessionId, hostId]);
+		useUiStore.getState().requestWorkspaceFileOpen(fileSessionId, path, hostId, undefined, line,
+			session.workspaceId === STANDALONE_WORKSPACE_ID ? agent.id : undefined);
+	}, [fileSessionId, hostId, session.workspaceId, agent.id]);
 	const onOpenFiles = useCallback((path?: string) => {
 		const state = useUiStore.getState();
 		const key = sessionUiKey(fileSessionId, hostId);

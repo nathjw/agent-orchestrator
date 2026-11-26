@@ -92,8 +92,8 @@ func (s *Store) prepareTaskAgentDeletion(ctx context.Context, tx *sql.Tx, parent
 	}
 	if len(children) > 0 {
 		_, err = tx.ExecContext(ctx, `INSERT INTO session_num_floors(id_prefix,max_num)
-   SELECT project_id, MAX(num) FROM sessions WHERE task_parent_id=? AND project_id IS NOT NULL GROUP BY project_id
-   ON CONFLICT(id_prefix) DO UPDATE SET max_num=MAX(max_num,excluded.max_num)`, parent)
+   SELECT COALESCE(project_id, ?), MAX(num) FROM sessions WHERE task_parent_id=? GROUP BY project_id
+   ON CONFLICT(id_prefix) DO UPDATE SET max_num=MAX(max_num,excluded.max_num)`, standaloneSessionIDPrefix, parent)
 	}
 	return err
 }

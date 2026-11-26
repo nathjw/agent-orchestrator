@@ -12,6 +12,8 @@ import { createHash } from "node:crypto";
 const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
 const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
 const projectMenuFocus = process.env.AO_THIN_SMOKE_PROJECT_MENU_ONLY === "1";
+const sessionAgentsFocus = process.env.AO_THIN_SMOKE_SESSION_AGENTS_ONLY === "1";
+const sessionAgentsBaseline = process.env.AO_THIN_SMOKE_SESSION_AGENTS_BASELINE === "1";
 const require = createRequire(join(frontend, "package.json"));
 const executablePath = require("electron");
 if (process.platform === "linux") {
@@ -31,6 +33,7 @@ let showCostFixture = false;
 let showLiveCostFixture = false;
 let liveCostAmount = 0.03;
 let showLinkedWorktreeFixture = false;
+let showStandaloneRecordedFixture = false;
 let showRichOutputFixture = false;
 let showLibraryFixture = false;
 let showLiveThinkingFixture = false;
@@ -188,7 +191,7 @@ const server = createServer(async (req, res) => {
 		const body = await readBody(req);
 		launches.push({ path, body });
         if (body.taskParentId) {
-            const agent = { id: `smoke-extra-${taskAgents.length + 1}`, projectId:"smoke-project", taskParentId:body.taskParentId,
+            const agent = { id: `smoke-extra-${taskAgents.length + 1}`, projectId:body.taskParentId === "smoke-standalone" ? null : "smoke-project", taskParentId:body.taskParentId,
                 harness:body.harness, mode:body.mode ?? defaultInterface, kind:"task_agent", displayName:body.displayName,
                 status:"idle",statusReadiness:"ready",isTerminated:false,workspacePublished:true,activity:{state:"idle"},
                 taskAgentLocked:false,taskAgentArchived:false,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),
@@ -202,8 +205,16 @@ const server = createServer(async (req, res) => {
 	}
 
     if (path === "/api/v1/sessions/smoke-session/task-agents") return send({agents:showLibraryFixture?[...taskAgents,libraryChild]:taskAgents});
+    if (path === "/api/v1/sessions/smoke-standalone/task-agents") return sessionAgentsBaseline
+        ? send({code:"TASK_REQUIRED",message:"Choose a project task"},400)
+        : send({agents:taskAgents.filter(agent=>agent.taskParentId === "smoke-standalone")});
     const extra = taskAgents.find(agent => path === `/api/v1/sessions/${agent.id}` || path.startsWith(`/api/v1/sessions/${agent.id}/`));
     if (extra) {
+        const recorded = showStandaloneRecordedFixture && extra.projectId === null;
+        const changePath = recorded ? "/host/child-owned.ts" : "/data/fixture-worktree/src/linked.ts";
+        if (recorded && path.endsWith("/workspace/resolve")) return send({sessionId:extra.id,kind:"recorded_change",path:changePath});
+        if (recorded && path.endsWith("/workspace/file")) return send({sessionId:extra.id,path:changePath,status:"modified",content:"const childRecorded = true;\n",diff:"@@ -1 +1 @@\n-before\n+const childRecorded = true;\n",historical:true,editable:false,workspaceVersion:"recorded:child-edit",fileFingerprint:"child-recorded",additions:1,deletions:1,size:28,binary:false,contentTruncated:false});
+        if (recorded && path.endsWith("/workspace/file/revision")) return send({sessionId:extra.id,path:changePath,content:"const childRecorded = true;\n",exists:true,workspaceVersion:"recorded:child-edit",binary:false,truncated:false});
         if (path.endsWith("/task-agent") && req.method === "PATCH") {
             const body = await readBody(req);
             if (body.action === "rename") extra.displayName = body.name;
@@ -237,7 +248,7 @@ const server = createServer(async (req, res) => {
         }
         if (path.endsWith("/resume-agent") && req.method === "POST") { extra.activity={state:"idle"}; return send({session:extra,restoreMode:"native"}); }
         if (path.endsWith("/task-agent/terminal-history")) return send({output:"Saved task-agent terminal output"});
-        if (path.endsWith("/conversation")) return send({conversationId:`extra-conversation-${extra.id}`,sessionId:extra.id,harness:extra.harness,mode:"chat",controller:extra.activity.state==="exited"?"stopped":"ready",latestSequence:2,activeBranchId:"root",turns:showLinkedWorktreeFixture?[{id:"linked-turn",state:"completed",requestedAt:"2026-11-24T00:00:00Z",completedAt:"2026-11-24T00:00:05Z",diff:{files:[{path:"/data/fixture-worktree/src/linked.ts",status:"modified",additions:1,deletions:1}]}}]:[],messages:[{id:`${extra.id}-prompt`,...(showLinkedWorktreeFixture?{turnId:"linked-turn"}:{}),role:"user",origin:"human",text:"Independent instructions",sequence:1},{id:`${extra.id}-answer`,...(showLinkedWorktreeFixture?{turnId:"linked-turn"}:{}),role:"assistant",text:"Independent review history",sequence:2}],activities:[],settings:{model:"fixture-model",approvalMode:"bypass-permissions",reasoningEffort:"low"}});
+        if (path.endsWith("/conversation")) return send({conversationId:`extra-conversation-${extra.id}`,sessionId:extra.id,harness:extra.harness,mode:"chat",controller:extra.activity.state==="exited"?"stopped":"ready",latestSequence:2,activeBranchId:"root",turns:(showLinkedWorktreeFixture || recorded)?[{id:"linked-turn",state:"completed",requestedAt:"2026-11-24T00:00:00Z",completedAt:"2026-11-24T00:00:05Z",diff:{files:[{path:changePath,status:"modified",additions:1,deletions:1}]}}]:[],messages:[{id:`${extra.id}-prompt`,...((showLinkedWorktreeFixture || recorded)?{turnId:"linked-turn"}:{}),role:"user",origin:"human",text:"Independent instructions",sequence:1},{id:`${extra.id}-answer`,...((showLinkedWorktreeFixture || recorded)?{turnId:"linked-turn"}:{}),role:"assistant",text:"Independent review history",sequence:2}],activities:[],settings:{model:"fixture-model",approvalMode:"bypass-permissions",reasoningEffort:"low"}});
         if(path === `/api/v1/sessions/${extra.id}`) return send({session:extra});
     }
 	if (path === "/healthz") return send({ status: "ok", service: "agent-orchestrator-daemon", pid: 123 });
@@ -381,7 +392,7 @@ const server = createServer(async (req, res) => {
 	if (path === "/api/v1/sessions")
 		return send({
 			sessions: projectArchived ? [] : [
-                ...(showLibraryFixture?[{...smokeSession,id:"smoke-standalone",projectId:null,displayName:"Scratch artifact session",artifactFiles:[libraryArtifact("smoke-standalone","scratch-report.md")]}]:[]),
+                ...(showLibraryFixture || sessionAgentsFocus ? [{...smokeSession,id:"smoke-standalone",projectId:null,displayName:"Scratch artifact session",artifactFiles:showLibraryFixture?[libraryArtifact("smoke-standalone","scratch-report.md")]:[]}] : []),
 				smokeSession,
 				...(projectMenuFocus ? [
 					{ ...smokeSession, id: "smoke-recent", displayName: "Smoke recently active", activity: { state: "active", lastActivityAt: "2026-11-26T00:00:00Z" } },
@@ -413,6 +424,7 @@ const server = createServer(async (req, res) => {
 			},
 		});
 	if (path === "/api/v1/sessions/smoke-session") return send({ session: smokeSession });
+	if (path === "/api/v1/sessions/smoke-standalone") return send({session:{...smokeSession,id:"smoke-standalone",projectId:null,displayName:"Scratch artifact session",artifactFiles:[]}});
 	if (path === "/api/v1/sessions/smoke-session/workspace/resolve") {
 		const file = new URL(req.url, "http://host").searchParams.get("path");
 		return send({sessionId:"smoke-session",kind:file?.startsWith("/data/fixture-worktree/")?"linked_worktree":"workspace",path:file});
@@ -444,7 +456,7 @@ const server = createServer(async (req, res) => {
 	if (path.endsWith("/conversation"))
 		return send({
 			conversationId: "smoke-conversation",
-			sessionId: "smoke-session",
+			sessionId: path.split("/")[4],
 			harness: showCostFixture ? "claude-code" : "codex",
 			mode: "chat",
 			controller: showRunningCommandsFixture || backgroundWaitPhase ? "busy" : "ready",
@@ -716,6 +728,81 @@ try {
 	await page.getByRole("button", { name: "Add host", exact: true }).click();
 	await expect(page.getByRole("button", { name: "Smoke project", exact: true })).toBeVisible({ timeout: 20000 });
 	assert.equal((await page.evaluate(() => window.ao.remotes.list()))[0].password, undefined);
+	if (sessionAgentsFocus) {
+		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/session/smoke-standalone"; });
+		await expect(page.getByText("Remote smoke reply", { exact: true })).toBeVisible();
+		await expect.poll(() => requests.some(([,path]) => path === "/api/v1/sessions/smoke-standalone/task-agents")).toBe(true);
+		if (sessionAgentsBaseline) {
+			await expect(page.getByRole("button", { name: "Add task agent", exact: true })).toHaveCount(0);
+			await page.screenshot({path:join(evidence,"session-agents-before.png")});
+		} else {
+			const surface = page.getByTestId("task-agent-surface");
+			const action = async (name, label) => {
+				await page.getByRole("button",{name:`Actions for ${name}`,exact:true}).click();
+				await page.getByRole("menuitem",{name:label,exact:true}).click();
+				await expect(page.getByRole("menu")).toHaveCount(0);
+			};
+			for (const [name, mode] of [["Research", "Chat UI"], ["Terminal check", "Terminal UI"]]) {
+				await page.getByRole("button",{name:"Add task agent",exact:true}).click();
+				await surface.getByLabel("Agent name",{exact:true}).fill(name);
+				await surface.getByRole("button",{name:"Session interface",exact:true}).click();
+				await page.getByRole("menuitem",{name:mode,exact:true}).click();
+				await expect(page.getByRole("menu")).toHaveCount(0);
+				await surface.getByRole("button",{name:"Start empty",exact:true}).click();
+				await expect(page.getByRole("tab",{name,exact:true})).toBeVisible();
+				if (mode === "Chat UI") await expect(surface.getByText("Independent review history",{exact:true})).toBeVisible();
+				else await expect(surface.locator(".xterm-helper-textarea")).toBeVisible();
+				assert.equal(launches.at(-1).body.taskParentId,"smoke-standalone");
+				assert.equal(taskAgents.at(-1).projectId,null);
+			}
+			await page.getByRole("tab",{name:"Research",exact:true}).click();
+			await page.screenshot({path:join(evidence,"session-agents-after.png")});
+			await action("Research","Fork agent");
+			await expect(page.getByRole("tab",{name:"Fork of Research",exact:true})).toBeVisible();
+			await action("Fork of Research","Lock");
+			await expect(surface.getByRole("combobox",{name:"Message the agent"})).toHaveCount(0);
+			await expect(page.getByText(/^Locked · History only/)).toBeVisible();
+			const resumesBefore = requests.filter(([method,path])=>method === "POST" && path.endsWith("/resume-agent")).length;
+			await action("Fork of Research","Unlock");
+			await action("Fork of Research","Archive");
+			await page.getByRole("button",{name:"Archived (1)",exact:true}).click();
+			await page.getByRole("tab",{name:/Fork of Research.*archived/}).click();
+			await action("Fork of Research","Restore");
+			assert.equal(requests.filter(([method,path])=>method === "POST" && path.endsWith("/resume-agent")).length,resumesBefore);
+			await page.reload();
+			await expect(page.getByRole("tab",{name:"Research",exact:true})).toBeVisible();
+			await page.getByRole("tab",{name:"Terminal check",exact:true}).click();
+			await action("Terminal check","Lock");
+			await expect(page.getByText("Saved task-agent terminal output",{exact:true})).toBeVisible();
+			await page.screenshot({path:join(evidence,"session-agents-terminal-history.png")});
+			const extraId = taskAgents.find(agent=>agent.displayName === "Terminal check").id;
+			await page.evaluate(id=>{window.location.hash=`/host/smoke-asb/session/${id}`;},extraId);
+			await expect.poll(()=>page.url().includes(`/session/smoke-standalone?agent=${extraId}`)).toBe(true);
+			await expect(page.getByText("Saved task-agent terminal output",{exact:true})).toBeVisible();
+			await page.getByRole("tab",{name:"Research",exact:true}).click();
+			await expect(surface.getByText("Independent review history",{exact:true})).toBeVisible();
+			await expect(page.getByRole("complementary").getByRole("button",{name:"Research",exact:true})).toHaveCount(0);
+			showStandaloneRecordedFixture=true;
+			await page.reload();
+			await page.getByRole("tab",{name:"Research",exact:true}).click();
+			const fileRequestsStart=requests.length;
+			await surface.getByRole("button",{name:/Open .*child-owned.ts in Files/}).click();
+			await expect(page.getByText(/^Recorded change ·/)).toBeVisible();
+			await expect(page.getByRole("main")).toContainText("childRecorded");
+			const recordedOwner=taskAgents.find(agent=>agent.displayName === "Research").id;
+			assert.ok(requests.slice(fileRequestsStart).some(([method,path])=>method==="GET" && path===`/api/v1/sessions/${recordedOwner}/workspace/file`));
+			assert.equal(requests.slice(fileRequestsStart).some(([,path])=>path==="/api/v1/sessions/smoke-standalone/workspace/file"),false);
+			await page.screenshot({path:join(evidence,"session-agent-recorded-edit.png")});
+			taskAgents.find(agent=>agent.displayName === "Research").artifactFiles=[libraryArtifact(taskAgents[0].id,"research-report.md")];
+			await page.evaluate(()=>{window.location.hash="/host/smoke-asb/project/__standalone__/artifacts";});
+			await expect(page.getByRole("button",{name:"research-report.md",exact:true})).toBeVisible();
+			await expect(page.getByRole("heading",{name:"Research",exact:true})).toBeVisible();
+			await page.screenshot({path:join(evidence,"session-agent-artifacts.png")});
+		}
+		assert.deepEqual(errors,[]);
+		console.log(JSON.stringify({scope:"standalone session agent tabs",baseline:sessionAgentsBaseline,ok:true,osSandbox:sandbox.enabled,evidence,errors}));
+		return;
+	}
 	if (await page.getByRole("button", { name: "Back to sessions", exact: true }).count())
 		await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
 	await page.getByRole("button", { name: "Smoke project", exact: true }).click();
@@ -1935,6 +2022,7 @@ try {
 		await writeFile(join(evidence, "failure.txt"), await page.locator("body").innerText()).catch(() => undefined);
 	}
 	console.error("Smoke evidence:", evidence);
+	if (sessionAgentsFocus) console.error("Session agent fixture diagnostics:", JSON.stringify({errors,launches,taskAgents}));
 	throw error;
 } finally {
     if(clipboardSaved) await app?.evaluate(async ({clipboard})=>{await clipboard.write(globalThis.__aoSmokeClipboard);delete globalThis.__aoSmokeClipboard;}).catch(()=>undefined);
