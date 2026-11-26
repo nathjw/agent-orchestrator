@@ -71,6 +71,40 @@ func TestTaskAgentGuardFailsClosedWhenStateCannotBeRead(t *testing.T) {
 		t.Fatalf("unknown admission allowed: %d", w.Code)
 	}
 }
+
+func TestInputFencesPermitOnlyExactStopAndArchiveActions(t *testing.T) {
+	for name, record := range map[string]domain.SessionRecord{
+		"locked tab":           {TaskParentID: "lead", TaskAgentLocked: true},
+		"archived tab":         {TaskParentID: "lead", TaskAgentArchived: true},
+		"cancelled queue lead": {Kind: domain.KindWorker, WorkQueueHeld: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := SessionsController{Svc: &taskAgentHTTPService{record: record}}
+			for _, tc := range []struct {
+				method, path string
+				allowed      bool
+			}{
+				{http.MethodPost, "kill", true},
+				{http.MethodPost, "exit-agent", true},
+				{http.MethodPost, "send", false},
+				{http.MethodPost, "resume-agent", false},
+				{http.MethodPost, "restore", false},
+				{http.MethodPatch, "conversation/settings", false},
+				{http.MethodPut, "kill", false},
+				{http.MethodPost, "kill/other", false},
+				{http.MethodPost, "exit-agent/other", false},
+			} {
+				called := false
+				h := c.TaskAgentMutationGuard(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, httptest.NewRequest(tc.method, "/api/v1/sessions/task/"+tc.path, nil))
+				if called != tc.allowed || !tc.allowed && w.Code != http.StatusConflict {
+					t.Fatalf("%s %s: dispatched=%v status=%d, want dispatched=%v", tc.method, tc.path, called, w.Code, tc.allowed)
+				}
+			}
+		})
+	}
+}
 func TestTaskAgentManagementAndHistoryRoutes(t *testing.T) {
 	svc := &taskAgentHTTPService{record: domain.SessionRecord{ID: "extra-2", TaskParentID: "task-1", DisplayName: "Cross check", TaskAgentLocked: true}}
 	router := chi.NewRouter()

@@ -6,6 +6,12 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
 ## Sandbox-compatible agent CLI (2026-11-26)
 
+- Follow-up `a4786fe059` permits only exact POST Stop/Archive routes through
+  input fences. A cancelled queue lead was otherwise reported as a read-only
+  task agent and could not be archived. Send, Resume, Restore, settings and
+  interface changes remain fenced; lifecycle/worktree safety checks remain in
+  their existing services. See WORK-QUEUE.md for the regression and merge seam.
+
 - `9068a26744` adds the private, authenticated CLI IPC transport and removes the
   five queue MCP workarounds. Codex, Claude Code, OpenCode and dsh use ordinary
   `ao` commands in Chat/Terminal launch and restore paths, including native
