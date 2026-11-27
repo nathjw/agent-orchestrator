@@ -2,6 +2,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { sessionArtifactFileQueryOptions } from "../renderer/hooks/useSessionWorkspaceFiles";
+import { ARTIFACT_EXCERPT_BYTES, HTML_INLINE_BYTES, HTML_INLINE_LINES } from "../renderer/lib/artifact-text";
 
 vi.mock("../renderer/lib/bridge", () => ({ aoBridge: {} }));
 
@@ -10,7 +11,7 @@ afterEach(() => {
 	vi.unstubAllEnvs();
 });
 
-const content = `<!doctype html><html><body>${"<p>Report data 🐨</p>\n".repeat(60_000)}<p>End of report</p></body></html>`;
+const content = `<!doctype html><html><body>${"<p>Report data 🐨 and embedded report details</p>\n".repeat(12_000)}<p>End of report</p></body></html>`;
 const bytes = new TextEncoder().encode(content);
 
 async function readArtifact(path: string) {
@@ -77,4 +78,44 @@ it("keeps small HTML editable with its complete fingerprint", async () => {
 	const detail = await readArtifact("report.html");
 	expect(detail).toMatchObject({ content: "<h1>Hello</h1>", contentTruncated: false, editable: true });
 	expect(detail.fileFingerprint).toMatch(/^[a-f0-9]{64}$/);
+});
+
+it.each(["full", "excerpt"] as const)("bounds a chunked arbitrarily large HTML %s response", async (preview) => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	const chunk = new Uint8Array(16 * 1024).fill(97);
+	const cancel = vi.fn();
+	let pulls = 0;
+	const budget = preview === "full" ? HTML_INLINE_BYTES : ARTIFACT_EXCERPT_BYTES;
+	vi.stubGlobal("fetch", vi.fn(async () => new Response(new ReadableStream({
+		pull(controller) { if (++pulls > budget / chunk.length + 8) controller.error(new Error("Exceeded controlled test stream")); else controller.enqueue(chunk); }, cancel,
+	}), { headers: { "content-length": String(2 ** 40) } })));
+	const client = new QueryClient();
+	try {
+		const detail = await client.fetchQuery(sessionArtifactFileQueryOptions("worker", "huge.html", "http://ao-api-token.localhost:4000/huge.html", undefined, false, preview));
+		expect(detail).toMatchObject({ contentTruncated: true, editable: false, fileFingerprint: "", size: 2 ** 40 });
+		expect(detail.content).toHaveLength(budget);
+		expect(cancel).toHaveBeenCalledOnce();
+		expect(pulls).toBeLessThanOrEqual(budget / chunk.length + 2);
+	} finally { client.clear(); }
+});
+
+it("keeps excerpt and complete-view cache entries separate", async () => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	vi.stubGlobal("fetch", vi.fn(async () => new Response(content)));
+	const client = new QueryClient();
+	try {
+		const full = sessionArtifactFileQueryOptions("worker", "report.html", "http://ao-api-token.localhost:4000/report.html");
+		const excerpt = sessionArtifactFileQueryOptions("worker", "report.html", "http://ao-api-token.localhost:4000/report.html", undefined, false, "excerpt");
+		expect(full.queryKey).not.toEqual(excerpt.queryKey);
+		const prefix = await client.fetchQuery(excerpt);
+		expect(new TextEncoder().encode(prefix.content).byteLength).toBeLessThanOrEqual(ARTIFACT_EXCERPT_BYTES);
+		expect(prefix.contentTruncated).toBe(true);
+		expect(await client.fetchQuery(full)).toMatchObject({ content, contentTruncated: false });
+	} finally { client.clear(); }
+});
+
+it.each(["\n", "\r", "\r\n", "\u2028", "\u2029"])("routes dense HTML to sections before creating a large source DOM (%j)", async (newline) => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	vi.stubGlobal("fetch", vi.fn(async () => new Response(newline.repeat(HTML_INLINE_LINES))));
+	expect(await readArtifact("dense.html")).toMatchObject({ contentTruncated: true, editable: false, binary: false });
 });

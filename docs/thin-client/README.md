@@ -440,8 +440,12 @@ works while a control inside the sandboxed page has focus. Expanding and reducin
 keep the same page mounted, preserving its interactive state.
 
 The file/artifact viewer reads `.html` and `.htm` artifacts without a preview
-size cutoff. These files retain their source view; large documents remain
-read-only, and other text files retain the existing preview limit.
+file-size rejection. Documents up to 1 MiB and 25,000 lines use the normal source
+view. Larger or denser files open as read-only 64 KiB source sections with
+**Previous section** and **Next section** controls. Sections stay on the owning
+host's authenticated file route and update when the open file refreshes. Hover
+cards read and parse only a 64 KiB excerpt. Other text previews and the existing
+edit limit are unchanged.
 
 An orchestrator's **⋮ → Remind orchestrator** resends its current core instructions
 to the same conversation, including after `/compact`. **Reset orchestrator…**

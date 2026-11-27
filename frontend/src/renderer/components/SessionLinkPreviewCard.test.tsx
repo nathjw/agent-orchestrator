@@ -7,13 +7,15 @@ import type { SessionLinkSource } from "../lib/use-session-link-navigation";
 import type { PullRequestFacts, SessionArtifact, WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import { ArtifactLinkPreviewCard, SessionLinkPreviewCard, artifactExcerpt, markdownPreviewSource } from "./SessionLinkPreviewCard";
 
-const mocks = vi.hoisted(() => ({ restore: vi.fn(), source: vi.fn(), artifactFile: vi.fn() }));
+const mocks = vi.hoisted(() => ({ restore: vi.fn(), source: vi.fn(), artifactFile: vi.fn(), artifactOptions: vi.fn() }));
 
 vi.mock("../hooks/useSessionWorkspaceFiles", () => ({
-	sessionArtifactFileQueryOptions: (sessionId: string, path: string, rawUrl: string) => ({
+	sessionArtifactFileQueryOptions: (sessionId: string, path: string, rawUrl: string, errorMessage?: string, cloud?: boolean, preview?: string) => {
+		mocks.artifactOptions(sessionId, path, rawUrl, errorMessage, cloud, preview);
+		return ({
 		queryKey: ["session-artifact-file", rawUrl, sessionId, path],
 		queryFn: () => mocks.artifactFile(path),
-	}),
+	}); },
 }));
 
 vi.mock("../hooks/useRestoreSession", () => ({
@@ -221,6 +223,14 @@ function renderWithQuery(ui: React.ReactElement) {
 }
 
 describe("artifactExcerpt", () => {
+	it("bounds thin HTML parsing even when given a cached complete document", () => {
+		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+		const parse = vi.spyOn(DOMParser.prototype, "parseFromString");
+		try {
+			artifactExcerpt("html", "<p>Report</p>" + "x".repeat(70_000));
+			expect(parse.mock.calls[0][0].length).toBeLessThanOrEqual(64 * 1024);
+		} finally { parse.mockRestore(); vi.unstubAllEnvs(); }
+	});
 	it("reads an html page's visible text without scripts or styles", () => {
 		const html = "<html><head><title>Q3 plan</title><style>p{}</style></head><body><script>alert(1)</script><p>Ship   links</p></body></html>";
 		expect(artifactExcerpt("html", html)).toBe("Q3 plan\nShip links");
@@ -351,6 +361,19 @@ describe("ArtifactLinkPreviewCard", () => {
 
 		expect(await screen.findByText("Remote chart")).toBeInTheDocument();
 		expect(container.querySelector("iframe")).toBeNull();
+	});
+
+	it("uses the separate bounded excerpt query for a thin HTML hover card", async () => {
+		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+		mocks.artifactOptions.mockClear();
+		try {
+			const page = artifact({ kind: "html", name: "chart.html", path: "chart.html" });
+			mocks.source.mockReturnValue(source({ workspaces: [workspace(session({ artifactFiles: [page] }))] }));
+			mocks.artifactFile.mockResolvedValue({ binary: false, content: "<p>Bounded excerpt</p>" });
+			renderWithQuery(<ArtifactLinkPreviewCard href="ao://sessions/project-a/worker-367/artifacts/chart.html" sourceHostId="box-a" />);
+			expect(await screen.findByText("Bounded excerpt")).toBeInTheDocument();
+			expect(mocks.artifactOptions).toHaveBeenCalledWith("worker-367", "chart.html", expect.any(String), undefined, false, "excerpt");
+		} finally { vi.unstubAllEnvs(); }
 	});
 
 	it("names an orchestrator's artifacts as the orchestrator's, with the session id once", () => {

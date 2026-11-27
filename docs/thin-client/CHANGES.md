@@ -3056,14 +3056,18 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 ## Large HTML artifact previews (2026-11-27)
 
 - Implementation `ebb9d944bf` removes the shared artifact reader's 256 KiB
-  preview cutoff for remote `.html`/`.htm` artifacts in the thin build. Reads
-  consume the complete response, including chunked responses and multibyte
-  UTF-8 boundaries. Other text previews and the existing edit limit stay bounded.
+  preview rejection for remote `.html`/`.htm` artifacts in the thin build.
+  Review follow-up bounds the normal source view to 1 MiB/25,000 lines; larger
+  or denser files remain previewable in read-only 64 KiB sections. Hover cards
+  use a separate 64 KiB excerpt query and parser budget. Other text previews
+  and the existing edit limit stay bounded.
 - HTML retains its source view and binary detection. No daemon/API, IPC,
-  authenticated proxy, render-origin, sandbox or network policy changes.
+  host authentication, render-origin, sandbox or network allowlist changes.
+  The proxy exposes the existing Content-Range response metadata for section
+  validation, preserving other exposed headers and the same authenticated route.
   Preserve the thin-only extension/build guard in
   `frontend/src/renderer/hooks/useSessionWorkspaceFiles.ts` on upstream merges.
-- All 382 thin tests, 78 focused artifact/workspace tests, frontend and E2E
+- Initial checks: all 382 thin tests, 78 focused artifact/workspace tests, frontend and E2E
   typechecks pass. Linux packaging and the capability audit pass (649 entries;
   unchanged 88,133-byte main). Native sandboxed Electron reproduces the error
   on base and loads the same 380,104-byte document through its final line after
@@ -3078,3 +3082,12 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   unchanged-content control and a same-size rewrite, and retains the same viewer.
   The native large-HTML fixture also exercises refetch through its focus listener
   and checks that editing remains unavailable.
+- Controlled chunked responses announce 1 TiB while generating only small chunks;
+  tests establish cancellation, finite buffers, separate hover caching and bounded
+  DOM parsing without creating huge files. Source sections preserve UTF-8 across
+  byte boundaries, discard preceding bytes if a host ignores Range, keep only the
+  current section, and abort replaced reads. The native fixture browses the entire
+  1,310,741-byte report through 21 sections and refreshes an edit beyond an unchanged
+  cached prefix. It separately retains the original 380,104-byte inline preview
+  and content-revision regression. Matched captures and exact final checks/gaps
+  are recorded in the PR and implementation report.

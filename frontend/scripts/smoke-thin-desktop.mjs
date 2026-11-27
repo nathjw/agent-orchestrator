@@ -25,7 +25,9 @@ const notificationsBaseline = process.env.AO_THIN_SMOKE_NOTIFICATIONS_BASELINE =
 let notificationLoadError = false;
 const markdownFocus = process.env.AO_THIN_SMOKE_MARKDOWN_ONLY === "1";
 const markdownBaseline = process.env.AO_THIN_SMOKE_MARKDOWN_BASELINE === "1";
-const largeHtmlFocus = process.env.AO_THIN_SMOKE_LARGE_HTML_ONLY === "1";
+const pagedHtmlFocus = process.env.AO_THIN_SMOKE_PAGED_HTML_ONLY === "1";
+const pagedHtmlBaseline = process.env.AO_THIN_SMOKE_PAGED_HTML_BASELINE === "1";
+const largeHtmlFocus = process.env.AO_THIN_SMOKE_LARGE_HTML_ONLY === "1" || pagedHtmlFocus;
 const largeHtmlBaseline = process.env.AO_THIN_SMOKE_LARGE_HTML_BASELINE === "1";
 const largeHtmlRefreshBaseline = process.env.AO_THIN_SMOKE_LARGE_HTML_REFRESH_BASELINE === "1";
 const artifactPath = largeHtmlFocus ? "large-report.html" : "tldr-synthesis.md";
@@ -119,9 +121,11 @@ let artifactDeleted = false;
 let artifactText = "# TLDR synthesis\n\nTwo task agents agree.\n\n![Evidence](images/evidence.png)\n";
 if (markdownFocus) artifactText = "# TLDR synthesis\n\n" + "The document preview follows the reading width selected for conversations. Review the evidence, compare the implementation and keep the full context in view. ".repeat(4) + "\n\n![Evidence](images/evidence.png)\n";
 if (largeHtmlFocus) artifactText = '<!doctype html>\n<html lang="en">\n<body>\n<h1>Large HTML report</h1>\n' + '<p>Report data</p>\n'.repeat(20_000) + '<p>End of report</p>\n</body>\n</html>\n';
+if (pagedHtmlFocus) artifactText = Array.from({ length: 20 }, (_, index) => (`<p>Section ${index + 1} source data</p>\n` + '<p>Bounded source row</p>\n'.repeat(3000)).slice(0, 64 * 1024).padEnd(64 * 1024, " ")).join("") + '<p>End of report</p>\n';
 const originalArtifactText = artifactText;
 const artifactWrites = [];
 const artifactRestores = [];
+const htmlRanges = [];
 const artifactFingerprint = text => createHash("sha256").update(text).digest("hex");
 const nativeArtifactUrl = (sessionId,file) => {
  const alphabet="abcdefghijklmnopqrstuvwxyz234567";let bits=0,value=0,encoded="";
@@ -469,6 +473,13 @@ const server = createServer(async (req, res) => {
  if (path.startsWith("/api/v1/sessions/smoke-session/preview/files/")) {
   const query = new URL(req.url, "http://host").searchParams;
   assert.equal(query.get("source"), "artifact"); assert.equal(query.get("raw"), "true");
+  if (pagedHtmlFocus) {
+   const bytes = Buffer.from(artifactText), range = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? "");
+   const start = range ? Number(range[1]) : 0, end = range ? Math.min(Number(range[2]), bytes.length - 1) : bytes.length - 1;
+   if (range) htmlRanges.push([start, end]);
+   res.writeHead(range ? 206 : 200, {"content-type":"text/html; charset=utf-8", "content-length":String(end-start+1), "cache-control":"no-store", "access-control-expose-headers":"ETag", ...(range ? {"content-range":`bytes ${start}-${end}/${bytes.length}`} : {})});
+   return res.end(bytes.subarray(start,end+1));
+  }
   if (path.endsWith("/images/evidence.png")) {
    if (markdownFocus) {
     res.writeHead(200, {"content-type":"image/svg+xml"});
@@ -1529,8 +1540,56 @@ try {
 	if (largeHtmlFocus) {
 		await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 1000));
 		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-session"; });
+		if (pagedHtmlFocus && !pagedHtmlBaseline) {
+			await page.evaluate(() => {
+				window.__htmlParseSizes = [];
+				const parse = DOMParser.prototype.parseFromString;
+				DOMParser.prototype.parseFromString = function(input, type) { if (type === "text/html") window.__htmlParseSizes.push(String(input).length); return parse.call(this, input, type); };
+			});
+			await page.getByRole("link", { name: "Read TLDR report", exact: true }).hover();
+			await expect.poll(() => page.evaluate(() => window.__htmlParseSizes.length)).toBeGreaterThan(0);
+			assert.ok((await page.evaluate(() => window.__htmlParseSizes)).every(size => size <= 64 * 1024));
+		}
 		await page.getByRole("link", { name: "Read TLDR report", exact: true }).click();
 		await page.getByRole("button", { name: "Maximize", exact: true }).click();
+		if (pagedHtmlBaseline) {
+			await expect(page.getByText(/File is too large to preview/)).toBeVisible();
+			await page.screenshot({ path: join(evidence, "large-html-sections-before.png") });
+			assert.deepEqual(errors, []);
+			console.log(JSON.stringify({ scope: "Large HTML before sectioned source", ok: true, bytes: Buffer.byteLength(artifactText), osSandbox: sandbox.enabled, evidence, errors }));
+			return;
+		}
+		if (pagedHtmlFocus) {
+			const source = page.locator('pre[aria-label="large-report.html"]');
+			await expect(source).toContainText("Section 1 source data");
+			await expect(page.getByText(/File is too large to preview/)).toHaveCount(0);
+			await expect(page.locator("diffs-container")).toHaveCount(0);
+			await page.getByRole("button", { name: "Next section", exact: true }).click();
+			await expect(source).toContainText("Section 2 source data");
+			await page.getByRole("button", { name: "Previous section", exact: true }).click();
+			await expect(source).toContainText("Section 1 source data");
+			await page.screenshot({ path: join(evidence, "large-html-sections.png") });
+			for (let section = 2; section <= 21; section++) {
+				await page.getByRole("button", { name: "Next section", exact: true }).click();
+				await expect(source).toContainText(section === 21 ? "End of report" : `Section ${section} source data`);
+				assert.ok((await source.textContent()).length <= 64 * 1024 + 3);
+			}
+			await expect(page.getByRole("button", { name: "Next section", exact: true })).toBeDisabled();
+			artifactText = artifactText.replace("End of report", "New of report");
+			assert.equal(Buffer.byteLength(artifactText), Buffer.byteLength(originalArtifactText));
+			await page.waitForTimeout(10_100);
+			await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+			await expect(source).toContainText("New of report");
+			await page.getByRole("button", { name: artifactPath, exact: true }).press("ArrowDown");
+			await expect(page.getByRole("menu").last()).toBeVisible();
+			await expect(page.getByRole("menuitem", { name: "Edit file", exact: true })).toHaveCount(0);
+			await page.keyboard.press("Escape");
+			assert.ok(htmlRanges.every(([start,end]) => end-start+1 <= 64 * 1024 + 3));
+			await page.screenshot({ path: join(evidence, "large-html-final-section.png") });
+			assert.deepEqual(errors, []);
+			console.log(JSON.stringify({ scope: "Bounded large HTML source", ok: true, osSandbox: sandbox.enabled, bytes: Buffer.byteLength(artifactText), sections: 21, boundedHover: true, ranges: htmlRanges.length, evidence, errors }));
+			return;
+		}
 		if (largeHtmlBaseline) await expect(page.getByText(/File is too large to preview/)).toBeVisible();
 		else {
 			await expect(page.locator("diffs-container")).toBeVisible();
