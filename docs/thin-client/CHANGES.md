@@ -2503,3 +2503,34 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   now waits for the turn and activity rows together before checking correlation;
   no production lifecycle behavior changes. The synchronized test passes 50
   race runs, and its complete Chat group is rerun before handoff.
+
+### Readable coordination posts in Chat (2026-11-27)
+
+- Implementation `2bd3671f3c`; private-main integration `4fc3ff1fb2`. The
+  additive `CoordinationPost` card presents task/sender names, response outcomes,
+  progress, report states, readable excerpts and existing session/artifact links.
+  Request IDs, original envelopes and agent delivery instructions move into a
+  technical-details disclosure. Finished responses do not imply finished PRs.
+- Completion and synthesis receipts use the exact known daemon text envelope;
+  unrecognized formats remain visible prose. Failed contributors remain visible
+  in a combined result. Superseded reports have an earlier-report note. Sender
+  names resolve only within the current Chat link provider's owning host.
+- Preserve the thin guards in `WorkerUpdates`, `OriginMessage`, `SteerMessage`,
+  `ActivityRow` and the orchestrator's direct-steer run. Keep the steer renderer
+  responsible for attachments, annotations and delete-delivery warnings. The
+  shared plain-reference hook moved to `chat/agent-prose.ts` and retains its
+  existing export, so session mentions and paths keep their previous behavior.
+- No daemon/API, provider input, storage, network, IPC or execution changes. Human
+  and ordinary provider posts retain their normal rendering. A leading robot
+  marker uses the card icon; its original text remains in details. See
+  [CHAT-POSTS.md](CHAT-POSTS.md) for the implementation map and fixture switches.
+- The Linux x64 package and capability audit pass. Matching base `fc755fffe1`
+  and implementation `4fc3ff1fb2` sandboxed Electron fixtures pass all seven
+  post states, expanded technical details and no-prompt assertions, with zero
+  JavaScript errors. Registered screenshots and the self-contained comparison
+  live in the implementation session artifacts rather than Git. Full local
+  validation and exact gaps are recorded with the final verification report.
+- Hosted Actions is intentionally unavailable under the owner's policy; no
+  settings/runners were changed and hosted checks are not claimed passed.
+  Windows/macOS native execution and the private daemon bundle are not claimed
+  locally verified for this presentation-only change.
