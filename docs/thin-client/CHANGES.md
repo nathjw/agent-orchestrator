@@ -2805,6 +2805,13 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   that PR base. Normal fixture access, a native SQLite dependency and a short
   disk-backed temp alias resolve the broad-suite environment failures. Existing
   startup, date-format and localization failures reproduce on the unchanged base.
+- Rebase `3ab3a5cf9d` onto private main `ee179b9e24` preserves work-queue
+  categories and all three feature ledgers. The recorder retains notification
+  and image-gallery modes; notification code matches original `9ad9f02a7d`.
+  All 362 thin tests, 73 shared notification/topbar tests and both typechecks
+  pass. Linux packaging/audit, matching sandboxed notification before/after
+  flows and the category lifecycle fixture pass without JavaScript exceptions
+  or starting agents. Prior broad-suite/platform gaps remain documented.
 
 ## Maximised Chat image gallery (2026-11-27)
 
