@@ -2825,6 +2825,12 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   audit and matching native review reproductions/original navigation flows pass.
   Captures cover all three urgent types on page two, resolved/routine history
   and an interactive fullscreen inbox. Prior broad/platform gaps remain recorded.
+- Follow-up rebase `5a63a7c89f` preserves private main `eb658da5cc` and its
+  Chat web-link handoff. Notification review fixes are byte-identical to the
+  published `2f82598acb`; smoke blocks/recording retain all independent modes.
+  All 370 thin tests, 498 affected shared checks, both typechecks, Linux
+  packaging/audit, native notification/fullscreen flows and the intercepted
+  web-link handoff fixture pass. No real browser or agent turn is started.
 
 ## Maximised Chat image gallery (2026-11-27)
 
