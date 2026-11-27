@@ -793,7 +793,8 @@ export const ChatComposer = memo(function ChatComposer({
 	}, [fileAttachments.attachments, fileAttachments.preparing, holdAttachments, onHeldAttachmentsChange]);
 
 	const slashCommands = useMemo<ChatSkill[]>(() => {
-		if (!onCompact || compactUnavailable === "This agent cannot compact its history") return skills;
+		const allowedSkills = skills.filter((skill) => !/^(new|clear)$/i.test(skill.name));
+		if (!onCompact || compactUnavailable === "This agent cannot compact its history") return allowedSkills;
 		return [
 			{
 				name: "compact",
@@ -801,7 +802,7 @@ export const ChatComposer = memo(function ChatComposer({
 				description: "Summarize earlier history to reclaim context",
 				source: "AO",
 			},
-			...skills.filter((skill) => skill.name !== "compact"),
+			...allowedSkills.filter((skill) => skill.name !== "compact"),
 		];
 	}, [compactUnavailable, onCompact, skills]);
 
@@ -1686,6 +1687,11 @@ export const ChatComposer = memo(function ChatComposer({
 		const sendNativeImages = recoveringDelivery?.nativeImages ?? Boolean(nativeImages);
 		setSendError(null);
 		setSteerOutcomeNotice(null);
+
+		if (/^\/(new|clear)(?:\s|$)/i.test(body)) {
+			setSendError("/new and /clear cannot be used in Chat. Use Reset orchestrator in the orchestrator menu for a fresh context.");
+			return;
+		}
 
 		if (!recoveringDelivery && !savingQueuedEdit && body === "/compact" && onCompact) {
 			if (fileReferences.length) { setSendError("chat.draft.fileReferencesCompactUnsupported"); return; }

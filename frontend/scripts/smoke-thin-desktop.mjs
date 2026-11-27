@@ -11,6 +11,9 @@ import { createHash } from "node:crypto";
 // Run after thin:package in an isolated worktree. Only disposable fixture data is used.
 const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
 const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
+const orchestratorContextFocus = process.env.AO_THIN_SMOKE_ORCHESTRATOR_CONTEXT_ONLY === "1";
+const orchestratorContextBaseline = process.env.AO_THIN_SMOKE_ORCHESTRATOR_CONTEXT_BASELINE === "1";
+let orchestratorReset = false;
 const globalSettingsFocus = process.env.AO_THIN_SMOKE_SETTINGS_ONLY === "1";
 const projectMenuFocus = process.env.AO_THIN_SMOKE_PROJECT_MENU_ONLY === "1";
 const sessionAgentsFocus = process.env.AO_THIN_SMOKE_SESSION_AGENTS_ONLY === "1";
@@ -180,6 +183,15 @@ const server = createServer(async (req, res) => {
 		return send({ hostId: "smoke-asb", token: "aod_smoke-device", credential: "pairing-code" });
 	if (req.headers.authorization !== "Bearer aod_smoke-device") return send({ code: "BAD_PASSWORD" }, 401);
 
+	if (orchestratorContextFocus && path === "/api/v1/orchestrators/smoke-orchestrator/remind" && req.method === "POST") {
+		res.writeHead(204); return res.end();
+	}
+	if (orchestratorContextFocus && path === "/api/v1/orchestrators" && req.method === "POST") {
+		const body = await readBody(req);
+		assert.equal(body.projectId, "smoke-project"); assert.equal(body.clean, true);
+		orchestratorReset = true;
+		return send({orchestrator:{id:"smoke-orchestrator-new",projectId:"smoke-project"}},201);
+	}
  if(path==="/api/v1/projects/smoke-project/work-queue"){
   if(req.method==="PUT"){const body=await readBody(req);assert.equal(body.revision,queueFixture.queue.revision);queueFixture.queue.running=body.running;queueFixture.queue.generation++;queueFixture.queue.revision++;return send({queue:queueFixture.queue});}
   return send(queueFixture);
@@ -417,7 +429,7 @@ const server = createServer(async (req, res) => {
 					{ ...smokeSession, id: "smoke-validating", displayName: "Smoke validating", kanbanColumn: "validating", displayStatus: "AO review" },
 					{ ...smokeSession, id: "smoke-review", displayName: "Smoke in review", kanbanColumn: "needs_review", displayStatus: "Review pending" },
 				] : []),
-				{ ...smokeSession, id: "smoke-orchestrator", kind: "orchestrator", displayName: "default-1" },
+				{ ...smokeSession, id: orchestratorReset ? "smoke-orchestrator-new" : "smoke-orchestrator", kind: "orchestrator", displayName: "default-1" },
 				{ ...smokeSession, id: "smoke-pinned", isPinned: true, pinnedAt: "2026-11-22T00:00:00Z", displayName: "Smoke pinned" },
 				{ ...smokeSession, id: "smoke-completed", status: "mergeable", displayStatus: "Mergeable", kanbanColumn: "ready", displayName: "Smoke ready" },
 				{ ...smokeSession, id: "smoke-merged", status: "exited", scmStatus: "merged", displayStatus: "Merged", activity: { state: "exited" }, kanbanColumn: "ready", displayName: "Smoke merged" },
@@ -441,6 +453,7 @@ const server = createServer(async (req, res) => {
 				displayName: "Smoke terminal",
 			},
 		});
+	if (orchestratorContextFocus && /^\/api\/v1\/sessions\/smoke-orchestrator(?:-new)?$/.test(path)) return send({session:{...smokeSession,id:path.split("/").pop(),kind:"orchestrator",displayName:"default-1"}});
 	if (path === "/api/v1/sessions/smoke-session") return send({ session: smokeSession });
 	if (path === "/api/v1/sessions/smoke-standalone") return send({session:{...smokeSession,id:"smoke-standalone",projectId:null,displayName:"Scratch artifact session",artifactFiles:[]}});
 	if (path === "/api/v1/sessions/smoke-session/workspace/resolve") {
@@ -802,6 +815,47 @@ try {
 		}
 		assert.deepEqual(errors, []);
 		console.log(JSON.stringify({scope:"Goal status", baseline:goalBaseline, ok:true, osSandbox:sandbox.enabled, evidence, errors}));
+		return;
+	}
+	if (orchestratorContextFocus) {
+		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-orchestrator"; });
+		await expect(page.getByText("Remote smoke reply",{exact:true})).toBeVisible();
+		const menu = async () => {
+			await expect(page.getByRole("menu")).toHaveCount(0);
+			await page.getByRole("button",{name:"Session actions",exact:true}).click();
+			await expect(page.getByRole("menu")).toBeVisible();
+		};
+		await menu();
+		if (orchestratorContextBaseline) {
+			await expect(page.getByRole("menuitem",{name:"Remind orchestrator",exact:true})).toHaveCount(0);
+			await page.screenshot({path:join(evidence,"orchestrator-menu-before.png")});
+		} else {
+			await expect(page.getByRole("menuitem",{name:"Remind orchestrator",exact:true})).toBeVisible();
+			await expect(page.getByRole("menuitem",{name:"Reset orchestrator…",exact:true})).toBeVisible();
+			await page.screenshot({path:join(evidence,"orchestrator-menu-after.png")});
+			await page.getByRole("menuitem",{name:"Remind orchestrator",exact:true}).click();
+			await expect(page.getByText("Orchestrator reminder sent",{exact:true})).toBeVisible();
+			assert.equal(requests.filter(([method,path])=>method==="POST"&&path.endsWith("/remind")).length,1);
+			await menu(); await page.getByRole("menuitem",{name:"Reset orchestrator…",exact:true}).click();
+			await expect(page.getByRole("dialog")).toBeVisible();
+			await page.screenshot({path:join(evidence,"orchestrator-reset-confirmation.png")});
+			await page.getByRole("button",{name:"Cancel",exact:true}).click();
+			assert.equal(orchestratorReset,false);
+			const field=page.getByRole("combobox",{name:"Message the agent",exact:true});
+			await field.fill("/clear");await field.press("Enter");
+			await expect(page.getByText(/cannot be used in Chat/)).toBeVisible();
+			await expect(field).toHaveText("/clear");
+			await page.screenshot({path:join(evidence,"orchestrator-clear-blocked.png")});
+			await field.fill("");
+			await menu(); await page.getByRole("menuitem",{name:"Reset orchestrator…",exact:true}).click();
+			await page.getByRole("button",{name:"Reset orchestrator",exact:true}).click();
+			await expect(page).toHaveURL(/session\/smoke-orchestrator-new$/);
+			await expect(page.getByRole("dialog")).toHaveCount(0);
+			assert.equal(orchestratorReset,true);
+			await page.screenshot({path:join(evidence,"orchestrator-reset-complete.png")});
+		}
+		assert.deepEqual(errors,[]);
+		console.log(JSON.stringify({scope:"orchestrator context",baseline:orchestratorContextBaseline,ok:true,osSandbox:sandbox.enabled,evidence,errors}));
 		return;
 	}
 	if (monitorFocus) {

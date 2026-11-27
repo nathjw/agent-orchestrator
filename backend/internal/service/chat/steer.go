@@ -379,6 +379,9 @@ func (c *Controller) Steer(ctx context.Context, msg ports.ChatUserMessage) (Stee
 }
 
 func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage) (SteerResult, error) {
+	if err := validateChatLifecycleCommand(msg); err != nil {
+		return SteerResult{}, err
+	}
 
 	requestJSON, err := encodeSteerDeliveryRequest(msg)
 	if err != nil {

@@ -1,3 +1,4 @@
+import { useOrchestratorContextEntries } from "../../thin-client/renderer/OrchestratorContext";
 import { useCallback, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -68,6 +69,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	// whether this one can, and why not.
 	const forkable = Boolean(session && !session.cloud);
 	const forkOptions = useSessionForkOptions(session, forkable);
+	const orchestratorEntries = useOrchestratorContextEntries(import.meta.env.VITE_AO_THIN_CLIENT === "1" ? session : undefined);
 	if (!session) return [];
 
 	const branch = sessionBranchPresentation(session).branch;
@@ -93,7 +95,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 		});
 	};
 
-	const entries: MenuEntry[] = [...workspaceEntries, { kind: "separator", id: "session-workspace-sep" }];
+	const entries: MenuEntry[] = [...orchestratorEntries, ...workspaceEntries, { kind: "separator", id: "session-workspace-sep" }];
 	if (import.meta.env.VITE_AO_THIN_CLIENT === "1") {
 		entries.push({
 			kind: "item",

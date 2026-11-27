@@ -1418,6 +1418,9 @@ func (s *Service) Send(
 	id domain.SessionID,
 	msg ports.ChatUserMessage,
 ) (domain.ConversationTurn, error) {
+	if err := validateChatLifecycleCommand(msg); err != nil {
+		return domain.ConversationTurn{}, err
+	}
 	record, err := s.requireChatSession(ctx, id)
 	if err != nil {
 		return domain.ConversationTurn{}, err

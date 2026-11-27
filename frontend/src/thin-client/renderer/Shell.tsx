@@ -1,3 +1,4 @@
+import { OrchestratorResetDialog } from "./OrchestratorContext";
 import { CollapsedSidebar } from "./CollapsedSidebar";
 import { Archive } from "./Archive";
 import { ArchiveModalHost } from "../../renderer/components/ArchiveModalHost";
@@ -245,7 +246,7 @@ export function ThinShell() {
 	const visiblePanel = panel;
 	const globalSettingsOpen = settings?.scope === "global" && settings.section !== "harness";
 	return (
-		<><AgentStopDialog />
+		<><AgentStopDialog /><OrchestratorResetDialog />
 		<ShellProvider value={shell}>
 			<SidebarProvider
 				open={sidebarOpen}

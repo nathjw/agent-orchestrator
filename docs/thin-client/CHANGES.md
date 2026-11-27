@@ -4,6 +4,49 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Project orchestrator context controls (2026-11-27)
+
+- `4dedbc8ac0` adds **Remind orchestrator** and confirmed **Reset orchestrator…**
+  to live remote project orchestrator menus. Reminders use the daemon's current
+  spawn/restore instruction builder and normal message queue; reset reuses clean
+  orchestrator replacement, project launch defaults and host-scoped navigation.
+  Old conversation history is retained. `/compact` and Remind remain separate
+  operations.
+- Chat hides and refuses `/new` and `/clear`, including manually typed commands,
+  arguments, case variants and structured text. Drafts remain editable; native
+  Terminal commands are unaffected. Preserve the shared menu/composer seams and
+  daemon Chat guards when merging upstream. See [context controls](ORCHESTRATOR-CONTEXT.md).
+- All 227 thin tests, 291 shared composer/menu tests, both TypeScript checks,
+  focused private-daemon regressions, 9 bundle-script tests and Go vet pass.
+  Changed-code lint reports zero issues; full lint retains unrelated baseline
+  findings. The Linux package and capability audit pass. Isolated sandboxed
+  Electron captures cover the before/after menu, reminder delivery, cancelled
+  reset, blocked `/clear` retaining its draft, and fresh-session navigation.
+- Broader backend runs encountered inherited live agent-CLI environment,
+  host disk-quota failures and existing private-profile test expectations; two
+  private-profile failures reproduce on the untouched base. They are not marked
+  passed. Platform packaging and complete daemon-bundle checks run in private CI.
+  Native screenshots are registered with this implementation session rather
+  than committed. Reminders require the updated daemon; no deployment, new
+  listener, authentication, desktop execution or IPC capability is introduced.
+- `6b4eda23a8` corrects the confirmation to promise retained conversation history
+  without claiming the worker-only archive browser lists retired orchestrators.
+  The native fixture now waits for menu-close completion before reopening.
+- `5775c1122e` removes the temporary ncurses source-URL change from `c188d338f8`.
+  Shared build-source proposals stay separate from Reset/Remind; the final tmux
+  source, version and checksum match the current private base.
+- `f6398d91e9` validates queued replacements before persistence, including
+  retained text blocks. Older queued reset commands fail at drain time without
+  blocking later safe work; provider dispatch rejects retained retry input too.
+  Fake-provider regressions cover both `/clear` and `/new`, unchanged rejected
+  edits, retained queue entries, automation batches and replay, with an HTTP
+  refusal-envelope regression. No native Terminal behavior changes.
+- Merge from private main `fdcadf6c31` retains Global Settings, explicit Board
+  navigation, work-queue drafts and Claude Monitor facts. Resolve the native
+  smoke fixture by preserving the independent Orchestrator and Monitor flows;
+  keep the reset dialog mounted alongside Global Settings. Both change-ledger
+  sections remain intact, and the shared tmux source/version/hash are unchanged.
+
 ## Global Settings dialog (2026-11-27)
 
 - `93dd7037df` replaces the thin sidebar's Appearance footer with Settings.
@@ -2396,3 +2439,6 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   using CI flags, umask 022 and task-owned disk-backed scratch space. Native
   Windows/macOS and Docker bundle checks are not claimed locally passed. No
   real provider turn or live daemon deployment was performed.
+- Merged private main `60458a1655`, preserving Orchestrator Reset/Remind and
+  its independent native fixture flow alongside the Goal flow. Keep both
+  conditionals and their separate early returns on future fixture merges.

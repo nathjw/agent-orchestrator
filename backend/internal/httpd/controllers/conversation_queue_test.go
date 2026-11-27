@@ -95,6 +95,7 @@ func TestEditQueuedTurnRouteRefusals(t *testing.T) {
 		status int
 		code   string
 	}{
+		{"reset command", chatsvc.ErrChatResetCommand, http.StatusBadRequest, "CHAT_RESET_COMMAND_BLOCKED"},
 		{"empty", chatsvc.ErrQueuedTurnTextRequired, http.StatusBadRequest, "CHAT_QUEUED_TEXT_REQUIRED"},
 		{"invalid content", chatsvc.ErrQueuedContentInvalid, http.StatusBadRequest, "CHAT_QUEUED_CONTENT_INVALID"},
 		{"stale revision", chatsvc.ErrQueuedEditConflict, http.StatusConflict, "CHAT_QUEUED_EDIT_CONFLICT"},
