@@ -58,12 +58,14 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   after durable turn completion; running/queued-work assertions remain immediate.
   Eleven private installer tests expect excluded cloudflared/Cua capabilities;
   they reproduce on the reviewed head, while the supported installer cases pass.
-- `9056a871d9` and `c5daba7228` require provider-owned background quiescence before automatic
-  reviewer retirement, rechecks generation and new sends after inventory, and
-  uses native-preserving hibernation for the stop. False, failed or unsupported
+- `9056a871d9`, `c5daba7228` and `50185a9255` require provider-owned background
+  quiescence before automatic reviewer retirement, recheck generation and new
+  sends after inventory, and use native-preserving hibernation for the stop. False, failed or unsupported
   checks retain the provider. Cold settled hosts without a controller retain
   unverified ownership without recreating a completed runtime; unfinished-work
   recovery and explicit Resume/archive keep their existing lifecycle paths.
+  Deferred live-provider cleanup stays distinct from cold unfinished work that
+  needs recovery; `8e0a56a45d` waits for actual inventory admission in the tests.
 - Private `ao_local` hosts enable the existing ten-minute idle hibernation policy
   at every boot; upstream remains opt-in. Orchestrators, viewed sessions and
   background work retain their existing guards and native resume behavior.
