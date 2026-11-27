@@ -333,7 +333,7 @@ export type InspectorPullRequest = PRSummaryMetadata & {
 const prStateTone: Record<InspectorPullRequestState, string> = {
 	open: "border-border-strong bg-overlay text-muted-foreground",
 	draft: "border-status-in-review/35 bg-status-in-review/10 text-status-in-review",
-	merged: "border-border-strong bg-overlay text-success",
+	merged: "border-border-strong bg-overlay text-status-merged",
 	closed: "border-error/40 bg-error/10 text-error",
 };
 
@@ -451,7 +451,7 @@ export function InspectorPullRequestCardView({
 	);
 }
 
-export type InspectorTimelineTone = "now" | "good" | "warn" | "neutral";
+export type InspectorTimelineTone = "now" | "good" | "merged" | "warn" | "neutral";
 
 export type InspectorTimelineEvent = {
 	content: ReactNode;
@@ -465,6 +465,7 @@ const timelineNodeTone: Record<InspectorTimelineTone, string> = {
 	neutral: "bg-passive shadow-timeline-dot",
 	now: "bg-working shadow-timeline-dot-now",
 	good: "bg-success shadow-timeline-dot",
+	merged: "bg-status-merged shadow-timeline-dot",
 	warn: "bg-warning shadow-timeline-dot",
 };
 
