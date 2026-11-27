@@ -2,16 +2,18 @@ import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TooltipProvider } from "../../renderer/components/ui/tooltip";
 import { useUiStore } from "../../renderer/stores/ui-store";
 import { ThinShell } from "./Shell";
 import { saveWorkItemDefaults, readWorkItemDefaults } from "./work-item-defaults";
 
 const defaultsMocks = vi.hoisted(() => ({get:vi.fn(),post:vi.fn(),host:vi.fn()}));
-vi.mock("../../renderer/lib/host-clients",()=>({clientForHost:(host:string)=>{defaultsMocks.host(host);return {GET:defaultsMocks.get,POST:defaultsMocks.post};}}));
+vi.mock("../../renderer/lib/host-clients", () => {
+	const client = (host: string) => { defaultsMocks.host(host); return { GET: defaultsMocks.get, POST: defaultsMocks.post }; };
+	return { clientForHost: client, clientForSessionHost: client };
+});
 vi.mock("../../renderer/lib/remote-orchestrator",()=>({openRemoteOrchestrator:()=>new Promise(()=>{})}));
-vi.mock("../../renderer/components/CreateProjectFlow",()=>({CreateProjectFlow:({hostId,onCreateProject}:{hostId:string;onCreateProject:(input:unknown)=>Promise<void>})=><button onClick={()=>void onCreateProject({path:"/remote/project",workerAgent:"codex",orchestratorAgent:"codex",defaultBranch:"main"})}>Create on {hostId}</button>}));
 
 // Keep the real shell, Settings dialog and modal store. Replace remote I/O and
 // presentation unrelated to the footer transition with deterministic fixtures.
@@ -25,7 +27,10 @@ vi.mock("@tanstack/react-router", () => ({
 	Outlet: () => <p>Project board</p>,
 }));
 vi.mock("./useHosts", () => ({ useHosts: () => ({
-	hosts: [{ hostId: "host-a", label: "Host A", url: "https://a.test", status: "connected" }],
+	hosts: [
+		{ hostId: "host-a", label: "Host A", url: "https://a.test", status: "connected" },
+		{ hostId: "host-b", label: "Host B", url: "https://b.test", status: "connected" },
+	],
 	listed: true, error: "", refresh: vi.fn(),
 }) }));
 vi.mock("../../renderer/hooks/useWorkspaceQuery", () => ({
@@ -37,7 +42,14 @@ vi.mock("../../renderer/hooks/useRemoteNotifications", () => ({ connectRemoteNot
 vi.mock("../../renderer/hooks/useCloudCp", () => ({ useCloudCp: () => ({}) }));
 vi.mock("../../renderer/hooks/useRemoveProject", () => ({ useRemoveProject: () => vi.fn(), isRemoveTarget: vi.fn() }));
 vi.mock("./Sidebar", () => ({
-	ThinSidebar: ({ onSettings,createProjectAction }: { onSettings: () => void; createProjectAction:(host:unknown)=>ReactNode }) => <><button onClick={onSettings}>Settings</button>{createProjectAction({hostId:"host-a",label:"Host A",status:"connected"})}</>,
+	// Deliberately leave these triggers enabled: the Shell guard must also
+	// reject stale/programmatic callbacks, independently of the real sidebar.
+	ThinSidebar: ({ onSettings, onCreateProject }: { onSettings: () => void; onCreateProject: (hostId: string) => void }) => <>
+		<button onClick={onSettings}>Settings</button>
+		<button onClick={() => onCreateProject("host-a")}>New project on Host A</button>
+		<button onClick={() => onCreateProject("host-b")}>New project on Host B</button>
+		<button onClick={() => onCreateProject("host-b")}>Add project on Host B</button>
+	</>,
 }));
 vi.mock("./ProjectSettings", () => ({
 	RemoteProjectSettings: ({ covered }: { covered: boolean }) => <input aria-label="Project draft" hidden={covered} defaultValue="Original project" />,
@@ -51,7 +63,48 @@ vi.mock("../../renderer/components/GlobalToast", () => ({ GlobalToast: () => nul
 vi.mock("../../renderer/components/ArchiveModalHost", () => ({ ArchiveModalHost: () => null }));
 vi.mock("../../renderer/components/CenterPanelShell", () => ({ CenterPanelShell: ({ children }: { children: ReactNode }) => children }));
 
-afterEach(() => { cleanup(); localStorage.clear();vi.clearAllMocks();useUiStore.setState({ settingsModal: null }); });
+vi.mock("../../renderer/components/CreateProjectFlow", async () => {
+	const { useState } = await import("react");
+	const { usePreparedClone } = await import("../../renderer/hooks/usePreparedClone");
+	return { CreateProjectFlow: ({ hostId, hostLabel, onCreateProject }: {
+		hostId: string; hostLabel: string;
+		onCreateProject: (input: { path: string; clonePreparationId?: string; defaultBranch?: string; workerAgent: string; orchestratorAgent: string }) => Promise<void>;
+	}) => {
+		// Keep the real clone hook and its unmount cleanup; replace only the
+		// source/setup presentation. Match the real sheet's pending null state.
+		const clone = usePreparedClone(hostId);
+		const [pending, setPending] = useState(false);
+		const [error, setError] = useState("");
+		const [closed, setClosed] = useState(false);
+		const submit = async () => {
+			setPending(true);
+			useUiStore.getState().setProjectCreationPending(true);
+			try {
+				const input = { remoteUrl: "https://github.com/fixture/project.git", destinationParent: "/clones" };
+				if (!clone.current()) {
+					await clone.checkDestination(input, new AbortController().signal);
+					await clone.prepare(input.remoteUrl, input.destinationParent);
+				}
+				const prepared = clone.current()!;
+				await onCreateProject({ path: prepared.path, clonePreparationId: prepared.preparationId, workerAgent: "codex", orchestratorAgent: "codex" });
+			} catch (err) {
+				setError((err as Error).message);
+			} finally {
+				useUiStore.getState().setProjectCreationPending(false);
+				setPending(false);
+			}
+		};
+		return pending || closed ? null : <section aria-label={`Setup on ${hostLabel}`}>
+			{error && <p role="alert">{error}</p>}
+			<button onClick={() => void onCreateProject({ path: "/remote/project", workerAgent: "codex", orchestratorAgent: "codex", defaultBranch: "main" })}>Create on {hostId}</button>
+			<button onClick={() => void submit()}>{error ? "Retry project setup" : "Create cloned project"}</button>
+			{error && <button onClick={() => void clone.cleanup().then(() => setClosed(true))}>Keep checkout and close</button>}
+		</section>;
+	} };
+});
+
+beforeEach(() => { vi.resetAllMocks(); defaultsMocks.get.mockResolvedValue({ data: { workQueueDefaultsSupported: true } }); });
+afterEach(() => { cleanup(); localStorage.clear(); vi.clearAllMocks(); useUiStore.setState({ settingsModal: null, projectCreationPending: false }); });
 
 it("preserves a covered project draft when opening the Settings footer from Harnesses recovery", async () => {
 	useUiStore.getState().openProjectSettings("project-a", "host-a");
@@ -81,10 +134,46 @@ it("copies only the selected host's work-item template into a new project's conf
  saveWorkItemDefaults("host-a",defaults);saveWorkItemDefaults("host-b",{...defaults,autoMerge:true});
  defaultsMocks.get.mockResolvedValue({data:{workQueueDefaultsSupported:true}});defaultsMocks.post.mockResolvedValue({data:{project:{id:"new-project"}}});
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><TooltipProvider><ThinShell/></TooltipProvider></QueryClientProvider>);
+ await userEvent.setup().click(screen.getByRole("button", { name: "New project on Host A" }));
  await userEvent.setup().click(screen.getByRole("button",{name:"Create on host-a"}));
  await waitFor(()=>expect(defaultsMocks.post).toHaveBeenCalledWith("/api/v1/projects",expect.objectContaining({body:expect.objectContaining({config:expect.objectContaining({workQueueDefaults:defaults})})})));
  expect(defaultsMocks.host.mock.calls.every(([host])=>host==="host-a")).toBe(true);
  saveWorkItemDefaults("host-a",{...defaults,autoMerge:true});
  expect(defaultsMocks.post.mock.calls[0][1].body.config.workQueueDefaults.autoMerge).toBe(false);
  expect(readWorkItemDefaults("host-b")?.autoMerge).toBe(true);
+});
+
+it.each(["New project on Host B", "Add project on Host B"])("retains a pending host A clone and its recovery when %s is requested", async (entry) => {
+	let failRegistration!: (error: Error) => void;
+	const pending = new Promise<never>((_resolve, reject) => { failRegistration = reject; });
+	let registrations = 0;
+	defaultsMocks.post.mockImplementation((path: string) => {
+		if (path === "/api/v1/projects/clone/check") return { data: { remoteUrl: "https://github.com/fixture/project.git", path: "/clones/project", exists: false, canUseExisting: false } };
+		if (path === "/api/v1/projects/clone/prepare") return { data: { path: "/clones/project", preparationId: "prepared-a", remoteUrl: "https://github.com/fixture/project.git" } };
+		if (path === "/api/v1/projects") return ++registrations === 1 ? pending : Promise.reject(new Error("Registration needs attention"));
+		return {};
+	});
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	render(<QueryClientProvider client={client}><TooltipProvider><ThinShell /></TooltipProvider></QueryClientProvider>);
+	const user = userEvent.setup();
+	await user.click(screen.getByRole("button", { name: "New project on Host A" }));
+	await user.click(screen.getByRole("button", { name: "Create cloned project" }));
+	await waitFor(() => expect(registrations).toBe(1));
+	expect(useUiStore.getState().projectCreationPending).toBe(true);
+	await user.click(screen.getByRole("button", { name: entry }));
+	expect(screen.queryByRole("region", { name: "Setup on Host B" })).not.toBeInTheDocument();
+	await act(async () => failRegistration(new Error("Registration needs attention")));
+	expect(await screen.findByRole("alert")).toHaveTextContent("Registration needs attention");
+	expect(screen.getByRole("region", { name: "Setup on Host A" })).toBeVisible();
+	expect(useUiStore.getState().projectCreationPending).toBe(false);
+	await user.click(screen.getByRole("button", { name: "Retry project setup" }));
+	await waitFor(() => expect(registrations).toBe(2));
+	expect(await screen.findByRole("button", { name: "Keep checkout and close" })).toBeVisible();
+	expect(defaultsMocks.post.mock.calls.filter(([path]) => path === "/api/v1/projects/clone/prepare")).toHaveLength(1);
+	await user.click(screen.getByRole("button", { name: "Keep checkout and close" }));
+	await waitFor(() => expect(defaultsMocks.post).toHaveBeenCalledWith("/api/v1/projects/clone/cleanup", {
+		body: { path: "/clones/project", preparationId: "prepared-a", keepCheckout: true },
+	}));
+	await user.click(screen.getByRole("button", { name: entry }));
+	expect(screen.getByRole("region", { name: "Setup on Host B" })).toBeVisible();
 });

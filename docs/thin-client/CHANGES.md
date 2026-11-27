@@ -43,6 +43,51 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   are not marked passed. Hosted Actions remains
   intentionally disabled; native platform CI and bundle checks are unavailable.
 
+## Direct host project navigation (2026-11-27)
+
+- `ea33a1b50f` removes each host's collapsible Projects section. Project rows
+  are direct host children after Sessions; host, Sessions and individual project
+  expansion, route reveal and search behavior remain independent. Obsolete saved
+  Projects collapse keys do not hide projects.
+- The host **⋮** menu adds **New project**. Hosts with no projects show
+  **+ Add project** after Sessions; search-filtered projects do not trigger that
+  shortcut. Both actions retain the owning host's remote creation flow and
+  project defaults, and are disabled while disconnected. Keep the creation flow
+  outside the dropdown so menu dismissal cannot unmount its dialogs.
+- All 255 thin tests, frontend/E2E TypeScript checks, Linux thin packaging and
+  capability audit, and the three Electron API-origin boundary tests pass.
+  Matching sandboxed native captures exercise populated/empty hosts and menus;
+  creation on a nonselected or collapsed host, remote folder ownership and
+  reopening after cancellation pass with zero renderer errors. Screenshots are
+  registered session artifacts, not committed assets.
+- Complete frontend suite: 839 files and 15,169 tests pass; four failures in
+  upstream startup, harness version formatting, localization coverage and the
+  host-bundle fixture all reproduce on untouched base `60458a1655`. Ten tests
+  are skipped. Renderer smoke passes 188 cases; its windowed chat-settling
+  failure also reproduces on that base. These broad suites are not marked green.
+- Windows/macOS packaging, full daemon-bundle and browser-runtime integration
+  are not local passes. Repository workflows are disabled at verification time;
+  no remote CI result is claimed. See the task's registered validation report.
+- `21de11f823` guards both project creation entry points with the shared setup
+  pending state, including a synchronous Shell check for stale callbacks. This
+  retains the original mounted flow, retry UI and prepared-clone recovery while
+  registration/initialization is pending. The bug reproduces at `9fd48688e8` in
+  both deferred unit cases and sandboxed Electron. All 258 thin tests, 125 shared
+  creation/clone tests, both TypeScript checks, package/audit and native delayed
+  failure recovery pass. Native retry reuses one clone for two registrations;
+  Keep checkout succeeds and both host B actions work again after settling.
+- Rebase onto private main `fc755fffe1` retains both this section and Work item
+  defaults above. Navigation replays as `b184bd2d96` and the pending-flow guard as
+  `a7fe1b4fb1`. Host menus include both New project and Work item defaults;
+  new projects still copy only their host's work-item template. The combined
+  Shell fixture uses the real defaults resolver alongside clone recovery tests.
+  All 287 thin tests, 51 focused Shell/sidebar tests, both TypeScript checks,
+  Linux package/audit and all three native navigation, pending-recovery and
+  work-item-defaults flows pass on the combined tree. Earlier broad-suite and
+  hosted-CI gaps remain documented rather than treated as current passes.
+- Preserve the additive thin sidebar/Shell seams and native fixture when merging
+  upstream. No daemon/API, preload, execution or network capability is added.
+
 ## Project orchestrator context controls (2026-11-27)
 
 - `4dedbc8ac0` adds **Remind orchestrator** and confirmed **Reset orchestrator…**
