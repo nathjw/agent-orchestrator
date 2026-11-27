@@ -23,19 +23,21 @@ const (
 
 // reviewRun mirrors the daemon's domain.ReviewRun for the CLI client.
 type reviewRun struct {
-	ID             string     `json:"id"`
-	ReviewID       string     `json:"reviewId"`
-	SessionID      string     `json:"sessionId"`
-	BatchID        string     `json:"batchId"`
-	Harness        string     `json:"harness"`
-	PRURL          string     `json:"prUrl"`
-	TargetSHA      string     `json:"targetSha"`
-	Status         string     `json:"status"`
-	Verdict        string     `json:"verdict"`
-	Body           string     `json:"body"`
-	GithubReviewID string     `json:"githubReviewId"`
-	CreatedAt      time.Time  `json:"createdAt"`
-	DeliveredAt    *time.Time `json:"deliveredAt,omitempty"`
+	ParentRunID     string     `json:"parentRunId,omitempty"`
+	PanelDispatched bool       `json:"panelDispatched,omitempty"`
+	ID              string     `json:"id"`
+	ReviewID        string     `json:"reviewId"`
+	SessionID       string     `json:"sessionId"`
+	BatchID         string     `json:"batchId"`
+	Harness         string     `json:"harness"`
+	PRURL           string     `json:"prUrl"`
+	TargetSHA       string     `json:"targetSha"`
+	Status          string     `json:"status"`
+	Verdict         string     `json:"verdict"`
+	Body            string     `json:"body"`
+	GithubReviewID  string     `json:"githubReviewId"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	DeliveredAt     *time.Time `json:"deliveredAt,omitempty"`
 }
 
 type reviewState struct {

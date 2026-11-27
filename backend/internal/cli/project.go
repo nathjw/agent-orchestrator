@@ -111,12 +111,13 @@ type containerReapConfig struct {
 // --config-json. Every domain key must be modeled here, or set-config drops it
 // (TestProjectConfigMirrorsDomainJSONKeys guards this).
 type workQueueSettings struct {
-	Lead       roleOverride   `json:"lead"`
-	TaskAgents []agentPreset  `json:"taskAgents"`
-	Reviewer   reviewerConfig `json:"reviewer"`
-	AutoReview bool           `json:"autoReview"`
-	AutoMerge  bool           `json:"autoMerge,omitempty"`
-	Mode       string         `json:"mode"`
+	AdditionalReviewers []reviewerConfig `json:"additionalReviewers,omitempty"`
+	Lead                roleOverride     `json:"lead"`
+	TaskAgents          []agentPreset    `json:"taskAgents"`
+	Reviewer            reviewerConfig   `json:"reviewer"`
+	AutoReview          bool             `json:"autoReview"`
+	AutoMerge           bool             `json:"autoMerge,omitempty"`
+	Mode                string           `json:"mode"`
 }
 
 type projectConfig struct {
