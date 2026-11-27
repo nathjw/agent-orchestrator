@@ -514,6 +514,55 @@ func TestReviewPanelRetiresSupportingRuntimesAndKeepsTheirReports(t *testing.T) 
 	}
 }
 
+func TestReviewPanelRetainsMultiPRChatsForEitherRootOrder(t *testing.T) {
+	for _, canonicalFirst := range []bool{true, false} {
+		t.Run(fmt.Sprintf("canonical-first-%t", canonicalFirst), func(t *testing.T) {
+			worker := liveWorker()
+			worker.ReviewerHarness = domain.ReviewerClaudeCode
+			primary := domain.Review{ID: "primary", SessionID: worker.ID, Harness: worker.ReviewerHarness, ReviewerHandleID: "primary-pane"}
+			support := domain.Review{ID: "support", SessionID: worker.ID, Harness: domain.ReviewerCodex, Slot: "support-slot", InterfaceMode: domain.ReviewerInterfaceChat, ProviderConversationID: "saved-native", IsArchived: true, ReviewerActivityState: domain.ActivityExited}
+			prs := prAt("sha1")
+			prs.prs = append(prs.prs, domain.PullRequest{URL: "https://github.com/o/r/pull/2", Number: 2, HeadSHA: "sha2"})
+			encoded, err := json.Marshal(panelSnapshot{Main: LaunchSpec{RunID: "root-1", ReviewSessionID: primary.ID, BatchID: "panel-batch"}, ExpectedReports: 4, Parallel: true, SynthesisSent: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().UTC()
+			var roots, reports []domain.ReviewRun
+			for i, pr := range prs.prs {
+				roots = append(roots, domain.ReviewRun{ID: fmt.Sprintf("root-%d", i+1), ReviewID: primary.ID, SessionID: worker.ID, Harness: primary.Harness, BatchID: "panel-batch", PRURL: pr.URL, TargetSHA: pr.HeadSHA, PanelSnapshot: string(encoded), PanelDispatched: true, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved, CreatedAt: now})
+				reports = append(reports, domain.ReviewRun{ID: fmt.Sprintf("report-%d", i+1), ReviewID: support.ID, SessionID: worker.ID, Harness: support.Harness, BatchID: "support-batch", PRURL: pr.URL, TargetSHA: pr.HeadSHA, ParentRunID: "root-1", Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved, Body: "saved supporting report", CreatedAt: now})
+				reports = append(reports, domain.ReviewRun{ID: fmt.Sprintf("draft-%d", i+1), ReviewID: primary.ID, SessionID: worker.ID, Harness: primary.Harness, BatchID: "draft-batch", PRURL: pr.URL, TargetSHA: pr.HeadSHA, ParentRunID: "root-1", Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved, Body: "saved primary draft", CreatedAt: now})
+			}
+			if !canonicalFirst {
+				roots[0], roots[1] = roots[1], roots[0]
+			}
+			store := &fakeStore{reviews: map[domain.ReviewerHarness]domain.Review{primary.Harness: primary, support.Harness: support}, runs: append(roots, reports...)}
+			engine := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prs, fakeProjects{}, &fakeLauncher{})
+			listed, err := engine.List(t.Context(), worker.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			visible := false
+			for _, surface := range listed.ActiveReviewers {
+				if surface.ReviewID == support.ID {
+					visible = true
+				}
+			}
+			if !visible {
+				t.Fatal("completed multi-PR supporting Chat disappeared from task tabs")
+			}
+			if err := engine.ArchiveReviewer(t.Context(), worker.ID); err != nil {
+				t.Fatal(err)
+			}
+			listed, err = engine.List(t.Context(), worker.ID)
+			if err != nil || len(listed.ActiveReviewers) != 0 || listed.ReviewerSurface.ReviewID != "" {
+				t.Fatalf("explicit archive still exposes multi-PR reviewer tabs: %+v, %v", listed, err)
+			}
+		})
+	}
+}
+
 type simultaneousPanelLauncher struct {
 	panelLauncher
 	started chan LaunchSpec

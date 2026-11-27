@@ -90,6 +90,11 @@ unique key. CLI project configuration mirrors the new setting so unrelated CLI
 edits preserve it. Supporting reviewers use the same authenticated CLI ownership
 checks as existing reviewers.
 
+Retained supporting chats match reports to the snapshot's canonical main run
+ID. A multi-PR panel has a root run per PR with tied timestamps and the same
+snapshot; query ordering must not decide which supporting tabs stay visible.
+The parent reviewer must remain unarchived.
+
 A compatible host daemon is required. No live daemon was deployed for this
 change. The desktop remains remote-only, with unchanged authentication, IPC,
 listener and local execution boundaries. Native screenshots and exact validation

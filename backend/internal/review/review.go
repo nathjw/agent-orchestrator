@@ -1681,6 +1681,12 @@ func reviewerRowActive(review domain.Review, runs []domain.ReviewRun, reviewRows
 				latest = run
 			}
 		}
+		// Every PR has a root snapshot, but reports link to the panel's
+		// canonical root regardless of the ordering of tied PR runs.
+		var snapshot panelSnapshot
+		if err := json.Unmarshal([]byte(latest.PanelSnapshot), &snapshot); err != nil || snapshot.Main.RunID == "" {
+			return false
+		}
 		parentUnarchived := false
 		for _, parent := range reviewRows {
 			if parent.ID == latest.ReviewID && !parent.IsArchived {
@@ -1692,7 +1698,7 @@ func reviewerRowActive(review domain.Review, runs []domain.ReviewRun, reviewRows
 			return false
 		}
 		for _, run := range runs {
-			if run.ReviewID == review.ID && run.ParentRunID == latest.ID && latest.ID != "" {
+			if run.ReviewID == review.ID && run.ParentRunID == snapshot.Main.RunID {
 				return true
 			}
 		}
