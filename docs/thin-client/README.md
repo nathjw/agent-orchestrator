@@ -37,6 +37,8 @@ distinct from the full upstream desktop.
   prompt/final-result delivery, artifact actions and upstream merge seams.
 - [Artifact discovery and Chat controls](ARTIFACTS-AND-CHAT-POLISH.md): grouped artifact libraries,
   session-owned DSH writes, thinking controls, stop-first handoff and isolated remote renders.
+- [Adversarial review panels](MULTI-REVIEW.md): optional independent reviewers,
+  saved per-reviewer tuning and a durable barrier before the main review publishes.
 - [Project work queues](WORK-QUEUE.md): daemon-scheduled parallel lanes, saved
   agent settings, deterministic startup, safe stop/resume and optional PR merging.
 - [Queue workflow follow-through](QUEUE-FOLLOW-THROUGH.md): publishing context,

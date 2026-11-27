@@ -2406,3 +2406,29 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 - Merge from private main `627f68cfb5` retains explicit Board navigation,
   its native smoke selectors and both ledger entries. Queue UI, daemon, SQL and
   API implementation remain unchanged; native evidence is refreshed on that base.
+
+
+## Additional adversarial reviewers (2026-11-27)
+
+- `210b8af2f3` adds an optional roster of up to eight additional reviewers in thin
+  project defaults, project settings and queue items. Each has its own harness,
+  model, effort and approval choice; duplicate harnesses have independent identities.
+- The daemon freezes the roster and exact PR queue, collects internal reports,
+  then starts the main reviewer with all reports for independent verification and
+  one final provider review per PR. Supporting results do not decide readiness,
+  retry budgets, worker notifications or automatic merge. Failures and ambiguous
+  crash outcomes cannot become approvals. Existing single-review triggers remain.
+- Preserve the additive reviewer-slot migration, shape-repair compatibility,
+  snapshot/dispatch barrier, ID-based Chat recovery, separate runtime/prompt paths,
+  main-only read models, CLI config round-tripping and queue-owned snapshots on
+  upstream merges. No listener, authentication, preload or desktop execution
+  capability changes; a compatible host daemon is needed and deployment is separate.
+- Linux thin packaging and capability audit, frontend/E2E typechecks, thin and
+  shared project tests, affected review race suites and pinned lint pass. A real
+  sandboxed Electron fixture verifies two models on one harness, saving, reload,
+  removal and project autosave without JavaScript exceptions or agent startup.
+  Before/after captures and exact broad-suite gaps are session artifacts.
+- Hosted workflows remain disabled. Broad backend race validation encountered
+  host inotify exhaustion and an external SIGTERM interruption; passes and exact
+  remaining gaps are recorded individually, without claiming a full CI pass.
+  Native macOS/Windows and Docker validation are separate environment gaps.

@@ -25,3 +25,54 @@ Implementation order:
 The desktop remains a remote supervisor. It gains no execution, filesystem,
 credential, listener or preload capability. A compatible private daemon is
 required for panel reviews.
+
+## Configuration and behavior
+
+In project settings, open **Agents → Additional adversarial reviewers**. Add up
+to eight reviewers, each with its own harness, model, effort and approval choice.
+New-project defaults offer the same controls. A work queue item can keep or edit
+that roster under **Automatic review**; its saved settings remain frozen after
+admission. A roster of zero retains the existing single-reviewer workflow.
+
+The API setting is `additionalReviewers` on `ProjectConfig` and
+`WorkQueueSettings`, using the same `{harness, agentConfig}` shape as the existing
+main reviewer. The main selection and trigger rules remain unchanged. A running
+panel must be cancelled before changing its main reviewer or interface.
+
+Supporting agents receive report-only instructions and submit through the
+existing review submission API. Their `parentRunId` links reports to the main
+attempt. Supporting verdicts never drive planning, retry budgets, readiness,
+worker notifications or automatic merge. Their provider review IDs are refused.
+They keep the existing harness approval policies; this does not add a stronger
+OS or provider sandbox than the chosen reviewer settings.
+
+The daemon records the complete roster before launching it. It waits for every
+supporting report across the entire PR queue before starting the main reviewer.
+The main prompt includes all reports as untrusted evidence and requires it to
+independently inspect the diff, verify each finding, reject false positives and
+combine duplicates before publishing one final review per PR. Failed, cancelled,
+stale or missing reports fail the main attempt; they are never silently omitted.
+The existing explicit rerun and bounded automatic retry rules apply.
+
+The main launch settings and exact heads are snapshotted. A durable dispatch
+claim and per-worker serialization prevent duplicate main launches. Recovery
+resumes supporting Chat controllers by reviewer ID and their own saved settings;
+ambiguous launches without a surviving runtime fail for an explicit rerun.
+The regular daemon review sweep advances panels even when automatic triggering
+is disabled. Agents never sleep or poll for another reviewer.
+
+## Merge seams and rollout
+
+Preserve reviewer `slot` identity, per-reviewer prompt/runtime paths,
+`parent_run_id`, the main snapshot/dispatch claim, and all main-only SQL/planner
+filters. The additive migration rebuilds the reviewer table while preserving IDs
+and conversation references; the legacy shape-repair check recognizes its new
+unique key. CLI project configuration mirrors the new setting so unrelated CLI
+edits preserve it. Supporting reviewers use the same authenticated CLI ownership
+checks as existing reviewers.
+
+A compatible host daemon is required. No live daemon was deployed for this
+change. The desktop remains remote-only, with unchanged authentication, IPC,
+listener and local execution boundaries. Native screenshots and exact validation
+results are registered session artifacts; hosted workflows are disabled on the
+private fork, so no hosted CI or non-Linux validation is claimed.

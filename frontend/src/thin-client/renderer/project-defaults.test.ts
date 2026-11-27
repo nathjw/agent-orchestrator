@@ -98,10 +98,12 @@ it("shares one host catalog across role resolution and preserves unrelated proje
 		worker: { agent: "opencode-v2", agentConfig: { permissions: "auto" } },
 		orchestrator: { agent: "opencode-v2", agentConfig: { permissions: "bypass-permissions" } },
 		reviewers: [{ harness: "opencode-v2" }],
+ additionalReviewers: [{harness: "opencode-v2"}],
 	});
 	expect(result.defaultBranch).toBe("main");
 	expect(result.worker?.agentConfig).toEqual({ model: "litellm/deepseek", permissions: "auto" });
 	expect(result.reviewers?.[0].agentConfig?.model).toBe("litellm/deepseek");
+ expect(result.additionalReviewers?.[0].agentConfig?.model).toBe("litellm/deepseek");
 	expect(mocks.get.mock.calls.filter(([path]) => path === "/api/v1/agents/{agent}/models")).toHaveLength(1);
 	expect(mocks.host.mock.calls.every(([host]) => host === "box")).toBe(true);
 });
@@ -128,4 +130,14 @@ it("persists the orchestrator's enabled model on its owning host before launch",
 		},
 	});
 	expect(mocks.invalidate).toHaveBeenCalledWith({ queryKey: ["project", "box", "project"] });
+});
+
+it("retains host-scoped supporting reviewers while the main reviewer is inherited", () => {
+ const additionalReviewers = [{harness:"codex",agentConfig:{model:"cheap-model"}},{harness:"codex",agentConfig:{model:"second-model"}}];
+ const draft = {...emptyProjectDefaults,additionalReviewers};
+ saveProjectDefaults("a",draft);
+ expect(readProjectDefaults("a")?.additionalReviewers).toEqual(additionalReviewers);
+ expect(readProjectDefaults("b")).toBeUndefined();
+ expect(defaultsConfig(readProjectDefaults("a")!).additionalReviewers).toEqual(additionalReviewers);
+ expect(defaultsConfig(draft).reviewers).toEqual([]);
 });

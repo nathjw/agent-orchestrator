@@ -29,7 +29,7 @@ func (l *panelLauncher) Cancel(_ context.Context, handle string, _ domain.Review
 	return nil
 }
 
-func panelFixture(t *testing.T, count int) (*Engine, *sqlite.Store, *panelLauncher, TriggerResult) {
+func panelFixture(t *testing.T, count int, options ...TriggerOptions) (*Engine, *sqlite.Store, *panelLauncher, TriggerResult) {
 	t.Helper()
 	st := newSQLiteReviewStore(t)
 	worker := liveWorker()
@@ -40,7 +40,11 @@ func panelFixture(t *testing.T, count int) (*Engine, *sqlite.Store, *panelLaunch
 	}
 	launcher := &panelLauncher{}
 	e := New(Deps{Store: st, Sessions: fakeSessions{rec: worker, ok: true}, PRs: prAt("sha1"), Projects: fakeProjects{cfg: domain.ProjectConfig{AdditionalReviewers: roster}}, Launcher: launcher})
-	result, err := e.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{})
+	opts := TriggerOptions{}
+	if len(options) > 0 {
+		opts = options[0]
+	}
+	result, err := e.TriggerWithOptions(t.Context(), worker.ID, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,5 +200,56 @@ func TestReviewPanelRecoversInterruptedMainDispatch(t *testing.T) {
 	main, _, _ := st.GetReviewRun(t.Context(), result.Run.ID)
 	if main.Status != domain.ReviewRunFailed || len(launcher.specs) != 1 {
 		t.Fatalf("interrupted main = %+v", main)
+	}
+}
+
+func TestReviewPanelUsesExistingTriggerSources(t *testing.T) {
+	for _, source := range []domain.ReviewTriggerSource{domain.ReviewTriggerManual, domain.ReviewTriggerAgent, domain.ReviewTriggerAuto} {
+		t.Run(string(source), func(t *testing.T) {
+			_, st, launcher, _ := panelFixture(t, 1, TriggerOptions{Source: source})
+			if len(launcher.specs) != 1 || !launcher.specs[0].ReportOnly {
+				t.Fatal("trigger bypassed supporting review")
+			}
+			runs, err := st.ListReviewRunsBySession(t.Context(), "mer-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, run := range runs {
+				if run.TriggerSource != source {
+					t.Fatalf("source=%s", run.TriggerSource)
+				}
+			}
+		})
+	}
+}
+
+func TestReviewPanelWaitsForEveryPRInTheQueue(t *testing.T) {
+	st := newSQLiteReviewStore(t)
+	worker := liveWorker()
+	seedReviewWorker(t, st, worker)
+	prs := prAt("sha1")
+	prs.prs = append(prs.prs, domain.PullRequest{URL: "https://github.com/o/r/pull/2", Number: 2, HeadSHA: "sha2"})
+	launcher := &panelLauncher{}
+	e := New(Deps{Store: st, Sessions: fakeSessions{rec: worker, ok: true}, PRs: prs, Projects: fakeProjects{cfg: domain.ProjectConfig{AdditionalReviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerCodex}}}}, Launcher: launcher})
+	if _, err := e.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(launcher.specs) != 1 || len(launcher.specs[0].ReviewQueue) != 2 {
+		t.Fatal("supporting queue lost a PR")
+	}
+	tasks := launcher.specs[0].ReviewQueue
+	for i, task := range tasks {
+		if _, err := st.UpdateReviewRunResult(t.Context(), task.RunID, domain.ReviewRunComplete, domain.VerdictApproved, "checked", "", false); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.ReconcileReviewPanels(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 && len(launcher.specs) != 1 {
+			t.Fatal("main started after only one PR report")
+		}
+	}
+	if len(launcher.specs) != 2 || len(launcher.specs[1].ReviewQueue) != 2 || len(launcher.specs[1].SupportingReports) != 2 {
+		t.Fatal("main did not receive the complete PR queue and reports")
 	}
 }

@@ -925,6 +925,60 @@ try {
 		console.log(JSON.stringify({scope:"standalone session agent tabs",baseline:sessionAgentsBaseline,ok:true,osSandbox:sandbox.enabled,evidence,errors}));
 		return;
 	}
+ if (multiReviewFocus) {
+  await page.getByRole("button", {name:"Board in Smoke project on ASB smoke",exact:true}).click();
+  await page.getByRole("button", {name:"Work queue in Smoke project on ASB smoke",exact:true}).click();
+  await page.getByRole("button", {name:"Work item",exact:true}).click();
+  const editor=page.getByRole("dialog",{name:"New work item"});
+  await editor.getByRole("textbox",{name:"Work item prompt"}).fill("Review cancellation and restart handling");
+  await editor.getByRole("button",{name:"Reviewer model",exact:true}).scrollIntoViewIfNeeded();
+  if (multiReviewBaseline) {
+   await expect(editor.getByRole("button",{name:"Add adversarial reviewer",exact:true})).toHaveCount(0);
+   await page.screenshot({path:join(evidence,"multi-review-before.png")});
+  } else {
+   for (const number of [1,2]) {
+    await editor.getByRole("button",{name:"Add adversarial reviewer",exact:true}).click();
+    await editor.getByRole("button",{name:`Additional reviewer ${number} harness`,exact:true}).click();
+    await page.getByRole("menuitem",{name:"OpenCode 2",exact:true}).click();
+    await expect(editor.getByRole("button",{name:`Additional reviewer ${number} model`,exact:true})).toHaveText("Fixture model");
+   }
+   await editor.getByRole("button",{name:"Additional reviewer 2 model",exact:true}).click();
+   await page.getByRole("menuitem",{name:"Fixture alternate",exact:true}).click();
+   await editor.getByRole("button",{name:"Additional reviewer 1 model",exact:true}).scrollIntoViewIfNeeded();
+   await page.screenshot({path:join(evidence,"multi-review-after.png")});
+   await editor.getByRole("button",{name:"Add to queue",exact:true}).click();
+   await expect(editor).toHaveCount(0);
+   const saved=queueBriefs.get(queueFixture.items[0].id);
+   assert.equal(saved.settings.additionalReviewers.length,2);
+   assert.deepEqual(saved.settings.additionalReviewers.map(r=>[r.harness,r.agentConfig.model]),[["opencode-v2","fixture-model"],["opencode-v2","fixture-alternate"]]);
+   await page.reload();
+   await page.getByRole("button",{name:"Review cancellation and restart handling",exact:true}).click();
+   const restored=page.getByRole("dialog",{name:"Work item",exact:true});
+   await expect(restored.getByRole("button",{name:"Additional reviewer 2 model",exact:true})).toHaveText("Fixture alternate");
+   await restored.getByRole("button",{name:"Remove additional reviewer 1",exact:true}).click();
+   await restored.getByRole("button",{name:"Save changes",exact:true}).click();
+   await expect(restored).toHaveCount(0);
+   assert.equal(saved.settings.additionalReviewers.length,1);
+  }
+  if (multiReviewBaseline) await editor.getByRole("button",{name:"Close work item",exact:true}).click();
+  await page.getByRole("button",{name:"Actions for Smoke project on ASB smoke",exact:true}).click();
+  await page.getByRole("menuitem",{name:"Project settings",exact:true}).click();
+  const projectDialog=page.getByRole("dialog");
+  await projectDialog.getByRole("button",{name:"Agents",exact:true}).click();
+  await projectDialog.getByRole("button",{name:"Reviewer model",exact:true}).scrollIntoViewIfNeeded();
+  if (multiReviewBaseline) {
+   await expect(projectDialog.getByRole("button",{name:"Add adversarial reviewer",exact:true})).toHaveCount(0);
+  } else {
+   await projectDialog.getByRole("button",{name:"Add adversarial reviewer",exact:true}).click();
+   await projectDialog.getByRole("button",{name:"Additional reviewer 1 harness",exact:true}).click();
+   await page.getByRole("menuitem",{name:"OpenCode 2",exact:true}).click();
+   await expect.poll(()=>projectConfig.additionalReviewers?.[0]?.harness).toBe("opencode-v2");
+   await projectDialog.getByRole("button",{name:"Additional reviewer 1 model",exact:true}).scrollIntoViewIfNeeded();
+  }
+  await page.screenshot({path:join(evidence,multiReviewBaseline?"multi-review-project-before.png":"multi-review-project-after.png")});
+  assert.deepEqual(errors,[]);
+  console.log(JSON.stringify({scope:"adversarial reviewer settings",baseline:multiReviewBaseline,ok:true,osSandbox:sandbox.enabled,noAgentStarted:true,evidence,errors}));return;
+ }
 	if (await page.getByRole("button", { name: "Back to sessions", exact: true }).count())
 		await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
 	await page.getByRole("button", { name: "Board in Smoke project on ASB smoke", exact: true }).click();
@@ -1304,42 +1358,6 @@ try {
    await page.screenshot({path:join(evidence,"draft-active-immutable.png")});
   }
   assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"work queue Draft",baseline:queueDraftBaseline,ok:true,osSandbox:sandbox.enabled,persistedAfterReload:true,pendingOnly:true,noAgentStarted:true,evidence,errors}));return;
- }
- if (multiReviewFocus) {
-  await page.getByRole("button", {name:"Work queue in Smoke project on ASB smoke",exact:true}).click();
-  await page.getByRole("button", {name:"Work item",exact:true}).click();
-  const editor=page.getByRole("dialog",{name:"New work item"});
-  await editor.getByRole("textbox",{name:"Work item prompt"}).fill("Review cancellation and restart handling");
-  await editor.getByRole("button",{name:"Reviewer model",exact:true}).scrollIntoViewIfNeeded();
-  if (multiReviewBaseline) {
-   await expect(editor.getByRole("button",{name:"Add adversarial reviewer",exact:true})).toHaveCount(0);
-   await page.screenshot({path:join(evidence,"multi-review-before.png")});
-  } else {
-   for (const number of [1,2]) {
-    await editor.getByRole("button",{name:"Add adversarial reviewer",exact:true}).click();
-    await editor.getByRole("button",{name:`Additional reviewer ${number} harness`,exact:true}).click();
-    await page.getByRole("menuitem",{name:"OpenCode 2",exact:true}).click();
-    await expect(editor.getByRole("button",{name:`Additional reviewer ${number} model`,exact:true})).toHaveText("Fixture model");
-   }
-   await editor.getByRole("button",{name:"Additional reviewer 2 model",exact:true}).click();
-   await page.getByRole("menuitem",{name:"Fixture alternate",exact:true}).click();
-   await editor.getByRole("button",{name:"Additional reviewer 1 model",exact:true}).scrollIntoViewIfNeeded();
-   await page.screenshot({path:join(evidence,"multi-review-after.png")});
-   await editor.getByRole("button",{name:"Add to queue",exact:true}).click();
-   await expect(editor).toHaveCount(0);
-   const saved=queueBriefs.get(queueFixture.items[0].id);
-   assert.equal(saved.settings.additionalReviewers.length,2);
-   assert.deepEqual(saved.settings.additionalReviewers.map(r=>[r.harness,r.agentConfig.model]),[["opencode-v2","fixture-model"],["opencode-v2","fixture-alternate"]]);
-   await page.reload();
-   await page.getByRole("button",{name:/Review cancellation and restart handling/}).click();
-   const restored=page.getByRole("dialog",{name:"Work item",exact:true});
-   await expect(restored.getByRole("button",{name:"Additional reviewer 2 model",exact:true})).toHaveText("Fixture alternate");
-   await restored.getByRole("button",{name:"Remove additional reviewer 1",exact:true}).click();
-   await restored.getByRole("button",{name:"Save changes",exact:true}).click();
-   assert.equal(saved.settings.additionalReviewers.length,1);
-  }
-  assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({scope:"adversarial reviewer settings",baseline:multiReviewBaseline,ok:true,osSandbox:sandbox.enabled,noAgentStarted:true,evidence,errors}));return;
  }
  if(queueFocus){
   const queueNav=page.getByRole("button",{name:"Work queue in Smoke project on ASB smoke",exact:true});

@@ -194,7 +194,6 @@ export function ThinShell() {
 			},
 			...(reviewer
 				? {
-						additionalReviewers: preset?.additionalReviewers,
 						reviewers: [
 							{
 								harness: reviewer,
@@ -203,7 +202,7 @@ export function ThinShell() {
 						],
 					}
 				: {}),
-			...(preset ? { autoReview: preset.autoReview, workersRequestReview: preset.workersRequestReview } : {}),
+			...(preset ? { autoReview: preset.autoReview, workersRequestReview: preset.workersRequestReview, additionalReviewers: preset.additionalReviewers } : {}),
 			trackerIntake: input.trackerIntake,
 		});
 		const response = await client.POST("/api/v1/projects", {
