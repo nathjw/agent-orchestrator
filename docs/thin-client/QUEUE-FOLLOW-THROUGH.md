@@ -69,8 +69,13 @@ lead and its agents; Start restores only captured owners and interrupted inputs.
 Cancel ends the running follow-up while retaining the prior successful outcome.
 Runtime failures stay local to that follow-up: failed Stop or restoration cannot
 prevent other owners from stopping, completing or starting. Structured diagnostics
-include the item and operation; recovery-pending waits without changing queue intent
-or rewriting completed history. Restoration durably invalidates confirmed shutdown
+include the item and operation. Persistent failures are also stored in the item's
+existing error field, visible in queue and saved-item responses and the existing
+Needs attention presentation. Revision/lead fences preserve the completed outcome,
+timestamp and saved settings. Identical failures are no-ops; changing error text
+refreshes at sweep cadence to avoid a CDC retry loop. Confirmed recovery/cancellation
+clears the matching diagnostic. Recovery-pending waits without changing queue intent
+or rewriting completed delivery history. Restoration durably invalidates confirmed shutdown
 before restarting any captured controller, retaining its owner set if restoration
 only partially succeeds. A subsequent Stop therefore stops every restarted owner.
 Stop fences delivery, reactivation and merging, and Start can resume eligible work. Pending input reserved around completion

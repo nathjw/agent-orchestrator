@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -105,8 +106,22 @@ func TestFollowupRuntimeFailureDoesNotBlockOtherItems(t *testing.T) {
 				t.Error("failing follow-up prevented unrelated Stop", read(t, s, other.ID), base.stops)
 			}
 			got := read(t, s, owner.ID)
-			if got.Revision != before.Revision || got.State != "completed" || got.Outcome != owner.Outcome || !got.CompletedAt.Equal(*owner.CompletedAt) {
+			wantRevision := before.Revision
+			if !errors.Is(test.failure, errRecoveryPending) {
+				wantRevision++
+				if !strings.Contains(got.Error, test.failure.Error()) || !strings.Contains(got.Error, "Inspect") {
+					t.Error("persistent follow-up failure is not actionable", got.Error)
+				}
+			} else if got.Error != "" {
+				t.Error("transient recovery wait became a failure", got.Error)
+			}
+			if got.Revision != wantRevision || got.State != "completed" || got.Outcome != owner.Outcome || !got.CompletedAt.Equal(*owner.CompletedAt) {
 				t.Error("runtime failure rewrote completed history", got)
+			}
+			for _, item := range view(t, New(s.d)).Items {
+				if item.ID == owner.ID && item.Error != got.Error {
+					t.Error("public queue view lost persisted failure", item.Error, got.Error)
+				}
 			}
 			if queue := view(t, s).Queue; queue.Revision != q.Revision || queue.Error != "" {
 				t.Error("owner failure poisoned queue intent", queue)
@@ -123,6 +138,116 @@ func TestFollowupRuntimeFailureDoesNotBlockOtherItems(t *testing.T) {
 			}
 			if after, err := st.LatestSeq(t.Context()); err != nil || after != seq {
 				t.Error("persistent failure churned CDC", seq, after, err)
+			}
+			if !errors.Is(test.failure, errRecoveryPending) {
+				if changed, err := st.SetWorkQueueFollowupError(t.Context(), before, "stale diagnostic", time.Now()); err != nil || changed {
+					t.Error("stale diagnostic replaced current failure", changed, err)
+				}
+				foreign := got
+				foreign.LeadSessionID = "another-lead"
+				if changed, err := st.SetWorkQueueFollowupError(t.Context(), foreign, "foreign diagnostic", time.Now()); err != nil || changed {
+					t.Error("another lead replaced current failure", changed, err)
+				}
+				runtime.failure = errors.New("updated provider diagnostic")
+				if changed, err := s.Reconcile(t.Context(), "p"); err != nil || changed {
+					t.Error("changing error text created an immediate retry loop", changed, err)
+				}
+				if after, err := st.LatestSeq(t.Context()); err != nil || after != seq {
+					t.Error("changing error text churned CDC", seq, after, err)
+				}
+				s.d.Now = func() time.Time { return got.UpdatedAt.Add(time.Minute) }
+				sweep(t, s, 1)
+				if refreshed := read(t, s, owner.ID); !strings.Contains(refreshed.Error, "updated provider diagnostic") {
+					t.Error("diagnostic did not refresh at sweep cadence", refreshed.Error)
+				}
+				if test.operation == "stop" {
+					runtime.failure = nil
+					sweep(t, s, 1)
+					if recovered := read(t, s, owner.ID); recovered.Error != "" || recovered.Outcome != owner.Outcome || !recovered.CompletedAt.Equal(*owner.CompletedAt) {
+						t.Error("confirmed recovery did not clear diagnostic while retaining success", recovered)
+					}
+				}
+			}
+		})
+	}
+}
+
+type followupSafetyStore struct {
+	runtimeStore
+	overflow bool
+}
+
+func (s followupSafetyStore) ListWorkQueueOwnedRequests(ctx context.Context, id string) ([]domain.CoordinationWork, error) {
+	if s.overflow {
+		return make([]domain.CoordinationWork, 1001), nil
+	}
+	return s.runtimeStore.ListWorkQueueOwnedRequests(ctx, id)
+}
+
+type guardedFollowupRuntime struct {
+	*fakeRuntime
+	guarded SessionRuntime
+}
+
+func (r guardedFollowupRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, generation int64) error {
+	return r.guarded.Resume(ctx, i, generation)
+}
+func (r guardedFollowupRuntime) Cancel(ctx context.Context, id string) error {
+	return r.guarded.Cancel(ctx, id)
+}
+
+func TestPersistentFollowupSafetyFailureIsVisibleAndCanBeCancelled(t *testing.T) {
+	for _, overflow := range []bool{false, true} {
+		name, reason := "uncertain delivery", "uncertain delivery"
+		if overflow {
+			name, reason = "request safety limit", "too many requests"
+		}
+		t.Run(name, func(t *testing.T) {
+			s, st, base, owner := followupFixture(t)
+			if !overflow {
+				if _, _, err := st.ReserveCoordinationWork(t.Context(), domain.CoordinationWork{ID: "uncertain-followup", RequestHash: "uncertain-hash", CallerSessionID: owner.LeadSessionID, TargetSessionID: owner.LeadSessionID, Operation: "send", PayloadJSON: "{}", CreatedAt: time.Now()}); err != nil {
+					t.Fatal(err)
+				}
+				if err := st.FinishCoordinationWork(t.Context(), "uncertain-followup", "delivery_unknown", "", "receipt remains uncertain", time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			generation := view(t, s).Queue.Generation
+			if err := st.SaveWorkQueuePause(t.Context(), owner.ID, generation, domain.WorkQueuePause{Generation: generation, Stopped: true, Agents: []domain.SessionID{owner.LeadSessionID}, CapturedAt: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			s.d.Runtime = guardedFollowupRuntime{fakeRuntime: base, guarded: SessionRuntime{Store: followupSafetyStore{runtimeStore: st, overflow: overflow}}}
+			sweep(t, s, 1)
+			s = New(s.d)
+			public := view(t, s)
+			if public.Queue.Error != "" || len(public.Items) != 1 || !strings.Contains(public.Items[0].Error, reason) || !strings.Contains(public.Items[0].Error, "Inspect") {
+				t.Fatal("public queue hides persistent follow-up failure", public)
+			}
+			got := read(t, s, owner.ID)
+			if got.Error != public.Items[0].Error || got.State != "completed" || got.Outcome != owner.Outcome || !got.CompletedAt.Equal(*owner.CompletedAt) {
+				t.Fatal("diagnostic lost completion history", got)
+			}
+			seq, err := st.LatestSeq(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			sweep(t, s, 3)
+			if after, err := st.LatestSeq(t.Context()); err != nil || after != seq {
+				t.Fatal("persistent diagnostic churned CDC", seq, after, err)
+			}
+			if err := s.Cancel(t.Context(), "p", owner.ID, got.Revision); err != nil {
+				t.Fatal(err)
+			}
+			sweep(t, s, 2)
+			got = read(t, s, owner.ID)
+			if got.Error != "" || !got.CancelRequested || got.Outcome != owner.Outcome || !got.CompletedAt.Equal(*owner.CompletedAt) {
+				t.Fatal("confirmed cancel did not clear follow-up diagnostic while retaining success", got)
+			}
+			if !overflow {
+				w, found, err := st.GetCoordinationWork(t.Context(), "uncertain-followup")
+				if err != nil || !found || w.Outcome != "delivery_unknown" || w.ErrorMessage != "receipt remains uncertain" {
+					t.Fatal("cancel rewrote historical uncertainty", w, err)
+				}
 			}
 		})
 	}

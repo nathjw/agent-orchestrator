@@ -499,3 +499,13 @@ func (s *Store) CancelCompletedWorkQueueFollowup(ctx context.Context, item domai
 	n, err := s.qw.CancelCompletedWorkQueueFollowup(ctx, gen.CancelCompletedWorkQueueFollowupParams{ID: item.ID, Revision: item.Revision, Now: now})
 	return queueChanged(n, err)
 }
+
+// SetWorkQueueFollowupError changes only the current lead's lifecycle diagnostic,
+// preserving the completed delivery, outcome and timestamp. Stale writes wait for
+// fresh reconciliation; unchanged messages do not emit duplicate change events.
+func (s *Store) SetWorkQueueFollowupError(ctx context.Context, item domain.WorkQueueItem, message string, now time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.SetWorkQueueFollowupError(ctx, gen.SetWorkQueueFollowupErrorParams{ID: item.ID, Revision: item.Revision, LeadSessionID: string(item.LeadSessionID), Error: message, Now: now})
+	return n > 0, err
+}

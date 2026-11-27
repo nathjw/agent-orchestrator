@@ -62,6 +62,14 @@ UPDATE work_queue_items SET cancel_requested=TRUE,revision=revision+1,updated_at
 WHERE id=sqlc.arg(id) AND revision=sqlc.arg(revision) AND state='completed' AND outcome='completed'
  AND id IN (SELECT item_id FROM work_queue_followup_owners);
 
+-- name: SetWorkQueueFollowupError :execrows
+-- Only the current completed lead may change this diagnostic. Workflow/history
+-- fields are deliberately outside this mutation, and identical errors are no-ops.
+UPDATE work_queue_items SET error=sqlc.arg(error),revision=revision+1,updated_at=sqlc.arg(now)
+WHERE id=sqlc.arg(id) AND revision=sqlc.arg(revision) AND lead_session_id=sqlc.arg(lead_session_id)
+ AND state='completed' AND outcome='completed' AND json_extract(settings_json,'$.autoMerge')=TRUE
+ AND error<>sqlc.arg(error);
+
 -- name: NextWorkQueueItemPosition :one
 SELECT CAST(COALESCE(MAX(position),0)+1024 AS INTEGER) FROM work_queue_items WHERE lane_id=?;
 

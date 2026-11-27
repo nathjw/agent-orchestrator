@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -26,10 +28,10 @@ func (s *Service) reconcileFollowup(ctx context.Context, item domain.WorkQueueIt
 	if !q.Running || current.CancelRequested {
 		starting, err := s.d.Runtime.Starting(ctx, item.ID)
 		if err != nil {
-			return false, followupRuntimeError(ctx, item.ID, "delivery", err)
+			return s.followupRuntimeError(ctx, current, "delivery", err)
 		}
 		if starting {
-			return false, nil
+			return s.clearFollowupError(ctx, current, "delivery")
 		}
 		changed := false
 		if !paused || !pause.Stopped {
@@ -39,40 +41,68 @@ func (s *Service) reconcileFollowup(ctx context.Context, item domain.WorkQueueIt
 				generation = pause.Generation
 			}
 			if err := s.d.Runtime.Stop(ctx, current, generation); err != nil {
-				return false, followupRuntimeError(ctx, item.ID, "stop", err)
+				return s.followupRuntimeError(ctx, current, "stop", err)
 			}
 			changed = true
 		}
 		if current.CancelRequested {
 			if err := s.d.Runtime.Cancel(ctx, current.ID); err != nil {
-				return changed, followupRuntimeError(ctx, item.ID, "cancel", err)
+				diagnostic, err := s.followupRuntimeError(ctx, current, "cancel", err)
+				return changed || diagnostic, err
 			}
 			if err := s.d.Store.ClearWorkQueuePause(ctx, current.ID); err != nil {
 				return changed, err
 			}
-			return true, nil
+			_, err = s.clearFollowupError(ctx, current, "delivery", "stop", "resume", "cancel")
+			return true, err
 		}
-		return changed, nil
+		cleared, err := s.clearFollowupError(ctx, current, "delivery", "stop")
+		return changed || cleared, err
 	}
 	if paused {
 		if err := s.d.Runtime.Resume(ctx, current, q.Generation); err != nil {
-			return false, followupRuntimeError(ctx, item.ID, "resume", err)
+			return s.followupRuntimeError(ctx, current, "resume", err)
 		}
-		return true, nil
+		_, err = s.clearFollowupError(ctx, current, "delivery", "stop", "resume", "cancel")
+		return true, err
 	}
-	return false, nil
+	return s.clearFollowupError(ctx, current, "delivery", "stop", "resume", "cancel")
 }
 
 // Retained ownership is retried on later sweeps. One runtime failure must not
 // prevent other owners from honoring Stop, completing or admitting new work.
-func followupRuntimeError(ctx context.Context, item, operation string, err error) error {
+func (s *Service) followupRuntimeError(ctx context.Context, item domain.WorkQueueItem, operation string, err error) (bool, error) {
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return false, ctx.Err()
 	}
-	if !errors.Is(err, errRecoveryPending) && !errors.Is(err, domain.ErrWorkQueueConflict) {
-		slog.WarnContext(ctx, "work queue: follow-up runtime", "item", item, "operation", operation, "error", err)
+	if errors.Is(err, errRecoveryPending) || errors.Is(err, domain.ErrWorkQueueConflict) {
+		return false, nil
 	}
-	return nil
+	prefix := "Follow-up " + operation + " failed: "
+	message := prefix + domain.BoundCoordinationText(err.Error(), 1000) + ". Inspect the task lead and its work receipts; correct the blocker or cancel the follow-up."
+	if operation == "stop" {
+		message += " The task may still be running."
+	}
+	now := s.d.Now().UTC()
+	// Errors can contain changing timestamps. Do not turn diagnostic updates
+	// into a CDC-driven retry loop; refresh the same operation at sweep cadence.
+	if item.Error == message || strings.HasPrefix(item.Error, prefix) && now.Sub(item.UpdatedAt) < 30*time.Second {
+		return false, nil
+	}
+	changed, saveErr := s.d.Store.SetWorkQueueFollowupError(ctx, item, message, now)
+	if changed {
+		slog.WarnContext(ctx, "work queue: follow-up runtime", "item", item.ID, "operation", operation, "error", err)
+	}
+	return changed, saveErr
+}
+
+func (s *Service) clearFollowupError(ctx context.Context, item domain.WorkQueueItem, operations ...string) (bool, error) {
+	for _, operation := range operations {
+		if strings.HasPrefix(item.Error, "Follow-up "+operation+" failed: ") {
+			return s.d.Store.SetWorkQueueFollowupError(ctx, item, "", s.d.Now().UTC())
+		}
+	}
+	return false, nil
 }
 
 // Capture completed follow-up ownership without rewriting completed history or

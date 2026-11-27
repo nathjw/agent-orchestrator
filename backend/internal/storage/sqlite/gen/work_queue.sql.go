@@ -1208,6 +1208,37 @@ func (q *Queries) SetProjectWorkQueueError(ctx context.Context, arg SetProjectWo
 	return err
 }
 
+const setWorkQueueFollowupError = `-- name: SetWorkQueueFollowupError :execrows
+UPDATE work_queue_items SET error=?1,revision=revision+1,updated_at=?2
+WHERE id=?3 AND revision=?4 AND lead_session_id=?5
+ AND state='completed' AND outcome='completed' AND json_extract(settings_json,'$.autoMerge')=TRUE
+ AND error<>?1
+`
+
+type SetWorkQueueFollowupErrorParams struct {
+	Error         string
+	Now           time.Time
+	ID            string
+	Revision      int64
+	LeadSessionID string
+}
+
+// Only the current completed lead may change this diagnostic. Workflow/history
+// fields are deliberately outside this mutation, and identical errors are no-ops.
+func (q *Queries) SetWorkQueueFollowupError(ctx context.Context, arg SetWorkQueueFollowupErrorParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setWorkQueueFollowupError,
+		arg.Error,
+		arg.Now,
+		arg.ID,
+		arg.Revision,
+		arg.LeadSessionID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const suppressWorkQueueCallback = `-- name: SuppressWorkQueueCallback :exec
 UPDATE coordination_work_requests SET wake_state = 'unavailable', wake_error = 'Managed by project work queue'
 WHERE id = ? AND wake_state = 'pending'
