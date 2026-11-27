@@ -34,6 +34,15 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
 - `11023235c1` rechecks the current interface under the worker lock during both
   recovery and sweeping, so a delayed Chat snapshot cannot clear a live Terminal
   reviewer's runtime ownership after an interface change.
+- `7f37d3d6c0` and `d928cfd8fd` preserve explicit reviewer Resume across idle cleanup
+  sweeps for the current live generation, including automatic passes reusing it.
+  A real owner-bound delivery regression
+  covers complete review, retirement, read-only inspection, Resume, sweep and
+  follow-up in the same native conversation; ordinary automatic reviewers,
+  replacement generations and explicit archive retain their cleanup behavior.
+- Follow-up merge of main `984c068fab` preserves its HTML artifact, account-usage
+  and notification changes. The ledger was the only conflict; the task-summary
+  and process-lifecycle records are both retained.
 - Private `ao_local` hosts enable the existing ten-minute idle hibernation policy
   at every boot; upstream remains opt-in. Orchestrators, viewed sessions and
   background work retain their existing guards and native resume behavior.
