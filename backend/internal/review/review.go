@@ -1154,6 +1154,8 @@ func (e *Engine) retireFinishedChatReviewer(ctx stdctx.Context, review domain.Re
 	if err := e.store.SettleReviewChatWork(ctx, review.ID, e.clock()); err != nil {
 		return false, err
 	}
+	// Do not restore the controller epoch that settlement just released.
+	review.ControllerGeneration = ""
 	review.ReviewerHandleID = ""
 	review.ReviewerActivityState = domain.ActivityExited
 	review.UpdatedAt = e.clock()

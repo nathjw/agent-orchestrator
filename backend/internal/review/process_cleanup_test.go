@@ -105,7 +105,7 @@ func TestReviewSweepRetiresFinishedChatAfterTurnAndRetriesShutdown(t *testing.T)
 	now := time.Now().UTC()
 	review := domain.Review{ID: "finished-primary", SessionID: worker.ID, ProjectID: worker.ProjectID, Harness: domain.ReviewerCodex,
 		InterfaceMode: domain.ReviewerInterfaceChat, ProviderConversationID: "native-thread", ReviewerHandleID: reviewerChatHandlePrefix + "finished-primary",
-		ReviewerActivityState: domain.ActivityActive, CreatedAt: now, UpdatedAt: now}
+		ControllerGeneration: "review-generation", ReviewerActivityState: domain.ActivityActive, CreatedAt: now, UpdatedAt: now}
 	if err := st.UpsertReview(t.Context(), review); err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestReviewSweepRetiresFinishedChatAfterTurnAndRetriesShutdown(t *testing.T)
 		t.Fatalf("unconfirmed shutdown = %v", err)
 	}
 	saved, _, err := st.GetReviewByID(t.Context(), review.ID)
-	if err != nil || saved.ReviewerHandleID != review.ReviewerHandleID || saved.ReviewerActivityState != domain.ActivityActive {
+	if err != nil || saved.ReviewerHandleID != review.ReviewerHandleID || saved.ReviewerActivityState != domain.ActivityActive || saved.ControllerGeneration != review.ControllerGeneration {
 		t.Fatalf("failed shutdown lost runtime ownership: %+v, %v", saved, err)
 	}
 	launcher.destroyErr = nil
@@ -134,8 +134,8 @@ func TestReviewSweepRetiresFinishedChatAfterTurnAndRetriesShutdown(t *testing.T)
 		t.Fatal(err)
 	}
 	saved, _, err = st.GetReviewByID(t.Context(), review.ID)
-	if err != nil || saved.ReviewerHandleID != "" || saved.IsArchived || saved.ProviderConversationID != review.ProviderConversationID {
-		t.Fatalf("confirmed shutdown lost history: %+v, %v", saved, err)
+	if err != nil || saved.ReviewerHandleID != "" || saved.ControllerGeneration != "" || saved.IsArchived || saved.ProviderConversationID != review.ProviderConversationID {
+		t.Fatalf("confirmed shutdown retained ownership or lost history: %+v, %v", saved, err)
 	}
 	listed, err := eng.List(t.Context(), worker.ID)
 	if err != nil || len(listed.ActiveReviewers) != 1 || len(listed.Runs) != 1 || listed.Runs[0].Body != run.Body {

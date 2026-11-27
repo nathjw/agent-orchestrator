@@ -114,6 +114,10 @@ func TestCompletedReviewerResumeSurvivesSweepAndDeliversFollowup(t *testing.T) {
 	if err := engine.ReconcileReviewPanels(t.Context()); err != nil || svc.HasLiveControllerForOwner(owner) {
 		t.Fatalf("ordinary completed reviewer did not retire: %v", err)
 	}
+	retired, found, err := st.GetReviewByID(t.Context(), owner.ID)
+	if err != nil || !found || retired.ControllerGeneration != "" {
+		t.Fatalf("retired reviewer retained controller ownership: %+v, %v", retired, err)
+	}
 	if _, err := svc.SnapshotForReview(t.Context(), owner.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -130,6 +134,10 @@ func TestCompletedReviewerResumeSurvivesSweepAndDeliversFollowup(t *testing.T) {
 	}
 	if !svc.HasLiveControllerForOwner(owner) {
 		t.Fatal("idle sweep retired the explicitly resumed reviewer")
+	}
+	live, found, err := st.GetReviewByID(t.Context(), owner.ID)
+	if err != nil || !found || live.ControllerGeneration == "" {
+		t.Fatalf("explicitly resumed reviewer lost controller ownership: %+v, %v", live, err)
 	}
 	turn, err := svc.SendForOwner(t.Context(), owner, ports.ChatUserMessage{Text: "human follow-up"})
 	if err != nil || turn.ConversationID != conversation.ID {
