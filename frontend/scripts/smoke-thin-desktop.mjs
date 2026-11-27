@@ -609,7 +609,10 @@ await new Promise((r) => server.listen(0, "127.0.0.1", r));
 // A second authenticated fixture deliberately reuses project/session IDs so the
 // host tree must preserve ownership even while the first host remains selected.
 const hostSettingsFocus = process.env.AO_THIN_SMOKE_HOST_SETTINGS_ONLY === "1";
-const hostTreeFocus = hostSettingsFocus || process.env.AO_THIN_SMOKE_HOST_TREE_ONLY === "1";
+const hostProjectsFocus = process.env.AO_THIN_SMOKE_HOST_PROJECTS_ONLY === "1";
+const hostProjectsBaseline = process.env.AO_THIN_SMOKE_HOST_PROJECTS_BASELINE === "1";
+let secondProjectsEmpty = false;
+const hostTreeFocus = hostSettingsFocus || hostProjectsFocus || process.env.AO_THIN_SMOKE_HOST_TREE_ONLY === "1";
 const secondRequests = [];
 const secondServer = hostTreeFocus ? createServer((req, res) => {
 	secondRequests.push([req.method, new URL(req.url, "http://host").pathname]);
@@ -619,6 +622,10 @@ const secondServer = hostTreeFocus ? createServer((req, res) => {
 		.replaceAll("Smoke project", "Second project")
 		.replaceAll("Smoke agent", "Second agent")
 		.replaceAll("Scratch artifact session", "Second general session") : body, ...args);
+	if (secondProjectsEmpty && new URL(req.url, "http://host").pathname === "/api/v1/projects" && req.method === "GET" && req.headers.authorization === "Bearer aod_smoke-device") {
+		res.writeHead(200, { "content-type": "application/json" });
+		return res.end(JSON.stringify({ projects: [] }));
+	}
 	if (req.url.startsWith("/api/v1/fs/dirs") && req.headers.authorization === "Bearer aod_smoke-device") {
 		res.writeHead(200, { "content-type": "application/json" });
 		return res.end(JSON.stringify({ path: "/remote/second", parent: "/remote", entries: [] }));
@@ -1221,6 +1228,49 @@ try {
 		await expect(second.getByRole("button", { name: "Second general session", exact: true })).toBeVisible();
 		await first.getByRole("button", { name: "Board in Smoke project on ASB smoke", exact: true }).click();
 		await page.screenshot({ path: join(evidence, "host-tree-expanded.png") });
+		if (hostProjectsFocus) {
+			const side = hostProjectsBaseline ? "before" : "after";
+			await page.screenshot({ path: join(evidence, `host-projects-${side}.png`) });
+			await second.getByRole("button", { name: "Host settings for Second host", exact: true }).click();
+			await page.screenshot({ path: join(evidence, `host-project-menu-${side}.png`) });
+			if (!hostProjectsBaseline) {
+				await expect(second.getByRole("button", { name: "Projects", exact: true })).toHaveCount(0);
+				await expect(second.getByRole("button", { name: "Add project on Second host", exact: true })).toHaveCount(0);
+				await page.getByRole("menuitem", { name: "New project", exact: true }).click();
+				await expect(page.getByRole("menu")).toHaveCount(0);
+				await expect(page.getByRole("dialog", { name: "New project on Second host", exact: true })).toBeVisible();
+				await page.getByRole("button", { name: /Open a local folder/ }).click();
+				await expect.poll(() => secondRequests.some(([method, path]) => method === "GET" && path === "/api/v1/fs/dirs")).toBe(true);
+				await page.getByRole("button", { name: "Close folder picker", exact: true }).click();
+				await page.getByRole("dialog", { name: "New project on Second host", exact: true }).press("Escape");
+				await openHostPanel("New project", "Second host");
+				await expect(page.getByRole("dialog", { name: "New project on Second host", exact: true })).toBeVisible();
+				await page.keyboard.press("Escape");
+			} else {
+				await page.keyboard.press("Escape");
+			}
+			secondProjectsEmpty = true;
+			await page.reload();
+			await expect(second.getByRole("button", { name: "Second project", exact: true })).toHaveCount(0);
+			await expect(second.getByRole("button", { name: "Second general session", exact: true })).toBeVisible();
+			await page.screenshot({ path: join(evidence, `host-project-empty-${side}.png`) });
+			if (!hostProjectsBaseline) {
+				const add = second.getByRole("button", { name: "Add project on Second host", exact: true });
+				const sessions = second.getByRole("region", { name: "Sessions on Second host", exact: true });
+				assert.ok((await add.boundingBox()).y > (await sessions.boundingBox()).y);
+				await add.click();
+				await expect(page.getByRole("dialog", { name: "New project on Second host", exact: true })).toBeVisible();
+				await page.keyboard.press("Escape");
+				await second.getByRole("button", { name: "Toggle Second host", exact: true }).click();
+				await expect(add).toHaveCount(0);
+				await openHostPanel("New project", "Second host");
+				await expect(page.getByRole("dialog", { name: "New project on Second host", exact: true })).toBeVisible();
+				await page.keyboard.press("Escape");
+			}
+			assert.deepEqual(errors, []);
+			console.log(JSON.stringify({ scope: "host project navigation", baseline: hostProjectsBaseline, osSandbox: sandbox.enabled, evidence, dataDir: state, errors }));
+			return;
+		}
 		if (hostSettingsFocus) {
 			await second.getByRole("button", { name: "Host settings for Second host", exact: true }).click();
 			await page.screenshot({ path: join(evidence, "host-settings-menu.png") });
@@ -1294,7 +1344,7 @@ try {
 		await search.press("Escape");
 		await expect(first.getByRole("button", { name: "Smoke project", exact: true })).toHaveCount(0);
 		// The route still belongs to ASB smoke; creation must browse the second host.
-		await second.getByRole("button", { name: "Add project on Second host", exact: true }).click();
+		await openHostPanel("New project", "Second host");
 		await expect(page.getByRole("dialog", { name: /Second host/ })).toBeVisible();
 		await page.getByRole("button", { name: /Open a local folder/ }).click();
 		await expect.poll(() => secondRequests.some(([method, path]) => method === "GET" && path === "/api/v1/fs/dirs")).toBe(true);

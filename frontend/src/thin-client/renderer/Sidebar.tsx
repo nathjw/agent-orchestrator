@@ -1,6 +1,6 @@
 import { Package } from "../../renderer/components/app-icons";
 import { ProjectSessions } from "./project-sessions";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
 	Bot,
 	Archive,
@@ -76,7 +76,7 @@ type Props = {
 	onArchiveProject: (projectId: string, hostId: string) => void;
 	onSessionArchive: (projectId: string, hostId: string) => void;
 	onRetry: () => void;
-	createProjectAction: (host: RemoteHost) => ReactNode;
+	onCreateProject: (hostId: string) => void;
 };
 
 const sectionClass =
@@ -151,7 +151,7 @@ export function ThinSidebar(props: Props) {
 		setCollapsed((previous) => {
 			const next = new Set(previous);
 			next.delete(`host:${activeHostId}`);
-			next.delete(`${activeSection}:${activeHostId}`);
+			if (activeSection === "sessions") next.delete(`sessions:${activeHostId}`);
 			if (activeWorkspaceKey) next.delete(activeWorkspaceKey);
 			if (activeProjectId) next.delete(JSON.stringify([activeHostId, activeProjectId]));
 			return next;
@@ -341,7 +341,7 @@ export function ThinSidebar(props: Props) {
 						const projects = hostWorkspaces.filter((workspace) => !standalone(workspace));
 						const scratchpads = hostWorkspaces.filter(standalone);
 						const expanded = Boolean(query) || !collapsed.has(`host:${item.hostId}`);
-						const projectsOpen = Boolean(query) || !collapsed.has(`projects:${item.hostId}`);
+						const hasProjects = workspaces.some((workspace) => workspace.hostId === item.hostId && !standalone(workspace));
 						const sessionsOpen = Boolean(query) || !collapsed.has(`sessions:${item.hostId}`);
 						const status = item.status === "connected" ? "Connected"
 							: item.status === "connecting" ? "Connecting…"
@@ -373,6 +373,9 @@ export function ThinSidebar(props: Props) {
 												</Button>
 											</DropdownMenuTrigger>
 											<DropdownMenuContent side="right" align="start" aria-label={`Settings for ${item.label}`}>
+												<DropdownMenuItem disabled={item.status !== "connected"} onSelect={() => props.onCreateProject(item.hostId)}>
+													<Plus aria-hidden="true" />New project
+												</DropdownMenuItem>
 												<DropdownMenuItem onSelect={() => props.onPanel("defaults", item.hostId)}>
 													<Settings aria-hidden="true" />Project defaults
 												</DropdownMenuItem>
@@ -421,23 +424,18 @@ export function ThinSidebar(props: Props) {
 											</SidebarMenu>
 										</div>
 									</section>
-									<section aria-label={`Projects on ${item.label}`} className="min-h-0">
-										<div className="flex items-center pr-1">
-											<button type="button" className={sectionClass} aria-expanded={projectsOpen}
-												onClick={() => toggle(`projects:${item.hostId}`)}>
-												<ChevronRight aria-hidden="true" className={cn(projectsOpen && "rotate-90")} />Projects
-											</button>
-											{props.createProjectAction(item)}
-										</div>
-										<div hidden={!projectsOpen}>
-											<SidebarMenu className="gap-0.5">
-												{projects.map((workspace) => renderProject(item, workspace))}
-												{projects.length === 0 && <li className="px-2.5 py-2 text-xs text-passive">
-													{query ? "No matching projects or sessions" : "Your remote projects appear here"}
-												</li>}
-											</SidebarMenu>
-										</div>
-									</section>
+									<SidebarMenu className="gap-0.5">
+										{projects.map((workspace) => renderProject(item, workspace))}
+										{!hasProjects && <SidebarMenuItem>
+											<SidebarMenuButton className={sectionClass} aria-label={`Add project on ${item.label}`}
+												disabled={item.status !== "connected"} onClick={() => props.onCreateProject(item.hostId)}>
+												<Plus aria-hidden="true" />Add project
+											</SidebarMenuButton>
+										</SidebarMenuItem>}
+										{query && hasProjects && projects.length === 0 && <li className="px-2.5 py-2 text-xs text-passive">
+											No matching projects or sessions
+										</li>}
+									</SidebarMenu>
 								</div>
 							</section>
 						);
