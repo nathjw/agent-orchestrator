@@ -159,6 +159,12 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   intent generations and late Resume cannot revive or repeatedly stop the task.
   The ownership-view refinement is in this PR's still-unmerged migration; no
   additional schema/API/frontend surface is introduced.
+- `23d3883858` limits cancelled-proof suppression to the latest capture and
+  checkpoint-only residue. Current owned live/controller, hibernation or turn facts
+  invalidate old confirmation before another Stop; foreign/reassigned captures do
+  not. Completion rejects known live ownership and stale/foreign generations.
+  Real-store controls cover later leads/new children, unconfirmed shutdown,
+  replacement, intent changes, proof renewal and zero unchanged-residue CDC.
 - A later ledger-only conflict integrates pinned main `51f3b8e451`, preserving
   its Chat steering/store changes and top-level outgoing-message UI unchanged.
   Incoming Chat/store packages receive fresh affected race coverage. No additional
