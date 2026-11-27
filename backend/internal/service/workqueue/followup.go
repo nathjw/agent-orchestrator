@@ -103,7 +103,7 @@ func (s *Service) followupRuntimeError(ctx context.Context, item domain.WorkQueu
 		return false, nil
 	}
 	prefix := "Follow-up " + operation + " failed: "
-	message := manualInterventionPrefix + prefix + domain.BoundCoordinationText(err.Error(), 400) + ". Inspect the task lead and its receipts; a person must correct the blocker or explicitly cancel the follow-up. Agents must not diagnose application failures."
+	message := manualInterventionPrefix + prefix + domain.BoundCoordinationText(err.Error(), 400) + ". In Work queue, open Completed and choose Cancel follow-up to stop it or retry failed stopping. Inspect the task lead and its receipts; a person must correct the blocker. Agents must not diagnose application failures."
 	if operation == "stop" {
 		message += " The task may still be running."
 	}

@@ -166,8 +166,18 @@ func (s *Service) View(ctx context.Context, id domain.ProjectID) (domain.WorkQue
 		rows = rows[:1000]
 	}
 	out.Items = make([]domain.WorkQueueItemSummary, 0, len(rows))
+	followups, err := s.d.Store.ListWorkQueueFollowupOwners(ctx, id)
+	if err != nil {
+		return out, err
+	}
+	cancellable := make(map[string]bool, len(followups))
+	for _, owner := range followups {
+		cancellable[owner.ID] = true
+	}
 	for _, r := range rows {
-		out.Items = append(out.Items, summary(r))
+		card := summary(r)
+		card.CanCancelFollowup = cancellable[r.ID] && p.ArchivedAt.IsZero()
+		out.Items = append(out.Items, card)
 	}
 	out.Defaults, err = s.defaults(ctx, p)
 	return out, err

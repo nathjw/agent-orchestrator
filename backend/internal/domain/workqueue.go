@@ -172,6 +172,9 @@ type WorkQueueItemSummary struct {
 	UpdatedAt       time.Time       `json:"updatedAt"`
 	StartedAt       *time.Time      `json:"startedAt,omitempty"`
 	CompletedAt     *time.Time      `json:"completedAt,omitempty"`
+
+	// CanCancelFollowup derives the existing human action from current ownership.
+	CanCancelFollowup bool `json:"canCancelFollowup,omitempty"`
 }
 
 // ValidateWorkQueueCategory restricts labels to the fixed work-item categories.
