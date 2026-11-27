@@ -109,6 +109,19 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   existing tables without a migration or new listener/authentication surface.
   Older daemons omit eligibility and retain attention; routine findings require
   the matching daemon. Live blocked/stopped-worker guards still apply.
+- Stream follow-up `8e204dbc95` refreshes the owning thin host's notification
+  queries alongside its existing CDC/policy/SCM refresh. Delayed provider rows
+  can change saved eligibility after the notification first arrives, even while
+  the notification SSE stream is healthy and REST polling is stopped. Preserve
+  the host prefix (including complete unread history and inbox queries),
+  reconnect recovery and the existing queued catch-up for in-flight reads.
+  Conversation-only traffic and other hosts do not refresh this cache.
+- All 120 focused notification/transport checks pass, including mounted healthy
+  streams, original eligibility true, feedback OFF, delayed observation false,
+  feedback ON without reload or a replacement notification event, unchanged
+  automatic controls and same-ID isolation on another host. The exact reviewed
+  head `94877e0ffd` reproduces the stale cache in those tests and sandboxed native
+  Electron. Final complete-suite/native results are retained in the session report.
 - Fifty focused notification tests and the isolated native OFF/result/ON,
   mixed manual/automatic and unknown-result flows pass. The exact reviewed head
   `b22dc45997` reproduces the old unread result losing attention after enabling
