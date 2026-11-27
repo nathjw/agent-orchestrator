@@ -2664,6 +2664,10 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 
 ## Work queue attachments (2026-11-27)
 
+- Implemented in `b47b6cb87b`, with duplicate-reference validation in
+  `4436fd7e0b`. Merge `0f37460078` preserves private main's flat host/project
+  navigation and both independent native smoke flows. Matching native captures
+  use base `11e8348911`.
 - Adds picker/paste/drop, removable file chips and new-image thumbnails to thin
   work item prompts, reusing Chat's reader, display components and file limits.
   Unsent attachments remain in renderer memory across queue navigation.
@@ -2678,3 +2682,11 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   and disposable HTTP fixture. Client packaging and capability audit pass.
   The task report records complete verification results and exact platform gaps.
   This change does not deploy/restart a live daemon or restore desktop execution.
+
+- Verification on the merged tree includes all 291 thin tests, both frontend
+  typechecks, the private daemon build, complete queue race suite, generated
+  SQL/API drift checks and Linux packaging/audit/native attachment lifecycle.
+  The registered task report distinguishes broader upstream fixture failures,
+  host inotify exhaustion, missing test shells and unavailable Docker/non-Linux
+  checks. Hosted workflows remain manually disabled. No real-provider turn or
+  live daemon deployment is included.
