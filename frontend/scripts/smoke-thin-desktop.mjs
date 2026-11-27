@@ -154,7 +154,7 @@ const inspectionItems = [
  {...inspectionBase,id:"inspect-response",parentId:"inspect-model",kind:"assistant_response",role:"assistant",title:"Assistant response",text:"The review is complete. No regressions found.",raw:{role:"assistant",content:"The review is complete. No regressions found."},rawSource:"native",startedAt:inspectionTime(1970),endedAt:inspectionTime(1980)},
 ];
 const queueSettingsFixture={lead:{agent:"codex",agentConfig:{model:"fixture-model",effort:"low",permissions:"auto"}},taskAgents:[],reviewer:{harness:"codex",agentConfig:{model:"fixture-model",effort:"low",permissions:"auto"}},autoReview:false,mode:"chat"};
-const queueFixture={autoMergeSupported:true,queue:{projectId:"smoke-project",running:false,generation:0,revision:1,completionRule:"ready",createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()},defaults:queueSettingsFixture,lanes:[{id:"queue-lane-a",projectId:"smoke-project",name:"Main lane",position:1024,createdAt:new Date().toISOString()}],items:[],hasMore:false};
+const queueFixture={draftSupported:true,autoMergeSupported:true,queue:{projectId:"smoke-project",running:false,generation:0,revision:1,completionRule:"ready",createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()},defaults:queueSettingsFixture,lanes:[{id:"queue-lane-a",projectId:"smoke-project",name:"Main lane",position:1024,createdAt:new Date().toISOString()}],items:[],hasMore:false};
 const queueBriefs=new Map();
 let queueSubmissionGate;
 const server = createServer(async (req, res) => {
@@ -181,9 +181,20 @@ const server = createServer(async (req, res) => {
   const body=await readBody(req);const lane={id:`queue-lane-${queueFixture.lanes.length}`,projectId:"smoke-project",name:body.name,position:(queueFixture.lanes.length+1)*1024,createdAt:new Date().toISOString()};queueFixture.lanes.push(lane);return send({lane});
  }
  if(path==="/api/v1/projects/smoke-project/work-queue/items"&&req.method==="POST"){
-  const body=await readBody(req);if(queueSubmissionGate)await queueSubmissionGate;const item={id:`wq-${body.clientRequestId}`,projectId:"smoke-project",laneId:body.laneId,position:(queueFixture.items.length+1)*1024,title:body.title??"",prompt:body.prompt,settings:body.settings,state:"pending",phase:"pending",revision:1,cancelRequested:false,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()};queueBriefs.set(item.id,item);queueFixture.items.push({...item,promptPreview:item.prompt,lead:item.settings.lead,taskAgentCount:item.settings.taskAgents.length,autoReview:item.settings.autoReview,autoMerge:item.settings.autoMerge,mode:item.settings.mode});return send({item});
+  const body=await readBody(req);if(queueSubmissionGate)await queueSubmissionGate;const item={id:`wq-${body.clientRequestId}`,projectId:"smoke-project",laneId:body.laneId,position:(queueFixture.items.length+1)*1024,title:body.title??"",draft:Boolean(body.draft),prompt:body.prompt,settings:body.settings,state:"pending",phase:"pending",revision:1,cancelRequested:false,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()};queueBriefs.set(item.id,item);queueFixture.items.push({...item,promptPreview:item.prompt,lead:item.settings.lead,taskAgentCount:item.settings.taskAgents.length,autoReview:item.settings.autoReview,autoMerge:item.settings.autoMerge,mode:item.settings.mode});return send({item});
  }
  if(path.startsWith("/api/v1/projects/smoke-project/work-queue/items/")&&req.method==="GET"){return send({item:queueBriefs.get(path.split("/").pop())});}
+ if(path.startsWith("/api/v1/projects/smoke-project/work-queue/items/")&&["PUT","DELETE"].includes(req.method)){
+  const item=queueBriefs.get(path.split("/").pop());
+  if(!item||item.state!=="pending")return send({message:"The queue changed. Refresh and try again."},409);
+  if(req.method==="DELETE"){
+   assert.equal(Number(new URL(req.url,"http://host").searchParams.get("revision")),item.revision);
+   queueBriefs.delete(item.id);queueFixture.items=queueFixture.items.filter(row=>row.id!==item.id);return send({ok:true});
+  }
+  const body=await readBody(req);assert.equal(body.revision,item.revision);
+  Object.assign(item,{title:body.title??"",prompt:body.prompt,laneId:body.laneId,settings:body.settings,draft:body.draft??item.draft,revision:item.revision+1});
+  Object.assign(queueFixture.items.find(row=>row.id===item.id),item,{promptPreview:item.prompt});return send({item});
+ }
  if (/^\/api\/v1\/sessions\/[^/]+\/context$/.test(path)) return send({sessionId:"smoke-session",live:true,observedAt:inspectionTime(1980),usage:{contextUsed:156000,contextWindow:1000000,inputTokens:1000,outputTokens:200,cachedTokens:0,totalTokens:1200},allocation:{categories:[{name:"Messages",tokens:102000},{name:"System prompt",tokens:32000},{name:"Tools",tokens:22000},{name:"Free space",tokens:844000}],memoryFiles:[{path:"AGENTS.md",tokens:840}],systemTools:[{name:"Read",tokens:240},{name:"Bash",tokens:340}]},text:{source:"claude-native-request",modelId:"claude-opus-5-5",observedAt:inspectionTime(1970),complete:true,sources:inspectionSources,warnings:[]},warnings:[]});
  if (/^\/api\/v1\/sessions\/[^/]+\/timeline$/.test(path)) return send({sessionId:"smoke-session",items:inspectionItems,usage:Array.from({length:5},(_,i)=>({at:inspectionTime(200+i*400),turnId:"inspect-request",contextUsed:40000+i*29000,contextWindow:1000000,contextReported:true,cost:.25+i*.45,currency:"USD",sourceEpoch:"claude-sdk:fixture",epochKnown:true})),oldestSequence:1,hasMore:false,warnings:[]});
  if (path === "/api/v1/usage/tasks") return send({tasks:[{sessionId:"smoke-session",agents:4,tokens:1560000,cost:2.05,currency:"USD",incomplete:false,costIncomplete:true}]});
@@ -594,6 +605,8 @@ const artifactFocus = process.env.AO_THIN_SMOKE_ARTIFACTS_ONLY === "1";
 const progressFocus = process.env.AO_THIN_SMOKE_PROGRESS_ONLY === "1";
 const harnessMenuFocus = process.env.AO_THIN_SMOKE_HARNESS_MENU_ONLY === "1";
 const queueFocus = process.env.AO_THIN_SMOKE_QUEUE_ONLY === "1";
+const queueDraftFocus = process.env.AO_THIN_SMOKE_QUEUE_DRAFTS_ONLY === "1";
+const queueDraftBaseline = process.env.AO_THIN_SMOKE_QUEUE_DRAFTS_BASELINE === "1";
 const inspectionFocus = process.env.AO_THIN_SMOKE_INSPECTION_ONLY === "1";
 async function verifyCollapsedNavigation(page, app, initialWidth) {
 	await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
@@ -1069,6 +1082,51 @@ try {
   const width=await page.locator('[data-slot="sidebar-container"]').evaluate(element=>element.getBoundingClientRect().width);
   await verifyCollapsedNavigation(page,app,width);
   assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"collapsed navigation",ok:true,osSandbox:sandbox.enabled,evidence,errors}));return;
+ }
+ if(queueDraftFocus){
+  await page.getByRole("button",{name:"Work queue in Smoke project on ASB smoke",exact:true}).click();
+  await page.getByRole("button",{name:"Work item",exact:true}).click();
+  const editor=page.getByRole("dialog",{name:"New work item",exact:true});
+  await editor.getByRole("textbox",{name:"Work item title"}).fill("Plan queue Draft support");
+  await editor.getByRole("textbox",{name:"Work item prompt"}).fill("Keep this work editable until it is ready to start.");
+  if(!queueDraftBaseline)await editor.getByRole("checkbox",{name:"Draft",exact:true}).check();
+  await editor.getByRole("textbox",{name:"Work item prompt"}).scrollIntoViewIfNeeded();
+  await page.screenshot({path:join(evidence,"draft-editor.png")});
+  await editor.getByRole("button",{name:queueDraftBaseline?"Add to queue":"Save draft",exact:true}).click();
+  await expect(editor).toHaveCount(0);
+  const saved=queueFixture.items[0];assert.equal(saved.draft,!queueDraftBaseline);
+  await page.getByRole("button",{name:"Start queue",exact:true}).click();
+  await page.reload();await expect(page.getByRole("button",{name:"Stop queue",exact:true})).toBeVisible();
+  await expect(page.getByText(queueDraftBaseline?"Pending":"Draft",{exact:true})).toBeVisible();
+  await page.screenshot({path:join(evidence,"draft-card.png")});
+  const options=()=>page.getByRole("button",{name:"Work item options: Plan queue Draft support",exact:true});
+  await options().click();
+  await page.screenshot({path:join(evidence,"draft-menu.png")});
+  if(queueDraftBaseline){
+   await expect(page.getByRole("menuitem",{name:/Mark as/})).toHaveCount(0);
+  }else{
+   await page.getByRole("menuitem",{name:"Mark as pending",exact:true}).click();
+   await expect(page.getByText("Pending",{exact:true})).toBeVisible();assert.equal(saved.draft,false);
+   await options().click();await page.getByRole("menuitem",{name:"Mark as draft",exact:true}).click();
+   await expect(page.getByText("Draft",{exact:true})).toBeVisible();assert.equal(saved.draft,true);
+   await page.getByRole("button",{name:/Plan queue Draft support Keep this work/}).click();
+   const edit=page.getByRole("dialog",{name:"Work item",exact:true});
+   await expect(edit.getByRole("checkbox",{name:"Draft",exact:true})).toBeChecked();
+   await edit.getByRole("textbox",{name:"Work item prompt"}).fill("Edited while held in Draft.");
+   await edit.getByRole("button",{name:"Save changes",exact:true}).click();await expect(edit).toHaveCount(0);
+   assert.equal(queueBriefs.get(saved.id).prompt,"Edited while held in Draft.");assert.equal(saved.draft,true);
+   await options().click();await page.getByRole("menuitem",{name:"Delete",exact:true}).click();
+   await page.getByRole("alertdialog",{name:"Delete work item?"}).getByRole("button",{name:"Confirm",exact:true}).click();
+   await expect(page.getByText("Plan queue Draft support",{exact:true})).toHaveCount(0);assert.equal(queueFixture.items.length,0);
+   // Fixture an already-admitted item to verify the UI's immutable boundary.
+   Object.assign(saved,{state:"in_progress",phase:"running",draft:false});queueFixture.items.push(saved);
+   queueBriefs.set(saved.id,{...saved,prompt:"Already admitted",settings:queueSettingsFixture});await page.reload();
+   await options().click();await expect(page.getByRole("menuitem",{name:/Mark as/})).toHaveCount(0);await page.keyboard.press("Escape");
+   await page.getByRole("button",{name:/Plan queue Draft support Edited while held in Draft/}).click();
+   const readOnly=page.getByRole("dialog",{name:"Work item",exact:true});await expect(readOnly.getByRole("checkbox",{name:"Draft",exact:true})).toBeDisabled();
+   await page.screenshot({path:join(evidence,"draft-active-immutable.png")});
+  }
+  assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"work queue Draft",baseline:queueDraftBaseline,ok:true,osSandbox:sandbox.enabled,persistedAfterReload:true,pendingOnly:true,noAgentStarted:true,evidence,errors}));return;
  }
  if(queueFocus){
   const queueNav=page.getByRole("button",{name:"Work queue in Smoke project on ASB smoke",exact:true});

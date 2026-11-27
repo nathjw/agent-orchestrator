@@ -29111,6 +29111,8 @@ components:
         createdAt:
           format: date-time
           type: string
+        draft:
+          type: boolean
         error:
           type: string
         id:
@@ -29184,6 +29186,10 @@ components:
         clientRequestId:
           maxLength: 64
           type: string
+        draft:
+          type:
+          - "null"
+          - boolean
         laneId:
           type: string
         prompt:
@@ -29224,6 +29230,8 @@ components:
         createdAt:
           format: date-time
           type: string
+        draft:
+          type: boolean
         error:
           type: string
         id:
@@ -29398,6 +29406,8 @@ components:
           type: boolean
         defaults:
           $ref: '#/components/schemas/WorkQueueSettings'
+        draftSupported:
+          type: boolean
         hasMore:
           type: boolean
         items:
