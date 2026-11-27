@@ -188,6 +188,8 @@ inspection and host settings panels. Closing with X, Escape or a view's own Back
 leaves no extra page-history step. Busy editors and settings saves retain their
 existing close guards. Forward continues through page history; it does not
 reopen dismissed dialogs.
+Keyboard Back uses `Cmd+[` on macOS and `Alt+Left` on Windows/Linux, with exact
+modifiers. macOS `Option+Left` retains native word navigation in editable fields.
 
 The thin sidebar uses upstream's titlebar/mascot, sidebar provider and controls,
 host connection indicators, project icons, row highlights, and session status

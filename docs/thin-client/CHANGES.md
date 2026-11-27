@@ -2995,3 +2995,22 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   on both the current base and this change. Full frontend results are recorded
   with the PR. Hosted workflows remain manually disabled; native Windows/macOS
   and deployment are not claimed verified.
+
+- Review follow-up `9a647c2bca` uses the shared platform-specific Back binding
+  with exact modifiers: macOS Cmd+[ and Windows/Linux Alt+Left. Option+Left and
+  modified editing chords leave the focused work-item draft and attachments
+  intact. The real queue regression asserts that clear/purge are not called.
+- Artifact-library View transcript and verified task-agent artifact links now
+  push indexed router entries, preserving host/project/owner/path. Forward
+  navigation with an active file no longer looks like Back to the history
+  blocker; native Back inside a subsequent opaque iframe reduces the preview
+  before returning to the library. Preserve these indexed transitions on merges.
+- Both findings reproduce against reviewed head `413051e3bc63` and pass with the
+  fixes. All 404 thin tests, 95 complete shortcut/link/platform checks, both
+  typechecks, Linux packaging/audit and extended sandboxed native flows pass.
+  The affected CI selection reports 4,039 passes and the same two baseline
+  shell/localization failures. Native checks exercise indexed transcript and
+  archived-agent links, frame state, Back/Forward order and no reload, plus
+  simulated macOS draft preservation. Actual macOS caret movement remains an
+  unrun platform check; the Linux native Alt+Left path passes. Capability and
+  main-bundle audit results are unchanged.
