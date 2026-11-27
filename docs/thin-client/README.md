@@ -221,13 +221,15 @@ Notifications, Back and Forward stacked vertically.
 **Notifications** is the first sidebar item, replacing the general New session
 shortcut. It stays available across boards, queues, archives and host settings,
 and as a bell in the collapsed rail. The drawer combines connected remote hosts;
-page headers no longer repeat its bell. General and project sessions retain their
-own creation controls.
+ordinary page headers no longer repeat its bell. Fullscreen panes keep an in-pane
+bell and inbox because they cover the sidebar. General and project sessions
+retain their own creation controls.
 
 Routine unread updates show a count badge. Unread input requests, merge decisions
 and review change requests additionally highlight the row with **Needs attention**
-and gently pulse its icon. Resolved or acknowledged notices become quiet; inbox
-load failures highlight **Inbox unavailable** until recovery. Reduced-motion
+and gently pulse its icon. The thin unread snapshot follows each host’s unread
+pages, so older decisions retain the cue. Resolved or acknowledged notices become
+quiet; inbox load failures highlight **Inbox unavailable** until recovery. Reduced-motion
 preferences disable the pulse. Opening the drawer acknowledges visible notices
 on their owning hosts; session links respect pending settings saves and close
 host panels, while individual clearing and Clear all retain host ownership.

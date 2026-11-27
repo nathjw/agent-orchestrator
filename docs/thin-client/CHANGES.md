@@ -2775,7 +2775,8 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 
 - `6eec3b1946` replaces the thin sidebar's first New session shortcut with
   **Notifications**, available throughout the shell and in its collapsed rail.
-  Thin page and fullscreen headers no longer duplicate the bell. Host/project
+  Ordinary thin page headers no longer duplicate the bell. Fullscreen panes
+  retain an in-pane trigger because their subtree covers the sidebar. Host/project
   session creation controls remain available.
 - Routine unread updates get a count badge. Unread, unresolved input requests,
   merge decisions and review change requests highlight **Needs attention** and
@@ -2812,6 +2813,18 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   pass. Linux packaging/audit, matching sandboxed notification before/after
   flows and the category lifecycle fixture pass without JavaScript exceptions
   or starting agents. Prior broad-suite/platform gaps remain documented.
+- Review follow-up `ef533a9041` retains an in-pane fullscreen notification
+  trigger and portals its inbox into the visible fullscreen subtree. Ordinary
+  thin page headers remain quiet. The menu targets only the visible owner.
+- Thin unread snapshots follow all host-scoped cursors in a separate cache,
+  retaining the ordinary rendered page for acknowledgement/history behavior.
+  Older unread decisions drive attention; cursor cycles and later-page failures
+  produce a load error. Reads are cancellable and IDs stay isolated by host.
+  This adds existing-API reads for inboxes larger than one page, no new authority.
+- All 362 thin tests, 498 affected shared checks, both typechecks, Linux package
+  audit and matching native review reproductions/original navigation flows pass.
+  Captures cover all three urgent types on page two, resolved/routine history
+  and an interactive fullscreen inbox. Prior broad/platform gaps remain recorded.
 
 ## Maximised Chat image gallery (2026-11-27)
 

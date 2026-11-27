@@ -51,7 +51,11 @@ excluded from thin navigation. Search filters only already loaded remote data.
 
 The sidebar notification inbox reads connected hosts' authenticated notification
 APIs and existing SSE streams. Its urgency styling uses existing notification
-types, unread/resolved states and host query errors; no new feed is introduced. A thin-only guard keeps the shared local inbox
+types, unread/resolved states and host query errors; no new feed is introduced.
+Thin unread snapshots follow each host’s existing cursors in a separate query
+cache; failed or repeated-cursor history cannot establish a quiet inbox. Request
+cancellation follows the existing host/query lifecycle. Fullscreen inbox content
+portals only into its owning visible pane, with no new IPC or OS permission. A thin-only guard keeps the shared local inbox
 query disabled with an empty snapshot, preventing a local-daemon request or a
 spurious local-load error. Acknowledgement, clear and session navigation remain
 host scoped. No OS notification IPC or notification runtime was added.
