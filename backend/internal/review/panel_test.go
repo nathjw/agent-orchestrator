@@ -643,3 +643,40 @@ func TestSavedSequentialPanelKeepsItsOriginalBarrier(t *testing.T) {
 		t.Fatal("legacy panel did not launch its original final review")
 	}
 }
+
+type fixedContextPanelLauncher struct{ *panelLauncher }
+
+func (*fixedContextPanelLauncher) Reusable(domain.ReviewerHarness) bool { return false }
+
+func TestLaunchOnlyPrimaryUsesFreshGenerationForSynthesis(t *testing.T) {
+	e, st, launcher, result := panelFixture(t, 1)
+	var draft LaunchSpec
+	for _, spec := range launcher.specs {
+		if spec.PrimaryDraft {
+			draft = spec
+		}
+	}
+	for _, run := range result.CreatedRuns {
+		if run.ParentRunID == "" {
+			continue
+		}
+		if _, err := st.UpdateReviewRunResult(t.Context(), run.ID, domain.ReviewRunComplete, domain.VerdictApproved, "private report", "", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.launcher = &fixedContextPanelLauncher{launcher}
+	if err := e.ReconcileReviewPanels(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(launcher.specs) != 3 {
+		t.Fatalf("launches=%d", len(launcher.specs))
+	}
+	final := launcher.specs[2]
+	if final.ReportOnly || final.LaunchID == draft.LaunchID || final.ReviewSessionID != draft.ReviewSessionID || len(final.SupportingReports) != 2 {
+		t.Fatalf("synthesis lost its launch fence or reports: %+v", final)
+	}
+	row, found, err := st.GetReviewByID(t.Context(), result.Run.ReviewID)
+	if err != nil || !found || row.ReviewerLaunchID != final.LaunchID {
+		t.Fatalf("row=%+v found=%v error=%v", row, found, err)
+	}
+}

@@ -401,6 +401,7 @@ func (e *Engine) advanceReviewPanel(ctx context.Context, store panelStore, root 
 		} else {
 			launchErr = e.launcher.Destroy(ctx, main.ReviewerHandleID)
 			if launchErr == nil {
+				snapshot.Main.LaunchID = e.newID()
 				snapshot.Main.AgentSessionID = main.AgentSessionID
 				launchErr = e.launchPanelReviewer(ctx, worker, &main, snapshot.Main)
 			}
