@@ -3271,3 +3271,18 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   The ledger conflict retains both independent histories; merged API artifacts
   are regenerated from source. Reviewer owner IDs, archived history and admission
   boundaries are unchanged by the integration.
+
+## Steering queued prompts and removing messages (2026-11-28)
+
+- Steering a queued prompt now sends every preceding queued message with it in
+  the current durable order, as one provider input. Later messages remain queued.
+  Reservations and successful transcript updates are atomic; definitive refusal
+  restores the complete prefix, and ambiguous outcomes fail the complete prefix
+  without automatic redelivery. Earlier automation retains its sender metadata.
+- The thin queue's removal action uses a visible × button and the existing
+  authenticated cancellation route. Steer tooltips explain the inclusive prefix.
+  Preserve the shared queue/store seams and thin-only icon on upstream merges.
+- No new API, migration, listener, desktop execution or IPC capability is added.
+  Upgrade the paired daemon for inclusive steering; the desktop alone cannot
+  change an older host's queue delivery. Checks and native fixture evidence are
+  recorded in the task PR and session report.
