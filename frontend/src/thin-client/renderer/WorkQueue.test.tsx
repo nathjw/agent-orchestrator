@@ -233,3 +233,75 @@ it("retains admitted titles as read-only saved launch data",async()=>{
  expect(dialog.getByRole("textbox",{name:"Work item title"})).toHaveAttribute("readonly");
  expect(dialog.queryByRole("button",{name:"Save changes"})).toBeNull();
 });
+
+it("labels saved drafts separately from runnable pending items",async()=>{
+ data.items=[make("draft",{draft:true}),make("pending")];
+ await setup();
+ expect(workQueuePhase(data.items[0],true)).toBe("Draft");
+ expect(screen.getByText("1 draft")).toBeVisible();
+ expect(screen.getByText("1 pending")).toBeVisible();
+ expect(within(screen.getByRole("button",{name:"Implement draft"}).closest("article")!).getByText("Draft")).toBeVisible();
+});
+it("saves a Draft after navigation and retains its flag and identity on retry",async()=>{
+ data.draftSupported=true;
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
+ await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Plan before starting");
+ await user.click(screen.getByRole("checkbox",{name:"Draft"}));
+ cleanup();await setup();
+ expect(screen.getByRole("checkbox",{name:"Draft"})).toBeChecked();
+ mocks.post.mockResolvedValueOnce({error:{message:"Try again"}});
+ await user.click(screen.getByRole("button",{name:"Save draft"}));
+ await screen.findByRole("alert");
+ await user.click(screen.getByRole("button",{name:"Save draft"}));
+ expect(mocks.post).toHaveBeenCalledTimes(2);
+ const first=mocks.post.mock.calls[0][1].body;
+ expect(first).toMatchObject({draft:true,prompt:"Plan before starting"});
+ expect(mocks.post.mock.calls[1][1].body).toEqual(first);
+});
+it.each([true,false])("edits a pending item's saved Draft choice from %s",async(saved)=>{
+ data.draftSupported=true;
+ const item={...make("first"),draft:saved,prompt:"Saved brief",settings,revision:7};
+ mocks.get.mockImplementation(async(path:string)=>({data:path.includes("/items/")?{item}:data}));
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Implement first"}));
+ const option=screen.getByRole("checkbox",{name:"Draft"});
+ if(saved)expect(option).toBeChecked();else expect(option).not.toBeChecked();
+ await user.click(option);await user.click(screen.getByRole("button",{name:"Save changes"}));
+ expect(mocks.put).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({body:expect.objectContaining({draft:!saved,revision:7})}));
+});
+it.each(["in_progress","completed"] as const)("keeps Draft immutable on %s items",async(state)=>{
+ data.draftSupported=true;
+ const item={...make("first",{state,phase:state==="in_progress"?"running":"completed"}),prompt:"Saved brief",settings};
+ data.items=[item];mocks.get.mockImplementation(async(path:string)=>({data:path.includes("/items/")?{item}:data}));
+ const user=await setup();if(state==="completed")fireEvent.click(screen.getByText("Completed · 1"));
+ await user.click(screen.getByRole("button",{name:"Implement first"}));
+ expect(screen.getByRole("checkbox",{name:"Draft"})).toBeDisabled();
+ expect(screen.queryByRole("button",{name:"Save changes"})).not.toBeInTheDocument();
+});
+it.each([true,false])("toggles Draft %s through a revision-fenced card action",async(saved)=>{
+ data.draftSupported=true;data.items=[make("first",{draft:saved,revision:7})];
+ const item={...data.items[0],title:"Preserve title",prompt:"Complete saved brief",settings};
+ mocks.get.mockImplementation(async(path:string)=>({data:path.includes("/items/")?{item}:data}));
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Work item options: Implement first"}));
+ await user.click(screen.getByRole("menuitem",{name:saved?"Mark as pending":"Mark as draft"}));
+ await waitFor(()=>expect(mocks.put).toHaveBeenCalled());
+ expect(mocks.put).toHaveBeenCalledWith("/api/v1/projects/{projectId}/work-queue/items/{itemId}",{params:{path:{projectId:"p",itemId:"first"}},body:{title:item.title,prompt:item.prompt,laneId:item.laneId,settings,draft:!saved,revision:7}});
+});
+it("shows a concurrent admission error instead of claiming Draft changed",async()=>{
+ data.draftSupported=true;
+ const item={...data.items[0],prompt:"Saved brief",settings,revision:2};
+ mocks.get.mockImplementation(async(path:string)=>({data:path.includes("/items/")?{item}:data}));
+ mocks.put.mockResolvedValue({error:{message:"The queue changed. Refresh and try again."}});
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Work item options: Implement first"}));
+ await user.click(screen.getByRole("menuitem",{name:"Mark as draft"}));
+ expect(await screen.findByRole("alert")).toHaveTextContent("The queue changed.");
+ expect(mocks.put.mock.calls[0][1].body.revision).toBe(1);
+ expect(data.items[0].draft).toBeUndefined();
+});
+it("requires a supporting daemon to save Draft and omits the flag for older hosts",async()=>{
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
+ expect(screen.getByRole("checkbox",{name:"Draft"})).toBeDisabled();
+ expect(screen.getByText("Update this host’s daemon to save draft items.")).toBeVisible();
+ await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Normal pending work");
+ await user.click(screen.getByRole("button",{name:"Add to queue"}));
+ expect(mocks.post.mock.calls[0][1].body.draft).toBeUndefined();
+});

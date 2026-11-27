@@ -91,6 +91,7 @@ type WorkQueueItem struct {
 	LaneID           string            `json:"laneId"`
 	Position         int64             `json:"position"`
 	Title            string            `json:"title,omitempty" maxLength:"120"`
+	Draft            bool              `json:"draft,omitempty"`
 	Prompt           string            `json:"prompt"`
 	Settings         WorkQueueSettings `json:"settings"`
 	State            string            `json:"state" enum:"pending,in_progress,completed"`
@@ -113,6 +114,7 @@ type WorkQueueItem struct {
 
 // WorkQueueView is the bounded project screen snapshot.
 type WorkQueueView struct {
+	DraftSupported     bool                   `json:"draftSupported,omitempty"`
 	AutoMergeSupported bool                   `json:"autoMergeSupported"`
 	Queue              ProjectWorkQueue       `json:"queue"`
 	Lanes              []WorkQueueLane        `json:"lanes"`
@@ -128,6 +130,7 @@ type WorkQueueItemSummary struct {
 	LaneID          string       `json:"laneId"`
 	Position        int64        `json:"position"`
 	Title           string       `json:"title,omitempty" maxLength:"120"`
+	Draft           bool         `json:"draft,omitempty"`
 	PromptPreview   string       `json:"promptPreview"`
 	Lead            RoleOverride `json:"lead"`
 	TaskAgentCount  int          `json:"taskAgentCount"`
