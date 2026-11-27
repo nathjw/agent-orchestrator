@@ -157,7 +157,7 @@ export function MarkdownFileView({
 					</code>
 				),
 
-			img: ({ src, alt }) => <MarkdownImage src={typeof src === "string" ? src : undefined} alt={alt} />,
+			img: ({ src, alt }) => <MarkdownImage src={typeof src === "string" ? src : undefined} alt={alt} interactive={!thumbnail} />,
 
 			// A dispatcher, not a single link renderer: a same-page heading fragment
 			// scrolls to that heading; a genuine http(s)/mailto link opens
@@ -165,8 +165,13 @@ export function MarkdownFileView({
 			// in-app navigation target today, so it renders as inert text rather than
 			// a link that would silently do nothing (or worse, navigate the app
 			// shell).
-			a: ({ href, children, node: _node, ...rest }) => {
+			a: ({ href, children, node, ...rest }) => {
 				if (thumbnail) return <span>{children}</span>;
+				// Linked pictures open in the image viewer too. Avoid placing the
+				// image's zoom button inside an external or fragment link.
+				if (node?.children.some(function containsImage(child): boolean {
+					return child.type === "element" && (child.tagName === "img" || child.children.some(containsImage));
+				})) return <span>{children}</span>;
 				if (!href) return <>{children}</>;
 				if (href.startsWith("#")) {
 					return (

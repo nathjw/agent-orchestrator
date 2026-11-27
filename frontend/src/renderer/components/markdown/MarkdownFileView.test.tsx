@@ -1,8 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../../lib/bridge";
 import { renderMermaidDiagram } from "../../lib/mermaid-diagram";
 import { TooltipProvider } from "../ui/tooltip";
+import { SessionFilesPopOut } from "../SessionFilesPopOut";
 import { MarkdownFileView } from "./MarkdownFileView";
 
 const { baseUrlForHostMock } = vi.hoisted(() => ({ baseUrlForHostMock: vi.fn((_hostId: string): string | undefined => undefined) }));
@@ -108,6 +110,54 @@ describe("MarkdownFileView", () => {
 		baseUrlForHostMock.mockReturnValue(undefined);
 		rerender(<MarkdownFileView content="![Flow](./flow.png)" filePath="docs/README.md" hostId="offline" sessionId="same-id" truncated={false} version={7} />);
 		expect(screen.queryByRole("img", { name: "Flow" })).not.toBeInTheDocument();
+	});
+
+	it("opens embedded artifact images at their resolved URL and closes with Escape or the close button", async () => {
+		const user = userEvent.setup();
+		render(<MarkdownFileView artifactOrigin="http://artifact.localhost" content="![Chart](./chart.png)" filePath="reports/guide.md" sessionId="sess-1" truncated={false} version={7} />);
+		const opener = screen.getByRole("button", { name: "Open image: Chart" });
+		await user.click(opener);
+		let dialog = screen.getByRole("dialog", { name: "Chart" });
+		expect(within(dialog).getByRole("img", { name: "Chart" })).toHaveAttribute("src", "http://artifact.localhost/reports/chart.png");
+		await user.keyboard("{Escape}");
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		opener.focus();
+		await user.keyboard("{Enter}");
+		dialog = screen.getByRole("dialog", { name: "Chart" });
+		await user.click(within(dialog).getByRole("button", { name: "Close" }));
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+	});
+
+	it.each([
+		"![Chart](./chart.png)",
+		"**![Chart](./chart.png)**",
+		"*![Chart](./chart.png)*",
+		"***![Chart](./chart.png)***",
+	])("zooms linked images without nesting controls or opening their external link: %s", async (image) => {
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		const { container } = render(view(`[${image}](https://example.com/full.png)`));
+		expect(container.querySelector("a button")).toBeNull();
+		await userEvent.click(screen.getByRole("button", { name: "Open image: Chart" }));
+		expect(screen.getByRole("dialog", { name: "Chart" })).toBeVisible();
+		expect(openExternal).not.toHaveBeenCalled();
+	});
+
+	it("closes only the image when Escape is pressed inside a maximized Files preview", async () => {
+		const onClose = vi.fn();
+		render(<SessionFilesPopOut onClose={onClose}>{() => view("![Chart](./chart.png)")}</SessionFilesPopOut>);
+		await userEvent.click(screen.getByRole("button", { name: "Open image: Chart" }));
+		expect(screen.getByRole("dialog", { name: "Chart" })).toBeVisible();
+		await userEvent.keyboard("{Escape}");
+		expect(screen.queryByRole("dialog", { name: "Chart" })).not.toBeInTheDocument();
+		expect(screen.getByRole("dialog", { name: "Maximize" })).toBeVisible();
+		expect(onClose).not.toHaveBeenCalled();
+	});
+
+	it("keeps failed images as alt text without an image-opening control", () => {
+		render(view("![Missing](./missing.png)"));
+		fireEvent.error(screen.getByRole("img", { name: "Missing" }));
+		expect(screen.getByText("Missing")).toBeVisible();
+		expect(screen.queryByRole("button", { name: "Open image: Missing" })).not.toBeInTheDocument();
 	});
 
 	it("keeps relative file links inert and escapes raw HTML", () => {

@@ -5,6 +5,9 @@ import { useContext, useState } from "react";
 import { MarkdownFileContext } from "./markdown-file-context";
 import { resolveMarkdownAssetPath, resolveArtifactImageSrc, resolveMarkdownImageSrc } from "../../lib/markdown-image-resolver";
 import { baseUrlForHost } from "../../lib/host-clients";
+import { useTranslation } from "react-i18next";
+import { ChatImageDialog } from "../chat/ChatImage";
+import { Pressable } from "../ui/pressable";
 
 /**
  * react-markdown's `img` override: resolves a worktree-relative `src` via the
@@ -16,7 +19,9 @@ import { baseUrlForHost } from "../../lib/host-clients";
  * (a shields.io badge, a hosted screenshot) cannot load at all. Alt text is what
  * that reference actually has to offer here.
  */
-export function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
+export function MarkdownImage({ src, alt, interactive = true }: { src?: string; alt?: string; interactive?: boolean }) {
+	const { t } = useTranslation();
+	const [open, setOpen] = useState(false);
 	const context = useContext(MarkdownFileContext);
 	// The failed URL rather than a boolean: a version bump hands us a new URL for
 	// the same reference, and that one deserves its own attempt.
@@ -30,5 +35,16 @@ export function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
 		? context.hostId && !base ? undefined : resolveMarkdownImageSrc(context.sessionId, context.filePath, src, context.version, base)
 		: src;
 	if (!resolvedSrc || resolvedSrc === failedSrc) return <span className="text-muted-foreground">{alt ?? ""}</span>;
-	return <img crossOrigin={mediaCrossOrigin(resolvedSrc)} src={resolvedSrc} alt={alt ?? ""} onError={() => setFailedSrc(resolvedSrc)} />;
+	const image = <img crossOrigin={mediaCrossOrigin(resolvedSrc)} src={resolvedSrc} alt={alt ?? ""} onError={() => setFailedSrc(resolvedSrc)} />;
+	if (!interactive) return image;
+	return <>
+		<Pressable
+			aria-label={alt ? t("chat.image.open", { name: alt }) : t("chat.image.openUnnamed")}
+			className="inline-block max-w-full cursor-zoom-in align-middle focus-visible:outline-2 focus-visible:outline-ring"
+			onClick={() => setOpen(true)}
+		>
+			{image}
+		</Pressable>
+		<ChatImageDialog open={open} onOpenChange={setOpen} url={resolvedSrc} label={alt ?? ""} />
+	</>;
 }

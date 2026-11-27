@@ -106,6 +106,24 @@ vi.mock("../../renderer/components/CreateProjectFlow", async () => {
 beforeEach(() => { vi.resetAllMocks(); defaultsMocks.get.mockResolvedValue({ data: { workQueueDefaultsSupported: true } }); });
 afterEach(() => { cleanup(); localStorage.clear(); vi.clearAllMocks(); useUiStore.setState({ settingsModal: null, projectCreationPending: false }); });
 
+it("shares saved chat width with portaled documents and updates it from Settings", async () => {
+	localStorage.setItem("ao.thin.chat-width.v1", "normal");
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const view = render(<QueryClientProvider client={client}><TooltipProvider><ThinShell /></TooltipProvider></QueryClientProvider>);
+	const width = () => document.documentElement.style.getPropertyValue("--ao-chat-max-width");
+	expect(width()).toBe("48rem");
+	const user = userEvent.setup();
+	await user.click(screen.getByRole("button", { name: "Settings" }));
+	await user.click(screen.getByRole("button", { name: "Chat width" }));
+	await user.click(screen.getByRole("menuitem", { name: /^Wide$/ }));
+	expect(width()).toBe("64rem");
+	await user.click(screen.getByRole("button", { name: "Chat width" }));
+	await user.click(screen.getByRole("menuitem", { name: "Full width" }));
+	expect(width()).toBe("none");
+	view.unmount();
+	expect(width()).toBe("");
+});
+
 it("preserves a covered project draft when opening the Settings footer from Harnesses recovery", async () => {
 	useUiStore.getState().openProjectSettings("project-a", "host-a");
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

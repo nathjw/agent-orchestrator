@@ -22,7 +22,7 @@
 	--borderColor-success-emphasis: var(--color-success);
 	--focus-outlineColor: var(--ring);
 	color-scheme: inherit;
-	max-width: 52rem;
+	max-width: var(--ao-chat-max-width, 52rem);
 	margin-inline: auto;
 	padding: var(--space-8) var(--space-6) var(--space-10);
 	font-family: var(--font-family-base);
