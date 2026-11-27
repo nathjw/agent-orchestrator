@@ -127,6 +127,15 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   than timestamp ordering. A red/green reservation-versus-completion regression
   preserves Stop, and generic workflow guidance respects each project's default
   branch and explicit base overrides.
+- `1b427b8699` keeps running follow-up ownership separate from lane admission.
+  Delivered turns and active task agents participate in Stop/capture/recovery;
+  Start restores captured owners once, and cancel preserves completed history.
+  Task-agent input waits for restoration. Full owned-request enumeration keeps
+  old receipt history from hiding an in-flight delivery during Stop.
+- That correction also increments an internal PR-cycle counter on admission.
+  Failed and interrupted original receipts stay immutable but cannot block later
+  PRs or replay the original assignment. Isolated regressions cover both outcomes,
+  delivered Stop, occupied lanes, direct human input, cancellation and restart.
 - Integrated private main `3d5ac08086` once before publication. Its Claude
   timeline implementation, regression tests and maintenance entry are preserved;
   the only conflict was the adjacent ledger insertion.
