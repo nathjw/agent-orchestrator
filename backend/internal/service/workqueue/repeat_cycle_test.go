@@ -114,6 +114,7 @@ func TestCompletedAutoMergeItemRepeatsPRCyclesInSameLead(t *testing.T) {
 func TestFollowupWaitsForLaneWithoutReplacingOtherWork(t *testing.T) {
 	s, st, rt, i := followupFixture(t)
 	next := add(t, s, "next", i.LaneID)
+	pending := add(t, s, "pending", i.LaneID)
 	sweep(t, s, 3)
 	followupPR(t, st, i, 2)
 	rt.ready[i.ID], rt.merged[i.ID] = false, false
@@ -127,7 +128,7 @@ func TestFollowupWaitsForLaneWithoutReplacingOtherWork(t *testing.T) {
 	}
 	rt.ready[next.ID] = true
 	sweep(t, s, 3)
-	if read(t, s, i.ID).State != "in_progress" || read(t, s, next.ID).State != "completed" {
+	if read(t, s, i.ID).State != "in_progress" || read(t, s, next.ID).State != "completed" || read(t, s, pending.ID).State != "pending" {
 		t.Fatal("follow-up was lost after lane became available")
 	}
 }

@@ -297,12 +297,6 @@ func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool
 	changedAny := false
 	for _, i := range items {
 		if i.State == "completed" {
-			reopened, err := s.d.Store.ReopenWorkQueueItemForPR(ctx, i, q.Generation, s.d.Now().UTC())
-			if err != nil {
-				return changedAny, err
-			}
-			changedAny = changedAny || reopened
-			// Re-read the new revision on the next pass before attempting a merge.
 			continue
 		}
 		if startupFailure(i) {
@@ -416,6 +410,18 @@ func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool
 				changedAny = changedAny || changed
 			}
 		}
+	}
+	// Existing work may have released a lane above. Admit tracked follow-ups
+	// before claiming pending starts so a busy queue cannot starve them.
+	for _, i := range items {
+		if i.State != "completed" {
+			continue
+		}
+		reopened, err := s.d.Store.ReopenWorkQueueItemForPR(ctx, i, q.Generation, s.d.Now().UTC())
+		if err != nil {
+			return changedAny, err
+		}
+		changedAny = changedAny || reopened
 	}
 	q, _, err = s.d.Store.GetWorkQueue(ctx, project)
 	if err != nil || !q.Running || q.Error != "" {
