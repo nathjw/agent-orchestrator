@@ -136,6 +136,22 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   Failed and interrupted original receipts stay immutable but cannot block later
   PRs or replay the original assignment. Isolated regressions cover both outcomes,
   delivered Stop, occupied lanes, direct human input, cancellation and restart.
+- `643b8b6b47` captures completed follow-up owners when Stop is saved just
+  before daemon detach, preserving the same resume set after replacement. The
+  pending-delivery regression reserves before Stop and separately checks fresh
+  stopped requests are rejected. Both are covered by the complete queue suite.
+- `a973e5e328` scopes follow-up runtime failures to item/operation diagnostics.
+  Other owners still honor Stop, complete and admit new work; recovery-pending is
+  a local wait. Persistence/cancellation errors remain visible and unchanged
+  failures do not rewrite completed history or create busy CDC/save loops.
+- The same correction invalidates shutdown confirmation before the first captured
+  controller can restart, preserving the original owner set and generation across
+  partial errors/waits and replacement. A later Stop must stop restarted owners.
+  Red/green fixtures cover both partial outcomes, restart and repeated failures.
+- A later ledger-only conflict integrates pinned main `51f3b8e451`, preserving
+  its Chat steering/store changes and top-level outgoing-message UI unchanged.
+  Incoming Chat/store packages receive fresh affected race coverage. No additional
+  frontend change is introduced by this merge resolution.
 - Integrated private main `3d5ac08086` once before publication. Its Claude
   timeline implementation, regression tests and maintenance entry are preserved;
   the only conflict was the adjacent ledger insertion.
