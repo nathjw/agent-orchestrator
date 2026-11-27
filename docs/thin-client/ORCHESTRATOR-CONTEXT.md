@@ -23,6 +23,12 @@ explanation. The daemon also refuses these commands in Chat send/steer paths,
 including structured text, so a client cannot silently change the native
 conversation identity. Terminal input retains its provider-native behavior.
 
+Queued-message edits validate the complete replacement, including retained text
+blocks, before persistence. Queue draining also validates older saved entries:
+blocked entries fail with the command refusal while later safe work continues.
+The final provider dispatch checks replayed input as well, so a retry cannot
+forward a reset command retained by an older daemon.
+
 ## Daemon contract and merge seams
 
 `POST /api/v1/orchestrators/{id}/remind` builds instructions on the owning daemon,

@@ -32,9 +32,15 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
 - `6b4eda23a8` corrects the confirmation to promise retained conversation history
   without claiming the worker-only archive browser lists retired orchestrators.
   The native fixture now waits for menu-close completion before reopening.
-  `c188d338f8` recovers the bundle CI download by selecting GNU's canonical
-  ncurses archive; version and SHA-256 remain unchanged and match downloaded
-  bytes. Keep the checksum pin intact on future source/mirror changes.
+- `5775c1122e` removes the temporary ncurses source-URL change from `c188d338f8`.
+  Shared build-source proposals stay separate from Reset/Remind; the final tmux
+  source, version and checksum match the current private base.
+- Review follow-up validates queued replacements before persistence, including
+  retained text blocks. Older queued reset commands fail at drain time without
+  blocking later safe work; provider dispatch rejects retained retry input too.
+  Fake-provider regressions cover both `/clear` and `/new`, unchanged rejected
+  edits, retained queue entries, automation batches and replay, with an HTTP
+  refusal-envelope regression. No native Terminal behavior changes.
 
 ## New work item navigation drafts (2026-11-27)
 

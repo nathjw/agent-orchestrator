@@ -2040,6 +2040,15 @@ func (c *Controller) dispatch(
 	claimed bool,
 	followers []string,
 ) (domain.ConversationTurn, error) {
+	// Replay can bypass intake validation. Settle a refused turn before the
+	// provider boundary so it cannot remain dispatchable or strand the queue.
+	if err := validateChatLifecycleCommand(msg); err != nil {
+		if settleErr := c.store.FailQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID,
+			append([]string{turnID}, followers...), err.Error(), c.now()); settleErr != nil {
+			return domain.ConversationTurn{}, errors.Join(err, settleErr)
+		}
+		return domain.ConversationTurn{}, err
+	}
 	if err := c.taskAgentExecutionAllowed(ctx); err != nil {
 		return domain.ConversationTurn{}, err
 	}
