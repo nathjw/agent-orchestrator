@@ -48,6 +48,12 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   patch and tests are byte-identical to published head `7ff54a35e9`. Rebased
   implementation equivalents are `fe8e5bf546`, `d8b2af48bc`, `2f2dfc1830` and
   `033135e66f`; earlier hashes above retain their published review provenance.
+- `17d95159a3` keeps the settled controller generation empty when recording
+  completed-review retirement, so stopped reviewers no longer block harness
+  maintenance. SQLite regressions cover the installer gate, active/resumed
+  ownership, stale-generation cleanup, shutdown failure and retained history.
+  The subsequent main `8d833533ac` integration preserves reviewer context and
+  timeline inspection; its ledger merged without conflicts.
 - Private `ao_local` hosts enable the existing ten-minute idle hibernation policy
   at every boot; upstream remains opt-in. Orchestrators, viewed sessions and
   background work retain their existing guards and native resume behavior.

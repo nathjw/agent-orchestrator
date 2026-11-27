@@ -29,6 +29,11 @@ lifetime. It is separate from automatic recovery and does not change the private
 idle policy for ordinary sessions. The hold expires when its runtime generation
 changes. Ordinary automatic reviewers remain eligible for retirement.
 
+Successful reviewer retirement clears durable controller ownership as well as
+the runtime handle. A stopped review therefore does not keep harness maintenance
+blocked. Active work, unconfirmed shutdown and explicitly resumed controllers
+retain their ownership; saved conversation identity and history remain available.
+
 Provider shutdown uses the existing graceful stop and forced-stop fallback.
 Unix hosts signal the owned process group, allowing the harness to clean up its
 own command groups. Windows hosts use the existing kill-on-close Job Object for
