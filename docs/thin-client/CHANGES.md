@@ -121,8 +121,16 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   HTTP run's unrelated artifact-permissions failure under a `0077` file mask
   passes in the complete race suite under CI's normal `0022` mask.
 - The `ao_local` daemon builds and affected-package vet checks pass. Complete
-  frontend validation is serialized on the shared host; the registered report
-  records the final run and any baseline failures or platform gaps.
+  frontend validation on rebased source `d6257d21ed` runs all 856 files:
+  15,410 cases pass, two fail and seven are skipped. All 49 thin-client files
+  and 461 thin-client cases pass within that full selection; both typechecks
+  pass too. No full-run timeout, OOM or quota failure occurs.
+- Both failing cases reproduce on clean main `984c068fab`: the optimistic-chat
+  fixture lacks a query provider, and localization finds the same 29 entries.
+  The complete two-file baseline has 98 passes and those two failures. Its
+  earlier cold-import hook timeout and 32 pending cases are retained separately;
+  the focused retry changes only the import-hook budget, keeping every product
+  assertion. The registered report preserves exact commands and results.
 - Initial head `b22dc45997`: all 431 thin tests, both frontend typechecks,
   Linux packaging/capability audit,
   public-boundary check and three native Electron API-boundary tests pass.
