@@ -60,6 +60,14 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   creation on a nonselected or collapsed host, remote folder ownership and
   reopening after cancellation pass with zero renderer errors. Screenshots are
   registered session artifacts, not committed assets.
+- Complete frontend suite: 839 files and 15,169 tests pass; four failures in
+  upstream startup, harness version formatting, localization coverage and the
+  host-bundle fixture all reproduce on untouched base `60458a1655`. Ten tests
+  are skipped. Renderer smoke passes 188 cases; its windowed chat-settling
+  failure also reproduces on that base. These broad suites are not marked green.
+- Windows/macOS packaging, full daemon-bundle and browser-runtime integration
+  are not local passes. Repository workflows are disabled at verification time;
+  no remote CI result is claimed. See the task's registered validation report.
 - Preserve the additive thin sidebar/Shell seams and native fixture when merging
   upstream. No daemon/API, preload, execution or network capability is added.
 
