@@ -1,0 +1,87 @@
+import { useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ProjectSettingsSaveState } from "../../renderer/components/ProjectSettingsForm";
+import { Button } from "../../renderer/components/ui/button";
+import { useHostConnection } from "../../renderer/hooks/useHostConnection";
+import { loadProjectAgentDefaults } from "../../renderer/hooks/useAgentReadinessQuery";
+import { useSettings } from "../../renderer/hooks/useSettings";
+import { clientForHost } from "../../renderer/lib/host-clients";
+import { apiErrorException } from "../../renderer/lib/api-error-exception";
+import { defaultsConfig, emptyProjectDefaults, readProjectDefaults, resolveRemoteModels } from "./project-defaults";
+import { readWorkItemDefaults, saveWorkItemDefaults } from "./work-item-defaults";
+import { WorkItemSettingsFields, type WorkItemSettings } from "./WorkItemSettingsFields";
+
+/** Host templates live on this desktop. Project copies live on the owning daemon. */
+export function WorkItemDefaults({hostId,hostLabel,projectId,onSaveState}: {
+ hostId:string;hostLabel?:string;projectId?:string;onSaveState:(state:ProjectSettingsSaveState)=>void;
+}) {
+ const cache=useQueryClient();
+ const connection=useHostConnection(hostId);
+ const connected=Boolean(connection.baseUrl);
+ const {settings}=useSettings(hostId,connected);
+ const queryKey=["thin-work-item-defaults",hostId,projectId??null];
+ const query=useQuery({
+  queryKey,enabled:connected&&Boolean(settings?.workQueueDefaultsSupported),retry:false,
+  queryFn:async()=>{
+   if(projectId){
+    const {data,error}=await clientForHost(hostId).GET("/api/v1/projects/{projectId}/work-queue",{params:{path:{projectId}}});
+    if(error||!data)throw apiErrorException(error,"Could not load work item defaults.");
+    return data.defaults;
+   }
+   const saved=readWorkItemDefaults(hostId);if(saved)return saved;
+   const ranked=await loadProjectAgentDefaults(cache,hostId);
+   const config=defaultsConfig(readProjectDefaults(hostId)??{...emptyProjectDefaults,workerAgent:ranked.workerAgent,reviewerHarness:ranked.reviewerAgent});
+   return {
+    lead:{...config.worker,agentConfig:{...config.worker?.agentConfig,permissions:config.worker?.agentConfig?.permissions??"auto"}},
+    reviewer:config.reviewers?.[0]??{harness:ranked.reviewerAgent},
+    taskAgents:structuredClone(settings?.generalAgents??[]),autoReview:true,autoMerge:true,mode:settings?.defaultSessionMode??"chat",
+   } satisfies WorkItemSettings;
+  },
+ });
+ useEffect(()=>{if(!connected||!query.data)onSaveState({phase:"idle"});},[connected,query.data,onSaveState]);
+ const save=async(value:WorkItemSettings)=>{
+  if(!projectId){saveWorkItemDefaults(hostId,value);cache.setQueryData(queryKey,value);return value;}
+  const client=clientForHost(hostId);
+  const current=await client.GET("/api/v1/projects/{id}",{params:{path:{id:projectId}}});
+  if(current.error||!current.data||"resolveError" in current.data.project)throw apiErrorException(current.error,"Could not read project configuration.");
+  const resolved=await resolveRemoteModels(hostId,{workQueueDefaults:value});
+  const config={...current.data.project.config,...resolved};
+  const result=await client.PUT("/api/v1/projects/{id}/config",{params:{path:{id:projectId}},body:{config}});
+  if(result.error)throw apiErrorException(result.error);
+  cache.setQueryData(queryKey,config.workQueueDefaults);
+  await Promise.all([
+   cache.invalidateQueries({queryKey:["project",hostId,projectId]}),
+   cache.invalidateQueries({queryKey:["project-config",hostId,projectId]}),
+   cache.invalidateQueries({queryKey:["project-work-queue",hostId,projectId]}),
+  ]);
+  return config.workQueueDefaults!;
+ };
+ return <div className="settings-dialog-body mx-auto flex w-full max-w-5xl flex-col gap-5 p-6">
+  <div><h1 className="text-xl font-semibold">Work item defaults</h1><p className="mt-2 text-sm text-muted-foreground">{projectId?"Initial settings for new work items in this project. Saved items and open drafts keep their settings.":`Copied into new projects created from this desktop on ${hostLabel??hostId}. Existing projects keep their defaults.`}</p></div>
+  {!connected?<p role="alert">Connect to this host to edit defaults.</p>:!settings?<p>Loading host settings…</p>:!settings.workQueueDefaultsSupported?<p role="alert">Update this host’s daemon to save work item defaults.</p>:query.error?<p role="alert">{query.error.message}</p>:query.data?<DefaultsForm key={`${hostId}/${projectId??"host"}`} initial={query.data} hostId={hostId} projectId={projectId??""} save={save} onSaveState={onSaveState}/>:<p>Loading work item defaults…</p>}
+ </div>;
+}
+
+function DefaultsForm({initial,hostId,projectId,save,onSaveState}: {
+ initial:WorkItemSettings;hostId:string;projectId:string;save:(value:WorkItemSettings)=>Promise<WorkItemSettings>;onSaveState:(state:ProjectSettingsSaveState)=>void;
+}) {
+ const [draft,setDraft]=useState(()=>structuredClone(initial));
+ const [saved,setSaved]=useState(()=>JSON.stringify(initial));
+ const [valid,setValid]=useState(false);
+ const [saving,setSaving]=useState(false);
+ const [error,setError]=useState("");
+ const form=useRef<HTMLFormElement>(null);
+ const dirty=JSON.stringify(draft)!==saved;
+ useEffect(()=>onSaveState({phase:saving?"saving":error?"failed":dirty?"pending":"saved",dirty,requestPending:saving,unsaveable:!valid,error,retry:()=>form.current?.requestSubmit()}),[dirty,saving,error,valid,onSaveState]);
+ return <form ref={form} id="project-settings-form" className="space-y-5" onSubmit={async event=>{
+  event.preventDefault();if(saving||!valid)return;
+  setSaving(true);setError("");
+  try{const next=await save(draft);setDraft(next);setSaved(JSON.stringify(next));}
+  catch(cause){setError(cause instanceof Error?cause.message:"Could not save work item defaults.");}
+  finally{setSaving(false);}
+ }}>
+  <fieldset disabled={saving} className="space-y-5 disabled:opacity-75"><WorkItemSettingsFields settings={draft} setSettings={setDraft} hostId={hostId} projectId={projectId} autoMergeSupported onValidityChange={setValid}/></fieldset>
+  {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
+  <div className="flex items-center justify-end gap-3">{!dirty&&!saving&&!error&&<span role="status" className="text-sm text-muted-foreground">Saved</span>}<Button type="submit" disabled={saving||!valid||!dirty}>{saving?"Saving…":"Save defaults"}</Button></div>
+ </form>;
+}
