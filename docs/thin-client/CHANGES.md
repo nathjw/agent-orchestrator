@@ -19,6 +19,26 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   desktop smoke times out at the old topbar Notifications selector on both heads.
   All GitHub workflows are disabled, and macOS/Windows were not checked locally.
 
+## Host process cleanup (2026-11-27)
+
+- `98a941a422` stops boot recovery from recreating settled reviewer providers.
+  The existing review sweep retires finished Chat reviewers under their worker
+  lock and the Chat send fence. Running passes, unfinished turns, queued input,
+  approvals and provider operations prevent retirement. Saved primary/supporting
+  history remains readable; supporting panel archival also confirms shutdown
+  when earlier idle retirement has already cleared its handle.
+- Typed reviewer teardown now uses authenticated persistent-host shutdown when
+  no in-memory controller exists. Archived/missing workers no longer protect
+  their reviewer hosts during startup reconciliation. Task archive propagates
+  Chat shutdown errors and preserves the session/workspace for retry.
+- Private `ao_local` hosts enable the existing ten-minute idle hibernation policy
+  at every boot; upstream remains opt-in. Orchestrators, viewed sessions and
+  background work retain their existing guards and native resume behavior.
+- Preserve these ownership/fencing seams when merging upstream, alongside
+  PR #42's parallel drafts, supporting reports, synthesis and retained histories.
+  No migration, API wire change, thin IPC capability or listener change is added.
+  See [host lifecycle behavior and validation plan](PROCESS-LIFECYCLE.md).
+
 ## Parallel review stages and reviewer tabs (2026-11-27)
 
 - `f188889fff` starts the primary's independent draft alongside the saved
