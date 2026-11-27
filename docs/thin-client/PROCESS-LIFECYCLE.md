@@ -1,0 +1,50 @@
+# Host process cleanup
+
+The thin desktop sends lifecycle requests to the authenticated host daemon. It
+does not own or launch the host's processes. Closing the desktop or disconnecting
+from a host leaves that host's work running.
+
+## Lifecycle behavior
+
+| Event | Host behavior |
+| --- | --- |
+| A normal Chat turn finishes | Keeps the conversation ready for follow-up work. A persistent conversation can have an `ao chat-host`, a harness process, and harness helpers. |
+| An ordinary Chat session becomes idle | The private `ao_local` daemon enables idle hibernation at every boot. After ten idle minutes, the existing 30-second sweep can release eligible providers. The next message resumes their native conversation. |
+| A review finishes | The existing one-minute review sweep retires its Chat provider once the controller is quiescent and no running pass remains for that exact reviewer identity. Results and readable Chat history remain available. |
+| The daemon restarts | Recovers unfinished reviews or Chat turns with their saved harness, model and approval settings. Completed, settled reviewer conversations remain stopped. Hosts belonging to archived or missing workers are excluded from recovery ownership. Ordinary session reconnection is preserved. |
+| An extra agent is locked or archived | Fences new work, stops its controller/runtime and owned shells, and retains history. Unlock/restore reveals the saved agent without starting it. |
+| A task/session is archived, including merge lifecycle cleanup | Stops its additional agents, its Chat provider or Terminal runtime, reviewer resources, and owned auxiliary resources. Dirty worktrees are preserved by the existing cleanup guards. |
+| A Chat shutdown fails during task archive | Returns the failure and preserves the session/workspace for retry instead of reporting successful archival while a provider may remain alive. |
+
+Idle hibernation keeps orchestrators, viewed conversations, unfinished turns,
+queued messages, approvals and provider-reported background commands running.
+Providers that cannot prove background work is absent remain alive. The private
+default uses the existing settings override for the current daemon lifetime;
+upstream builds retain their opt-in default. Ten minutes preserves the existing
+warm-conversation policy; a turn ending alone is not task archival.
+
+Provider shutdown uses the existing graceful stop and forced-stop fallback.
+Unix hosts signal the owned process group, allowing the harness to clean up its
+own command groups. Windows hosts use the existing kill-on-close Job Object for
+provider descendants. These boundaries do not promise to reap deliberately
+detached processes that escape host ownership. Failed or unknown probes never
+establish death. No process-name-wide kill or desktop execution authority is
+introduced.
+
+## Implementation and validation plan
+
+1. Reproduce private-profile startup defaults and archive shutdown-error loss.
+2. Inspect host process ownership without stopping unrelated work; correlate
+   persistent reviewer hosts with startup recovery and completed review state.
+3. Stop recovering finished reviewers and retire idle finished reviewer providers
+   through existing worker locks, typed ownership and the normal review sweep.
+4. Preserve unfinished primary drafts, supporting reviews and synthesis through
+   exact reviewer-ID running-pass checks. Keep saved conversations readable.
+5. Verify both build profiles, reviewer/panel/recovery suites, archive/lock tests,
+   existing process cleanup tests, build, vet and pinned lint. Record native OS
+   and disabled CI gaps in the PR; do not deploy as validation.
+
+Preserve these seams on upstream merges: `persistentChatHostKeepSet`, reviewer
+recovery and sweep retirement, retained Chat surfaces, private settings defaults,
+and session archive shutdown-error propagation. No migration, API wire shape,
+thin IPC grant, listener or `ao_local` security exclusion changes.

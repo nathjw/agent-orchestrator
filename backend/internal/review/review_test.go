@@ -397,7 +397,12 @@ func (sqliteReviewChatController) ReviewChatAlive(string) bool                  
 func (sqliteReviewChatController) InterruptReviewChat(context.Context, string) error { return nil }
 func (sqliteReviewChatController) StopReviewChat(context.Context, string) error      { return nil }
 
+func (sqliteReviewChatController) RetireIdleReviewChat(context.Context, string) (bool, error) {
+	return true, nil
+}
+
 type fakeLauncher struct {
+	chatBusy         bool
 	interfaceMode    domain.ReviewerInterfaceMode
 	handle           string
 	agentSessionID   string
@@ -519,6 +524,14 @@ func (f *fakeLauncher) Destroy(_ context.Context, handleID string) error {
 		return f.destroyErr
 	}
 	return nil
+}
+
+func (f *fakeLauncher) RetireIdleChat(ctx context.Context, reviewID string) (bool, error) {
+	if f.chatBusy {
+		return false, nil
+	}
+	err := f.Destroy(ctx, reviewerChatHandlePrefix+reviewID)
+	return err == nil, err
 }
 func (f *fakeLauncher) Preflight(_ context.Context, _ domain.ReviewerHarness, _ string, _ ...domain.ReviewerInterfaceMode) error {
 	f.preflighted = true
@@ -3429,7 +3442,9 @@ func TestRecoverChatReviewerRetainsIdentityAndAppliesOnlyMatchingReviewerApprova
 				worker.ReviewerConfig = domain.AgentConfig{Model: "different-model", Effort: "high", Permissions: ports.PermissionModeBypassPermissions}
 			}
 			review := domain.Review{ID: "recover-codex", SessionID: worker.ID, Harness: domain.ReviewerCodex, InterfaceMode: domain.ReviewerInterfaceChat, AgentSessionID: "native-codex", ProviderConversationID: "native-codex"}
-			store := &fakeStore{review: &review, recoverableReviews: []domain.Review{review}}
+			store := &fakeStore{review: &review, recoverableReviews: []domain.Review{review}, runs: []domain.ReviewRun{{
+				ID: "running-review", ReviewID: review.ID, SessionID: worker.ID, Harness: review.Harness, Status: domain.ReviewRunRunning,
+			}}}
 			launcher := &fakeLauncher{interfaceMode: domain.ReviewerInterfaceChat, handle: "review-chat:recover-codex"}
 			eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{cfg: tc.project}, launcher)
 			if err := eng.RecoverChatReviewers(context.Background()); err != nil {
@@ -3442,7 +3457,7 @@ func TestRecoverChatReviewerRetainsIdentityAndAppliesOnlyMatchingReviewerApprova
 			if got.AgentConfig != (domain.AgentConfig{Permissions: tc.want}) {
 				t.Fatalf("recovery config=%+v, want only permissions %q", got.AgentConfig, tc.want)
 			}
-			if launcher.spawned || len(store.runs) != 0 {
+			if launcher.spawned || len(store.runs) != 1 {
 				t.Fatal("recovery started new review work")
 			}
 		})

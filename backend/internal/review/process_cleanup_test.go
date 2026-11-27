@@ -1,0 +1,91 @@
+package review
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
+
+func TestRecoverChatReviewersRetiresFinishedProviders(t *testing.T) {
+	for _, status := range []domain.ReviewRunStatus{"", domain.ReviewRunComplete, domain.ReviewRunDelivered, domain.ReviewRunFailed, domain.ReviewRunCancelled, domain.ReviewRunRunning} {
+		t.Run(string(status), func(t *testing.T) {
+			review := domain.Review{ID: "saved-review", SessionID: "mer-1", Harness: domain.ReviewerCodex,
+				InterfaceMode: domain.ReviewerInterfaceChat, ProviderConversationID: "native-thread",
+				ReviewerHandleID: reviewerChatHandlePrefix + "saved-review", ReviewerActivityState: domain.ActivityIdle}
+			st := &fakeStore{review: &review, recoverableReviews: []domain.Review{review}}
+			if status != "" {
+				st.runs = []domain.ReviewRun{{ID: "saved-run", ReviewID: review.ID, SessionID: review.SessionID, Harness: review.Harness, Status: status, Body: "saved result"}}
+			}
+			launcher := &fakeLauncher{interfaceMode: domain.ReviewerInterfaceChat, handle: review.ReviewerHandleID}
+			eng := newEngineForTest(st, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+			if err := eng.RecoverChatReviewers(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if status == domain.ReviewRunRunning {
+				if !launcher.restored || launcher.destroyed {
+					t.Fatal("unfinished reviewer was not recovered")
+				}
+				return
+			}
+			if launcher.restored || !launcher.destroyed || launcher.destroyedHandle != review.ReviewerHandleID {
+				t.Fatalf("finished reviewer runtime: restored=%v destroyed=%q", launcher.restored, launcher.destroyedHandle)
+			}
+			if st.review.ReviewerHandleID != "" || st.review.ReviewerActivityState != domain.ActivityExited || st.review.IsArchived || st.review.ProviderConversationID != "native-thread" {
+				t.Fatalf("retirement lost history/surface or retained runtime: %+v", st.review)
+			}
+			if status != "" && (st.runs[0].Status != status || st.runs[0].Body != "saved result") {
+				t.Fatalf("retirement changed saved result: %+v", st.runs[0])
+			}
+		})
+	}
+}
+
+func TestReviewSweepRetiresFinishedChatAfterTurnAndRetriesShutdown(t *testing.T) {
+	st := newSQLiteReviewStore(t)
+	worker := liveWorker()
+	seedReviewWorker(t, st, worker)
+	now := time.Now().UTC()
+	review := domain.Review{ID: "finished-primary", SessionID: worker.ID, ProjectID: worker.ProjectID, Harness: domain.ReviewerCodex,
+		InterfaceMode: domain.ReviewerInterfaceChat, ProviderConversationID: "native-thread", ReviewerHandleID: reviewerChatHandlePrefix + "finished-primary",
+		ReviewerActivityState: domain.ActivityActive, CreatedAt: now, UpdatedAt: now}
+	if err := st.UpsertReview(t.Context(), review); err != nil {
+		t.Fatal(err)
+	}
+	run := domain.ReviewRun{ID: "report", ReviewID: review.ID, SessionID: worker.ID, BatchID: "batch", Harness: review.Harness,
+		PRURL: "https://github.com/o/r/pull/1", TargetSHA: "sha1", Status: domain.ReviewRunComplete,
+		Verdict: domain.VerdictApproved, Body: "saved approval", CreatedAt: now}
+	if err := st.InsertReviewRun(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	launcher := &fakeLauncher{interfaceMode: domain.ReviewerInterfaceChat, chatBusy: true}
+	eng := newEngineForTest(st, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+	if err := eng.ReconcileReviewPanels(t.Context()); err != nil || launcher.destroyed {
+		t.Fatalf("stopped reviewer before its final response ended: %v", err)
+	}
+	launcher.chatBusy = false
+	launcher.destroyErr = errors.New("host still alive")
+	if err := eng.ReconcileReviewPanels(t.Context()); !errors.Is(err, launcher.destroyErr) {
+		t.Fatalf("unconfirmed shutdown = %v", err)
+	}
+	saved, _, err := st.GetReviewByID(t.Context(), review.ID)
+	if err != nil || saved.ReviewerHandleID != review.ReviewerHandleID || saved.ReviewerActivityState != domain.ActivityActive {
+		t.Fatalf("failed shutdown lost runtime ownership: %+v, %v", saved, err)
+	}
+	launcher.destroyErr = nil
+	if err := eng.ReconcileReviewPanels(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	saved, _, err = st.GetReviewByID(t.Context(), review.ID)
+	if err != nil || saved.ReviewerHandleID != "" || saved.IsArchived || saved.ProviderConversationID != review.ProviderConversationID {
+		t.Fatalf("confirmed shutdown lost history: %+v, %v", saved, err)
+	}
+	listed, err := eng.List(t.Context(), worker.ID)
+	if err != nil || len(listed.ActiveReviewers) != 1 || len(listed.Runs) != 1 || listed.Runs[0].Body != run.Body {
+		t.Fatalf("retired reviewer history unavailable: %+v, %v", listed, err)
+	}
+	if err := eng.ReconcileReviewPanels(t.Context()); err != nil || launcher.destroyCalls != 2 {
+		t.Fatalf("settled reviewer shutdown repeated: calls=%d, err=%v", launcher.destroyCalls, err)
+	}
+}

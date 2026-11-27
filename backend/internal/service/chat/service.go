@@ -1917,6 +1917,81 @@ func (s *Service) StopForOwner(ctx context.Context, owner domain.ConversationOwn
 		return err
 	}
 	defer gate.unlock()
+	return s.stopOwnerController(ctx, owner)
+}
+
+// RetireIdleReviewChat fences intake only after the live controller and durable
+// queue are quiescent. Completed review reports alone do not end a Chat turn.
+func (s *Service) RetireIdleReviewChat(ctx context.Context, reviewID string) (bool, error) {
+	owner := domain.ReviewConversationOwner(reviewID)
+	gate := s.controllerGate(owner)
+	if !gate.tryLock() {
+		return false, nil
+	}
+	defer gate.unlock()
+	controller, err := s.ControllerForOwner(owner)
+	if errors.Is(err, ErrNoController) {
+		store, ok := s.store.(reviewerConversationStore)
+		if !ok {
+			return false, errors.New("reviewer conversation store is unavailable")
+		}
+		conversation, readErr := store.ConversationForReview(ctx, reviewID)
+		if readErr != nil && !errors.Is(readErr, domain.ErrNoConversation) {
+			return false, readErr
+		}
+		if readErr == nil {
+			if pending, err := s.conversationWorkPending(ctx, conversation.ID); err != nil || pending {
+				return false, err
+			}
+		}
+		err = s.stopOwnerController(ctx, owner)
+		return err == nil, err
+	}
+	if err != nil {
+		return false, err
+	}
+	if !controller.sendMu.TryLock() {
+		return false, nil
+	}
+	unlockDispatch := sync.OnceFunc(controller.sendMu.Unlock)
+	defer unlockDispatch()
+	controller.mu.Lock()
+	retiring := controller.handoff == controllerHandoffRetire
+	busy := controller.state != ports.ChatControllerReady || controller.handoff != controllerHandoffNone ||
+		controller.pendingTurnID != "" || controller.dispatchingTurnID != "" ||
+		controller.compactionPending || controller.operations != 0
+	controller.mu.Unlock()
+	if !retiring {
+		if busy {
+			return false, nil
+		}
+		if pending, err := s.conversationWorkPending(ctx, controller.conversation.ID); err != nil || pending {
+			return false, err
+		}
+		controller.mu.Lock()
+		controller.handoff = controllerHandoffRetire
+		controller.mu.Unlock()
+	}
+	// Projection and final shutdown need the dispatch lock after intake closes.
+	unlockDispatch()
+	err = s.stopOwnerController(ctx, owner)
+	return err == nil, err
+}
+
+func (s *Service) conversationWorkPending(ctx context.Context, conversationID string) (bool, error) {
+	if _, err := s.store.NextQueuedTurn(ctx, conversationID); err == nil {
+		return true, nil
+	} else if !errors.Is(err, domain.ErrNoQueuedTurn) {
+		return false, err
+	}
+	if running, err := s.store.ListVisibleRunningTurnProviderIDs(ctx, conversationID); err != nil || len(running) != 0 {
+		return len(running) != 0, err
+	}
+	return s.store.HasPendingConversationInteractions(ctx, conversationID)
+}
+
+// stopOwnerController is called with the owner's start/stop gate held.
+func (s *Service) stopOwnerController(ctx context.Context, owner domain.ConversationOwner) error {
 
 	controller, err := s.ControllerForOwner(owner)
 	if errors.Is(err, ErrNoController) {
@@ -1924,6 +1999,12 @@ func (s *Service) StopForOwner(ctx context.Context, owner domain.ConversationOwn
 		delete(s.startConfigs, owner)
 		delete(s.awakeInterrupted, owner)
 		s.mu.Unlock()
+		// A persistent reviewer host can survive daemon replacement, or the
+		// transport can end before its authenticated shutdown is confirmed.
+		// Missing in-memory ownership alone never proves that host stopped.
+		if owner.Kind == domain.ConversationOwnerReview && s.stopProviderHost != nil {
+			return s.stopProviderHost(ctx, providerHostID(StartConfig{Owner: owner}))
+		}
 		return nil
 	}
 	if err != nil {

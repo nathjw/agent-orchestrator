@@ -1771,6 +1771,57 @@ func TestKillClosesTheChatControllerAndTouchesNoRuntime(t *testing.T) {
 	}
 }
 
+type failingStopChatLauncher struct {
+	*recordingLauncher
+	stopErr error
+}
+
+func (l *failingStopChatLauncher) StopChat(ctx context.Context, id domain.SessionID) error {
+	if l.stopErr != nil {
+		return l.stopErr
+	}
+	return l.recordingLauncher.StopChat(ctx, id)
+}
+
+func TestKillChatKeepsSessionAndWorkspaceUntilShutdownConfirmed(t *testing.T) {
+	for _, background := range []bool{false, true} {
+		t.Run(fmt.Sprintf("background_cleanup=%v", background), func(t *testing.T) {
+			stopErr := errors.New("chat host shutdown unconfirmed")
+			launcher := &failingStopChatLauncher{recordingLauncher: &recordingLauncher{}, stopErr: stopErr}
+			mgr, store, _ := newChatManager(launcher)
+			ctx := context.Background()
+			rec, _, _, err := mgr.Spawn(ctx, ports.SpawnConfig{
+				ProjectID: chatTestProject, Kind: domain.KindWorker,
+				Harness: domain.HarnessCodex, RequestedMode: domain.SessionModeChat,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			kill := func() error {
+				if background {
+					_, err := mgr.RequestKill(ctx, rec.ID)
+					return err
+				}
+				_, err := mgr.Kill(ctx, rec.ID)
+				return err
+			}
+			if err := kill(); !errors.Is(err, stopErr) {
+				t.Fatalf("unconfirmed shutdown = %v, want %v", err, stopErr)
+			}
+			if store.sessions[rec.ID].IsTerminated || mgr.workspace.(*fakeWorkspace).destroyed != 0 {
+				t.Fatal("archived session or removed workspace while its provider may still be alive")
+			}
+			launcher.stopErr = nil
+			if err := kill(); err != nil {
+				t.Fatalf("retry shutdown: %v", err)
+			}
+			if !store.sessions[rec.ID].IsTerminated || mgr.workspace.(*fakeWorkspace).destroyed != 1 {
+				t.Fatal("confirmed retry did not archive session and release workspace")
+			}
+		})
+	}
+}
+
 // Restore must not cross modes. A chat session resumes its provider conversation
 // with the handle it stored; giving it a terminal would hand it a controller it
 // was not created with.

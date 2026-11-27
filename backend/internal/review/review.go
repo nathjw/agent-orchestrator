@@ -1121,7 +1121,66 @@ func (e *Engine) restoreRecoverableChatReviewer(ctx stdctx.Context, review domai
 	if err != nil {
 		return RestoreReviewerResult{}, err
 	}
+	if retired, err := e.retireFinishedChatReviewer(ctx, review, runs); err != nil || retired {
+		return RestoreReviewerResult{}, err
+	}
 	return e.restorePersistedChatReviewerLocked(ctx, worker, review, reviewRunsForReview(runs, review.ID))
+}
+
+// retireFinishedChatReviewer retains the saved surface and conversation while
+// releasing its provider. Callers hold the worker lock, so a new trigger cannot
+// race the running-pass check and shutdown.
+func (e *Engine) retireFinishedChatReviewer(ctx stdctx.Context, review domain.Review, runs []domain.ReviewRun) (bool, error) {
+	for _, run := range runs {
+		if run.ReviewID == review.ID && run.Status == domain.ReviewRunRunning {
+			return false, nil
+		}
+	}
+	if stopped, err := e.launcher.RetireIdleChat(ctx, review.ID); err != nil || !stopped {
+		return false, err
+	}
+	if err := e.store.SettleReviewChatWork(ctx, review.ID, e.clock()); err != nil {
+		return false, err
+	}
+	review.ReviewerHandleID = ""
+	review.ReviewerActivityState = domain.ActivityExited
+	review.UpdatedAt = e.clock()
+	return true, e.store.UpsertReview(ctx, review)
+}
+
+// reapFinishedChatReviewers runs on the existing review sweep. Wait for idle
+// Chat quiescence after submission so the reviewer can finish its response.
+// Recovery also checks durable unfinished turns before retiring an old host.
+func (e *Engine) reapFinishedChatReviewers(ctx stdctx.Context) error {
+	reviews, err := e.store.ListRecoverableChatReviews(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, candidate := range reviews {
+		unlock := e.lockWorker(candidate.SessionID)
+		rows, readErr := e.store.ListReviewsBySession(ctx, candidate.SessionID)
+		if readErr == nil {
+			for _, row := range rows {
+				if row.ID != candidate.ID || row.IsArchived ||
+					(row.ReviewerHandleID == "" && row.ReviewerActivityState == domain.ActivityExited) {
+					continue
+				}
+				runs, runErr := e.store.ListReviewRunsBySession(ctx, row.SessionID)
+				if runErr != nil {
+					readErr = runErr
+					break
+				}
+				_, readErr = e.retireFinishedChatReviewer(ctx, row, runs)
+				break
+			}
+		}
+		unlock()
+		if readErr != nil {
+			errs = append(errs, fmt.Errorf("retire reviewer %s: %w", candidate.ID, readErr))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (e *Engine) restorePersistedChatReviewerLocked(ctx stdctx.Context, worker domain.SessionRecord, review domain.Review, previousRuns []domain.ReviewRun) (RestoreReviewerResult, error) {
@@ -1705,6 +1764,9 @@ func reviewerRowActive(review domain.Review, runs []domain.ReviewRun, reviewRows
 		return false
 	}
 
+	if review.InterfaceMode == domain.ReviewerInterfaceChat && review.ProviderConversationID != "" {
+		return true // Saved Chat history remains readable after its provider retires.
+	}
 	if review.ReviewerHandleID != "" && review.ReviewerActivityState != domain.ActivityExited {
 		return true
 	}
