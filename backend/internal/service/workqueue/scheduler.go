@@ -70,11 +70,16 @@ func (s *Service) Retry(ctx context.Context, project domain.ProjectID, id string
 	}
 	if i.Phase == "stopping" || i.CancelRequested && i.Phase == "blocked" {
 		// Human recovery retries cleanup, including when no lead was discovered.
-		// Cancellation intent remains set, so this cannot resume the assignment.
+		// A prior workflow fence survives; only cleanup's own diagnostic is reset.
+		reason, _, stopDiagnostic := strings.Cut(i.Error, stopFailureDetail)
+		i.Error = ""
+		if strings.HasPrefix(reason, manualInterventionPrefix) &&
+			(stopDiagnostic || !strings.HasPrefix(reason, manualInterventionPrefix+"shutdown operation failed after three attempts. ")) {
+			i.Error = reason
+		}
 		i.Phase = "stopping"
 		i.Attempt = s.d.NewID()
 		i.RuntimeFailures = 0
-		i.Error = ""
 		_, err := s.save(ctx, i)
 		s.Wake()
 		return changed(err)

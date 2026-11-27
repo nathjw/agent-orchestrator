@@ -23,6 +23,9 @@ remains an ordinary human-authorized task.
   stopped queue. Exhaustion retains stopping/cancellation ownership and emits a
   human notice; it never claims cleanup completed or wakes an agent to diagnose.
   Explicit Retry rearms cleanup without restarting a cancelled assignment.
+  Rearming cleanup preserves any earlier manual reason through successful Stop
+  and queue Start. It cannot acknowledge an uncertain receipt or a failed review;
+  an error caused solely by cleanup exhaustion can clear after cleanup recovers.
 - Reserving attention input is a local wait until its receipt proves acceptance.
   Initial reservation and pending/dispatching waits leave the item's state and
   retry budget unchanged while other lanes reconcile and claim eligible work.
