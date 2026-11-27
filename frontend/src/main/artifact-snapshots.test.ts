@@ -113,34 +113,44 @@ describe("artifact snapshot store", () => {
 	it("renders the newest request first, and tells a dropped request apart from a failure", async () => {
 		const order: string[] = [];
 		const gates: Array<() => void> = [];
-		const render = vi.fn((request: ArtifactSnapshotJob) => new Promise<Buffer>((resolve) => {
+		let finishRemaining = false;
+		const render = vi.fn((request: ArtifactSnapshotJob) => {
 			order.push(request.path);
-			gates.push(() => resolve(Buffer.from("x")));
-		}));
+			if (finishRemaining) return Promise.resolve(Buffer.from("x"));
+			return new Promise<Buffer>((resolve) => gates.push(() => resolve(Buffer.from("x"))));
+		});
 		const store = createArtifactSnapshotStore({ directory, render, gapMs: 0 });
-		const first = store.request(job({ path: "first.html" }));
-		await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(1));
-		// Each request reads the disk cache before it joins the queue: let both
-		// reads settle and both requests join before the first render ends, so
-		// the queue holds both when it picks the next one.
-		const reads = vi.spyOn(fs, "readFile");
-		const older = store.request(job({ path: "older.html" }));
-		const newest = store.request(job({ path: "newest.html" }));
-		await Promise.allSettled(reads.mock.results.map((result) => result.value));
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		reads.mockRestore();
-		gates.shift()?.();
-		await first;
-		await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(2));
-		expect(order[1]).toBe("newest.html");
-		// A queue over its limit drops its oldest request, and says so.
-		const fillers = Array.from({ length: SNAPSHOT_MAX_QUEUED + 1 }, (_, n) => store.request(job({ path: `fill-${n}.html` })));
-		expect(await older).toBe(SNAPSHOT_DROPPED);
-		// Let every remaining render finish, so nothing is still writing when the directory goes.
-		const settled = Promise.all([newest, ...fillers]);
-		const opener = setInterval(() => gates.splice(0).forEach((open) => open()), 2);
-		await settled;
-		clearInterval(opener);
+		// This tests queue priority, not filesystem completion order. Settled
+		// misses enqueue in request order; real reads may finish in reverse.
+		const reads = vi.spyOn(fs, "readFile").mockRejectedValue(Object.assign(new Error("cache miss"), { code: "ENOENT" }));
+		const pending: Promise<unknown>[] = [];
+		try {
+			const first = store.request(job({ path: "first.html" }));
+			pending.push(first);
+			await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(1));
+			const older = store.request(job({ path: "older.html" }));
+			const newest = store.request(job({ path: "newest.html" }));
+			pending.push(older, newest);
+			await Promise.allSettled(reads.mock.results.map((result) => result.value));
+			gates.shift()?.();
+			await first;
+			await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(2));
+			expect(order[1]).toBe("newest.html");
+			// A queue over its limit drops its oldest request, and says so.
+			const fillers = Array.from({ length: SNAPSHOT_MAX_QUEUED + 1 }, (_, n) => store.request(job({ path: `fill-${n}.html` })));
+			pending.push(...fillers);
+			expect(await older).toBe(SNAPSHOT_DROPPED);
+			finishRemaining = true;
+			gates.splice(0).forEach((open) => open());
+			await Promise.all([newest, ...fillers]);
+		} finally {
+			finishRemaining = true;
+			store.cancel();
+			gates.splice(0).forEach((open) => open());
+			await Promise.allSettled(pending);
+			await store.prune();
+			reads.mockRestore();
+		}
 	});
 
 	it("drops every waiting request on cancel, renders nothing more, and does not hold a cancelled render against its file", async () => {
@@ -150,21 +160,32 @@ describe("artifact snapshot store", () => {
 			else gates.push(() => resolve(Buffer.from("x")));
 		}));
 		const store = createArtifactSnapshotStore({ directory, render, gapMs: 0 });
-		const first = store.request(job({ path: "first.html" }));
-		await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(1));
-		const waitingRequests = [1, 2, 3].map((n) => store.request(job({ path: `later-${n}.html` })));
-		// A request reads the disk cache before it joins the queue; let all three get there.
-		await new Promise((resolve) => setTimeout(resolve, 50));
-		store.cancel();
-		expect(await Promise.all(waitingRequests)).toEqual([SNAPSHOT_DROPPED, SNAPSHOT_DROPPED, SNAPSHOT_DROPPED]);
-		gates.shift()?.();
-		expect(await first).not.toBeNull();
-		// Nothing waiting was started after the render under way ended.
-		expect(render).toHaveBeenCalledTimes(1);
-		// A render that was cancelled is not retried only after the delay: the file asks again at once.
-		expect(await store.request(job({ path: "cancelled.html" }))).toBeNull();
-		expect(await store.request(job({ path: "cancelled.html" }))).toBeNull();
-		expect(render.mock.calls.filter(([request]) => request.path === "cancelled.html")).toHaveLength(2);
+		const reads = vi.spyOn(fs, "readFile").mockRejectedValue(Object.assign(new Error("cache miss"), { code: "ENOENT" }));
+		const pending: Promise<unknown>[] = [];
+		try {
+			const first = store.request(job({ path: "first.html" }));
+			pending.push(first);
+			await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(1));
+			const waitingRequests = [1, 2, 3].map((n) => store.request(job({ path: `later-${n}.html` })));
+			pending.push(...waitingRequests);
+			await Promise.allSettled(reads.mock.results.map((result) => result.value));
+			store.cancel();
+			expect(await Promise.all(waitingRequests)).toEqual([SNAPSHOT_DROPPED, SNAPSHOT_DROPPED, SNAPSHOT_DROPPED]);
+			gates.shift()?.();
+			expect(await first).not.toBeNull();
+			// Nothing waiting was started after the render under way ended.
+			expect(render).toHaveBeenCalledTimes(1);
+			// A render that was cancelled is not retried only after the delay: the file asks again at once.
+			expect(await store.request(job({ path: "cancelled.html" }))).toBeNull();
+			expect(await store.request(job({ path: "cancelled.html" }))).toBeNull();
+			expect(render.mock.calls.filter(([request]) => request.path === "cancelled.html")).toHaveLength(2);
+		} finally {
+			store.cancel();
+			gates.splice(0).forEach((open) => open());
+			await Promise.allSettled(pending);
+			await store.prune();
+			reads.mockRestore();
+		}
 	});
 
 	describe("Cloud snapshots", () => {

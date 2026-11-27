@@ -2667,3 +2667,20 @@ The earlier broad wildcard could match nested source API paths; it is not
 claimed as the proven cause of the board failures. Five complete affected files
 then pass 32 cold and 32 warm cases in reversed file order, with no retries.
 Required committed-tree broad repetitions remain recorded in the report.
+
+Candidate 5d86d283b3 passes both complete matching-container renderer
+repetitions (197 cases each, no failures, skips or retry flakes). Its full unit
+seed4101 passes 15,408 cases with seven existing skips and no unhandled errors.
+Seed4102 finishes with 15,407 passes, one snapshot queue fixture failure and the
+same seven skips, with no unhandled errors; this is not a passing repetition.
+The subsequent thin/build/package/audit/native and selected CI jobs were not
+started by that stopped pipeline.
+
+Controlled reversed disk-cache completions reproduce the snapshot fixture's
+invalid ordering precondition. Controlled settled misses and explicit teardown
+repair the test without changing production queue behavior. All 20 cases pass
+seeds4101/4102/4103 and another4102 run after restoring a temporary FIFO
+negative control (80 passing executions). That FIFO control fails the unchanged
+newest-first assertion as expected; its 19 filtered cases are not full-suite
+skips. Final committed-head unit repetitions and remaining jobs are recorded
+separately, retaining the earlier failure and exact source provenance.

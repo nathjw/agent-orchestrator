@@ -3391,3 +3391,12 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   schema-checked background settings and notification responses. Unspecified
   required requests still return actionable errors. All five affected files
   pass cold/warm checks in reversed file order (32 cases each, no retries).
+
+- Make snapshot queue-priority and cancellation fixtures wait for controlled
+  cache misses before releasing a render or cancelling queued work. Real disk
+  reads can finish in reverse request order, invalidating the old fixture's
+  newest-first precondition. Remove the polling interval and guessed delay;
+  explicitly finish pending work before removing the scratch directory. Keep
+  the priority, dropped-request and cancellation assertions, and leave the
+  production queue unchanged. All 20 cases pass four focused runs; a temporary
+  FIFO mutation still fails the original priority assertion.
