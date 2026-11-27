@@ -66,6 +66,42 @@ func TestReviewerCleanupRechecksInterfaceUnderWorkerLock(t *testing.T) {
 	}
 }
 
+func TestExplicitReviewerResumeDoesNotKeepLaterAutomaticWorkAlive(t *testing.T) {
+	for _, change := range []string{"another pass", "replacement generation"} {
+		t.Run(change, func(t *testing.T) {
+			review := domain.Review{ID: "resumed", SessionID: "mer-1", Harness: domain.ReviewerCodex,
+				InterfaceMode: domain.ReviewerInterfaceChat, ProviderConversationID: "native-thread",
+				AgentSessionID: "native-thread", ReviewerActivityState: domain.ActivityExited}
+			st := &fakeStore{review: &review, recoverableReviews: []domain.Review{review}, runs: []domain.ReviewRun{{
+				ID: "pass-1", ReviewID: review.ID, SessionID: review.SessionID, Harness: review.Harness, Status: domain.ReviewRunComplete,
+			}}}
+			launcher := &fakeLauncher{interfaceMode: domain.ReviewerInterfaceChat, handle: reviewerChatHandlePrefix + review.ID}
+			worker := liveWorker()
+			worker.ReviewerHarness = domain.ReviewerCodex
+			eng := newEngineForTest(st, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+			if _, err := eng.RestoreReviewer(t.Context(), worker.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := eng.reapFinishedChatReviewers(t.Context()); err != nil || launcher.destroyed {
+				t.Fatalf("explicit Resume was not preserved: %v", err)
+			}
+			if change == "another pass" {
+				st.runs = append(st.runs, domain.ReviewRun{ID: "pass-2", ReviewID: review.ID,
+					SessionID: review.SessionID, Harness: review.Harness, Status: domain.ReviewRunComplete})
+			} else {
+				replacement := *st.review
+				replacement.ReviewerLaunchID = "replacement"
+				if err := st.UpsertReview(t.Context(), replacement); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := eng.reapFinishedChatReviewers(t.Context()); err != nil || !launcher.destroyed || st.review.ReviewerHandleID != "" {
+				t.Fatalf("explicit Resume retained later automatic work: %v", err)
+			}
+		})
+	}
+}
+
 func TestReviewSweepRetiresFinishedChatAfterTurnAndRetriesShutdown(t *testing.T) {
 	st := newSQLiteReviewStore(t)
 	worker := liveWorker()
