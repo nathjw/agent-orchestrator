@@ -471,6 +471,21 @@ type ConversationUsageSample struct {
 	ContextDetailsJson   sql.NullString
 }
 
+type CooperativePause struct {
+	ID                 string
+	CallerSessionID    string
+	TargetSessionID    string
+	Checkpoint         string
+	Reason             string
+	State              string
+	AcknowledgedTurnID string
+	ResumeDeliveryID   string
+	PublishedState     string
+	ResumeMessage      string
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+}
+
 type CoordinationJoinMember struct {
 	RequestID     string
 	JoinRequestID string

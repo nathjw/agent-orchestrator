@@ -4969,3 +4969,19 @@ type WorkQueueDeleteQuery struct {
 type WorkQueueProjectIDParam struct {
 	ProjectID string `path:"projectId"`
 }
+
+// CooperativePauseRequest declares a host-owned checkpoint handoff.
+type CooperativePauseRequest coordinationsvc.PauseInput
+
+// CooperativePauseAction identifies the actor and optional continuation.
+type CooperativePauseAction coordinationsvc.PauseAction
+
+// CooperativePauseResponse exposes checkpoint facts and delivery inspection.
+type CooperativePauseResponse struct {
+	Pause domain.CooperativePause `json:"pause"`
+}
+
+// CooperativePauseIDParam names the correlated checkpoint in an API route.
+type CooperativePauseIDParam struct {
+	PauseID string `path:"pauseId"`
+}

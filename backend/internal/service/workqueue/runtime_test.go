@@ -30,6 +30,7 @@ type readyStore struct {
 	agents   []domain.SessionRecord
 	reviews  []domain.CurrentHeadReviewRun
 	settled  bool
+	paused   bool
 }
 
 func (s readyStore) ListWorkQueueOwnedRequests(context.Context, string) ([]domain.CoordinationWork, error) {
@@ -47,12 +48,16 @@ func (s readyStore) ConversationForSession(context.Context, domain.SessionID) (d
 func (s readyStore) LatestVisibleUserTurnSettled(context.Context, string, domain.SessionID) (bool, error) {
 	return s.settled, nil
 }
+func (s readyStore) CooperativePauseActive(context.Context, domain.SessionID) (bool, error) {
+	return s.paused, nil
+}
 func TestReadyRequiresTaskPRReviewAndSettledOwnedWork(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		change func(*readySessions, *readyStore)
 		want   bool
 	}{
+		{"explicit checkpoint pause", func(_ *readySessions, s *readyStore) { s.paused = true }, false},
 		{"approved current head", func(*readySessions, *readyStore) {}, true},
 		{"no PR is not ready", func(s *readySessions, _ *readyStore) { s.task.PRs = nil }, false},
 		{"building", func(s *readySessions, _ *readyStore) { s.task.KanbanColumn = domain.KanbanBuilding }, false},

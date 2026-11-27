@@ -118,6 +118,22 @@ const sessionAgentsFocus = process.env.AO_THIN_SMOKE_SESSION_AGENTS_ONLY === "1"
 const sessionAgentsBaseline = process.env.AO_THIN_SMOKE_SESSION_AGENTS_BASELINE === "1";
 const goalFocus = process.env.AO_THIN_SMOKE_GOAL_ONLY === "1";
 const goalBaseline = process.env.AO_THIN_SMOKE_GOAL_BASELINE === "1";
+const pauseFocus = process.env.AO_THIN_SMOKE_PAUSE_ONLY === "1";
+const pauseBaseline = process.env.AO_THIN_SMOKE_PAUSE_BASELINE === "1";
+let pausePhase = 0;
+function pauseConversation() {
+ const at = "2026-11-28T00:00:00Z";
+ const checkpoint = "After focused checks, before publication";
+ const reason = "Wait for the orchestrator’s requested decision";
+ const states = ["requested", "requested", "paused", "paused", "resumed", "resumed", "cancelled", "cancelled"];
+ const state = states[pausePhase];
+ const markers = {requested:"pause requested", paused:"paused", resumed:"resume", cancelled:"pause cancelled"};
+ const text = `[AO ${markers[state]}: publication-checkpoint]\nCheckpoint: ${checkpoint}\nReason: ${reason}\nLead: smoke-child\n` + (state === "requested" ? "At this checkpoint run `ao work pause ack publication-checkpoint`, then end the turn. Wait for the correlated resume; do not poll." : state === "paused" ? "The lead acknowledged this checkpoint and its turn ended. Resume with `ao work pause resume publication-checkpoint` when it can continue. No acknowledgement is needed." : state === "resumed" ? "Continue from this checkpoint. Publish the validated change." : "This pause request was withdrawn. Continue the existing task subject to human Stop and queue controls.");
+ const passive = pausePhase % 2 === 1;
+ return {conversationId:"pause-conversation", sessionId:"smoke-session", harness:"codex", mode:"chat", controller:"ready", latestSequence:3, activeBranchId:"root", turns:[{id:"pause-turn",state:"completed",requestedAt:at,completedAt:at}],
+ messages:passive?[]:[{id:"pause-message",turnId:"pause-turn",role:"user",origin:"automation",sequence:2,text,senderSessionId:"smoke-child",senderProjectId:"smoke-project",senderDisplayName:pausePhase===2?"Task lead":"Orchestrator",createdAt:at}],
+ activities:passive?[{id:"pause-notice",activityKind:"system",status:"completed",sequence:3,revision:0,summary:`Checkpoint pause: ${state}`,detail:{event:"agent.pause",pauseId:"publication-checkpoint",pauseState:state,checkpoint,pauseReason:reason,pauseLeadSessionId:"smoke-child",pauseLeadProjectId:"smoke-project"},createdAt:at}]:[],settings:{model:"fixture-model",approvalMode:"bypass-permissions",reasoningEffort:"low"}};
+}
 const coordinationFocus = process.env.AO_THIN_SMOKE_COORDINATION_ONLY === "1";
 const coordinationBaseline = process.env.AO_THIN_SMOKE_COORDINATION_BASELINE === "1";
 let coordinationPhase = 0;
@@ -589,7 +605,7 @@ const server = createServer(async (req, res) => {
 		artifactFiles: artifactDeleted ? [] : [{id:"smoke-artifact",name:artifactPath,path:artifactPath,kind:largeHtmlFocus?"html":"markdown",size:Buffer.byteLength(artifactText),updatedAt:"2026-11-22T00:00:00Z",registered:true,rawUrl:artifactNativeUrl}],
 		projectId: "smoke-project",
 		harness: showCostFixture || monitorPhase ? "claude-code" : "codex",
-		kind: coordinationFocus || noticesFocus ? "orchestrator" : "worker",
+		kind: pauseFocus || coordinationFocus || noticesFocus ? "orchestrator" : "worker",
 		mode: "chat",
 		status: "idle",
 		kanbanColumn: "building",
@@ -698,6 +714,7 @@ const server = createServer(async (req, res) => {
 		res.writeHead(204); res.end(); return;
 	}
 	if (noticesFocus && path.endsWith("/conversation")) return send(noticesConversation());
+	if (pauseFocus && path.endsWith("/conversation")) return send(pauseConversation());
 	if (coordinationFocus && path.endsWith("/conversation")) return send(coordinationConversation());
 	if (path.endsWith("/conversation"))
 		return send({
@@ -1490,6 +1507,22 @@ try {
 		console.log(JSON.stringify({ scope: "Chat notice visibility", baseline: noticesBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
 		return;
 	}
+ if (pauseFocus) {
+  await page.evaluate(() => { window.location.hash = "/host/smoke-asb/session/smoke-session"; });
+  const labels = ["Pause requested", "Pause requested", "Paused at checkpoint", "Paused at checkpoint", "Resumed", "Resumed", "Pause cancelled", "Pause cancelled"];
+  for (let phase=0;phase<labels.length;phase++) {
+   pausePhase=phase;await page.reload();
+   if (pauseBaseline) {await expect(page.getByTestId("checkpoint-pause")).toHaveCount(0);await expect(page.getByText(phase%2===1?/^Checkpoint pause:/:/After focused checks/).first()).toBeVisible();}
+   else {
+    const card=page.getByTestId("checkpoint-pause");await expect(card).toBeVisible();await expect(card.getByText(labels[phase],{exact:true})).toBeVisible();await expect(card.locator("pre")).not.toBeVisible();
+   }
+   await page.screenshot({path:join(evidence,`pause-${phase}-${pauseBaseline?"before":"after"}.png`)});
+   if (!pauseBaseline&&phase===0) {await page.getByText("Pause details",{exact:true}).click();await expect(page.getByTestId("checkpoint-pause").locator("pre")).toContainText("ao work pause ack publication-checkpoint");await page.screenshot({path:join(evidence,"pause-details-after.png")});}
+  }
+  assert.equal(requests.some(([method,path])=>method==="POST"&&path.endsWith("/conversation/messages")),false);assert.deepEqual(errors,[]);
+  console.log(JSON.stringify({scope:"Cooperative checkpoint pause Chat notices",baseline:pauseBaseline,ok:true,osSandbox:sandbox.enabled,evidence,errors}));return;
+ }
+
 	if (coordinationFocus) {
 		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/session/smoke-session"; });
 		for (const [phase, name] of ["completion", "failure", "combined-result", "progress", "message", "steer", "report", "queue-start", "queue-attention"].entries()) {

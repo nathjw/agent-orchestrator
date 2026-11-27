@@ -1448,6 +1448,19 @@ func (s *Service) Send(
 	if err := validateFileReferenceContent(msg, string(id)); err != nil {
 		return domain.ConversationTurn{}, err
 	}
+	if msg.Origin == domain.MessageOriginAutomation && record.HibernatedAt != nil {
+		if store, ok := s.store.(interface {
+			CooperativePauseInputHeld(context.Context, domain.SessionID, string) (bool, error)
+		}); ok {
+			held, err := store.CooperativePauseInputHeld(ctx, id, msg.ClientMessageID)
+			if err != nil {
+				return domain.ConversationTurn{}, err
+			}
+			if held {
+				return domain.ConversationTurn{}, ErrCooperativePauseHeld
+			}
+		}
+	}
 	if s.switchBeforeSend(ctx, record) {
 		// The provider stopped on its old release. The hibernated path below
 		// queues this message and wakes the session on the installed one.

@@ -362,6 +362,14 @@ func (r SessionRuntime) MergeReady(ctx context.Context, i domain.WorkQueueItem) 
 }
 
 func (r SessionRuntime) ready(ctx context.Context, i domain.WorkQueueItem, completing bool) (bool, error) {
+	if store, ok := r.Store.(interface {
+		CooperativePauseActive(context.Context, domain.SessionID) (bool, error)
+	}); ok {
+		held, err := store.CooperativePauseActive(ctx, i.LeadSessionID)
+		if err != nil || held {
+			return false, err
+		}
+	}
 	task, err := r.Sessions.Get(ctx, i.LeadSessionID)
 	if err != nil {
 		return false, err

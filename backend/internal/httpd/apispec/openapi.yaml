@@ -17030,6 +17030,311 @@ paths:
         final result
       tags:
       - coordination
+  /api/v1/work-pauses:
+    post:
+      operationId: requestCooperativePause
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CooperativePauseRequest'
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CooperativePauseResponse'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Request a cooperative checkpoint pause
+      tags:
+      - coordination
+  /api/v1/work-pauses/{pauseId}:
+    get:
+      operationId: getCooperativePause
+      parameters:
+      - in: path
+        name: pauseId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CooperativePauseResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Read a checkpoint pause without waking agents
+      tags:
+      - coordination
+  /api/v1/work-pauses/{pauseId}/ack:
+    post:
+      operationId: ackCooperativePause
+      parameters:
+      - in: path
+        name: pauseId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CooperativePauseAction'
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CooperativePauseResponse'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: ack a correlated checkpoint pause
+      tags:
+      - coordination
+  /api/v1/work-pauses/{pauseId}/cancel:
+    post:
+      operationId: cancelCooperativePause
+      parameters:
+      - in: path
+        name: pauseId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CooperativePauseAction'
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CooperativePauseResponse'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: cancel a correlated checkpoint pause
+      tags:
+      - coordination
+  /api/v1/work-pauses/{pauseId}/resume:
+    post:
+      operationId: resumeCooperativePause
+      parameters:
+      - in: path
+        name: pauseId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CooperativePauseAction'
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CooperativePauseResponse'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: resume a correlated checkpoint pause
+      tags:
+      - coordination
   /api/v1/work-progress:
     post:
       operationId: recordCoordinationProgress
@@ -22092,6 +22397,94 @@ components:
       - outputTokens
       - cachedTokens
       - totalTokens
+      type: object
+    CooperativePause:
+      properties:
+        acknowledgedTurnId:
+          type: string
+        callerSessionId:
+          type: string
+        checkpoint:
+          type: string
+        createdAt:
+          format: date-time
+          type: string
+        deliveryError:
+          type: string
+        deliveryOutcome:
+          type: string
+        deliveryPhase:
+          type: string
+        deliveryRequestId:
+          type: string
+        id:
+          type: string
+        reason:
+          type: string
+        resumeMessage:
+          type: string
+        state:
+          enum:
+          - requested
+          - acknowledged
+          - paused
+          - resuming
+          - resumed
+          - cancelled
+          type: string
+        targetSessionId:
+          type: string
+        updatedAt:
+          format: date-time
+          type: string
+      required:
+      - id
+      - callerSessionId
+      - targetSessionId
+      - checkpoint
+      - reason
+      - state
+      - createdAt
+      - updatedAt
+      type: object
+    CooperativePauseAction:
+      properties:
+        callerSessionId:
+          type: string
+        message:
+          maxLength: 4096
+          type: string
+      required:
+      - callerSessionId
+      type: object
+    CooperativePauseRequest:
+      properties:
+        callerSessionId:
+          type: string
+        checkpoint:
+          maxLength: 1024
+          type: string
+        id:
+          maxLength: 96
+          type: string
+        reason:
+          maxLength: 1024
+          type: string
+        targetSessionId:
+          type: string
+      required:
+      - id
+      - callerSessionId
+      - targetSessionId
+      - checkpoint
+      - reason
+      type: object
+    CooperativePauseResponse:
+      properties:
+        pause:
+          $ref: '#/components/schemas/CooperativePause'
+      required:
+      - pause
       type: object
     CoordinationArtifact:
       properties:

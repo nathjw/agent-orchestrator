@@ -4551,6 +4551,12 @@ JOIN conversation_messages
 WHERE conversation_turns.conversation_id = ?
   AND conversation_turns.state = 'queued'
   AND conversation_turns.promotion_started_at IS NULL
+  AND (conversation_messages.origin <> 'automation' OR NOT EXISTS (
+    SELECT 1 FROM cooperative_pauses p JOIN conversations c ON c.id = conversation_turns.conversation_id
+    WHERE p.target_session_id = COALESCE(c.current_session_id, c.session_id)
+      AND p.state IN ('acknowledged', 'paused', 'resuming')
+      AND NOT (p.state = 'resuming' AND conversation_messages.client_message_id = p.resume_delivery_id)
+  ))
 ORDER BY conversation_turns.requested_at, conversation_turns.rowid
 LIMIT 1
 `
@@ -4693,6 +4699,12 @@ JOIN conversation_messages
 WHERE conversation_turns.conversation_id = ?
   AND conversation_turns.state = 'queued'
   AND conversation_turns.promotion_started_at IS NULL
+  AND (conversation_messages.origin <> 'automation' OR NOT EXISTS (
+    SELECT 1 FROM cooperative_pauses p JOIN conversations c ON c.id = conversation_turns.conversation_id
+    WHERE p.target_session_id = COALESCE(c.current_session_id, c.session_id)
+      AND p.state IN ('acknowledged', 'paused', 'resuming')
+      AND NOT (p.state = 'resuming' AND conversation_messages.client_message_id = p.resume_delivery_id)
+  ))
 ORDER BY conversation_turns.requested_at, conversation_turns.rowid
 `
 

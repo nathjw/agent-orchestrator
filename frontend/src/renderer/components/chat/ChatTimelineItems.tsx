@@ -156,6 +156,7 @@ import {
 	isNonzeroCommandExit,
 } from "./activity-command";
 import { activityCommandStep, activityToolStep, fileBasename, pastTenseHoldsOnFailure, type CommandStep, type StepIcon } from "./activity-step";
+import { CheckpointPausePost } from "./CheckpointPausePost";
 import { actionDetailLines, describeConversationActivity } from "./activity-action";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
@@ -1794,6 +1795,9 @@ export function ActivityRow({
 	else if (activity.activityKind === "reasoning") content = <ReasoningBlock activity={activity} />;
 	else if (activity.activityKind === "error") content = <ErrorActivityRow activity={activity} />;
 	else if (activity.activityKind === "ao_action") content = <AOActionRow activity={activity} />;
+	else if (activity.activityKind === "system" && activity.detail?.event === "agent.pause") content = (
+		<CheckpointPausePost pause={{ id: activity.detail.pauseId ?? "", state: activity.detail.pauseState ?? "", checkpoint: activity.detail.checkpoint ?? "", reason: activity.detail.pauseReason ?? "" }} createdAt={activity.createdAt} sessionId={activity.detail.pauseLeadSessionId} projectId={activity.detail.pauseLeadProjectId} />
+	);
 	else if (activity.activityKind === "system" && activity.detail?.event === "agent.progress") content = import.meta.env.VITE_AO_THIN_CLIENT === "1" ? (
 		<div data-testid="agent-progress-notice"><CoordinationPost progress text={activity.detail.text ?? activity.summary} createdAt={activity.createdAt} sessionId={activity.detail.senderSessionId} projectId={activity.detail.senderProjectId} name={activity.detail.senderDisplayName} /></div>
 	) : (

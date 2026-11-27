@@ -23,6 +23,10 @@ import (
 
 type testStore struct{}
 
+func (testStore) GetCooperativePause(context.Context, string) (domain.CooperativePause, bool, error) {
+	return domain.CooperativePause{CallerSessionID: "lead", TargetSessionID: "child"}, true, nil
+}
+
 func (testStore) GetSession(_ context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
 	project := domain.ProjectID("p")
 	if id == "foreign" {
@@ -205,6 +209,9 @@ func TestRoleAndProjectBoundaries(t *testing.T) {
 		{worker, "GET", "/api/v1/sessions/foreign", ""},
 		{worker, "POST", "/shutdown", "{}"},
 		{worker, "PUT", "/api/v1/settings", "{}"},
+		{worker, "POST", "/api/v1/work-pauses", `{"callerSessionId":"foreign","targetSessionId":"child"}`},
+		{worker, "POST", "/api/v1/work-pauses", `{"callerSessionId":"lead","targetSessionId":"foreign"}`},
+		{worker, "POST", "/api/v1/work-pauses/pause/ack", `{"callerSessionId":"foreign"}`},
 		{worker, "POST", "/api/v1/work-requests", `{"callerSessionId":"foreign"}`},
 		{worker, "POST", "/api/v1/work-requests", `{"callerSessionId":"lead","spawn":{"projectId":"foreign"}}`},
 		{worker, "POST", "/api/v1/sessions", `{"projectId":"other"}`},

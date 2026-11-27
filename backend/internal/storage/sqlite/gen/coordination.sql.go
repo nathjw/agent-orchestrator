@@ -219,7 +219,11 @@ func (q *Queries) DeferCoordinationDispatch(ctx context.Context, arg DeferCoordi
 
 const finishCoordinationWork = `-- name: FinishCoordinationWork :execrows
 UPDATE coordination_work_requests SET phase = 'finished', outcome = ?1, result_excerpt = ?2, error_message = ?3,
-    completed_at = ?4, updated_at = ?4
+    completed_at = ?4, updated_at = ?4,
+    wake_state = CASE WHEN wake_state = 'unavailable' AND (?1 = 'failed' OR ?1 = 'delivery_unknown')
+        AND COALESCE(json_extract(payload_json, '$.pauseId'), '') <> ''
+        AND COALESCE(json_extract(payload_json, '$.pauseStage'), '') <> 'ready'
+        THEN 'pending' ELSE wake_state END
 WHERE id = ?5 AND phase <> 'finished'
 `
 

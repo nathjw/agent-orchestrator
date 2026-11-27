@@ -62,6 +62,7 @@ distinct from the full upstream desktop.
 - [Live cost and worktree review](LIVE-COST-AND-WORKTREE-REVIEW.md): in-flight
   Claude estimates, task-agent file actions, confined linked-worktree diffs,
   compact artifact text, aligned chat columns and steer-versus-queue guidance.
+- [Cooperative checkpoint pauses](COOPERATIVE-PAUSES.md): correlated request, lead acknowledgement, confirmed pause and explicit resume with compact Chat notices.
 - [Readable Chat posts](CHAT-POSTS.md): named senders, contextual outcomes,
   response excerpts, progress, reports and queue notices with details on demand.
 - [Dependency security refresh](DEPENDENCIES.md): upgraded desktop/daemon tooling,

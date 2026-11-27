@@ -7650,7 +7650,7 @@ function isNoticeRun(run: TimelineRun): boolean {
 /** State changes and consequential outcomes must survive both thin-client work folds. */
 function isThinNoticeItem(item: ConversationItem): boolean {
 	if (import.meta.env.VITE_AO_THIN_CLIENT !== "1" || item.kind !== "activity") return false;
-	return isCompaction(item) || item.activityKind === "approval" || item.activityKind === "ao_action" || (
+	return item.detail?.event === "agent.pause" || isCompaction(item) || item.activityKind === "approval" || item.activityKind === "ao_action" || (
 		isOrdinaryActivity(item) && (
 			activityCommandStep(item).action === "session.send" ||
 			item.status === "failed" || item.status === "cancelled" || item.status === "recovered"

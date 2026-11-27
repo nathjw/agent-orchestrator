@@ -637,6 +637,10 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DomainCoordinationCallback":                  "CoordinationCallback",
 	"DomainCoordinationArtifact":                  "CoordinationArtifact",
 	"DomainCoordinationDependency":                "CoordinationDependency",
+	"ControllersCooperativePauseRequest":          "CooperativePauseRequest",
+	"ControllersCooperativePauseAction":           "CooperativePauseAction",
+	"ControllersCooperativePauseResponse":         "CooperativePauseResponse",
+	"DomainCooperativePause":                      "CooperativePause",
 	"ControllersCoordinationProgressRequest":      "CoordinationProgressRequest",
 	"ControllersCoordinationProgressResponse":     "CoordinationProgressResponse",
 	"ControllersCoordinationResultResponse":       "CoordinationResultResponse",
@@ -1040,7 +1044,7 @@ func identityOperations() []operation {
 }
 
 func coordinationOperations() []operation {
-	return []operation{{
+	return append(cooperativePauseOperations(), []operation{{
 		method: http.MethodPost, path: "/api/v1/work-joins", id: "createCoordinationJoin", tag: "coordination", summary: "Join selected child requests into one lead synthesis and automatic final result",
 		reqBody: controllers.CoordinationJoinRequest{},
 		resps:   []respUnit{{http.StatusAccepted, controllers.CoordinationWorkResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusServiceUnavailable, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
@@ -1085,7 +1089,7 @@ func coordinationOperations() []operation {
 			{http.StatusInternalServerError, envelope.APIError{}},
 			{http.StatusNotImplemented, envelope.APIError{}},
 		},
-	}}
+	}}...)
 }
 
 func reportOperations() []operation {
@@ -4698,4 +4702,15 @@ func workQueueOperations() []operation {
 		inspect, message,
 		makeOp("GET", "/api/v1/sessions/{sessionId}/work-queue-presets", "getWorkQueuePresets", "Read queue-owned task-agent preset snapshots", []any{controllers.SessionIDParam{}}, nil, controllers.WorkQueuePresetsResponse{}, 200),
 	}
+}
+
+func cooperativePauseOperations() []operation {
+	responses := []respUnit{{http.StatusAccepted, controllers.CooperativePauseResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusServiceUnavailable, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}}
+	result := make([]operation, 0, 5)
+	result = append(result, operation{method: http.MethodPost, path: "/api/v1/work-pauses", id: "requestCooperativePause", tag: "coordination", summary: "Request a cooperative checkpoint pause", reqBody: controllers.CooperativePauseRequest{}, resps: responses},
+		operation{method: http.MethodGet, path: "/api/v1/work-pauses/{pauseId}", id: "getCooperativePause", tag: "coordination", summary: "Read a checkpoint pause without waking agents", pathParams: []any{controllers.CooperativePauseIDParam{}}, resps: []respUnit{{http.StatusOK, controllers.CooperativePauseResponse{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusServiceUnavailable, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}}})
+	for _, action := range []string{"ack", "resume", "cancel"} {
+		result = append(result, operation{method: http.MethodPost, path: "/api/v1/work-pauses/{pauseId}/" + action, id: action + "CooperativePause", tag: "coordination", summary: action + " a correlated checkpoint pause", pathParams: []any{controllers.CooperativePauseIDParam{}}, reqBody: controllers.CooperativePauseAction{}, resps: responses})
+	}
+	return result
 }
