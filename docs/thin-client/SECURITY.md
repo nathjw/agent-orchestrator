@@ -165,8 +165,13 @@ See the implementing commits and merge seams in CHANGES.md.
 
 Per-item Auto merge is explicit authorization for the ASB daemon to squash merge
 that task's tracked PRs after work/review and fresh provider readiness checks.
-The thin client's New work item screen defaults Automatic review and Auto merge
-on; either can be switched off before adding the item. Auto merge remains off
+The thin client's host work-item template initially offers Automatic review and
+Auto merge on; either can be switched off. Saved host templates are nonsecret,
+verified-host-scoped renderer preferences copied into authenticated new-project
+requests. Project copies live in typed daemon config and seed new-item settings;
+explicit off choices are retained. Saving defaults starts no work and changes no
+existing item or open draft. Older hosts fail closed through the advertised
+capability check. Auto merge remains off
 and unavailable on hosts without support. Saved items retain their choices,
 which are immutable after admission. Existing PR action
 credentials, branch protections, exact-head guards and listener authentication

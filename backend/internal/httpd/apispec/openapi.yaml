@@ -24650,6 +24650,8 @@ components:
           type: array
         trackerIntake:
           $ref: '#/components/schemas/TrackerIntakeConfig'
+        workQueueDefaults:
+          $ref: '#/components/schemas/WorkQueueSettings'
         worker:
           $ref: '#/components/schemas/RoleOverride'
         workersRequestReview:
@@ -27188,6 +27190,8 @@ components:
         versionRefresh:
           description: After a harness update, idle open sessions restart on the new
             release instead of running the old one until they happen to restart.
+          type: boolean
+        workQueueDefaultsSupported:
           type: boolean
       required:
       - generalAgents

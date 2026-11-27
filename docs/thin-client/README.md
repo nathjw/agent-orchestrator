@@ -185,7 +185,7 @@ indicators. Every saved host has a visible heading with its own Sessions and
 Projects sections. The host chevron collapses both sections together; section
 and project chevrons remain independent, and their choices survive collapsing
 the host. Clicking the host name selects it for the top New session action.
-Each host heading's **⋮** menu opens Project defaults, Session defaults, Archive,
+Each host heading's **⋮** menu opens Project defaults, Work item defaults, Session defaults, Archive,
 and Harnesses for that host, including when another host's project
 or session is open. The menu remains available while its host is collapsed or
 offline. Each section’s creation button uses its own host,
@@ -195,6 +195,16 @@ Opening a session reveals its owning host and project. Offline hosts retain
 connection/retry status and allowed cached rows; password-rejected hosts hide
 cached rows. The sidebar keeps search within loaded remote lists, project
 creation/settings, new sessions, host settings menus and the Settings footer.
+The host menu's **Work item defaults** page edits a separate, host-scoped
+launch template on this desktop. New projects copy that template into their
+remote project config. **Project settings → Work items** edits the project's
+copy, including the lead, interface, named task agents, reviewer, Automatic
+review and Auto merge. The New work item dialog starts with those defaults;
+explicit off choices are retained. Later edits affect new projects or new items
+only, respectively. Saved items and open navigation drafts keep their settings.
+These controls require a daemon advertising work-item default support; older
+hosts show an update message and cannot silently discard a saved template.
+
 The **Settings** footer opens a dialog with **Appearance** and **Remote hosts**
 sections. Appearance controls apply across this desktop; Remote hosts manages
 saved host connections. With no saved hosts, **Add remote host** opens that

@@ -16,7 +16,7 @@ vi.mock("../../renderer/components/settings/ProjectAgentRoleControls",()=>({Agen
 vi.mock("../../renderer/components/settings/ProjectRolePermissions",()=>({ProjectRolePermissions:()=>null}));
 vi.mock("../../renderer/components/GeneralAgentPresetsEditor",()=>({GeneralAgentPresetsEditor:()=>null}));
 type Summary=components["schemas"]["WorkQueueItemSummary"];
-const settings={lead:{agent:"opencode-v2",agentConfig:{model:"local/deepseek",effort:"max",permissions:"bypass-permissions"}},reviewer:{harness:"claude-code",agentConfig:{model:"sonnet"}},autoReview:true,mode:"chat" as const,taskAgents:[]};
+const settings={lead:{agent:"opencode-v2",agentConfig:{model:"local/deepseek",effort:"max",permissions:"bypass-permissions"}},reviewer:{harness:"claude-code",agentConfig:{model:"sonnet"}},autoReview:true,autoMerge:true,mode:"chat" as const,taskAgents:[]};
 const make=(id:string,extra:Partial<Summary>={}):Summary=>({id,projectId:"p",laneId:"a",position:1024,promptPreview:`Implement ${id}`,lead:settings.lead,taskAgentCount:0,autoReview:true,mode:"chat",state:"pending",phase:"pending",cancelRequested:false,revision:1,createdAt:"2026-11-26T00:00:00Z",updatedAt:"2026-11-26T00:00:00Z",...extra});
 let data:components["schemas"]["WorkQueueResponse"];
 beforeEach(()=>{
@@ -57,14 +57,14 @@ it("waits for host reconnection before constructing its API client",async()=>{
  mocks.connected=false;const cache=new QueryClient({defaultOptions:{queries:{retry:false}}});const tree=()=> <QueryClientProvider client={cache}><WorkQueue hostId="reconnecting" projectId="p"/></QueryClientProvider>;const view=render(tree());expect(screen.getByText("Loading work queue…")).toBeVisible();expect(mocks.get).not.toHaveBeenCalled();mocks.connected=true;view.rerender(tree());expect(await screen.findByRole("heading",{name:/Work queue/})).toBeVisible();
 });
 
-it("defaults new items to automatic review and merge even when project defaults are off",async()=>{
+it("uses explicit project defaults when automatic review and merge are off",async()=>{
  data.defaults={...settings,autoReview:false,autoMerge:false};
  const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));const dialog=within(screen.getByRole("dialog",{name:"New work item"}));
- expect(dialog.getByRole("checkbox",{name:"Automatic review"})).toBeChecked();
- const option=dialog.getByRole("checkbox",{name:"Auto merge"});expect(option).toBeChecked();
+ expect(dialog.getByRole("checkbox",{name:"Automatic review"})).not.toBeChecked();
+ const option=dialog.getByRole("checkbox",{name:"Auto merge"});expect(option).not.toBeChecked();
  expect(dialog.getByText("Squash merge when ready. Keep this lane occupied until all PRs are merged.")).toBeVisible();
  await user.type(dialog.getByRole("textbox",{name:"Work item prompt"}),"Implement and merge");await user.click(dialog.getByRole("button",{name:"Add to queue"}));
- expect(mocks.post.mock.calls[0][1].body.settings).toMatchObject({...settings,autoMerge:true});
+ expect(mocks.post.mock.calls[0][1].body.settings).toMatchObject({...settings,autoReview:false,autoMerge:false});
  expect(data.defaults).toEqual({...settings,autoReview:false,autoMerge:false});
 });
 it("allows both automatic defaults to be disabled for a new item",async()=>{
@@ -79,7 +79,7 @@ it("keeps Auto merge unavailable on an older daemon",async()=>{
  const dialog=within(screen.getByRole("dialog",{name:"New work item"}));expect(dialog.getByRole("checkbox",{name:"Auto merge"})).toBeDisabled();expect(dialog.getByRole("checkbox",{name:"Auto merge"})).not.toBeChecked();expect(dialog.getByText("Update this host’s daemon to enable automatic merging.")).toBeVisible();
 });
 it.each([{autoReview:false,autoMerge:false},{autoReview:true,autoMerge:true},{autoReview:false}])("preserves and edits a pending item's saved choices: %j",async(saved)=>{
- const item={...make("first"),prompt:"Saved brief",settings:{...settings,...saved},revision:7};
+ const item={...make("first"),prompt:"Saved brief",settings:{...settings,...saved,autoMerge:saved.autoMerge},revision:7};
  mocks.get.mockImplementation(async(path:string)=>({data:path.includes("/items/")?{item}:data}));
  const user=await setup();await user.click(screen.getByRole("button",{name:"Implement first"}));
  const dialog=within(await screen.findByRole("dialog",{name:"Work item"}));const review=dialog.getByRole("checkbox",{name:"Automatic review"});if(saved.autoReview)expect(review).toBeChecked();else expect(review).not.toBeChecked();

@@ -29,6 +29,33 @@ one work item at a time. A daemon service schedules work, and its project
 orchestrator starts each new lead. Existing tasks/reviews remain the execution
 surface. The thin desktop owns presentation only.
 
+## Host templates and project defaults (2026-11-27)
+
+The thin host menu has **Work item defaults**, separate from ordinary Project
+and Session defaults. The full launch template is saved under the verified host
+ID in this desktop's isolated preferences. Creating a project copies it into
+`ProjectConfig.workQueueDefaults` through the existing authenticated API.
+
+**Project settings → Work items** edits that daemon-owned copy. The page shares
+the New work item dialog's lead, interface, named task-agent, reviewer and
+review/merge controls. Explicit false choices and empty preset lists override
+inherited settings. Host-template edits leave existing projects alone; project
+edits leave saved items and open drafts alone. An explicit item override wins,
+and an idempotent creation retry retains the item's original settings.
+
+Projects without a saved work-item template retain the daemon's ordinary
+worker/reviewer/General-agent/interface fallback. The dialog now honors the
+returned defaults instead of forcing Automatic review and Auto merge on.
+The host-template editor initially offers both on, matching the earlier new-item
+UI. Saving a project template does not alter its ordinary agent role settings.
+The CLI's mirrored project config preserves the field on unrelated edits.
+
+`SettingsResponse.workQueueDefaultsSupported` gates editing and new-project
+submission with a saved template. Deploy the updated daemon before using the
+controls; an older daemon is refused instead of reporting a successful save for
+an unknown field. No new route, migration, listener or desktop capability is
+required.
+
 ## Workflow and invariants
 
 - Queue starts stopped. Starting enables scheduling and resumes its paused work;

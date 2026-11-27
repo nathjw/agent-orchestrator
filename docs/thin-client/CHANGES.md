@@ -4,6 +4,45 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Work item defaults (2026-11-27)
+
+- `83a6bb32dd` refreshes clean defaults forms when a background refetch
+  replaces cached data, updating both the draft and saved baseline. Unsaved
+  edits and pending saves remain protected. Regressions seed stale cached
+  settings, deliver changed daemon defaults and verify that an interface-only
+  save preserves the newly disabled Auto merge choice and other fresh settings.
+  A separate deferred-refetch test retains dirty edits. All 268 thin tests and
+  both TypeScript checks pass.
+- `7c8043a9c0` adds host-menu **Work item defaults**, copied into the typed remote
+  project config at creation, and **Project settings → Work items** for later
+  project overrides. Both editors reuse the New work item launch controls.
+  Explicit review/merge off choices and empty task-agent lists survive; saved
+  items, idempotent retries and open navigation drafts retain their settings.
+- Preserve `ProjectConfig.workQueueDefaults`, the CLI mirror, queue-service
+  precedence, generated API types, settings capability flag and the thin
+  template/cache/navigation seams on upstream merges. New-project copying and
+  project saves reject older daemons rather than silently dropping templates.
+  Model preparation respects host-disabled models inside each copied role.
+- Host templates stay in verified-host-scoped desktop preferences. Project
+  copies use the existing authenticated config API and JSON storage; no new
+  route, migration, listener, local execution or desktop authority is added.
+  Deploy the compatible daemon before using the new controls. See
+  [work queues](WORK-QUEUE.md) for precedence and legacy fallback behavior.
+- Thin tests, both TypeScript checks, complete normal-profile domain/queue/HTTP
+  suites, affected race checks and vet, and pinned changed-code lint pass.
+  Linux packaging, the capability audit and sandboxed native before/after
+  captures pass; the native flow verifies saving both levels and submitting the
+  project defaults. Final validation details and screenshots are registered in
+  the implementation session.
+- Full backend testing also encounters existing session-import and credential
+  lookup failures reproduced on the untouched base, plus missing `zsh`.
+  Broad `ao_local` HTTP tests retain upstream expectations for deliberately
+  excluded browser/Cloud capabilities and fail at the profile fence. Full
+  frontend testing exposes upstream browser-import/native-binding and shell
+  fixture failures and was stopped after remaining unfinished. These checks
+  are not marked passed. Hosted Actions remains
+  intentionally disabled; native platform CI and bundle checks are unavailable.
+
 ## Project orchestrator context controls (2026-11-27)
 
 - `4dedbc8ac0` adds **Remind orchestrator** and confirmed **Reset orchestrator…**

@@ -101,6 +101,8 @@ export async function resolveRemoteModels(
 	const client = clientForHost(hostId);
 	const { data: settings, error } = await client.GET("/api/v1/settings");
 	if (error) throw apiErrorException(error);
+	if (config.workQueueDefaults && !settings?.workQueueDefaultsSupported)
+		throw new Error("Update this host’s daemon to save work item defaults.");
 	const catalogs = new Map<string, Promise<AgentModelCatalog>>();
 	const role = async (agent: string | undefined, tuning: AgentConfig | undefined) => {
 		const disabled = agent ? (settings?.harnessDefaults?.[agent]?.disabledModels ?? []) : [];
@@ -137,6 +139,15 @@ export async function resolveRemoteModels(
 				...config.worker,
 				agentConfig: await role(config.worker.agent, config.worker.agentConfig ?? config.agentConfig),
 			};
+		if (config.workQueueDefaults) {
+			const defaults = config.workQueueDefaults;
+			next.workQueueDefaults = {
+				...defaults,
+				lead: { ...defaults.lead, agentConfig: await role(defaults.lead.agent, defaults.lead.agentConfig) },
+				reviewer: { ...defaults.reviewer, agentConfig: await role(defaults.reviewer.harness, defaults.reviewer.agentConfig) },
+				taskAgents: await Promise.all(defaults.taskAgents.map(async (preset) => ({ ...preset, agentConfig: (await role(preset.harness, preset.agentConfig)) ?? preset.agentConfig }))),
+			};
+		}
 		if (config.reviewers)
 			next.reviewers = await Promise.all(
 				config.reviewers.map(async (reviewer) => ({

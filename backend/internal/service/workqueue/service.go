@@ -108,7 +108,13 @@ func (s *Service) project(ctx context.Context, id domain.ProjectID, write bool) 
 	return p, nil
 }
 func (s *Service) defaults(ctx context.Context, p domain.ProjectRecord) (domain.WorkQueueSettings, error) {
-	out, err := s.d.Defaults(ctx, p)
+	var out domain.WorkQueueSettings
+	var err error
+	if p.Config.WorkQueueDefaults != nil {
+		out = *p.Config.WorkQueueDefaults
+	} else {
+		out, err = s.d.Defaults(ctx, p)
+	}
 	out.Mode = domain.NormalizeSessionMode(out.Mode)
 	if out.TaskAgents == nil {
 		out.TaskAgents = []domain.AgentPreset{}

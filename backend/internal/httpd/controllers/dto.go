@@ -4364,6 +4364,8 @@ type SetConversationTitleResponse struct {
 
 // SettingsResponse is the daemon-owned preference set.
 type SettingsResponse struct {
+	// WorkQueueDefaultsSupported advertises project work-item default persistence.
+	WorkQueueDefaultsSupported bool `json:"workQueueDefaultsSupported,omitempty"`
 	// GeneralAgents are named host defaults; projects may override this list.
 	GeneralAgents []domain.AgentPreset `json:"generalAgents"`
 	// HarnessDefaults are per-harness picker preferences, keyed by harness id.

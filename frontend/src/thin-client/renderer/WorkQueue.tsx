@@ -1,23 +1,17 @@
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { components } from "../../api/schema";
 import { useHostConnection } from "../../renderer/hooks/useHostConnection";
-import { useAgentReadinessQuery } from "../../renderer/hooks/useAgentReadinessQuery";
 import { clientForSessionHost } from "../../renderer/lib/host-clients";
-import { isLaunchableAgent } from "../../renderer/lib/agent-select-options";
 import { agentLabel } from "../../renderer/lib/agent-options";
-import { KNOWN_REVIEWER_HARNESS_IDS } from "../../renderer/lib/reviewer-harnesses";
 import { AgentAvatar } from "../../renderer/components/AgentAvatar";
-import { RequiredAgentField } from "../../renderer/components/CreateProjectAgentSheet";
-import { GeneralAgentPresetsEditor } from "../../renderer/components/GeneralAgentPresetsEditor";
-import { AgentModelField } from "../../renderer/components/settings/ProjectAgentRoleControls";
-import { ProjectRolePermissions } from "../../renderer/components/settings/ProjectRolePermissions";
 import { Button } from "../../renderer/components/ui/button";
 import { Input } from "../../renderer/components/ui/input";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../renderer/components/ui/dropdown-menu";
 import { ArrowDown, ArrowUp, ChevronRight, CircleCheck, Clock, Columns2, GitMerge, LoaderCircle, MoreVertical, Pause, Play, Plus, RefreshCw, ShieldCheck, Trash2, X } from "../../renderer/components/app-icons";
 
+import { WorkItemSettingsFields } from "./WorkItemSettingsFields";
 import { useWorkQueueDraftStore, workQueueDraftKey, type WorkQueueDraft } from "./work-queue-drafts";
 
 type Item = components["schemas"]["WorkQueueItem"];
@@ -89,7 +83,7 @@ export function WorkQueue({hostId, projectId}: {hostId: string; projectId: strin
  });
  const move = (item: Summary,laneId: string,beforeId?: string) => run(()=>client().POST("/api/v1/projects/{projectId}/work-queue/items/{itemId}/move",{params:{path:{...path,itemId:item.id}},body:{revision:item.revision,laneId,beforeId}}));
  if (!data) return <div className="p-8 text-sm text-muted-foreground">{query.error?<div role="alert" className="space-y-3"><p>{query.error.message}</p><Button variant="quiet" onClick={()=>void query.refetch()}>Try again</Button></div>:"Loading work queue…"}</div>;
- const openNewItem = (laneId: string) => setDraft(draftKey,{requestId:crypto.randomUUID(),title:"",prompt:"",isDraft:false,laneId,settings:structuredClone({...data.defaults,autoReview:true,autoMerge:data.autoMergeSupported})});
+ const openNewItem = (laneId: string) => setDraft(draftKey,{requestId:crypto.randomUUID(),title:"",prompt:"",isDraft:false,laneId,settings:structuredClone({...data.defaults,autoMerge:data.autoMergeSupported&&Boolean(data.defaults.autoMerge)})});
  const closeEditor = () => {if(busy)return;if(!editor?.item)clearDraft(draftKey);setEditor(null);setError("");};
  const active = data.items.filter(item=>item.state==="in_progress");
  return <section className="flex min-h-0 flex-1 flex-col" aria-label="Project work queue">
@@ -145,9 +139,8 @@ function WorkQueueEditor({draft,onDraftChange,initial,laneId:initialLane,lanes,d
  const {requestId,title="",isDraft=false,prompt,laneId,settings}=initial?itemDraft:draft!;
  const setForm=initial?setItemDraft:onDraftChange;
  const setSettings=(update:Settings|((current:Settings)=>Settings))=>setForm(current=>({...current,settings:typeof update==="function"?update(current.settings):update}));
- const [leadValid,setLeadValid]=useState(true);const [reviewerValid,setReviewerValid]=useState(true);const [presetsValid,setPresetsValid]=useState(true);
+ const [settingsValid,setSettingsValid]=useState(true);
  const readOnly=Boolean(initial&&initial.state!=="pending");
- const patch=(change:Partial<Settings>)=>setSettings(current=>({...current,...change}));
  return <div role="dialog" aria-modal="true" aria-label={initial?"Work item":"New work item"} onKeyDown={event=>{if(event.key==="Escape"&&!busy)onClose();}} className="absolute inset-0 z-20 flex flex-col bg-background">
   <div className="flex shrink-0 items-center justify-between border-b border-border/50 px-6 py-3"><h2 className="text-sm font-medium">{initial?readOnly?"Saved work item":"Edit work item":"New work item"}</h2><Button variant="quiet" size="icon-sm" aria-label="Close work item" disabled={busy} onClick={onClose}><X/></Button></div>
   <div className="min-h-0 flex-1 overflow-auto px-6 py-8"><div className="mx-auto w-full max-w-(--ao-chat-max-width) space-y-6">
@@ -156,25 +149,11 @@ function WorkQueueEditor({draft,onDraftChange,initial,laneId:initialLane,lanes,d
    <textarea aria-label="Work item prompt" readOnly={readOnly||busy} value={prompt} maxLength={102400} onChange={event=>{const prompt=event.target.value;setForm(current=>({...current,prompt}));}} placeholder="Describe the change or issue to work on…" className="min-h-44 w-full resize-y rounded-xl border border-border bg-muted/15 p-4 text-sm leading-relaxed outline-none focus:border-primary/40"/>
    <fieldset disabled={readOnly||busy} className="space-y-5 disabled:opacity-75">
     <div className="rounded-xl bg-muted/20 p-4"><label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={isDraft} disabled={!draftSupported} onChange={event=>{const isDraft=event.target.checked;setForm(current=>({...current,isDraft}));}}/>Draft</label><p className="mt-1 text-xs text-muted-foreground">{draftSupported?"Draft items stay editable and won’t start while the queue is running.":"Update this host’s daemon to save draft items."}</p></div>
-    <div className="flex flex-wrap items-center gap-5 text-sm"><label className="flex items-center gap-2">Lane<select aria-label="Work item lane" className="rounded-md border border-border bg-background px-3 py-1.5" value={laneId} onChange={event=>{const laneId=event.target.value;setForm(current=>({...current,laneId}));}}>{lanes.map(lane=><option key={lane.id} value={lane.id}>{lane.name}</option>)}</select></label><label className="flex items-center gap-2">Interface<select aria-label="Lead interface" className="rounded-md border border-border bg-background px-3 py-1.5" value={settings.mode} onChange={event=>patch({mode:event.target.value as Settings["mode"]})}><option value="chat">Chat UI</option><option value="tui">Terminal UI</option></select></label></div>
-    <div className="rounded-xl bg-muted/20 p-4"><QueueRole role="worker" label="Lead" value={{harness:settings.lead.agent??"",agentConfig:settings.lead.agentConfig??{}}} hostId={hostId} projectId={projectId} onValidityChange={setLeadValid} onChange={update=>setSettings(current=>{
-     const lead=update({harness:current.lead.agent??"",agentConfig:current.lead.agentConfig});
-     return {...current,lead:{agent:lead.harness,agentConfig:lead.agentConfig}};
-    })}/></div>
-    <details className="rounded-xl bg-muted/20 p-4"><summary className="cursor-pointer text-sm font-medium">Task agents <span className="font-normal text-muted-foreground">· {settings.taskAgents.length} named profiles</span></summary><div className="mt-4"><GeneralAgentPresetsEditor title="Task agents" description="Available by name to this lead and its agent tabs. Agents are started when requested." value={settings.taskAgents} scope="global" hostId={hostId} onValidityChange={setPresetsValid} onChange={next=>setSettings(current=>({...current,taskAgents:(typeof next==="function"?next(current.taskAgents):next)??[]}))}/></div></details>
-    <div className="rounded-xl bg-muted/20 p-4"><label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={settings.autoReview} onChange={event=>patch({autoReview:event.target.checked})}/>Automatic review</label><p className="mt-1 text-xs text-muted-foreground">Review the lead’s PR before advancing the lane.</p>{settings.autoReview&&<div className="mt-4"><QueueRole role="reviewer" label="Reviewer" value={settings.reviewer} hostId={hostId} projectId={projectId} onValidityChange={setReviewerValid} onChange={update=>setSettings(current=>({...current,reviewer:update(current.reviewer)}))}/></div>}</div>
-    <div className="rounded-xl bg-muted/20 p-4"><label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={Boolean(settings.autoMerge)} disabled={!autoMergeSupported} onChange={event=>patch({autoMerge:event.target.checked})}/>Auto merge</label><p className="mt-1 text-xs text-muted-foreground">{autoMergeSupported?"Squash merge when ready. Keep this lane occupied until all PRs are merged.":"Update this host’s daemon to enable automatic merging."}</p></div>
+    <div className="flex flex-wrap items-center gap-5 text-sm"><label className="flex items-center gap-2">Lane<select aria-label="Work item lane" className="rounded-md border border-border bg-background px-3 py-1.5" value={laneId} onChange={event=>{const laneId=event.target.value;setForm(current=>({...current,laneId}));}}>{lanes.map(lane=><option key={lane.id} value={lane.id}>{lane.name}</option>)}</select></label></div>
+    <WorkItemSettingsFields settings={settings} setSettings={setSettings} hostId={hostId} projectId={projectId} autoMergeSupported={autoMergeSupported} onValidityChange={setSettingsValid}/>
    </fieldset>
    {error&&<p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
-   <div className="flex items-center justify-between gap-4"><p className="text-xs text-muted-foreground">{readOnly?"These launch settings are retained with the work item.":"Settings are saved with this item. Later project changes won’t alter it."}</p><div className="flex shrink-0 gap-2"><Button variant="quiet" disabled={busy} onClick={onClose}>{readOnly?"Close":"Cancel"}</Button>{!readOnly&&<Button disabled={busy||(isDraft&&!draftSupported)||!prompt.trim()||!leadValid||!presetsValid||(settings.autoReview&&!reviewerValid)||!settings.lead.agent||(!settings.lead.agentConfig?.model&&!settings.lead.agentConfig?.mode)} onClick={()=>onSave(title.trim(),prompt,laneId,settings,requestId,isDraft)}>{busy?<LoaderCircle className="animate-spin"/>:<Plus/>}{initial?"Save changes":isDraft?"Save draft":"Add to queue"}</Button>}</div></div>
+   <div className="flex items-center justify-between gap-4"><p className="text-xs text-muted-foreground">{readOnly?"These launch settings are retained with the work item.":"Settings are saved with this item. Later project changes won’t alter it."}</p><div className="flex shrink-0 gap-2"><Button variant="quiet" disabled={busy} onClick={onClose}>{readOnly?"Close":"Cancel"}</Button>{!readOnly&&<Button disabled={busy||(isDraft&&!draftSupported)||!prompt.trim()||!settingsValid} onClick={()=>onSave(title.trim(),prompt,laneId,settings,requestId,isDraft)}>{busy?<LoaderCircle className="animate-spin"/>:<Plus/>}{initial?"Save changes":isDraft?"Save draft":"Add to queue"}</Button>}</div></div>
   </div></div>
  </div>;
-}
-function QueueRole({role,label,value,hostId,projectId,onChange,onValidityChange}: {role:"worker"|"reviewer";label:string;value:Settings["reviewer"];hostId:string;projectId:string;onChange:(update:(current:Settings["reviewer"])=>Settings["reviewer"])=>void;onValidityChange:(value:boolean)=>void}) {
- const agents=useAgentReadinessQuery(true,hostId);const config=value.agentConfig??{};const harness=value.harness??"";
- // Model selection also clears mode and may apply an effort default in the same
- // React batch. Merge each callback into current state instead of the render snapshot.
- const patchConfig=(change:Partial<NonNullable<typeof config>>)=>onChange(current=>({...current,agentConfig:{...current.agentConfig,...change}}));
- const valid=useCallback((next:boolean)=>onValidityChange(next),[onValidityChange]);
- return <div className="space-y-3"><p className="text-sm font-medium">{label}</p><div className="flex flex-wrap items-center gap-2"><RequiredAgentField id={`queue-${role}`} label={`${label} harness`} value={harness} placeholder="Choose harness" variant="settings-control" agents={agents.data?.agents.filter(agent=>isLaunchableAgent(agent)&&(role!=="reviewer"||KNOWN_REVIEWER_HARNESS_IDS.has(agent.id)))} hostId={hostId} onChange={next=>onChange(current=>({harness:next,agentConfig:{permissions:current.agentConfig?.permissions??"auto"}}))}/><AgentModelField role={role} roleLabel={label} agentId={harness} projectId={projectId} hostId={hostId} model={config.model??""} mode={config.mode??""} effort={config.effort??""} keepDefaultSelection onModelChange={model=>patchConfig({model})} onModeChange={mode=>patchConfig({mode})} onEffortChange={effort=>patchConfig({effort})} onValidityChange={valid}/></div><div className="flex items-center justify-between gap-4 text-sm text-muted-foreground"><span>Approval</span><ProjectRolePermissions role={role} label={`${label} approval`} agent={harness} value={config.permissions??"auto"} onChange={permissions=>patchConfig({permissions})}/></div></div>;
 }
