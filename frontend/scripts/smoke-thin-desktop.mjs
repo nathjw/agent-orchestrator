@@ -1582,7 +1582,8 @@ try {
 	await page.getByRole("button", { name: "Expand sidebar", exact: true }).click();
 	const jumpRail = page.getByRole("scrollbar", { name: "Conversation scrollbar", exact: true });
 	await expect(jumpRail).toBeVisible();
-	await expect(jumpRail).toHaveAttribute("aria-hidden", "false");
+	// Dialog cleanup may restore the equivalent unhidden state by omitting the attribute.
+	await expect(jumpRail).not.toHaveAttribute("aria-hidden", "true");
 	await expect(jumpRail).toHaveAttribute("data-crowded", "false");
 	await jumpRail.focus();
 	await jumpRail.press("End");
