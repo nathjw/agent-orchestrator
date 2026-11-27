@@ -14,6 +14,7 @@ vi.mock("../../renderer/hooks/useHostConnection", () => ({
 const mocks = vi.hoisted(() => ({ get: vi.fn(), history: undefined as unknown as ReturnType<typeof createHashHistory> }));
 vi.mock("@tanstack/react-router", async (original) => ({ ...await original<typeof import("@tanstack/react-router")>(), useRouter: () => ({ history: mocks.history }) }));
 beforeEach(() => {
+	mocks.get.mockReset();
 	window.history.replaceState(null, "", "#/start");
 	mocks.history = createHashHistory();
 });

@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { agentReadiness } from "../src/renderer/test/agent-readiness-fixtures";
 import { openInspector } from "./support/open-inspector";
-import { installFakeAgent } from "./support/fake-bridge";
+import { installFakeAgent, openFakeChat } from "./support/fake-bridge";
 
 const projectId = "chat-provider-switch";
 const sessionId = "chat-provider-switch-worker";
@@ -145,7 +145,7 @@ async function installSwitchingChat(
 		}
 		await route.fulfill({ json: { status: "ok" } });
 	});
-	await page.goto(`/#/projects/${projectId}/sessions/${sessionId}`);
+	await openFakeChat(page, sessionId, projectId);
 	await expect(page.getByRole("region", { name: "Chat" })).toBeVisible();
 	return requests;
 }

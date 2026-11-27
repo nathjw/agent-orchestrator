@@ -43,7 +43,12 @@ vi.mock("../../lib/mermaid-diagram", () => ({
 	renderMermaidDiagram: vi.fn(async () => '<svg xmlns="http://www.w3.org/2000/svg"><g>diagram</g></svg>'),
 }));
 
+let user: ReturnType<typeof userEvent.setup>;
 beforeEach(() => {
+	// Routing clicks do not exercise hover previews. Hover + focus schedules
+	// two Radix open timers, only one of which it retains for unmount cleanup.
+	// The preview-specific case below exercises hover with a controlled clock.
+	user = userEvent.setup({ skipHover: true });
 	vi.mocked(renderMermaidDiagram).mockClear();
 	linkSource.workspaces = [];
 	linkSource.reads = 0;
@@ -93,8 +98,8 @@ describe("ChatMarkdown", () => {
 		const content = <ChatMarkdown text={"Open `src/app.ts:12` or [website](https://example.com)."} />;
 		const view = render(<ChatLinkProvider workspacePaths={paths} onFileOpen={before} onLinkOpen={before}>{content}</ChatLinkProvider>);
 		view.rerender(<ChatLinkProvider workspacePaths={paths} onFileOpen={after} onLinkOpen={after}>{content}</ChatLinkProvider>);
-		await userEvent.click(screen.getByRole("button", { name: "Open src/app.ts in Files" }));
-		await userEvent.click(screen.getByRole("link", { name: "website" }));
+		await user.click(screen.getByRole("button", { name: "Open src/app.ts in Files" }));
+		await user.click(screen.getByRole("link", { name: "website" }));
 		expect(before).not.toHaveBeenCalled();
 		expect(after).toHaveBeenCalledWith("src/app.ts", 12);
 		expect(after).toHaveBeenCalledWith("https://example.com");
@@ -119,7 +124,7 @@ describe("ChatMarkdown", () => {
 		const content = <ChatMarkdown text="[Worker](ao://sessions/project/session)" />;
 		const view = render(<ChatLinkProvider onSessionLinkOpen={before}>{content}</ChatLinkProvider>);
 		view.rerender(<ChatLinkProvider onSessionLinkOpen={after}>{content}</ChatLinkProvider>);
-		await userEvent.click(screen.getByRole("link", { name: "Worker" }));
+		await user.click(screen.getByRole("link", { name: "Worker" }));
 		expect(before).not.toHaveBeenCalled();
 		expect(after).toHaveBeenCalledExactlyOnceWith("ao://sessions/project/session");
 	});
@@ -178,9 +183,10 @@ describe("ChatMarkdown", () => {
 	});
 
 	it("renders a fenced code block with its language and a copy control, and no stray backticks", () => {
-		render(<ChatMarkdown text={"```go\nfunc main() {}\n```"} />);
+		const { container } = render(<ChatMarkdown text={"```go\nfunc main() {}\n```"} />);
 		expect(screen.getByText("go")).toBeInTheDocument();
-		expect(screen.getByText("func main() {}")).toBeInTheDocument();
+		// A warm highlight cache splits this same code across syntax spans.
+		expect(container.querySelector("pre code")).toHaveTextContent(/^func main\(\) \{\}$/);
 		expect(screen.getByRole("button", { name: /copy code/i })).toBeInTheDocument();
 		expect(document.body.textContent).not.toContain("```");
 	});
@@ -220,7 +226,7 @@ describe("ChatMarkdown", () => {
 			onFileOpen,
 		);
 
-		await userEvent.click(screen.getByRole("button", { name: "Open backend/service.go in Files" }));
+		await user.click(screen.getByRole("button", { name: "Open backend/service.go in Files" }));
 
 		expect(onFileOpen).toHaveBeenCalledWith("backend/service.go", 42);
 		expect(screen.getByText("--resume").closest("button")).toBeNull();
@@ -245,7 +251,7 @@ describe("ChatMarkdown", () => {
 			onFileOpen,
 		);
 
-		await userEvent.click(screen.getByRole("link", { name: "the component" }));
+		await user.click(screen.getByRole("link", { name: "the component" }));
 
 		// The absolute reference is passed through as written: its tail matching
 		// a workspace file does not make it that file, so the opener asks the daemon.
@@ -275,8 +281,8 @@ describe("ChatMarkdown", () => {
 			onFileOpen,
 		);
 
-		await userEvent.click(screen.getByRole("link", { name: "the readme" }));
-		await userEvent.click(screen.getByRole("button", { name: "Open README.md in Files" }));
+		await user.click(screen.getByRole("link", { name: "the readme" }));
+		await user.click(screen.getByRole("button", { name: "Open README.md in Files" }));
 
 		expect(onFileOpen).toHaveBeenNthCalledWith(1, "/other-repo/README.md");
 		expect(onFileOpen).toHaveBeenNthCalledWith(2, "/other-repo/README.md", 3);
@@ -291,7 +297,7 @@ describe("ChatMarkdown", () => {
 			onFileOpen,
 		);
 
-		await userEvent.click(screen.getByRole("link", { name: "the new file" }));
+		await user.click(screen.getByRole("link", { name: "the new file" }));
 
 		expect(onFileOpen).toHaveBeenCalledWith("src/generated/new-file.ts", 8);
 	});
@@ -315,7 +321,6 @@ describe("ChatMarkdown", () => {
 	});
 
 	it("routes a plain web-link click to the AO Browser handler", async () => {
-		const user = userEvent.setup();
 		const onLinkOpen = vi.fn();
 		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		renderWithLinkHandler("see [the issue](https://example.com/i/1)", onLinkOpen);
@@ -350,9 +355,10 @@ describe("ChatMarkdown", () => {
 	});
 
 	it("scopes a session preview to the chat source", async () => {
+		vi.useFakeTimers();
 		sessionPreview.mockClear();
 		const onSessionLinkOpen = vi.fn();
-		render(
+		const view = render(
 			<ChatLinkProvider
 				onSessionLinkOpen={onSessionLinkOpen}
 				sessionLinkHostId="box-a"
@@ -361,18 +367,24 @@ describe("ChatMarkdown", () => {
 			</ChatLinkProvider>,
 		);
 
-		fireEvent.pointerOver(screen.getByRole("link"), { pointerType: "mouse" });
-		await waitFor(() => expect(screen.getByTestId("session-link-preview")).toBeInTheDocument());
-		expect(sessionPreview).toHaveBeenCalledWith({
-			href: "ao://sessions/project/session",
-			sourceHostId: "box-a",
-			sourceKind: undefined,
-			onOpen: expect.any(Function),
-		});
+		try {
+			fireEvent.pointerOver(screen.getByRole("link"), { pointerType: "mouse" });
+			await act(async () => { await vi.runOnlyPendingTimersAsync(); });
+			expect(screen.getByTestId("session-link-preview")).toBeInTheDocument();
+			expect(sessionPreview).toHaveBeenCalledWith({
+				href: "ao://sessions/project/session",
+				sourceHostId: "box-a",
+				sourceKind: undefined,
+				onOpen: expect.any(Function),
+			});
 
-		// The card opens the session through the same handler as the link click.
-		(sessionPreview.mock.calls.at(-1)![0] as { onOpen: () => void }).onOpen();
-		expect(onSessionLinkOpen).toHaveBeenCalledExactlyOnceWith("ao://sessions/project/session");
+			// The card opens the session through the same handler as the link click.
+			(sessionPreview.mock.calls.at(-1)![0] as { onOpen: () => void }).onOpen();
+			expect(onSessionLinkOpen).toHaveBeenCalledExactlyOnceWith("ao://sessions/project/session");
+		} finally {
+			view.unmount();
+			vi.useRealTimers();
+		}
 	});
 
 	it("renders remote workspace paths as text while keeping external links working", async () => {
@@ -389,8 +401,8 @@ describe("ChatMarkdown", () => {
 		fireEvent.click(report, { metaKey: true });
 		fireEvent.contextMenu(report);
 		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Copy path"]);
-		await userEvent.click(screen.getByRole("menuitem", { name: "Copy path" }));
-		await userEvent.click(screen.getByRole("link", { name: "issue" }));
+		await user.click(screen.getByRole("menuitem", { name: "Copy path" }));
+		await user.click(screen.getByRole("link", { name: "issue" }));
 		expect(onLinkOpen).toHaveBeenCalledExactlyOnceWith("https://example.com/i/1");
 		expect(openExternal).not.toHaveBeenCalled();
 		openExternal.mockRestore();
@@ -403,8 +415,8 @@ describe("ChatMarkdown", () => {
 			<ChatMarkdown text="[source](src/App.tsx) and [new](src/new.ts#L8) and [preview](reports/index.html)" />
 		</ChatLinkProvider>);
 
-		await userEvent.click(screen.getByRole("link", { name: "source" }));
-		await userEvent.click(screen.getByRole("link", { name: "new" }));
+		await user.click(screen.getByRole("link", { name: "source" }));
+		await user.click(screen.getByRole("link", { name: "new" }));
 		expect(onFileOpen).toHaveBeenNthCalledWith(1, "src/App.tsx");
 		expect(onFileOpen).toHaveBeenNthCalledWith(2, "src/new.ts", 8);
 		expect(screen.getByText("preview").closest("a")).toBeNull();
@@ -436,7 +448,6 @@ describe("ChatMarkdown", () => {
 	});
 
 	it("routes workspace file clicks to the AO Browser handler", async () => {
-		const user = userEvent.setup();
 		const onLinkOpen = vi.fn();
 		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		renderWithLinkHandler("see [test-ui-2.html](test-ui-2.html)", onLinkOpen, ["test-ui-2.html"]);
@@ -449,7 +460,6 @@ describe("ChatMarkdown", () => {
 	});
 
 	it("routes a newly reported local file through AO even before Files has indexed it", async () => {
-		const user = userEvent.setup();
 		const onLinkOpen = vi.fn();
 		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		renderWithLinkHandler("see [new report](reports/new-report.html)", onLinkOpen);
@@ -461,7 +471,6 @@ describe("ChatMarkdown", () => {
 	});
 
 	it("preserves Windows workspace paths and offers the verified file in Files", async () => {
-		const user = userEvent.setup();
 		const onLinkOpen = vi.fn();
 		const onFileOpen = vi.fn();
 		renderWithLinkHandler(
@@ -487,7 +496,7 @@ describe("ChatMarkdown", () => {
 		renderWithSessionLinkHandler(text, onSessionLinkOpen);
 		const link = screen.getByRole("link");
 		expect(link).toHaveAttribute("href", "ao://sessions/project/session");
-		await userEvent.setup().click(link);
+		await user.click(link);
 		expect(onSessionLinkOpen).toHaveBeenCalledWith("ao://sessions/project/session");
 	});
 
@@ -509,7 +518,7 @@ describe("ChatMarkdown", () => {
 		renderWithSessionLinkHandler(text, onSessionLinkOpen);
 		const link = screen.getByRole("link");
 		expect(link).toHaveAttribute("href", href);
-		await userEvent.setup().click(link);
+		await user.click(link);
 		expect(onSessionLinkOpen).toHaveBeenCalledWith(href);
 	});
 
@@ -519,10 +528,10 @@ describe("ChatMarkdown", () => {
 		const open = vi.fn();
 		renderWithSessionLinkHandler("`/tmp/ao/artifacts/worker-1/plan.md`", open);
 		const link = screen.getByRole("link");
-		await userEvent.click(link);
+		await user.click(link);
 		expect(open).toHaveBeenCalledExactlyOnceWith("ao://sessions/project/worker-1/artifacts/plan.md");
 		fireEvent.contextMenu(link);
-		await userEvent.click(screen.getByRole("menuitem", { name: "Copy path" }));
+		await user.click(screen.getByRole("menuitem", { name: "Copy path" }));
 		expect(copy).toHaveBeenCalledExactlyOnceWith("/tmp/ao/artifacts/worker-1/plan.md");
 		copy.mockRestore();
 	});
@@ -538,7 +547,7 @@ describe("ChatMarkdown", () => {
 		</ChatLinkProvider>);
 		const link = screen.getByRole("link", { name: "migration guide" });
 		expect(link).toHaveAttribute("href", "ao://sessions/project/worker-1/artifacts/conductor-migration-guide.md");
-		await userEvent.click(link);
+		await user.click(link);
 		expect(onSessionLinkOpen).toHaveBeenCalledExactlyOnceWith("ao://sessions/project/worker-1/artifacts/conductor-migration-guide.md");
 		expect(onFileOpen).not.toHaveBeenCalled();
 	});
@@ -555,7 +564,7 @@ describe("ChatMarkdown", () => {
 		</ChatLinkProvider>);
 		expect(screen.getByRole("link", { name: "guide" })).toHaveAttribute("href", "ao://sessions/project/worker-1/artifacts/Migration%20Guide.md");
 		expect(screen.getByRole("link", { name: "cv" })).toHaveAttribute("href", "ao://sessions/project/worker-1/artifacts/notes/r%C3%A9sum%C3%A9.md");
-		await userEvent.click(screen.getByRole("link", { name: "guide" }));
+		await user.click(screen.getByRole("link", { name: "guide" }));
 		expect(onSessionLinkOpen).toHaveBeenCalledExactlyOnceWith("ao://sessions/project/worker-1/artifacts/Migration%20Guide.md");
 		expect(onFileOpen).not.toHaveBeenCalled();
 	});
@@ -612,7 +621,7 @@ describe("ChatMarkdown", () => {
 			const link = screen.getByRole("link", { name: "the guide" });
 			expect(link).toHaveAttribute("href", "ao://sessions/project/worker-1/artifacts/guide.md");
 			fireEvent.contextMenu(link);
-			await userEvent.click(screen.getByRole("menuitem", { name: "Copy path" }));
+			await user.click(screen.getByRole("menuitem", { name: "Copy path" }));
 			expect(copy).toHaveBeenCalledExactlyOnceWith("/workspace/.ao/worker/artifacts/worker-1/guide.md");
 		} finally {
 			copy.mockRestore();
@@ -629,7 +638,7 @@ describe("ChatMarkdown", () => {
 		</ChatLinkProvider>);
 		const link = screen.getByRole("link", { name: "the guide" });
 		expect(link).toHaveAttribute("href", "/workspace/.ao/worker/artifacts/worker-1/guide.md");
-		await userEvent.click(link);
+		await user.click(link);
 		expect(onFileOpen).toHaveBeenCalledExactlyOnceWith("/workspace/.ao/worker/artifacts/worker-1/guide.md");
 	});
 
@@ -673,13 +682,13 @@ describe("ChatMarkdown", () => {
 		renderWithQueries(<ChatLinkProvider sessionId="s1" onLinkOpen={onLinkOpen} onFileOpen={onFileOpen} onSessionLinkOpen={vi.fn()}>
 			<ChatMarkdown text="[report](/workspace/.ao/worker/artifacts/s1/report.html), [plan](/workspace/.ao/worker/artifacts/s1/plan.md?raw) and [site](/workspace/repository/site/index.html)" />
 		</ChatLinkProvider>);
-		await userEvent.click(screen.getByRole("link", { name: "report" }));
+		await user.click(screen.getByRole("link", { name: "report" }));
 		expect(onFileOpen).toHaveBeenCalledExactlyOnceWith("/workspace/.ao/worker/artifacts/s1/report.html");
 		expect(onLinkOpen).not.toHaveBeenCalled();
-		await userEvent.click(screen.getByRole("link", { name: "plan" }));
+		await user.click(screen.getByRole("link", { name: "plan" }));
 		expect(onFileOpen).toHaveBeenLastCalledWith("/workspace/.ao/worker/artifacts/s1/plan.md");
 		// Any other HTML file still opens as a page.
-		await userEvent.click(screen.getByRole("link", { name: "site" }));
+		await user.click(screen.getByRole("link", { name: "site" }));
 		expect(onLinkOpen).toHaveBeenCalledExactlyOnceWith("/workspace/repository/site/index.html");
 		expect(onFileOpen).toHaveBeenCalledTimes(2);
 	});
@@ -692,7 +701,7 @@ describe("ChatMarkdown", () => {
 		renderWithQueries(<ChatLinkProvider sessionId="s1" workspacePaths={["index.html"]} onLinkOpen={onLinkOpen} onFileOpen={onFileOpen} onSessionLinkOpen={vi.fn()}>
 			<ChatMarkdown text="[page](/workspace/.ao/worker/artifacts/s1/index.html)" />
 		</ChatLinkProvider>);
-		await userEvent.click(screen.getByRole("link", { name: "page" }));
+		await user.click(screen.getByRole("link", { name: "page" }));
 		expect(onFileOpen).toHaveBeenCalledExactlyOnceWith("/workspace/.ao/worker/artifacts/s1/index.html");
 		expect(onLinkOpen).not.toHaveBeenCalled();
 	});
@@ -704,7 +713,7 @@ describe("ChatMarkdown", () => {
 		renderWithQueries(<ChatLinkProvider sessionId="s1" onFileOpen={onFileOpen} onSessionLinkOpen={vi.fn()}>
 			<ChatMarkdown text="[raw](/workspace/.ao/worker/artifacts/s1/plan.md?raw), [setup](/workspace/.ao/worker/artifacts/s1/guide.md#setup) and [issue](/workspace/.ao/worker/artifacts/s1/issue%20%2342%3F.md)" />
 		</ChatLinkProvider>);
-		for (const name of ["raw", "setup", "issue"]) await userEvent.click(screen.getByRole("link", { name }));
+		for (const name of ["raw", "setup", "issue"]) await user.click(screen.getByRole("link", { name }));
 		expect(onFileOpen.mock.calls.map(([path]) => path)).toEqual([
 			"/workspace/.ao/worker/artifacts/s1/plan.md",
 			"/workspace/.ao/worker/artifacts/s1/guide.md",
@@ -736,7 +745,7 @@ describe("ChatMarkdown", () => {
 				{kind === "text" ? "plan.md" : <code>plan.md</code>}
 			</ArtifactPathCode>);
 			fireEvent.contextMenu(screen.getByText("plan.md"));
-			await userEvent.click(screen.getByRole("menuitem", { name: "Copy path" }));
+			await user.click(screen.getByRole("menuitem", { name: "Copy path" }));
 			expect(copy).toHaveBeenCalledExactlyOnceWith("/tmp/ao/artifacts/worker-1/plan.md");
 		} finally {
 			copy.mockRestore();
@@ -791,7 +800,7 @@ describe("ChatMarkdown", () => {
 			expect(screen.getByTestId("worker-update")).toHaveTextContent("Finished planning");
 			expect(screen.queryByRole("link", { name: "plan.md" })).not.toBeInTheDocument();
 			fireEvent.contextMenu(screen.getByText("plan.md"));
-			await userEvent.click(screen.getByRole("menuitem", { name: "Copy path" }));
+			await user.click(screen.getByRole("menuitem", { name: "Copy path" }));
 			expect(copy).toHaveBeenCalledExactlyOnceWith("worker-1/plan.md");
 		} finally {
 			copy.mockRestore();
@@ -840,7 +849,6 @@ describe("ChatMarkdown", () => {
 	});
 
 	it("offers 'Open in external browser' on right-click, without opening in the panel", async () => {
-		const user = userEvent.setup();
 		const onLinkOpen = vi.fn();
 		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		renderWithLinkHandler("see [the issue](https://example.com/i/1)", onLinkOpen);
@@ -854,7 +862,6 @@ describe("ChatMarkdown", () => {
 	});
 
 	it("offers 'Copy link' on right-click", async () => {
-		const user = userEvent.setup();
 		const writeText = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
 		renderWithLinkHandler("see [the issue](https://example.com/i/1)", vi.fn());
 
@@ -876,7 +883,6 @@ describe("ChatMarkdown", () => {
 	});
 
 	it("opens non-web links in the system browser", async () => {
-		const user = userEvent.setup();
 		const onLinkOpen = vi.fn();
 		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		renderWithLinkHandler("[Email support](mailto:support@example.com)", onLinkOpen);
@@ -978,7 +984,6 @@ describe("ChatMarkdown images", () => {
 	});
 
 	it("opens a clicked image at full size in a dialog that Escape dismisses", async () => {
-		const user = userEvent.setup();
 		render(<ChatMarkdown text={"![diagram](https://example.com/a.png)"} />);
 
 		await user.click(screen.getByRole("button", { name: "Open image: diagram" }));
@@ -1142,7 +1147,6 @@ describe("ChatMarkdown code highlighting", () => {
 	});
 
 	it("toggles wrapping for long lines without re-tokenizing", async () => {
-		const user = userEvent.setup();
 		render(<ChatMarkdown text={block("sh", "echo one && echo two && echo three")} />);
 		const wrap = screen.getByRole("button", { name: /wrap long lines/i });
 		const wrapper = document.querySelector(".chat-code");

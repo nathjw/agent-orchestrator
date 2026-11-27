@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
@@ -231,20 +232,19 @@ func TestStartupPrefetchCreatesOneGlobalCatalogPerInstalledAgentWithoutAuthentic
 }
 
 func TestStartupPrefetchDoesNotConsumeDiscoveryTimeoutWhileQueued(t *testing.T) {
-	previousTimeout := modelCatalogLoadTimeout
-	modelCatalogLoadTimeout = 35 * time.Millisecond
-	t.Cleanup(func() { modelCatalogLoadTimeout = previousTimeout })
-	discoverer := successfulModelDiscoverer()
-	discoverer.delay = 20 * time.Millisecond
-	svc := newService([]agentregistry.HarnessAgent{
-		harnessAuthAgent("codex", "Codex", ports.AgentAuthStatusAuthorized, nil),
-		harnessAuthAgent("gemini", "Gemini", ports.AgentAuthStatusAuthorized, nil),
-	}, &fakeModelCache{}, discoverer)
+	synctest.Test(t, func(t *testing.T) {
+		discoverer := successfulModelDiscoverer()
+		discoverer.delay = 2 * modelCatalogLoadTimeout / 3
+		svc := newService([]agentregistry.HarnessAgent{
+			harnessAuthAgent("codex", "Codex", ports.AgentAuthStatusAuthorized, nil),
+			harnessAuthAgent("gemini", "Gemini", ports.AgentAuthStatusAuthorized, nil),
+		}, &fakeModelCache{}, discoverer)
 
-	svc.prefetchModelCatalogs(context.Background(), false)
-	if got := discoverer.successfulCalls.Load(); got != 2 {
-		t.Fatalf("successful discoveries = %d, want one global catalog per installed agent", got)
-	}
+		svc.prefetchModelCatalogs(context.Background(), false)
+		if got := discoverer.successfulCalls.Load(); got != 2 {
+			t.Fatalf("successful discoveries = %d, want one global catalog per installed agent", got)
+		}
+	})
 }
 
 func TestModelDiscoveryIsGloballyBoundedAtTwoAndDeduplicatedPerAgent(t *testing.T) {
@@ -551,34 +551,34 @@ func TestModelDiscoveryRetryBackoffStopsAfterBound(t *testing.T) {
 }
 
 func TestObsoleteRetryTimerDoesNotRunAfterManualRefreshSucceeds(t *testing.T) {
-	previousDelay := modelCatalogRetryDelays[0]
-	modelCatalogRetryDelays[0] = 80 * time.Millisecond
-	t.Cleanup(func() { modelCatalogRetryDelays[0] = previousDelay })
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	cache := &fakeModelCache{}
-	discoverer := successfulModelDiscoverer()
-	discoverer.err = errors.New("offline")
-	svc := newService([]agentregistry.HarnessAgent{harnessAgent("codex", "Codex", nil)}, cache, discoverer)
-	svc.ctx = ctx
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		cache := &fakeModelCache{}
+		discoverer := successfulModelDiscoverer()
+		discoverer.err = errors.New("offline")
+		svc := newService([]agentregistry.HarnessAgent{harnessAgent("codex", "Codex", nil)}, cache, discoverer)
+		svc.ctx = ctx
 
-	if _, err := svc.Models(context.Background(), "codex", "project-a", true); err != nil {
-		t.Fatal(err)
-	}
-	discoverer.mu.Lock()
-	discoverer.err = nil
-	discoverer.mu.Unlock()
-	if _, err := svc.Models(context.Background(), "codex", "project-a", true); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(2 * modelCatalogRetryDelays[0])
-	if got := discoverer.discoverCalls.Load(); got != 2 {
-		t.Fatalf("discoveries = %d, want obsolete retry timer to remain a no-op after success", got)
-	}
-	record, ok, err := cache.GetAgentModelCatalog(context.Background(), "codex", "")
-	if err != nil || !ok || record.RefreshState != "idle" || record.RetryCount != 0 {
-		t.Fatalf("fresh catalog state = (%#v, %v, %v), want successful manual refresh preserved", record, ok, err)
-	}
+		if _, err := svc.Models(context.Background(), "codex", "project-a", true); err != nil {
+			t.Fatal(err)
+		}
+		discoverer.mu.Lock()
+		discoverer.err = nil
+		discoverer.mu.Unlock()
+		if _, err := svc.Models(context.Background(), "codex", "project-a", true); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * modelCatalogRetryDelays[0])
+		synctest.Wait()
+		if got := discoverer.discoverCalls.Load(); got != 2 {
+			t.Fatalf("discoveries = %d, want obsolete retry timer to remain a no-op after success", got)
+		}
+		record, ok, err := cache.GetAgentModelCatalog(context.Background(), "codex", "")
+		if err != nil || !ok || record.RefreshState != "idle" || record.RetryCount != 0 {
+			t.Fatalf("fresh catalog state = (%#v, %v, %v), want successful manual refresh preserved", record, ok, err)
+		}
+	})
 }
 
 type cancelAwareModelDiscoverer struct{ started chan struct{} }
@@ -612,30 +612,29 @@ func TestModelDiscoveryStopsOnServiceShutdown(t *testing.T) {
 }
 
 func TestRefreshTimeoutPersistsFailureInsteadOfLeavingRefreshing(t *testing.T) {
-	previousTimeout := modelCatalogLoadTimeout
-	modelCatalogLoadTimeout = 10 * time.Millisecond
-	t.Cleanup(func() { modelCatalogLoadTimeout = previousTimeout })
-	serviceCtx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	now := time.Now().UTC()
-	record := cachedModelRecord(t, "codex", "", now, false)
-	record.BinaryVersion = "v1"
-	record.LastSuccessAt = now
-	cache := &fakeModelCache{records: map[string]ports.CachedAgentModelCatalog{"codex\x00": record}}
-	discoverer := &cancelAwareModelDiscoverer{started: make(chan struct{})}
-	svc := newService([]agentregistry.HarnessAgent{harnessAgent("codex", "Codex", nil)}, cache, discoverer)
-	svc.ctx = serviceCtx
+	synctest.Test(t, func(t *testing.T) {
+		serviceCtx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		now := time.Now().UTC()
+		record := cachedModelRecord(t, "codex", "", now, false)
+		record.BinaryVersion = "v1"
+		record.LastSuccessAt = now
+		cache := &fakeModelCache{records: map[string]ports.CachedAgentModelCatalog{"codex\x00": record}}
+		discoverer := &cancelAwareModelDiscoverer{started: make(chan struct{})}
+		svc := newService([]agentregistry.HarnessAgent{harnessAgent("codex", "Codex", nil)}, cache, discoverer)
+		svc.ctx = serviceCtx
 
-	if _, err := svc.Models(context.Background(), "codex", "project-a", true); err != nil {
-		t.Fatal(err)
-	}
-	stored, ok, err := cache.GetAgentModelCatalog(context.Background(), "codex", "")
-	if err != nil || !ok {
-		t.Fatalf("cached timeout = (%#v, %v, %v)", stored, ok, err)
-	}
-	if stored.RefreshState != "error" || stored.RefreshError == "" {
-		t.Fatalf("refresh state = (%q, %q), want durable error", stored.RefreshState, stored.RefreshError)
-	}
+		if _, err := svc.Models(context.Background(), "codex", "project-a", true); err != nil {
+			t.Fatal(err)
+		}
+		stored, ok, err := cache.GetAgentModelCatalog(context.Background(), "codex", "")
+		if err != nil || !ok {
+			t.Fatalf("cached timeout = (%#v, %v, %v)", stored, ok, err)
+		}
+		if stored.RefreshState != "error" || stored.RefreshError == "" {
+			t.Fatalf("refresh state = (%q, %q), want durable error", stored.RefreshState, stored.RefreshError)
+		}
+	})
 }
 
 func TestStartupPrefetchRecoversPersistedRefreshingCatalog(t *testing.T) {
@@ -1656,22 +1655,20 @@ func TestModelUpdateWaitsForStartupReadiness(t *testing.T) {
 // Readiness that lasts through the whole wait limit must not eat into the
 // discovery's own timeout: discovery still gets its full budget afterwards.
 func TestModelUpdateKeepsFullDiscoveryBudgetAfterReadinessWait(t *testing.T) {
-	previousWait, previousTimeout := modelUpdateReadinessWait, modelCatalogLoadTimeout
-	modelUpdateReadinessWait = 60 * time.Millisecond
-	modelCatalogLoadTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { modelUpdateReadinessWait, modelCatalogLoadTimeout = previousWait, previousTimeout })
-	discoverer := successfulModelDiscoverer()
-	discoverer.delay = 80 * time.Millisecond
-	svc := newService([]agentregistry.HarnessAgent{harnessAgent("codex", "Codex", nil)}, &fakeModelCache{}, discoverer)
-	svc.readinessWarm = make(chan struct{}) // never finishes
+	synctest.Test(t, func(t *testing.T) {
+		discoverer := successfulModelDiscoverer()
+		discoverer.delay = 4 * modelCatalogLoadTimeout / 5
+		svc := newService([]agentregistry.HarnessAgent{harnessAgent("codex", "Codex", nil)}, &fakeModelCache{}, discoverer)
+		svc.readinessWarm = make(chan struct{}) // never finishes
 
-	got, err := svc.revalidateModels(context.Background(), "codex", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Models) != 1 || got.Models[0].ID != "model-one" {
-		t.Fatalf("catalog = %#v, want discovery to finish after the readiness wait", got)
-	}
+		got, err := svc.revalidateModels(context.Background(), "codex", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Models) != 1 || got.Models[0].ID != "model-one" {
+			t.Fatalf("catalog = %#v, want discovery to finish after the readiness wait", got)
+		}
+	})
 }
 
 func TestModelRefreshBypassesStartupReadiness(t *testing.T) {
@@ -1746,41 +1743,40 @@ func TestModelUpdateSkipsAgentReadinessFoundNotInstalled(t *testing.T) {
 }
 
 func TestFirstModelsReadDoesNotWaitForSlowDiscovery(t *testing.T) {
-	previousWait := modelCatalogFirstLoadWait
-	modelCatalogFirstLoadWait = 20 * time.Millisecond
-	t.Cleanup(func() { modelCatalogFirstLoadWait = previousWait })
-	cache := &fakeModelCache{}
-	discoverer := successfulModelDiscoverer()
-	discoverer.delay = 300 * time.Millisecond
-	svc := newService([]agentregistry.HarnessAgent{harnessAgent("opencode", "OpenCode", nil)}, cache, discoverer)
+	synctest.Test(t, func(t *testing.T) {
+		cache := &fakeModelCache{}
+		discoverer := successfulModelDiscoverer()
+		discoverer.delay = 3 * modelCatalogFirstLoadWait
+		svc := newService([]agentregistry.HarnessAgent{harnessAgent("opencode", "OpenCode", nil)}, cache, discoverer)
 
-	start := time.Now()
-	first, err := svc.Models(context.Background(), "opencode", "proj-1", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if elapsed := time.Since(start); elapsed >= discoverer.delay {
-		t.Fatalf("first read took %s, want it not to wait for discovery", elapsed)
-	}
-	if first.RefreshState != "refreshing" || first.Source != "manual" {
-		t.Fatalf("first read = %#v, want the refreshing fallback", first)
-	}
-
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, ok, _ := cache.GetAgentModelCatalog(context.Background(), "opencode", ""); ok {
-			got, err := svc.Models(context.Background(), "opencode", "proj-1", false)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(got.Models) != 1 || got.Models[0].ID != "model-one" {
-				t.Fatalf("read after discovery = %#v, want the discovered catalog", got)
-			}
-			return
+		start := time.Now()
+		first, err := svc.Models(context.Background(), "opencode", "proj-1", false)
+		if err != nil {
+			t.Fatal(err)
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatal("background discovery never persisted the catalog")
+		if elapsed := time.Since(start); elapsed >= discoverer.delay {
+			t.Fatalf("first read took %s, want it not to wait for discovery", elapsed)
+		}
+		if first.RefreshState != "refreshing" || first.Source != "manual" {
+			t.Fatalf("first read = %#v, want the refreshing fallback", first)
+		}
+
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, ok, _ := cache.GetAgentModelCatalog(context.Background(), "opencode", ""); ok {
+				got, err := svc.Models(context.Background(), "opencode", "proj-1", false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(got.Models) != 1 || got.Models[0].ID != "model-one" {
+					t.Fatalf("read after discovery = %#v, want the discovered catalog", got)
+				}
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatal("background discovery never persisted the catalog")
+	})
 }
 
 func TestFirstModelsReadReturnsFastDiscoveryDirectly(t *testing.T) {

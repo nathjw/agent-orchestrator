@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { installFakeAgent, installFakeBridge } from "./support/fake-bridge";
+import { installFakeAgent, installFakeBridge, waitForFakeWorkspaceSnapshot } from "./support/fake-bridge";
 
 // INS/DMN/BRD/SET RENDERER SMOKE (issue #2483, renderer slice).
 //
@@ -145,11 +145,13 @@ test("renderer: board state rehydrates after a renderer relaunch @T0 @DMN", asyn
 		workers: [{ id: "dmn009", title: "Persisted worker", status: "working" }],
 	});
 	await page.goto("/#/projects/fake-proj");
+	await waitForFakeWorkspaceSnapshot(page);
 	const firstCard = page.getByTestId("board-session-card").first();
 	await expect(firstCard).toBeVisible();
 	const before = await firstCard.textContent();
 
 	await page.reload();
+	await waitForFakeWorkspaceSnapshot(page);
 	await expect(page.getByTestId("daemon-status")).toHaveAttribute("data-state", "ready");
 	await expect(page.getByTestId("board-session-card").first()).toBeVisible();
 	expect(await page.getByTestId("board-session-card").first().textContent()).toBe(before);

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { GitHubRepoPicker } from "./GitHubRepoPicker";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+let GitHubRepoPicker: typeof import("./GitHubRepoPicker").GitHubRepoPicker;
 
 type Repo = { fullName: string; description: string; isPrivate: boolean; url: string; avatarUrl: string };
 
@@ -28,14 +29,19 @@ function renderPicker() {
 	return { onChange };
 }
 
-// The picker keeps the user's own repositories in a module-level cache once a
-// load succeeds, so the empty-list case runs first and every later case shares
-// the same own-repository list.
+const originalListGitHubRepos = window.ao!.app.listGitHubRepos;
+afterEach(() => { window.ao!.app.listGitHubRepos = originalListGitHubRepos; });
+
+// Keep the real cache within each case, with a fresh module for each distinct
+// repository fixture rather than requiring the empty result to run first.
 describe("GitHubRepoPicker", () => {
-	beforeEach(() => {
+	beforeEach(async () => {
+		vi.resetModules();
 		listGitHubRepos = vi.fn(async (query: string) => (query === "" ? own : (remote[query] ?? [])));
 		window.ao!.app.listGitHubRepos = listGitHubRepos as never;
+		own = [];
 		remote = {};
+		({ GitHubRepoPicker } = await import("./GitHubRepoPicker"));
 	});
 
 	it("explains how to recover when no repositories load", async () => {

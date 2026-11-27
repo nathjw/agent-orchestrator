@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { CancelledError, type QueryClient } from "@tanstack/react-query";
+import { CancelledError, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Suspense, type ComponentType, type PropsWithChildren } from "react";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppShortcutEvent, KeybindingOverrides } from "../../shared/shortcuts";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
@@ -403,6 +403,9 @@ vi.mock("../components/Sidebar", async () => {
 
 import { Route } from "../routes/_shell";
 import { apiClient } from "../lib/api-client";
+// This fixture renders the real lazy chat. Collect its dependencies with the
+// fixture, so cold transforms do not consume a hook or interaction deadline.
+import "../components/chat/OrchestratorStartingChat";
 const ShellRoute = Route.options.component as ComponentType;
 
 const workspaces = [
@@ -426,12 +429,15 @@ const workspaces = [
 ] as unknown as WorkspaceSummary[];
 
 async function renderShell() {
+	// Descendants such as the session cost meter use real query hooks even
+	// though the shell's imperative query-client calls are mocked above.
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
 	const view = await act(async () => {
 		return render(
 			<Suspense fallback={null}>
 				<ShellRoute />
 			</Suspense>,
-			{ wrapper: TooltipProvider },
+			{ wrapper: ({ children }) => <QueryClientProvider client={queryClient}><TooltipProvider>{children}</TooltipProvider></QueryClientProvider> },
 		);
 	});
 	await waitFor(() => expect(shellMocks.onNewSessionShortcut).toHaveBeenCalledTimes(1), { timeout: 30_000 });
@@ -533,11 +539,6 @@ beforeEach(() => {
 });
 
 describe("shell workspace startup", () => {
-	// The shell lazy-loads the starting chat; warm the module so the first render
-	// that needs it resolves within findBy's default timeout.
-	beforeAll(async () => {
-		await import("../components/chat/OrchestratorStartingChat");
-	});
 	it("reports the first frame that shows the workspace, for launch timing", async () => {
 		shellMocks.reportSessionsShown.mockClear();
 		shellMocks.state.daemonStatus = { state: "ready", port: 4777 };

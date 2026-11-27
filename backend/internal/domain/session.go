@@ -79,11 +79,6 @@ var ErrTaskAgentStopPending = errors.New("stop and archive additional agents bef
 // ErrTaskAgentReadOnly refuses execution in locked or archived task agents.
 var ErrTaskAgentReadOnly = errors.New("task agent is locked or archived; explicitly unlock or restore it first")
 
-// ExecutionBlocked is independent of activity: reading history never clears it.
-func (s SessionRecord) ExecutionBlocked() bool {
-	return s.TaskAgentLocked || s.TaskAgentArchived || s.TaskAgentStopPending || s.WorkQueueHeld
-}
-
 // SessionOutputType is the durable summary of what kind of output a session
 // currently owns.
 type SessionOutputType string
@@ -636,6 +631,11 @@ type SessionProvisionStep struct {
 	Status    SessionProvisionStepStatus `json:"status" enum:"pending,running,done"`
 	StartedAt *time.Time                 `json:"startedAt,omitempty"`
 	EndedAt   *time.Time                 `json:"endedAt,omitempty"`
+}
+
+// ExecutionBlocked is independent of activity: reading history never clears it.
+func (s SessionRecord) ExecutionBlocked() bool {
+	return s.TaskAgentLocked || s.TaskAgentArchived || s.TaskAgentStopPending || s.WorkQueueHeld
 }
 
 // EligibleForChatHibernation is the cheap durable-fact filter. The chat service

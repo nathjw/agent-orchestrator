@@ -82,7 +82,7 @@ func (e *Engine) startReviewPanel(ctx context.Context, worker domain.SessionReco
 	if err := e.setReviewerInterfaceMode(ctx, main.ID, mode, e.clock()); err != nil {
 		return TriggerResult{}, err
 	}
-	mainSpec := reviewLaunchSpec(worker, main.Harness, config, runs[0], reviewQueue(runs), 0, "", e.newID())
+	mainSpec := reviewLaunchSpec(worker, main.Harness, config, runs[0], reviewQueue(runs), "", e.newID())
 	mainSpec.InterfaceMode = mode
 	snapshot, err := json.Marshal(panelSnapshot{Main: mainSpec, ExpectedReports: (len(roster) + 1) * len(runs), Parallel: true})
 	if err != nil {
@@ -109,7 +109,7 @@ func (e *Engine) startReviewPanel(ctx context.Context, worker domain.SessionReco
 			}
 			tasks = append(tasks, report)
 		}
-		spec := reviewLaunchSpec(worker, member.Harness, member.AgentConfig, tasks[0], reviewQueue(tasks), 0, "", row.ReviewerLaunchID)
+		spec := reviewLaunchSpec(worker, member.Harness, member.AgentConfig, tasks[0], reviewQueue(tasks), "", row.ReviewerLaunchID)
 		spec.ReviewerSlot, spec.ReportOnly, spec.InterfaceMode = row.Slot, true, row.InterfaceMode
 		spec.PrimaryDraft = index == 0
 		rows, reports, specs = append(rows, row), append(reports, tasks...), append(specs, spec)

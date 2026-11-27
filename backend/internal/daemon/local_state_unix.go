@@ -7,8 +7,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 	"golang.org/x/sys/unix"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 )
 
 // ASB can create the data root with a group-writable umask. Codex correctly
@@ -29,12 +30,12 @@ func prepareLocalStateDirectory(path string) error {
 	if err != nil {
 		return err
 	}
-	defer unix.Close(fd)
+	defer func() { _ = unix.Close(fd) }()
 	var info unix.Stat_t
 	if err := unix.Fstat(fd, &info); err != nil {
 		return err
 	}
-	if info.Uid != uint32(os.Geteuid()) {
+	if info.Uid != uint32(os.Geteuid()) { //nolint:gosec // G115: Geteuid returns a Unix uid_t; this restores its uint32 representation.
 		return errors.New("local daemon state directory belongs to another user")
 	}
 	return unix.Fchmod(fd, 0o700)

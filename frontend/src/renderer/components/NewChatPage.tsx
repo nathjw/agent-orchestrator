@@ -477,8 +477,8 @@ export function NewChatPage({ projectId, hostId, report, taskAgent }: {
 				centerInWindow
 				welcomeHeading={report ? t("report.heading") : undefined}
 				welcomeFields={taskAgent ? <label className="mb-3 flex flex-col gap-1.5 text-sm">
-					<span className="text-muted-foreground">Agent name</span>
-					<input aria-label="Agent name" maxLength={100} value={agentName} disabled={frozen} onChange={(event) => setAgentName(event.target.value)} placeholder="Second review, implementation round 2…" className="rounded-lg border border-border bg-background px-3 py-2 outline-none focus:border-ring" />
+					<span className="text-muted-foreground">{t("newChat.agentName")}</span>
+					<input aria-label={t("newChat.agentName")} maxLength={100} value={agentName} disabled={frozen} onChange={(event) => setAgentName(event.target.value)} placeholder={t("newChat.agentNamePlaceholder")} className="rounded-lg border border-border bg-background px-3 py-2 outline-none focus:border-ring" />
 				</label> : undefined}
 				localEchos={echo ? [echo] : undefined}
 				openingStartedAt={echo?.createdAt}
@@ -496,9 +496,9 @@ export function NewChatPage({ projectId, hostId, report, taskAgent }: {
 				skills={skills}
 				composerTray={
 					<>
-						{taskAgent ? <Button type="button" size="sm" variant="quiet" disabled={frozen} onClick={taskAgent.onCancel}>Cancel</Button> : <NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />}
+						{taskAgent ? <Button type="button" size="sm" variant="quiet" disabled={frozen} onClick={taskAgent.onCancel}>{t("confirm.cancel")}</Button> : <NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />}
 						{task.interfaceControl ? <SessionInterfacePicker {...task.interfaceControl} disabled={frozen || task.interfaceControl.disabled} /> : null}
-						{taskAgent ? <Button type="button" size="sm" variant="quiet" disabled={frozen || task.isSubmitting || !task.canSubmit || !agentName.trim()} onClick={() => { void send("").catch(() => setFallbackFailed(true)); }}>Start empty</Button> : hostId ? null : <MobileConnected />}
+						{taskAgent ? <Button type="button" size="sm" variant="quiet" disabled={frozen || task.isSubmitting || !task.canSubmit || !agentName.trim()} onClick={() => { void send("").catch(() => setFallbackFailed(true)); }}>{t("newChat.startEmpty")}</Button> : hostId ? null : <MobileConnected />}
 					</>
 				}
 				onSend={send}

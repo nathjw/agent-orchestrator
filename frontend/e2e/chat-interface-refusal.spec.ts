@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { agentReadiness } from "../src/renderer/test/agent-readiness-fixtures";
-import { installFakeAgent } from "./support/fake-bridge";
+import { installFakeAgent, openFakeChat } from "./support/fake-bridge";
 
 const projectId = "chat-interface-refusal";
 const sessionId = "chat-switch-worker";
@@ -91,7 +91,7 @@ test("untouched Chat reports interface refusal and can dismiss and retry @T0", a
 		await route.fulfill({ json: { status: "ok" } });
 	});
 
-	await page.goto(`/#/projects/${projectId}/sessions/${sessionId}`);
+	await openFakeChat(page, sessionId, projectId);
 	await expect(page.getByRole("region", { name: "Chat" })).toBeVisible();
 	const switchToTerminal = async () => {
 		// The session tab's menu takes the agent icon's slot on hover, like every

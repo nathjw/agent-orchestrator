@@ -8,6 +8,9 @@ const port = Number(process.env.AO_E2E_PORT ?? 5173);
 
 export default defineConfig({
 	testDir: "e2e",
+	// Specs deliberately throttle the renderer 4-6x while streaming. Running
+	// another page beside them makes timing assertions measure CPU contention.
+	workers: process.env.CI ? 1 : undefined,
 	retries: process.env.CI ? 1 : 0,
 	reporter: process.env.CI ? [["list"], ["github"]] : "list",
 	use: {

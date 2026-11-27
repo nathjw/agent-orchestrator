@@ -23,6 +23,7 @@ func TestWorkspaceIntegrationCreateRestoreDestroy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	ctx := context.Background()
 	cfg := ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: "feature/one"}
 
@@ -84,6 +85,7 @@ func TestWorkspaceIntegrationRestoreUsesLastCheckedOutBranch(t *testing.T) {
 			if err != nil {
 				t.Fatalf("new: %v", err)
 			}
+			t.Cleanup(ws.waitForDiscards)
 			ctx := context.Background()
 			cfg := ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: sessionBranch}
 			info, err := ws.Create(ctx, cfg)
@@ -146,6 +148,7 @@ func TestWorkspaceIntegrationExplicitNewBranchRejectsChildCollision(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	_, err = ws.CreateWorkspaceProject(context.Background(), ports.WorkspaceProjectConfig{
 		ProjectID: "proj", SessionID: "task", Kind: domain.KindWorker, Branch: "fix/login",
 		FreshBranch: true, RequireNewBranch: true, RootRepoPath: rootRepo, BaseBranch: "main",
@@ -200,6 +203,7 @@ func TestWorkspaceIntegrationCancelledPreparedAddPreservesUnregisteredPartialDir
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	branch := "ao/partial"
 	path := filepath.Join(ws.managedRoot, "proj", "partial")
 	actualRun := ws.run
@@ -264,6 +268,7 @@ func TestWorkspaceIntegrationWorkspaceProjectUsesResolvedNonOriginSeed(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	info, err := ws.CreateWorkspaceProject(context.Background(), ports.WorkspaceProjectConfig{
 		ProjectID: "proj", SessionID: "seeded", Kind: domain.KindWorker, Branch: branch,
 		RootRepoPath: rootRepo, BaseBranch: "main",
@@ -287,6 +292,7 @@ func TestWorkspaceIntegrationRecoveredPreparedBranchWithoutDurableSHAIsPreserved
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	cfg := ports.WorkspaceProjectConfig{
 		ProjectID: "proj", SessionID: "prepared", Kind: domain.KindWorker,
 		Branch: "ao/prepared", FreshBranch: true, RootRepoPath: rootRepo, BaseBranch: "main",
@@ -344,6 +350,7 @@ func TestWorkspaceIntegrationCancelledPreparedChildAddRollsBackEveryRepo(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	branch := "ao/prepared-cancelled-child"
 	actualRun := ws.run
 	ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
@@ -388,6 +395,7 @@ func TestWorkspaceIntegrationCancelledPreparedChildPreservesDirtyPartial(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	branch := "ao/prepared-dirty-child"
 	actualRun := ws.run
 	ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
@@ -529,6 +537,7 @@ func TestWorkspaceIntegrationEnablesPerWorktreeConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 
 	info, err := ws.Create(context.Background(), ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: "feature/config"})
 	if err != nil {
@@ -557,6 +566,7 @@ func TestWorkspaceIntegrationDestroyRefusesLockedWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	ctx := context.Background()
 	info, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: "feature/lock"})
 	if err != nil {
@@ -595,6 +605,7 @@ func TestWorkspaceIntegrationDestroyDirtyWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	ctx := context.Background()
 	info, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: "feature/dirty"})
 	if err != nil {
@@ -648,6 +659,7 @@ func TestWorkspaceIntegrationDestroyDeletesOnlyThatSessionsFileSnapshots(t *test
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	ctx := context.Background()
 	ended, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: "feature/ended"})
 	if err != nil {
@@ -739,6 +751,7 @@ func TestWorkspaceIntegrationRestoreRecreatesSiblingsIndependently(t *testing.T)
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	ctx := context.Background()
 
 	infoA, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess-a", Branch: "child-a"})
@@ -1134,6 +1147,7 @@ func TestWorkspaceIntegrationRemotelessRootUsesImportedDefaultBranch(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	cfg := ports.WorkspaceProjectConfig{
 		ProjectID: "proj", SessionID: "orch", Kind: "orchestrator", Branch: "ao/proj-orch",
 		RootRepoPath: rootRepo,
@@ -1176,6 +1190,7 @@ func TestWorkspaceIntegrationWorkspaceProjectInfersPerRepoDefaultBranches(t *tes
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	info, err := ws.CreateWorkspaceProject(context.Background(), ports.WorkspaceProjectConfig{
 		ProjectID:    "proj",
 		SessionID:    "sess",
@@ -1295,6 +1310,7 @@ func TestWorkspaceIntegrationDestroyWorkspaceProjectPreservesDirtyChild(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	info, err := ws.CreateWorkspaceProject(context.Background(), ports.WorkspaceProjectConfig{
 		ProjectID: "proj", SessionID: "sess", Kind: "worker", Branch: "ao/dirty-child",
 		RootRepoPath: rootRepo,
@@ -1345,6 +1361,7 @@ func TestWorkspaceIntegrationWorkspaceProjectCopiesAssetsAndCleansSessionCopy(t 
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	info, err := ws.CreateWorkspaceProject(context.Background(), ports.WorkspaceProjectConfig{
 		ProjectID: "proj", SessionID: "sess", Kind: "worker", Branch: "ao/assets",
 		RootRepoPath: rootRepo,
@@ -1410,6 +1427,7 @@ func TestWorkspaceIntegrationWorkspaceProjectRepairsRemotelessRootDefault(t *tes
 			if err != nil {
 				t.Fatal(err)
 			}
+			t.Cleanup(ws.waitForDiscards)
 			info, err := ws.CreateWorkspaceProject(context.Background(), ports.WorkspaceProjectConfig{
 				ProjectID: "proj", SessionID: domain.SessionID("sess-" + string(kind)), Kind: kind, Branch: "ao/local-root-" + string(kind),
 				RootRepoPath: rootRepo,
@@ -1448,6 +1466,7 @@ func TestWorkspaceIntegrationWorkspaceProjectAssetCopyFailureRollsBackRoot(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	_, err = ws.CreateWorkspaceProject(context.Background(), ports.WorkspaceProjectConfig{
 		ProjectID: "proj", SessionID: "sess", Kind: "worker", Branch: "ao/assets-fail",
 		RootRepoPath: rootRepo,
@@ -1584,6 +1603,7 @@ func TestWorkspaceIntegrationRefreshesInferredChildBaseBeforeMaterialization(t *
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	childTarget, err := ws.ResolveDefaultBranch(context.Background(), childRepo, "")
 	if err != nil {
 		t.Fatalf("resolve inferred child default: %v", err)
@@ -1808,6 +1828,7 @@ func TestWorkspaceIntegrationOnlyStartRefMovesTheSeed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	ctx := context.Background()
 	single := func(session, branch, startRef string) string {
 		info, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: domain.SessionID(session), Branch: branch, FreshBranch: true, BaseRef: sideSHA, StartRef: startRef})
@@ -1867,6 +1888,7 @@ func testDestroyLiftsStaleAddLock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	ctx := context.Background()
 	info, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess-stale", Branch: "child-stale"})
 	if err != nil {
@@ -1891,6 +1913,7 @@ func TestWorkspaceIntegrationDestroyStaleAddLockStillPreservesDirtyWork(t *testi
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	ctx := context.Background()
 	info, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess-dirty", Branch: "child-dirty"})
 	if err != nil {

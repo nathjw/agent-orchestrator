@@ -29,6 +29,24 @@ const steps = () => screen.getAllByTestId("script-step");
 /** A step row's disclosure button (its body also holds a copy button). */
 const toggleOf = (row: HTMLElement) => row.querySelector<HTMLButtonElement>("button[aria-expanded]");
 
+// React's generated IDs depend on which test rendered first. Keep their
+// one-to-one relationships in snapshots without recording the global counter.
+function panelSnapshot(container: HTMLElement) {
+	const panel = container.querySelector("[data-testid=script-run-panel]")!.cloneNode(true) as HTMLElement;
+	const ids = new Map<string, string>();
+	for (const node of [panel, ...panel.querySelectorAll("[id], [aria-controls]")]) {
+		for (const attribute of ["id", "aria-controls"]) {
+			const value = node.getAttribute(attribute);
+			if (!value) continue;
+			node.setAttribute(attribute, value.replace(/_r_[a-z0-9]+_/g, (id) => {
+				if (!ids.has(id)) ids.set(id, `script-id-${ids.size + 1}`);
+				return ids.get(id)!;
+			}));
+		}
+	}
+	return panel;
+}
+
 beforeEach(() => {
 	sequence = 0;
 	forgetControlPlaneClock();
@@ -60,7 +78,7 @@ describe("ScriptRunPanel", () => {
 		expect(toggleOf(third)).toBeNull();
 		act(() => { vi.advanceTimersByTime(3000); });
 		expect(within(second).getByText("0:11")).toBeInTheDocument();
-		expect(container.querySelector("[data-testid=script-run-panel]")).toMatchSnapshot();
+		expect(panelSnapshot(container)).toMatchSnapshot();
 	});
 
 	it("follows new output only while the reader is at the bottom", () => {
@@ -95,7 +113,7 @@ describe("ScriptRunPanel", () => {
 		expect(header).toHaveAttribute("aria-expanded", "true");
 		expect(steps()).toHaveLength(2);
 		for (const row of steps()) expect(toggleOf(row)).toHaveAttribute("aria-expanded", "false");
-		expect(container.querySelector("[data-testid=script-run-panel]")).toMatchSnapshot();
+		expect(panelSnapshot(container)).toMatchSnapshot();
 	});
 
 	it("opens a failed step with its hint, who ran it and where, and dims the skipped steps", () => {
@@ -121,7 +139,7 @@ describe("ScriptRunPanel", () => {
 		expect(within(failed).getByRole("button", { name: "Copy output" })).toBeInTheDocument();
 		expect(skipped).toHaveAttribute("data-status", "skipped");
 		expect(toggleOf(skipped)).toBeNull();
-		expect(container.querySelector("[data-testid=script-run-panel]")).toMatchSnapshot();
+		expect(panelSnapshot(container)).toMatchSnapshot();
 	});
 
 	it("respects a manual toggle as the run advances", () => {

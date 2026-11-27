@@ -2434,3 +2434,253 @@ in an independent checkout. Complete preserved upstream private-profile tests
 continue to expect excluded capabilities; focused private tests pass. Native
 macOS/Windows and hosted CI remain unavailable; Actions is still disabled. None
 of those wider checks is represented as passing.
+
+## Test isolation and repeatability (2026-11-27)
+
+Shuffling the complete thin suite with seed `4101` exposed a startup-test leak:
+a sandbox-refusal case retained its mocked Chromium flag and failed module
+import, making the later sandboxed-startup case fail. Each startup case now
+resets its module cache, mocks and IPC registrations before importing main.
+All sandbox, permission and network-denial assertions are retained.
+
+After merging the newer navigation changes from main, the same shuffled seed
+exposed retained Artifact Library GET calls from the transcript case. Its
+pagination assertion then inspected the preceding test's project-filtered call.
+Reset the GET mock before each case, retaining cursor and earlier-page checks.
+
+Run the full thin suite with different file and test orders:
+
+```bash
+for seed in 4101 4102 4103; do
+  npm --prefix frontend run thin:test -- --maxWorkers=2 --sequence.shuffle --sequence.seed="$seed" || exit
+done
+```
+
+On the initial base, each seed passed all 43 files and 373 tests. After
+integrating main `fcb8c3213f`, each seed passes 45 files and 406 tests (1,218
+completed executions). An earlier seed-4103 attempt was interrupted and is not
+counted as a pass. Both typechecks, the thin renderer, Linux packaging and
+capability audit pass on integrated head `c1e4214224a9` (649 archive entries;
+88,133-byte main process bundle).
+
+Backend tests launched inside AO must discard the enclosing session's private
+CLI connection credentials as well as its data directory and session identity.
+The shared `testenv.ClearSession` helper covers the protected transport keys;
+the real-daemon E2E harness now calls it before running tests. Provider fixture
+markers remain available to child test binaries.
+The CLI's shared `setConfigEnv` fixture also clears those protected keys within
+the test scope. Its account-list regression starts with a valid synthetic
+parent connection and requires the response from its own HTTP fixture. With
+the fixture guard disabled it fails at the synthetic lookup; with the guard
+restored it passes three race-enabled repetitions. No live host is contacted.
+
+Race-enabled backend shuffling with seed `41` also exposed discarded-worktree
+cleanup escaping its originating test: the clean-stash fixture's background
+removal read the retry hook while the following cancellation fixture replaced
+it. Workspace fixtures that can discard or roll back worktrees now register
+`t.Cleanup(ws.waitForDiscards)`, including shared task/orphan helpers, so their
+background work finishes before another test replaces the hooks.
+
+The full backend run also exposed catalog fixtures changing shared retry/load
+timings while an earlier service still had background work. Five timing tests
+now use Go's `testing/synctest` with the production timing values, retaining the
+retry, readiness-budget, timeout and cache-first assertions. The complete agent
+service suite passes three race-enabled repetitions with seed `41`.
+
+Keychain fixtures now provide a temporary `HOME`, so a negative fake-keychain
+answer cannot accidentally resolve the invoking user's real credentials file.
+All credential tests pass three race-enabled repetitions with seed `41`.
+Supply real zsh and fish executables for the Cue tests, as CI does; missing zsh
+is a dependency failure and is not suppressed by changing the assertions.
+
+Match CI's `umask 0022` for backend fixture permissions. On this host, use owned
+disk-backed compiler/test scratch outside any Git worktree rather than the shared memory-backed `/tmp`;
+quota exhaustion can otherwise produce unrelated Git, SQLite and linker failures.
+Use a real short path such as `/var/tmp/ao41`: symlinks also invalidate fixtures
+that compare Git's canonical repository paths. Live coordination
+environment variables must remain intact in the invoking agent shell; cleanup
+belongs inside the test processes.
+
+Hosted workflows remain manually disabled. Native Windows/macOS execution and
+remote CI are unavailable and are not represented as passing.
+
+The first complete frontend run on `c1e4214224a9` used Node 24.22.3,
+`CI=true`, `TZ=UTC`, umask 0022, pinned agent-browser 0.38.1 and the locked
+better-sqlite3 native binding:
+
+```bash
+npm --prefix frontend test -- --maxWorkers=2
+```
+
+It completed 852 files: 850 passed and two failed; 15,351 cases passed, two
+failed and seven were skipped (747.60s). These failures are required repairs:
+the optimistic-chat shell fixture lacked a real query provider, and the
+localization gate found 29 hardcoded JSX literals across nine renderer files.
+The other five cases reported from an earlier full run pass in this completed
+run; they are not excluded from the selection.
+
+The shell fixture now supplies a QueryClientProvider while retaining its
+imperative-client mocks and composer-identity assertions. The history limit
+fixture crosses both caps with fewer repeated large serializations and now
+asserts a strict entry reduction below 5,000. Global settings preloads its real
+lazy Updates section during fixture setup, keeping module transformation out
+of interaction deadlines. Localization uses existing activity labels and 32
+new keys in all nine catalogs; the gate and interpolation checks remain intact.
+Visible English copy and the private artifact's capability boundary are preserved;
+the working spinner reuses the existing translated activity label.
+Focused checks pass; final repeated full-frontend validation remains pending.
+
+Focused shuffling then exposed ChatWorkspace cases sharing retained draft and
+attachment state, plus a platform mock left on Linux before a macOS Find test.
+Give each case fresh fixture session identities (stable across remounts inside
+that case), reset the platform mock and restore spies after each case. All 294
+ChatWorkspace tests pass with each of seeds 4101, 4102 and 4103, at one worker
+(882 passing executions). The four initial ordering failures pass alone;
+failed/intermediate runs are retained separately, not counted as passes.
+
+Cold shell-fixture loading was separately reproduced on integrated head
+`726907758fe5` with one worker and a new empty Vite cache. The unchanged
+10-second beforeAll import of OrchestratorStartingChat timed out: 68 cases
+passed and 32 startup cases did not run (18.25s total). The module performs no
+startup I/O; it declares components and loads the real chat dependency graph.
+Move that existing preload into fixture collection, as with the lazy settings
+section. Keep the normal hook, interaction and 20-second test budgets unchanged.
+A separate empty-cache run with seed 4103 passes all 100 cases in 10.90s; reusing
+that cache with seed 4102 passes all 100 in 9.04s. No partial/hook-failed case is
+counted as a pass, and no mock replaces the starting-chat component.
+
+Further complete-suite shuffling on integrated main8d found fixture ordering
+failures in menu focus, API reporting, ScriptRunPanel snapshots, conversation
+error text, workspace warnings and ChatImage. Menu fixtures now remove directly
+appended DOM nodes. All API-reporting cases advance the same controlled clock,
+preventing a future-dated dedupe window from leaking into remote-fetch cases.
+Script snapshots canonicalize only generated React IDs with a one-to-one map,
+retaining every attribute and relationship; live disclosure-target assertions
+remain. Conversation error fixtures use a stable message across renders. Restore
+Zustand's original toast action after spies copied into replacement state.
+Workspace warning assertions move to a fresh test module and additionally prove
+repeat reads do not emit duplicates, matching their lifetime contract. All
+original assertions remain covered, with no source behavior change. Two focused
+batches (152 and68 cases) pass each of seeds4101/4102/4103 at one worker. The
+complete run that exposed these issues is still running and is not a pass.
+
+The completed integrated full-suite diagnostic on96ce0936c6, seed4101,
+maxWorkers2, took1173.75s:857files (846pass/11fail),15,414cases
+(15,393pass/14fail/7skip), plus2unhandled asynchronous errors. The thin
+subset passed50files/454cases; it is not the full suite total. Every failed
+fixture now has focused3-seed repairs. Repository picker caches are isolated
+per case; abort-aware SCM streams remove an undefined-promise error and assert
+unmount closes the signal. A controlled real-HoverCard diagnostic demonstrates
+that hover+focus creates2open timers but unmount cancels only1 (single-event
+controls clean up). Markdown routing clicks omit unrelated hover simulation;
+explicit hover-preview coverage uses a controlled clock and unmount. Product
+hover behavior is unchanged. Fixed repository/SCM/Markdown files pass4/5/136
+cases respectively, with seeds4101/4102/4103 and no unhandled errors. Complete
+repetitions including these final repairs remain required before publication.
+
+The first repaired complete selection on49baffd6cd passes858files and15,408
+cases (7intentional skips,0failures,0unhandled errors), seed4101,maxWorkers2,
+1125.82s. Its thin subset is50files/454cases, allpassing. The different-seed4102
+repetition completed with four fixture failures. Fresh telemetry module
+lifetimes, restored folder-picker spies and driving JSDOM's actual rendering
+focus-fixup phase repair those cases without changing assertion deadlines.
+The four complete affected files pass130cases for each4101/4102/4103.
+
+Native smoke independently reproduced the old topbar Notifications click
+timeout (30s). Locate the actual sidebar control and retain explicit status
+labels and all original navigation/acknowledgement/clearing assertions. Use the
+shared lead's localized Working label and retain the separate thin task-agent
+Agent working label. A later intermittent startup failure exposed an incomplete
+GET project fixture: its missing required repo field lets inspector polling
+return undefined into the project cache shared with new chat. Make GET match
+PUT and the wire schema. The focused Notifications flow and complete standard
+native flow now pass in sandboxed Linux Electron45.4.1 with0rendererJavaScript
+errors. Expected CSP/409/503fixture responses are distinct from JavaScript errors.
+All intermediate failures and one interrupted missing-recorder attempt are
+retained in the registered report, not counted as passes.
+
+Complete backend count3/race/shuffle41 plus mapped integration proof on backend
+tree67d1d06ac42cb70519a7717623bb482a1eebc805 covers239passing core packages,
+18no-test package skips,52,905test/subtestpasses/429skips,allrequiredheavygroups
+and tagged CLI E2E (5,340passes/12skips). Build,vet,gofmt,ao_local build and
+75private-profile test executions,public-boundary,and3fresh-install Docker
+repetitions pass. Real Electron origin boundaries pass9/9 with XDG_SESSION_TYPE
+x11 only in native test children under owned Xvfb. At that stage full lint
+reported16findings; the later authorized mechanical cleanup is a separate
+commit81283e4210. Full pinned golangci2.14 then reports0issues; both ordinary
+and ao_local build/vet pass. Affected ordinary packages pass10,560test/subtest
+executions with count3/race/shuffle41, and the supported private boundary
+selection passes75executions. The extra whole ao_local diagnostic has3,822pass
+and18fail events (six upstream excluded-feature assumptions repeated three
+times). It is unsupported by DAEMON-SECURITY.md's validation contract, retained
+as a diagnostic and never called a pass; no upstream assertion is removed.
+
+Both complete frontend repetitions on81283e4210 pass858files/15,408cases,
+7intentional skips,0failures and0unhandled asynchronous errors each, with seeds
+4101/4102 and maxWorkers2 (872.50s/879.64s). Their thin subset is454cases each,
+already included in the totals. Both typechecks, browser postcondition checks,
+thin build/package/audit and the complete sandboxed native smoke pass. The
+selected renderer job remains separately red at this point:188clean passes
+and one windowed-chat live-row position failure, including its retry.
+
+Controlled real-layout checks establish a5.484375px live-row jump when Motion's
+popLayout microtask corrects an absolute position after AO measured it. Removing
+AO's translation alone still jumps; measuring after the correction, before
+paint, produces0px drift. Commit30a012b4c7 applies only that synchronization,
+retaining spacing, fade/slide durations and the strict<1px assertion. All four
+original browser cases pass three repetitions; the two affected React files
+pass299cases for each4101/4102/4103. Matching sandboxed native recordings show
+5.484375px before and0px after, with active fade frames, no renderer JavaScript
+errors and no agents launched. Recordings and geometry are registered in this
+session's native-evidence.md and chat-row-settle-geometry.json artifacts.
+
+The renderer CI image now matches the existing Playwright1.65.1 lockfile, with
+Node24.22.3 and UID1001. Its first isolated full diagnostic has171clean passes,
+13failures and5retry flakes. A controlled cold-cache trace shows lazy chat
+initialization finishing after a view assertion's five-second budget; the
+mocked conversation request then succeeds. Chat fixtures now await that real
+response before asserting rendering and interaction, with unchanged assertion
+and test deadlines. Context HTTP fallback blocks unspecified API reads and
+writes, while explicit page mocks retain precedence. This also prevents fake
+daemon requests from reaching services on the host. The final changed-tree
+renderer/full-suite repetitions and selected CI results are recorded separately
+in the registered report; earlier diagnostic or deferred runs are not passes.
+
+Hosted workflows remain manually disabled by the owner. Local Linux checks and
+native smoke do not imply hosted, Windows, macOS or live-provider execution.
+
+The matching-container CI phase on c50f9a91a4 is a further nonpassing diagnostic:
+shard 1 passes 101 cases without retries; shard 2 has 87 clean passes, two board
+startup failures and three retry flakes (board reload, another transparency
+variant and streaming session switching). Its second repetition and final
+unit/build checks were not started. Preserve these results separately.
+
+On the same unchanged source, all four transparency cases pass cold with one
+worker in 34.4s, and all four session-switch cases pass with one worker and
+tracing in 1.8m. The original 4x/6x CPU throttles, 5s hold bound and 120s stress
+budget remain. CI now uses one renderer worker so separate pages do not multiply
+that deliberate stress. Board fixtures await the actual workspace snapshot;
+stream teardown awaits its last CDC delivery and checks delivery errors.
+The root-only API fallback has schema-checked settings/notification defaults,
+actionable missing-fixture errors and a real module-import bypass regression.
+The earlier broad wildcard could match nested source API paths; it is not
+claimed as the proven cause of the board failures. Five complete affected files
+then pass 32 cold and 32 warm cases in reversed file order, with no retries.
+Required committed-tree broad repetitions remain recorded in the report.
+
+Candidate 5d86d283b3 passes both complete matching-container renderer
+repetitions (197 cases each, no failures, skips or retry flakes). Its full unit
+seed4101 passes 15,408 cases with seven existing skips and no unhandled errors.
+Seed4102 finishes with 15,407 passes, one snapshot queue fixture failure and the
+same seven skips, with no unhandled errors; this is not a passing repetition.
+The subsequent thin/build/package/audit/native and selected CI jobs were not
+started by that stopped pipeline.
+
+Controlled reversed disk-cache completions reproduce the snapshot fixture's
+invalid ordering precondition. Controlled settled misses and explicit teardown
+repair the test without changing production queue behavior. All 20 cases pass
+seeds4101/4102/4103 and another4102 run after restoring a temporary FIFO
+negative control (80 passing executions). That FIFO control fails the unchanged
+newest-first assertion as expected; its 19 filtered cases are not full-suite
+skips. Final committed-head unit repetitions and remaining jobs are recorded
+separately, retaining the earlier failure and exact source provenance.
