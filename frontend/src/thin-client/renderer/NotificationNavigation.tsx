@@ -30,17 +30,15 @@ export function ThinNotifications({ compact = false, onOpenSession, onOpenQueue 
 			className={cn(NAV_ROW_CLASS, SIDEBAR_ROW_CLASS,
 				"relative flex w-full items-center text-left focus-visible:outline-2 focus-visible:outline-ring",
 				compact ? "size-8 justify-center p-0" : "px-2.5",
-				attention && "font-semibold text-warning hover:text-warning active:text-warning")}
+				attention && "font-semibold text-foreground")}
 		>
-			<Icon aria-hidden="true" className={cn("shrink-0", attention && "motion-safe:animate-pulse")} />
-			{!compact && <span className="min-w-0 flex-1">
-				<span className="block truncate">Notifications</span>
-				{attention && <span className="block truncate text-[10px] leading-3">{loadFailed ? "Inbox unavailable" : "Needs attention"}</span>}
-			</span>}
+			<Icon aria-hidden="true" className={cn("shrink-0", attention &&
+				"text-amber-700 drop-shadow-[0_0_5px_color-mix(in_oklab,currentColor_45%,transparent)] motion-safe:animate-pulse dark:text-amber-300")} />
+			{!compact && <span className="min-w-0 flex-1 truncate">Notifications</span>}
 			{unreadCount > 0 && <span aria-hidden="true" className={cn(
-				"rounded-full px-1.5 text-[10px] font-semibold tabular-nums",
-				attention ? "text-warning" : "bg-interactive-active text-muted-foreground",
-				compact && "absolute -right-1 -top-1 min-w-4 px-1 text-center text-[9px]",
+				"min-w-4 shrink-0 text-right text-[11px] leading-none tabular-nums",
+				attention ? "font-semibold text-amber-800 dark:text-amber-300" : "font-medium text-muted-foreground",
+				compact && "absolute -right-0.5 -top-0.5 text-center text-[9px]",
 			)}>{unreadCount > 99 ? "99+" : unreadCount}</span>}
 		</button>;
 	}} />;

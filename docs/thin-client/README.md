@@ -231,12 +231,13 @@ ordinary page headers no longer repeat its bell. Fullscreen panes keep an in-pan
 bell and inbox because they cover the sidebar. General and project sessions
 retain their own creation controls.
 
-Routine unread updates show a count badge. Unread input requests, merge decisions,
-review change requests and work-item startup failures additionally highlight the
-row with **Needs attention**
-and gently pulse its icon. The thin unread snapshot follows each host’s unread
+Routine unread updates show a plain count. Unread input requests, merge decisions,
+review change requests and work-item startup failures emphasize the single-line
+label and give the bell and count warm amber colours, with a soft glow and gentle
+pulse around the icon. The thin unread snapshot follows each host’s unread
 pages, so older decisions retain the cue. Resolved or acknowledged notices become
-quiet; inbox load failures highlight **Inbox unavailable** until recovery. Failed
+quiet; inbox load failures use a glowing alert icon until recovery, with details
+in the tooltip and accessible label. Failed
 snapshots retry even while SSE is connected; healthy streams stop that polling.
 Reduced-motion preferences disable the pulse. Opening the drawer acknowledges visible notices
 on their owning hosts; session and queue links respect pending settings saves and

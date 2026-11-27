@@ -954,7 +954,7 @@ try {
 			if(notificationsReviewBaseline) await expect(trigger()).not.toHaveAttribute("data-notification-attention");
 			else {
 				await expect(trigger()).toHaveAttribute("data-notification-attention","true");
-				await expect(trigger().getByText("Needs attention",{exact:true})).toBeVisible();
+				await expect(trigger().getByText("Needs attention",{exact:true})).toHaveCount(0);
 				await expect.poll(()=>trigger().locator("svg").evaluate(el=>getComputedStyle(el).animationName)).not.toBe("none");
 				assert.ok(notificationPageRequests.some(req=>req.status==="unread"&&req.cursor==="100"));
 			}
