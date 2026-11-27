@@ -665,6 +665,7 @@ try {
 		await expect(page.getByRole("menu")).toHaveCount(0);
 	};
 	const openSettings = async (section = "Appearance") => {
+		await expect(page.locator('[role="menu"]')).toHaveCount(0);
 		if (!await page.getByRole("dialog", { name: /^(Appearance|Remote hosts)$/ }).count())
 			await page.getByRole("button", { name: "Settings", exact: true }).click();
 		await page.getByRole("dialog").getByRole("button", { name: section, exact: true }).click();
@@ -672,7 +673,7 @@ try {
 	};
 	const closeSettings = async () => {
 		await page.getByRole("dialog").getByRole("button", { name: "Close settings", exact: true }).click();
-		await expect(page.getByRole("dialog", { name: /^(Appearance|Remote hosts)$/ })).toHaveCount(0);
+		await expect(page.locator('[role="dialog"]')).toHaveCount(0);
 	};
 	const checkEmptyHostSetupNavigation = async () => {
 		if (await page.getByRole("dialog", { name: "Remote hosts", exact: true }).count()) await closeSettings();
