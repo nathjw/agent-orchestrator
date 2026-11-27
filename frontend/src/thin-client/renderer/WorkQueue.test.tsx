@@ -6,12 +6,15 @@ import type { components } from "../../api/schema";
 import { WorkQueue, orderedQueueItems, workQueuePhase } from "./WorkQueue";
 import { useWorkQueueDraftStore } from "./work-queue-drafts";
 import { BackNavigationContext, type BackNavigation } from "../../renderer/lib/back-navigation";
+import { ThinBackNavigation } from "./BackNavigation";
+import { createHashHistory } from "@tanstack/react-router";
+import * as attachmentHooks from "../../renderer/hooks/useFileAttachments";
 
-const mocks=vi.hoisted(()=>({get:vi.fn(),post:vi.fn(),put:vi.fn(),delete:vi.fn(),connected:true}));
+const mocks=vi.hoisted(()=>({get:vi.fn(),post:vi.fn(),put:vi.fn(),delete:vi.fn(),connected:true,history:undefined as unknown as ReturnType<typeof createHashHistory>}));
 vi.mock("../../renderer/hooks/useHostConnection",()=>({useHostConnection:()=>({baseUrl:mocks.connected?"http://fixture.localhost":undefined})}));
 vi.mock("../../renderer/hooks/useAgentReadinessQuery",()=>({useAgentReadinessQuery:()=>({data:{agents:[]}})}));
 vi.mock("../../renderer/lib/host-clients",()=>({clientForSessionHost:()=>{if(!mocks.connected)throw new Error("Host is not connected");return {GET:mocks.get,POST:mocks.post,PUT:mocks.put,DELETE:mocks.delete};}}));
-vi.mock("@tanstack/react-router",()=>({Link:({children,params}:{children:React.ReactNode;params:{sessionId:string}})=><a href={`#task/${params.sessionId}`}>{children}</a>}));
+vi.mock("@tanstack/react-router",async(original)=>({...await original<typeof import("@tanstack/react-router")>(),useRouter:()=>({history:mocks.history}),Link:({children,params}:{children:React.ReactNode;params:{sessionId:string}})=><a href={`#task/${params.sessionId}`}>{children}</a>}));
 vi.mock("../../renderer/components/CreateProjectAgentSheet",()=>({RequiredAgentField:({label,value}:{label:string;value:string})=><span aria-label={label}>{value}</span>}));
 vi.mock("../../renderer/components/settings/ProjectAgentRoleControls",()=>({AgentModelField:()=>null}));
 vi.mock("../../renderer/components/settings/ProjectRolePermissions",()=>({ProjectRolePermissions:()=>null}));
@@ -20,13 +23,15 @@ type Summary=components["schemas"]["WorkQueueItemSummary"];
 const settings={lead:{agent:"opencode-v2",agentConfig:{model:"local/deepseek",effort:"max",permissions:"bypass-permissions"}},reviewer:{harness:"claude-code",agentConfig:{model:"sonnet"}},autoReview:true,autoMerge:true,mode:"chat" as const,taskAgents:[]};
 const make=(id:string,extra:Partial<Summary>={}):Summary=>({id,projectId:"p",laneId:"a",position:1024,promptPreview:`Implement ${id}`,lead:settings.lead,taskAgentCount:0,autoReview:true,mode:"chat",state:"pending",phase:"pending",cancelRequested:false,revision:1,createdAt:"2026-11-26T00:00:00Z",updatedAt:"2026-11-26T00:00:00Z",...extra});
 let data:components["schemas"]["WorkQueueResponse"];
+const originalClearDraft=useWorkQueueDraftStore.getState().clearDraft;
 beforeEach(()=>{
- useWorkQueueDraftStore.setState({drafts:{}});
+ window.history.replaceState(null,"","#/queue");mocks.history=createHashHistory();
+ useWorkQueueDraftStore.setState({drafts:{},clearDraft:originalClearDraft});
  vi.clearAllMocks();mocks.connected=true;data={attachmentsSupported:true,autoMergeSupported:true,queue:{projectId:"p",running:false,generation:0,revision:3,completionRule:"ready",createdAt:"",updatedAt:""},defaults:settings,hasMore:false,lanes:[{id:"a",projectId:"p",name:"Main",position:1024,createdAt:""},{id:"b",projectId:"p",name:"Parallel",position:2048,createdAt:""}],items:[make("first"),make("done",{state:"completed",phase:"completed",outcome:"completed",leadSessionId:"lead-done"})]};
  mocks.get.mockImplementation(async()=>({data}));for(const fn of [mocks.post,mocks.put,mocks.delete])fn.mockResolvedValue({data:{ok:true}});
 });
-afterEach(cleanup);
-async function setup(hostId="host",projectId="p",navigation:BackNavigation|null=null){const cache=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});render(<QueryClientProvider client={cache}><BackNavigationContext.Provider value={navigation}><WorkQueue hostId={hostId} projectId={projectId}/></BackNavigationContext.Provider></QueryClientProvider>);await screen.findByRole("heading",{name:/Work queue/});return userEvent.setup();}
+afterEach(()=>{cleanup();mocks.history.destroy();vi.restoreAllMocks();useWorkQueueDraftStore.setState({clearDraft:originalClearDraft});});
+async function setup(hostId="host",projectId="p",navigation:BackNavigation|"history"|null=null){const cache=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});const queue=<WorkQueue hostId={hostId} projectId={projectId}/>;render(<QueryClientProvider client={cache}>{navigation==="history"?<ThinBackNavigation>{queue}</ThinBackNavigation>:<BackNavigationContext.Provider value={navigation}>{queue}</BackNavigationContext.Provider>}</QueryClientProvider>);await screen.findByRole("heading",{name:/Work queue/});return userEvent.setup();}
 it("orders active work before pending work and explains stop/cancel phases",()=>{
  const active=make("active",{state:"in_progress",phase:"running",position:4000});expect(orderedQueueItems([make("later",{position:2000}),active,make("first")],"a").map(i=>i.id)).toEqual(["active","first","later"]);
  expect(workQueuePhase(active,false)).toBe("Stopping");expect(workQueuePhase({...active,phase:"paused"},false)).toBe("Paused");expect(workQueuePhase({...active,cancelRequested:true},true)).toBe("Cancelling");
@@ -457,4 +462,34 @@ it.each(["lane","confirmation"])("dismisses a queue %s through Back",async(kind)
  expect(screen.getByRole(kind==="lane"?"dialog":"alertdialog")).toBeVisible();
  back();expect(screen.queryByRole("dialog")).toBeNull();expect(screen.queryByRole("alertdialog")).toBeNull();
  expect(mocks.post).not.toHaveBeenCalled();expect(mocks.delete).not.toHaveBeenCalled();
+});
+
+it("preserves a focused macOS draft and its attachments for Option+Left, then closes on Cmd+[",async()=>{
+ vi.spyOn(navigator,"platform","get").mockReturnValue("MacIntel");
+ vi.spyOn(navigator,"userAgent","get").mockReturnValue("Macintosh");
+ const clear=vi.spyOn(useWorkQueueDraftStore.getState(),"clearDraft");
+ const purge=vi.spyOn(attachmentHooks,"purgeFileAttachments");
+ const user=await setup("host","p","history");
+ await user.click(screen.getByRole("button",{name:"Work item"}));
+ const prompt=screen.getByRole("textbox",{name:"Work item prompt"}) as HTMLTextAreaElement;
+ await user.type(prompt,"Keep the unfinished draft");
+ await user.upload(screen.getByLabelText("Work item attachments"),new File(["spec"],"spec.txt",{type:"text/plain"}));
+ await screen.findByRole("button",{name:"Remove spec.txt"});
+ clear.mockClear();purge.mockClear();
+ const saved=useWorkQueueDraftStore.getState().drafts[JSON.stringify(["host","p"])];
+ prompt.focus();prompt.setSelectionRange(18,18);
+ for(const modifiers of [{altKey:true},{altKey:true,metaKey:true}]){
+  const key=new KeyboardEvent("keydown",{key:"ArrowLeft",...modifiers,bubbles:true,cancelable:true});
+  fireEvent(prompt,key);
+  expect(key.defaultPrevented).toBe(false);
+  expect(prompt).toHaveFocus();expect(prompt).toHaveValue("Keep the unfinished draft");
+  expect(screen.getByRole("button",{name:"Remove spec.txt"})).toBeVisible();
+  expect(useWorkQueueDraftStore.getState().drafts[JSON.stringify(["host","p"])]).toEqual(saved);
+  expect(clear).not.toHaveBeenCalled();expect(purge).not.toHaveBeenCalled();
+ }
+ fireEvent.keyDown(prompt,{key:"[",code:"BracketLeft",metaKey:true});
+ expect(screen.queryByRole("dialog")).toBeNull();
+ expect(clear).toHaveBeenCalledTimes(1);expect(purge).toHaveBeenCalledTimes(1);
+ expect(useWorkQueueDraftStore.getState().drafts[JSON.stringify(["host","p"])]).toBeUndefined();
+ expect(mocks.history.location.href).toBe("/queue");
 });

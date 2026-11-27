@@ -21,7 +21,7 @@ beforeEach(() => {
 	router.history.push("/current");
 	router.history.flush();
 });
-afterEach(() => { cleanup(); router.history.destroy(); vi.unstubAllEnvs(); });
+afterEach(() => { cleanup(); router.history.destroy(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 function mount(children: ReactNode) {
 	return render(<ThinBackNavigation>{children}</ThinBackNavigation>);
@@ -153,4 +153,37 @@ it("does not intercept Back after an open view unmounts", async () => {
 	view.rerender(<ThinBackNavigation><p>Another page</p></ThinBackNavigation>);
 	await back();
 	await waitFor(() => expect(router.history.location.href).toBe("/previous"));
+});
+
+it.each([
+	["MacIntel", { key: "ArrowLeft", altKey: true }, false],
+	["MacIntel", { key: "[", code: "BracketLeft", metaKey: true }, true],
+	["MacIntel", { key: "[", metaKey: true, altKey: true }, false],
+	["MacIntel", { key: "[", metaKey: true, ctrlKey: true }, false],
+	["MacIntel", { key: "{", code: "BracketLeft", metaKey: true, shiftKey: true }, false],
+	["MacIntel", { key: "ArrowLeft", metaKey: true, altKey: true }, false],
+	["Linux", { key: "ArrowLeft", altKey: true }, true],
+	["Win32", { key: "ArrowLeft", altKey: true }, true],
+	["Linux", { key: "[", metaKey: true }, false],
+	["Linux", { key: "ArrowLeft", altKey: true, metaKey: true }, false],
+	["Linux", { key: "ArrowLeft", altKey: true, ctrlKey: true }, false],
+	["Linux", { key: "ArrowLeft", altKey: true, shiftKey: true }, false],
+	["MacIntel", { key: "BrowserBack" }, true],
+	["Linux", { key: "BrowserBack", altKey: true }, false],
+] as const)("matches exact Back modifiers on %s: %j", (platform, keys, dismisses) => {
+	vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+	vi.spyOn(navigator, "userAgent", "get").mockReturnValue(platform);
+	mount(<Editor><textarea aria-label="Draft" defaultValue="Keep this draft" /></Editor>);
+	const input = screen.getByRole("textbox", { name: "Draft" });
+	input.focus();
+	const event = new KeyboardEvent("keydown", { ...keys, bubbles: true, cancelable: true });
+	fireEvent(input, event);
+	expect(event.defaultPrevented).toBe(dismisses);
+	if (dismisses) expect(screen.queryByRole("dialog")).toBeNull();
+	else {
+		expect(input).toHaveFocus();
+		expect(input).toHaveValue("Keep this draft");
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	}
+	expect(router.history.location.href).toBe("/current");
 });

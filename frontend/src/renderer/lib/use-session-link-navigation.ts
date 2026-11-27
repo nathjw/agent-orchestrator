@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { useRouter, type RouterHistory } from "@tanstack/react-router";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { useCloudProjectsQuery, useCloudSessionsQuery, remoteWorkspaceQueryKey, toCloudWorkspace, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { useCloudOrg } from "../hooks/useCloudOrg";
@@ -9,10 +10,10 @@ import { LOCAL_HOST } from "./hosts";
 import { useNavigateToSession } from "./navigate-to-session";
 import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "./session-links";
 
-function openAgentArtifactLibrary(hostId: string, projectId: string | undefined, sessionId: string, path: string) {
+function openAgentArtifactLibrary(history: RouterHistory, hostId: string, projectId: string | undefined, sessionId: string, path: string) {
 	const project = projectId && projectId !== STANDALONE_WORKSPACE_ID ? `/project/${encodeURIComponent(projectId)}` : "";
 	const search = new URLSearchParams({ owner: sessionId, path });
-	window.location.hash = `/host/${encodeURIComponent(hostId)}${project}/artifacts?${search}`;
+	history.push(`/host/${encodeURIComponent(hostId)}${project}/artifacts?${search}`);
 }
 
 export type SessionLinkSource = {
@@ -67,6 +68,7 @@ export function useSessionLinkSource(sourceHostId?: string, sourceKind?: "cloud"
 }
 
 export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cloud"): (url: string) => boolean {
+	const router = useRouter();
 	const remoteHostId = sourceHostId && sourceHostId !== LOCAL_HOST ? sourceHostId : undefined;
 	const source = useSessionLinkSource(sourceHostId, sourceKind);
 	const navigateToSession = useNavigateToSession();
@@ -107,7 +109,7 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 						if (artifact && session.taskParentId && import.meta.env.VITE_AO_THIN_CLIENT === "1") {
 							// The lead inspector owns its own artifacts; open the verified
 							// child's library directly, including retained archived output.
-							openAgentArtifactLibrary(remoteHostId, session.projectId, session.id, artifact.path);
+							openAgentArtifactLibrary(router.history, remoteHostId, session.projectId, session.id, artifact.path);
 						} else {
 							if (artifact) requestWorkspaceFileOpen(session.id, artifact.path, remoteHostId, "artifact");
 							navigateToSession(target.projectId, session.id, remoteHostId);
@@ -137,12 +139,12 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 			return false;
 		}
 		if (artifact && resolved.taskParentId && remoteHostId && import.meta.env.VITE_AO_THIN_CLIENT === "1") {
-			openAgentArtifactLibrary(remoteHostId, resolved.projectId, resolved.sessionId, artifact.path);
+			openAgentArtifactLibrary(router.history, remoteHostId, resolved.projectId, resolved.sessionId, artifact.path);
 			return true;
 		}
 		if (artifact) requestWorkspaceFileOpen(resolved.sessionId, artifact.path, remoteHostId, "artifact");
 		if (remoteHostId) navigateToSession(resolved.projectId, resolved.sessionId, remoteHostId);
 		else navigateToSession(resolved.projectId, resolved.sessionId);
 		return true;
-	}, [navigateToSession, remoteHostId, requestWorkspaceFileOpen, showGlobalToast, source, sourceKind]);
+	}, [navigateToSession, remoteHostId, requestWorkspaceFileOpen, showGlobalToast, source, sourceKind, router]);
 }

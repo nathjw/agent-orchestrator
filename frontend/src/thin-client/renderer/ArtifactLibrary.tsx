@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useRouter } from "@tanstack/react-router";
 import type { components } from "../../api/schema";
 import { useHostConnection } from "../../renderer/hooks/useHostConnection";
 import { toWorkspaceSession } from "../../renderer/hooks/useWorkspaceQuery";
@@ -71,6 +72,7 @@ export function ArtifactLibrary({
 	path?: string;
 }) {
 	const connection = useHostConnection(hostId);
+	const router = useRouter();
 	const [selection, setSelection] = useState<{ sessionId: string; path?: string; key: number } | null>(null);
 	useBackNavigation(selection !== null, () => setSelection(null), -1);
 	useEffect(() => {
@@ -149,6 +151,11 @@ export function ArtifactLibrary({
 	const transcript = (session: Session) => (
 		<a
 			href={artifactTranscriptHref(hostId, session)}
+			onClick={(event) => {
+				if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+				event.preventDefault();
+				router.history.push(artifactTranscriptHref(hostId, session).slice(1));
+			}}
 			aria-label={`View transcript for ${artifactOwnerName(session)}`}
 			className="inline-flex shrink-0 items-center gap-1.5 rounded px-2 py-1 text-caption text-muted-foreground hover:bg-raised hover:text-foreground"
 		>
