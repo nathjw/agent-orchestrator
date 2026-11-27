@@ -46,6 +46,13 @@ and provider-switch markers. Old history pages cannot resurrect a cleared goal.
 The daemon's snapshot readers, HTTP DTO, OpenAPI and generated frontend schema
 must travel together. Existing daemons omit the field and show no panel.
 
+Recovered Codex goal reads are observations with their own replay identities,
+including explicit null clears. Retrying one returned replay batch retains its
+IDs, while a later read records a new observation even if its payload repeats.
+Native edits inherit an empty stored provider scope from their nearest scope
+boundary; goal ancestry uses that effective ownership and keeps visible reset
+and switch markers even when their scopes differ.
+
 Preserve the additive thin `GoalPanel`, shared snapshot mapping/metadata types,
 Codex normalization/history read, ACP metadata/tool normalization and DSH native
 history handling on upstream merges. A matching private daemon is needed for

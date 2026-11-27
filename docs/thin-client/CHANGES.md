@@ -2446,3 +2446,16 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   pass across 41 files, both typechecks pass, and Linux package/audit plus exact
   base-`60458a1655` sandboxed Electron comparisons pass. Captures cover every
   displayed status, usage/round fields, reload and clear without JavaScript errors.
+- Review correction `eb6fdaeaf0` assigns recovered Codex goal observations replay
+  IDs before service history validation, including null clears. Identical later
+  observations remain ordered rather than deduplicating a repeated clear away.
+  The real adapter/service/store regression resumes present/null conversations
+  14 times and checks durable state after repeated reads and clears.
+- The same correction resolves native edits' inherited empty provider scopes,
+  fences goals at the current provider binding, and retains visible reset/switch
+  boundaries regardless of scope. Storage regressions first reproduce both a
+  missing parent goal and stale goal resurrection after provider-away/back plus
+  another native edit, including both boundary event types. SQL bindings are
+  regenerated from source. Focused race regressions and the thin/native display
+  checks pass; complete affected suites and exact-head review are recorded in
+  the implementation session's registered report. Hosted Actions remains disabled.
