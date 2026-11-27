@@ -268,7 +268,7 @@ export function ThinShell() {
  activeArtifacts={artifactRoute && !panel && !settings ? route.projectId ?? STANDALONE_WORKSPACE_ID : undefined}
 					panel={visiblePanel}
 					settingsOpen={globalSettingsOpen}
-					onSettings={() => afterDefaultsSaved(() => useUiStore.getState().openGlobalSettings("general"))}
+					onSettings={() => afterDefaultsSaved(() => useUiStore.getState().openGlobalSettings("general", { preserveProject: true }))}
 					error={error}
 					onHome={() =>
 						afterDefaultsSaved(() => {
