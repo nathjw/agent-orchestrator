@@ -4,6 +4,31 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Project orchestrator context controls (2026-11-27)
+
+- `4dedbc8ac0` adds **Remind orchestrator** and confirmed **Reset orchestrator…**
+  to live remote project orchestrator menus. Reminders use the daemon's current
+  spawn/restore instruction builder and normal message queue; reset reuses clean
+  orchestrator replacement, project launch defaults and host-scoped navigation.
+  Old history stays archived. `/compact` and Remind remain separate operations.
+- Chat hides and refuses `/new` and `/clear`, including manually typed commands,
+  arguments, case variants and structured text. Drafts remain editable; native
+  Terminal commands are unaffected. Preserve the shared menu/composer seams and
+  daemon Chat guards when merging upstream. See [context controls](ORCHESTRATOR-CONTEXT.md).
+- All 227 thin tests, 291 shared composer/menu tests, both TypeScript checks,
+  focused private-daemon regressions, 9 bundle-script tests and Go vet pass.
+  Changed-code lint reports zero issues; full lint retains unrelated baseline
+  findings. The Linux package and capability audit pass. Isolated sandboxed
+  Electron captures cover the before/after menu, reminder delivery, cancelled
+  reset, blocked `/clear` retaining its draft, and fresh-session navigation.
+- Broader backend runs encountered inherited live agent-CLI environment,
+  host disk-quota failures and existing private-profile test expectations; two
+  private-profile failures reproduce on the untouched base. They are not marked
+  passed. Platform packaging and complete daemon-bundle checks run in private CI.
+  Native screenshots are registered with this implementation session rather
+  than committed. Reminders require the updated daemon; no deployment, new
+  listener, authentication, desktop execution or IPC capability is introduced.
+
 ## New work item navigation drafts (2026-11-27)
 
 - `58f65bb18d` retains a New work item draft in a thin-only renderer store keyed
