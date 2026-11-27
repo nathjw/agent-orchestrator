@@ -16,6 +16,13 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   behavior and translated label. `8d5a355d5b` gives launch-only Terminal synthesis
   a new process generation; `88b60991e3` retains the primary notification policy
   on launch failure and prevents duplicate fallback reviewer tabs.
+- `eccd0f2daf` fixes cold recovery of an unsubmitted primary draft. Cold Chat
+  startup abandons unsubmitted review batches atomically with their orphaned
+  turns under the old controller generation, so the report barrier fails for a
+  rerun instead of waiting behind an idle replacement controller. A surviving
+  provider host keeps its draft; ordinary cleanup retains explicit cancellation.
+  Regressions cover completed supporting reports, live reattachment, generation
+  and batch isolation, preserved submitted reports and cancellation semantics.
 - The task strip exposes every supporting identity, including same-harness
   reviewers, preserves selection through refreshed state and supports multiple
   review chats in split panes. Reviewer Chat forwards worker files/artifacts and

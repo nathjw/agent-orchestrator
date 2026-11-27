@@ -114,3 +114,15 @@ Validation and native screenshot evidence are recorded in the implementing
 change ledger entry. This changes neither thin desktop capabilities nor listener,
 authentication, sandbox or deployment boundaries. Installing a compatible daemon
 and rebuilding the desktop are separate rollout actions.
+
+## Cold reviewer recovery
+
+A cold Chat restore fails abandoned turns and their unsubmitted review batches
+in the same generation-fenced transaction before the replacement controller
+claims ownership. A lost primary draft therefore fails the panel for a rerun,
+even when every supporting report has arrived and the restored controller is
+idle and alive. Completed reports and unrelated reviewers/batches are retained.
+
+Reattachment to a surviving provider host keeps its recoverable in-flight draft.
+Ordinary stop/archive cleanup retains the caller's explicit cancellation path;
+it does not apply the cold-restore batch failure transition.
