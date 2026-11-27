@@ -1,5 +1,6 @@
 import { OrchestratorResetDialog } from "./OrchestratorContext";
 import { CollapsedSidebar } from "./CollapsedSidebar";
+import { ThinNotifications } from "./NotificationNavigation";
 import { Archive } from "./Archive";
 import { ArchiveModalHost } from "../../renderer/components/ArchiveModalHost";
 import { useChatWidth } from "./chat-width";
@@ -184,6 +185,13 @@ export function ThinShell() {
 			setSelectedHost(target);
 			void navigate(sessionNavigateTarget(projectId, sessionId, target));
 		});
+	const openQueue = (projectId: string, target: string) =>
+		afterDefaultsSaved(() => {
+			setPanel(null);
+			closeSettings();
+			setSelectedHost(target);
+			thinRouter.history.push(`/host/${encodeURIComponent(target)}/project/${encodeURIComponent(projectId)}/queue`);
+		});
 	const createProject = async (input: CreateProjectInput, hostId: string) => {
 		const host = hosts.find((item) => item.hostId === hostId);
 		const defaults = readProjectDefaults(hostId);
@@ -269,8 +277,9 @@ export function ThinShell() {
 				style={{ "--ao-sidebar-collapsed-width": "56px" } as CSSProperties}
 			>
 				<div hidden={!sidebarOpen} className={sidebarOpen ? "contents" : undefined}><TitlebarNav /></div>
-				<CollapsedSidebar expanded={sidebarOpen} />
+				<CollapsedSidebar expanded={sidebarOpen} notifications={!sidebarOpen ? <ThinNotifications compact onOpenSession={openSession} onOpenQueue={openQueue} /> : null} />
 				<ThinSidebar
+					notifications={sidebarOpen ? <ThinNotifications onOpenSession={openSession} onOpenQueue={openQueue} /> : null}
 					hosts={hosts}
 					workspaces={workspaces}
 					failedHostIds={failedHostIds}
@@ -309,7 +318,7 @@ export function ThinShell() {
 					onProject={openProject}
 					onSession={openSession}
  activeQueue={!panel && queueRoute ? route.projectId : undefined}
- onQueue={(projectId,target)=>afterDefaultsSaved(()=>{setPanel(null);closeSettings();setSelectedHost(target);thinRouter.history.push(`/host/${encodeURIComponent(target)}/project/${encodeURIComponent(projectId)}/queue`);})}
+ onQueue={openQueue}
  onArtifacts={(projectId,target)=>afterDefaultsSaved(()=>{setPanel(null);closeSettings();setSelectedHost(target);thinRouter.history.push(projectId===STANDALONE_WORKSPACE_ID?`/host/${encodeURIComponent(target)}/artifacts`:`/host/${encodeURIComponent(target)}/project/${encodeURIComponent(projectId)}/artifacts`);})}
 					onNewSession={newSession}
 					onProjectSettings={(projectId, target) => useUiStore.getState().openProjectSettings(projectId, target)}

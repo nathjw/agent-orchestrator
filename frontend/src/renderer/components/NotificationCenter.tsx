@@ -65,6 +65,14 @@ type SessionMeta = { projectId: string; projectName: string; sessionName: string
 
 type NotificationCenterProps = {
 	style?: React.CSSProperties;
+	onOpenSession?: (projectId: string, sessionId: string, hostId: HostId) => void;
+	onOpenQueue?: (projectId: string, hostId: HostId) => void;
+	/** Thin navigation reuses the inbox with its own sidebar presentation. */
+	renderSidebarTrigger?: (state: {
+		unreadCount: number;
+		unreadNotifications: NotificationDTO[];
+		loadFailed: boolean;
+	}) => React.ReactElement;
 };
 
 const REMOTE_NOTIFICATION_PREFIX = "remote-notification:";
@@ -72,14 +80,18 @@ const CLOUD_NOTIFICATION_PREFIX = "cloud-notification:";
 const EMPTY_CLOUD_NOTIFICATIONS: CloudCpNotification[] = [];
 const notificationKey = (hostId: HostId, id: string) => refKey({ host: hostId, id });
 
-function useNotificationTargetNavigation() {
+function useNotificationTargetNavigation(
+	onOpenSession?: NotificationCenterProps["onOpenSession"],
+	onOpenQueue?: NotificationCenterProps["onOpenQueue"],
+) {
 	const navigate = useNavigate();
 	const navigateToSession = useNavigateToSession();
 	const openSession = useCallback(
 		(notification: NotificationDTO, hostId: HostId = LOCAL_HOST) => {
 			if (notification.target.kind === "work_queue") {
 				if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && hostId !== LOCAL_HOST && notification.projectId) {
-					void navigate({ href: `/host/${encodeURIComponent(hostId)}/project/${encodeURIComponent(notification.projectId)}/queue` });
+					if (onOpenQueue) onOpenQueue(notification.projectId, hostId);
+					else void navigate({ href: `/host/${encodeURIComponent(hostId)}/project/${encodeURIComponent(notification.projectId)}/queue` });
 				}
 				return;
 			}
@@ -87,9 +99,9 @@ function useNotificationTargetNavigation() {
 			if (!sessionId) return;
 			recordManualWorkerOpen(sessionId);
 			void captureRendererEvent("ao.notifications.opened", { target: "session" });
-			navigateToSession(notification.projectId, sessionId, hostId);
+			(onOpenSession ?? navigateToSession)(notification.projectId, sessionId, hostId);
 		},
-		[navigate, navigateToSession],
+		[navigate, navigateToSession, onOpenSession, onOpenQueue],
 	);
 
 	const openPrimary = useCallback(
@@ -349,7 +361,7 @@ export function NotificationRuntime() {
 	return null;
 }
 
-export function NotificationCenter({ style }: NotificationCenterProps) {
+export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession, onOpenQueue }: NotificationCenterProps) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const [actionError, setActionError] = useState<string | null>(null);
@@ -426,7 +438,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 	].sort((a, b) => b.notification.createdAt.localeCompare(a.notification.createdAt)), [notifications, remoteItems]);
 	const unreadCount = getCachedUnreadCount(unreadQuery.data) + remoteUnread.totalUnreadCount + (cloudAll.data?.unreadCount ?? 0);
 	const confirmedClearSnapshot = isNotificationsCacheFromClear(queryClient);
-	const { openSession } = useNotificationTargetNavigation();
+	const { openSession } = useNotificationTargetNavigation(onOpenSession, onOpenQueue);
 	const navigateToSession = useNavigateToSession();
 	const markAllMutate = markAllRead.mutateAsync;
 
@@ -757,9 +769,13 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 		<Popover onOpenChange={setPanelOpen} open={open}>
 			{/* Keep the drawer anchored to layout bounds while the bell scales on press. */}
 			<PopoverAnchor asChild>
-				<span className="inline-flex shrink-0" ref={anchorRef}>
+				<span className={cn("inline-flex shrink-0", renderSidebarTrigger && "w-full")} ref={anchorRef}>
 					<PopoverTrigger asChild>
-						<Button type="button" size="icon-sm"
+						{renderSidebarTrigger ? renderSidebarTrigger({
+							unreadCount,
+							unreadNotifications: remoteUnread.hosts.flatMap((host) => host.unreadHistory ?? host.data?.notifications ?? []),
+							loadFailed: remoteUnread.hosts.some((host) => host.isError),
+						}) : <Button type="button" size="icon-sm"
 							aria-label={unreadCount > 0 ? t("notify.unreadCount", { count: unreadCount }) : t("notify.bell")}
 							className="relative"
 							style={style}
@@ -775,12 +791,14 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 									{unreadCount > 99 ? "99+" : unreadCount}
 								</span>
 							) : null}
-						</Button>
+						</Button>}
 					</PopoverTrigger>
 				</span>
 			</PopoverAnchor>
 			<PopoverContent
-				align="end"
+				portalContainer={document.fullscreenElement?.contains(anchorRef.current) ? document.fullscreenElement : undefined}
+				side={renderSidebarTrigger ? "right" : "bottom"}
+				align={renderSidebarTrigger ? "start" : "end"}
 				aria-label={t("notify.title")}
 				className="flex max-h-[calc(100dvh-5rem)] w-notification-width max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg p-0 [&_button]:transition-none [&_a]:transition-none"
 				sideOffset={6}

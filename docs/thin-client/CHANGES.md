@@ -2771,6 +2771,86 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   results and remaining platform/CI gaps are recorded in the task report.
   This change requires the matching daemon; it deploys or restarts no live host.
 
+## Sidebar notifications (2026-11-27)
+
+- `6eec3b1946` replaces the thin sidebar's first New session shortcut with
+  **Notifications**, available throughout the shell and in its collapsed rail.
+  Ordinary thin page headers no longer duplicate the bell. Fullscreen panes
+  retain an in-pane trigger because their subtree covers the sidebar. Host/project
+  session creation controls remain available.
+- Routine unread updates get a count badge. Unread, unresolved input requests,
+  merge decisions and review change requests highlight **Needs attention** and
+  pulse the icon only when motion is allowed. Acknowledgement or resolution
+  quiets those notices; host inbox query failures show **Inbox unavailable**
+  until recovery. The existing remote unread pages supply these facts.
+- Preserve the shared inbox's additive sidebar-trigger and session-navigation
+  callbacks, thin-only header guards, host-qualified unread facts and shell's
+  pending-settings-save navigation boundary when merging upstream. Notification
+  links from host panels close the panel before revealing their session.
+  No daemon/API, listener, authentication, execution or preload changes.
+- All 345 thin tests, 73 shared notification/topbar tests, both TypeScript checks,
+  Linux thin packaging/capability audit and sandboxed Electron before/after
+  scenarios pass. Native checks cover routine/urgent/resolved/error states,
+  acknowledgement, focus return, reduced motion, collapsed navigation, queue,
+  Archive, Chat links and clearing without a provider turn or JavaScript errors.
+  Evidence and broad-suite results/gaps are registered in this task's artifacts.
+- A repository-wide frontend run was interrupted by external SIGTERM. Its
+  unrelated startup-test and missing native test-dependency failures are checked
+  separately, with smaller complete shards used for the remaining validation.
+  Hosted Actions remains owner-disabled. Docker, daemon bundles and native
+  macOS/Windows verification are not claimed for this presentation-only change.
+- Integration `b3a5839a4d` preserves private main `dd15ba0dca`, its image gallery,
+  CLI sandbox fix and both independent native fixture flows. All 355 combined
+  thin tests, 73 shared notification/topbar tests and both typechecks pass;
+  Linux packaging/audit and sandboxed native comparisons are refreshed against
+  that PR base. Normal fixture access, a native SQLite dependency and a short
+  disk-backed temp alias resolve the broad-suite environment failures. Existing
+  startup, date-format and localization failures reproduce on the unchanged base.
+- Rebase `3ab3a5cf9d` onto private main `ee179b9e24` preserves work-queue
+  categories and all three feature ledgers. The recorder retains notification
+  and image-gallery modes; notification code matches original `9ad9f02a7d`.
+  All 362 thin tests, 73 shared notification/topbar tests and both typechecks
+  pass. Linux packaging/audit, matching sandboxed notification before/after
+  flows and the category lifecycle fixture pass without JavaScript exceptions
+  or starting agents. Prior broad-suite/platform gaps remain documented.
+- Review follow-up `ef533a9041` retains an in-pane fullscreen notification
+  trigger and portals its inbox into the visible fullscreen subtree. Ordinary
+  thin page headers remain quiet. The menu targets only the visible owner.
+- Thin unread snapshots follow all host-scoped cursors in a separate cache,
+  retaining the ordinary rendered page for acknowledgement/history behavior.
+  Older unread decisions drive attention; cursor cycles and later-page failures
+  produce a load error. Reads are cancellable and IDs stay isolated by host.
+  This adds existing-API reads for inboxes larger than one page, no new authority.
+- All 362 thin tests, 498 affected shared checks, both typechecks, Linux package
+  audit and matching native review reproductions/original navigation flows pass.
+  Captures cover all three urgent types on page two, resolved/routine history
+  and an interactive fullscreen inbox. Prior broad/platform gaps remain recorded.
+- Follow-up rebase `5a63a7c89f` preserves private main `eb658da5cc` and its
+  Chat web-link handoff. Notification review fixes are byte-identical to the
+  published `2f82598acb`; smoke blocks/recording retain all independent modes.
+  All 370 thin tests, 498 affected shared checks, both typechecks, Linux
+  packaging/audit, native notification/fullscreen flows and the intercepted
+  web-link handoff fixture pass. No real browser or agent turn is started.
+
+- Rebase onto private main `714704ad3d` preserves work-item startup notifications,
+  category/gallery behavior and Chat external links. Shared fixture insertion and
+  recording remain independent of the notification-only scenarios.
+- Review fix `b1a160fd25` retries failed unread snapshots despite connected SSE,
+  then stops polling after success. Its regression keeps the all/history query
+  healthy with 100 recent read rows while older unread page two fails, and
+  verifies count/attention recovery without acknowledgements or stream events.
+- The new `work_queue_start_failed` type also raises the sidebar attention cue.
+  Sessionless queue links use the shell's pending-save/host-panel navigation
+  boundary, retaining their owning host/project even when Archive is open.
+
+- Final checks: all 371 thin tests, 501 affected shared checks, both typechecks,
+  Linux package/audit and sandboxed native recovery, pagination/fullscreen,
+  original navigation, startup-failure and Chat-link flows pass. The recovery
+  comparison proves count/attention restoration without acknowledgements. Cold
+  native session waits allow 45 seconds (`9a7a805243`); earlier 15-second waits
+  timed out while loading. No JavaScript exceptions or real agent turns occur.
+  Prior broad-suite/platform gaps remain recorded; hosted workflows stay disabled.
+
 ## Maximised Chat image gallery (2026-11-27)
 
 - Implementation `934ce34de4` adds a thin-only, full-window image dialog with
