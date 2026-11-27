@@ -3363,3 +3363,13 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   lockfile (`v1.65.1-noble`, Chromium headless shell1255). Application
   dependencies and disabled hosted workflows are unchanged. The actual local
   CI container uses UID1001, its own dependency installation and Node24.22.3.
+
+- Pin a settling chat turn's fading live row after Motion's popLayout microtask
+  finalizes its absolute position, still before paint. The earlier measurement
+  was invalidated by a later correction, producing5.484375px drift in a real
+  windowed chat. Deferred-measurement and fractional-scale controls each yield
+  zero drift; removing AO's translation alone does not. The original strict
+  <1px browser assertions, spacing, fade and slide durations remain unchanged.
+  All four original settle cases pass three repetitions; both affected React
+  files pass299cases for each4101/4102/4103. Native before/after evidence and
+  final changed-tree coverage are recorded separately in the validation report.

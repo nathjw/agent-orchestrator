@@ -5260,16 +5260,22 @@ export function Timeline({
 		rows.forEach((row, at) => {
 			// The row the hold keeps in place is measured on every re-place, so it must not move.
 			if (row === held || !row.isConnected || row.parentElement !== turn) return;
+			if (row.hasAttribute("data-turn-live-row")) {
+				// Motion finalizes popLayout's position in its microtask phase. Measure
+				// after that correction, still before paint, so a windowed turn's
+				// fractional geometry cannot move the fading row after we pin it.
+				queueMicrotask(() => {
+					if (!row.isConnected || row.parentElement !== turn) return;
+					const delta = settle.tops[at]! - row.getBoundingClientRect().top;
+					if (Math.abs(delta) < 1) return;
+					const transform = `translateY(${delta}px)`;
+					row.animate([{ transform }, { transform }], { duration: SETTLE_SLIDE_MS, fill: "forwards" });
+				});
+				return;
+			}
 			const delta = settle.tops[at]! - row.getBoundingClientRect().top;
 			if (Math.abs(delta) < 1) return;
 			const from = `translateY(${delta}px)`;
-			// The live row is already out of the flow, fading where it was; if the view
-			// moved under it, it stays put on screen (and inside the scroll height) while
-			// it goes.
-			if (row.hasAttribute("data-turn-live-row")) {
-				row.animate([{ transform: from }, { transform: from }], { duration: SETTLE_SLIDE_MS, fill: "forwards" });
-				return;
-			}
 			row.animate([{ transform: from }, { transform: "none" }], { duration: SETTLE_SLIDE_MS, easing: SETTLE_EASE });
 		});
 	}, [virtualized, virtualizer, spacerTakes, syncPromptSpacer, markWritten, updateScrollbar, releaseSettleHold]);
