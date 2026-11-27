@@ -23,6 +23,12 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   provider host keeps its draft; ordinary cleanup retains explicit cancellation.
   Regressions cover completed supporting reports, live reattachment, generation
   and batch isolation, preserved submitted reports and cancellation semantics.
+- `ab35aca928` keeps explicit reviewer archive authoritative over retained
+  secondary Chat tabs. Completed supporting histories remain visible while
+  their parent reviewer is unarchived; archiving the panel hides every tab and
+  recovery keeps it hidden without deleting reports. The regression reproduces
+  the completed-panel archive failure before the fix. Both complete review
+  profiles pass with the race detector, along with Go build and vet.
 - The task strip exposes every supporting identity, including same-harness
   reviewers, preserves selection through refreshed state and supports multiple
   review chats in split panes. Reviewer Chat forwards worker files/artifacts and
