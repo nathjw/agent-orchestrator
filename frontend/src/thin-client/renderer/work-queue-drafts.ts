@@ -5,6 +5,7 @@ import type { components } from "../../api/schema";
 export type WorkQueueDraft = {
 	requestId: string;
 	title?: string;
+	category?: components["schemas"]["WorkQueueItem"]["category"];
 	isDraft?: boolean;
 	prompt: string;
 	attachments?: FileAttachment[];

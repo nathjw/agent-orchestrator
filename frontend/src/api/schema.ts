@@ -10305,6 +10305,8 @@ export interface components {
         WorkQueueItem: {
             attachments?: components["schemas"]["WorkQueueAttachment"][];
             cancelRequested: boolean;
+            /** @enum {string} */
+            category?: "feature" | "bug" | "chore" | "other";
             /** Format: date-time */
             completedAt?: null | string;
             /** Format: date-time */
@@ -10336,6 +10338,8 @@ export interface components {
         };
         WorkQueueItemRequest: {
             attachments?: null | components["schemas"]["WorkQueueAttachmentInput"][];
+            /** @enum {null|string} */
+            category?: "feature" | "bug" | "chore" | "other" | null;
             clientRequestId?: string;
             draft?: null | boolean;
             laneId: string;
@@ -10352,6 +10356,8 @@ export interface components {
             autoMerge?: boolean;
             autoReview: boolean;
             cancelRequested: boolean;
+            /** @enum {string} */
+            category?: "feature" | "bug" | "chore" | "other";
             /** Format: date-time */
             completedAt?: null | string;
             /** Format: date-time */
@@ -10421,6 +10427,7 @@ export interface components {
         WorkQueueResponse: {
             attachmentsSupported?: boolean;
             autoMergeSupported: boolean;
+            categorySupported?: boolean;
             defaults: components["schemas"]["WorkQueueSettings"];
             draftSupported?: boolean;
             hasMore: boolean;

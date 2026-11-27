@@ -100,6 +100,7 @@ type WorkQueueItem struct {
 	LaneID           string                `json:"laneId"`
 	Position         int64                 `json:"position"`
 	Title            string                `json:"title,omitempty" maxLength:"120"`
+	Category         string                `json:"category,omitempty" enum:"feature,bug,chore,other"`
 	Draft            bool                  `json:"draft,omitempty"`
 	Prompt           string                `json:"prompt"`
 	Attachments      []WorkQueueAttachment `json:"attachments,omitempty"`
@@ -124,6 +125,7 @@ type WorkQueueItem struct {
 
 // WorkQueueView is the bounded project screen snapshot.
 type WorkQueueView struct {
+	CategorySupported    bool                   `json:"categorySupported,omitempty"`
 	AttachmentsSupported bool                   `json:"attachmentsSupported,omitempty"`
 	DraftSupported       bool                   `json:"draftSupported,omitempty"`
 	AutoMergeSupported   bool                   `json:"autoMergeSupported"`
@@ -141,6 +143,7 @@ type WorkQueueItemSummary struct {
 	LaneID          string       `json:"laneId"`
 	Position        int64        `json:"position"`
 	Title           string       `json:"title,omitempty" maxLength:"120"`
+	Category        string       `json:"category,omitempty" enum:"feature,bug,chore,other"`
 	Draft           bool         `json:"draft,omitempty"`
 	PromptPreview   string       `json:"promptPreview"`
 	Lead            RoleOverride `json:"lead"`
@@ -159,6 +162,16 @@ type WorkQueueItemSummary struct {
 	UpdatedAt       time.Time    `json:"updatedAt"`
 	StartedAt       *time.Time   `json:"startedAt,omitempty"`
 	CompletedAt     *time.Time   `json:"completedAt,omitempty"`
+}
+
+// ValidateWorkQueueCategory restricts labels to the fixed work-item categories.
+func ValidateWorkQueueCategory(category string) error {
+	switch category {
+	case "feature", "bug", "chore", "other":
+		return nil
+	default:
+		return fmt.Errorf("choose Feature, Bug, Chore or Other")
+	}
 }
 
 // ValidateWorkQueueTitle bounds optional single-line display titles.

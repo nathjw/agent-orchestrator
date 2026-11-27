@@ -1204,6 +1204,7 @@ type WorkQueueItem struct {
 	Title            string
 	Draft            bool
 	AttachmentsJson  string
+	Category         string
 }
 
 type WorkQueueLane struct {

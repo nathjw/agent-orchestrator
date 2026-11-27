@@ -2732,6 +2732,26 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   both histories. SQL/API regeneration has no drift, and the attachment editor,
   runtime, timeout and cleanup code matches the previously approved head.
 
+## Work queue categories (2026-11-27)
+
+- Implemented in `9a4348b1f2`. Integration with private main `dd15ba0dca`
+  preserves both image-gallery and CLI-transport changes, both native smoke
+  flows, and all three ledger entries.
+
+- Adds fixed Feature/Bug/Chore/Other selection to the thin new/pending work-item
+  editor and compact badges to draft, pending, active and completed queue cards.
+  New/legacy items default to Other; admitted briefs retain their category.
+- Preserve the additive category migration, four-value database/API validation,
+  omitted-edit retention and legacy Other create fingerprint compatibility on
+  upstream merges. Regenerate the SQL/API bindings from their sources.
+- The `categorySupported` capability gates older hosts. Host/project-scoped
+  in-memory drafts retain category choices across navigation and retry, and
+  cannot silently drop a selected category after capability loss.
+- Verification includes category persistence/restart, revision/admission fences,
+  strict values, API projection and native Electron fixture evidence. Exact
+  results and remaining platform/CI gaps are recorded in the task report.
+  This change requires the matching daemon; it deploys or restarts no live host.
+
 ## Maximised Chat image gallery (2026-11-27)
 
 - Implementation `934ce34de4` adds a thin-only, full-window image dialog with
