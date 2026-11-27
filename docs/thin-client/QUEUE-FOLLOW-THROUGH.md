@@ -67,6 +67,10 @@ follow-ups, unsettled Chat turns and active task agents remain visible to Stop,
 shutdown capture and recovery while the item stays completed. Stop interrupts the
 lead and its agents; Start restores only captured owners and interrupted inputs.
 Cancel ends the running follow-up while retaining the prior successful outcome.
+Confirmed cancellation stays in the retained pause record and no longer owns
+reconciliation, even if exited agents retain unsettled native checkpoints. The
+checkpoint facts are not falsified. Replacement, later queue generations and late
+restoration cannot revive or repeatedly stop a cancelled follow-up.
 Runtime failures stay local to that follow-up: failed Stop or restoration cannot
 prevent other owners from stopping, completing or starting. Structured diagnostics
 include the item and operation. Persistent failures are also stored in the item's

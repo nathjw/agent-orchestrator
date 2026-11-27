@@ -192,6 +192,12 @@ type guardedFollowupRuntime struct {
 func (r guardedFollowupRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, generation int64) error {
 	return r.guarded.Resume(ctx, i, generation)
 }
+func (r guardedFollowupRuntime) Stop(ctx context.Context, i domain.WorkQueueItem, generation int64) error {
+	if err := r.fakeRuntime.Stop(ctx, i, generation); err != nil {
+		return err
+	}
+	return r.guarded.Store.MarkWorkQueuePauseStopped(ctx, i.ID, generation)
+}
 func (r guardedFollowupRuntime) Cancel(ctx context.Context, id string) error {
 	return r.guarded.Cancel(ctx, id)
 }

@@ -8,6 +8,7 @@ CREATE VIEW work_queue_followup_owners AS
 SELECT i.id AS item_id FROM work_queue_items i
 WHERE i.state='completed' AND i.outcome='completed' AND i.lead_session_id<>''
  AND json_extract(i.settings_json,'$.autoMerge')=TRUE
+ AND NOT EXISTS(SELECT 1 FROM work_queue_pauses done WHERE done.item_id=i.id AND json_extract(done.snapshot_json,'$.cancelled')=TRUE)
  AND (
   EXISTS(SELECT 1 FROM work_queue_pauses p WHERE p.item_id=i.id)
   OR EXISTS(SELECT 1 FROM coordination_work_requests w JOIN sessions s

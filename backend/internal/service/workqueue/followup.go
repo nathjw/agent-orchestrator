@@ -25,6 +25,9 @@ func (s *Service) reconcileFollowup(ctx context.Context, item domain.WorkQueueIt
 	if err != nil {
 		return false, err
 	}
+	if paused && pause.Cancelled {
+		return false, nil
+	}
 	if !q.Running || current.CancelRequested {
 		starting, err := s.d.Runtime.Starting(ctx, item.ID)
 		if err != nil {
@@ -33,13 +36,13 @@ func (s *Service) reconcileFollowup(ctx context.Context, item domain.WorkQueueIt
 		if starting {
 			return s.clearFollowupError(ctx, current, "delivery")
 		}
+		generation := q.Generation
+		// Retain the first pre-stop owners across later Stop/Start intent epochs.
+		if paused {
+			generation = pause.Generation
+		}
 		changed := false
 		if !paused || !pause.Stopped {
-			generation := q.Generation
-			// Retain the first pre-stop owners across later Stop/Start intent epochs.
-			if paused {
-				generation = pause.Generation
-			}
 			if err := s.d.Runtime.Stop(ctx, current, generation); err != nil {
 				return s.followupRuntimeError(ctx, current, "stop", err)
 			}
@@ -50,11 +53,10 @@ func (s *Service) reconcileFollowup(ctx context.Context, item domain.WorkQueueIt
 				diagnostic, err := s.followupRuntimeError(ctx, current, "cancel", err)
 				return changed || diagnostic, err
 			}
-			if err := s.d.Store.ClearWorkQueuePause(ctx, current.ID); err != nil {
+			if err := s.d.Store.CompleteWorkQueueFollowupCancellation(ctx, current, generation, s.d.Now().UTC()); err != nil {
 				return changed, err
 			}
-			_, err = s.clearFollowupError(ctx, current, "delivery", "stop", "resume", "cancel")
-			return true, err
+			return true, nil
 		}
 		cleared, err := s.clearFollowupError(ctx, current, "delivery", "stop")
 		return changed || cleared, err

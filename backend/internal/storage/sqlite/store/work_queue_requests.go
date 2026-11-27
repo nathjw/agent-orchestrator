@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -209,4 +210,22 @@ func (s *Store) MarkWorkQueuePauseResuming(ctx context.Context, item string, gen
 	defer s.writeMu.Unlock()
 	n, err := s.qw.MarkWorkQueuePauseResuming(ctx, gen.MarkWorkQueuePauseResumingParams{ItemID: item, Generation: generation})
 	return queueChanged(n, err)
+}
+
+// CompleteWorkQueueFollowupCancellation retains confirmed cancellation rather
+// than falsifying unsettled checkpoint facts or losing completion on restart.
+func (s *Store) CompleteWorkQueueFollowupCancellation(ctx context.Context, item domain.WorkQueueItem, generation int64, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "complete follow-up cancellation", func(q *gen.Queries) error {
+		n, err := q.CompleteWorkQueueFollowupCancellation(ctx, gen.CompleteWorkQueueFollowupCancellationParams{ItemID: item.ID, Generation: generation, Revision: item.Revision, LeadSessionID: string(item.LeadSessionID)})
+		if err := queueChanged(n, err); err != nil {
+			return err
+		}
+		if strings.HasPrefix(item.Error, "Follow-up ") {
+			n, err = q.SetWorkQueueFollowupError(ctx, gen.SetWorkQueueFollowupErrorParams{ID: item.ID, Revision: item.Revision, LeadSessionID: string(item.LeadSessionID), Error: "", Now: now})
+			return queueChanged(n, err)
+		}
+		return nil
+	})
 }

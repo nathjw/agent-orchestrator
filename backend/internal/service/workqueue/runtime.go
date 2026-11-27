@@ -247,6 +247,9 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 	if err != nil {
 		return err
 	}
+	if snapshot.Cancelled {
+		return domain.ErrWorkQueueConflict
+	}
 	if !found {
 		snapshot = domain.WorkQueuePause{Agents: []domain.SessionID{i.LeadSessionID}}
 	}
