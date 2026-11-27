@@ -5,6 +5,29 @@ import type { AoBridge } from "../../src/preload";
 import type { DaemonStatus } from "../../src/shared/daemon-status";
 import { coerceUiSettings, DEFAULT_UI_SETTINGS } from "../../src/shared/ui-locale";
 
+async function isolateFakeDaemonHttp(page: Page): Promise<void> {
+	// Page routes supplied by each spec take precedence over context routes,
+	// including routes installed before this helper. Unspecified background API
+	// reads and writes must never escape to a service on the test host.
+	await page.context().route("**/api/**", (route) => route.fulfill({
+		status: 404,
+		json: { error: { code: "NOT_FOUND", message: "No renderer HTTP fixture registered" } },
+	}));
+}
+
+/** Finish arranging the mocked chat before asserting its rendered behavior. */
+export async function openFakeChat(page: Page, sessionId: string, projectId = "fake-proj"): Promise<void> {
+	// A document's load event does not include the lazy chat module or its first
+	// query. On a cold Vite cache those can outlive a view assertion's budget.
+	// Wait for the observable fixture response, within the existing test budget;
+	// assertions still keep their own unchanged rendering/interaction deadlines.
+	await Promise.all([
+		page.waitForResponse((response) => response.request().method() === "GET" &&
+			new URL(response.url()).pathname === `/api/v1/sessions/${encodeURIComponent(sessionId)}/conversation`),
+		page.goto(`/#/projects/${projectId}/sessions/${sessionId}`),
+	]);
+}
+
 // The e2e suite runs the renderer under `dev:web` (VITE_NO_ELECTRON=1) with no
 // Electron preload, so `window.ao` is undefined and lib/bridge.ts falls back to
 // a browser stub that reports the daemon as permanently "stopped" and the app
@@ -42,6 +65,7 @@ export type FakeBridgeOptions = {
 };
 
 export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}): Promise<void> {
+	await isolateFakeDaemonHttp(page);
 	const version = opts.version ?? "9.9.9-test";
 	const daemonState = opts.daemonState ?? "ready";
 	const daemonPort = opts.daemonPort ?? 8080;
@@ -628,6 +652,7 @@ declare global {
  * `page.evaluate(() => window.__aoFakeAgent!.setStatus(...))`.
  */
 export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}): Promise<void> {
+	await isolateFakeDaemonHttp(page);
 	const version = opts.version ?? "9.9.9-test";
 	const daemonPort = opts.daemonPort ?? 8080;
 	const projectId = opts.projectId ?? "fake-proj";

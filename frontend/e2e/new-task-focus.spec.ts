@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { agentReadiness } from "../src/renderer/test/agent-readiness-fixtures";
-import { installFakeAgent } from "./support/fake-bridge";
+import { installFakeAgent, openFakeChat } from "./support/fake-bridge";
 
 // Focus hand-off between a closing Radix menu and the surface its item opened.
 // A menu traps focus for the commit in which it closes and restores focus to
@@ -142,7 +142,7 @@ for (const animated of [false, true]) {
 		page,
 	}) => {
 		await setup(page, { animated });
-		await page.goto(`/#/projects/${projectId}/sessions/${sessionA}`);
+		await openFakeChat(page, sessionA, projectId);
 		await expect(page.getByRole("combobox", { name: "Message the agent" })).toBeVisible();
 		await openProjectMenu(page);
 		await page.getByRole("menuitem", { name: /New task/ }).click();
@@ -152,7 +152,7 @@ for (const animated of [false, true]) {
 
 test("renderer: New task from the sidebar project context menu focuses the composer prompt @T0", async ({ page }) => {
 	await setup(page);
-	await page.goto(`/#/projects/${projectId}/sessions/${sessionA}`);
+	await openFakeChat(page, sessionA, projectId);
 	await expect(page.getByRole("combobox", { name: "Message the agent" })).toBeVisible();
 	await page
 		.getByRole("button", { name: new RegExp(`Project actions for ${projectId}`) })
@@ -164,7 +164,7 @@ test("renderer: New task from the sidebar project context menu focuses the compo
 
 test("renderer: New task from the command palette focuses the composer prompt @T0", async ({ page }) => {
 	await setup(page);
-	await page.goto(`/#/projects/${projectId}/sessions/${sessionA}`);
+	await openFakeChat(page, sessionA, projectId);
 	await expect(page.getByRole("combobox", { name: "Message the agent" })).toBeVisible();
 	await page.keyboard.press("ControlOrMeta+k");
 	// On a session page the project's actions wait for a search.
@@ -200,7 +200,7 @@ test("renderer: switching project with a draft never flashes the sample requests
 
 test("renderer: opening another session focuses its chat composer @T0", async ({ page }) => {
 	await setup(page);
-	await page.goto(`/#/projects/${projectId}/sessions/${sessionA}`);
+	await openFakeChat(page, sessionA, projectId);
 	const composer = page.getByRole("combobox", { name: "Message the agent" });
 	await expect(composer).toBeVisible();
 	await expect.poll(async () => (await activeElementInfo(page)).label).toBe("Message the agent");
@@ -219,7 +219,7 @@ test("renderer: hovering a Chat session fetches its conversation once, and openi
 		requests++;
 		await route.fulfill({ json: conversation(sessionB) });
 	});
-	await page.goto(`/#/projects/${projectId}/sessions/${sessionA}`);
+	await openFakeChat(page, sessionA, projectId);
 	await expect(page.getByText(`Existing conversation in ${sessionA}`)).toBeVisible();
 
 	const row = page.getByRole("button", { name: /Open Session B/ }).first();

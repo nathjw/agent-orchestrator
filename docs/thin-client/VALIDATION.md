@@ -2581,7 +2581,10 @@ repetitions including these final repairs remain required before publication.
 The first repaired complete selection on49baffd6cd passes858files and15,408
 cases (7intentional skips,0failures,0unhandled errors), seed4101,maxWorkers2,
 1125.82s. Its thin subset is50files/454cases, allpassing. The different-seed4102
-complete repetition is still active on the same frozen source tree.
+repetition completed with four fixture failures. Fresh telemetry module
+lifetimes, restored folder-picker spies and driving JSDOM's actual rendering
+focus-fixup phase repair those cases without changing assertion deadlines.
+The four complete affected files pass130cases for each4101/4102/4103.
 
 Native smoke independently reproduced the old topbar Notifications click
 timeout (30s). Locate the actual sidebar control and retain explicit status
@@ -2602,6 +2605,46 @@ tree67d1d06ac42cb70519a7717623bb482a1eebc805 covers239passing core packages,
 and tagged CLI E2E (5,340passes/12skips). Build,vet,gofmt,ao_local build and
 75private-profile test executions,public-boundary,and3fresh-install Docker
 repetitions pass. Real Electron origin boundaries pass9/9 with XDG_SESSION_TYPE
-x11 only in native test children under owned Xvfb. Full lint still reports16
-findings in unchanged source files; new-code lint is clean. That is an explicit
-nonpassing check awaiting a scope decision, not an unavailable prerequisite.
+x11 only in native test children under owned Xvfb. At that stage full lint
+reported16findings; the later authorized mechanical cleanup is a separate
+commit81283e4210. Full pinned golangci2.14 then reports0issues; both ordinary
+and ao_local build/vet pass. Affected ordinary packages pass10,560test/subtest
+executions with count3/race/shuffle41, and the supported private boundary
+selection passes75executions. The extra whole ao_local diagnostic has3,822pass
+and18fail events (six upstream excluded-feature assumptions repeated three
+times). It is unsupported by DAEMON-SECURITY.md's validation contract, retained
+as a diagnostic and never called a pass; no upstream assertion is removed.
+
+Both complete frontend repetitions on81283e4210 pass858files/15,408cases,
+7intentional skips,0failures and0unhandled asynchronous errors each, with seeds
+4101/4102 and maxWorkers2 (872.50s/879.64s). Their thin subset is454cases each,
+already included in the totals. Both typechecks, browser postcondition checks,
+thin build/package/audit and the complete sandboxed native smoke pass. The
+selected renderer job remains separately red at this point:188clean passes
+and one windowed-chat live-row position failure, including its retry.
+
+Controlled real-layout checks establish a5.484375px live-row jump when Motion's
+popLayout microtask corrects an absolute position after AO measured it. Removing
+AO's translation alone still jumps; measuring after the correction, before
+paint, produces0px drift. Commit30a012b4c7 applies only that synchronization,
+retaining spacing, fade/slide durations and the strict<1px assertion. All four
+original browser cases pass three repetitions; the two affected React files
+pass299cases for each4101/4102/4103. Matching sandboxed native recordings show
+5.484375px before and0px after, with active fade frames, no renderer JavaScript
+errors and no agents launched. Recordings and geometry are registered in this
+session's native-evidence.md and chat-row-settle-geometry.json artifacts.
+
+The renderer CI image now matches the existing Playwright1.65.1 lockfile, with
+Node24.22.3 and UID1001. Its first isolated full diagnostic has171clean passes,
+13failures and5retry flakes. A controlled cold-cache trace shows lazy chat
+initialization finishing after a view assertion's five-second budget; the
+mocked conversation request then succeeds. Chat fixtures now await that real
+response before asserting rendering and interaction, with unchanged assertion
+and test deadlines. Context HTTP fallback blocks unspecified API reads and
+writes, while explicit page mocks retain precedence. This also prevents fake
+daemon requests from reaching services on the host. The final changed-tree
+renderer/full-suite repetitions and selected CI results are recorded separately
+in the registered report; earlier diagnostic or deferred runs are not passes.
+
+Hosted workflows remain manually disabled by the owner. Local Linux checks and
+native smoke do not imply hosted, Windows, macOS or live-provider execution.

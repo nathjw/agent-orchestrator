@@ -3373,3 +3373,11 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   All four original settle cases pass three repetitions; both affected React
   files pass299cases for each4101/4102/4103. Native before/after evidence and
   final changed-tree coverage are recorded separately in the validation report.
+
+- Keep renderer fixture HTTP inside the browser context, with explicit spec
+  page routes taking precedence even when registered earlier. Unspecified API
+  reads and writes return a synthetic missing-fixture response rather than
+  reaching a service on the host. Chat navigation waits for its mocked
+  conversation response before asserting layout or interactions: the document
+  load event alone omits cold lazy-module initialization. Rendering deadlines,
+  strict geometry assertions and motion remain unchanged.
