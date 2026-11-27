@@ -1,6 +1,10 @@
 -- +goose Up
 ALTER TABLE work_queue_items ADD COLUMN pr_cycle INTEGER NOT NULL DEFAULT 0 CHECK(pr_cycle >= 0);
 
+-- Before this feature, only an unfinished delivery could capture controllers.
+-- Do not adopt its leftover snapshots as newly delivered follow-up ownership.
+DELETE FROM work_queue_pauses WHERE item_id IN (SELECT id FROM work_queue_items WHERE state='completed');
+
 -- Ownership before PR admission must not reserve a lane or erase prior delivery.
 -- Requests, visible current-branch turns and retained pause snapshots are durable
 -- facts; this view does not store a derived session/display status.

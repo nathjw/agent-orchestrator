@@ -338,8 +338,20 @@ func (s *Store) ClaimWorkQueueItem(ctx context.Context, project domain.ProjectID
 func (s *Store) UpdateWorkQueueItem(ctx context.Context, item domain.WorkQueueItem) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	n, err := s.qw.UpdateWorkQueueItemWorkflow(ctx, gen.UpdateWorkQueueItemWorkflowParams{ID: item.ID, Revision: item.Revision, State: item.State, Phase: item.Phase, Outcome: item.Outcome, Error: item.Error, LeadSessionID: string(item.LeadSessionID), OrchestratorID: string(item.OrchestratorID), Attempt: item.Attempt, DispatchID: item.DispatchID, DispatchAccepted: item.DispatchAccepted, CancelRequested: item.CancelRequested, ResumeGeneration: item.ResumeGeneration, RuntimeFailures: item.RuntimeFailures, UpdatedAt: item.UpdatedAt, StartedAt: queueNullTime(item.StartedAt), CompletedAt: queueNullTime(item.CompletedAt)})
-	return queueChanged(n, err)
+	params := gen.UpdateWorkQueueItemWorkflowParams{ID: item.ID, Revision: item.Revision, State: item.State, Phase: item.Phase, Outcome: item.Outcome, Error: item.Error, LeadSessionID: string(item.LeadSessionID), OrchestratorID: string(item.OrchestratorID), Attempt: item.Attempt, DispatchID: item.DispatchID, DispatchAccepted: item.DispatchAccepted, CancelRequested: item.CancelRequested, ResumeGeneration: item.ResumeGeneration, RuntimeFailures: item.RuntimeFailures, UpdatedAt: item.UpdatedAt, StartedAt: queueNullTime(item.StartedAt), CompletedAt: queueNullTime(item.CompletedAt)}
+	if item.State != "completed" {
+		n, err := s.qw.UpdateWorkQueueItemWorkflow(ctx, params)
+		return queueChanged(n, err)
+	}
+	return s.inTx(ctx, "update queue workflow", func(q *gen.Queries) error {
+		n, err := q.UpdateWorkQueueItemWorkflow(ctx, params)
+		if err := queueChanged(n, err); err != nil {
+			return err
+		}
+		// These captures belong to the delivery just closed. A later
+		// follow-up must acquire its own execution ownership.
+		return q.ClearWorkQueuePause(ctx, item.ID)
+	})
 }
 
 // ReopenWorkQueueItemForPR admits a successful item's next tracked PR cycle.

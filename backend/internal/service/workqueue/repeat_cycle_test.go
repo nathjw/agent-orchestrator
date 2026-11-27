@@ -38,7 +38,7 @@ func followupFixtureRoot(t *testing.T, outcome string, change ...func(*domain.Wo
 	if _, err := s.Launch(t.Context(), i.ID, i.Attempt, "orchestrator"); err != nil {
 		t.Fatal(err)
 	}
-	lead, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, Mode: domain.SessionModeChat, Harness: domain.HarnessCodex, ClientRequestCommitted: true, Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir()},
+	lead, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, Mode: settings.Mode, Harness: domain.HarnessCodex, ClientRequestCommitted: true, Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir()},
 		ClientRequestID: "work:" + domain.WorkQueueLeadRequestID(i.ID), CreatedAt: time.Now(), UpdatedAt: time.Now()})
 	if err != nil {
 		t.Fatal(err)
