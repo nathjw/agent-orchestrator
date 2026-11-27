@@ -98,7 +98,7 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
 ## Repeated queue PR cycles (2026-11-28)
 
-- `c614f6c9df` restores saved Auto merge supervision when a successfully
+- `4086a749c7` restores saved Auto merge supervision when a successfully
   completed item's existing lead tracks another open PR. The same item, lead,
   launch identity, publishing authority and reviewer/task-agent settings survive
   every cycle. No opening prompt or completed PR is replayed.
@@ -110,7 +110,7 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
 - Completed-item inspection and requested orchestrator follow-ups retain the
   saved workflow. Queued follow-up delivery honours Stop even before a new PR
   reactivates the item. Direct human restrictions remain authoritative.
-- `c6b9c62d67` reconsiders waiting tracked follow-ups after active work releases
+- `49ea0b643a` reconsiders waiting tracked follow-ups after active work releases
   a lane and before pending starts. A reproduced backlog regression prevents
   continuous pending work from starving follow-up supervision.
 - Focused checks cover four cycles, restart discovery, independent PR review,
@@ -123,11 +123,11 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   ownership and an internal PR-cycle counter. Pause changes use DB-trigger CDC.
   No public API shape, listener or desktop capability changes; an owning-daemon
   update is required and is separate from this implementation.
-- `2e560dca2f` gates unfinished follow-up delivery by request phase rather
+- `58ffc43c9a` gates unfinished follow-up delivery by request phase rather
   than timestamp ordering. A red/green reservation-versus-completion regression
   preserves Stop, and generic workflow guidance respects each project's default
   branch and explicit base overrides.
-- `d1680f9d61` keeps running follow-up ownership separate from lane admission.
+- `aaf04de7f1` keeps running follow-up ownership separate from lane admission.
   Delivered turns and active task agents participate in Stop/capture/recovery;
   Start restores captured owners once, and cancel preserves completed history.
   Task-agent input waits for restoration. Full owned-request enumeration keeps
@@ -136,11 +136,11 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   Failed and interrupted original receipts stay immutable but cannot block later
   PRs or replay the original assignment. Isolated regressions cover both outcomes,
   delivered Stop, occupied lanes, direct human input, cancellation and restart.
-- `155a660614` captures completed follow-up owners when Stop is saved just
+- `d2f4cbebf4` captures completed follow-up owners when Stop is saved just
   before daemon detach, preserving the same resume set after replacement. The
   pending-delivery regression reserves before Stop and separately checks fresh
   stopped requests are rejected. Both are covered by the complete queue suite.
-- `d0cccaa88e` scopes follow-up runtime failures to item/operation diagnostics.
+- `5c2d59bab3` scopes follow-up runtime failures to item/operation diagnostics.
   Other owners still honor Stop, complete and admit new work; recovery-pending is
   a local wait. Persistence/cancellation errors remain visible and unchanged
   failures do not rewrite completed history or create busy CDC/save loops.
@@ -148,18 +148,18 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   controller can restart, preserving the original owner set and generation across
   partial errors/waits and replacement. A later Stop must stop restarted owners.
   Red/green fixtures cover both partial outcomes, restart and repeated failures.
-- `de154681d2` persists actionable follow-up lifecycle diagnostics through the
+- `543080da59` persists actionable follow-up lifecycle diagnostics through the
   existing item error field and queue/item HTTP reads. Revision/lead fences retain
   completed outcome/time; matching recovery or cancellation clears diagnostics.
   Identical failures are no-ops; changing text refreshes at sweep cadence to avoid
   a CDC-driven loop. Delivery-uncertainty/count guards remain authoritative.
-- `ceaa17241b` retains durable cancellation completion in the pause snapshot and
+- `c57495027f` retains durable cancellation completion in the pause snapshot and
   excludes it from follow-up ownership, including exited leads/task agents with
   unsettled checkpoints. The checkpoint facts remain truthful. Restart, later
   intent generations and late Resume cannot revive or repeatedly stop the task.
   The ownership-view refinement is in this PR's still-unmerged migration; no
   additional schema/API/frontend surface is introduced.
-- `22542bd09c` limits cancelled-proof suppression to the latest capture and
+- `65881f116d` limits cancelled-proof suppression to the latest capture and
   checkpoint-only residue. Current owned live/controller, hibernation or turn facts
   invalidate old confirmation before another Stop; foreign/reassigned captures do
   not. Completion rejects known live ownership and stale/foreign generations.
@@ -179,18 +179,27 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   and regressions are byte-identical to the pre-rebase validated tree; the
   integrated migration/runtime boundary receives scoped verification.
 
-- `1524f6ed28` retains the ordinary lead/child input and public Resume fence
+- `c131de6939` retains the ordinary lead/child input and public Resume fence
   after Start until queue restoration invalidates confirmed shutdown. A real
   SQLite/public-HTTP regression covers Stop, Start, public Resume and another
   Stop before reconciliation, plus successful queue restoration and renewed
   shutdown. A wrong capture generation cannot release the fence.
 
-- `52e7a82624` consumes a delivery's retained pauses atomically with its
+- `a4251f4730` consumes a delivery's retained pauses atomically with its
   revision-guarded completion, including blocked-to-Ready completion after a
   failed Resume. The unmerged feature migration also retires legacy completed
   captures before adopting follow-up ownership, retaining active pauses and
   all completed/native history. Rollback, stale writes, later captures and
   restart/zero-CDC regressions protect the boundary.
+
+- `764985a483` integrates private main `5ea07ad81e`/PR54. Manual reasons
+  reject completed PR re-admission and automatic restoration; permanent
+  follow-up errors stay local/visible and quiet until explicit cancellation
+  recovery. Cleanup retains uncertainty/history and unconfirmed ownership.
+  Active-cycle backoff/retry clocks remain authoritative; only a genuinely
+  admitted successful new PR cycle resets its runtime budget. Canonical
+  bindings retain both counters and every migration. No completed-item Retry
+  workflow, model diagnostic work, permissions or approval settings are added.
 
 ## Visible compaction and consequential chat outcomes (2026-11-28)
 

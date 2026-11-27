@@ -83,10 +83,10 @@ prevent other owners from stopping, completing or starting. Structured diagnosti
 include the item and operation. Persistent failures are also stored in the item's
 existing error field, visible in queue and saved-item responses and the existing
 Needs attention presentation. Revision/lead fences preserve the completed outcome,
-timestamp and saved settings. Identical failures are no-ops; changing error text
-refreshes at sweep cadence to avoid a CDC retry loop. Confirmed recovery/cancellation
-clears the matching diagnostic. Recovery-pending waits without changing queue intent
-or rewriting completed delivery history. Restoration durably invalidates confirmed shutdown
+timestamp and saved settings. Persistent failures require manual intervention;
+later sweeps stay quiet until explicit recovery intent. Cancellation can retry
+cleanup while retaining the earlier manual reason and uncertain receipt history.
+Recovery-pending waits without changing queue intent or rewriting completed delivery history. Restoration durably invalidates confirmed shutdown
 before restarting any captured controller, retaining its owner set if restoration
 only partially succeeds. A subsequent Stop therefore stops every restarted owner.
 Stop fences delivery, reactivation and merging, and Start can resume eligible work. Pending input reserved around completion
@@ -229,3 +229,11 @@ a failed Resume. A later follow-up must acquire fresh execution ownership; an
 old capture cannot restart completed controllers or create a follow-up error.
 The feature upgrade removes pre-feature captures for already completed items
 while preserving active pauses, successful/cancelled history and later captures.
+
+With PR54, an in-progress PR cycle retains the daemon's bounded retries, backoff
+and human-recovery budget across Stop/Start and daemon recovery. A completed
+follow-up retains the existing manual-cancel recovery path; it has no new Retry
+workflow. A manual reason blocks automatic restoration, queued agent callbacks
+and PR re-admission. Explicit cancellation can retry cleanup while preserving
+the original completed outcome, uncertain receipts and earlier manual reason.
+Only successful admission of a genuinely new PR cycle resets that cycle's budget.
