@@ -176,7 +176,10 @@ func (s *Service) HoldWork(ctx context.Context, w domain.CoordinationWork) (bool
 	if err != nil || !found {
 		return false, err
 	}
-	if i.State == "completed" {
+	followup := i.State == "completed" && i.Outcome == "completed" && i.Settings.AutoMerge &&
+		w.TargetSessionID == i.LeadSessionID && (w.Operation == "send" || w.Operation == "steer") &&
+		i.CompletedAt != nil && !w.CreatedAt.Before(*i.CompletedAt) && w.Phase != "finished"
+	if i.State == "completed" && !followup {
 		return i.CancelRequested, nil
 	}
 	q, _, err := s.d.Store.GetWorkQueue(ctx, i.ProjectID)
@@ -293,6 +296,15 @@ func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool
 	}
 	changedAny := false
 	for _, i := range items {
+		if i.State == "completed" {
+			reopened, err := s.d.Store.ReopenWorkQueueItemForPR(ctx, i, q.Generation, s.d.Now().UTC())
+			if err != nil {
+				return changedAny, err
+			}
+			changedAny = changedAny || reopened
+			// Re-read the new revision on the next pass before attempting a merge.
+			continue
+		}
 		if startupFailure(i) {
 			s.notifyStartupFailure(ctx, i, i.Error)
 		}

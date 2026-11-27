@@ -251,8 +251,9 @@ func (s *Store) ListWorkQueueItems(ctx context.Context, project domain.ProjectID
 	return queueItemsFromGen(rows)
 }
 
-// ListActiveAndFailedWorkQueueItems includes pending startup failures for notification recovery,
-// without loading ordinary pending briefs or completed history on every scheduler wake.
+// ListActiveAndFailedWorkQueueItems includes startup failures for notification
+// recovery and successful auto-merge items with another tracked open PR. Other
+// completed history and ordinary pending briefs stay outside scheduler reads.
 func (s *Store) ListActiveAndFailedWorkQueueItems(ctx context.Context, project domain.ProjectID) ([]domain.WorkQueueItem, error) {
 	rows, err := s.qr.ListActiveAndFailedWorkQueueItems(ctx, string(project))
 	if err != nil {
@@ -339,6 +340,16 @@ func (s *Store) UpdateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 	defer s.writeMu.Unlock()
 	n, err := s.qw.UpdateWorkQueueItemWorkflow(ctx, gen.UpdateWorkQueueItemWorkflowParams{ID: item.ID, Revision: item.Revision, State: item.State, Phase: item.Phase, Outcome: item.Outcome, Error: item.Error, LeadSessionID: string(item.LeadSessionID), OrchestratorID: string(item.OrchestratorID), Attempt: item.Attempt, DispatchID: item.DispatchID, DispatchAccepted: item.DispatchAccepted, CancelRequested: item.CancelRequested, ResumeGeneration: item.ResumeGeneration, RuntimeFailures: item.RuntimeFailures, UpdatedAt: item.UpdatedAt, StartedAt: queueNullTime(item.StartedAt), CompletedAt: queueNullTime(item.CompletedAt)})
 	return queueChanged(n, err)
+}
+
+// ReopenWorkQueueItemForPR admits a successful item's next tracked PR cycle.
+// The write checks current queue intent and lane ownership atomically; ordinary
+// workflow updates still cannot reopen completed or cancelled assignments.
+func (s *Store) ReopenWorkQueueItemForPR(ctx context.Context, item domain.WorkQueueItem, generation int64, now time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.ReopenWorkQueueItemForPR(ctx, gen.ReopenWorkQueueItemForPRParams{ID: item.ID, Revision: item.Revision, Generation: generation, Now: now})
+	return n == 1, err
 }
 
 // MoveWorkQueueItem atomically moves one pending item and rebuilds its target

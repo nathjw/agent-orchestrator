@@ -1,0 +1,271 @@
+package workqueue
+
+import (
+	"fmt"
+	"reflect"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+)
+
+func followupFixture(t *testing.T, change ...func(*domain.WorkQueueSettings)) (*Service, *sqlite.Store, *fakeRuntime, domain.WorkQueueItem) {
+	t.Helper()
+	s, st, rt := fixture(t)
+	settings := settingsFixture()
+	settings.AutoMerge = true
+	settings.AutoReview = true
+	settings.Reviewer.Harness = domain.ReviewerClaudeCode
+	for _, f := range change {
+		f(&settings)
+	}
+	i, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: "repeat", LaneID: view(t, s).Lanes[0].ID, Prompt: "Implement", Settings: &settings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start(t, s)
+	sweep(t, s, 3)
+	i = read(t, s, i.ID)
+	if _, err := s.Launch(t.Context(), i.ID, i.Attempt, "orchestrator"); err != nil {
+		t.Fatal(err)
+	}
+	lead, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, Mode: domain.SessionModeChat, Harness: domain.HarnessCodex, ClientRequestCommitted: true,
+		ClientRequestID: "work:" + domain.WorkQueueLeadRequestID(i.ID), CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt.leads[i.ID] = lead
+	caller, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	i = read(t, s, i.ID)
+	i.OrchestratorID, i.LeadSessionID = caller.ID, lead.ID
+	if err := st.UpdateWorkQueueItem(t.Context(), i); err != nil {
+		t.Fatal(err)
+	}
+	rt.work[domain.WorkQueueLeadRequestID(i.ID)] = domain.CoordinationWork{Phase: "finished", Outcome: "completed", TargetSessionID: lead.ID}
+	rt.ready[i.ID] = true
+	rt.merged = map[string]bool{i.ID: true}
+	sweep(t, s, 3)
+	i = read(t, s, i.ID)
+	if i.State != "completed" || i.LeadSessionID != lead.ID {
+		t.Fatal("first cycle did not complete", i)
+	}
+	return s, st, rt, i
+}
+
+func followupPR(t *testing.T, st *sqlite.Store, i domain.WorkQueueItem, number int) domain.PullRequest {
+	t.Helper()
+	pr := domain.PullRequest{URL: fmt.Sprintf("https://github.com/example/repo/pull/%d", number), Number: number,
+		SessionID: i.LeadSessionID, UpdatedAt: time.Now()}
+	if err := st.WritePR(t.Context(), pr, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	return pr
+}
+
+func TestCompletedAutoMergeItemRepeatsPRCyclesInSameLead(t *testing.T) {
+	s, st, rt, initial := followupFixture(t)
+	i := initial
+	for cycle := 2; cycle <= 4; cycle++ {
+		rt.ready[i.ID], rt.merged[i.ID] = false, false
+		pr := followupPR(t, st, i, cycle)
+		// A replacement service must discover the new PR from persisted facts.
+		s = New(s.d)
+		sweep(t, s, 1)
+		i = read(t, s, i.ID)
+		if i.State != "in_progress" || i.Phase != "running" || i.CompletedAt != nil || i.Outcome != "" {
+			t.Fatal("follow-up PR did not restore supervision", i)
+		}
+		if i.LeadSessionID != initial.LeadSessionID || i.Attempt != initial.Attempt || i.DispatchID != initial.DispatchID || !reflect.DeepEqual(i.Settings, initial.Settings) {
+			t.Fatal("follow-up replaced saved execution identity", i)
+		}
+		before := rt.merges
+		sweep(t, s, 3)
+		if rt.merges != before || read(t, s, i.ID).State != "in_progress" {
+			t.Fatal("previous cycle completed or merged the new PR")
+		}
+		rt.ready[i.ID] = true
+		sweep(t, s, 1)
+		if rt.merges != before+1 || read(t, s, i.ID).State != "in_progress" {
+			t.Fatal("follow-up did not enter guarded merge", rt.merges)
+		}
+		if err := st.MarkPRMerged(t.Context(), pr.URL, "merge", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		rt.merged[i.ID] = true
+		sweep(t, s, 2)
+		i = read(t, s, i.ID)
+		if i.State != "completed" || i.CompletedAt == nil {
+			t.Fatal("follow-up did not complete after confirmed merge", i)
+		}
+		sweep(t, s, 3)
+		if read(t, s, i.ID).Revision != i.Revision || rt.launches != 1 || rt.resumes != 0 {
+			t.Fatal("completed cycle replayed or launched another controller")
+		}
+	}
+}
+
+func TestFollowupWaitsForLaneWithoutReplacingOtherWork(t *testing.T) {
+	s, st, rt, i := followupFixture(t)
+	next := add(t, s, "next", i.LaneID)
+	sweep(t, s, 3)
+	followupPR(t, st, i, 2)
+	rt.ready[i.ID], rt.merged[i.ID] = false, false
+	sweep(t, s, 3)
+	if read(t, s, i.ID).State != "completed" || read(t, s, next.ID).Phase != "starting" {
+		t.Fatal("follow-up displaced occupied lane")
+	}
+	next = read(t, s, next.ID)
+	if _, err := s.Launch(t.Context(), next.ID, next.Attempt, "orchestrator"); err != nil {
+		t.Fatal(err)
+	}
+	rt.ready[next.ID] = true
+	sweep(t, s, 3)
+	if read(t, s, i.ID).State != "in_progress" || read(t, s, next.ID).State != "completed" {
+		t.Fatal("follow-up was lost after lane became available")
+	}
+}
+
+func TestFollowupReactivationFencesCurrentIntent(t *testing.T) {
+	for _, change := range []string{"stop", "stop-start", "cancel", "archived project", "terminated lead", "stale revision", "closed PR", "foreign owner", "no auto merge"} {
+		t.Run(change, func(t *testing.T) {
+			var changeSettings []func(*domain.WorkQueueSettings)
+			if change == "no auto merge" {
+				changeSettings = append(changeSettings, func(s *domain.WorkQueueSettings) { s.AutoMerge = false })
+			}
+			s, st, _, i := followupFixture(t, changeSettings...)
+			pr := followupPR(t, st, i, 2)
+			q := view(t, s).Queue
+			switch change {
+			case "stop", "stop-start":
+				if _, err := s.SetRunning(t.Context(), "p", q.Revision, false); err != nil {
+					t.Fatal(err)
+				}
+				if change == "stop-start" {
+					start(t, s)
+				}
+			case "cancel":
+				reopened, err := st.ReopenWorkQueueItemForPR(t.Context(), i, q.Generation, time.Now())
+				if err != nil || !reopened {
+					t.Fatal("setup reactivation", reopened, err)
+				}
+				i = read(t, s, i.ID)
+				if err := s.Cancel(t.Context(), "p", i.ID, i.Revision); err != nil {
+					t.Fatal(err)
+				}
+				sweep(t, s, 2)
+				i = read(t, s, i.ID)
+				if i.Outcome != "cancelled" {
+					t.Fatal("setup cancellation", i)
+				}
+			case "stale revision":
+				i.Revision--
+			case "archived project":
+				project, _, _ := st.GetProject(t.Context(), "p")
+				project.ArchivedAt = time.Now()
+				if err := st.UpsertProject(t.Context(), project); err != nil {
+					t.Fatal(err)
+				}
+			case "terminated lead":
+				lead, _, _ := st.GetSession(t.Context(), i.LeadSessionID)
+				lead.IsTerminated = true
+				if err := st.UpdateSession(t.Context(), lead); err != nil {
+					t.Fatal(err)
+				}
+			case "closed PR":
+				if err := st.MarkPRState(t.Context(), pr.URL, domain.PRStateClosed, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			case "foreign owner":
+				other, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+				if err != nil {
+					t.Fatal(err)
+				}
+				pr.SessionID = other.ID
+				if _, err := st.ClaimPR(t.Context(), pr, nil, nil, nil, nil, ports.ReviewWritePreserve, true); err != nil {
+					t.Fatal(err)
+				}
+
+			}
+			if reopened, err := st.ReopenWorkQueueItemForPR(t.Context(), i, q.Generation, time.Now()); err != nil || reopened {
+				t.Fatal("reopened after changed intent", reopened, err)
+			}
+		})
+	}
+}
+
+func TestSuccessfulCompletedItemAcceptsSupervisedFollowupWhileQueueRuns(t *testing.T) {
+	s, _, rt, i := followupFixture(t)
+	if _, err := s.Message(t.Context(), i.ID, i.OrchestratorID, "next-cycle", "Implement the follow-up in this lead", "queue"); err != nil {
+		t.Fatal("completed successful workflow rejected follow-up", err)
+	}
+	if rt.messages != 1 || read(t, s, i.ID).State != "completed" {
+		t.Fatal("message replayed startup or reopened without a PR")
+	}
+	if _, err := s.SetRunning(t.Context(), "p", view(t, s).Queue.Revision, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Message(t.Context(), i.ID, i.OrchestratorID, "stopped", "continue", "queue"); err == nil || rt.messages != 1 {
+		t.Fatal("Stop did not fence completed-item follow-up", err)
+	}
+}
+
+func TestCompletedFollowupDeliveryHonoursStop(t *testing.T) {
+	s, st, _, i := followupFixture(t)
+	sink := &queueMessageSink{}
+	c := coordination.New(coordination.Deps{Store: st, Messenger: sink, HoldWork: s.HoldWork})
+	r := SessionRuntime{Store: st, Coordination: c}
+	if _, err := s.SetRunning(t.Context(), "p", view(t, s).Queue.Revision, false); err != nil {
+		t.Fatal(err)
+	}
+	w, err := r.Message(t.Context(), i, "follow-up", "Implement another change", "queue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held, err := s.HoldWork(t.Context(), w); err != nil || !held || sink.calls != 0 {
+		t.Fatal("completed-item delivery bypassed Stop", held, sink.calls, err)
+	}
+	start(t, s)
+	if err := c.Process(t.Context(), w.ID); err != nil || sink.calls != 1 {
+		t.Fatal("follow-up did not deliver once after Start", sink.calls, err)
+	}
+}
+
+func TestConcurrentFollowupReactivationAdmitsOnlyOneCycle(t *testing.T) {
+	s, st, _, i := followupFixture(t)
+	followupPR(t, st, i, 2)
+	q := view(t, s).Queue
+	results := make(chan bool, 8)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			reopened, err := st.ReopenWorkQueueItemForPR(t.Context(), i, q.Generation, time.Now())
+			if err != nil {
+				t.Error(err)
+			}
+			results <- reopened
+		})
+	}
+	wg.Wait()
+	close(results)
+	count := 0
+	for reopened := range results {
+		if reopened {
+			count++
+		}
+	}
+	if count != 1 || read(t, s, i.ID).Revision != i.Revision+1 {
+		t.Fatal("concurrent reactivation admitted duplicate cycles", count)
+	}
+	stale := i
+	stale.State, stale.Phase, stale.Outcome, stale.CompletedAt = "in_progress", "running", "", nil
+	if err := st.UpdateWorkQueueItem(t.Context(), stale); err == nil {
+		t.Fatal("previous completed revision overwrote the new cycle")
+	}
+}

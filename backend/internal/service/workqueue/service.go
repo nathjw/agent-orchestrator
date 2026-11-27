@@ -48,6 +48,7 @@ type Store interface {
 	MoveWorkQueueItem(context.Context, domain.ProjectID, string, string, string, int64, time.Time) error
 	ClaimWorkQueueItem(context.Context, domain.ProjectID, string, string, time.Time) (domain.WorkQueueItem, bool, error)
 	UpdateWorkQueueItem(context.Context, domain.WorkQueueItem) error
+	ReopenWorkQueueItemForPR(context.Context, domain.WorkQueueItem, int64, time.Time) (bool, error)
 }
 
 // Deps injects host role defaults and the ordinary session execution boundary.

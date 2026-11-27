@@ -45,7 +45,10 @@ ORDER BY CASE state WHEN 'in_progress' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,C
 
 -- name: ListActiveAndFailedWorkQueueItems :many
 SELECT * FROM work_queue_items
-WHERE project_id=? AND (state='in_progress' OR (state='pending' AND error<>'' AND attempt<>''))
+WHERE project_id=? AND (state='in_progress' OR (state='pending' AND error<>'' AND attempt<>'')
+ OR (state='completed' AND outcome='completed' AND cancel_requested=FALSE
+     AND json_extract(settings_json,'$.autoMerge')=TRUE
+     AND EXISTS(SELECT 1 FROM pr WHERE pr.session_id=work_queue_items.lead_session_id AND pr.pr_state IN ('open','draft'))))
 ORDER BY created_at,id;
 
 -- name: ListActiveWorkQueueItems :many
@@ -75,6 +78,24 @@ ORDER BY i.position,i.created_at,i.id LIMIT 1) RETURNING *;
 -- name: UpdateWorkQueueItemWorkflow :execrows
 UPDATE work_queue_items SET state=?,phase=?,outcome=?,error=?,lead_session_id=?,orchestrator_id=?,attempt=?,dispatch_id=?,dispatch_accepted=?,cancel_requested=?,resume_generation=?,runtime_failures=?,revision=revision+1,updated_at=?,started_at=?,completed_at=?
 WHERE id=? AND state<>'completed' AND revision=?;
+
+-- name: ReopenWorkQueueItemForPR :execrows
+-- Successful auto-merge items have no open PRs at completion. A new tracked PR
+-- admits another cycle on the same lead, without replaying its launch request.
+UPDATE work_queue_items SET state='in_progress',phase='running',outcome='',error='',completed_at=NULL,
+ revision=revision+1,updated_at=sqlc.arg(now)
+WHERE work_queue_items.id=sqlc.arg(id) AND work_queue_items.revision=sqlc.arg(revision)
+ AND state='completed' AND outcome='completed' AND cancel_requested=FALSE
+ AND json_extract(settings_json,'$.autoMerge')=TRUE
+ AND EXISTS(SELECT 1 FROM project_work_queues q JOIN projects p ON p.id=q.project_id
+            WHERE q.project_id=work_queue_items.project_id AND q.running=TRUE
+              AND q.generation=sqlc.arg(generation) AND p.archived_at IS NULL)
+ AND EXISTS(SELECT 1 FROM sessions s WHERE s.id=work_queue_items.lead_session_id
+            AND s.project_id=work_queue_items.project_id AND s.is_terminated=FALSE
+            AND s.task_agent_locked=FALSE AND s.task_agent_archived=FALSE)
+ AND EXISTS(SELECT 1 FROM pr WHERE pr.session_id=work_queue_items.lead_session_id AND pr.pr_state IN ('open','draft'))
+ AND NOT EXISTS(SELECT 1 FROM work_queue_items active
+                WHERE active.lane_id=work_queue_items.lane_id AND active.state='in_progress');
 
 -- name: ListPendingWorkQueueLaneItems :many
 SELECT * FROM work_queue_items WHERE lane_id=? AND state='pending' ORDER BY position,created_at,id;

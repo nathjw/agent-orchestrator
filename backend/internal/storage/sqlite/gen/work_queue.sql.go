@@ -527,7 +527,10 @@ func (q *Queries) InsertWorkQueueLane(ctx context.Context, arg InsertWorkQueueLa
 
 const listActiveAndFailedWorkQueueItems = `-- name: ListActiveAndFailedWorkQueueItems :many
 SELECT id, project_id, lane_id, position, prompt, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category, raised_by_session_id, raised_by_name, runtime_failures FROM work_queue_items
-WHERE project_id=? AND (state='in_progress' OR (state='pending' AND error<>'' AND attempt<>''))
+WHERE project_id=? AND (state='in_progress' OR (state='pending' AND error<>'' AND attempt<>'')
+ OR (state='completed' AND outcome='completed' AND cancel_requested=FALSE
+     AND json_extract(settings_json,'$.autoMerge')=TRUE
+     AND EXISTS(SELECT 1 FROM pr WHERE pr.session_id=work_queue_items.lead_session_id AND pr.pr_state IN ('open','draft'))))
 ORDER BY created_at,id
 `
 
@@ -980,6 +983,45 @@ type RenameWorkQueueLaneParams struct {
 
 func (q *Queries) RenameWorkQueueLane(ctx context.Context, arg RenameWorkQueueLaneParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, renameWorkQueueLane, arg.Name, arg.ID, arg.ProjectID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const reopenWorkQueueItemForPR = `-- name: ReopenWorkQueueItemForPR :execrows
+UPDATE work_queue_items SET state='in_progress',phase='running',outcome='',error='',completed_at=NULL,
+ revision=revision+1,updated_at=?1
+WHERE work_queue_items.id=?2 AND work_queue_items.revision=?3
+ AND state='completed' AND outcome='completed' AND cancel_requested=FALSE
+ AND json_extract(settings_json,'$.autoMerge')=TRUE
+ AND EXISTS(SELECT 1 FROM project_work_queues q JOIN projects p ON p.id=q.project_id
+            WHERE q.project_id=work_queue_items.project_id AND q.running=TRUE
+              AND q.generation=?4 AND p.archived_at IS NULL)
+ AND EXISTS(SELECT 1 FROM sessions s WHERE s.id=work_queue_items.lead_session_id
+            AND s.project_id=work_queue_items.project_id AND s.is_terminated=FALSE
+            AND s.task_agent_locked=FALSE AND s.task_agent_archived=FALSE)
+ AND EXISTS(SELECT 1 FROM pr WHERE pr.session_id=work_queue_items.lead_session_id AND pr.pr_state IN ('open','draft'))
+ AND NOT EXISTS(SELECT 1 FROM work_queue_items active
+                WHERE active.lane_id=work_queue_items.lane_id AND active.state='in_progress')
+`
+
+type ReopenWorkQueueItemForPRParams struct {
+	Now        time.Time
+	ID         string
+	Revision   int64
+	Generation int64
+}
+
+// Successful auto-merge items have no open PRs at completion. A new tracked PR
+// admits another cycle on the same lead, without replaying its launch request.
+func (q *Queries) ReopenWorkQueueItemForPR(ctx context.Context, arg ReopenWorkQueueItemForPRParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, reopenWorkQueueItemForPR,
+		arg.Now,
+		arg.ID,
+		arg.Revision,
+		arg.Generation,
+	)
 	if err != nil {
 		return 0, err
 	}

@@ -39,6 +39,38 @@ a diagnostic follow-up for the orchestrator or task lead.
   ordinary Ready/review/merge guards still decide completion. Other merge/startup
   failures keep their existing explicit recovery behavior.
 
+## Follow-ups after a successful merge
+
+A person can steer the existing task lead with another change after its PR has
+merged. The saved publishing, reviewer, task-agent and Auto merge settings still
+apply. The lead branches from current `main` inside its session namespace, opens
+a new PR and tracks it with `ao session claim-pr PR --no-takeover`. The same
+orchestrator can also deliver a requested follow-up through the item's scoped
+message endpoint, with the normal durable completion receipt.
+
+The daemon discovers the new tracked open PR and atomically returns that
+successfully completed Auto merge item to Running. It retains the item, lead,
+original launch receipt and settings; it does not replay the opening prompt or
+create a replacement lead. Each later PR must satisfy current-head review and
+fresh provider checks before the daemon merges it. Confirmed merges complete
+each cycle, and subsequent follow-ups can repeat the same flow after restarts.
+The latest completion timestamp describes the latest finished cycle; retained
+PRs and conversation history preserve earlier deliveries.
+
+A message alone leaves the completed item closed until its next PR is tracked.
+This avoids treating a conversation about delivered work as another delivery.
+If the original lane is occupied, the follow-up waits for it to become free;
+other items are never displaced. Stop fences delivery, reactivation and merging,
+and Start can resume eligible work. Cancelled items, terminated/locked/archived
+leads, archived projects and items without saved Auto merge cannot reactivate
+through this path. Ordinary workflow writes still cannot reopen completed
+items, and concurrent admissions accept only one new cycle.
+
+Merge seams: the candidate and guarded-update queries in `work_queue.sql`,
+queue reconciliation and completed-item message admission, inspection workflow
+context and the shared lead instructions. The SQL bindings are regenerated;
+there is no migration, new API shape, listener, desktop execution or deployment.
+
 ## Implementation and validation
 
 1. Queue-owned standing instructions plus per-item startup/follow-up context;

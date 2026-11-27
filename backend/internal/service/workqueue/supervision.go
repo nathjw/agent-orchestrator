@@ -70,8 +70,9 @@ func (s *Service) supervisionItem(ctx context.Context, id string, caller domain.
 		if strings.HasPrefix(item.Error, manualInterventionPrefix) {
 			return item, apierr.Conflict("WORK_QUEUE_MANUAL_INTERVENTION", "This item requires human intervention; do not send recovery or diagnostic work to its lead", nil)
 		}
-		if !found || !q.Running || item.State != "in_progress" || item.CancelRequested || item.Phase == "paused" || item.Phase == "stopping" || item.LeadSessionID == "" {
-			return item, apierr.Conflict("WORK_QUEUE_HELD", "The item is stopped, cancelled, complete or has no lead; do not restart or replace it", nil)
+		followup := item.State == "completed" && item.Outcome == "completed" && item.Settings.AutoMerge
+		if !found || !q.Running || (item.State != "in_progress" && !followup) || item.CancelRequested || item.Phase == "paused" || item.Phase == "stopping" || item.LeadSessionID == "" {
+			return item, apierr.Conflict("WORK_QUEUE_HELD", "The item is stopped, cancelled or has no active workflow; do not restart or replace it", nil)
 		}
 	}
 	return item, nil
