@@ -819,14 +819,15 @@ WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
         AND conversation_turns.state IN ('queued', 'running')
   );
 
--- name: SettleOrphanedReviewTurns :exec
+-- name: SettleOrphanedReviewTurns :many
 UPDATE conversation_turns
 SET state = 'failed',
     error_message = 'controller ended before the turn completed',
     completed_at = sqlc.arg(completed_at)
 WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
   AND conversation_turns.handled_by_review_id = sqlc.arg(review_id)
-  AND conversation_turns.state IN ('queued', 'running');
+  AND conversation_turns.state IN ('queued', 'running')
+RETURNING id;
 
 -- The running turns visible on the active branch, in the same order as the
 -- snapshot. Interrupt uses this exact projection when in-memory turn tracking

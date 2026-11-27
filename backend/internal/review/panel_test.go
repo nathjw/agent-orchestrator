@@ -64,6 +64,7 @@ func panelFixture(t *testing.T, count int, options ...TriggerOptions) (*Engine, 
 	if len(options) > 0 {
 		opts = options[0]
 	}
+	launcher.interfaceMode = opts.InterfaceMode
 	result, err := e.TriggerWithOptions(t.Context(), worker.ID, opts)
 	if err != nil {
 		t.Fatal(err)
@@ -697,5 +698,129 @@ func TestPrimaryLaunchFailureKeepsItsNotificationSetting(t *testing.T) {
 	run, _, err := st.GetReviewRun(t.Context(), result.Run.ID)
 	if err != nil || run.Status != domain.ReviewRunFailed || !run.AutoInjectReview {
 		t.Fatalf("primary launch failure lost its notification policy: %+v error=%v", run, err)
+	}
+}
+
+// A cold provider restore follows the Chat service's orphan cleanup path; a
+// surviving provider host reattaches without discarding its in-flight turn.
+type recoveringPanelLauncher struct {
+	*panelLauncher
+	store         *sqlite.Store
+	liveReconnect bool
+	restored      bool
+}
+
+func (*recoveringPanelLauncher) InterfaceMode(domain.ReviewerHarness) domain.ReviewerInterfaceMode {
+	return domain.ReviewerInterfaceChat
+}
+
+func (l *recoveringPanelLauncher) Alive(context.Context, string, string) (bool, error) {
+	return l.restored, nil
+}
+
+func (l *recoveringPanelLauncher) RestoreTerminal(ctx context.Context, spec LaunchSpec) (LaunchResult, error) {
+	if !l.liveReconnect {
+		row, _, err := l.store.GetReviewByID(ctx, spec.ReviewSessionID)
+		if err != nil {
+			return LaunchResult{}, err
+		}
+		conversation, err := l.store.ConversationForReview(ctx, row.ID)
+		if err != nil {
+			return LaunchResult{}, err
+		}
+		if _, err := l.store.AbandonOwnedReviewControllerWork(ctx, row.ID, conversation.ID, row.ControllerGeneration, time.Now().UTC()); err != nil {
+			return LaunchResult{}, err
+		}
+	}
+	l.restored = true
+	return LaunchResult{HandleID: reviewerChatHandlePrefix + spec.ReviewSessionID, LaunchID: spec.LaunchID, AgentSessionID: spec.AgentSessionID}, nil
+}
+
+func TestReviewPanelRecoveryWithUnsubmittedPrimaryDraft(t *testing.T) {
+	for _, reconnect := range []bool{false, true} {
+		name := "cold provider fails the abandoned draft"
+		if reconnect {
+			name = "surviving provider continues its draft"
+		}
+		t.Run(name, func(t *testing.T) {
+			original, st, initial, result := panelFixture(t, 1, TriggerOptions{InterfaceMode: domain.ReviewerInterfaceChat})
+			worker, _, _ := original.sessions.GetSession(t.Context(), result.Run.SessionID)
+			now := time.Now().UTC()
+			conversation, err := st.CreateReviewConversation(t.Context(), "primary-recovery-conversation", result.Run.ReviewID, worker.ProjectID, worker.ID, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := st.ClaimReviewChatController(t.Context(), result.Run.ReviewID, "provider-before-restart", "old-generation", now); err != nil || !ok {
+				t.Fatalf("claim=%v error=%v", ok, err)
+			}
+			var draft, support domain.ReviewRun
+			for _, run := range result.CreatedRuns {
+				if run.ParentRunID == "" {
+					continue
+				}
+				if run.ReviewID == result.Run.ReviewID {
+					draft = run
+					continue
+				}
+				support = run
+				if _, err := st.UpdateReviewRunResult(t.Context(), run.ID, domain.ReviewRunComplete, domain.VerdictApproved, "supporting evidence", "", false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if ok, err := st.AppendReviewUserMessage(t.Context(), conversation.ID, worker.ID, result.Run.ReviewID, "old-generation", domain.ConversationMessage{ID: "primary-draft-message", ClientMessageID: BatchMessageID(draft.BatchID), Origin: domain.MessageOriginDaemon, Text: "Inspect independently and submit your private draft"}, "primary-draft-turn", now); err != nil || !ok {
+				t.Fatalf("append=%v error=%v", ok, err)
+			}
+			if err := st.BindTurnToProvider(t.Context(), "primary-draft-turn", "old-provider-turn", now); err != nil {
+				t.Fatal(err)
+			}
+
+			launcher := &recoveringPanelLauncher{panelLauncher: initial, store: st, liveReconnect: reconnect}
+			next := New(Deps{Store: st, Sessions: original.sessions, PRs: original.prs, Projects: original.projects, Launcher: launcher})
+			if err := next.RecoverChatReviewers(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if !launcher.restored {
+				t.Fatal("primary controller was not restored")
+			}
+			if err := next.ReconcileReviewPanels(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			primary, _, err := st.GetReviewRun(t.Context(), result.Run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			savedDraft, _, err := st.GetReviewRun(t.Context(), draft.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			savedSupport, _, err := st.GetReviewRun(t.Context(), support.ID)
+			if err != nil || savedSupport.Status != domain.ReviewRunComplete || savedSupport.Body != "supporting evidence" {
+				t.Fatalf("supporting report changed: %+v error=%v", savedSupport, err)
+			}
+			if launcher.notified {
+				t.Fatal("recovery dispatched synthesis without a completed primary draft")
+			}
+			if !reconnect {
+				if primary.Status != domain.ReviewRunFailed || savedDraft.Status != domain.ReviewRunFailed || primary.PanelDispatched || primary.Verdict != domain.VerdictNone {
+					t.Fatalf("cold restore left the panel waiting: primary=%+v draft=%+v", primary, savedDraft)
+				}
+				if !strings.Contains(primary.Body, "rerun") {
+					t.Fatalf("missing rerun explanation: %q", primary.Body)
+				}
+				return
+			}
+			if primary.Status != domain.ReviewRunRunning || savedDraft.Status != domain.ReviewRunRunning {
+				t.Fatalf("live reattachment discarded recoverable work: primary=%+v draft=%+v", primary, savedDraft)
+			}
+			if _, err := st.UpdateReviewRunResult(t.Context(), draft.ID, domain.ReviewRunComplete, domain.VerdictApproved, "recovered primary draft", "", false); err != nil {
+				t.Fatal(err)
+			}
+			if err := next.ReconcileReviewPanels(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if !launcher.notified || launcher.gotSpec.ReviewSessionID != result.Run.ReviewID || len(launcher.gotSpec.SupportingReports) != 2 {
+				t.Fatal("reattached primary did not receive the complete synthesis")
+			}
+		})
 	}
 }
