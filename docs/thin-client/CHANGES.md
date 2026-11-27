@@ -3381,3 +3381,13 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   conversation response before asserting layout or interactions: the document
   load event alone omits cold lazy-module initialization. Rendering deadlines,
   strict geometry assertions and motion remain unchanged.
+
+- Serialize renderer CI pages because individual specs deliberately apply
+  4-6x CPU throttling while streaming. Preserve the 5s hold assertion and
+  120s stress-test budget. Wait for the fake workspace snapshot before board
+  and reload assertions, and finish the last CDC delivery before teardown;
+  delivery errors now have an explicit assertion. The fake API fallback
+  matches root API URLs, permits actual source-module imports, and supplies
+  schema-checked background settings and notification responses. Unspecified
+  required requests still return actionable errors. All five affected files
+  pass cold/warm checks in reversed file order (32 cases each, no retries).

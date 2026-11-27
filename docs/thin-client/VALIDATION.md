@@ -2648,3 +2648,22 @@ in the registered report; earlier diagnostic or deferred runs are not passes.
 
 Hosted workflows remain manually disabled by the owner. Local Linux checks and
 native smoke do not imply hosted, Windows, macOS or live-provider execution.
+
+The matching-container CI phase on c50f9a91a4 is a further nonpassing diagnostic:
+shard 1 passes 101 cases without retries; shard 2 has 87 clean passes, two board
+startup failures and three retry flakes (board reload, another transparency
+variant and streaming session switching). Its second repetition and final
+unit/build checks were not started. Preserve these results separately.
+
+On the same unchanged source, all four transparency cases pass cold with one
+worker in 34.4s, and all four session-switch cases pass with one worker and
+tracing in 1.8m. The original 4x/6x CPU throttles, 5s hold bound and 120s stress
+budget remain. CI now uses one renderer worker so separate pages do not multiply
+that deliberate stress. Board fixtures await the actual workspace snapshot;
+stream teardown awaits its last CDC delivery and checks delivery errors.
+The root-only API fallback has schema-checked settings/notification defaults,
+actionable missing-fixture errors and a real module-import bypass regression.
+The earlier broad wildcard could match nested source API paths; it is not
+claimed as the proven cause of the board failures. Five complete affected files
+then pass 32 cold and 32 warm cases in reversed file order, with no retries.
+Required committed-tree broad repetitions remain recorded in the report.

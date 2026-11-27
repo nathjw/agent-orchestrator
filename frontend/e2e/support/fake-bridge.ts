@@ -4,15 +4,39 @@ import type { UpdateSettings, UpdateStatus } from "../../src/main/update-setting
 import type { AoBridge } from "../../src/preload";
 import type { DaemonStatus } from "../../src/shared/daemon-status";
 import { coerceUiSettings, DEFAULT_UI_SETTINGS } from "../../src/shared/ui-locale";
+import type { components } from "../../src/api/schema";
 
 async function isolateFakeDaemonHttp(page: Page): Promise<void> {
 	// Page routes supplied by each spec take precedence over context routes,
 	// including routes installed before this helper. Unspecified background API
 	// reads and writes must never escape to a service on the test host.
-	await page.context().route("**/api/**", (route) => route.fulfill({
-		status: 404,
-		json: { error: { code: "NOT_FOUND", message: "No renderer HTTP fixture registered" } },
-	}));
+	// Match only root API paths, never Vite's /src/api/ module requests.
+	await page.context().route(/^https?:\/\/[^/]+\/api\//, (route) => {
+		const request = route.request();
+		const pathname = new URL(request.url()).pathname;
+		if (request.method() === "GET" && pathname === "/api/v1/settings") {
+			return route.fulfill({ json: {
+				defaultSessionMode: "tui", chatHarnesses: ["codex", "claude-code", "gemini", "cursor", "hermes"],
+				client: "renderer-fixture", localEnabled: true, cloudEnabled: false, cloudControlPlaneUrl: "",
+				trackerIntakeEnabled: false, generalAgents: [], chatHibernationEnabled: false,
+				computerUse: false, accountHandoff: false, sessionRetentionDays: 0, versionRefresh: false,
+			} satisfies components["schemas"]["SettingsResponse"] });
+		}
+		if (request.method() === "GET" && pathname === "/api/v1/notifications") {
+			return route.fulfill({ json: {
+				notifications: [], unreadCount: 0, unresolvedCount: 0,
+			} satisfies components["schemas"]["ListNotificationsResponse"] });
+		}
+		return route.fulfill({
+			status: 404,
+			json: { error: { code: "NOT_FOUND", message: `No renderer HTTP fixture registered for ${request.method()} ${pathname}` } },
+		});
+	});
+}
+
+/** The shell loader must have read the fixture before board behavior is tested. */
+export async function waitForFakeWorkspaceSnapshot(page: Page): Promise<void> {
+	await page.waitForFunction(() => (window.__aoFakeAgent?.snapshotCallCount() ?? 0) > 0);
 }
 
 /** Finish arranging the mocked chat before asserting its rendered behavior. */
