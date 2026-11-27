@@ -491,6 +491,7 @@ const server = createServer(async (req, res) => {
 				name: "Smoke project",
 				kind: "single_repo",
 				path: "/asb/smoke-project",
+				repo: "/asb/smoke-project",
 				config: projectConfig,
 			},
 		});
@@ -897,6 +898,10 @@ try {
 	});
 	app = await launchApp();
 	let page = await app.firstWindow();
+	// The global inbox belongs to the visible sidebar; its accessible name adds
+	// unread/attention state. Keep the locator stable and assert that state below.
+	const notificationTrigger = () => page.getByRole("complementary", { name: /^(Navigation|Collapsed navigation)$/ })
+		.getByRole("button", { name: /^Notifications(?:,|$)/ });
 	const openHostPanel = async (name, host = "ASB smoke") => {
 		await page.getByRole("complementary", { name: "Navigation", exact: true })
 			.getByRole("button", { name: `Host settings for ${host}`, exact: true }).click();
@@ -1134,7 +1139,7 @@ try {
 		assert.equal((await page.evaluate(() => window.ao.remotes.list()))[0].password, undefined);
 		const nav = page.getByRole("complementary", { name: "Navigation", exact: true });
 		await nav.getByRole("button", { name: "Board in Smoke project on ASB smoke", exact: true }).click();
-		const trigger = () => notificationsBaseline ? page.getByTestId("panel-topbar-controls").getByRole("button", { name: /notifications/i }) : page.getByRole("button", { name: /^Notifications/ });
+		const trigger = () => notificationsBaseline ? page.getByTestId("panel-topbar-controls").getByRole("button", { name: /notifications/i }) : notificationTrigger();
 		const snapshot = name => page.screenshot({ path: join(evidence, `notifications-${name}-${notificationsBaseline ? "before" : "after"}.png`) });
 		const item = (type, extra = {}) => ({ id: `notice-${type}`, type, title: type === "needs_input" ? "Your decision is needed" : "Pull request merged", body: type === "needs_input" ? "The agent needs your answer before continuing." : "The change is now available.", target: { kind: "session", sessionId: "smoke-session" }, sessionId: "smoke-session", projectId: "smoke-project", prUrl: "", status: "unread", createdAt: "2026-11-27T00:00:00Z", ...extra });
 		const refresh = async rows => { notifications = rows; notify("notification_created"); };
@@ -2651,16 +2656,16 @@ try {
 		console.log(JSON.stringify({ scope: "host navigation tree", ok: true, osSandbox: sandbox.enabled, evidence, dataDir: state, hostUrls: [server.address().port, secondServer.address().port].map((port) => `http://127.0.0.1:${port}`), errors }));
 		return;
 	}
-	const topbar = page.getByTestId("panel-topbar-controls");
-	await expect(page.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();
+	await expect(notificationTrigger()).toBeVisible();
+	await expect(notificationTrigger()).toHaveAccessibleName("Notifications");
 	await expect.poll(() => notificationStreams.size).toBe(1);
 	notifications = [
 		{ id: "smoke-needs-input", type: "needs_input", title: "Smoke task needs action", body: "The remote agent is waiting for your answer.", target: { kind: "session", sessionId: "smoke-session" } },
 		{ id: "smoke-merged", type: "pr_merged", title: "Smoke change merged", body: "The remote pull request was merged.", target: { kind: "session", sessionId: "smoke-session" } },
 	].map((item) => ({ ...item, sessionId: "smoke-session", projectId: "smoke-project", prUrl: "", status: "unread", createdAt: "2026-11-22T00:00:00Z" }));
 	notify("notification_created");
-	await expect(page.getByRole("button", { name: /^Notifications, 2 unread/ })).toBeVisible();
-	await page.getByRole("button", { name: /^Notifications, 2 unread/ }).click();
+	await expect(notificationTrigger()).toHaveAccessibleName(/^Notifications, 2 unread/);
+	await notificationTrigger().click();
 	const inbox = page.getByRole("dialog", { name: "Notifications", exact: true });
 	await expect(inbox.getByText("Smoke task needs action", { exact: true })).toBeVisible();
 	await expect(inbox.getByText("Smoke change merged", { exact: true })).toBeVisible();
@@ -2945,7 +2950,7 @@ try {
 		console.log(JSON.stringify({ scope: "harness submenu pointer crossing", ok: true, dropdown: true, contextmenu: true, selection: true, keyboardDismissal: true, osSandbox: sandbox.enabled, evidence, errors }));
 		return;
 	}
-	await topbar.getByRole("button", { name: "Notifications", exact: true }).click();
+	await notificationTrigger().click();
 	await inbox.getByRole("listitem").filter({ hasText: "Smoke change merged" }).hover();
 	await inbox.getByRole("button", { name: "Clear notification: ASB smoke: Smoke change merged", exact: true }).click();
 	await expect.poll(() => notifications.length).toBe(1);
@@ -3235,7 +3240,7 @@ try {
 
 
  showLeadWorkingFixture=true; await page.reload();
- await expect(page.getByLabel("Agent working",{exact:true}).first()).toBeVisible();
+ await expect(page.getByRole("tab", { name: /^Smoke agent ·/ }).getByRole("img", { name: "Working", exact: true })).toBeVisible();
  showLeadWorkingFixture=false;showLiveThinkingFixture=true;await page.reload();
  const liveThinking=page.locator("details").filter({has:page.getByText("Streaming private thinking",{exact:true})}).last();
  await expect(liveThinking).toHaveAttribute("open","");

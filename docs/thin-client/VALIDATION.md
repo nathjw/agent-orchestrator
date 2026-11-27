@@ -2577,3 +2577,31 @@ explicit hover-preview coverage uses a controlled clock and unmount. Product
 hover behavior is unchanged. Fixed repository/SCM/Markdown files pass4/5/136
 cases respectively, with seeds4101/4102/4103 and no unhandled errors. Complete
 repetitions including these final repairs remain required before publication.
+
+The first repaired complete selection on49baffd6cd passes858files and15,408
+cases (7intentional skips,0failures,0unhandled errors), seed4101,maxWorkers2,
+1125.82s. Its thin subset is50files/454cases, allpassing. The different-seed4102
+complete repetition is still active on the same frozen source tree.
+
+Native smoke independently reproduced the old topbar Notifications click
+timeout (30s). Locate the actual sidebar control and retain explicit status
+labels and all original navigation/acknowledgement/clearing assertions. Use the
+shared lead's localized Working label and retain the separate thin task-agent
+Agent working label. A later intermittent startup failure exposed an incomplete
+GET project fixture: its missing required repo field lets inspector polling
+return undefined into the project cache shared with new chat. Make GET match
+PUT and the wire schema. The focused Notifications flow and complete standard
+native flow now pass in sandboxed Linux Electron45.4.1 with0rendererJavaScript
+errors. Expected CSP/409/503fixture responses are distinct from JavaScript errors.
+All intermediate failures and one interrupted missing-recorder attempt are
+retained in the registered report, not counted as passes.
+
+Complete backend count3/race/shuffle41 plus mapped integration proof on backend
+tree67d1d06ac42cb70519a7717623bb482a1eebc805 covers239passing core packages,
+18no-test package skips,52,905test/subtestpasses/429skips,allrequiredheavygroups
+and tagged CLI E2E (5,340passes/12skips). Build,vet,gofmt,ao_local build and
+75private-profile test executions,public-boundary,and3fresh-install Docker
+repetitions pass. Real Electron origin boundaries pass9/9 with XDG_SESSION_TYPE
+x11 only in native test children under owned Xvfb. Full lint still reports16
+findings in unchanged source files; new-code lint is clean. That is an explicit
+nonpassing check awaiting a scope decision, not an unavailable prerequisite.

@@ -3335,3 +3335,11 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   Markdown routing clicks omit unrelated hover work, while the actual hover
   preview uses a controlled clock and explicit unmount. This avoids a reproduced
   third-party double-open timer escaping teardown without changing product code.
+
+- Standard native desktop smoke now opens the visible sidebar Notifications
+  control, preserving unread/attention, click/navigation and clearing assertions.
+  Keep the lead's localized Working indicator distinct from the task-agent's
+  existing Agent working indicator. Supply the required repo field in the GET
+  project fixture, matching its PUT response and the generated wire contract;
+  otherwise inspector polling can poison the shared new-chat project cache.
+  Focused Notifications and complete standard sandboxed Electron flows pass.
