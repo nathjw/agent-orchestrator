@@ -3243,3 +3243,8 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   FileContentPane keeps the bounded source-view path and translated recorded-edit
   notice. Further validation targets this integrated tree rather than treating
   earlier-head results as coverage for the new schema and storage behavior.
+
+- Cold shell-fixture follow-up reproduces a 10-second import-hook failure with
+  32 startup cases unrun. Collect the real lazy-chat dependencies with the test
+  fixture instead of timing compilation as hook work. Cold/warm one-worker
+  checks each pass all 100 cases with unchanged assertion and timeout budgets.

@@ -2537,3 +2537,14 @@ that case), reset the platform mock and restore spies after each case. All 294
 ChatWorkspace tests pass with each of seeds 4101, 4102 and 4103, at one worker
 (882 passing executions). The four initial ordering failures pass alone;
 failed/intermediate runs are retained separately, not counted as passes.
+
+Cold shell-fixture loading was separately reproduced on integrated head
+`726907758fe5` with one worker and a new empty Vite cache. The unchanged
+10-second beforeAll import of OrchestratorStartingChat timed out: 68 cases
+passed and 32 startup cases did not run (18.25s total). The module performs no
+startup I/O; it declares components and loads the real chat dependency graph.
+Move that existing preload into fixture collection, as with the lazy settings
+section. Keep the normal hook, interaction and 20-second test budgets unchanged.
+A separate empty-cache run with seed 4103 passes all 100 cases in 10.90s; reusing
+that cache with seed 4102 passes all 100 in 9.04s. No partial/hook-failed case is
+counted as a pass, and no mock replaces the starting-chat component.
