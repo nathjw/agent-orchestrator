@@ -44,7 +44,7 @@ export function CoordinationPost(props: CoordinationPostProps) {
 		: savedName && savedName !== sessionId ? savedName
 			: session?.title && session.title !== sessionId ? session.title
 				: sessionId ? "Agent" : savedName || "Orchestrator";
-	if (pause) return <CheckpointPausePost pause={pause} originalText={props.originalText ?? props.text} createdAt={props.createdAt} sessionId={sessionId} projectId={projectId} name={session?.title ?? "Task lead"} />;
+	if (pause) return <CheckpointPausePost pause={pause} originalText={props.originalText ?? props.text} createdAt={props.createdAt} sessionId={sessionId} projectId={projectId} name={session?.title} />;
 	const outcome = completion && Object.hasOwn(postOutcomes, completion.outcome) ? postOutcomes[completion.outcome] : undefined;
 	const report = props.state && Object.hasOwn(reportStates, props.state) ? reportStates[props.state] : undefined;
 	const status = completion

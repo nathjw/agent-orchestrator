@@ -1,3 +1,5 @@
+import { useTranslation } from "react-i18next";
+import type { MessageKey } from "../../i18n/messages";
 import { SessionLabelLink } from "./ChatMarkdown";
 import { Bot, ChevronDown } from "../app-icons";
 
@@ -10,9 +12,9 @@ export interface CheckpointPause {
 	continuation?: string;
 }
 
-const labels: Record<string, string> = {
-	requested: "Pause requested", acknowledged: "Pausing at checkpoint", paused: "Paused at checkpoint",
-	resuming: "Resume queued", resumed: "Resumed", cancelled: "Pause cancelled",
+const labels: Record<string, MessageKey> = {
+	requested: "chat.pause.requested", acknowledged: "chat.pause.acknowledged", paused: "chat.pause.paused",
+	resuming: "chat.pause.resuming", resumed: "chat.pause.resumed", cancelled: "chat.pause.cancelled",
 };
 
 /** Recognize only the daemon's bounded, correlated protocol envelope. */
@@ -27,16 +29,17 @@ export function readCheckpointPause(text: string): CheckpointPause | undefined {
 
 /** A workflow receipt, with executable instructions kept in the disclosure. */
 export function CheckpointPausePost({ pause, originalText, createdAt, sessionId, projectId, name }: { sessionId?: string; projectId?: string; name?: string; pause: CheckpointPause; originalText?: string; createdAt: string }) {
-	const label = labels[pause.state] ?? "Checkpoint pause";
+	const { t } = useTranslation();
+	const label = t(labels[pause.state] ?? "chat.pause.title");
 	return <article aria-label={label} data-testid="checkpoint-pause" className="my-2 rounded-md border border-border bg-surface px-3 py-2 text-sm">
-		<div className="flex items-center gap-2"><Bot aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" /><span className="font-medium">{label}</span>{sessionId && projectId && <SessionLabelLink href={`ao://sessions/${encodeURIComponent(projectId)}/${encodeURIComponent(sessionId)}`} className="ml-auto text-xs text-muted-foreground hover:underline">{name || "Task lead"}</SessionLabelLink>}</div>
+		<div className="flex items-center gap-2"><Bot aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" /><span className="font-medium">{label}</span>{sessionId && projectId && <SessionLabelLink href={`ao://sessions/${encodeURIComponent(projectId)}/${encodeURIComponent(sessionId)}`} className="ml-auto text-xs text-muted-foreground hover:underline">{name || t("chat.pause.lead")}</SessionLabelLink>}</div>
 		<p className="mt-1 break-words">{pause.checkpoint}</p>
 		<p className="mt-0.5 break-words text-xs text-muted-foreground">{pause.reason}</p>
 		{pause.continuation && <p className="mt-1 break-words">{pause.continuation}</p>}
-		{pause.state === "requested" && <p className="mt-1 text-xs text-muted-foreground">Waiting for the lead to acknowledge this checkpoint and end its turn.</p>}
-		{pause.state === "paused" && <p className="mt-1 text-xs text-muted-foreground">Waiting for the requester to resume this task.</p>}
-		<details className="group/pause mt-2 text-xs text-muted-foreground"><summary className="flex w-fit cursor-pointer list-none items-center gap-1 [&::-webkit-details-marker]:hidden"><ChevronDown aria-hidden="true" className="size-3 transition-transform group-open/pause:rotate-180" />Pause details</summary>
-			<p className="mt-2">Pause: <code>{pause.id}</code></p><time dateTime={createdAt}>{new Date(createdAt).toLocaleString()}</time>
+		{pause.state === "requested" && <p className="mt-1 text-xs text-muted-foreground">{t("chat.pause.waitingForLead")}</p>}
+		{pause.state === "paused" && <p className="mt-1 text-xs text-muted-foreground">{t("chat.pause.waitingForRequester")}</p>}
+		<details className="group/pause mt-2 text-xs text-muted-foreground"><summary className="flex w-fit cursor-pointer list-none items-center gap-1 [&::-webkit-details-marker]:hidden"><ChevronDown aria-hidden="true" className="size-3 transition-transform group-open/pause:rotate-180" />{t("chat.pause.details")}</summary>
+			<p className="mt-2">{t("chat.pause.idLabel")} <code>{pause.id}</code></p><time dateTime={createdAt}>{new Date(createdAt).toLocaleString()}</time>
 			{originalText && <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-background p-2">{originalText}</pre>}
 		</details>
 	</article>;
