@@ -4,6 +4,23 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Claude timeline setup repetition (2026-11-28)
+
+- `352191cc54` makes the native Claude reader emit the system prompt and tool
+  definitions on their first occurrence and subsequent changes, preserving every
+  model request and conversation event. Unchanged setup no longer exhausts the
+  bounded timeline before later responses can be read.
+- Preserve per-native-conversation, per-query-source comparison on upstream merges:
+  main SDK/REPL requests share a catalog; auxiliary requests retain their own.
+  Reordered tools stay quiet; changed or reintroduced definitions remain visible
+  with native raw JSON. Context still resolves the complete latest request.
+- Regression fixtures cover 80 requests, 32 tools, two user turns, the final
+  response, changed/restored schemas and auxiliary requests. Affected private
+  reader/service race suites, build, vet and new-code lint pass; full-suite
+  results and exact environment/platform gaps are recorded in the PR.
+- Requires an updated owning daemon; no renderer, API, listener, desktop execution
+  or authentication boundary changes. Existing native transcripts are read-only.
+
 ## Visible compaction and consequential chat outcomes (2026-11-28)
 
 - `379aa85077` keeps compaction markers and available token savings outside
