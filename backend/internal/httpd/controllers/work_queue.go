@@ -19,6 +19,7 @@ import (
 type WorkQueueService interface {
 	View(context.Context, domain.ProjectID) (domain.WorkQueueView, error)
 	Item(context.Context, domain.ProjectID, string) (domain.WorkQueueItem, error)
+	Raise(context.Context, domain.ProjectID, domain.SessionID, workqueuesvc.AgentDraftInput) (domain.WorkQueueItem, error)
 	Create(context.Context, domain.ProjectID, workqueuesvc.ItemInput) (domain.WorkQueueItem, error)
 	Edit(context.Context, domain.ProjectID, string, workqueuesvc.ItemInput) (domain.WorkQueueItem, error)
 	Delete(context.Context, domain.ProjectID, string, int64) error
@@ -45,6 +46,7 @@ func (c *WorkQueueController) Register(r chi.Router) {
 	r.Post("/projects/{projectId}/work-queue/lanes", c.lane)
 	r.Put("/projects/{projectId}/work-queue/lanes/{laneId}", c.lane)
 	r.Delete("/projects/{projectId}/work-queue/lanes/{laneId}", c.lane)
+	r.Post("/projects/{projectId}/work-queue/raise", c.raise)
 	r.Post("/projects/{projectId}/work-queue/items", c.item)
 	r.Get("/projects/{projectId}/work-queue/items/{itemId}", c.item)
 	r.Put("/projects/{projectId}/work-queue/items/{itemId}", c.item)
@@ -127,30 +129,10 @@ func (c *WorkQueueController) item(w http.ResponseWriter, r *http.Request) {
 			envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_JSON", "Invalid work queue request", nil)
 			return
 		}
-		if in.Attachments != nil {
-			if len(*in.Attachments) > maxAttachments {
-				envelope.WriteAPIError(w, r, 400, "bad_request", "TOO_MANY_ATTACHMENTS", "too many attachments", nil)
-				return
-			}
-			total := 0
-			for index := range *in.Attachments {
-				a := &(*in.Attachments)[index]
-				if a.Path != "" {
-					continue
-				}
-				decoded, err := decodeAttachment(AttachmentInput{MimeType: a.MimeType, Data: a.Data}, maxAttachmentBytes)
-				if err != nil {
-					envelope.WriteAPIError(w, r, 400, "bad_request", err.code, err.message, nil)
-					return
-				}
-				total += len(decoded.Data)
-				if total > maxAttachmentsBytes {
-					envelope.WriteAPIError(w, r, 400, "bad_request", "ATTACHMENTS_TOO_LARGE", "attachments are too large", nil)
-					return
-				}
-				a.Content, a.Ext = decoded.Data, decoded.Ext
-			}
+		if !decodeQueueAttachments(w, r, in.Attachments) {
+			return
 		}
+
 		if r.Method == http.MethodPost {
 			status = 201
 			v, err = c.Svc.Create(r.Context(), p, workqueuesvc.ItemInput(in))
@@ -259,4 +241,49 @@ func (c *WorkQueueController) presets(w http.ResponseWriter, r *http.Request) {
 	}
 	v, found, err := c.Svc.Presets(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")))
 	queueReply(w, r, 200, WorkQueuePresetsResponse{Found: found, Agents: v}, err)
+}
+
+func (c *WorkQueueController) raise(w http.ResponseWriter, r *http.Request) {
+	if !c.available(w, r) {
+		return
+	}
+	var in WorkQueueAgentDraftRequest
+	r.Body = http.MaxBytesReader(w, r.Body, maxSpawnBodyBytes)
+	if err := decodeJSONStrict(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_JSON", "Invalid agent draft request", nil)
+		return
+	}
+	if !decodeQueueAttachments(w, r, in.Attachments) {
+		return
+	}
+	v, err := c.Svc.Raise(r.Context(), queueProject(r), domain.SessionID(caller.From(r.Context())), workqueuesvc.AgentDraftInput(in))
+	queueReply(w, r, 201, WorkQueueItemResponse{Item: v}, err)
+}
+
+func decodeQueueAttachments(w http.ResponseWriter, r *http.Request, attachments *[]workqueuesvc.AttachmentInput) bool {
+	if attachments != nil {
+		if len(*attachments) > maxAttachments {
+			envelope.WriteAPIError(w, r, 400, "bad_request", "TOO_MANY_ATTACHMENTS", "too many attachments", nil)
+			return false
+		}
+		total := 0
+		for index := range *attachments {
+			a := &(*attachments)[index]
+			if a.Path != "" {
+				continue
+			}
+			decoded, err := decodeAttachment(AttachmentInput{MimeType: a.MimeType, Data: a.Data}, maxAttachmentBytes)
+			if err != nil {
+				envelope.WriteAPIError(w, r, 400, "bad_request", err.code, err.message, nil)
+				return false
+			}
+			total += len(decoded.Data)
+			if total > maxAttachmentsBytes {
+				envelope.WriteAPIError(w, r, 400, "bad_request", "ATTACHMENTS_TOO_LARGE", "attachments are too large", nil)
+				return false
+			}
+			a.Content, a.Ext = decoded.Data, decoded.Ext
+		}
+	}
+	return true
 }

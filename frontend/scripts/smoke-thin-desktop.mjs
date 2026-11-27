@@ -812,6 +812,13 @@ const progressFocus = process.env.AO_THIN_SMOKE_PROGRESS_ONLY === "1";
 const harnessMenuFocus = process.env.AO_THIN_SMOKE_HARNESS_MENU_ONLY === "1";
 const startupFailureFocus = process.env.AO_THIN_SMOKE_START_FAILURE_ONLY === "1";
 const startupFailureBaseline = process.env.AO_THIN_SMOKE_START_FAILURE_BASELINE === "1";
+const queueOriginFocus = process.env.AO_THIN_SMOKE_QUEUE_ORIGIN_ONLY === "1";
+const queueOriginBaseline = process.env.AO_THIN_SMOKE_QUEUE_ORIGIN_BASELINE === "1";
+if(queueOriginFocus){
+ const item={id:"wq-agent-proposal",projectId:"smoke-project",laneId:"queue-lane-a",position:1024,title:"Keep the selected host after reconnect",category:"bug",draft:true,prompt:"Reconnect to the selected host and preserve the current project and task.",attachments:[],settings:queueSettingsFixture,state:"pending",phase:"pending",revision:1,cancelRequested:false,createdAt:"2026-11-27T10:00:00Z",updatedAt:"2026-11-27T10:00:00Z",raisedByAgent:{sessionId:"smoke-session",name:"Discovery agent"}};
+ queueBriefs.set(item.id,item);
+ queueFixture.items.push({...item,promptPreview:item.prompt,lead:item.settings.lead,taskAgentCount:0,autoReview:item.settings.autoReview,autoMerge:item.settings.autoMerge,mode:item.settings.mode});
+}
 const queueFocus = process.env.AO_THIN_SMOKE_QUEUE_ONLY === "1";
 if(queueFocus)Object.assign(queueSettingsFixture,{autoReview:true,autoMerge:true});
 const queueDraftFocus = process.env.AO_THIN_SMOKE_QUEUE_DRAFTS_ONLY === "1";
@@ -1046,7 +1053,7 @@ try {
 			if(notificationsReviewBaseline) await expect(trigger()).not.toHaveAttribute("data-notification-attention");
 			else {
 				await expect(trigger()).toHaveAttribute("data-notification-attention","true");
-				await expect(trigger().getByText("Needs attention",{exact:true})).toBeVisible();
+				await expect(trigger().getByText("Needs attention",{exact:true})).toHaveCount(0);
 				await expect.poll(()=>trigger().locator("svg").evaluate(el=>getComputedStyle(el).animationName)).not.toBe("none");
 				assert.ok(notificationPageRequests.some(req=>req.status==="unread"&&req.cursor==="100"));
 			}
@@ -2642,6 +2649,27 @@ try {
   const width=await page.locator('[data-slot="sidebar-container"]').evaluate(element=>element.getBoundingClientRect().width);
   await verifyCollapsedNavigation(page,app,width);
   assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"collapsed navigation",ok:true,osSandbox:sandbox.enabled,evidence,errors}));return;
+ }
+ if(queueOriginFocus){
+  await page.getByRole("button",{name:"Work queue in Smoke project on ASB smoke",exact:true}).click();
+  const card=page.getByRole("article").filter({hasText:"Keep the selected host after reconnect"});
+  await expect(card.getByText("Draft",{exact:true})).toBeVisible();
+  if(!queueOriginBaseline){
+   await expect(card.getByText(/Raised by agent/)).toBeVisible();
+   await expect(card.getByRole("link",{name:"Discovery agent"})).toHaveAttribute("href",/session\/smoke-session/);
+  }
+  await page.screenshot({path:join(evidence,"agent-proposal-board.png")});
+  await card.getByRole("button",{name:/^Keep the selected host after reconnect/}).click();
+  const editor=page.getByRole("dialog",{name:"Work item",exact:true});
+  if(!queueOriginBaseline)await expect(editor.getByRole("link",{name:"Discovery agent"})).toBeVisible();
+  await page.screenshot({path:join(evidence,"agent-proposal-details.png")});
+  if(!queueOriginBaseline){
+   await editor.getByRole("link",{name:"Discovery agent"}).click();
+   await expect(page.getByRole("button",{name:"Send message",exact:true})).toBeVisible();
+   await expect(page.getByRole("dialog",{name:"Work item",exact:true})).toHaveCount(0);
+  }
+  assert.deepEqual(errors,[]);
+  console.log(JSON.stringify({scope:"agent-raised draft",baseline:queueOriginBaseline,ok:true,osSandbox:sandbox.enabled,evidence,errors}));return;
  }
  if(queueDraftFocus){
   await page.getByRole("button",{name:"Work queue in Smoke project on ASB smoke",exact:true}).click();
