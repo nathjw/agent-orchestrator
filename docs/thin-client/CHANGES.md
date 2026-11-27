@@ -12,6 +12,10 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   lead remain reserved; Stop/Start and late readiness cannot clear the block.
 - `51ce1b782b` retires escalated failure callbacks durably, so a person's
   explicit Retry cannot deliver the old failure and re-block recovered work.
+- `4e4bedec6d` preserves attention retry eligibility until actual delivery
+  succeeds and retains manual-intervention facts through failed Stop attempts.
+  Regressions prove transient recovery, three-attempt exhaustion and Stop/Start
+  fences; uncertain delivery still requires cancellation rather than replay.
 - Human-only `work_queue_failed` notifications reuse the authenticated remote
   inbox and queue target. An additive migration retains notification history
   and dedupe tombstones. Generated SQL/API artifacts accompany the source.
@@ -22,6 +26,10 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   priority, callback/message fences and explicit human Retry. Thin tests,
   typecheck, isolated native Electron before/after navigation and artifact audit
   pass. Full validation results and exact baseline/platform gaps are in the PR.
+- CI-compatible rechecks use umask022 and isolated HOME/TMP/XDG: all five
+  initially failing Go packages pass. The normal Docker entrypoint and all three
+  native Electron origin boundaries pass. Hosted validation remains intentionally
+  unavailable; no Actions, billing or repository settings are changed.
 - Preserve the scheduler/supervision/callback and notification seams on upstream
   merges; see [the recovery contract](FAILURE-RECOVERY.md). No new listener,
   desktop execution, telemetry, model fallback or permission downgrade.
