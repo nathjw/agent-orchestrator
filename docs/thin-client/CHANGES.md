@@ -110,6 +110,9 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
 - Completed-item inspection and requested orchestrator follow-ups retain the
   saved workflow. Queued follow-up delivery honours Stop even before a new PR
   reactivates the item. Direct human restrictions remain authoritative.
+- `207271a197` reconsiders waiting tracked follow-ups after active work releases
+  a lane and before pending starts. A reproduced backlog regression prevents
+  continuous pending work from starving follow-up supervision.
 - Focused checks cover four cycles, restart discovery, independent PR review,
   lane waiting, ownership, cancellation, generation/revision races, concurrent
   admission and stopped delivery. Broad validation and exact environment gaps

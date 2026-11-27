@@ -60,7 +60,9 @@ PRs and conversation history preserve earlier deliveries.
 A message alone leaves the completed item closed until its next PR is tracked.
 This avoids treating a conversation about delivered work as another delivery.
 If the original lane is occupied, the follow-up waits for it to become free;
-other items are never displaced. Stop fences delivery, reactivation and merging,
+other active items are never displaced. Once a lane frees, waiting tracked
+follow-ups are reconsidered before pending starts, so a backlog cannot starve
+their supervision. Stop fences delivery, reactivation and merging,
 and Start can resume eligible work. Cancelled items, terminated/locked/archived
 leads, archived projects and items without saved Auto merge cannot reactivate
 through this path. Ordinary workflow writes still cannot reopen completed
