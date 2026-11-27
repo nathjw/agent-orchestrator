@@ -20,6 +20,11 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   budget, retains stopped-queue diagnostics and sends exhausted cleanup to the
   human inbox. Real-loop regressions prove bounded runtime calls, revisions and
   CDC events; only explicit human recovery rearms cleanup.
+- `6e19d2e081` waits for durable attention acceptance and observes finished
+  callback-free failures outside coordination's outstanding-work list. Failed
+  receipts are retired once; uncertain attention requires cancellation rather
+  than replay. Real asynchronous coordination/SQLite regressions cover pending,
+  accepted, failed and uncertain delivery, restart, active leads and item ownership.
 - Merged private main `51f3b8e451`, preserving both ledger entries. The only
   conflict was this ledger; upstream chat and storage changes are retained.
 - Human-only `work_queue_failed` notifications reuse the authenticated remote
