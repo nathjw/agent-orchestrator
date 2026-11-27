@@ -4,6 +4,26 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Text and icon notification attention (2026-11-27)
+
+- `e72721fbd5` removes the warning background and inset ring from the thin
+  sidebar notification row, replaces the urgent count's filled badge with plain
+  text, and removes the redundant collapsed inbox-failure dot. Semibold warning
+  text, the existing ringing-bell/alert icons and reduced-motion-aware icon
+  pulse carry the attention state. Ordinary hover and keyboard focus remain.
+- Preserve this thin-only styling on upstream merges. Attention classification,
+  accessible names, unread counts, acknowledgement and host-scoped navigation
+  remain unchanged; no API, IPC or desktop authority is added.
+- All 371 thin tests, nine focused notification tests, both frontend typechecks,
+  Linux thin packaging/capability audit, three Electron API-boundary tests and
+  the public-boundary script pass. Matching sandboxed Electron captures cover
+  light/dark, expanded/collapsed attention and inbox-failure states.
+- The full CI-selected frontend suite has 782 passes and one existing
+  `CenterPane.tsx` localization failure, reproduced on exact `main`. The
+  guarded-navigation integration cannot start without `xvfb-run`; hosted
+  workflows are manually disabled. Native macOS/Windows and live-host execution
+  are not claimed verified. Registered session evidence records these gaps.
+
 ## External browser default for Chat links (2026-11-27)
 
 - `f9a847ece9` sends thin Chat HTTP(S) links to the desktop's existing external
