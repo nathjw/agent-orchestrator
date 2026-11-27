@@ -1453,6 +1453,7 @@ function notificationIcon(type: string) {
 			return CheckCheck;
 		case "ready_to_merge":
 			return GitPullRequestArrow;
+		case "work_queue_failed":
 		case "work_queue_start_failed":
 		case "agent_failed":
 			return CircleAlert;
@@ -1476,6 +1477,7 @@ function notificationIconClass(type: string): string {
 		case "review_feedback":
 		case "review_changes_requested":
 			return "text-warning";
+		case "work_queue_failed":
 		case "work_queue_start_failed":
 		case "agent_failed":
 			return "text-error";

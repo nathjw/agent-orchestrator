@@ -620,3 +620,12 @@ func TestCoordinationUncertainSteerRecoversWithoutResendingGuidance(t *testing.T
 		t.Fatalf("uncertain steer resent or lost: %+v recovered=%v", w, msg.recoveredSteer)
 	}
 }
+
+func TestFailedCompletionNeverDelegatesApplicationDiagnosis(t *testing.T) {
+	for _, outcome := range []string{"failed", "delivery_unknown"} {
+		message := completionMessage(domain.CoordinationWork{ID: "request", TargetSessionID: "worker", Outcome: outcome, ErrorMessage: "provider crashed"})
+		if !strings.Contains(message, "Do not diagnose or delegate diagnosis") || !strings.Contains(message, "human intervention") {
+			t.Fatal("failure callback lacks recovery boundary", message)
+		}
+	}
+}

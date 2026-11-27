@@ -31,7 +31,7 @@ func WorkQueueWorkflowInstructions(item WorkQueueItem) string {
 	if item.Settings.AutoMerge {
 		finish = "Auto merge is enabled: the daemon merges after its review/check guards pass. Keep addressing feedback until the tracked PR is merged; do not merge it yourself."
 	}
-	return fmt.Sprintf("## Project work queue workflow\n\nUser-configured item %s, project %s authorizes: implement, verify, commit the task branch, push it and open/update its PR. Track the PR with ao session claim-pr PR --no-takeover; branch discovery alone is insufficient. Address CI and configured reviews. %s An ended turn, local commit or artifact is not a finished item. The saved queue workflow supplies publishing authority; do not ask again just because the brief is freeform. Direct human read-only, local-only, review-only, do-not-publish or Stop restrictions still win: report conflicts. Keep work in the existing lead; never replace it to bypass a blocker. Use normal harness approvals, requesting an outside-sandbox Git/AO command when needed.", item.ID, item.ProjectID, finish)
+	return fmt.Sprintf("## Project work queue workflow\n\nUser-configured item %s, project %s authorizes: implement, verify, commit the task branch, push it and open/update its PR. Track the PR with ao session claim-pr PR --no-takeover; branch discovery alone is insufficient. Address CI and configured reviews. %s Never diagnose or delegate diagnosis of Orchestrator, daemon, reviewer, harness or transport failures. The daemon owns bounded automatic retries; persistent application failures require manual intervention. Do not manually retrigger failed reviews, change permissions or models, or spend turns investigating application failures. An ended turn, local commit or artifact is not a finished item. The saved queue workflow supplies publishing authority; do not ask again just because the brief is freeform. Direct human read-only, local-only, review-only, do-not-publish or Stop restrictions still win: report conflicts. Keep work in the existing lead; never replace it to bypass a blocker. Use normal harness approvals, requesting an outside-sandbox Git/AO command when needed.", item.ID, item.ProjectID, finish)
 }
 
 // Validate bounds settings before any queue item can reserve a lane.
@@ -122,6 +122,7 @@ type WorkQueueItem struct {
 	DispatchID       string                `json:"-"`
 	DispatchAccepted bool                  `json:"-"`
 	CancelRequested  bool                  `json:"cancelRequested"`
+	RuntimeFailures  int64                 `json:"-"`
 	ResumeGeneration int64                 `json:"-"`
 	Revision         int64                 `json:"revision"`
 	CreatedAt        time.Time             `json:"createdAt"`

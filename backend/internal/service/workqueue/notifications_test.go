@@ -145,7 +145,7 @@ func TestStartupPreparationErrorsNotifyExceptRecoveryAndStoppedWork(t *testing.T
 		stop bool
 		want int
 	}{
-		{"failed", errors.New("Harness not installed"), false, 1},
+		{"failed", errors.New("Harness not installed"), false, 0},
 		{"recovering", errRecoveryPending, false, 0},
 		{"conflict", domain.ErrWorkQueueConflict, false, 0},
 		{"stopped", errors.New("Harness not installed"), true, 0},
@@ -154,7 +154,7 @@ func TestStartupPreparationErrorsNotifyExceptRecoveryAndStoppedWork(t *testing.T
 			s, _, rt := fixture(t)
 			sink := &failingNotificationSink{}
 			s.d.Notifications = sink
-			add(t, s, "broken", view(t, s).Lanes[0].ID)
+			item := add(t, s, "broken", view(t, s).Lanes[0].ID)
 			start(t, s)
 			sweep(t, s, 1)
 			broken := failingStartupRuntime{fakeRuntime: rt, err: tc.err}
@@ -166,8 +166,18 @@ func TestStartupPreparationErrorsNotifyExceptRecoveryAndStoppedWork(t *testing.T
 				}
 			}
 			s.d.Runtime = broken
-			if _, err := s.Reconcile(t.Context(), "p"); !errors.Is(err, tc.err) {
+			var wantErr error
+			if errors.Is(tc.err, domain.ErrWorkQueueConflict) {
+				wantErr = tc.err
+			}
+			if _, err := s.Reconcile(t.Context(), "p"); !errors.Is(err, wantErr) {
 				t.Fatal(err)
+			}
+			if tc.stop {
+				current := read(t, s, item.ID)
+				if current.Error != "" || current.RuntimeFailures != 0 {
+					t.Fatal("stale startup error survived Stop", current)
+				}
 			}
 			if len(sink.intents) != tc.want {
 				t.Fatalf("notifications = %+v", sink.intents)

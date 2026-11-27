@@ -3,6 +3,7 @@ package workqueue
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -145,7 +146,7 @@ func TestProgressRequiresDurableCompletionAndSettledOwnership(t *testing.T) {
 			s.task.PRs = []domain.PRFacts{{}}
 			s.task.AutoReviewEnabled = true
 			st.reviews = []domain.CurrentHeadReviewRun{{Status: domain.ReviewRunFailed, FailedAutoRuns: domain.AutoReviewFailedRetryLimit}}
-		}, "needs_attention"},
+		}, "manual_intervention"},
 		{"review requests changes", func(s *readySessions, st *progressStore) {
 			s.task.PRs = []domain.PRFacts{{}}
 			s.task.AutoReviewEnabled = true
@@ -174,7 +175,7 @@ func TestAttentionNoticeIsDurableAndHeldByQueueStop(t *testing.T) {
 	rt := SessionRuntime{Store: st, Sessions: readySessions{task: domain.Session{Mode: domain.SessionModeChat}}, Coordination: coordination.New(coordination.Deps{Store: st})}
 	progress := Progress{State: "needs_attention", Reason: missingPRAttention, Boundary: "stable-boundary"}
 	for range 10 {
-		if err := rt.NotifyAttention(t.Context(), i, progress); err != nil {
+		if err := rt.NotifyAttention(t.Context(), i, progress); !errors.Is(err, errRecoveryPending) {
 			t.Fatal(err)
 		}
 	}
@@ -203,7 +204,7 @@ func TestTerminalAttentionPinsCLIAndWaitsForLead(t *testing.T) {
 	i = read(t, s, i.ID)
 	rt := SessionRuntime{Store: st, Sessions: readySessions{task: domain.Session{Mode: domain.SessionModeTUI}},
 		CLIPath: "/tmp/owner's build/ao", Coordination: coordination.New(coordination.Deps{Store: st})}
-	if err := rt.NotifyAttention(t.Context(), i, Progress{Boundary: "turn", Reason: missingPRAttention}); err != nil {
+	if err := rt.NotifyAttention(t.Context(), i, Progress{Boundary: "turn", Reason: missingPRAttention}); !errors.Is(err, errRecoveryPending) {
 		t.Fatal(err)
 	}
 	work, found, err := st.GetCoordinationWork(t.Context(), "queue-attention-"+i.ID+"-turn")
@@ -338,6 +339,14 @@ func TestSupervisionRejectsForeignCallersAndStoppedQueue(t *testing.T) {
 	}
 	if rt.messages != 1 {
 		t.Fatal("scope failure reached runtime", rt.messages)
+	}
+	blocked := read(t, s, item.ID)
+	blocked.Phase, blocked.Error = "blocked", manualInterventionPrefix+"review failed"
+	if err := st.UpdateWorkQueueItem(t.Context(), blocked); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Message(t.Context(), item.ID, caller.ID, "diagnose", "Investigate reviewer failure", "queue"); err == nil || rt.messages != 1 {
+		t.Fatal("manual block accepted diagnostic followup", err, rt.messages)
 	}
 	if _, err := s.SetRunning(t.Context(), "p", view(t, s).Queue.Revision, false); err != nil {
 		t.Fatal(err)

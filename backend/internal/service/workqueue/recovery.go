@@ -2,7 +2,19 @@ package workqueue
 
 import (
 	"context"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
+
+// saveRestoration preserves the failed operation's retry clock and diagnostic
+// while controller ownership changes. The next workflow attempt owns recovery.
+func (s *Service) saveRestoration(ctx context.Context, i domain.WorkQueueItem) (bool, error) {
+	if i.RuntimeFailures == 0 {
+		return s.save(ctx, i)
+	}
+	err := s.d.Store.UpdateWorkQueueItem(ctx, i)
+	return err == nil, err
+}
 
 // Recover fences previously running work before the coordinator observes old
 // turns. Known live controllers are adopted; unknown probes never prove death.
@@ -22,7 +34,7 @@ func (s *Service) Recover(ctx context.Context) error {
 		for _, i := range items {
 			if i.Phase == "running" {
 				i.Phase = "paused"
-				if _, err := s.save(ctx, i); err != nil {
+				if _, err := s.saveRestoration(ctx, i); err != nil {
 					return err
 				}
 			}
@@ -58,7 +70,7 @@ func (s *Service) PrepareShutdown(ctx context.Context) error {
 				continue
 			}
 			i.Phase = "paused"
-			if _, err := s.save(ctx, i); err != nil {
+			if _, err := s.saveRestoration(ctx, i); err != nil {
 				return err
 			}
 			if err := s.d.Runtime.Capture(ctx, i, q.Generation); err != nil {

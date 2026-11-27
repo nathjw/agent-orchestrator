@@ -35,6 +35,69 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   board and shipped classic inspector with disposable remote fixture data.
   Native before/after screenshots and a recording are registered with the task;
   they are deliberately excluded from the checkout.
+- Integrated private main `5ea07ad81e` without changing the stack implementation.
+  The ledger retains both the stack and bounded failure-recovery histories; the
+  README retains both features and the existing daemon/security boundaries.
+
+## Bounded workflow failure recovery (2026-11-28)
+
+- `4fa4d22338` keeps exhausted automatic reviews out of orchestrator attention
+  prompts, persists a three-attempt queue runtime budget with 30/60-second
+  backoff, and blocks the owning item for manual intervention. The lane and
+  lead remain reserved; Stop/Start and late readiness cannot clear the block.
+- `51ce1b782b` retires escalated failure callbacks durably, so a person's
+  explicit Retry cannot deliver the old failure and re-block recovered work.
+- `4e4bedec6d` preserves attention retry eligibility until actual delivery
+  succeeds and retains manual-intervention facts through failed Stop attempts.
+  Regressions prove transient recovery, three-attempt exhaustion and Stop/Start
+  fences; uncertain delivery still requires cancellation rather than replay.
+- `5a04dd06b7` bounds Stop/cancel failures with the same delayed three-attempt
+  budget, retains stopped-queue diagnostics and sends exhausted cleanup to the
+  human inbox. Real-loop regressions prove bounded runtime calls, revisions and
+  CDC events; only explicit human recovery rearms cleanup.
+- `6e19d2e081` waits for durable attention acceptance and observes finished
+  callback-free failures outside coordination's outstanding-work list. Failed
+  receipts are retired once; uncertain attention requires cancellation rather
+  than replay. Real asynchronous coordination/SQLite regressions cover pending,
+  accepted, failed and uncertain delivery, restart, active leads and item ownership.
+- `7221e05b9c` keeps expected recovery waits local to their queue item and skips
+  success resets. Other lanes cancel, complete and claim work while attention
+  waits on a busy orchestrator. Regressions retain receipt identity, revisions and
+  retry budgets across pending/dispatching waits; project persistence errors surface.
+- `cf8378104e` retains failed-operation counts, diagnostics and original backoff
+  through graceful/unclean daemon recovery and same-lead controller restoration.
+  Restoration cannot clear an unresolved workflow failure. Controlled recovery
+  tests cover counts one/two, exhaustion, successful retries and ownership waits.
+- `4cb4d1114e` retains a validated startup target before failure fencing and
+  observes terminal retry/resume inputs after they leave outstanding work.
+  Real coordination/SQLite regressions retain the lead through human Retry,
+  fence new failed/uncertain turns once, and prevent callback or prompt replay.
+- `f36ee4d8e8` preserves the original manual reason when Retry rearms cleanup.
+  Successful Stop and subsequent Start cannot bypass a retired uncertain-attention
+  fence. Cleanup-only exhaustion can still recover; asynchronous receipt tests
+  retain cancellation-only uncertainty, lane ownership and stable revisions/CDC.
+- Merged private main `51f3b8e451`, preserving both ledger entries. The only
+  conflict was this ledger; upstream chat and storage changes are retained.
+- Integrated private main `7dc0c05018` with its process/reviewer lifecycle
+  ownership and retirement behavior. The migration-registry conflict retains
+  both distinct versions; SQL bindings are regenerated from the combined schema.
+- Human-only `work_queue_failed` notifications reuse the authenticated remote
+  inbox and queue target. An additive migration retains notification history
+  and dedupe tombstones. Generated SQL/API artifacts accompany the source.
+- Generated worker/orchestrator guidance forbids incidental application-failure
+  diagnosis, delegation and manual review retry loops. Failed accepted task
+  requests escalate without replaying potentially completed side effects.
+- Queue/coordination race regressions cover retries, restart/backoff, review
+  priority, callback/message fences and explicit human Retry. Thin tests,
+  typecheck, isolated native Electron before/after navigation and artifact audit
+  pass. Full validation results and exact baseline/platform gaps are in the PR.
+- CI-compatible rechecks use umask022 and isolated HOME/TMP/XDG: all five
+  initially failing Go packages pass. The normal Docker entrypoint and all three
+  native Electron origin boundaries pass. Hosted validation remains intentionally
+  unavailable; no Actions, billing or repository settings are changed.
+- Preserve the scheduler/supervision/callback and notification seams on upstream
+  merges; see [the recovery contract](FAILURE-RECOVERY.md). No new listener,
+  desktop execution, telemetry, model fallback or permission downgrade.
 
 ## Top-level outgoing session messages (2026-11-28)
 

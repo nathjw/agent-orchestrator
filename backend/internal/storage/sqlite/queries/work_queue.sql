@@ -58,7 +58,7 @@ SELECT CAST(COALESCE(MAX(position),0)+1024 AS INTEGER) FROM work_queue_items WHE
 SELECT COUNT(*) FROM work_queue_items WHERE project_id=? AND state<>'completed';
 
 -- name: EditPendingWorkQueueItem :execrows
-UPDATE work_queue_items SET title=?,category=?,draft=?,prompt=?,settings_json=?,attachments_json=?,lane_id=?,position=?,error='',revision=revision+1,updated_at=? WHERE id=? AND project_id=? AND state='pending' AND revision=?;
+UPDATE work_queue_items SET title=?,category=?,draft=?,prompt=?,settings_json=?,attachments_json=?,lane_id=?,position=?,error='',runtime_failures=0,revision=revision+1,updated_at=? WHERE id=? AND project_id=? AND state='pending' AND revision=?;
 
 -- name: DeletePendingWorkQueueItem :execrows
 DELETE FROM work_queue_items WHERE id=? AND project_id=? AND state='pending' AND revision=?;
@@ -73,7 +73,7 @@ AND NOT EXISTS(SELECT 1 FROM work_queue_items a WHERE a.project_id=i.project_id 
 ORDER BY i.position,i.created_at,i.id LIMIT 1) RETURNING *;
 
 -- name: UpdateWorkQueueItemWorkflow :execrows
-UPDATE work_queue_items SET state=?,phase=?,outcome=?,error=?,lead_session_id=?,orchestrator_id=?,attempt=?,dispatch_id=?,dispatch_accepted=?,cancel_requested=?,resume_generation=?,revision=revision+1,updated_at=?,started_at=?,completed_at=?
+UPDATE work_queue_items SET state=?,phase=?,outcome=?,error=?,lead_session_id=?,orchestrator_id=?,attempt=?,dispatch_id=?,dispatch_accepted=?,cancel_requested=?,resume_generation=?,runtime_failures=?,revision=revision+1,updated_at=?,started_at=?,completed_at=?
 WHERE id=? AND state<>'completed' AND revision=?;
 
 -- name: ListPendingWorkQueueLaneItems :many
@@ -93,7 +93,7 @@ WHERE i.dispatch_id = w.id OR w.id = 'queue-lead-' || i.id
  OR caller.task_parent_id = i.lead_session_id OR target.task_parent_id = i.lead_session_id
  OR caller.client_request_id = 'work:queue-lead-' || i.id
  OR target.client_request_id = 'work:queue-lead-' || i.id
-LIMIT 1;
+ORDER BY length(i.id) DESC LIMIT 1;
 
 -- name: ListWorkQueueOwnedRequests :many
 SELECT w.* FROM coordination_work_requests w
@@ -106,6 +106,41 @@ WHERE w.id = 'queue-lead-' || i.id
  OR caller.client_request_id = 'work:queue-lead-' || i.id
  OR target.client_request_id = 'work:queue-lead-' || i.id
 ORDER BY w.created_at, w.id LIMIT 1001;
+
+-- name: ListFailedWorkQueueInputs :many
+SELECT w.* FROM coordination_work_requests w
+LEFT JOIN sessions caller ON caller.id = w.caller_session_id
+LEFT JOIN sessions target ON target.id = w.target_session_id
+JOIN work_queue_items i ON i.id = sqlc.arg(item_id)
+WHERE (
+ (substr(w.id,1,length('queue-attention-' || i.id || '-')) = 'queue-attention-' || i.id || '-'
+  AND length(w.id) = length('queue-attention-' || i.id || '-') + 24)
+ OR w.id = 'queue-lead-' || i.id
+ OR caller.id = i.lead_session_id OR target.id = i.lead_session_id
+ OR caller.task_parent_id = i.lead_session_id OR target.task_parent_id = i.lead_session_id
+ OR caller.client_request_id = 'work:queue-lead-' || i.id
+ OR target.client_request_id = 'work:queue-lead-' || i.id
+)
+ AND w.phase = 'finished' AND w.outcome IN ('failed','delivery_unknown')
+ AND w.wake_state = 'unavailable' AND w.wake_error IN ('','Managed by project work queue')
+ORDER BY w.created_at, w.id LIMIT 1001;
+
+-- name: UncertainWorkQueueInput :one
+SELECT w.id FROM coordination_work_requests w
+LEFT JOIN sessions caller ON caller.id = w.caller_session_id
+LEFT JOIN sessions target ON target.id = w.target_session_id
+JOIN work_queue_items i ON i.id = sqlc.arg(item_id)
+WHERE (
+ (substr(w.id,1,length('queue-attention-' || i.id || '-')) = 'queue-attention-' || i.id || '-'
+  AND length(w.id) = length('queue-attention-' || i.id || '-') + 24)
+ OR w.id = 'queue-lead-' || i.id
+ OR caller.id = i.lead_session_id OR target.id = i.lead_session_id
+ OR caller.task_parent_id = i.lead_session_id OR target.task_parent_id = i.lead_session_id
+ OR caller.client_request_id = 'work:queue-lead-' || i.id
+ OR target.client_request_id = 'work:queue-lead-' || i.id
+)
+ AND w.phase = 'finished' AND w.outcome = 'delivery_unknown'
+LIMIT 1;
 
 -- name: GetWorkQueueContinuation :one
 SELECT replacement_request_id FROM work_queue_continuations WHERE original_request_id = ?;

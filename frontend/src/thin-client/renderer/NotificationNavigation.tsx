@@ -10,7 +10,7 @@ import { cn } from "../../renderer/lib/utils";
 function notificationNeedsAttention(notification: NotificationDTO, reviewHandled: boolean): boolean {
 	return notification.status === "unread" && !notification.resolvedAt && (
 		notification.type === "needs_input" || notification.type === "ready_to_merge" ||
-		(notification.type === "review_changes_requested" && !reviewHandled) || notification.type === "work_queue_start_failed"
+		(notification.type === "review_changes_requested" && !reviewHandled) || (notification.type === "work_queue_start_failed" || notification.type === "work_queue_failed")
 	);
 }
 

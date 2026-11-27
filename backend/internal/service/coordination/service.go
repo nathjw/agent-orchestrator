@@ -798,6 +798,9 @@ func completionMessage(w domain.CoordinationWork) string {
 			message += fmt.Sprintf("\nArtifact: [%s](%s)", domain.BoundCoordinationText(artifact.Path, 200), artifact.Href)
 		}
 	}
+	if w.Outcome == "failed" || w.Outcome == "delivery_unknown" {
+		message += "\nApplication failures require human intervention. Do not diagnose or delegate diagnosis of Orchestrator, daemon, reviewer, harness or transport failures; do not send diagnostic work to the task lead. The daemon owns bounded automatic recovery."
+	}
 	message += "\nNo acknowledgement or status check is needed. This callback queues behind active work. Normal send wakes the model even with --notify none; send only actionable new work."
 	return message
 }

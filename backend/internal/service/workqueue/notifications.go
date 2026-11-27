@@ -46,3 +46,36 @@ func (s *Service) notifyStartupFailure(ctx context.Context, i domain.WorkQueueIt
 		slog.WarnContext(ctx, "work queue: startup notification", "item", i.ID, "error", err)
 	}
 }
+
+// notifyManualIntervention writes only to the human inbox. It never creates an
+// agent input or completion callback, including after restart or acknowledgement.
+func (s *Service) notifyManualIntervention(ctx context.Context, i domain.WorkQueueItem) {
+	shutdownFailure := (i.Phase == "stopping" || i.CancelRequested) && i.RuntimeFailures >= runtimeRetryLimit
+	if s.d.Notifications == nil || i.Attempt == "" || (i.Phase != "blocked" && !shutdownFailure) || !strings.HasPrefix(i.Error, manualInterventionPrefix) {
+		return
+	}
+	queue, found, err := s.d.Store.GetWorkQueue(ctx, i.ProjectID)
+	if err != nil || !found || (!queue.Running && !shutdownFailure) {
+		return
+	}
+	current, found, err := s.d.Store.GetWorkQueueItem(ctx, i.ID)
+	if err != nil || !found || current.Attempt != i.Attempt || current.Phase != i.Phase || current.Error != i.Error || current.RuntimeFailures != i.RuntimeFailures || (current.CancelRequested && !shutdownFailure) || current.State != "in_progress" {
+		return
+	}
+	label := strings.TrimSpace(i.Title)
+	if label == "" {
+		label = domain.BoundCoordinationText(strings.Join(strings.Fields(i.Prompt), " "), 120)
+	}
+	sourceKey := "work-queue-manual:" + i.ID + ":" + i.Attempt
+	if shutdownFailure {
+		sourceKey += ":shutdown"
+	}
+	if err := s.d.Notifications.Notify(ctx, ports.NotificationIntent{
+		Type: domain.NotificationWorkQueueFailed, ProjectID: i.ProjectID,
+		SourceKey:     sourceKey,
+		WorkItemLabel: label, FailureReason: domain.BoundCoordinationText(i.Error, 1000),
+		CreatedAt: s.d.Now().UTC(),
+	}); err != nil {
+		slog.WarnContext(ctx, "work queue: manual intervention notification", "item", i.ID, "error", err)
+	}
+}
