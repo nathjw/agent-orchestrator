@@ -3135,3 +3135,9 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   listeners, authentication, storage schema and agent admission remain unchanged.
 - Validation and implementing commit: recorded in the task PR and session report.
   Both desktop and daemon must be upgraded for the new routes.
+
+- Compatibility follow-up on current private main `fcb8c3213f`: archived reviewer
+  context/timeline and Chat/Terminal native history are covered with runtime and
+  Chat launchers unavailable. The owning review ID and retained history remain
+  intact; 42 focused reviewer-tab seam tests and the archived Go checks pass at
+  one worker. This adds coverage without changing API implementation/contracts.

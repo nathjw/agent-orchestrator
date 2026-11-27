@@ -33,9 +33,20 @@ func (a *inspectionAgent) ReadNativeTimeline(_ context.Context, ref ports.Native
 }
 
 func TestReviewerNativeInspectionUsesReviewerIdentityAndWorkerDirectory(t *testing.T) {
-	for _, mode := range []domain.ReviewerInterfaceMode{domain.ReviewerInterfaceChat, domain.ReviewerInterfaceTUI} {
-		t.Run(string(mode), func(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		mode     domain.ReviewerInterfaceMode
+		archived bool
+	}{
+		{"chat", domain.ReviewerInterfaceChat, false},
+		{"terminal", domain.ReviewerInterfaceTUI, false},
+		{"archived-chat", domain.ReviewerInterfaceChat, true},
+		{"archived-terminal", domain.ReviewerInterfaceTUI, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			m, st, _, _ := newManager()
+			// History inspection must work without any runtime or Chat launcher.
+			m.runtime, m.chat = nil, nil
 			agent := &inspectionAgent{}
 			m.agents = singleAgent{agent: agent}
 			m.dataDir = t.TempDir()
@@ -43,7 +54,7 @@ func TestReviewerNativeInspectionUsesReviewerIdentityAndWorkerDirectory(t *testi
 			project := st.projects["mer"]
 			project.Config.Env = map[string]string{"REVIEW_FIXTURE": "project-value"}
 			st.projects["mer"] = project
-			m.store = reviewContextStore{fakeStore: st, review: domain.Review{ID: "supporting-review", SessionID: "lead", ProjectID: "mer", Harness: domain.ReviewerClaudeCode, InterfaceMode: mode, ProviderConversationID: "review-chat", AgentSessionID: "review-tui"}}
+			m.store = reviewContextStore{fakeStore: st, review: domain.Review{ID: "supporting-review", SessionID: "lead", ProjectID: "mer", Harness: domain.ReviewerClaudeCode, InterfaceMode: tc.mode, IsArchived: tc.archived, ProviderConversationID: "review-chat", AgentSessionID: "review-tui"}}
 			context, err := m.NativeReviewContext(t.Context(), "supporting-review")
 			if err != nil || context.Source != "review-native" {
 				t.Fatal(context, err)
@@ -53,7 +64,7 @@ func TestReviewerNativeInspectionUsesReviewerIdentityAndWorkerDirectory(t *testi
 				t.Fatal(agent.requests, err)
 			}
 			want := "review-chat"
-			if mode == domain.ReviewerInterfaceTUI {
+			if tc.mode == domain.ReviewerInterfaceTUI {
 				want = "review-tui"
 			}
 			for _, ref := range agent.requests {

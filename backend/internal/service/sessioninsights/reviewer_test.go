@@ -111,3 +111,28 @@ func TestReviewerWithoutConversationCanInspectNativeHistory(t *testing.T) {
 		t.Fatalf("native review history: %+v %v", out, err)
 	}
 }
+
+func TestArchivedReviewerRetainsRecordedInspection(t *testing.T) {
+	st := &reviewerInspectionStore{
+		insightStore: &insightStore{rows: chatsvc.ConversationRows{
+			Conversation: domain.ConversationRecord{ID: "archived-conversation"},
+			Messages:     []domain.ConversationMessage{{ID: "saved-message", Role: domain.MessageRoleAssistant, Text: "Retained review findings"}},
+		}},
+		review: domain.Review{ID: "archived-review", SessionID: "lead", IsArchived: true},
+	}
+	// No live controller or native runtime is needed to read retained AO history.
+	svc := New(st, nil, nil)
+	contextView, err := svc.ReviewContext(t.Context(), "archived-review")
+	if err != nil || contextView.Live || len(contextView.Text.Sources) != 1 || contextView.Text.Sources[0].Text != "Retained review findings" {
+		t.Fatalf("archived context: %+v %v", contextView, err)
+	}
+	timeline, err := svc.ReviewTimeline(t.Context(), "archived-review", 0)
+	if err != nil || len(timeline.Items) != 1 || timeline.Items[0].Text != "Retained review findings" {
+		t.Fatalf("archived timeline: %+v %v", timeline, err)
+	}
+	for _, owner := range st.owners {
+		if owner != domain.ReviewConversationOwner("archived-review") {
+			t.Fatal("archived history changed owner", owner)
+		}
+	}
+}
