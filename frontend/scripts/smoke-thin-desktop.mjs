@@ -1600,15 +1600,17 @@ try {
 			let releaseRange;
 			htmlRangeGate = new Promise(resolve => { releaseRange = resolve; });
 			const rangesBefore = htmlRanges.length;
-			const unchangedResponse = page.waitForResponse(response => response.request().headers()["range"]?.startsWith("bytes=0-"));
+			const unchangedResponse = page.waitForResponse(response => response.status() === 206 && new URL(response.url()).pathname.endsWith(`/${artifactPath}`), { timeout: 15000 });
 			try {
 				await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
 				await expect.poll(() => htmlRanges.length).toBeGreaterThan(rangesBefore);
 				await assertRetainedSource();
+				console.log("HTML sections: source, scroll and selection retained during delayed read");
 				await page.screenshot({ path: join(evidence, "large-html-background-refresh.png") });
 			} finally { htmlRangeGate = undefined; releaseRange(); }
 			await (await unchangedResponse).finished();
 			await assertRetainedSource();
+			console.log("HTML sections: unchanged background refresh complete");
 			for (let section = 2; section <= 21; section++) {
 				await page.getByRole("button", { name: "Next section", exact: true }).click();
 				await expect(source).toContainText(section === 21 ? "End of report" : `Section ${section} source data`);
