@@ -974,6 +974,7 @@ try {
   await page.getByRole("button", {name:"Work item",exact:true}).click();
   const editor=page.getByRole("dialog",{name:"New work item"});
   await editor.getByRole("textbox",{name:"Work item prompt"}).fill("Review cancellation and restart handling");
+  await editor.getByRole("checkbox",{name:"Automatic review",exact:true}).check();
   await editor.getByRole("button",{name:"Reviewer model",exact:true}).scrollIntoViewIfNeeded();
   if (multiReviewBaseline) {
    await expect(editor.getByRole("button",{name:"Add adversarial reviewer",exact:true})).toHaveCount(0);
