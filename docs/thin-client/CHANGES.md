@@ -4,6 +4,33 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Repeatable local daemon updates (2026-11-27)
+
+- `346e9c13a4` adds the owner-invoked `deploy-local-daemon.sh` and
+  `scripts/local-daemon.py` for the existing Linux x64 `ao-host.service`.
+  The default builds working-directory source, reuses matching installed
+  ACP/tmux inputs when Go is available, and otherwise selects the complete
+  Docker builder. `--bundle` installs a complete checksummed artifact offline.
+  No implicit pull, ASB/SSH dependency, new service or desktop IPC is added.
+- Preserve the additive `--local-runtime` seam in `scripts/asb-daemon.py` when
+  upstream changes build/packaging: source snapshots, `ao_local` compilation,
+  runtime-input comparison and archive packaging remain shared with ASB.
+  Local build scratch defaults to disk beneath `~/.ao/fork-builds/tmp`.
+- The updater checks service/data/run-file ownership and `KillMode=process`,
+  validates archive paths/links and bundle/profile/runtime provenance before
+  downtime, stops only its daemon, makes an integrity-checked SQLite/settings/
+  pairing backup, switches releases atomically and verifies the actual process
+  binary plus existing authenticated loopback access. Existing agents and all
+  saved work remain; new provider runtimes load on their next restart. Automatic
+  rollback is restricted to matching schema markers; migration failures retain
+  their backup and stop the service without rewinding SQLite.
+- All 27 script tests pass on native Python 3.14 and CI's Python 3.12. Real
+  Docker and installed-runtime builds and the complete bundle smoke pass.
+  Two isolated real-systemd updates verify default/offline paths, backups,
+  settings, artifact and credential preservation with no production redeploy.
+  Hosted workflows are manually disabled; no remote CI or macOS/Windows local
+  deployment is claimed. DAEMON.md records evidence and deliberate scope.
+
 ## Text and icon notification attention (2026-11-27)
 
 - `e72721fbd5` removes the warning background and inset ring from the thin

@@ -16,6 +16,7 @@ on:
       - 'scripts/**'
       - 'go.work*'
       - '*asb-daemon*'
+      - '*local-daemon*'
       - '*thin-client*'
       - 'docs/thin-client/TEST-BUILDS.md'
   workflow_dispatch:

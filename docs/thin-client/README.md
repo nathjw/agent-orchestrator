@@ -72,6 +72,12 @@ From the repository root:
 ./run-thin-client.sh
 ```
 
+To update the separately managed local daemon, use `./deploy-local-daemon.sh`.
+It builds this working directory, backs up the existing local host and verifies
+the restarted service. `--bundle /path/to/bundle.tar.gz` installs a complete
+checksummed bundle without a build toolchain. This requires an existing Linux
+x64 local-host service; see [local daemon deployment](DAEMON.md#daemon-on-the-desktops-host).
+
 The installer uses Node 24 on PATH or downloads a checksum-verified Node 24.22.3
 under `~/.ao/thin-client/build-tools`. It installs the locked frontend/shared UI
 dependencies without dependency lifecycle scripts, runs the thin tests and

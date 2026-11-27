@@ -94,6 +94,57 @@ systemctl --user stop ao-host.service
 systemctl --user start ao-host.service
 ```
 
+Update this existing Linux x64 installation from a checkout:
+
+```bash
+./deploy-local-daemon.sh
+./deploy-local-daemon.sh --ref HEAD          # committed source only
+./deploy-local-daemon.sh --builder docker    # rebuild all runtime components
+./deploy-local-daemon.sh --bundle /path/to/bundle.tar.gz
+```
+
+The default builds the current working directory, including safe uncommitted
+daemon source, without fetching or switching branches. It reuses the installed
+ACP/tmux runtime when its source inputs match and Go is available; otherwise it
+uses the complete Docker builder. Neither local path needs ASB or SSH. Python
+3.12+ is required. Build scratch defaults to disk under `~/.ao/fork-builds/tmp`;
+an explicitly supplied `TMPDIR` is respected. `--bundle` needs its adjacent
+`.sha256` file and requires no Git, Go or Docker.
+
+The updater validates the private profile, archive paths/links, checksums,
+runtime architecture and source version before stopping anything. It requires
+the existing `ao-host.service` unit file beneath `~/.ao/local-host`, with
+`KillMode=process`. It stops only that daemon, makes an integrity-checked SQLite
+backup plus settings/pairing snapshots, switches to an immutable release and
+starts/verifies the actual executable and existing authenticated endpoint.
+Provider processes survive; saved sessions, worktrees and artifacts are retained.
+Changed provider runtimes load when those providers next restart. A missing or
+disabled paired endpoint stays disabled; the updater never creates a LAN bind,
+tunnel, pairing or new service. `--root` and `--service` select another existing
+private installation beneath `~/.ao`, with a matching unit file.
+
+Failed activation automatically restores the previous release only when its
+schema compatibility matches. After a schema-changing failure, the service is
+left stopped and the matching backup path is printed; the script never silently
+downgrades a migrated database. Backups are under
+`data/private-update-backups/local-deploy-*`. Release provenance is stored in
+`current/resources/local-install.json`, with readiness results in
+`verification.json`. Existing host credentials are not printed or rotated.
+
+Validation for this updater (2026-11-27): all 27 build/deployment tests pass on
+Python 3.14 and the CI-pinned Python 3.12, including archive traversal/link and
+profile rejection, backup failures, same-schema rollback and refusal to rewind
+a migrated database. Complete Docker and native-reuse bundles were built from
+`7205599abd` (this change has no Go/runtime source edits); the Docker bundle's
+Node, patched ACP, tmux and fresh-data daemon smoke passed. An isolated real
+systemd user service passed the default build/deploy path and a second offline
+`--bundle` update with no Git, Go or Docker on PATH. Database backups, settings,
+an artifact and host credentials were retained; actual executable, PID and
+authenticated loopback checks passed. The test service and extracted runtimes
+were removed. Evidence remains under `~/.ao/maintenance/local-deploy-command`;
+production was not redeployed as validation. Hosted workflows are manually
+disabled; no remote CI or macOS/Windows local deployment is claimed.
+
 Pair **This host** at `http://127.0.0.1:3011` using the printed one-time code.
 The existing ASB SSH forward at `127.0.0.1:3012` remains separate. Service enablement
 starts this daemon with the user's systemd session; closing the thin desktop
