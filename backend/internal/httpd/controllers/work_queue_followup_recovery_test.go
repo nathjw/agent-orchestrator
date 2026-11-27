@@ -11,12 +11,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	workqueuesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
-	"github.com/go-chi/chi/v5"
 )
 
 type followupRecoverySessions struct {
