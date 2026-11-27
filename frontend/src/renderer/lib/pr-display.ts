@@ -233,7 +233,7 @@ export function prCardPresentation(pr: SessionPRSummary, options: { noChecks?: b
 	const awaitingChecks = pr.ci.state === "unknown" && !options.noChecks;
 	let primary: PRCardStatus;
 	if (pr.state === "merged") {
-		primary = cardStatus("lifecycle", "pr.card.merged", "success");
+		primary = cardStatus("lifecycle", "pr.card.merged", "merged");
 	} else if (pr.state === "closed") {
 		primary = cardStatus("lifecycle", "pr.card.closed", "passive");
 	} else if (pr.ci.state === "failing") {

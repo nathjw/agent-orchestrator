@@ -1647,7 +1647,7 @@ function ActivityTimeline({ hostId, prs, session }: { hostId?: string; prs: Sess
 	for (const pr of prs.filter((pr) => pr.state === "merged")) {
 		pushEvent(
 			{
-				tone: "good",
+				tone: "merged",
 				content: <PRTimelineLink pr={pr} verb={appI18n.t("inspector.timeline.merged")} />,
 				timestamp: prStateTime(pr),
 			},
@@ -1659,7 +1659,7 @@ function ActivityTimeline({ hostId, prs, session }: { hostId?: string; prs: Sess
 		const mergedAt = latestMergedTimestamp(prs);
 		pushEvent(
 			{
-				tone: "good",
+				tone: "merged",
 				content: <>{appI18n.t("inspector.timeline.done")}</>,
 				timestamp: mergedAt ? formatTimeCompact(mergedAt) : null,
 			},

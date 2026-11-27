@@ -38,6 +38,18 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
 - Integrated private main `5ea07ad81e` without changing the stack implementation.
   The ledger retains both the stack and bounded failure-recovery histories; the
   README retains both features and the existing daemon/security boundaries.
+- Integrated private main `50b47cc667` while retaining its explicit merged
+  presentation tones and purple indicators. Only the ledger required conflict
+  resolution; stack ordering, mixed review badges and bounded reads are unchanged.
+
+## Consistent merged colours (2026-11-28)
+
+- `061fcafc0e` uses the board's existing `status-merged` purple token for
+  merged PR badges, merged/done inspector timeline markers, shared PR status
+  summaries and task-link preview labels/dots. Passing checks and merge
+  readiness retain their existing success colours.
+- Preserve the explicit merged presentation tones on upstream merges. This
+  changes renderer styling only; no daemon, API, IPC or execution boundary changes.
 
 ## Bounded workflow failure recovery (2026-11-28)
 
