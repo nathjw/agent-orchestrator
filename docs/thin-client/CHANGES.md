@@ -4,6 +4,30 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Agent CLI launch under inotify pressure (2026-11-27)
+
+- `683fc95710` replaces each filesystem CLI call's response watcher with a
+  cancellable 50 ms check of its own atomic reply file. The daemon's shared
+  request watcher remains. Concurrent sandbox commands no longer need new
+  per-user inotify instances, avoiding the intermittent launch error that
+  re-saving a work item merely retried. Keep the confined signed envelopes,
+  nonce/replay journal, cancellation and socket-fallback boundaries on merges.
+- The Linux regression denies `inotify_init1` with `EMFILE` in a CLI child only,
+  reproduces the exact original error before the fix, and verifies one launch
+  with the saved attempt and complete mailbox cleanup afterward. Concurrent
+  reply routing and the existing cancellation/lost-response regressions pass.
+- Complete transport race tests, Linux CLI E2E, private-profile boundary tests,
+  real Codex worker/reviewer sandbox smoke, both daemon builds, vet, SQL/API
+  regeneration without drift and Windows/macOS transport cross-compiles pass.
+  Full pinned lint matches all 18 findings on untouched base `4a8e2c651e`.
+- Full backend race runs were attempted, then deferred for the shared broad-Go
+  slot after temporary-filesystem quota failures. Docker access and native
+  Windows/macOS execution are unavailable; all hosted workflows are disabled.
+  These are recorded gaps, not passing checks. The session's registered report
+  records validation and review status. No live daemon was deployed. The updated
+  bundled CLI must be used; pinned old release paths retain the old behavior.
+  The thin desktop, API/schema, listener/authentication and limits are unchanged.
+
 ## Markdown reading width and embedded images (2026-11-27)
 
 - `146c48fbad` makes Markdown documents follow the thin client's saved Chat width
