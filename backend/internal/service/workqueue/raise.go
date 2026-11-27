@@ -34,10 +34,3 @@ func (s *Service) Raise(ctx context.Context, project domain.ProjectID, caller do
 	draft := true
 	return s.create(ctx, project, ItemInput{ClientRequestID: in.ClientRequestID, Title: in.Title, Prompt: in.Description, Attachments: in.Attachments, Category: in.Category, LaneID: in.LaneID, Draft: &draft}, &domain.WorkQueueAgent{SessionID: actor.ID, Name: name})
 }
-
-func agentSessionID(agent *domain.WorkQueueAgent) domain.SessionID {
-	if agent == nil {
-		return ""
-	}
-	return agent.SessionID
-}

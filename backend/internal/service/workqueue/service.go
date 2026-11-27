@@ -221,11 +221,15 @@ func (s *Service) create(ctx context.Context, project domain.ProjectID, in ItemI
 	if in.Draft != nil && !*in.Draft {
 		fingerprintInput.Draft = nil
 	}
+	var raisedBySession domain.SessionID
+	if raisedBy != nil {
+		raisedBySession = raisedBy.SessionID
+	}
 	data, _ := json.Marshal(struct {
 		Project  domain.ProjectID
 		Input    ItemInput
 		RaisedBy domain.SessionID `json:",omitempty"`
-	}{project, fingerprintInput, agentSessionID(raisedBy)})
+	}{project, fingerprintInput, raisedBySession})
 	hash := sha256.Sum256(data)
 	fingerprint := hex.EncodeToString(hash[:])
 	id := "wq-" + in.ClientRequestID
