@@ -38,7 +38,6 @@ import { useSessionInsightsStore } from "../../renderer/stores/session-insights-
 import { AgentStopDialog } from "./AgentStopDialog";
 import { SidebarProvider } from "../../renderer/components/ui/sidebar";
 import { TitlebarNav } from "../../renderer/components/TitlebarNav";
-import { Plus } from "../../renderer/components/app-icons";
 import { useRemoveProject, isRemoveTarget } from "../../renderer/hooks/useRemoveProject";
 import { useCloudCp } from "../../renderer/hooks/useCloudCp";
 import { GlobalToast } from "../../renderer/components/GlobalToast";
@@ -68,6 +67,9 @@ export function ThinShell() {
 	const [panel, setPanel] = useState<ThinPanel | null>(null);
 	const [panelHostId, setPanelHostId] = useState<string>();
 	const [selectedHost, setSelectedHost] = useState("");
+	const [projectCreation, setProjectCreation] = useState<{ hostId: string; signal: number }>();
+	const creationHost = hosts.find((item) => item.hostId === projectCreation?.hostId);
+	const creationDefaults = creationHost ? readProjectDefaults(creationHost.hostId) : undefined;
 	const settings = useUiStore((state) => state.settingsModal);
 	// A host menu overrides the underlying route only while its panel is open.
 	const hostId =
@@ -307,45 +309,10 @@ export function ThinShell() {
 					onArchiveProject={(projectId, target) => afterDefaultsSaved(() => setArchiveTarget({ projectId, hostId: target }))}
 					onSessionArchive={(projectId, target) => afterDefaultsSaved(() => useUiStore.getState().openArchive({ projectId, hostId: target }))}
 					onRetry={() => void refresh()}
-					createProjectAction={(targetHost) => {
-						const hostId = targetHost.hostId;
-						const defaults = readProjectDefaults(hostId);
-						return (
-							<CreateProjectFlow
-								key={hostId}
-								mode="choose"
-								agentDefaults={
-									defaults
-										? {
-												workerAgent: defaults.workerAgent,
-												orchestratorAgent: defaults.orchestratorAgent,
-												reviewerAgent: defaults.reviewerHarness,
-											}
-										: undefined
-								}
-								hostId={hostId}
-								hostLabel={targetHost.label}
-								connected={targetHost.status === "connected"}
-								onCreateProject={(input) => createProject(input, hostId)}
-								onInitializeProject={async (path) => {
-									const { error } = await clientForHost(hostId).POST("/api/v1/projects/initialize", { body: { path } });
-									if (error) throw apiErrorException(error);
-								}}
-							>
-								{({ choosePath, disabled }) => (
-									<Button
-										size="icon-xs"
-										variant="quiet"
-										className="sidebar-icon-action shrink-0 [&_svg]:size-icon-md"
-										aria-label={`Add project on ${targetHost.label}`}
-										disabled={disabled}
-										onClick={choosePath}
-									>
-										<Plus aria-hidden="true" />
-									</Button>
-								)}
-							</CreateProjectFlow>
-						);
+					onCreateProject={(target) => {
+						// Setup hides its sheet while submitting; retain its retry and clone state.
+						if (useUiStore.getState().projectCreationPending) return;
+						setProjectCreation((previous) => ({ hostId: target, signal: (previous?.signal ?? 0) + 1 }));
 					}}
 				/>
 				<main className="relative flex min-h-0 min-w-0 flex-1 flex-col" style={{ "--ao-chat-max-width": chatWidth.maxWidth } as import("react").CSSProperties}>
@@ -430,6 +397,25 @@ export function ThinShell() {
 						</CenterPanelShell>
 					)}
 				</main>
+				{creationHost && <CreateProjectFlow
+					key={creationHost.hostId}
+					mode="choose"
+					initialOpen
+					openSignal={projectCreation?.signal}
+					agentDefaults={creationDefaults ? {
+						workerAgent: creationDefaults.workerAgent,
+						orchestratorAgent: creationDefaults.orchestratorAgent,
+						reviewerAgent: creationDefaults.reviewerHarness,
+					} : undefined}
+					hostId={creationHost.hostId}
+					hostLabel={creationHost.label}
+					connected={creationHost.status === "connected"}
+					onCreateProject={(input) => createProject(input, creationHost.hostId)}
+					onInitializeProject={async (path) => {
+						const { error } = await clientForHost(creationHost.hostId).POST("/api/v1/projects/initialize", { body: { path } });
+						if (error) throw apiErrorException(error);
+					}}
+				/>}
 				<ThinSettings hosts={hosts} onSaved={() => void refresh()} />
 				<GlobalToast />
 				<ArchiveModalHost />

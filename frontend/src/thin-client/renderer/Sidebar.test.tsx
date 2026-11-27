@@ -1,13 +1,14 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
 import { SidebarProvider } from "../../renderer/components/ui/sidebar";
 import { TooltipProvider } from "../../renderer/components/ui/tooltip";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSession } from "../../renderer/types/workspace";
 import { ThinSidebar } from "./Sidebar";
+import { useUiStore } from "../../renderer/stores/ui-store";
 
 beforeEach(() => localStorage.clear());
-afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); useUiStore.setState({ projectCreationPending: false }); });
 function setup(overrides: Partial<ComponentProps<typeof ThinSidebar>> = {}) {
 	const hosts = [
 		{ hostId: "a", label: "Host A", url: "https://a.test", status: "connected" as const },
@@ -53,7 +54,7 @@ function setup(overrides: Partial<ComponentProps<typeof ThinSidebar>> = {}) {
 		onArchiveProject: vi.fn(),
 		onSessionArchive: vi.fn(),
 		onRetry: vi.fn(),
-		createProjectAction: () => null,
+		onCreateProject: vi.fn(),
 		...overrides,
 	};
 	const view = render(
@@ -168,7 +169,7 @@ it.each([
 	fireEvent.keyDown(screen.getByRole("button", { name: "Host settings for Host A" }), { key: "Enter" });
 	const menu = await screen.findByRole("menu");
 	expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-		"Project defaults", "Work item defaults", "Session defaults", "Archive", "Harnesses",
+		"New project", "Project defaults", "Work item defaults", "Session defaults", "Archive", "Harnesses",
 	]);
 	fireEvent.click(within(menu).getByRole("menuitem", { name: label }));
 	expect(props.onPanel).toHaveBeenCalledWith(panel, "a");
@@ -253,13 +254,14 @@ const generalWorkspaces = ["a", "b"].map((hostId) => ({
 }));
 
 it("shows every host with only its own projects, general sessions and creation actions", () => {
-	const props = setup({ createProjectAction: (host) => <button type="button">Add project on {host.label}</button> });
+	const props = setup();
 	props.rerender({ workspaces: [...props.workspaces, ...generalWorkspaces] });
 	for (const id of ["A", "B"]) {
 		const host = within(screen.getByRole("region", { name: `Host ${id}` }));
 		expect(host.getByRole("button", { name: `Project ${id}` })).toBeVisible();
 		expect(host.getByRole("button", { name: `General ${id}` })).toBeVisible();
-		expect(host.getByRole("button", { name: `Add project on Host ${id}` })).toBeVisible();
+		expect(host.queryByRole("button", { name: `Add project on Host ${id}` })).toBeNull();
+		expect(host.queryByRole("button", { name: "Projects" })).toBeNull();
 		expect(host.queryByRole("button", { name: `Project ${id === "A" ? "B" : "A"}` })).toBeNull();
 		fireEvent.click(host.getByRole("button", { name: `General ${id}` }));
 		expect(props.onSession).toHaveBeenLastCalledWith(STANDALONE_WORKSPACE_ID, "general", id.toLowerCase());
@@ -288,15 +290,16 @@ it("collapses all of a host's children without navigating or changing another ho
 	expect(screen.queryByRole("button", { name: "Agent B" })).toBeNull();
 });
 
-it("keeps each host's Sessions and Projects disclosures independent", () => {
+it("keeps projects directly under the host when Sessions is collapsed", () => {
 	setup();
-	const projectsA = within(screen.getByRole("region", { name: "Projects on Host A" }));
-	fireEvent.click(projectsA.getByRole("button", { name: "Projects" }));
-	const sessionsB = within(screen.getByRole("region", { name: "Sessions on Host B" }));
-	fireEvent.click(sessionsB.getByRole("button", { name: "Sessions" }));
-	expect(screen.queryByRole("button", { name: "Project A" })).toBeNull();
-	expect(screen.getByRole("button", { name: "Agent B" })).toBeVisible();
-	expect(screen.queryByRole("button", { name: "Standalone artifacts on Host B" })).toBeNull();
+	const host = within(screen.getByRole("region", { name: "Host B" }));
+	const sessions = host.getByRole("region", { name: "Sessions on Host B" });
+	const project = host.getByRole("button", { name: "Project B" });
+	expect(project.closest('[data-sidebar="menu"]')?.parentElement).toBe(sessions.parentElement);
+	fireEvent.click(within(sessions).getByRole("button", { name: "Sessions" }));
+	expect(project).toBeVisible();
+	expect(host.getByRole("button", { name: "Agent B" })).toBeVisible();
+	expect(host.queryByRole("button", { name: "Standalone artifacts on Host B" })).toBeNull();
 	expect(screen.getByRole("button", { name: "Standalone artifacts on Host A" })).toBeVisible();
 });
 
@@ -319,14 +322,13 @@ it("nests standalone artifacts with general sessions under the Sessions disclosu
 it("restores collapsed hosts and nested menus after remounting on the same route", () => {
 	setup();
 	fireEvent.click(within(screen.getByRole("region", { name: "Sessions on Host A" })).getByRole("button", { name: "Sessions" }));
-	fireEvent.click(within(screen.getByRole("region", { name: "Projects on Host A" })).getByRole("button", { name: "Projects" }));
 	fireEvent.click(screen.getByRole("button", { name: "Toggle Project B on Host B" }));
 	fireEvent.click(screen.getByRole("button", { name: "Toggle Host B" }));
 	cleanup();
 	setup();
 	expect(screen.getByRole("button", { name: "Toggle Host B" })).toHaveAttribute("aria-expanded", "false");
 	expect(screen.queryByRole("button", { name: "Standalone artifacts on Host A" })).toBeNull();
-	expect(screen.queryByRole("button", { name: "Project A" })).toBeNull();
+	expect(screen.getByRole("button", { name: "Project A" })).toBeVisible();
 	fireEvent.click(screen.getByRole("button", { name: "Toggle Host B" }));
 	expect(screen.getByRole("button", { name: "Project B" })).toBeVisible();
 	expect(screen.queryByRole("button", { name: "Agent B" })).toBeNull();
@@ -366,7 +368,6 @@ it("keeps collapse usable when preference storage is unavailable", () => {
 it("temporarily reveals search matches in collapsed hosts and restores their expansion choices", () => {
 	setup();
 	fireEvent.click(screen.getByRole("button", { name: "Toggle Project A on Host A" }));
-	fireEvent.click(within(screen.getByRole("region", { name: "Projects on Host A" })).getByRole("button", { name: "Projects" }));
 	fireEvent.click(screen.getByRole("button", { name: "Toggle Host A" }));
 	fireEvent.click(screen.getByRole("button", { name: "Search" }));
 	const search = screen.getByRole("textbox", { name: "Search projects and sessions" });
@@ -376,8 +377,6 @@ it("temporarily reveals search matches in collapsed hosts and restores their exp
 	fireEvent.keyDown(search, { key: "Escape" });
 	expect(screen.queryByRole("button", { name: "Project A" })).toBeNull();
 	fireEvent.click(screen.getByRole("button", { name: "Toggle Host A" }));
-	expect(screen.queryByRole("button", { name: "Project A" })).toBeNull();
-	fireEvent.click(within(screen.getByRole("region", { name: "Projects on Host A" })).getByRole("button", { name: "Projects" }));
 	expect(screen.getByRole("button", { name: "Project A" })).toBeVisible();
 	expect(screen.queryByRole("button", { name: "Agent A" })).toBeNull();
 });
@@ -385,7 +384,6 @@ it("temporarily reveals search matches in collapsed hosts and restores their exp
 it("reveals a newly navigated session's host and project, but respects collapse during refresh", () => {
 	const props = setup();
 	fireEvent.click(screen.getByRole("button", { name: "Toggle Project A on Host A" }));
-	fireEvent.click(within(screen.getByRole("region", { name: "Projects on Host A" })).getByRole("button", { name: "Projects" }));
 	fireEvent.click(screen.getByRole("button", { name: "Toggle Host A" }));
 	props.rerender({ activeHostId: "a", activeProjectId: "shared-id" });
 	expect(screen.getByRole("button", { name: "Agent A" })).toBeVisible();
@@ -416,4 +414,75 @@ it("keeps Settings available without saved hosts", () => {
 	fireEvent.click(settings);
 	expect(props.onSettings).toHaveBeenCalledOnce();
 	expect(screen.queryByRole("button", { name: "Appearance" })).toBeNull();
+});
+
+it("ignores the removed Projects disclosure's saved collapsed state", () => {
+	localStorage.setItem("ao.thin.sidebar.collapsed.v1", JSON.stringify(["projects:a", "projects:b"]));
+	setup();
+	expect(screen.getByRole("button", { name: "Project A" })).toBeVisible();
+	expect(screen.getByRole("button", { name: "Project B" })).toBeVisible();
+});
+
+it("opens New project on the menu's host even when it is collapsed and another host is selected", async () => {
+	const props = setup();
+	fireEvent.click(screen.getByRole("button", { name: "Toggle Host A" }));
+	fireEvent.keyDown(screen.getByRole("button", { name: "Host settings for Host A" }), { key: "Enter" });
+	fireEvent.click(await screen.findByRole("menuitem", { name: "New project" }));
+	expect(props.onCreateProject).toHaveBeenCalledExactlyOnceWith("a");
+	expect(props.onSelectHost).not.toHaveBeenCalled();
+});
+
+it("offers Add project after Sessions only for hosts with no projects", () => {
+	const props = setup({ workspaces: generalWorkspaces });
+	for (const id of ["A", "B"]) {
+		const host = within(screen.getByRole("region", { name: `Host ${id}` }));
+		const add = host.getByRole("button", { name: `Add project on Host ${id}` });
+		expect(add).toHaveTextContent("Add project");
+		expect(host.getByRole("region", { name: `Sessions on Host ${id}` }).compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		fireEvent.click(add);
+		expect(props.onCreateProject).toHaveBeenLastCalledWith(id.toLowerCase());
+	}
+	fireEvent.click(screen.getByRole("button", { name: "Toggle Host A" }));
+	expect(screen.queryByRole("button", { name: "Add project on Host A" })).toBeNull();
+	props.rerender({ workspaces: [...generalWorkspaces, { id: "new", hostId: "b", name: "New project", path: "/new", sessions: [] }] });
+	expect(screen.queryByRole("button", { name: "Add project on Host B" })).toBeNull();
+});
+
+it("does not show Add project when search hides a host's existing projects", () => {
+	setup();
+	fireEvent.click(screen.getByRole("button", { name: "Search" }));
+	fireEvent.change(screen.getByRole("textbox", { name: "Search projects and sessions" }), { target: { value: "no match" } });
+	expect(screen.queryByRole("button", { name: /Add project on/ })).toBeNull();
+	expect(screen.getAllByText("No matching projects or sessions")).toHaveLength(2);
+});
+
+it.each(["offline", "connecting"] as const)("disables both project creation entry points on a %s host", async (status) => {
+	const props = setup({ workspaces: [], hosts: [{ hostId: "a", label: "Host A", url: "https://a.test", status }] });
+	const add = screen.getByRole("button", { name: "Add project on Host A" });
+	expect(add).toBeDisabled();
+	fireEvent.click(add);
+	fireEvent.keyDown(screen.getByRole("button", { name: "Host settings for Host A" }), { key: "Enter" });
+	const menuitem = await screen.findByRole("menuitem", { name: "New project" });
+	expect(menuitem).toHaveAttribute("aria-disabled", "true");
+	fireEvent.click(menuitem);
+	expect(props.onCreateProject).not.toHaveBeenCalled();
+});
+
+it("disables both creation entry points while project setup is pending and restores them after settling", async () => {
+	const props = setup({ workspaces: [] });
+	const add = screen.getByRole("button", { name: "Add project on Host B" });
+	expect(add).toBeEnabled();
+	act(() => useUiStore.getState().setProjectCreationPending(true));
+	expect(add).toBeDisabled();
+	fireEvent.click(add);
+	fireEvent.keyDown(screen.getByRole("button", { name: "Host settings for Host B" }), { key: "Enter" });
+	const create = await screen.findByRole("menuitem", { name: "New project" });
+	expect(create).toHaveAttribute("aria-disabled", "true");
+	fireEvent.click(create);
+	expect(props.onCreateProject).not.toHaveBeenCalled();
+	act(() => useUiStore.getState().setProjectCreationPending(false));
+	expect(add).toBeEnabled();
+	expect(create).not.toHaveAttribute("aria-disabled");
+	fireEvent.click(create);
+	expect(props.onCreateProject).toHaveBeenCalledExactlyOnceWith("b");
 });
