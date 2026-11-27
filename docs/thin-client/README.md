@@ -372,6 +372,13 @@ their IDs and stored names. Context usage shows actual abbreviated values such a
 **156k of 1M** beside the meter. Exact values and percentage remain in the tooltip;
 when the provider supplies no window size, the readout shows the used count.
 
+An orchestrator's **⋮ → Remind orchestrator** resends its current core instructions
+to the same conversation, including after `/compact`. **Reset orchestrator…**
+confirms replacement with a fresh session seeded from the project's configured
+agent and standard startup instructions; previous conversation history is retained.
+Chat rejects `/new` and `/clear`; Terminal retains its native commands. Reminders
+require the updated private daemon. See [context controls](ORCHESTRATOR-CONTEXT.md).
+
 A Chat session's **⋮ → Switch to another agent** offers the same explicit switch
 flow as Terminal, alongside the existing composer's pending-agent selection.
 The target uses the matching project role's valid settings, or a runnable,

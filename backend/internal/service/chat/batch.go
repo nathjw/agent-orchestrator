@@ -58,6 +58,11 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 				return ports.ChatUserMessage{}, batchInputError{queued.TurnID, err}
 			}
 		}
+		// Retained queue entries may predate intake and edit validation. Refuse
+		// each source before batching or excerpt rendering can wrap its text.
+		if err := validateChatLifecycleCommand(msg); err != nil {
+			return ports.ChatUserMessage{}, batchInputError{queued.TurnID, err}
+		}
 		for _, content := range msg.Content {
 			if content.Type == "excerpt" && content.Excerpt != nil {
 				msg.Excerpts = append(msg.Excerpts, content.Excerpt.Reference)

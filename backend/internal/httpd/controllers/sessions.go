@@ -301,6 +301,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Post("/projects/{id}/tasks/prepare", c.prepareTask)
 	r.Delete("/task-preparations/{token}", c.cancelTaskPreparation)
 	r.Get("/orchestrators/{id}", c.getOrchestrator)
+	r.Post("/orchestrators/{id}/remind", c.remindOrchestrator)
 }
 
 // RegisterStreams mounts long-lived session streams outside the REST timeout

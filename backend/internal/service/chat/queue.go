@@ -180,6 +180,9 @@ func (c *Controller) EditQueuedTurn(ctx context.Context, turnID string, edit Que
 		content = selected
 	}
 	content = append(content, edit.Content...)
+	if err := validateChatLifecycleCommand(ports.ChatUserMessage{Text: edit.Text, Content: content}); err != nil {
+		return err
+	}
 	// Match the native chat upload limits across repeated edits as well as a single request.
 	images, imageBytes := 0, 0
 	for _, block := range content {

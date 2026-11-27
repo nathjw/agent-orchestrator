@@ -1277,6 +1277,8 @@ func writeConversationError(w http.ResponseWriter, r *http.Request, err error) {
 
 func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err error, fallbackCode, fallbackMessage string) {
 	switch {
+	case errors.Is(err, chatsvc.ErrChatResetCommand):
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_RESET_COMMAND_BLOCKED", err.Error(), nil)
 	case errors.Is(err, chatsvc.ErrFileReferenceInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_FILE_REFERENCE_INVALID", err.Error(), nil)
 	case errors.Is(err, chatsvc.ErrAnnotationLimit):
