@@ -12,6 +12,7 @@ import { lazy, Suspense, useEffect } from "react";
 import { TooltipProvider } from "../../renderer/components/ui/tooltip";
 import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import { ThinShell } from "./Shell";
+import { ThinBackNavigation } from "./BackNavigation";
 import { ArtifactLibrary } from "./ArtifactLibrary";
 import { WorkQueue } from "./WorkQueue";
 import { useWorkspaceSession } from "../../renderer/hooks/useWorkspaceQuery";
@@ -38,7 +39,7 @@ const NewChatPage = lazy(() =>
 const root = createRootRouteWithContext<{ queryClient: QueryClient }>()({
 	component: () => (
 		<TooltipProvider>
-			<Outlet />
+			<ThinBackNavigation><Outlet /></ThinBackNavigation>
 		</TooltipProvider>
 	),
 });

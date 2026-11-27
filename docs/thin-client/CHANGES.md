@@ -2989,3 +2989,66 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   while expanded and preserves normal Escape interruption after returning
   inline. The native fixture now uses a running turn, focuses Reduce preview
   explicitly, and asserts that closing the preview sends no interrupt request.
+
+## Consistent mouse Back navigation (2026-11-27)
+
+- Implementation `d4fb9810b0` adds a thin-root dismissal registry shared by mouse,
+  keyboard, sidebar and native history Back. The topmost temporary view closes
+  before route history moves. Dialog depth and presentation priority preserve
+  nested previews; close callbacks retain busy/save guards and focus restoration.
+  Explicit X/Escape close creates no empty history step. Ordinary Back/Forward,
+  including unindexed hash-link entries, remains Chromium navigation.
+- Shared seams are the dialog root, project settings frame, maximized pane hook,
+  artifact view and titlebar. Thin shell panels, inspection, artifact owners and
+  the queue's custom item/lane/confirmation views register their own close action.
+  Hidden inspector previews stay out of the dismissal registry. The provider is
+  absent from the full desktop, so these hooks add no upstream navigation policy.
+- Merge `22203bb312` retains private main `7205599abd` and its native full-app HTML
+  preview. Follow-up `05eb07845b` registers that preview above ordinary dialogs;
+  Back reduces it without replacing its opaque sandboxed iframe or losing page
+  state. Both independent smoke recording modes survive the merge.
+- No daemon/API, storage, IPC, host authentication, network grant or desktop
+  execution capability changes. Temporary navigation state lives in the renderer.
+  Preserve the additive thin entry points and excluded upstream implementations.
+- Fifteen regression cases cover nested and trigger-controlled dialogs, mouse
+  pointer/compatibility events, first-route and keyboard Back, busy submissions,
+  manual close, route Back/Forward, unmount cleanup, actual queue details and
+  retained HTML frames. All 388 thin tests and both frontend typechecks pass.
+  Linux package/audit and matched sandboxed native image, Markdown, queue,
+  settings, Archive and HTML flows pass. The audit retains 649 entries and the
+  unchanged 88,133-byte main bundle. Recordings and comparison screenshots are
+  registered in the implementation session, outside Git.
+- The broad desktop smoke reaches an existing notification-button selector gap
+  on both the current base and this change. Full frontend results are recorded
+  with the PR. Hosted workflows remain manually disabled; native Windows/macOS
+  and deployment are not claimed verified.
+
+- Review follow-up `9a647c2bca` uses the shared platform-specific Back binding
+  with exact modifiers: macOS Cmd+[ and Windows/Linux Alt+Left. Option+Left and
+  modified editing chords leave the focused work-item draft and attachments
+  intact. The real queue regression asserts that clear/purge are not called.
+- Artifact-library View transcript and verified task-agent artifact links now
+  push indexed router entries, preserving host/project/owner/path. Forward
+  navigation with an active file no longer looks like Back to the history
+  blocker; native Back inside a subsequent opaque iframe reduces the preview
+  before returning to the library. Preserve these indexed transitions on merges.
+- Both findings reproduce against reviewed head `413051e3bc63` and pass with the
+  fixes. All 404 thin tests, 95 complete shortcut/link/platform checks, both
+  typechecks, Linux packaging/audit and extended sandboxed native flows pass.
+  The affected CI selection reports 4,039 passes and the same two baseline
+  shell/localization failures. Native checks exercise indexed transcript and
+  archived-agent links, frame state, Back/Forward order and no reload, plus
+  simulated macOS draft preservation. Actual macOS caret movement remains an
+  unrun platform check; the Linux native Alt+Left path passes. Capability and
+  main-bundle audit results are unchanged.
+- Host panels now dismiss before the route editors they cover. Archive and
+  host work-item defaults leave the same queue editor, prompt and attachments
+  intact after Back; a subsequent Back still closes the editor normally.
+  Integrated shell/queue tests assert no draft clear, attachment purge or
+  remote deletion while dismissing the panel. The sandboxed native mouse-Back
+  fixture covers both panels with a populated draft; the reviewed head
+  reproduces the loss and the fixed build preserves it. Dialogs opened above
+  the host panel keep their higher dismissal precedence.
+  All 406 thin tests and both typechecks pass; the affected shell CI selection
+  has 775 passes and only the existing localization failure. The history test
+  now waits for browser rollback before issuing its next Back.

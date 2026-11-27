@@ -1,4 +1,5 @@
 import { useEffect, useRef, type KeyboardEvent } from "react";
+import { useBackNavigation } from "../lib/back-navigation";
 
 /**
  * Dialog semantics for a maximized pop-out overlay: focus moves into the
@@ -6,6 +7,7 @@ import { useEffect, useRef, type KeyboardEvent } from "react";
  * unless a nested menu or popup already consumed it.
  */
 export function usePopOutDialog<T extends HTMLElement>(onClose?: () => void) {
+	useBackNavigation(Boolean(onClose), () => onClose?.(), 10);
 	const ref = useRef<T>(null);
 	useEffect(() => {
 		const opener = document.activeElement as HTMLElement | null;

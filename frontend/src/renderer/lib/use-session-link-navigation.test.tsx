@@ -1,11 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createHashHistory } from "@tanstack/react-router";
 import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
 import { useSessionLinkNavigation } from "./use-session-link-navigation";
 
-const mocks = vi.hoisted(() => ({ navigate: vi.fn(), workspace: vi.fn(), cloudProjects: vi.fn(), cloudSessions: vi.fn(), get: vi.fn() }));
+const mocks = vi.hoisted(() => ({ navigate: vi.fn(), workspace: vi.fn(), cloudProjects: vi.fn(), cloudSessions: vi.fn(), get: vi.fn(), history: undefined as unknown as ReturnType<typeof createHashHistory> }));
+vi.mock("@tanstack/react-router", async (original) => ({ ...await original<typeof import("@tanstack/react-router")>(), useRouter: () => ({ history: mocks.history }) }));
 vi.mock("./host-clients", () => ({ clientForSessionHost: () => ({ GET: mocks.get }) }));
 vi.mock("./navigate-to-session", () => ({ useNavigateToSession: () => mocks.navigate }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
@@ -24,6 +26,8 @@ vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ ready: true, org:
 
 describe("useSessionLinkNavigation", () => {
 	beforeEach(() => {
+		window.history.replaceState(null, "", "#/start");
+		mocks.history = createHashHistory();
 		mocks.get.mockReset();
 		mocks.navigate.mockReset();
 		mocks.workspace.mockClear();
@@ -40,7 +44,7 @@ describe("useSessionLinkNavigation", () => {
 			],
 		});
 	});
-	afterEach(() => { vi.unstubAllEnvs(); window.location.hash = ""; });
+	afterEach(() => { mocks.history.destroy(); vi.unstubAllEnvs(); });
 
 	function remoteLink() {
 		const client = new QueryClient();
@@ -55,7 +59,9 @@ describe("useSessionLinkNavigation", () => {
 		const { result } = remoteLink();
 		await act(async () => expect(result.current("ao://sessions/project/agent/artifacts/my%20report.md")).toBe(true));
 		expect(mocks.get).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}", { params: { path: { sessionId: "agent" } } });
+		mocks.history.flush();
 		expect(window.location.hash).toBe("#/host/box-a/project/project/artifacts?owner=agent&path=my+report.md");
+		expect(mocks.history.location.state.__TSR_index).toBe(1);
 		expect(mocks.navigate).not.toHaveBeenCalled();
 		expect(useUiStore.getState().globalToasts).toEqual([]);
 	});
@@ -73,7 +79,9 @@ describe("useSessionLinkNavigation", () => {
 		const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 		const { result } = renderHook(() => useSessionLinkNavigation("box-a"), { wrapper });
 		act(() => expect(result.current("ao://sessions/project/agent/artifacts/report.md")).toBe(true));
+		mocks.history.flush();
 		expect(window.location.hash).toBe("#/host/box-a/project/project/artifacts?owner=agent&path=report.md");
+		expect(mocks.history.location.state.__TSR_index).toBe(1);
 		expect(mocks.get).not.toHaveBeenCalled();
 	});
 
@@ -87,7 +95,7 @@ describe("useSessionLinkNavigation", () => {
 		const { result } = remoteLink();
 		await act(async () => result.current("ao://sessions/project/agent/artifacts/report.md"));
 		expect(mocks.navigate).not.toHaveBeenCalled();
-		expect(window.location.hash).toBe("");
+		expect(window.location.hash).toBe("#/start");
 		expect(useUiStore.getState().globalToasts.at(-1)?.tone).toBe("error");
 	});
 

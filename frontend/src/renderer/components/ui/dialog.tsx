@@ -6,9 +6,17 @@ import { Dialog as DialogPrimitive } from "radix-ui";
 import { useTranslation } from "react-i18next";
 
 import { cn } from "@/lib/utils";
+import { BackNavigationDialogScope, useBackNavigation } from "../../lib/back-navigation";
 
-function Dialog({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
-	return <DialogPrimitive.Root data-slot="dialog" {...props} />;
+function Dialog({ open: controlledOpen, defaultOpen = false, onOpenChange, ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
+	const [uncontrolledOpen, setOpen] = React.useState(defaultOpen);
+	const open = controlledOpen ?? uncontrolledOpen;
+	const changeOpen = (value: boolean) => {
+		if (controlledOpen === undefined) setOpen(value);
+		onOpenChange?.(value);
+	};
+	useBackNavigation(open, () => changeOpen(false), 100);
+	return <BackNavigationDialogScope><DialogPrimitive.Root data-slot="dialog" {...props} open={open} onOpenChange={changeOpen} /></BackNavigationDialogScope>;
 }
 
 function DialogTrigger({ ...props }: React.ComponentProps<typeof DialogPrimitive.Trigger>) {
