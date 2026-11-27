@@ -441,21 +441,36 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 	}
 	hadRunningReviewer := reviewRunsContainRunningForHarness(runs, harness)
+	var activePanel domain.ReviewRun
+	for _, run := range runs {
+		if run.ReviewID == reviewRow.ID && run.ParentRunID == "" && run.PanelSnapshot != "" && run.Status == domain.ReviewRunRunning {
+			activePanel = run
+			break
+		}
+	}
 	reviews := Plan(prs, runs)
-	if source == domain.ReviewTriggerAuto || opts.Rerun {
+	if source == domain.ReviewTriggerAuto || opts.Rerun || activePanel.ID != "" {
 		reviews = Plan(prs, reviewRunsForHarness(runs, harness))
 		// Automatic sweeps may discover another eligible PR while this harness is
 		// already reviewing one. Reconciliation above has proved the reviewer
 		// terminal is still alive, so do not append work to its active batch. A
 		// later sweep can start the remaining PR after the current run terminates.
+		// Panels also own the main reviewer while collecting reports, so manual
+		// triggers must not replace that surface or append a competing panel.
 		if hadRunningReviewer {
 			// A person's rerun reuses the pass already running for this reviewer;
 			// an agent asked for new work and must hear that none started.
 			if opts.Rerun && source == domain.ReviewTriggerAgent {
 				return TriggerResult{}, nothingToReviewError(reviews, runs, harness, true, noOpenPR)
 			}
+			reused := firstReusableRun(reviews)
+			if activePanel.ID != "" {
+				// A targeted request for another PR has no reusable run in its
+				// plan. Return the owning panel without creating work for that PR.
+				reused = activePanel
+			}
 			return TriggerResult{
-				Run:              firstReusableRun(reviews),
+				Run:              reused,
 				ReviewerHandleID: legacyReviewerHandle(reviewRow),
 				Created:          false,
 				Reviews:          reviews,

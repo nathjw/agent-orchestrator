@@ -13,7 +13,8 @@ import (
 
 type panelLauncher struct {
 	fakeLauncher
-	stopped []string
+	stopped          []string
+	destroyedHandles []string
 }
 
 func (l *panelLauncher) Spawn(_ context.Context, spec LaunchSpec) (LaunchResult, error) {
@@ -23,6 +24,11 @@ func (l *panelLauncher) Spawn(_ context.Context, spec LaunchSpec) (LaunchResult,
 	}
 	return LaunchResult{HandleID: reviewerSpecHandleID(spec), LaunchID: spec.LaunchID}, nil
 }
+func (l *panelLauncher) Destroy(ctx context.Context, handle string) error {
+	l.destroyedHandles = append(l.destroyedHandles, handle)
+	return l.fakeLauncher.Destroy(ctx, handle)
+}
+
 func (l *panelLauncher) Alive(context.Context, string, string) (bool, error) { return true, nil }
 func (l *panelLauncher) Cancel(_ context.Context, handle string, _ domain.ReviewerHarness) error {
 	l.stopped = append(l.stopped, handle)
@@ -168,6 +174,86 @@ func TestReviewPanelFreezesMainUntilCancelled(t *testing.T) {
 	}
 	if len(launcher.specs) != 2 {
 		t.Fatal("replacement bypassed supporting reports")
+	}
+}
+
+func TestReviewPanelDefersTargetedManualTriggerUntilMainIsFree(t *testing.T) {
+	for _, phase := range []string{"supporting", "main"} {
+		t.Run(phase, func(t *testing.T) {
+			st := newSQLiteReviewStore(t)
+			worker := liveWorker()
+			seedReviewWorker(t, st, worker)
+			prs := prAt("sha1")
+			prs.prs = append(prs.prs, domain.PullRequest{URL: "https://github.com/o/r/pull/2", Number: 2, HeadSHA: "sha2"})
+			launcher := &panelLauncher{}
+			e := New(Deps{Store: st, Sessions: fakeSessions{rec: worker, ok: true}, PRs: prs, Projects: fakeProjects{cfg: domain.ProjectConfig{AdditionalReviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerCodex}}}}, Launcher: launcher})
+			first, err := e.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{PRURL: prs.prs[0].URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			completeReports := func() {
+				t.Helper()
+				for _, run := range first.CreatedRuns {
+					if run.ParentRunID != "" {
+						if _, err := st.UpdateReviewRunResult(t.Context(), run.ID, domain.ReviewRunComplete, domain.VerdictApproved, "checked", "", false); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				if err := e.ReconcileReviewPanels(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if phase == "main" {
+				completeReports()
+			}
+			before, _, err := st.GetReviewBySessionAndHarness(t.Context(), worker.ID, first.Run.Harness)
+			if err != nil {
+				t.Fatal(err)
+			}
+			launches := len(launcher.specs)
+			destroyed := len(launcher.destroyedHandles)
+			second, err := e.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{PRURL: prs.prs[1].URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if second.Created || second.Run.ID != first.Run.ID || len(launcher.specs) != launches {
+				t.Fatalf("targeted trigger replaced active panel: created=%v run=%s launches=%d", second.Created, second.Run.ID, len(launcher.specs))
+			}
+			for _, handle := range launcher.destroyedHandles[destroyed:] {
+				if handle == before.ReviewerHandleID {
+					t.Fatal("targeted trigger destroyed the active main reviewer")
+				}
+			}
+			after, _, err := st.GetReviewBySessionAndHarness(t.Context(), worker.ID, first.Run.Harness)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if before.ReviewerHandleID != after.ReviewerHandleID || before.ReviewerLaunchID != after.ReviewerLaunchID || before.ReviewerActivityState != after.ReviewerActivityState {
+				t.Fatalf("active main surface changed: before=%+v after=%+v", before, after)
+			}
+			runs, err := st.ListReviewRunsBySession(t.Context(), worker.ID)
+			if err != nil || len(runs) != len(first.CreatedRuns) {
+				t.Fatalf("deferred PR created runs: %+v; error=%v", runs, err)
+			}
+			if phase == "supporting" {
+				completeReports()
+			}
+			if err := e.ReconcileReviewPanels(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			main, _, err := st.GetReviewRun(t.Context(), first.Run.ID)
+			if err != nil || main.Status != domain.ReviewRunRunning || !main.PanelDispatched || len(launcher.specs) != 2 {
+				t.Fatalf("first panel interrupted: main=%+v launches=%d error=%v", main, len(launcher.specs), err)
+			}
+			if _, err := st.UpdateReviewRunResult(t.Context(), main.ID, domain.ReviewRunComplete, domain.VerdictApproved, "verified", "", false); err != nil {
+				t.Fatal(err)
+			}
+			second, err = e.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{PRURL: prs.prs[1].URL})
+			if err != nil || !second.Created || second.Run.PRURL != prs.prs[1].URL || len(launcher.specs) != 3 {
+				t.Fatalf("next panel could not start after completion: result=%+v launches=%d error=%v", second, len(launcher.specs), err)
+			}
+		})
 	}
 }
 

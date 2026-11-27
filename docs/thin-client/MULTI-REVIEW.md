@@ -37,7 +37,10 @@ admission. A roster of zero retains the existing single-reviewer workflow.
 The API setting is `additionalReviewers` on `ProjectConfig` and
 `WorkQueueSettings`, using the same `{harness, agentConfig}` shape as the existing
 main reviewer. The main selection and trigger rules remain unchanged. A running
-panel must be cancelled before changing its main reviewer or interface.
+panel must be cancelled before changing its main reviewer or interface. While a
+panel is active, additional triggers reuse that attempt without adding PRs to
+it. A targeted manual trigger for another PR can start after the current main
+review finishes.
 
 Supporting agents receive report-only instructions and submit through the
 existing review submission API. Their `parentRunId` links reports to the main
