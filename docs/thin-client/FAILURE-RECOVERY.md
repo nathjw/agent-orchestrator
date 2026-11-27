@@ -21,6 +21,8 @@ remains an ordinary human-authorized task.
   human notice; it never claims cleanup completed or wakes an agent to diagnose.
   Explicit Retry rearms cleanup without restarting a cancelled assignment.
 - Reserving attention input is a local wait until its receipt proves acceptance.
+  Initial reservation and pending/dispatching waits leave the item's state and
+  retry budget unchanged while other lanes reconcile and claim eligible work.
   Finished failed/uncertain attention inputs are observed from saved receipts even
   after leaving coordination's outstanding-work list. They fence the item and
   emit one human notice before late lead progress/readiness can clear attention.

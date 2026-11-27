@@ -167,7 +167,7 @@ func TestStartupPreparationErrorsNotifyExceptRecoveryAndStoppedWork(t *testing.T
 			}
 			s.d.Runtime = broken
 			var wantErr error
-			if errors.Is(tc.err, errRecoveryPending) || errors.Is(tc.err, domain.ErrWorkQueueConflict) {
+			if errors.Is(tc.err, domain.ErrWorkQueueConflict) {
 				wantErr = tc.err
 			}
 			if _, err := s.Reconcile(t.Context(), "p"); !errors.Is(err, wantErr) {

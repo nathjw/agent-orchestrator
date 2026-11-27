@@ -322,8 +322,12 @@ func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool
 		changed, err := s.reconcileItem(ctx, q, i)
 		changedAny = changedAny || changed
 		if err != nil {
-			if errors.Is(err, errRecoveryPending) || errors.Is(err, domain.ErrWorkQueueConflict) || ctx.Err() != nil {
+			if errors.Is(err, domain.ErrWorkQueueConflict) || ctx.Err() != nil {
 				return changedAny, err
+			}
+			if errors.Is(err, errRecoveryPending) {
+				// A local wait must skip success-reset logic and allow other lanes.
+				continue
 			}
 			intent, _, intentErr := s.d.Store.GetWorkQueue(ctx, i.ProjectID)
 			if intentErr != nil {
