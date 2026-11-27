@@ -492,6 +492,26 @@ func TestReviewPanelRetiresSupportingRuntimesAndKeepsTheirReports(t *testing.T) 
 	if err != nil || !found || saved.Body != "saved internal report" || !launcher.destroyed {
 		t.Fatalf("report=%+v found=%v err=%v", saved, found, err)
 	}
+	if err := e.ArchiveReviewer(t.Context(), "mer-1"); err != nil {
+		t.Fatal(err)
+	}
+	listed, err = e.List(t.Context(), "mer-1")
+	if err != nil || len(listed.ActiveReviewers) != 0 || listed.ReviewerSurface.ReviewID != "" {
+		t.Fatalf("explicit archive still exposes reviewer tabs: %+v, %v", listed, err)
+	}
+	// A fresh daemon must keep the explicit archive while preserving the reports.
+	next := New(Deps{Store: st, Sessions: fakeSessions{rec: liveWorker(), ok: true}, PRs: prAt("sha1"), Projects: fakeProjects{}, Launcher: &panelLauncher{}})
+	if err := next.RecoverChatReviewers(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	listed, err = next.List(t.Context(), "mer-1")
+	if err != nil || len(listed.ActiveReviewers) != 0 || listed.ReviewerSurface.ReviewID != "" {
+		t.Fatalf("recovery exposes archived reviewer tabs: %+v, %v", listed, err)
+	}
+	saved, found, err = st.GetReviewRun(t.Context(), report.ID)
+	if err != nil || !found || saved.Body != "saved internal report" || saved.Status != domain.ReviewRunComplete {
+		t.Fatalf("archive changed the supporting report: %+v found=%v err=%v", saved, found, err)
+	}
 }
 
 type simultaneousPanelLauncher struct {

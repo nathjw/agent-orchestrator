@@ -1624,7 +1624,7 @@ func (e *Engine) listLocked(ctx stdctx.Context, workerID domain.SessionID, selec
 		return SessionReviews{}, err
 	}
 	active := []domain.ReviewerSurface{}
-	if reviewerRowActive(reviewRow, runs) {
+	if reviewerRowActive(reviewRow, runs, reviewRows) {
 		active = append(active, reviewerSurface(reviewRow))
 	}
 	for i := range reviewRows {
@@ -1642,7 +1642,7 @@ func (e *Engine) listLocked(ctx stdctx.Context, workerID domain.SessionID, selec
 				return SessionReviews{}, err
 			}
 		}
-		if reviewerRowActive(other, runs) {
+		if reviewerRowActive(other, runs, reviewRows) {
 			// Archived supporting Chat runtimes keep their latest panel's saved
 			// conversation available without being restarted during recovery.
 			other.IsArchived = false
@@ -1665,8 +1665,9 @@ func (e *Engine) listLocked(ctx stdctx.Context, workerID domain.SessionID, selec
 }
 
 // reviewerRowActive includes live reviewers and the latest panel’s retained
-// supporting Chat histories. Archived runtimes are never restarted for viewing.
-func reviewerRowActive(review domain.Review, runs []domain.ReviewRun) bool {
+// supporting Chat histories while their primary remains unarchived. Archived
+// runtimes are never restarted for viewing.
+func reviewerRowActive(review domain.Review, runs []domain.ReviewRun, reviewRows []domain.Review) bool {
 	if review.ID == "" {
 		return false
 	}
@@ -1679,6 +1680,16 @@ func reviewerRowActive(review domain.Review, runs []domain.ReviewRun) bool {
 			if run.ParentRunID == "" && run.PanelSnapshot != "" && (latest.ID == "" || run.CreatedAt.After(latest.CreatedAt)) {
 				latest = run
 			}
+		}
+		parentUnarchived := false
+		for _, parent := range reviewRows {
+			if parent.ID == latest.ReviewID && !parent.IsArchived {
+				parentUnarchived = true
+				break
+			}
+		}
+		if !parentUnarchived {
+			return false
 		}
 		for _, run := range runs {
 			if run.ReviewID == review.ID && run.ParentRunID == latest.ID && latest.ID != "" {

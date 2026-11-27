@@ -69,7 +69,10 @@ resumes supporting Chat controllers by reviewer ID and their own saved settings;
 ambiguous launches without a surviving runtime fail for an explicit rerun.
 Supporting Chat runtimes are retired after the attempt stops, preserving their
 closing responses. The latest panel’s saved Chat conversations remain available
-as separate reviewer tabs, including same-harness reviewers. Terminal reviewers
+as separate reviewer tabs, including same-harness reviewers, while the primary
+reviewer remains unarchived. Explicitly archiving the reviewer hides the entire
+panel, including retained secondary tabs, across recovery without deleting its
+saved reports or conversations. Terminal reviewers
 retain their panes until the next panel or session teardown. A new panel retires
 previous supporting identities while keeping their durable history. Reusable
 Terminals receive synthesis in place; launch-only adapters restart with their
