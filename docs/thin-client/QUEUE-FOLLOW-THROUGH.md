@@ -70,7 +70,11 @@ Cancel ends the running follow-up while retaining the prior successful outcome.
 Confirmed cancellation stays in the retained pause record and no longer owns
 reconciliation, even if exited agents retain unsettled native checkpoints. The
 checkpoint facts are not falsified. Replacement, later queue generations and late
-restoration cannot revive or repeatedly stop a cancelled follow-up.
+restoration cannot revive or repeatedly stop checkpoint-only cancelled residue.
+A later currently owned live controller/new child invalidates only the latest
+shutdown proof before another Stop; known live ownership cannot be marked complete.
+Stale generations and foreign/reassigned captured IDs cannot change that proof or
+cause unrelated owners to stop. Confirmation is renewed after current shutdown.
 Runtime failures stay local to that follow-up: failed Stop or restoration cannot
 prevent other owners from stopping, completing or starting. Structured diagnostics
 include the item and operation. Persistent failures are also stored in the item's

@@ -220,8 +220,21 @@ WHERE item_id=? AND generation=? AND json_extract(snapshot_json,'$.stopped')=TRU
 
 -- name: CompleteWorkQueueFollowupCancellation :execrows
 UPDATE work_queue_pauses SET snapshot_json=json_set(snapshot_json,'$.cancelled',json('true'))
-WHERE item_id=sqlc.arg(item_id) AND generation=sqlc.arg(generation)
+WHERE work_queue_pauses.item_id=sqlc.arg(item_id) AND work_queue_pauses.generation=sqlc.arg(generation)
+ AND work_queue_pauses.generation=(SELECT MAX(p.generation) FROM work_queue_pauses p WHERE p.item_id=work_queue_pauses.item_id)
+ AND work_queue_pauses.item_id NOT IN (SELECT live.item_id FROM work_queue_followup_live_owners live)
  AND json_extract(snapshot_json,'$.stopped')=TRUE AND COALESCE(json_extract(snapshot_json,'$.cancelled'),FALSE)=FALSE
+ AND EXISTS(SELECT 1 FROM work_queue_items i WHERE i.id=work_queue_pauses.item_id
+   AND i.revision=sqlc.arg(revision) AND i.lead_session_id=sqlc.arg(lead_session_id)
+   AND i.state='completed' AND i.outcome='completed' AND i.cancel_requested=TRUE
+   AND json_extract(i.settings_json,'$.autoMerge')=TRUE);
+
+-- name: InvalidateWorkQueueFollowupCancellation :execrows
+UPDATE work_queue_pauses SET snapshot_json=json_set(snapshot_json,'$.cancelled',json('false'),'$.stopped',json('false'))
+WHERE work_queue_pauses.item_id=sqlc.arg(item_id) AND work_queue_pauses.generation=sqlc.arg(generation)
+ AND work_queue_pauses.generation=(SELECT MAX(p.generation) FROM work_queue_pauses p WHERE p.item_id=work_queue_pauses.item_id)
+ AND work_queue_pauses.item_id IN (SELECT live.item_id FROM work_queue_followup_live_owners live)
+ AND (json_extract(snapshot_json,'$.stopped')=TRUE OR json_extract(snapshot_json,'$.cancelled')=TRUE)
  AND EXISTS(SELECT 1 FROM work_queue_items i WHERE i.id=work_queue_pauses.item_id
    AND i.revision=sqlc.arg(revision) AND i.lead_session_id=sqlc.arg(lead_session_id)
    AND i.state='completed' AND i.outcome='completed' AND i.cancel_requested=TRUE

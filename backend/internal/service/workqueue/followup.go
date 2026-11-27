@@ -25,6 +25,12 @@ func (s *Service) reconcileFollowup(ctx context.Context, item domain.WorkQueueIt
 	if err != nil {
 		return false, err
 	}
+	if paused && current.CancelRequested && (pause.Stopped || pause.Cancelled) {
+		invalidated, err := s.d.Store.InvalidateWorkQueueFollowupCancellation(ctx, current, pause.Generation)
+		if err != nil || invalidated {
+			return invalidated, err
+		}
+	}
 	if paused && pause.Cancelled {
 		return false, nil
 	}

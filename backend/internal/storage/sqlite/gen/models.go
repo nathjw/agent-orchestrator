@@ -1187,6 +1187,10 @@ type WorkQueueContinuation struct {
 	CreatedAt            time.Time
 }
 
+type WorkQueueFollowupLiveOwner struct {
+	ItemID string
+}
+
 type WorkQueueFollowupOwner struct {
 	ItemID string
 }

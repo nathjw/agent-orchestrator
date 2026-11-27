@@ -44,6 +44,7 @@ type Store interface {
 	ListWorkQueueFollowupOwners(context.Context, domain.ProjectID) ([]domain.WorkQueueItem, error)
 	GetWorkQueuePause(context.Context, string) (domain.WorkQueuePause, bool, error)
 	CompleteWorkQueueFollowupCancellation(context.Context, domain.WorkQueueItem, int64, time.Time) error
+	InvalidateWorkQueueFollowupCancellation(context.Context, domain.WorkQueueItem, int64) (bool, error)
 	CancelCompletedWorkQueueFollowup(context.Context, domain.WorkQueueItem, time.Time) error
 	SetWorkQueueFollowupError(context.Context, domain.WorkQueueItem, string, time.Time) (bool, error)
 	ListActiveWorkQueueItems(context.Context, domain.ProjectID) ([]domain.WorkQueueItem, error)

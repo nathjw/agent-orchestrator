@@ -78,6 +78,14 @@ func TestFollowupRuntimeFailureDoesNotBlockOtherItems(t *testing.T) {
 				t.Fatal(err)
 			}
 			if test.operation == "cancel" {
+				lead, _, err := st.GetSession(t.Context(), owner.LeadSessionID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				lead.Activity.State = domain.ActivityExited
+				if err := st.UpdateSession(t.Context(), lead); err != nil {
+					t.Fatal(err)
+				}
 				if err := s.Cancel(t.Context(), "p", owner.ID, owner.Revision); err != nil {
 					t.Fatal(err)
 				}
@@ -193,10 +201,7 @@ func (r guardedFollowupRuntime) Resume(ctx context.Context, i domain.WorkQueueIt
 	return r.guarded.Resume(ctx, i, generation)
 }
 func (r guardedFollowupRuntime) Stop(ctx context.Context, i domain.WorkQueueItem, generation int64) error {
-	if err := r.fakeRuntime.Stop(ctx, i, generation); err != nil {
-		return err
-	}
-	return r.guarded.Store.MarkWorkQueuePauseStopped(ctx, i.ID, generation)
+	return r.guarded.Stop(ctx, i, generation)
 }
 func (r guardedFollowupRuntime) Cancel(ctx context.Context, id string) error {
 	return r.guarded.Cancel(ctx, id)
@@ -210,6 +215,12 @@ func TestPersistentFollowupSafetyFailureIsVisibleAndCanBeCancelled(t *testing.T)
 		}
 		t.Run(name, func(t *testing.T) {
 			s, st, base, owner := followupFixture(t)
+			if _, err := st.CreateConversation(t.Context(), "safety-cancel", domain.ConversationScopeSession, "p", owner.LeadSessionID, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.ClaimChatControllerGeneration(t.Context(), owner.LeadSessionID, "followup-generation"); err != nil {
+				t.Fatal(err)
+			}
 			if !overflow {
 				if _, _, err := st.ReserveCoordinationWork(t.Context(), domain.CoordinationWork{ID: "uncertain-followup", RequestHash: "uncertain-hash", CallerSessionID: owner.LeadSessionID, TargetSessionID: owner.LeadSessionID, Operation: "send", PayloadJSON: "{}", CreatedAt: time.Now()}); err != nil {
 					t.Fatal(err)
@@ -222,7 +233,7 @@ func TestPersistentFollowupSafetyFailureIsVisibleAndCanBeCancelled(t *testing.T)
 			if err := st.SaveWorkQueuePause(t.Context(), owner.ID, generation, domain.WorkQueuePause{Generation: generation, Stopped: true, Agents: []domain.SessionID{owner.LeadSessionID}, CapturedAt: time.Now()}); err != nil {
 				t.Fatal(err)
 			}
-			s.d.Runtime = guardedFollowupRuntime{fakeRuntime: base, guarded: SessionRuntime{Store: followupSafetyStore{runtimeStore: st, overflow: overflow}}}
+			s.d.Runtime = guardedFollowupRuntime{fakeRuntime: base, guarded: SessionRuntime{Store: followupSafetyStore{runtimeStore: st, overflow: overflow}, Sessions: &followupSessions{store: st, caller: owner.OrchestratorID, lead: owner.LeadSessionID}}}
 			sweep(t, s, 1)
 			s = New(s.d)
 			public := view(t, s)

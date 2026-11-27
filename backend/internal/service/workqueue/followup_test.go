@@ -73,7 +73,7 @@ func (s *followupSessions) StopAgents(ctx context.Context, in sessionsvc.StopAge
 			if err != nil {
 				return sessionsvc.StopAgentsResult{}, err
 			}
-			if _, err := s.store.CleanupOwnedControllerWork(ctx, rec.ID, c.ID, "followup-generation", true, time.Now()); err != nil {
+			if _, err := s.store.CleanupOwnedControllerWork(ctx, rec.ID, c.ID, rec.Metadata.ControllerGeneration, true, time.Now()); err != nil {
 				return sessionsvc.StopAgentsResult{}, err
 			}
 		}

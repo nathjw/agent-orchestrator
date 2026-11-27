@@ -229,3 +229,13 @@ func (s *Store) CompleteWorkQueueFollowupCancellation(ctx context.Context, item 
 		return nil
 	})
 }
+
+// InvalidateWorkQueueFollowupCancellation fences a later live owned controller
+// before shutdown is retried. Checkpoint-only residue and foreign/stale proofs
+// cannot invalidate confirmed cancellation or create duplicate change events.
+func (s *Store) InvalidateWorkQueueFollowupCancellation(ctx context.Context, item domain.WorkQueueItem, generation int64) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.InvalidateWorkQueueFollowupCancellation(ctx, gen.InvalidateWorkQueueFollowupCancellationParams{ItemID: item.ID, Generation: generation, Revision: item.Revision, LeadSessionID: string(item.LeadSessionID)})
+	return n > 0, err
+}
