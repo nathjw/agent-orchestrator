@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { installFakeAgent } from "./support/fake-bridge";
+import { installFakeAgent, openFakeChat } from "./support/fake-bridge";
 
 const sessionId = "queued-attachments";
 const path = ".ao/attachments/attachment-queue.png";
@@ -115,7 +115,7 @@ test("queued image edits preserve attachments and the ordinary draft @T0", async
 		}
 		await route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND", message: "not found" } } });
 	});
-	await page.goto(`/#/projects/fake-proj/sessions/${sessionId}`);
+	await openFakeChat(page, sessionId);
 	const field = page.getByRole("combobox", { name: "Message the agent" });
 	await expect(field).toBeVisible();
 	await field.fill("Keep my ordinary draft");

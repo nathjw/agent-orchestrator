@@ -2059,7 +2059,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 					onSelect,
 					onClose,
 					label: sessionLabel,
-					icon: leadWorking ? <Loader2 aria-label="Agent working" className="size-icon-sm animate-spin" /> : sessionProvider ? <AgentAvatar className="size-icon-sm!" decorative provider={sessionProvider} /> : null,
+					icon: leadWorking ? <Loader2 aria-label={t("activity.active")} className="size-icon-sm animate-spin" /> : sessionProvider ? <AgentAvatar className="size-icon-sm!" decorative provider={sessionProvider} /> : null,
 				};
 			}
 			if (key.startsWith("file:")) {

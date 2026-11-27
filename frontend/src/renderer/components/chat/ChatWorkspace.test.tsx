@@ -14,12 +14,12 @@ import { AssistantMessage, HumanMessage, OriginMessage } from "./ChatTimelineIte
 import { AutomationMessage } from "./AutomationMessage";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import {
-	chatFixture,
-	chatFixtureEmpty,
-	chatFixtureLongHistory,
-	chatFixtureMcpFailed,
-	chatFixtureSettled,
-	chatFixtureThreadError,
+	chatFixture as baseChatFixture,
+	chatFixtureEmpty as baseChatFixtureEmpty,
+	chatFixtureLongHistory as baseChatFixtureLongHistory,
+	chatFixtureMcpFailed as baseChatFixtureMcpFailed,
+	chatFixtureSettled as baseChatFixtureSettled,
+	chatFixtureThreadError as baseChatFixtureThreadError,
 } from "../../lib/chat-fixture";
 import { appI18n } from "../../i18n";
 import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationSnapshot } from "../../types/conversation";
@@ -51,6 +51,22 @@ vi.mock("../../hooks/useAgentAccounts", async (importOriginal) => ({
 
 const renameSessionMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 let restoreTimelineGeometry: (() => void) | undefined;
+
+// Draft mutations and staged attachments intentionally survive a surface
+// unmount. Give each case its own session identities while preserving same-
+// session remounts inside the case.
+let fixtureGeneration = 0;
+const fixtureSessionId = (id: string) => `${id}-fixture-${fixtureGeneration}`;
+const isolatedSnapshot = (snapshot: ConversationSnapshot): ConversationSnapshot => ({
+	...structuredClone(snapshot),
+	sessionId: fixtureSessionId(snapshot.sessionId),
+});
+let chatFixture = isolatedSnapshot(baseChatFixture);
+let chatFixtureEmpty = isolatedSnapshot(baseChatFixtureEmpty);
+let chatFixtureMcpFailed = isolatedSnapshot(baseChatFixtureMcpFailed);
+let chatFixtureSettled = isolatedSnapshot(baseChatFixtureSettled);
+let chatFixtureThreadError = isolatedSnapshot(baseChatFixtureThreadError);
+const chatFixtureLongHistory = (turns: number) => isolatedSnapshot(baseChatFixtureLongHistory(turns));
 
 /** Emulate browser geometry and scroll range without mocking the virtualizer. */
 function stubVirtualTimelineGeometry(rowHeight: (index: number) => number = () => 600) {
@@ -247,6 +263,13 @@ function captureResizeObservers() {
 }
 
 beforeEach(() => {
+	vi.mocked(isMacPlatform).mockReturnValue(true);
+	fixtureGeneration += 1;
+	chatFixture = isolatedSnapshot(baseChatFixture);
+	chatFixtureEmpty = isolatedSnapshot(baseChatFixtureEmpty);
+	chatFixtureMcpFailed = isolatedSnapshot(baseChatFixtureMcpFailed);
+	chatFixtureSettled = isolatedSnapshot(baseChatFixtureSettled);
+	chatFixtureThreadError = isolatedSnapshot(baseChatFixtureThreadError);
 	forgetReadingPositions();
 	writeText.mockClear();
 	menuAction.mockClear();
@@ -311,6 +334,7 @@ afterEach(async () => {
 	restoreTimelineGeometry = undefined;
 	setApiBaseUrl(null);
 	await appI18n.changeLanguage("en");
+	vi.restoreAllMocks();
 });
 
 function humanMessage(text: string): ConversationMessage {
@@ -1040,7 +1064,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(workerTab).toHaveTextContent(chatSession.title);
 		expect(workerTab).not.toHaveTextContent("Codex");
 		// Active leads show work in the same slot as the idle harness icon.
-		expect(within(workerTab).getByLabelText("Agent working")).toBeInTheDocument();
+		expect(within(workerTab).getByLabelText("Working")).toBeInTheDocument();
 
 		view.rerender(
 			<ChatWorkspace
@@ -1056,7 +1080,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(actionRegion).toHaveClass("session-topbar-actions");
 		expect(actionRegion).not.toHaveClass("px-3");
 		const orchestratorTab = screen.getByRole("tab", { name: "Orchestrator · Codex · Working" });
-		expect(within(orchestratorTab).getByLabelText("Agent working")).toBeInTheDocument();
+		expect(within(orchestratorTab).getByLabelText("Working")).toBeInTheDocument();
 
 		view.rerender(
 			<ChatWorkspace
@@ -3866,7 +3890,7 @@ describe("ChatWorkspace timeline", () => {
 	});
 
 	it("reuses anchor measurements while scrolling and refreshes after content mutations", () => {
-		useUiStore.setState({ inspectorSessions: { "ao-long": { isOpen: false, view: "summary" } } });
+		useUiStore.setState({ inspectorSessions: { [fixtureSessionId("ao-long")]: { isOpen: false, view: "summary" } } });
 		render(<ChatWorkspace snapshot={chatFixtureLongHistory(8)} />);
 		const log = screen.getByRole("log");
 		stubGeometry(log, { scrollHeight: 4000, clientHeight: 800, scrollTop: 1000 });
@@ -3892,7 +3916,7 @@ describe("ChatWorkspace timeline", () => {
 	it("provides an interactive conversation minimap", () => {
 		useUiStore.setState({
 			inspectorSessions: {
-				"ao-long": { isOpen: false, view: "summary" },
+				[fixtureSessionId("ao-long")]: { isOpen: false, view: "summary" },
 			},
 		});
 		render(<ChatWorkspace snapshot={chatFixtureLongHistory(8)} />);
@@ -3953,7 +3977,7 @@ describe("ChatWorkspace timeline", () => {
 
 	it("keeps the conversation minimap with the inspector open when the chat has room", () => {
 		useUiStore.setState({
-			inspectorSessions: { "ao-long": { isOpen: true, view: "summary" } },
+			inspectorSessions: { [fixtureSessionId("ao-long")]: { isOpen: true, view: "summary" } },
 		});
 		const rects = stubMinimapRoom(() => 1000);
 		try {
@@ -4084,7 +4108,7 @@ describe("ChatWorkspace timeline", () => {
 
 	it("scrolls virtual history, keeps all minimap targets, and returns to the latest turn", async () => {
 		stubVirtualTimelineGeometry();
-		useUiStore.setState({ inspectorSessions: { "ao-long": { isOpen: false, view: "summary" } } });
+		useUiStore.setState({ inspectorSessions: { [fixtureSessionId("ao-long")]: { isOpen: false, view: "summary" } } });
 		const snapshot = chatFixtureLongHistory(100);
 		const prompts = snapshot.items.filter((item): item is ConversationMessage => item.kind === "message" && item.role === "user");
 		prompts[0]!.text = "Oldest virtual prompt";
@@ -4334,7 +4358,7 @@ describe("ChatWorkspace timeline", () => {
 
 	it("does not recommit the conversation timeline when the inspector toggles", async () => {
 		useUiStore.setState({
-			inspectorSessions: { "ao-long": { isOpen: false, view: "summary" } },
+			inspectorSessions: { [fixtureSessionId("ao-long")]: { isOpen: false, view: "summary" } },
 		});
 		const commits: number[] = [];
 		render(
@@ -4347,14 +4371,14 @@ describe("ChatWorkspace timeline", () => {
 		});
 		commits.length = 0;
 
-		act(() => useUiStore.getState().setInspectorOpen("ao-long", true));
+		act(() => useUiStore.getState().setInspectorOpen(fixtureSessionId("ao-long"), true));
 
 		expect(commits).toHaveLength(0);
 	});
 
 	it("keeps conversation minimap markers when the transcript fits the viewport", () => {
 		useUiStore.setState({
-			inspectorSessions: { "ao-long": { isOpen: false, view: "summary" } },
+			inspectorSessions: { [fixtureSessionId("ao-long")]: { isOpen: false, view: "summary" } },
 		});
 		render(<ChatWorkspace snapshot={chatFixtureLongHistory(4)} />);
 		const log = screen.getByRole("log");
@@ -4380,7 +4404,7 @@ describe("ChatWorkspace timeline", () => {
 	it("previews the request and response for a hovered conversation marker", () => {
 		useUiStore.setState({
 			inspectorSessions: {
-				"ao-long": { isOpen: false, view: "summary" },
+				[fixtureSessionId("ao-long")]: { isOpen: false, view: "summary" },
 			},
 		});
 		render(<ChatWorkspace snapshot={chatFixtureLongHistory(4)} />);

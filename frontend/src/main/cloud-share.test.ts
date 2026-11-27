@@ -324,7 +324,40 @@ describe("uploadShare", () => {
 	it("stops every part once one fails, before the upload is aborted", async () => {
 		const snapshot = await snapshotOf("0123456789abcdefghij");
 		const failing = fakeControlPlane(4, { failPart: 1 });
+		// Fail with a second part still in flight. Without this gate, that
+		// worker can legitimately finish all remaining parts before part 1's
+		// failed response arrives, depending on filesystem scheduling.
+		const answer = failing.api.fetch;
+		let secondStarted!: () => void;
+		const secondInFlight = new Promise<void>((resolve) => {
+			secondStarted = resolve;
+		});
+		const partSignals: AbortSignal[] = [];
+		let secondStopped = false;
+		let stoppedBeforeCleanup: boolean | undefined;
+		failing.api.fetch = vi.fn(async (url: string, init: RequestInit) => {
+			if (url.endsWith("/uploads/abort")) stoppedBeforeCleanup = secondStopped;
+			const part = Number(new URL(url).pathname.match(/^\/part\/(\d+)$/)?.[1]);
+			if (part === 1 || part === 2) partSignals.push(init.signal!);
+			if (part === 1) await secondInFlight;
+			const response = await answer(url, init);
+			if (part !== 2) return response;
+			await response.body?.cancel();
+			return new Promise<Response>((_resolve, reject) => {
+				const stop = () => {
+					secondStopped = true;
+					reject(init.signal?.reason ?? new DOMException("Aborted", "AbortError"));
+				};
+				if (init.signal?.aborted) stop();
+				else init.signal?.addEventListener("abort", stop, { once: true });
+				secondStarted();
+			});
+		});
 		await expect(uploadShare(failing.api, { baseUrl: "https://cp.test", snapshot, name: "upload.txt", project: "p", feature: "f" }, () => undefined)).rejects.toThrow("part 1");
+		expect(secondStopped).toBe(true);
+		expect(stoppedBeforeCleanup).toBe(true);
+		expect(partSignals).toHaveLength(2);
+		expect(partSignals.every((signal) => signal.aborted)).toBe(true);
 		const abort = failing.calls.findIndex((call) => call.url.endsWith("/uploads/abort"));
 		expect(abort).toBeGreaterThan(0);
 		expect(failing.calls.slice(abort).filter((call) => call.url.startsWith("https://s3.test/"))).toEqual([]);

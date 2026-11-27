@@ -2,7 +2,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
 	const frame = { url: "app://renderer/thin-client.html" };
@@ -56,7 +56,14 @@ vi.mock("electron", () => ({
 	shell: { openExternal: mocks.external },
 }));
 
-let directory: string;
+let directory: string | undefined;
+beforeEach(() => {
+	// Startup and refusal cases must also work when their order is shuffled.
+	vi.resetModules();
+	vi.resetAllMocks();
+	mocks.handlers.clear();
+	directory = undefined;
+});
 afterEach(async () => {
 	vi.unstubAllEnvs();
 	vi.unstubAllGlobals();
@@ -136,9 +143,6 @@ it("starts a sandboxed remote shell with a closed IPC, permission and network su
 it.each(["no-sandbox", "disable-gpu-sandbox", "disable-seccomp-filter-sandbox", "disable-setuid-sandbox"])(
 	"refuses startup with --%s before creating a window",
 	async (flag) => {
-		vi.resetModules();
-		mocks.preferences.mockClear();
-		mocks.enableSandbox.mockClear();
 		mocks.hasSwitch.mockImplementation((value) => value === flag);
 		await expect(import("./main")).rejects.toThrow(`remove --${flag}`);
 		expect(mocks.preferences).not.toHaveBeenCalled();

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { installFakeAgent } from "./support/fake-bridge";
+import { installFakeAgent, openFakeChat } from "./support/fake-bridge";
 
 const sessionId = "chat-message-overflow";
 const now = "2026-08-18T08:05:58Z";
@@ -84,7 +84,7 @@ async function openConversation(
 		});
 	});
 
-	await page.goto(`/#/projects/fake-proj/sessions/${sessionId}`);
+	await openFakeChat(page, sessionId);
 }
 
 test("long unbroken user messages stay inside their chat bubble @T0", async ({ page }) => {

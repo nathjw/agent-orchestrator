@@ -4,6 +4,53 @@ import type { UpdateSettings, UpdateStatus } from "../../src/main/update-setting
 import type { AoBridge } from "../../src/preload";
 import type { DaemonStatus } from "../../src/shared/daemon-status";
 import { coerceUiSettings, DEFAULT_UI_SETTINGS } from "../../src/shared/ui-locale";
+import type { components } from "../../src/api/schema";
+
+async function isolateFakeDaemonHttp(page: Page): Promise<void> {
+	// Page routes supplied by each spec take precedence over context routes,
+	// including routes installed before this helper. Unspecified background API
+	// reads and writes must never escape to a service on the test host.
+	// Match only root API paths, never Vite's /src/api/ module requests.
+	await page.context().route(/^https?:\/\/[^/]+\/api\//, (route) => {
+		const request = route.request();
+		const pathname = new URL(request.url()).pathname;
+		if (request.method() === "GET" && pathname === "/api/v1/settings") {
+			return route.fulfill({ json: {
+				defaultSessionMode: "tui", chatHarnesses: ["codex", "claude-code", "gemini", "cursor", "hermes"],
+				client: "renderer-fixture", localEnabled: true, cloudEnabled: false, cloudControlPlaneUrl: "",
+				trackerIntakeEnabled: false, generalAgents: [], chatHibernationEnabled: false,
+				computerUse: false, accountHandoff: false, sessionRetentionDays: 0, versionRefresh: false,
+			} satisfies components["schemas"]["SettingsResponse"] });
+		}
+		if (request.method() === "GET" && pathname === "/api/v1/notifications") {
+			return route.fulfill({ json: {
+				notifications: [], unreadCount: 0, unresolvedCount: 0,
+			} satisfies components["schemas"]["ListNotificationsResponse"] });
+		}
+		return route.fulfill({
+			status: 404,
+			json: { error: { code: "NOT_FOUND", message: `No renderer HTTP fixture registered for ${request.method()} ${pathname}` } },
+		});
+	});
+}
+
+/** The shell loader must have read the fixture before board behavior is tested. */
+export async function waitForFakeWorkspaceSnapshot(page: Page): Promise<void> {
+	await page.waitForFunction(() => (window.__aoFakeAgent?.snapshotCallCount() ?? 0) > 0);
+}
+
+/** Finish arranging the mocked chat before asserting its rendered behavior. */
+export async function openFakeChat(page: Page, sessionId: string, projectId = "fake-proj"): Promise<void> {
+	// A document's load event does not include the lazy chat module or its first
+	// query. On a cold Vite cache those can outlive a view assertion's budget.
+	// Wait for the observable fixture response, within the existing test budget;
+	// assertions still keep their own unchanged rendering/interaction deadlines.
+	await Promise.all([
+		page.waitForResponse((response) => response.request().method() === "GET" &&
+			new URL(response.url()).pathname === `/api/v1/sessions/${encodeURIComponent(sessionId)}/conversation`),
+		page.goto(`/#/projects/${projectId}/sessions/${sessionId}`),
+	]);
+}
 
 // The e2e suite runs the renderer under `dev:web` (VITE_NO_ELECTRON=1) with no
 // Electron preload, so `window.ao` is undefined and lib/bridge.ts falls back to
@@ -42,6 +89,7 @@ export type FakeBridgeOptions = {
 };
 
 export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}): Promise<void> {
+	await isolateFakeDaemonHttp(page);
 	const version = opts.version ?? "9.9.9-test";
 	const daemonState = opts.daemonState ?? "ready";
 	const daemonPort = opts.daemonPort ?? 8080;
@@ -628,6 +676,7 @@ declare global {
  * `page.evaluate(() => window.__aoFakeAgent!.setStatus(...))`.
  */
 export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}): Promise<void> {
+	await isolateFakeDaemonHttp(page);
 	const version = opts.version ?? "9.9.9-test";
 	const daemonPort = opts.daemonPort ?? 8080;
 	const projectId = opts.projectId ?? "fake-proj";

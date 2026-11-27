@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { installFakeAgent } from "./support/fake-bridge";
+import { installFakeAgent, openFakeChat } from "./support/fake-bridge";
 
 // Stop and Continue on one button, like pause and play: stop the agent mid-turn,
 // then either continue it with the same button or type a new question, which
@@ -74,7 +74,7 @@ async function installStoppableConversation(page: Page) {
 		if (path.endsWith("/interface-transition")) return route.fulfill({ json: { supported: true, targetMode: "tui" } });
 		return route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND", message: "not found" } } });
 	});
-	await page.goto(`/#/projects/fake-proj/sessions/${sessionId}`);
+	await openFakeChat(page, sessionId);
 	await expect(page.getByRole("log", { name: "Conversation" })).toBeVisible();
 	return { sent, continuations };
 }

@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-var openCodeCustomQuestion = regexp.MustCompile(`^q[0-9]+_custom$`)
+var openCodeCustomQuestion = regexp.MustCompile(`^q\d+_custom$`)
 
 // OpenCode uses q0/q0_custom without Claude's custom-answer marker. Mark only
 // the provider's paired choice fields so the shared validation/UI can accept

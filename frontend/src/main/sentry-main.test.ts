@@ -6,7 +6,7 @@ import path from "node:path";
 import type { ElectronMainOptions, ErrorEvent } from "@sentry/electron/main";
 import { DEFAULT_ELECTRON_SENTRY_DSN } from "../shared/sentry-config";
 import { DesktopTelemetryController } from "./desktop-telemetry-controller";
-import { clearMainSentryCache, createErrorBudget, ERROR_BUDGET_FILE, electronMainSentryDsn, initMainSentry, installInErrorSample, sanitizeRendererCapture } from "./sentry-main";
+import { clearMainSentryCache, createErrorBudget, ERROR_BUDGET_FILE, electronMainSentryDsn, installInErrorSample, sanitizeRendererCapture } from "./sentry-main";
 
 const sdkTransport = vi.hoisted(() => vi.fn());
 const sdk = vi.hoisted(() => ({
@@ -32,7 +32,11 @@ const installId = vi.hoisted(() => ({ value: "ins_sampled_5" }));
 vi.mock("../shared/telemetry", () => ({ loadOrCreateTelemetryInstallId: vi.fn(async () => installId.value) }));
 
 let dataDir = "";
-beforeEach(() => {
+let initMainSentry: typeof import("./sentry-main").initMainSentry;
+beforeEach(async () => {
+	// The process-wide child-process hook belongs to one app lifetime.
+	vi.resetModules();
+	({ initMainSentry } = await import("./sentry-main"));
 	vi.spyOn(Math, "random").mockReturnValue(0);
 	vi.stubEnv("AO_PUBLISHED_BUILD", "1");
 	dataDir = mkdtempSync(path.join(os.tmpdir(), "ao-sentry-main-"));

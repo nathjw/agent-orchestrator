@@ -109,11 +109,15 @@ function renderWithQuery(children: ReactNode) {
 	};
 }
 
+beforeEach(() => {
+	window.localStorage.clear();
+	useUiStore.setState({ inspectorSessions: {} });
+	for (const mock of [getMock, postMock, hostAGetMock, hostBGetMock]) mock.mockReset();
+});
+
 describe("SessionFileExplorer", () => {
 	beforeEach(() => {
-		window.localStorage.clear();
-		useUiStore.setState({ inspectorSessions: {} });
-		getMock.mockReset().mockResolvedValue({
+		getMock.mockResolvedValue({
 			data: {
 				sessionId: "sess-1",
 				files: [{ path: "src/App.tsx", status: "modified", additions: 1, deletions: 0, size: 10, binary: false }],
@@ -124,9 +128,6 @@ describe("SessionFileExplorer", () => {
 				workspaceVersion: "version-1",
 			},
 		});
-		postMock.mockReset();
-		hostAGetMock.mockReset();
-		hostBGetMock.mockReset();
 	});
 
 	it("warms the exact file query on hover so opening it needs no second request", async () => {

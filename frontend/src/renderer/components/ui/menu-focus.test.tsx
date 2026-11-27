@@ -88,6 +88,9 @@ function closeDialogField(field: HTMLElement) {
 
 afterEach(() => {
 	vi.useRealTimers();
+	// React cleanup only owns render() containers. The dialog fields and
+	// alternate focus targets above are appended directly to the document.
+	document.body.replaceChildren();
 });
 
 describe("keepFocusOnOpenedSurface", () => {

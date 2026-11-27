@@ -19,6 +19,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentcli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/daemonmeta"
 	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
@@ -446,6 +447,10 @@ type testConfig struct {
 
 func setConfigEnv(t *testing.T) testConfig {
 	t.Helper()
+	// The fixture's run file must win over an enclosing agent connection.
+	for _, key := range agentcli.EnvKeys {
+		t.Setenv(key, "")
+	}
 	dir := t.TempDir()
 	cfg := testConfig{
 		runFile: filepath.Join(dir, "running.json"),

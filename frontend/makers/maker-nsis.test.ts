@@ -8,6 +8,8 @@ vi.mock("app-builder-lib", () => ({ buildForge }));
 
 import MakerNSIS from "./maker-nsis";
 
+beforeEach(() => buildForge.mockClear());
+
 const makeOptions = {
 	dir: "/tmp/app/Agent Orchestrator-win32-x64",
 	makeDir: "/tmp/app/make",

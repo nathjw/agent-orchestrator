@@ -3587,6 +3587,135 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   are regenerated from source. Reviewer owner IDs, archived history and admission
   boundaries are unchanged by the integration.
 
+## Test stability across integrated main (2026-11-28)
+
+- Preserve thin startup sandbox/permission assertions while isolating mocked
+  modules, Chromium flags, IPC handlers and Artifact Library request history.
+  Integrated main `f9e110ccb6` and `fcb8c3213f` retain the private entry points,
+  `ao_local` profile and excluded upstream source/tests.
+- Test commits `26fbb48d58`, `81390aca16` and `c1e4214224` isolate CLI transport
+  fixtures, keychain homes and asynchronous workspace/catalog work. Product
+  connection and lifecycle behavior stays with the existing implementation.
+- Full frontend validation exposed a missing query provider and untranslated
+  shared renderer copy. Repair the fixtures and translations while retaining
+  assertions, English wording and all supported locale/interpolation checks.
+  Bound the history fixture's repeated serialization work without lowering
+  either production limit; preload the real lazy settings section for tests.
+- See VALIDATION.md and the registered task report for exact heads, commands,
+  seeds and completed versus interrupted results. Hosted Actions remain
+  owner-disabled; native platform prerequisites are reported separately.
+
+- Merge of main `c4c2610acf` preserves the large-HTML, task-summary, notification
+  and attributed work-draft changes. Both appended ledger sections are retained;
+  FileContentPane keeps the bounded source-view path and translated recorded-edit
+  notice. Further validation targets this integrated tree rather than treating
+  earlier-head results as coverage for the new schema and storage behavior.
+
+- Cold shell-fixture follow-up reproduces a 10-second import-hook failure with
+  32 startup cases unrun. Collect the real lazy-chat dependencies with the test
+  fixture instead of timing compilation as hook work. Cold/warm one-worker
+  checks each pass all 100 cases with unchanged assertion and timeout budgets.
+
+- Isolated frontend integration of main `8d8fdfa3b1` preserves reviewer inspection
+  and important chat notices alongside the stability/cold-import repairs. The
+  existing lead's active backend source tree remains pinned during this merge;
+  exact separate head/tree coverage is recorded in the validation report.
+
+- Multipart failure coverage now holds a second upload part in flight before
+  delivering the first failure, then checks that its abort settles before server
+  cleanup. A controlled late failure reproduces the former scheduling assumption;
+  the strict fewer-than-all-parts assertion remains, with no product upload change.
+
+- Full-suite seed4101 exposed more fixture ordering assumptions: directly
+  appended focus targets, future-dated API dedupe state, retained Zustand spies,
+  one-use render error text, React's global snapshot ID counter and lifetime
+  workspace warning dedupe. Isolate teardown/clocks/state, preserve stable ID
+  relationships in snapshots, and exercise warning dedupe in its own fresh test
+  module. Production focus, telemetry, image and conversation behavior is unchanged.
+
+- Additional seed4101 cases now use independent fake SDK tokens/rate buckets
+  and stop flags on teardown; the real SDK's in-memory storage is token-scoped.
+  Installer maker fixtures clear their build mock per case, retaining all
+  executable-name, signing and no-publish assertions. Both files pass all86
+  cases with each of seeds4101/4102/4103; thin telemetry remains excluded.
+
+- Warm syntax highlighting no longer breaks the fenced-code fixture: assert
+  the exact code element text even when syntax spans are cached. File-explorer
+  request/store resets now cover both test groups, retaining one-request and
+  read-only endpoint assertions. Whole files136/136 and39/39 pass three seeds.
+
+- Repository picker cases now import a fresh component module for each own-repo
+  fixture and restore their bridge method; no test must run first. SCM stream
+  fixtures stay open until their own abort signal and assert unmount closes them.
+  Markdown routing clicks omit unrelated hover work, while the actual hover
+  preview uses a controlled clock and explicit unmount. This avoids a reproduced
+  third-party double-open timer escaping teardown without changing product code.
+
+- Standard native desktop smoke now opens the visible sidebar Notifications
+  control, preserving unread/attention, click/navigation and clearing assertions.
+  Keep the lead's localized Working indicator distinct from the task-agent's
+  existing Agent working indicator. Supply the required repo field in the GET
+  project fixture, matching its PUT response and the generated wire contract;
+  otherwise inspector polling can poison the shared new-chat project cache.
+  Focused Notifications and complete standard sandboxed Electron flows pass.
+
+- Full-suite seed4102 exposed four further fixture-lifetime assumptions. Give
+  preload telemetry and main Sentry a fresh module lifetime per case, assert the
+  preload's initial policy lookup separately, and restore folder-picker spies.
+  Chat-find timer assertions now drive JSDOM's 60 Hz rendering/focus-fixup phase
+  before requiring zero pending timers; teardown finishes that phase before
+  resetting the clock. Search cancellation/focus/network assertions are retained.
+
+- Clear the 16 pinned golangci-lint findings with behavior-preserving import,
+  comment and declaration cleanup. Remove the review helper with no callers in
+  either profile and inline its always-zero launch index. Preserve directory
+  close error handling; document the effective Unix uid_t representation at its
+  existing uint32 comparison rather than changing ownership checks. Full lint
+  and both-profile build/vet pass; affected complete package/race repetitions
+  are recorded separately from the earlier exhaustive backend coverage.
+
+- Align the renderer-smoke CI container with the existing Playwright1.65.1
+  lockfile (`v1.65.1-noble`, Chromium headless shell1255). Application
+  dependencies and disabled hosted workflows are unchanged. The actual local
+  CI container uses UID1001, its own dependency installation and Node24.22.3.
+
+- Pin a settling chat turn's fading live row after Motion's popLayout microtask
+  finalizes its absolute position, still before paint. The earlier measurement
+  was invalidated by a later correction, producing5.484375px drift in a real
+  windowed chat. Deferred-measurement and fractional-scale controls each yield
+  zero drift; removing AO's translation alone does not. The original strict
+  <1px browser assertions, spacing, fade and slide durations remain unchanged.
+  All four original settle cases pass three repetitions; both affected React
+  files pass299cases for each4101/4102/4103. Native before/after evidence and
+  final changed-tree coverage are recorded separately in the validation report.
+
+- Keep renderer fixture HTTP inside the browser context, with explicit spec
+  page routes taking precedence even when registered earlier. Unspecified API
+  reads and writes return a synthetic missing-fixture response rather than
+  reaching a service on the host. Chat navigation waits for its mocked
+  conversation response before asserting layout or interactions: the document
+  load event alone omits cold lazy-module initialization. Rendering deadlines,
+  strict geometry assertions and motion remain unchanged.
+
+- Serialize renderer CI pages because individual specs deliberately apply
+  4-6x CPU throttling while streaming. Preserve the 5s hold assertion and
+  120s stress-test budget. Wait for the fake workspace snapshot before board
+  and reload assertions, and finish the last CDC delivery before teardown;
+  delivery errors now have an explicit assertion. The fake API fallback
+  matches root API URLs, permits actual source-module imports, and supplies
+  schema-checked background settings and notification responses. Unspecified
+  required requests still return actionable errors. All five affected files
+  pass cold/warm checks in reversed file order (32 cases each, no retries).
+
+- Make snapshot queue-priority and cancellation fixtures wait for controlled
+  cache misses before releasing a render or cancelling queued work. Real disk
+  reads can finish in reverse request order, invalidating the old fixture's
+  newest-first precondition. Remove the polling interval and guessed delay;
+  explicitly finish pending work before removing the scratch directory. Keep
+  the priority, dropped-request and cancellation assertions, and leave the
+  production queue unchanged. All 20 cases pass four focused runs; a temporary
+  FIFO mutation still fails the original priority assertion.
+
 ## Steering queued prompts and removing messages (2026-11-28)
 
 - Steering a queued prompt now sends every preceding queued message with it in
@@ -3605,3 +3734,12 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   its steer segment, after earlier assistant work. Mounted and native tests use
   the persisted steer/delivery receipts and reload the conversation; ordinary
   batch placement, the steer's timestamp and its visual-turn identity survive.
+
+## Stability validation integration boundary (2026-11-28)
+
+- Merge pinned main `7dc0c0501827` once before final validation. Retain both
+  appended ledger sections; all source files merge automatically, including
+  chat settling, queued-message steering, notification fixtures and lint cleanup.
+  Main's reviewer process retirement and queue changes remain their owners'
+  implementations. Earlier exact-head backend/renderer results remain separate
+  from changed-tree coverage; preserve the thin and private daemon boundaries.

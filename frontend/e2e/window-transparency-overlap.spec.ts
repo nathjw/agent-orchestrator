@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { expect, test, type Locator } from "@playwright/test";
-import { installFakeAgent } from "./support/fake-bridge";
+import { installFakeAgent, waitForFakeWorkspaceSnapshot } from "./support/fake-bridge";
 
 // Platform detection can prefer Chromium's client hints over navigator.platform.
 // Use a macOS user agent so transparency is enabled on Linux CI too.
@@ -119,6 +119,7 @@ for (const theme of ["dark", "light"]) {
 				localStorage.setItem("ao.windowTranslucency", String(transparency));
 			}, { theme, transparency });
 			await page.goto("/#/projects/fake-proj");
+			await waitForFakeWorkspaceSnapshot(page);
 			await expect(page.getByTestId("board")).toBeVisible();
 			await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
 			if (transparency) await expect(page.locator("html")).toHaveAttribute("data-window-translucent", "true");

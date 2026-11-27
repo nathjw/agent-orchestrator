@@ -686,7 +686,7 @@ func TestSavedSequentialPanelKeepsItsOriginalBarrier(t *testing.T) {
 	}
 	member := domain.Review{ID: "support", SessionID: worker.ID, ProjectID: worker.ProjectID, Harness: domain.ReviewerCodex, Slot: "member", ReviewerHandleID: "member-pane", InterfaceMode: domain.ReviewerInterfaceTUI}
 	report := domain.ReviewRun{ID: "report", ReviewID: member.ID, SessionID: worker.ID, BatchID: "support-batch", ParentRunID: main.ID, Harness: member.Harness, PRURL: main.PRURL, TargetSHA: main.TargetSHA, Status: domain.ReviewRunRunning}
-	spec := reviewLaunchSpec(worker, primary.Harness, domain.AgentConfig{}, main, reviewQueue([]domain.ReviewRun{main}), 0, "", "launch")
+	spec := reviewLaunchSpec(worker, primary.Harness, domain.AgentConfig{}, main, reviewQueue([]domain.ReviewRun{main}), "", "launch")
 	spec.InterfaceMode = domain.ReviewerInterfaceTUI
 	snapshot, err := json.Marshal(panelSnapshot{Main: spec, ExpectedReports: 1})
 	if err != nil {
