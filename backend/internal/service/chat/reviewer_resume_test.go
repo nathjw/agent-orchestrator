@@ -111,8 +111,16 @@ func TestCompletedReviewerResumeSurvivesSweepAndDeliversFollowup(t *testing.T) {
 		return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateCompleted
 	})
 	engine := reviewcore.New(reviewcore.Deps{Store: st, Sessions: st, Launcher: resumeChatLauncher{svc: svc}})
-	if err := engine.ReconcileReviewPanels(t.Context()); err != nil || svc.HasLiveControllerForOwner(owner) {
-		t.Fatalf("ordinary completed reviewer did not retire: %v", err)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if err := engine.ReconcileReviewPanels(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if !svc.HasLiveControllerForOwner(owner) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("ordinary completed reviewer did not retire after controller quiescence")
+		}
 	}
 	retired, found, err := st.GetReviewByID(t.Context(), owner.ID)
 	if err != nil || !found || retired.ControllerGeneration != "" {
