@@ -209,3 +209,62 @@ func TestStartupFailureRetainsDiscoveredLead(t *testing.T) {
 		t.Fatalf("startup failure lost the discovered lead: %+v", failed)
 	}
 }
+
+func TestLaunchReceiptCreatesOnlyStartupFailureNotification(t *testing.T) {
+	for _, tc := range []struct {
+		name, phase, outcome string
+		failed               bool
+	}{
+		{"accepted", "running", "", false},
+		{"completed", "finished", "completed", false},
+		{"failed with session", "finished", "failed", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, st, rt := fixture(t)
+			s.d.Notifications = notify.New(notify.Deps{Store: st})
+			i := add(t, s, "first-prompt", view(t, s).Lanes[0].ID)
+			start(t, s)
+			sweep(t, s, 3)
+			i = read(t, s, i.ID)
+			rt.leads[i.ID] = domain.SessionRecord{ID: "created-lead", ClientRequestCommitted: true}
+			rt.work[domain.WorkQueueLeadRequestID(i.ID)] = domain.CoordinationWork{
+				ID: domain.WorkQueueLeadRequestID(i.ID), Phase: tc.phase, Outcome: tc.outcome,
+				TargetSessionID: "created-lead", ErrorMessage: "First prompt rejected",
+			}
+			launched, err := s.Launch(t.Context(), i.ID, i.Attempt, i.OrchestratorID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if launched.LeadSessionID != "created-lead" {
+				t.Fatalf("launch lost its session: %+v", launched)
+			}
+			wantCount := 0
+			if tc.failed {
+				wantCount = 1
+				if launched.Phase != "blocked" || launched.Error != "Task startup failed: First prompt rejected" {
+					t.Fatalf("failed receipt was accepted: %+v", launched)
+				}
+			} else if launched.Phase != "running" || !launched.DispatchAccepted || launched.Error != "" {
+				t.Fatalf("successful receipt was not accepted: %+v", launched)
+			}
+			notifications := notificationsvc.New(notificationsvc.Deps{Store: st})
+			assertNotifications := func() {
+				t.Helper()
+				page, err := notifications.List(t.Context(), notificationsvc.ListFilter{Status: notificationsvc.ListAll})
+				if err != nil || len(page.Notifications) != wantCount || page.UnreadCount != wantCount {
+					t.Fatalf("notifications = %+v, err=%v, want %d", page, err, wantCount)
+				}
+				if tc.failed {
+					n := page.Notifications[0]
+					if n.Type != domain.NotificationWorkQueueStartFailed || n.Body != launched.Error || n.ProjectID != "p" || n.Target.Kind != notificationsvc.TargetWorkQueue || n.Target.SessionID != "" {
+						t.Fatalf("startup notification or queue target = %+v", n)
+					}
+				}
+			}
+			assertNotifications()
+			sweep(t, s, 3)
+			sweep(t, New(s.d), 2)
+			assertNotifications()
+		})
+	}
+}

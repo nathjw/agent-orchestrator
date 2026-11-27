@@ -121,8 +121,13 @@ func (s *Service) Launch(ctx context.Context, id, attempt string, caller domain.
 				return current, err
 			}
 			if queue.Running && !current.CancelRequested && current.Phase == "starting" {
-				current.Phase = "running"
-				current.DispatchAccepted = true
+				if work.Phase == "finished" && work.Outcome != "completed" {
+					current.Phase = "blocked"
+					current.Error = "Task startup failed: " + work.ErrorMessage
+				} else {
+					current.Phase = "running"
+					current.DispatchAccepted = true
+				}
 			}
 			_, err = s.save(ctx, current)
 			if err == nil {
