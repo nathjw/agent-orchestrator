@@ -2459,3 +2459,8 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   regenerated from source. Focused race regressions and the thin/native display
   checks pass; complete affected suites and exact-head review are recorded in
   the implementation session's registered report. Hosted Actions remains disabled.
+- The full Chat rerun exposed an existing provider-turn snapshot timing failure
+  on both pre-fix `41c0ad274f` (3/50) and the review-fix tree (2/50). Its assertion
+  now waits for the turn and activity rows together before checking correlation;
+  no production lifecycle behavior changes. The synchronized test passes 50
+  race runs, and its complete Chat group is rerun before handoff.

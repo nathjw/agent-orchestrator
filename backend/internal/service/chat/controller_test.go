@@ -7176,7 +7176,9 @@ func TestProviderStartedTurnIsAdoptedSoItsItemsCorrelate(t *testing.T) {
 	)
 
 	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return len(s.Activities) == 2
+		// The snapshot reads turns before activities. Wait for both facts so a
+		// concurrent adoption cannot pair an old turn list with new activities.
+		return len(s.Activities) == 2 && len(s.Turns) == 1
 	})
 
 	if len(snapshot.Turns) != 1 {
