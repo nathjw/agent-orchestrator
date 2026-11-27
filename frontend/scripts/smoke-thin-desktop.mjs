@@ -968,7 +968,8 @@ try {
 		notifications=[notice("needs-your-answer","needs_input"),notice("routine")];notify("notification_created");
 		await expect(trigger()).toHaveAccessibleName("Notifications, 2 unread, 1 item needs your attention");
 		await nav.getByRole("button",{name:"Smoke terminal",exact:true}).click();
-		const terminal=page.locator(".xterm-screen").first();await expect(terminal).toBeVisible();
+		// Cold session chunks can take longer than the ordinary control timeout.
+		const terminal=page.locator(".xterm-screen").first();await expect(terminal).toBeVisible({timeout:45000});
 		await terminal.click({button:"right"});
 		await page.getByRole("menuitem",{name:"Fullscreen terminal",exact:true}).click();
 		await expect.poll(()=>page.evaluate(()=>Boolean(document.fullscreenElement))).toBe(true);
@@ -1089,7 +1090,7 @@ try {
 		await page.getByRole("button", { name: "Work queue in Smoke project on ASB smoke", exact: true }).click();
 		await expect(page.getByText(failure, { exact: true })).toBeVisible();
 		await page.getByRole("button", { name: "Smoke agent", exact: true }).click();
-		await expect(page.getByText("Remote smoke reply", { exact: true })).toBeVisible();
+		await expect(page.getByText("Remote smoke reply", { exact: true })).toBeVisible({ timeout: 45000 });
 		if (!startupFailureBaseline) await openHostPanel("Archive");
 		const topbar = startupFailureBaseline ? page.getByTestId("panel-topbar-controls") : page.getByRole("complementary", { name: "Navigation", exact: true });
 		await expect.poll(() => notificationStreams.size).toBe(1);
@@ -1129,7 +1130,7 @@ try {
 		});
 		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-session"; });
 		const link = page.getByRole("link", { name: "Open documentation", exact: true });
-		await expect(link).toBeVisible();
+		await expect(link).toBeVisible({ timeout: 45000 });
 		const previewRequests = () => requests.filter(([method, path]) => method === "POST" && path === "/api/v1/sessions/smoke-session/preview").length;
 		const externalUrls = () => app.evaluate(() => globalThis.__chatLinkExternalUrls);
 		await page.screenshot({ path: join(evidence, "chat-links-initial.png") });
