@@ -3358,3 +3358,8 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   existing uint32 comparison rather than changing ownership checks. Full lint
   and both-profile build/vet pass; affected complete package/race repetitions
   are recorded separately from the earlier exhaustive backend coverage.
+
+- Align the renderer-smoke CI container with the existing Playwright1.65.1
+  lockfile (`v1.65.1-noble`, Chromium headless shell1255). Application
+  dependencies and disabled hosted workflows are unchanged. The actual local
+  CI container uses UID1001, its own dependency installation and Node24.22.3.
