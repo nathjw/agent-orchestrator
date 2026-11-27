@@ -2442,3 +2442,7 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 - Merged private main `60458a1655`, preserving Orchestrator Reset/Remind and
   its independent native fixture flow alongside the Goal flow. Keep both
   conditionals and their separate early returns on future fixture merges.
+- On the merged `6d9ddf5f47` tree, all 917 thin/shared Chat and composer tests
+  pass across 41 files, both typechecks pass, and Linux package/audit plus exact
+  base-`60458a1655` sandboxed Electron comparisons pass. Captures cover every
+  displayed status, usage/round fields, reload and clear without JavaScript errors.
