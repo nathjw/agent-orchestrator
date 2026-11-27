@@ -3317,3 +3317,9 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   workspace warning dedupe. Isolate teardown/clocks/state, preserve stable ID
   relationships in snapshots, and exercise warning dedupe in its own fresh test
   module. Production focus, telemetry, image and conversation behavior is unchanged.
+
+- Additional seed4101 cases now use independent fake SDK tokens/rate buckets
+  and stop flags on teardown; the real SDK's in-memory storage is token-scoped.
+  Installer maker fixtures clear their build mock per case, retaining all
+  executable-name, signing and no-publish assertions. Both files pass all86
+  cases with each of seeds4101/4102/4103; thin telemetry remains excluded.

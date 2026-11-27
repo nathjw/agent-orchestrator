@@ -335,7 +335,8 @@ describe("telemetry sanitizers", () => {
 
 	it("emits the stable AO installation id without creating a person profile", () => {
 		const client = new PostHog();
-		client.init("phc_test", {
+		// The real SDK shares memory persistence by token, even across clients.
+		client.init("phc_test_anonymous", {
 			...buildPostHogConfig("ins_stable-install-id"),
 			advanced_disable_decide: true,
 			advanced_disable_flags: true,
@@ -364,7 +365,7 @@ describe("telemetry sanitizers", () => {
 	it("identify aliases the install id into the WorkOS user and sets email once as a person property", () => {
 		const events: { event: string; properties: Record<string, unknown>; $set?: Record<string, unknown> }[] = [];
 		const client = new PostHog();
-		client.init("phc_test", {
+		client.init("phc_test_identified", {
 			...buildPostHogConfig("ins_stable-install-id"),
 			advanced_disable_flags: true,
 			disable_session_recording: true,
@@ -829,7 +830,7 @@ describe("reserveCapture", () => {
 	it("tracks each name in its own window", () => {
 		const start = 2_000_000;
 		for (let i = 0; i < 5; i += 1) {
-			reserveCapture("ao.routes.viewed", start + i);
+			expect(reserveCapture("ao.renderer.independent_window", start + i)).toBe(true);
 		}
 		expect(reserveCapture("exception:TypeError", start)).toBe(true);
 	});
@@ -1031,7 +1032,7 @@ describe("feature flags across an in-session analytics opt-out", () => {
 		const client = new PostHog();
 		const urls: string[] = [];
 		try {
-			client.init("phc_test", buildPostHogConfig("ins_flags-test"));
+			client.init("phc_test_flags", buildPostHogConfig("ins_flags-test"));
 			(client as unknown as { _send_request: (options: { url: string }) => void })._send_request = (options) => {
 				urls.push(options.url);
 			};
@@ -1046,6 +1047,7 @@ describe("feature flags across an in-session analytics opt-out", () => {
 			await vi.advanceTimersByTimeAsync(2_000);
 			expect(urls.some((url) => url.includes("/flags"))).toBe(true);
 		} finally {
+			stopPostHogForOptOut(client);
 			vi.useRealTimers();
 		}
 	});
@@ -1061,7 +1063,7 @@ describe("feature flag requests carry no page route", () => {
 		const client = new PostHog();
 		const bodies: string[] = [];
 		try {
-			client.init("phc_test", buildPostHogConfig("ins_route-test"));
+			client.init("phc_test_route", buildPostHogConfig("ins_route-test"));
 			(client as unknown as { _send_request: (options: { url: string; data?: unknown }) => void })._send_request = (options) => {
 				if (options.url.includes("/flags")) bodies.push(JSON.stringify(options.data ?? {}));
 			};
@@ -1073,6 +1075,7 @@ describe("feature flag requests carry no page route", () => {
 				expect(body).not.toMatch(/private-project|secret-session|\$initial_current_url|\$initial_referrer/);
 			}
 		} finally {
+			stopPostHogForOptOut(client);
 			window.history.replaceState(null, "", original);
 			vi.useRealTimers();
 		}
