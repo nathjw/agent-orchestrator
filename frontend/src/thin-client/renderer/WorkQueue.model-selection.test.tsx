@@ -113,3 +113,33 @@ it.each(["Lead", "Reviewer"])("can queue immediately after changing the %s harne
 		agentConfig: { model: "claude-code/default", permissions: role === "Lead" ? "bypass-permissions" : "auto" },
 	});
 });
+
+it("saves two additional reviewers on the same harness with independent models", async () => {
+ const { user, dialog } = await editor();
+ for (const number of [1, 2]) {
+  await user.click(dialog.getByRole("button", {name: "Add adversarial reviewer"}));
+  await user.selectOptions(dialog.getByLabelText(`Additional reviewer ${number} harness`), "opencode-v2");
+  const model = dialog.getByRole("button", {name: `Additional reviewer ${number} model`});
+  await waitFor(() => expect(model).toHaveTextContent("Default model"));
+  if (number === 2) {
+   await user.click(model);
+   await user.click(screen.getByRole("menuitem", {name: "Alternate model"}));
+  }
+ }
+ await user.click(dialog.getByRole("button", {name: "Add to queue"}));
+ expect(api.post.mock.calls[0][1].body.settings.additionalReviewers).toEqual([
+  expect.objectContaining({harness: "opencode-v2", agentConfig: expect.objectContaining({model: "opencode-v2/default"})}),
+  expect.objectContaining({harness: "opencode-v2", agentConfig: expect.objectContaining({model: "opencode-v2/alternate"})}),
+ ]);
+});
+
+it("blocks an incomplete additional reviewer and permits removing it", async () => {
+ const { user, dialog } = await editor();
+ await user.click(dialog.getByRole("button", {name: "Add adversarial reviewer"}));
+ expect(dialog.getByRole("button", {name: "Add to queue"})).toBeDisabled();
+ await user.click(dialog.getByRole("button", {name: "Remove additional reviewer 1"}));
+ await waitFor(() => expect(dialog.getByRole("button", {name: "Add to queue"})).toBeEnabled());
+ await user.click(dialog.getByRole("button", {name: "Add to queue"}));
+ const settings = JSON.parse(JSON.stringify(api.post.mock.calls[0][1].body.settings));
+ expect(settings).not.toHaveProperty("additionalReviewers");
+});

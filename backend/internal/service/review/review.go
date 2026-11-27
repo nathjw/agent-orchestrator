@@ -680,6 +680,13 @@ func (s *Service) triggerWithOptions(
 		return reviewcore.TriggerResult{}, err
 	}
 	usesCodex := s.codexReviewUsesCodex(ctx, workerID, harness)
+	if !usesCodex && s.engine != nil {
+		var err error
+		usesCodex, err = s.engine.AdditionalReviewersUseCodex(ctx, workerID)
+		if err != nil {
+			return reviewcore.TriggerResult{}, err
+		}
+	}
 	var release func()
 	if usesCodex && s.codexOperationGate != nil {
 		var err error
@@ -875,6 +882,11 @@ func (s *Service) SubmitMany(ctx context.Context, workerID domain.SessionID, rev
 		}
 		return nil, fmt.Errorf("%w: no submittable review runs in submission", ErrInvalid)
 	}
+	if s.engine != nil {
+		if err := s.ReconcileReviewPanels(ctx); err != nil {
+			slog.Warn("advance review panel after submission", "error", err)
+		}
+	}
 	// The result reaches the worker through the PR itself: the reviewer posts
 	// its review on the provider, and the SCM observer forwards unresolved
 	// review comments to the worker like any other reviewer's. AO does not send
@@ -907,6 +919,12 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 		return domain.ReviewRun{}, fmt.Errorf("%w: review run %q does not belong to worker %q", ErrInvalid, runID, workerID)
 	}
 
+	if run.ParentRunID != "" && githubReviewID != "" {
+		return domain.ReviewRun{}, fmt.Errorf("%w: additional reviewers submit internal reports without provider review IDs", ErrInvalid)
+	}
+	if run.PanelSnapshot != "" && !run.PanelDispatched {
+		return domain.ReviewRun{}, fmt.Errorf("%w: main reviewer is waiting for additional reports", ErrConflict)
+	}
 	switch run.Status {
 	case domain.ReviewRunRunning:
 		session, found, err := s.store.GetSession(ctx, workerID)
@@ -916,7 +934,8 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 		if !found {
 			return domain.ReviewRun{}, fmt.Errorf("%w: worker session %q", ErrNotFound, workerID)
 		}
-		updated, err := s.store.UpdateReviewRunResult(ctx, run.ID, domain.ReviewRunComplete, verdict, body, githubReviewID, session.AutoInjectReview)
+		autoInject := session.AutoInjectReview && run.ParentRunID == ""
+		updated, err := s.store.UpdateReviewRunResult(ctx, run.ID, domain.ReviewRunComplete, verdict, body, githubReviewID, autoInject)
 		if err != nil {
 			return domain.ReviewRun{}, err
 		}
@@ -927,7 +946,7 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 		run.Verdict = verdict
 		run.Body = body
 		run.GithubReviewID = githubReviewID
-		run.AutoInjectReview = session.AutoInjectReview
+		run.AutoInjectReview = autoInject
 		if githubReviewID != "" && s.reviewRefresher != nil {
 			s.reviewRefresher.RequestReviewRefresh(run.PRURL)
 		}
@@ -966,7 +985,9 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 	default:
 		return domain.ReviewRun{}, fmt.Errorf("%w: review run %q is not running", errRunSuperseded, runID)
 	}
-	s.emitReviewNotification(ctx, run)
+	if run.ParentRunID == "" {
+		s.emitReviewNotification(ctx, run)
+	}
 	return run, nil
 }
 
@@ -1010,4 +1031,19 @@ func (s *Service) List(ctx context.Context, workerID domain.SessionID) (reviewco
 // ArchiveReviewer retires the reviewer surface while preserving its history.
 func (s *Service) ArchiveReviewer(ctx context.Context, workerID domain.SessionID) error {
 	return s.engine.ArchiveReviewer(ctx, workerID)
+}
+
+// ReconcileReviewPanels advances persisted panels independently of auto-review policy.
+func (s *Service) ReconcileReviewPanels(ctx context.Context) error {
+	if s.engine == nil {
+		return nil
+	}
+	if s.codexOperationGate != nil {
+		release, err := s.codexOperationGate.AcquireSharedWait(ctx)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
+	return s.engine.ReconcileReviewPanels(ctx)
 }

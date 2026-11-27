@@ -213,7 +213,7 @@ export function ThinShell() {
 						],
 					}
 				: {}),
-			...(preset ? { autoReview: preset.autoReview, workersRequestReview: preset.workersRequestReview } : {}),
+			...(preset ? { autoReview: preset.autoReview, workersRequestReview: preset.workersRequestReview, additionalReviewers: preset.additionalReviewers } : {}),
 			trackerIntake: input.trackerIntake,
 			workQueueDefaults: readWorkItemDefaults(hostId),
 		});

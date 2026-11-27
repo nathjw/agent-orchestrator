@@ -24600,6 +24600,10 @@ components:
       type: object
     ProjectConfig:
       properties:
+        additionalReviewers:
+          items:
+            $ref: '#/components/schemas/DomainReviewerConfig'
+          type: array
         agentConfig:
           $ref: '#/components/schemas/AgentConfig'
         agentRules:
@@ -25381,6 +25385,10 @@ components:
         harness:
           type: string
         id:
+          type: string
+        panelDispatched:
+          type: boolean
+        parentRunId:
           type: string
         prUrl:
           type: string
@@ -29563,6 +29571,10 @@ components:
       type: object
     WorkQueueSettings:
       properties:
+        additionalReviewers:
+          items:
+            $ref: '#/components/schemas/DomainReviewerConfig'
+          type: array
         autoMerge:
           type: boolean
         autoReview:

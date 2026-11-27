@@ -1324,3 +1324,33 @@ func TestTriggerRequestedNamedPRSkipsTheBranchLookup(t *testing.T) {
 		t.Fatalf("order = %v finds = %d, want the named PR attached and reviewed without a branch lookup", order, refresher.finds)
 	}
 }
+
+func TestPanelSubmissionGuards(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		run        domain.ReviewRun
+		providerID string
+		wantError  bool
+	}{
+		{name: "main waits for all reports", run: domain.ReviewRun{PanelSnapshot: "saved"}, wantError: true},
+		{name: "support cannot submit a provider review ID", run: domain.ReviewRun{ParentRunID: "main"}, providerID: "123", wantError: true},
+		{name: "support result is internal", run: domain.ReviewRun{ParentRunID: "main"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.run.ID, tc.run.SessionID, tc.run.Status = "run", "worker", domain.ReviewRunRunning
+			st := &fakeStore{run: tc.run, ok: true}
+			notifications := &fakeNotificationSink{}
+			svc := New(nil, st, WithNotificationSink(notifications))
+			_, err := svc.Submit(t.Context(), "worker", "run", domain.VerdictApproved, "checked", tc.providerID)
+			if (err != nil) != tc.wantError {
+				t.Fatalf("error=%v", err)
+			}
+			if len(notifications.intents) != 0 {
+				t.Fatal("internal or premature review notified worker")
+			}
+			if tc.wantError && st.updateCalls != 0 {
+				t.Fatal("rejected result mutated review")
+			}
+		})
+	}
+}

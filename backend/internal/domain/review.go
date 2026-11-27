@@ -22,6 +22,9 @@ type Review struct {
 	ProjectID ProjectID       `json:"projectId"`
 	Harness   ReviewerHarness `json:"harness"`
 	PRURL     string          `json:"prUrl"`
+	// Slot is empty for the main reviewer, unique for each supporting reviewer.
+	Slot        string      `json:"slot,omitempty"`
+	AgentConfig AgentConfig `json:"-"`
 	// ReviewerHandleID is the runtime handle of the live reviewer pane, reused
 	// across passes and exposed so the UI can attach its terminal.
 	ReviewerHandleID string `json:"reviewerHandleId"`
@@ -73,8 +76,13 @@ type ReviewRun struct {
 	// BatchID groups review runs created by one trigger so worker feedback can
 	// be delivered once after the whole trigger batch is terminal. Empty marks
 	// legacy/single-run delivery.
-	BatchID string          `json:"batchId"`
-	Harness ReviewerHarness `json:"harness"`
+	BatchID string `json:"batchId"`
+	// ParentRunID links an internal report to its main review run.
+	ParentRunID string `json:"parentRunId,omitempty"`
+	// PanelSnapshot freezes the main launch and expected report count.
+	PanelSnapshot   string          `json:"-"`
+	PanelDispatched bool            `json:"panelDispatched,omitempty"`
+	Harness         ReviewerHarness `json:"harness"`
 	// TriggerSource records whether this pass was requested by a user, by an
 	// AO agent session through the CLI, or by the daemon auto-review coordinator.
 	TriggerSource ReviewTriggerSource `json:"triggerSource" enum:"manual,agent,auto"`

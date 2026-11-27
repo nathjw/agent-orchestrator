@@ -773,6 +773,8 @@ type Review struct {
 	ControllerGeneration   string
 	ControllerError        string
 	IsArchived             bool
+	Slot                   string
+	AgentConfigJson        string
 }
 
 type ReviewRun struct {
@@ -791,6 +793,9 @@ type ReviewRun struct {
 	BatchID          string
 	AutoInjectReview bool
 	TriggerSource    domain.ReviewTriggerSource
+	ParentRunID      string
+	PanelSnapshot    string
+	PanelDispatched  bool
 }
 
 type Session struct {

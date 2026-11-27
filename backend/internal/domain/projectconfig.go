@@ -67,6 +67,8 @@ type ProjectConfig struct {
 	// triggered. It is configured independently of the Worker override; an empty
 	// list falls back to claude-code (see ResolveReviewerHarness).
 	Reviewers []ReviewerConfig `json:"reviewers,omitempty"`
+	// AdditionalReviewers independently report to the main reviewer before it publishes.
+	AdditionalReviewers []ReviewerConfig `json:"additionalReviewers,omitempty"`
 	// TrackerIntake controls issue-driven worker spawning. It is opt-in and
 	// read-only toward the tracker in v1: matching issues spawn sessions, but the
 	// tracker is not commented on or transitioned.
@@ -282,6 +284,9 @@ func (c ProjectConfig) Validate() error {
 	if err := validateRepoRelative(c.OrchestratorRulesFile); err != nil {
 		return fmt.Errorf("orchestratorRulesFile %q: %w", c.OrchestratorRulesFile, err)
 	}
+	if err := ValidateAdditionalReviewers(c.AdditionalReviewers); err != nil {
+		return err
+	}
 	for i, rv := range c.Reviewers {
 		if !rv.Harness.IsKnown() {
 			return fmt.Errorf("reviewers[%d].harness: unknown harness %q", i, rv.Harness)
@@ -349,6 +354,22 @@ func validateRepoRelative(p string) error {
 	for _, seg := range strings.Split(filepath.ToSlash(clean), "/") {
 		if seg == ".." {
 			return fmt.Errorf("path must be repo-relative and must not escape the project root")
+		}
+	}
+	return nil
+}
+
+// ValidateAdditionalReviewers bounds the optional adversarial roster.
+func ValidateAdditionalReviewers(reviewers []ReviewerConfig) error {
+	if len(reviewers) > 8 {
+		return fmt.Errorf("at most 8 additional reviewers are supported")
+	}
+	for i, r := range reviewers {
+		if !r.Harness.IsKnown() {
+			return fmt.Errorf("additionalReviewers[%d]: choose a reviewer harness", i)
+		}
+		if err := r.AgentConfig.Validate(); err != nil {
+			return fmt.Errorf("additionalReviewers[%d]: %w", i, err)
 		}
 	}
 	return nil

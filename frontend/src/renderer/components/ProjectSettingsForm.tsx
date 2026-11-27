@@ -151,6 +151,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 	const openProjectImport = useSessionImportStore((state) => state.openProjectImport);
 	const intake: TrackerIntakeConfig = config.trackerIntake ?? {};
 	const initialValues: ProjectSettingsDraft = {
+ additionalReviewers: config.additionalReviewers,
 		generalAgents: config.generalAgents ?? undefined,
 		displayName: project.name,
 		defaultBranch: config.defaultBranch ?? DEFAULT_BRANCH_AUTO,
@@ -235,6 +236,9 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 						...sharedAgentConfig,
 						permissions: undefined,
 					}),
+					...(config.additionalReviewers !== undefined || values.additionalReviewers !== undefined
+						? { additionalReviewers: values.additionalReviewers?.length ? values.additionalReviewers : undefined }
+						: {}),
 					reviewers: values.reviewerHarness
 						? [
 								{
@@ -330,7 +334,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		}
 	};
 	return <ProjectSettingsEditor initialValues={initialValues} section={section} disabled={!hostConnected}
-		capabilities={{ workflow: !isScratchProject, sessionPrefix: !isScratchProject, intake: intakeVisible, reviewer: !isScratchProject, requiredAgents: true, workersRequestReview: !isScratchProject }}
+		capabilities={{ workflow: !isScratchProject, sessionPrefix: !isScratchProject, intake: intakeVisible, reviewer: !isScratchProject, additionalReviewers: !isScratchProject && import.meta.env.VITE_AO_THIN_CLIENT === "1", requiredAgents: true, workersRequestReview: !isScratchProject }}
 		details={[{ label: t("settings.project.path"), value: project.path, href: hostId ? undefined : `file://${encodeURI(project.path)}` }, { label: t("settings.project.repo"), value: project.repo || "—", href: project.repo ? repositoryHref(project.repo) : undefined }]}
 		workspaceRepos={project.kind === "workspace" ? project.workspaceRepos ?? [] : undefined} repository={project.repo}
 		modelScope={() => ""} defaultReviewer={(draft) => WORKER_DEFAULT_REVIEWERS[draft.workerAgent] ?? "claude-code"}

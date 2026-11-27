@@ -10,6 +10,7 @@ type ProjectConfig = components["schemas"]["ProjectConfig"];
 type AgentConfig = components["schemas"]["AgentConfig"];
 export const emptyProjectDefaults: ProjectSettingsDraft = {
 	displayName: "New projects",
+ additionalReviewers: [],
 	defaultBranch: "auto",
 	sessionPrefix: "",
 	workerAgent: "",
@@ -43,6 +44,10 @@ export function readProjectDefaults(hostId: string): ProjectSettingsDraft | unde
 		const next = { ...emptyProjectDefaults };
 		for (const key of Object.keys(next) as Array<keyof ProjectSettingsDraft>) {
 			const value = values[key];
+ if (key === "additionalReviewers") {
+ if (Array.isArray(value) && value.length <= 8 && value.every(r => r && typeof r.harness === "string" && (!r.agentConfig || (typeof r.agentConfig === "object" && !Array.isArray(r.agentConfig))))) next.additionalReviewers = value;
+ continue;
+ }
 			if (typeof value === typeof next[key] && (typeof value !== "string" || value.length <= 512))
 				Object.assign(next, { [key]: value });
 		}
@@ -67,7 +72,8 @@ export function defaultsConfig(draft: ProjectSettingsDraft): ProjectConfig {
 		worker: { agent: draft.workerAgent, agentConfig: tuning("worker") },
 		orchestrator: { agent: draft.orchestratorAgent, agentConfig: tuning("orchestrator") },
 		reviewers: draft.reviewerHarness ? [{ harness: draft.reviewerHarness, agentConfig: tuning("reviewer") }] : [],
-		autoReview: draft.autoReview,
+		...(draft.additionalReviewers?.length ? { additionalReviewers: draft.additionalReviewers } : {}),
+ autoReview: draft.autoReview,
 		workersRequestReview: draft.workersRequestReview,
 	};
 }
@@ -139,12 +145,15 @@ export async function resolveRemoteModels(
 				...config.worker,
 				agentConfig: await role(config.worker.agent, config.worker.agentConfig ?? config.agentConfig),
 			};
+		if (config.additionalReviewers) next.additionalReviewers = await Promise.all(config.additionalReviewers.map(async reviewer => ({...reviewer, agentConfig: await role(reviewer.harness, reviewer.agentConfig)})));
+
 		if (config.workQueueDefaults) {
 			const defaults = config.workQueueDefaults;
 			next.workQueueDefaults = {
 				...defaults,
 				lead: { ...defaults.lead, agentConfig: await role(defaults.lead.agent, defaults.lead.agentConfig) },
 				reviewer: { ...defaults.reviewer, agentConfig: await role(defaults.reviewer.harness, defaults.reviewer.agentConfig) },
+ ...(defaults.additionalReviewers ? {additionalReviewers: await Promise.all(defaults.additionalReviewers.map(async reviewer => ({...reviewer,agentConfig: await role(reviewer.harness,reviewer.agentConfig)})))} : {}),
 				taskAgents: await Promise.all(defaults.taskAgents.map(async (preset) => ({ ...preset, agentConfig: (await role(preset.harness, preset.agentConfig)) ?? preset.agentConfig }))),
 			};
 		}
