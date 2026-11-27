@@ -85,6 +85,9 @@ func finishTriage(ctx context.Context, in io.Reader, out io.Writer, dir string, 
 	if title == "" || body == "" {
 		return fmt.Errorf("draft title or body is empty")
 	}
+	if number != "" {
+		body = ":robot: " + strings.TrimPrefix(body, ":robot: ")
+	}
 	if first == "status: ready" {
 		label := "no label"
 		if github.Label == "present" {
@@ -106,7 +109,7 @@ func finishTriage(ctx context.Context, in io.Reader, out io.Writer, dir string, 
 			return err
 		}
 	}
-	evidence = triageEvidenceHeading + evidence
+	evidence = ":robot: \n\n" + triageEvidenceHeading + evidence
 	if _, err := fmt.Fprintln(out, "\n"+evidence); err != nil {
 		return err
 	}

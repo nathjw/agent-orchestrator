@@ -31,6 +31,8 @@ Fill the draft in %s. Edit only its human sections and first status line.
 - Keep "status:", "Title:", "Related:", "## Comment" and "## Agent-collected evidence" literal in every language, each heading exactly once, Comment before evidence.
 - Keep the Seen on line and the program-filled evidence unless it holds private data.
 
+When posting on the user's behalf, prefix every GitHub comment body (including evidence comments) with the literal ` + "`:robot: `" + `, exactly once. Do not prefix issue titles, issue bodies, or the saved report document.
+
 %s
 `
 
