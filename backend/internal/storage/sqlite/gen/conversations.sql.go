@@ -3291,10 +3291,9 @@ func (q *Queries) SelectConversationEditDelivery(ctx context.Context, arg Select
 }
 
 const selectConversationGoalActivity = `-- name: SelectConversationGoalActivity :one
-WITH RECURSIVE active_path(branch_id, max_sequence, provider_scope_id) AS (
-    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER), active_branch.provider_scope_id
+WITH RECURSIVE active_path(branch_id, max_sequence, depth) AS (
+    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER), CAST(0 AS INTEGER) AS depth
     FROM conversations
-    JOIN conversation_branches AS active_branch ON active_branch.id = conversations.active_branch_id
     WHERE conversations.id = ?1
     UNION ALL
     SELECT branch.parent_branch_id,
@@ -3302,20 +3301,49 @@ WITH RECURSIVE active_path(branch_id, max_sequence, provider_scope_id) AS (
                WHEN path.max_sequence IS NULL THEN branch.fork_after_sequence
                WHEN branch.fork_after_sequence < path.max_sequence THEN branch.fork_after_sequence
                ELSE path.max_sequence
-           END, path.provider_scope_id
+           END, path.depth + 1
     FROM active_path AS path
     JOIN conversation_branches AS branch ON branch.id = path.branch_id
     WHERE branch.parent_branch_id IS NOT NULL
+), scope_boundaries(depth, provider_scope_id) AS (
+    -- Match SelectConversationBranch: native edits with an empty stored scope
+    -- inherit the nearest explicit scope, stopping at a provider binding/root.
+    SELECT path.depth, branch.provider_scope_id
+    FROM active_path AS path
+    JOIN conversation_branches AS branch ON branch.id = path.branch_id
+    WHERE branch.provider_scope_id <> ''
+       OR branch.parent_branch_id IS NULL
+       OR branch.replaced_turn_id IS NULL
+), goal_binding_floor(depth) AS (
+    SELECT path.depth
+    FROM active_path AS path
+    JOIN conversation_branches AS branch ON branch.id = path.branch_id
+    WHERE branch.parent_branch_id IS NULL OR branch.replaced_turn_id IS NULL
+    ORDER BY path.depth
+    LIMIT 1
 )
 SELECT conversation_activities.id, conversation_activities.conversation_id, conversation_activities.turn_id, conversation_activities.sequence, conversation_activities.revision, conversation_activities.kind, conversation_activities.status, conversation_activities.summary, conversation_activities.detail_json, conversation_activities.request_id, conversation_activities.provider_item_id, conversation_activities.created_at, conversation_activities.updated_at, conversation_activities.command_output, conversation_activities.command_output_truncated, conversation_activities.streamed_text, conversation_activities.streamed_text_truncated, conversation_activities.branch_id FROM conversation_activities
 JOIN active_path AS path ON path.branch_id = conversation_activities.branch_id
-JOIN conversation_branches AS owner_branch ON owner_branch.id = conversation_activities.branch_id
-  AND owner_branch.provider_scope_id = path.provider_scope_id
 WHERE conversation_activities.conversation_id = ?1
   AND (path.max_sequence IS NULL OR conversation_activities.sequence <= path.max_sequence)
   AND conversation_activities.kind = 'system'
   AND json_extract(CASE WHEN json_valid(detail_json) THEN detail_json ELSE '{}' END, '$.event')
       IN ('goal.updated', 'context.reset', 'provider_switch')
+  AND (
+      -- Boundaries remain visible even when their provider scopes differ.
+      json_extract(CASE WHEN json_valid(detail_json) THEN detail_json ELSE '{}' END, '$.event')
+          IN ('context.reset', 'provider_switch')
+      OR (
+          path.depth <= (SELECT depth FROM goal_binding_floor)
+          AND COALESCE((
+              SELECT ownership.provider_scope_id FROM scope_boundaries AS ownership
+              WHERE ownership.depth >= path.depth
+              ORDER BY ownership.depth LIMIT 1
+          ), '') = COALESCE((
+              SELECT provider_scope_id FROM scope_boundaries ORDER BY depth LIMIT 1
+          ), '')
+      )
+  )
 ORDER BY conversation_activities.sequence DESC
 LIMIT 1
 `

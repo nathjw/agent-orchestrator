@@ -47,5 +47,10 @@ func (c *conversation) readGoal(ctx context.Context) *ports.ChatEvent {
 		return nil
 	}
 	event := codexGoalEvent(c.threadID, goal)
+	// This is a new observation, not a historical mutation with a native ID.
+	// Keep its identity on the returned replay batch, but never deduplicate later
+	// reads by payload: active -> clear -> active -> clear can repeat identical
+	// snapshots, and each must advance the durable current state in that order.
+	event.ProviderEventID = historyEventID(c.threadID, "goal-observation", event.ProviderItemID)
 	return &event
 }
