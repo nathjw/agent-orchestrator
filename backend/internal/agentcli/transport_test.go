@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -144,6 +145,48 @@ func TestSocketAndFilesystemCarrySameAttributedHTTP(t *testing.T) {
 				t.Fatal("private credential was persisted", err)
 			}
 		})
+	}
+}
+
+func TestConcurrentFilesystemRepliesStayWithTheirRequest(t *testing.T) {
+	b, _ := testBroker(t)
+	tr, env := testTransport(t, b, Principal{SessionID: "lead", ProjectID: "p"}, true)
+	startBroker(t, b, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(r.URL.Query().Get("request")))
+	}))
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	const count = 8
+	done := make(chan error, count)
+	for i := range count {
+		go func() {
+			expected := fmt.Sprint(i)
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1/api/v1/sessions/lead?request="+expected, http.NoBody)
+			if err != nil {
+				done <- err
+				return
+			}
+			resp, err := tr.RoundTrip(req)
+			if err != nil {
+				done <- err
+				return
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if err == nil && (resp.StatusCode != http.StatusOK || string(body) != expected) {
+				err = fmt.Errorf("request %s received %d: %s", expected, resp.StatusCode, body)
+			}
+			done <- err
+		}()
+	}
+	for range count {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	entries, err := os.ReadDir(env[EnvMailbox])
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("request/response files not cleaned up: %v, %v", entries, err)
 	}
 }
 

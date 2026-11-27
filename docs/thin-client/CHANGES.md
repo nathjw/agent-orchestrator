@@ -4,6 +4,30 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Agent CLI launch under inotify pressure (2026-11-27)
+
+- `683fc95710` replaces each filesystem CLI call's response watcher with a
+  cancellable 50 ms check of its own atomic reply file. The daemon's shared
+  request watcher remains. Concurrent sandbox commands no longer need new
+  per-user inotify instances, avoiding the intermittent launch error that
+  re-saving a work item merely retried. Keep the confined signed envelopes,
+  nonce/replay journal, cancellation and socket-fallback boundaries on merges.
+- The Linux regression denies `inotify_init1` with `EMFILE` in a CLI child only,
+  reproduces the exact original error before the fix, and verifies one launch
+  with the saved attempt and complete mailbox cleanup afterward. Concurrent
+  reply routing and the existing cancellation/lost-response regressions pass.
+- Complete transport race tests, Linux CLI E2E, private-profile boundary tests,
+  real Codex worker/reviewer sandbox smoke, both daemon builds, vet, SQL/API
+  regeneration without drift and Windows/macOS transport cross-compiles pass.
+  Full pinned lint matches all 18 findings on untouched base `4a8e2c651e`.
+- Full backend race runs were attempted, then deferred for the shared broad-Go
+  slot after temporary-filesystem quota failures. Docker access and native
+  Windows/macOS execution are unavailable; all hosted workflows are disabled.
+  These are recorded gaps, not passing checks. The session's registered report
+  records validation and review status. No live daemon was deployed. The updated
+  bundled CLI must be used; pinned old release paths retain the old behavior.
+  The thin desktop, API/schema, listener/authentication and limits are unchanged.
+
 ## Markdown reading width and embedded images (2026-11-27)
 
 - `146c48fbad` makes Markdown documents follow the thin client's saved Chat width
@@ -2710,7 +2734,9 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 
 ## Work queue categories (2026-11-27)
 
-- Implemented in `9a4348b1f2`.
+- Implemented in `9a4348b1f2`. Integration with private main `dd15ba0dca`
+  preserves both image-gallery and CLI-transport changes, both native smoke
+  flows, and all three ledger entries.
 
 - Adds fixed Feature/Bug/Chore/Other selection to the thin new/pending work-item
   editor and compact badges to draft, pending, active and completed queue cards.
@@ -2725,3 +2751,30 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   strict values, API projection and native Electron fixture evidence. Exact
   results and remaining platform/CI gaps are recorded in the task report.
   This change requires the matching daemon; it deploys or restarts no live host.
+
+## Maximised Chat image gallery (2026-11-27)
+
+- Implementation `934ce34de4` adds a thin-only, full-window image dialog with
+  X/Escape close, previous/next buttons, arrow keys, position count and focus
+  restoration. Image fitting preserves the full aspect ratio. The existing
+  compact dialog remains available to the upstream build.
+- Preserve `ChatImageViewerScope` around each `ChatWorkspace.Timeline`, keyed
+  by its proxy base and conversation identity. `ChatImage` registers resolved,
+  mounted thumbnail URLs; opening snapshots their DOM order. Separate chats,
+  drafts, linked images and failed thumbnails stay outside that gallery. New or
+  older history joins when it is rendered and the viewer is reopened. This
+  intentionally preserves the transcript's existing history/windowing limits.
+- Shared seams: `chat/ChatImage.tsx` and the scoped wrapper in
+  `chat/ChatWorkspace.tsx`. No daemon/API, storage, IPC, desktop execution or
+  network grants change; images retain the owning host's resolved proxy URL.
+- Ten new regression tests cover navigation, boundaries, inserted history,
+  scope changes, host URLs, failed images, nested Escape and upstream behavior.
+  All 346 thin tests and both frontend typechecks pass. Linux packaging,
+  capability audit, general native smoke and matched sandboxed before/after
+  image flows pass with zero JavaScript errors. Evidence is registered in the
+  implementation session rather than committed to Git.
+- The affected shared/CI selection exposes existing localization/startup test
+  gaps; its exact results and baseline comparisons are recorded with the PR.
+  The browser-profile file passes all 57 cases after installing its native test
+  dependency. Hosted workflows remain manually disabled; Windows/macOS native
+  execution and real remote-provider turns are not claimed verified.

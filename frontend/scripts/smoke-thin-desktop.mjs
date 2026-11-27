@@ -13,6 +13,8 @@ const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.
 const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
 const markdownFocus = process.env.AO_THIN_SMOKE_MARKDOWN_ONLY === "1";
 const markdownBaseline = process.env.AO_THIN_SMOKE_MARKDOWN_BASELINE === "1";
+const chatImagesFocus = process.env.AO_THIN_SMOKE_CHAT_IMAGES_ONLY === "1";
+const chatImagesBaseline = process.env.AO_THIN_SMOKE_CHAT_IMAGES_BASELINE === "1";
 const orchestratorContextFocus = process.env.AO_THIN_SMOKE_ORCHESTRATOR_CONTEXT_ONLY === "1";
 const orchestratorContextBaseline = process.env.AO_THIN_SMOKE_ORCHESTRATOR_CONTEXT_BASELINE === "1";
 let orchestratorReset = false;
@@ -434,6 +436,13 @@ const server = createServer(async (req, res) => {
  if(path.startsWith("/api/v1/sessions/smoke-library-child/preview/files/") || path.startsWith("/api/v1/sessions/smoke-standalone/preview/files/")){
   res.writeHead(200,{"content-type":"text/markdown"});return res.end(path.includes("smoke-library-child")?"# Archived research output\nRetained artifact.":"# Standalone artifact output\nRetained scratch artifact.");
  }
+ if (chatImagesFocus && path === "/api/v1/sessions/smoke-session/workspace/file/blob") {
+  const name = new URL(req.url, "http://host").searchParams.get("path");
+  const index = ["images/first.png", "images/second.png", "images/third.png"].indexOf(name);
+  assert.ok(index >= 0);
+  res.writeHead(200, { "content-type": "image/svg+xml" });
+  return res.end(`<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900"><rect width="1600" height="900" fill="${["#16364d", "#254c46", "#40335c"][index]}"/><g fill="#e6f5ff" font-family="sans-serif"><text x="100" y="160" font-size="64">${["First", "Second", "Third"][index]} image</text><text x="100" y="245" font-size="32">Chat image gallery · ${index + 1} of 3</text></g><rect x="100" y="330" width="420" height="400" rx="24" fill="#ffffff22"/><rect x="590" y="330" width="420" height="400" rx="24" fill="#ffffff33"/><rect x="1080" y="330" width="420" height="400" rx="24" fill="#ffffff44"/></svg>`);
+ }
  if (path.startsWith("/api/v1/sessions/smoke-session/preview/files/")) {
   const query = new URL(req.url, "http://host").searchParams;
   assert.equal(query.get("source"), "artifact"); assert.equal(query.get("raw"), "true");
@@ -549,6 +558,14 @@ const server = createServer(async (req, res) => {
 		activeBranchId: "root", turns: [], messages: [
 			{ id: "review-prompt", role: "user", origin: "human", text: "Review the fixture", sequence: 1 },
 			{ id: "review-answer", role: "assistant", text: "OpenCode reviewer Chat is connected.", sequence: 2 },
+		], activities: [], settings: { model: "fixture-model", approvalMode: "bypass-permissions", reasoningEffort: "low" },
+	});
+	if (chatImagesFocus && path.endsWith("/conversation")) return send({
+		conversationId: "image-conversation", sessionId: "smoke-session", harness: "codex", mode: "chat", controller: "ready", latestSequence: 3, activeBranchId: "root",
+		turns: [{ id: "image-turn", state: "completed", requestedAt: "2026-11-27T00:00:00Z", completedAt: "2026-11-27T00:00:05Z" }],
+		messages: [
+			{ id: "image-prompt", turnId: "image-turn", role: "user", origin: "human", text: "Compare the three image previews.", sequence: 1 },
+			{ id: "image-reply", turnId: "image-turn", role: "assistant", text: "Here are the images to review.\n\n![First image](images/first.png) ![Second image](images/second.png) ![Third image](images/third.png)", sequence: 2 },
 		], activities: [], settings: { model: "fixture-model", approvalMode: "bypass-permissions", reasoningEffort: "low" },
 	});
 	if (coordinationFocus && path.endsWith("/conversation")) return send(coordinationConversation());
@@ -760,7 +777,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: markdownFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: markdownFocus || chatImagesFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -895,6 +912,50 @@ try {
 		assert.equal(requests.some(([method,path])=>method === "POST" && path.endsWith("/conversation/messages")),false);
 		assert.deepEqual(errors, []);
 		console.log(JSON.stringify({scope:"Readable coordination posts", baseline:coordinationBaseline, ok:true, osSandbox:sandbox.enabled, evidence, errors}));
+		return;
+	}
+	if (chatImagesFocus) {
+		await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 1000));
+		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/session/smoke-session"; });
+		const thumbnail = page.getByRole("button", { name: "Open image: Second image", exact: true });
+		await expect(thumbnail).toBeVisible();
+		await expect.poll(() => thumbnail.locator("img").evaluate((img) => img.naturalWidth)).toBeGreaterThan(0);
+		await page.screenshot({ path: join(evidence, `chat-images-thumbnails-${chatImagesBaseline ? "before" : "after"}.png`) });
+		await thumbnail.click();
+		const dialog = page.getByRole("dialog");
+		await expect(dialog).toBeVisible();
+		await expect(dialog.getByRole("img")).toHaveAttribute("alt", "Second image");
+		await page.screenshot({ path: join(evidence, `chat-images-open-${chatImagesBaseline ? "before" : "after"}.png`) });
+		if (chatImagesBaseline) {
+			await expect(dialog.getByRole("button", { name: "Next image", exact: true })).toHaveCount(0);
+		} else {
+			const bounds = await dialog.boundingBox();
+			const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+			assert.ok(Math.abs(bounds.width - viewport.width) < 1 && Math.abs(bounds.height - viewport.height) < 1, "Image viewer must fill the app window");
+			await expect(dialog).toContainText("2 / 3");
+			await page.keyboard.press("ArrowRight");
+			await expect(dialog.getByRole("img")).toHaveAttribute("alt", "Third image");
+			await expect(dialog.getByRole("button", { name: "Next image", exact: true })).toBeDisabled();
+			await page.screenshot({ path: join(evidence, "chat-images-next-after.png") });
+			await page.keyboard.press("ArrowRight");
+			await expect(dialog).toContainText("3 / 3");
+			await dialog.getByRole("button", { name: "Previous image", exact: true }).click();
+			await page.keyboard.press("ArrowLeft");
+			await expect(dialog.getByRole("img")).toHaveAttribute("alt", "First image");
+			await expect(dialog.getByRole("button", { name: "Previous image", exact: true })).toBeDisabled();
+			await page.screenshot({ path: join(evidence, "chat-images-previous-after.png") });
+			await dialog.getByRole("button", { name: "Next image", exact: true }).click();
+			await expect(dialog.getByRole("img")).toHaveAttribute("alt", "Second image");
+		}
+		await page.keyboard.press("Escape");
+		await expect(dialog).toHaveCount(0);
+		if (!chatImagesBaseline) await expect(thumbnail).toBeFocused();
+		await thumbnail.click();
+		await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
+		await expect(dialog).toHaveCount(0);
+		assert.deepEqual(errors, []);
+		assert.equal(requests.some(([method, path]) => method === "POST" && path.endsWith("/conversation/messages")), false);
+		console.log(JSON.stringify({ scope: "Maximized chat image gallery", baseline: chatImagesBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
 		return;
 	}
 	if (markdownFocus) {

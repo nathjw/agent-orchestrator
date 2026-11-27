@@ -13,14 +13,16 @@
  */
 
 import { mediaCrossOrigin } from "../../lib/file-media";
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { ExtraProps } from "react-markdown";
 import { useTranslation } from "react-i18next";
-import { Copy, Download } from "@/components/app-icons";
+import { ChevronLeft, ChevronRight, Copy, Download, X } from "@/components/app-icons";
+import { isMacPlatform } from "../../lib/platform";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../ui/context-menu";
-import { Dialog, DialogContent, DialogTitle } from "../ui/dialog";
+import { Dialog, DialogClose, DialogContent, DialogTitle } from "../ui/dialog";
+import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
 import { copyChatImage, saveChatImage } from "./chat-image-actions";
 import { useChatImageSrc } from "./chat-image-source";
@@ -32,6 +34,53 @@ const InGallery = createContext(false);
 const InAttachmentRow = createContext(false);
 /** A linked image already has an action; a button inside a link is invalid. */
 const InLink = createContext(false);
+
+type ViewerImage = { url: string; label: string };
+type ImageViewer = {
+	register: (element: HTMLButtonElement, image: ViewerImage) => () => void;
+	open: (element: HTMLButtonElement) => void;
+};
+const ImageViewerContext = createContext<ImageViewer | null>(null);
+
+/** One gallery per thin-client transcript; other chats and composer drafts stay separate. */
+export function ChatImageViewerScope({ children }: { children: ReactNode }) {
+	return import.meta.env.VITE_AO_THIN_CLIENT === "1" ? <ChatImageViewerProvider>{children}</ChatImageViewerProvider> : children;
+}
+
+function ChatImageViewerProvider({ children }: { children: ReactNode }) {
+	const images = useRef(new Map<HTMLButtonElement, ViewerImage>());
+	const opener = useRef<HTMLButtonElement | null>(null);
+	const [selection, setSelection] = useState<{ images: ViewerImage[]; index: number } | null>(null);
+	const [viewer] = useState<ImageViewer>(() => ({
+		register(element, image) {
+			images.current.set(element, image);
+			return () => { images.current.delete(element); };
+		},
+		open(element) {
+			// React effect order can differ after inserting older history. Read DOM
+			// order at open, then keep a stable set while the conversation streams.
+			const entries = [...images.current.entries()].filter(([node]) => node.isConnected);
+			entries.sort(([a], [b]) => a === b ? 0 : a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
+			const index = entries.findIndex(([node]) => node === element);
+			if (index < 0) return;
+			opener.current = element;
+			setSelection({ images: entries.map(([, image]) => image), index });
+		},
+	}));
+	const current = selection?.images[selection.index];
+	return <ImageViewerContext.Provider value={viewer}>
+		{children}
+		<ChatImageDialog
+			open={Boolean(current)} onOpenChange={(open) => { if (!open) setSelection(null); }}
+			url={current?.url ?? ""} label={current?.label ?? ""}
+			gallery={selection ? {
+				index: selection.index, count: selection.images.length,
+				onNavigate: (offset) => setSelection((value) => value ? { ...value, index: Math.max(0, Math.min(value.images.length - 1, value.index + offset)) } : null),
+			} : undefined}
+			onRestoreFocus={() => { if (opener.current?.isConnected) opener.current.focus({ preventScroll: true }); }}
+		/>
+	</ImageViewerContext.Provider>;
+}
 
 /**
  * True when a paragraph holds two or more images and nothing else but the
@@ -113,12 +162,18 @@ export function ChatImage({ src, alt, inline, onError: onLoadError }: {
 	const inGallery = useContext(InGallery);
 	const inAttachmentRow = useContext(InAttachmentRow);
 	const inLink = useContext(InLink);
+	const viewer = useContext(ImageViewerContext);
+	const trigger = useRef<HTMLButtonElement>(null);
 	const [open, setOpen] = useState(false);
 	// The failed URL rather than a boolean: a new URL deserves its own attempt.
 	const [failedSrc, setFailedSrc] = useState<string | null>(null);
 	const rawUrl = typeof src === "string" ? src : undefined;
 	const url = useChatImageSrc(rawUrl);
 	const label = alt ?? "";
+	useEffect(() => {
+		if (viewer && trigger.current && url && url !== failedSrc && !inLink) return viewer.register(trigger.current, { url, label });
+		return undefined;
+	}, [viewer, url, label, failedSrc, inLink]);
 
 	if (!url || url === failedSrc)
 		return (
@@ -157,7 +212,8 @@ export function ChatImage({ src, alt, inline, onError: onLoadError }: {
 		<>
 			<ChatImageMenu url={url} label={label}>
 				<Pressable
-					onClick={() => setOpen(true)}
+					ref={trigger}
+					onClick={() => viewer && trigger.current ? viewer.open(trigger.current) : setOpen(true)}
 					aria-label={label ? t("chat.image.open", { name: label }) : t("chat.image.openUnnamed")}
 					className={cn(
 						"max-w-full cursor-zoom-in overflow-hidden rounded-md transition-opacity duration-150 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
@@ -206,22 +262,54 @@ export function ChatImage({ src, alt, inline, onError: onLoadError }: {
 	);
 }
 
-export function ChatImageDialog({ open, onOpenChange, url, label }: { open: boolean; onOpenChange: (open: boolean) => void; url: string; label: string }) {
+export function ChatImageDialog({ open, onOpenChange, url, label, gallery, onRestoreFocus }: {
+	open: boolean; onOpenChange: (open: boolean) => void; url: string; label: string;
+	gallery?: { index: number; count: number; onNavigate: (offset: number) => void };
+	onRestoreFocus?: () => void;
+}) {
 	const { t } = useTranslation();
+	const maximized = import.meta.env.VITE_AO_THIN_CLIENT === "1";
+	const [failedSrc, setFailedSrc] = useState<string | null>(null);
+	const restoreFocus = useCallback((event: Event) => {
+		if (!onRestoreFocus) return;
+		event.preventDefault();
+		onRestoreFocus();
+	}, [onRestoreFocus]);
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
 			<DialogContent
 				aria-describedby={undefined}
-				className="z-overlay w-max max-w-[calc(100vw-4rem)] gap-0 bg-popover p-2 pt-10"
+				className={maximized ? "z-overlay h-svh w-screen max-w-none gap-0 overflow-hidden rounded-none border-0 bg-background p-0 sm:rounded-none" : "z-overlay w-max max-w-[calc(100vw-4rem)] gap-0 bg-popover p-2 pt-10"}
+				showCloseButton={!maximized}
+				onCloseAutoFocus={restoreFocus}
+				onEscapeKeyDown={(event) => event.stopPropagation()}
+				onKeyDown={(event) => {
+					if (!gallery || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+					if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+					event.preventDefault();
+					event.stopPropagation();
+					gallery.onNavigate(event.key === "ArrowLeft" ? -1 : 1);
+				}}
 			>
-				<DialogTitle className="sr-only">{label || t("chat.image.untitled")}</DialogTitle>
+				{maximized ? <div className={cn("flex min-h-9 shrink-0 items-center gap-2 border-b border-border px-2", isMacPlatform() && "min-h-traffic-light-clearance pl-(--size-titlebar-cluster-left) [html:has(.native-fullscreen)_&]:min-h-9 [html:has(.native-fullscreen)_&]:pl-2")}>
+					<DialogTitle className="min-w-0 flex-1 truncate text-sm">{label || t("chat.image.untitled")}</DialogTitle>
+					{gallery && gallery.count > 1 ? <>
+						<span aria-live="polite" aria-atomic="true" className="text-xs tabular-nums text-muted-foreground">{gallery.index + 1} / {gallery.count}</span>
+						<Button variant="ghost" size="icon-sm" aria-label={t("pr.description.previousImage")} disabled={gallery.index === 0} onClick={() => gallery.onNavigate(-1)}><ChevronLeft aria-hidden="true" className="size-icon-sm" /></Button>
+						<Button variant="ghost" size="icon-sm" aria-label={t("pr.description.nextImage")} disabled={gallery.index === gallery.count - 1} onClick={() => gallery.onNavigate(1)}><ChevronRight aria-hidden="true" className="size-icon-sm" /></Button>
+					</> : null}
+					<DialogClose asChild><Button variant="ghost" size="icon-sm" aria-label={t("common.close")}><X aria-hidden="true" className="size-icon-sm" /></Button></DialogClose>
+				</div> : <DialogTitle className="sr-only">{label || t("chat.image.untitled")}</DialogTitle>}
 				<ChatImageMenu url={url} label={label}>
+					{maximized ? <div className="flex min-h-0 flex-1 items-center justify-center p-2">
+						{failedSrc === url ? <p role="status" className="text-sm text-muted-foreground">{t("files.imagePreviewFailed")}</p> : <img key={url} crossOrigin={mediaCrossOrigin(url)} src={url} alt={label} onError={() => setFailedSrc(url)} className="size-full min-h-0 min-w-0 object-contain" />}
+					</div> :
 					<img
 						crossOrigin={mediaCrossOrigin(url)}
 						src={url}
 						alt={label}
 						className="block max-h-[calc(100svh-8rem)] max-w-full rounded-md object-contain"
-					/>
+					/>}
 				</ChatImageMenu>
 			</DialogContent>
 		</Dialog>
