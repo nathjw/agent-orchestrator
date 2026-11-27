@@ -3118,3 +3118,20 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   All 406 thin tests and both typechecks pass; the affected shell CI selection
   has 775 passes and only the existing localization failure. The history test
   now waits for browser rollback before issuing its next Back.
+
+## Reviewer context and timeline access (2026-11-27)
+
+- Reviewer Chat now enables its input's context control, including before usage
+  arrives, and opens the existing Context / Timeline inspector for that exact
+  primary or supporting reviewer. Host/reviewer query keys and component state
+  keep the lead, other reviewers and other hosts separate.
+- Added read-only reviewer context/timeline routes and regenerated API artifacts.
+  The inspection service uses the review conversation owner for durable/live
+  measurements; native resolution uses that review's harness and provider/TUI
+  binding with the worker's directory. Missing native data retains labelled AO
+  reviewer history; unknown review IDs fail without reading the lead history.
+- Preserve the optional reviewer-native reader seam, the shared inspection views,
+  and the thin-only context button when merging upstream. Desktop capabilities,
+  listeners, authentication, storage schema and agent admission remain unchanged.
+- Validation and implementing commit: recorded in the task PR and session report.
+  Both desktop and daemon must be upgraded for the new routes.
