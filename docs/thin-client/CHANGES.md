@@ -2795,4 +2795,17 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   enrichment/persistence, API notification kinds/targets and shared inbox
   navigation. Preserve the existing session/PR notification behavior and thin
   build guard. Upstream implementations remain in source.
-- Validation and source commit references are recorded in the implementation PR.
+- Implemented in `4d4d33dbc4`. Complete affected domain, queue, notification,
+  SQLite/store, HTTP/spec/controllers, daemon and CLI suites pass with race
+  detection. All 353 thin tests, 116 notification UI tests, frontend/E2E
+  typechecks, ordinary/private builds, private boundary tests and pinned
+  new-code lint pass. The sandboxed native Electron fixture verifies receipt
+  while Chat is open, queue navigation without a lead, acknowledgement and
+  reload. Thin packaging/audit pass (649 entries; unchanged 88,133-byte main).
+- Validation gaps are recorded in the PR: the base revision reproduces 50
+  unrelated frontend failures in shell startup/browser-profile import; full
+  pinned lint has 18 existing findings outside this change. Upstream full
+  daemon tests that expect excluded telemetry/mobile/Unreal capabilities are
+  retained and are not counted as private-profile passes. Native Windows/macOS
+  and the complete Docker bundle were not run locally. All repository workflows
+  are manually disabled, so remote checks cannot run. No live host was deployed.
