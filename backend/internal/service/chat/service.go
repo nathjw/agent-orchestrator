@@ -1960,10 +1960,22 @@ func (s *Service) RetireIdleReviewChat(ctx context.Context, reviewID string) (bo
 	}
 	// Provider inventory is I/O. Keep automatic retirement out while allowing
 	// sends and explicit teardown; recheck generation and work after the probe.
+	if !controller.sendMu.TryLock() {
+		return false, nil
+	}
 	controller.mu.Lock()
 	previousSend := controller.sendingTurnID
+	busyBeforeProbe := controller.state != ports.ChatControllerReady ||
+		(controller.handoff != controllerHandoffNone && controller.handoff != controllerHandoffRetire) ||
+		controller.pendingTurnID != "" || controller.dispatchingTurnID != "" ||
+		controller.compactionPending || controller.operations != 0
 	controller.mu.Unlock()
+	if busyBeforeProbe {
+		controller.sendMu.Unlock()
+		return false, nil
+	}
 	release := controller.beginOperation()
+	controller.sendMu.Unlock()
 	unlockGate()
 	ready, err := hibernator.CanHibernate(ctx)
 	release()
