@@ -205,3 +205,7 @@ DELETE FROM work_queue_pauses WHERE item_id=?;
 -- name: MarkWorkQueuePauseStopped :execrows
 UPDATE work_queue_pauses SET snapshot_json=json_set(snapshot_json,'$.stopped',json('true'))
 WHERE item_id=? AND generation=? AND COALESCE(json_extract(snapshot_json,'$.stopped'),FALSE)=FALSE;
+
+-- name: MarkWorkQueuePauseResuming :execrows
+UPDATE work_queue_pauses SET snapshot_json=json_set(snapshot_json,'$.stopped',json('false'))
+WHERE item_id=? AND generation=? AND json_extract(snapshot_json,'$.stopped')=TRUE;

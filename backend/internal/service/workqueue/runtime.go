@@ -58,6 +58,7 @@ type runtimeStore interface {
 	GetWorkQueuePause(context.Context, string) (domain.WorkQueuePause, bool, error)
 	ClearWorkQueuePause(context.Context, string) error
 	MarkWorkQueuePauseStopped(context.Context, string, int64) error
+	MarkWorkQueuePauseResuming(context.Context, string, int64) error
 	ConversationForSession(context.Context, domain.SessionID) (domain.ConversationRecord, error)
 	LatestVisibleUserTurnSettled(context.Context, string, domain.SessionID) (bool, error)
 	LatestConversationTurn(context.Context, string) (domain.ConversationTurn, error)
@@ -248,6 +249,13 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 	}
 	if !found {
 		snapshot = domain.WorkQueuePause{Agents: []domain.SessionID{i.LeadSessionID}}
+	}
+	if snapshot.Stopped {
+		// Invalidate shutdown before any controller can restart. Retain the
+		// original owners/generation if restoration only partially succeeds.
+		if err := r.Store.MarkWorkQueuePauseResuming(ctx, i.ID, snapshot.Generation); err != nil {
+			return err
+		}
 	}
 	requests, err := r.Store.ListWorkQueueOwnedRequests(ctx, i.ID)
 	if err != nil {

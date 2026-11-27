@@ -2,6 +2,8 @@ package workqueue
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -23,8 +25,11 @@ func (s *Service) reconcileFollowup(ctx context.Context, item domain.WorkQueueIt
 	}
 	if !q.Running || current.CancelRequested {
 		starting, err := s.d.Runtime.Starting(ctx, item.ID)
-		if err != nil || starting {
-			return false, err
+		if err != nil {
+			return false, followupRuntimeError(ctx, item.ID, "delivery", err)
+		}
+		if starting {
+			return false, nil
 		}
 		changed := false
 		if !paused || !pause.Stopped {
@@ -34,13 +39,13 @@ func (s *Service) reconcileFollowup(ctx context.Context, item domain.WorkQueueIt
 				generation = pause.Generation
 			}
 			if err := s.d.Runtime.Stop(ctx, current, generation); err != nil {
-				return false, err
+				return false, followupRuntimeError(ctx, item.ID, "stop", err)
 			}
 			changed = true
 		}
 		if current.CancelRequested {
 			if err := s.d.Runtime.Cancel(ctx, current.ID); err != nil {
-				return changed, err
+				return changed, followupRuntimeError(ctx, item.ID, "cancel", err)
 			}
 			if err := s.d.Store.ClearWorkQueuePause(ctx, current.ID); err != nil {
 				return changed, err
@@ -51,11 +56,23 @@ func (s *Service) reconcileFollowup(ctx context.Context, item domain.WorkQueueIt
 	}
 	if paused {
 		if err := s.d.Runtime.Resume(ctx, current, q.Generation); err != nil {
-			return false, err
+			return false, followupRuntimeError(ctx, item.ID, "resume", err)
 		}
 		return true, nil
 	}
 	return false, nil
+}
+
+// Retained ownership is retried on later sweeps. One runtime failure must not
+// prevent other owners from honoring Stop, completing or admitting new work.
+func followupRuntimeError(ctx context.Context, item, operation string, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if !errors.Is(err, errRecoveryPending) && !errors.Is(err, domain.ErrWorkQueueConflict) {
+		slog.WarnContext(ctx, "work queue: follow-up runtime", "item", item, "operation", operation, "error", err)
+	}
+	return nil
 }
 
 // Capture completed follow-up ownership without rewriting completed history or

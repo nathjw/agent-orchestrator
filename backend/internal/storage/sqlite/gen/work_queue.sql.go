@@ -1047,6 +1047,24 @@ func (q *Queries) ListWorkQueueOwnedRequests(ctx context.Context, itemID string)
 	return items, nil
 }
 
+const markWorkQueuePauseResuming = `-- name: MarkWorkQueuePauseResuming :execrows
+UPDATE work_queue_pauses SET snapshot_json=json_set(snapshot_json,'$.stopped',json('false'))
+WHERE item_id=? AND generation=? AND json_extract(snapshot_json,'$.stopped')=TRUE
+`
+
+type MarkWorkQueuePauseResumingParams struct {
+	ItemID     string
+	Generation int64
+}
+
+func (q *Queries) MarkWorkQueuePauseResuming(ctx context.Context, arg MarkWorkQueuePauseResumingParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markWorkQueuePauseResuming, arg.ItemID, arg.Generation)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const markWorkQueuePauseStopped = `-- name: MarkWorkQueuePauseStopped :execrows
 UPDATE work_queue_pauses SET snapshot_json=json_set(snapshot_json,'$.stopped',json('true'))
 WHERE item_id=? AND generation=? AND COALESCE(json_extract(snapshot_json,'$.stopped'),FALSE)=FALSE

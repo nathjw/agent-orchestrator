@@ -200,3 +200,13 @@ func (s *Store) MarkWorkQueuePauseStopped(ctx context.Context, item string, gene
 	_, err := s.qw.MarkWorkQueuePauseStopped(ctx, gen.MarkWorkQueuePauseStoppedParams{ItemID: item, Generation: generation})
 	return err
 }
+
+// MarkWorkQueuePauseResuming invalidates shutdown before any owner can restart.
+// A stale/missing snapshot cannot authorize restoration, and retries do not
+// rewrite an already-invalidated snapshot or emit duplicate change events.
+func (s *Store) MarkWorkQueuePauseResuming(ctx context.Context, item string, generation int64) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.MarkWorkQueuePauseResuming(ctx, gen.MarkWorkQueuePauseResumingParams{ItemID: item, Generation: generation})
+	return queueChanged(n, err)
+}

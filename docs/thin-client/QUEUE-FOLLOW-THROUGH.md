@@ -67,6 +67,12 @@ follow-ups, unsettled Chat turns and active task agents remain visible to Stop,
 shutdown capture and recovery while the item stays completed. Stop interrupts the
 lead and its agents; Start restores only captured owners and interrupted inputs.
 Cancel ends the running follow-up while retaining the prior successful outcome.
+Runtime failures stay local to that follow-up: failed Stop or restoration cannot
+prevent other owners from stopping, completing or starting. Structured diagnostics
+include the item and operation; recovery-pending waits without changing queue intent
+or rewriting completed history. Restoration durably invalidates confirmed shutdown
+before restarting any captured controller, retaining its owner set if restoration
+only partially succeeds. A subsequent Stop therefore stops every restarted owner.
 Stop fences delivery, reactivation and merging, and Start can resume eligible work. Pending input reserved around completion
 also honours Stop; an older creation timestamp does not let delivery through.
 Cancelled items, terminated/locked/archived
