@@ -1167,7 +1167,17 @@ func (e *Engine) retireFinishedChatReviewer(ctx stdctx.Context, review domain.Re
 	if stopped, err := e.launcher.RetireIdleChat(ctx, review.ID); err != nil || !stopped {
 		return false, err
 	}
-	if err := e.store.SettleReviewChatWork(ctx, review.ID, e.clock()); err != nil {
+	if fenced, ok := e.store.(interface {
+		SettleReviewChatWorkForGeneration(stdctx.Context, string, string, time.Time) (bool, error)
+	}); ok {
+		settled, err := fenced.SettleReviewChatWorkForGeneration(ctx, review.ID, review.ControllerGeneration, e.clock())
+		if err != nil {
+			return false, err
+		}
+		if !settled {
+			return false, ports.ErrChatRecoveryInconclusive
+		}
+	} else if err := e.store.SettleReviewChatWork(ctx, review.ID, e.clock()); err != nil {
 		return false, err
 	}
 	// Do not restore the controller epoch that settlement just released.
@@ -1193,7 +1203,7 @@ func (e *Engine) reapFinishedChatReviewers(ctx stdctx.Context) error {
 		if readErr == nil {
 			for _, row := range rows {
 				if row.ID != candidate.ID || row.IsArchived || row.InterfaceMode != domain.ReviewerInterfaceChat ||
-					(row.ReviewerHandleID == "" && row.ReviewerActivityState == domain.ActivityExited) {
+					(row.ReviewerHandleID == "" && row.ReviewerActivityState == domain.ActivityExited && row.ControllerGeneration == "") {
 					continue
 				}
 				runs, runErr := e.store.ListReviewRunsBySession(ctx, row.SessionID)

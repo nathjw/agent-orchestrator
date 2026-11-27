@@ -1291,6 +1291,15 @@ type ChatProviderHibernator interface {
 	Hibernate() error
 }
 
+// ChatProviderHostIdentity identifies the persistent host of this attachment.
+// Empty means no instance-fenced automatic shutdown retry is available.
+type ChatProviderHostIdentity interface {
+	ProviderHostIdentity() string
+}
+
+// ErrChatProviderHostChanged fences stale cleanup from a replacement host.
+var ErrChatProviderHostChanged = errors.New("chat provider host instance changed")
+
 // ChatLiveReconnector identifies attachment to the same initialized provider
 // process, as distinct from native resume in a replacement process.
 type ChatLiveReconnector interface {

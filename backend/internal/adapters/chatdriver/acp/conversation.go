@@ -1411,6 +1411,14 @@ func (c *conversation) Hibernate() error {
 	return c.closeProvider(true, false)
 }
 
+// ProviderHostIdentity retains the authenticated attachment's instance fence.
+func (c *conversation) ProviderHostIdentity() string {
+	if c.proc == nil {
+		return ""
+	}
+	return c.proc.hostIdentity
+}
+
 // providerSessionLost classifies err from a session-scoped request. When the
 // agent reports that it no longer holds this conversation's session, the
 // provider can never serve it again, and a persistent host would otherwise keep

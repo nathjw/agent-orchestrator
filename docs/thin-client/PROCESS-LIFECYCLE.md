@@ -57,10 +57,24 @@ their errors together. Failed panel work keeps its existing ownership guards.
 
 Without a controller, provider-owned work is unverified. Automatic cleanup keeps
 the saved host and ownership and does not start a completed runtime just to inspect
-it. Normal unfinished-work recovery still applies. Explicit Resume can reconnect;
+it. A previously admitted retirement is the exception: before closing its transport,
+the daemon journals the affirmative inventory decision and captured owner, controller
+generation and authenticated host identity. If shutdown fails after events close,
+later sweeps (including after daemon restart) retry that same host without restoring
+the completed runtime. Unknown cold hosts and providers without inventory are never
+admitted by recovery. Normal unfinished-work recovery still applies. Explicit Resume can reconnect;
 explicit archive uses the authenticated owned-host shutdown path even without an
 in-memory controller. Older providers that cannot verify background quiescence
 remain subject to explicit lifecycle cleanup.
+
+Retirement permits five shutdown attempts with one-, two-, four- and five-minute
+retry delays and bounded host calls. Exhaustion retains ownership and records a
+readable controller error asking for Resume or archive, with no diagnostic agent
+work. Explicit Resume cancels the old intent before native launch; generation
+changes, new turns/passes and archive invalidate it durably. A replacement host
+cannot be stopped by the old intent. Confirmation and generation-fenced SQLite
+settlement clear only the retired ownership, retaining native conversation state.
+The journal stores a host-instance hash rather than its bearer credential.
 
 Provider shutdown uses the existing graceful stop and forced-stop fallback.
 Unix hosts signal the owned process group, allowing the harness to clean up its
@@ -85,5 +99,6 @@ introduced.
 
 Preserve these seams on upstream merges: `persistentChatHostKeepSet`, reviewer
 recovery and sweep retirement, retained Chat surfaces, private settings defaults,
-and session archive shutdown-error propagation. No migration, API wire shape,
-thin IPC grant, listener or `ao_local` security exclusion changes.
+and session archive shutdown-error propagation. The additive retirement-journal
+migration is internal daemon state. No API wire shape, thin IPC grant, listener
+or `ao_local` security exclusion changes.

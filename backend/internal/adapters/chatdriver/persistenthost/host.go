@@ -159,6 +159,7 @@ type ACPState struct {
 
 // Transport is one authenticated attachment to a persistent provider host.
 type Transport struct {
+	HostIdentity  string
 	Stdin         io.WriteCloser
 	Stdout        io.Reader
 	Reconnected   bool
@@ -512,7 +513,8 @@ func attach(ctx context.Context, d Descriptor, reconnected bool) (*Transport, er
 		}
 	}
 	return &Transport{
-		Stdin: conn, Stdout: reader, Reconnected: reconnected,
+		HostIdentity: HostIdentity(d),
+		Stdin:        conn, Stdout: reader, Reconnected: reconnected,
 		NextRequestID: response.NextRequestID, ACPState: response.ACPState,
 	}, nil
 }
@@ -593,6 +595,10 @@ func shutdown(ctx context.Context, dataDir, sessionID string, quick bool) error 
 	if err != nil {
 		return err
 	}
+	return shutdownDescriptor(ctx, dataDir, sessionID, d, quick, false)
+}
+
+func shutdownDescriptor(ctx context.Context, dataDir, sessionID string, d Descriptor, quick, strict bool) error {
 	if d.Version != ProtocolVersion {
 		return ErrIncompatible
 	}
@@ -600,7 +606,7 @@ func shutdown(ctx context.Context, dataDir, sessionID string, quick bool) error 
 	defer cancel()
 	conn, err := (&net.Dialer{}).DialContext(handshakeCtx, "tcp", d.Address)
 	if err != nil {
-		if !processalive.Alive(d.PID) {
+		if (strict && processalive.Exited(d.PID)) || (!strict && !processalive.Alive(d.PID)) {
 			return nil
 		}
 		return err
