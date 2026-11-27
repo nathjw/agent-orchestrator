@@ -2548,3 +2548,18 @@ section. Keep the normal hook, interaction and 20-second test budgets unchanged.
 A separate empty-cache run with seed 4103 passes all 100 cases in 10.90s; reusing
 that cache with seed 4102 passes all 100 in 9.04s. No partial/hook-failed case is
 counted as a pass, and no mock replaces the starting-chat component.
+
+Further complete-suite shuffling on integrated main8d found fixture ordering
+failures in menu focus, API reporting, ScriptRunPanel snapshots, conversation
+error text, workspace warnings and ChatImage. Menu fixtures now remove directly
+appended DOM nodes. All API-reporting cases advance the same controlled clock,
+preventing a future-dated dedupe window from leaking into remote-fetch cases.
+Script snapshots canonicalize only generated React IDs with a one-to-one map,
+retaining every attribute and relationship; live disclosure-target assertions
+remain. Conversation error fixtures use a stable message across renders. Restore
+Zustand's original toast action after spies copied into replacement state.
+Workspace warning assertions move to a fresh test module and additionally prove
+repeat reads do not emit duplicates, matching their lifetime contract. All
+original assertions remain covered, with no source behavior change. Two focused
+batches (152 and68 cases) pass each of seeds4101/4102/4103 at one worker. The
+complete run that exposed these issues is still running and is not a pass.

@@ -3310,3 +3310,10 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   delivering the first failure, then checks that its abort settles before server
   cleanup. A controlled late failure reproduces the former scheduling assumption;
   the strict fewer-than-all-parts assertion remains, with no product upload change.
+
+- Full-suite seed4101 exposed more fixture ordering assumptions: directly
+  appended focus targets, future-dated API dedupe state, retained Zustand spies,
+  one-use render error text, React's global snapshot ID counter and lifetime
+  workspace warning dedupe. Isolate teardown/clocks/state, preserve stable ID
+  relationships in snapshots, and exercise warning dedupe in its own fresh test
+  module. Production focus, telemetry, image and conversation behavior is unchanged.

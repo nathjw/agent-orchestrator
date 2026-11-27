@@ -22,7 +22,7 @@ exports[`ScriptRunPanel > collapses a succeeded run in the timeline and keeps it
     role="status"
   />
   <button
-    aria-controls="_r_a_"
+    aria-controls="script-id-1"
     aria-expanded="true"
     class="text-left outline-none group/script-run flex min-h-8 w-full items-center gap-2 px-2.5 py-1.5 hover:bg-interactive-hover pr-[calc(0.625rem+var(--script-run-notice-clearance,0px))]"
     type="button"
@@ -84,7 +84,7 @@ exports[`ScriptRunPanel > collapses a succeeded run in the timeline and keeps it
   </button>
   <ol
     class="flex flex-col divide-y divide-border border-t border-border"
-    id="_r_a_"
+    id="script-id-1"
   >
     <li
       class="flex flex-col"
@@ -92,7 +92,7 @@ exports[`ScriptRunPanel > collapses a succeeded run in the timeline and keeps it
       data-testid="script-step"
     >
       <button
-        aria-controls="_r_b_"
+        aria-controls="script-id-2"
         aria-expanded="false"
         class="text-left outline-none group/script-step flex min-h-8 w-full items-center gap-2 px-2.5 py-1 hover:bg-interactive-hover pr-[calc(0.625rem+var(--script-run-notice-clearance,0px))]"
         type="button"
@@ -155,7 +155,7 @@ exports[`ScriptRunPanel > collapses a succeeded run in the timeline and keeps it
       data-testid="script-step"
     >
       <button
-        aria-controls="_r_c_"
+        aria-controls="script-id-3"
         aria-expanded="false"
         class="text-left outline-none group/script-step flex min-h-8 w-full items-center gap-2 px-2.5 py-1 hover:bg-interactive-hover pr-[calc(0.625rem+var(--script-run-notice-clearance,0px))]"
         type="button"
@@ -238,7 +238,7 @@ exports[`ScriptRunPanel > opens a failed step with its hint, who ran it and wher
     role="status"
   />
   <button
-    aria-controls="_r_d_"
+    aria-controls="script-id-1"
     aria-expanded="true"
     class="text-left outline-none group/script-run flex min-h-8 w-full items-center gap-2 px-2.5 py-1.5 hover:bg-interactive-hover pr-[calc(0.625rem+var(--script-run-notice-clearance,0px))]"
     type="button"
@@ -300,7 +300,7 @@ exports[`ScriptRunPanel > opens a failed step with its hint, who ran it and wher
   </button>
   <ol
     class="flex flex-col divide-y divide-border border-t border-border"
-    id="_r_d_"
+    id="script-id-1"
   >
     <li
       class="flex flex-col"
@@ -308,7 +308,7 @@ exports[`ScriptRunPanel > opens a failed step with its hint, who ran it and wher
       data-testid="script-step"
     >
       <button
-        aria-controls="_r_e_"
+        aria-controls="script-id-2"
         aria-expanded="false"
         class="text-left outline-none group/script-step flex min-h-8 w-full items-center gap-2 px-2.5 py-1 hover:bg-interactive-hover pr-[calc(0.625rem+var(--script-run-notice-clearance,0px))]"
         type="button"
@@ -371,7 +371,7 @@ exports[`ScriptRunPanel > opens a failed step with its hint, who ran it and wher
       data-testid="script-step"
     >
       <button
-        aria-controls="_r_f_"
+        aria-controls="script-id-3"
         aria-expanded="true"
         class="text-left outline-none group/script-step flex min-h-8 w-full items-center gap-2 px-2.5 py-1 hover:bg-interactive-hover pr-[calc(0.625rem+var(--script-run-notice-clearance,0px))]"
         type="button"
@@ -429,7 +429,7 @@ exports[`ScriptRunPanel > opens a failed step with its hint, who ran it and wher
       </button>
       <div
         class="flex flex-col gap-1.5 px-2.5 pb-2.5 pt-0.5"
-        id="_r_f_"
+        id="script-id-3"
       >
         <div
           class="relative"
@@ -619,7 +619,7 @@ exports[`ScriptRunPanel > shows a running run with the live step open, its outpu
   </div>
   <ol
     class="flex flex-col divide-y divide-border border-t border-border"
-    id="_r_0_"
+    id="script-id-1"
   >
     <li
       class="flex flex-col"
@@ -627,7 +627,7 @@ exports[`ScriptRunPanel > shows a running run with the live step open, its outpu
       data-testid="script-step"
     >
       <button
-        aria-controls="_r_1_"
+        aria-controls="script-id-2"
         aria-expanded="false"
         class="text-left outline-none group/script-step flex min-h-8 w-full items-center gap-2 px-2.5 py-1 hover:bg-interactive-hover pr-[calc(0.625rem+var(--script-run-notice-clearance,0px))]"
         type="button"
@@ -690,7 +690,7 @@ exports[`ScriptRunPanel > shows a running run with the live step open, its outpu
       data-testid="script-step"
     >
       <button
-        aria-controls="_r_2_"
+        aria-controls="script-id-3"
         aria-expanded="true"
         class="text-left outline-none group/script-step flex min-h-8 w-full items-center gap-2 px-2.5 py-1 hover:bg-interactive-hover pr-[calc(0.625rem+var(--script-run-notice-clearance,0px))]"
         type="button"
@@ -754,7 +754,7 @@ exports[`ScriptRunPanel > shows a running run with the live step open, its outpu
       </button>
       <div
         class="flex flex-col gap-1.5 px-2.5 pb-2.5 pt-0.5"
-        id="_r_2_"
+        id="script-id-3"
       >
         <div
           class="relative"
