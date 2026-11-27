@@ -152,6 +152,13 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   a real ACP/owned-host regression also verifies retirement avoids native
   `session/close`, Resume retains conversation identity in a new process, and
   explicit teardown still closes the native session.
+- `a628495648` grants the interactive retirement hold only through the existing
+  user-facing reviewer Resume route. Worker restore and reviewer switching use
+  ordinary restoration, including for already-live reviewers, and remain eligible
+  for completed-provider cleanup. Real service/SQLite/owner-bound Chat coverage
+  reproduces the old hold leak and preserves explicit Resume follow-ups, history,
+  native identity and the existing generation/account-admission guards. The
+  HTTP route and response shapes are unchanged.
 - Private `ao_local` hosts enable the existing ten-minute idle hibernation policy
   at every boot; upstream remains opt-in. Orchestrators, viewed sessions and
   background work retain their existing guards and native resume behavior.

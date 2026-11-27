@@ -27,7 +27,10 @@ warm-conversation policy; a turn ending alone is not task archival.
 Explicit reviewer Resume is a hold for the current live generation in this daemon
 lifetime. It is separate from automatic recovery and does not change the private
 idle policy for ordinary sessions. The hold expires when its runtime generation
-changes. Ordinary automatic reviewers remain eligible for retirement.
+changes. Only the user-facing reviewer Resume action grants it. Worker restore
+and reviewer switching can reopen saved history without granting a hold, including
+when the reviewer is already alive; completed providers remain eligible for
+retirement. Ordinary automatic reviewers remain eligible too.
 
 Successful reviewer retirement clears durable controller ownership as well as
 the runtime handle. A stopped review therefore does not keep harness maintenance
