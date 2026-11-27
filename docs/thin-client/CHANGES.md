@@ -2363,3 +2363,36 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 - Merge from private main `627f68cfb5` retains explicit Board navigation,
   its native smoke selectors and both ledger entries. Queue UI, daemon, SQL and
   API implementation remain unchanged; native evidence is refreshed on that base.
+
+## Provider goals in thin Chat (2026-11-27)
+
+- `064dc47c5e` adds a read-only **Goal** panel above the composer, with the current
+  objective/status and expanded provider reason, token/time usage or round limit.
+  Goal completion is independent of turn completion. Explicit clears remove the
+  panel; snapshot metadata survives transcript pagination and desktop reloads.
+- Codex native goal notifications and best-effort history recovery use generated
+  provider contracts. Child-thread goal events cannot replace the root's goal.
+  Claude Code's pinned ACP goal metadata preserves its active/clear semantics;
+  it does not expose a distinct completed outcome. DSH successful native goal
+  receipts and version-1 durable goal changes carry phase, reason and round limits.
+  Activation is displayed only when supplied by the live receipt.
+- OpenCode V2 has native goals but its ACP bridge forwards neither the plugin's
+  change events nor its read; legacy OpenCode has no supported Chat goal contract.
+  DSH changes without a goal-tool receipt require native history recovery.
+  These transport limits and primary contract references are in [GOALS.md](GOALS.md).
+- Preserve completed `goal.updated` system facts, the branch/provider-scope-aware
+  current-state query, daemon snapshot-reader wiring, generated SQL/API contracts,
+  bookkeeping-row suppression and additive thin panel when merging upstream.
+  No database migration, new endpoint, execution control, preload capability or
+  network/authentication change was introduced. A matching private daemon is
+  required; desktop installation alone cannot recover discarded provider facts.
+- Node 24.22.3 verification includes all 678 thin/shared Chat tests, both
+  TypeScript checks, Linux packaging/capability audit and matching sandboxed
+  Electron captures covering live status/usage, reload and clearing, with no
+  JavaScript errors. Complete affected adapter/storage race suites and both full
+  Chat service groups pass; pinned lint reports zero new issues. The session's
+  registered report records remaining check results and exact environment gaps.
+  Initial restricted-host and temporary-filesystem quota failures were rerun
+  using CI flags, umask 022 and task-owned disk-backed scratch space. Native
+  Windows/macOS and Docker bundle checks are not claimed locally passed. No
+  real provider turn or live daemon deployment was performed.
