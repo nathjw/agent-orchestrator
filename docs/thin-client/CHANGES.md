@@ -2264,7 +2264,3 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   The initial full desktop smoke stalled and was stopped before the focused
   rerun. Docker socket access is denied locally; the container bundle and
   Windows/macOS desktop builds require private CI.
-- CI follow-up uses the maintainer's primary ncurses 6.6 archive for the tmux
-  build after the mirror returned a checksum mismatch in the private bundle job.
-  The version and pinned SHA-256 stay unchanged. The primary site passes the
-  builder's Node fetch/checksum check; GNU and the mirror also match the pin.
