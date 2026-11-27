@@ -1,0 +1,138 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SessionPRReference, SessionPRSummary } from "../../renderer/hooks/useSessionScmSummary";
+import { prStackQueryKey } from "../../renderer/hooks/usePRStack";
+import { noPRDetails, prDisplayKey } from "../../renderer/lib/pr-display";
+import type { PRStack } from "../../renderer/lib/pr-stack";
+import { TaskPRStacks } from "./TaskPRStacks";
+import { groupTaskPRs, useTaskPRStacks } from "./task-pr-stacks";
+
+const mocks = vi.hoisted(() => ({ get: vi.fn(), host: vi.fn() }));
+vi.mock("../../renderer/lib/host-clients", () => ({ clientForSessionHost: (host: string) => { mocks.host(host); return { GET: mocks.get }; } }));
+vi.mock("../../renderer/components/ProductExternalLink", () => ({
+	ProductExternalLink: ({ ariaLabel, stopPropagation, ...props }: { ariaLabel: string; stopPropagation?: boolean }) => <a aria-label={ariaLabel} {...props} onClick={stopPropagation ? (event) => event.stopPropagation() : undefined} />,
+}));
+const pr = (number: number, overrides: Partial<SessionPRSummary> = {}): SessionPRSummary => ({
+	...noPRDetails(), url: `https://github.com/acme/repo/pull/${number}`, number, title: `Change ${number}`, state: "open", provider: "github", repo: "acme/repo", author: "ada", sourceBranch: `layer-${number}`, targetBranch: "main", headSha: `head-${number}`, additions: 1, deletions: 0, changedFiles: 1,
+	ci: { state: "passing", autoInjectCI: true, failingChecks: [], checks: [] }, review: { decision: "none", hasUnresolvedHumanComments: false, unresolvedBy: [] }, mergeability: { state: "mergeable", reasons: [], prUrl: "" }, updatedAt: "2026-11-28T00:00:00Z", ...overrides,
+});
+const reference = (number: number): SessionPRReference => ({ url: pr(number).url, number, provider: "github", repo: "acme/repo", host: "github.com" });
+const stack = (prs: SessionPRSummary[], overrides: Partial<PRStack> = {}): PRStack => ({
+	number: 7, url: "https://github.com/acme/repo/stack/7", baseBranch: "main", open: true,
+	layers: prs.map((pr) => ({ number: pr.number, url: pr.url, title: pr.title, state: pr.state, headBranch: pr.sourceBranch, headSha: pr.headSha })), ...overrides,
+});
+const read = (value: PRStack, time = 1) => ({ data: { stack: value }, dataUpdatedAt: time });
+
+describe("task PR stack grouping", () => {
+	it("keeps provider merge order across merged, draft and open layers and separates other PRs", () => {
+		const prs = [pr(90), pr(12, { state: "merged" }), pr(3, { state: "draft" }), pr(20)];
+		const result = groupTaskPRs(prs, [read(stack([prs[1], prs[2], prs[3]]))]);
+		expect(result.stacks[0].layers.map((pr) => pr.number)).toEqual([12, 3, 20]);
+		expect(result.others.map((pr) => pr.number)).toEqual([90]);
+		expect(result.ordered.map((pr) => pr.number)).toEqual([12, 3, 20, 90]);
+	});
+	it("deduplicates a stack and prefers the newest provider snapshot", () => {
+		const result = groupTaskPRs([pr(1), pr(2)], [read(stack([pr(2), pr(1)]), 1), read(stack([pr(1), pr(2)]), 2)]);
+		expect(result.stacks).toHaveLength(1);
+		expect(result.stacks[0].layers.map((pr) => pr.number)).toEqual([1, 2]);
+	});
+	it("keeps same-number stacks and PRs in different repositories distinct", () => {
+		const a = pr(1), b = pr(1, { url: "https://github.com/other/repo/pull/1", repo: "other/repo" });
+		const result = groupTaskPRs([a, b, pr(2)], [read(stack([a])), read(stack([b], { url: "https://github.com/other/repo/stack/7" }))]);
+		expect(result.stacks).toHaveLength(2);
+		expect(result.others.map((pr) => pr.number)).toEqual([2]);
+		expect(result.ordered).toEqual([a, b, pr(2)]);
+	});
+	it("retains external dependencies and matches linked references without promoting them to tracked PRs", () => {
+		const linked = reference(2);
+		const result = groupTaskPRs([pr(3), linked], [read(stack([pr(1), pr(2), pr(3)]))]);
+		expect(result.stacks[0].layers).toHaveLength(3);
+		expect(result.linked.has(prDisplayKey(pr(1)))).toBe(false);
+		expect(result.linked.get(prDisplayKey(linked))).toEqual(linked);
+		expect(result.others).toEqual([]);
+	});
+	it("deduplicates URL variants while retaining tracked details over references", () => {
+		const result = groupTaskPRs([pr(1), { ...reference(1), url: `${pr(1).url}?tab=files` }], [read(stack([pr(1)]))]);
+		expect([...result.linked.values()]).toEqual([pr(1)]);
+	});
+	it("retains closed stacks and ignores stacks unrelated to this task", () => {
+		const result = groupTaskPRs([pr(1)], [read(stack([pr(1)], { open: false })), read(stack([pr(2)], { url: "https://github.com/acme/repo/stack/8" }))]);
+		expect(result.stacks).toHaveLength(1);
+		expect(result.stacks[0].open).toBe(false);
+	});
+	it("preserves every PR when membership is unknown or no native stack exists", () => {
+		const prs = [pr(2), pr(1), reference(3)];
+		expect(groupTaskPRs(prs, [{ data: {}, dataUpdatedAt: 1 }]).others).toEqual(prs);
+	});
+});
+
+describe("task stack presentation", () => {
+	const prs = [pr(4), pr(3), pr(2, { state: "merged" })];
+	it("shows numbered merge order, all merged layers, and separate other PRs", () => {
+		render(<TaskPRStacks groups={groupTaskPRs(prs, [read(stack([prs[2], prs[1]]))])} />);
+		const layers = within(screen.getByRole("list", { name: "Stack #7 merge order" })).getAllByRole("listitem");
+		expect(layers.map((layer) => layer.textContent)).toEqual(["1#2Change 2", "2#3Change 3"]);
+		expect(screen.getByText("Merge order → main")).toBeVisible();
+		expect(within(screen.getByRole("list", { name: "Other pull requests" })).getByRole("link")).toHaveAttribute("href", pr(4).url);
+	});
+	it("focuses only tracked task PRs, linking other layers externally", () => {
+		const onFocus = vi.fn();
+		const groups = groupTaskPRs([pr(3), reference(2)], [read(stack([pr(1), pr(2), pr(3)]))]);
+		render(<TaskPRStacks focused={pr(3)} onFocus={onFocus} groups={groups} />);
+		fireEvent.click(screen.getByRole("button", { name: "acme/repo #3 Change 3", pressed: true }));
+		expect(onFocus).toHaveBeenCalledWith(pr(3));
+		expect(screen.getByRole("link", { name: "acme/repo #2 Change 2" })).toHaveAttribute("href", pr(2).url);
+		expect(screen.getByRole("link", { name: "acme/repo #1 Change 1" })).toHaveAttribute("href", pr(1).url);
+		expect(screen.getByText("Not linked to this task")).toBeVisible();
+	});
+	it("keeps compact links in order and stops board card clicks", () => {
+		const openTask = vi.fn();
+		render(<div onClick={openTask}><TaskPRStacks compact groups={groupTaskPRs(prs, [read(stack([prs[2], prs[1]]))])} /></div>);
+		const links = within(screen.getByRole("list", { name: "Stack #7 merge order" })).getAllByRole("link");
+		expect(links.map((link) => link.getAttribute("href"))).toEqual([pr(2).url, pr(3).url]);
+		fireEvent.click(links[0]);
+		expect(openTask).not.toHaveBeenCalled();
+	});
+});
+
+describe("host-scoped stack reads", () => {
+	let client: QueryClient;
+	beforeEach(() => {
+		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+		mocks.get.mockReset().mockResolvedValue({ data: {} });
+		mocks.host.mockClear();
+		client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	});
+	afterEach(() => { client.clear(); vi.unstubAllEnvs(); });
+	const wrapper = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+	it("uses the remote API and shares the existing per-PR cache", async () => {
+		mocks.get.mockResolvedValue({ data: { stack: stack([pr(1), pr(2)]) } });
+		renderHook(() => useTaskPRStacks([pr(1)], "asb"), { wrapper });
+		await waitFor(() => expect(client.getQueryData(prStackQueryKey(pr(1).url, "asb"))).toEqual({ stack: stack([pr(1), pr(2)]) }));
+		expect(mocks.host).toHaveBeenCalledWith("asb");
+		expect(mocks.get).toHaveBeenCalledWith("/api/v1/prs/{id}/stack", expect.objectContaining({ params: { path: { id: "1" }, query: { prUrl: pr(1).url } }, signal: expect.any(AbortSignal) }));
+	});
+	it.each([{ hostId: undefined, enabled: true }, { hostId: "asb", enabled: false }])("never reads for an unscoped or disabled view (%j)", ({ hostId, enabled }) => {
+		renderHook(() => useTaskPRStacks([pr(1)], hostId, enabled), { wrapper });
+		expect(mocks.get).not.toHaveBeenCalled();
+	});
+	it("does not read references or GitLab PRs, and deduplicates tracked PRs", async () => {
+		renderHook(() => useTaskPRStacks([pr(1), reference(1), reference(2), pr(3, { provider: "gitlab" })], "asb"), { wrapper });
+		await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(1));
+	});
+	it("does not request stacks in the full desktop", () => {
+		vi.stubEnv("VITE_AO_THIN_CLIENT", "0");
+		renderHook(() => useTaskPRStacks([pr(1)], "asb"), { wrapper });
+		expect(mocks.get).not.toHaveBeenCalled();
+	});
+	it("keeps the last known order and reports incomplete stack data on refresh failure", async () => {
+		client.setQueryData(prStackQueryKey(pr(1).url, "asb"), { stack: stack([pr(1), pr(2)]) });
+		mocks.get.mockRejectedValue(new Error("offline"));
+		const { result } = renderHook(() => useTaskPRStacks([pr(2), pr(1), pr(3)], "asb"), { wrapper });
+		await client.invalidateQueries({ queryKey: prStackQueryKey(pr(1).url, "asb") });
+		await waitFor(() => expect(result.current.unavailable).toBe(true));
+		expect(result.current.stacks[0].layers.map((pr) => pr.number)).toEqual([1, 2]);
+		expect(result.current.others.map((pr) => pr.number)).toEqual([3]);
+	});
+});

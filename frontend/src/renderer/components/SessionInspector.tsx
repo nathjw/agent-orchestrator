@@ -16,6 +16,8 @@ import { useNavigate } from "@tanstack/react-router";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { ReviewerInterfaceChoice, type ReviewerInterface } from "../../thin-client/renderer/ReviewerInterface";
+import { TaskPRStacks } from "../../thin-client/renderer/TaskPRStacks";
+import { useTaskPRStacks } from "../../thin-client/renderer/task-pr-stacks";
 import {
 	InspectorActivityTimelineView,
 	InspectorPullRequestCardView,
@@ -462,6 +464,7 @@ const SummaryView = memo(function SummaryView({
 	});
 	const projectRepositories = session.cloud ? cloudProjectQuery.data : projectRepositoryUrls(projectQuery.data);
 	const prSummaries = sessionPRDisplaySummaries(session, query.data?.prs);
+	const prGroups = useTaskPRStacks([...prSummaries, ...linkedPRs], hostId, inspectorVisible && !session.cloud);
 	const prCount = prSummaries.length + linkedPRs.length;
 	const hasPRs = prCount > 0;
 	const artifacts = sessionDeliverables(session);
@@ -503,6 +506,8 @@ const SummaryView = memo(function SummaryView({
 	// leaves managing them, and the session's policies, to its owner.
 	const guest = session.cloud?.shared === true;
 	const prView = usePRViewEnabled();
+	const stackNavigation = prGroups.stacks.length > 0 ? <TaskPRStacks groups={prGroups} focused={focusedPR} onFocus={prView ? focusPR : undefined} /> : null;
+	const orderedSummaries = prGroups.stacks.length > 0 ? prGroups.ordered.filter((pr): pr is SessionPRSummary => "state" in pr) : prSummaries;
 	return (
 		<SessionInspectorSummaryView
 			activity={
@@ -537,7 +542,7 @@ const SummaryView = memo(function SummaryView({
 							{focusedPR ? (
 								// One card, one PR; with several, pills over it pick which.
 								<div className="flex min-w-0 flex-col rounded-lg border border-(--color-border-settings-input) bg-(--color-bg-settings-input) px-3 py-1" data-testid="pr-card">
-									{prSummaries.length > 1 ? (
+									{stackNavigation ? <div className="py-2">{stackNavigation}</div> : prSummaries.length > 1 ? (
 										<div className="pt-2 pb-1">
 											<PRPills
 												branchPR={branchPR}
@@ -548,6 +553,7 @@ const SummaryView = memo(function SummaryView({
 											/>
 										</div>
 									) : null}
+									{prGroups.unavailable ? <p className="py-1 text-[11px] text-passive">Some stack information is unavailable.</p> : null}
 									<PRSummaryCard
 										canOpenReviews={canOpenReviews}
 										cloudOrgId={session.cloud?.orgId}
@@ -581,7 +587,9 @@ const SummaryView = memo(function SummaryView({
 					openPRNumber={prSummaries.find((pr) => pr.state === "open" || pr.state === "draft")?.number}
 					pullRequests={hasPRs ? (
 						<>
-							{prSummaries.map((pr) => (
+							{stackNavigation}
+							{prGroups.unavailable ? <p className="text-[11px] text-passive">Some stack information is unavailable.</p> : null}
+							{orderedSummaries.map((pr) => (
 								<PRSummaryCard
 									canOpenReviews={canOpenReviews}
 									key={pr.url || pr.htmlUrl || pr.number}

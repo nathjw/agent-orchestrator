@@ -235,6 +235,8 @@ export type SessionCardViewProps = {
 	onOpen?: () => void;
 	overlay?: ReactNode;
 	prs?: BoardPullRequestPresentation[];
+	/** Optional ordered/grouped PR presentation supplied by the host client. */
+	pullRequests?: ReactNode;
 	renderAvatar: (provider: string) => ReactNode;
 	/** A static rendering of the card (a hover preview): no attention pulse. */
 	still?: boolean;
@@ -268,6 +270,7 @@ export function SessionCardView({
 	onOpen,
 	overlay,
 	prs = [],
+	pullRequests,
 	renderAvatar,
 	renderUsage = (usage) => <SessionUsageMetricView usage={usage} />,
 	resource,
@@ -450,8 +453,8 @@ export function SessionCardView({
 								<div className="flex shrink-0 items-center gap-2">{metrics}</div>
 							</div>
 						</div>
-						{prGroups.length > 0 ? (
-							<div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5">{prGroups}</div>
+						{pullRequests || prGroups.length > 0 ? (
+							<div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5">{pullRequests ?? prGroups}</div>
 						) : null}
 					</div>
 				) : showBranch ? (
@@ -469,10 +472,10 @@ export function SessionCardView({
 					</div>
 				) : null}
 			</div>
-			{!compact && prs.length > 0 && (
+			{!compact && (pullRequests || prs.length > 0) && (
 				<div className={cn("flex min-w-0 flex-col gap-1.5 pb-1", still ? "px-3" : "px-3.5")}>
 					<div className="flex min-w-0 flex-col gap-y-1 font-sans text-2xs text-muted-foreground">
-						{prGroups}
+						{pullRequests ?? prGroups}
 					</div>
 				</div>
 			)}
