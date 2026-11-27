@@ -40,10 +40,12 @@ export function CoordinationPost(props: CoordinationPostProps) {
 		: savedName && savedName !== sessionId ? savedName
 			: session?.title && session.title !== sessionId ? session.title
 				: sessionId ? "Agent" : savedName || "Orchestrator";
+	const outcome = completion && Object.hasOwn(postOutcomes, completion.outcome) ? postOutcomes[completion.outcome] : undefined;
+	const report = props.state && Object.hasOwn(reportStates, props.state) ? reportStates[props.state] : undefined;
 	const status = completion
-		? postOutcomes[completion.outcome] ?? { label: "Outcome unavailable", explanation: "The recorded outcome is available in technical details.", attention: true }
+		? outcome ?? { label: "Outcome unavailable", explanation: "The recorded outcome is available in technical details.", attention: true }
 		: props.state
-			? reportStates[props.state] ?? { label: "Agent report", explanation: "The agent’s report is shown below." }
+			? report ?? { label: "Agent report", explanation: "The agent’s report is shown below." }
 			: props.progress
 				? { label: "Progress update", explanation: "For your information; the receiving agent was not interrupted." }
 				: { label: name === "Orchestrator" ? "Orchestrator message" : "Agent message", explanation: "" };
@@ -57,7 +59,7 @@ export function CoordinationPost(props: CoordinationPostProps) {
 				{href ? <SessionLabelLink href={href} className="min-w-0 font-medium hover:underline">{name}</SessionLabelLink> : <span className="font-medium">{name}</span>}
 				<time dateTime={props.createdAt} title={Number.isNaN(date.valueOf()) ? props.createdAt : date.toLocaleString()} className="ml-auto text-xs tabular-nums text-muted-foreground">{Number.isNaN(date.valueOf()) ? "" : date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>
 			</div>
-			<p className={cn("mt-2 font-medium", status.attention && "text-status-needs-you")}>{completion?.joined ? "Combined result · " : ""}{status.label}</p>
+			<p className={cn("mt-2 font-medium", status.attention && !props.superseded && "text-status-needs-you")}>{completion?.joined ? "Combined result · " : ""}{status.label}</p>
 			{status.explanation && <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{status.explanation}</p>}
 			{props.superseded && <p className="mt-1 text-xs text-muted-foreground">Earlier report; a newer update from this agent appears later in the chat.</p>}
 			{props.midTurn && <p className="mt-1 text-xs text-muted-foreground">Delivered while the agent was working</p>}

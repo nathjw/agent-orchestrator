@@ -69,6 +69,7 @@ it.each([
 	["failed", "Response failed"], ["interrupted", "Response interrupted"],
 	["cancelled", "Request cancelled"], ["delivery_unknown", "Delivery unconfirmed"],
 	["future_status", "Outcome unavailable"],
+	["constructor", "Outcome unavailable"], ["toString", "Outcome unavailable"],
 ])("presents %s without a success label, including a missing response", (outcome, label) => {
 	render(<CoordinationPost text={receipt(outcome, false, "")} createdAt={createdAt} />);
 	expect(screen.getByRole("article")).toHaveAccessibleName(`${label} from Agent`);
@@ -172,5 +173,12 @@ it("resolves names from the owning remote host rather than another host or the l
 it("explains an older report and retains its original artifact metadata", () => {
 	render(<CoordinationPost text="Waiting for approval" originalText="Waiting for approval\nartifact: reports/report.md" createdAt={createdAt} state="needs_input" superseded />);
 	expect(screen.getByText(/Earlier report; a newer update/)).toBeVisible();
+	expect(screen.getByText("Needs your input")).not.toHaveClass("text-status-needs-you");
 	expect(document.querySelector("pre")).toHaveTextContent("artifact: reports/report.md");
+});
+
+it.each(["future_state", "constructor"])("keeps an unfamiliar %s report state readable", (state) => {
+	render(<CoordinationPost text="Review the attached result" createdAt={createdAt} state={state} />);
+	expect(screen.getByRole("article", { name: "Agent report from Orchestrator" })).toBeVisible();
+	expect(screen.getByText(state)).not.toBeVisible();
 });
