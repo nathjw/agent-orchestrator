@@ -1121,6 +1121,15 @@ func (s *Store) GetSession(ctx context.Context, id domain.SessionID) (domain.Ses
 			}
 			resumable := item.State == "in_progress" || item.Outcome == "completed" && item.Settings.AutoMerge
 			rec.WorkQueueHeld = item.CancelRequested || resumable && !queue.Running
+			if resumable && !rec.WorkQueueHeld {
+				pause, paused, err := s.GetWorkQueuePause(ctx, item.ID)
+				if err != nil {
+					return domain.SessionRecord{}, false, err
+				}
+				// Start records intent. Ordinary input/restarts stay fenced until
+				// queue restoration invalidates the retained shutdown proof.
+				rec.WorkQueueHeld = paused && pause.Stopped
+			}
 		}
 	}
 	return rec, true, nil
