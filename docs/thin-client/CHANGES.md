@@ -4,6 +4,28 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Bounded workflow failure recovery (2026-11-28)
+
+- `4fa4d22338` keeps exhausted automatic reviews out of orchestrator attention
+  prompts, persists a three-attempt queue runtime budget with 30/60-second
+  backoff, and blocks the owning item for manual intervention. The lane and
+  lead remain reserved; Stop/Start and late readiness cannot clear the block.
+- `51ce1b782b` retires escalated failure callbacks durably, so a person's
+  explicit Retry cannot deliver the old failure and re-block recovered work.
+- Human-only `work_queue_failed` notifications reuse the authenticated remote
+  inbox and queue target. An additive migration retains notification history
+  and dedupe tombstones. Generated SQL/API artifacts accompany the source.
+- Generated worker/orchestrator guidance forbids incidental application-failure
+  diagnosis, delegation and manual review retry loops. Failed accepted task
+  requests escalate without replaying potentially completed side effects.
+- Queue/coordination race regressions cover retries, restart/backoff, review
+  priority, callback/message fences and explicit human Retry. Thin tests,
+  typecheck, isolated native Electron before/after navigation and artifact audit
+  pass. Full validation results and exact baseline/platform gaps are in the PR.
+- Preserve the scheduler/supervision/callback and notification seams on upstream
+  merges; see [the recovery contract](FAILURE-RECOVERY.md). No new listener,
+  desktop execution, telemetry, model fallback or permission downgrade.
+
 ## Claude timeline setup repetition (2026-11-28)
 
 - `352191cc54` makes the native Claude reader emit the system prompt and tool

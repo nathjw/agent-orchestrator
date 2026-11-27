@@ -18,7 +18,7 @@ remains an ordinary human-authorized task.
   existing conservative handling.
 - A failed or uncertain accepted coordination request is never replayed as a fresh
   task prompt: its side effects may already have happened. Its completion callback
-  is held and the owning queue item requires manual intervention.
+  is retired after escalation and the owning queue item requires manual intervention.
 - Exhausted/cancelled automatic reviews take priority over ordinary CI/review
   follow-up. The queue records a blocked phase with a manual-intervention reason,
   retains its lane and lead, and saves a deduplicated human inbox notification.
