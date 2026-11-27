@@ -85,6 +85,12 @@ session's timestamp or a provider-ID suffix.
 
 The service prefers rich native history for the current verified branch, retaining
 other branches, queued requests and AO turns not yet present in native persistence.
+Claude timeline setup appears on its first recorded request and when it changes,
+rather than repeating the same system prompt and tool definitions on every model
+call. Unchanged tools stay omitted when another tool changes or the catalog is
+reordered; removed tools appear again when reintroduced. Main conversation and
+auxiliary request catalogs are tracked independently. Every model request keeps
+its native raw record, and Context still resolves the complete latest request.
 Raw/parsed records share bounded response budgets (4 MiB, 2,000 items; individual
 large fields are explicitly truncated/omitted without emitting invalid JSON).
 Provider token categories remain measured facts. Every harness also gets a
