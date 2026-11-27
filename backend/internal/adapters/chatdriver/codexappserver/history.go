@@ -205,6 +205,9 @@ func (c *conversation) ReadHistory(ctx context.Context) ([]ports.ChatEvent, erro
 		}
 		events = append(events, completed)
 	}
+	if goal := c.readGoal(ctx); goal != nil {
+		events = append(events, *goal)
+	}
 	for i := range events {
 		events[i] = c.scopedEvent(events[i])
 	}

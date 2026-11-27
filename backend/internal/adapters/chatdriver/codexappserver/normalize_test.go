@@ -249,7 +249,6 @@ func TestNormalizeIgnoresProviderBookkeeping(t *testing.T) {
 		"hook/started",
 		"hook/completed",
 		"remoteControl/status/changed",
-		"thread/goal/cleared",
 		"thread/started",
 		// The provider says when a model is being buffered for safety review. It
 		// affects latency, not the conversation, and AO has nothing to do with it.

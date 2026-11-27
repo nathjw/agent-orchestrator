@@ -21311,6 +21311,40 @@ components:
       - offset
       - initialIndex
       type: object
+    ConversationGoal:
+      properties:
+        activation:
+          type: string
+        maxRounds:
+          type:
+          - "null"
+          - integer
+        objective:
+          type: string
+        reason:
+          type: string
+        rounds:
+          type:
+          - "null"
+          - integer
+        status:
+          type: string
+        timeUsedSeconds:
+          type:
+          - "null"
+          - integer
+        tokenBudget:
+          type:
+          - "null"
+          - integer
+        tokensUsed:
+          type:
+          - "null"
+          - integer
+      required:
+      - objective
+      - status
+      type: object
     ConversationImageContentRequest:
       properties:
         data:
@@ -21637,6 +21671,8 @@ components:
           type: string
         conversationId:
           type: string
+        goal:
+          $ref: '#/components/schemas/ConversationGoal'
         harness:
           type: string
         hasMoreBefore:

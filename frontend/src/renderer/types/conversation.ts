@@ -1,3 +1,4 @@
+import type { components } from "../../api/schema";
 import type { ChatExcerptSnapshot } from "../../shared/chat-excerpt";
 import type { ChatFileReference } from "../../shared/chat-file-reference";
 /**
@@ -516,6 +517,7 @@ export interface SystemEventDetail {
 	/** Claude's reported background-task facts, independent of the launch tool's status. */
 	backgroundTask?: { id: string; status?: string; toolUseId?: string };
 	event?:
+		| "goal.updated"
 		| "claude.background_task"
 		| "claude.background_tasks_reset"
 		| "agent.progress"
@@ -933,7 +935,11 @@ export interface McpServer {
 	failureReason?: string;
 }
 
+export type ConversationGoal = components["schemas"]["ConversationGoal"];
+
 export interface ConversationSnapshot {
+	/** Current provider goal, independent of the loaded history page. */
+	goal?: ConversationGoal;
 	supportsFileReferences?: boolean;
 	/** Backend-selected dispatched turn; an empty value means Continue is unavailable. */
 	continueTurnId?: string;

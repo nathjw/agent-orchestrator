@@ -15,6 +15,9 @@ const globalSettingsFocus = process.env.AO_THIN_SMOKE_SETTINGS_ONLY === "1";
 const projectMenuFocus = process.env.AO_THIN_SMOKE_PROJECT_MENU_ONLY === "1";
 const sessionAgentsFocus = process.env.AO_THIN_SMOKE_SESSION_AGENTS_ONLY === "1";
 const sessionAgentsBaseline = process.env.AO_THIN_SMOKE_SESSION_AGENTS_BASELINE === "1";
+const goalFocus = process.env.AO_THIN_SMOKE_GOAL_ONLY === "1";
+const goalBaseline = process.env.AO_THIN_SMOKE_GOAL_BASELINE === "1";
+let fixtureGoal = goalFocus ? { objective: "Ship the chat goal panel and verify provider status updates", status: "active", tokensUsed: 12340, tokenBudget: 100000, timeUsedSeconds: 125 } : undefined;
 const monitorFocus = process.env.AO_THIN_SMOKE_MONITOR_ONLY === "1";
 const monitorBaseline = process.env.AO_THIN_SMOKE_MONITOR_BASELINE === "1";
 let monitorPhase = monitorFocus ? 1 : 0;
@@ -471,6 +474,7 @@ const server = createServer(async (req, res) => {
 	if (path.endsWith("/conversation"))
 		return send({
 			conversationId: "smoke-conversation",
+			goal: fixtureGoal,
 			sessionId: path.split("/")[4],
 			harness: showCostFixture || monitorPhase ? "claude-code" : "codex",
 			mode: "chat",
@@ -766,6 +770,40 @@ try {
 	await closeSettings();
 	await expect(page.getByRole("button", { name: "Smoke project", exact: true })).toBeVisible({ timeout: 20000 });
 	assert.equal((await page.evaluate(() => window.ao.remotes.list()))[0].password, undefined);
+	if (goalFocus) {
+		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/session/smoke-session"; });
+		await expect(page.getByText("Remote smoke reply", {exact:false}).first()).toBeVisible();
+		const panel = page.getByRole("region", {name:"Goal", exact:true});
+		if (goalBaseline) {
+			await expect(panel).toHaveCount(0);
+			await page.screenshot({path:join(evidence,"goal-before.png")});
+		} else {
+			await expect(panel.getByRole("status")).toHaveText("Active");
+			await page.screenshot({path:join(evidence,"goal-active-collapsed.png")});
+			await panel.locator("summary").click();
+			await expect(panel.getByText("12,340 of 100,000 tokens · 2m 5s elapsed")).toBeVisible();
+			await page.screenshot({path:join(evidence,"goal-active.png")});
+			for (const [status,label] of [["paused","Paused"],["blocked","Blocked"],["usageLimited","Usage limited"],["budgetLimited","Budget limited"],["complete","Complete"]]) {
+				fixtureGoal = {...fixtureGoal, status, reason:status === "blocked" ? "Waiting for repository access" : undefined};
+				await expect(panel.getByRole("status")).toHaveText(label);
+				await page.screenshot({path:join(evidence,`goal-${status}.png`)});
+			}
+			await page.reload();
+			await expect(panel.getByRole("status")).toHaveText("Complete");
+			fixtureGoal = {objective:"Verify the dsh continuation",status:"active",rounds:3,maxRounds:12,activation:"disarmed"};
+			await expect(panel.getByRole("status")).toHaveText("Active");
+			await panel.locator("summary").click();
+			await expect(panel.getByText("3 of 12 rounds")).toBeVisible();
+			await expect(panel.getByText(/Automatic continuation disarmed/)).toBeVisible();
+			await page.screenshot({path:join(evidence,"goal-dsh.png")});
+			fixtureGoal = undefined;
+			await expect(panel).toHaveCount(0);
+			await page.screenshot({path:join(evidence,"goal-cleared.png")});
+		}
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({scope:"Goal status", baseline:goalBaseline, ok:true, osSandbox:sandbox.enabled, evidence, errors}));
+		return;
+	}
 	if (monitorFocus) {
 		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/session/smoke-session"; });
 		await expect(page.getByText("Remote smoke reply", {exact:false}).first()).toBeVisible();

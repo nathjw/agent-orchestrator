@@ -45,6 +45,8 @@ distinct from the full upstream desktop.
   for Codex, Claude Code, OpenCode and dsh; replaces the queue MCP workarounds.
 - [General agent presets](GENERAL-AGENTS.md): named global defaults, project
   overrides and CLI discovery/spawning.
+- [Chat goals](GOALS.md): provider-reported objectives, status and usage, with
+  exact Codex, Claude Code, dsh and OpenCode transport coverage.
 - [Claude Chat session cost](SESSION-COST.md): existing status-line pricing,
   host-owned estimates, subscription separation and coverage warnings.
 - [Consistent context and timeline](CONTEXT-TIMELINE.md): native requests, raw/parsed

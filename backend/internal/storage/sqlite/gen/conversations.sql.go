@@ -3290,6 +3290,64 @@ func (q *Queries) SelectConversationEditDelivery(ctx context.Context, arg Select
 	return i, err
 }
 
+const selectConversationGoalActivity = `-- name: SelectConversationGoalActivity :one
+WITH RECURSIVE active_path(branch_id, max_sequence, provider_scope_id) AS (
+    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER), active_branch.provider_scope_id
+    FROM conversations
+    JOIN conversation_branches AS active_branch ON active_branch.id = conversations.active_branch_id
+    WHERE conversations.id = ?1
+    UNION ALL
+    SELECT branch.parent_branch_id,
+           CASE
+               WHEN path.max_sequence IS NULL THEN branch.fork_after_sequence
+               WHEN branch.fork_after_sequence < path.max_sequence THEN branch.fork_after_sequence
+               ELSE path.max_sequence
+           END, path.provider_scope_id
+    FROM active_path AS path
+    JOIN conversation_branches AS branch ON branch.id = path.branch_id
+    WHERE branch.parent_branch_id IS NOT NULL
+)
+SELECT conversation_activities.id, conversation_activities.conversation_id, conversation_activities.turn_id, conversation_activities.sequence, conversation_activities.revision, conversation_activities.kind, conversation_activities.status, conversation_activities.summary, conversation_activities.detail_json, conversation_activities.request_id, conversation_activities.provider_item_id, conversation_activities.created_at, conversation_activities.updated_at, conversation_activities.command_output, conversation_activities.command_output_truncated, conversation_activities.streamed_text, conversation_activities.streamed_text_truncated, conversation_activities.branch_id FROM conversation_activities
+JOIN active_path AS path ON path.branch_id = conversation_activities.branch_id
+JOIN conversation_branches AS owner_branch ON owner_branch.id = conversation_activities.branch_id
+  AND owner_branch.provider_scope_id = path.provider_scope_id
+WHERE conversation_activities.conversation_id = ?1
+  AND (path.max_sequence IS NULL OR conversation_activities.sequence <= path.max_sequence)
+  AND conversation_activities.kind = 'system'
+  AND json_extract(CASE WHEN json_valid(detail_json) THEN detail_json ELSE '{}' END, '$.event')
+      IN ('goal.updated', 'context.reset', 'provider_switch')
+ORDER BY conversation_activities.sequence DESC
+LIMIT 1
+`
+
+// Current goal is independent of the loaded transcript page. Branch ancestry
+// and reset markers keep another provider/context from leaking its goal.
+func (q *Queries) SelectConversationGoalActivity(ctx context.Context, conversationID string) (ConversationActivity, error) {
+	row := q.db.QueryRowContext(ctx, selectConversationGoalActivity, conversationID)
+	var i ConversationActivity
+	err := row.Scan(
+		&i.ID,
+		&i.ConversationID,
+		&i.TurnID,
+		&i.Sequence,
+		&i.Revision,
+		&i.Kind,
+		&i.Status,
+		&i.Summary,
+		&i.DetailJson,
+		&i.RequestID,
+		&i.ProviderItemID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CommandOutput,
+		&i.CommandOutputTruncated,
+		&i.StreamedText,
+		&i.StreamedTextTruncated,
+		&i.BranchID,
+	)
+	return i, err
+}
+
 const selectConversationHumanPromptTurnIDs = `-- name: SelectConversationHumanPromptTurnIDs :many
 SELECT DISTINCT CAST(turn_id AS TEXT) AS turn_id
 FROM conversation_messages

@@ -3970,6 +3970,7 @@ func (s *Store) ApplyProviderTitle(
 
 // ConversationSnapshot is the durable read model for one conversation.
 type ConversationSnapshot struct {
+	Goal                             *domain.ConversationGoal
 	Conversation                     domain.ConversationRecord
 	ActiveBranch                     domain.ConversationBranch
 	EditFloorSequence                int64
@@ -4292,6 +4293,11 @@ func (s *Store) loadConversationSnapshotRange(
 		return ConversationSnapshot{}, fmt.Errorf("select conversation %s: %w", conversationID, err)
 	}
 
+	goal, err := s.conversationGoal(ctx, conversationID)
+	if err != nil {
+		return ConversationSnapshot{}, err
+	}
+
 	// Targeted lazy reconciliation of legacy demands, using durable provider
 	// evidence. Ordinary snapshots remain read-only and avoid the writer lock.
 	if account := conversationToDomain(conv).Account; reconcile && account != nil && account.ReauthRequiredAt != nil {
@@ -4331,6 +4337,7 @@ func (s *Store) loadConversationSnapshotRange(
 	if beforeSequence <= floor {
 		snapshot := ConversationSnapshot{
 			Conversation:                     conversationToDomain(conv),
+			Goal:                             goal,
 			ActiveBranch:                     presentation.activeBranch,
 			EditFloorSequence:                presentation.editFloorSequence,
 			NativeForkAvailableAfterSequence: presentation.nativeForkAvailableAfterSequence,
@@ -4369,6 +4376,7 @@ func (s *Store) loadConversationSnapshotRange(
 
 	snapshot := ConversationSnapshot{
 		Conversation:                     conversationToDomain(conv),
+		Goal:                             goal,
 		ActiveBranch:                     presentation.activeBranch,
 		EditFloorSequence:                presentation.editFloorSequence,
 		NativeForkAvailableAfterSequence: presentation.nativeForkAvailableAfterSequence,
@@ -4496,6 +4504,11 @@ func (s *Store) LoadConversationSnapshot(
 		return ConversationSnapshot{}, fmt.Errorf("select conversation %s: %w", conversationID, err)
 	}
 
+	goal, err := s.conversationGoal(ctx, conversationID)
+	if err != nil {
+		return ConversationSnapshot{}, err
+	}
+
 	// Targeted lazy reconciliation of legacy demands, using durable provider
 	// evidence. Ordinary snapshots remain read-only and avoid the writer lock.
 	if account := conversationToDomain(conv).Account; account != nil && account.ReauthRequiredAt != nil {
@@ -4540,6 +4553,7 @@ func (s *Store) LoadConversationSnapshot(
 	presentation := s.conversationHistoryPresentation(ctx, conversationID)
 	snapshot := ConversationSnapshot{
 		Conversation:                     conversationToDomain(conv),
+		Goal:                             goal,
 		ActiveBranch:                     presentation.activeBranch,
 		EditFloorSequence:                presentation.editFloorSequence,
 		NativeForkAvailableAfterSequence: presentation.nativeForkAvailableAfterSequence,

@@ -1,3 +1,4 @@
+import { GoalPanel } from "../../../thin-client/renderer/GoalPanel";
 import { RunningCommandsPanel } from "../../../thin-client/renderer/RunningCommandsPanel";
 import { ThinkingDisplayToggle } from "../../../thin-client/renderer/thinking-display";
 import { ThinkingGroup } from "../../../thin-client/renderer/ThinkingGroup";
@@ -2390,6 +2391,7 @@ function ChatWorkspaceContent({
 								data-chat-composer-column=""
 								className="mx-auto flex w-full max-w-3xl flex-col gap-2 transition-[max-width] duration-500 ease-out data-[empty]:max-w-2xl"
 							>
+								{import.meta.env.VITE_AO_THIN_CLIENT === "1" && <GoalPanel goal={snapshot.goal} />}
 								{import.meta.env.VITE_AO_THIN_CLIENT === "1" && <RunningCommandsPanel snapshot={snapshot} paused={controllerTransitioning || agentResuming || savedCopy || arrivingInChat || controllerStopped} />}
 								{discarded > 0 ? <RolledBackNotice count={discarded} /> : null}
 								{limitedTurn?.usageLimit && retryControl ? (
