@@ -1912,15 +1912,17 @@ func (s *Store) SettleUnboundRunningTurn(ctx context.Context, conversationID str
 //
 // Startup deliberately uses SettleOrphanedTurns and FailPending* directly: no
 // controller owns the abandoned generation then, and that repair must remain
-// unconditional.
+// unconditional. Explicit termination interrupts only unfinished turns; real
+// failures and completed history remain unchanged.
 func (s *Store) CleanupOwnedControllerWork(
 	ctx context.Context,
 	session domain.SessionID,
 	conversationID, generation string,
+	interrupted bool,
 	now time.Time,
 ) (owned bool, err error) {
 	if q, ok := ctx.Value(conversationProjectionTxKey{}).(*gen.Queries); ok && q != nil {
-		return cleanupOwnedControllerWork(ctx, q, session, conversationID, generation, now)
+		return cleanupOwnedControllerWork(ctx, q, session, conversationID, generation, interrupted, now)
 	}
 
 	s.writeMu.Lock()
@@ -1929,7 +1931,7 @@ func (s *Store) CleanupOwnedControllerWork(
 	err = s.inTx(ctx, "clean up owned Chat controller work", func(q *gen.Queries) error {
 		var cleanupErr error
 		owned, cleanupErr = cleanupOwnedControllerWork(
-			ctx, q, session, conversationID, generation, now)
+			ctx, q, session, conversationID, generation, interrupted, now)
 		return cleanupErr
 	})
 	return owned, err
@@ -1940,6 +1942,7 @@ func cleanupOwnedControllerWork(
 	q *gen.Queries,
 	session domain.SessionID,
 	conversationID, generation string,
+	interrupted bool,
 	now time.Time,
 ) (bool, error) {
 	owner, err := q.GetSession(ctx, session)
@@ -1949,9 +1952,14 @@ func cleanupOwnedControllerWork(
 	if owner.ControllerGeneration != generation {
 		return false, nil
 	}
+	if err := q.SettleOrphanedConversationMessages(ctx, gen.SettleOrphanedConversationMessagesParams{
+		UpdatedAt: now, HandledBySessionID: session,
+	}); err != nil {
+		return false, fmt.Errorf("settle partial messages for %s: %w", session, err)
+	}
 	if err := q.FailOrphanedConversationActivities(ctx,
 		gen.FailOrphanedConversationActivitiesParams{
-			UpdatedAt: now, HandledBySessionID: session,
+			UpdatedAt: now, HandledBySessionID: session, Interrupted: interrupted,
 		}); err != nil {
 		return false, fmt.Errorf("settle orphaned activities for %s: %w", session, err)
 	}
@@ -1959,6 +1967,7 @@ func cleanupOwnedControllerWork(
 		gen.SettleOrphanedConversationTurnsParams{
 			CompletedAt:        sql.NullTime{Time: now, Valid: true},
 			HandledBySessionID: session,
+			Interrupted:        interrupted,
 		}); err != nil {
 		return false, fmt.Errorf("settle orphaned turns for %s: %w", session, err)
 	}
@@ -1979,28 +1988,29 @@ func cleanupOwnedControllerWork(
 func (s *Store) CleanupOwnedReviewControllerWork(
 	ctx context.Context,
 	reviewID, conversationID, generation string,
+	interrupted bool,
 	now time.Time,
 ) (bool, error) {
-	return s.cleanupReviewControllerWork(ctx, reviewID, conversationID, generation, now, false)
+	return s.cleanupReviewControllerWork(ctx, reviewID, conversationID, generation, now, false, interrupted)
 }
 
 // AbandonOwnedReviewControllerWork also fails the unsubmitted review batches
 // whose turns cannot survive a cold restore. Explicit cancellation uses cleanup
 // without this failure transition, so its caller retains the cancellation reason.
 func (s *Store) AbandonOwnedReviewControllerWork(ctx context.Context, reviewID, conversationID, generation string, now time.Time) (bool, error) {
-	return s.cleanupReviewControllerWork(ctx, reviewID, conversationID, generation, now, true)
+	return s.cleanupReviewControllerWork(ctx, reviewID, conversationID, generation, now, true, false)
 }
 
-func (s *Store) cleanupReviewControllerWork(ctx context.Context, reviewID, conversationID, generation string, now time.Time, abandonBatches bool) (owned bool, err error) {
+func (s *Store) cleanupReviewControllerWork(ctx context.Context, reviewID, conversationID, generation string, now time.Time, abandonBatches, interrupted bool) (owned bool, err error) {
 	if q, ok := ctx.Value(conversationProjectionTxKey{}).(*gen.Queries); ok && q != nil {
-		return cleanupOwnedReviewControllerWork(ctx, q, reviewID, conversationID, generation, now, abandonBatches)
+		return cleanupOwnedReviewControllerWork(ctx, q, reviewID, conversationID, generation, now, abandonBatches, interrupted)
 	}
 
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	err = s.inTx(ctx, "clean up owned reviewer Chat work", func(q *gen.Queries) error {
 		var cleanupErr error
-		owned, cleanupErr = cleanupOwnedReviewControllerWork(ctx, q, reviewID, conversationID, generation, now, abandonBatches)
+		owned, cleanupErr = cleanupOwnedReviewControllerWork(ctx, q, reviewID, conversationID, generation, now, abandonBatches, interrupted)
 		return cleanupErr
 	})
 	return owned, err
@@ -2011,7 +2021,7 @@ func cleanupOwnedReviewControllerWork(
 	q *gen.Queries,
 	reviewID, conversationID, generation string,
 	now time.Time,
-	abandonBatches bool,
+	abandonBatches, interrupted bool,
 ) (bool, error) {
 	owner, err := q.GetReviewByID(ctx, reviewID)
 	if err != nil {
@@ -2025,13 +2035,18 @@ func cleanupOwnedReviewControllerWork(
 		return false, nil
 	}
 	review := sql.NullString{String: reviewID, Valid: true}
-	if err := q.FailOrphanedReviewActivities(ctx, gen.FailOrphanedReviewActivitiesParams{
+	if err := q.SettleOrphanedReviewMessages(ctx, gen.SettleOrphanedReviewMessagesParams{
 		UpdatedAt: now, ConversationID: conversationID, ReviewID: review,
+	}); err != nil {
+		return false, fmt.Errorf("settle reviewer partial messages for %s: %w", reviewID, err)
+	}
+	if err := q.FailOrphanedReviewActivities(ctx, gen.FailOrphanedReviewActivitiesParams{
+		UpdatedAt: now, ConversationID: conversationID, ReviewID: review, Interrupted: interrupted,
 	}); err != nil {
 		return false, fmt.Errorf("settle reviewer activities for %s: %w", reviewID, err)
 	}
 	turns, err := q.SettleOrphanedReviewTurns(ctx, gen.SettleOrphanedReviewTurnsParams{
-		CompletedAt: sql.NullTime{Time: now, Valid: true}, ConversationID: conversationID, ReviewID: review,
+		CompletedAt: sql.NullTime{Time: now, Valid: true}, ConversationID: conversationID, ReviewID: review, Interrupted: interrupted,
 	})
 	if err != nil {
 		return false, fmt.Errorf("settle reviewer turns for %s: %w", reviewID, err)
@@ -5574,7 +5589,7 @@ func (s *Store) SettleReviewChatWork(ctx context.Context, reviewID string, now t
 			return err
 		}
 		if err == nil {
-			if _, err := cleanupOwnedReviewControllerWork(ctx, q, reviewID, conversation.ID, review.ControllerGeneration, now, false); err != nil {
+			if _, err := cleanupOwnedReviewControllerWork(ctx, q, reviewID, conversation.ID, review.ControllerGeneration, now, false, false); err != nil {
 				return err
 			}
 		}

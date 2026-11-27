@@ -86,8 +86,8 @@ type Store interface {
 	SettleTurnByID(ctx context.Context, turnID string, state domain.TurnState, errMessage string, now time.Time) error
 	SettleOrphanedTurns(ctx context.Context, session domain.SessionID, now time.Time) error
 	SettleUnboundRunningTurn(ctx context.Context, conversationID string, session domain.SessionID, turnID string, now time.Time) error
-	CleanupOwnedControllerWork(ctx context.Context, session domain.SessionID, conversationID, generation string, now time.Time) (bool, error)
-	CleanupOwnedReviewControllerWork(ctx context.Context, reviewID, conversationID, generation string, now time.Time) (bool, error)
+	CleanupOwnedControllerWork(ctx context.Context, session domain.SessionID, conversationID, generation string, interrupted bool, now time.Time) (bool, error)
+	CleanupOwnedReviewControllerWork(ctx context.Context, reviewID, conversationID, generation string, interrupted bool, now time.Time) (bool, error)
 	AbandonOwnedReviewControllerWork(ctx context.Context, reviewID, conversationID, generation string, now time.Time) (bool, error)
 	ListVisibleRunningTurnProviderIDs(ctx context.Context, conversationID string) ([]string, error)
 
@@ -314,6 +314,8 @@ type Controller struct {
 	preserveProviderOnStop bool
 	transportInterrupted   bool
 	explicitClose          bool
+	// Terminate ends work deliberately; Close may only detach a persistent host.
+	terminating bool
 
 	// account, threadState and mcpServers are merged here before being written,
 	// because the provider reports each of them in pieces: account/updated carries
@@ -3092,6 +3094,7 @@ func (c *Controller) Close(ctx context.Context) error {
 func (c *Controller) Terminate(ctx context.Context) error {
 	c.mu.Lock()
 	c.explicitClose = true
+	c.terminating = true
 	retiring := c.handoff == controllerHandoffRetire
 	if c.forkCancel != nil {
 		c.forkCancel()
@@ -3293,11 +3296,14 @@ func (c *Controller) projectUnit(
 }
 
 func (c *Controller) cleanupOwnedControllerWork(ctx context.Context, now time.Time) error {
+	c.mu.Lock()
+	interrupted := c.terminating
+	c.mu.Unlock()
 	if c.reviewID != "" {
-		_, err := c.store.CleanupOwnedReviewControllerWork(ctx, c.reviewID, c.conversation.ID, c.generation, now)
+		_, err := c.store.CleanupOwnedReviewControllerWork(ctx, c.reviewID, c.conversation.ID, c.generation, interrupted, now)
 		return err
 	}
-	_, err := c.store.CleanupOwnedControllerWork(ctx, c.sessionID, c.conversation.ID, c.generation, now)
+	_, err := c.store.CleanupOwnedControllerWork(ctx, c.sessionID, c.conversation.ID, c.generation, interrupted, now)
 	return err
 }
 

@@ -105,7 +105,7 @@ func TestReviewerRetirementReleasesHarnessOwnership(t *testing.T) {
 				t.Fatalf("retirement error = %v, want %v", err, tc.stopErr)
 			}
 			// Obsolete cleanup must not take ownership from a retained controller.
-			if owned, err := st.CleanupOwnedReviewControllerWork(ctx, review.ID, conversation.ID, "obsolete-generation", now); err != nil || owned {
+			if owned, err := st.CleanupOwnedReviewControllerWork(ctx, review.ID, conversation.ID, "obsolete-generation", false, now); err != nil || owned {
 				t.Fatalf("obsolete generation owned cleanup: %v, %v", owned, err)
 			}
 			keep := tc.running || tc.busy || tc.resume || tc.stopErr != nil

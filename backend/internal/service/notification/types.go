@@ -26,6 +26,9 @@ type Target struct {
 type Notification struct {
 	domain.NotificationRecord
 	Target Target
+	// ReviewAutoInject is the exact result's saved feedback eligibility, not the
+	// session's current policy. Nil means its source could not be verified.
+	ReviewAutoInject *bool
 }
 
 // ListStatus selects which stored notifications are returned.

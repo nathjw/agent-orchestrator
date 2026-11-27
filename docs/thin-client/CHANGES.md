@@ -4,6 +4,79 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Claude timeline setup repetition (2026-11-28)
+
+- `352191cc54` makes the native Claude reader emit the system prompt and tool
+  definitions on their first occurrence and subsequent changes, preserving every
+  model request and conversation event. Unchanged setup no longer exhausts the
+  bounded timeline before later responses can be read.
+- Preserve per-native-conversation, per-query-source comparison on upstream merges:
+  main SDK/REPL requests share a catalog; auxiliary requests retain their own.
+  Reordered tools stay quiet; changed or reintroduced definitions remain visible
+  with native raw JSON. Context still resolves the complete latest request.
+- Regression fixtures cover 80 requests, 32 tools, two user turns, the final
+  response, changed/restored schemas and auxiliary requests. Affected private
+  reader/service race suites, build, vet and new-code lint pass; full-suite
+  results and exact environment/platform gaps are recorded in the PR.
+- Requires an updated owning daemon; no renderer, API, listener, desktop execution
+  or authentication boundary changes. Existing native transcripts are read-only.
+
+## Visible compaction and consequential chat outcomes (2026-11-28)
+
+- `379aa85077` keeps compaction markers and available token savings outside
+  **Worked for** in the thin client. The same audit keeps permission decisions,
+  session/PR actions, nonzero/stopped/unknown tool outcomes and unsuccessful or
+  missing subagent outcomes visible. Consequential activities split ordinary
+  activity groups too, preventing a second disclosure from hiding them.
+- The legacy spawned-session list stays outside the turn fold and initially
+  opens in thin orchestrator Chat, exposing current status without two clicks.
+  Successful routine tools, finished thinking and successful subagent teams
+  retain their folds. Existing warning, context/agent change, question, report
+  attention, plan and artifact summaries retain their presentation.
+- Preserve `isThinNoticeItem`, the team-outcome guard and both spawned-list
+  guards when merging upstream. Full desktop defaults are retained. No daemon,
+  API, credential, network, execution or permission-policy change is introduced.
+- Initial validation: 55 focused notice/worker-update tests, existing compaction,
+  thinking and subagent checks, both TypeScript checks, Linux packaging and the
+  649-entry capability audit pass. A sandboxed native Electron fixture captures
+  matching base/fixed turns, checks closed-work visibility, expansion without
+  duplicate markers, PR metadata/link access and reload persistence. Exact broad
+  suite results and platform gaps are recorded in the PR and session report;
+  hosted Actions remain owner-disabled and macOS/Windows are not run locally.
+
+## Work queue pause diagnostics (2026-11-28)
+
+- `d45936707e` separates real spawn ownership from coordination receipt
+  processing. Routine observation no longer moves a paused item back through
+  Stopping or flashes `Waiting for task startup to settle` as Needs attention.
+  Genuine in-flight startup retains its lane as Stopping without an error or
+  repeated writes. A final intent check fences Stop/cancel before spawning.
+- Explicit Chat termination settles unfinished owned turns as interrupted,
+  cancels running activities and settles partial streaming output. Unexpected
+  controller loss still fails; completed and failed history remain unchanged.
+  Session/reviewer generation fences and retained-lead resume are preserved.
+- Regression coverage includes pause/cancel before and during startup, stable
+  repeated reconciliation, legacy wait cleanup, same-lead resume with one prompt,
+  stopped-event/stream-close paths, real crashes and preserved failures. Private
+  daemon build, affected-package vet, private-profile regressions, reproducible
+  sqlc generation and zero-new-findings pinned lint pass. Exact full-suite results
+  and shared-host/disabled-Actions gaps are recorded in the PR and worker report.
+- Preserve the separate spawn lease, last intent check and intentional-stop
+  cleanup flag when merging upstream. No frontend, listener, authentication,
+  migration or desktop execution capability changes. Roll out the updated daemon
+  to apply the fix; historical failures are not rewritten.
+- Rebased onto private main `8d8fdfa3b1`, retaining its visible Chat outcome
+  entry and the pause diagnostics entry. Only the ledger required resolution;
+  the backend tree at that point matched validated head `7a9dbc86c4`.
+- Review follow-up `5d5e346a65` retains delivery ownership for existing leads
+  too, before the final Stop/cancel admission check and until send returns.
+  A retained or deferred initial prompt cannot race controller shutdown and
+  overwrite interruption with failed-send cleanup. Receipt-only observation
+  stays outside the lease. Four blocked-delivery regressions reproduce the
+  failed overwrite before the fix and preserve the request, partial output and
+  eventual pause/cancel afterward; complete standard/private queue and
+  coordination races plus Chat/ownership regressions pass.
+
 ## Task summary account details (2026-11-27)
 
 - `de4c3abc47` hides the account picker and subscription limit meters from the
@@ -140,6 +213,85 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   remain owner-disabled. No listener, auth, sandbox, preload, local execution,
   Cloud, telemetry or updater authority is added. Rollout requires the compatible
   daemon and rebuilt desktop; do not downgrade while a parallel panel is active.
+
+## Routine automatic review findings (2026-11-27)
+
+- `fe75225caf` keeps **Review found changes** in the thin inbox and unread count
+  without the human-attention cue or an icon pulse when automatic feedback is enabled
+  and the owning host reports a ready worker able to continue. Manual feedback,
+  blocked/stopped/exited workers, unknown policies and failed session reads retain
+  attention. Input requests, merge decisions, startup failures and inbox errors
+  keep their existing urgency.
+- Preserve host identity on the shared inbox's sidebar callback, the thin-only
+  unknown-policy mapping in `useWorkspaceQuery.ts`, and the session-state guard
+  in `NotificationNavigation.tsx` on upstream merges. Matching session IDs on
+  another host must never quiet a notification. This reads existing authenticated
+  session facts. These sidebar seams add no IPC or execution capability.
+- Review follow-up `368d374073` also requires positive `reviewAutoInject`
+  eligibility on each notification. The daemon reads the exact source result,
+  checks session/PR ownership and retains original run/provider-feedback flags.
+  Enabling feedback later or starting another automatic review cannot quiet an
+  older manual result. Missing/foreign results, missing provider identity and
+  read failures stay unknown and urgent.
+- Preserve the additive notification DTO and regenerated OpenAPI/TypeScript,
+  sqlc query and service enrichment together on upstream merges. This uses
+  existing tables without a migration or new listener/authentication surface.
+  Older daemons omit eligibility and retain attention; routine findings require
+  the matching daemon. Live blocked/stopped-worker guards still apply.
+- Stream follow-up `8e204dbc95` refreshes the owning thin host's notification
+  queries alongside its existing CDC/policy/SCM refresh. Delayed provider rows
+  can change saved eligibility after the notification first arrives, even while
+  the notification SSE stream is healthy and REST polling is stopped. Preserve
+  the host prefix (including complete unread history and inbox queries),
+  reconnect recovery and the existing queued catch-up for in-flight reads.
+  Conversation-only traffic and other hosts do not refresh this cache.
+- All 120 focused notification/transport checks pass, including mounted healthy
+  streams, original eligibility true, feedback OFF, delayed observation false,
+  feedback ON without reload or a replacement notification event, unchanged
+  automatic controls and same-ID isolation on another host. The exact reviewed
+  head `94877e0ffd` reproduces the stale cache in those tests and sandboxed native
+  Electron. Final complete-suite/native results are retained in the session report.
+- Fifty focused notification tests and the isolated native OFF/result/ON,
+  mixed manual/automatic and unknown-result flows pass. The exact reviewed head
+  `b22dc45997` reproduces the old unread result losing attention after enabling
+  feedback. The real-store regression also covers preserved comment flags,
+  later results and foreign PR/session ownership. Captures and final suite
+  results are registered in the implementation session.
+- The complete affected notification, SQLite-store and HTTP/API packages pass
+  with race detection and CI's SQLite settings. SQL/OpenAPI/TypeScript
+  regeneration is reproducible; the public-boundary check passes. The first
+  HTTP run's unrelated artifact-permissions failure under a `0077` file mask
+  passes in the complete race suite under CI's normal `0022` mask.
+- The `ao_local` daemon builds and affected-package vet checks pass. Complete
+  frontend validation on rebased source `d6257d21ed` runs all 856 files:
+  15,410 cases pass, two fail and seven are skipped. All 49 thin-client files
+  and 461 thin-client cases pass within that full selection; both typechecks
+  pass too. No full-run timeout, OOM or quota failure occurs.
+- Both failing cases reproduce on clean main `984c068fab`: the optimistic-chat
+  fixture lacks a query provider, and localization finds the same 29 entries.
+  The complete two-file baseline has 98 passes and those two failures. Its
+  earlier cold-import hook timeout and 32 pending cases are retained separately;
+  the focused retry changes only the import-hook budget, keeping every product
+  assertion. The registered report preserves exact commands and results.
+- Initial head `b22dc45997`: all 431 thin tests, both frontend typechecks,
+  Linux packaging/capability audit,
+  public-boundary check and three native Electron API-boundary tests pass.
+  Sandboxed native captures cover automatic/manual/blocked/stopped findings,
+  mixed input requests, both sidebar sizes, inbox acknowledgement and fullscreen.
+  The broad localization failure reproduces with an identical 29-entry diagnostic
+  on clean baseline `9a16f6880093`; detailed results and captures are registered in
+  the implementation session. Hosted Actions remain owner-disabled; native
+  Windows/macOS and live-host execution are unverified. The guarded-navigation
+  integration requires unavailable `xvfb-run`.
+- Initial integration retained private main `fcb8c3213f` and its parallel review panels.
+  Adjacent change-ledger additions are kept together; the native notification
+  scenario and independent multi-review scenario both survive the merge.
+
+- Rebase onto private main `984c068fab` retains its amber notification glow,
+  count styling, account-summary trimming and bounded HTML previews. Ledger
+  conflicts preserve every independent entry; the eligibility guard and both
+  notification fixture modes remain intact.
+
 
 ## Repeatable local daemon updates (2026-11-27)
 

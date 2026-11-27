@@ -3,6 +3,7 @@ package claudecode
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -44,6 +45,11 @@ type timelineBlock struct {
 	IsError   bool            `json:"is_error"`
 }
 type nativeChild struct{ agentID, parentID string }
+
+type timelineRequestContext struct {
+	system [sha256.Size]byte
+	tools  map[[sha256.Size]byte]struct{}
+}
 
 // ReadNativeTimeline uses explicit native tool/result relationships. It never
 // guesses a child's ownership from another AO session or scans unrelated files.
@@ -130,6 +136,7 @@ func readClaudeTimeline(ctx context.Context, path, nativeID, prefix string) (dom
 	tools := map[string]int{}
 	models := map[string]string{}
 	shapes := map[string]json.RawMessage{}
+	requestContexts := map[string]timelineRequestContext{}
 	shapeBytes := 0
 	line := 0
 	parent := func() string {
@@ -196,16 +203,31 @@ func readClaudeTimeline(ctx context.Context, path, nativeID, prefix string) (dom
 				Tools  []json.RawMessage `json:"tools"`
 			}
 			if json.Unmarshal(shapes[r.ShapeHash], &shape) == nil {
-				if len(shape.System) > 0 {
+				// Keep unchanged setup from crowding out conversation history. Main
+				// and auxiliary requests have independent catalogs; removed entries
+				// are shown again if a later request reintroduces them.
+				scope := r.QuerySource
+				if scope == "sdk" || scope == "repl_main_thread" {
+					scope = ""
+				}
+				previous := requestContexts[scope]
+				current := timelineRequestContext{system: sha256.Sum256(shape.System), tools: map[[sha256.Size]byte]struct{}{}}
+				if len(shape.System) > 0 && current.system != previous.system {
 					add(domain.InspectionTimelineItem{ID: item.ID + ":system", ParentID: item.ID, Kind: "system_prompt", Role: "system", Title: "System prompt", Text: contextBlockText(shape.System), Raw: shape.System, RawSource: "native", StartedAt: at, EndedAt: &at, Status: "completed"})
 				}
 				for n, tool := range shape.Tools {
+					hash := sha256.Sum256(tool)
+					current.tools[hash] = struct{}{}
+					if _, unchanged := previous.tools[hash]; unchanged {
+						continue
+					}
 					var d struct {
 						Name string `json:"name"`
 					}
 					_ = json.Unmarshal(tool, &d)
 					add(domain.InspectionTimelineItem{ID: fmt.Sprintf("%s:definition:%d", item.ID, n), ParentID: item.ID, Kind: "tool_definition", Role: "system", Title: d.Name, Text: nativeinspection.JSON(tool), Raw: tool, RawSource: "native", StartedAt: at, EndedAt: &at, Status: "completed"})
 				}
+				requestContexts[scope] = current
 			}
 			continue
 		}
