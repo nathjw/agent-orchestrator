@@ -2569,8 +2569,8 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   and ordinary provider posts retain their normal rendering. A leading robot
   marker uses the card icon; its original text remains in details. See
   [CHAT-POSTS.md](CHAT-POSTS.md) for the implementation map and fixture switches.
-- The Linux x64 package and capability audit pass. Matching base `fc755fffe1`
-  and implementation `4fc3ff1fb2` sandboxed Electron fixtures pass all seven
+- The Linux x64 package and capability audit pass. Matching base `11e8348911`
+  and implementation `663e736a66` sandboxed Electron fixtures pass all nine
   post states, expanded technical details and no-prompt assertions, with zero
   JavaScript errors. Registered screenshots and the self-contained comparison
   live in the implementation session artifacts rather than Git. Full local
@@ -2579,3 +2579,19 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   settings/runners were changed and hosted checks are not claimed passed.
   Windows/macOS native execution and the private daemon bundle are not claimed
   locally verified for this presentation-only change.
+- Follow-up `c5db6d87ef` preserves subdued urgency for superseded reports and
+  readable labels for unfamiliar outcome/state keys. Integration `6acaa2aff2`
+  retains private main's flattened host/project navigation (`11e8348911`).
+  Queue notices `663e736a66` summarize saved-task start requests and recorded
+  attention reasons, linking the known lead through the same owning-host
+  snapshot. Exact executable paths, attempts and delivery commands stay in
+  technical details; a start request does not claim the task has started.
+- The final focused regression file passes all 39 cases. The complete frontend
+  CI shards reported 846 files, 15,221 passed checks, four failed and ten skipped
+  on the earlier integrated snapshot, with known baseline localization/startup
+  failures and two environment failures resolved by whole-file reruns (history
+  under isolated load, bundle layout under CI umask 022). The renderer smoke's windowed
+  turn-settling assertion also reproduces on the unchanged base. All 2,628 final
+  affected-suite checks in 122 files and both typechecks pass. Nine-state native
+  comparisons and exact gaps are recorded in the
+  implementation session's registered report.

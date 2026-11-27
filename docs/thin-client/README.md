@@ -57,7 +57,7 @@ distinct from the full upstream desktop.
   Claude estimates, task-agent file actions, confined linked-worktree diffs,
   compact artifact text, aligned chat columns and steer-versus-queue guidance.
 - [Readable Chat posts](CHAT-POSTS.md): named senders, contextual outcomes,
-  response excerpts, progress and reports with technical details on demand.
+  response excerpts, progress, reports and queue notices with details on demand.
 - [Dependency security refresh](DEPENDENCIES.md): upgraded desktop/daemon tooling,
   clean in-scope audits, compatibility pins and the prepared ASB bundle.
 
