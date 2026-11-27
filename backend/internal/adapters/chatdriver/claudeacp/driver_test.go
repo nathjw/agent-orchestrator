@@ -378,7 +378,6 @@ func TestClaudeSessionMetaAsksForSDKStateAndBackgroundTasks(t *testing.T) {
 		got := claudeNestedMap(claudeSessionMeta(cfg), "claudeCode")["emitRawSDKMessages"]
 		want := []map[string]string{
 			{"type": "system", "subtype": "session_state_changed"},
-			{"type": "system", "subtype": "init"},
 			{"type": "system", "subtype": "task_started"},
 			{"type": "system", "subtype": "task_progress"},
 			{"type": "system", "subtype": "task_updated"},

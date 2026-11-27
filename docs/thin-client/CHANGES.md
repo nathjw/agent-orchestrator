@@ -2270,7 +2270,7 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 - `304f067f81` recognizes Claude Code's completed **Monitor** start receipt in
   **Commands in progress**, keeps persistent shell watches visible between turns,
   and matches native task lifecycle/output updates by task ID. Reported expiry,
-  terminal task outcomes, provider initialization and agent switches clear watches.
+  terminal task outcomes, fresh provider processes and agent switches clear watches.
   WebSocket monitors remain outside shell presentation.
 - The private daemon requests selected raw SDK task messages and user-role
   deliveries with the `task-notification` origin. It projects bounded task facts as
@@ -2299,4 +2299,9 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   packages pass with CI umask `022`. The supplemental repository-wide race run
   was interrupted after the unsharded chat timeout; later unrelated suites remain
   unrun. Docker socket access is denied locally; container and non-Linux builds
-  require private CI. No live daemon deployment or real provider turn was run.
+  remain unverified. Hosted Actions are disabled by the owner because credits are
+  exhausted. No live daemon deployment or real provider turn was run.
+- Review follow-up emits the task reset at successful setup of a freshly spawned
+  Claude provider process, preserving live reattachments. Repeated SDK `init`
+  messages from model or permission changes leave active watch receipts/output
+  intact; regressions cover both fresh-process startup and reattachment.

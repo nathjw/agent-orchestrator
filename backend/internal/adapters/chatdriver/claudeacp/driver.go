@@ -529,7 +529,6 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 	claudeCode := map[string]any{
 		"emitRawSDKMessages": []map[string]string{
 			{"type": "system", "subtype": "session_state_changed"},
-			{"type": "system", "subtype": "init"},
 			{"type": "system", "subtype": "task_started"},
 			{"type": "system", "subtype": "task_progress"},
 			{"type": "system", "subtype": "task_updated"},

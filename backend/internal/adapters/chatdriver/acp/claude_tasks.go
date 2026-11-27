@@ -47,8 +47,6 @@ func claudeBackgroundTaskEvent(message claudeSDKMessage) (ports.ChatEvent, bool)
 	switch {
 	case message.Type == "system":
 		switch message.Subtype {
-		case "init":
-			eventName = "claude.background_tasks_reset"
 		case "task_started":
 			status, text = "running", message.Description
 		case "task_progress":
@@ -103,7 +101,7 @@ func claudeBackgroundTaskEvent(message claudeSDKMessage) (ports.ChatEvent, bool)
 	default:
 		return ports.ChatEvent{}, false
 	}
-	if taskID == "" && eventName != "claude.background_tasks_reset" {
+	if taskID == "" {
 		return ports.ChatEvent{}, false
 	}
 	text, truncated := commanddetail.TailChars(text, commanddetail.MaxOutputChars)

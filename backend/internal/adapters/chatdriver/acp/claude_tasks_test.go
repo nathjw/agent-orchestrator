@@ -106,14 +106,43 @@ func TestClaudeTaskParserRejectsOrdinaryOrMalformedMessages(t *testing.T) {
 	}
 }
 
-func TestClaudeTaskOutputIsBoundedAndInitResetsTasks(t *testing.T) {
+func TestClaudeTaskOutputIsBounded(t *testing.T) {
 	message := claudeSDKMessage{Type: "system", Subtype: "task_notification", UUID: "end", TaskID: "watch", Summary: strings.Repeat("x", commanddetail.MaxOutputChars+20)}
 	event, ok := claudeBackgroundTaskEvent(message)
 	if !ok || !strings.Contains(string(event.Detail), `"textTruncated":true`) || len(event.Detail) > commanddetail.MaxOutputChars+300 {
 		t.Fatalf("unbounded task event: %d bytes", len(event.Detail))
 	}
-	event, ok = claudeBackgroundTaskEvent(claudeSDKMessage{Type: "system", Subtype: "init", UUID: "init"})
-	if !ok || string(event.Detail) != `{"event":"claude.background_tasks_reset"}` {
-		t.Fatalf("reset = %s, handled = %v", event.Detail, ok)
+}
+
+func TestClaudeWatchEpochFollowsProcessStartupNotSDKInit(t *testing.T) {
+	for _, reconnected := range []bool{false, true} {
+		t.Run(map[bool]string{false: "new process", true: "live reattachment"}[reconnected], func(t *testing.T) {
+			conv := &conversation{harness: domain.HarnessClaudeCode, proc: &process{reconnected: reconnected},
+				events: make(chan ports.ChatEvent, 8)}
+			conv.start("session", ports.ChatCapabilities{}, nil, nil, nil, "", nil, nil, nil, nil)
+			if !reconnected {
+				reset := <-conv.events
+				if reset.Kind != ports.ChatEventActivityCompleted || string(reset.Detail) != `{"event":"claude.background_tasks_reset"}` {
+					t.Fatalf("fresh process reset = %+v", reset)
+				}
+			}
+			if event := <-conv.events; event.Kind != ports.ChatEventControllerState {
+				t.Fatalf("startup event = %+v", event)
+			}
+			if err := conv.handleClaudeSDKMessage([]byte(`{"sessionId":"session","message":{"type":"system","subtype":"task_started","uuid":"watch-start","task_id":"watch-1"}}`)); err != nil {
+				t.Fatal(err)
+			}
+			if event := <-conv.events; !strings.Contains(string(event.Detail), `"status":"running"`) {
+				t.Fatalf("watch start = %+v", event)
+			}
+			for _, uuid := range []string{"model-change", "permission-change"} {
+				if err := conv.handleClaudeSDKMessage([]byte(`{"sessionId":"session","message":{"type":"system","subtype":"init","uuid":"` + uuid + `"}}`)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(conv.events) != 0 {
+				t.Fatal("same-process init or reattachment reset live watches")
+			}
+		})
 	}
 }
