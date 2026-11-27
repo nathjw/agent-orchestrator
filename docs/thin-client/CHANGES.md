@@ -4,6 +4,21 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Task summary account details (2026-11-27)
+
+- `de4c3abc47` hides the account picker and subscription limit meters from the
+  thin client's task inspector Summary. Account details and plan usage remain
+  available in the host's Harnesses configuration; the full desktop keeps its
+  existing summary. Preserve the `VITE_AO_THIN_CLIENT` guard when merging upstream.
+- Validation: all 316 focused inspector/account tests, 433 thin-client tests,
+  both frontend typechecks, Linux thin packaging and the capability audit pass.
+  Native Electron captures verify the before/after Summary and retained host
+  Harnesses account details with disposable fixture credentials and usage windows.
+- Broader checks reproduce on base `8fb36b207d`: the frontend CI selection has
+  1,207 passing tests and the same two shell-startup/localization failures; full
+  desktop smoke times out at the old topbar Notifications selector on both heads.
+  All GitHub workflows are disabled, and macOS/Windows were not checked locally.
+
 ## Parallel review stages and reviewer tabs (2026-11-27)
 
 - `f188889fff` starts the primary's independent draft alongside the saved
