@@ -43,6 +43,26 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   are not marked passed. Hosted Actions remains
   intentionally disabled; native platform CI and bundle checks are unavailable.
 
+## Direct host project navigation (2026-11-27)
+
+- `ea33a1b50f` removes each host's collapsible Projects section. Project rows
+  are direct host children after Sessions; host, Sessions and individual project
+  expansion, route reveal and search behavior remain independent. Obsolete saved
+  Projects collapse keys do not hide projects.
+- The host **⋮** menu adds **New project**. Hosts with no projects show
+  **+ Add project** after Sessions; search-filtered projects do not trigger that
+  shortcut. Both actions retain the owning host's remote creation flow and
+  project defaults, and are disabled while disconnected. Keep the creation flow
+  outside the dropdown so menu dismissal cannot unmount its dialogs.
+- All 255 thin tests, frontend/E2E TypeScript checks, Linux thin packaging and
+  capability audit, and the three Electron API-origin boundary tests pass.
+  Matching sandboxed native captures exercise populated/empty hosts and menus;
+  creation on a nonselected or collapsed host, remote folder ownership and
+  reopening after cancellation pass with zero renderer errors. Screenshots are
+  registered session artifacts, not committed assets.
+- Preserve the additive thin sidebar/Shell seams and native fixture when merging
+  upstream. No daemon/API, preload, execution or network capability is added.
+
 ## Project orchestrator context controls (2026-11-27)
 
 - `4dedbc8ac0` adds **Remind orchestrator** and confirmed **Reset orchestrator…**

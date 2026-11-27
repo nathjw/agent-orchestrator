@@ -179,15 +179,17 @@ lab's dependencies independent and remove its scratch outputs after verification
 
 The thin sidebar uses upstream's titlebar/mascot, sidebar provider and controls,
 host connection indicators, project icons, row highlights, and session status
-indicators. Every saved host has a visible heading with its own Sessions and
-Projects sections. The host chevron collapses both sections together; section
-and project chevrons remain independent, and their choices survive collapsing
-the host. Clicking the host name selects it for the top New session action.
-Each host heading's **⋮** menu opens Project defaults, Work item defaults, Session defaults, Archive,
-and Harnesses for that host, including when another host's project
-or session is open. The menu remains available while its host is collapsed or
-offline. Each section’s creation button uses its own host,
-including that host’s project defaults. Search temporarily reveals matches in
+indicators. Every saved host has a visible heading with a Sessions section and
+its projects as direct children. The host chevron collapses all of these together;
+Sessions and individual project chevrons remain independent, and their choices
+survive collapsing the host. Clicking the host name selects it for the top New
+session action. Each host heading's **⋮** menu opens **New project**, Project
+defaults, Work item defaults, Session defaults, Archive, and Harnesses for that
+host, including when another host's project or session is open. The menu remains
+available while its host is collapsed or offline; project creation requires a
+connected host. Hosts without projects show **+ Add project** after Sessions.
+Both creation entry points use that host's project defaults; filtering existing
+projects does not show the empty-host shortcut. Search temporarily reveals matches in
 collapsed hosts/projects and restores their expansion choices when cleared.
 Opening a session reveals its owning host and project. Offline hosts retain
 connection/retry status and allowed cached rows; password-rejected hosts hide
