@@ -392,6 +392,15 @@ their IDs and stored names. Context usage shows actual abbreviated values such a
 **156k of 1M** beside the meter. Exact values and percentage remain in the tooltip;
 when the provider supplies no window size, the readout shows the used count.
 
+Click a Chat image to open a maximised viewer filling the app window. Close it
+with **X** or **Escape**. **Left/Right arrow keys** and the header's previous/next
+buttons move through the rendered conversation images in order; the counter
+shows your position, and navigation stops at each end. Closing returns focus to
+the clicked thumbnail. Each transcript has its own gallery. Images in earlier
+unloaded or unmounted history are outside the current set; reopen the viewer
+after bringing them into the transcript. Images arriving while it is open join
+the next opening. Linked images keep their link action.
+
 An orchestrator's **⋮ → Remind orchestrator** resends its current core instructions
 to the same conversation, including after `/compact`. **Reset orchestrator…**
 confirms replacement with a fresh session seeded from the project's configured
