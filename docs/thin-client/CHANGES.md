@@ -87,8 +87,8 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
 ## Routine automatic review findings (2026-11-27)
 
-- `fe75225caf` keeps **Review found changes** in the thin inbox and unread badge
-  without **Needs attention** or an icon pulse when automatic feedback is enabled
+- `fe75225caf` keeps **Review found changes** in the thin inbox and unread count
+  without the human-attention cue or an icon pulse when automatic feedback is enabled
   and the owning host reports a ready worker able to continue. Manual feedback,
   blocked/stopped/exited workers, unknown policies and failed session reads retain
   attention. Input requests, merge decisions, startup failures and inbox errors
@@ -97,8 +97,34 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   unknown-policy mapping in `useWorkspaceQuery.ts`, and the session-state guard
   in `NotificationNavigation.tsx` on upstream merges. Matching session IDs on
   another host must never quiet a notification. This reads existing authenticated
-  session facts; no daemon/API, storage, IPC or execution capability changes.
-- All 431 thin tests, both frontend typechecks, Linux packaging/capability audit,
+  session facts. These sidebar seams add no IPC or execution capability.
+- Review follow-up `368d374073` also requires positive `reviewAutoInject`
+  eligibility on each notification. The daemon reads the exact source result,
+  checks session/PR ownership and retains original run/provider-feedback flags.
+  Enabling feedback later or starting another automatic review cannot quiet an
+  older manual result. Missing/foreign results, missing provider identity and
+  read failures stay unknown and urgent.
+- Preserve the additive notification DTO and regenerated OpenAPI/TypeScript,
+  sqlc query and service enrichment together on upstream merges. This uses
+  existing tables without a migration or new listener/authentication surface.
+  Older daemons omit eligibility and retain attention; routine findings require
+  the matching daemon. Live blocked/stopped-worker guards still apply.
+- Fifty focused notification tests and the isolated native OFF/result/ON,
+  mixed manual/automatic and unknown-result flows pass. The exact reviewed head
+  `b22dc45997` reproduces the old unread result losing attention after enabling
+  feedback. The real-store regression also covers preserved comment flags,
+  later results and foreign PR/session ownership. Captures and final suite
+  results are registered in the implementation session.
+- The complete affected notification, SQLite-store and HTTP/API packages pass
+  with race detection and CI's SQLite settings. SQL/OpenAPI/TypeScript
+  regeneration is reproducible; the public-boundary check passes. The first
+  HTTP run's unrelated artifact-permissions failure under a `0077` file mask
+  passes in the complete race suite under CI's normal `0022` mask.
+- The `ao_local` daemon builds and affected-package vet checks pass. Complete
+  frontend validation is serialized on the shared host; the registered report
+  records the final run and any baseline failures or platform gaps.
+- Initial head `b22dc45997`: all 431 thin tests, both frontend typechecks,
+  Linux packaging/capability audit,
   public-boundary check and three native Electron API-boundary tests pass.
   Sandboxed native captures cover automatic/manual/blocked/stopped findings,
   mixed input requests, both sidebar sizes, inbox acknowledgement and fullscreen.
@@ -107,6 +133,15 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   the implementation session. Hosted Actions remain owner-disabled; native
   Windows/macOS and live-host execution are unverified. The guarded-navigation
   integration requires unavailable `xvfb-run`.
+- Initial integration retained private main `fcb8c3213f` and its parallel review panels.
+  Adjacent change-ledger additions are kept together; the native notification
+  scenario and independent multi-review scenario both survive the merge.
+
+- Rebase onto private main `984c068fab` retains its amber notification glow,
+  count styling, account-summary trimming and bounded HTML previews. Ledger
+  conflicts preserve every independent entry; the eligibility guard and both
+  notification fixture modes remain intact.
+
 
 ## Repeatable local daemon updates (2026-11-27)
 
