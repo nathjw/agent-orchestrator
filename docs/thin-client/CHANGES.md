@@ -3052,3 +3052,23 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   All 406 thin tests and both typechecks pass; the affected shell CI selection
   has 775 passes and only the existing localization failure. The history test
   now waits for browser rollback before issuing its next Back.
+
+## Large HTML artifact previews (2026-11-27)
+
+- Implementation `ebb9d944bf` removes the shared artifact reader's 256 KiB
+  preview cutoff for remote `.html`/`.htm` artifacts in the thin build. Reads
+  consume the complete response, including chunked responses and multibyte
+  UTF-8 boundaries. Other text previews and the existing edit limit stay bounded.
+- HTML retains its source view and binary detection. No daemon/API, IPC,
+  authenticated proxy, render-origin, sandbox or network policy changes.
+  Preserve the thin-only extension/build guard in
+  `frontend/src/renderer/hooks/useSessionWorkspaceFiles.ts` on upstream merges.
+- All 382 thin tests, 78 focused artifact/workspace tests, frontend and E2E
+  typechecks pass. Linux packaging and the capability audit pass (649 entries;
+  unchanged 88,133-byte main). Native sandboxed Electron reproduces the error
+  on base and loads the same 380,104-byte document through its final line after
+  the fix, with zero JavaScript errors. Matched screenshots are registered in
+  the implementation session; the smoke fixture has an explicit large-HTML mode.
+- Shared frontend-suite results and exact remaining gaps are recorded in the
+  PR. Native Windows/macOS were not run; all hosted workflows remain manually
+  disabled. No installed desktop, live host or daemon was changed for validation.
