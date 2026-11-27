@@ -585,6 +585,8 @@ export interface SystemEventDetail {
 	senderProjectId?: string;
 	senderDisplayName?: string;
 	clientMessageId?: string;
+	/** steer: the selected queued source represented by this activity's text. */
+	sourceTurnId?: string;
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
 	/** steer: the queued turns whose messages this steer carried into the running turn. */

@@ -13,7 +13,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ChevronDown, Circle, CornerDownLeft, GripVertical, Pencil, Trash2 } from "@/components/app-icons";
+import { ChevronDown, Circle, CornerDownLeft, GripVertical, Pencil, Trash2, X } from "@/components/app-icons";
 import { apiErrorMessage } from "../../lib/api-client";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -179,7 +179,7 @@ function QueuedMessageRowContent({
 									: "pointer-events-none opacity-0 group-hover/queued-row:pointer-events-auto group-hover/queued-row:opacity-100",
 						)}
 						aria-label="Steer this queued message into the running turn"
-						title="Steer into running turn"
+						title="Steer this and all earlier queued messages into the running turn"
 					>
 						Steer
 					</Button>
@@ -195,7 +195,7 @@ function QueuedMessageRowContent({
 							void onRunAction(turnId, () => onPromoteQueuedTurn(turnId));
 						}}
 						aria-label="Steer this queued message into the running turn"
-						title="Steer into running turn"
+						title="Steer this and all earlier queued messages into the running turn"
 					>
 						{/* The key hint hides in place on other rows, so every Steer button is the same width. */}
 						<span
@@ -235,9 +235,9 @@ function QueuedMessageRowContent({
 							void onRunAction(turnId, () => onCancelQueuedTurn(turnId));
 						}}
 						aria-label="Delete queued message"
-						title="Delete"
+						title="Remove queued message"
 					>
-						<Trash2 aria-hidden="true" className="size-3.5 shrink-0" />
+						{import.meta.env.VITE_AO_THIN_CLIENT === "1" ? <X aria-hidden="true" className="size-3.5 shrink-0" /> : <Trash2 aria-hidden="true" className="size-3.5 shrink-0" />}
 					</Button>
 				) : null}
 				{showGrip ? (
