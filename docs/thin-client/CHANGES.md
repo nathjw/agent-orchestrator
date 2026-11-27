@@ -2683,10 +2683,14 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   The task report records complete verification results and exact platform gaps.
   This change does not deploy/restart a live daemon or restore desktop execution.
 
-- Verification on the merged tree includes all 291 thin tests, both frontend
+- Verification on the merged tree includes all 292 thin tests, both frontend
   typechecks, the private daemon build, complete queue race suite, generated
   SQL/API drift checks and Linux packaging/audit/native attachment lifecycle.
   The registered task report distinguishes broader upstream fixture failures,
   host inotify exhaustion, missing test shells and unavailable Docker/non-Linux
   checks. Hosted workflows remain manually disabled. No real-provider turn or
   live daemon deployment is included.
+
+- Follow-up `5ba2966b03` blocks silent loss of unsent files if the host no longer
+  advertises attachment support. New draft files can be explicitly removed to
+  submit text only. Unit and sandboxed native navigation regressions cover it.
