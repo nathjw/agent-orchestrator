@@ -66,9 +66,12 @@ their supervision. Execution ownership is independent of lane admission: deliver
 follow-ups, unsettled Chat turns and active task agents remain visible to Stop,
 shutdown capture and recovery while the item stays completed. Stop interrupts the
 lead and its agents; Start restores only captured owners and interrupted inputs.
-Cancel ends the running follow-up while retaining the prior successful outcome.
-Confirmed cancellation stays in the retained pause record and no longer owns
-reconciliation, even if exited agents retain unsettled native checkpoints. The
+Before another PR is admitted, Cancel ends the running follow-up while retaining
+the prior successful outcome. Cancelling an already re-admitted PR cycle marks
+that cycle cancelled.
+For a follow-up on a completed item, confirmed cancellation stays in the
+retained pause record and no longer owns reconciliation, even if exited agents
+retain unsettled native checkpoints. The
 checkpoint facts are not falsified. Replacement, later queue generations and late
 restoration cannot revive or repeatedly stop checkpoint-only cancelled residue.
 A later currently owned live controller/new child invalidates only the latest
