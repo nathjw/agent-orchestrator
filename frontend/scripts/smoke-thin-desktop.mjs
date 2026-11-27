@@ -25,6 +25,9 @@ const notificationsBaseline = process.env.AO_THIN_SMOKE_NOTIFICATIONS_BASELINE =
 let notificationLoadError = false;
 const markdownFocus = process.env.AO_THIN_SMOKE_MARKDOWN_ONLY === "1";
 const markdownBaseline = process.env.AO_THIN_SMOKE_MARKDOWN_BASELINE === "1";
+const largeHtmlFocus = process.env.AO_THIN_SMOKE_LARGE_HTML_ONLY === "1";
+const largeHtmlBaseline = process.env.AO_THIN_SMOKE_LARGE_HTML_BASELINE === "1";
+const artifactPath = largeHtmlFocus ? "large-report.html" : "tldr-synthesis.md";
 const chatImagesFocus = process.env.AO_THIN_SMOKE_CHAT_IMAGES_ONLY === "1";
 const chatImagesBaseline = process.env.AO_THIN_SMOKE_CHAT_IMAGES_BASELINE === "1";
 const renderPreviewFocus = process.env.AO_THIN_SMOKE_RENDER_PREVIEW_ONLY === "1";
@@ -114,6 +117,7 @@ let showPassiveProgressFixture = false;
 let artifactDeleted = false;
 let artifactText = "# TLDR synthesis\n\nTwo task agents agree.\n\n![Evidence](images/evidence.png)\n";
 if (markdownFocus) artifactText = "# TLDR synthesis\n\n" + "The document preview follows the reading width selected for conversations. Review the evidence, compare the implementation and keep the full context in view. ".repeat(4) + "\n\n![Evidence](images/evidence.png)\n";
+if (largeHtmlFocus) artifactText = '<!doctype html>\n<html lang="en">\n<body>\n<h1>Large HTML report</h1>\n' + '<p>Report data</p>\n'.repeat(20_000) + '<p>End of report</p>\n</body>\n</html>\n';
 const originalArtifactText = artifactText;
 const artifactWrites = [];
 const artifactRestores = [];
@@ -124,7 +128,7 @@ const nativeArtifactUrl = (sessionId,file) => {
  if(bits)encoded+=alphabet[(value<<(5-bits))&31];
  return `http://ao-preview-artifact.${encoded.match(/.{1,50}/g).join(".")}.localhost:3001/${file}?raw=true`;
 };
-const artifactNativeUrl=nativeArtifactUrl("smoke-session","tldr-synthesis.md");
+const artifactNativeUrl=nativeArtifactUrl("smoke-session",artifactPath);
 const libraryArtifact=(id,file)=>({id:`artifact-${id}`,name:file,path:file,kind:"markdown",size:30,updatedAt:"2026-11-22T00:00:00Z",registered:true,rawUrl:nativeArtifactUrl(id,file)});
 const libraryChild={id:"smoke-library-child",projectId:"smoke-project",taskParentId:"smoke-session",harness:"opencode-v2",kind:"task_agent",mode:"chat",displayName:"Archived research agent",isTerminated:true,taskAgentArchived:true,status:"exited",statusReadiness:"ready",activity:{state:"exited"},createdAt:"2026-11-22T00:00:00Z",updatedAt:"2026-11-22T00:00:00Z",artifactFiles:[libraryArtifact("smoke-library-child","archived-report.md")]};
 
@@ -495,7 +499,7 @@ const server = createServer(async (req, res) => {
  }
 	const smokeSession = {
 		id: "smoke-session",
-		artifactFiles: artifactDeleted ? [] : [{id:"smoke-artifact",name:"tldr-synthesis.md",path:"tldr-synthesis.md",kind:"markdown",size:Buffer.byteLength(artifactText),updatedAt:"2026-11-22T00:00:00Z",registered:true,rawUrl:artifactNativeUrl}],
+		artifactFiles: artifactDeleted ? [] : [{id:"smoke-artifact",name:artifactPath,path:artifactPath,kind:largeHtmlFocus?"html":"markdown",size:Buffer.byteLength(artifactText),updatedAt:"2026-11-22T00:00:00Z",registered:true,rawUrl:artifactNativeUrl}],
 		projectId: "smoke-project",
 		harness: showCostFixture || monitorPhase ? "claude-code" : "codex",
 		kind: coordinationFocus ? "orchestrator" : "worker",
@@ -604,7 +608,7 @@ const server = createServer(async (req, res) => {
 				{ id: "smoke-old-reply", turnId: "smoke-old-turn", role: "assistant", text: "Earlier response passage. ".repeat(150), sequence: 2 },
 				{ id: "smoke-prompt", turnId: "smoke-thought-turn", role: "user", origin: "human", text: "Remote smoke request", sequence: 3 },
 				{ id: "smoke-progress", turnId: "smoke-thought-turn", role: "assistant", text: "Checking the remote implementation", sequence: 14 },
-				{ id: "smoke-message", turnId: "smoke-thought-turn", role: "assistant", text: "Remote smoke reply\n\n[Read TLDR report](ao://sessions/smoke-project/smoke-session/artifacts/tldr-synthesis.md)" + (showLibraryFixture ? "\n\n[Read archived agent report](ao://sessions/smoke-project/smoke-library-child/artifacts/archived-report.md)" : "") + (chatLinksFocus ? "\n\n[Open documentation](https://example.test/documentation)" : "") + (showRichOutputFixture ? "\n\n```math\nx^2 + 1/2\n```\n\n```mermaid\nflowchart LR\n A[Updated renderers] --> B[Ready]\n```" : ""), sequence: 26 },
+				{ id: "smoke-message", turnId: "smoke-thought-turn", role: "assistant", text: `Remote smoke reply\n\n[Read TLDR report](ao://sessions/smoke-project/smoke-session/artifacts/${artifactPath})` + (showLibraryFixture ? "\n\n[Read archived agent report](ao://sessions/smoke-project/smoke-library-child/artifacts/archived-report.md)" : "") + (chatLinksFocus ? "\n\n[Open documentation](https://example.test/documentation)" : "") + (showRichOutputFixture ? "\n\n```math\nx^2 + 1/2\n```\n\n```mermaid\nflowchart LR\n A[Updated renderers] --> B[Ready]\n```" : ""), sequence: 26 },
 			],
 			activities: [
 				...(monitorPhase ? [
@@ -1519,6 +1523,22 @@ try {
 		assert.deepEqual(errors, []);
 		assert.equal(requests.some(([method, path]) => method === "POST" && path.endsWith("/conversation/messages")), false);
 		console.log(JSON.stringify({ scope: "Maximized chat image gallery", baseline: chatImagesBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
+		return;
+	}
+	if (largeHtmlFocus) {
+		await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 1000));
+		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-session"; });
+		await page.getByRole("link", { name: "Read TLDR report", exact: true }).click();
+		await page.getByRole("button", { name: "Maximize", exact: true }).click();
+		if (largeHtmlBaseline) await expect(page.getByText(/File is too large to preview/)).toBeVisible();
+		else {
+			await expect(page.locator("diffs-container")).toBeVisible();
+			await expect.poll(() => page.locator("diffs-container").evaluate(element => element.shadowRoot?.textContent?.includes("End of report"))).toBe(true);
+			await expect(page.getByText(/File is too large to preview/)).toHaveCount(0);
+		}
+		await page.screenshot({ path: join(evidence, `large-html-${largeHtmlBaseline ? "before" : "after"}.png`) });
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({ scope: "Large HTML artifact preview", baseline: largeHtmlBaseline, bytes: Buffer.byteLength(artifactText), ok: true, osSandbox: sandbox.enabled, evidence, errors }));
 		return;
 	}
 	if (markdownFocus) {

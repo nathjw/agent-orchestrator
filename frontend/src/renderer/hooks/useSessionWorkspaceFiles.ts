@@ -370,13 +370,17 @@ async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl:
 	if (cloud && response.status === 404) throw new Error(appI18n.t("artifacts.unavailable"));
 	if (!response.ok) throw new Error(errorMessage);
 	const headSize = Number(response.headers.get("content-length")) || 0;
+	// HTML artifacts can embed large images/data. The thin source viewer needs
+	// the whole document; its existing text decoder still rejects binary files.
+	const textLimit = import.meta.env.VITE_AO_THIN_CLIENT === "1" && !cloud && /\.html?$/i.test(path)
+		? Number.POSITIVE_INFINITY : MAX_ARTIFACT_TEXT_BYTES;
 	const sniffed = headOnly && !media ? await cloudArtifactText(contentUrl, headSize) : undefined;
 	const { binary, bytes, content, size, truncated } = sniffed
 		?? (media || headOnly
 			? { binary: true, bytes: new Uint8Array(), content: "", size: headSize, truncated: false }
-			: await readArtifactTextResponse(response));
-	// Only a complete text file can be edited: the save sends it back whole.
-	const editable = !binary && !truncated;
+			: await readArtifactTextResponse(response, textLimit));
+	// Previewing large HTML does not raise the existing whole-file edit limit.
+	const editable = !binary && !truncated && size <= MAX_ARTIFACT_TEXT_BYTES;
 	return {
 		additions: 0,
 		binary,
@@ -414,12 +418,12 @@ async function cloudArtifactText(url: string, size: number): Promise<{ binary: b
 	return decoded.binary ? undefined : { ...decoded, bytes, size: bytes.byteLength, truncated: false };
 }
 
-async function readArtifactTextResponse(response: Response): Promise<{ binary: boolean; bytes: Uint8Array; content: string; size: number; truncated: boolean }> {
+async function readArtifactTextResponse(response: Response, limit: number): Promise<{ binary: boolean; bytes: Uint8Array; content: string; size: number; truncated: boolean }> {
 	const headerSize = Number.parseInt(response.headers.get("content-length") ?? "", 10);
-	if (!response.body && Number.isFinite(headerSize) && headerSize > MAX_ARTIFACT_TEXT_BYTES) {
+	if (!response.body && Number.isFinite(headerSize) && headerSize > limit) {
 		return { binary: false, bytes: new Uint8Array(), content: "", size: headerSize, truncated: true };
 	}
-	const { bytes, size, truncated } = await readBoundedResponseBytes(response, MAX_ARTIFACT_TEXT_BYTES);
+	const { bytes, size, truncated } = await readBoundedResponseBytes(response, limit);
 	const decoded = decodeArtifactText(bytes, truncated);
 	return { ...decoded, bytes, size, truncated };
 }
