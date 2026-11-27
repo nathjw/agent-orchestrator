@@ -96,7 +96,7 @@ export function OrchestratorResetDialog() {
 		open={Boolean(target)} title="Reset orchestrator?" confirmLabel="Reset orchestrator" destructive
 		description={<>
 			Start a fresh orchestrator conversation with this project’s configured agent and current instructions.
-			<p className="mt-2">The current orchestrator will stop and its context will be replaced. Previous conversation history remains available in archived sessions.</p>
+			<p className="mt-2">The current orchestrator will stop and its context will be replaced. Previous conversation history is kept.</p>
 		</>}
 		busy={busy} busyLabel="Resetting…" error={error}
 		onConfirm={() => void reset()}

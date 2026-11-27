@@ -10,7 +10,8 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   to live remote project orchestrator menus. Reminders use the daemon's current
   spawn/restore instruction builder and normal message queue; reset reuses clean
   orchestrator replacement, project launch defaults and host-scoped navigation.
-  Old history stays archived. `/compact` and Remind remain separate operations.
+  Old conversation history is retained. `/compact` and Remind remain separate
+  operations.
 - Chat hides and refuses `/new` and `/clear`, including manually typed commands,
   arguments, case variants and structured text. Drafts remain editable; native
   Terminal commands are unaffected. Preserve the shared menu/composer seams and

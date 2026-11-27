@@ -8,8 +8,8 @@ The thin client's orchestrator **⋮** and tab context menu offer:
 - **Reset orchestrator…** confirms replacement of the project's current
   orchestrator with a fresh session. It uses the configured project agent and
   standard startup instructions, preserving the prior interface through the
-  existing clean-spawn flow. The old session is retired and remains in archived
-  history; the desktop opens the new session on the same host.
+  existing clean-spawn flow. The old session is retired and its conversation
+  history is retained; the desktop opens the new session on the same host.
 
 These actions appear only on live remote project orchestrators. Workers,
 standalone sessions and archived orchestrators do not offer them. Reset stops

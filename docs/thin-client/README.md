@@ -369,7 +369,7 @@ when the provider supplies no window size, the readout shows the used count.
 An orchestrator's **⋮ → Remind orchestrator** resends its current core instructions
 to the same conversation, including after `/compact`. **Reset orchestrator…**
 confirms replacement with a fresh session seeded from the project's configured
-agent and standard startup instructions; previous history remains archived.
+agent and standard startup instructions; previous conversation history is retained.
 Chat rejects `/new` and `/clear`; Terminal retains its native commands. Reminders
 require the updated private daemon. See [context controls](ORCHESTRATOR-CONTEXT.md).
 

@@ -744,7 +744,11 @@ try {
 	if (orchestratorContextFocus) {
 		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-orchestrator"; });
 		await expect(page.getByText("Remote smoke reply",{exact:true})).toBeVisible();
-		const menu = async () => page.getByRole("button",{name:"Session actions",exact:true}).click();
+		const menu = async () => {
+			await expect(page.getByRole("menu")).toHaveCount(0);
+			await page.getByRole("button",{name:"Session actions",exact:true}).click();
+			await expect(page.getByRole("menu")).toBeVisible();
+		};
 		await menu();
 		if (orchestratorContextBaseline) {
 			await expect(page.getByRole("menuitem",{name:"Remind orchestrator",exact:true})).toHaveCount(0);
