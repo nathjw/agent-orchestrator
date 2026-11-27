@@ -128,8 +128,16 @@ The private daemon distribution remains Linux; Windows/macOS native behavior
 requires separate validation.
 
 If a sandbox refuses the initial socket connection, the CLI writes an Ed25519
-signed envelope into its own 0700 mailbox. fsnotify wakes the daemon and client;
-there is no agent polling script. Requests are limited to 16 MiB, envelopes to
+signed envelope into its own 0700 mailbox. The daemon's shared fsnotify watcher
+receives requests. The CLI checks only its nonce's reply file every 50 ms until
+the response or cancellation, without creating a per-call filesystem watcher.
+This avoids intermittent `couldn't initialize inotify: too many open files`
+failures when concurrent CLI processes compete for Linux's per-user inotify
+instance limit; saving the same work item again only retried that allocation.
+Reply detection can add up to one polling interval. Deploy the updated CLI
+executable as part of the private daemon bundle; an existing agent invoking a
+pinned older release path still uses the old wait behavior. No thin desktop
+rebuild or host limit increase is required. Requests are limited to 16 MiB, envelopes to
 24 MiB, and 64 concurrent dispatches. Expiry, nonce, method, path, body and the
 small forwarded-header set are signed. Mailbox reads reject symlinks and
 nonregular/oversized files; writes use confined atomic replacements. Cancellation
@@ -194,6 +202,13 @@ cleanup, partial credentials and adoption after daemon replacement. Adapter
 regressions preserve existing Codex roots/read-only policy and confine Claude/dsh
 grants. CLI tests use the real broker with ordinary status, queue and review
 commands; removed MCP tools are rejected while HTML tools remain available.
+
+The Linux inotify regression installs a process-local seccomp filter in a CLI
+subprocess, making `inotify_init1` return `EMFILE` while leaving the parent broker
+and host limits untouched. It reproduces the original launch error before the
+fix, then verifies one successful dispatch and mailbox cleanup afterward.
+Concurrent filesystem calls also verify that each receives its own reply;
+the existing cancellation and uncertain-delivery tests retain their guards.
 
 The opt-in Linux check runs the actual Codex sandbox executable, with no model
 request, and executes the built private CLI inside a network-isolated worker and

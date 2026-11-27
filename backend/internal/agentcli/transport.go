@@ -17,8 +17,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/fsnotify/fsnotify"
 )
 
 type transport struct {
@@ -132,18 +130,16 @@ func (t *transport) fileCall(ctx context.Context, nonce string, encoded []byte) 
 		return reply{}, err
 	}
 	defer root.Close() //nolint:errcheck // operations report their own errors
-	watcher, err := fsnotify.NewWatcher()
-	if err != nil {
-		return reply{}, err
-	}
-	defer watcher.Close() //nolint:errcheck // this is private per-call notification state
-	if err := watcher.Add(t.mailbox); err != nil {
-		return reply{}, err
-	}
 	if err := writeFile(root, nonce+".req", encoded); err != nil {
 		return reply{}, fmt.Errorf("cannot write the private CLI request directory: %w", err)
 	}
 	defer func() { _ = root.Remove(nonce + ".req"); _ = root.Remove(nonce + ".res") }()
+	// A watcher per CLI process competes for the host's per-user inotify
+	// instances, making unrelated concurrent calls fail before dispatch. The
+	// broker retains its shared request watcher; only this nonce's atomic reply
+	// is checked here, without allocating another OS watcher or replaying work.
+	poll := time.NewTicker(50 * time.Millisecond)
+	defer poll.Stop()
 	for {
 		data, err := readFile(root, nonce+".res")
 		if err == nil {
@@ -160,12 +156,7 @@ func (t *transport) fileCall(ctx context.Context, nonce string, encoded []byte) 
 		case <-ctx.Done():
 			_ = writeFile(root, nonce+".can", nil)
 			return reply{}, ctx.Err()
-		case _, ok := <-watcher.Events:
-			if !ok {
-				return reply{}, fmt.Errorf("CLI response watcher closed")
-			}
-		case err := <-watcher.Errors:
-			return reply{}, err
+		case <-poll.C:
 		}
 	}
 }
