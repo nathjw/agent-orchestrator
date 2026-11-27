@@ -146,6 +146,12 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   tracking and native-preserving reviewer retirement in `Controller.Terminate`.
   The stale-generation test adopts main's explicit cleanup-reason argument;
   the remaining lifecycle implementation and regressions are unchanged.
+- `ae6dd5414c` lets independent reviewer cleanup proceed after panel errors,
+  returning joined failures while retaining failed panels' ownership guards.
+  SQLite coverage proves an unrelated completed provider retires only once;
+  a real ACP/owned-host regression also verifies retirement avoids native
+  `session/close`, Resume retains conversation identity in a new process, and
+  explicit teardown still closes the native session.
 - Private `ao_local` hosts enable the existing ten-minute idle hibernation policy
   at every boot; upstream remains opt-in. Orchestrators, viewed sessions and
   background work retain their existing guards and native resume behavior.

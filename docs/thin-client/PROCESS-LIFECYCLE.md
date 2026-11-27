@@ -41,6 +41,10 @@ the controller generation, sends and durable work so an earlier inventory cannot
 authorize stopping a replacement or a newly completed follow-up. The native
 hibernation stop preserves conversation history for later Resume.
 
+A panel that cannot advance does not block cleanup for unrelated reviewers.
+The sweep attempts the remaining panels and independent retirement, then returns
+their errors together. Failed panel work keeps its existing ownership guards.
+
 Without a controller, provider-owned work is unverified. Automatic cleanup keeps
 the saved host and ownership and does not start a completed runtime just to inspect
 it. Normal unfinished-work recovery still applies. Explicit Resume can reconnect;
