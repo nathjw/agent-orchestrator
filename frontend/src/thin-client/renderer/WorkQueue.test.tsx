@@ -353,3 +353,63 @@ it("does not silently drop files when an older host is opened with an unsent att
  await user.click(screen.getByRole("button",{name:"Remove spec.txt"}));expect(save).toBeEnabled();
  await user.click(save);expect(mocks.post.mock.calls[0][1].body.attachments).toBeUndefined();
 });
+
+it("offers exactly four categories and retains the selection across navigation and retries",async()=>{
+ data.categorySupported=true;
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
+ const select=screen.getByRole("combobox",{name:"Work item category"});
+ expect(within(select).getAllByRole("option").map(option=>option.textContent)).toEqual(["Feature","Bug","Chore","Other"]);
+ expect(select).toHaveValue("other");
+ await user.selectOptions(select,"feature");
+ await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Categorize saved work");
+ cleanup();await setup();
+ expect(screen.getByRole("combobox",{name:"Work item category"})).toHaveValue("feature");
+ mocks.post.mockResolvedValueOnce({error:{message:"Try again"}});
+ await user.click(screen.getByRole("button",{name:"Add to queue"}));
+ await screen.findByRole("alert");
+ await user.click(screen.getByRole("button",{name:"Add to queue"}));
+ expect(mocks.post).toHaveBeenCalledTimes(2);
+ expect(mocks.post.mock.calls[0][1].body.category).toBe("feature");
+ expect(mocks.post.mock.calls[1][1].body).toEqual(mocks.post.mock.calls[0][1].body);
+});
+it("shows categories on draft, pending, active and completed cards and defaults older items to Other",async()=>{
+ data.items=[make("feature",{category:"feature",draft:true}),make("bug",{category:"bug"}),make("chore",{category:"chore",state:"in_progress",phase:"running"}),make("other",{category:"other",state:"completed",phase:"completed"}),make("legacy")];
+ await setup();fireEvent.click(screen.getByText("Completed · 1"));
+ for(const category of ["Feature","Bug","Chore"])expect(screen.getByLabelText(`Category: ${category}`)).toBeVisible();
+ expect(screen.getAllByLabelText("Category: Other")).toHaveLength(2);
+});
+it("edits a saved pending category with its revision",async()=>{
+ data.categorySupported=true;
+ const item={...make("first",{category:"bug",revision:7}),prompt:"Saved brief",settings};
+ mocks.get.mockImplementation(async(path:string)=>({data:path.includes("/items/")?{item}:data}));
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Implement first"}));
+ const select=screen.getByRole("combobox",{name:"Work item category"});expect(select).toHaveValue("bug");
+ await user.selectOptions(select,"chore");await user.click(screen.getByRole("button",{name:"Save changes"}));
+ expect(mocks.put).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({body:expect.objectContaining({category:"chore",revision:7})}));
+});
+it.each(["in_progress","completed"] as const)("displays the saved category without allowing edits on %s items",async(state)=>{
+ data.categorySupported=true;
+ const item={...make("first",{category:"feature",state,phase:state==="in_progress"?"running":"completed"}),prompt:"Saved brief",settings};
+ data.items=[item];mocks.get.mockImplementation(async(path:string)=>({data:path.includes("/items/")?{item}:data}));
+ const user=await setup();if(state==="completed")fireEvent.click(screen.getByText("Completed · 1"));
+ await user.click(screen.getByRole("button",{name:"Implement first"}));
+ const select=screen.getByRole("combobox",{name:"Work item category"});expect(select).toBeDisabled();expect(select).toHaveValue("feature");
+ expect(screen.queryByRole("button",{name:"Save changes"})).not.toBeInTheDocument();
+});
+it("omits category when an older host does not support it",async()=>{
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
+ expect(screen.getByRole("combobox",{name:"Work item category"})).toBeDisabled();
+ expect(screen.getByText("Update this host’s daemon to set work item categories.")).toBeVisible();
+ await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Legacy work");
+ await user.click(screen.getByRole("button",{name:"Add to queue"}));
+ expect(mocks.post.mock.calls[0][1].body.category).toBeUndefined();
+});
+it("retains an unsent category if host support disappears and blocks silent loss",async()=>{
+ data.categorySupported=true;
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
+ await user.selectOptions(screen.getByRole("combobox",{name:"Work item category"}),"bug");
+ await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Keep my category");
+ cleanup();data.categorySupported=false;await setup();
+ expect(screen.getByRole("combobox",{name:"Work item category"})).toHaveValue("bug");
+ expect(screen.getByRole("button",{name:"Add to queue"})).toBeDisabled();expect(mocks.post).not.toHaveBeenCalled();
+});

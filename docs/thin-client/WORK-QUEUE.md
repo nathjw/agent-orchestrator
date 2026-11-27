@@ -670,3 +670,21 @@ transactionally revision-fenced, so an edit losing to a claim cannot delete its
 retained files. A deleted row removes its queue owner directory. Unavailable
 ownership reads report an error and retain bytes; idempotent creation and stale
 edit retries also reconcile cleanup when reads recover.
+
+## Item categories (2026-11-27)
+
+The new-item and pending-item editors provide a fixed **Category** selector:
+**Feature**, **Bug**, **Chore** or **Other**. Cards show a category badge alongside
+the queue phase, including drafts, active work and completed history. New and
+existing uncategorized items default to Other. Saved categories remain visible
+when viewing admitted items, whose brief and category are frozen together.
+
+The daemon stores the category in an additive, constrained SQLite column and
+returns it in full items and board summaries. Omitted create categories preserve
+legacy retry fingerprints; omitted edit categories retain the saved value.
+Unknown and empty explicit categories are rejected. The `categorySupported`
+capability disables selection on older hosts without adding unsupported fields
+to their requests. Unsent categories remain in the host/project-scoped form draft
+across navigation and retries; losing host support blocks silent category loss.
+Use the matching private daemon to save categories. This adds no listener, local
+execution, IPC or scheduling authority.

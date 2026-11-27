@@ -202,7 +202,7 @@ const inspectionItems = [
  {...inspectionBase,id:"inspect-response",parentId:"inspect-model",kind:"assistant_response",role:"assistant",title:"Assistant response",text:"The review is complete. No regressions found.",raw:{role:"assistant",content:"The review is complete. No regressions found."},rawSource:"native",startedAt:inspectionTime(1970),endedAt:inspectionTime(1980)},
 ];
 const queueSettingsFixture={lead:{agent:"codex",agentConfig:{model:"fixture-model",effort:"low",permissions:"auto"}},taskAgents:[],reviewer:{harness:"codex",agentConfig:{model:"fixture-model",effort:"low",permissions:"auto"}},autoReview:false,mode:"chat"};
-const queueFixture={attachmentsSupported:true,draftSupported:true,autoMergeSupported:true,queue:{projectId:"smoke-project",running:false,generation:0,revision:1,completionRule:"ready",createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()},defaults:queueSettingsFixture,lanes:[{id:"queue-lane-a",projectId:"smoke-project",name:"Main lane",position:1024,createdAt:new Date().toISOString()}],items:[],hasMore:false};
+const queueFixture={categorySupported:true,attachmentsSupported:true,draftSupported:true,autoMergeSupported:true,queue:{projectId:"smoke-project",running:false,generation:0,revision:1,completionRule:"ready",createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()},defaults:queueSettingsFixture,lanes:[{id:"queue-lane-a",projectId:"smoke-project",name:"Main lane",position:1024,createdAt:new Date().toISOString()}],items:[],hasMore:false};
 const queueBriefs=new Map();
 let queueSubmissionGate;
 const server = createServer(async (req, res) => {
@@ -238,7 +238,7 @@ const server = createServer(async (req, res) => {
   const body=await readBody(req);const lane={id:`queue-lane-${queueFixture.lanes.length}`,projectId:"smoke-project",name:body.name,position:(queueFixture.lanes.length+1)*1024,createdAt:new Date().toISOString()};queueFixture.lanes.push(lane);return send({lane});
  }
  if(path==="/api/v1/projects/smoke-project/work-queue/items"&&req.method==="POST"){
-  const body=await readBody(req);if(queueSubmissionGate)await queueSubmissionGate;const item={id:`wq-${body.clientRequestId}`,projectId:"smoke-project",laneId:body.laneId,position:(queueFixture.items.length+1)*1024,title:body.title??"",draft:Boolean(body.draft),attachments:(body.attachments??[]).map((a,index)=>({path:`attachment-fixture-${index}.txt`,name:a.name,mimeType:a.mimeType,bytes:Buffer.from(a.data,"base64").length})),prompt:body.prompt,settings:body.settings,state:"pending",phase:"pending",revision:1,cancelRequested:false,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()};queueBriefs.set(item.id,item);queueFixture.items.push({...item,promptPreview:item.prompt,lead:item.settings.lead,taskAgentCount:item.settings.taskAgents.length,autoReview:item.settings.autoReview,autoMerge:item.settings.autoMerge,mode:item.settings.mode});return send({item});
+  const body=await readBody(req);if(queueSubmissionGate)await queueSubmissionGate;const item={id:`wq-${body.clientRequestId}`,projectId:"smoke-project",laneId:body.laneId,position:(queueFixture.items.length+1)*1024,title:body.title??"",category:body.category??"other",draft:Boolean(body.draft),attachments:(body.attachments??[]).map((a,index)=>({path:`attachment-fixture-${index}.txt`,name:a.name,mimeType:a.mimeType,bytes:Buffer.from(a.data,"base64").length})),prompt:body.prompt,settings:body.settings,state:"pending",phase:"pending",revision:1,cancelRequested:false,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()};queueBriefs.set(item.id,item);queueFixture.items.push({...item,promptPreview:item.prompt,lead:item.settings.lead,taskAgentCount:item.settings.taskAgents.length,autoReview:item.settings.autoReview,autoMerge:item.settings.autoMerge,mode:item.settings.mode});return send({item});
  }
  if(path.startsWith("/api/v1/projects/smoke-project/work-queue/items/")&&req.method==="GET"){return send({item:queueBriefs.get(path.split("/").pop())});}
  if(path.startsWith("/api/v1/projects/smoke-project/work-queue/items/")&&["PUT","DELETE"].includes(req.method)){
@@ -249,7 +249,7 @@ const server = createServer(async (req, res) => {
    queueBriefs.delete(item.id);queueFixture.items=queueFixture.items.filter(row=>row.id!==item.id);return send({ok:true});
   }
   const body=await readBody(req);assert.equal(body.revision,item.revision);
-  Object.assign(item,{attachments:body.attachments?.map(a=>item.attachments.find(saved=>saved.path===a.path))??item.attachments,title:body.title??"",prompt:body.prompt,laneId:body.laneId,settings:body.settings,draft:body.draft??item.draft,revision:item.revision+1});
+  Object.assign(item,{category:body.category??item.category,attachments:body.attachments?.map(a=>item.attachments.find(saved=>saved.path===a.path))??item.attachments,title:body.title??"",prompt:body.prompt,laneId:body.laneId,settings:body.settings,draft:body.draft??item.draft,revision:item.revision+1});
   Object.assign(queueFixture.items.find(row=>row.id===item.id),item,{promptPreview:item.prompt});return send({item});
  }
  if (/^\/api\/v1\/sessions\/[^/]+\/context$/.test(path)) return send({sessionId:"smoke-session",live:true,observedAt:inspectionTime(1980),usage:{contextUsed:156000,contextWindow:1000000,inputTokens:1000,outputTokens:200,cachedTokens:0,totalTokens:1200},allocation:{categories:[{name:"Messages",tokens:102000},{name:"System prompt",tokens:32000},{name:"Tools",tokens:22000},{name:"Free space",tokens:844000}],memoryFiles:[{path:"AGENTS.md",tokens:840}],systemTools:[{name:"Read",tokens:240},{name:"Bash",tokens:340}]},text:{source:"claude-native-request",modelId:"claude-opus-5-5",observedAt:inspectionTime(1970),complete:true,sources:inspectionSources,warnings:[]},warnings:[]});
@@ -1229,6 +1229,49 @@ try {
 	await expect(boardRow).toHaveAttribute("aria-current", "page");
 	await page.getByRole("button", { name: "Completed (1)", exact: true }).click();
 	await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke merged", exact: true })).toBeVisible();
+ if(process.env.AO_THIN_SMOKE_QUEUE_CATEGORIES_ONLY === "1"){
+  const baseline=process.env.AO_THIN_SMOKE_QUEUE_CATEGORIES_BASELINE === "1";
+  await page.getByRole("button",{name:"Work queue in Smoke project on ASB smoke",exact:true}).click();
+  await page.getByRole("button",{name:"Work item",exact:true}).click();
+  let editor=page.getByRole("dialog",{name:"New work item",exact:true});
+  await editor.getByRole("textbox",{name:"Work item title"}).fill("Add work item categories");
+  await editor.getByRole("textbox",{name:"Work item prompt"}).fill("Choose Feature, Bug, Chore or Other and show the category on the board.");
+  if(!baseline){
+   const category=editor.getByRole("combobox",{name:"Work item category"});
+   assert.deepEqual(await category.locator("option").allTextContents(),["Feature","Bug","Chore","Other"]);
+   await category.selectOption("feature");
+  }
+  await page.screenshot({path:join(evidence,"category-editor.png")});
+  if(!baseline){
+   await page.getByRole("button",{name:"Board in Smoke project on ASB smoke",exact:true}).click();
+   await page.getByRole("button",{name:"Work queue in Smoke project on ASB smoke",exact:true}).click();
+   editor=page.getByRole("dialog",{name:"New work item",exact:true});
+   await expect(editor.getByRole("combobox",{name:"Work item category"})).toHaveValue("feature");
+  }
+  await editor.getByRole("button",{name:"Add to queue",exact:true}).click();await expect(editor).toHaveCount(0);
+  const saved=queueFixture.items[0];
+  if(!baseline)assert.equal(saved.category,"feature");
+  for(const [index,category] of ["bug","chore","other"].entries()){
+   const item={...saved,id:`category-${category}`,title:{bug:"Fix queue refresh",chore:"Update queue documentation",other:"Explore the next project"}[category],category,state:index===1?"in_progress":index===2?"completed":"pending",phase:index===1?"running":index===2?"completed":"pending",position:2048+index*1024};
+   queueFixture.items.push(item);queueBriefs.set(item.id,{...item,prompt:saved.promptPreview,settings:queueSettingsFixture});
+  }
+  await page.reload();await expect(page.getByRole("heading",{name:/Work queue/})).toBeVisible();
+  await page.getByText("Completed · 1",{exact:true}).click();
+  if(!baseline)for(const category of ["Feature","Bug","Chore","Other"])await expect(page.getByLabel(`Category: ${category}`,{exact:true})).toBeVisible();
+  await page.screenshot({path:join(evidence,"category-board.png")});
+  if(!baseline){
+   await page.getByRole("button",{name:/Add work item categories Choose Feature/}).click();
+   const edit=page.getByRole("dialog",{name:"Work item",exact:true});
+   await expect(edit.getByRole("combobox",{name:"Work item category"})).toHaveValue("feature");
+   await edit.getByRole("combobox",{name:"Work item category"}).selectOption("chore");
+   await edit.getByRole("button",{name:"Save changes",exact:true}).click();await expect(edit).toHaveCount(0);
+   assert.equal(queueBriefs.get(saved.id).category,"chore");
+   await page.getByRole("button",{name:/Update queue documentation Choose Feature/}).click();
+   const readOnly=page.getByRole("dialog",{name:"Work item",exact:true});
+   await expect(readOnly.getByRole("combobox",{name:"Work item category"})).toBeDisabled();
+  }
+  assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"queue categories",baseline,ok:true,osSandbox:sandbox.enabled,noAgentStarted:true,evidence,errors}));return;
+ }
  if(process.env.AO_THIN_SMOKE_QUEUE_ATTACHMENTS_ONLY === "1"){
   const baseline=process.env.AO_THIN_SMOKE_QUEUE_ATTACHMENTS_BASELINE === "1";
   await page.getByRole("button",{name:"Work queue in Smoke project on ASB smoke",exact:true}).click();

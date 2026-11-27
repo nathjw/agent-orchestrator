@@ -29233,6 +29233,13 @@ components:
           type: array
         cancelRequested:
           type: boolean
+        category:
+          enum:
+          - feature
+          - bug
+          - chore
+          - other
+          type: string
         completedAt:
           format: date-time
           type:
@@ -29320,6 +29327,15 @@ components:
           type:
           - "null"
           - array
+        category:
+          enum:
+          - feature
+          - bug
+          - chore
+          - other
+          type:
+          - "null"
+          - string
         clientRequestId:
           maxLength: 64
           type: string
@@ -29359,6 +29375,13 @@ components:
           type: boolean
         cancelRequested:
           type: boolean
+        category:
+          enum:
+          - feature
+          - bug
+          - chore
+          - other
+          type: string
         completedAt:
           format: date-time
           type:
@@ -29542,6 +29565,8 @@ components:
         attachmentsSupported:
           type: boolean
         autoMergeSupported:
+          type: boolean
+        categorySupported:
           type: boolean
         defaults:
           $ref: '#/components/schemas/WorkQueueSettings'

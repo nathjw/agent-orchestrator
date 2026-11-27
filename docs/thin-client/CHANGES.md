@@ -2707,3 +2707,19 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   and shared preview width/image improvements. The sole ledger conflict keeps
   both histories. SQL/API regeneration has no drift, and the attachment editor,
   runtime, timeout and cleanup code matches the previously approved head.
+
+## Work queue categories (2026-11-27)
+
+- Adds fixed Feature/Bug/Chore/Other selection to the thin new/pending work-item
+  editor and compact badges to draft, pending, active and completed queue cards.
+  New/legacy items default to Other; admitted briefs retain their category.
+- Preserve the additive category migration, four-value database/API validation,
+  omitted-edit retention and legacy Other create fingerprint compatibility on
+  upstream merges. Regenerate the SQL/API bindings from their sources.
+- The `categorySupported` capability gates older hosts. Host/project-scoped
+  in-memory drafts retain category choices across navigation and retry, and
+  cannot silently drop a selected category after capability loss.
+- Verification includes category persistence/restart, revision/admission fences,
+  strict values, API projection and native Electron fixture evidence. Exact
+  results and remaining platform/CI gaps are recorded in the task report.
+  This change requires the matching daemon; it deploys or restarts no live host.

@@ -121,7 +121,11 @@ func TestWorkQueueHTTPCancelKeepsProjectScope(t *testing.T) {
 func (f *queueHTTPFake) Create(_ context.Context, project domain.ProjectID, in workqueuesvc.ItemInput) (domain.WorkQueueItem, error) {
 	f.project = project
 	f.input = in
-	return domain.WorkQueueItem{ID: "item", Title: in.Title, Prompt: in.Prompt, Draft: in.Draft != nil && *in.Draft}, f.err
+	category := "other"
+	if in.Category != nil {
+		category = *in.Category
+	}
+	return domain.WorkQueueItem{Category: category, ID: "item", Title: in.Title, Prompt: in.Prompt, Draft: in.Draft != nil && *in.Draft}, f.err
 }
 func (f *queueHTTPFake) Edit(ctx context.Context, project domain.ProjectID, _ string, in workqueuesvc.ItemInput) (domain.WorkQueueItem, error) {
 	return f.Create(ctx, project, in)
@@ -187,5 +191,26 @@ func TestWorkQueueHTTPValidatesAttachmentUploads(t *testing.T) {
 				t.Fatal("upload was not decoded", f.input)
 			}
 		})
+	}
+}
+
+func TestWorkQueueHTTPAcceptsAndReturnsCategory(t *testing.T) {
+	f := &queueHTTPFake{}
+	r := chi.NewRouter()
+	(&WorkQueueController{Svc: f}).Register(r)
+	for _, method := range []string{http.MethodPost, http.MethodPut} {
+		path := "/projects/p/work-queue/items"
+		status := 201
+		if method == http.MethodPut {
+			path += "/item"
+			status = 200
+		}
+		for _, category := range []string{"feature", "bug", "chore", "other"} {
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(`{"category":"`+category+`","prompt":"Categorized work","laneId":"lane","revision":1}`)))
+			if w.Code != status || f.input.Category == nil || *f.input.Category != category || !strings.Contains(w.Body.String(), `"category":"`+category+`"`) {
+				t.Fatal(method, category, w.Code, w.Body.String(), f.input)
+			}
+		}
 	}
 }
