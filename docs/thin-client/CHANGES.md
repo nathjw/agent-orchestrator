@@ -4,6 +4,72 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Parallel review stages and reviewer tabs (2026-11-27)
+
+- `f188889fff` starts the primary's independent draft alongside the saved
+  supporting roster. All initial reports remain private; the durable barrier
+  waits for the primary draft and every supporting PR report before continuing
+  the original primary Chat for checked synthesis and final publication.
+- `ca853e560c` records accepted queued synthesis through reviewer-owned
+  conversations and preserves completed supporting Chat history without exposing
+  the primary-only restore action. `9dca0177ce` reuses the primary's tab selection
+  behavior and translated label. `0d4a3faf31` gives launch-only Terminal synthesis
+  a new process generation; `2447918a1f` retains the primary notification policy
+  on launch failure and prevents duplicate fallback reviewer tabs.
+- `c3023d76f2` fixes cold recovery of an unsubmitted primary draft. Cold Chat
+  startup abandons unsubmitted review batches atomically with their orphaned
+  turns under the old controller generation, so the report barrier fails for a
+  rerun instead of waiting behind an idle replacement controller. A surviving
+  provider host keeps its draft; ordinary cleanup retains explicit cancellation.
+  Regressions cover completed supporting reports, live reattachment, generation
+  and batch isolation, preserved submitted reports and cancellation semantics.
+- `0ff09921eb` keeps explicit reviewer archive authoritative over retained
+  secondary Chat tabs. Completed supporting histories remain visible while
+  their parent reviewer is unarchived; archiving the panel hides every tab and
+  recovery keeps it hidden without deleting reports. The regression reproduces
+  the completed-panel archive failure before the fix. Both complete review
+  profiles pass with the race detector, along with Go build and vet.
+- `d49a081209` matches retained secondary chats to the snapshot's canonical
+  main run, so tied multi-PR root timestamps cannot hide completed supporting
+  tabs. The two-PR regression covers both root orderings and explicit archive;
+  complete default and `ao_local` review/service race suites, Go build and vet
+  pass. The parent archive check remains authoritative.
+- The task strip exposes every supporting identity, including same-harness
+  reviewers, preserves selection through refreshed state and supports multiple
+  review chats in split panes. Reviewer Chat forwards worker files/artifacts and
+  host-aware Browser links through the existing shared workspace and shows its
+  saved approval choice. Latest supporting Chat histories remain readable after
+  their runtimes retire; Terminal panes last until the next panel or teardown.
+- Preserve the internal primary-draft runs, `parent_run_id` readiness filters,
+  parallel snapshot version, synthesis receipt, exact-head/cancellation checks,
+  per-worker lock, reviewer launch fences and saved per-member settings on
+  upstream merges. Previously saved sequential panels retain their old barrier.
+  The two additional sqlc queries use existing schema; no migration or public API
+  shape change is needed. The branch is rebased onto main `f9e110ccb6`,
+  retaining its HTML-preview smoke coverage and local daemon update workflow.
+  The ledger was the only rebase conflict; both entries are preserved. The
+  implementation and tests at that rebase were byte-identical to published head
+  `45eb832927`, so its completed validation remained applicable.
+- Validation: 373 thin tests and 362 focused task/reviewer UI tests pass, as do
+  both frontend typechecks, review race tests under default and `ao_local`
+  profiles, native CLI E2E, the complete CLI/supervisor/HTTP race suites, Go build
+  and vet, and changed-code lint. The full linter's 18 findings reproduce on
+  base `7205599abd`. The complete frontend CI selection has 1,229 passing tests,
+  three skips and two failures that reproduce on the base: optimistic startup's
+  missing query provider and existing untranslated renderer strings.
+- Linux thin packaging, capability audit and before/after native Electron smoke
+  pass with the OS sandbox enabled, zero renderer errors and disposable paired
+  fixture data. Captures show the primary plus two supporting tabs, both private
+  conversations and primary waiting/synthesis states. Model inference and live
+  daemon deployment were not part of this UI check. Registered evidence and
+  final package-suite results are in [the session report](ao://sessions/agent-orchestrator/agent-orchestrator-38/artifacts/report.md).
+- Exact gaps: the broad backend sweep was interrupted by SIGTERM; no complete
+  monorepo pass is claimed. Docker fresh-install validation cannot access
+  `/var/run/docker.sock`; macOS/Windows runners are unavailable. Hosted workflows
+  remain owner-disabled. No listener, auth, sandbox, preload, local execution,
+  Cloud, telemetry or updater authority is added. Rollout requires the compatible
+  daemon and rebuilt desktop; do not downgrade while a parallel panel is active.
+
 ## Repeatable local daemon updates (2026-11-27)
 
 - `346e9c13a4` adds the owner-invoked `deploy-local-daemon.sh` and

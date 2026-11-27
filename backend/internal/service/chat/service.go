@@ -1012,7 +1012,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 				return nil, fmt.Errorf("read reviewer Chat owner before start: %w", readErr)
 			}
 			if found {
-				if _, cleanupErr := s.store.CleanupOwnedReviewControllerWork(ctx, owner.ID, conversation.ID, review.ControllerGeneration, s.now()); cleanupErr != nil {
+				if _, cleanupErr := s.store.AbandonOwnedReviewControllerWork(ctx, owner.ID, conversation.ID, review.ControllerGeneration, s.now()); cleanupErr != nil {
 					_ = cleanupUnpublishedConversation(conv, cfg.ProviderConversationID == "")
 					return nil, fmt.Errorf("settle previous reviewer Chat work: %w", cleanupErr)
 				}

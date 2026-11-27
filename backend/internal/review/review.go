@@ -10,6 +10,7 @@ package review
 
 import (
 	stdctx "context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -1126,7 +1127,10 @@ func (e *Engine) restoreRecoverableChatReviewer(ctx stdctx.Context, review domai
 func (e *Engine) restorePersistedChatReviewerLocked(ctx stdctx.Context, worker domain.SessionRecord, review domain.Review, previousRuns []domain.ReviewRun) (RestoreReviewerResult, error) {
 	for _, run := range previousRuns {
 		if run.Status == domain.ReviewRunRunning && run.PanelSnapshot != "" && !run.PanelDispatched {
-			return RestoreReviewerResult{}, nil
+			var snapshot panelSnapshot
+			if err := json.Unmarshal([]byte(run.PanelSnapshot), &snapshot); err != nil || !snapshot.Parallel {
+				return RestoreReviewerResult{}, nil
+			}
 		}
 	}
 
@@ -1620,7 +1624,7 @@ func (e *Engine) listLocked(ctx stdctx.Context, workerID domain.SessionID, selec
 		return SessionReviews{}, err
 	}
 	active := []domain.ReviewerSurface{}
-	if reviewerRowActive(reviewRow, runs) {
+	if reviewerRowActive(reviewRow, runs, reviewRows) {
 		active = append(active, reviewerSurface(reviewRow))
 	}
 	for i := range reviewRows {
@@ -1638,7 +1642,10 @@ func (e *Engine) listLocked(ctx stdctx.Context, workerID domain.SessionID, selec
 				return SessionReviews{}, err
 			}
 		}
-		if reviewerRowActive(other, runs) {
+		if reviewerRowActive(other, runs, reviewRows) {
+			// Archived supporting Chat runtimes keep their latest panel's saved
+			// conversation available without being restarted during recovery.
+			other.IsArchived = false
 			active = append(active, reviewerSurface(other))
 		}
 	}
@@ -1657,12 +1664,47 @@ func (e *Engine) listLocked(ctx stdctx.Context, workerID domain.SessionID, selec
 	}, nil
 }
 
-// reviewerRowActive reports whether a reviewer has a pane to open or a pass
-// still running. An archived reviewer is retired and never listed as active.
-func reviewerRowActive(review domain.Review, runs []domain.ReviewRun) bool {
-	if review.ID == "" || review.IsArchived {
+// reviewerRowActive includes live reviewers and the latest panel’s retained
+// supporting Chat histories while their primary remains unarchived. Archived
+// runtimes are never restarted for viewing.
+func reviewerRowActive(review domain.Review, runs []domain.ReviewRun, reviewRows []domain.Review) bool {
+	if review.ID == "" {
 		return false
 	}
+	if review.IsArchived {
+		if review.Slot == "" || review.InterfaceMode != domain.ReviewerInterfaceChat || review.ProviderConversationID == "" {
+			return false
+		}
+		var latest domain.ReviewRun
+		for _, run := range runs {
+			if run.ParentRunID == "" && run.PanelSnapshot != "" && (latest.ID == "" || run.CreatedAt.After(latest.CreatedAt)) {
+				latest = run
+			}
+		}
+		// Every PR has a root snapshot, but reports link to the panel's
+		// canonical root regardless of the ordering of tied PR runs.
+		var snapshot panelSnapshot
+		if err := json.Unmarshal([]byte(latest.PanelSnapshot), &snapshot); err != nil || snapshot.Main.RunID == "" {
+			return false
+		}
+		parentUnarchived := false
+		for _, parent := range reviewRows {
+			if parent.ID == latest.ReviewID && !parent.IsArchived {
+				parentUnarchived = true
+				break
+			}
+		}
+		if !parentUnarchived {
+			return false
+		}
+		for _, run := range runs {
+			if run.ReviewID == review.ID && run.ParentRunID == snapshot.Main.RunID {
+				return true
+			}
+		}
+		return false
+	}
+
 	if review.ReviewerHandleID != "" && review.ReviewerActivityState != domain.ActivityExited {
 		return true
 	}
@@ -1682,7 +1724,13 @@ const reviewerExitedBeforeSubmission = "reviewer process exited before submittin
 func (e *Engine) reconcileExitedReviewer(ctx stdctx.Context, review *domain.Review, runs []domain.ReviewRun) (bool, error) {
 	for _, run := range runs {
 		if run.ReviewID == review.ID && run.Status == domain.ReviewRunRunning && run.PanelSnapshot != "" && !run.PanelDispatched {
-			return false, nil
+			var snapshot panelSnapshot
+			if err := json.Unmarshal([]byte(run.PanelSnapshot), &snapshot); err != nil {
+				return false, fmt.Errorf("decode review panel: %w", err)
+			}
+			if !snapshot.Parallel {
+				return false, nil
+			}
 		}
 	}
 

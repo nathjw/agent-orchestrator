@@ -874,3 +874,153 @@ func TestInsertReviewRunAllowsRerunAfterApproval(t *testing.T) {
 		t.Fatalf("approval history = %+v, %v", runs, err)
 	}
 }
+
+func TestReviewPanelDispatchReceiptIncludesQueuedMessages(t *testing.T) {
+	for _, origin := range []domain.MessageOrigin{domain.MessageOriginDaemon, domain.MessageOriginHuman} {
+		t.Run(string(origin), func(t *testing.T) {
+			s := newTestStore(t)
+			ctx := t.Context()
+			seedProject(t, s, "panel")
+			session, err := s.CreateSession(ctx, sampleRecord("panel"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().UTC()
+			review := domain.Review{ID: "primary", SessionID: session.ID, ProjectID: session.ProjectID, Harness: domain.ReviewerCodex, CreatedAt: now, UpdatedAt: now}
+			if err := s.UpsertReview(ctx, review); err != nil {
+				t.Fatal(err)
+			}
+			conversation, err := s.CreateReviewConversation(ctx, "primary-conversation", review.ID, session.ProjectID, session.ID, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := s.ClaimReviewChatController(ctx, review.ID, "provider", "generation", now); err != nil || !ok {
+				t.Fatalf("claim=%v error=%v", ok, err)
+			}
+			if ok, err := s.AppendReviewUserMessage(ctx, conversation.ID, session.ID, review.ID, "generation", domain.ConversationMessage{ID: "synthesis", ClientMessageID: "review-batch:final", Text: "Synthesize the reports", Origin: origin}, "queued-turn", now); err != nil || !ok {
+				t.Fatalf("append=%v error=%v", ok, err)
+			}
+			// No provider has handled this queued turn yet. Acceptance is sufficient;
+			// recovery must not replay a prompt whose result may already be in flight.
+			exists, err := s.ReviewPanelDispatchExists(ctx, review.ID, "review-batch:final")
+			if err != nil || exists != (origin == domain.MessageOriginDaemon) {
+				t.Fatalf("receipt=%v error=%v", exists, err)
+			}
+			for _, target := range []struct{ review, message string }{{"other-review", "review-batch:final"}, {review.ID, "review-batch:other"}} {
+				exists, err := s.ReviewPanelDispatchExists(ctx, target.review, target.message)
+				if err != nil || exists {
+					t.Fatalf("unrelated dispatch matched: %+v receipt=%v error=%v", target, exists, err)
+				}
+			}
+		})
+	}
+}
+
+func TestReviewCleanupFailsOnlyAbandonedOwnedBatches(t *testing.T) {
+	for _, abandon := range []bool{false, true} {
+		name := "explicit cleanup keeps cancellation semantics"
+		if abandon {
+			name = "cold restore fails abandoned batches"
+		}
+		t.Run(name, func(t *testing.T) {
+			s := newTestStore(t)
+			ctx := t.Context()
+			seedProject(t, s, "cleanup-batches")
+			session, err := s.CreateSession(ctx, sampleRecord("cleanup-batches"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().UTC()
+			for _, id := range []string{"primary", "support"} {
+				row := domain.Review{ID: id, SessionID: session.ID, ProjectID: session.ProjectID, Harness: domain.ReviewerCodex, CreatedAt: now, UpdatedAt: now}
+				if id == "support" {
+					row.Slot = "support"
+				}
+				if err := s.UpsertReview(ctx, row); err != nil {
+					t.Fatal(err)
+				}
+				conversation, err := s.CreateReviewConversation(ctx, id+"-conversation", id, session.ProjectID, session.ID, now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if ok, err := s.ClaimReviewChatController(ctx, id, id+"-provider", "generation", now); err != nil || !ok {
+					t.Fatalf("claim %s: %v %v", id, ok, err)
+				}
+				if ok, err := s.AppendReviewUserMessage(ctx, conversation.ID, session.ID, id, "generation", domain.ConversationMessage{ID: id + "-message", ClientMessageID: "review-batch:draft-batch", Text: "Review independently", Origin: domain.MessageOriginDaemon}, id+"-turn", now); err != nil || !ok {
+					t.Fatalf("append %s: %v %v", id, ok, err)
+				}
+				if err := s.BindTurnToProvider(ctx, id+"-turn", id+"-provider-turn", now); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if ok, err := s.AppendReviewUserMessage(ctx, "primary-conversation", session.ID, "primary", "generation", domain.ConversationMessage{ID: "human-message", ClientMessageID: "review-batch:human-batch", Text: "Explain the change", Origin: domain.MessageOriginHuman}, "human-turn", now); err != nil || !ok {
+				t.Fatalf("append human turn: %v %v", ok, err)
+			}
+			cases := []struct {
+				id, review, batch string
+				before, after     domain.ReviewRunStatus
+			}{
+				{"main", "primary", "final-batch", domain.ReviewRunRunning, domain.ReviewRunRunning},
+				{"draft-a", "primary", "draft-batch", domain.ReviewRunRunning, domain.ReviewRunFailed},
+				{"draft-b", "primary", "draft-batch", domain.ReviewRunRunning, domain.ReviewRunFailed},
+				{"submitted", "primary", "draft-batch", domain.ReviewRunComplete, domain.ReviewRunComplete},
+				{"next-batch", "primary", "next-batch", domain.ReviewRunRunning, domain.ReviewRunRunning},
+				{"human", "primary", "human-batch", domain.ReviewRunRunning, domain.ReviewRunRunning},
+				{"other-reviewer", "support", "draft-batch", domain.ReviewRunRunning, domain.ReviewRunRunning},
+			}
+			for _, tc := range cases {
+				run := domain.ReviewRun{ID: tc.id, ReviewID: tc.review, SessionID: session.ID, BatchID: tc.batch, Harness: domain.ReviewerCodex, TargetSHA: tc.id, Status: tc.before, CreatedAt: now}
+				if tc.before == domain.ReviewRunComplete {
+					run.Verdict, run.Body = domain.VerdictApproved, "saved report"
+				}
+				if err := s.InsertReviewRun(ctx, run); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cleanup := s.CleanupOwnedReviewControllerWork
+			if abandon {
+				cleanup = s.AbandonOwnedReviewControllerWork
+			}
+			if owned, err := cleanup(ctx, "primary", "primary-conversation", "obsolete-generation", now); err != nil || owned {
+				t.Fatalf("stale cleanup: %v %v", owned, err)
+			}
+			draft, _, err := s.GetReviewRun(ctx, "draft-a")
+			if err != nil || draft.Status != domain.ReviewRunRunning {
+				t.Fatalf("stale cleanup changed the draft: %+v %v", draft, err)
+			}
+			for range 2 {
+				if owned, err := cleanup(ctx, "primary", "primary-conversation", "generation", now); err != nil || !owned {
+					t.Fatalf("owned cleanup: %v %v", owned, err)
+				}
+			}
+			for _, tc := range cases {
+				expected := tc.after
+				if !abandon {
+					expected = tc.before
+				}
+				run, found, err := s.GetReviewRun(ctx, tc.id)
+				if err != nil || !found || run.Status != expected {
+					t.Fatalf("%s after cleanup: %+v found=%v error=%v", tc.id, run, found, err)
+				}
+				if tc.before == domain.ReviewRunComplete && (run.Verdict != domain.VerdictApproved || run.Body != "saved report") {
+					t.Fatalf("submitted report changed: %+v", run)
+				}
+			}
+			snapshot, err := s.LoadConversationSnapshot(ctx, "support-conversation")
+			if err != nil || len(snapshot.Turns) != 1 || snapshot.Turns[0].State != domain.TurnStateRunning {
+				t.Fatalf("other reviewer turn changed: %+v error=%v", snapshot.Turns, err)
+			}
+
+			if !abandon {
+				if _, err := s.CancelRunningReviewRunsBySession(ctx, session.ID, "cancelled by user"); err != nil {
+					t.Fatal(err)
+				}
+				primary, _, err := s.GetReviewRun(ctx, "main")
+				if err != nil || primary.Status != domain.ReviewRunCancelled {
+					t.Fatalf("explicit cancellation changed: %+v error=%v", primary, err)
+				}
+			}
+
+		})
+	}
+}
