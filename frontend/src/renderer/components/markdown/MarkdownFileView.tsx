@@ -169,7 +169,9 @@ export function MarkdownFileView({
 				if (thumbnail) return <span>{children}</span>;
 				// Linked pictures open in the image viewer too. Avoid placing the
 				// image's zoom button inside an external or fragment link.
-				if (node?.children.some((child) => child.type === "element" && child.tagName === "img")) return <span>{children}</span>;
+				if (node?.children.some(function containsImage(child): boolean {
+					return child.type === "element" && (child.tagName === "img" || child.children.some(containsImage));
+				})) return <span>{children}</span>;
 				if (!href) return <>{children}</>;
 				if (href.startsWith("#")) {
 					return (

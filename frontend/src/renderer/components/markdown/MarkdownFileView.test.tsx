@@ -128,9 +128,14 @@ describe("MarkdownFileView", () => {
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 	});
 
-	it("zooms linked images without nesting controls or opening their external link", async () => {
+	it.each([
+		"![Chart](./chart.png)",
+		"**![Chart](./chart.png)**",
+		"*![Chart](./chart.png)*",
+		"***![Chart](./chart.png)***",
+	])("zooms linked images without nesting controls or opening their external link: %s", async (image) => {
 		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
-		const { container } = render(view("[![Chart](./chart.png)](https://example.com/full.png)"));
+		const { container } = render(view(`[${image}](https://example.com/full.png)`));
 		expect(container.querySelector("a button")).toBeNull();
 		await userEvent.click(screen.getByRole("button", { name: "Open image: Chart" }));
 		expect(screen.getByRole("dialog", { name: "Chart" })).toBeVisible();

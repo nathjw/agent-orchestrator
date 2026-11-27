@@ -6,7 +6,7 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
 ## Markdown reading width and embedded images (2026-11-27)
 
-- `fa800df8c9` makes Markdown documents follow the thin client's saved Chat width
+- `146c48fbad` makes Markdown documents follow the thin client's saved Chat width
   preset: Normal, Wide, Wider or Full width. The shell publishes the existing
   width variable on the document root so expanded artifact/file portals inherit
   it too. Shared Markdown retains its previous width when no preference is set
@@ -25,6 +25,16 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   saved preference reload, and image mouse/keyboard dismissal. The complete
   upstream frontend and renderer smoke results are recorded in the task's
   registered validation report; repository Actions is disabled at verification.
+- Rebase onto `cdd8b5eca7` preserves both independent desktop smoke branches:
+  readable coordination posts from main and this PR's Markdown/image checks.
+  The shared insertion point was the only conflict; the document implementation
+  is unchanged. The original implementation was `fa800df8c9` before replay.
+- Review follow-up detects image descendants beneath emphasis, strong and
+  nested inline formatting, keeping their zoom buttons out of external links.
+  Three formatted cases fail before the fix and pass with recursive detection.
+- Rebase/review validation: 36 focused tests, all 327 thin tests, both TypeScript
+  checks and Linux package/audit pass. Both retained native smoke branches pass
+  with no renderer page errors; the broader initial-run gaps above remain.
 
 ## Work item defaults (2026-11-27)
 
