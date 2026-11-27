@@ -2245,3 +2245,22 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 - Rebase implementation `ebcb96f1c7` onto `d66171fda6` retains the new
   Automatic review card badge and host-grouped settings alongside titles,
   including draft restoration and submission locks.
+
+## Explicit project Board navigation (2026-11-27)
+
+- `7fa7bb0b50` adds **Board** above **Work queue** in each thin-client project's
+  children. Board owns the existing host-scoped project navigation and selected
+  highlight. Clicking the project name does nothing; its chevron, creation
+  button and actions menu retain their independent behavior.
+- Preserve the explicit Board row and native smoke selectors when reconciling
+  upstream sidebar changes. Offline hosts disable Board like Work queue;
+  duplicate project IDs remain scoped to their owning host. This changes no
+  daemon API, preload, transport, authentication or execution capability.
+- Node 24.22.3 verification: all 224 thin tests, 39 sidebar regressions, frontend
+  and E2E typechecks, Linux packaging/capability audit and 9 daemon bundle script
+  tests pass. A focused sandboxed Electron fixture verifies Board selection,
+  Work queue navigation and the inert project label with no JavaScript errors.
+  Matching before/after captures and broader-suite results are session artifacts.
+  The initial full desktop smoke stalled and was stopped before the focused
+  rerun. Docker socket access is denied locally; the container bundle and
+  Windows/macOS desktop builds require private CI.
