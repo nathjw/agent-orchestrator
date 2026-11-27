@@ -3286,3 +3286,7 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   Upgrade the paired daemon for inclusive steering; the desktop alone cannot
   change an older host's queue delivery. Checks and native fixture evidence are
   recorded in the task PR and session report.
+- Review follow-up keeps the delivered prefix before the selected prompt in
+  its steer segment, after earlier assistant work. Mounted and native tests use
+  the persisted steer/delivery receipts and reload the conversation; ordinary
+  batch placement, the steer's timestamp and its visual-turn identity survive.
