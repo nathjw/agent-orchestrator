@@ -18,9 +18,9 @@ func TestTriagePostFakeGH(t *testing.T) {
 	stdinIsInteractive = func(io.Reader) bool { return true }
 	t.Cleanup(func() { stdinIsInteractive = old })
 	for _, tc := range []struct {
-		name, state, related, input, label, auth, fail, want string
-		tty, missing, wantErr, crlf, emptyComment            bool
-		calls                                                int
+		name, state, related, input, label, auth, fail, want       string
+		tty, missing, wantErr, crlf, emptyComment, prefixedComment bool
+		calls                                                      int
 	}{
 		{name: "yes", state: "ready", input: "y\n", label: "present", auth: "ok", tty: true, want: "filed", calls: 2},
 		{name: "new issue empty comment", state: "ready", input: "y\n", auth: "ok", tty: true, emptyComment: true, want: "filed", calls: 2},
@@ -31,6 +31,7 @@ func TestTriagePostFakeGH(t *testing.T) {
 		{name: "draft", state: "draft", input: "y\n", auth: "ok", tty: true, want: "draft"},
 		{name: "missing", missing: true, input: "y\n", auth: "ok", tty: true, want: "draft"},
 		{name: "duplicate", state: "duplicate", related: "#12", input: "y\n", label: "present", auth: "ok", tty: true, want: "commented", calls: 3},
+		{name: "duplicate already attributed", state: "duplicate", related: "#12", input: "y\n", auth: "ok", tty: true, prefixedComment: true, want: "commented", calls: 3},
 		{name: "CRLF ready", state: "ready", input: "y\n", auth: "ok", tty: true, crlf: true, want: "filed", calls: 2},
 		{name: "CRLF duplicate", state: "duplicate", related: "#12", input: "y\n", auth: "ok", tty: true, crlf: true, want: "commented", calls: 3},
 		{name: "duplicate declined", state: "duplicate", related: "#12", input: "n\n", auth: "ok", tty: true, want: "skipped", calls: 1},
@@ -59,6 +60,9 @@ else echo https://github.com/OrchestratorInc/agent-orchestrator/issues/12#issuec
 `)
 			human := "The view closed. It should have stayed open.\n\nSeen on dev, test OS, daemon stopped. Related: " + tc.related + "."
 			comment := "The view closed again today. I saw it after opening a session."
+			if tc.prefixedComment {
+				comment = ":robot: " + comment
+			}
 			if tc.emptyComment {
 				comment = ""
 			}
@@ -125,7 +129,7 @@ else echo https://github.com/OrchestratorInc/agent-orchestrator/issues/12#issuec
 				}
 				wantBody := human
 				if tc.state == "duplicate" {
-					wantBody = comment
+					wantBody = ":robot: The view closed again today. I saw it after opening a session."
 				}
 				if string(body) != wantBody || !strings.Contains(out.String(), string(body)) || strings.Contains(string(body), triageEvidenceHeading) || strings.Contains(string(body), "status:") {
 					t.Fatalf("posted body %q, preview %s", body, out.String())
@@ -137,7 +141,8 @@ else echo https://github.com/OrchestratorInc/agent-orchestrator/issues/12#issuec
 				}
 				if posts == 2 {
 					postedEvidence, _ := os.ReadFile(filepath.Join(dir, "post-evidence.md"))
-					if string(postedEvidence) != evidence || !strings.Contains(out.String(), evidence) {
+					wantEvidence := ":robot: \n\n" + evidence
+					if string(postedEvidence) != wantEvidence || !strings.Contains(out.String(), wantEvidence) {
 						t.Fatal(string(postedEvidence), out.String())
 					}
 				}

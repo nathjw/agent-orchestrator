@@ -80,6 +80,37 @@ func TestBuildSystemPrompt_WorkerIncludesRulesAndOrchestrator(t *testing.T) {
 	}
 }
 
+func TestBuildSystemPrompt_ExternalCommunicationForEveryRole(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		role       sessionPromptRole
+		standalone bool
+	}{
+		{name: "worker", role: sessionPromptRoleWorker},
+		{name: "standalone worker", role: sessionPromptRoleWorker, standalone: true},
+		{name: "orchestrator", role: sessionPromptRoleOrchestrator},
+		{name: "task agent", role: sessionPromptRoleTaskAgent},
+		{name: "standalone task agent", role: sessionPromptRoleTaskAgent, standalone: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := buildSystemPromptText(systemPromptConfig{Role: tc.role, Standalone: tc.standalone})
+			for _, want := range []string{
+				"When authorized to post asynchronous communication on the user's behalf",
+				"always prefix each message body with the literal `:robot: `",
+				"PR/MR comments, review summaries, each inline review comment, thread replies, issue comments, Slack posts",
+				"`:robot: Approved: ready to merge.`",
+				"If a message already starts with this prefix, do not add it again",
+				"Do not add this prefix to PR/MR descriptions, GitHub issue bodies (including public issues), documentation, or other documents",
+				"not your replies to the user in this session",
+			} {
+				if !strings.Contains(got, want) {
+					t.Errorf("system prompt missing communication guidance %q", want)
+				}
+			}
+		})
+	}
+}
+
 func TestSystemPromptGuardAllowsHighLevelRoleAndBehaviorSummary(t *testing.T) {
 	got := systemPromptGuard()
 	for _, want := range []string{

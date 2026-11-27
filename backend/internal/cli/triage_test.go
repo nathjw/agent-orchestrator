@@ -88,6 +88,20 @@ func TestTriagePromptAsksForAShortReport(t *testing.T) {
 	}
 }
 
+func TestTriagePromptAttributesComments(t *testing.T) {
+	for _, terminal := range []bool{false, true} {
+		prompt := triagePrompt(t.TempDir(), terminal)
+		for _, want := range []string{
+			"prefix every GitHub comment body (including evidence comments) with the literal `:robot: `, exactly once",
+			"Do not prefix issue titles, issue bodies, or the saved report document",
+		} {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("terminal=%v triage prompt missing %q", terminal, want)
+			}
+		}
+	}
+}
+
 func TestTriageAgentSelection(t *testing.T) {
 	for _, tc := range []struct {
 		name, requested, want string
