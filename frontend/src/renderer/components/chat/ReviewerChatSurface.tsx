@@ -17,6 +17,7 @@ export function ReviewerChatSurface({
 	hostId,
 	hostUnreachable = false,
 	hideHeader = false,
+	allowResume = true,
 	onOpenShell,
 	openingShell,
 	shellError,
@@ -30,6 +31,8 @@ export function ReviewerChatSurface({
 	hostId?: string;
 	hostUnreachable?: boolean;
 	hideHeader?: boolean;
+	/** The session-level restore route restores its selected primary reviewer. */
+	allowResume?: boolean;
 	/** Opens a shell in the worker's worktree: the stopped banner's other way on. */
 	onOpenShell?: () => void;
 	openingShell?: boolean;
@@ -95,7 +98,7 @@ export function ReviewerChatSurface({
 			onDecide={commands.resolve}
 			onResolveInput={commands.resolveInput}
 			onInterrupt={commands.interrupt}
-			onResumeAgent={() => commands.resumeAgent(workerSessionId)}
+			onResumeAgent={allowResume ? () => commands.resumeAgent(workerSessionId) : undefined}
 			resumingAgent={commands.resumingAgent}
 			resumeError={commands.resumeError}
 			onOpenShell={hostUnreachable ? undefined : onOpenShell}

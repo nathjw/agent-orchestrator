@@ -1001,6 +1001,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 			workerSessionId={sessionId}
 			workerSession={session}
 			reviewId={reviewId}
+			allowResume={reviewId === reviewerQuery.data?.reviewerSurface?.reviewId}
 			onOpenFile={handleOpenFile}
 			onOpenArtifact={handleOpenArtifact}
 			onOpenLinkInBrowser={browserView.openLink}

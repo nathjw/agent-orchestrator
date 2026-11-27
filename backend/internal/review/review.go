@@ -1708,7 +1708,10 @@ func (e *Engine) reconcileExitedReviewer(ctx stdctx.Context, review *domain.Revi
 	for _, run := range runs {
 		if run.ReviewID == review.ID && run.Status == domain.ReviewRunRunning && run.PanelSnapshot != "" && !run.PanelDispatched {
 			var snapshot panelSnapshot
-			if err := json.Unmarshal([]byte(run.PanelSnapshot), &snapshot); err != nil || !snapshot.Parallel {
+			if err := json.Unmarshal([]byte(run.PanelSnapshot), &snapshot); err != nil {
+				return false, fmt.Errorf("decode review panel: %w", err)
+			}
+			if !snapshot.Parallel {
 				return false, nil
 			}
 		}

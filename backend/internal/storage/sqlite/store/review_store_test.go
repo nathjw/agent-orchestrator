@@ -874,3 +874,44 @@ func TestInsertReviewRunAllowsRerunAfterApproval(t *testing.T) {
 		t.Fatalf("approval history = %+v, %v", runs, err)
 	}
 }
+
+func TestReviewPanelDispatchReceiptIncludesQueuedMessages(t *testing.T) {
+	for _, origin := range []domain.MessageOrigin{domain.MessageOriginDaemon, domain.MessageOriginHuman} {
+		t.Run(string(origin), func(t *testing.T) {
+			s := newTestStore(t)
+			ctx := t.Context()
+			seedProject(t, s, "panel")
+			session, err := s.CreateSession(ctx, sampleRecord("panel"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().UTC()
+			review := domain.Review{ID: "primary", SessionID: session.ID, ProjectID: session.ProjectID, Harness: domain.ReviewerCodex, CreatedAt: now, UpdatedAt: now}
+			if err := s.UpsertReview(ctx, review); err != nil {
+				t.Fatal(err)
+			}
+			conversation, err := s.CreateReviewConversation(ctx, "primary-conversation", review.ID, session.ProjectID, session.ID, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := s.ClaimReviewChatController(ctx, review.ID, "provider", "generation", now); err != nil || !ok {
+				t.Fatalf("claim=%v error=%v", ok, err)
+			}
+			if ok, err := s.AppendReviewUserMessage(ctx, conversation.ID, session.ID, review.ID, "generation", domain.ConversationMessage{ID: "synthesis", ClientMessageID: "review-batch:final", Text: "Synthesize the reports", Origin: origin}, "queued-turn", now); err != nil || !ok {
+				t.Fatalf("append=%v error=%v", ok, err)
+			}
+			// No provider has handled this queued turn yet. Acceptance is sufficient;
+			// recovery must not replay a prompt whose result may already be in flight.
+			exists, err := s.ReviewPanelDispatchExists(ctx, review.ID, "review-batch:final")
+			if err != nil || exists != (origin == domain.MessageOriginDaemon) {
+				t.Fatalf("receipt=%v error=%v", exists, err)
+			}
+			for _, target := range []struct{ review, message string }{{"other-review", "review-batch:final"}, {review.ID, "review-batch:other"}} {
+				exists, err := s.ReviewPanelDispatchExists(ctx, target.review, target.message)
+				if err != nil || exists {
+					t.Fatalf("unrelated dispatch matched: %+v receipt=%v error=%v", target, exists, err)
+				}
+			}
+		})
+	}
+}

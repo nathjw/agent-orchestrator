@@ -658,7 +658,7 @@ func (s *Store) ReviewQueueSettings(ctx context.Context, id domain.SessionID) (d
 // ReviewPanelDispatchExists distinguishes an accepted synthesis turn from an
 // interrupted claim without replaying a possibly already-published review.
 func (s *Store) ReviewPanelDispatchExists(ctx context.Context, reviewID, messageID string) (bool, error) {
-	exists, err := s.qr.ReviewPanelDispatchExists(ctx, gen.ReviewPanelDispatchExistsParams{HandledByReviewID: sql.NullString{String: reviewID, Valid: true}, ClientMessageID: messageID})
+	exists, err := s.qr.ReviewPanelDispatchExists(ctx, gen.ReviewPanelDispatchExistsParams{CurrentReviewID: sql.NullString{String: reviewID, Valid: true}, ClientMessageID: messageID})
 	return exists, err
 }
 

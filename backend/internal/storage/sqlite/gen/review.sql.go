@@ -1118,20 +1118,20 @@ func (q *Queries) RestoreReviewLaunchState(ctx context.Context, arg RestoreRevie
 
 const reviewPanelDispatchExists = `-- name: ReviewPanelDispatchExists :one
 SELECT EXISTS (
- SELECT 1 FROM conversation_turns turn
- JOIN conversation_messages message ON message.turn_id = turn.id AND message.conversation_id = turn.conversation_id
- WHERE turn.handled_by_review_id = ? AND message.client_message_id = ?
+ SELECT 1 FROM conversations conversation
+ JOIN conversation_messages message ON message.conversation_id = conversation.id
+ WHERE conversation.current_review_id = ? AND message.client_message_id = ?
  AND message.role = 'user' AND message.origin = 'daemon'
 )
 `
 
 type ReviewPanelDispatchExistsParams struct {
-	HandledByReviewID sql.NullString
-	ClientMessageID   string
+	CurrentReviewID sql.NullString
+	ClientMessageID string
 }
 
 func (q *Queries) ReviewPanelDispatchExists(ctx context.Context, arg ReviewPanelDispatchExistsParams) (bool, error) {
-	row := q.db.QueryRowContext(ctx, reviewPanelDispatchExists, arg.HandledByReviewID, arg.ClientMessageID)
+	row := q.db.QueryRowContext(ctx, reviewPanelDispatchExists, arg.CurrentReviewID, arg.ClientMessageID)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err

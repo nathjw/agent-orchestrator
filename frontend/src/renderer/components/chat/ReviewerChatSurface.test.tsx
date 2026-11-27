@@ -37,7 +37,7 @@ vi.mock("./ChatWorkspace", () => ({
 	ChatWorkspace: ({ onOpenShell, openingShell, shellError, onResumeAgent, onSessionLinkOpen, draftOwner, models, onChooseSettings, approvalModes, annotationNavigationRequest, onAnnotationNavigationHandled }: { onOpenShell?: () => void; openingShell?: boolean; shellError?: string; onResumeAgent?: () => void; onSessionLinkOpen?: (url: string) => void; draftOwner?: { sessionId: string }; models?: ChatModel[]; onChooseSettings?: (settings: TurnSettings) => void; approvalModes?: string[]; annotationNavigationRequest?: { id: string; messageId?: string }; onAnnotationNavigationHandled?: (id: string) => void }) => (
 		<>
 		<button type="button" data-message-id={annotationNavigationRequest?.messageId} onClick={() => annotationNavigationRequest && onAnnotationNavigationHandled?.(annotationNavigationRequest.id)}>Navigation request</button>
-		<button onClick={onResumeAgent}>Resume agent</button>
+		{onResumeAgent ? <button onClick={onResumeAgent}>Resume agent</button> : null}
 		{onOpenShell ? <button type="button" data-opening={String(Boolean(openingShell))} data-error={shellError} onClick={onOpenShell}>Open shell</button> : null}
 		<button type="button" data-draft-owner={draftOwner?.sessionId} onClick={() => onSessionLinkOpen?.("ao://sessions/project/session")}>
 			Open session
@@ -108,4 +108,11 @@ describe("ReviewerChatSurface", () => {
 		"remote:https%3A%2F%2Fremote.example:review%3Areview-1",
 	);
 	});
+});
+
+
+it("keeps supporting history readable without offering the primary restore action", () => {
+ render(<ReviewerChatSurface workerSessionId="worker-1" reviewId="supporting-review" allowResume={false} />);
+ expect(screen.queryByRole("button", {name:"Resume agent"})).not.toBeInTheDocument();
+ expect(screen.getByRole("button", {name:"Open session"})).toBeInTheDocument();
 });
