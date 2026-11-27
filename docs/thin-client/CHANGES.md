@@ -4,6 +4,30 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Task pull request stacks (2026-11-28)
+
+- `14d8b72cf7` groups a task's native GitHub stacks on the thin board and
+  inspector, retaining bottom-first merge order across open, draft and merged
+  layers. Multiple stacks carry their repository names; other linked PRs stay
+  separate. Dependencies outside the task remain visible and labelled in the
+  inspector. Classic detail cards follow stack order, and the optional shared
+  PR selector can focus tracked layers without promoting linked references.
+- Preserve the thin-only `TaskPRStacks` presentation and grouping hook, shared
+  stack query options/cache, the small board PR presentation slot and inspector
+  guards on upstream merges. The full desktop keeps its existing presentation.
+  Reads remain host scoped and use the existing authenticated stack API; no
+  daemon contract, local execution, IPC or mutation authority changes.
+- Reference-only PRs join a discovered stack through a tracked layer. Unknown
+  membership retains the PR; a failed refresh preserves the last known order
+  and the inspector identifies incomplete information. Stack identities use
+  URLs, keeping same-number stacks in different repositories distinct.
+- Regression tests cover mixed membership, multiple repositories, merged and
+  external layers, cache scoping, disabled reads, focus and refresh failures.
+  `AO_THIN_SMOKE_PR_STACKS_ONLY=1` exercises the real sandboxed thin Electron
+  board and shipped classic inspector with disposable remote fixture data.
+  Native before/after screenshots and a recording are registered with the task;
+  they are deliberately excluded from the checkout.
+
 ## Top-level outgoing session messages (2026-11-28)
 
 - `5bd4a10189` keeps **Messaged session** blocks outside both **Worked for** and
