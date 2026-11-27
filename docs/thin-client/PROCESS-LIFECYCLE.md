@@ -10,9 +10,9 @@ from a host leaves that host's work running.
 | --- | --- |
 | A normal Chat turn finishes | Keeps the conversation ready for follow-up work. A persistent conversation can have an `ao chat-host`, a harness process, and harness helpers. |
 | An ordinary Chat session becomes idle | The private `ao_local` daemon enables idle hibernation at every boot. After ten idle minutes, the existing 30-second sweep can release eligible providers. The next message resumes their native conversation. |
-| A review finishes | The existing one-minute review sweep retires its Chat provider once the controller is quiescent and no running pass remains for that exact reviewer identity. Results and readable Chat history remain available. |
+| A review finishes | The existing one-minute review sweep retires its Chat provider once the controller, durable work and provider-owned background work are quiescent and no running pass remains for that exact reviewer identity. Results and readable Chat history remain available. |
 | A human explicitly resumes a reviewer | Keeps that controller available across idle sweeps for reading, composing and follow-up delivery, including review passes reusing it. Replacement or explicit archive ends this exemption. History/context inspection alone starts no provider. |
-| The daemon restarts | Recovers unfinished reviews or Chat turns with their saved harness, model and approval settings. Completed, settled reviewer conversations remain stopped. Hosts belonging to archived or missing workers are excluded from recovery ownership. Ordinary session reconnection is preserved. |
+| The daemon restarts | Recovers unfinished reviews or Chat turns with their saved harness, model and approval settings. Settled reviewer runtimes are not recreated; detached hosts with unverified background work retain ownership until an explicit Resume or archive. Hosts belonging to archived or missing workers are excluded from recovery ownership. Ordinary session reconnection is preserved. |
 | An extra agent is locked or archived | Fences new work, stops its controller/runtime and owned shells, and retains history. Unlock/restore reveals the saved agent without starting it. |
 | A task/session is archived, including merge lifecycle cleanup | Stops its additional agents, its Chat provider or Terminal runtime, reviewer resources, and owned auxiliary resources. Dirty worktrees are preserved by the existing cleanup guards. |
 | A Chat shutdown fails during task archive | Returns the failure and preserves the session/workspace for retry instead of reporting successful archival while a provider may remain alive. |
@@ -33,6 +33,20 @@ Successful reviewer retirement clears durable controller ownership as well as
 the runtime handle. A stopped review therefore does not keep harness maintenance
 blocked. Active work, unconfirmed shutdown and explicitly resumed controllers
 retain their ownership; saved conversation identity and history remain available.
+
+Automatic reviewer retirement uses the provider's existing `CanHibernate` check.
+Running background terminals/tasks, inventory errors and unsupported checks retain
+the provider. Inventory runs outside the start/stop gate; retirement then rechecks
+the controller generation, sends and durable work so an earlier inventory cannot
+authorize stopping a replacement or a newly completed follow-up. The native
+hibernation stop preserves conversation history for later Resume.
+
+Without a controller, provider-owned work is unverified. Automatic cleanup keeps
+the saved host and ownership and does not start a completed runtime just to inspect
+it. Normal unfinished-work recovery still applies. Explicit Resume can reconnect;
+explicit archive uses the authenticated owned-host shutdown path even without an
+in-memory controller. Older providers that cannot verify background quiescence
+remain subject to explicit lifecycle cleanup.
 
 Provider shutdown uses the existing graceful stop and forced-stop fallback.
 Unix hosts signal the owned process group, allowing the harness to clean up its
