@@ -4,6 +4,29 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Visible compaction and consequential chat outcomes (2026-11-28)
+
+- `379aa85077` keeps compaction markers and available token savings outside
+  **Worked for** in the thin client. The same audit keeps permission decisions,
+  session/PR actions, nonzero/stopped/unknown tool outcomes and unsuccessful or
+  missing subagent outcomes visible. Consequential activities split ordinary
+  activity groups too, preventing a second disclosure from hiding them.
+- The legacy spawned-session list stays outside the turn fold and initially
+  opens in thin orchestrator Chat, exposing current status without two clicks.
+  Successful routine tools, finished thinking and successful subagent teams
+  retain their folds. Existing warning, context/agent change, question, report
+  attention, plan and artifact summaries retain their presentation.
+- Preserve `isThinNoticeItem`, the team-outcome guard and both spawned-list
+  guards when merging upstream. Full desktop defaults are retained. No daemon,
+  API, credential, network, execution or permission-policy change is introduced.
+- Initial validation: 55 focused notice/worker-update tests, existing compaction,
+  thinking and subagent checks, both TypeScript checks, Linux packaging and the
+  649-entry capability audit pass. A sandboxed native Electron fixture captures
+  matching base/fixed turns, checks closed-work visibility, expansion without
+  duplicate markers, PR metadata/link access and reload persistence. Exact broad
+  suite results and platform gaps are recorded in the PR and session report;
+  hosted Actions remain owner-disabled and macOS/Windows are not run locally.
+
 ## Task summary account details (2026-11-27)
 
 - `de4c3abc47` hides the account picker and subscription limit meters from the
