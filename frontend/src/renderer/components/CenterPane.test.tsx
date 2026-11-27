@@ -7,6 +7,7 @@ import type { WorkspaceSession } from "../types/workspace";
 import { CenterPane } from "./CenterPane";
 import { TabSplitMenuContext } from "./TabContextMenu";
 import { TooltipProvider } from "./ui/tooltip";
+import { appI18n } from "../i18n";
 
 vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
 
@@ -229,7 +230,7 @@ describe("CenterPane toolbar session label", () => {
 		expect(sessionFrame).not.toHaveClass("session-primary-tab", "rounded-md");
 		expect(sessionTab).toHaveAccessibleName("do the thing · Claude Code · Working");
 		expect(sessionTab.querySelector('[title="Working"]')).not.toBeInTheDocument();
-		expect(sessionTab.querySelector('[aria-label="Agent working"]')).toBeInTheDocument();
+		expect(sessionTab.querySelector('[aria-label="Working"]')).toBeInTheDocument();
 		expect(screen.queryByRole("tab", { name: "review the change" })).not.toBeInTheDocument();
 	});
 
@@ -265,7 +266,7 @@ describe("CenterPane toolbar session label", () => {
 				name: /close/i,
 			}),
 		).not.toBeInTheDocument();
-		expect(mainContainer?.querySelector('[aria-label="Agent working"]')).toBeInTheDocument();
+		expect(mainContainer?.querySelector('[aria-label="Working"]')).toBeInTheDocument();
 
 		const auxiliaryTab = screen.getByRole("tab", { name: shell.title });
 		expect(auxiliaryTab.parentElement?.querySelector("img")).not.toBeInTheDocument();
@@ -280,7 +281,7 @@ describe("CenterPane toolbar session label", () => {
 		const ownerTab = screen.getByRole("tab", { name: /^do the thing/ });
 		const ownerCard = ownerTab.closest("[data-terminal-tab-frame]");
 		const scrollRegion = document.querySelector(".session-tab-scroll-region");
-		const workingIcon = ownerCard?.querySelector('[aria-label="Agent working"]');
+		const workingIcon = ownerCard?.querySelector('[aria-label="Working"]');
 
 		expect(ownerCard).toHaveClass("min-w-shell-tab-min", "shrink-0");
 		expect(ownerCard).not.toHaveClass("w-full", "max-w-full");
@@ -497,7 +498,7 @@ describe("CenterPane toolbar session label", () => {
 		const orchestratorTab = screen.getByRole("tab", { name: "Orchestrator · Claude Code · Working" });
 		expect(orchestratorTab).toHaveTextContent("Orchestrator");
 		expect(orchestratorTab).not.toHaveTextContent(worker.title);
-		expect(orchestratorTab.querySelector('[aria-label="Agent working"]')).toBeInTheDocument();
+		expect(orchestratorTab.querySelector('[aria-label="Working"]')).toBeInTheDocument();
 	});
 
 	it("shows 'No session' when there is no session", () => {
@@ -895,12 +896,18 @@ describe("CenterPane tab context menu", () => {
 		expect(screen.queryByRole("menuitem", { name: /Archive session/ })).not.toBeInTheDocument();
 	});
 
-	it("replaces the lead harness icon with a spinner while working", () => {
-		const { unmount } = renderCenterPane({ session: { ...worker, activity: { state: "active", lastActivityAt: "2026-11-24T00:00:00Z" } } });
-		expect(screen.getByLabelText("Agent working")).toBeInTheDocument();
-		unmount();
-		renderCenterPane({ session: { ...worker, activity: { state: "idle", lastActivityAt: "2026-11-24T00:00:00Z" } } });
-		expect(screen.queryByLabelText("Agent working")).not.toBeInTheDocument();
+	it.each([{ locale: "en", label: "Working" }, { locale: "zh-CN", label: "工作中" }])("localizes the working spinner in $locale", async ({ locale, label }) => {
+		const previousLanguage = appI18n.language;
+		try {
+			await appI18n.changeLanguage(locale);
+			const { unmount } = renderCenterPane({ session: { ...worker, activity: { state: "active", lastActivityAt: "2026-11-24T00:00:00Z" } } });
+			expect(screen.getByLabelText(label)).toBeInTheDocument();
+			unmount();
+			renderCenterPane({ session: { ...worker, activity: { state: "idle", lastActivityAt: "2026-11-24T00:00:00Z" } } });
+			expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
+		} finally {
+			await appI18n.changeLanguage(previousLanguage);
+		}
 	});
 
 	it("lists no Close tab for the session's own tab", async () => {

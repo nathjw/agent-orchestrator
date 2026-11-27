@@ -35,6 +35,7 @@ func newOrphanTestWorkspace(t *testing.T) (ws *Workspace, git, repo, tmp string)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	return ws, git, repo, tmp
 }
 

@@ -27,6 +27,18 @@ vi.mock("./sentry", () => ({
 const captureMock = vi.mocked(captureRendererEvent);
 const sentryCaptureMock = vi.mocked(captureApiErrorToSentry);
 
+// All reporting paths share the production dedupe window. Advance a controlled
+// clock for every case, including direct remote fetches, regardless of order.
+let clock = Date.UTC(2100, 0, 1);
+beforeEach(() => {
+	vi.useFakeTimers({ toFake: ["Date"] });
+	clock += 10 * 60_000;
+	vi.setSystemTime(clock);
+	captureMock.mockClear();
+	sentryCaptureMock.mockClear();
+});
+afterEach(() => vi.useRealTimers());
+
 describe("remote daemon reporting fetch", () => {
 	afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); });
 
@@ -401,16 +413,6 @@ describe("normalizeApiOperation", () => {
 });
 
 describe("api error telemetry", () => {
-	// The dedupe window keys off Date.now(); jump the clock far past any
-	// earlier test's reports so each test starts with a clean window.
-	let clock = Date.UTC(2100, 0, 1);
-	beforeEach(() => {
-		vi.useFakeTimers({ toFake: ["Date"] });
-		clock += 10 * 60_000;
-		vi.setSystemTime(clock);
-		captureMock.mockClear();
-		sentryCaptureMock.mockClear();
-	});
 	afterEach(() => {
 		vi.useRealTimers();
 		vi.restoreAllMocks();

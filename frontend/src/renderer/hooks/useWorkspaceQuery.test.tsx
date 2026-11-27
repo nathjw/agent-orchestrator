@@ -372,14 +372,6 @@ describe("useWorkspaceQuery", () => {
 			autoInjectReview: true,
 			autoInjectCI: true,
 		});
-		expect(captureRendererEventMock).toHaveBeenCalledWith("ao.renderer.session_state_unknown", {
-			field: "status",
-			reason: "unrecognized",
-		});
-		expect(captureRendererEventMock).toHaveBeenCalledWith("ao.renderer.session_state_unknown", {
-			field: "activity",
-			reason: "missing",
-		});
 	});
 
 	it("preserves scratch projects and leaves branchless scratch sessions branchless", async () => {

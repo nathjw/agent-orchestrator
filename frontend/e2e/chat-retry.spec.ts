@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { installFakeAgent } from "./support/fake-bridge";
+import { installFakeAgent, openFakeChat } from "./support/fake-bridge";
 
 const sessionId = "chat-retry";
 const now = "2026-08-24T12:00:00Z";
@@ -101,7 +101,7 @@ async function installRetryConversation(page: Page, running: boolean) {
 		}
 		await route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND", message: "not found" } } });
 	});
-	await page.goto(`/#/projects/fake-proj/sessions/${sessionId}`);
+	await openFakeChat(page, sessionId);
 	await expect(page.getByRole("log", { name: "Conversation" })).toBeVisible();
 }
 

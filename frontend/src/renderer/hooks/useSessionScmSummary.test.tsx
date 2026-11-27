@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useSessionScmSummary } from "./useSessionScmSummary";
 
 const { listSessionPullRequestsMock, subscribeSessionEventsMock } = vi.hoisted(() => ({
@@ -25,12 +25,22 @@ vi.mock("../lib/api-client", () => ({
 	apiClient: { GET: vi.fn(async () => ({ data: { prs: [] } })) },
 }));
 
+function streamUntilAbort({ signal }: { signal: AbortSignal }) {
+	return new Promise<void>((resolve) => {
+		if (signal.aborted) resolve();
+		else signal.addEventListener("abort", () => resolve(), { once: true });
+	});
+}
+
+beforeEach(() => {
+	listSessionPullRequestsMock.mockReset().mockResolvedValue({ sessionId: "session-1", pullRequests: [] });
+	subscribeSessionEventsMock.mockReset().mockImplementation(streamUntilAbort);
+});
+
 describe("useSessionScmSummary cloud source", () => {
 	it.each(["scm.updated", "pull_request.created", "pull_request.claimed"])(
 		"refreshes the inspector after %s",
 		async (type) => {
-			listSessionPullRequestsMock.mockReset().mockResolvedValue({ sessionId: "session-1", pullRequests: [] });
-			subscribeSessionEventsMock.mockReset().mockResolvedValue(undefined);
 			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 			const wrapper = ({ children }: { children: ReactNode }) => (
 				<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
@@ -42,15 +52,13 @@ describe("useSessionScmSummary cloud source", () => {
 			act(() => onEvent({ type, sequence: 1 }));
 			await waitFor(() => expect(listSessionPullRequestsMock).toHaveBeenCalledTimes(2));
 			unmount();
+			expect(subscribeSessionEventsMock.mock.calls[0][0].signal.aborted).toBe(true);
 		},
 	);
 
 	it("resumes SCM events after the stream closes", async () => {
-		listSessionPullRequestsMock.mockReset().mockResolvedValue({ sessionId: "session-1", pullRequests: [] });
 		let closeStream: (() => void) | undefined;
-		subscribeSessionEventsMock.mockReset()
-			.mockImplementationOnce(() => new Promise<void>((resolve) => { closeStream = resolve; }))
-			.mockImplementation(() => new Promise<void>(() => undefined));
+		subscribeSessionEventsMock.mockImplementationOnce(() => new Promise<void>((resolve) => { closeStream = resolve; }));
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const wrapper = ({ children }: { children: ReactNode }) => (
 			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
@@ -65,6 +73,7 @@ describe("useSessionScmSummary cloud source", () => {
 		act(() => subscribeSessionEventsMock.mock.calls[1][0].onEvent({ type: "scm.updated", sequence: 13 }));
 		await waitFor(() => expect(listSessionPullRequestsMock).toHaveBeenCalledTimes(3));
 		unmount();
+		expect(subscribeSessionEventsMock.mock.calls[1][0].signal.aborted).toBe(true);
 	});
 
 	it("maps Cloud PR details into the exact local inspector model", async () => {
@@ -109,7 +118,7 @@ describe("useSessionScmSummary cloud source", () => {
 			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
 		);
 
-		const { result } = renderHook(
+		const { result, unmount } = renderHook(
 			() => useSessionScmSummary("session-1", true, "org-1"),
 			{ wrapper },
 		);
@@ -119,5 +128,8 @@ describe("useSessionScmSummary cloud source", () => {
 			repo: "acme/widgets",
 			mergeability: { prUrl: "https://github.com/acme/widgets/pull/7" },
 		});
+		await waitFor(() => expect(subscribeSessionEventsMock).toHaveBeenCalledTimes(1));
+		unmount();
+		expect(subscribeSessionEventsMock.mock.calls[0][0].signal.aborted).toBe(true);
 	});
 });

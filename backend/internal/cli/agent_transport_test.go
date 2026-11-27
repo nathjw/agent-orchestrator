@@ -114,6 +114,30 @@ func cliTransportFixture(t *testing.T, review bool) (*agentcli.Broker, map[strin
 	return b, env, calls
 }
 
+func TestAccountListFixtureIgnoresInheritedAgentConnection(t *testing.T) {
+	cliTransportFixture(t, false)
+	if _, enabled, err := agentcli.Client(os.Getenv); err != nil || !enabled {
+		t.Fatal("synthetic parent connection was not enabled")
+	}
+
+	out, state, err := runAccountCLI(t, "completed", "account", "ls", "--json")
+	if err != nil {
+		t.Fatalf("account fixture request failed: %v", err)
+	}
+	if len(state.requests) != 1 || state.requests[0] != "GET /api/v1/agents/accounts" {
+		t.Fatal("account listing did not use the fixture HTTP server")
+	}
+	var response agentAccountsResponse
+	if err := json.Unmarshal([]byte(out), &response); err != nil || len(response.Accounts) != 3 {
+		t.Fatal("account listing did not return the fixture response")
+	}
+	for _, key := range agentcli.EnvKeys {
+		if os.Getenv(key) != "" {
+			t.Errorf("fixture retained parent connection variable %s", key)
+		}
+	}
+}
+
 func TestAgentCLIBypassesHiddenPIDAndUsesExistingReviewAPI(t *testing.T) {
 	_, _, calls := cliTransportFixture(t, true)
 	deps := Deps{ProcessAlive: func(int) bool { t.Fatal("agent command probed the host PID"); return false }, In: strings.NewReader(`{"reviews":[{"runId":"run","verdict":"approved","githubReviewId":"123"}]}`)}

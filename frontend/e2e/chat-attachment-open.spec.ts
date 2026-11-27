@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { installFakeAgent } from "./support/fake-bridge";
+import { installFakeAgent, openFakeChat } from "./support/fake-bridge";
 
 const sessionId = "attachment-open";
 const path = ".ao/attachments/attachment-open.png";
@@ -49,7 +49,7 @@ test("a sent image attachment opens at full size when clicked @T0", async ({ pag
 		}
 		await route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND", message: "not found" } } });
 	});
-	await page.goto(`/#/projects/fake-proj/sessions/${sessionId}`);
+	await openFakeChat(page, sessionId);
 
 	await page.getByRole("button", { name: "Open image: Image 1" }).click();
 	const dialog = page.getByRole("dialog");
@@ -119,7 +119,7 @@ test("a pasted image sits inline in the prose, in the composer and in history @T
 		}
 		await route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND", message: "not found" } } });
 	});
-	await page.goto(`/#/projects/fake-proj/sessions/${id}`);
+	await openFakeChat(page, id);
 
 	// History: the path in the prose is a chip that opens the image.
 	const bubble = page.locator(".cursor-chat-human-message");

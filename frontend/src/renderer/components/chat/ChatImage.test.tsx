@@ -12,7 +12,14 @@ const url = "http://127.0.0.1:4000/api/v1/sessions/s1/preview/files/.ao/attachme
 const png = new Uint8Array([137, 80, 78, 71]);
 const pngResponse = () => new Response(png, { headers: { "content-type": "image/png" } });
 
-afterEach(() => vi.restoreAllMocks());
+const showGlobalToast = useUiStore.getState().showGlobalToast;
+afterEach(() => {
+	vi.restoreAllMocks();
+	// setState copied the spy into a new state object; restoring its original
+	// owner alone does not remove that retained reference.
+	useUiStore.setState({ showGlobalToast });
+	useUiStore.getState().clearGlobalToast();
+});
 
 describe("ChatImage copy and save", () => {
 	it("uses CORS for protected thumbnails and full-size images", () => {

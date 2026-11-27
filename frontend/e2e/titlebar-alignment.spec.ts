@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { installFakeAgent } from "./support/fake-bridge";
+import { installFakeAgent, openFakeChat } from "./support/fake-bridge";
 
 test.use({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36" });
 
@@ -88,7 +88,8 @@ for (const mode of ["chat", "tui"] as const) {
 			conversationId: "motion-conversation", sessionId: "motion-worker", harness: "codex", mode: "chat", controller: "ready",
 			latestSequence: 0, oldestSequence: 0, hasMoreBefore: false, turns: [], messages: [], activities: [], settings: {},
 		} }));
-		await page.goto("/#/projects/fake-proj/sessions/motion-worker");
+		if (mode === "chat") await openFakeChat(page, "motion-worker");
+		else await page.goto("/#/projects/fake-proj/sessions/motion-worker");
 		await expect(page.getByRole("tab").first()).toBeVisible();
 		const nav = page.locator('[data-slot="titlebar-nav"]');
 		if (await nav.getByRole("button", { name: "Expand sidebar", exact: true }).count()) {

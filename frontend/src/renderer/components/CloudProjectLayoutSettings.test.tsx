@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { appI18n } from "../i18n";
 import { aoBridge } from "../lib/bridge";
 import { CloudProjectInstructionsSettings, CloudProjectRepositoriesSettings } from "./CloudProjectLayoutSettings";
@@ -49,6 +49,8 @@ beforeEach(() => {
 		page: { hasMore: false },
 	});
 });
+
+afterEach(() => vi.restoreAllMocks());
 
 function renderWith(node: React.ReactNode) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });

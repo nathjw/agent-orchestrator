@@ -66,6 +66,7 @@ type LinkedWorkspaceFiles struct {
 	Manifest WorkspaceManifest
 }
 
+// GetLinkedWorkspaceFiles reads a file manifest from a registered linked worktree.
 func (s *Service) GetLinkedWorkspaceFiles(ctx context.Context, id domain.SessionID, rawPath string) (LinkedWorkspaceFiles, error) {
 	rec, err := s.sessionWorkspaceRecord(ctx, id)
 	if err != nil {
