@@ -2818,8 +2818,9 @@ function runsOf(items: ConversationItem[]): TimelineRun[] {
 			continue;
 		}
 		// Approvals, user input, errors, reasoning, and stamped system events stay
-		// boundaries. Confirmed AO actions have no event stamp, so they batch.
-		const runnable = isOrdinaryActivity(item);
+		// boundaries. Thin-client notices also stand alone so a second activity
+		// disclosure cannot hide them after they escape the turn's work fold.
+		const runnable = isOrdinaryActivity(item) && !isThinNoticeItem(item);
 		if (runnable && last?.kind === "activities") {
 			last.items.push(item);
 			continue;
@@ -6153,11 +6154,15 @@ const TurnGroup = memo(function TurnGroup({
 	// reply under the Worked row answering a message the reader can no longer see.
 	// So does a subagent team while a child still works past the turn; once every
 	// child is done, the team folds into "Worked for" with the rest of the work.
-	const teamWorking = (run: TimelineRun) =>
+	// The thin client also keeps unsuccessful or missing child outcomes visible.
+	const teamNotice = (run: TimelineRun) =>
 		run.kind === "subagents" &&
-		run.items.some((launch) => readSubagent(launch, subagentSteps.get(launch.id) ?? [], subagentsLive.has(launch.id), subagentsStopped).state === "working");
+		run.items.some((launch) => {
+			const { state } = readSubagent(launch, subagentSteps.get(launch.id) ?? [], subagentsLive.has(launch.id), subagentsStopped);
+			return state === "working" || (import.meta.env.VITE_AO_THIN_CLIENT === "1" && state !== "done");
+		});
 	const noticeRuns = group.outcome
-		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run) || teamWorking(run) || (
+		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run) || teamNotice(run) || (
 			// Only an unfinished thought stays visible while the turn settles.
 			// Completed thinking belongs in its chronological work history.
 			import.meta.env.VITE_AO_THIN_CLIENT === "1" && run.kind === "single" && run.items[0]?.kind === "activity" && run.items[0].activityKind === "reasoning" && run.items[0].status === "running"
@@ -6354,11 +6359,12 @@ const TurnGroup = memo(function TurnGroup({
 	// into its summary. A settled turn loaded from history mounts it without the fade.
 	const disclosureKey = `${group.key}:worked`;
 	const workedDurationMs = outcome?.durationMs !== undefined && outcome.durationMs > 0 ? outcome.durationMs : undefined;
-	// Agents the turn spawned are part of its work, so they fold with its steps.
+	// Full desktop folds spawned agents with the work; thin keeps their current status visible.
 	const spawned = workerUpdates && outcome ? spawnedSessionIds(group.items) : [];
 	const spawnedLine = spawned.length > 0 ? <SpawnedAgents key="spawned" sessionIds={spawned} /> : null;
-	const hasFoldedWork = foldedRuns.length > 0 || spawnedLine !== null;
-	const foldedWork = (): ReactNode[] => [...foldedRuns.flatMap(renderWorkerRun), ...(spawnedLine ? [spawnedLine] : [])];
+	const foldedSpawnedLine = import.meta.env.VITE_AO_THIN_CLIENT === "1" ? null : spawnedLine;
+	const hasFoldedWork = foldedRuns.length > 0 || foldedSpawnedLine !== null;
+	const foldedWork = (): ReactNode[] => [...foldedRuns.flatMap(renderWorkerRun), ...(foldedSpawnedLine ? [foldedSpawnedLine] : [])];
 	const showsWorked = Boolean(
 		// A message refused for its login did no work, so it gets no "Worked for".
 		outcome && !onlyRead && !loginNoteMessageId && (hasFoldedWork || workedDurationMs !== undefined),
@@ -6406,6 +6412,7 @@ const TurnGroup = memo(function TurnGroup({
 	if (!outcome) body.push(...workedRuns.flatMap(renderWorkerRun));
 	// Settled steers still carry the reports they delivered.
 	if (outcome) body.push(...noticeRuns.flatMap(renderWorkerRun));
+	if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && spawnedLine) body.push(spawnedLine);
 	if (finalRun) body.push(renderRun(finalRun));
 	return (
 		// Positioned, so the live row that popLayout lifts out of the flow as the turn
@@ -7624,8 +7631,17 @@ function isNoticeRun(run: TimelineRun): boolean {
 	return run.items.some(isNoticeItem);
 }
 
+/** State changes and consequential outcomes must survive both thin-client work folds. */
+function isThinNoticeItem(item: ConversationItem): boolean {
+	if (import.meta.env.VITE_AO_THIN_CLIENT !== "1" || item.kind !== "activity") return false;
+	return isCompaction(item) || item.activityKind === "approval" || item.activityKind === "ao_action" || (
+		isOrdinaryActivity(item) && (item.status === "failed" || item.status === "cancelled" || item.status === "recovered")
+	);
+}
+
 function isNoticeItem(item: ConversationItem | undefined): boolean {
 	if (item?.kind !== "activity") return false;
+	if (isThinNoticeItem(item)) return true;
 	if (item.activityKind === "error") return true;
 	// A run holding a failed call stays out of the fold, so the failure shows under it.
 	if (isOrdinaryActivity(item) && isFailedCall(item)) return true;
