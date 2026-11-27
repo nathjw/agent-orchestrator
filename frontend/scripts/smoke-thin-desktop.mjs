@@ -1047,6 +1047,7 @@ try {
 			await page.getByRole("button",{name:"Collapse sidebar",exact:true}).click();
 			const collapsed=page.getByRole("complementary",{name:"Collapsed navigation"});
 			await expect(collapsed.getByRole("button",{name:"Notifications, 1 unread"})).not.toHaveAttribute("data-notification-attention");
+			await expect.poll(()=>page.getByRole("main").evaluate(element=>element.getBoundingClientRect().left)).toBe(56);
 			await snapshot("review-collapsed");
 			await page.getByRole("button",{name:"Expand sidebar",exact:true}).click();
 			await trigger().click();
