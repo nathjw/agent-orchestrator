@@ -177,6 +177,39 @@ describe("host-scoped stack reads", () => {
 		const firstObserved = client.getQueryState(prStackQueryKey(pr(1).url, "asb"))?.dataUpdatedAt;
 		expect(client.getQueryState(prStackQueryKey(pr(2).url, "asb"))?.dataUpdatedAt).toBe(firstObserved);
 	});
+	it("selects the newest member snapshot before covering and sharing a stack", async () => {
+		const now = Date.now();
+		const older = { stack: stack([pr(1), pr(2)]) }, newer = { stack: stack([pr(2), pr(1)]) };
+		const firstKey = prStackQueryKey(pr(1).url, "asb"), secondKey = prStackQueryKey(pr(2).url, "asb");
+		client.setQueryData(firstKey, older, { updatedAt: now - 30_000 });
+		client.setQueryData(secondKey, newer, { updatedAt: now });
+		const memberBefore = client.getQueryState(secondKey);
+		const { result } = renderHook(() => useTaskPRStacks([pr(1), pr(2)], "asb"), { wrapper });
+		await waitFor(() => expect(result.current.stacks).toHaveLength(1));
+		expect(result.current.ordered.map((item) => item.number)).toEqual([2, 1]);
+		expect(result.current.stacks).toEqual([newer.stack]);
+		expect(client.getQueryData(firstKey)).toEqual(newer);
+		expect(client.getQueryState(firstKey)?.dataUpdatedAt).toBe(now);
+		expect(client.getQueryState(secondKey)).toBe(memberBefore);
+		expect(client.getQueryData(secondKey)).toEqual(newer);
+		expect(mocks.get).not.toHaveBeenCalled();
+	});
+	it("preserves and processes a newer member observation from another stack", async () => {
+		const now = Date.now();
+		const older = { stack: stack([pr(1), pr(2)]) };
+		const newer = { stack: stack([pr(2), pr(3)], { url: "https://github.com/acme/repo/stack/8", number: 8 }) };
+		client.setQueryData(prStackQueryKey(pr(1).url, "asb"), older, { updatedAt: now - 30_000 });
+		const memberKey = prStackQueryKey(pr(2).url, "asb");
+		client.setQueryData(memberKey, newer, { updatedAt: now });
+		const memberBefore = client.getQueryState(memberKey);
+		const { result } = renderHook(() => useTaskPRStacks([pr(1), pr(2), pr(3)], "asb"), { wrapper });
+		await waitFor(() => expect(result.current.stacks).toHaveLength(2));
+		expect(result.current.stacks.map((item) => item.url)).toEqual([older.stack.url, newer.stack.url]);
+		expect(client.getQueryState(memberKey)).toBe(memberBefore);
+		expect(client.getQueryData(prStackQueryKey(pr(3).url, "asb"))).toEqual(newer);
+		expect(client.getQueryState(prStackQueryKey(pr(3).url, "asb"))?.dataUpdatedAt).toBe(now);
+		expect(mocks.get).not.toHaveBeenCalled();
+	});
 	it("bounds board refreshes to five minutes and performs one read per stack on refresh", async () => {
 		vi.useFakeTimers();
 		mocks.get.mockResolvedValue({ data: { stack: stack([pr(1), pr(2), pr(3)]) } });

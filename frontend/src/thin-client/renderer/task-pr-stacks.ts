@@ -91,15 +91,36 @@ export function useTaskPRStacks(prs: TaskPR[], hostId?: string, enabled = true, 
 					}
 				}
 				signal.throwIfAborted();
-				const dataUpdatedAt = retainedRead?.dataUpdatedAt ?? queryClient.getQueryState(options.queryKey)?.dataUpdatedAt ?? 0;
+				const current = queryClient.getQueryState<PRStackInfo>(options.queryKey);
+				if (!retainedRead && current?.data) data = current.data;
+				let dataUpdatedAt = retainedRead?.dataUpdatedAt ?? current?.dataUpdatedAt ?? 0;
+				const stackURL = data?.stack?.url;
+				if (stackURL) {
+					// A fresh cache hit for this layer can still be older than a
+					// different member's complete observation of the same stack.
+					for (const member of tracked) {
+						const cached = queryClient.getQueryState<PRStackInfo>(prStackQueryKey(member.url, hostId));
+						if (cached?.data?.stack?.url === stackURL && cached.dataUpdatedAt > dataUpdatedAt
+							&& cached.data.stack.layers.some((layer) => prDisplayKey(layer) === prDisplayKey(member))) {
+							data = cached.data;
+							dataUpdatedAt = cached.dataUpdatedAt;
+						}
+					}
+				}
 				reads.push({ data, dataUpdatedAt });
 				const layers = new Set(data?.stack?.layers.map(prDisplayKey));
 				for (const member of tracked) {
 					if (!layers.has(prDisplayKey(member))) continue;
+					const memberKey = prStackQueryKey(member.url, hostId);
+					const cached = queryClient.getQueryState<PRStackInfo>(memberKey);
+					// A newer, different observation must be processed separately.
+					if (cached?.data && cached.dataUpdatedAt > dataUpdatedAt) continue;
 					covered.add(prDisplayKey(member));
 					// Seed only tracked task PRs, retaining the observation time so
 					// a cache hit cannot make old membership perpetually fresh.
-					if (!readFailed && data) queryClient.setQueryData(prStackQueryKey(member.url, hostId), data, { updatedAt: dataUpdatedAt });
+					if (!readFailed && data && (!cached?.data || cached.dataUpdatedAt < dataUpdatedAt)) {
+						queryClient.setQueryData(memberKey, data, { updatedAt: dataUpdatedAt });
+					}
 				}
 			}
 			return { reads, unavailable };
