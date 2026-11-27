@@ -7,6 +7,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
+// ListArchivedProjects returns the durable archived project records.
 func (s *Store) ListArchivedProjects(ctx context.Context) ([]domain.ProjectRecord, error) {
 	rows, err := s.qr.ListArchivedProjects(ctx)
 	if err != nil {
@@ -19,6 +20,7 @@ func (s *Store) ListArchivedProjects(ctx context.Context) ([]domain.ProjectRecor
 	return out, nil
 }
 
+// RestoreProject clears the archive marker and reports whether a project changed.
 func (s *Store) RestoreProject(ctx context.Context, id string) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()

@@ -53,18 +53,6 @@ type Snapshot struct {
 	UpdatedAt            time.Time
 }
 
-// SetGeneralAgents changes named defaults only. Project overrides and running
-// sessions remain untouched.
-func (s *Service) SetGeneralAgents(ctx context.Context, presets []domain.AgentPreset) (Snapshot, error) {
-	if err := domain.ValidateAgentPresets(presets); err != nil {
-		return Snapshot{}, apierr.Invalid("GENERAL_AGENTS_INVALID", err.Error(), nil)
-	}
-	if err := s.store.SetGeneralAgents(ctx, presets, s.now()); err != nil {
-		return Snapshot{}, err
-	}
-	return s.Get(ctx)
-}
-
 // Offering reports which AO offerings this daemon exposes to clients. It is
 // resolved once at boot from daemon config: offering gates are a deployment
 // decision, not a user preference, so they ride alongside the preferences the
@@ -121,6 +109,18 @@ type Service struct {
 	versionRefresh atomic.Int32
 	// cuaInstalled reports whether Cua Driver is installed; nil skips the check.
 	cuaInstalled atomic.Pointer[func(context.Context) (bool, error)]
+}
+
+// SetGeneralAgents changes named defaults only. Project overrides and running
+// sessions remain untouched.
+func (s *Service) SetGeneralAgents(ctx context.Context, presets []domain.AgentPreset) (Snapshot, error) {
+	if err := domain.ValidateAgentPresets(presets); err != nil {
+		return Snapshot{}, apierr.Invalid("GENERAL_AGENTS_INVALID", err.Error(), nil)
+	}
+	if err := s.store.SetGeneralAgents(ctx, presets, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
 }
 
 // errCuaDriverMissing refuses turning computer use on without Cua Driver.

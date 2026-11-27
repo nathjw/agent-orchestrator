@@ -3350,3 +3350,11 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   Chat-find timer assertions now drive JSDOM's 60 Hz rendering/focus-fixup phase
   before requiring zero pending timers; teardown finishes that phase before
   resetting the clock. Search cancellation/focus/network assertions are retained.
+
+- Clear the 16 pinned golangci-lint findings with behavior-preserving import,
+  comment and declaration cleanup. Remove the review helper with no callers in
+  either profile and inline its always-zero launch index. Preserve directory
+  close error handling; document the effective Unix uid_t representation at its
+  existing uint32 comparison rather than changing ownership checks. Full lint
+  and both-profile build/vet pass; affected complete package/race repetitions
+  are recorded separately from the earlier exhaustive backend coverage.
