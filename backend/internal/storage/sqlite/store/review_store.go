@@ -649,15 +649,8 @@ func (s *Store) ListActiveReviewPanels(ctx context.Context) ([]domain.ReviewRun,
 	return out, err
 }
 
-// ReviewQueueSettings reads the immutable roster saved on the owning work item.
+// ReviewQueueSettings reads the owning work item for a lead or shared-checkout child.
 func (s *Store) ReviewQueueSettings(ctx context.Context, id domain.SessionID) (domain.WorkQueueSettings, bool, error) {
-	row, err := s.qr.GetReviewQueueItem(ctx, string(id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.WorkQueueSettings{}, false, nil
-	}
-	if err != nil {
-		return domain.WorkQueueSettings{}, false, err
-	}
-	item, err := itemFromGen(row)
-	return item.Settings, err == nil, err
+	item, found, err := s.WorkQueueItemForSession(ctx, id)
+	return item.Settings, found, err
 }

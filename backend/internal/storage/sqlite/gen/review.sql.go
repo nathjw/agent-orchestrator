@@ -322,43 +322,6 @@ func (q *Queries) GetReviewBySessionAndHarness(ctx context.Context, arg GetRevie
 	return i, err
 }
 
-const getReviewQueueItem = `-- name: GetReviewQueueItem :one
-SELECT id, project_id, lane_id, position, prompt, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft FROM work_queue_items WHERE lead_session_id = ?
-`
-
-func (q *Queries) GetReviewQueueItem(ctx context.Context, leadSessionID string) (WorkQueueItem, error) {
-	row := q.db.QueryRowContext(ctx, getReviewQueueItem, leadSessionID)
-	var i WorkQueueItem
-	err := row.Scan(
-		&i.ID,
-		&i.ProjectID,
-		&i.LaneID,
-		&i.Position,
-		&i.Prompt,
-		&i.SettingsJson,
-		&i.CreationHash,
-		&i.State,
-		&i.Phase,
-		&i.Outcome,
-		&i.Error,
-		&i.LeadSessionID,
-		&i.OrchestratorID,
-		&i.Attempt,
-		&i.DispatchID,
-		&i.DispatchAccepted,
-		&i.CancelRequested,
-		&i.ResumeGeneration,
-		&i.Revision,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.StartedAt,
-		&i.CompletedAt,
-		&i.Title,
-		&i.Draft,
-	)
-	return i, err
-}
-
 const getReviewRun = `-- name: GetReviewRun :one
 SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched
 FROM review_run WHERE id = ?

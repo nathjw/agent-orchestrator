@@ -249,6 +249,3 @@ WHERE main_run.parent_run_id = '' AND main_run.panel_snapshot != ''
   WHERE report.parent_run_id = main_run.id AND member.is_archived = FALSE
  ))
 ORDER BY CASE main_run.status WHEN 'running' THEN 0 ELSE 1 END, main_run.created_at, main_run.id;
-
--- name: GetReviewQueueItem :one
-SELECT * FROM work_queue_items WHERE lead_session_id = ?;

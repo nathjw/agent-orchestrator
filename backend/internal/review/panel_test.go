@@ -57,6 +57,59 @@ func panelFixture(t *testing.T, count int, options ...TriggerOptions) (*Engine, 
 	return e, st, launcher, result
 }
 
+func TestQueueChildReviewUsesSavedRosterIncludingEmpty(t *testing.T) {
+	for _, count := range []int{0, 1} {
+		t.Run(fmt.Sprintf("additional-%d", count), func(t *testing.T) {
+			st := newSQLiteReviewStore(t)
+			lead := liveWorker()
+			lead.ClientRequestID = "work:queue-lead-item"
+			seedReviewWorker(t, st, lead)
+			if err := st.EnsureWorkQueue(t.Context(), lead.ProjectID, "lane", lead.CreatedAt); err != nil {
+				t.Fatal(err)
+			}
+			roster := make([]domain.ReviewerConfig, count)
+			for i := range roster {
+				roster[i] = domain.ReviewerConfig{Harness: domain.ReviewerCodex, AgentConfig: domain.AgentConfig{Model: "saved-supporter"}}
+			}
+			item, err := st.CreateWorkQueueItem(t.Context(), domain.WorkQueueItem{
+				ID: "item", ProjectID: lead.ProjectID, LaneID: "lane", Prompt: "Review the change", CreationHash: "item",
+				Settings: domain.WorkQueueSettings{Lead: domain.RoleOverride{Harness: lead.Harness, AgentConfig: domain.AgentConfig{Model: "lead-model", Permissions: domain.PermissionModeAuto}}, Mode: domain.SessionModeChat, AdditionalReviewers: roster}, CreatedAt: lead.CreatedAt,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			item.LeadSessionID = lead.ID
+			if err := st.UpdateWorkQueueItem(t.Context(), item); err != nil {
+				t.Fatal(err)
+			}
+			child := liveWorker()
+			child.ID, child.TaskParentID = "", lead.ID
+			child, err = st.CreateSession(t.Context(), child)
+			if err != nil {
+				t.Fatal(err)
+			}
+			child, found, err := st.GetSession(t.Context(), child.ID)
+			if err != nil || !found || !child.WorkQueueOwned || child.ExecutionBlocked() {
+				t.Fatalf("child ownership=%+v found=%v error=%v", child, found, err)
+			}
+			launcher := &panelLauncher{}
+			// The owning work item's frozen roster takes precedence over project settings.
+			e := New(Deps{Store: st, Sessions: st, PRs: prAt("sha1"), Projects: fakeProjects{cfg: domain.ProjectConfig{AdditionalReviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerClaudeCode, AgentConfig: domain.AgentConfig{Model: "project-supporter"}}}}}, Launcher: launcher})
+			result, err := e.TriggerWithOptions(t.Context(), child.ID, TriggerOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !result.Created || result.Run.SessionID != child.ID || len(result.CreatedRuns) != count+1 || len(launcher.specs) != 1 {
+				t.Fatalf("child review did not start: result=%+v launches=%d", result, len(launcher.specs))
+			}
+			spec := launcher.specs[0]
+			if spec.ReportOnly != (count > 0) || count > 0 && spec.AgentConfig.Model != "saved-supporter" {
+				t.Fatalf("child did not use saved roster: %+v", spec)
+			}
+		})
+	}
+}
+
 func TestReviewPanelWaitsForAllReportsAndDispatchesOnceAfterRestart(t *testing.T) {
 	e, st, launcher, result := panelFixture(t, 2)
 	if len(launcher.specs) != 2 {

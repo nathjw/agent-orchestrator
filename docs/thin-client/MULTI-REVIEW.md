@@ -32,7 +32,8 @@ In project settings, open **Agents → Additional adversarial reviewers**. Add u
 to eight reviewers, each with its own harness, model, effort and approval choice.
 New-project defaults offer the same controls. A work queue item can keep or edit
 that roster under **Automatic review**; its saved settings remain frozen after
-admission. A roster of zero retains the existing single-reviewer workflow.
+admission. Shared-checkout child agents use the same saved work-item roster as
+their lead. A roster of zero retains the existing single-reviewer workflow.
 
 The API setting is `additionalReviewers` on `ProjectConfig` and
 `WorkQueueSettings`, using the same `{harness, agentConfig}` shape as the existing
