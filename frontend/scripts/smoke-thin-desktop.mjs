@@ -11,6 +11,8 @@ import { createHash } from "node:crypto";
 // Run after thin:package in an isolated worktree. Only disposable fixture data is used.
 const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
 const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
+const markdownFocus = process.env.AO_THIN_SMOKE_MARKDOWN_ONLY === "1";
+const markdownBaseline = process.env.AO_THIN_SMOKE_MARKDOWN_BASELINE === "1";
 const orchestratorContextFocus = process.env.AO_THIN_SMOKE_ORCHESTRATOR_CONTEXT_ONLY === "1";
 const orchestratorContextBaseline = process.env.AO_THIN_SMOKE_ORCHESTRATOR_CONTEXT_BASELINE === "1";
 let orchestratorReset = false;
@@ -89,6 +91,7 @@ let showLeadWorkingFixture = false;
 let showPassiveProgressFixture = false;
 let artifactDeleted = false;
 let artifactText = "# TLDR synthesis\n\nTwo task agents agree.\n\n![Evidence](images/evidence.png)\n";
+if (markdownFocus) artifactText = "# TLDR synthesis\n\n" + "The document preview follows the reading width selected for conversations. Review the evidence, compare the implementation and keep the full context in view. ".repeat(4) + "\n\n![Evidence](images/evidence.png)\n";
 const originalArtifactText = artifactText;
 const artifactWrites = [];
 const artifactRestores = [];
@@ -432,6 +435,10 @@ const server = createServer(async (req, res) => {
   const query = new URL(req.url, "http://host").searchParams;
   assert.equal(query.get("source"), "artifact"); assert.equal(query.get("raw"), "true");
   if (path.endsWith("/images/evidence.png")) {
+   if (markdownFocus) {
+    res.writeHead(200, {"content-type":"image/svg+xml"});
+    return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="400" viewBox="0 0 1200 400"><rect width="1200" height="400" rx="16" fill="#152334"/><text x="60" y="85" fill="#e3edf8" font-family="sans-serif" font-size="32">Markdown image evidence</text><rect x="60" y="140" width="300" height="170" rx="12" fill="#295664"/><rect x="450" y="140" width="300" height="170" rx="12" fill="#35496c"/><rect x="840" y="140" width="300" height="170" rx="12" fill="#4e486a"/><g fill="white" font-family="sans-serif" font-size="26"><text x="100" y="235">Read document</text><text x="490" y="235">Open image</text><text x="880" y="235">Inspect detail</text></g><path d="M370 225h65m325 0h65" stroke="#7bd3c3" stroke-width="6"/></svg>');
+   }
    res.writeHead(200, {"content-type":"image/png"});
    return res.end(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1kAAAAASUVORK5CYII=", "base64"));
   }
@@ -750,6 +757,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
+		recordVideo: markdownFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -884,6 +892,63 @@ try {
 		assert.equal(requests.some(([method,path])=>method === "POST" && path.endsWith("/conversation/messages")),false);
 		assert.deepEqual(errors, []);
 		console.log(JSON.stringify({scope:"Readable coordination posts", baseline:coordinationBaseline, ok:true, osSandbox:sandbox.enabled, evidence, errors}));
+		return;
+	}
+	if (markdownFocus) {
+		await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 1000));
+		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-session"; });
+		await page.getByRole("link", { name: "Read TLDR report", exact: true }).click();
+		await expect(page.getByRole("heading", { name: "TLDR synthesis", exact: true })).toBeVisible();
+		await page.getByRole("button", { name: "Maximize", exact: true }).click();
+		const documentBody = page.locator(".ao-artifact-prose .markdown-body");
+		await expect(page.getByRole("img", { name: "Evidence", exact: true })).toBeVisible();
+		const width = () => documentBody.evaluate(element => ({ width: element.getBoundingClientRect().width, maxWidth: getComputedStyle(element).maxWidth }));
+		const full = await width();
+		assert.equal(full.maxWidth, markdownBaseline ? "832px" : "none");
+		if (!markdownBaseline) assert.ok(full.width > 1300, `Full document too narrow: ${full.width}`);
+		await page.screenshot({ path: join(evidence, "markdown-expanded-full.png") });
+		// Exercise the real saved preference while retaining the expanded preview.
+		for (const [preset, expected] of [["normal", "768px"], ["wide", "1024px"], ["wider", "1280px"], ["full", "none"]]) {
+			await page.evaluate(value => { localStorage.setItem("ao.thin.chat-width.v1", value); window.dispatchEvent(new Event("ao:thin-chat-width")); }, preset);
+			await expect.poll(async () => (await width()).maxWidth).toBe(markdownBaseline ? "832px" : expected);
+			await page.screenshot({ path: join(evidence, `markdown-expanded-${preset}.png`) });
+		}
+		if (markdownBaseline) {
+			await page.getByRole("img", { name: "Evidence", exact: true }).click();
+			await expect(page.getByRole("dialog", { name: "Evidence", exact: true })).toHaveCount(0);
+			await page.screenshot({ path: join(evidence, "markdown-image-click.png") });
+		} else {
+			const opener = page.getByRole("button", { name: "Open image: Evidence", exact: true });
+			await opener.click();
+			const imageDialog = page.getByRole("dialog", { name: "Evidence", exact: true });
+			await expect(imageDialog).toBeVisible();
+			await expect.poll(() => imageDialog.getByRole("img").evaluate(image => image.complete && image.naturalWidth > 0)).toBe(true);
+			await page.screenshot({ path: join(evidence, "markdown-image-click.png") });
+			await page.keyboard.press("Escape");
+			await expect(imageDialog).toHaveCount(0);
+			await expect(page.getByRole("button", { name: "Return to panel", exact: true })).toBeVisible();
+			await opener.focus();
+			await page.keyboard.press("Enter");
+			await expect(imageDialog).toBeVisible();
+			await imageDialog.getByRole("button", { name: "Close", exact: true }).click();
+			await expect(imageDialog).toHaveCount(0);
+			await expect(page.getByRole("heading", { name: "TLDR synthesis", exact: true })).toBeVisible();
+			await page.getByRole("button", { name: "Return to panel", exact: true }).click();
+			await openSettings();
+			await page.getByRole("button", { name: "Chat width", exact: true }).click();
+			await page.getByRole("menuitem", { name: "Wide", exact: true }).click();
+			await expect(page.getByRole("menu")).toHaveCount(0);
+			await page.getByRole("button", { name: "Close settings", exact: true }).press("Enter");
+			await expect(page.getByRole("dialog", { name: "Appearance", exact: true })).toHaveCount(0);
+			await page.getByRole("button", { name: "Maximize", exact: true }).click();
+			await expect.poll(async () => (await width()).maxWidth).toBe("1024px");
+			await page.reload();
+			await page.getByRole("link", { name: "Read TLDR report", exact: true }).click();
+			await page.getByRole("button", { name: "Maximize", exact: true }).click();
+			await expect.poll(async () => (await width()).maxWidth).toBe("1024px");
+		}
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({ scope: "Expanded Markdown and images", baseline: markdownBaseline, ok: true, osSandbox: sandbox.enabled, full, evidence, errors }));
 		return;
 	}
 	if (goalFocus) {

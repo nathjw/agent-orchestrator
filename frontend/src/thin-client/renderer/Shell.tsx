@@ -52,6 +52,13 @@ const noLocalExecution = async (): Promise<never> => {
 
 export function ThinShell() {
 	const chatWidth = useChatWidth();
+	// Expanded previews render in portals outside main; share the saved width
+	// with those documents as well as the conversation and composer.
+	useEffect(() => {
+		const root = document.documentElement;
+		root.style.setProperty("--ao-chat-max-width", chatWidth.maxWidth);
+		return () => { root.style.removeProperty("--ao-chat-max-width"); };
+	}, [chatWidth.maxWidth]);
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
  const thinRouter=useRouter();
@@ -315,7 +322,7 @@ export function ThinShell() {
 						setProjectCreation((previous) => ({ hostId: target, signal: (previous?.signal ?? 0) + 1 }));
 					}}
 				/>
-				<main className="relative flex min-h-0 min-w-0 flex-1 flex-col" style={{ "--ao-chat-max-width": chatWidth.maxWidth } as import("react").CSSProperties}>
+				<main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
  <SessionInsights navigationKey={`${inspectionLocation}|${visiblePanel ?? ""}|${settings?.scope ?? ""}|${settings?.scope === "global" ? settings.section ?? "" : ""}`} />
 					{message && (
 						<div role="alert" className="flex items-center justify-between border-b border-destructive/40 bg-destructive/10 p-3 text-sm">
