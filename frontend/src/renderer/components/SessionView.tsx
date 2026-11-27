@@ -987,7 +987,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 		: [], [session, reviewerQuery.data]);
 	const additionalReviewerTabs = additionalReviewerSurfaces.map((surface, index) => {
 		const key = surface.mode === "chat" ? `reviewer-chat:${surface.reviewId}` : `reviewer:${surface.handleId}`;
-		return { key, surface, label: `Reviewer ${index + 2} · ${surface.harness}` };
+		return { key, surface, label: `${t("terminal.reviewer")} ${index + 2} · ${surface.harness}` };
 	});
 	// The selected reviewer chat: a Cloud review's conversation lives on the
 	// control plane, a local one on this session's daemon.
@@ -1734,21 +1734,25 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 				onClose: () => closeCenterPR(url),
 			})),
 			...centerFileTabs,
-			...additionalReviewerTabs.map(tab => ({
-				key: tab.key,
+			...additionalReviewerTabs.map(tab => {
+				const onSelect = () => tab.surface.mode === "chat"
+					? selectReviewerChat(tab.surface.reviewId)
+					: selectReviewerTerminal({handleId: tab.surface.handleId!, harness: tab.surface.harness});
+				return {key: tab.key,
 				content: <SessionPaneTab
 					icon={<AgentAvatar className="size-icon-sm!" decorative provider={tab.surface.harness} />}
 					isActive={tab.surface.mode === "chat" ? reviewerChatId === tab.surface.reviewId : terminalTarget.kind === "reviewer" && terminalTarget.handleId === tab.surface.handleId}
 					label={tab.label}
-					onSelect={() => activateAuxiliaryTab(tab.key)}
+					onSelect={onSelect}
 					tabKey={tab.key}
 					tabMenu
 					title={tab.surface.harness}
 				/>,
-				onSelect: () => activateAuxiliaryTab(tab.key),
-			})),
+				onSelect,
+				};
+			}),
 		],
-		[activateAuxiliaryTab, activePRUrl, centerFileTabs, closeCenterPR, hostId, prTabs.open, session, additionalReviewerSurfaces, reviewerChatId, terminalTarget],
+		[activateAuxiliaryTab, activePRUrl, centerFileTabs, closeCenterPR, hostId, prTabs.open, session, additionalReviewerSurfaces, reviewerChatId, terminalTarget, selectReviewerChat, selectReviewerTerminal, t],
 	);
 	// Opening a PR's tab from the card puts the file tab in front away, and
 	// lets go of a selected shell, which would take the view back when it changes.
