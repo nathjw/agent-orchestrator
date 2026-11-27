@@ -312,6 +312,12 @@ func (r SessionRuntime) NotifyAttention(ctx context.Context, item domain.WorkQue
 		if saved.CallerSessionID != item.OrchestratorID || saved.TargetSessionID != item.OrchestratorID || saved.Operation != "send" {
 			return fmt.Errorf("saved attention notice does not belong to this orchestrator")
 		}
+		if saved.Phase == "pending" || saved.Phase == "dispatching" {
+			return errRecoveryPending
+		}
+		if saved.Phase == "finished" && (saved.Outcome == "failed" || saved.Outcome == "delivery_unknown") {
+			return fmt.Errorf("attention request %s %s: %s", saved.ID, saved.Outcome, domain.BoundCoordinationText(saved.ErrorMessage, 700))
+		}
 		return nil
 	}
 	command, err := r.cliCommand()
@@ -321,5 +327,9 @@ func (r SessionRuntime) NotifyAttention(ctx context.Context, item domain.WorkQue
 	guidance := fmt.Sprintf("Use this executable even if PATH has an older ao:\n%s work-queue inspect %s\nThen guide this lead with:\n%s work-queue message %s --request-id followup-%s --message '<next concrete step>' --delivery queue\nUse --delivery steer only for an active Chat correction.", command, item.ID, command, item.ID, progress.Boundary)
 	message := fmt.Sprintf("[AO project work queue: needs attention]\nItem %s, existing lead %s: %s\nA completed prompt is not a completed queue workflow. %s Every message has a completion callback. Inspect the saved completion target and honour human restrictions. Never diagnose or delegate diagnosis of Orchestrator, daemon, reviewer, harness or transport failures; daemon-owned retries are bounded and exhausted failures require human intervention. For a closed PR, explicit restrictions or a permanent permission/model/review blocker, report it to the human instead of reopening, relaxing permissions or repeatedly retrying. If the item is complete, stopped or cancelled, do not send work. Do not poll, sleep, spawn another lead or merely summarize the incomplete result.", item.ID, item.LeadSessionID, progress.Reason, guidance)
 	_, err = r.Coordination.TrackQueueInput(ctx, id, item.OrchestratorID, message)
-	return err
+	if err != nil {
+		return err
+	}
+	// Reserving an asynchronous input does not prove the orchestrator received it.
+	return errRecoveryPending
 }

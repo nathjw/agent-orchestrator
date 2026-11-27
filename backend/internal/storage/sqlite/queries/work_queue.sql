@@ -93,7 +93,7 @@ WHERE i.dispatch_id = w.id OR w.id = 'queue-lead-' || i.id
  OR caller.task_parent_id = i.lead_session_id OR target.task_parent_id = i.lead_session_id
  OR caller.client_request_id = 'work:queue-lead-' || i.id
  OR target.client_request_id = 'work:queue-lead-' || i.id
-LIMIT 1;
+ORDER BY length(i.id) DESC LIMIT 1;
 
 -- name: ListWorkQueueOwnedRequests :many
 SELECT w.* FROM coordination_work_requests w
@@ -106,6 +106,23 @@ WHERE w.id = 'queue-lead-' || i.id
  OR caller.client_request_id = 'work:queue-lead-' || i.id
  OR target.client_request_id = 'work:queue-lead-' || i.id
 ORDER BY w.created_at, w.id LIMIT 1001;
+
+-- name: ListFailedWorkQueueAttention :many
+SELECT w.* FROM coordination_work_requests w
+JOIN work_queue_items i ON i.id = sqlc.arg(item_id)
+WHERE substr(w.id,1,length('queue-attention-' || i.id || '-')) = 'queue-attention-' || i.id || '-'
+ AND length(w.id) = length('queue-attention-' || i.id || '-') + 24
+ AND w.phase = 'finished' AND w.outcome IN ('failed','delivery_unknown')
+ AND w.wake_state = 'unavailable' AND w.wake_error IN ('','Managed by project work queue')
+ORDER BY w.created_at, w.id LIMIT 1001;
+
+-- name: UncertainWorkQueueAttention :one
+SELECT w.id FROM coordination_work_requests w
+JOIN work_queue_items i ON i.id = sqlc.arg(item_id)
+WHERE substr(w.id,1,length('queue-attention-' || i.id || '-')) = 'queue-attention-' || i.id || '-'
+ AND length(w.id) = length('queue-attention-' || i.id || '-') + 24
+ AND w.phase = 'finished' AND w.outcome = 'delivery_unknown'
+LIMIT 1;
 
 -- name: GetWorkQueueContinuation :one
 SELECT replacement_request_id FROM work_queue_continuations WHERE original_request_id = ?;

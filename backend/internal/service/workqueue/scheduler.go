@@ -82,6 +82,11 @@ func (s *Service) Retry(ctx context.Context, project domain.ProjectID, id string
 	if i.Phase != "blocked" {
 		return changed(domain.ErrWorkQueueConflict)
 	}
+	if uncertain, err := s.d.Store.UncertainWorkQueueAttention(ctx, i.ID); err != nil {
+		return err
+	} else if uncertain != "" {
+		return apierr.Conflict("WORK_QUEUE_DELIVERY_UNKNOWN", "Cancel this item and verify its uncertain attention receipt before requesting more work.", nil)
+	}
 	if i.LeadSessionID == "" {
 		return apierr.Conflict("WORK_QUEUE_REPLACEMENT_REQUIRED", "Cancel this item and add a new work item to retry its saved launch.", nil)
 	}
@@ -277,6 +282,29 @@ func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool
 		s.notifyManualIntervention(ctx, i)
 		if i.State != "in_progress" {
 			continue
+		}
+		// Callback-free attention inputs disappear from coordination's outstanding
+		// list after completion. Observe their durable failures before readiness or
+		// active-lead progress can clear attention or release the lane.
+		failedInputs, err := s.d.Store.ListFailedWorkQueueAttention(ctx, i.ID)
+		if err != nil {
+			return changedAny, err
+		}
+		for _, work := range failedInputs {
+			if _, err := s.HoldWork(ctx, work); err != nil {
+				return changedAny, err
+			}
+		}
+		if len(failedInputs) > 0 {
+			current, found, err := s.d.Store.GetWorkQueueItem(ctx, i.ID)
+			if err != nil {
+				return changedAny, err
+			}
+			if !found || current.State != "in_progress" {
+				continue
+			}
+			changedAny = changedAny || current.Revision != i.Revision
+			i = current
 		}
 		cleanup := i.CancelRequested || i.Phase == "stopping"
 		if cleanup && i.RuntimeFailures >= runtimeRetryLimit && strings.HasPrefix(i.Error, manualInterventionPrefix) {

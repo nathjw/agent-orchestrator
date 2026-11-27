@@ -20,6 +20,13 @@ remains an ordinary human-authorized task.
   stopped queue. Exhaustion retains stopping/cancellation ownership and emits a
   human notice; it never claims cleanup completed or wakes an agent to diagnose.
   Explicit Retry rearms cleanup without restarting a cancelled assignment.
+- Reserving attention input is a local wait until its receipt proves acceptance.
+  Finished failed/uncertain attention inputs are observed from saved receipts even
+  after leaving coordination's outstanding-work list. They fence the item and
+  emit one human notice before late lead progress/readiness can clear attention.
+  Retired receipts cannot wake an agent or re-block explicit human recovery;
+  uncertain outcomes remain recorded and their prompts are never replayed.
+  Uncertain attention requires cancellation and human verification rather than Retry.
 - A failed or uncertain accepted coordination request is never replayed as a fresh
   task prompt: its side effects may already have happened. Its completion callback
   is retired after escalation and the owning queue item requires manual intervention.

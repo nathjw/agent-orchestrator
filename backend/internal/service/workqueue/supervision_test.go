@@ -3,6 +3,7 @@ package workqueue
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -174,7 +175,7 @@ func TestAttentionNoticeIsDurableAndHeldByQueueStop(t *testing.T) {
 	rt := SessionRuntime{Store: st, Sessions: readySessions{task: domain.Session{Mode: domain.SessionModeChat}}, Coordination: coordination.New(coordination.Deps{Store: st})}
 	progress := Progress{State: "needs_attention", Reason: missingPRAttention, Boundary: "stable-boundary"}
 	for range 10 {
-		if err := rt.NotifyAttention(t.Context(), i, progress); err != nil {
+		if err := rt.NotifyAttention(t.Context(), i, progress); !errors.Is(err, errRecoveryPending) {
 			t.Fatal(err)
 		}
 	}
@@ -203,7 +204,7 @@ func TestTerminalAttentionPinsCLIAndWaitsForLead(t *testing.T) {
 	i = read(t, s, i.ID)
 	rt := SessionRuntime{Store: st, Sessions: readySessions{task: domain.Session{Mode: domain.SessionModeTUI}},
 		CLIPath: "/tmp/owner's build/ao", Coordination: coordination.New(coordination.Deps{Store: st})}
-	if err := rt.NotifyAttention(t.Context(), i, Progress{Boundary: "turn", Reason: missingPRAttention}); err != nil {
+	if err := rt.NotifyAttention(t.Context(), i, Progress{Boundary: "turn", Reason: missingPRAttention}); !errors.Is(err, errRecoveryPending) {
 		t.Fatal(err)
 	}
 	work, found, err := st.GetCoordinationWork(t.Context(), "queue-attention-"+i.ID+"-turn")

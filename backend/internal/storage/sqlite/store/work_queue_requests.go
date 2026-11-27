@@ -30,6 +30,22 @@ func (s *Store) ListWorkQueueOwnedRequests(ctx context.Context, item string) ([]
 	return coordinationRows(r), err
 }
 
+// ListFailedWorkQueueAttention finds terminal inputs without completion callbacks.
+// Retired failures have a wake diagnostic and must not re-block human recovery.
+func (s *Store) ListFailedWorkQueueAttention(ctx context.Context, item string) ([]domain.CoordinationWork, error) {
+	r, err := s.qr.ListFailedWorkQueueAttention(ctx, item)
+	return coordinationRows(r), err
+}
+
+// UncertainWorkQueueAttention retains uncertainty even after callback retirement.
+func (s *Store) UncertainWorkQueueAttention(ctx context.Context, item string) (string, error) {
+	id, err := s.qr.UncertainWorkQueueAttention(ctx, item)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
 // WorkQueueContinuation reads an immutable replacement link.
 func (s *Store) WorkQueueContinuation(ctx context.Context, id string) (string, bool, error) {
 	r, err := s.qr.GetWorkQueueContinuation(ctx, id)

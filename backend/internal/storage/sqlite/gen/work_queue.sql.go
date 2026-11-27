@@ -206,7 +206,7 @@ WHERE i.dispatch_id = w.id OR w.id = 'queue-lead-' || i.id
  OR caller.task_parent_id = i.lead_session_id OR target.task_parent_id = i.lead_session_id
  OR caller.client_request_id = 'work:queue-lead-' || i.id
  OR target.client_request_id = 'work:queue-lead-' || i.id
-LIMIT 1
+ORDER BY length(i.id) DESC LIMIT 1
 `
 
 func (q *Queries) FindWorkQueueItemForRequest(ctx context.Context, requestID string) (WorkQueueItem, error) {
@@ -643,6 +643,64 @@ func (q *Queries) ListActiveWorkQueueItems(ctx context.Context, projectID string
 	return items, nil
 }
 
+const listFailedWorkQueueAttention = `-- name: ListFailedWorkQueueAttention :many
+SELECT w.id, w.request_hash, w.caller_session_id, w.operation, w.payload_json, w.target_session_id, w.target_mode, w.phase, w.target_turn_id, w.target_launch_id, w.target_native_id, w.target_provider_turn_id, w.outcome, w.result_excerpt, w.error_message, w.wake_state, w.wake_error, w.created_at, w.updated_at, w.accepted_at, w.completed_at, w.wake_accepted_at, w.dispatch_started_at, w.dispatch_message FROM coordination_work_requests w
+JOIN work_queue_items i ON i.id = ?1
+WHERE substr(w.id,1,length('queue-attention-' || i.id || '-')) = 'queue-attention-' || i.id || '-'
+ AND length(w.id) = length('queue-attention-' || i.id || '-') + 24
+ AND w.phase = 'finished' AND w.outcome IN ('failed','delivery_unknown')
+ AND w.wake_state = 'unavailable' AND w.wake_error IN ('','Managed by project work queue')
+ORDER BY w.created_at, w.id LIMIT 1001
+`
+
+func (q *Queries) ListFailedWorkQueueAttention(ctx context.Context, itemID string) ([]CoordinationWorkRequest, error) {
+	rows, err := q.db.QueryContext(ctx, listFailedWorkQueueAttention, itemID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CoordinationWorkRequest{}
+	for rows.Next() {
+		var i CoordinationWorkRequest
+		if err := rows.Scan(
+			&i.ID,
+			&i.RequestHash,
+			&i.CallerSessionID,
+			&i.Operation,
+			&i.PayloadJson,
+			&i.TargetSessionID,
+			&i.TargetMode,
+			&i.Phase,
+			&i.TargetTurnID,
+			&i.TargetLaunchID,
+			&i.TargetNativeID,
+			&i.TargetProviderTurnID,
+			&i.Outcome,
+			&i.ResultExcerpt,
+			&i.ErrorMessage,
+			&i.WakeState,
+			&i.WakeError,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.AcceptedAt,
+			&i.CompletedAt,
+			&i.WakeAcceptedAt,
+			&i.DispatchStartedAt,
+			&i.DispatchMessage,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPendingWorkQueueLaneItems = `-- name: ListPendingWorkQueueLaneItems :many
 SELECT id, project_id, lane_id, position, prompt, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category, raised_by_session_id, raised_by_name, runtime_failures FROM work_queue_items WHERE lane_id=? AND state='pending' ORDER BY position,created_at,id
 `
@@ -983,6 +1041,22 @@ WHERE id = ? AND wake_state = 'pending'
 func (q *Queries) SuppressWorkQueueCallback(ctx context.Context, id string) error {
 	_, err := q.db.ExecContext(ctx, suppressWorkQueueCallback, id)
 	return err
+}
+
+const uncertainWorkQueueAttention = `-- name: UncertainWorkQueueAttention :one
+SELECT w.id FROM coordination_work_requests w
+JOIN work_queue_items i ON i.id = ?1
+WHERE substr(w.id,1,length('queue-attention-' || i.id || '-')) = 'queue-attention-' || i.id || '-'
+ AND length(w.id) = length('queue-attention-' || i.id || '-') + 24
+ AND w.phase = 'finished' AND w.outcome = 'delivery_unknown'
+LIMIT 1
+`
+
+func (q *Queries) UncertainWorkQueueAttention(ctx context.Context, itemID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, uncertainWorkQueueAttention, itemID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
 }
 
 const updateProjectWorkQueue = `-- name: UpdateProjectWorkQueue :execrows
