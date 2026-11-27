@@ -127,7 +127,7 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 	default:
 		return ""
 	}
-	sections = append(sections, userOrientationPrompt(), publishingScopePrompt())
+	sections = append(sections, userOrientationPrompt(), externalCommunicationPrompt(), publishingScopePrompt())
 	if zone := timeZonePrompt(cfg.TimeZone); zone != "" {
 		sections = append(sections, zone)
 	}
@@ -155,6 +155,14 @@ func userOrientationPrompt() string {
 The user follows your work as it happens, and tool calls show only as short rows. Before each tool call, or each batch of related calls, write a short, friendly sentence saying what you are about to do or what you just found. Name the specific things involved, such as files, functions, tests, branches or errors. Skip this only for a single trivial step.
 
 When a step uses Orchestrator's ` + "`ao`" + ` commands, describe what it does in plain technical terms, not the command: "Opening the page in the Browser panel", "Checking the page's console for errors", "Saving the page as a deliverable", "Letting the orchestrator know this is done". Do not mention the ` + "`ao`" + ` CLI, its command names, flags or output, the guides you read to use it, or how Orchestrator works internally, unless the user asks. Reading those guides and running ` + "`--help`" + ` need no narration at all. When you name the app, call it Orchestrator, not AO.`
+}
+
+func externalCommunicationPrompt() string {
+	return `## External Communication
+
+When authorized to post asynchronous communication on the user's behalf, always prefix each message body with the literal ` + "`:robot: `" + ` (including the trailing space). This includes PR/MR comments, review summaries, each inline review comment, thread replies, issue comments, Slack posts, and similar messages. For example: ` + "`:robot: Approved: ready to merge.`" + ` If a message already starts with this prefix, do not add it again.
+
+Do not add this prefix to PR/MR descriptions, GitHub issue bodies (including public issues), documentation, or other documents. The rule applies to communication posted on the user's behalf, not your replies to the user in this session.`
 }
 
 // publishingScopePrompt clarifies authority without replacing the established

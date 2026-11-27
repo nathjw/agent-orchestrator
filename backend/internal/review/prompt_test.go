@@ -39,6 +39,22 @@ func TestReviewTextsIncludesMultiPRQueue(t *testing.T) {
 	}
 }
 
+func TestReviewPromptPrefixesEveryPostedBody(t *testing.T) {
+	prompt, system := reviewTexts(launchSpec())
+	for _, want := range []string{
+		`"body": ":robot: <summary>"`,
+		`"body": ":robot: <finding>"`,
+		"Start the review summary and every inline comment or thread reply with the literal `:robot: `",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("review task missing communication guidance %q", want)
+		}
+	}
+	if !strings.Contains(system, "Prefix the review summary and every inline comment or thread reply with the literal `:robot: `") {
+		t.Error("reviewer system prompt must require the prefix on each posted body")
+	}
+}
+
 // The worker hears about a review only through the reviewer's inline GitHub
 // comments, each forwarded as a required change. Required findings must be
 // inline, and optional suggestions must not be.
