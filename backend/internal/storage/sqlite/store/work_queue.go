@@ -251,8 +251,9 @@ func (s *Store) ListWorkQueueItems(ctx context.Context, project domain.ProjectID
 	return queueItemsFromGen(rows)
 }
 
-// ListActiveAndFailedWorkQueueItems includes pending startup failures for notification recovery,
-// without loading ordinary pending briefs or completed history on every scheduler wake.
+// ListActiveAndFailedWorkQueueItems includes startup failures for notification
+// recovery and successful auto-merge items with another tracked open PR. Other
+// completed history and ordinary pending briefs stay outside scheduler reads.
 func (s *Store) ListActiveAndFailedWorkQueueItems(ctx context.Context, project domain.ProjectID) ([]domain.WorkQueueItem, error) {
 	rows, err := s.qr.ListActiveAndFailedWorkQueueItems(ctx, string(project))
 	if err != nil {
@@ -337,8 +338,30 @@ func (s *Store) ClaimWorkQueueItem(ctx context.Context, project domain.ProjectID
 func (s *Store) UpdateWorkQueueItem(ctx context.Context, item domain.WorkQueueItem) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	n, err := s.qw.UpdateWorkQueueItemWorkflow(ctx, gen.UpdateWorkQueueItemWorkflowParams{ID: item.ID, Revision: item.Revision, State: item.State, Phase: item.Phase, Outcome: item.Outcome, Error: item.Error, LeadSessionID: string(item.LeadSessionID), OrchestratorID: string(item.OrchestratorID), Attempt: item.Attempt, DispatchID: item.DispatchID, DispatchAccepted: item.DispatchAccepted, CancelRequested: item.CancelRequested, ResumeGeneration: item.ResumeGeneration, RuntimeFailures: item.RuntimeFailures, UpdatedAt: item.UpdatedAt, StartedAt: queueNullTime(item.StartedAt), CompletedAt: queueNullTime(item.CompletedAt)})
-	return queueChanged(n, err)
+	params := gen.UpdateWorkQueueItemWorkflowParams{ID: item.ID, Revision: item.Revision, State: item.State, Phase: item.Phase, Outcome: item.Outcome, Error: item.Error, LeadSessionID: string(item.LeadSessionID), OrchestratorID: string(item.OrchestratorID), Attempt: item.Attempt, DispatchID: item.DispatchID, DispatchAccepted: item.DispatchAccepted, CancelRequested: item.CancelRequested, ResumeGeneration: item.ResumeGeneration, RuntimeFailures: item.RuntimeFailures, UpdatedAt: item.UpdatedAt, StartedAt: queueNullTime(item.StartedAt), CompletedAt: queueNullTime(item.CompletedAt)}
+	if item.State != "completed" {
+		n, err := s.qw.UpdateWorkQueueItemWorkflow(ctx, params)
+		return queueChanged(n, err)
+	}
+	return s.inTx(ctx, "update queue workflow", func(q *gen.Queries) error {
+		n, err := q.UpdateWorkQueueItemWorkflow(ctx, params)
+		if err := queueChanged(n, err); err != nil {
+			return err
+		}
+		// These captures belong to the delivery just closed. A later
+		// follow-up must acquire its own execution ownership.
+		return q.ClearWorkQueuePause(ctx, item.ID)
+	})
+}
+
+// ReopenWorkQueueItemForPR admits a successful item's next tracked PR cycle.
+// The write checks current queue intent and lane ownership atomically; ordinary
+// workflow updates still cannot reopen completed or cancelled assignments.
+func (s *Store) ReopenWorkQueueItemForPR(ctx context.Context, item domain.WorkQueueItem, generation int64, now time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.ReopenWorkQueueItemForPR(ctx, gen.ReopenWorkQueueItemForPRParams{ID: item.ID, Revision: item.Revision, Generation: generation, Now: now})
+	return n == 1, err
 }
 
 // MoveWorkQueueItem atomically moves one pending item and rebuilds its target
@@ -458,7 +481,7 @@ func itemFromGen(r gen.WorkQueueItem) (domain.WorkQueueItem, error) {
 	if r.RaisedBySessionID != "" {
 		raisedBy = &domain.WorkQueueAgent{SessionID: domain.SessionID(r.RaisedBySessionID), Name: r.RaisedByName}
 	}
-	return domain.WorkQueueItem{RaisedByAgent: raisedBy, Attachments: attachments, ID: r.ID, CreationHash: r.CreationHash, ProjectID: domain.ProjectID(r.ProjectID), LaneID: r.LaneID, Position: r.Position, Title: r.Title, Category: r.Category, Draft: r.Draft, Prompt: r.Prompt, Settings: settings, State: r.State, Phase: r.Phase, Outcome: r.Outcome, Error: r.Error, LeadSessionID: domain.SessionID(r.LeadSessionID), OrchestratorID: domain.SessionID(r.OrchestratorID), Attempt: r.Attempt, DispatchID: r.DispatchID, DispatchAccepted: r.DispatchAccepted, CancelRequested: r.CancelRequested, ResumeGeneration: r.ResumeGeneration, RuntimeFailures: r.RuntimeFailures, Revision: r.Revision, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, StartedAt: queueTime(r.StartedAt), CompletedAt: queueTime(r.CompletedAt)}, nil
+	return domain.WorkQueueItem{RaisedByAgent: raisedBy, Attachments: attachments, ID: r.ID, CreationHash: r.CreationHash, ProjectID: domain.ProjectID(r.ProjectID), LaneID: r.LaneID, Position: r.Position, Title: r.Title, Category: r.Category, Draft: r.Draft, Prompt: r.Prompt, Settings: settings, State: r.State, Phase: r.Phase, Outcome: r.Outcome, Error: r.Error, LeadSessionID: domain.SessionID(r.LeadSessionID), OrchestratorID: domain.SessionID(r.OrchestratorID), Attempt: r.Attempt, DispatchID: r.DispatchID, DispatchAccepted: r.DispatchAccepted, CancelRequested: r.CancelRequested, PRCycle: r.PRCycle, FollowupFailureRevision: r.FollowupFailureRevision, ResumeGeneration: r.ResumeGeneration, RuntimeFailures: r.RuntimeFailures, Revision: r.Revision, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, StartedAt: queueTime(r.StartedAt), CompletedAt: queueTime(r.CompletedAt)}, nil
 }
 func queueItemsFromGen(rows []gen.WorkQueueItem) ([]domain.WorkQueueItem, error) {
 	out := make([]domain.WorkQueueItem, 0, len(rows))
@@ -470,4 +493,31 @@ func queueItemsFromGen(rows []gen.WorkQueueItem) ([]domain.WorkQueueItem, error)
 		out = append(out, item)
 	}
 	return out, nil
+}
+
+// ListWorkQueueFollowupOwners reads execution ownership without occupying lanes.
+func (s *Store) ListWorkQueueFollowupOwners(ctx context.Context, project domain.ProjectID) ([]domain.WorkQueueItem, error) {
+	rows, err := s.qr.ListWorkQueueFollowupOwners(ctx, string(project))
+	if err != nil {
+		return nil, err
+	}
+	return queueItemsFromGen(rows)
+}
+
+// CancelCompletedWorkQueueFollowup retains the successful delivery history.
+func (s *Store) CancelCompletedWorkQueueFollowup(ctx context.Context, item domain.WorkQueueItem, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.CancelCompletedWorkQueueFollowup(ctx, gen.CancelCompletedWorkQueueFollowupParams{ID: item.ID, Revision: item.Revision, Now: now})
+	return queueChanged(n, err)
+}
+
+// SetWorkQueueFollowupError changes only the current lead's lifecycle diagnostic,
+// preserving the completed delivery, outcome and timestamp. Stale writes wait for
+// fresh reconciliation; unchanged messages do not emit duplicate change events.
+func (s *Store) SetWorkQueueFollowupError(ctx context.Context, item domain.WorkQueueItem, message string, now time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.SetWorkQueueFollowupError(ctx, gen.SetWorkQueueFollowupErrorParams{ID: item.ID, Revision: item.Revision, LeadSessionID: string(item.LeadSessionID), Error: message, RuntimeFailures: item.RuntimeFailures, Now: now})
+	return n > 0, err
 }

@@ -105,6 +105,134 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
 - Requires an updated owning daemon; no renderer, API, listener, desktop execution
   or authentication boundary changes. Existing native transcripts are read-only.
 
+## Repeated queue PR cycles (2026-11-28)
+
+- `4086a749c7` restores saved Auto merge supervision when a successfully
+  completed item's existing lead tracks another open PR. The same item, lead,
+  launch identity, publishing authority and reviewer/task-agent settings survive
+  every cycle. No opening prompt or completed PR is replayed.
+- Admission atomically checks the current queue generation, running intent,
+  successful outcome, saved Auto merge choice, lead/project availability, PR
+  ownership and free lane. Occupied lanes wait; Stop/cancel and ordinary stale
+  writes cannot reopen work. Current-head reviews and fresh provider merge
+  guards remain mandatory for every subsequent PR.
+- Completed-item inspection and requested orchestrator follow-ups retain the
+  saved workflow. Queued follow-up delivery honours Stop even before a new PR
+  reactivates the item. Direct human restrictions remain authoritative.
+- `49ea0b643a` reconsiders waiting tracked follow-ups after active work releases
+  a lane and before pending starts. A reproduced backlog regression prevents
+  continuous pending work from starving follow-up supervision.
+- Focused checks cover four cycles, restart discovery, independent PR review,
+  lane waiting, ownership, cancellation, generation/revision races, concurrent
+  admission and stopped delivery. Broad validation and exact environment gaps
+  are recorded in the PR and session report.
+- Preserve the candidate/guarded-update SQL, scheduler, supervision and workflow
+  context when merging upstream. Generated sqlc bindings change together. The
+  review correction adds migration `20261127165608289` for durable follow-up
+  ownership and an internal PR-cycle counter. Pause changes use DB-trigger CDC.
+  No public API shape, listener or desktop capability changes; an owning-daemon
+  update is required and is separate from this implementation.
+- `58ffc43c9a` gates unfinished follow-up delivery by request phase rather
+  than timestamp ordering. A red/green reservation-versus-completion regression
+  preserves Stop, and generic workflow guidance respects each project's default
+  branch and explicit base overrides.
+- `aaf04de7f1` keeps running follow-up ownership separate from lane admission.
+  Delivered turns and active task agents participate in Stop/capture/recovery;
+  Start restores captured owners once, and cancel preserves completed history.
+  Task-agent input waits for restoration. Full owned-request enumeration keeps
+  old receipt history from hiding an in-flight delivery during Stop.
+- That correction also increments an internal PR-cycle counter on admission.
+  Failed and interrupted original receipts stay immutable but cannot block later
+  PRs or replay the original assignment. Isolated regressions cover both outcomes,
+  delivered Stop, occupied lanes, direct human input, cancellation and restart.
+- `d2f4cbebf4` captures completed follow-up owners when Stop is saved just
+  before daemon detach, preserving the same resume set after replacement. The
+  pending-delivery regression reserves before Stop and separately checks fresh
+  stopped requests are rejected. Both are covered by the complete queue suite.
+- `5c2d59bab3` scopes follow-up runtime failures to item/operation diagnostics.
+  Other owners still honor Stop, complete and admit new work; recovery-pending is
+  a local wait. Persistence/cancellation errors remain visible and unchanged
+  failures do not rewrite completed history or create busy CDC/save loops.
+- The same correction invalidates shutdown confirmation before the first captured
+  controller can restart, preserving the original owner set and generation across
+  partial errors/waits and replacement. A later Stop must stop restarted owners.
+  Red/green fixtures cover both partial outcomes, restart and repeated failures.
+- `543080da59` persists actionable follow-up lifecycle diagnostics through the
+  existing item error field and queue/item HTTP reads. Revision/lead fences retain
+  completed outcome/time; matching recovery or cancellation clears diagnostics.
+  Identical failures are no-ops; changing text refreshes at sweep cadence to avoid
+  a CDC-driven loop. Delivery-uncertainty/count guards remain authoritative.
+- `c57495027f` retains durable cancellation completion in the pause snapshot and
+  excludes it from follow-up ownership, including exited leads/task agents with
+  unsettled checkpoints. The checkpoint facts remain truthful. Restart, later
+  intent generations and late Resume cannot revive or repeatedly stop the task.
+  The ownership-view refinement is in this PR's still-unmerged migration; no
+  additional schema/API/frontend surface is introduced.
+- `65881f116d` limits cancelled-proof suppression to the latest capture and
+  checkpoint-only residue. Current owned live/controller, hibernation or turn facts
+  invalidate old confirmation before another Stop; foreign/reassigned captures do
+  not. Completion rejects known live ownership and stale/foreign generations.
+  Real-store controls cover later leads/new children, unconfirmed shutdown,
+  replacement, intent changes, proof renewal and zero unchanged-residue CDC.
+- A later ledger-only conflict integrates pinned main `51f3b8e451`, preserving
+  its Chat steering/store changes and top-level outgoing-message UI unchanged.
+  Incoming Chat/store packages receive fresh affected race coverage. No additional
+  frontend change is introduced by this merge resolution.
+- Integrated private main `3d5ac08086` once before publication. Its Claude
+  timeline implementation, regression tests and maintenance entry are preserved;
+  the only conflict was the adjacent ledger insertion.
+
+- Rebased onto private main `7dc0c05018` after PR47 merged during final
+  validation. Retained both immutable migration registry entries, generated
+  models and every upstream process-cleanup/maintenance change. Queue source
+  and regressions are byte-identical to the pre-rebase validated tree; the
+  integrated migration/runtime boundary receives scoped verification.
+
+- `c131de6939` retains the ordinary lead/child input and public Resume fence
+  after Start until queue restoration invalidates confirmed shutdown. A real
+  SQLite/public-HTTP regression covers Stop, Start, public Resume and another
+  Stop before reconciliation, plus successful queue restoration and renewed
+  shutdown. A wrong capture generation cannot release the fence.
+
+- `a4251f4730` consumes a delivery's retained pauses atomically with its
+  revision-guarded completion, including blocked-to-Ready completion after a
+  failed Resume. The unmerged feature migration also retires legacy completed
+  captures before adopting follow-up ownership, retaining active pauses and
+  all completed/native history. Rollback, stale writes, later captures and
+  restart/zero-CDC regressions protect the boundary.
+
+- `764985a483` integrates private main `5ea07ad81e`/PR54. Manual reasons
+  reject completed PR re-admission and automatic restoration; permanent
+  follow-up errors stay local/visible and quiet until explicit cancellation
+  recovery. Cleanup retains uncertainty/history and unconfirmed ownership.
+  Active-cycle backoff/retry clocks remain authoritative; only a genuinely
+  admitted successful new PR cycle resets its runtime budget. Canonical
+  bindings retain both counters and every migration. No completed-item Retry
+  workflow, model diagnostic work, permissions or approval settings are added.
+
+- `bad9b69d53` exposes Cancel follow-up on eligible completed queue cards,
+  including retrying failed shutdown after explicit human confirmation. The daemon
+  derives the optional `canCancelFollowup` read capability from current ownership;
+  confirmed cancellation removes the action without clearing the earlier manual
+  reason or successful outcome. Existing revision-guarded cancellation is reused;
+  no completed Retry workflow or local desktop execution is added. Preserve both
+  generated API outputs and the mounted/public HTTP recovery regressions.
+
+- `3755a8d6b8` persists a failure revision for completed follow-up human notices,
+  retrying inbox delivery after restart without re-alerting acknowledged facts.
+  Cycle/failure identity separates later failures. Terminal callback-free Resume
+  receipts remain discoverable through a shared failed-input view; observation
+  precedes restoration and guarded PR admission. A stale diagnostic CAS keeps
+  its callback held until a current manual fence is saved or verified.
+- `3f9374622a` retains an explicit Cancel cleanup attempt when discovering a
+  failed/uncertain Resume receipt races that intent. Only actual shutdown
+  failure fences cleanup; outcomes, checkpoints and earlier manual reasons stay
+  intact. Real-store controls cover both receipt outcomes and intent orders.
+- `74cfbb747a` integrates merged main `79dd96105a`/PR59 stability changes once
+  before final interaction checks. Both feature migrations and their registry
+  entries remain, with generated bindings regenerated from source. Native Cancel
+  evidence uses disposable authenticated host fixtures and sandboxed Electron.
+
 ## Visible compaction and consequential chat outcomes (2026-11-28)
 
 - `379aa85077` keeps compaction markers and available token savings outside

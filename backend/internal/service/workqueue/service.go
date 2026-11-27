@@ -41,6 +41,12 @@ type Store interface {
 	GetWorkQueueItem(context.Context, string) (domain.WorkQueueItem, bool, error)
 	WorkQueueItemForSession(context.Context, domain.SessionID) (domain.WorkQueueItem, bool, error)
 	ListWorkQueueItems(context.Context, domain.ProjectID) ([]domain.WorkQueueItem, error)
+	ListWorkQueueFollowupOwners(context.Context, domain.ProjectID) ([]domain.WorkQueueItem, error)
+	GetWorkQueuePause(context.Context, string) (domain.WorkQueuePause, bool, error)
+	CompleteWorkQueueFollowupCancellation(context.Context, domain.WorkQueueItem, int64, time.Time) error
+	InvalidateWorkQueueFollowupCancellation(context.Context, domain.WorkQueueItem, int64) (bool, error)
+	CancelCompletedWorkQueueFollowup(context.Context, domain.WorkQueueItem, time.Time) error
+	SetWorkQueueFollowupError(context.Context, domain.WorkQueueItem, string, time.Time) (bool, error)
 	ListActiveWorkQueueItems(context.Context, domain.ProjectID) ([]domain.WorkQueueItem, error)
 	ListActiveAndFailedWorkQueueItems(context.Context, domain.ProjectID) ([]domain.WorkQueueItem, error)
 	EditWorkQueueItem(context.Context, domain.WorkQueueItem) error
@@ -48,6 +54,7 @@ type Store interface {
 	MoveWorkQueueItem(context.Context, domain.ProjectID, string, string, string, int64, time.Time) error
 	ClaimWorkQueueItem(context.Context, domain.ProjectID, string, string, time.Time) (domain.WorkQueueItem, bool, error)
 	UpdateWorkQueueItem(context.Context, domain.WorkQueueItem) error
+	ReopenWorkQueueItemForPR(context.Context, domain.WorkQueueItem, int64, time.Time) (bool, error)
 }
 
 // Deps injects host role defaults and the ordinary session execution boundary.
@@ -159,8 +166,18 @@ func (s *Service) View(ctx context.Context, id domain.ProjectID) (domain.WorkQue
 		rows = rows[:1000]
 	}
 	out.Items = make([]domain.WorkQueueItemSummary, 0, len(rows))
+	followups, err := s.d.Store.ListWorkQueueFollowupOwners(ctx, id)
+	if err != nil {
+		return out, err
+	}
+	cancellable := make(map[string]bool, len(followups))
+	for _, owner := range followups {
+		cancellable[owner.ID] = true
+	}
 	for _, r := range rows {
-		out.Items = append(out.Items, summary(r))
+		card := summary(r)
+		card.CanCancelFollowup = cancellable[r.ID] && p.ArchivedAt.IsZero()
+		out.Items = append(out.Items, card)
 	}
 	out.Defaults, err = s.defaults(ctx, p)
 	return out, err

@@ -39,6 +39,11 @@ func (s *Service) Cancel(ctx context.Context, project domain.ProjectID, id strin
 	if err != nil {
 		return err
 	}
+	if i.State == "completed" && i.Revision == revision {
+		err := s.d.Store.CancelCompletedWorkQueueFollowup(ctx, i, s.d.Now().UTC())
+		s.Wake()
+		return changed(err)
+	}
 	if i.State != "in_progress" || i.Revision != revision {
 		return changed(domain.ErrWorkQueueConflict)
 	}
@@ -176,8 +181,46 @@ func (s *Service) HoldWork(ctx context.Context, w domain.CoordinationWork) (bool
 	if err != nil || !found {
 		return false, err
 	}
-	if i.State == "completed" {
+	if historicalRootFailure(i, w) {
+		return true, s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Historical delivered task failure; do not replay", s.d.Now().UTC())
+	}
+	if i.State == "completed" && strings.HasPrefix(i.Error, manualInterventionPrefix) {
+		if w.Phase == "finished" && (w.Outcome == "failed" || w.Outcome == "delivery_unknown") {
+			return true, s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Failure escalated for manual intervention", s.d.Now().UTC())
+		}
+		return true, nil
+	}
+	if i.State == "completed" && i.Outcome == "completed" && i.Settings.AutoMerge && w.Phase == "finished" && (w.Outcome == "failed" || w.Outcome == "delivery_unknown") {
+		saved, err := s.followupRuntimeError(ctx, i, "input", fmt.Errorf("agent request %s %s: %s", w.ID, w.Outcome, w.ErrorMessage))
+		if err != nil {
+			return true, err
+		}
+		if !saved {
+			current, found, err := s.d.Store.GetWorkQueueItem(ctx, i.ID)
+			if err != nil {
+				return true, err
+			}
+			// Keep the callback observable after losing to PR admission or
+			// another revision. Only a verified current fence permits retirement.
+			if !found || current.State != "completed" || current.LeadSessionID != i.LeadSessionID || current.PRCycle != i.PRCycle || !strings.HasPrefix(current.Error, manualInterventionPrefix) {
+				return true, nil
+			}
+		}
+		return true, s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Failure escalated for manual intervention", s.d.Now().UTC())
+	}
+	followup := i.State == "completed" && i.Outcome == "completed" && i.Settings.AutoMerge &&
+		w.Phase != "finished"
+	if i.State == "completed" && !followup {
 		return i.CancelRequested, nil
+	}
+	if i.State == "completed" {
+		_, paused, err := s.d.Store.GetWorkQueuePause(ctx, i.ID)
+		if err != nil {
+			return false, err
+		}
+		if paused {
+			return true, nil
+		}
 	}
 	q, _, err := s.d.Store.GetWorkQueue(ctx, i.ProjectID)
 	if err != nil {
@@ -216,6 +259,35 @@ func (s *Service) HoldWork(ctx context.Context, w domain.CoordinationWork) (bool
 		return true, nil
 	}
 	return false, nil
+}
+
+// A successfully delivered item's original failed root remains historical in
+// later PR cycles. Unknown delivery and newer owned-input failures stay fenced.
+func historicalRootFailure(item domain.WorkQueueItem, work domain.CoordinationWork) bool {
+	return work.ID == domain.WorkQueueLeadRequestID(item.ID) && work.Outcome == "failed" &&
+		(item.PRCycle > 0 || item.State == "completed" && item.Outcome == "completed")
+}
+
+// observeFailedInputs discovers callback-free failures before restoration,
+// readiness or admission can advance either an active cycle or its follow-up.
+func (s *Service) observeFailedInputs(ctx context.Context, item domain.WorkQueueItem) (domain.WorkQueueItem, bool, error) {
+	rows, err := s.d.Store.ListFailedWorkQueueInputs(ctx, item.ID)
+	if err != nil {
+		return item, false, err
+	}
+	if len(rows) == 0 {
+		return item, false, nil
+	}
+	for _, work := range rows {
+		if _, err := s.HoldWork(ctx, work); err != nil {
+			return item, false, err
+		}
+	}
+	current, found, err := s.d.Store.GetWorkQueueItem(ctx, item.ID)
+	if err != nil || !found {
+		return domain.WorkQueueItem{}, false, err
+	}
+	return current, current.Revision != item.Revision, nil
 }
 
 // Start listens for coalesced CDC wakeups; the safety sweep recovers missed
@@ -287,42 +359,53 @@ func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool
 			return false, err
 		}
 	}
-	items, err := s.d.Store.ListActiveAndFailedWorkQueueItems(ctx, project)
+	followups, err := s.d.Store.ListWorkQueueFollowupOwners(ctx, project)
 	if err != nil {
 		return false, err
 	}
 	changedAny := false
+	for _, i := range followups {
+		current, observed, err := s.observeFailedInputs(ctx, i)
+		if err != nil {
+			return changedAny, err
+		}
+		changedAny = changedAny || observed
+		if current.State != "completed" {
+			continue
+		}
+		changed, err := s.reconcileFollowup(ctx, current)
+		if err != nil {
+			return changedAny, err
+		}
+		changedAny = changedAny || changed
+	}
+	items, err := s.d.Store.ListActiveAndFailedWorkQueueItems(ctx, project)
+	if err != nil {
+		return changedAny, err
+	}
 	for _, i := range items {
+		s.notifyManualIntervention(ctx, i)
+		if i.State == "completed" {
+			continue
+		}
 		if startupFailure(i) {
 			s.notifyStartupFailure(ctx, i, i.Error)
 		}
-		s.notifyManualIntervention(ctx, i)
 		if i.State != "in_progress" {
 			continue
 		}
 		// Callback-free queue inputs disappear from coordination's outstanding
 		// list after completion. Observe their durable failures before readiness or
 		// active-lead progress can clear attention or release the lane.
-		failedInputs, err := s.d.Store.ListFailedWorkQueueInputs(ctx, i.ID)
+		current, observed, err := s.observeFailedInputs(ctx, i)
 		if err != nil {
 			return changedAny, err
 		}
-		for _, work := range failedInputs {
-			if _, err := s.HoldWork(ctx, work); err != nil {
-				return changedAny, err
-			}
+		changedAny = changedAny || observed
+		if current.State != "in_progress" {
+			continue
 		}
-		if len(failedInputs) > 0 {
-			current, found, err := s.d.Store.GetWorkQueueItem(ctx, i.ID)
-			if err != nil {
-				return changedAny, err
-			}
-			if !found || current.State != "in_progress" {
-				continue
-			}
-			changedAny = changedAny || current.Revision != i.Revision
-			i = current
-		}
+		i = current
 		cleanup := i.CancelRequested || i.Phase == "stopping"
 		if cleanup && i.RuntimeFailures >= runtimeRetryLimit && strings.HasPrefix(i.Error, manualInterventionPrefix) {
 			continue
@@ -405,6 +488,18 @@ func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool
 			}
 		}
 	}
+	// Existing work may have released a lane above. Admit tracked follow-ups
+	// before claiming pending starts so a busy queue cannot starve them.
+	for _, i := range items {
+		if i.State != "completed" {
+			continue
+		}
+		reopened, err := s.d.Store.ReopenWorkQueueItemForPR(ctx, i, q.Generation, s.d.Now().UTC())
+		if err != nil {
+			return changedAny, err
+		}
+		changedAny = changedAny || reopened
+	}
 	q, _, err = s.d.Store.GetWorkQueue(ctx, project)
 	if err != nil || !q.Running || q.Error != "" {
 		return changedAny, err
@@ -451,7 +546,11 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 		return false, err
 	}
 	if !q.Running || i.CancelRequested || i.Phase == "stopping" {
-		if s.d.Runtime.Starting(i.ID) {
+		starting, err := s.d.Runtime.Starting(ctx, i.ID)
+		if err != nil {
+			return false, err
+		}
+		if starting {
 			// Startup is still allowed to settle, so retain the lane without
 			// treating this expected wait as a failure or churning CDC updates.
 			legacyWait := i.Error == "Waiting for task startup to settle"
@@ -600,7 +699,7 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 		}
 		return false, nil
 	}
-	if rootFound && root.Phase == "finished" && root.Outcome != "completed" && i.ResumeGeneration == 0 {
+	if rootFound && root.Phase == "finished" && root.Outcome != "completed" && i.ResumeGeneration == 0 && i.PRCycle == 0 {
 		i.Phase = "blocked"
 		i.Error = manualInterventionPrefix + fmt.Sprintf("task request %s. %s", root.Outcome, root.ErrorMessage)
 		return s.save(ctx, i)

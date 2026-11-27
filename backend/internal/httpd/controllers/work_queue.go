@@ -214,7 +214,7 @@ func (c *WorkQueueController) inspect(w http.ResponseWriter, r *http.Request) {
 	for _, review := range out.Reviews {
 		response.Reviews = append(response.Reviews, WorkQueueReviewView{ID: review.ID, PRURL: review.PRURL, Harness: review.Harness, Status: review.Status, Verdict: review.Verdict, FailedAutoRuns: review.FailedAutoRuns, RetryBlocked: review.AutoRetryBlocked})
 	}
-	if out.Item.State == "in_progress" {
+	if out.Item.State == "in_progress" || (out.Item.Outcome == "completed" && out.Item.Settings.AutoMerge && !out.Item.CancelRequested) {
 		response.Workflow = domain.WorkQueueWorkflowInstructions(out.Item)
 	}
 	if out.Lead != nil {

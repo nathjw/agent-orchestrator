@@ -22,6 +22,7 @@ import (
 var shippedMigrations = map[int64]string{
 	20261127230539287: "20261127230539287_cooperative_pauses.sql",
 	20261127181715449: "20261127181715449_review_chat_retirements.sql",
+	20261127165608289: "20261127165608289_work_queue_followup_ownership.sql",
 	20261127161133366: "20261127161133366_work_queue_manual_intervention.sql",
 	20261127113651794: "20261127113651794_work_queue_agent_origin.sql",
 	20261127060504173: "20261127060504173_work_queue_item_category.sql",

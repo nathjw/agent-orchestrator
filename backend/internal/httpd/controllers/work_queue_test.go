@@ -23,13 +23,31 @@ type queueHTTPFake struct {
 	input       workqueuesvc.ItemInput
 	calls       int
 	err         error
+	inspection  *domain.WorkQueueItem
 }
 
 func (f *queueHTTPFake) Inspect(_ context.Context, id string, caller domain.SessionID) (workqueuesvc.Inspection, error) {
 	f.id = id
 	f.caller = caller
 	f.calls++
-	return workqueuesvc.Inspection{Item: domain.WorkQueueItem{ID: id, State: "in_progress"}, Requests: []domain.CoordinationWork{}}, f.err
+	item := domain.WorkQueueItem{ID: id, State: "in_progress"}
+	if f.inspection != nil {
+		item = *f.inspection
+	}
+	return workqueuesvc.Inspection{Item: item, Requests: []domain.CoordinationWork{}}, f.err
+}
+
+func TestCompletedAutoMergeInspectionPreservesFollowupWorkflow(t *testing.T) {
+	for _, outcome := range []string{"completed", "cancelled"} {
+		f := &queueHTTPFake{inspection: &domain.WorkQueueItem{ID: "item", State: "completed", Phase: "completed", Outcome: outcome, Settings: domain.WorkQueueSettings{AutoMerge: true}}}
+		r := chi.NewRouter()
+		(&WorkQueueController{Svc: f}).Register(r)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/work-queue/items/item/inspect", nil))
+		if w.Code != 200 || strings.Contains(w.Body.String(), "Follow-up requests to this same lead") != (outcome == "completed") {
+			t.Fatal("inspection lost completed workflow scope", outcome, w.Code, w.Body.String())
+		}
+	}
 }
 func (f *queueHTTPFake) Message(_ context.Context, id string, caller domain.SessionID, requestID, message, delivery string) (domain.CoordinationWork, error) {
 	f.id = id

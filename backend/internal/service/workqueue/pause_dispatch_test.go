@@ -64,8 +64,8 @@ type queueDeliveryRuntime struct {
 	stopOnce     sync.Once
 }
 
-func (r *queueDeliveryRuntime) Starting(item string) bool {
-	return r.coordination.QueueRequestInFlight(domain.WorkQueueLeadRequestID(item))
+func (r *queueDeliveryRuntime) Starting(ctx context.Context, item string) (bool, error) {
+	return (SessionRuntime{Store: r.delivery.store, Coordination: r.coordination}).Starting(ctx, item)
 }
 
 func (r *queueDeliveryRuntime) Work(ctx context.Context, id string) (domain.CoordinationWork, bool, error) {
@@ -214,7 +214,8 @@ func TestPauseAndCancelWaitForRetainedLeadDelivery(t *testing.T) {
 					t.Fatalf("pause/cancel lost the requested turn: %+v %v", request, err)
 				}
 				sweep(t, s, 3)
-				if got := read(t, s, i.ID); got.Revision != settled.Revision || rt.stops != 1 || rt.Starting(i.ID) {
+				starting, err := rt.Starting(t.Context(), i.ID)
+				if got := read(t, s, i.ID); err != nil || got.Revision != settled.Revision || rt.stops != 1 || starting {
 					t.Fatalf("settled receipt processing churned the item: %+v", got)
 				}
 			})

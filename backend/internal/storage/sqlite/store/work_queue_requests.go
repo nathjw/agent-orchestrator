@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -117,7 +118,19 @@ func queueRequestHeld(ctx context.Context, q *gen.Queries, id string) (bool, err
 	if err != nil {
 		return false, err
 	}
-	return !queue.Running || item.CancelRequested || item.Phase == "paused" || item.Phase == "stopping", nil
+	if !queue.Running || item.CancelRequested || item.Phase == "paused" || item.Phase == "stopping" || strings.HasPrefix(item.Error, "Manual intervention required: ") {
+		return true, nil
+	}
+	if item.State == "completed" {
+		_, err := q.GetWorkQueuePause(ctx, item.ID)
+		if err == nil {
+			return true, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return false, err
+		}
+	}
+	return false, nil
 }
 
 // CancelWorkQueueRequests consumes pending outcomes only after confirmed process shutdown.
@@ -179,4 +192,54 @@ func (s *Store) ClearWorkQueuePause(ctx context.Context, item string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.qw.ClearWorkQueuePause(ctx, item)
+}
+
+// MarkWorkQueuePauseStopped records confirmed shutdown, without replacing owners.
+func (s *Store) MarkWorkQueuePauseStopped(ctx context.Context, item string, generation int64) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, err := s.qw.MarkWorkQueuePauseStopped(ctx, gen.MarkWorkQueuePauseStoppedParams{ItemID: item, Generation: generation})
+	return err
+}
+
+// MarkWorkQueuePauseResuming invalidates shutdown before any owner can restart.
+// A stale/missing snapshot cannot authorize restoration, and retries do not
+// rewrite an already-invalidated snapshot or emit duplicate change events.
+func (s *Store) MarkWorkQueuePauseResuming(ctx context.Context, item string, generation int64) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.MarkWorkQueuePauseResuming(ctx, gen.MarkWorkQueuePauseResumingParams{ItemID: item, Generation: generation})
+	return queueChanged(n, err)
+}
+
+// CompleteWorkQueueFollowupCancellation retains confirmed cancellation rather
+// than falsifying unsettled checkpoint facts or losing completion on restart.
+func (s *Store) CompleteWorkQueueFollowupCancellation(ctx context.Context, item domain.WorkQueueItem, generation int64, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "complete follow-up cancellation", func(q *gen.Queries) error {
+		n, err := q.CompleteWorkQueueFollowupCancellation(ctx, gen.CompleteWorkQueueFollowupCancellationParams{ItemID: item.ID, Generation: generation, Revision: item.Revision, LeadSessionID: string(item.LeadSessionID)})
+		if err := queueChanged(n, err); err != nil {
+			return err
+		}
+		message := item.Error
+		if strings.HasPrefix(message, "Follow-up ") {
+			message = ""
+		}
+		if message != item.Error || item.RuntimeFailures != 0 {
+			n, err = q.SetWorkQueueFollowupError(ctx, gen.SetWorkQueueFollowupErrorParams{ID: item.ID, Revision: item.Revision, LeadSessionID: string(item.LeadSessionID), Error: message, RuntimeFailures: 0, Now: now})
+			return queueChanged(n, err)
+		}
+		return nil
+	})
+}
+
+// InvalidateWorkQueueFollowupCancellation fences a later live owned controller
+// before shutdown is retried. Checkpoint-only residue and foreign/stale proofs
+// cannot invalidate confirmed cancellation or create duplicate change events.
+func (s *Store) InvalidateWorkQueueFollowupCancellation(ctx context.Context, item domain.WorkQueueItem, generation int64) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.InvalidateWorkQueueFollowupCancellation(ctx, gen.InvalidateWorkQueueFollowupCancellationParams{ItemID: item.ID, Generation: generation, Revision: item.Revision, LeadSessionID: string(item.LeadSessionID)})
+	return n > 0, err
 }

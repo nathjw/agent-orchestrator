@@ -3,6 +3,7 @@ package workqueue
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -135,6 +136,30 @@ func TestAutoMergeHoldsLaneUntilProviderConfirmedMerge(t *testing.T) {
 	restarted := r
 	if err := restarted.Merge(t.Context(), st.item, 7); err != nil || scm.merges != before {
 		t.Fatal("replayed provider-confirmed merge", err)
+	}
+}
+
+func TestAutoMergeFollowupRequiresItsOwnCurrentHeadReview(t *testing.T) {
+	r, st, sessions, scm := autoMergeFixture(t)
+	for cycle := 1; cycle <= 3; cycle++ {
+		if cycle > 1 {
+			previous := sessions.task.PRs[len(sessions.task.PRs)-1]
+			previous.Merged = false
+			previous.Number = cycle
+			previous.URL = "https://github.com/example/repo/pull/" + strconv.Itoa(cycle)
+			sessions.task.PRs = append(sessions.task.PRs, previous)
+			st.prs[previous.URL] = domain.PullRequest{URL: previous.URL, Number: cycle, SessionID: "lead", HeadSHA: previous.HeadSHA, Provider: "github", Host: "github.com", Repo: "example/repo"}
+			if err := r.Merge(t.Context(), st.item, 7); err != nil || scm.merges != cycle-1 {
+				t.Fatal("old PR approval authorized follow-up", scm.merges, err)
+			}
+			st.reviews = append(st.reviews, domain.CurrentHeadReviewRun{PRURL: previous.URL, Harness: domain.ReviewerClaudeCode, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved})
+		}
+		if err := r.Merge(t.Context(), st.item, 7); err != nil || scm.merges != cycle {
+			t.Fatal("approved follow-up was not merged exactly once", scm.merges, err)
+		}
+		if ready, err := r.Ready(t.Context(), st.item); err != nil || !ready {
+			t.Fatal("confirmed follow-up did not complete", ready, err)
+		}
 	}
 }
 
