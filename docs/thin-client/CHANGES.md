@@ -3118,3 +3118,52 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   All 406 thin tests and both typechecks pass; the affected shell CI selection
   has 775 passes and only the existing localization failure. The history test
   now waits for browser rollback before issuing its next Back.
+
+## Large HTML artifact previews (2026-11-27)
+
+- Implementation `ebb9d944bf` removes the shared artifact reader's 256 KiB
+  preview rejection for remote `.html`/`.htm` artifacts in the thin build.
+  Review follow-up bounds the normal source view to 1 MiB/25,000 lines; larger
+  or denser files remain previewable in read-only 64 KiB sections. Hover cards
+  use a separate 64 KiB excerpt query and parser budget. Other text previews
+  and the existing edit limit stay bounded.
+- HTML retains its source view and binary detection. No daemon/API, IPC,
+  host authentication, render-origin, sandbox or network allowlist changes.
+  The proxy exposes the existing Content-Range response metadata for section
+  validation, preserving other exposed headers and the same authenticated route.
+  Preserve the thin-only extension/build guard in
+  `frontend/src/renderer/hooks/useSessionWorkspaceFiles.ts` on upstream merges.
+- Initial checks: all 382 thin tests, 78 focused artifact/workspace tests, frontend and E2E
+  typechecks pass. Linux packaging and the capability audit pass (649 entries;
+  unchanged 88,133-byte main). Native sandboxed Electron reproduces the error
+  on base and loads the same 380,104-byte document through its final line after
+  the fix, with zero JavaScript errors. Matched screenshots are registered in
+  the implementation session; the smoke fixture has an explicit large-HTML mode.
+- Shared frontend-suite results and exact remaining gaps are recorded in the
+  PR. Native Windows/macOS were not run; all hosted workflows remain manually
+  disabled. No installed desktop, live host or daemon was changed for validation.
+- Review follow-up preserves a content fingerprint for complete read-only HTML
+  independently of edit permission, so Pierre invalidates its source cache after
+  a same-path rewrite. The mounted regression uses the real renderer, checks an
+  unchanged-content control and a same-size rewrite, and retains the same viewer.
+  The native large-HTML fixture also exercises refetch through its focus listener
+  and checks that editing remains unavailable.
+- Controlled chunked responses announce 1 TiB while generating only small chunks;
+  tests establish cancellation, finite buffers, separate hover caching and bounded
+  DOM parsing without creating huge files. Source sections preserve UTF-8 across
+  byte boundaries, discard preceding bytes if a host ignores Range, keep only the
+  current section, and abort replaced reads. The native fixture browses the entire
+  1,310,741-byte report through 21 sections and refreshes an edit beyond an unchanged
+  cached prefix. It separately retains the original 380,104-byte inline preview
+  and content-revision regression. Matched captures and exact final checks/gaps
+  are recorded in the PR and implementation report.
+- Rebased onto private main `9a16f68800`. The shared fixture retains both main's
+  archived-agent report link and the dynamic HTML artifact path. Both independent
+  change-ledger entries and main's deployment documentation are preserved; the
+  HTML preview implementation is unchanged by the conflict resolution.
+- Section refresh follow-up keeps the current source DOM mounted while a
+  version-only range read is pending, preserving scroll position and selection
+  for unchanged content. A 416 from a shorter report cancels that response and
+  returns to section one instead of retrying an invalid offset. Mounted and
+  sandboxed native regressions cover a delayed unchanged focus refetch and a
+  shorter rewrite that still needs sections; read/edit/security bounds stay intact.
