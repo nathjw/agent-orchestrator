@@ -3,6 +3,7 @@ package workqueue
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -154,8 +155,9 @@ func TestCompletedFollowupObservesCallbackFreeResumeFailure(t *testing.T) {
 	for _, test := range []struct {
 		name    string
 		failure error
-	}{{"failed", errors.New("provider refused resume")}, {"delivery_unknown", coordination.ErrDeliveryUncertain}} {
-		t.Run(test.name, func(t *testing.T) {
+		cancel  bool
+	}{{"failed", errors.New("provider refused resume"), false}, {"delivery_unknown", coordination.ErrDeliveryUncertain, false}, {"failed", errors.New("provider refused resume"), true}, {"delivery_unknown", coordination.ErrDeliveryUncertain, true}} {
+		t.Run(fmt.Sprintf("%s/cancel=%t", test.name, test.cancel), func(t *testing.T) {
 			s, st, base, item := followupFixture(t, func(v *domain.WorkQueueSettings) { v.Mode = domain.SessionModeTUI })
 			if err := st.SetCoordinationWakeState(t.Context(), domain.WorkQueueLeadRequestID(item.ID), "unavailable", "Fixture completed delivery", time.Now()); err != nil {
 				t.Fatal(err)
@@ -217,11 +219,25 @@ func TestCompletedFollowupObservesCallbackFreeResumeFailure(t *testing.T) {
 			if read(t, s, item.ID).Error != "" {
 				t.Fatal("test bypassed discovery through HoldWork")
 			}
+			if test.cancel {
+				current := read(t, s, item.ID)
+				if err := s.Cancel(t.Context(), "p", item.ID, current.Revision); err != nil {
+					t.Fatal(err)
+				}
+			}
+
 			s = New(s.d)
 			sweep(t, s, 1)
 			fenced := read(t, s, item.ID)
 			if !strings.HasPrefix(fenced.Error, manualInterventionPrefix) || fenced.State != "completed" || fenced.Outcome != "completed" || !fenced.CompletedAt.Equal(*item.CompletedAt) {
 				t.Fatal("completed internal failure vanished", fenced)
+			}
+
+			if test.cancel {
+				pause, found, err := st.GetWorkQueuePause(t.Context(), item.ID)
+				if err != nil || !found || !pause.Cancelled {
+					t.Fatal("observing input failure swallowed explicit cancellation", pause, err)
+				}
 			}
 			seq, err := st.LatestSeq(t.Context())
 			if err != nil {

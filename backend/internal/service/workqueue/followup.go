@@ -36,13 +36,15 @@ func (s *Service) reconcileFollowup(ctx context.Context, item domain.WorkQueueIt
 	if strings.HasPrefix(current.Error, manualInterventionPrefix) {
 		// A manual fence cannot authorize automatic restoration. Explicit
 		// Cancel rearms one cleanup attempt without adding a completed Retry.
+		reason := strings.TrimPrefix(current.Error, manualInterventionPrefix)
+		cleanupFailed := strings.HasPrefix(reason, "Follow-up stop failed:") || strings.HasPrefix(reason, "Follow-up delivery failed:") || strings.HasPrefix(reason, "Follow-up cancel failed:")
 		if current.CancelRequested {
-			if current.RuntimeFailures > 0 {
+			// Discovering a failed input must not consume an explicit Cancel's
+			// cleanup attempt. Only a failed shutdown operation fences that attempt.
+			if current.RuntimeFailures > 0 && cleanupFailed {
 				return false, nil
 			}
 		} else {
-			reason := strings.TrimPrefix(current.Error, manualInterventionPrefix)
-			cleanupFailed := strings.HasPrefix(reason, "Follow-up stop failed:") || strings.HasPrefix(reason, "Follow-up delivery failed:") || strings.HasPrefix(reason, "Follow-up cancel failed:")
 			if q.Running || paused && pause.Stopped || cleanupFailed {
 				return false, nil
 			}
