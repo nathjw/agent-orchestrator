@@ -113,6 +113,7 @@ export function ContextMeter({
  sessionId,
  hostId,
  sessionTitle,
+ reviewId,
 }: {
 	pending?: boolean;
 	usage?: ConversationUsage;
@@ -123,6 +124,7 @@ export function ContextMeter({
  sessionId?: string;
  hostId?: string;
  sessionTitle?: string;
+ reviewId?: string;
 }) {
 	const quota = rateLimits ? worstWindow(rateLimits) : undefined;
 	const hasContext = usage !== undefined && (usage.contextUsed > 0 || usage.contextWindow > 0);
@@ -130,7 +132,7 @@ export function ContextMeter({
 	// becomes furniture, and this one has to be noticed on the day it matters.
 	const showQuota = quota !== undefined && quota.percent >= QUOTA_WARN;
 
- const inspect = import.meta.env.VITE_AO_THIN_CLIENT === "1" && hostId && sessionId ? () => useSessionInsightsStore.getState().open({hostId,sessionId,title:sessionTitle,view:"context"}) : undefined;
+ const inspect = import.meta.env.VITE_AO_THIN_CLIENT === "1" && hostId && sessionId ? () => useSessionInsightsStore.getState().open({hostId,sessionId,reviewId,title:sessionTitle,view:"context"}) : undefined;
  if (!hasContext && !showQuota && inspect) return <button type="button" onClick={inspect} className="rounded px-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">{pending ? "Context usage pending" : "Inspect context"}</button>;
 	if (!hasContext && !showQuota) return import.meta.env.VITE_AO_THIN_CLIENT === "1" && pending
 		? <span className="text-xs text-muted-foreground" title="Waiting for the harness to report measured context usage. Some harnesses report it only after a model response completes.">Context usage pending</span> : null;

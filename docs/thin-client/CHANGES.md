@@ -4,6 +4,29 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Visible compaction and consequential chat outcomes (2026-11-28)
+
+- `379aa85077` keeps compaction markers and available token savings outside
+  **Worked for** in the thin client. The same audit keeps permission decisions,
+  session/PR actions, nonzero/stopped/unknown tool outcomes and unsuccessful or
+  missing subagent outcomes visible. Consequential activities split ordinary
+  activity groups too, preventing a second disclosure from hiding them.
+- The legacy spawned-session list stays outside the turn fold and initially
+  opens in thin orchestrator Chat, exposing current status without two clicks.
+  Successful routine tools, finished thinking and successful subagent teams
+  retain their folds. Existing warning, context/agent change, question, report
+  attention, plan and artifact summaries retain their presentation.
+- Preserve `isThinNoticeItem`, the team-outcome guard and both spawned-list
+  guards when merging upstream. Full desktop defaults are retained. No daemon,
+  API, credential, network, execution or permission-policy change is introduced.
+- Initial validation: 55 focused notice/worker-update tests, existing compaction,
+  thinking and subagent checks, both TypeScript checks, Linux packaging and the
+  649-entry capability audit pass. A sandboxed native Electron fixture captures
+  matching base/fixed turns, checks closed-work visibility, expansion without
+  duplicate markers, PR metadata/link access and reload persistence. Exact broad
+  suite results and platform gaps are recorded in the PR and session report;
+  hosted Actions remain owner-disabled and macOS/Windows are not run locally.
+
 ## Task summary account details (2026-11-27)
 
 - `de4c3abc47` hides the account picker and subscription limit meters from the
@@ -3171,6 +3194,29 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   has 775 passes and only the existing localization failure. The history test
   now waits for browser rollback before issuing its next Back.
 
+## Reviewer context and timeline access (2026-11-27)
+
+- Reviewer Chat now enables its input's context control, including before usage
+  arrives, and opens the existing Context / Timeline inspector for that exact
+  primary or supporting reviewer. Host/reviewer query keys and component state
+  keep the lead, other reviewers and other hosts separate.
+- Added read-only reviewer context/timeline routes and regenerated API artifacts.
+  The inspection service uses the review conversation owner for durable/live
+  measurements; native resolution uses that review's harness and provider/TUI
+  binding with the worker's directory. Missing native data retains labelled AO
+  reviewer history; unknown review IDs fail without reading the lead history.
+- Preserve the optional reviewer-native reader seam, the shared inspection views,
+  and the thin-only context button when merging upstream. Desktop capabilities,
+  listeners, authentication, storage schema and agent admission remain unchanged.
+- Validation and implementing commit: recorded in the task PR and session report.
+  Both desktop and daemon must be upgraded for the new routes.
+
+- Compatibility follow-up on current private main `fcb8c3213f`: archived reviewer
+  context/timeline and Chat/Terminal native history are covered with runtime and
+  Chat launchers unavailable. The owning review ID and retained history remain
+  intact; 42 focused reviewer-tab seam tests and the archived Go checks pass at
+  one worker. This adds coverage without changing API implementation/contracts.
+
 ## Large HTML artifact previews (2026-11-27)
 
 - Implementation `ebb9d944bf` removes the shared artifact reader's 256 KiB
@@ -3220,6 +3266,12 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   sandboxed native regressions cover a delayed unchanged focus refetch and a
   shorter rewrite that still needs sections; read/edit/security bounds stay intact.
 
+- Reviewer inspection integration preserves private main `c4c2610acf` (agent-raised
+  drafts, large HTML sections, notification styling and task-summary changes).
+  The ledger conflict retains both independent histories; merged API artifacts
+  are regenerated from source. Reviewer owner IDs, archived history and admission
+  boundaries are unchanged by the integration.
+
 ## Test stability across integrated main (2026-11-28)
 
 - Preserve thin startup sandbox/permission assertions while isolating mocked
@@ -3248,3 +3300,8 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   32 startup cases unrun. Collect the real lazy-chat dependencies with the test
   fixture instead of timing compilation as hook work. Cold/warm one-worker
   checks each pass all 100 cases with unchanged assertion and timeout budgets.
+
+- Isolated frontend integration of main `8d8fdfa3b1` preserves reviewer inspection
+  and important chat notices alongside the stability/cold-import repairs. The
+  existing lead's active backend source tree remains pinned during this merge;
+  exact separate head/tree coverage is recorded in the validation report.

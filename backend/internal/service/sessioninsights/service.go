@@ -21,6 +21,8 @@ import (
 // Store is the bounded durable inspection read boundary.
 type Store interface {
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
+	GetReviewByID(context.Context, string) (domain.Review, bool, error)
+	ConversationForReview(context.Context, string) (domain.ConversationRecord, error)
 	ConversationForSession(context.Context, domain.SessionID) (domain.ConversationRecord, error)
 	LoadConversationSnapshotPage(context.Context, string, int64, int64, int64) (chatsvc.ConversationRows, error)
 	ConversationUsageSamples(context.Context, string, domain.ConversationOwner, int64) ([]domain.ConversationUsageSample, error)
@@ -91,7 +93,22 @@ type TimelineView struct {
 	Warnings         []string         `json:"warnings"`
 }
 
-func (s *Service) conversation(ctx context.Context, id domain.SessionID) (domain.ConversationRecord, error) {
+func (s *Service) conversation(ctx context.Context, owner domain.ConversationOwner) (domain.ConversationRecord, error) {
+	if owner.Kind == domain.ConversationOwnerReview {
+		_, found, err := s.store.GetReviewByID(ctx, owner.ID)
+		if err != nil {
+			return domain.ConversationRecord{}, err
+		}
+		if !found {
+			return domain.ConversationRecord{}, apierr.NotFound("REVIEW_NOT_FOUND", "Reviewer not found")
+		}
+		rec, err := s.store.ConversationForReview(ctx, owner.ID)
+		if errors.Is(err, domain.ErrNoConversation) {
+			return domain.ConversationRecord{}, nil
+		}
+		return rec, err
+	}
+	id := domain.SessionID(owner.ID)
 	_, found, err := s.store.GetSession(ctx, id)
 	if err != nil {
 		return domain.ConversationRecord{}, err
@@ -108,13 +125,18 @@ func (s *Service) conversation(ctx context.Context, id domain.SessionID) (domain
 
 // Context reads the latest available measured allocation and source text.
 func (s *Service) Context(ctx context.Context, id domain.SessionID) (ContextView, error) {
+	return s.context(ctx, domain.SessionConversationOwner(id))
+}
+
+func (s *Service) context(ctx context.Context, owner domain.ConversationOwner) (ContextView, error) {
+	id := domain.SessionID(owner.ID)
+	native := s.nativeForOwner(owner)
 	out := ContextView{SessionID: id, Warnings: []string{}, Text: domain.NativeContextSnapshot{Source: "unavailable", Sources: []domain.ContextSource{}}}
-	rec, err := s.conversation(ctx, id)
+	rec, err := s.conversation(ctx, owner)
 	if err != nil {
 		return out, err
 	}
 	out.Usage = rec.Usage
-	owner := domain.SessionConversationOwner(id)
 	if s.live != nil && rec.ID != "" {
 		if usage, ok := s.live.InspectLiveContext(ctx, owner); ok {
 			out.Live = true
@@ -141,8 +163,8 @@ func (s *Service) Context(ctx context.Context, id domain.SessionID) (ContextView
 			out.ObservedAt = &at
 		}
 	}
-	if s.native != nil {
-		text, readErr := s.native.NativeContext(ctx, id)
+	if native != nil {
+		text, readErr := native.NativeContext(ctx, id)
 		if readErr == nil {
 			out.Text = text
 		} else {
@@ -151,7 +173,7 @@ func (s *Service) Context(ctx context.Context, id domain.SessionID) (ContextView
 	}
 
 	if out.Text.Source == "unavailable" || out.Text.Source == "" {
-		if reader, ok := s.native.(interface {
+		if reader, ok := native.(interface {
 			NativeTimeline(context.Context, domain.SessionID) (domain.NativeTimelineSnapshot, error)
 		}); ok {
 			readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -200,14 +222,19 @@ func recordedContext(rows chatsvc.ConversationRows) domain.NativeContextSnapshot
 
 // Timeline pages durable events and supplements exact native child spans.
 func (s *Service) Timeline(ctx context.Context, id domain.SessionID, before int64) (TimelineView, error) {
+	return s.timeline(ctx, domain.SessionConversationOwner(id), before)
+}
+
+func (s *Service) timeline(ctx context.Context, owner domain.ConversationOwner, before int64) (TimelineView, error) {
+	id := domain.SessionID(owner.ID)
 	out := TimelineView{SessionID: id, Items: []TimelineItem{}, Usage: []UsagePoint{}, Warnings: []string{}}
-	rec, err := s.conversation(ctx, id)
+	rec, err := s.conversation(ctx, owner)
 	if err != nil {
 		return out, err
 	}
 	if rec.ID == "" {
 		out.Warnings = append(out.Warnings, "No recorded conversation yet.")
-		return s.withNativeTimeline(ctx, id, out), nil
+		return s.withNativeTimeline(ctx, owner, out), nil
 	}
 	rows, err := s.store.LoadConversationSnapshotPage(ctx, rec.ID, before, 0, 200)
 	if err != nil {
@@ -224,7 +251,7 @@ func (s *Service) Timeline(ctx context.Context, id domain.SessionID, before int6
 	out.expectedNativeID = rows.ActiveBranch.ProviderConversationID
 	out.OldestSequence = rows.OldestSequence
 	out.HasMore = rows.HasMoreBefore
-	samples, err := s.store.ConversationUsageSamples(ctx, rec.ID, domain.SessionConversationOwner(id), 2000)
+	samples, err := s.store.ConversationUsageSamples(ctx, rec.ID, owner, 2000)
 	if err != nil {
 		return out, err
 	}
@@ -239,7 +266,7 @@ func (s *Service) Timeline(ctx context.Context, id domain.SessionID, before int6
 	if len(samples) == 2000 {
 		out.Warnings = append(out.Warnings, "Only the latest 2,000 usage observations are shown.")
 	}
-	return s.withNativeTimeline(ctx, id, out), nil
+	return s.withNativeTimeline(ctx, owner, out), nil
 }
 
 func timelineItems(rows chatsvc.ConversationRows) []TimelineItem {
@@ -388,8 +415,8 @@ func safeDetail(raw []byte, limit int) json.RawMessage {
 
 // Native children supplement their exact parent tool; native root history is
 // used only where AO has no recorded rows (for example a Terminal session).
-func (s *Service) withNativeTimeline(ctx context.Context, id domain.SessionID, out TimelineView) TimelineView {
-	reader, ok := s.native.(interface {
+func (s *Service) withNativeTimeline(ctx context.Context, owner domain.ConversationOwner, out TimelineView) TimelineView {
+	reader, ok := s.nativeForOwner(owner).(interface {
 		NativeTimeline(context.Context, domain.SessionID) (domain.NativeTimelineSnapshot, error)
 	})
 	if !ok {
@@ -397,7 +424,7 @@ func (s *Service) withNativeTimeline(ctx context.Context, id domain.SessionID, o
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	native, err := reader.NativeTimeline(ctx, id)
+	native, err := reader.NativeTimeline(ctx, domain.SessionID(owner.ID))
 	if err != nil {
 		out.Warnings = append(out.Warnings, "Native history is unavailable; recorded AO events are still shown.")
 		return out
