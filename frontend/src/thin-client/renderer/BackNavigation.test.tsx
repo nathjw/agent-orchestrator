@@ -48,6 +48,9 @@ it("closes a work-item dialog before leaving its queue, then preserves route Bac
 	await back();
 	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 	expect(router.history.location.href).toBe("/current");
+	// A blocked pop restores browser history asynchronously. Wait for the
+	// physical URL before sending another Back; the router stays optimistic.
+	await waitFor(() => expect(window.location.hash).toBe("#/current"));
 	await back();
 	await waitFor(() => expect(router.history.location.href).toBe("/previous"));
 	await act(async () => { router.history.forward(); });

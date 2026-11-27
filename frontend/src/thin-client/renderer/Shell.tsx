@@ -265,7 +265,9 @@ export function ThinShell() {
 		openRemoteProjectSettings: (target, projectId) => useUiStore.getState().openProjectSettings(projectId, target),
 	};
 	const visiblePanel = panel;
-	useBackNavigation(Boolean(visiblePanel), () => afterDefaultsSaved(() => { setPanel(null); closeSettings(); }));
+	// Host panels cover the mounted route, including its queue editors. Dismiss
+	// the panel first, while dialogs opened above it retain their precedence.
+	useBackNavigation(Boolean(visiblePanel), () => afterDefaultsSaved(() => { setPanel(null); closeSettings(); }), 80);
 	const globalSettingsOpen = settings?.scope === "global" && settings.section !== "harness";
 	return (
 		<><AgentStopDialog /><OrchestratorResetDialog />

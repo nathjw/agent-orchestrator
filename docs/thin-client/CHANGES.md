@@ -3014,3 +3014,14 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   simulated macOS draft preservation. Actual macOS caret movement remains an
   unrun platform check; the Linux native Alt+Left path passes. Capability and
   main-bundle audit results are unchanged.
+- Host panels now dismiss before the route editors they cover. Archive and
+  host work-item defaults leave the same queue editor, prompt and attachments
+  intact after Back; a subsequent Back still closes the editor normally.
+  Integrated shell/queue tests assert no draft clear, attachment purge or
+  remote deletion while dismissing the panel. The sandboxed native mouse-Back
+  fixture covers both panels with a populated draft; the reviewed head
+  reproduces the loss and the fixed build preserves it. Dialogs opened above
+  the host panel keep their higher dismissal precedence.
+  All 406 thin tests and both typechecks pass; the affected shell CI selection
+  has 775 passes and only the existing localization failure. The history test
+  now waits for browser rollback before issuing its next Back.

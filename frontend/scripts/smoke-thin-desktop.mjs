@@ -1307,6 +1307,17 @@ try {
 			await prompt.fill("Retain this unfinished draft and its attachment");
 			await page.getByLabel("Work item attachments", { exact: true }).setInputFiles({ name: "back-review-spec.txt", mimeType: "text/plain", buffer: Buffer.from("retained specification") });
 			await expect(page.getByRole("button", { name: "Remove back-review-spec.txt", exact: true })).toBeVisible();
+			for (const panel of ["Archive", "Work item defaults"]) {
+				await openHostPanel(panel);
+				await expect(page.getByRole("heading", { name: panel, exact: true })).toBeVisible();
+				await mouseBack();
+				await expect(page.getByRole("button", { name: "Back to sessions", exact: true })).toHaveCount(0);
+				await expect(page.getByRole("dialog", { name: "New work item", exact: true })).toBeVisible();
+				await expect(prompt).toHaveValue("Retain this unfinished draft and its attachment");
+				await expect(page.getByRole("button", { name: "Remove back-review-spec.txt", exact: true })).toBeVisible();
+				await expect(page).toHaveURL(queueUrl);
+				await page.screenshot({ path: join(evidence, `navigation-covered-${panel === "Archive" ? "archive" : "defaults"}-draft.png`) });
+			}
 			await page.evaluate(() => {
 				window.__reviewPlatform = { platform: Object.getOwnPropertyDescriptor(navigator, "platform"), userAgent: Object.getOwnPropertyDescriptor(navigator, "userAgent") };
 				Object.defineProperty(navigator, "platform", { configurable: true, get: () => "MacIntel" });
