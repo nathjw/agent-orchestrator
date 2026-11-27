@@ -24,7 +24,7 @@ func (q *Queries) CooperativePauseActive(ctx context.Context, targetSessionID st
 }
 
 const cooperativePauseConsumesCompletion = `-- name: CooperativePauseConsumesCompletion :one
-SELECT EXISTS(SELECT 1 FROM cooperative_pauses WHERE target_session_id = ? AND acknowledged_turn_id = ? AND state <> 'requested')
+SELECT EXISTS(SELECT 1 FROM cooperative_pauses WHERE target_session_id = ? AND acknowledged_turn_id = ? AND state IN ('acknowledged', 'paused', 'resuming', 'resumed'))
 `
 
 type CooperativePauseConsumesCompletionParams struct {

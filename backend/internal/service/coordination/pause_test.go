@@ -286,3 +286,21 @@ func TestCooperativePauseConsumesOnlyItsAcknowledgedTurnCallback(t *testing.T) {
 		t.Fatal("ordinary completion escaped pause protocol", w, m.deliveries)
 	}
 }
+
+func TestCooperativePauseCancelledBeforeSettlementKeepsOrdinaryCallback(t *testing.T) {
+	s, st, _, in, turn := pauseFixture(t)
+	ctx := t.Context()
+	if _, err := s.RequestPause(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ActOnPause(ctx, in.ID, "ack", PauseAction{CallerSessionID: in.TargetSessionID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ActOnPause(ctx, in.ID, "cancel", PauseAction{CallerSessionID: in.CallerSessionID}); err != nil {
+		t.Fatal(err)
+	}
+	consumed, err := st.CooperativePauseConsumesCompletion(ctx, in.TargetSessionID, turn)
+	if err != nil || consumed {
+		t.Fatal("withdrawn pause swallowed the ordinary turn completion", consumed, err)
+	}
+}

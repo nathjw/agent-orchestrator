@@ -3875,6 +3875,8 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 
 ## Explicit cooperative checkpoint pauses (2026-11-28)
 
+Implementation: `849269bbf6`; origin-main integration: `f190ec6203`.
+
 - Adds durable checkpoint request/acknowledgement/pause/resume/cancel facts and
   the thin `ao work pause` CLI over authenticated daemon app routes. Stable IDs,
   original requester ownership, actual turn settlement and durable delivery
