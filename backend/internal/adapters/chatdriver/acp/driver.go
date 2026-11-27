@@ -216,6 +216,7 @@ type Config struct {
 	// reacts to stdin closing): a short session/close wait, then a quick signal.
 	QuickStop bool
 	// CanHibernate checks provider-owned work that outlives an ACP prompt.
+	// Nil leaves that work unverified and defers automatic shutdown.
 	CanHibernate func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) (bool, error)
 	// EncodeProviderConversationID and DecodeProviderConversationID let a binding
 	// persist ownership metadata around an opaque provider ID while keeping the

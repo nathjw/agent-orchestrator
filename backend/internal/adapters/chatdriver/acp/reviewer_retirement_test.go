@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	acpsdk "github.com/coder/acp-go-sdk"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -31,6 +33,9 @@ func TestReviewerRetirementPreservesNativeACPSessionForResume(t *testing.T) {
 	callsPath := filepath.Join(t.TempDir(), "calls.log")
 	cfg, start := restartFixture(t, map[string]string{"AO_TEST_PERSISTENT_ACP_CALLS": callsPath})
 	cfg.Harness, cfg.Probe = domain.HarnessClaudeCode, func(context.Context) error { return nil }
+	// This fixture provider has no background tasks; production Claude uses its
+	// native task inventory rather than an absent check.
+	cfg.CanHibernate = func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) (bool, error) { return true, nil }
 	cfg.ReadOnly = func(LaunchConfig) ReadOnlySession { return ReadOnlySession{Mode: "default"} }
 	cfg.Capabilities = ports.ChatCapabilities{ports.ChatCapabilityResume: true, ports.ChatCapabilityStreaming: true,
 		ports.ChatCapabilityApprovals: true, ports.ChatCapabilityInterrupt: true}

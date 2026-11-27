@@ -1396,7 +1396,8 @@ func (c *conversation) Terminate() error {
 
 func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
 	if c.hibernationCheck == nil {
-		return true, nil
+		// Interface support alone does not prove provider-owned work is idle.
+		return false, nil
 	}
 	c.mu.Lock()
 	id := c.sessionID
