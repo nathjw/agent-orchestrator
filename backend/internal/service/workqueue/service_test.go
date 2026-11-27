@@ -454,7 +454,10 @@ func TestAutoMergeKeepsLaneReservedUntilMergedAndPreservesChoice(t *testing.T) {
 	now := s.d.Now().Add(time.Minute)
 	s.d.Now = func() time.Time { return now }
 	rt.mergeError = errors.New("auto merge forbidden")
-	sweep(t, s, 1)
+	for range runtimeRetryLimit {
+		sweep(t, s, 1)
+		now = now.Add(time.Minute)
+	}
 	blocked := read(t, s, first.ID)
 	if blocked.Phase != "blocked" || !strings.Contains(blocked.Error, "forbidden") {
 		t.Fatal("merge failure hidden", blocked)

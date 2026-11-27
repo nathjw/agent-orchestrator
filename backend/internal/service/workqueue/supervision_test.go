@@ -145,7 +145,7 @@ func TestProgressRequiresDurableCompletionAndSettledOwnership(t *testing.T) {
 			s.task.PRs = []domain.PRFacts{{}}
 			s.task.AutoReviewEnabled = true
 			st.reviews = []domain.CurrentHeadReviewRun{{Status: domain.ReviewRunFailed, FailedAutoRuns: domain.AutoReviewFailedRetryLimit}}
-		}, "needs_attention"},
+		}, "manual_intervention"},
 		{"review requests changes", func(s *readySessions, st *progressStore) {
 			s.task.PRs = []domain.PRFacts{{}}
 			s.task.AutoReviewEnabled = true
@@ -338,6 +338,14 @@ func TestSupervisionRejectsForeignCallersAndStoppedQueue(t *testing.T) {
 	}
 	if rt.messages != 1 {
 		t.Fatal("scope failure reached runtime", rt.messages)
+	}
+	blocked := read(t, s, item.ID)
+	blocked.Phase, blocked.Error = "blocked", manualInterventionPrefix+"review failed"
+	if err := st.UpdateWorkQueueItem(t.Context(), blocked); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Message(t.Context(), item.ID, caller.ID, "diagnose", "Investigate reviewer failure", "queue"); err == nil || rt.messages != 1 {
+		t.Fatal("manual block accepted diagnostic followup", err, rt.messages)
 	}
 	if _, err := s.SetRunning(t.Context(), "p", view(t, s).Queue.Revision, false); err != nil {
 		t.Fatal(err)

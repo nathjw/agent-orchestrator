@@ -58,7 +58,7 @@ SELECT CAST(COALESCE(MAX(position),0)+1024 AS INTEGER) FROM work_queue_items WHE
 SELECT COUNT(*) FROM work_queue_items WHERE project_id=? AND state<>'completed';
 
 -- name: EditPendingWorkQueueItem :execrows
-UPDATE work_queue_items SET title=?,category=?,draft=?,prompt=?,settings_json=?,attachments_json=?,lane_id=?,position=?,error='',revision=revision+1,updated_at=? WHERE id=? AND project_id=? AND state='pending' AND revision=?;
+UPDATE work_queue_items SET title=?,category=?,draft=?,prompt=?,settings_json=?,attachments_json=?,lane_id=?,position=?,error='',runtime_failures=0,revision=revision+1,updated_at=? WHERE id=? AND project_id=? AND state='pending' AND revision=?;
 
 -- name: DeletePendingWorkQueueItem :execrows
 DELETE FROM work_queue_items WHERE id=? AND project_id=? AND state='pending' AND revision=?;
@@ -73,7 +73,7 @@ AND NOT EXISTS(SELECT 1 FROM work_queue_items a WHERE a.project_id=i.project_id 
 ORDER BY i.position,i.created_at,i.id LIMIT 1) RETURNING *;
 
 -- name: UpdateWorkQueueItemWorkflow :execrows
-UPDATE work_queue_items SET state=?,phase=?,outcome=?,error=?,lead_session_id=?,orchestrator_id=?,attempt=?,dispatch_id=?,dispatch_accepted=?,cancel_requested=?,resume_generation=?,revision=revision+1,updated_at=?,started_at=?,completed_at=?
+UPDATE work_queue_items SET state=?,phase=?,outcome=?,error=?,lead_session_id=?,orchestrator_id=?,attempt=?,dispatch_id=?,dispatch_accepted=?,cancel_requested=?,resume_generation=?,runtime_failures=?,revision=revision+1,updated_at=?,started_at=?,completed_at=?
 WHERE id=? AND state<>'completed' AND revision=?;
 
 -- name: ListPendingWorkQueueLaneItems :many

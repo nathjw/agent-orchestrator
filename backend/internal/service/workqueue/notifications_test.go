@@ -145,7 +145,7 @@ func TestStartupPreparationErrorsNotifyExceptRecoveryAndStoppedWork(t *testing.T
 		stop bool
 		want int
 	}{
-		{"failed", errors.New("Harness not installed"), false, 1},
+		{"failed", errors.New("Harness not installed"), false, 0},
 		{"recovering", errRecoveryPending, false, 0},
 		{"conflict", domain.ErrWorkQueueConflict, false, 0},
 		{"stopped", errors.New("Harness not installed"), true, 0},
@@ -166,7 +166,11 @@ func TestStartupPreparationErrorsNotifyExceptRecoveryAndStoppedWork(t *testing.T
 				}
 			}
 			s.d.Runtime = broken
-			if _, err := s.Reconcile(t.Context(), "p"); !errors.Is(err, tc.err) {
+			var wantErr error
+			if errors.Is(tc.err, errRecoveryPending) || errors.Is(tc.err, domain.ErrWorkQueueConflict) {
+				wantErr = tc.err
+			}
+			if _, err := s.Reconcile(t.Context(), "p"); !errors.Is(err, wantErr) {
 				t.Fatal(err)
 			}
 			if len(sink.intents) != tc.want {

@@ -1207,6 +1207,7 @@ type WorkQueueItem struct {
 	Category          string
 	RaisedBySessionID string
 	RaisedByName      string
+	RuntimeFailures   int64
 }
 
 type WorkQueueLane struct {

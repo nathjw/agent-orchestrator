@@ -41,6 +41,8 @@ distinct from the full upstream desktop.
   saved per-reviewer tuning and a durable barrier before the main review publishes.
 - [Project work queues](WORK-QUEUE.md): daemon-scheduled parallel lanes, saved
   agent settings, deterministic startup, safe stop/resume and optional PR merging.
+- [Bounded failure recovery](FAILURE-RECOVERY.md): daemon-owned retry limits,
+  human-only manual-intervention notices and blocked diagnostic follow-ups.
 - [Queue workflow follow-through](QUEUE-FOLLOW-THROUGH.md): publishing context,
   scoped supervision tools and durable Needs attention notices.
 - [Sandbox-compatible CLI transport](AGENT-CLI-TRANSPORT.md): normal `ao` commands

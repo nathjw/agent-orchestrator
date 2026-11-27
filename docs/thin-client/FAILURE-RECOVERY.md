@@ -1,0 +1,48 @@
+# Bounded failure recovery
+
+Application failures must not turn project orchestration into application debugging.
+The daemon owns automatic recovery; task leads and supervising orchestrators keep
+working on the assigned project task and never diagnose an incidental Orchestrator,
+reviewer, harness or transport failure. An explicitly assigned application repair
+remains an ordinary human-authorized task.
+
+## Retry and escalation
+
+- Automatic review retains its existing three-failed-attempt limit per current PR
+  head and selected reviewer. A transient launch/process failure may recover inside
+  that budget. Cancelled reviews remain cancelled; cancellation is not retry consent.
+- Queue runtime-operation failures use a persisted per-item counter with three
+  attempts, separated by 30 and 60 seconds. Coalesced events and daemon replacement
+  cannot bypass the delay or reset the counter. Successful recovery clears it.
+  Revision conflicts, cancellation, and uncertain controller probes retain their
+  existing conservative handling.
+- A failed or uncertain accepted coordination request is never replayed as a fresh
+  task prompt: its side effects may already have happened. Its completion callback
+  is held and the owning queue item requires manual intervention.
+- Exhausted/cancelled automatic reviews take priority over ordinary CI/review
+  follow-up. The queue records a blocked phase with a manual-intervention reason,
+  retains its lane and lead, and saves a deduplicated human inbox notification.
+  It sends no attention prompt to the orchestrator and rejects corrective lead
+  messages while blocked. Already queued queue-owned callbacks are held too.
+- The block survives daemon replacement and queue Stop/Start. A late readiness
+  observation cannot silently complete the item. A person must repair the cause
+  and explicitly retry it, or cancel it. An exhausted review may also need an
+  explicit human review rerun; queue Retry does not erase review history/budgets.
+
+Normal code findings, CI failures and missing publication steps retain their
+existing task follow-up. Generated worker/orchestrator context and failed-work
+callbacks explicitly forbid application-diagnosis delegation or manual review
+retry loops.
+
+## Boundaries and maintenance
+
+`work_queue_failed` uses the existing authenticated notification API, host-scoped
+inbox and project work-queue navigation. It adds no listener, desktop process
+execution, model request, credential access or permission downgrade. The additive
+migration preserves notification history and dismissed source-key tombstones,
+and stores runtime retry counts in `work_queue_items`.
+
+Upstream merge seams: queue scheduler/runtime/supervision, coordination callback
+gating, worker/orchestrator prompt assembly, notification enum/enrichment/target,
+and thin inbox attention styling. Regenerate SQL/API artifacts from their sources.
+Retain the upstream source and the `ao_local` security profile.

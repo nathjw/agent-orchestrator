@@ -14,6 +14,7 @@ func TestProjectStartupNotificationValidation(t *testing.T) {
 		want   error
 	}{
 		{"without session", func(*NotificationRecord) {}, nil},
+		{"manual intervention without session", func(r *NotificationRecord) { r.Type = NotificationWorkQueueFailed }, nil},
 		{"without project", func(r *NotificationRecord) { r.ProjectID = "" }, ErrInvalidNotificationRecord},
 		{"without source", func(r *NotificationRecord) { r.SourceKey = "" }, ErrInvalidNotificationRecord},
 		{"session notifications still need session", func(r *NotificationRecord) { r.Type = NotificationNeedsInput }, ErrInvalidNotificationRecord},

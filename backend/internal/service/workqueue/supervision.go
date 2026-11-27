@@ -14,6 +14,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 )
 
+const manualInterventionPrefix = "Manual intervention required: "
+
 const workflowAttentionPrefix = "Queue workflow needs attention: "
 const missingPRAttention = workflowAttentionPrefix + "worker finished its turn without a pull request. Waiting for orchestrator follow-up."
 
@@ -64,6 +66,9 @@ func (s *Service) supervisionItem(ctx context.Context, id string, caller domain.
 		q, found, err := s.d.Store.GetWorkQueue(ctx, item.ProjectID)
 		if err != nil {
 			return item, err
+		}
+		if strings.HasPrefix(item.Error, manualInterventionPrefix) {
+			return item, apierr.Conflict("WORK_QUEUE_MANUAL_INTERVENTION", "This item requires human intervention; do not send recovery or diagnostic work to its lead", nil)
 		}
 		if !found || !q.Running || item.State != "in_progress" || item.CancelRequested || item.Phase == "paused" || item.Phase == "stopping" || item.LeadSessionID == "" {
 			return item, apierr.Conflict("WORK_QUEUE_HELD", "The item is stopped, cancelled, complete or has no lead; do not restart or replace it", nil)
@@ -226,20 +231,24 @@ func (r SessionRuntime) Progress(ctx context.Context, item domain.WorkQueueItem)
 			if selected == "" {
 				selected = task.ReviewerHarness
 			}
+			reviewRunning := false
 			for _, run := range runs {
 				if selected != "" && run.Harness != selected {
 					continue
 				}
 				reviewBoundaries = append(reviewBoundaries, run.ID+":"+string(run.Status)+":"+string(run.Verdict))
 				if run.Status == domain.ReviewRunRunning {
-					return Progress{State: "active"}, nil
+					reviewRunning = true
 				}
 				if reason == "" && run.Verdict == domain.VerdictChangesRequested {
 					reason = workflowAttentionPrefix + "the current-head automatic review requests changes."
 				}
-				if reason == "" && run.Status == domain.ReviewRunFailed && (run.FailedAutoRuns >= domain.AutoReviewFailedRetryLimit || run.AutoRetryBlocked) {
-					reason = workflowAttentionPrefix + "automatic review failed and its retries are blocked. Inspect the review blocker; do not relax permissions."
+				if run.Status == domain.ReviewRunCancelled || run.Status == domain.ReviewRunFailed && (run.FailedAutoRuns >= domain.AutoReviewFailedRetryLimit || run.AutoRetryBlocked) {
+					return Progress{State: "manual_intervention", Reason: manualInterventionPrefix + "automatic review could not complete and automatic retries have stopped. A person must repair or retry the review; agents must not diagnose application failures."}, nil
 				}
+			}
+			if reviewRunning {
+				return Progress{State: "active"}, nil
 			}
 		}
 		if reason == "" {
@@ -293,6 +302,9 @@ func (r SessionRuntime) Progress(ctx context.Context, item domain.WorkQueueItem)
 
 // NotifyAttention saves one idempotent, queue-fenced orchestrator input per boundary.
 func (r SessionRuntime) NotifyAttention(ctx context.Context, item domain.WorkQueueItem, progress Progress) error {
+	if progress.State == "manual_intervention" || strings.HasPrefix(progress.Reason, manualInterventionPrefix) {
+		return fmt.Errorf("application failures require human intervention, not an orchestrator message")
+	}
 	id := "queue-attention-" + item.ID + "-" + progress.Boundary
 	if saved, found, err := r.Work(ctx, id); err != nil {
 		return err
@@ -307,7 +319,7 @@ func (r SessionRuntime) NotifyAttention(ctx context.Context, item domain.WorkQue
 		return err
 	}
 	guidance := fmt.Sprintf("Use this executable even if PATH has an older ao:\n%s work-queue inspect %s\nThen guide this lead with:\n%s work-queue message %s --request-id followup-%s --message '<next concrete step>' --delivery queue\nUse --delivery steer only for an active Chat correction.", command, item.ID, command, item.ID, progress.Boundary)
-	message := fmt.Sprintf("[AO project work queue: needs attention]\nItem %s, existing lead %s: %s\nA completed prompt is not a completed queue workflow. %s Every message has a completion callback. Inspect the saved completion target and honour human restrictions. For a closed PR, explicit restrictions or a permanent permission/model/review blocker, report it to the human instead of reopening, relaxing permissions or repeatedly retrying. If the item is complete, stopped or cancelled, do not send work. Do not poll, sleep, spawn another lead or merely summarize the incomplete result.", item.ID, item.LeadSessionID, progress.Reason, guidance)
+	message := fmt.Sprintf("[AO project work queue: needs attention]\nItem %s, existing lead %s: %s\nA completed prompt is not a completed queue workflow. %s Every message has a completion callback. Inspect the saved completion target and honour human restrictions. Never diagnose or delegate diagnosis of Orchestrator, daemon, reviewer, harness or transport failures; daemon-owned retries are bounded and exhausted failures require human intervention. For a closed PR, explicit restrictions or a permanent permission/model/review blocker, report it to the human instead of reopening, relaxing permissions or repeatedly retrying. If the item is complete, stopped or cancelled, do not send work. Do not poll, sleep, spawn another lead or merely summarize the incomplete result.", item.ID, item.LeadSessionID, progress.Reason, guidance)
 	_, err = r.Coordination.TrackQueueInput(ctx, id, item.OrchestratorID, message)
 	return err
 }

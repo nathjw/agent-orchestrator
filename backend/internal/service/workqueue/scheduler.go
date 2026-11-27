@@ -14,6 +14,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
+const runtimeRetryLimit = 3
+
 // SetRunning saves user intent before any asynchronous process operation.
 // Stop remains authoritative even when a second client has a stale revision.
 func (s *Service) SetRunning(ctx context.Context, project domain.ProjectID, revision int64, running bool) (domain.ProjectWorkQueue, error) {
@@ -78,6 +80,7 @@ func (s *Service) Retry(ctx context.Context, project domain.ProjectID, id string
 	delete(s.mergeAfter, i.ID)
 	s.mergeMu.Unlock()
 	i.Attempt = s.d.NewID()
+	i.RuntimeFailures = 0
 	i.Phase = "paused"
 	i.Error = ""
 	i.UpdatedAt = s.d.Now().UTC()
@@ -158,7 +161,21 @@ func (s *Service) HoldWork(ctx context.Context, w domain.CoordinationWork) (bool
 		return i.CancelRequested, nil
 	}
 	q, _, err := s.d.Store.GetWorkQueue(ctx, i.ProjectID)
-	return !q.Running || i.CancelRequested || i.Phase == "paused" || i.Phase == "stopping", err
+	if err != nil {
+		return true, err
+	}
+	if strings.HasPrefix(i.Error, manualInterventionPrefix) || !q.Running || i.CancelRequested || i.Phase == "paused" || i.Phase == "stopping" {
+		return true, nil
+	}
+	// Failed accepted work cannot be safely replayed as a fresh prompt. Route
+	// its failure to a person before its completion callback wakes any agent.
+	if w.Phase == "finished" && (w.Outcome == "failed" || w.Outcome == "delivery_unknown") {
+		i.Phase = "blocked"
+		i.Error = manualInterventionPrefix + "agent request " + w.ID + " " + w.Outcome + ". " + domain.BoundCoordinationText(w.ErrorMessage, 700)
+		_, err := s.save(ctx, i)
+		return true, err
+	}
+	return false, nil
 }
 
 // Start listens for coalesced CDC wakeups; the safety sweep recovers missed
@@ -239,16 +256,58 @@ func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool
 		if startupFailure(i) {
 			s.notifyStartupFailure(ctx, i, i.Error)
 		}
+		s.notifyManualIntervention(ctx, i)
 		if i.State != "in_progress" {
+			continue
+		}
+		// CDC traffic cannot turn a failed runtime operation into a tight retry loop.
+		if q.Running && !i.CancelRequested && i.Phase != "stopping" && i.RuntimeFailures > 0 && i.RuntimeFailures < runtimeRetryLimit && s.d.Now().Before(i.UpdatedAt.Add(time.Duration(i.RuntimeFailures)*30*time.Second)) {
 			continue
 		}
 		changed, err := s.reconcileItem(ctx, q, i)
 		changedAny = changedAny || changed
 		if err != nil {
-			if i.Phase == "starting" && !errors.Is(err, errRecoveryPending) && !errors.Is(err, domain.ErrWorkQueueConflict) && ctx.Err() == nil {
-				s.notifyStartupFailure(ctx, i, err.Error())
+			if errors.Is(err, errRecoveryPending) || errors.Is(err, domain.ErrWorkQueueConflict) || ctx.Err() != nil {
+				return changedAny, err
 			}
-			return changedAny, err
+			intent, _, intentErr := s.d.Store.GetWorkQueue(ctx, i.ProjectID)
+			if intentErr != nil {
+				return changedAny, intentErr
+			}
+			if !intent.Running {
+				continue
+			}
+			// Keep the original operation/lead identity. Never ask an LLM to repair
+			// infrastructure, and never replay a turn with uncertain acceptance.
+			i.RuntimeFailures++
+			i.Error = fmt.Sprintf("Retrying workflow operation (%d/%d): %s", i.RuntimeFailures, runtimeRetryLimit, domain.BoundCoordinationText(err.Error(), 700))
+			if i.RuntimeFailures >= runtimeRetryLimit {
+				i.Phase = "blocked"
+				i.Error = manualInterventionPrefix + "workflow operation failed after three attempts. " + domain.BoundCoordinationText(err.Error(), 700)
+			}
+			changed, err = s.save(ctx, i)
+			if err != nil {
+				return changedAny, err
+			}
+			changedAny = changedAny || changed
+			continue
+		}
+		if i.RuntimeFailures > 0 {
+			current, found, err := s.d.Store.GetWorkQueueItem(ctx, i.ID)
+			if err != nil {
+				return changedAny, err
+			}
+			if found && q.Running && (current.Phase == "running" || current.Phase == "starting") && !strings.HasPrefix(current.Error, manualInterventionPrefix) {
+				current.RuntimeFailures = 0
+				if strings.HasPrefix(current.Error, "Retrying workflow operation (") {
+					current.Error = ""
+				}
+				changed, err = s.save(ctx, current)
+				if err != nil {
+					return changedAny, err
+				}
+				changedAny = changedAny || changed
+			}
 		}
 	}
 	q, _, err = s.d.Store.GetWorkQueue(ctx, project)
@@ -265,6 +324,9 @@ func (s *Service) save(ctx context.Context, i domain.WorkQueueItem) (bool, error
 	if err == nil && startupFailure(i) {
 		s.notifyStartupFailure(ctx, i, i.Error)
 	}
+	if err == nil {
+		s.notifyManualIntervention(ctx, i)
+	}
 	if err == nil && i.State == "completed" {
 		s.mergeMu.Lock()
 		delete(s.mergeAfter, i.ID)
@@ -273,6 +335,13 @@ func (s *Service) save(ctx context.Context, i domain.WorkQueueItem) (bool, error
 	return err == nil, err
 }
 func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, i domain.WorkQueueItem) (bool, error) {
+	if q.Running && !i.CancelRequested && i.Phase != "stopping" && strings.HasPrefix(i.Error, manualInterventionPrefix) {
+		if i.Phase != "blocked" {
+			i.Phase = "blocked"
+			return s.save(ctx, i)
+		}
+		return false, nil
+	}
 	lead, found, err := s.d.Runtime.Lead(ctx, i.ID)
 	if err != nil {
 		return false, err
@@ -326,7 +395,9 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 		} else {
 			i.Phase = "paused"
 		}
-		i.Error = ""
+		if !strings.HasPrefix(i.Error, manualInterventionPrefix) {
+			i.Error = ""
+		}
 		return s.save(ctx, i)
 	}
 	if i.Phase == "paused" {
@@ -351,9 +422,7 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 			if errors.Is(err, errRecoveryPending) {
 				return false, nil
 			}
-			i.Phase = "blocked"
-			i.Error = domain.BoundCoordinationText(err.Error(), 1000)
-			return s.save(ctx, i)
+			return false, err
 		}
 		root, found, err := s.d.Runtime.Work(ctx, domain.WorkQueueLeadRequestID(i.ID))
 		if err != nil {
@@ -439,7 +508,7 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 	}
 	if rootFound && root.Phase == "finished" && root.Outcome != "completed" && i.ResumeGeneration == 0 {
 		i.Phase = "blocked"
-		i.Error = fmt.Sprintf("Task request %s. %s", root.Outcome, root.ErrorMessage)
+		i.Error = manualInterventionPrefix + fmt.Sprintf("task request %s. %s", root.Outcome, root.ErrorMessage)
 		return s.save(ctx, i)
 	}
 	if found {
@@ -448,16 +517,12 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 				if errors.Is(err, domain.ErrWorkQueueConflict) {
 					return false, err
 				}
-				i.Phase = "blocked"
-				i.Error = domain.BoundCoordinationText(err.Error(), 1000)
-				return s.save(ctx, i)
+				return false, err
 			}
 		}
 		ready, err := s.d.Runtime.Ready(ctx, i)
 		if err != nil {
-			i.Phase = "blocked"
-			i.Error = domain.BoundCoordinationText(err.Error(), 1000)
-			return s.save(ctx, i)
+			return false, err
 		}
 		if ready {
 			now := s.d.Now().UTC()
@@ -491,6 +556,10 @@ func (s *Service) reconcileAttention(ctx context.Context, i domain.WorkQueueItem
 	}
 	if current.Revision != i.Revision {
 		return false, domain.ErrWorkQueueConflict
+	}
+	if progress.State == "manual_intervention" {
+		i.Phase, i.Error = "blocked", progress.Reason
+		return s.save(ctx, i)
 	}
 	if progress.State == "needs_attention" {
 		if i.Phase != "blocked" || i.Error != progress.Reason {

@@ -24379,6 +24379,7 @@ components:
           - review_completed
           - review_changes_requested
           - work_queue_start_failed
+          - work_queue_failed
           type: string
       required:
       - id

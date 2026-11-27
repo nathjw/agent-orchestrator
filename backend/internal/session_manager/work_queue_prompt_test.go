@@ -46,7 +46,7 @@ func TestQueuePublishingContextRequiresCurrentLeadProvenance(t *testing.T) {
 			if err != nil || (prompt != "") != tc.want {
 				t.Fatal(prompt, err)
 			}
-			if tc.want && (!strings.Contains(prompt, "push it") || !strings.Contains(prompt, "Auto merge is enabled") || !strings.Contains(prompt, "Direct human read-only, local-only")) {
+			if tc.want && (!strings.Contains(prompt, "push it") || !strings.Contains(prompt, "Auto merge is enabled") || !strings.Contains(prompt, "Direct human read-only, local-only") || !strings.Contains(prompt, "Never diagnose or delegate diagnosis")) {
 				t.Fatal("queue context lost scope/restrictions", prompt)
 			}
 		})
@@ -59,7 +59,7 @@ func TestQueueSupervisorGetsActionableToolGuidance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"ao work-queue inspect", "ao artifact read", "ao work-queue message", "Every message subscribes", "Do not poll"} {
+	for _, want := range []string{"ao work-queue inspect", "ao artifact read", "ao work-queue message", "Every message subscribes", "Do not poll", "Never diagnose or delegate diagnosis", "persistent application failures require human intervention"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatal("missing supervision guidance", want)
 		}
