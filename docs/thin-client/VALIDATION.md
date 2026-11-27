@@ -2468,6 +2468,18 @@ it. Workspace fixtures that can discard or roll back worktrees now register
 `t.Cleanup(ws.waitForDiscards)`, including shared task/orphan helpers, so their
 background work finishes before another test replaces the hooks.
 
+The full backend run also exposed catalog fixtures changing shared retry/load
+timings while an earlier service still had background work. Five timing tests
+now use Go's `testing/synctest` with the production timing values, retaining the
+retry, readiness-budget, timeout and cache-first assertions. The complete agent
+service suite passes three race-enabled repetitions with seed `41`.
+
+Keychain fixtures now provide a temporary `HOME`, so a negative fake-keychain
+answer cannot accidentally resolve the invoking user's real credentials file.
+All credential tests pass three race-enabled repetitions with seed `41`.
+Supply real zsh and fish executables for the Cue tests, as CI does; missing zsh
+is a dependency failure and is not suppressed by changing the assertions.
+
 Match CI's `umask 0022` for backend fixture permissions. On this host, use owned
 disk-backed compiler/test scratch outside any Git worktree rather than the shared memory-backed `/tmp`;
 quota exhaustion can otherwise produce unrelated Git, SQLite and linker failures.
