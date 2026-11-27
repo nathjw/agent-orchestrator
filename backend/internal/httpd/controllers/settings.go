@@ -233,20 +233,21 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 	}
 	offering := c.Svc.Offering()
 	return SettingsResponse{
-		GeneralAgents:          nonNilGeneralAgents(snapshot.GeneralAgents),
-		DefaultSessionMode:     string(snapshot.DefaultSessionMode),
-		HarnessDefaults:        snapshot.HarnessDefaults,
-		ChatHarnesses:          names,
-		Client:                 offering.Client,
-		LocalEnabled:           offering.LocalEnabled,
-		ChatHibernationEnabled: snapshot.ChatHibernationEnabled,
-		VersionRefresh:         snapshot.VersionRefresh,
-		ComputerUse:            snapshot.ComputerUse,
-		SessionRetentionDays:   snapshot.SessionRetentionDays,
-		CloudEnabled:           offering.CloudEnabled(),
-		AccountHandoff:         snapshot.AccountHandoff,
-		CloudControlPlaneURL:   offering.CloudControlPlaneURL,
-		TrackerIntakeEnabled:   offering.TrackerIntakeEnabled,
+		WorkQueueDefaultsSupported: true,
+		GeneralAgents:              nonNilGeneralAgents(snapshot.GeneralAgents),
+		DefaultSessionMode:         string(snapshot.DefaultSessionMode),
+		HarnessDefaults:            snapshot.HarnessDefaults,
+		ChatHarnesses:              names,
+		Client:                     offering.Client,
+		LocalEnabled:               offering.LocalEnabled,
+		ChatHibernationEnabled:     snapshot.ChatHibernationEnabled,
+		VersionRefresh:             snapshot.VersionRefresh,
+		ComputerUse:                snapshot.ComputerUse,
+		SessionRetentionDays:       snapshot.SessionRetentionDays,
+		CloudEnabled:               offering.CloudEnabled(),
+		AccountHandoff:             snapshot.AccountHandoff,
+		CloudControlPlaneURL:       offering.CloudControlPlaneURL,
+		TrackerIntakeEnabled:       offering.TrackerIntakeEnabled,
 	}
 }
 

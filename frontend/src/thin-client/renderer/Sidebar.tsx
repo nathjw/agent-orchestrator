@@ -49,7 +49,7 @@ import { sessionReadKey, useSessionReadStore } from "../../renderer/stores/sessi
 import { useAgentStopStore } from "../../renderer/stores/agent-stop-store";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../../renderer/types/workspace";
 
-export type ThinPanel = "harnesses" | "defaults" | "sessionDefaults" | "archive";
+export type ThinPanel = "harnesses" | "defaults" | "sessionDefaults" | "workItemDefaults" | "archive";
 type Props = {
 	hosts: RemoteHost[];
 	workspaces: WorkspaceSummary[];
@@ -376,7 +376,10 @@ export function ThinSidebar(props: Props) {
 												<DropdownMenuItem onSelect={() => props.onPanel("defaults", item.hostId)}>
 													<Settings aria-hidden="true" />Project defaults
 												</DropdownMenuItem>
-												<DropdownMenuItem onSelect={() => props.onPanel("sessionDefaults", item.hostId)}>
+												<DropdownMenuItem onSelect={() => props.onPanel("workItemDefaults", item.hostId)}>
+ <Settings aria-hidden="true" />Work item defaults
+ </DropdownMenuItem>
+ <DropdownMenuItem onSelect={() => props.onPanel("sessionDefaults", item.hostId)}>
 													<Settings aria-hidden="true" />Session defaults
 												</DropdownMenuItem>
 												<DropdownMenuItem onSelect={() => props.onPanel("archive", item.hostId)}>

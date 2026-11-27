@@ -14,6 +14,8 @@ const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
 const orchestratorContextFocus = process.env.AO_THIN_SMOKE_ORCHESTRATOR_CONTEXT_ONLY === "1";
 const orchestratorContextBaseline = process.env.AO_THIN_SMOKE_ORCHESTRATOR_CONTEXT_BASELINE === "1";
 let orchestratorReset = false;
+const workItemDefaultsFocus = process.env.AO_THIN_SMOKE_WORK_ITEM_DEFAULTS_ONLY === "1";
+const workItemDefaultsBaseline = process.env.AO_THIN_SMOKE_WORK_ITEM_DEFAULTS_BASELINE === "1";
 const globalSettingsFocus = process.env.AO_THIN_SMOKE_SETTINGS_ONLY === "1";
 const projectMenuFocus = process.env.AO_THIN_SMOKE_PROJECT_MENU_ONLY === "1";
 const sessionAgentsFocus = process.env.AO_THIN_SMOKE_SESSION_AGENTS_ONLY === "1";
@@ -194,7 +196,7 @@ const server = createServer(async (req, res) => {
 	}
  if(path==="/api/v1/projects/smoke-project/work-queue"){
   if(req.method==="PUT"){const body=await readBody(req);assert.equal(body.revision,queueFixture.queue.revision);queueFixture.queue.running=body.running;queueFixture.queue.generation++;queueFixture.queue.revision++;return send({queue:queueFixture.queue});}
-  return send(queueFixture);
+  return send({...queueFixture,defaults:projectConfig.workQueueDefaults??queueFixture.defaults});
  }
  if(path==="/api/v1/projects/smoke-project/work-queue/lanes"&&req.method==="POST"){
   const body=await readBody(req);const lane={id:`queue-lane-${queueFixture.lanes.length}`,projectId:"smoke-project",name:body.name,position:(queueFixture.lanes.length+1)*1024,createdAt:new Date().toISOString()};queueFixture.lanes.push(lane);return send({lane});
@@ -528,6 +530,7 @@ const server = createServer(async (req, res) => {
 	if (path === "/api/v1/settings")
 		return send({
 			generalAgents,
+			workQueueDefaultsSupported: true,
 			defaultSessionMode: defaultInterface,
 			chatHarnesses: ["codex"],
 			localEnabled: true,
@@ -630,6 +633,7 @@ const artifactFocus = process.env.AO_THIN_SMOKE_ARTIFACTS_ONLY === "1";
 const progressFocus = process.env.AO_THIN_SMOKE_PROGRESS_ONLY === "1";
 const harnessMenuFocus = process.env.AO_THIN_SMOKE_HARNESS_MENU_ONLY === "1";
 const queueFocus = process.env.AO_THIN_SMOKE_QUEUE_ONLY === "1";
+if(queueFocus)Object.assign(queueSettingsFixture,{autoReview:true,autoMerge:true});
 const queueDraftFocus = process.env.AO_THIN_SMOKE_QUEUE_DRAFTS_ONLY === "1";
 const queueDraftBaseline = process.env.AO_THIN_SMOKE_QUEUE_DRAFTS_BASELINE === "1";
 const inspectionFocus = process.env.AO_THIN_SMOKE_INSPECTION_ONLY === "1";
@@ -1003,6 +1007,60 @@ try {
 	await expect(boardRow).toHaveAttribute("aria-current", "page");
 	await page.getByRole("button", { name: "Completed (1)", exact: true }).click();
 	await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke merged", exact: true })).toBeVisible();
+ if(workItemDefaultsFocus){
+  await page.getByRole("button",{name:"Host settings for ASB smoke",exact:true}).click();
+  await page.screenshot({path:join(evidence,"defaults-host-menu.png")});
+  if(workItemDefaultsBaseline){await page.keyboard.press("Escape");}
+  else{
+   await page.getByRole("menuitem",{name:"Work item defaults",exact:true}).click();
+   await expect(page.getByRole("heading",{name:"Work item defaults",exact:true})).toBeVisible();
+   await expect(page.getByRole("button",{name:"Lead model",exact:true})).toHaveText("Fixture model");
+   await page.getByRole("checkbox",{name:"Auto merge",exact:true}).uncheck();
+   await page.getByRole("button",{name:"Save defaults",exact:true}).click();
+   await expect(page.getByRole("button",{name:"Save defaults",exact:true})).toBeDisabled();
+   const stored=await page.evaluate(()=>JSON.parse(localStorage.getItem("ao.thin.work-item-defaults.smoke-asb")));
+   assert.equal(stored.autoMerge,false);assert.equal(stored.autoReview,true);assert.equal(projectConfig.workQueueDefaults,undefined);
+   await page.screenshot({path:join(evidence,"defaults-host-page.png")});
+   await page.getByRole("button",{name:"Back to sessions",exact:true}).click();
+   await openHostPanel("Work item defaults");
+   await expect(page.getByRole("checkbox",{name:"Auto merge",exact:true})).not.toBeChecked();
+   await page.getByRole("button",{name:"Back to sessions",exact:true}).click();
+  }
+  await page.getByRole("button",{name:"Actions for Smoke project on ASB smoke",exact:true}).click();
+  await page.getByRole("menuitem",{name:"Project settings",exact:true}).click();
+  if(!workItemDefaultsBaseline){
+   await page.getByRole("button",{name:"Work items",exact:true}).click();
+   await expect(page.getByRole("checkbox",{name:"Automatic review",exact:true})).not.toBeChecked();
+   await page.getByRole("combobox",{name:"Lead interface",exact:true}).selectOption("tui");
+   await page.getByRole("checkbox",{name:"Auto merge",exact:true}).check();
+   await page.getByRole("button",{name:"Save defaults",exact:true}).click();
+   await expect(page.getByRole("button",{name:"Save defaults",exact:true})).toBeDisabled();
+   assert.equal(projectConfig.workQueueDefaults.autoReview,false);assert.equal(projectConfig.workQueueDefaults.autoMerge,true);assert.equal(projectConfig.workQueueDefaults.mode,"tui");
+   await page.getByRole("dialog").getByRole("button",{name:"General",exact:true}).click();
+   await page.getByRole("dialog").getByRole("button",{name:"Work items",exact:true}).click();
+   await expect(page.getByRole("combobox",{name:"Lead interface",exact:true})).toHaveValue("tui");
+   await expect(page.getByRole("checkbox",{name:"Auto merge",exact:true})).toBeChecked();
+  }
+  await page.screenshot({path:join(evidence,"defaults-project-page.png")});
+  await page.getByRole("dialog").getByRole("button",{name:"Close settings",exact:true}).click();
+  await page.getByRole("button",{name:"Work queue in Smoke project on ASB smoke",exact:true}).click();
+  await page.getByRole("button",{name:"Work item",exact:true}).click();
+  const editor=page.getByRole("dialog",{name:"New work item",exact:true});
+  if(!workItemDefaultsBaseline){
+   await expect(editor.getByRole("checkbox",{name:"Automatic review",exact:true})).not.toBeChecked();
+   await expect(editor.getByRole("checkbox",{name:"Auto merge",exact:true})).toBeChecked();
+   await expect(editor.getByRole("combobox",{name:"Lead interface",exact:true})).toHaveValue("tui");
+   await editor.getByRole("textbox",{name:"Work item prompt"}).fill("Use the saved project defaults");
+  }
+  await editor.getByRole("checkbox",{name:"Auto merge",exact:true}).scrollIntoViewIfNeeded();
+  await page.screenshot({path:join(evidence,"defaults-new-item.png")});
+  if(!workItemDefaultsBaseline){
+   await editor.getByRole("button",{name:"Add to queue",exact:true}).click();
+   await expect(editor).toHaveCount(0);
+   assert.deepEqual(queueBriefs.values().next().value.settings,projectConfig.workQueueDefaults);
+  }
+  assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"work item defaults",baseline:workItemDefaultsBaseline,ok:true,osSandbox:sandbox.enabled,evidence,errors}));return;
+ }
 	if (projectMenuFocus) {
 		await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke merged", exact: true }).locator("[data-session-status]")).toHaveClass(/bg-status-merged/);
 		await page.screenshot({ path: join(evidence, "project-menu-completed.png") });
