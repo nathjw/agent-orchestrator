@@ -309,7 +309,11 @@ export function ThinShell() {
 					onArchiveProject={(projectId, target) => afterDefaultsSaved(() => setArchiveTarget({ projectId, hostId: target }))}
 					onSessionArchive={(projectId, target) => afterDefaultsSaved(() => useUiStore.getState().openArchive({ projectId, hostId: target }))}
 					onRetry={() => void refresh()}
-					onCreateProject={(target) => setProjectCreation((previous) => ({ hostId: target, signal: (previous?.signal ?? 0) + 1 }))}
+					onCreateProject={(target) => {
+						// Setup hides its sheet while submitting; retain its retry and clone state.
+						if (useUiStore.getState().projectCreationPending) return;
+						setProjectCreation((previous) => ({ hostId: target, signal: (previous?.signal ?? 0) + 1 }));
+					}}
 				/>
 				<main className="relative flex min-h-0 min-w-0 flex-1 flex-col" style={{ "--ao-chat-max-width": chatWidth.maxWidth } as import("react").CSSProperties}>
  <SessionInsights navigationKey={`${inspectionLocation}|${visiblePanel ?? ""}|${settings?.scope ?? ""}|${settings?.scope === "global" ? settings.section ?? "" : ""}`} />

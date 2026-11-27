@@ -1,13 +1,14 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
 import { SidebarProvider } from "../../renderer/components/ui/sidebar";
 import { TooltipProvider } from "../../renderer/components/ui/tooltip";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSession } from "../../renderer/types/workspace";
 import { ThinSidebar } from "./Sidebar";
+import { useUiStore } from "../../renderer/stores/ui-store";
 
 beforeEach(() => localStorage.clear());
-afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); useUiStore.setState({ projectCreationPending: false }); });
 function setup(overrides: Partial<ComponentProps<typeof ThinSidebar>> = {}) {
 	const hosts = [
 		{ hostId: "a", label: "Host A", url: "https://a.test", status: "connected" as const },
@@ -465,4 +466,23 @@ it.each(["offline", "connecting"] as const)("disables both project creation entr
 	expect(menuitem).toHaveAttribute("aria-disabled", "true");
 	fireEvent.click(menuitem);
 	expect(props.onCreateProject).not.toHaveBeenCalled();
+});
+
+it("disables both creation entry points while project setup is pending and restores them after settling", async () => {
+	const props = setup({ workspaces: [] });
+	const add = screen.getByRole("button", { name: "Add project on Host B" });
+	expect(add).toBeEnabled();
+	act(() => useUiStore.getState().setProjectCreationPending(true));
+	expect(add).toBeDisabled();
+	fireEvent.click(add);
+	fireEvent.keyDown(screen.getByRole("button", { name: "Host settings for Host B" }), { key: "Enter" });
+	const create = await screen.findByRole("menuitem", { name: "New project" });
+	expect(create).toHaveAttribute("aria-disabled", "true");
+	fireEvent.click(create);
+	expect(props.onCreateProject).not.toHaveBeenCalled();
+	act(() => useUiStore.getState().setProjectCreationPending(false));
+	expect(add).toBeEnabled();
+	expect(create).not.toHaveAttribute("aria-disabled");
+	fireEvent.click(create);
+	expect(props.onCreateProject).toHaveBeenCalledExactlyOnceWith("b");
 });

@@ -47,6 +47,7 @@ import { getSessionRowIndicator, getSessionStatusDotView, getSessionStatusView }
 import { cn } from "../../renderer/lib/utils";
 import { sessionReadKey, useSessionReadStore } from "../../renderer/stores/session-read-store";
 import { useAgentStopStore } from "../../renderer/stores/agent-stop-store";
+import { useUiStore } from "../../renderer/stores/ui-store";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../../renderer/types/workspace";
 
 export type ThinPanel = "harnesses" | "defaults" | "sessionDefaults" | "workItemDefaults" | "archive";
@@ -97,6 +98,7 @@ function readCollapsed(): ReadonlySet<string> {
 /** Reuse upstream presentation; every action is supplied by the remote-only shell. */
 export function ThinSidebar(props: Props) {
 	const { hosts, hostId, activeHostId, activeProjectId, activeSessionId, panel } = props;
+	const projectCreationPending = useUiStore((state) => state.projectCreationPending);
 	const host = hosts.find((item) => item.hostId === hostId);
 	const scope = useRef<HTMLDivElement>(null);
 	const resize = useResizable({
@@ -373,7 +375,7 @@ export function ThinSidebar(props: Props) {
 												</Button>
 											</DropdownMenuTrigger>
 											<DropdownMenuContent side="right" align="start" aria-label={`Settings for ${item.label}`}>
-												<DropdownMenuItem disabled={item.status !== "connected"} onSelect={() => props.onCreateProject(item.hostId)}>
+												<DropdownMenuItem disabled={item.status !== "connected" || projectCreationPending} onSelect={() => props.onCreateProject(item.hostId)}>
 													<Plus aria-hidden="true" />New project
 												</DropdownMenuItem>
 												<DropdownMenuItem onSelect={() => props.onPanel("defaults", item.hostId)}>
@@ -428,7 +430,7 @@ export function ThinSidebar(props: Props) {
 										{projects.map((workspace) => renderProject(item, workspace))}
 										{!hasProjects && <SidebarMenuItem>
 											<SidebarMenuButton className={sectionClass} aria-label={`Add project on ${item.label}`}
-												disabled={item.status !== "connected"} onClick={() => props.onCreateProject(item.hostId)}>
+												disabled={item.status !== "connected" || projectCreationPending} onClick={() => props.onCreateProject(item.hostId)}>
 												<Plus aria-hidden="true" />Add project
 											</SidebarMenuButton>
 										</SidebarMenuItem>}

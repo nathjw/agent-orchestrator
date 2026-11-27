@@ -189,7 +189,9 @@ host, including when another host's project or session is open. The menu remains
 available while its host is collapsed or offline; project creation requires a
 connected host. Hosts without projects show **+ Add project** after Sessions.
 Both creation entry points use that host's project defaults; filtering existing
-projects does not show the empty-host shortcut. Search temporarily reveals matches in
+projects does not show the empty-host shortcut. Both actions stay disabled while
+project setup is registering or initializing, retaining that host’s error/retry
+and cloned-checkout recovery. Search temporarily reveals matches in
 collapsed hosts/projects and restores their expansion choices when cleared.
 Opening a session reveals its owning host and project. Offline hosts retain
 connection/retry status and allowed cached rows; password-rejected hosts hide
