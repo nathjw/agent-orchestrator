@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../../lib/bridge";
 import { renderMermaidDiagram } from "../../lib/mermaid-diagram";
 import { TooltipProvider } from "../ui/tooltip";
+import { SessionFilesPopOut } from "../SessionFilesPopOut";
 import { MarkdownFileView } from "./MarkdownFileView";
 
 const { baseUrlForHostMock } = vi.hoisted(() => ({ baseUrlForHostMock: vi.fn((_hostId: string): string | undefined => undefined) }));
@@ -134,6 +135,17 @@ describe("MarkdownFileView", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Open image: Chart" }));
 		expect(screen.getByRole("dialog", { name: "Chart" })).toBeVisible();
 		expect(openExternal).not.toHaveBeenCalled();
+	});
+
+	it("closes only the image when Escape is pressed inside a maximized Files preview", async () => {
+		const onClose = vi.fn();
+		render(<SessionFilesPopOut onClose={onClose}>{() => view("![Chart](./chart.png)")}</SessionFilesPopOut>);
+		await userEvent.click(screen.getByRole("button", { name: "Open image: Chart" }));
+		expect(screen.getByRole("dialog", { name: "Chart" })).toBeVisible();
+		await userEvent.keyboard("{Escape}");
+		expect(screen.queryByRole("dialog", { name: "Chart" })).not.toBeInTheDocument();
+		expect(screen.getByRole("dialog", { name: "Maximize" })).toBeVisible();
+		expect(onClose).not.toHaveBeenCalled();
 	});
 
 	it("keeps failed images as alt text without an image-opening control", () => {

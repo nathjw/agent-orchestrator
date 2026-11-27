@@ -19,7 +19,7 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
 - Preserve the shared Markdown renderer/image seams and the shell root variable
   when merging upstream. No API, preload, network, filesystem or execution
   capability is added.
-- Focused tests (32), all thin tests (288), both TypeScript checks, Linux thin
+- Focused tests (33), all thin tests (288), both TypeScript checks, Linux thin
   packaging and capability audit pass. Sandboxed native before/after checks
   measure 832px before and 1600px after at Full width, verify every preset,
   saved preference reload, and image mouse/keyboard dismissal. The complete
