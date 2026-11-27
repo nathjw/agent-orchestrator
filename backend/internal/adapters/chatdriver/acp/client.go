@@ -635,21 +635,41 @@ func (c *conversation) handleNotification(method string, params json.RawMessage)
 // asked for with _meta.claudeCode.emitRawSDKMessages.
 const claudeSDKMessageMethod = "_claude/sdkMessage"
 
-// handleClaudeSDKMessage reports the SDK's running and idle states. Claude Code
-// starts cycles on its own after an AO turn, for example to answer a finished
-// background task, and those cycles have no ACP prompt, so no turn events.
+// handleClaudeSDKMessage preserves background-task facts and reports the SDK's
+// running and idle states. Claude can start cycles after an AO turn to answer a
+// background event; those cycles have no ACP prompt, so no turn events.
 func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 	var payload struct {
-		SessionID string `json:"sessionId"`
-		Message   struct {
-			Type    string `json:"type"`
-			Subtype string `json:"subtype"`
-			State   string `json:"state"`
-		} `json:"message"`
-		Meta map[string]any `json:"_meta"`
+		SessionID string           `json:"sessionId"`
+		Message   claudeSDKMessage `json:"message"`
+		Meta      map[string]any   `json:"_meta"`
 	}
 	if err := json.Unmarshal(params, &payload); err != nil {
 		return err
+	}
+	c.mu.Lock()
+	sessionID := c.sessionID
+	turnID := c.activeTurn
+	c.mu.Unlock()
+	if sessionID == "" || payload.SessionID != sessionID {
+		return nil
+	}
+	if event, ok := claudeBackgroundTaskEvent(payload.Message); ok {
+		event.ProviderTurnID = turnID
+		event.ProviderItemID = c.providerItemID("claude-task-event:" + payload.Message.UUID)
+		if eventID := stableACPEventID(payload.Meta); eventID != "" {
+			event.ProviderEventID = eventID + ":0"
+		}
+		c.emit(event)
+		return nil
+	}
+	// Task facts go through emit's ordinary history capture and stable identities.
+	// The provider's current running/idle state must never come from history.
+	c.historyMu.Lock()
+	loadingHistory := c.history != nil
+	c.historyMu.Unlock()
+	if loadingHistory {
+		return nil
 	}
 	if payload.Message.Type != "system" || payload.Message.Subtype != "session_state_changed" {
 		return nil
@@ -662,19 +682,6 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 		status = domain.ThreadStatusIdle
 	default:
 		// requires_action: the approval or input request already reports it.
-		return nil
-	}
-	c.mu.Lock()
-	sessionID := c.sessionID
-	c.mu.Unlock()
-	if sessionID == "" || payload.SessionID != sessionID {
-		return nil
-	}
-	// Only the live state means anything; history replay must not carry one.
-	c.historyMu.Lock()
-	loadingHistory := c.history != nil
-	c.historyMu.Unlock()
-	if loadingHistory {
 		return nil
 	}
 	event := ports.ChatEvent{Kind: ports.ChatEventProviderState, ThreadState: &ports.ChatThreadState{Status: status}}

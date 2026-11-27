@@ -373,12 +373,20 @@ func TestClaudeSessionMetaDisablesBackgroundTools(t *testing.T) {
 	}
 }
 
-func TestClaudeSessionMetaAsksForSDKSessionState(t *testing.T) {
+func TestClaudeSessionMetaAsksForSDKStateAndBackgroundTasks(t *testing.T) {
 	for _, cfg := range []acpdriver.LaunchConfig{{}, {DisableTools: true}} {
 		got := claudeNestedMap(claudeSessionMeta(cfg), "claudeCode")["emitRawSDKMessages"]
-		want := []map[string]string{{"type": "system", "subtype": "session_state_changed"}}
+		want := []map[string]string{
+			{"type": "system", "subtype": "session_state_changed"},
+			{"type": "system", "subtype": "init"},
+			{"type": "system", "subtype": "task_started"},
+			{"type": "system", "subtype": "task_progress"},
+			{"type": "system", "subtype": "task_updated"},
+			{"type": "system", "subtype": "task_notification"},
+			{"type": "user", "origin": "task-notification"},
+		}
 		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("emitRawSDKMessages = %#v, want only session state changes", got)
+			t.Fatalf("emitRawSDKMessages = %#v, want state and background-task messages", got)
 		}
 	}
 }

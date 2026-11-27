@@ -1784,6 +1784,10 @@ export function ActivityRow({
 	const artifactRef = activity.activityKind === "system" ? readArtifactRef(activity.detail) : undefined;
 
 	let content: ReactNode;
+	// Task lifecycle receipts feed the background-command panel. The launch
+	// tool remains in the transcript; each event need not add another work row.
+	if (activity.activityKind === "system" &&
+		(activity.detail?.event === "claude.background_task" || activity.detail?.event === "claude.background_tasks_reset")) return null;
 	if (activity.activityKind === "mcp_tool") content = <McpToolRow activity={activity} />;
 	else if (activity.activityKind === "auto_review") content = <AutoReviewRow activity={activity} />;
 	else if (activity.activityKind === "reasoning") content = <ReasoningBlock activity={activity} />;
