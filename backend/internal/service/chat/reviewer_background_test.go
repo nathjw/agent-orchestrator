@@ -133,7 +133,16 @@ func TestReviewerRetirementChecksProviderBackgroundWork(t *testing.T) {
 			if err != nil || before.ControllerGeneration == "" {
 				t.Fatalf("live ownership: %+v, %v", before, err)
 			}
-			stopped, err := svc.RetireIdleReviewChat(t.Context(), owner.ID)
+			var stopped bool
+			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+				stopped, err = svc.RetireIdleReviewChat(t.Context(), owner.ID)
+				if stopped || err != nil || conv.backgroundChecks.Load() != 0 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("reviewer inventory was not checked after dispatch quiescence")
+				}
+			}
 			wantErr := tc.err
 			if tc.unknown {
 				wantErr = ports.ErrChatRecoveryInconclusive
@@ -147,8 +156,17 @@ func TestReviewerRetirementChecksProviderBackgroundWork(t *testing.T) {
 			}
 			if !tc.unknown {
 				conv.backgroundRunning, conv.backgroundErr = false, nil
-				if stopped, err := svc.RetireIdleReviewChat(t.Context(), owner.ID); err != nil || !stopped {
-					t.Fatalf("quiescent reviewer did not retire: %v, %v", stopped, err)
+				for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+					stopped, err = svc.RetireIdleReviewChat(t.Context(), owner.ID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if stopped {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatal("quiescent reviewer did not retire")
+					}
 				}
 				if conv.calls.Load() != 1 {
 					t.Fatalf("retirement did not preserve native resume with Hibernate: %d", conv.calls.Load())
