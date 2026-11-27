@@ -19,6 +19,9 @@ remains an ordinary human-authorized task.
 - A failed or uncertain accepted coordination request is never replayed as a fresh
   task prompt: its side effects may already have happened. Its completion callback
   is retired after escalation and the owning queue item requires manual intervention.
+  A `delivery_unknown` outcome remains fenced by Resume/settlement: retiring its
+  callback does not make queue Retry sufficient or authorize replay. Uncertain
+  delivery requires cancellation and human verification of possible side effects.
 - Exhausted/cancelled automatic reviews take priority over ordinary CI/review
   follow-up. The queue records a blocked phase with a manual-intervention reason,
   retains its lane and lead, and saves a deduplicated human inbox notification.

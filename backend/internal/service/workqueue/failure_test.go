@@ -193,3 +193,139 @@ func TestFailedOwnedCallbackRequiresHumanWithoutWakingLead(t *testing.T) {
 		t.Fatal("human Retry replayed the failure")
 	}
 }
+
+type flakyAttentionRuntime struct {
+	*fakeRuntime
+	progressErr, noticeErr     error
+	progressCalls, noticeCalls int
+}
+
+func (r *flakyAttentionRuntime) Progress(ctx context.Context, item domain.WorkQueueItem) (Progress, error) {
+	r.progressCalls++
+	if r.progressErr != nil {
+		return Progress{}, r.progressErr
+	}
+	return r.fakeRuntime.Progress(ctx, item)
+}
+func (r *flakyAttentionRuntime) NotifyAttention(ctx context.Context, item domain.WorkQueueItem, progress Progress) error {
+	r.noticeCalls++
+	if r.noticeErr != nil {
+		return r.noticeErr
+	}
+	return r.fakeRuntime.NotifyAttention(ctx, item, progress)
+}
+
+func TestAttentionRuntimeRetriesRecoverOrEscalate(t *testing.T) {
+	for _, stage := range []string{"progress", "notification"} {
+		for _, outcome := range []string{"attention", "active", "persistent"} {
+			t.Run(stage+"/"+outcome, func(t *testing.T) {
+				s, _, base := fixture(t)
+				now := time.Now().UTC()
+				s.d.Now = func() time.Time { return now }
+				i := add(t, s, "attention-retry", view(t, s).Lanes[0].ID)
+				next := add(t, s, "next", i.LaneID)
+				start(t, s)
+				sweep(t, s, 3)
+				i = read(t, s, i.ID)
+				if _, err := s.Launch(t.Context(), i.ID, i.Attempt, "orchestrator"); err != nil {
+					t.Fatal(err)
+				}
+				base.progress = map[string]Progress{i.ID: {State: "needs_attention", Boundary: "ended-turn", Reason: missingPRAttention}}
+				sweep(t, s, 1)
+				if read(t, s, i.ID).Phase != "blocked" {
+					t.Fatal("attention was not saved before the failure")
+				}
+				flaky := &flakyAttentionRuntime{fakeRuntime: base}
+				if stage == "progress" {
+					flaky.progressErr = errors.New("progress unavailable")
+				} else {
+					flaky.noticeErr = errors.New("notice unavailable")
+				}
+				s.d.Runtime = flaky
+				sweep(t, s, 1)
+				if read(t, s, i.ID).RuntimeFailures != 1 {
+					t.Fatal("first attention failure was not counted")
+				}
+				s = New(s.d)
+				sweep(t, s, 3)
+				if flaky.progressCalls != 1 {
+					t.Fatal("restart bypassed attention retry backoff", flaky.progressCalls)
+				}
+				if outcome != "persistent" {
+					flaky.progressErr, flaky.noticeErr = nil, nil
+				}
+				if outcome == "active" {
+					base.progress[i.ID] = Progress{State: "active"}
+				}
+				now = now.Add(30 * time.Second)
+				sweep(t, s, 1)
+				item := read(t, s, i.ID)
+				switch outcome {
+				case "attention":
+					if item.Phase != "blocked" || item.Error != missingPRAttention || item.RuntimeFailures != 0 || len(base.notices) != 1 {
+						t.Fatal("attention delivery did not recover", item, base.notices)
+					}
+				case "active":
+					if item.Phase != "running" || item.Error != "" || item.RuntimeFailures != 0 || len(base.notices) != 0 {
+						t.Fatal("active lead stayed stranded after a transient error", item)
+					}
+				case "persistent":
+					now = now.Add(60 * time.Second)
+					sweep(t, s, 1)
+					item = read(t, s, i.ID)
+					if item.Phase != "blocked" || !strings.HasPrefix(item.Error, manualInterventionPrefix) || item.RuntimeFailures != runtimeRetryLimit {
+						t.Fatal("attention failures did not exhaust their budget", item)
+					}
+					now = now.Add(time.Hour)
+					sweep(t, s, 5)
+					if flaky.progressCalls != runtimeRetryLimit || len(base.notices) != 0 {
+						t.Fatal("broken attention kept retrying or woke an agent", flaky.progressCalls, base.notices)
+					}
+				}
+				if read(t, s, next.ID).State != "pending" {
+					t.Fatal("attention recovery released the lane")
+				}
+			})
+		}
+	}
+}
+
+func TestManualBlockSurvivesTransientStopFailure(t *testing.T) {
+	s, _, rt := fixture(t)
+	i := add(t, s, "stop-failure", view(t, s).Lanes[0].ID)
+	next := add(t, s, "next", i.LaneID)
+	start(t, s)
+	sweep(t, s, 3)
+	i = read(t, s, i.ID)
+	if _, err := s.Launch(t.Context(), i.ID, i.Attempt, "orchestrator"); err != nil {
+		t.Fatal(err)
+	}
+	reason := manualInterventionPrefix + "review exhausted its retry budget"
+	rt.progress = map[string]Progress{i.ID: {State: "manual_intervention", Reason: reason}}
+	sweep(t, s, 1)
+	rt.stopError = errors.New("provider stop temporarily unavailable")
+	if _, err := s.SetRunning(t.Context(), "p", view(t, s).Queue.Revision, false); err != nil {
+		t.Fatal(err)
+	}
+	sweep(t, s, 1)
+	stopped := read(t, s, i.ID)
+	if stopped.Phase != "stopping" || !strings.HasPrefix(stopped.Error, reason) {
+		t.Fatal("Stop failure erased the manual intervention fact", stopped)
+	}
+	sweep(t, s, 1)
+	if read(t, s, i.ID).Revision != stopped.Revision {
+		t.Fatal("unchanged Stop failure churned the saved state")
+	}
+	s = New(s.d)
+	rt.stopError = nil
+	sweep(t, s, 1)
+	if paused := read(t, s, i.ID); paused.Phase != "paused" || paused.Error != reason {
+		t.Fatal("Stop recovery cleared or polluted the manual block", paused)
+	}
+	rt.ready[i.ID] = true
+	start(t, s)
+	sweep(t, s, 5)
+	if item := read(t, s, i.ID); item.Phase != "blocked" || item.Error != reason || rt.resumes != 0 || len(rt.notices) != 0 || read(t, s, next.ID).State != "pending" {
+		t.Fatal("Stop/Start bypassed human Retry", item, rt.resumes, rt.notices)
+	}
+}

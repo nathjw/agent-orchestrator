@@ -14,7 +14,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
-const runtimeRetryLimit = 3
+const (
+	runtimeRetryLimit = 3
+	stopFailureDetail = "\nStop failed: "
+)
 
 // SetRunning saves user intent before any asynchronous process operation.
 // Stop remains authoritative even when a second client has a stale revision.
@@ -288,8 +291,13 @@ func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool
 			}
 			// Keep the original operation/lead identity. Never ask an LLM to repair
 			// infrastructure, and never replay a turn with uncertain acceptance.
+			attention := strings.HasPrefix(i.Error, workflowAttentionPrefix)
 			i.RuntimeFailures++
 			i.Error = fmt.Sprintf("Retrying workflow operation (%d/%d): %s", i.RuntimeFailures, runtimeRetryLimit, domain.BoundCoordinationText(err.Error(), 700))
+			if attention {
+				// Keep blocked attention eligible for reconciliation after backoff.
+				i.Error = workflowAttentionPrefix + i.Error
+			}
 			if i.RuntimeFailures >= runtimeRetryLimit {
 				i.Phase = "blocked"
 				i.Error = manualInterventionPrefix + "workflow operation failed after three attempts. " + domain.BoundCoordinationText(err.Error(), 700)
@@ -306,7 +314,7 @@ func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool
 			if err != nil {
 				return changedAny, err
 			}
-			if found && q.Running && (current.Phase == "running" || current.Phase == "starting") && !strings.HasPrefix(current.Error, manualInterventionPrefix) {
+			if found && current.RuntimeFailures > 0 && q.Running && (current.Phase == "running" || current.Phase == "starting") && !strings.HasPrefix(current.Error, manualInterventionPrefix) {
 				current.RuntimeFailures = 0
 				if strings.HasPrefix(current.Error, "Retrying workflow operation (") {
 					current.Error = ""
@@ -383,12 +391,16 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 		}
 		if found {
 			if err := s.d.Runtime.Stop(ctx, i, q.Generation); err != nil {
-				i.Phase = "stopping"
 				message := domain.BoundCoordinationText(err.Error(), 1000)
-				if message == i.Error {
+				if strings.HasPrefix(i.Error, manualInterventionPrefix) {
+					// Stop diagnostics must not replace the original human-only block.
+					reason, _, _ := strings.Cut(i.Error, stopFailureDetail)
+					message = domain.BoundCoordinationText(reason+stopFailureDetail+message, 1000)
+				}
+				if i.Phase == "stopping" && message == i.Error {
 					return false, nil
 				}
-				i.Error = message
+				i.Phase, i.Error = "stopping", message
 				return s.save(ctx, i)
 			}
 		}
@@ -404,7 +416,9 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 		} else {
 			i.Phase = "paused"
 		}
-		if !strings.HasPrefix(i.Error, manualInterventionPrefix) {
+		if strings.HasPrefix(i.Error, manualInterventionPrefix) {
+			i.Error, _, _ = strings.Cut(i.Error, stopFailureDetail)
+		} else {
 			i.Error = ""
 		}
 		return s.save(ctx, i)
@@ -571,6 +585,15 @@ func (s *Service) reconcileAttention(ctx context.Context, i domain.WorkQueueItem
 		return s.save(ctx, i)
 	}
 	if progress.State == "needs_attention" {
+		if i.RuntimeFailures > 0 {
+			// Retrying delivery must reach the runtime before the budget is reset;
+			// merely restoring the attention text is not successful recovery.
+			if err := s.d.Runtime.NotifyAttention(ctx, i, progress); err != nil {
+				return false, err
+			}
+			i.Phase, i.Error, i.RuntimeFailures = "blocked", progress.Reason, 0
+			return s.save(ctx, i)
+		}
 		if i.Phase != "blocked" || i.Error != progress.Reason {
 			i.Phase, i.Error = "blocked", progress.Reason
 			return s.save(ctx, i)
@@ -580,7 +603,7 @@ func (s *Service) reconcileAttention(ctx context.Context, i domain.WorkQueueItem
 		return false, s.d.Runtime.NotifyAttention(ctx, i, progress)
 	}
 	if strings.HasPrefix(i.Error, workflowAttentionPrefix) && (progress.State == "active" || progress.State == "waiting") {
-		i.Phase, i.Error = "running", ""
+		i.Phase, i.Error, i.RuntimeFailures = "running", "", 0
 		return s.save(ctx, i)
 	}
 	return false, nil
