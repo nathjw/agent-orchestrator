@@ -6,6 +6,14 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
 ## Task pull request stacks (2026-11-28)
 
+- `0b9b335c6a` preserves board unresolved-comment counts and reviewer avatars
+  across stacked and other PRs. Task reads now cover each returned stack once,
+  share per-PR cache observations, and stop their sequential pipeline after
+  unmount without cancelling another consumer's shared read. Board refreshes
+  use five minutes; the inspector retains one minute. Labels and accessible
+  state/comment text use all nine existing locale catalogs. Native regressions
+  verify mixed review signals and three complete reads for two stacks plus one
+  standalone tracked PR; focused tests cover refresh request counts and cancellation.
 - `14d8b72cf7` groups a task's native GitHub stacks on the thin board and
   inspector, retaining bottom-first merge order across open, draft and merged
   layers. Multiple stacks carry their repository names; other linked PRs stay
