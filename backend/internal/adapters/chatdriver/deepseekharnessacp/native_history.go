@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/deepseekharness"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/goaldetail"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -23,6 +24,41 @@ func nativeHistory(id string, snapshot deepseekharness.NativeSessionSnapshot) ([
 		events = append(events, event)
 	}
 	for _, e := range snapshot.Events {
+		if e.Type == "goal/change" {
+			var change struct {
+				Version   int    `json:"version"`
+				Operation string `json:"operation"`
+				Goal      struct {
+					Objective     string `json:"objective"`
+					Phase         string `json:"phase"`
+					MaxGoalRounds *int64 `json:"maxGoalRounds"`
+					BlockedReason struct {
+						Message string `json:"message"`
+					} `json:"blockedReason"`
+				} `json:"goal"`
+				RoundsStarted *int64 `json:"roundsStarted"`
+			}
+			if json.Unmarshal(e.Data, &change) != nil || change.Version != 1 {
+				continue
+			}
+			var goal *domain.ConversationGoal
+			if change.Operation != "clear" {
+				if strings.TrimSpace(change.Goal.Objective) == "" || change.Goal.Phase == "" {
+					continue
+				}
+				goal = &domain.ConversationGoal{
+					Objective: change.Goal.Objective, Status: change.Goal.Phase,
+					Reason: change.Goal.BlockedReason.Message, Rounds: change.RoundsStarted,
+					MaxRounds: change.Goal.MaxGoalRounds,
+				}
+			}
+			event := goaldetail.Event(goal)
+			event.ProviderConversationID = id
+			event.ProviderEventID = fmt.Sprintf("dsh:%s:%d:goal", id, e.Seq)
+			event.ProviderItemID = event.ProviderEventID
+			events = append(events, event)
+			continue
+		}
 		switch e.Type {
 		case "turn/start", "turn/end", "user/message", "assistant/message", "tool/call", "tool/result":
 		default:

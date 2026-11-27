@@ -4011,7 +4011,9 @@ type ConversationActivityResponse struct {
 
 // ConversationSnapshotResponse is the durable read model a client bootstraps from.
 type ConversationSnapshotResponse struct {
-	ContinueTurnID string `json:"continueTurnId"`
+	// Goal is the current provider-reported objective, independent of history pagination.
+	Goal           *domain.ConversationGoal `json:"goal,omitempty"`
+	ContinueTurnID string                   `json:"continueTurnId"`
 	// SupportsExcerpts advertises daemon-owned source verification separately from
 	// provider capabilities. Older daemons silently ignore the excerpts input.
 	SupportsExcerpts           bool   `json:"supportsExcerpts,omitempty"`

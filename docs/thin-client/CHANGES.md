@@ -2406,3 +2406,61 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 - Merge from private main `627f68cfb5` retains explicit Board navigation,
   its native smoke selectors and both ledger entries. Queue UI, daemon, SQL and
   API implementation remain unchanged; native evidence is refreshed on that base.
+
+## Provider goals in thin Chat (2026-11-27)
+
+- `064dc47c5e` adds a read-only **Goal** panel above the composer, with the current
+  objective/status and expanded provider reason, token/time usage or round limit.
+  Goal completion is independent of turn completion. Explicit clears remove the
+  panel; snapshot metadata survives transcript pagination and desktop reloads.
+- Codex native goal notifications and best-effort history recovery use generated
+  provider contracts. Child-thread goal events cannot replace the root's goal.
+  Claude Code's pinned ACP goal metadata preserves its active/clear semantics;
+  it does not expose a distinct completed outcome. DSH successful native goal
+  receipts and version-1 durable goal changes carry phase, reason and round limits.
+  Activation is displayed only when supplied by the live receipt.
+- OpenCode V2 has native goals but its ACP bridge forwards neither the plugin's
+  change events nor its read; legacy OpenCode has no supported Chat goal contract.
+  DSH changes without a goal-tool receipt require native history recovery.
+  These transport limits and primary contract references are in [GOALS.md](GOALS.md).
+- Preserve completed `goal.updated` system facts, the branch/provider-scope-aware
+  current-state query, daemon snapshot-reader wiring, generated SQL/API contracts,
+  bookkeeping-row suppression and additive thin panel when merging upstream.
+  No database migration, new endpoint, execution control, preload capability or
+  network/authentication change was introduced. A matching private daemon is
+  required; desktop installation alone cannot recover discarded provider facts.
+- Node 24.22.3 verification includes all 678 thin/shared Chat tests, both
+  TypeScript checks, Linux packaging/capability audit and matching sandboxed
+  Electron captures covering live status/usage, reload and clearing, with no
+  JavaScript errors. Complete affected adapter/storage race suites and both full
+  Chat service groups pass; pinned lint reports zero new issues. The session's
+  registered report records remaining check results and exact environment gaps.
+  Initial restricted-host and temporary-filesystem quota failures were rerun
+  using CI flags, umask 022 and task-owned disk-backed scratch space. Native
+  Windows/macOS and Docker bundle checks are not claimed locally passed. No
+  real provider turn or live daemon deployment was performed.
+- Merged private main `60458a1655`, preserving Orchestrator Reset/Remind and
+  its independent native fixture flow alongside the Goal flow. Keep both
+  conditionals and their separate early returns on future fixture merges.
+- On the merged `6d9ddf5f47` tree, all 917 thin/shared Chat and composer tests
+  pass across 41 files, both typechecks pass, and Linux package/audit plus exact
+  base-`60458a1655` sandboxed Electron comparisons pass. Captures cover every
+  displayed status, usage/round fields, reload and clear without JavaScript errors.
+- Review correction `eb6fdaeaf0` assigns recovered Codex goal observations replay
+  IDs before service history validation, including null clears. Identical later
+  observations remain ordered rather than deduplicating a repeated clear away.
+  The real adapter/service/store regression resumes present/null conversations
+  14 times and checks durable state after repeated reads and clears.
+- The same correction resolves native edits' inherited empty provider scopes,
+  fences goals at the current provider binding, and retains visible reset/switch
+  boundaries regardless of scope. Storage regressions first reproduce both a
+  missing parent goal and stale goal resurrection after provider-away/back plus
+  another native edit, including both boundary event types. SQL bindings are
+  regenerated from source. Focused race regressions and the thin/native display
+  checks pass; complete affected suites and exact-head review are recorded in
+  the implementation session's registered report. Hosted Actions remains disabled.
+- The full Chat rerun exposed an existing provider-turn snapshot timing failure
+  on both pre-fix `41c0ad274f` (3/50) and the review-fix tree (2/50). Its assertion
+  now waits for the turn and activity rows together before checking correlation;
+  no production lifecycle behavior changes. The synchronized test passes 50
+  race runs, and its complete Chat group is rerun before handoff.

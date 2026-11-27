@@ -804,6 +804,9 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		c.tools[tool.id] = tool
 		c.mu.Unlock()
 		emit(c.toolEvent(turnID, tool, toolTerminal(tool.status)))
+		if goal, ok := c.dshGoalEvent(tool); ok {
+			emit(goal)
+		}
 		c.emitDiffs(turnID, tool.id, tool.content, emit)
 	case update.ToolCallUpdate != nil:
 		tool := c.mergeToolUpdate(update.ToolCallUpdate)
@@ -812,12 +815,18 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 				ProviderItemID: c.providerItemID(tool.id), Delta: delta})
 		}
 		emit(c.toolEvent(turnID, tool, toolTerminal(tool.status)))
+		if goal, ok := c.dshGoalEvent(tool); ok {
+			emit(goal)
+		}
 		c.emitDiffs(turnID, tool.id, tool.content, emit)
 	case update.Plan != nil:
 		plan := normalizePlan(update.Plan.Entries)
 		plan.SpansTurns = c.plansSpanTurns
 		emit(ports.ChatEvent{Kind: ports.ChatEventPlanUpdated, ProviderTurnID: turnID, Plan: plan})
 	case update.SessionInfoUpdate != nil:
+		if goal, ok := goalMetadataEvent(update.SessionInfoUpdate.Meta); ok {
+			emit(goal)
+		}
 		if update.SessionInfoUpdate.Title != nil {
 			emit(ports.ChatEvent{Kind: ports.ChatEventThreadRenamed, Title: *update.SessionInfoUpdate.Title})
 		}

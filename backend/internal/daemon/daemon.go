@@ -500,6 +500,7 @@ func Run(buildVersion string) (retErr error) {
 				return chatsvc.ConversationRows{}, err
 			}
 			return chatsvc.ConversationRows{
+				Goal:                             rows.Goal,
 				Conversation:                     rows.Conversation,
 				ActiveBranch:                     rows.ActiveBranch,
 				EditFloorSequence:                rows.EditFloorSequence,
@@ -518,6 +519,7 @@ func Run(buildVersion string) (retErr error) {
 				return chatsvc.ConversationRows{}, err
 			}
 			return chatsvc.ConversationRows{
+				Goal:                             rows.Goal,
 				Conversation:                     rows.Conversation,
 				ActiveBranch:                     rows.ActiveBranch,
 				EditFloorSequence:                rows.EditFloorSequence,

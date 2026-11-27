@@ -3261,10 +3261,10 @@ export function isModelReroute(item: ConversationItem): boolean {
 	return item.kind === "activity" && item.detail?.event === "model.rerouted";
 }
 
-/** Provider bookkeeping used by the command panel, rather than transcript work. */
+/** Provider bookkeeping used by composer panels, rather than transcript work. */
 export function isBackgroundTaskEvent(item: ConversationItem): boolean {
 	return item.kind === "activity" && item.activityKind === "system" &&
-		(item.detail?.event === "claude.background_task" || item.detail?.event === "claude.background_tasks_reset");
+		(item.detail?.event === "claude.background_task" || item.detail?.event === "claude.background_tasks_reset" || item.detail?.event === "goal.updated");
 }
 
 /**

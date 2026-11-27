@@ -191,6 +191,11 @@ func (c *conversation) pump() {
 			ThreadID string `json:"threadId"`
 		}
 		_ = json.Unmarshal(n.Params, &scope)
+		// A child agent shares this connection but owns a different goal. Goal
+		// facts are thread state, so they must never replace the root's panel.
+		if (n.Method == codexproto.MethodThreadGoalUpdated || n.Method == codexproto.MethodThreadGoalCleared) && scope.ThreadID != c.threadID {
+			continue
+		}
 		citations.observeNotification(n, c.threadID)
 
 		// The clock is passed in rather than read inside: a rate-limit reset arrives
