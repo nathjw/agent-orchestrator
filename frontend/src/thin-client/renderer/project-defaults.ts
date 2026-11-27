@@ -153,7 +153,7 @@ export async function resolveRemoteModels(
 				...defaults,
 				lead: { ...defaults.lead, agentConfig: await role(defaults.lead.agent, defaults.lead.agentConfig) },
 				reviewer: { ...defaults.reviewer, agentConfig: await role(defaults.reviewer.harness, defaults.reviewer.agentConfig) },
- additionalReviewers: await Promise.all((defaults.additionalReviewers??[]).map(async reviewer => ({...reviewer,agentConfig: await role(reviewer.harness,reviewer.agentConfig)}))),
+ ...(defaults.additionalReviewers ? {additionalReviewers: await Promise.all(defaults.additionalReviewers.map(async reviewer => ({...reviewer,agentConfig: await role(reviewer.harness,reviewer.agentConfig)})))} : {}),
 				taskAgents: await Promise.all(defaults.taskAgents.map(async (preset) => ({ ...preset, agentConfig: (await role(preset.harness, preset.agentConfig)) ?? preset.agentConfig }))),
 			};
 		}

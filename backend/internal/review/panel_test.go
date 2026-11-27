@@ -253,3 +253,51 @@ func TestReviewPanelWaitsForEveryPRInTheQueue(t *testing.T) {
 		t.Fatal("main did not receive the complete PR queue and reports")
 	}
 }
+
+func TestPanelCancellationPreservesLegacyReviewerMapping(t *testing.T) {
+	st := &fakeStore{review: &domain.Review{ID: "legacy", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode, ReviewerHandleID: "legacy-pane"}, runs: []domain.ReviewRun{{ID: "legacy-run", SessionID: "mer-1", Status: domain.ReviewRunRunning}}}
+	launcher := &fakeLauncher{}
+	e := newEngineForTest(st, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+	if _, err := e.Cancel(t.Context(), "mer-1"); err != nil {
+		t.Fatal(err)
+	}
+	if !launcher.cancelled || launcher.cancelledHandle != "legacy-pane" {
+		t.Fatal("legacy reviewer was not interrupted")
+	}
+}
+
+func TestReviewPanelRetiresSupportingRuntimesAndKeepsTheirReports(t *testing.T) {
+	e, st, launcher, result := panelFixture(t, 1)
+	runs, _ := st.ListReviewRunsBySession(t.Context(), "mer-1")
+	var report domain.ReviewRun
+	for _, run := range runs {
+		if run.ParentRunID != "" {
+			report = run
+		}
+	}
+	if _, err := st.UpdateReviewRunResult(t.Context(), report.ID, domain.ReviewRunComplete, domain.VerdictApproved, "saved internal report", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ReconcileReviewPanels(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpdateReviewRunResult(t.Context(), result.Run.ID, domain.ReviewRunComplete, domain.VerdictApproved, "verified", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ReconcileReviewPanels(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := st.ListReviewsBySession(t.Context(), "mer-1")
+	for _, row := range rows {
+		if row.ID == report.ReviewID && (!row.IsArchived || row.ReviewerHandleID != "") {
+			t.Fatal("supporting runtime remains live")
+		}
+		if row.Slot == "" && row.IsArchived {
+			t.Fatal("main reviewer was retired")
+		}
+	}
+	saved, found, err := st.GetReviewRun(t.Context(), report.ID)
+	if err != nil || !found || saved.Body != "saved internal report" || !launcher.destroyed {
+		t.Fatalf("report=%+v found=%v err=%v", saved, found, err)
+	}
+}

@@ -1782,12 +1782,7 @@ func (e *Engine) Cancel(ctx stdctx.Context, workerID domain.SessionID) (CancelRe
 	if err != nil {
 		return CancelResult{}, err
 	}
-	if len(reviewers) == 0 {
-		if _, err := e.store.CancelRunningReviewRunsBySession(ctx, workerID, "cancelled by user"); err != nil {
-			return CancelResult{}, err
-		}
-		return CancelResult{CancelledRuns: running}, nil
-	}
+
 	for _, review := range reviewers {
 		if err := e.launcher.Cancel(ctx, review.ReviewerHandleID, review.Harness); err != nil {
 			alive, aliveErr := e.launcher.Alive(ctx, review.ReviewerHandleID, review.ReviewerLaunchID)
@@ -1802,7 +1797,10 @@ func (e *Engine) Cancel(ctx stdctx.Context, workerID domain.SessionID) (CancelRe
 			return CancelResult{}, err
 		}
 	}
-	primary := reviewers[0]
+	primary := domain.Review{}
+	if len(reviewers) > 0 {
+		primary = reviewers[0]
+	}
 	if _, err := e.store.CancelRunningReviewRunsBySession(ctx, workerID, "cancelled by user"); err != nil {
 		return CancelResult{}, err
 	}
@@ -1840,7 +1838,7 @@ func (e *Engine) runningReviewersForCancel(ctx stdctx.Context, workerID domain.S
 			continue
 		}
 		for _, run := range running {
-			if run.ReviewID == row.ID {
+			if run.ReviewID == row.ID || (run.ReviewID == "" && row.Slot == "" && (run.Harness == row.Harness || (run.Harness == "" && row.Harness == selected))) {
 				out = append(out, row)
 				break
 			}

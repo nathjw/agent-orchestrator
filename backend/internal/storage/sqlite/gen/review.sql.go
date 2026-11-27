@@ -519,7 +519,13 @@ func (q *Queries) InsertReviewRun(ctx context.Context, arg InsertReviewRunParams
 }
 
 const listActiveReviewPanels = `-- name: ListActiveReviewPanels :many
-SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched FROM review_run WHERE status = 'running' AND parent_run_id = '' AND panel_snapshot != '' ORDER BY created_at, id
+SELECT main_run.id, main_run.review_id, main_run.session_id, main_run.harness, main_run.pr_url, main_run.target_sha, main_run.status, main_run.verdict, main_run.body, main_run.created_at, main_run.github_review_id, main_run.delivered_at, main_run.batch_id, main_run.auto_inject_review, main_run.trigger_source, main_run.parent_run_id, main_run.panel_snapshot, main_run.panel_dispatched FROM review_run AS main_run
+WHERE main_run.parent_run_id = '' AND main_run.panel_snapshot != ''
+ AND (main_run.status = 'running' OR EXISTS (
+  SELECT 1 FROM review_run report JOIN review member ON member.id = report.review_id
+  WHERE report.parent_run_id = main_run.id AND member.is_archived = FALSE
+ ))
+ORDER BY CASE main_run.status WHEN 'running' THEN 0 ELSE 1 END, main_run.created_at, main_run.id
 `
 
 func (q *Queries) ListActiveReviewPanels(ctx context.Context) ([]ReviewRun, error) {

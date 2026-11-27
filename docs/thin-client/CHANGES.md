@@ -2472,6 +2472,14 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   remaining gaps are recorded individually, without claiming a full CI pass.
   Native macOS/Windows and Docker validation are separate environment gaps.
 
+- Merging private main `fc755fffe1` retains provider goals and work-item defaults.
+  Additional reviewers now use the shared work-item settings fields in queue and
+  host/project default editors; host model filtering also covers template rosters.
+  Both feature ledgers and native fixture entry points are preserved.
+- Final lifecycle coverage includes retirement of supporting runtimes while
+  retaining reports/history, atomic dispatch, all trigger sources, multi-PR
+  queues and legacy cancellation mapping.
+
 ## Provider goals in thin Chat (2026-11-27)
 
 - `064dc47c5e` adds a read-only **Goal** panel above the composer, with the current
@@ -2529,8 +2537,3 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   now waits for the turn and activity rows together before checking correlation;
   no production lifecycle behavior changes. The synchronized test passes 50
   race runs, and its complete Chat group is rerun before handoff.
-
-- Merging private main `fc755fffe1` retains provider goals and work-item defaults.
-  Additional reviewers now use the shared work-item settings fields in queue and
-  host/project default editors; host model filtering also covers template rosters.
-  Both feature ledgers and native fixture entry points are preserved.

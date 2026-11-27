@@ -242,7 +242,13 @@ UPDATE review_run SET panel_snapshot = ? WHERE id = ? AND status = 'running' AND
 UPDATE review_run SET panel_dispatched = TRUE WHERE batch_id = (SELECT root.batch_id FROM review_run AS root WHERE root.id = ?) AND parent_run_id = '' AND status = 'running' AND panel_dispatched = FALSE AND panel_snapshot != '';
 
 -- name: ListActiveReviewPanels :many
-SELECT * FROM review_run WHERE status = 'running' AND parent_run_id = '' AND panel_snapshot != '' ORDER BY created_at, id;
+SELECT main_run.* FROM review_run AS main_run
+WHERE main_run.parent_run_id = '' AND main_run.panel_snapshot != ''
+ AND (main_run.status = 'running' OR EXISTS (
+  SELECT 1 FROM review_run report JOIN review member ON member.id = report.review_id
+  WHERE report.parent_run_id = main_run.id AND member.is_archived = FALSE
+ ))
+ORDER BY CASE main_run.status WHEN 'running' THEN 0 ELSE 1 END, main_run.created_at, main_run.id;
 
 -- name: GetReviewQueueItem :one
 SELECT * FROM work_queue_items WHERE lead_session_id = ?;

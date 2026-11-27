@@ -204,9 +204,6 @@ func (e *Engine) advanceReviewPanel(ctx context.Context, store panelStore, root 
 	if err != nil || !found {
 		return err
 	}
-	if current.Status != domain.ReviewRunRunning {
-		return nil
-	}
 	var snapshot panelSnapshot
 	if err := json.Unmarshal([]byte(root.PanelSnapshot), &snapshot); err != nil {
 		return err
@@ -222,6 +219,14 @@ func (e *Engine) advanceReviewPanel(ctx context.Context, store panelStore, root 
 	rows, err := e.store.ListReviewsBySession(ctx, root.SessionID)
 	if err != nil {
 		return err
+	}
+	if current.Status != domain.ReviewRunRunning || current.PanelDispatched {
+		if err := e.retirePanelMembers(ctx, snapshot.Main.RunID, rows, runs); err != nil {
+			return err
+		}
+		if current.Status != domain.ReviewRunRunning {
+			return nil
+		}
 	}
 	if current.PanelDispatched {
 		for i := range rows {
@@ -352,4 +357,36 @@ func (e *Engine) AdditionalReviewersUseCodex(ctx context.Context, id domain.Sess
 		}
 	}
 	return false, nil
+}
+
+// retirePanelMembers releases optional runtimes after synthesis has started (or
+// the attempt stopped). Reports and native conversations remain durable history.
+func (e *Engine) retirePanelMembers(ctx context.Context, parent string, rows []domain.Review, runs []domain.ReviewRun) error {
+	members := map[string]bool{}
+	for _, run := range runs {
+		if run.ParentRunID != parent {
+			continue
+		}
+		if run.Status == domain.ReviewRunRunning {
+			return nil
+		}
+		members[run.ReviewID] = true
+	}
+	for _, row := range rows {
+		if !members[row.ID] || row.Slot == "" || row.IsArchived {
+			continue
+		}
+		if row.ReviewerHandleID != "" {
+			if err := e.launcher.Destroy(ctx, row.ReviewerHandleID); err != nil {
+				return err
+			}
+		}
+		row.IsArchived, row.ReviewerActivityState = true, domain.ActivityExited
+		row.ReviewerHandleID = ""
+		row.UpdatedAt = e.clock()
+		if err := e.store.UpsertReview(ctx, row); err != nil {
+			return err
+		}
+	}
+	return nil
 }

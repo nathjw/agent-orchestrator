@@ -58,6 +58,8 @@ The main launch settings and exact heads are snapshotted. A durable dispatch
 claim and per-worker serialization prevent duplicate main launches. Recovery
 resumes supporting Chat controllers by reviewer ID and their own saved settings;
 ambiguous launches without a surviving runtime fail for an explicit rerun.
+Supporting runtimes are retired after synthesis starts or a completed attempt stops,
+while their reports and native conversations remain saved.
 The regular daemon review sweep advances panels even when automatic triggering
 is disabled. Agents never sleep or poll for another reviewer.
 
