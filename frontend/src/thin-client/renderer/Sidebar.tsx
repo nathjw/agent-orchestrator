@@ -6,6 +6,7 @@ import {
 	Archive,
 	Columns2,
 	ChevronRight,
+	LayoutDashboard,
 	MoreVertical,
 	Paintbrush,
 	Plus,
@@ -166,22 +167,19 @@ export function ThinSidebar(props: Props) {
 	const renderProject = (item: RemoteHost, workspace: WorkspaceSummary) => {
 		const key = JSON.stringify([item.hostId, workspace.id]);
 		const expanded = query ? true : !collapsed.has(key);
-		const active =
-			!panel && activeHostId === item.hostId && activeProjectId === workspace.id && !activeSessionId;
+		const boardActive =
+			!panel && activeHostId === item.hostId && activeProjectId === workspace.id &&
+			!activeSessionId && !props.activeQueue && !props.activeArtifacts;
 		return (
 			<SidebarMenuItem key={key}>
 				<div className="group/project relative flex items-center" data-project-drag-row="">
 					<SidebarMenuButton
 						aria-label={workspace.name}
-						aria-current={active ? "page" : undefined}
-						isActive={active}
 						className={cn(
 							NAV_ROW_HIGHLIGHT_HOST_CLASS,
-							"h-8 gap-2 rounded-lg pl-9 pr-16 text-sm font-medium text-muted-foreground hover:text-foreground",
+							"h-8 cursor-default gap-2 rounded-lg pl-9 pr-16 text-sm font-medium text-muted-foreground",
 						)}
-						onClick={() => props.onProject(workspace.id, item.hostId)}
 					>
-						<NavRowHighlight active={active} />
 						<span className="relative z-[1] min-w-0 flex-1 truncate" data-project-label="">
 							{workspace.name}
 						</span>
@@ -247,6 +245,22 @@ export function ThinSidebar(props: Props) {
 				</div>
 				{expanded && (
 					<SidebarMenuSub className="mx-0 ml-4 border-0 px-0">
+						<SidebarMenuSubItem>
+							<button
+								type="button"
+								aria-label={`Board in ${workspace.name} on ${item.label}`}
+								disabled={item.status !== "connected"}
+								onClick={() => props.onProject(workspace.id, item.hostId)}
+								aria-current={boardActive ? "page" : undefined}
+								className={cn(NAV_ROW_HIGHLIGHT_HOST_CLASS,
+									"flex h-8 w-full items-center gap-1.5 rounded-lg px-1.5 text-left text-sm disabled:opacity-50",
+									boardActive ? "text-foreground" : "text-muted-foreground hover:text-foreground")}
+							>
+								<NavRowHighlight active={boardActive} />
+								<span className="relative z-[1] inline-flex w-5 shrink-0 justify-center"><LayoutDashboard aria-hidden="true" className="size-icon-md" /></span>
+								<span className="relative z-[1]">Board</span>
+							</button>
+						</SidebarMenuSubItem>
 						<ProjectSessions queueItem={<SidebarMenuSubItem><button type="button" aria-label={`Work queue in ${workspace.name} on ${item.label}`} disabled={item.status!=="connected"} onClick={()=>props.onQueue?.(workspace.id,item.hostId)} aria-current={props.activeQueue===workspace.id&&activeHostId===item.hostId?"page":undefined} className={cn(NAV_ROW_HIGHLIGHT_HOST_CLASS,"flex h-8 w-full items-center gap-1.5 rounded-lg px-1.5 text-left text-sm disabled:opacity-50",props.activeQueue===workspace.id&&activeHostId===item.hostId?"text-foreground":"text-muted-foreground hover:text-foreground")}><NavRowHighlight active={props.activeQueue===workspace.id&&activeHostId===item.hostId}/><span className="relative z-[1] inline-flex w-5 shrink-0 justify-center"><Columns2 className="size-icon-md"/></span><span className="relative z-[1]">Work queue</span></button></SidebarMenuSubItem>} artifactsItem={<SidebarMenuSubItem><ArtifactNavRow active={props.activeArtifacts===workspace.id && activeHostId===item.hostId} onOpen={() => props.onArtifacts?.(workspace.id,item.hostId)} disabled={item.status!=="connected"} label={`Artifacts in ${workspace.name} on ${item.label}`} /></SidebarMenuSubItem>} sessions={workspace.sessions} searching={Boolean(query)}
 							selectedId={workspace.hostId === activeHostId ? activeSessionId : undefined}
 							renderSession={(session) => renderSession(workspace, session)} />
