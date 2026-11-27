@@ -16,6 +16,10 @@ remains an ordinary human-authorized task.
   cannot bypass the delay or reset the counter. Successful recovery clears it.
   Revision conflicts, cancellation, and uncertain controller probes retain their
   existing conservative handling.
+  Stop/cancel cleanup uses the same delayed, three-attempt budget, including a
+  stopped queue. Exhaustion retains stopping/cancellation ownership and emits a
+  human notice; it never claims cleanup completed or wakes an agent to diagnose.
+  Explicit Retry rearms cleanup without restarting a cancelled assignment.
 - A failed or uncertain accepted coordination request is never replayed as a fresh
   task prompt: its side effects may already have happened. Its completion callback
   is retired after escalation and the owning queue item requires manual intervention.

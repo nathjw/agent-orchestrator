@@ -154,7 +154,7 @@ func TestStartupPreparationErrorsNotifyExceptRecoveryAndStoppedWork(t *testing.T
 			s, _, rt := fixture(t)
 			sink := &failingNotificationSink{}
 			s.d.Notifications = sink
-			add(t, s, "broken", view(t, s).Lanes[0].ID)
+			item := add(t, s, "broken", view(t, s).Lanes[0].ID)
 			start(t, s)
 			sweep(t, s, 1)
 			broken := failingStartupRuntime{fakeRuntime: rt, err: tc.err}
@@ -172,6 +172,12 @@ func TestStartupPreparationErrorsNotifyExceptRecoveryAndStoppedWork(t *testing.T
 			}
 			if _, err := s.Reconcile(t.Context(), "p"); !errors.Is(err, wantErr) {
 				t.Fatal(err)
+			}
+			if tc.stop {
+				current := read(t, s, item.ID)
+				if current.Error != "" || current.RuntimeFailures != 0 {
+					t.Fatal("stale startup error survived Stop", current)
+				}
 			}
 			if len(sink.intents) != tc.want {
 				t.Fatalf("notifications = %+v", sink.intents)

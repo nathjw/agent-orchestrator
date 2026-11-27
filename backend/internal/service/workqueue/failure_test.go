@@ -292,6 +292,8 @@ func TestAttentionRuntimeRetriesRecoverOrEscalate(t *testing.T) {
 
 func TestManualBlockSurvivesTransientStopFailure(t *testing.T) {
 	s, _, rt := fixture(t)
+	now := time.Now().UTC()
+	s.d.Now = func() time.Time { return now }
 	i := add(t, s, "stop-failure", view(t, s).Lanes[0].ID)
 	next := add(t, s, "next", i.LaneID)
 	start(t, s)
@@ -318,6 +320,7 @@ func TestManualBlockSurvivesTransientStopFailure(t *testing.T) {
 	}
 	s = New(s.d)
 	rt.stopError = nil
+	now = now.Add(30 * time.Second)
 	sweep(t, s, 1)
 	if paused := read(t, s, i.ID); paused.Phase != "paused" || paused.Error != reason {
 		t.Fatal("Stop recovery cleared or polluted the manual block", paused)
