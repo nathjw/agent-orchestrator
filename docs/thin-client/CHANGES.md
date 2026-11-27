@@ -50,7 +50,15 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   to apply the fix; historical failures are not rewritten.
 - Rebased onto private main `8d8fdfa3b1`, retaining its visible Chat outcome
   entry and the pause diagnostics entry. Only the ledger required resolution;
-  the complete backend tree remains identical to validated head `7a9dbc86c4`.
+  the backend tree at that point matched validated head `7a9dbc86c4`.
+- Review follow-up `5d5e346a65` retains delivery ownership for existing leads
+  too, before the final Stop/cancel admission check and until send returns.
+  A retained or deferred initial prompt cannot race controller shutdown and
+  overwrite interruption with failed-send cleanup. Receipt-only observation
+  stays outside the lease. Four blocked-delivery regressions reproduce the
+  failed overwrite before the fix and preserve the request, partial output and
+  eventual pause/cancel afterward; complete standard/private queue and
+  coordination races plus Chat/ownership regressions pass.
 
 ## Task summary account details (2026-11-27)
 
