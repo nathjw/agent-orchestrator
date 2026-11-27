@@ -6,6 +6,10 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
 ## Task pull request stacks (2026-11-28)
 
+- `4d11971b1f` selects the freshest compatible member observation before
+  covering a stack. Cache sharing preserves entries that are equally fresh or
+  newer, and newer incompatible observations remain eligible for processing.
+  Hook regressions cover reordered member snapshots and shared-cache freshness.
 - `23f106d320` retains the task's last aggregate stack observations after
   unobserved per-PR cache entries are collected. Failed refreshes preserve merge
   order, outside-task dependencies and observation times without retrying each
