@@ -38,7 +38,7 @@ export function ThinNotifications({ compact = false, onOpenSession, onOpenQueue 
 	}
 	return <NotificationCenter onOpenSession={onOpenSession} onOpenQueue={onOpenQueue} renderSidebarTrigger={({ unreadCount, unreadNotifications, loadFailed }) => {
 		const attentionCount = unreadNotifications.filter((notification) => notificationNeedsAttention(notification,
-			Boolean(notification.hostId && automaticReviewSessions.has(sessionUiKey(notification.sessionId, notification.hostId))),
+			Boolean(notification.reviewAutoInject === true && notification.hostId && automaticReviewSessions.has(sessionUiKey(notification.sessionId, notification.hostId))),
 		)).length;
 		const attention = attentionCount > 0 || loadFailed;
 		const detail = loadFailed ? "Could not load notifications" : attentionCount > 0

@@ -8330,6 +8330,8 @@ export interface components {
             projectId: string;
             /** Format: date-time */
             resolvedAt?: null | string;
+            /** @description Persisted feedback eligibility of this exact review result. Omitted when its source cannot be verified; independent of the session's current feedback setting. */
+            reviewAutoInject?: null | boolean;
             sessionId: string;
             /**
              * @description Seen state. unread means the user has not opened the notification panel since it arrived.

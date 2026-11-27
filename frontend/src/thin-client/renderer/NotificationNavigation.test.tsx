@@ -15,7 +15,7 @@ vi.mock("../../renderer/components/NotificationCenter", () => ({
 afterEach(() => { cleanup(); inbox.unreadCount = 0; inbox.unreadNotifications = []; inbox.loadFailed = false; workspaces.data = []; workspaces.loadedSessionHostIds = ["host-a"]; workspaces.failedHostIds = []; });
 
 function notification(type: NotificationDTO["type"], overrides: Partial<NotificationDTO & { hostId: string }> = {}): NotificationDTO & { hostId?: string } {
-	return { id: type, type, hostId: "host-a", title: "Update", body: "", prUrl: "", projectId: "project", sessionId: "session",
+	return { id: type, type, hostId: "host-a", reviewAutoInject: type === "review_changes_requested" ? true : undefined, title: "Update", body: "", prUrl: "", projectId: "project", sessionId: "session",
 		status: "unread", createdAt: "2026-11-27T00:00:00Z", target: { kind: "session", sessionId: "session" }, ...overrides };
 }
 
@@ -24,6 +24,35 @@ function workspace(overrides: Partial<WorkspaceSession> = {}, hostId = "host-a")
 		title: "Worker", provider: "codex", status: "idle", statusReadiness: "ready", kanbanColumn: "validating",
 		autoInjectReview: true, activity: { state: "idle", lastActivityAt: "2026-11-27T00:00:00Z" }, updatedAt: "2026-11-27T00:00:00Z", ...overrides }] };
 }
+
+it.each([false, true])("keeps an old manual result urgent after feedback is enabled, alongside a later automatic result (compact: %s)", (compact) => {
+	workspaces.data = [workspace({ autoInjectReview: false })];
+	const manual = notification("review_changes_requested", { id: "old-manual", reviewAutoInject: false });
+	inbox.unreadCount = 1;
+	inbox.unreadNotifications = [manual];
+	const { rerender } = render(<ThinNotifications compact={compact} />);
+	expect(screen.getByRole("button", { name: "Notifications, 1 unread, 1 item needs your attention" })).toHaveAttribute("data-notification-attention", "true");
+	workspaces.data = [workspace()];
+	rerender(<ThinNotifications compact={compact} />);
+	expect(screen.getByRole("button", { name: "Notifications, 1 unread, 1 item needs your attention" })).toHaveAttribute("data-notification-attention", "true");
+	const automatic = notification("review_changes_requested", { id: "new-automatic", reviewAutoInject: true });
+	inbox.unreadCount = 2;
+	inbox.unreadNotifications = [manual, automatic];
+	rerender(<ThinNotifications compact={compact} />);
+	expect(screen.getByRole("button", { name: "Notifications, 2 unread, 1 item needs your attention" })).toHaveAttribute("data-notification-attention", "true");
+	inbox.unreadCount = 1;
+	inbox.unreadNotifications = [automatic];
+	rerender(<ThinNotifications compact={compact} />);
+	expect(screen.getByRole("button", { name: "Notifications, 1 unread" })).not.toHaveAttribute("data-notification-attention");
+});
+
+it("keeps unknown result eligibility urgent even when the worker currently accepts feedback", () => {
+	workspaces.data = [workspace()];
+	inbox.unreadCount = 1;
+	inbox.unreadNotifications = [notification("review_changes_requested", { reviewAutoInject: undefined })];
+	render(<ThinNotifications />);
+	expect(screen.getByRole("button", { name: "Notifications, 1 unread, 1 item needs your attention" })).toHaveAttribute("data-notification-attention", "true");
+});
 
 it.each([
 	["disabled feedback", { autoInjectReview: false }],

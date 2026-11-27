@@ -1011,7 +1011,7 @@ try {
 		await nav.getByRole("button",{name:"Board in Smoke project on ASB smoke",exact:true}).click();
 		const trigger=()=>nav.getByRole("button",{name:/^Notifications/});
 		const snapshot=name=>page.screenshot({path:join(evidence,`notification-review-${name}-${notificationsReviewBaseline ? "before" : "after"}.png`)});
-		const notice=(id,type="pr_merged",extra={})=>({id,type,title:type==="needs_input"?"Your decision is needed":id,body:"Recorded fixture notification",target:{kind:"session",sessionId:"smoke-session"},sessionId:"smoke-session",projectId:"smoke-project",prUrl:"",status:"unread",createdAt:"2026-11-27T00:00:00Z",...extra});
+		const notice=(id,type="pr_merged",extra={})=>({id,type,reviewAutoInject:type==="review_changes_requested"?true:undefined,title:type==="needs_input"?"Your decision is needed":id,body:"Recorded fixture notification",target:{kind:"session",sessionId:"smoke-session"},sessionId:"smoke-session",projectId:"smoke-project",prUrl:"",status:"unread",createdAt:"2026-11-27T00:00:00Z",...extra});
 		const recent=Array.from({length:100},(_,i)=>notice(`routine-${i}`));
 		for(const type of ["needs_input","ready_to_merge","review_changes_requested"]){
 			notifications=[...recent,notice(`older-${type}`,type)];notificationPageRequests.length=0;
@@ -1032,6 +1032,20 @@ try {
 			await snapshot(`page-two-${type}`);
 		}
 		if(!notificationsReviewBaseline){
+			const manualResult=notice("Feedback captured while disabled","review_changes_requested",{reviewAutoInject:false});
+			notificationWorkerOverride={autoInjectReview:false};notifications=[manualResult];await page.reload();
+			await expect(trigger()).toHaveAccessibleName("Notifications, 1 unread, 1 item needs your attention");
+			await snapshot("saved-manual-feedback-off");
+			notificationWorkerOverride={autoInjectReview:true};await page.reload();
+			await expect(nav.getByRole("button",{name:"Smoke agent",exact:true})).toBeVisible();
+			await expect(trigger()).toHaveAccessibleName("Notifications, 1 unread, 1 item needs your attention");
+			await snapshot("saved-manual-feedback-on");
+			notifications=[manualResult,notice("Later automatic result","review_changes_requested")];await page.reload();
+			await expect(trigger()).toHaveAccessibleName("Notifications, 2 unread, 1 item needs your attention");
+			await snapshot("saved-manual-with-later-automatic");
+			notifications=[notice("Unknown result policy","review_changes_requested",{reviewAutoInject:undefined})];await page.reload();
+			await expect(trigger()).toHaveAccessibleName("Notifications, 1 unread, 1 item needs your attention");
+			await snapshot("unknown-result-policy");
 			for(const [name,override] of [["manual",{autoInjectReview:false}],["blocked",{activity:{state:"blocked"}}],["stopped",{displayStatus:"Interrupted"}]]){
 				notificationWorkerOverride=override;
 				notifications=[notice("review-findings","review_changes_requested")];await page.reload();

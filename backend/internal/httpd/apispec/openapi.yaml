@@ -24198,6 +24198,13 @@ components:
           type:
           - "null"
           - string
+        reviewAutoInject:
+          description: Persisted feedback eligibility of this exact review result.
+            Omitted when its source cannot be verified; independent of the session's
+            current feedback setting.
+          type:
+          - "null"
+          - boolean
         sessionId:
           type: string
         status:
