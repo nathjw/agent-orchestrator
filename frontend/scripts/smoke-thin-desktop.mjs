@@ -15,6 +15,8 @@ const markdownFocus = process.env.AO_THIN_SMOKE_MARKDOWN_ONLY === "1";
 const markdownBaseline = process.env.AO_THIN_SMOKE_MARKDOWN_BASELINE === "1";
 const chatImagesFocus = process.env.AO_THIN_SMOKE_CHAT_IMAGES_ONLY === "1";
 const chatImagesBaseline = process.env.AO_THIN_SMOKE_CHAT_IMAGES_BASELINE === "1";
+const chatLinksFocus = process.env.AO_THIN_SMOKE_CHAT_LINKS_ONLY === "1";
+const chatLinksBaseline = process.env.AO_THIN_SMOKE_CHAT_LINKS_BASELINE === "1";
 const orchestratorContextFocus = process.env.AO_THIN_SMOKE_ORCHESTRATOR_CONTEXT_ONLY === "1";
 const orchestratorContextBaseline = process.env.AO_THIN_SMOKE_ORCHESTRATOR_CONTEXT_BASELINE === "1";
 let orchestratorReset = false;
@@ -586,7 +588,7 @@ const server = createServer(async (req, res) => {
 				{ id: "smoke-old-reply", turnId: "smoke-old-turn", role: "assistant", text: "Earlier response passage. ".repeat(150), sequence: 2 },
 				{ id: "smoke-prompt", turnId: "smoke-thought-turn", role: "user", origin: "human", text: "Remote smoke request", sequence: 3 },
 				{ id: "smoke-progress", turnId: "smoke-thought-turn", role: "assistant", text: "Checking the remote implementation", sequence: 14 },
-				{ id: "smoke-message", turnId: "smoke-thought-turn", role: "assistant", text: "Remote smoke reply\n\n[Read TLDR report](ao://sessions/smoke-project/smoke-session/artifacts/tldr-synthesis.md)" + (showRichOutputFixture ? "\n\n```math\nx^2 + 1/2\n```\n\n```mermaid\nflowchart LR\n A[Updated renderers] --> B[Ready]\n```" : ""), sequence: 26 },
+				{ id: "smoke-message", turnId: "smoke-thought-turn", role: "assistant", text: "Remote smoke reply\n\n[Read TLDR report](ao://sessions/smoke-project/smoke-session/artifacts/tldr-synthesis.md)" + (chatLinksFocus ? "\n\n[Open documentation](https://example.test/documentation)" : "") + (showRichOutputFixture ? "\n\n```math\nx^2 + 1/2\n```\n\n```mermaid\nflowchart LR\n A[Updated renderers] --> B[Ready]\n```" : ""), sequence: 26 },
 			],
 			activities: [
 				...(monitorPhase ? [
@@ -779,7 +781,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: markdownFocus || chatImagesFocus || startupFailureFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: markdownFocus || chatImagesFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -919,6 +921,40 @@ try {
 		}
 		assert.deepEqual(errors, []);
 		console.log(JSON.stringify({ scope: "work item startup failure notifications", baseline: startupFailureBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
+		return;
+	}
+	if (chatLinksFocus) {
+		// Observe the final OS handoff without launching a real browser or visiting an external site.
+		await app.evaluate(({ shell, BrowserWindow }) => {
+			globalThis.__chatLinkExternalUrls = [];
+			shell.openExternal = async (url) => { globalThis.__chatLinkExternalUrls.push(url); };
+			BrowserWindow.getAllWindows()[0].setSize(1600, 1000);
+		});
+		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-session"; });
+		const link = page.getByRole("link", { name: "Open documentation", exact: true });
+		await expect(link).toBeVisible();
+		const previewRequests = () => requests.filter(([method, path]) => method === "POST" && path === "/api/v1/sessions/smoke-session/preview").length;
+		const externalUrls = () => app.evaluate(() => globalThis.__chatLinkExternalUrls);
+		await page.screenshot({ path: join(evidence, "chat-links-initial.png") });
+		await link.click();
+		if (chatLinksBaseline) {
+			await expect.poll(previewRequests).toBe(1);
+			assert.deepEqual(await externalUrls(), []);
+		} else {
+			await expect.poll(externalUrls).toEqual(["https://example.test/documentation"]);
+			assert.equal(previewRequests(), 0);
+			await link.focus();
+			await page.keyboard.press("Enter");
+			await link.click({ button: "middle" });
+			await expect.poll(externalUrls).toEqual(Array(3).fill("https://example.test/documentation"));
+			assert.equal(previewRequests(), 0);
+		}
+		await page.screenshot({ path: join(evidence, `chat-links-${chatLinksBaseline ? "before" : "after"}.png`) });
+		await link.click({ button: "right" });
+		await page.getByRole("menuitem", { name: "Open in Orchestrator Browser", exact: true }).click();
+		await expect.poll(previewRequests).toBe(chatLinksBaseline ? 2 : 1);
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({ scope: "Chat external browser default", baseline: chatLinksBaseline, ok: true, osSandbox: sandbox.enabled, externalUrls: await externalUrls(), previewRequests: previewRequests(), evidence, errors }));
 		return;
 	}
 	if (coordinationFocus) {

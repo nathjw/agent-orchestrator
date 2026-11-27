@@ -4,6 +4,25 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## External browser default for Chat links (2026-11-27)
+
+- `f9a847ece9` sends thin Chat HTTP(S) links to the desktop's existing external
+  browser operation by default, including keyboard, modifier and middle clicks
+  and hover-preview title/domain links. The context menu still offers an
+  explicit **Open in Orchestrator Browser** action.
+- Preserve the thin-only `externalByDefault` selection in
+  `chat/ChatMarkdown.tsx` and the separate default/menu callbacks in `AppLink`.
+  Files, HTML previews, session/artifact navigation and unavailable remote
+  host-local addresses retain their existing handlers. Upstream builds retain
+  their current Browser default. No API, IPC or network authority is added.
+- All 354 thin tests, 171 focused shared/chat tests and both frontend
+  typechecks pass. Linux thin packaging and capability audit pass. Matching
+  sandboxed Electron base/fix flows verify the external handoff and explicit
+  Browser action with zero JavaScript errors; captures are registered with the
+  implementation session. The task report records broader CI-selection results
+  and exact gaps. Hosted workflows are manually disabled; native Windows/macOS
+  and a live remote-provider turn are not claimed verified.
+
 ## Agent CLI launch under inotify pressure (2026-11-27)
 
 - `683fc95710` replaces each filesystem CLI call's response watcher with a
@@ -2809,3 +2828,7 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   retained and are not counted as private-profile passes. Native Windows/macOS
   and the complete Docker bundle were not run locally. All repository workflows
   are manually disabled, so remote checks cannot run. No live host was deployed.
+
+- Merge resolution: retained private main `eb658da5cc` (Chat external links),
+  combined both optional recording flags in the shared Electron fixture, and
+  preserved the independent Chat-link and startup-notification smoke flows.
