@@ -119,7 +119,7 @@ func TestWorkQueueHTTPCancelKeepsProjectScope(t *testing.T) {
 
 func (f *queueHTTPFake) Create(_ context.Context, project domain.ProjectID, in workqueuesvc.ItemInput) (domain.WorkQueueItem, error) {
 	f.project = project
-	return domain.WorkQueueItem{ID: "item", Title: in.Title, Prompt: in.Prompt}, f.err
+	return domain.WorkQueueItem{ID: "item", Title: in.Title, Prompt: in.Prompt, Draft: in.Draft != nil && *in.Draft}, f.err
 }
 func (f *queueHTTPFake) Edit(ctx context.Context, project domain.ProjectID, _ string, in workqueuesvc.ItemInput) (domain.WorkQueueItem, error) {
 	return f.Create(ctx, project, in)
@@ -138,6 +138,23 @@ func TestWorkQueueHTTPAcceptsAndReturnsTitle(t *testing.T) {
 		r.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(`{"title":"Cancel safely","prompt":"Keep task history","laneId":"lane","revision":1}`)))
 		if (w.Code != 200 && w.Code != 201) || f.project != "p" || !strings.Contains(w.Body.String(), `"title":"Cancel safely"`) || !strings.Contains(w.Body.String(), `"prompt":"Keep task history"`) {
 			t.Fatal("title or prompt lost at HTTP boundary", w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestWorkQueueHTTPAcceptsAndReturnsDraft(t *testing.T) {
+	f := &queueHTTPFake{}
+	r := chi.NewRouter()
+	(&WorkQueueController{Svc: f}).Register(r)
+	for _, method := range []string{http.MethodPost, http.MethodPut} {
+		path := "/projects/p/work-queue/items"
+		if method == http.MethodPut {
+			path += "/item"
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(`{"prompt":"Plan first","laneId":"lane","draft":true,"revision":1}`)))
+		if (w.Code != 200 && w.Code != 201) || !strings.Contains(w.Body.String(), `"draft":true`) {
+			t.Fatal("draft lost at HTTP boundary", w.Code, w.Body.String())
 		}
 	}
 }

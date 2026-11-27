@@ -2264,3 +2264,27 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   The initial full desktop smoke stalled and was stopped before the focused
   rerun. Docker socket access is denied locally; the container bundle and
   Windows/macOS desktop builds require private CI.
+
+## Work queue Draft support (2026-11-27)
+
+- `7803dfce06` adds a persisted Draft choice for pending queue items, editor/card-menu controls,
+  separate counts, and host capability gating. Drafts retain normal pending
+  editing, moving and deletion while the scheduler skips them, including at a
+  lane's head. Release returns them to their saved order.
+- Preserve the additive Draft migration and constraint, revision-fenced pending
+  edits, both claim-query exclusions, omitted-field edit preservation, capability
+  flag and regenerated SQL/API bindings when merging upstream queue changes.
+  A matching host daemon is required. Deployment remains separate; no desktop
+  execution, IPC, listener or authentication authority is added.
+- Node 24.22.3 verification: all 234 thin tests, both frontend/E2E typechecks,
+  Linux thin package/capability audit, private daemon build, Go vet, pinned
+  new-code lint and all 9 bundle-script tests pass. Matching sandboxed Electron
+  captures and the full Draft lifecycle pass without JavaScript exceptions or
+  starting agents. The task’s registered report records native evidence,
+  broad-suite resource interruptions, baseline frontend failures and CI results.
+- Broader checks run serially with low concurrency after shared-host memory/temp
+  pressure. Docker access is denied locally; the complete daemon bundle and
+  non-Linux packages require remote CI. No live daemon deployment is included.
+- Merge from private main `627f68cfb5` retains explicit Board navigation,
+  its native smoke selectors and both ledger entries. Queue UI, daemon, SQL and
+  API implementation remain unchanged; native evidence is refreshed on that base.

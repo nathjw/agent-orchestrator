@@ -85,6 +85,7 @@ type ItemInput struct {
 	ClientRequestID string                    `json:"clientRequestId,omitempty" maxLength:"64"`
 	LaneID          string                    `json:"laneId"`
 	Title           string                    `json:"title,omitempty" maxLength:"120"`
+	Draft           *bool                     `json:"draft,omitempty"`
 	Prompt          string                    `json:"prompt" maxLength:"102400"`
 	Settings        *domain.WorkQueueSettings `json:"settings,omitempty"`
 	Revision        int64                     `json:"revision,omitempty"`
@@ -117,7 +118,7 @@ func (s *Service) defaults(ctx context.Context, p domain.ProjectRecord) (domain.
 
 // View reads a bounded project queue screen and current launch defaults.
 func (s *Service) View(ctx context.Context, id domain.ProjectID) (domain.WorkQueueView, error) {
-	out := domain.WorkQueueView{AutoMergeSupported: true}
+	out := domain.WorkQueueView{AutoMergeSupported: true, DraftSupported: true}
 	p, err := s.project(ctx, id, false)
 	if err != nil {
 		return out, err
@@ -147,7 +148,7 @@ func (s *Service) View(ctx context.Context, id domain.ProjectID) (domain.WorkQue
 }
 func summary(r domain.WorkQueueItem) domain.WorkQueueItemSummary {
 	return domain.WorkQueueItemSummary{
-		ID: r.ID, ProjectID: r.ProjectID, LaneID: r.LaneID, Position: r.Position, Title: r.Title, PromptPreview: domain.BoundCoordinationText(r.Prompt, 512), Lead: r.Settings.Lead,
+		ID: r.ID, ProjectID: r.ProjectID, LaneID: r.LaneID, Position: r.Position, Title: r.Title, Draft: r.Draft, PromptPreview: domain.BoundCoordinationText(r.Prompt, 512), Lead: r.Settings.Lead,
 		TaskAgentCount: len(r.Settings.TaskAgents), AutoReview: r.Settings.AutoReview, AutoMerge: r.Settings.AutoMerge, Mode: r.Settings.Mode, State: r.State, Phase: r.Phase, Outcome: r.Outcome, Error: r.Error,
 		LeadSessionID: r.LeadSessionID, CancelRequested: r.CancelRequested, Revision: r.Revision, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, StartedAt: r.StartedAt, CompletedAt: r.CompletedAt}
 }
@@ -186,10 +187,15 @@ func (s *Service) Create(ctx context.Context, project domain.ProjectID, in ItemI
 	if !domain.ValidCoordinationRequestID(in.ClientRequestID) || len(in.ClientRequestID) > 64 {
 		return out, invalid(fmt.Errorf("a safe client request ID of at most 64 characters is required"))
 	}
+	// Explicit false is the same create intent as older clients omitting Draft.
+	fingerprintInput := in
+	if in.Draft != nil && !*in.Draft {
+		fingerprintInput.Draft = nil
+	}
 	data, _ := json.Marshal(struct {
 		Project domain.ProjectID
 		Input   ItemInput
-	}{project, in})
+	}{project, fingerprintInput})
 	hash := sha256.Sum256(data)
 	fingerprint := hex.EncodeToString(hash[:])
 	id := "wq-" + in.ClientRequestID
@@ -221,7 +227,7 @@ func (s *Service) Create(ctx context.Context, project domain.ProjectID, in ItemI
 	if err := settings.Validate(); err != nil {
 		return out, invalid(err)
 	}
-	out, err = s.d.Store.CreateWorkQueueItem(ctx, domain.WorkQueueItem{ID: id, ProjectID: project, LaneID: in.LaneID, Title: strings.TrimSpace(in.Title), Prompt: in.Prompt, Settings: *settings, CreationHash: fingerprint, CreatedAt: s.d.Now().UTC()})
+	out, err = s.d.Store.CreateWorkQueueItem(ctx, domain.WorkQueueItem{ID: id, ProjectID: project, LaneID: in.LaneID, Title: strings.TrimSpace(in.Title), Draft: in.Draft != nil && *in.Draft, Prompt: in.Prompt, Settings: *settings, CreationHash: fingerprint, CreatedAt: s.d.Now().UTC()})
 	s.Wake()
 	return out, changed(err)
 }
@@ -245,6 +251,9 @@ func (s *Service) Edit(ctx context.Context, project domain.ProjectID, id string,
 		return r, err
 	}
 	r.Title = strings.TrimSpace(in.Title)
+	if in.Draft != nil {
+		r.Draft = *in.Draft
+	}
 	r.Prompt = in.Prompt
 	r.LaneID = in.LaneID
 	r.Revision = in.Revision
