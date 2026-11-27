@@ -1204,7 +1204,7 @@ try {
   await page.getByRole("button",{name:"Inspect context",exact:true}).click();await expect(inspector).toBeVisible();
   await page.getByRole("complementary").getByRole("button",{name:"Smoke agent",exact:true}).click();await expect(inspector).toHaveCount(0);assert.equal(page.url(),originalURL);
   await page.getByRole("button",{name:"Inspect context",exact:true}).click();
-  await page.getByRole("button",{name:"Smoke project",exact:true}).click();await expect(inspector).toHaveCount(0);await expect(page).toHaveURL(/project\/smoke-project$/);
+  await page.getByRole("button",{name:"Board in Smoke project on ASB smoke",exact:true}).click();await expect(inspector).toHaveCount(0);await expect(page).toHaveURL(/project\/smoke-project$/);
   assert.equal(requests.some(([method,path])=>method==="POST"&&path.endsWith("/conversation/messages")),false);
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({scope:"context and session timeline",ok:true,osSandbox:sandbox.enabled,nativeChildrenExpanded:true,rawAndParsed:true,thinking:true,systemAndDefinitions:true,navigation:true,menuIcons:true,noPromptSubmitted:true,evidence,errors}));return;
