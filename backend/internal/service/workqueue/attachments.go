@@ -31,6 +31,7 @@ func (s *Service) saveAttachments(ctx context.Context, id string, saved []domain
 	}
 	out := make([]domain.WorkQueueAttachment, 0, len(*input))
 	var total int64
+	seen := make(map[string]bool, len(*input))
 	for _, a := range *input {
 		var descriptor domain.WorkQueueAttachment
 		if a.Path != "" {
@@ -62,6 +63,10 @@ func (s *Service) saveAttachments(ctx context.Context, id string, saved []domain
 			}
 		}
 
+		if seen[descriptor.Path] {
+			return nil, invalid(fmt.Errorf("the same file is attached more than once; remove a duplicate before saving"))
+		}
+		seen[descriptor.Path] = true
 		total += descriptor.Bytes
 		if total > 100<<20 {
 			return nil, invalid(fmt.Errorf("attachments must total under 100 MB"))

@@ -69,6 +69,7 @@ func TestQueueAttachmentValidationDoesNotSavePartialLists(t *testing.T) {
 		{{Name: "invalid.txt", Data: "not decoded"}},
 		{{Path: "../../other"}},
 		make([]AttachmentInput, 9),
+		{{Content: []byte("same"), Ext: ".txt", Name: "same.txt"}, {Content: []byte("same"), Ext: ".txt", Name: "same.txt"}},
 	} {
 		if _, err := s.saveAttachments(t.Context(), "wq-test", nil, &files); err == nil {
 			t.Fatal("accepted invalid files", files)
