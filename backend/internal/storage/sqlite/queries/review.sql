@@ -1,8 +1,9 @@
 -- name: UpsertReview :exec
-INSERT INTO review (id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT (session_id, harness) DO UPDATE SET
+INSERT INTO review (id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, slot, agent_config_json, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (session_id, harness, slot) DO UPDATE SET
     project_id = excluded.project_id,
+    agent_config_json = excluded.agent_config_json,
     pr_url = excluded.pr_url,
     reviewer_handle_id = excluded.reviewer_handle_id,
     agent_session_id = CASE WHEN excluded.agent_session_id != '' THEN excluded.agent_session_id ELSE review.agent_session_id END,
@@ -16,19 +17,19 @@ ON CONFLICT (session_id, harness) DO UPDATE SET
     updated_at = excluded.updated_at;
 
 -- name: GetReviewBySession :one
-SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at
-FROM review WHERE session_id = ? ORDER BY updated_at DESC, created_at DESC, id DESC LIMIT 1;
+SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, slot, agent_config_json, created_at, updated_at
+FROM review WHERE session_id = ? AND slot = '' ORDER BY updated_at DESC, created_at DESC, id DESC LIMIT 1;
 
 -- name: GetReviewBySessionAndHarness :one
-SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at
-FROM review WHERE session_id = ? AND harness = ?;
+SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, slot, agent_config_json, created_at, updated_at
+FROM review WHERE session_id = ? AND harness = ? AND slot = '';
 
 -- name: GetReviewByID :one
-SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at
+SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, slot, agent_config_json, created_at, updated_at
 FROM review WHERE id = ?;
 
 -- name: ListReviewsBySession :many
-SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at
+SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, slot, agent_config_json, created_at, updated_at
 FROM review WHERE session_id = ? ORDER BY updated_at DESC, created_at DESC, id DESC;
 
 -- name: ListLiveReviewerHandles :many
@@ -62,14 +63,14 @@ UPDATE review SET controller_error = ?, updated_at = ? WHERE id = ? AND interfac
 UPDATE review SET controller_generation = '', updated_at = ? WHERE id = ? AND interface_mode = 'chat' AND is_archived = FALSE;
 
 -- name: ListRecoverableChatReviews :many
-SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, created_at, updated_at
+SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, slot, agent_config_json, created_at, updated_at
 FROM review WHERE interface_mode = 'chat' AND is_archived = FALSE AND provider_conversation_id != '' ORDER BY updated_at, id;
 
 -- name: ClearReviewerHandle :exec
 UPDATE review SET reviewer_handle_id = '', updated_at = CURRENT_TIMESTAMP WHERE session_id = ?;
 
 -- name: ClearReviewerHandleByHarness :exec
-UPDATE review SET reviewer_handle_id = '', updated_at = CURRENT_TIMESTAMP WHERE session_id = ? AND harness = ?;
+UPDATE review SET reviewer_handle_id = '', updated_at = CURRENT_TIMESTAMP WHERE session_id = ? AND harness = ? AND slot = '';
 
 -- name: UpdateReviewAgentSessionID :execrows
 UPDATE review SET agent_session_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?;
@@ -84,8 +85,8 @@ WHERE id = ?
     OR (? = '' AND reviewer_launch_id = ''));
 
 -- name: InsertReviewRun :exec
-INSERT INTO review_run (id, review_id, session_id, batch_id, harness, trigger_source, pr_url, target_sha, status, verdict, body, github_review_id, created_at, auto_inject_review)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO review_run (id, review_id, session_id, batch_id, harness, trigger_source, pr_url, target_sha, status, verdict, body, github_review_id, created_at, auto_inject_review, parent_run_id, panel_snapshot, panel_dispatched)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: UpdateReviewRunResult :execrows
 UPDATE review_run SET status = ?, verdict = ?, body = ?, github_review_id = ?, auto_inject_review = ? WHERE id = ? AND status = 'running';
@@ -100,27 +101,27 @@ UPDATE review_run SET status = 'cancelled', body = ? WHERE session_id = ? AND st
 UPDATE review_run SET status = 'cancelled', body = ? WHERE session_id = ? AND harness = ? AND status = 'running' AND verdict = '';
 
 -- name: GetReviewRun :one
-SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source
+SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched
 FROM review_run WHERE id = ?;
 
 -- name: GetReviewRunBySessionPRAndSHA :one
-SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source
-FROM review_run WHERE session_id = ? AND pr_url = ? AND target_sha = ? ORDER BY created_at DESC LIMIT 1;
+SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched
+FROM review_run WHERE parent_run_id = '' AND session_id = ? AND pr_url = ? AND target_sha = ? ORDER BY created_at DESC LIMIT 1;
 
 -- name: GetReviewRunBySessionPRSHAAndHarness :one
-SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source
-FROM review_run WHERE session_id = ? AND pr_url = ? AND target_sha = ? AND harness = ? ORDER BY created_at DESC LIMIT 1;
+SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched
+FROM review_run WHERE parent_run_id = '' AND session_id = ? AND pr_url = ? AND target_sha = ? AND harness = ? ORDER BY created_at DESC LIMIT 1;
 
 -- name: ListReviewRunsBySession :many
-SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source
+SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched
 FROM review_run WHERE session_id = ? ORDER BY created_at DESC;
 
 -- name: ListRunningReviewRunsBySession :many
-SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source
+SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched
 FROM review_run WHERE session_id = ? AND status = 'running' AND verdict = '' ORDER BY created_at DESC;
 
 -- name: ListReviewRunsByBatch :many
-SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source
+SELECT id, review_id, session_id, harness, pr_url, target_sha, status, verdict, body, created_at, github_review_id, delivered_at, batch_id, auto_inject_review, trigger_source, parent_run_id, panel_snapshot, panel_dispatched
 FROM review_run WHERE session_id = ? AND batch_id = ? ORDER BY created_at ASC, id ASC;
 
 -- name: ListCurrentHeadReviewRunsBySession :many
@@ -136,7 +137,7 @@ SELECT review_run.id, review_run.harness, review_run.pr_url, review_run.status, 
        (
            SELECT COUNT(*)
            FROM review_run failed
-           WHERE failed.session_id = review_run.session_id
+           WHERE failed.parent_run_id = '' AND failed.session_id = review_run.session_id
              AND failed.pr_url = review_run.pr_url
              AND failed.target_sha = review_run.target_sha
              AND failed.status = 'failed'
@@ -145,7 +146,7 @@ SELECT review_run.id, review_run.harness, review_run.pr_url, review_run.status, 
        CAST(EXISTS (
            SELECT 1
            FROM review_run settled
-           WHERE settled.session_id = review_run.session_id
+           WHERE settled.parent_run_id = '' AND settled.session_id = review_run.session_id
              AND settled.pr_url = review_run.pr_url
              AND settled.target_sha = review_run.target_sha
              AND settled.harness = review_run.harness
@@ -153,13 +154,13 @@ SELECT review_run.id, review_run.harness, review_run.pr_url, review_run.status, 
        ) AS INTEGER) AS auto_retry_blocked
 FROM review_run
 JOIN pr ON pr.url = review_run.pr_url
-WHERE review_run.session_id = ?
+WHERE review_run.parent_run_id = '' AND review_run.session_id = ?
   AND pr.head_sha != ''
   AND review_run.target_sha = pr.head_sha
   AND NOT EXISTS (
       SELECT 1
       FROM review_run newer
-      WHERE newer.session_id = review_run.session_id
+      WHERE newer.parent_run_id = '' AND newer.session_id = review_run.session_id
         AND newer.pr_url = review_run.pr_url
         AND newer.target_sha = review_run.target_sha
         AND newer.harness = review_run.harness
@@ -181,7 +182,7 @@ SELECT review_run.session_id, review_run.id, review_run.harness, review_run.pr_u
        (
            SELECT COUNT(*)
            FROM review_run failed
-           WHERE failed.session_id = review_run.session_id
+           WHERE failed.parent_run_id = '' AND failed.session_id = review_run.session_id
              AND failed.pr_url = review_run.pr_url
              AND failed.target_sha = review_run.target_sha
              AND failed.status = 'failed'
@@ -190,7 +191,7 @@ SELECT review_run.session_id, review_run.id, review_run.harness, review_run.pr_u
        CAST(EXISTS (
            SELECT 1
            FROM review_run settled
-           WHERE settled.session_id = review_run.session_id
+           WHERE settled.parent_run_id = '' AND settled.session_id = review_run.session_id
              AND settled.pr_url = review_run.pr_url
              AND settled.target_sha = review_run.target_sha
              AND settled.harness = review_run.harness
@@ -199,12 +200,12 @@ SELECT review_run.session_id, review_run.id, review_run.harness, review_run.pr_u
 FROM review_run
 JOIN pr ON pr.url = review_run.pr_url
 JOIN wanted_session ON wanted_session.session_id = review_run.session_id
-WHERE pr.head_sha != ''
+WHERE review_run.parent_run_id = '' AND pr.head_sha != ''
   AND review_run.target_sha = pr.head_sha
   AND NOT EXISTS (
       SELECT 1
       FROM review_run newer
-      WHERE newer.session_id = review_run.session_id
+      WHERE newer.parent_run_id = '' AND newer.session_id = review_run.session_id
         AND newer.pr_url = review_run.pr_url
         AND newer.target_sha = review_run.target_sha
         AND newer.harness = review_run.harness
@@ -233,3 +234,15 @@ WHERE status = 'running' AND verdict = '' AND batch_id != ''
 -- name: ArchiveReviewsBySession :exec
 UPDATE review SET is_archived = TRUE, reviewer_handle_id = '', reviewer_launch_id = '',
     controller_generation = '', reviewer_activity_state = 'exited', updated_at = ? WHERE session_id = ?;
+
+-- name: SetReviewPanelSnapshot :execrows
+UPDATE review_run SET panel_snapshot = ? WHERE id = ? AND status = 'running' AND parent_run_id = '';
+
+-- name: ClaimReviewPanel :execrows
+UPDATE review_run SET panel_dispatched = TRUE WHERE batch_id = (SELECT root.batch_id FROM review_run AS root WHERE root.id = ?) AND parent_run_id = '' AND status = 'running' AND panel_dispatched = FALSE AND panel_snapshot != '';
+
+-- name: ListActiveReviewPanels :many
+SELECT * FROM review_run WHERE status = 'running' AND parent_run_id = '' AND panel_snapshot != '' ORDER BY created_at, id;
+
+-- name: GetReviewQueueItem :one
+SELECT * FROM work_queue_items WHERE lead_session_id = ?;

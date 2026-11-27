@@ -17,6 +17,9 @@ import (
 func (s *Store) UpsertReview(ctx context.Context, r domain.Review) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	if r.InterfaceMode == "" && r.Slot != "" {
+		r.InterfaceMode = domain.ReviewerInterfaceTUI
+	}
 	if r.InterfaceMode == "" {
 		existing, err := s.qw.GetReviewBySessionAndHarness(ctx, gen.GetReviewBySessionAndHarnessParams{SessionID: r.SessionID, Harness: r.Harness})
 		switch {
@@ -28,7 +31,13 @@ func (s *Store) UpsertReview(ctx context.Context, r domain.Review) error {
 			return fmt.Errorf("get review interface mode: %w", err)
 		}
 	}
-	return s.qw.UpsertReview(ctx, gen.UpsertReviewParams{
+	return s.qw.UpsertReview(ctx, reviewParams(r))
+}
+
+func reviewParams(r domain.Review) gen.UpsertReviewParams {
+	config, _ := json.Marshal(r.AgentConfig)
+	return gen.UpsertReviewParams{
+		Slot: r.Slot, AgentConfigJson: string(config),
 		ID:                     r.ID,
 		SessionID:              r.SessionID,
 		ProjectID:              r.ProjectID,
@@ -45,7 +54,7 @@ func (s *Store) UpsertReview(ctx context.Context, r domain.Review) error {
 		IsArchived:             r.IsArchived,
 		CreatedAt:              r.CreatedAt,
 		UpdatedAt:              r.UpdatedAt,
-	})
+	}
 }
 
 // SetReviewInterfaceMode persists the surface before its controller starts.
@@ -238,7 +247,16 @@ func (s *Store) InsertReviewRun(ctx context.Context, r domain.ReviewRun) error {
 	if r.TriggerSource == "" {
 		r.TriggerSource = domain.ReviewTriggerManual
 	}
-	err := s.qw.InsertReviewRun(ctx, gen.InsertReviewRunParams{
+	err := s.qw.InsertReviewRun(ctx, reviewRunParams(r))
+	if isSQLiteUnique(err) {
+		return fmt.Errorf("insert review run: %w", domain.ErrDuplicateReviewRun)
+	}
+	return err
+}
+
+func reviewRunParams(r domain.ReviewRun) gen.InsertReviewRunParams {
+	return gen.InsertReviewRunParams{
+		ParentRunID: r.ParentRunID, PanelSnapshot: r.PanelSnapshot, PanelDispatched: r.PanelDispatched,
 		ID:               r.ID,
 		ReviewID:         r.ReviewID,
 		SessionID:        r.SessionID,
@@ -253,11 +271,7 @@ func (s *Store) InsertReviewRun(ctx context.Context, r domain.ReviewRun) error {
 		GithubReviewID:   r.GithubReviewID,
 		CreatedAt:        r.CreatedAt,
 		AutoInjectReview: r.AutoInjectReview,
-	})
-	if isSQLiteUnique(err) {
-		return fmt.Errorf("insert review run for session %s pr %s sha %s: %w", r.SessionID, r.PRURL, r.TargetSHA, domain.ErrDuplicateReviewRun)
 	}
-	return err
 }
 
 // UpdateReviewRunResult sets the status/verdict/body and the GitHub review id of
@@ -397,6 +411,7 @@ func (s *Store) ListReviewRunsByBatch(ctx context.Context, id domain.SessionID, 
 
 func reviewFromGetReviewBySessionRow(r gen.GetReviewBySessionRow) domain.Review {
 	return domain.Review{
+		Slot: r.Slot, AgentConfig: decodeReviewConfig(r.AgentConfigJson),
 		ID:                     r.ID,
 		SessionID:              r.SessionID,
 		ProjectID:              r.ProjectID,
@@ -418,6 +433,7 @@ func reviewFromGetReviewBySessionRow(r gen.GetReviewBySessionRow) domain.Review 
 
 func reviewFromGetReviewBySessionAndHarnessRow(r gen.GetReviewBySessionAndHarnessRow) domain.Review {
 	return domain.Review{
+		Slot: r.Slot, AgentConfig: decodeReviewConfig(r.AgentConfigJson),
 		ID:                     r.ID,
 		SessionID:              r.SessionID,
 		ProjectID:              r.ProjectID,
@@ -439,6 +455,7 @@ func reviewFromGetReviewBySessionAndHarnessRow(r gen.GetReviewBySessionAndHarnes
 
 func reviewFromListReviewsBySessionRow(r gen.ListReviewsBySessionRow) domain.Review {
 	return domain.Review{
+		Slot: r.Slot, AgentConfig: decodeReviewConfig(r.AgentConfigJson),
 		ID:                     r.ID,
 		SessionID:              r.SessionID,
 		ProjectID:              r.ProjectID,
@@ -460,6 +477,7 @@ func reviewFromListReviewsBySessionRow(r gen.ListReviewsBySessionRow) domain.Rev
 
 func reviewFromReview(r gen.GetReviewByIDRow) domain.Review {
 	return domain.Review{
+		Slot: r.Slot, AgentConfig: decodeReviewConfig(r.AgentConfigJson),
 		ID:                     r.ID,
 		SessionID:              r.SessionID,
 		ProjectID:              r.ProjectID,
@@ -480,7 +498,7 @@ func reviewFromReview(r gen.GetReviewByIDRow) domain.Review {
 }
 
 func reviewFromListRecoverableChatReviewsRow(r gen.ListRecoverableChatReviewsRow) domain.Review {
-	return domain.Review{ID: r.ID, SessionID: r.SessionID, ProjectID: r.ProjectID, Harness: r.Harness, PRURL: r.PRURL, ReviewerHandleID: r.ReviewerHandleID, AgentSessionID: r.AgentSessionID, ReviewerActivityState: domain.ActivityState(r.ReviewerActivityState), ReviewerLaunchID: r.ReviewerLaunchID, InterfaceMode: domain.ReviewerInterfaceMode(r.InterfaceMode), ProviderConversationID: r.ProviderConversationID, ControllerGeneration: r.ControllerGeneration, ControllerError: r.ControllerError, IsArchived: r.IsArchived, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+	return domain.Review{Slot: r.Slot, AgentConfig: decodeReviewConfig(r.AgentConfigJson), ID: r.ID, SessionID: r.SessionID, ProjectID: r.ProjectID, Harness: r.Harness, PRURL: r.PRURL, ReviewerHandleID: r.ReviewerHandleID, AgentSessionID: r.AgentSessionID, ReviewerActivityState: domain.ActivityState(r.ReviewerActivityState), ReviewerLaunchID: r.ReviewerLaunchID, InterfaceMode: domain.ReviewerInterfaceMode(r.InterfaceMode), ProviderConversationID: r.ProviderConversationID, ControllerGeneration: r.ControllerGeneration, ControllerError: r.ControllerError, IsArchived: r.IsArchived, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 }
 
 func reviewRunFromRow(r gen.ReviewRun) domain.ReviewRun {
@@ -490,9 +508,10 @@ func reviewRunFromRow(r gen.ReviewRun) domain.ReviewRun {
 		deliveredAt = &t
 	}
 	return domain.ReviewRun{
-		ID:               r.ID,
-		ReviewID:         r.ReviewID,
-		SessionID:        r.SessionID,
+		ID:          r.ID,
+		ReviewID:    r.ReviewID,
+		SessionID:   r.SessionID,
+		ParentRunID: r.ParentRunID, PanelSnapshot: r.PanelSnapshot, PanelDispatched: r.PanelDispatched,
 		BatchID:          r.BatchID,
 		Harness:          r.Harness,
 		TriggerSource:    r.TriggerSource,
@@ -576,4 +595,69 @@ func (s *Store) ArchiveReviewsBySession(ctx context.Context, workerID domain.Ses
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.qw.ArchiveReviewsBySession(ctx, gen.ArchiveReviewsBySessionParams{SessionID: workerID, UpdatedAt: now})
+}
+
+func decodeReviewConfig(raw string) domain.AgentConfig {
+	var config domain.AgentConfig
+	_ = json.Unmarshal([]byte(raw), &config)
+	return config
+}
+
+// CreateReviewPanel atomically saves the complete roster before any member starts.
+func (s *Store) CreateReviewPanel(ctx context.Context, mainIDs []string, snapshot string, reviews []domain.Review, runs []domain.ReviewRun) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "create review panel", func(q *gen.Queries) error {
+		for _, id := range mainIDs {
+			n, err := q.SetReviewPanelSnapshot(ctx, gen.SetReviewPanelSnapshotParams{PanelSnapshot: snapshot, ID: id})
+			if err != nil {
+				return err
+			}
+			if n != 1 {
+				return fmt.Errorf("main review is no longer running")
+			}
+		}
+		for _, row := range reviews {
+			if err := q.UpsertReview(ctx, reviewParams(row)); err != nil {
+				return err
+			}
+		}
+		for _, run := range runs {
+			if err := q.InsertReviewRun(ctx, reviewRunParams(run)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// ClaimReviewPanel records the main reviewer dispatch intent once.
+func (s *Store) ClaimReviewPanel(ctx context.Context, id string) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.ClaimReviewPanel(ctx, id)
+	return n > 0, err
+}
+
+// ListActiveReviewPanels returns panels awaiting a final main reviewer outcome.
+func (s *Store) ListActiveReviewPanels(ctx context.Context) ([]domain.ReviewRun, error) {
+	rows, err := s.qr.ListActiveReviewPanels(ctx)
+	out := make([]domain.ReviewRun, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, reviewRunFromRow(row))
+	}
+	return out, err
+}
+
+// ReviewQueueSettings reads the immutable roster saved on the owning work item.
+func (s *Store) ReviewQueueSettings(ctx context.Context, id domain.SessionID) (domain.WorkQueueSettings, bool, error) {
+	row, err := s.qr.GetReviewQueueItem(ctx, string(id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.WorkQueueSettings{}, false, nil
+	}
+	if err != nil {
+		return domain.WorkQueueSettings{}, false, err
+	}
+	item, err := itemFromGen(row)
+	return item.Settings, err == nil, err
 }

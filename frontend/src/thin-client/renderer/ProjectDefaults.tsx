@@ -81,6 +81,7 @@ export function ProjectDefaults({
 						sessionPrefix: false,
 						intake: false,
 						reviewer: true,
+ additionalReviewers: true,
 						requiredAgents: true,
 						workersRequestReview: true,
 					}}

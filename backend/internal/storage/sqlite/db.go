@@ -1309,7 +1309,7 @@ func reviewHasSessionHarnessUnique(db *sql.DB) (bool, error) {
 		return false, err
 	}
 	for _, name := range uniqueIndexes {
-		if indexColumnsMatch(db, name, []string{"session_id", "harness"}) {
+		if indexColumnsMatch(db, name, []string{"session_id", "harness"}) || indexColumnsMatch(db, name, []string{"session_id", "harness", "slot"}) {
 			return true, nil
 		}
 	}

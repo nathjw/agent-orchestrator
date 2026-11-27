@@ -8471,6 +8471,7 @@ export interface components {
             preparationId: string;
         };
         ProjectConfig: {
+            additionalReviewers?: components["schemas"]["DomainReviewerConfig"][];
             agentConfig?: components["schemas"]["AgentConfig"];
             agentRules?: string;
             agentRulesFile?: string;
@@ -8795,6 +8796,8 @@ export interface components {
             githubReviewId: string;
             harness: string;
             id: string;
+            panelDispatched?: boolean;
+            parentRunId?: string;
             prUrl: string;
             reviewId: string;
             sessionId: string;
@@ -10414,6 +10417,7 @@ export interface components {
             running: boolean;
         };
         WorkQueueSettings: {
+            additionalReviewers?: components["schemas"]["DomainReviewerConfig"][];
             autoMerge?: boolean;
             autoReview: boolean;
             lead: components["schemas"]["RoleOverride"];

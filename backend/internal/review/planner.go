@@ -38,6 +38,13 @@ type PRReviewState struct {
 // review runs. It is pure so the trigger path and API list path share exactly
 // the same eligibility/status rules.
 func Plan(prs []domain.PullRequest, runs []domain.ReviewRun) []PRReviewState {
+	mainRuns := make([]domain.ReviewRun, 0, len(runs))
+	for _, run := range runs {
+		if run.ParentRunID == "" {
+			mainRuns = append(mainRuns, run)
+		}
+	}
+	runs = mainRuns
 	latest := latestRunsByPRAndSHA(runs)
 	reviews := make([]PRReviewState, 0, len(prs))
 	for _, pr := range prs {

@@ -67,17 +67,20 @@ type Launcher interface {
 
 // LaunchSpec is the engine's request to (re)launch a reviewer for one pass.
 type LaunchSpec struct {
-	RunID           string
-	BatchID         string
-	ReviewSessionID string
-	LaunchID        string
-	WorkerID        domain.SessionID
-	ProjectID       domain.ProjectID
-	ProjectEnv      map[string]string
-	Harness         domain.ReviewerHarness
-	AgentConfig     domain.AgentConfig
-	WorkspacePath   string
-	AgentSessionID  string
+	RunID             string
+	ReviewerSlot      string
+	ReportOnly        bool
+	SupportingReports []domain.ReviewRun
+	BatchID           string
+	ReviewSessionID   string
+	LaunchID          string
+	WorkerID          domain.SessionID
+	ProjectID         domain.ProjectID
+	ProjectEnv        map[string]string
+	Harness           domain.ReviewerHarness
+	AgentConfig       domain.AgentConfig
+	WorkspacePath     string
+	AgentSessionID    string
 	// ProviderConversationID is the typed Chat driver's stable conversation id.
 	// Terminal reviewers continue to use AgentSessionID.
 	ProviderConversationID string
@@ -325,10 +328,17 @@ func reviewerHandleID(workerID domain.SessionID) string {
 	return "review-" + string(workerID)
 }
 
+func reviewerSpecHandleID(spec LaunchSpec) string {
+	if spec.ReviewerSlot != "" {
+		return "review-" + spec.ReviewSessionID
+	}
+	return reviewerHandleID(spec.WorkerID)
+}
+
 func (l *agentLauncher) invocation(spec LaunchSpec) ports.ReviewInvocation {
 	prompt, systemPrompt := reviewTexts(spec)
 	return ports.ReviewInvocation{
-		ReviewerID:      reviewerHandleID(spec.WorkerID),
+		ReviewerID:      reviewerSpecHandleID(spec),
 		RunID:           spec.RunID,
 		WorkerSessionID: spec.WorkerID,
 		AgentSessionID:  spec.AgentSessionID,
@@ -363,6 +373,9 @@ func (l *agentLauncher) prepareInvocation(ctx context.Context, spec LaunchSpec) 
 		return ports.ReviewInvocation{}, fmt.Errorf("reviewer prompt batch and run ids are required")
 	}
 	promptRoot := filepath.Join(l.dataDir, "prompts", string(spec.WorkerID), "reviewer")
+	if spec.ReviewerSlot != "" {
+		promptRoot = filepath.Join(promptRoot, spec.ReviewSessionID)
+	}
 	requestDir := filepath.Join(promptRoot, "requests", spec.BatchID, spec.RunID)
 	if err := os.MkdirAll(requestDir, 0o700); err != nil {
 		return ports.ReviewInvocation{}, fmt.Errorf("create reviewer prompt directory: %w", err)
@@ -397,8 +410,12 @@ func (l *agentLauncher) prepareInvocation(ctx context.Context, spec LaunchSpec) 
 
 func (l *agentLauncher) prepareIdleInvocation(spec LaunchSpec) (ports.ReviewInvocation, error) {
 	promptRoot := filepath.Join(l.dataDir, "prompts", string(spec.WorkerID), "reviewer")
+	if spec.ReviewerSlot != "" {
+		promptRoot = filepath.Join(promptRoot, spec.ReviewSessionID)
+	}
 	systemPath := filepath.Join(promptRoot, "system.md")
-	systemPrompt := reviewSystemPrompt() + "\n\n" +
+	_, systemPrompt := reviewTexts(spec)
+	systemPrompt += "\n\n" +
 		"Orchestrator may restore your terminal before a new review task exists. In that state, wait for Orchestrator to send a review task file path before reviewing or submitting results.\n"
 	if err := os.MkdirAll(promptRoot, 0o700); err != nil {
 		return ports.ReviewInvocation{}, fmt.Errorf("create reviewer prompt directory: %w", err)
@@ -408,7 +425,7 @@ func (l *agentLauncher) prepareIdleInvocation(spec LaunchSpec) (ports.ReviewInvo
 	}
 	prompt := fmt.Sprintf("Reviewer terminal restored for worker session %s.\n\n%s\n\nWait for Orchestrator to send the next review task file path before submitting a new review.", spec.WorkerID, previousReviewHistoryText(spec.PreviousRuns))
 	return ports.ReviewInvocation{
-		ReviewerID:       reviewerHandleID(spec.WorkerID),
+		ReviewerID:       reviewerSpecHandleID(spec),
 		WorkerSessionID:  spec.WorkerID,
 		AgentSessionID:   spec.AgentSessionID,
 		Config:           spec.AgentConfig,
@@ -565,7 +582,7 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 			return LaunchResult{}, fmt.Errorf("reviewer command: %w", err)
 		}
 	}
-	handleID := reviewerHandleID(spec.WorkerID)
+	handleID := reviewerSpecHandleID(spec)
 	// The reviewer handle is stable per worker, so a still-live pane from a
 	// previous pass would otherwise block `tmux new-session` (duplicate name) or,
 	// worse, keep serving under its old harness. Destroy any stale pane on this

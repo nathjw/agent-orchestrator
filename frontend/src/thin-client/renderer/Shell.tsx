@@ -194,6 +194,7 @@ export function ThinShell() {
 			},
 			...(reviewer
 				? {
+						additionalReviewers: preset?.additionalReviewers,
 						reviewers: [
 							{
 								harness: reviewer,

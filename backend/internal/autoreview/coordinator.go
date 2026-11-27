@@ -115,7 +115,7 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 	}
 	harnessRuns := make([]domain.ReviewRun, 0, len(runs))
 	for _, run := range runs {
-		if run.Harness == harness || run.Harness == "" {
+		if run.ParentRunID == "" && (run.Harness == harness || run.Harness == "") {
 			harnessRuns = append(harnessRuns, run)
 		}
 	}
@@ -169,7 +169,7 @@ func triggerResultReason(prs []domain.PullRequest, result reviewcore.TriggerResu
 	}
 	runs := make([]domain.ReviewRun, 0, len(result.Runs))
 	for _, run := range result.Runs {
-		if run.Harness == harness || run.Harness == "" {
+		if run.ParentRunID == "" && (run.Harness == harness || run.Harness == "") {
 			runs = append(runs, run)
 		}
 	}
@@ -184,7 +184,7 @@ func triggerResultReason(prs []domain.PullRequest, result reviewcore.TriggerResu
 func existingHeadReason(runs []domain.ReviewRun, prURL, targetSHA string) string {
 	failedAutoRuns := 0
 	for _, run := range runs {
-		if run.PRURL != prURL || run.TargetSHA != targetSHA {
+		if run.ParentRunID != "" || run.PRURL != prURL || run.TargetSHA != targetSHA {
 			continue
 		}
 		if run.Status == domain.ReviewRunRunning {
@@ -258,6 +258,11 @@ func sessionGate(session domain.SessionRecord, now time.Time, threshold time.Dur
 
 // Sweep evaluates every known session, isolating per-session failures.
 func (c *Coordinator) Sweep(ctx context.Context) error {
+	if panels, ok := c.reviews.(interface{ ReconcileReviewPanels(context.Context) error }); ok {
+		if err := panels.ReconcileReviewPanels(ctx); err != nil {
+			c.logger.Error("review panel reconciliation failed", "err", err)
+		}
+	}
 	sessions, err := c.store.ListAllSessions(ctx)
 	if err != nil {
 		return err

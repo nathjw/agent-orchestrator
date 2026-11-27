@@ -133,6 +133,7 @@ type projectConfig struct {
 	// of another field never silently turns it off.
 	WorkersRequestReview bool             `json:"workersRequestReview,omitempty"`
 	Reviewers            []reviewerConfig `json:"reviewers,omitempty"`
+	AdditionalReviewers  []reviewerConfig `json:"additionalReviewers,omitempty"`
 }
 
 // setConfigRequest mirrors the daemon's SetConfigInput body for

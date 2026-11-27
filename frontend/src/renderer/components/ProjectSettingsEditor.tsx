@@ -12,7 +12,11 @@ import { ProjectRolePermissions } from "./settings/ProjectRolePermissions";
 import { Button } from "./ui/button";
 import { GeneralAgentPresetsEditor, type AgentPreset, generalAgentPresetsError } from "./GeneralAgentPresetsEditor";
 
+import { AdditionalReviewersEditor } from "../../thin-client/renderer/AdditionalReviewersEditor";
+import type { components } from "../../api/schema";
+
 export type ProjectSettingsDraft = {
+ additionalReviewers?: components["schemas"]["WorkQueueSettings"]["reviewer"][];
 	generalAgents?: AgentPreset[];
 	displayName: string;
 	defaultBranch: string;
@@ -57,6 +61,7 @@ type Capabilities = {
 	sessionPrefix: boolean;
 	intake: boolean;
 	reviewer: boolean;
+ additionalReviewers?: boolean;
 	requiredAgents: boolean;
 	workersRequestReview?: boolean;
 	coAuthorCommits?: boolean;
@@ -120,6 +125,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	const [didSave, setDidSave] = useState(false);
 	const [showSaving, setShowSaving] = useState(false);
 	const [validity, setValidity] = useState({ worker: true, orchestrator: true, reviewer: true });
+	const [additionalValid, setAdditionalValid] = useState(true);
 	const [generalAgentsValid, setGeneralAgentsValid] = useState(true);
 	const mutation = useMutation({
 		mutationFn: (values: ProjectSettingsDraft) => save(values),
@@ -142,6 +148,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	const visibleRoles = rolesToEdit ?? (capabilities.reviewer ? roles : roles.slice(0, 2));
 	const nameLimit = capabilities.nameLimit ?? MAX_PROJECT_DISPLAY_NAME_LEN;
 	const validate = () => {
+ if (capabilities.additionalReviewers && !additionalValid) return "Choose valid settings for every additional reviewer.";
 		if (capabilities.requiredAgents && (!draft.workerAgent || !draft.orchestratorAgent)) return t("settings.project.agentsRequired");
 		if (!draft.displayName.trim()) return t("settings.project.nameRequired");
 		if ([...draft.displayName.trim()].length > nameLimit && draft.displayName.trim() !== initialValues.displayName.trim()) return t("settings.project.nameTooLong", { max: nameLimit });
@@ -173,7 +180,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 		if (disabled || !dirty || mutation.isPending || JSON.stringify(draft) === failedKey.current) return;
 		const timeout = window.setTimeout(submit, 650);
 		return () => window.clearTimeout(timeout);
-	}, [disabled, draft, dirty, mutation.isPending, validity, generalAgentsValid]);
+	}, [disabled, draft, dirty, mutation.isPending, validity, generalAgentsValid, additionalValid]);
 	useEffect(() => {
 		if (!mutation.isPending) { setShowSaving(false); return; }
 		const timeout = window.setTimeout(() => setShowSaving(true), 200);
@@ -249,7 +256,8 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 						<ProjectSettingsRow label={t("settings.project.approval")}><div className="min-w-0"><ProjectRolePermissions role={role} agent={agent} value={draft[fields.permissions]} runtimeDefaults={capabilities.runtimeDefaults} onChange={updatePermissions} /></div></ProjectSettingsRow>
 					</ProjectSettingsSection>;
 				})}
-				{generalAgentPresets && <GeneralAgentPresetsEditor value={draft.generalAgents} inherited={generalAgentPresets.inherited} scope={generalAgentPresets.scope} hostId={modelHostId} onChange={(value) => setDraft((current) => ({ ...current, generalAgents: typeof value === "function" ? value(current.generalAgents) : value }))} onValidityChange={setGeneralAgentsValid} />}
+				{capabilities.additionalReviewers && visibleRoles.includes("reviewer") && <AdditionalReviewersEditor value={draft.additionalReviewers ?? []} hostId={modelHostId} onValidityChange={setAdditionalValid} onChange={update => setDraft(current => ({...current, additionalReviewers: update(current.additionalReviewers ?? [])}))} />}
+ {generalAgentPresets && <GeneralAgentPresetsEditor value={draft.generalAgents} inherited={generalAgentPresets.inherited} scope={generalAgentPresets.scope} hostId={modelHostId} onChange={(value) => setDraft((current) => ({ ...current, generalAgents: typeof value === "function" ? value(current.generalAgents) : value }))} onValidityChange={setGeneralAgentsValid} />}
 				{capabilities.requiredAgents && (!draft.workerAgent || !draft.orchestratorAgent) && <p className="px-(--settings-row-inset) text-xs text-error" role="alert">{t("settings.project.agentsRequired")}</p>}
 				{warning && <p className="px-(--settings-row-inset) text-xs text-warning" role="status">{warning}</p>}
 			</>}

@@ -14,12 +14,13 @@ var ErrWorkQueueConflict = errors.New("work queue changed; refresh and try again
 // WorkQueueSettings snapshots the execution choices for one queued assignment.
 // It contains no project environment, credentials or mutable project reference.
 type WorkQueueSettings struct {
-	Lead       RoleOverride   `json:"lead"`
-	TaskAgents []AgentPreset  `json:"taskAgents"`
-	Reviewer   ReviewerConfig `json:"reviewer"`
-	AutoReview bool           `json:"autoReview"`
-	AutoMerge  bool           `json:"autoMerge,omitempty"`
-	Mode       SessionMode    `json:"mode" enum:"chat,tui"`
+	Lead                RoleOverride     `json:"lead"`
+	TaskAgents          []AgentPreset    `json:"taskAgents"`
+	Reviewer            ReviewerConfig   `json:"reviewer"`
+	AdditionalReviewers []ReviewerConfig `json:"additionalReviewers,omitempty"`
+	AutoReview          bool             `json:"autoReview"`
+	AutoMerge           bool             `json:"autoMerge,omitempty"`
+	Mode                SessionMode      `json:"mode" enum:"chat,tui"`
 }
 
 // WorkQueueWorkflowInstructions carries the user's saved queue workflow across
@@ -59,7 +60,7 @@ func (s WorkQueueSettings) Validate() error {
 	if err := s.Reviewer.AgentConfig.Validate(); err != nil {
 		return fmt.Errorf("reviewer: %w", err)
 	}
-	return nil
+	return ValidateAdditionalReviewers(s.AdditionalReviewers)
 }
 
 // ProjectWorkQueue contains durable queue intent, independently of agent status.

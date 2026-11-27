@@ -1,0 +1,200 @@
+package review
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+)
+
+type panelLauncher struct {
+	fakeLauncher
+	stopped []string
+}
+
+func (l *panelLauncher) Spawn(_ context.Context, spec LaunchSpec) (LaunchResult, error) {
+	l.specs = append(l.specs, spec)
+	if l.spawnErr != nil {
+		return LaunchResult{}, l.spawnErr
+	}
+	return LaunchResult{HandleID: reviewerSpecHandleID(spec), LaunchID: spec.LaunchID}, nil
+}
+func (l *panelLauncher) Alive(context.Context, string, string) (bool, error) { return true, nil }
+func (l *panelLauncher) Cancel(_ context.Context, handle string, _ domain.ReviewerHarness) error {
+	l.stopped = append(l.stopped, handle)
+	return nil
+}
+
+func panelFixture(t *testing.T, count int) (*Engine, *sqlite.Store, *panelLauncher, TriggerResult) {
+	t.Helper()
+	st := newSQLiteReviewStore(t)
+	worker := liveWorker()
+	seedReviewWorker(t, st, worker)
+	roster := make([]domain.ReviewerConfig, count)
+	for i := range roster {
+		roster[i] = domain.ReviewerConfig{Harness: domain.ReviewerClaudeCode, AgentConfig: domain.AgentConfig{Model: fmt.Sprintf("cheap-%d", i)}}
+	}
+	launcher := &panelLauncher{}
+	e := New(Deps{Store: st, Sessions: fakeSessions{rec: worker, ok: true}, PRs: prAt("sha1"), Projects: fakeProjects{cfg: domain.ProjectConfig{AdditionalReviewers: roster}}, Launcher: launcher})
+	result, err := e.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e, st, launcher, result
+}
+
+func TestReviewPanelWaitsForAllReportsAndDispatchesOnceAfterRestart(t *testing.T) {
+	e, st, launcher, result := panelFixture(t, 2)
+	if len(launcher.specs) != 2 {
+		t.Fatalf("initial launches = %d", len(launcher.specs))
+	}
+	for _, spec := range launcher.specs {
+		if !spec.ReportOnly {
+			t.Fatal("main reviewer launched before reports")
+		}
+	}
+	if launcher.specs[0].ReviewSessionID == launcher.specs[1].ReviewSessionID || reviewerSpecHandleID(launcher.specs[0]) == reviewerSpecHandleID(launcher.specs[1]) {
+		t.Fatal("same-harness reviewers share identity")
+	}
+	runs, _ := st.ListReviewRunsBySession(t.Context(), "mer-1")
+	var supporting []domain.ReviewRun
+	for _, run := range runs {
+		if run.ParentRunID != "" {
+			supporting = append(supporting, run)
+		}
+	}
+	if len(supporting) != 2 {
+		t.Fatalf("supporting runs = %d: %+v", len(supporting), runs)
+	}
+	complete := func(run domain.ReviewRun) {
+		t.Helper()
+		if _, err := st.UpdateReviewRunResult(t.Context(), run.ID, domain.ReviewRunComplete, domain.VerdictChangesRequested, "Check auth at main.go:42", "", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	complete(supporting[0])
+	if err := e.ReconcileReviewPanels(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(launcher.specs) != 2 {
+		t.Fatal("main started with missing report")
+	}
+	// A fresh engine recovers all panel intent from durable storage.
+	e = New(Deps{Store: st, Sessions: e.sessions, PRs: e.prs, Projects: fakeProjects{}, Launcher: launcher})
+	complete(supporting[1])
+	for range 2 {
+		if err := e.ReconcileReviewPanels(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(launcher.specs) != 3 {
+		t.Fatalf("main launches = %d", len(launcher.specs)-2)
+	}
+	final := launcher.specs[2]
+	if final.ReportOnly || len(final.SupportingReports) != 2 || final.RunID != result.Run.ID {
+		t.Fatalf("final spec = %+v", final)
+	}
+	prompt, _ := reviewTexts(final)
+	if !strings.Contains(prompt, "cross-check EVERY") || !strings.Contains(prompt, "main.go:42") {
+		t.Fatal("synthesis prompt missing reports or validation instructions")
+	}
+}
+
+func TestReviewPanelFailuresAndCancellationNeverStartMain(t *testing.T) {
+	for _, status := range []domain.ReviewRunStatus{domain.ReviewRunFailed, domain.ReviewRunCancelled} {
+		t.Run(string(status), func(t *testing.T) {
+			e, st, launcher, result := panelFixture(t, 1)
+			runs, _ := st.ListReviewRunsBySession(t.Context(), "mer-1")
+			for _, run := range runs {
+				if run.ParentRunID != "" {
+					_, _ = st.UpdateReviewRunResult(t.Context(), run.ID, status, domain.VerdictNone, "unavailable", "", false)
+				}
+			}
+			if err := e.ReconcileReviewPanels(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			main, _, _ := st.GetReviewRun(t.Context(), result.Run.ID)
+			if main.Status != domain.ReviewRunFailed || len(launcher.specs) != 1 {
+				t.Fatalf("main = %+v; launches=%d", main, len(launcher.specs))
+			}
+		})
+	}
+	t.Run("cancel every same-harness reviewer and pending main", func(t *testing.T) {
+		e, st, launcher, _ := panelFixture(t, 2)
+		if _, err := e.Cancel(t.Context(), "mer-1"); err != nil {
+			t.Fatal(err)
+		}
+		if len(launcher.stopped) != 2 {
+			t.Fatalf("stopped = %v", launcher.stopped)
+		}
+		runs, _ := st.ListRunningReviewRunsBySession(t.Context(), "mer-1")
+		if len(runs) != 0 {
+			t.Fatalf("running after cancel: %+v", runs)
+		}
+		if err := e.ReconcileReviewPanels(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if len(launcher.specs) != 2 {
+			t.Fatal("cancelled panel started main")
+		}
+	})
+}
+
+func TestSupportingReviewCannotChangePlannerReadiness(t *testing.T) {
+	report := domain.ReviewRun{ID: "report", ParentRunID: "main", PRURL: prAt("sha1").prs[0].URL, TargetSHA: "sha1", Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved}
+	states := Plan(prAt("sha1").prs, []domain.ReviewRun{report})
+	if states[0].Status != ReviewStateNeedsReview {
+		t.Fatalf("supporting approval changed readiness: %+v", states)
+	}
+	prompt, system := reviewTexts(LaunchSpec{ReportOnly: true, WorkerID: "worker", RunID: "report"})
+	if strings.Contains(prompt, "gh api") || !strings.Contains(system, "Never post provider reviews") {
+		t.Fatal("supporting prompt permits publication")
+	}
+}
+
+func TestReviewPanelFreezesMainUntilCancelled(t *testing.T) {
+	e, _, launcher, _ := panelFixture(t, 2)
+	_, err := e.TriggerWithOptions(t.Context(), "mer-1", TriggerOptions{Config: domain.AgentConfig{Model: "replacement"}})
+	if !errors.Is(err, ErrReviewAlreadyRunning) {
+		t.Fatalf("error = %v", err)
+	}
+	if len(launcher.specs) != 2 {
+		t.Fatal("replacement bypassed supporting reports")
+	}
+}
+
+func TestReviewPanelRejectsChangedHead(t *testing.T) {
+	e, st, launcher, result := panelFixture(t, 1)
+	runs, _ := st.ListReviewRunsBySession(t.Context(), "mer-1")
+	for _, run := range runs {
+		if run.ParentRunID != "" {
+			_, _ = st.UpdateReviewRunResult(t.Context(), run.ID, domain.ReviewRunComplete, domain.VerdictApproved, "checked", "", false)
+		}
+	}
+	e.prs = prAt("new-head")
+	if err := e.ReconcileReviewPanels(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	main, _, _ := st.GetReviewRun(t.Context(), result.Run.ID)
+	if main.Status != domain.ReviewRunFailed || len(launcher.specs) != 1 {
+		t.Fatalf("main=%+v launches=%d", main, len(launcher.specs))
+	}
+}
+
+func TestReviewPanelRecoversInterruptedMainDispatch(t *testing.T) {
+	e, st, launcher, result := panelFixture(t, 1)
+	if claimed, err := st.ClaimReviewPanel(t.Context(), result.Run.ID); err != nil || !claimed {
+		t.Fatalf("claim=%v error=%v", claimed, err)
+	}
+	if err := e.ReconcileReviewPanels(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	main, _, _ := st.GetReviewRun(t.Context(), result.Run.ID)
+	if main.Status != domain.ReviewRunFailed || len(launcher.specs) != 1 {
+		t.Fatalf("interrupted main = %+v", main)
+	}
+}
