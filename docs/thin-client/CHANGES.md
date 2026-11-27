@@ -76,6 +76,15 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   creation/clone tests, both TypeScript checks, package/audit and native delayed
   failure recovery pass. Native retry reuses one clone for two registrations;
   Keep checkout succeeds and both host B actions work again after settling.
+- Rebase onto private main `fc755fffe1` retains both this section and Work item
+  defaults above. Navigation replays as `b184bd2d96` and the pending-flow guard as
+  `a7fe1b4fb1`. Host menus include both New project and Work item defaults;
+  new projects still copy only their host's work-item template. The combined
+  Shell fixture uses the real defaults resolver alongside clone recovery tests.
+  All 287 thin tests, 51 focused Shell/sidebar tests, both TypeScript checks,
+  Linux package/audit and all three native navigation, pending-recovery and
+  work-item-defaults flows pass on the combined tree. Earlier broad-suite and
+  hosted-CI gaps remain documented rather than treated as current passes.
 - Preserve the additive thin sidebar/Shell seams and native fixture when merging
   upstream. No daemon/API, preload, execution or network capability is added.
 
