@@ -147,34 +147,82 @@ func TestReviewerCleanupRechecksInterfaceUnderWorkerLock(t *testing.T) {
 }
 
 func TestExplicitReviewerResumeIsBoundToLiveGeneration(t *testing.T) {
-	review := domain.Review{ID: "resumed", SessionID: "mer-1", Harness: domain.ReviewerCodex,
-		InterfaceMode: domain.ReviewerInterfaceChat, ProviderConversationID: "native-thread",
-		AgentSessionID: "native-thread", ReviewerActivityState: domain.ActivityExited}
-	st := &fakeStore{review: &review, recoverableReviews: []domain.Review{review}, runs: []domain.ReviewRun{{
-		ID: "pass-1", ReviewID: review.ID, SessionID: review.SessionID, Harness: review.Harness, Status: domain.ReviewRunComplete,
-	}}}
-	launcher := &fakeLauncher{interfaceMode: domain.ReviewerInterfaceChat, handle: reviewerChatHandlePrefix + review.ID}
-	worker := liveWorker()
-	worker.ReviewerHarness = domain.ReviewerCodex
-	eng := newEngineForTest(st, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
-	if _, err := eng.RestoreReviewer(t.Context(), worker.ID); err != nil {
-		t.Fatal(err)
+	for _, alive := range []bool{false, true} {
+		t.Run(map[bool]string{false: "new launch", true: "already alive"}[alive], func(t *testing.T) {
+			review := domain.Review{ID: "resumed", SessionID: "mer-1", Harness: domain.ReviewerCodex,
+				InterfaceMode: domain.ReviewerInterfaceChat, ProviderConversationID: "native-thread",
+				AgentSessionID: "native-thread", ReviewerActivityState: domain.ActivityExited}
+			st := &fakeStore{review: &review, recoverableReviews: []domain.Review{review}, runs: []domain.ReviewRun{{
+				ID: "pass-1", ReviewID: review.ID, SessionID: review.SessionID, Harness: review.Harness, Status: domain.ReviewRunComplete,
+			}}}
+			if alive {
+				review.ReviewerHandleID = reviewerChatHandlePrefix + review.ID
+				review.ReviewerLaunchID = "live-launch"
+			}
+			launcher := &fakeLauncher{alive: alive, interfaceMode: domain.ReviewerInterfaceChat, handle: reviewerChatHandlePrefix + review.ID}
+			worker := liveWorker()
+			worker.ReviewerHarness = domain.ReviewerCodex
+			eng := newEngineForTest(st, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+			if _, err := eng.ResumeReviewer(t.Context(), worker.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := eng.reapFinishedChatReviewers(t.Context()); err != nil || launcher.destroyed {
+				t.Fatalf("explicit Resume was not preserved: %v", err)
+			}
+			st.runs = append(st.runs, domain.ReviewRun{ID: "pass-2", ReviewID: review.ID,
+				SessionID: review.SessionID, Harness: review.Harness, Status: domain.ReviewRunComplete})
+			if err := eng.reapFinishedChatReviewers(t.Context()); err != nil || launcher.destroyed {
+				t.Fatalf("a reused automatic pass discarded the human follow-up: %v", err)
+			}
+			replacement := *st.review
+			replacement.ReviewerLaunchID = "replacement"
+			if err := st.UpsertReview(t.Context(), replacement); err != nil {
+				t.Fatal(err)
+			}
+			if err := eng.reapFinishedChatReviewers(t.Context()); err != nil || !launcher.destroyed || st.review.ReviewerHandleID != "" {
+				t.Fatalf("explicit Resume retained a replacement generation: %v", err)
+			}
+		})
 	}
-	if err := eng.reapFinishedChatReviewers(t.Context()); err != nil || launcher.destroyed {
-		t.Fatalf("explicit Resume was not preserved: %v", err)
-	}
-	st.runs = append(st.runs, domain.ReviewRun{ID: "pass-2", ReviewID: review.ID,
-		SessionID: review.SessionID, Harness: review.Harness, Status: domain.ReviewRunComplete})
-	if err := eng.reapFinishedChatReviewers(t.Context()); err != nil || launcher.destroyed {
-		t.Fatalf("a reused automatic pass discarded the human follow-up: %v", err)
-	}
-	replacement := *st.review
-	replacement.ReviewerLaunchID = "replacement"
-	if err := st.UpsertReview(t.Context(), replacement); err != nil {
-		t.Fatal(err)
-	}
-	if err := eng.reapFinishedChatReviewers(t.Context()); err != nil || !launcher.destroyed || st.review.ReviewerHandleID != "" {
-		t.Fatalf("explicit Resume retained a replacement generation: %v", err)
+}
+
+func TestReviewerSwitchDoesNotGrantRetirementHold(t *testing.T) {
+	for _, alive := range []bool{false, true} {
+		t.Run(map[bool]string{false: "new launch", true: "already alive"}[alive], func(t *testing.T) {
+			st := newSQLiteReviewStore(t)
+			worker := liveWorker()
+			worker.ReviewerHarness = domain.ReviewerCodex
+			seedReviewWorker(t, st, worker)
+			now := time.Now().UTC()
+			review := domain.Review{ID: "switch-review", SessionID: worker.ID, ProjectID: worker.ProjectID,
+				Harness: domain.ReviewerCodex, InterfaceMode: domain.ReviewerInterfaceChat,
+				AgentSessionID: "native-thread", ProviderConversationID: "native-thread",
+				ReviewerLaunchID: "existing-launch", CreatedAt: now, UpdatedAt: now}
+			if alive {
+				review.ReviewerHandleID = reviewerChatHandlePrefix + review.ID
+			}
+			if err := st.UpsertReview(t.Context(), review); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.InsertReviewRun(t.Context(), domain.ReviewRun{ID: "completed-switch", ReviewID: review.ID,
+				SessionID: worker.ID, Harness: review.Harness, PRURL: "https://github.com/o/r/pull/1", TargetSHA: "sha1",
+				Status: domain.ReviewRunComplete, Body: "saved report", CreatedAt: now}); err != nil {
+				t.Fatal(err)
+			}
+			launcher := &fakeLauncher{interfaceMode: domain.ReviewerInterfaceChat, alive: alive,
+				handle: reviewerChatHandlePrefix + review.ID}
+			engine := newEngineForTest(st, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+			if _, err := engine.SwitchReviewer(t.Context(), worker.ID, review.Harness, domain.AgentConfig{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := engine.ReconcileReviewPanels(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			saved, _, err := st.GetReviewByID(t.Context(), review.ID)
+			if err != nil || saved.ReviewerHandleID != "" || saved.IsArchived || !launcher.destroyed {
+				t.Fatalf("reviewer selection granted an interactive hold: %+v, %v", saved, err)
+			}
+		})
 	}
 }
 

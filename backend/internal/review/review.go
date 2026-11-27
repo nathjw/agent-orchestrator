@@ -961,7 +961,7 @@ func (e *Engine) SwitchReviewer(
 			return SessionReviews{}, err
 		}
 	}
-	if _, err := e.restoreReviewerLocked(ctx, workerID, worker, selected, selectedConfig); err != nil {
+	if _, err := e.restoreReviewerLocked(ctx, workerID, worker, selected, selectedConfig, false); err != nil {
 		return SessionReviews{}, err
 	}
 	return e.listLocked(ctx, workerID, selected)
@@ -1046,6 +1046,16 @@ func (e *Engine) resetReviewerRuntimeLocked(ctx stdctx.Context, workerID domain.
 // start a review; explicit trigger remains the only path that starts review
 // work.
 func (e *Engine) RestoreReviewer(ctx stdctx.Context, workerID domain.SessionID) (RestoreReviewerResult, error) {
+	return e.restoreReviewer(ctx, workerID, false)
+}
+
+// ResumeReviewer explicitly reopens the selected reviewer for a human follow-up.
+// Its live Chat generation stays available while the user reads or composes.
+func (e *Engine) ResumeReviewer(ctx stdctx.Context, workerID domain.SessionID) (RestoreReviewerResult, error) {
+	return e.restoreReviewer(ctx, workerID, true)
+}
+
+func (e *Engine) restoreReviewer(ctx stdctx.Context, workerID domain.SessionID, explicitResume bool) (RestoreReviewerResult, error) {
 	if workerID == "" {
 		return RestoreReviewerResult{}, fmt.Errorf("%w: worker session id is required", ErrInvalid)
 	}
@@ -1068,7 +1078,7 @@ func (e *Engine) RestoreReviewer(ctx stdctx.Context, workerID domain.SessionID) 
 	if err != nil {
 		return RestoreReviewerResult{}, err
 	}
-	return e.restoreReviewerLocked(ctx, workerID, worker, harness, config)
+	return e.restoreReviewerLocked(ctx, workerID, worker, harness, config, explicitResume)
 }
 
 // RecoverChatReviewers restores each durable chat reviewer by its persisted
@@ -1286,6 +1296,7 @@ func (e *Engine) restoreReviewerLocked(
 	worker domain.SessionRecord,
 	harness domain.ReviewerHarness,
 	config domain.AgentConfig,
+	explicitResume bool,
 ) (RestoreReviewerResult, error) {
 	reviewRows, err := e.store.ListReviewsBySession(ctx, workerID)
 	if err != nil {
@@ -1332,7 +1343,9 @@ func (e *Engine) restoreReviewerLocked(
 			return RestoreReviewerResult{}, err
 		}
 		if alive {
-			e.rememberReviewerResume(reviewRow)
+			if explicitResume {
+				e.rememberReviewerResume(reviewRow)
+			}
 			return RestoreReviewerResult{ReviewerHandleID: reviewRow.ReviewerHandleID, Restored: false}, nil
 		}
 	}
@@ -1432,12 +1445,14 @@ func (e *Engine) restoreReviewerLocked(
 		_ = e.launcher.Destroy(ctx, launch.HandleID)
 		return RestoreReviewerResult{}, err
 	}
-	e.rememberReviewerResume(reviewRow)
+	if explicitResume {
+		e.rememberReviewerResume(reviewRow)
+	}
 	return RestoreReviewerResult{ReviewerHandleID: launch.HandleID, Restored: true}, nil
 }
 
 // Explicit Resume keeps this live Chat available for a human follow-up.
-// Ordinary recovery never grants this generation-scoped exemption.
+// Worker restore, switching and automatic recovery never grant this exemption.
 func (e *Engine) rememberReviewerResume(review domain.Review) {
 	if review.InterfaceMode != domain.ReviewerInterfaceChat {
 		return

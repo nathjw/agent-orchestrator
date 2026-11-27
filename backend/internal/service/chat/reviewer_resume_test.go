@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reviewcore "github.com/aoagents/agent-orchestrator/backend/internal/review"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	reviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
@@ -50,6 +51,15 @@ func (l resumeChatLauncher) Destroy(ctx context.Context, handle string) error {
 }
 
 func TestCompletedReviewerResumeSurvivesSweepAndDeliversFollowup(t *testing.T) {
+	testCompletedReviewerRestore(t, true)
+}
+
+func TestCompletedReviewerWorkerRestoreRemainsEligibleForRetirement(t *testing.T) {
+	testCompletedReviewerRestore(t, false)
+}
+
+func testCompletedReviewerRestore(t *testing.T, explicitResume bool) {
+	t.Helper()
 	st := openStore(t)
 	worker, _, err := st.GetSession(t.Context(), testSession)
 	if err != nil {
@@ -133,8 +143,44 @@ func TestCompletedReviewerResumeSurvivesSweepAndDeliversFollowup(t *testing.T) {
 	if _, live := svc.InspectLiveContext(t.Context(), owner); live || starts.Load() != 1 || resumes.Load() != 0 {
 		t.Fatal("read-only history/context inspection started a provider")
 	}
-	if restored, err := engine.RestoreReviewer(t.Context(), worker.ID); err != nil || !restored.Restored {
-		t.Fatalf("explicit Resume: %+v, %v", restored, err)
+	reviews := reviewsvc.New(engine, st)
+	if explicitResume {
+		err = reviews.ResumeReviewer(t.Context(), worker.ID)
+	} else {
+		err = reviews.RestoreReviewer(t.Context(), worker.ID)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !explicitResume {
+		// Worker restoration can repeat while the reviewer is already alive.
+		if err := reviews.RestoreReviewer(t.Context(), worker.ID); err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			if err := engine.ReconcileReviewPanels(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if !svc.HasLiveControllerForOwner(owner) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("worker restoration granted an indefinite reviewer hold")
+			}
+		}
+		saved, _, err := st.GetReviewByID(t.Context(), owner.ID)
+		if err != nil || saved.ControllerGeneration != "" || saved.IsArchived || saved.AgentSessionID != "native-review-thread" {
+			t.Fatalf("worker-restored retirement lost history or retained ownership: %+v, %v", saved, err)
+		}
+		history, err := svc.SnapshotForReview(t.Context(), owner.ID)
+		if err != nil || history.Conversation.ID != conversation.ID {
+			t.Fatalf("worker-restored history: %+v, %v", history, err)
+		}
+		savedRun, _, err := st.GetReviewRun(t.Context(), run.ID)
+		if err != nil || savedRun.Body != run.Body || savedRun.Status != run.Status || starts.Load() != 1 || resumes.Load() != 1 {
+			t.Fatalf("worker restore changed report or recreated stopped provider: %+v, %v", savedRun, err)
+		}
+		return
 	}
 	for range 2 {
 		if err := engine.ReconcileReviewPanels(t.Context()); err != nil {

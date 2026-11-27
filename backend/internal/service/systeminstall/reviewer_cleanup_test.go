@@ -92,7 +92,7 @@ func TestReviewerRetirementReleasesHarnessOwnership(t *testing.T) {
 			engine := reviewcore.New(reviewcore.Deps{Store: st, Sessions: st,
 				Launcher: retirementLauncher{store: st, busy: tc.busy, err: tc.stopErr}})
 			if tc.resume {
-				if _, err := engine.RestoreReviewer(ctx, worker.ID); err != nil {
+				if _, err := engine.ResumeReviewer(ctx, worker.ID); err != nil {
 					t.Fatal(err)
 				}
 			}
