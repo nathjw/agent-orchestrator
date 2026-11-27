@@ -16,7 +16,7 @@ function notification(type: NotificationDTO["type"], overrides: Partial<Notifica
 		status: "unread", createdAt: "2026-11-27T00:00:00Z", target: { kind: "session", sessionId: "session" }, ...overrides };
 }
 
-it.each(["needs_input", "ready_to_merge", "review_changes_requested"] as const)("calls attention to unread %s, then quiets when seen or resolved", (type) => {
+it.each(["needs_input", "ready_to_merge", "review_changes_requested", "work_queue_start_failed"] as const)("calls attention to unread %s, then quiets when seen or resolved", (type) => {
 	inbox.unreadCount = 1;
 	inbox.unreadNotifications = [notification(type)];
 	const { rerender } = render(<ThinNotifications />);

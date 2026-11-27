@@ -8,16 +8,17 @@ import { cn } from "../../renderer/lib/utils";
 function notificationNeedsAttention(notification: NotificationDTO): boolean {
 	return notification.status === "unread" && !notification.resolvedAt && (
 		notification.type === "needs_input" || notification.type === "ready_to_merge" ||
-		notification.type === "review_changes_requested"
+		notification.type === "review_changes_requested" || notification.type === "work_queue_start_failed"
 	);
 }
 
 /** One host-scoped inbox, available on every thin-client page. */
-export function ThinNotifications({ compact = false, onOpenSession }: {
+export function ThinNotifications({ compact = false, onOpenSession, onOpenQueue }: {
 	compact?: boolean;
 	onOpenSession?: ComponentProps<typeof NotificationCenter>["onOpenSession"];
+	onOpenQueue?: ComponentProps<typeof NotificationCenter>["onOpenQueue"];
 }) {
-	return <NotificationCenter onOpenSession={onOpenSession} renderSidebarTrigger={({ unreadCount, unreadNotifications, loadFailed }) => {
+	return <NotificationCenter onOpenSession={onOpenSession} onOpenQueue={onOpenQueue} renderSidebarTrigger={({ unreadCount, unreadNotifications, loadFailed }) => {
 		const attentionCount = unreadNotifications.filter(notificationNeedsAttention).length;
 		const attention = attentionCount > 0 || loadFailed;
 		const detail = loadFailed ? "Could not load notifications" : attentionCount > 0

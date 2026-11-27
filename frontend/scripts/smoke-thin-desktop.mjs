@@ -11,6 +11,9 @@ import { createHash } from "node:crypto";
 // Run after thin:package in an isolated worktree. Only disposable fixture data is used.
 const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
 const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
+const notificationsRecoveryFocus = process.env.AO_THIN_SMOKE_NOTIFICATIONS_RECOVERY_ONLY === "1";
+const notificationsRecoveryBaseline = process.env.AO_THIN_SMOKE_NOTIFICATIONS_RECOVERY_BASELINE === "1";
+let notificationUnreadPageError = false;
 const notificationsReviewFocus = process.env.AO_THIN_SMOKE_NOTIFICATIONS_REVIEW_ONLY === "1";
 const notificationsReviewBaseline = process.env.AO_THIN_SMOKE_NOTIFICATIONS_REVIEW_BASELINE === "1";
 const notificationPageRequests = [];
@@ -670,6 +673,8 @@ const server = createServer(async (req, res) => {
 		const offset = Number(query.get("cursor") || 0);
 		const limit = Number(query.get("limit") || 100);
 		notificationPageRequests.push({status,cursor:query.get("cursor")});
+		if (notificationUnreadPageError && status === "unread" && offset > 0)
+			return send({ error: { code: "UNAVAILABLE", message: "Fixture unread page unavailable" } }, 503);
 		return send({ notifications: items.slice(offset,offset+limit), nextCursor: offset+limit < items.length ? String(offset+limit) : undefined, unreadCount: unread.length, unresolvedCount: 0 });
 	}
 	return send({});
@@ -793,7 +798,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: (markdownFocus || chatImagesFocus || startupFailureFocus || chatLinksFocus || notificationsFocus || notificationsReviewFocus) ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: markdownFocus || chatImagesFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -803,6 +808,9 @@ try {
 		args: [frontend, ...(process.platform === "linux" ? ["--password-store=basic", "--ozone-platform=x11"] : [])],
 		env,
 		timeout: 30000,
+		...(notificationsFocus || notificationsReviewFocus || notificationsRecoveryFocus
+			? { recordVideo: { dir: evidence, size: { width: 1600, height: 1000 } } }
+			: {}),
 	});
 	app = await launchApp();
 	let page = await app.firstWindow();
@@ -892,84 +900,44 @@ try {
 	await page.getByRole("button", { name: "Add host", exact: true }).click();
 	await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
 	await closeSettings();
-	await expect(page.getByRole("button", { name: "Smoke project", exact: true })).toBeVisible({ timeout: 20000 });
-	assert.equal((await page.evaluate(() => window.ao.remotes.list()))[0].password, undefined);
-	if (startupFailureFocus) {
-		const failure = "Orchestrator ended without starting this item. Retry to start it again. Provider unavailable.";
-		queueFixture.queue.running = true;
-		queueFixture.items = [{ id: "wq-failed", projectId: "smoke-project", laneId: "queue-lane-a", position: 1024,
-			title: "Fix login", category: "bug", promptPreview: "Repair the login flow", state: "pending", phase: "pending",
-			error: failure, revision: 2, lead: queueSettingsFixture.lead, mode: "chat", taskAgentCount: 0,
-			autoReview: false, cancelRequested: false, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
-		}];
-		await page.getByRole("button", { name: "Work queue in Smoke project on ASB smoke", exact: true }).click();
-		await expect(page.getByText(failure, { exact: true })).toBeVisible();
-		await page.getByRole("button", { name: "Smoke agent", exact: true }).click();
-		await expect(page.getByText("Remote smoke reply", { exact: true })).toBeVisible();
-		const topbar = page.getByTestId("panel-topbar-controls");
-		await expect.poll(() => notificationStreams.size).toBe(1);
-		if (!startupFailureBaseline) {
-			notifications = [{ id: "startup-failed", sessionId: "", projectId: "smoke-project", prUrl: "",
-				type: "work_queue_start_failed", title: "Work item failed to start: Fix login", body: failure,
-				status: "unread", createdAt: new Date().toISOString(), target: { kind: "work_queue", sessionId: "" },
-			}];
-			notify("notification_created");
-			await expect(topbar.getByRole("button", { name: /1 unread notification/i })).toBeVisible();
+	if (notificationsRecoveryFocus) {
+		await expect(page.getByRole("button", { name: "Smoke project", exact: true })).toBeVisible({ timeout: 20000 });
+		assert.equal((await page.evaluate(() => window.ao.remotes.list()))[0].password, undefined);
+		const nav=page.getByRole("complementary",{name:"Navigation",exact:true});
+		await nav.getByRole("button",{name:"Board in Smoke project on ASB smoke",exact:true}).click();
+		const trigger=()=>nav.getByRole("button",{name:/^Notifications/});
+		const notice=(id,status="unread",type="pr_merged")=>({id,type,title:id,body:"Recovery fixture",status,createdAt:status==="read"?"2026-11-27T01:00:00Z":"2026-11-27T00:00:00Z",sessionId:"smoke-session",projectId:"smoke-project",prUrl:"",target:{kind:"session",sessionId:"smoke-session"}});
+		notifications=[...Array.from({length:100},(_,i)=>notice(`recent-read-${i}`,"read")),...Array.from({length:100},(_,i)=>notice(`older-unread-${i}`)),notice("older-decision","unread","needs_input")];
+		notificationUnreadPageError=true;await page.reload();
+		await expect(trigger()).toHaveAccessibleName("Notifications, Could not load notifications");
+		await expect.poll(()=>notificationStreams.size).toBe(1);
+		const snapshot=name=>page.screenshot({path:join(evidence,`notification-recovery-${name}-${notificationsRecoveryBaseline?"before":"after"}.png`)});
+		await snapshot("error");
+		await trigger().click();
+		const inbox=page.getByRole("dialog",{name:"Notifications",exact:true});
+		await expect(inbox.getByText("recent-read-0",{exact:true})).toBeVisible();
+		await expect(inbox.getByRole("listitem")).toHaveCount(100);
+		assert.equal(notificationAcknowledgements.length,0);
+		await snapshot("read-history");
+		await trigger().click();await expect(inbox).toHaveCount(0);
+		notificationUnreadPageError=false;
+		for(const stream of notificationStreams)stream.write("event: heartbeat\ndata: {}\n\n");
+		if(notificationsRecoveryBaseline){
+			await new Promise(resolve=>setTimeout(resolve,3500));
+			await expect(trigger()).toHaveAccessibleName("Notifications, Could not load notifications");
+		}else{
+			await expect(trigger()).toHaveAccessibleName("Notifications, 101 unread, 1 item needs your attention");
+			await expect(trigger()).toHaveAttribute("data-notification-attention","true");
 		}
-		await topbar.getByRole("button", { name: startupFailureBaseline ? "Notifications" : /1 unread notification/i }).click();
-		const inbox = page.getByRole("dialog", { name: "Notifications", exact: true });
-		if (!startupFailureBaseline) await expect(inbox.getByText(failure, { exact: true })).toBeVisible();
-		await page.screenshot({ path: join(evidence, `startup-failure-${startupFailureBaseline ? "before" : "after"}.png`) });
-		if (!startupFailureBaseline) {
-			await inbox.getByTitle("Open work queue").click();
-			await expect(inbox).toHaveCount(0);
-			await expect(page).toHaveURL(/host\/smoke-asb\/project\/smoke-project\/queue/);
-			await expect(page.getByText(failure, { exact: true })).toBeVisible();
-			await page.reload();
-			await expect(page.getByText(failure, { exact: true })).toBeVisible();
-			await topbar.getByRole("button", { name: "Notifications", exact: true }).click();
-			await expect(inbox.getByText("Work item failed to start: Fix login", { exact: true })).toHaveCount(1);
-			await expect.poll(() => notificationAcknowledgements.includes("startup-failed")).toBe(true);
-		}
-		assert.deepEqual(errors, []);
-		console.log(JSON.stringify({ scope: "work item startup failure notifications", baseline: startupFailureBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
-		return;
-	}
-	if (chatLinksFocus) {
-		// Observe the final OS handoff without launching a real browser or visiting an external site.
-		await app.evaluate(({ shell, BrowserWindow }) => {
-			globalThis.__chatLinkExternalUrls = [];
-			shell.openExternal = async (url) => { globalThis.__chatLinkExternalUrls.push(url); };
-			BrowserWindow.getAllWindows()[0].setSize(1600, 1000);
-		});
-		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-session"; });
-		const link = page.getByRole("link", { name: "Open documentation", exact: true });
-		await expect(link).toBeVisible();
-		const previewRequests = () => requests.filter(([method, path]) => method === "POST" && path === "/api/v1/sessions/smoke-session/preview").length;
-		const externalUrls = () => app.evaluate(() => globalThis.__chatLinkExternalUrls);
-		await page.screenshot({ path: join(evidence, "chat-links-initial.png") });
-		await link.click();
-		if (chatLinksBaseline) {
-			await expect.poll(previewRequests).toBe(1);
-			assert.deepEqual(await externalUrls(), []);
-		} else {
-			await expect.poll(externalUrls).toEqual(["https://example.test/documentation"]);
-			assert.equal(previewRequests(), 0);
-			await link.focus();
-			await page.keyboard.press("Enter");
-			await link.click({ button: "middle" });
-			await expect.poll(externalUrls).toEqual(Array(3).fill("https://example.test/documentation"));
-			assert.equal(previewRequests(), 0);
-		}
-		await page.screenshot({ path: join(evidence, `chat-links-${chatLinksBaseline ? "before" : "after"}.png`) });
-		await link.click({ button: "right" });
-		await page.getByRole("menuitem", { name: "Open in Orchestrator Browser", exact: true }).click();
-		await expect.poll(previewRequests).toBe(chatLinksBaseline ? 2 : 1);
-		assert.deepEqual(errors, []);
-		console.log(JSON.stringify({ scope: "Chat external browser default", baseline: chatLinksBaseline, ok: true, osSandbox: sandbox.enabled, externalUrls: await externalUrls(), previewRequests: previewRequests(), evidence, errors }));
-		return;
+		assert.equal(notificationAcknowledgements.length,0);
+		await expect.poll(()=>notificationStreams.size).toBe(1);
+		await snapshot("restored");
+		assert.deepEqual(errors,[]);
+		console.log(JSON.stringify({scope:"Unread snapshot recovery",baseline:notificationsRecoveryBaseline,ok:true,osSandbox:sandbox.enabled,noAcknowledgements:notificationAcknowledgements.length===0,evidence,errors}));return;
 	}
 	if (notificationsReviewFocus) {
+		await expect(page.getByRole("button", { name: "Smoke project", exact: true })).toBeVisible({ timeout: 20000 });
+		assert.equal((await page.evaluate(() => window.ao.remotes.list()))[0].password, undefined);
 		const nav=page.getByRole("complementary",{name:"Navigation",exact:true});
 		await nav.getByRole("button",{name:"Board in Smoke project on ASB smoke",exact:true}).click();
 		const trigger=()=>nav.getByRole("button",{name:/^Notifications/});
@@ -1024,6 +992,8 @@ try {
 		console.log(JSON.stringify({scope:"Notification review fixes",baseline:notificationsReviewBaseline,ok:true,osSandbox:sandbox.enabled,evidence,errors}));return;
 	}
 	if (notificationsFocus) {
+		await expect(page.getByRole("button", { name: "Smoke project", exact: true })).toBeVisible({ timeout: 20000 });
+		assert.equal((await page.evaluate(() => window.ao.remotes.list()))[0].password, undefined);
 		const nav = page.getByRole("complementary", { name: "Navigation", exact: true });
 		await nav.getByRole("button", { name: "Board in Smoke project on ASB smoke", exact: true }).click();
 		const trigger = () => notificationsBaseline ? page.getByTestId("panel-topbar-controls").getByRole("button", { name: /notifications/i }) : page.getByRole("button", { name: /^Notifications/ });
@@ -1104,6 +1074,84 @@ try {
 		assert.equal(requests.some(([method,path])=>method === "POST" && path.endsWith("/conversation/messages")),false);
 		assert.deepEqual(errors, []);
 		console.log(JSON.stringify({scope:"Notifications navigation",baseline:notificationsBaseline,ok:true,osSandbox:sandbox.enabled,evidence,errors}));
+		return;
+	}
+	await expect(page.getByRole("button", { name: "Smoke project", exact: true })).toBeVisible({ timeout: 20000 });
+	assert.equal((await page.evaluate(() => window.ao.remotes.list()))[0].password, undefined);
+	if (startupFailureFocus) {
+		const failure = "Orchestrator ended without starting this item. Retry to start it again. Provider unavailable.";
+		queueFixture.queue.running = true;
+		queueFixture.items = [{ id: "wq-failed", projectId: "smoke-project", laneId: "queue-lane-a", position: 1024,
+			title: "Fix login", category: "bug", promptPreview: "Repair the login flow", state: "pending", phase: "pending",
+			error: failure, revision: 2, lead: queueSettingsFixture.lead, mode: "chat", taskAgentCount: 0,
+			autoReview: false, cancelRequested: false, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+		}];
+		await page.getByRole("button", { name: "Work queue in Smoke project on ASB smoke", exact: true }).click();
+		await expect(page.getByText(failure, { exact: true })).toBeVisible();
+		await page.getByRole("button", { name: "Smoke agent", exact: true }).click();
+		await expect(page.getByText("Remote smoke reply", { exact: true })).toBeVisible();
+		if (!startupFailureBaseline) await openHostPanel("Archive");
+		const topbar = startupFailureBaseline ? page.getByTestId("panel-topbar-controls") : page.getByRole("complementary", { name: "Navigation", exact: true });
+		await expect.poll(() => notificationStreams.size).toBe(1);
+		if (!startupFailureBaseline) {
+			notifications = [{ id: "startup-failed", sessionId: "", projectId: "smoke-project", prUrl: "",
+				type: "work_queue_start_failed", title: "Work item failed to start: Fix login", body: failure,
+				status: "unread", createdAt: new Date().toISOString(), target: { kind: "work_queue", sessionId: "" },
+			}];
+			notify("notification_created");
+			await expect(topbar.getByRole("button", { name: /^Notifications, 1 unread/i })).toHaveAttribute("data-notification-attention", "true");
+		}
+		await topbar.getByRole("button", { name: startupFailureBaseline ? "Notifications" : /^Notifications, 1 unread/i }).click();
+		const inbox = page.getByRole("dialog", { name: "Notifications", exact: true });
+		if (!startupFailureBaseline) await expect(inbox.getByText(failure, { exact: true })).toBeVisible();
+		await page.screenshot({ path: join(evidence, `startup-failure-${startupFailureBaseline ? "before" : "after"}.png`) });
+		if (!startupFailureBaseline) {
+			await inbox.getByTitle("Open work queue").click();
+			await expect(inbox).toHaveCount(0);
+			await expect(page).toHaveURL(/host\/smoke-asb\/project\/smoke-project\/queue/);
+			await expect(page.getByText(failure, { exact: true })).toBeVisible();
+			await page.reload();
+			await expect(page.getByText(failure, { exact: true })).toBeVisible();
+			await topbar.getByRole("button", { name: "Notifications", exact: true }).click();
+			await expect(inbox.getByText("Work item failed to start: Fix login", { exact: true })).toHaveCount(1);
+			await expect.poll(() => notificationAcknowledgements.includes("startup-failed")).toBe(true);
+		}
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({ scope: "work item startup failure notifications", baseline: startupFailureBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
+		return;
+	}
+	if (chatLinksFocus) {
+		// Observe the final OS handoff without launching a real browser or visiting an external site.
+		await app.evaluate(({ shell, BrowserWindow }) => {
+			globalThis.__chatLinkExternalUrls = [];
+			shell.openExternal = async (url) => { globalThis.__chatLinkExternalUrls.push(url); };
+			BrowserWindow.getAllWindows()[0].setSize(1600, 1000);
+		});
+		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-session"; });
+		const link = page.getByRole("link", { name: "Open documentation", exact: true });
+		await expect(link).toBeVisible();
+		const previewRequests = () => requests.filter(([method, path]) => method === "POST" && path === "/api/v1/sessions/smoke-session/preview").length;
+		const externalUrls = () => app.evaluate(() => globalThis.__chatLinkExternalUrls);
+		await page.screenshot({ path: join(evidence, "chat-links-initial.png") });
+		await link.click();
+		if (chatLinksBaseline) {
+			await expect.poll(previewRequests).toBe(1);
+			assert.deepEqual(await externalUrls(), []);
+		} else {
+			await expect.poll(externalUrls).toEqual(["https://example.test/documentation"]);
+			assert.equal(previewRequests(), 0);
+			await link.focus();
+			await page.keyboard.press("Enter");
+			await link.click({ button: "middle" });
+			await expect.poll(externalUrls).toEqual(Array(3).fill("https://example.test/documentation"));
+			assert.equal(previewRequests(), 0);
+		}
+		await page.screenshot({ path: join(evidence, `chat-links-${chatLinksBaseline ? "before" : "after"}.png`) });
+		await link.click({ button: "right" });
+		await page.getByRole("menuitem", { name: "Open in Orchestrator Browser", exact: true }).click();
+		await expect.poll(previewRequests).toBe(chatLinksBaseline ? 2 : 1);
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({ scope: "Chat external browser default", baseline: chatLinksBaseline, ok: true, osSandbox: sandbox.enabled, externalUrls: await externalUrls(), previewRequests: previewRequests(), evidence, errors }));
 		return;
 	}
 	if (coordinationFocus) {

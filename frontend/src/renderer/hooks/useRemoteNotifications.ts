@@ -118,7 +118,8 @@ export function useRemoteNotificationHosts(status: NotificationListStatus, enabl
 			},
 			enabled,
 			retry: 1,
-			refetchInterval: streaming.includes(hostId) ? false : 2_000,
+			// A live stream does not retry a failed REST snapshot; keep recovery polling.
+			refetchInterval: (query: { state: { status: string } }) => streaming.includes(hostId) && query.state.status !== "error" ? false : 2_000,
 		})),
 	});
 	return {

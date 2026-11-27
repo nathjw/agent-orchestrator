@@ -8,7 +8,8 @@ vi.mock("../lib/bridge", () => ({ aoBridge: { remotes } }));
 
 import { connectHost, connectedHosts, disconnectHost } from "../lib/host-clients";
 import { useUiStore } from "../stores/ui-store";
-import { remoteNotificationsQueryKey, useRemoteNotificationHosts } from "./useRemoteNotifications";
+import * as remoteSseProbe from "../lib/remote-sse-probe";
+import { connectRemoteNotificationStreams, remoteNotificationsQueryKey, useRemoteNotificationHosts } from "./useRemoteNotifications";
 
 function wrapper({ children }: { children: ReactNode }) {
 	return <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider>;
@@ -28,6 +29,7 @@ afterEach(async () => {
 	remotes.connect.mockReset();
 	vi.unstubAllGlobals();
 	vi.unstubAllEnvs();
+	vi.restoreAllMocks();
 });
 
 it("keeps same-ID notifications and unread counts separate by host, then drops disconnected hosts", async () => {
@@ -165,4 +167,38 @@ it.each([["all","1"],["unread","0"]] as const)("keeps %s first-page-only outside
  await waitFor(()=>expect(result.current.hosts[0]?.data).toBeDefined());
  expect(fetchMock).toHaveBeenCalledTimes(1);
  expect(result.current.hosts[0]?.data?.nextCursor).toBe("older");
+});
+
+
+it("recovers a failed complete unread snapshot while SSE stays live and all contains only read rows", async () => {
+ vi.stubEnv("VITE_AO_THIN_CLIENT","1");
+ let unavailable=true;
+ const recent=Array.from({length:100},(_,i)=>({...notice(`recent-${i}`),status:"read"}));
+ const unread=Array.from({length:100},(_,i)=>notice(`older-${i}`));
+ const fetchMock=vi.fn(async(input:RequestInfo|URL)=>{
+  const url=new URL(input instanceof Request?input.url:String(input));
+  const all=url.searchParams.get("status")==="all";
+  const cursor=url.searchParams.get("cursor");
+  if(!all&&cursor&&unavailable)return new Response('{"message":"temporary unread failure"}',{status:503,headers:{"content-type":"application/json"}});
+  return new Response(JSON.stringify({notifications:all?recent:cursor?[notice("urgent","needs_input")]:unread,unreadCount:101,unresolvedCount:1,...(!all&&!cursor?{nextCursor:"older"}:{})}),{status:200,headers:{"content-type":"application/json"}});
+ });
+ vi.stubGlobal("fetch",fetchMock);
+ vi.spyOn(remoteSseProbe,"probeRemoteSse").mockImplementation((_url,_names,_event,verified)=>{verified();return()=>undefined;});
+ await connect("A",4101);
+ const client=new QueryClient({defaultOptions:{queries:{retry:false,gcTime:0}}});
+ const stop=connectRemoteNotificationStreams(client);
+ const view=renderHook(()=>({unread:useRemoteNotificationHosts("unread"),all:useRemoteNotificationHosts("all")}),{wrapper:({children})=><QueryClientProvider client={client}>{children}</QueryClientProvider>});
+ try {
+  await waitFor(()=>expect(view.result.current.unread.hosts[0]?.isError).toBe(true),{timeout:3000});
+  expect(view.result.current.all.hosts[0]?.data?.notifications).toEqual(recent);
+  expect(view.result.current.unread.totalUnreadCount).toBe(0);
+  unavailable=false;
+  await waitFor(()=>expect(view.result.current.unread.totalUnreadCount).toBe(101),{timeout:5000});
+  expect(view.result.current.unread.hosts[0]?.unreadHistory?.at(-1)?.type).toBe("needs_input");
+  expect(view.result.current.all.hosts[0]?.data?.notifications).toEqual(recent);
+  expect(fetchMock.mock.calls.every(([input])=>!(input instanceof Request)||input.method==="GET")).toBe(true);
+  const successfulCalls=fetchMock.mock.calls.length;
+  await act(async()=>{await new Promise(resolve=>setTimeout(resolve,2100));});
+  expect(fetchMock).toHaveBeenCalledTimes(successfulCalls);
+ }finally{view.unmount();stop();client.clear();}
 });

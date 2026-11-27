@@ -66,6 +66,7 @@ type SessionMeta = { projectId: string; projectName: string; sessionName: string
 type NotificationCenterProps = {
 	style?: React.CSSProperties;
 	onOpenSession?: (projectId: string, sessionId: string, hostId: HostId) => void;
+	onOpenQueue?: (projectId: string, hostId: HostId) => void;
 	/** Thin navigation reuses the inbox with its own sidebar presentation. */
 	renderSidebarTrigger?: (state: {
 		unreadCount: number;
@@ -79,14 +80,18 @@ const CLOUD_NOTIFICATION_PREFIX = "cloud-notification:";
 const EMPTY_CLOUD_NOTIFICATIONS: CloudCpNotification[] = [];
 const notificationKey = (hostId: HostId, id: string) => refKey({ host: hostId, id });
 
-function useNotificationTargetNavigation(onOpenSession?: NotificationCenterProps["onOpenSession"]) {
+function useNotificationTargetNavigation(
+	onOpenSession?: NotificationCenterProps["onOpenSession"],
+	onOpenQueue?: NotificationCenterProps["onOpenQueue"],
+) {
 	const navigate = useNavigate();
 	const navigateToSession = useNavigateToSession();
 	const openSession = useCallback(
 		(notification: NotificationDTO, hostId: HostId = LOCAL_HOST) => {
 			if (notification.target.kind === "work_queue") {
 				if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && hostId !== LOCAL_HOST && notification.projectId) {
-					void navigate({ href: `/host/${encodeURIComponent(hostId)}/project/${encodeURIComponent(notification.projectId)}/queue` });
+					if (onOpenQueue) onOpenQueue(notification.projectId, hostId);
+					else void navigate({ href: `/host/${encodeURIComponent(hostId)}/project/${encodeURIComponent(notification.projectId)}/queue` });
 				}
 				return;
 			}
@@ -96,7 +101,7 @@ function useNotificationTargetNavigation(onOpenSession?: NotificationCenterProps
 			void captureRendererEvent("ao.notifications.opened", { target: "session" });
 			(onOpenSession ?? navigateToSession)(notification.projectId, sessionId, hostId);
 		},
-		[navigate, navigateToSession, onOpenSession],
+		[navigate, navigateToSession, onOpenSession, onOpenQueue],
 	);
 
 	const openPrimary = useCallback(
@@ -356,7 +361,7 @@ export function NotificationRuntime() {
 	return null;
 }
 
-export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession }: NotificationCenterProps) {
+export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession, onOpenQueue }: NotificationCenterProps) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const [actionError, setActionError] = useState<string | null>(null);
@@ -433,7 +438,7 @@ export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession 
 	].sort((a, b) => b.notification.createdAt.localeCompare(a.notification.createdAt)), [notifications, remoteItems]);
 	const unreadCount = getCachedUnreadCount(unreadQuery.data) + remoteUnread.totalUnreadCount + (cloudAll.data?.unreadCount ?? 0);
 	const confirmedClearSnapshot = isNotificationsCacheFromClear(queryClient);
-	const { openSession } = useNotificationTargetNavigation(onOpenSession);
+	const { openSession } = useNotificationTargetNavigation(onOpenSession, onOpenQueue);
 	const navigateToSession = useNavigateToSession();
 	const markAllMutate = markAllRead.mutateAsync;
 

@@ -376,3 +376,18 @@ it("supplies host-qualified sidebar attention facts and delegates navigation thr
  expect(mocks.navigate).not.toHaveBeenCalled();
  expect(screen.queryByRole("dialog",{name:"Notifications"})).not.toBeInTheDocument();
 });
+
+
+it("delegates sessionless queue notices to guarded navigation on their owning host", async () => {
+ vi.stubEnv("VITE_AO_THIN_CLIENT","1");
+ try {
+  const openQueue=vi.fn();remoteSessionsReady=false;remoteWorkspaceFailed=true;
+  remoteB=[{...notification("Queue startup needs attention"),sessionId:"",projectId:"project with/slash",type:"work_queue_start_failed",target:{kind:"work_queue",sessionId:""}}];
+  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><TooltipProvider><NotificationCenter onOpenQueue={openQueue} /></TooltipProvider></QueryClientProvider>);
+  await userEvent.click(screen.getByRole("button",{name:"3 unread notifications"}));
+  await userEvent.click(screen.getByTitle("Open work queue"));
+  expect(openQueue).toHaveBeenCalledWith("project with/slash","host-b");
+  expect(mocks.navigate).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog",{name:"Notifications"})).not.toBeInTheDocument();
+ }finally{vi.unstubAllEnvs();}
+});
