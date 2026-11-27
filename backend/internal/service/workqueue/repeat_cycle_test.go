@@ -1,6 +1,7 @@
 package workqueue
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"sync"
@@ -245,16 +246,29 @@ func TestSuccessfulCompletedItemAcceptsSupervisedFollowupWhileQueueRuns(t *testi
 func TestCompletedFollowupDeliveryHonoursStop(t *testing.T) {
 	s, st, _, i := followupFixture(t)
 	sink := &queueMessageSink{}
-	// A reservation racing completion can carry an older creation timestamp.
-	// Pending delivery must still honour a subsequent Stop.
-	c := coordination.New(coordination.Deps{Store: st, Messenger: sink, HoldWork: s.HoldWork,
-		Now: func() time.Time { return i.CompletedAt.Add(-time.Second) }})
-	r := SessionRuntime{Store: st, Coordination: c}
+	// Reserve before Stop with an older timestamp to model reservation racing
+	// item completion. Subsequent fresh requests must be rejected by Stop.
+	c := coordination.New(coordination.Deps{Store: st, Messenger: sink, HoldWork: s.HoldWork})
+	input := coordination.Input{RequestID: "retained-followup", CallerSessionID: i.OrchestratorID,
+		TargetSessionID: i.LeadSessionID, Operation: "send", NotificationPolicy: "on-completion", Message: "Implement another change"}
+	payload, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, _, err := st.ReserveCoordinationWork(t.Context(), domain.CoordinationWork{ID: input.RequestID,
+		CallerSessionID: input.CallerSessionID, TargetSessionID: input.TargetSessionID, Operation: input.Operation,
+		PayloadJSON: string(payload), RequestHash: "retained-hash", CreatedAt: i.CompletedAt.Add(-time.Second)})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.SetRunning(t.Context(), "p", view(t, s).Queue.Revision, false); err != nil {
 		t.Fatal(err)
 	}
-	w, err := r.Message(t.Context(), i, "follow-up", "Implement another change", "queue")
-	if err != nil {
+	r := SessionRuntime{Store: st, Coordination: c}
+	if _, err := r.Message(t.Context(), i, "fresh-after-stop", "Implement another change", "queue"); err == nil {
+		t.Fatal("Stop admitted a fresh follow-up")
+	}
+	if err := c.Process(t.Context(), w.ID); err != nil {
 		t.Fatal(err)
 	}
 	if held, err := s.HoldWork(t.Context(), w); err != nil || !held || sink.calls != 0 {

@@ -24,11 +24,11 @@ func (s *Service) Recover(ctx context.Context) error {
 		return err
 	}
 	for _, q := range queues {
-		if !q.Running {
-			continue
-		}
 		if err := s.captureFollowups(ctx, q.ProjectID, q.Generation); err != nil {
 			return err
+		}
+		if !q.Running {
+			continue
 		}
 		items, err := s.d.Store.ListActiveWorkQueueItems(ctx, q.ProjectID)
 		if err != nil {
@@ -55,6 +55,11 @@ func (s *Service) PrepareShutdown(ctx context.Context) error {
 	}
 	for _, q := range queues {
 		if !q.Running {
+			// Stop may be saved just before detach. Capture its live follow-up
+			// owners before generic controller cleanup interrupts their turns.
+			if err := s.captureFollowups(ctx, q.ProjectID, q.Generation); err != nil {
+				return err
+			}
 			continue
 		}
 		items, err := s.d.Store.ListActiveWorkQueueItems(ctx, q.ProjectID)

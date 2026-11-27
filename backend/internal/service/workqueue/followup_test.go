@@ -124,7 +124,7 @@ func TestDeliveredCompletedFollowupStopsResumesAndCancelsWithoutLane(t *testing.
 	for _, test := range []struct {
 		name                     string
 		occupied, cancel, direct bool
-	}{{"before PR", false, false, false}, {"occupied lane", true, false, false}, {"cancel before PR", false, true, false}, {"cancel occupied lane", true, true, false}, {"direct human", false, false, true}} {
+	}{{"before PR", false, false, false}, {"occupied lane", true, false, false}, {"cancel before PR", false, true, false}, {"cancel occupied lane", true, true, false}, {"direct human", false, false, true}, {"Stop before shutdown", false, false, true}} {
 		t.Run(test.name, func(t *testing.T) {
 			s, st, base, initial := followupFixture(t)
 			i := initial
@@ -175,7 +175,7 @@ func TestDeliveredCompletedFollowupStopsResumesAndCancelsWithoutLane(t *testing.
 			if read(t, s, i.ID).State != "completed" {
 				t.Fatal("execution stole a lane before admission")
 			}
-			if !test.cancel {
+			if !test.cancel && test.name != "Stop before shutdown" {
 				if err := s.PrepareShutdown(t.Context()); err != nil {
 					t.Fatal(err)
 				}
@@ -199,6 +199,19 @@ func TestDeliveredCompletedFollowupStopsResumesAndCancelsWithoutLane(t *testing.
 			}
 			if err != nil {
 				t.Fatal(err)
+			}
+			if test.name == "Stop before shutdown" {
+				if err := s.PrepareShutdown(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				pause, found, err := st.GetWorkQueuePause(t.Context(), i.ID)
+				if err != nil || !found || len(pause.Active) != 2 {
+					t.Fatal("stopped shutdown lost follow-up owners", pause, err)
+				}
+				s = New(s.d)
+				if err := s.Recover(t.Context()); err != nil {
+					t.Fatal(err)
+				}
 			}
 			sweep(t, s, 2)
 			got := read(t, s, i.ID)
