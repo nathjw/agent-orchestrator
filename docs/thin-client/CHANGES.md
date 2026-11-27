@@ -2246,6 +2246,25 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   Automatic review card badge and host-grouped settings alongside titles,
   including draft restoration and submission locks.
 
+## Explicit project Board navigation (2026-11-27)
+
+- `7fa7bb0b50` adds **Board** above **Work queue** in each thin-client project's
+  children. Board owns the existing host-scoped project navigation and selected
+  highlight. Clicking the project name does nothing; its chevron, creation
+  button and actions menu retain their independent behavior.
+- Preserve the explicit Board row and native smoke selectors when reconciling
+  upstream sidebar changes. Offline hosts disable Board like Work queue;
+  duplicate project IDs remain scoped to their owning host. This changes no
+  daemon API, preload, transport, authentication or execution capability.
+- Node 24.22.3 verification: all 224 thin tests, 39 sidebar regressions, frontend
+  and E2E typechecks, Linux packaging/capability audit and 9 daemon bundle script
+  tests pass. A focused sandboxed Electron fixture verifies Board selection,
+  Work queue navigation and the inert project label with no JavaScript errors.
+  Matching before/after captures and broader-suite results are session artifacts.
+  The initial full desktop smoke stalled and was stopped before the focused
+  rerun. Docker socket access is denied locally; the container bundle and
+  Windows/macOS desktop builds require private CI.
+
 ## Work queue Draft support (2026-11-27)
 
 - `7803dfce06` adds a persisted Draft choice for pending queue items, editor/card-menu controls,
@@ -2257,7 +2276,7 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   flag and regenerated SQL/API bindings when merging upstream queue changes.
   A matching host daemon is required. Deployment remains separate; no desktop
   execution, IPC, listener or authentication authority is added.
-- Node 24.22.3 verification: all 232 thin tests, both frontend/E2E typechecks,
+- Node 24.22.3 verification: all 234 thin tests, both frontend/E2E typechecks,
   Linux thin package/capability audit, private daemon build, Go vet, pinned
   new-code lint and all 9 bundle-script tests pass. Matching sandboxed Electron
   captures and the full Draft lifecycle pass without JavaScript exceptions or
@@ -2266,3 +2285,6 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 - Broader checks run serially with low concurrency after shared-host memory/temp
   pressure. Docker access is denied locally; the complete daemon bundle and
   non-Linux packages require remote CI. No live daemon deployment is included.
+- Merge from private main `627f68cfb5` retains explicit Board navigation,
+  its native smoke selectors and both ledger entries. Queue UI, daemon, SQL and
+  API implementation remain unchanged; native evidence is refreshed on that base.
