@@ -2962,3 +2962,36 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   while expanded and preserves normal Escape interruption after returning
   inline. The native fixture now uses a running turn, focuses Reduce preview
   explicitly, and asserts that closing the preview sends no interrupt request.
+
+## Consistent mouse Back navigation (2026-11-27)
+
+- Implementation `d4fb9810b0` adds a thin-root dismissal registry shared by mouse,
+  keyboard, sidebar and native history Back. The topmost temporary view closes
+  before route history moves. Dialog depth and presentation priority preserve
+  nested previews; close callbacks retain busy/save guards and focus restoration.
+  Explicit X/Escape close creates no empty history step. Ordinary Back/Forward,
+  including unindexed hash-link entries, remains Chromium navigation.
+- Shared seams are the dialog root, project settings frame, maximized pane hook,
+  artifact view and titlebar. Thin shell panels, inspection, artifact owners and
+  the queue's custom item/lane/confirmation views register their own close action.
+  Hidden inspector previews stay out of the dismissal registry. The provider is
+  absent from the full desktop, so these hooks add no upstream navigation policy.
+- Merge `22203bb312` retains private main `7205599abd` and its native full-app HTML
+  preview. Follow-up `05eb07845b` registers that preview above ordinary dialogs;
+  Back reduces it without replacing its opaque sandboxed iframe or losing page
+  state. Both independent smoke recording modes survive the merge.
+- No daemon/API, storage, IPC, host authentication, network grant or desktop
+  execution capability changes. Temporary navigation state lives in the renderer.
+  Preserve the additive thin entry points and excluded upstream implementations.
+- Fifteen regression cases cover nested and trigger-controlled dialogs, mouse
+  pointer/compatibility events, first-route and keyboard Back, busy submissions,
+  manual close, route Back/Forward, unmount cleanup, actual queue details and
+  retained HTML frames. All 388 thin tests and both frontend typechecks pass.
+  Linux package/audit and matched sandboxed native image, Markdown, queue,
+  settings, Archive and HTML flows pass. The audit retains 649 entries and the
+  unchanged 88,133-byte main bundle. Recordings and comparison screenshots are
+  registered in the implementation session, outside Git.
+- The broad desktop smoke reaches an existing notification-button selector gap
+  on both the current base and this change. Full frontend results are recorded
+  with the PR. Hosted workflows remain manually disabled; native Windows/macOS
+  and deployment are not claimed verified.
