@@ -22,6 +22,7 @@ const toneClass: Record<PRDisplayTone, string> = {
 	neutral: "text-muted-foreground",
 	passive: "text-passive",
 	success: "text-success",
+	merged: "text-status-merged",
 	review: "text-status-in-review",
 	warning: "text-warning",
 	error: "text-error",
