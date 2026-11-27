@@ -391,7 +391,8 @@ async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl:
 		diff: "",
 		diffTruncated: false,
 		editable,
-		fileFingerprint: editable ? await artifactFingerprint(bytes) : "",
+		// Read-only source views also need a revision to invalidate render caches.
+		fileFingerprint: !binary && !truncated ? await artifactFingerprint(bytes) : "",
 		imageMediaType: media === "image" ? response.headers.get("content-type") ?? "image" : undefined,
 		mediaVersion: media ? response.headers.get("etag") ?? response.headers.get("last-modified") ?? undefined : undefined,
 		path,

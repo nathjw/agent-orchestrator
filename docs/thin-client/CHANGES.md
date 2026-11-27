@@ -3072,3 +3072,9 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 - Shared frontend-suite results and exact remaining gaps are recorded in the
   PR. Native Windows/macOS were not run; all hosted workflows remain manually
   disabled. No installed desktop, live host or daemon was changed for validation.
+- Review follow-up preserves a content fingerprint for complete read-only HTML
+  independently of edit permission, so Pierre invalidates its source cache after
+  a same-path rewrite. The mounted regression uses the real renderer, checks an
+  unchanged-content control and a same-size rewrite, and retains the same viewer.
+  The native large-HTML fixture also exercises refetch through its focus listener
+  and checks that editing remains unavailable.

@@ -27,6 +27,7 @@ const markdownFocus = process.env.AO_THIN_SMOKE_MARKDOWN_ONLY === "1";
 const markdownBaseline = process.env.AO_THIN_SMOKE_MARKDOWN_BASELINE === "1";
 const largeHtmlFocus = process.env.AO_THIN_SMOKE_LARGE_HTML_ONLY === "1";
 const largeHtmlBaseline = process.env.AO_THIN_SMOKE_LARGE_HTML_BASELINE === "1";
+const largeHtmlRefreshBaseline = process.env.AO_THIN_SMOKE_LARGE_HTML_REFRESH_BASELINE === "1";
 const artifactPath = largeHtmlFocus ? "large-report.html" : "tldr-synthesis.md";
 const chatImagesFocus = process.env.AO_THIN_SMOKE_CHAT_IMAGES_ONLY === "1";
 const chatImagesBaseline = process.env.AO_THIN_SMOKE_CHAT_IMAGES_BASELINE === "1";
@@ -1535,10 +1536,37 @@ try {
 			await expect(page.locator("diffs-container")).toBeVisible();
 			await expect.poll(() => page.locator("diffs-container").evaluate(element => element.shadowRoot?.textContent?.includes("End of report"))).toBe(true);
 			await expect(page.getByText(/File is too large to preview/)).toHaveCount(0);
+			const mountedSource = await page.locator("diffs-container").elementHandle();
+			const contains = text => page.locator("diffs-container").evaluate((element, text) => element.shadowRoot?.textContent?.includes(text), text);
+			const checkReadOnly = async () => {
+				await page.getByRole("button", { name: artifactPath, exact: true }).press("ArrowDown");
+				await expect(page.getByRole("menu").last()).toBeVisible();
+				await expect(page.getByRole("menuitem", { name: "Edit file", exact: true })).toHaveCount(0);
+				await page.keyboard.press("Escape");
+				await expect(page.getByRole("menu")).toHaveCount(0);
+			};
+			const refresh = async () => {
+				// Exercise the app's focus-refetch listener after normal staleness;
+				// retain the viewer instead of reloading or navigating away.
+				await page.waitForTimeout(10_100);
+				const response = page.waitForResponse(response => new URL(response.url()).pathname.endsWith(`/${artifactPath}`) && response.request().method() === "GET");
+				await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+				await (await response).finished();
+				await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+			};
+			await refresh();
+			await expect.poll(() => contains("Large HTML report")).toBe(true);
+			artifactText = artifactText.replace("Large HTML report", "Fresh HTML report");
+			assert.equal(Buffer.byteLength(artifactText), Buffer.byteLength(originalArtifactText));
+			await refresh();
+			await expect.poll(() => contains(largeHtmlRefreshBaseline ? "Large HTML report" : "Fresh HTML report")).toBe(true);
+			await expect.poll(() => contains(largeHtmlRefreshBaseline ? "Fresh HTML report" : "Large HTML report")).toBe(false);
+			assert.equal(await page.locator("diffs-container").evaluate((element, mounted) => element === mounted, mountedSource), true);
+			await checkReadOnly();
 		}
 		await page.screenshot({ path: join(evidence, `large-html-${largeHtmlBaseline ? "before" : "after"}.png`) });
 		assert.deepEqual(errors, []);
-		console.log(JSON.stringify({ scope: "Large HTML artifact preview", baseline: largeHtmlBaseline, bytes: Buffer.byteLength(artifactText), ok: true, osSandbox: sandbox.enabled, evidence, errors }));
+		console.log(JSON.stringify({ scope: "Large HTML artifact preview", baseline: largeHtmlBaseline, refreshBaseline: largeHtmlRefreshBaseline, mountedRefresh: !largeHtmlBaseline, unchangedControl: !largeHtmlBaseline, bytes: Buffer.byteLength(artifactText), ok: true, osSandbox: sandbox.enabled, evidence, errors }));
 		return;
 	}
 	if (markdownFocus) {

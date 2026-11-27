@@ -48,6 +48,7 @@ it.each([
 	const detail = await readArtifact(path);
 
 	expect(detail).toMatchObject({ content, size: bytes.byteLength, binary: false, contentTruncated: false, editable: false });
+	expect(detail.fileFingerprint).toMatch(/^[a-f0-9]{64}$/);
 	expect(cancel).not.toHaveBeenCalled();
 });
 
