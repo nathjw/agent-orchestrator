@@ -2771,6 +2771,34 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   results and remaining platform/CI gaps are recorded in the task report.
   This change requires the matching daemon; it deploys or restarts no live host.
 
+## Sidebar notifications (2026-11-27)
+
+- `6eec3b1946` replaces the thin sidebar's first New session shortcut with
+  **Notifications**, available throughout the shell and in its collapsed rail.
+  Thin page and fullscreen headers no longer duplicate the bell. Host/project
+  session creation controls remain available.
+- Routine unread updates get a count badge. Unread, unresolved input requests,
+  merge decisions and review change requests highlight **Needs attention** and
+  pulse the icon only when motion is allowed. Acknowledgement or resolution
+  quiets those notices; host inbox query failures show **Inbox unavailable**
+  until recovery. The existing remote unread pages supply these facts.
+- Preserve the shared inbox's additive sidebar-trigger and session-navigation
+  callbacks, thin-only header guards, host-qualified unread facts and shell's
+  pending-settings-save navigation boundary when merging upstream. Notification
+  links from host panels close the panel before revealing their session.
+  No daemon/API, listener, authentication, execution or preload changes.
+- All 345 thin tests, 73 shared notification/topbar tests, both TypeScript checks,
+  Linux thin packaging/capability audit and sandboxed Electron before/after
+  scenarios pass. Native checks cover routine/urgent/resolved/error states,
+  acknowledgement, focus return, reduced motion, collapsed navigation, queue,
+  Archive, Chat links and clearing without a provider turn or JavaScript errors.
+  Evidence and broad-suite results/gaps are registered in this task's artifacts.
+- A repository-wide frontend run was interrupted by external SIGTERM. Its
+  unrelated startup-test and missing native test-dependency failures are checked
+  separately, with smaller complete shards used for the remaining validation.
+  Hosted Actions remains owner-disabled. Docker, daemon bundles and native
+  macOS/Windows verification are not claimed for this presentation-only change.
+
 ## Maximised Chat image gallery (2026-11-27)
 
 - Implementation `934ce34de4` adds a thin-only, full-window image dialog with

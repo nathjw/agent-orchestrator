@@ -186,8 +186,8 @@ host connection indicators, project icons, row highlights, and session status
 indicators. Every saved host has a visible heading with a Sessions section and
 its projects as direct children. The host chevron collapses all of these together;
 Sessions and individual project chevrons remain independent, and their choices
-survive collapsing the host. Clicking the host name selects it for the top New
-session action. Each host heading's **⋮** menu opens **New project**, Project
+survive collapsing the host. Clicking the host name selects it for host-scoped
+actions. Each host heading's **⋮** menu opens **New project**, Project
 defaults, Work item defaults, Session defaults, Archive, and Harnesses for that
 host, including when another host's project or session is open. The menu remains
 available while its host is collapsed or offline; project creation requires a
@@ -216,15 +216,22 @@ sections. Appearance controls apply across this desktop; Remote hosts manages
 saved host connections. With no saved hosts, **Add remote host** opens that
 dialog directly to Remote hosts. Closing Settings returns to the current page.
 Resize uses the upstream control. Collapsing leaves a 48px rail with Expand,
-Back and Forward stacked vertically.
+Notifications, Back and Forward stacked vertically.
 
-Project boards and session headers retain upstream's notification bell beside
-the task controls. Its unread badge and drawer combine notifications from
-connected remote hosts, including agents needing action and merged pull requests.
-Opening the drawer acknowledges visible notifications on their owning hosts;
-session links, individual clearing and Clear all retain that host ownership.
-The thin desktop has no local inbox. This restores the in-app notification center;
-it does not add native OS notifications.
+**Notifications** is the first sidebar item, replacing the general New session
+shortcut. It stays available across boards, queues, archives and host settings,
+and as a bell in the collapsed rail. The drawer combines connected remote hosts;
+page headers no longer repeat its bell. General and project sessions retain their
+own creation controls.
+
+Routine unread updates show a count badge. Unread input requests, merge decisions
+and review change requests additionally highlight the row with **Needs attention**
+and gently pulse its icon. Resolved or acknowledged notices become quiet; inbox
+load failures highlight **Inbox unavailable** until recovery. Reduced-motion
+preferences disable the pulse. Opening the drawer acknowledges visible notices
+on their owning hosts; session links respect pending settings saves and close
+host panels, while individual clearing and Clear all retain host ownership.
+The thin desktop has no local inbox or native OS notifications.
 
 `SidebarNavigation.tsx` and `SidebarSessionStatus.tsx` hold presentation extracted
 from the original `components/Sidebar.tsx`; both desktops use those same pieces.
