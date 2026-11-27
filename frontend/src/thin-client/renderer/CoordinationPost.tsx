@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Bot, ChevronDown } from "../../renderer/components/app-icons";
 import { ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces } from "../../renderer/components/chat/ChatMarkdown";
 import { cn } from "../../renderer/lib/utils";
-import { postOutcomes, readCompletionPost, reportStates } from "./coordination-post";
+import { postOutcomes, readCompletionPost, readQueuePost, reportStates } from "./coordination-post";
 import { usePlainReferences } from "../../renderer/components/chat/agent-prose";
 
 interface CoordinationPostProps {
@@ -29,6 +29,7 @@ export function CoordinationPost(props: CoordinationPostProps) {
 	const [expanded, setExpanded] = useState(false);
 	const displayText = props.text.replace(/^(?::robot:|🤖)\s+/, "");
 	const completion = !props.state && !props.progress ? readCompletionPost(displayText) : undefined;
+	const notice = !props.state && !props.progress ? readQueuePost(displayText) : undefined;
 	const sessionId = props.sessionId ?? completion?.sessionId;
 	const candidates = workspaces.filter((workspace) => !props.projectId || workspace.id === props.projectId)
 		.flatMap((workspace) => workspace.sessions.filter((session) => session.id === sessionId));
@@ -44,12 +45,15 @@ export function CoordinationPost(props: CoordinationPostProps) {
 	const report = props.state && Object.hasOwn(reportStates, props.state) ? reportStates[props.state] : undefined;
 	const status = completion
 		? outcome ?? { label: "Outcome unavailable", explanation: "The recorded outcome is available in technical details.", attention: true }
+		: notice ? notice
 		: props.state
 			? report ?? { label: "Agent report", explanation: "The agent’s report is shown below." }
 			: props.progress
 				? { label: "Progress update", explanation: "For your information; the receiving agent was not interrupted." }
 				: { label: name === "Orchestrator" ? "Orchestrator message" : "Agent message", explanation: "" };
-	const body = completion?.body ?? displayText;
+	const body = completion?.body ?? notice?.body ?? displayText;
+	const related = notice?.leadSessionId ? workspaces.flatMap((workspace) => workspace.sessions.filter((candidate) => candidate.id === notice.leadSessionId)) : [];
+	const lead = related.length === 1 ? related[0] : undefined;
 	const href = sessionId && projectId ? `ao://sessions/${encodeURIComponent(projectId)}/${encodeURIComponent(sessionId)}` : undefined;
 	const date = new Date(props.createdAt);
 	return (
@@ -70,6 +74,7 @@ export function CoordinationPost(props: CoordinationPostProps) {
 			{body ? <div className={cn("mt-3 min-w-0", !expanded && body.length > 900 && "line-clamp-5")}><ChatMarkdown text={body} safeOrigin remarkPlugins={references} className="text-sm leading-relaxed" /></div> : completion ? <p className="mt-3 text-muted-foreground">No response text was included in this notice.</p> : null}
 			{body.length > 900 && <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)} className="mt-2 text-xs font-medium text-logo-accent">{expanded ? "Show less" : "Read full message"}</button>}
 			{completion?.artifacts && <div className="mt-3 text-sm"><ChatMarkdown text={completion.artifacts} safeOrigin /></div>}
+			{lead && <div className="mt-3 text-sm"><SessionLabelLink href={`ao://sessions/${encodeURIComponent(lead.workspaceId)}/${encodeURIComponent(lead.id)}`}>View task: {lead.title && lead.title !== lead.id ? lead.title : "Related task"}</SessionLabelLink></div>}
 			{props.artifacts}
 			{props.children}
 			<details className="group/post mt-3 text-xs text-muted-foreground">

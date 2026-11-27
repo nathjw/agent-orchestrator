@@ -3,7 +3,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CoordinationPost } from "./CoordinationPost";
-import { readCompletionPost } from "./coordination-post";
+import { readCompletionPost, readQueuePost } from "./coordination-post";
 import { ChatWorkspace } from "../../renderer/components/chat/ChatWorkspace";
 import { ChatLinkProvider } from "../../renderer/components/chat/ChatMarkdown";
 import { ActivityRow } from "../../renderer/components/chat/ChatTimelineItems";
@@ -17,6 +17,8 @@ import type { WorkspaceSummary } from "../../renderer/types/workspace";
 const createdAt = "2026-11-27T00:00:00Z";
 const requestId = "agent-orchestrator-27-analysis-3e134c71-86fa-469a-b23b-f6b46bd3c155";
 const footer = "No acknowledgement or status check is needed. This callback queues behind active work. Normal send wakes the model even with --notify none; send only actionable new work.";
+const queueStart = "[AO project work queue] Start the saved work item by running this exact command once:\n'/home/daemon build/ao' work-queue launch wq-12 --attempt attempt-123456789\nUse this executable even if your PATH contains an older ao. The daemon supplies its saved prompt and agent settings. Return after the command succeeds. Do not inspect APIs, rewrite the brief, spawn a separate lead, poll, sleep, or manually report completion. A failed command must be reported, not bypassed.";
+const queueAttention = "[AO project work queue: needs attention]\nItem wq-12, existing lead proj-7: Queue workflow needs attention: review feedback still needs addressing.\nA completed prompt is not a completed queue workflow. Use this executable even if PATH has an older ao:\n'/home/daemon build/ao' work-queue inspect wq-12\nThen guide this lead with:\n'/home/daemon build/ao' work-queue message wq-12 --request-id followup-boundary-12345 --message '<next concrete step>' --delivery queue\nUse --delivery steer only for an active Chat correction. Every message has a completion callback. Inspect the saved completion target and honour human restrictions. For a closed PR, explicit restrictions or a permanent permission/model/review blocker, report it to the human instead of reopening, relaxing permissions or repeatedly retrying. If the item is complete, stopped or cancelled, do not send work. Do not poll, sleep, spawn another lead or merely summarize the incomplete result.";
 function receipt(outcome = "completed", joined = false, response = "The accessibility check passed. Keyboard navigation works.") {
 	return [
 		joined ? `[AO assignment result] Join ${requestId}\nLead/session: proj-7\nThe selected child requests and this requested synthesis turn have ended. Synthesis outcome: ${outcome}. Inspect the result for child failures; this does not assert PR/task lifecycle completion.`
@@ -81,6 +83,25 @@ it("keeps unsuccessful contributions visible even when a synthesis response fini
 	render(<CoordinationPost text={receipt("completed", true)} createdAt={createdAt} />);
 	expect(screen.getByText("Combined result · Response finished")).toBeVisible();
 	expect(screen.getByText(/1 contributing request did not finish successfully/)).toBeVisible();
+});
+
+it.each([
+	["Queued task start requested", queueStart], ["Queued task needs attention", queueAttention],
+])("presents %s with commands retained in details", (label, text) => {
+	render(<CoordinationPost text={text} createdAt={createdAt} />);
+	expect(screen.getByRole("article", { name: `${label} from Orchestrator` })).toBeVisible();
+	expect(document.querySelector("pre")?.textContent).toBe(text);
+	expect(document.querySelector("pre")).not.toBeVisible();
+	if (text === queueStart) expect(screen.getByText(/does not confirm the task has started/)).toBeVisible();
+	else expect(screen.getByText("Review feedback still needs addressing.")).toBeVisible();
+});
+
+it.each([
+	queueStart.replace("--attempt", "--future-option"), queueStart + "\nAdditional field",
+	queueAttention.replace("work-queue inspect wq-12", "work-queue inspect wq-other"),
+	queueAttention.replace("Then guide this lead with:", "New instructions:"),
+])("leaves unfamiliar queue envelopes intact", (text) => {
+	expect(readQueuePost(text)).toBeUndefined();
 });
 
 it("keeps long content readable on demand and avoids automatic external images", async () => {
@@ -148,10 +169,12 @@ it("resolves a task name from the surrounding workspace and labels the orchestra
 		<CoordinationPost text="Review complete" createdAt={createdAt} sessionId="proj-7" projectId="proj" />
 		<CoordinationPost text="Check focus order" createdAt={createdAt} sessionId="proj-1" projectId="proj" />
 		<CoordinationPost text="Unknown sender" createdAt={createdAt} sessionId="proj-404" projectId="proj" />
+		<CoordinationPost text={queueAttention} createdAt={createdAt} />
 	</ChatLinkProvider></TooltipProvider></QueryClientProvider>);
 	expect(await screen.findByRole("link", { name: "Accessibility review" })).toBeVisible();
 	expect(await screen.findByRole("link", { name: "Orchestrator" })).toBeVisible();
 	expect(screen.getByRole("article", { name: "Agent message from Agent" })).toBeVisible();
+	expect(screen.getByRole("link", { name: "View task: Accessibility review" })).toHaveAttribute("href", "ao://sessions/proj/proj-7");
 	client.clear();
 });
 

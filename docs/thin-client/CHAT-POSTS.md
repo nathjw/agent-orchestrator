@@ -42,7 +42,12 @@ The existing plain-prose reference hook is shared in `chat/agent-prose.ts`, with
 its `WorkerUpdates` export preserved. It keeps session mentions and paths useful
 without introducing a second link/navigation implementation.
 
-The native fixture's `AO_THIN_SMOKE_COORDINATION_ONLY=1` mode exercises seven
+The queue parser also recognizes saved-task launch and needs-attention notices.
+It presents the recorded reason and a named lead link when available, keeping
+executable paths, attempts and delivery commands in details. A launch request
+never claims the saved task has started. Unfamiliar queue envelopes remain text.
+
+The native fixture's `AO_THIN_SMOKE_COORDINATION_ONLY=1` mode exercises nine
 post states. Set `AO_THIN_SMOKE_COORDINATION_BASELINE=1` against the base app with
 the same fixture script to obtain matching before captures. No prompt is sent.
 Normal upstream Chat formatting remains available outside the thin build.

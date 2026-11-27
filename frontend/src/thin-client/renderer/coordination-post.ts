@@ -9,6 +9,38 @@ export interface CompletionPost {
 	childIssues: string[];
 }
 
+interface QueuePost {
+	label: string;
+	explanation: string;
+	body: string;
+	attention?: boolean;
+	leadSessionId?: string;
+}
+
+const queueStartEnd = "Use this executable even if your PATH contains an older ao. The daemon supplies its saved prompt and agent settings. Return after the command succeeds. Do not inspect APIs, rewrite the brief, spawn a separate lead, poll, sleep, or manually report completion. A failed command must be reported, not bypassed.";
+const queueAttentionEnd = "Use --delivery steer only for an active Chat correction. Every message has a completion callback. Inspect the saved completion target and honour human restrictions. For a closed PR, explicit restrictions or a permanent permission/model/review blocker, report it to the human instead of reopening, relaxing permissions or repeatedly retrying. If the item is complete, stopped or cancelled, do not send work. Do not poll, sleep, spawn another lead or merely summarize the incomplete result.";
+
+/** Keep executable paths and delivery commands out of the user's reading flow. */
+export function readQueuePost(text: string): QueuePost | undefined {
+	const lines = text.split("\n");
+	if (lines.length === 3 && lines[0] === "[AO project work queue] Start the saved work item by running this exact command once:" && /^[^\n]+ work-queue launch \S+ --attempt \S+$/.test(lines[1]!) && lines[2] === queueStartEnd) {
+		return {
+			label: "Queued task start requested", explanation: "",
+			body: "The orchestrator was asked to launch a saved work item with its saved prompt and agent settings. This notice does not confirm the task has started.",
+		};
+	}
+	if (lines.length !== 7 || lines[0] !== "[AO project work queue: needs attention]" || lines[2] !== "A completed prompt is not a completed queue workflow. Use this executable even if PATH has an older ao:" || lines[4] !== "Then guide this lead with:" || lines[6] !== queueAttentionEnd) return undefined;
+	const item = /^Item (\S+), existing lead (\S+): (.+)$/.exec(lines[1]!);
+	const inspect = /^(.+) work-queue inspect (\S+)$/.exec(lines[3]!);
+	const guide = /^(.+) work-queue message (\S+) --request-id followup-(\S+) --message '<next concrete step>' --delivery queue$/.exec(lines[5]!);
+	if (!item || !inspect || !guide || inspect[1] !== guide[1] || inspect[2] !== item[1] || guide[2] !== item[1]) return undefined;
+	const reason = item[3]!.replace(/^Queue workflow needs attention: /, "");
+	return {
+		label: "Queued task needs attention", explanation: "The orchestrator was asked to follow up on the existing task.",
+		body: reason.charAt(0).toUpperCase() + reason.slice(1), attention: true, leadSessionId: item[2],
+	};
+}
+
 const completionNote = "This records the requested turn ending, not completion of the wider task or PR.";
 const joinNote = "Inspect the result for child failures; this does not assert PR/task lifecycle completion.";
 const footer = "\nNo acknowledgement or status check is needed. This callback queues behind active work. Normal send wakes the model even with --notify none; send only actionable new work.";

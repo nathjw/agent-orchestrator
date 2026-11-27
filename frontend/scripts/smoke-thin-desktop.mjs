@@ -39,6 +39,8 @@ function coordinationConversation() {
 	const joined = coordinationPhase === 2;
 	const outcome = coordinationPhase === 1 ? "failed" : "completed";
 	const sender = { senderSessionId: "smoke-child", senderProjectId: "smoke-project", senderDisplayName: coordinationPhase === 4 ? "Orchestrator" : "Accessibility review" };
+	const queueStart = "[AO project work queue] Start the saved work item by running this exact command once:\n'/home/daemon build/ao' work-queue launch wq-smoke-123456 --attempt attempt-smoke-123456\nUse this executable even if your PATH contains an older ao. The daemon supplies its saved prompt and agent settings. Return after the command succeeds. Do not inspect APIs, rewrite the brief, spawn a separate lead, poll, sleep, or manually report completion. A failed command must be reported, not bypassed.";
+	const queueAttention = "[AO project work queue: needs attention]\nItem wq-smoke-123456, existing lead smoke-child: Queue workflow needs attention: review feedback still needs addressing.\nA completed prompt is not a completed queue workflow. Use this executable even if PATH has an older ao:\n'/home/daemon build/ao' work-queue inspect wq-smoke-123456\nThen guide this lead with:\n'/home/daemon build/ao' work-queue message wq-smoke-123456 --request-id followup-smoke-boundary --message '<next concrete step>' --delivery queue\nUse --delivery steer only for an active Chat correction. Every message has a completion callback. Inspect the saved completion target and honour human restrictions. For a closed PR, explicit restrictions or a permanent permission/model/review blocker, report it to the human instead of reopening, relaxing permissions or repeatedly retrying. If the item is complete, stopped or cancelled, do not send work. Do not poll, sleep, spawn another lead or merely summarize the incomplete result.";
 	const receipt = [joined ? `[AO assignment result] Join ${request}\nLead/session: smoke-child\nThe selected child requests and this requested synthesis turn have ended. Synthesis outcome: ${outcome}. Inspect the result for child failures; this does not assert PR/task lifecycle completion.` : `[AO completion] Request ${request}\nAgent/session: smoke-child\nRequested turn outcome: ${outcome}. This records the requested turn ending, not completion of the wider task or PR.`,
 		...(joined ? ["Child child-review-132ed9cb: failed (smoke-other-agent)"] : []),
 		...(outcome === "failed" ? ["Details: The provider disconnected before the review finished."] : []),
@@ -46,7 +48,7 @@ function coordinationConversation() {
 		`Read exact final result: ao work result ${request}`,
 		"Artifact: [Keyboard review](ao://sessions/smoke-project/smoke-session/artifacts/tldr-synthesis.md)",
 		"No acknowledgement or status check is needed. This callback queues behind active work. Normal send wakes the model even with --notify none; send only actionable new work."].join("\n");
-	const message = { id: "coordination-message", turnId: "coordination-turn", role: "user", origin: "automation", sequence: 2, text: coordinationPhase === 4 ? "Please review the two keyboard-navigation suggestions before we publish the change." : coordinationPhase === 6 ? "Reports since your previous turn:\n\n[needs_input] [Accessibility review](ao://sessions/smoke-project/smoke-child)\nShould the settings dialog keep the previous keyboard shortcut? I need your decision before updating the final tests." : receipt, ...(coordinationPhase === 6 ? {} : sender), createdAt: "2026-11-27T00:00:00Z" };
+	const message = { id: "coordination-message", turnId: "coordination-turn", role: "user", origin: "automation", sequence: 2, text: coordinationPhase === 7 ? queueStart : coordinationPhase === 8 ? queueAttention : coordinationPhase === 4 ? "Please review the two keyboard-navigation suggestions before we publish the change." : coordinationPhase === 6 ? "Reports since your previous turn:\n\n[needs_input] [Accessibility review](ao://sessions/smoke-project/smoke-child)\nShould the settings dialog keep the previous keyboard shortcut? I need your decision before updating the final tests." : receipt, ...(coordinationPhase >= 6 ? {} : sender), createdAt: "2026-11-27T00:00:00Z" };
 	const activity = { id: "coordination-activity", ...(coordinationPhase === 5 ? {turnId:"coordination-turn"} : {}), activityKind: "system", status: "completed", sequence: 3, revision: 0, summary: "Agent update", detail: { event: coordinationPhase === 5 ? "steer" : "agent.progress", text: coordinationPhase === 5 ? "Please include the settings dialog in the keyboard review." : "The keyboard checks passed. I’m preparing the report and follow-up suggestions.", ...sender }, createdAt: "2026-11-27T00:00:00Z" };
 	return { conversationId: "coordination-conversation", sessionId: "smoke-session", harness: "codex", mode: "chat", controller: "ready", latestSequence: 3, activeBranchId: "root", turns: [{id:"coordination-turn",state:"completed",requestedAt:"2026-11-27T00:00:00Z",completedAt:"2026-11-27T00:00:05Z"}], messages: [3,5].includes(coordinationPhase) ? [] : [message], activities: [3,5].includes(coordinationPhase) ? [activity] : [], settings: { model: "fixture-model", approvalMode: "bypass-permissions", reasoningEffort: "low" } };
 }
@@ -850,7 +852,7 @@ try {
 	assert.equal((await page.evaluate(() => window.ao.remotes.list()))[0].password, undefined);
 	if (coordinationFocus) {
 		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/session/smoke-session"; });
-		for (const [phase, name] of ["completion", "failure", "combined-result", "progress", "message", "steer", "report"].entries()) {
+		for (const [phase, name] of ["completion", "failure", "combined-result", "progress", "message", "steer", "report", "queue-start", "queue-attention"].entries()) {
 			coordinationPhase = phase;
 			await page.reload();
 			if (phase === 6) {
@@ -862,11 +864,11 @@ try {
 				await expect(page.getByTestId("coordination-post")).toHaveCount(0);
 				const row = page.getByTestId("worker-update");
 				if (await row.count()) await row.getByRole("button").first().click();
-				await expect(page.getByText(phase === 3 ? "Recorded without waking the agent" : phase === 5 ? /Please include the settings dialog/ : phase === 6 ? /Should the settings dialog/ : phase === 4 ? /Please review the two/ : /\[AO (completion|assignment result)\]/).first()).toBeVisible();
+				await expect(page.getByText(phase >= 7 ? /\[AO project work queue/ : phase === 3 ? "Recorded without waking the agent" : phase === 5 ? /Please include the settings dialog/ : phase === 6 ? /Should the settings dialog/ : phase === 4 ? /Please review the two/ : /\[AO (completion|assignment result)\]/).first()).toBeVisible();
 			} else {
 				const card = page.getByTestId("coordination-post");
 				await expect(card).toBeVisible();
-				const labels = ["Response finished", "Response failed", "Combined result · Response finished", "Progress update", "Orchestrator message", "Agent message", "Needs your input"];
+				const labels = ["Response finished", "Response failed", "Combined result · Response finished", "Progress update", "Orchestrator message", "Agent message", "Needs your input", "Queued task start requested", "Queued task needs attention"];
 				await expect(card.getByText(labels[phase], {exact:true})).toBeVisible();
 				await expect(card.locator("pre")).not.toBeVisible();
 				if (phase === 2) await expect(card.getByText(/1 contributing request did not finish successfully/)).toBeVisible();
