@@ -594,7 +594,7 @@ export function isDuplicateSpawnAction(item: ConversationItem, spawnedIds: Reado
 
 /** The workers a turn started, each showing where it is now. */
 export function SpawnedAgents({ sessionIds }: { sessionIds: readonly string[] }) {
-	const [open, setOpen] = useState(false);
+	const [open, setOpen] = useState(import.meta.env.VITE_AO_THIN_CLIENT === "1");
 	return (
 		<div className="min-w-0 text-xs">
 			<Pressable

@@ -1,0 +1,149 @@
+import { cleanup, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ChatWorkspace } from "../../renderer/components/chat/ChatWorkspace";
+import { chatFixtureEmpty } from "../../renderer/lib/chat-fixture";
+import { renderChat } from "../../renderer/test/render-chat";
+import type { ConversationActivity, ConversationItem, ConversationSnapshot } from "../../renderer/types/conversation";
+
+const turnId = "notice-turn";
+const createdAt = "2026-11-28T00:00:00Z";
+
+function activity(overrides: Partial<ConversationActivity> = {}): ConversationActivity {
+	return {
+		kind: "activity", id: "notice", turnId, sequence: 3, revision: 0,
+		activityKind: "system", status: "completed", summary: "Important event", createdAt,
+		...overrides,
+	};
+}
+
+function snapshot(notices: ConversationActivity[], state: "running" | "completed" = "completed"): ConversationSnapshot {
+	const items: ConversationItem[] = [
+		{ kind: "message", id: "prompt", turnId, sequence: 1, revision: 0, role: "user", origin: "human", text: "Continue this task", streaming: false, createdAt },
+		activity({ id: "routine-before", sequence: 2, activityKind: "command", summary: "echo routine-before", detail: { command: "echo routine-before" } }),
+		...notices,
+		activity({ id: "routine-after", sequence: 20, activityKind: "command", summary: "echo routine-after", detail: { command: "echo routine-after" } }),
+		{ kind: "message", id: "answer", turnId, sequence: 21, revision: 0, role: "assistant", origin: "provider", text: "The task is complete.", streaming: false, createdAt },
+	];
+	return {
+		...chatFixtureEmpty, items, latestSequence: 21,
+		controller: { state: state === "running" ? "busy" : "ready" },
+		turns: [{ id: turnId, state, requestedAt: createdAt, startedAt: createdAt, ...(state === "completed" ? { completedAt: "2026-11-28T00:00:05Z" } : {}) }],
+	};
+}
+
+const compaction = () => activity({
+	summary: "Compacted conversation history",
+	detail: { event: "compaction", tokensReclaimed: 11018, tokensAfter: 4632, contextWindow: 258400 },
+});
+
+beforeEach(() => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	localStorage.clear();
+});
+afterEach(() => {
+	cleanup();
+	vi.unstubAllEnvs();
+});
+
+it("keeps compaction visible when a live turn finishes, without opening Worked for", async () => {
+	const event = compaction();
+	const view = renderChat(<ChatWorkspace snapshot={snapshot([event], "running")} />);
+	expect(screen.getByText("The conversation history was compacted")).toBeVisible();
+	view.rerender(<ChatWorkspace snapshot={snapshot([event])} />);
+	const worked = await screen.findByRole("button", { name: /Worked for/ });
+	expect(worked).toHaveAttribute("aria-expanded", "false");
+	expect(screen.getByText("The conversation history was compacted")).toBeVisible();
+	expect(screen.getByText("−11.0k · 2% full")).toBeVisible();
+	expect(screen.getByText("The conversation history was compacted").closest("[data-turn-worked]")).toBeNull();
+	expect(view.container.querySelector('[data-chat-activity-id="routine-before"]')).toBeNull();
+	await userEvent.click(worked);
+	expect(screen.getAllByText("The conversation history was compacted")).toHaveLength(1);
+	expect(view.container.querySelector('[data-chat-activity-id="routine-before"]')).not.toBeNull();
+});
+
+it("shows a historical compaction with no reported token counts", () => {
+	renderChat(<ChatWorkspace snapshot={snapshot([activity({ detail: { event: "compaction" } })])} />);
+	expect(screen.getByText("The conversation history was compacted")).toBeVisible();
+	expect(screen.queryByText(/% full/)).not.toBeInTheDocument();
+	expect(screen.getByRole("button", { name: /Worked for/ })).toHaveAttribute("aria-expanded", "false");
+});
+
+it.each([
+	["allowed", "resolved", "allow_once", "Approved"],
+	["remembered", "resolved", "allow_always", "Approved and remembered"],
+	["rejected", "resolved", "reject_once", "Cancelled"],
+	["expired", "failed", undefined, "Approval expired"],
+] as const)("keeps %s permission decisions visible", (_case, status, decision, label) => {
+	renderChat(<ChatWorkspace snapshot={snapshot([activity({ activityKind: "approval", status, detail: { command: "npm run build", decision } })])} />);
+	expect(screen.getByText(label)).toBeVisible();
+	expect(screen.getByText("npm run build")).toBeVisible();
+	expect(screen.getByText(label).closest("[data-turn-worked]")).toBeNull();
+});
+
+it("keeps each session and PR action visible between routine commands", async () => {
+	const actions = [
+		activity({ id: "spawn", activityKind: "ao_action", detail: { action: "session.spawned", displayName: "Cross check" } }),
+		activity({ id: "pr", sequence: 4, activityKind: "ao_action", detail: { action: "pull_request.created", prNumber: 12, prTitle: "Chat notices", href: "https://github.com/fixture/repo/pull/12" } }),
+	];
+	const { container } = renderChat(<ChatWorkspace snapshot={snapshot(actions)} />);
+	for (const name of [/Spawned an agent/, /Created a pull request/]) {
+		const row = screen.getByRole("button", { name });
+		await waitFor(() => expect(row).toBeVisible());
+		expect(row.closest("[data-turn-worked]")).toBeNull();
+	}
+	await userEvent.click(screen.getByRole("button", { name: /Created a pull request/ }));
+	expect(screen.getByRole("link", { name: /Open pull request/ })).toHaveAttribute("href", "https://github.com/fixture/repo/pull/12");
+	expect(container.querySelector('[data-chat-activity-id="routine-before"]')).toBeNull();
+});
+
+it.each([
+	["failed", "exit 2", { exitCode: 2 }],
+	["cancelled", "stopped", {}],
+	["recovered", "outcome unknown", {}],
+] as const)("keeps a %s command outcome out of both activity folds", (status, label, detail) => {
+	const { container } = renderChat(<ChatWorkspace snapshot={snapshot([activity({ activityKind: "command", status, summary: "npm run build", detail: { command: "npm run build", ...detail } })])} />);
+	expect(screen.getByText(label)).toBeVisible();
+	expect(container.querySelector('[data-chat-activity-id="notice"]')?.closest("[data-turn-worked]")).toBeNull();
+	expect(container.querySelector('[data-chat-activity-id="routine-before"]')).toBeNull();
+});
+
+it.each(["failed", "cancelled", "completed"] as const)("keeps a subagent's %s or missing report outcome visible", async (status) => {
+	const launch = activity({ activityKind: "reasoning", status, detail: { providerToolName: "Agent", input: { description: "Cross check", subagent_type: "Explore" }, output: status === "completed" ? "Async agent launched successfully." : "Launch failed" } });
+	renderChat(<ChatWorkspace snapshot={snapshot([launch])} />);
+	await waitFor(() => expect(screen.getByTestId("subagent-team")).toBeVisible());
+	expect(screen.getByTestId("subagent-team").closest("[data-turn-worked]")).toBeNull();
+});
+
+it.each([
+	["context.reset", "Context was reset"],
+	["context.boundary", "Conversation context changed"],
+	["approval_mode.substituted", "Approval mode was changed"],
+] as const)("retains existing visibility for %s warnings", (event, summary) => {
+	renderChat(<ChatWorkspace snapshot={snapshot([activity({ summary, detail: { event } })])} />);
+	expect(screen.getByText(summary)).toBeVisible();
+	expect(screen.getByText(summary).closest("[data-turn-worked]")).toBeNull();
+});
+
+it("keeps a spawned session's live status visible without opening either fold", () => {
+	const spawn = activity({ activityKind: "command", summary: "ao spawn", detail: { command: "ao spawn --name 'Cross check'", output: 'spawned session cross-check "Cross check" (idle)' } });
+	renderChat(<ChatWorkspace snapshot={snapshot([spawn])} sessionRole="orchestrator" />);
+	expect(screen.getByRole("button", { name: "Spawned 1 agent" })).toHaveAttribute("aria-expanded", "true");
+	expect(screen.getByText("Status unavailable")).toBeVisible();
+	expect(screen.getByText("Status unavailable").closest("[data-turn-worked]")).toBeNull();
+});
+
+it("still folds successful subagent reports with routine work", async () => {
+	const launch = activity({ activityKind: "reasoning", detail: { providerToolName: "Agent", input: { description: "Cross check", subagent_type: "Explore" }, output: "Checks passed." } });
+	renderChat(<ChatWorkspace snapshot={snapshot([launch])} />);
+	expect(screen.queryByTestId("subagent-team")).not.toBeInTheDocument();
+	await userEvent.click(screen.getByRole("button", { name: /Worked for/ }));
+	expect(screen.getByTestId("subagent-team").closest("[data-turn-worked]")).not.toBeNull();
+});
+
+it("preserves the full desktop's folding behavior", () => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "0");
+	renderChat(<ChatWorkspace snapshot={snapshot([compaction()])} />);
+	expect(screen.queryByText("The conversation history was compacted")).not.toBeInTheDocument();
+	expect(screen.getByRole("button", { name: /Worked for/ })).toHaveAttribute("aria-expanded", "false");
+});

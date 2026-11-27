@@ -11,6 +11,33 @@ import { createHash } from "node:crypto";
 // Run after thin:package in an isolated worktree. Only disposable fixture data is used.
 const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
 const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
+const noticesFocus = process.env.AO_THIN_SMOKE_NOTICES_ONLY === "1";
+const noticesBaseline = process.env.AO_THIN_SMOKE_NOTICES_BASELINE === "1";
+function noticesConversation() {
+	const turnId = "notices-turn";
+	const createdAt = "2026-11-28T00:00:00Z";
+	const row = (id, sequence, activityKind, status, summary, detail) => ({ id, sequence, turnId, activityKind, status, summary, detail, revision: 0, createdAt });
+	return {
+		conversationId: "notices-conversation", sessionId: "smoke-session", harness: "codex", mode: "chat", controller: "ready", latestSequence: 11, activeBranchId: "root",
+		turns: [{ id: turnId, state: "completed", requestedAt: createdAt, startedAt: createdAt, completedAt: "2026-11-28T00:00:05Z" }],
+		messages: [
+			{ id: "notices-prompt", turnId, role: "user", origin: "human", text: "Continue after compacting the conversation", sequence: 1, createdAt },
+			{ id: "notices-answer", turnId, role: "assistant", text: "The task is complete. Review the recorded outcomes above.", sequence: 11, createdAt },
+		],
+		activities: [
+			row("routine-before", 2, "command", "completed", "Read implementation", { command: "cat implementation.ts" }),
+			row("compaction", 3, "system", "completed", "Compacted history", { event: "compaction", tokensReclaimed: 11018, tokensAfter: 4632, contextWindow: 258400 }),
+			row("approval", 4, "approval", "resolved", "Build permission", { command: "npm run build", decision: "allow_always" }),
+			row("pr-action", 5, "ao_action", "completed", "Created pull request", { action: "pull_request.created", prNumber: 12, prTitle: "Chat notices", href: "https://github.com/fixture/repo/pull/12" }),
+			row("failed-command", 6, "command", "failed", "npm run check", { command: "npm run check", exitCode: 2, output: "Fixture check failed" }),
+			row("stopped-command", 7, "command", "cancelled", "npm run watch", { command: "npm run watch" }),
+			row("failed-agent", 8, "reasoning", "failed", "Cross check", { providerToolName: "Agent", input: { description: "Cross check", subagent_type: "Explore" }, output: "Fixture subagent launch failed" }),
+			row("spawn-command", 9, "command", "completed", "ao spawn", { command: "ao spawn --name 'Cross check'", output: 'spawned session cross-check "Cross check" (idle)' }),
+			row("routine-after", 10, "command", "completed", "Read notes", { command: "cat notes.md" }),
+		],
+		settings: { model: "fixture-model", approvalMode: "bypass-permissions", reasoningEffort: "low" },
+	};
+}
 const navigationFocus = process.env.AO_THIN_SMOKE_NAVIGATION_ONLY === "1";
 const navigationBaseline = process.env.AO_THIN_SMOKE_NAVIGATION_BASELINE === "1";
 if (navigationFocus) console.log("Navigation fixture evidence:", evidence);
@@ -525,7 +552,7 @@ const server = createServer(async (req, res) => {
 		artifactFiles: artifactDeleted ? [] : [{id:"smoke-artifact",name:artifactPath,path:artifactPath,kind:largeHtmlFocus?"html":"markdown",size:Buffer.byteLength(artifactText),updatedAt:"2026-11-22T00:00:00Z",registered:true,rawUrl:artifactNativeUrl}],
 		projectId: "smoke-project",
 		harness: showCostFixture || monitorPhase ? "claude-code" : "codex",
-		kind: coordinationFocus ? "orchestrator" : "worker",
+		kind: coordinationFocus || noticesFocus ? "orchestrator" : "worker",
 		mode: "chat",
 		status: "idle",
 		kanbanColumn: "building",
@@ -620,6 +647,7 @@ const server = createServer(async (req, res) => {
 			{ id: "image-reply", turnId: "image-turn", role: "assistant", text: "Here are the images to review.\n\n![First image](images/first.png) ![Second image](images/second.png) ![Third image](images/third.png)", sequence: 2 },
 		], activities: [], settings: { model: "fixture-model", approvalMode: "bypass-permissions", reasoningEffort: "low" },
 	});
+	if (noticesFocus && path.endsWith("/conversation")) return send(noticesConversation());
 	if (coordinationFocus && path.endsWith("/conversation")) return send(coordinationConversation());
 	if (path.endsWith("/conversation"))
 		return send({
@@ -1220,6 +1248,50 @@ try {
 		await expect.poll(previewRequests).toBe(chatLinksBaseline ? 2 : 1);
 		assert.deepEqual(errors, []);
 		console.log(JSON.stringify({ scope: "Chat external browser default", baseline: chatLinksBaseline, ok: true, osSandbox: sandbox.enabled, externalUrls: await externalUrls(), previewRequests: previewRequests(), evidence, errors }));
+		return;
+	}
+	if (noticesFocus) {
+		await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 1000));
+		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-session"; });
+		await expect(page.getByText("The task is complete. Review the recorded outcomes above.", { exact: true })).toBeVisible();
+		const worked = page.getByRole("button", { name: /Worked for/ });
+		await expect(worked).toHaveAttribute("aria-expanded", "false");
+		const compaction = page.getByText("The conversation history was compacted", { exact: true });
+		const approval = page.getByText("Approved and remembered", { exact: true });
+		const pr = page.getByRole("button", { name: /Created a pull request/ });
+		const failed = page.getByText("exit 2", { exact: true });
+		const stopped = page.getByText("stopped", { exact: true });
+		const team = page.getByTestId("subagent-team");
+		const spawned = page.getByRole("button", { name: "Spawned 1 agent", exact: true });
+		for (const notice of [compaction, approval, pr, failed, stopped, team, spawned]) {
+			if (noticesBaseline) await expect(notice).toHaveCount(0);
+			else await expect(notice).toBeVisible();
+		}
+		if (!noticesBaseline) {
+			await expect(spawned).toHaveAttribute("aria-expanded", "true");
+			await expect(page.getByText("Status unavailable", { exact: true })).toBeVisible();
+		}
+		await expect(page.locator('[data-chat-activity-id="routine-before"]')).toHaveCount(0);
+		await page.screenshot({ path: join(evidence, `notices-${noticesBaseline ? "before" : "after"}.png`) });
+		await worked.click();
+		await expect(worked).toHaveAttribute("aria-expanded", "true");
+		await expect(compaction).toHaveCount(1);
+		await expect(compaction).toBeVisible();
+		await expect(page.getByText("−11.0k · 2% full", { exact: true })).toBeVisible();
+		await expect(page.locator('[data-chat-activity-id="routine-before"]')).toHaveCount(1);
+		if (!noticesBaseline) {
+			await pr.click();
+			await expect(page.getByRole("link", { name: "Open pull request", exact: true })).toHaveAttribute("href", "https://github.com/fixture/repo/pull/12");
+			await pr.click();
+			await worked.click();
+			await expect(compaction).toBeVisible();
+			await expect(team).toBeVisible();
+			await page.reload();
+			await expect(compaction).toBeVisible();
+			await expect(worked).toHaveAttribute("aria-expanded", "false");
+		}
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({ scope: "Chat notice visibility", baseline: noticesBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
 		return;
 	}
 	if (coordinationFocus) {
