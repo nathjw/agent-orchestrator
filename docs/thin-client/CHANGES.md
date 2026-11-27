@@ -6,6 +6,11 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
 ## Task pull request stacks (2026-11-28)
 
+- `23f106d320` retains the task's last aggregate stack observations after
+  unobserved per-PR cache entries are collected. Failed refreshes preserve merge
+  order, outside-task dependencies and observation times without retrying each
+  known layer. Default five-minute cache tests cover background collection,
+  failed refresh request counts and recovery to a newer provider order.
 - `0b9b335c6a` preserves board unresolved-comment counts and reviewer avatars
   across stacked and other PRs. Task reads now cover each returned stack once,
   share per-PR cache observations, and stop their sequential pipeline after
