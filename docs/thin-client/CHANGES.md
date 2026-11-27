@@ -66,6 +66,7 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   recovery and explicit Resume/archive keep their existing lifecycle paths.
   Deferred live-provider cleanup stays distinct from cold unfinished work that
   needs recovery; `8e0a56a45d` waits for actual inventory admission in the tests.
+  `e853679938` orders queued-turn completion after the provider's start receipt.
 - Private `ao_local` hosts enable the existing ten-minute idle hibernation policy
   at every boot; upstream remains opt-in. Orchestrators, viewed sessions and
   background work retain their existing guards and native resume behavior.
