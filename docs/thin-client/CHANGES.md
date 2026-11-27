@@ -3343,3 +3343,10 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   project fixture, matching its PUT response and the generated wire contract;
   otherwise inspector polling can poison the shared new-chat project cache.
   Focused Notifications and complete standard sandboxed Electron flows pass.
+
+- Full-suite seed4102 exposed four further fixture-lifetime assumptions. Give
+  preload telemetry and main Sentry a fresh module lifetime per case, assert the
+  preload's initial policy lookup separately, and restore folder-picker spies.
+  Chat-find timer assertions now drive JSDOM's 60 Hz rendering/focus-fixup phase
+  before requiring zero pending timers; teardown finishes that phase before
+  resetting the clock. Search cancellation/focus/network assertions are retained.

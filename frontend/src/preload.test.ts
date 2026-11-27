@@ -39,8 +39,6 @@ await import("./preload");
 const openFolderPathBufferListener = electronMocks.listeners.get("app:openFolderPath");
 const sessionDeepLinkBufferListener = electronMocks.listeners.get(OPEN_SESSION_DEEP_LINK_CHANNEL);
 const openSettingsBufferListener = electronMocks.listeners.get(OPEN_SETTINGS_SHORTCUT_CHANNEL);
-const telemetryPolicyBroadcastListener = electronMocks.listeners.get("telemetry:policyChanged");
-const rendererQueuePurgeRequestListener = electronMocks.listeners.get("telemetry:clearRendererQueues");
 
 function exposedBridge(): AoBridge {
 	const call = electronMocks.exposeInMainWorld.mock.calls.find(([key]) => key === "ao");
@@ -151,20 +149,31 @@ describe("preload Developer Mode updater bridge", () => {
 });
 
 describe("preload telemetry generation bridge", () => {
+	let bridge: AoBridge;
+	let telemetryPolicyBroadcastListener: ((...args: unknown[]) => void) | undefined;
+	let rendererQueuePurgeRequestListener: ((...args: unknown[]) => void) | undefined;
+	beforeEach(async () => {
+		// A new renderer starts with no policy, captures or queue subscribers.
+		electronMocks.invoke.mockReset().mockResolvedValue(undefined);
+		vi.resetModules();
+		await import("./preload");
+		bridge = electronMocks.exposeInMainWorld.mock.calls.at(-1)?.[1] as AoBridge;
+		telemetryPolicyBroadcastListener = electronMocks.listeners.get("telemetry:policyChanged");
+		rendererQueuePurgeRequestListener = electronMocks.listeners.get("telemetry:clearRendererQueues");
+		expect(electronMocks.invoke).toHaveBeenCalledExactlyOnceWith("telemetry:getPolicy");
+		electronMocks.invoke.mockClear();
+	});
 	it("purges early captures before applying the first policy", async () => {
 		electronMocks.invoke.mockResolvedValue(false);
-		for (let i = 0; i < 25; i++) await exposedBridge().telemetry.capture({ kind: "message", message: "early" });
+		for (let i = 0; i < 25; i++) await bridge.telemetry.capture({ kind: "message", message: "early" });
 		expect(electronMocks.invoke).not.toHaveBeenCalled();
 		rendererQueuePurgeRequestListener?.({}, { requestId: "early-purge" });
-		await exposedBridge().telemetry.capture({ kind: "message", message: "after-purge" });
+		await bridge.telemetry.capture({ kind: "message", message: "after-purge" });
 		telemetryPolicyBroadcastListener?.({}, { eventsEnabled: true, consentGeneration: "generation-first", acknowledged: true, state: "applied" });
 		expect(electronMocks.invoke).toHaveBeenCalledExactlyOnceWith("telemetry:capture", { kind: "message", message: "after-purge", consentGeneration: "generation-first" });
 	});
 
 	it("forwards at most twenty early captures using the first known generation", async () => {
-		vi.resetModules();
-		await import("./preload");
-		const bridge = electronMocks.exposeInMainWorld.mock.calls.at(-1)?.[1] as AoBridge;
 		electronMocks.invoke.mockClear();
 		electronMocks.invoke.mockResolvedValue(false);
 		for (let i = 0; i < 25; i++) await bridge.telemetry.capture({ kind: "message", message: "early" });
@@ -176,9 +185,9 @@ describe("preload telemetry generation bridge", () => {
 
 	it("tags captures with the latest broadcast generation without a renderer reload", async () => {
 		telemetryPolicyBroadcastListener?.({}, { eventsEnabled: false, consentGeneration: "generation-off", updatedAt: "2026-08-28T10:15:30.000Z", acknowledged: true, state: "applied", environmentVeto: false, durabilitySupported: true });
-		await exposedBridge().telemetry.capture({ kind: "message", message: "first" });
+		await bridge.telemetry.capture({ kind: "message", message: "first" });
 		telemetryPolicyBroadcastListener?.({}, { eventsEnabled: true, consentGeneration: "generation-on", updatedAt: "2026-08-28T10:15:31.000Z", acknowledged: true, state: "applied", environmentVeto: false, durabilitySupported: true });
-		await exposedBridge().telemetry.capture({ kind: "message", message: "second" });
+		await bridge.telemetry.capture({ kind: "message", message: "second" });
 		expect(electronMocks.invoke).toHaveBeenNthCalledWith(1, "telemetry:capture", { kind: "message", message: "first", consentGeneration: "generation-off" });
 		expect(electronMocks.invoke).toHaveBeenNthCalledWith(2, "telemetry:capture", { kind: "message", message: "second", consentGeneration: "generation-on" });
 	});
@@ -186,8 +195,8 @@ describe("preload telemetry generation bridge", () => {
 	it("acknowledges renderer queue purge only after every registered cleanup succeeds", async () => {
 		const first = vi.fn();
 		const second = vi.fn().mockResolvedValue(undefined);
-		const disposeFirst = exposedBridge().telemetry.onClearQueues(first);
-		const disposeSecond = exposedBridge().telemetry.onClearQueues(second);
+		const disposeFirst = bridge.telemetry.onClearQueues(first);
+		const disposeSecond = bridge.telemetry.onClearQueues(second);
 
 		rendererQueuePurgeRequestListener?.({}, { requestId: "purge-1" });
 
@@ -201,7 +210,7 @@ describe("preload telemetry generation bridge", () => {
 	});
 
 	it("reports renderer queue purge failure instead of over-acknowledging opt-out", async () => {
-		const dispose = exposedBridge().telemetry.onClearQueues(vi.fn().mockRejectedValue(new Error("purge failed")));
+		const dispose = bridge.telemetry.onClearQueues(vi.fn().mockRejectedValue(new Error("purge failed")));
 
 		rendererQueuePurgeRequestListener?.({}, { requestId: "purge-2" });
 

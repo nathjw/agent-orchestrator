@@ -54,7 +54,12 @@ describe("find in chat interactions", () => {
 		Object.defineProperty(HTMLElement.prototype, "scrollTo", { configurable: true, value: vi.fn() });
 		useKeybindingsStore.setState({ overrides: {} });
 	});
-	afterEach(() => { cleanup(); vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks(); });
+	afterEach(async () => {
+		cleanup();
+		// Let JSDOM finish its rendering-phase focus fixup before resetting the clock.
+		await tick(1000 / 60);
+		vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks();
+	});
 
 	it("opens searching for a session search result's word, from the result's message", async () => {
 		get.mockResolvedValue({ data: { conversationId: "c", transcriptRevision: "r", occurrences: hits, total: 2, offset: 0, initialIndex: 1 }, response: { status: 200 } });
@@ -236,7 +241,7 @@ describe("find in chat interactions", () => {
 			const existing = registry.get("chat-find-matches"), paints = set.mock.calls.length;
 			expect(existing).toBeDefined();
 			act(() => screen.getByRole("textbox", { name: "Composer" }).focus());
-			await tick(0);
+			await tick(1000 / 60);
 			expect(vi.getTimerCount()).toBe(0);
 			fireEvent.pointerDown(screen.getByText("1/2")); fireEvent.click(screen.getByText("1/2"));
 			const added = { ...source.items[0], id: "new", sequence: 11 };
@@ -284,7 +289,7 @@ describe("find in chat interactions", () => {
 		const view = render(<Harness />); await openAndSearch();
 		act(() => screen.getByRole("button", { name: "Next match" }).focus());
 		view.rerender(<Harness snapshot={{ ...source }} />); await tick(); expect(get).toHaveBeenCalledTimes(2);
-		fireEvent.blur(window); expect(vi.getTimerCount()).toBe(0);
+		fireEvent.blur(window); await tick(1000 / 60); expect(vi.getTimerCount()).toBe(0);
 		view.rerender(<Harness snapshot={{ ...source }} />); await tick(500); expect(get).toHaveBeenCalledTimes(2);
 		fireEvent.pointerDown(screen.getByRole("searchbox")); await tick(); expect(get).toHaveBeenCalledTimes(3);
 	});
@@ -327,6 +332,8 @@ describe("find in chat interactions", () => {
 	it("handles a missing focus destination and does not refresh merely on window focus", async () => {
 		render(<Harness />); await openAndSearch();
 		act(() => screen.getByRole("searchbox").blur()); await tick(0);
+		// A blur with no destination queues JSDOM's focus fixup for the next frame.
+		await tick(1000 / 60);
 		expect(vi.getTimerCount()).toBe(0);
 		fireEvent.focus(window); await tick(500); expect(get).toHaveBeenCalledTimes(1);
 		fireEvent.keyDown(document.body, { key: "f", ctrlKey: true });
