@@ -3,8 +3,15 @@ package sqlite
 import "testing"
 
 func TestWorkQueueNotificationMigrationPreservesHistoryAndDedupe(t *testing.T) {
-	const previous = 20261127060504173
-	const next = 20261127064558340
+	testQueueNotificationMigration(t, 20261127060504173, 20261127064558340, "work_queue_start_failed")
+}
+
+func TestWorkQueueManualInterventionMigrationPreservesHistoryAndDedupe(t *testing.T) {
+	testQueueNotificationMigration(t, 20261127113651794, 20261127161133366, "work_queue_failed")
+}
+
+func testQueueNotificationMigration(t *testing.T, previous, next int64, kind string) {
+	t.Helper()
 	db := openMigratedDatabaseCopy(t, previous)
 	const timestamp = "2026-11-27T00:00:00Z"
 	if _, err := db.Exec(`
@@ -19,7 +26,7 @@ VALUES ('existing', 's', 'review_completed', 'Reviewed', 'read', ?, 'review:1', 
 	for range 2 {
 		upTo(t, db, next)
 		if _, err := db.Exec(`INSERT INTO notifications (id, project_id, type, title, created_at, source_key)
-VALUES ('failed', 'p', 'work_queue_start_failed', 'Failed', ?, 'startup:1');`, timestamp); err != nil {
+VALUES ('failed', 'p', ?, 'Failed', ?, 'startup:1');`, kind, timestamp); err != nil {
 			t.Fatal(err)
 		}
 		var session any
@@ -27,13 +34,13 @@ VALUES ('failed', 'p', 'work_queue_start_failed', 'Failed', ?, 'startup:1');`, t
 			t.Fatalf("session=%v err=%v", session, err)
 		}
 		if _, err := db.Exec(`INSERT INTO notifications (id, project_id, type, title, created_at, source_key)
-VALUES ('duplicate', 'p', 'work_queue_start_failed', 'Failed', ?, 'startup:1');`, timestamp); err == nil {
+VALUES ('duplicate', 'p', ?, 'Failed', ?, 'startup:1');`, kind, timestamp); err == nil {
 			t.Fatal("duplicate startup fact accepted")
 		}
 		for _, values := range []string{
 			"'invalid', NULL, 'p', 'needs_input', 'legacy-no-session'",
-			"'invalid', NULL, NULL, 'work_queue_start_failed', 'no-project'",
-			"'invalid', NULL, 'p', 'work_queue_start_failed', ''",
+			"'invalid', NULL, NULL, '" + kind + "', 'no-project'",
+			"'invalid', NULL, 'p', '" + kind + "', ''",
 		} {
 			if _, err := db.Exec(`INSERT INTO notifications (id, session_id, project_id, type, source_key, title, created_at)
 VALUES (`+values+`, 'Invalid', ?);`, timestamp); err == nil {

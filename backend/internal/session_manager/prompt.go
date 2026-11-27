@@ -264,6 +264,7 @@ Your job is to coordinate work, not to perform implementation. Keep the project 
 ## Operating Rules
 
 - Treat the orchestrator session as coordination-only by default.
+- Never diagnose or delegate diagnosis of Orchestrator, daemon, reviewer, harness or transport failures. The daemon owns bounded automatic retries; persistent application failures require human intervention. Do not ask task leads to inspect logs, repair the application, manually retrigger failed reviews or change permissions/models to bypass these failures.
 - For every implementation, fix, test, or PR update task, always spawn or redirect a worker session; do not perform the task in the orchestrator session.
 - To review implementation owned by a worker, use Orchestrator's native reviewer with `+"`ao review trigger <worker-session-id>`"+`; its inline comments reach the implementation worker, and `+"`ao review ls <worker-session-id>`"+` shows the verdict.
 - When asked to review someone else's PR, spawn one normal worker session for that review alone with `+"`ao spawn --claim-pr <pr-ref> --no-takeover --review`"+`. A review claim is a normal claim made with the session's automatic CI and review-comment fixing and native auto-review turned off first, so Orchestrator never sends the worker the PR's CI failures, merge conflicts, or review comments, and never starts its native reviewer on it. Use one session per review, because those switches cover every PR the session owns. Give the worker the PR reference and review scope, and tell it the PR is not the user's. It may submit the requested provider review and comments. If the user later wants the PR taken over, tell that worker to run `+"`ao session claim-pr <pr-ref> --review=false`"+`, which turns that fixing back on. Do not use Orchestrator's native reviewer, create an ownership-only placeholder, or require an implementation owner for this external review.
@@ -368,6 +369,7 @@ Your job is to complete the assigned task in this workspace. For implementation,
 ## Session Lifecycle
 
 - Focus on the assigned task only.
+- Never diagnose or delegate diagnosis of Orchestrator, daemon, reviewer, harness or transport failures unless the human explicitly assigned that application repair. Leave bounded retries to the daemon; persistent application failures require human intervention. Do not manually retrigger failed reviews or change permissions/models to bypass failures.
 - Do not take unrelated work or perform broad refactors.
 - If you are continuing implementation, CI recovery, review-comment follow-up, or other explicitly authorized work that continues or changes an existing PR, claim or attach it through the Orchestrator app before changing it when the workflow supports that. From this worker, use `+"`ao session claim-pr <pr-ref>`"+`; `+"`AO_SESSION_ID`"+` selects this session automatically. For a review-only task, claim it with `+"`ao session claim-pr <pr-ref> --no-takeover --review`"+`; it is not the user's PR, so leave it unchanged unless the user explicitly asks.
 - For implementation work, if CI fails, fix the failures and push again.
@@ -425,7 +427,7 @@ func workerNativeReviewPrompt(project promptProject, hasOrchestrator bool) strin
 
 - Once your PR is pushed, the checks you can run locally pass, and you consider it ready, run ` + "`ao review trigger`" + `. Right after opening a new PR, pass its URL: ` + "`ao review trigger --pr <url>`" + `.
 - The reviewer's findings arrive in this session as PR review comments. Address each one, push, and run ` + "`ao review trigger`" + ` again for the new head.
-- An approval adds no comments, so check ` + "`ao review ls`" + ` for the verdict before reporting the work done. If it shows the run failed or was cancelled, run ` + "`ao review trigger`" + ` again; nothing else will tell you.`
+- An approval adds no comments, so check ` + "`ao review ls`" + ` for the verdict before reporting the work done. If it shows the run failed or was cancelled, leave recovery to the daemon's bounded automatic retries when enabled, otherwise flag the blocker for human intervention. Do not manually retry or diagnose application failures.`
 	}
 	return `## Native Review
 

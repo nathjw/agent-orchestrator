@@ -338,7 +338,7 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 	}
 	if ok && root.Phase == "finished" && root.Outcome != "completed" {
 		hash := sha256.Sum256([]byte(fmt.Sprintf("%s/retry/%s/%d", i.ID, i.Attempt, generation)))
-		if _, err = r.Coordination.TrackQueueInput(ctx, "queue-retry-"+hex.EncodeToString(hash[:20]), i.LeadSessionID, "[AO work queue retry] Continue the saved assignment in this task. Inspect its retained error and work, correct the problem, and finish the original deliverable without repeating completed work."); err != nil {
+		if _, err = r.Coordination.TrackQueueInput(ctx, "queue-retry-"+hex.EncodeToString(hash[:20]), i.LeadSessionID, "[AO work queue retry] Continue the saved assignment in this task. Preserve retained work and finish the original deliverable without repeating completed work. Never diagnose Orchestrator or harness failures; persistent application failures require human intervention."); err != nil {
 			return err
 		}
 	}

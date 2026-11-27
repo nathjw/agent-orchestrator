@@ -109,7 +109,7 @@ it("uses the notification's own host and restores attention when its worker stop
 	expect(screen.getByRole("button")).toHaveAttribute("data-notification-attention", "true");
 });
 
-it.each(["needs_input", "ready_to_merge", "review_changes_requested", "work_queue_start_failed"] as const)("calls attention to unread %s, then quiets when seen or resolved", (type) => {
+it.each(["needs_input", "ready_to_merge", "review_changes_requested", "work_queue_start_failed", "work_queue_failed"] as const)("calls attention to unread %s, then quiets when seen or resolved", (type) => {
 	inbox.unreadCount = 1;
 	inbox.unreadNotifications = [notification(type)];
 	const { rerender } = render(<ThinNotifications />);

@@ -12,6 +12,10 @@ missing stalled-work handling prevented the configured queue workflow finishing.
 
 ## Contract
 
+Application failures now use [bounded daemon recovery](FAILURE-RECOVERY.md).
+Exhausted review/runtime failures require manual intervention and never create
+a diagnostic follow-up for the orchestrator or task lead.
+
 - A saved queue item is an explicit project workflow: implement, verify, commit,
   push its task branch and open/claim a PR, address configured review/CI feedback,
   then reach Ready or let the daemon merge when Auto merge is saved. Supply this

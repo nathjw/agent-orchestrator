@@ -268,7 +268,7 @@ func (m *Manager) notificationFromRecord(ctx context.Context, rec domain.Notific
 }
 
 func targetForRecord(rec domain.NotificationRecord) Target {
-	if rec.Type == domain.NotificationWorkQueueStartFailed {
+	if rec.Type == domain.NotificationWorkQueueStartFailed || rec.Type == domain.NotificationWorkQueueFailed {
 		return Target{Kind: TargetWorkQueue}
 	}
 	if rec.PRURL != "" {
