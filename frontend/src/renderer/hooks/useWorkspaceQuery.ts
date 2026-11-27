@@ -151,7 +151,7 @@ export function toWorkspaceSession(
 		chatProviderPreserved: session.chatProviderPreserved,
 		needsResume: session.needsResume,
 		terminateOnPrMerge: session.terminateOnPrMerge ?? false,
-		autoInjectReview: session.autoInjectReview ?? true,
+		autoInjectReview: import.meta.env.VITE_AO_THIN_CLIENT === "1" ? session.autoInjectReview : session.autoInjectReview ?? true,
 		autoInjectCI: session.autoInjectCI ?? true,
 		createdAt: session.createdAt,
 		updatedAt: session.updatedAt,
