@@ -213,3 +213,9 @@ The saved queue milestone remains PR-based: this repair does not fabricate a PR,
 retroactively mark direct pushes merged or remove existing SCM/review safeguards.
 This is a workflow restriction to report, not evidence that a completed turn
 should release the lane. No production PR was merged as a validation step.
+
+Public Resume and ordinary lead/task-agent input remain held after Start while
+the retained pause still confirms shutdown. Queue restoration first invalidates
+that confirmation using the captured generation, then permits controller starts.
+A Stop arriving before restoration therefore cannot inherit stale proof for a
+publicly restarted controller. Successful completion history remains unchanged.

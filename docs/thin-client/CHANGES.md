@@ -179,6 +179,12 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   and regressions are byte-identical to the pre-rebase validated tree; the
   integrated migration/runtime boundary receives scoped verification.
 
+- `1524f6ed28` retains the ordinary lead/child input and public Resume fence
+  after Start until queue restoration invalidates confirmed shutdown. A real
+  SQLite/public-HTTP regression covers Stop, Start, public Resume and another
+  Stop before reconciliation, plus successful queue restoration and renewed
+  shutdown. A wrong capture generation cannot release the fence.
+
 ## Visible compaction and consequential chat outcomes (2026-11-28)
 
 - `379aa85077` keeps compaction markers and available token savings outside
