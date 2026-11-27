@@ -930,7 +930,7 @@ func Run(buildVersion string) (retErr error) {
 	if err != nil {
 		return fmt.Errorf("resolve queue CLI executable: %w", err)
 	}
-	workQueueSvc = workqueuesvc.New(workqueuesvc.Deps{Attachments: attachmentstore.New(cfg.DataDir), Store: store, Defaults: workQueueDefaults(settingsSvc, domain.AgentHarness(cfg.Agent)), Runtime: workqueuesvc.SessionRuntime{CLIPath: queueCLIPath, Merger: prActions, Sessions: sessionSvc, Coordination: coordinationSvc, Store: store, Reviews: reviewSvc}})
+	workQueueSvc = workqueuesvc.New(workqueuesvc.Deps{Attachments: attachmentstore.New(cfg.DataDir), Store: store, Notifications: notificationWriter, Defaults: workQueueDefaults(settingsSvc, domain.AgentHarness(cfg.Agent)), Runtime: workqueuesvc.SessionRuntime{CLIPath: queueCLIPath, Merger: prActions, Sessions: sessionSvc, Coordination: coordinationSvc, Store: store, Reviews: reviewSvc}})
 	unsubscribeQueue := cdcPipe.Broadcaster.Subscribe(func(cdc.Event) { workQueueSvc.Wake(); coordinationSvc.Wake() })
 	defer unsubscribeQueue()
 	if err := workQueueSvc.Recover(ctx); err != nil {

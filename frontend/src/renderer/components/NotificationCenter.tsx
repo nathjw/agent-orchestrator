@@ -2,7 +2,7 @@ import { AppLink } from "./AppLink";
 import { CloudMark } from "./CloudMark";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { useParams } from "@tanstack/react-router";
+import { useNavigate, useParams } from "@tanstack/react-router";
 import {
 	ArrowUpRight,
 	Bell,
@@ -73,16 +73,23 @@ const EMPTY_CLOUD_NOTIFICATIONS: CloudCpNotification[] = [];
 const notificationKey = (hostId: HostId, id: string) => refKey({ host: hostId, id });
 
 function useNotificationTargetNavigation() {
+	const navigate = useNavigate();
 	const navigateToSession = useNavigateToSession();
 	const openSession = useCallback(
 		(notification: NotificationDTO, hostId: HostId = LOCAL_HOST) => {
+			if (notification.target.kind === "work_queue") {
+				if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && hostId !== LOCAL_HOST && notification.projectId) {
+					void navigate({ href: `/host/${encodeURIComponent(hostId)}/project/${encodeURIComponent(notification.projectId)}/queue` });
+				}
+				return;
+			}
 			const sessionId = notification.target.sessionId || notification.sessionId;
 			if (!sessionId) return;
 			recordManualWorkerOpen(sessionId);
 			void captureRendererEvent("ao.notifications.opened", { target: "session" });
 			navigateToSession(notification.projectId, sessionId, hostId);
 		},
-		[navigateToSession],
+		[navigate, navigateToSession],
 	);
 
 	const openPrimary = useCallback(
@@ -1047,7 +1054,8 @@ const NotificationItem = memo(function NotificationItem({
 	const { t } = useTranslation();
 	const Icon = notificationIcon(notification.type);
 	const sessionId = notification.target.sessionId || notification.sessionId;
-	const canOpenSession = Boolean(sessionId) && sessionsReady && (!terminated || !offerRestore);
+	const canOpenQueue = import.meta.env.VITE_AO_THIN_CLIENT === "1" && notification.target.kind === "work_queue" && Boolean(notification.projectId);
+	const canOpenSession = canOpenQueue || (Boolean(sessionId) && sessionsReady && (!terminated || !offerRestore));
 	const copy = notificationCopy(notification, sessionName);
 	const titleLink = notificationPRTitleLink(notification, copy.title);
 	const showSessionMeta = Boolean(sessionName) && !notificationMentions(copy, sessionName ?? "");
@@ -1076,7 +1084,7 @@ const NotificationItem = memo(function NotificationItem({
 				role={canOpenSession ? "button" : undefined}
 				tabIndex={canOpenSession ? 0 : undefined}
 				// Row actions set title="" so this native tooltip does not show over them.
-				title={canOpenSession ? t("notify.openSessionTitle") : undefined}
+				title={canOpenQueue ? "Open work queue" : canOpenSession ? t("notify.openSessionTitle") : undefined}
 			>
 				<div
 					className={cn(
@@ -1427,6 +1435,7 @@ function notificationIcon(type: string) {
 			return CheckCheck;
 		case "ready_to_merge":
 			return GitPullRequestArrow;
+		case "work_queue_start_failed":
 		case "agent_failed":
 			return CircleAlert;
 		case "agent_completed":
@@ -1449,6 +1458,7 @@ function notificationIconClass(type: string): string {
 		case "review_feedback":
 		case "review_changes_requested":
 			return "text-warning";
+		case "work_queue_start_failed":
 		case "agent_failed":
 			return "text-error";
 		case "agent_completed":

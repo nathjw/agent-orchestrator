@@ -9,6 +9,8 @@ type TargetKind string
 const (
 	// TargetSession navigates to a session detail view.
 	TargetSession TargetKind = "session"
+	// TargetWorkQueue navigates to the owning project work queue.
+	TargetWorkQueue TargetKind = "work_queue"
 	// TargetPR navigates to a pull request view.
 	TargetPR TargetKind = "pr"
 )

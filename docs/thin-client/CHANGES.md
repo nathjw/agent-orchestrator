@@ -2778,3 +2778,21 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   The browser-profile file passes all 57 cases after installing its native test
   dependency. Hosted workflows remain manually disabled; Windows/macOS native
   execution and real remote-provider turns are not claimed verified.
+
+## Work-item startup failure inbox alerts (2026-11-27)
+
+- Queue reconciliation publishes per-attempt `work_queue_start_failed` facts
+  through the existing notification writer/hub, including startup preparation,
+  ended orchestrator dispatch and failed lead creation. Pending/blocked failures
+  retry delivery without replaying an accepted launch.
+- The additive notification migration retains history/dedupe tombstones and
+  permits project-owned startup facts before a session exists; existing types
+  still require their session. SQL bindings and API types are regenerated.
+- The shared inbox renders the failure icon/reason and the thin client navigates
+  directly to the owning host/project queue. Existing acknowledgement/clear
+  actions remain host scoped; no desktop capability or permission is added.
+- Merge seams: queue scheduler/runtime error transitions, notification intent
+  enrichment/persistence, API notification kinds/targets and shared inbox
+  navigation. Preserve the existing session/PR notification behavior and thin
+  build guard. Upstream implementations remain in source.
+- Validation and source commit references are recorded in the implementation PR.

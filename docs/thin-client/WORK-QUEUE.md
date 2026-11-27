@@ -688,3 +688,27 @@ to their requests. Unsent categories remain in the host/project-scoped form draf
 across navigation and retries; losing host support blocks silent category loss.
 Use the matching private daemon to save categories. This adds no listener, local
 execution, IPC or scheduling authority.
+
+## Startup failure notifications (2026-11-27)
+
+When a saved work item fails to start, the host records an unread **Work item
+failed to start** notification with its title (or prompt preview) and the failure
+reason. This includes an orchestrator ending without launching the item, a failed
+lead launch, and startup preparation errors. The thin client receives the existing
+authenticated notification stream even while another page is open. Clicking the
+notification opens that host's project Work queue, including when no lead session
+was created.
+
+Notifications are historical failure facts, separate from the item's existing
+Needs attention/Retry behavior. Each startup attempt has its own durable dedupe
+key: repeated reconciliation, acknowledgement, dismissal and daemon restarts
+do not re-raise the same fact. A new failed retry may notify again. Persisted
+startup failures retry notification delivery after a temporary write failure.
+Normal recovery checks, revision conflicts, successful starts and explicitly
+stopped/cancelled work do not produce startup failure alerts.
+
+A matching private daemon and rebuilt thin desktop are required. An additive
+notification-table migration preserves history and source dedupe keys while
+allowing a project-owned failure without a session. Existing session/PR
+notification requirements remain enforced. No new listener, desktop IPC, OS
+notification permission, local execution or Cloud capability is added.

@@ -18,6 +18,10 @@ type NotificationIntent struct {
 	// SourceKey makes one terminal fact idempotent across retries and restarts.
 	SourceKey string
 
+	// Work-item startup failure context; no session exists for some failures.
+	WorkItemLabel string
+	FailureReason string
+
 	// Enrichment hints. These avoid storage reads on the hot path.
 	SessionDisplayName string
 	PRNumber           int

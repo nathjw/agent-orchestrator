@@ -20,7 +20,7 @@ func enrich(intent Intent) (domain.NotificationRecord, error) {
 	if !intent.Type.Valid() {
 		return domain.NotificationRecord{}, domain.ErrInvalidNotificationType
 	}
-	if intent.Type != domain.NotificationNeedsInput && rec.PRURL == "" {
+	if intent.Type != domain.NotificationNeedsInput && intent.Type != domain.NotificationWorkQueueStartFailed && rec.PRURL == "" {
 		return domain.NotificationRecord{}, domain.ErrInvalidNotificationRecord
 	}
 	rec.Title = titleForIntent(intent)
@@ -33,6 +33,8 @@ func enrich(intent Intent) (domain.NotificationRecord, error) {
 
 func titleForIntent(intent Intent) string {
 	switch intent.Type {
+	case domain.NotificationWorkQueueStartFailed:
+		return fmt.Sprintf("Work item failed to start: %s", intent.WorkItemLabel)
 	case domain.NotificationNeedsInput:
 		return fmt.Sprintf("%s needs your input", sessionLabel(intent))
 	case domain.NotificationReadyToMerge:
@@ -58,6 +60,8 @@ func titleForIntent(intent Intent) string {
 
 func bodyForIntent(intent Intent) string {
 	switch intent.Type {
+	case domain.NotificationWorkQueueStartFailed:
+		return intent.FailureReason
 	case domain.NotificationNeedsInput:
 		return "Your agent is waiting on you to continue."
 	case domain.NotificationReadyToMerge:
