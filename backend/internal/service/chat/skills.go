@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -38,6 +39,7 @@ func (s *Service) Skills(ctx context.Context, id domain.SessionID) ([]ports.Chat
 	if err != nil {
 		return nil, err
 	}
+	skills = slices.DeleteFunc(skills, func(skill ports.ChatSkill) bool { return isChatResetCommand("/" + skill.Name) })
 	home, _ := os.UserHomeDir()
 	return withSkillMetadata(skills, skillRoots(record.Metadata.WorkspacePath, home)), nil
 }

@@ -1623,6 +1623,9 @@ func (c *Controller) sendLocked(
 	providerOverride *ports.ChatUserMessage,
 	followers []string,
 ) (domain.ConversationTurn, error) {
+	if err := validateChatLifecycleCommand(msg); err != nil {
+		return domain.ConversationTurn{}, err
+	}
 	if err := c.taskAgentExecutionAllowed(ctx); err != nil {
 		return domain.ConversationTurn{}, err
 	}

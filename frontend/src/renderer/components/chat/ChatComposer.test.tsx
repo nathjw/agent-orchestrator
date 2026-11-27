@@ -2042,6 +2042,26 @@ describe("steering", () => {
 /* ---- slash commands ------------------------------------------------------ */
 
 describe("slash commands", () => {
+	it.each(["/new", "/clear", "/NEW session"])("blocks manually typed %s without clearing the draft", async (command) => {
+		const { onSend, field } = renderComposer();
+		await typeInComposer(field, command);
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(screen.getByText(/cannot be used in Chat/)).toBeVisible());
+		expect(onSend).not.toHaveBeenCalled();
+		expect(field.textContent).toContain(command);
+	});
+
+	it("hides provider reset commands from suggestions", async () => {
+		const { field } = renderComposer({ skills: [
+			{ name: "new", displayName: "new", source: "agent" },
+			{ name: "clear", displayName: "clear", source: "agent" },
+			{ name: "compact", displayName: "compact", source: "agent" },
+		] });
+		await typeInComposer(field, "/");
+		expect(screen.getAllByRole("option")).toHaveLength(1);
+		expect(screen.getByRole("option")).toHaveTextContent(/compact/i);
+	});
+
 	it("opens the skill menu on a leading slash", async () => {
 		const { field } = renderComposer({ skills: SKILLS });
 		await typeInComposer(field, "/");
