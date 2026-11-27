@@ -2661,3 +2661,49 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   affected-suite checks in 122 files and both typechecks pass. Nine-state native
   comparisons and exact gaps are recorded in the
   implementation session's registered report.
+
+## Work queue attachments (2026-11-27)
+
+- Implemented in `b47b6cb87b`, with duplicate-reference validation in
+  `4436fd7e0b`. Merge `0f37460078` preserves private main's flat host/project
+  navigation and both independent native smoke flows. Matching native captures
+  use base `11e8348911`.
+- Adds picker/paste/drop, removable file chips and new-image thumbnails to thin
+  work item prompts, reusing Chat's reader, display components and file limits.
+  Unsent attachments remain in renderer memory across queue navigation.
+- Saves daemon-owned canonical files and a separate additive descriptor column.
+  Pending edits preserve omitted lists, scope retained references to the item,
+  and keep revision/admission fences. The regenerated SQL/API bindings and
+  `attachmentsSupported` capability must be preserved on upstream merges.
+- Queue lead preparation reads saved bytes only for the current queue identity.
+  Existing spawn projection and restore retain files in the task workspace;
+  durable deferred prompts include their paths without starting an early turn.
+- Linux native before/after captures use an isolated sandboxed Electron checkout
+  and disposable HTTP fixture. Client packaging and capability audit pass.
+  The task report records complete verification results and exact platform gaps.
+  This change does not deploy/restart a live daemon or restore desktop execution.
+
+- Verification on the merged tree includes all 292 thin tests, both frontend
+  typechecks, the private daemon build, complete queue race suite, generated
+  SQL/API drift checks and Linux packaging/audit/native attachment lifecycle.
+  The registered task report distinguishes broader upstream fixture failures,
+  host inotify exhaustion, missing test shells and unavailable Docker/non-Linux
+  checks. Hosted workflows remain manually disabled. No real-provider turn or
+  live daemon deployment is included.
+
+- Follow-up `5ba2966b03` blocks silent loss of unsent files if the host no longer
+  advertises attachment support. New draft files can be explicitly removed to
+  submit text only. Unit and sandboxed native navigation regressions cover it.
+
+- Review follow-up extends the real router's attachment deadline to queue POST
+  creation and PUT editing. Unmarked/unrelated requests retain the REST budget.
+  Queue files now use a distinct, symlink-fenced canonical namespace; per-item
+  create/edit/delete fences and committed-state pruning remove replaced,
+  removed, deleted and failed-upload bytes without racing scheduler claims.
+  Preserve this namespace and cleanup when merging attachment-store changes.
+
+- Rebased the attachment series from approved head `74f94b82bb` onto private
+  main `25e279237b`, retaining adversarial reviewer settings, readable Chat posts
+  and shared preview width/image improvements. The sole ledger conflict keeps
+  both histories. SQL/API regeneration has no drift, and the attachment editor,
+  runtime, timeout and cleanup code matches the previously approved head.

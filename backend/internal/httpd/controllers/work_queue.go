@@ -122,8 +122,34 @@ func (c *WorkQueueController) item(w http.ResponseWriter, r *http.Request) {
 		return
 	default:
 		var in WorkQueueItemRequest
-		if !queueDecode(w, r, &in) {
+		r.Body = http.MaxBytesReader(w, r.Body, maxSpawnBodyBytes)
+		if err := decodeJSONStrict(r, &in); err != nil {
+			envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_JSON", "Invalid work queue request", nil)
 			return
+		}
+		if in.Attachments != nil {
+			if len(*in.Attachments) > maxAttachments {
+				envelope.WriteAPIError(w, r, 400, "bad_request", "TOO_MANY_ATTACHMENTS", "too many attachments", nil)
+				return
+			}
+			total := 0
+			for index := range *in.Attachments {
+				a := &(*in.Attachments)[index]
+				if a.Path != "" {
+					continue
+				}
+				decoded, err := decodeAttachment(AttachmentInput{MimeType: a.MimeType, Data: a.Data}, maxAttachmentBytes)
+				if err != nil {
+					envelope.WriteAPIError(w, r, 400, "bad_request", err.code, err.message, nil)
+					return
+				}
+				total += len(decoded.Data)
+				if total > maxAttachmentsBytes {
+					envelope.WriteAPIError(w, r, 400, "bad_request", "ATTACHMENTS_TOO_LARGE", "attachments are too large", nil)
+					return
+				}
+				a.Content, a.Ext = decoded.Data, decoded.Ext
+			}
 		}
 		if r.Method == http.MethodPost {
 			status = 201

@@ -158,6 +158,13 @@ func (s *Store) CreateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 	if err := validateQueueItem(item); err != nil {
 		return item, err
 	}
+	attachments, err := json.Marshal(item.Attachments)
+	if err != nil {
+		return item, err
+	}
+	if item.Attachments == nil {
+		attachments = []byte("[]")
+	}
 	data, err := json.Marshal(item.Settings)
 	if err != nil {
 		return item, err
@@ -187,7 +194,7 @@ func (s *Store) CreateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 		if err != nil {
 			return err
 		}
-		err = q.InsertWorkQueueItem(ctx, gen.InsertWorkQueueItemParams{ID: item.ID, ProjectID: string(item.ProjectID), LaneID: item.LaneID, Position: pos, Title: item.Title, Draft: item.Draft, Prompt: item.Prompt, SettingsJson: string(data), CreationHash: item.CreationHash, CreatedAt: item.CreatedAt, UpdatedAt: item.CreatedAt})
+		err = q.InsertWorkQueueItem(ctx, gen.InsertWorkQueueItemParams{ID: item.ID, ProjectID: string(item.ProjectID), LaneID: item.LaneID, Position: pos, Title: item.Title, Draft: item.Draft, Prompt: item.Prompt, SettingsJson: string(data), AttachmentsJson: string(attachments), CreationHash: item.CreationHash, CreatedAt: item.CreatedAt, UpdatedAt: item.CreatedAt})
 		if err != nil {
 			return err
 		}
@@ -251,6 +258,13 @@ func (s *Store) EditWorkQueueItem(ctx context.Context, item domain.WorkQueueItem
 	if err := validateQueueItem(item); err != nil {
 		return err
 	}
+	attachments, err := json.Marshal(item.Attachments)
+	if err != nil {
+		return err
+	}
+	if item.Attachments == nil {
+		attachments = []byte("[]")
+	}
 	data, err := json.Marshal(item.Settings)
 	if err != nil {
 		return err
@@ -270,7 +284,7 @@ func (s *Store) EditWorkQueueItem(ctx context.Context, item domain.WorkQueueItem
 		} else {
 			item.Position = old.Position
 		}
-		n, err := q.EditPendingWorkQueueItem(ctx, gen.EditPendingWorkQueueItemParams{ID: item.ID, ProjectID: string(item.ProjectID), Revision: item.Revision, LaneID: item.LaneID, Position: item.Position, Title: item.Title, Draft: item.Draft, Prompt: item.Prompt, SettingsJson: string(data), UpdatedAt: item.UpdatedAt})
+		n, err := q.EditPendingWorkQueueItem(ctx, gen.EditPendingWorkQueueItemParams{ID: item.ID, ProjectID: string(item.ProjectID), Revision: item.Revision, LaneID: item.LaneID, Position: item.Position, Title: item.Title, Draft: item.Draft, Prompt: item.Prompt, SettingsJson: string(data), AttachmentsJson: string(attachments), UpdatedAt: item.UpdatedAt})
 		return queueChanged(n, err)
 	})
 }
@@ -413,7 +427,11 @@ func itemFromGen(r gen.WorkQueueItem) (domain.WorkQueueItem, error) {
 	if err := json.Unmarshal([]byte(r.SettingsJson), &settings); err != nil {
 		return domain.WorkQueueItem{}, fmt.Errorf("decode queue item settings: %w", err)
 	}
-	return domain.WorkQueueItem{ID: r.ID, CreationHash: r.CreationHash, ProjectID: domain.ProjectID(r.ProjectID), LaneID: r.LaneID, Position: r.Position, Title: r.Title, Draft: r.Draft, Prompt: r.Prompt, Settings: settings, State: r.State, Phase: r.Phase, Outcome: r.Outcome, Error: r.Error, LeadSessionID: domain.SessionID(r.LeadSessionID), OrchestratorID: domain.SessionID(r.OrchestratorID), Attempt: r.Attempt, DispatchID: r.DispatchID, DispatchAccepted: r.DispatchAccepted, CancelRequested: r.CancelRequested, ResumeGeneration: r.ResumeGeneration, Revision: r.Revision, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, StartedAt: queueTime(r.StartedAt), CompletedAt: queueTime(r.CompletedAt)}, nil
+	var attachments []domain.WorkQueueAttachment
+	if err := json.Unmarshal([]byte(r.AttachmentsJson), &attachments); err != nil {
+		return domain.WorkQueueItem{}, fmt.Errorf("decode queue attachments: %w", err)
+	}
+	return domain.WorkQueueItem{Attachments: attachments, ID: r.ID, CreationHash: r.CreationHash, ProjectID: domain.ProjectID(r.ProjectID), LaneID: r.LaneID, Position: r.Position, Title: r.Title, Draft: r.Draft, Prompt: r.Prompt, Settings: settings, State: r.State, Phase: r.Phase, Outcome: r.Outcome, Error: r.Error, LeadSessionID: domain.SessionID(r.LeadSessionID), OrchestratorID: domain.SessionID(r.OrchestratorID), Attempt: r.Attempt, DispatchID: r.DispatchID, DispatchAccepted: r.DispatchAccepted, CancelRequested: r.CancelRequested, ResumeGeneration: r.ResumeGeneration, Revision: r.Revision, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, StartedAt: queueTime(r.StartedAt), CompletedAt: queueTime(r.CompletedAt)}, nil
 }
 func queueItemsFromGen(rows []gen.WorkQueueItem) ([]domain.WorkQueueItem, error) {
 	out := make([]domain.WorkQueueItem, 0, len(rows))

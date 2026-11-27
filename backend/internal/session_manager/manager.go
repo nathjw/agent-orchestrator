@@ -1142,6 +1142,14 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			return rec, 0, 0, err
 		}
 	}
+	// Queue files are materialized now, but their paths arrive with the durable
+	// deferred assignment. They must not create an attachment-only kickoff turn.
+	initialAttachmentRefs := spawnAttachmentRefs(cfg.Attachments)
+	queueAttachments, err := m.queueSpawnAttachments(ctx, cfg)
+	if err != nil {
+		return domain.SessionRecord{}, 0, 0, fmt.Errorf("queue attachments: %w", err)
+	}
+	cfg.Attachments = append(cfg.Attachments, queueAttachments...)
 	project, err := m.loadProject(ctx, cfg.ProjectID)
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
@@ -1524,7 +1532,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			projectKind:       projectKind,
 			record:            rec,
 			branch:            branch,
-			prompt:            appendAttachmentReferences(prompt, spawnAttachmentRefs(cfg.Attachments)),
+			prompt:            appendAttachmentReferences(prompt, initialAttachmentRefs),
 			systemPrompt:      systemPrompt,
 			systemPromptFile:  systemPromptFile,
 			promptBytes:       promptBytes,
@@ -1608,7 +1616,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnAttachments, err)
 		}
-		prompt = appendAttachmentReferences(prompt, refs)
+		prompt = appendAttachmentReferences(prompt, refs[:len(initialAttachmentRefs)])
 	}
 
 	// Everything above is shared: project, harness, prompts, seed row, worktree,

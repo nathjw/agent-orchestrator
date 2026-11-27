@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -143,9 +144,16 @@ func (r SessionRuntime) Launch(ctx context.Context, i domain.WorkQueueItem) (dom
 		name = domain.BoundCoordinationText(name, 90)
 	}
 	settings := i.Settings
+	prompt := i.Prompt + "\n\n" + domain.WorkQueueWorkflowInstructions(i)
+	if len(i.Attachments) > 0 {
+		prompt += "\n\nAttached files (read these files in the workspace for context):"
+		for index, a := range i.Attachments {
+			prompt += fmt.Sprintf("\n- .ao/attachments/attachment-%d%s", index+1, filepath.Ext(a.Path))
+		}
+	}
 	return r.Coordination.Submit(ctx, coordination.Input{RequestID: domain.WorkQueueLeadRequestID(i.ID), CallerSessionID: i.OrchestratorID, Operation: "spawn", NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{
 		ProjectID: i.ProjectID, Kind: domain.KindWorker, Harness: settings.Lead.Harness, Mode: settings.Mode, ApprovalMode: settings.Lead.AgentConfig.Permissions,
-		Prompt: i.Prompt + "\n\n" + domain.WorkQueueWorkflowInstructions(i), Model: settings.Lead.AgentConfig.Model, Effort: settings.Lead.AgentConfig.Effort, AgentMode: settings.Lead.AgentConfig.Mode, EffortOverride: true, AgentConfigResolved: true,
+		Prompt: prompt, Model: settings.Lead.AgentConfig.Model, Effort: settings.Lead.AgentConfig.Effort, AgentMode: settings.Lead.AgentConfig.Mode, EffortOverride: true, AgentConfigResolved: true,
 		ReviewerOverride: &settings.Reviewer, AutoReviewOverride: &settings.AutoReview, DeferInitialPrompt: true, DisplayName: name, DisplayNameExplicit: true,
 	}})
 }

@@ -21,7 +21,7 @@ const make=(id:string,extra:Partial<Summary>={}):Summary=>({id,projectId:"p",lan
 let data:components["schemas"]["WorkQueueResponse"];
 beforeEach(()=>{
  useWorkQueueDraftStore.setState({drafts:{}});
- vi.clearAllMocks();mocks.connected=true;data={autoMergeSupported:true,queue:{projectId:"p",running:false,generation:0,revision:3,completionRule:"ready",createdAt:"",updatedAt:""},defaults:settings,hasMore:false,lanes:[{id:"a",projectId:"p",name:"Main",position:1024,createdAt:""},{id:"b",projectId:"p",name:"Parallel",position:2048,createdAt:""}],items:[make("first"),make("done",{state:"completed",phase:"completed",outcome:"completed",leadSessionId:"lead-done"})]};
+ vi.clearAllMocks();mocks.connected=true;data={attachmentsSupported:true,autoMergeSupported:true,queue:{projectId:"p",running:false,generation:0,revision:3,completionRule:"ready",createdAt:"",updatedAt:""},defaults:settings,hasMore:false,lanes:[{id:"a",projectId:"p",name:"Main",position:1024,createdAt:""},{id:"b",projectId:"p",name:"Parallel",position:2048,createdAt:""}],items:[make("first"),make("done",{state:"completed",phase:"completed",outcome:"completed",leadSessionId:"lead-done"})]};
  mocks.get.mockImplementation(async()=>({data}));for(const fn of [mocks.post,mocks.put,mocks.delete])fn.mockResolvedValue({data:{ok:true}});
 });
 afterEach(cleanup);
@@ -304,4 +304,52 @@ it("requires a supporting daemon to save Draft and omits the flag for older host
  await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Normal pending work");
  await user.click(screen.getByRole("button",{name:"Add to queue"}));
  expect(mocks.post.mock.calls[0][1].body.draft).toBeUndefined();
+});
+
+it("picks, removes and saves attachment bytes with their original names",async()=>{
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
+ const dialog=within(screen.getByRole("dialog",{name:"New work item"}));
+ await user.type(dialog.getByRole("textbox",{name:"Work item prompt"}),"Use the attached specification");
+ await user.upload(dialog.getByLabelText("Work item attachments"),[new File(["spec"],"brief.txt",{type:"text/plain"}),new File(["ignore"],"remove.txt",{type:"text/plain"})]);
+ await waitFor(()=>expect(dialog.getByRole("button",{name:"Remove brief.txt"})).toBeVisible());
+ await user.click(await dialog.findByRole("button",{name:"Remove remove.txt"}));
+ await user.click(dialog.getByRole("button",{name:"Add to queue"}));
+ expect(mocks.post.mock.calls[0][1]).toMatchObject({headers:{"X-AO-Attachment-Upload":"1"},body:{attachments:[{name:"brief.txt",mimeType:"text/plain",data:"c3BlYw=="}]}});
+});
+it("pastes and drops files and preserves them across queue navigation",async()=>{
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
+ const prompt=screen.getByRole("textbox",{name:"Work item prompt"});
+ fireEvent.paste(prompt,{clipboardData:{files:[new File(["paste"],"paste.txt",{type:"text/plain"})]}});
+ await screen.findByRole("button",{name:"Remove paste.txt"});
+ fireEvent.drop(prompt,{dataTransfer:{files:[new File(["drop"],"drop.txt",{type:"text/plain"})]}});
+ await screen.findByRole("button",{name:"Remove drop.txt"});
+ cleanup();await setup();
+ expect(screen.getByRole("button",{name:"Remove paste.txt"})).toBeVisible();expect(screen.getByRole("button",{name:"Remove drop.txt"})).toBeVisible();
+});
+it("preserves saved references on edits and sends an empty list when removed",async()=>{
+ const item={...make("first"),prompt:"Implement first",settings,attachments:[{path:"attachment-saved.txt",name:"spec.txt",mimeType:"text/plain",bytes:4}]};
+ const user=await setup();mocks.get.mockImplementation(async(path:string)=>({data:path.endsWith("/{itemId}")?{item}:data}));
+ await user.click(screen.getByRole("button",{name:"Implement first"}));
+ await screen.findByRole("button",{name:"Remove spec.txt"});await user.click(screen.getByRole("button",{name:"Save changes"}));
+ expect(mocks.put.mock.calls[0][1].body.attachments).toEqual([{path:"attachment-saved.txt"}]);
+ await user.click(screen.getByRole("button",{name:"Implement first"}));
+ await user.click(await screen.findByRole("button",{name:"Remove spec.txt"}));await user.click(screen.getByRole("button",{name:"Save changes"}));
+ expect(mocks.put.mock.calls[1][1].body.attachments).toEqual([]);
+});
+it("disables attachments on older hosts and blocks unsupported SVG files",async()=>{
+ data.attachmentsSupported=false;const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
+ expect(screen.getByRole("button",{name:"Attach files"})).toBeDisabled();expect(screen.getByText("Update this host’s daemon to attach files to work items.")).toBeVisible();
+ await user.click(screen.getByRole("button",{name:/^Cancel$/}));data.attachmentsSupported=true;
+ await user.click(screen.getByRole("button",{name:"Work item"}));
+ await user.upload(screen.getByLabelText("Work item attachments"),new File(["<svg/>"],"unsafe.svg",{type:"image/svg+xml"}));
+ expect(await screen.findByRole("alert")).toHaveTextContent("SVG files are not supported");expect(screen.queryByRole("button",{name:"Remove unsafe.svg"})).not.toBeInTheDocument();
+});
+
+it("does not silently drop files when an older host is opened with an unsent attachment draft",async()=>{
+ data.attachmentsSupported=false;
+ useWorkQueueDraftStore.getState().setDraft(JSON.stringify(["host","p"]),{requestId:"capability-draft",prompt:"Keep the attached context",laneId:"a",settings,attachments:[{id:"file",name:"spec.txt",mimeType:"text/plain",bytes:4,data:"c3BlYw=="}]});
+ const user=await setup();
+ const save=screen.getByRole("button",{name:"Add to queue"});expect(save).toBeDisabled();expect(mocks.post).not.toHaveBeenCalled();
+ await user.click(screen.getByRole("button",{name:"Remove spec.txt"}));expect(save).toBeEnabled();
+ await user.click(save);expect(mocks.post.mock.calls[0][1].body.attachments).toBeUndefined();
 });

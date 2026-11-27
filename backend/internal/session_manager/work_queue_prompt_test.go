@@ -2,10 +2,15 @@ package sessionmanager
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 type queuePromptStore struct {
@@ -58,5 +63,93 @@ func TestQueueSupervisorGetsActionableToolGuidance(t *testing.T) {
 		if !strings.Contains(prompt, want) {
 			t.Fatal("missing supervision guidance", want)
 		}
+	}
+}
+
+func (s queuePromptStore) GetWorkQueueItem(context.Context, string) (domain.WorkQueueItem, bool, error) {
+	return s.item, s.found, nil
+}
+
+func TestQueueSpawnAttachmentBytesAndLaunchFences(t *testing.T) {
+	m, st, _, _ := newManager()
+	m.attachments = attachmentstore.New(t.TempDir())
+	const name = "attachment-saved.txt"
+	if err := m.attachments.ForWorkQueue().PutCanonical(t.Context(), "wq-files", name, []byte("spec")); err != nil {
+		t.Fatal(err)
+	}
+	item := domain.WorkQueueItem{ID: "wq-files", ProjectID: "p", OrchestratorID: "orchestrator", State: "in_progress", Attachments: []domain.WorkQueueAttachment{{Path: name, Bytes: 4, Name: "spec.txt"}}}
+	m.store = queuePromptStore{fakeStore: st, found: true, item: item}
+	cfg := ports.SpawnConfig{ClientRequestID: "work:queue-lead-wq-files", ProjectID: "p", ParentSessionID: "orchestrator", Kind: domain.KindWorker}
+	files, err := m.queueSpawnAttachments(t.Context(), cfg)
+	if err != nil || len(files) != 1 || string(files[0].Data) != "spec" {
+		t.Fatal(files, err)
+	}
+	workspace := t.TempDir()
+	refs, err := m.writeSpawnAttachments(t.Context(), "lead", workspace, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(workspace, refs[0]))
+	if err != nil || string(data) != "spec" || refs[0] != ".ao/attachments/attachment-1.txt" {
+		t.Fatal(refs, string(data), err)
+	}
+	for _, change := range []func(*ports.SpawnConfig){
+		func(c *ports.SpawnConfig) { c.ProjectID = "other" },
+		func(c *ports.SpawnConfig) { c.ParentSessionID = "other" },
+		func(c *ports.SpawnConfig) { c.Kind = domain.KindTaskAgent },
+	} {
+		bad := cfg
+		change(&bad)
+		if _, err := m.queueSpawnAttachments(t.Context(), bad); err == nil {
+			t.Fatal("accepted foreign launch", bad)
+		}
+	}
+	item.CancelRequested = true
+	m.store = queuePromptStore{fakeStore: st, found: true, item: item}
+	if _, err := m.queueSpawnAttachments(t.Context(), cfg); err == nil {
+		t.Fatal("accepted cancelled item")
+	}
+	item.CancelRequested = false
+	item.Attachments[0].Path = "../../escape.txt"
+	m.store = queuePromptStore{fakeStore: st, found: true, item: item}
+	if _, err := m.queueSpawnAttachments(t.Context(), cfg); err == nil {
+		t.Fatal("accepted escaping path")
+	}
+}
+
+func TestQueueSpawnAttachmentsDoNotStartAnEarlyChatTurn(t *testing.T) {
+	for _, async := range []bool{false, true} {
+		t.Run(fmt.Sprint(async), func(t *testing.T) {
+			launcher := &recordingLauncher{}
+			m, st, _ := newChatManager(launcher)
+			m.workspace.(*fakeWorkspace).path = t.TempDir()
+			m.attachments = attachmentstore.New(t.TempDir())
+			const name = "attachment-saved.txt"
+			if err := m.attachments.ForWorkQueue().PutCanonical(t.Context(), "wq-files", name, []byte("spec")); err != nil {
+				t.Fatal(err)
+			}
+			item := domain.WorkQueueItem{ID: "wq-files", ProjectID: chatTestProject, OrchestratorID: "orchestrator", State: "in_progress", Attachments: []domain.WorkQueueAttachment{{Path: name, Bytes: 4}}}
+			m.store = queuePromptStore{fakeStore: st, found: true, item: item}
+			cfg := asyncChatSpawnConfig("")
+			cfg.Async = async
+			cfg.ClientRequestID = "work:queue-lead-wq-files"
+			cfg.ParentSessionID = "orchestrator"
+			deferred := deferredBackground(m)
+			rec, _, _, err := m.Spawn(t.Context(), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, work := range *deferred {
+				work()
+			}
+			if len(launcher.queued) != 0 || len(launcher.turns) != 0 {
+				t.Fatal("attachments started a turn before the saved assignment", launcher.queued, launcher.turns)
+			}
+			stored := st.sessions[rec.ID]
+			data, err := os.ReadFile(filepath.Join(stored.Metadata.WorkspacePath, ".ao/attachments/attachment-1.txt"))
+			if err != nil || string(data) != "spec" {
+				t.Fatal("attachments not ready for deferred assignment", string(data), err)
+			}
+		})
 	}
 }

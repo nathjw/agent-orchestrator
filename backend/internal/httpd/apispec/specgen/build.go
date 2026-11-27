@@ -164,6 +164,8 @@ func schemaName(_ reflect.Type, defaultName string) string {
 // the drift test fails until the spec is regenerated, which flags the gap.
 var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names include reset-credit contracts; no credential value is stored here.
 	"DomainConversationGoal":                               "ConversationGoal",
+	"WorkqueueAttachmentInput":                             "WorkQueueAttachmentInput",
+	"DomainWorkQueueAttachment":                            "WorkQueueAttachment",
 	"ControllersWorkQueueResponse":                         "WorkQueueResponse",
 	"ControllersWorkQueueItemRequest":                      "WorkQueueItemRequest",
 	"ControllersWorkQueueItemResponse":                     "WorkQueueItemResponse",

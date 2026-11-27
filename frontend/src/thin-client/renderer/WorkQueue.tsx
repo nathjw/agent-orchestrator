@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { components } from "../../api/schema";
@@ -11,12 +11,16 @@ import { Input } from "../../renderer/components/ui/input";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../renderer/components/ui/dropdown-menu";
 import { ArrowDown, ArrowUp, ChevronRight, CircleCheck, Clock, Columns2, GitMerge, LoaderCircle, MoreVertical, Pause, Play, Plus, RefreshCw, ShieldCheck, Trash2, X } from "../../renderer/components/app-icons";
 
+import { useFileAttachments, purgeFileAttachments, type FileAttachment } from "../../renderer/hooks/useFileAttachments";
+import { AttachmentFileText, AttachmentThumbnail } from "../../renderer/components/chat/StagedAttachmentItems";
+import { Paperclip } from "lucide-react";
 import { WorkItemSettingsFields } from "./WorkItemSettingsFields";
 import { useWorkQueueDraftStore, workQueueDraftKey, type WorkQueueDraft } from "./work-queue-drafts";
 
 type Item = components["schemas"]["WorkQueueItem"];
 type Summary = components["schemas"]["WorkQueueItemSummary"];
 type Settings = components["schemas"]["WorkQueueSettings"];
+const attachmentKey=(host:string,project:string,request:string)=>JSON.stringify(["queue",host,project,request]);
 type Lane = components["schemas"]["WorkQueueLane"];
 export const workQueueKey = (host: string, project: string) => ["project-work-queue", host, project] as const;
 export function workQueuePhase(item: Summary, running: boolean) {
@@ -42,6 +46,7 @@ export function WorkQueue({hostId, projectId}: {hostId: string; projectId: strin
  const draftKey = workQueueDraftKey(hostId,projectId);
  const draft = useWorkQueueDraftStore(state=>state.drafts[draftKey]);
  const {setDraft,updateDraft,setSubmission,clearDraft} = useWorkQueueDraftStore.getState();
+ const updateEditorDraft=useCallback((update:(draft:WorkQueueDraft)=>WorkQueueDraft)=>updateDraft(draftKey,update),[draftKey,updateDraft]);
  const busy = actionBusy || Boolean(draft?.submitting);
  const error = actionError || draft?.error || "";
  const [itemEditor, setEditor] = useState<{item: Item; laneId: string} | null>(null);
@@ -115,7 +120,7 @@ export function WorkQueue({hostId, projectId}: {hostId: string; projectId: strin
   </div>
   {laneEditor&&<div role="dialog" aria-modal="true" aria-label={laneEditor.id?"Rename lane":"New lane"} className="absolute inset-0 z-20 flex items-center justify-center bg-background/90 p-6"><form className="w-full max-w-md rounded-xl border border-border bg-background p-5 shadow-lg" onSubmit={event=>{event.preventDefault();void run(()=>laneEditor.id?client().PUT("/api/v1/projects/{projectId}/work-queue/lanes/{laneId}",{params:{path:{...path,laneId:laneEditor.id}},body:{name:laneEditor.name}}):client().POST("/api/v1/projects/{projectId}/work-queue/lanes",{params:{path},body:{name:laneEditor.name}}),()=>setLaneEditor(null));}}><h2 className="mb-4 font-medium">{laneEditor.id?"Rename lane":"New lane"}</h2><Input aria-label="Lane name" autoFocus maxLength={60} value={laneEditor.name} onChange={e=>setLaneEditor({...laneEditor,name:e.target.value})}/><div className="mt-4 flex justify-end gap-2"><Button type="button" variant="quiet" onClick={()=>setLaneEditor(null)}>Cancel</Button><Button disabled={busy||!laneEditor.name.trim()}>Save</Button></div>{error&&<p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}</form></div>}
   {confirmation&&<div className="absolute inset-0 z-30 flex items-center justify-center bg-background/90 p-6" role="alertdialog" aria-modal="true" aria-label={confirmation.title}><div className="max-w-md rounded-xl border border-border bg-background p-5 shadow-lg"><h2 className="font-medium">{confirmation.title}</h2><p className="mt-2 text-sm text-muted-foreground">{confirmation.description}</p><div className="mt-5 flex justify-end gap-2"><Button variant="quiet" disabled={busy} onClick={()=>setConfirmation(null)}>Keep working</Button><Button disabled={busy} onClick={()=>void run(confirmation.action,()=>setConfirmation(null))}>Confirm</Button></div>{error&&<p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}</div></div>}
-  {editor&&<WorkQueueEditor key={editor.item?.id??draft?.requestId} draft={draft} onDraftChange={update=>updateDraft(draftKey,update)} initial={editor.item} laneId={editor.laneId} lanes={data.lanes} defaults={data.defaults} autoMergeSupported={data.autoMergeSupported} draftSupported={Boolean(data.draftSupported)} hostId={hostId} projectId={projectId} busy={busy} error={error} onClose={closeEditor} onSave={(title,prompt,laneId,settings,clientRequestId,isDraft)=>void run(()=>editor.item?client().PUT("/api/v1/projects/{projectId}/work-queue/items/{itemId}",{params:{path:{...path,itemId:editor.item.id}},body:{title:title||undefined,prompt,laneId,settings,draft:data.draftSupported?isDraft:undefined,revision:editor.item.revision}}):client().POST("/api/v1/projects/{projectId}/work-queue/items",{params:{path},body:{title:title||undefined,prompt,laneId,settings,clientRequestId,draft:data.draftSupported?isDraft:undefined}}),()=>{if(!editor.item)clearDraft(draftKey,clientRequestId);setEditor(null);},editor.item?undefined:clientRequestId)}/>}
+  {editor&&<WorkQueueEditor key={editor.item?.id??draft?.requestId} draft={draft} onDraftChange={updateEditorDraft} initial={editor.item} laneId={editor.laneId} lanes={data.lanes} defaults={data.defaults} autoMergeSupported={data.autoMergeSupported} draftSupported={Boolean(data.draftSupported)} attachmentsSupported={Boolean(data.attachmentsSupported)} hostId={hostId} projectId={projectId} busy={busy} error={error} onClose={closeEditor} onSave={(title,prompt,laneId,settings,clientRequestId,isDraft,files)=>void run(()=>editor.item?client().PUT("/api/v1/projects/{projectId}/work-queue/items/{itemId}",{params:{path:{...path,itemId:editor.item.id}},headers:files?.length?{"X-AO-Attachment-Upload":"1"}:undefined,body:{attachments:files,title:title||undefined,prompt,laneId,settings,draft:data.draftSupported?isDraft:undefined,revision:editor.item.revision}}):client().POST("/api/v1/projects/{projectId}/work-queue/items",{params:{path},headers:files?.length?{"X-AO-Attachment-Upload":"1"}:undefined,body:{attachments:files,title:title||undefined,prompt,laneId,settings,clientRequestId,draft:data.draftSupported?isDraft:undefined}}),()=>{purgeFileAttachments(attachmentKey(hostId,projectId,clientRequestId));if(!editor.item)clearDraft(draftKey,clientRequestId);setEditor(null);},editor.item?undefined:clientRequestId)}/>}
  </section>;
 }
 
@@ -134,26 +139,46 @@ function QueueCard({item,running,busy,hostId,projectId,lanes,onOpen,onToggleDraf
  </article>;
 }
 
-function WorkQueueEditor({draft,onDraftChange,initial,laneId:initialLane,lanes,defaults,autoMergeSupported,draftSupported,hostId,projectId,busy,error,onClose,onSave}: {draft?:WorkQueueDraft;onDraftChange:(update:(draft:WorkQueueDraft)=>WorkQueueDraft)=>void;initial?:Item;laneId:string;lanes:Lane[];defaults:Settings;autoMergeSupported:boolean;draftSupported:boolean;hostId:string;projectId:string;busy:boolean;error:string;onClose:()=>void;onSave:(title:string,prompt:string,lane:string,settings:Settings,requestId:string,isDraft:boolean)=>void}) {
- const [itemDraft,setItemDraft]=useState<WorkQueueDraft>(()=>({requestId:crypto.randomUUID(),title:initial?.title??"",isDraft:Boolean(initial?.draft),prompt:initial?.prompt??"",laneId:initialLane,settings:structuredClone(initial?.settings??defaults)}));
+function WorkQueueEditor({draft,onDraftChange,initial,laneId:initialLane,lanes,defaults,autoMergeSupported,draftSupported,attachmentsSupported,hostId,projectId,busy,error,onClose,onSave}: {draft?:WorkQueueDraft;onDraftChange:(update:(draft:WorkQueueDraft)=>WorkQueueDraft)=>void;initial?:Item;laneId:string;lanes:Lane[];defaults:Settings;autoMergeSupported:boolean;draftSupported:boolean;attachmentsSupported:boolean;hostId:string;projectId:string;busy:boolean;error:string;onClose:()=>void;onSave:(title:string,prompt:string,lane:string,settings:Settings,requestId:string,isDraft:boolean,files?:components["schemas"]["WorkQueueItemRequest"]["attachments"])=>void}) {
+ const [itemDraft,setItemDraft]=useState<WorkQueueDraft>(()=>({requestId:crypto.randomUUID(),title:initial?.title??"",isDraft:Boolean(initial?.draft),prompt:initial?.prompt??"",attachments:initial?.attachments?.map(a=>({id:a.path,stagedPath:a.path,name:a.name,mimeType:a.mimeType,bytes:a.bytes})),laneId:initialLane,settings:structuredClone(initial?.settings??defaults)}));
  const {requestId,title="",isDraft=false,prompt,laneId,settings}=initial?itemDraft:draft!;
  const setForm=initial?setItemDraft:onDraftChange;
  const setSettings=(update:Settings|((current:Settings)=>Settings))=>setForm(current=>({...current,settings:typeof update==="function"?update(current.settings):update}));
  const [settingsValid,setSettingsValid]=useState(true);
  const readOnly=Boolean(initial&&initial.state!=="pending");
- return <div role="dialog" aria-modal="true" aria-label={initial?"Work item":"New work item"} onKeyDown={event=>{if(event.key==="Escape"&&!busy)onClose();}} className="absolute inset-0 z-20 flex flex-col bg-background">
-  <div className="flex shrink-0 items-center justify-between border-b border-border/50 px-6 py-3"><h2 className="text-sm font-medium">{initial?readOnly?"Saved work item":"Edit work item":"New work item"}</h2><Button variant="quiet" size="icon-sm" aria-label="Close work item" disabled={busy} onClick={onClose}><X/></Button></div>
+ const picker=useRef<HTMLInputElement>(null);
+ const onAttachmentsChange=useCallback((attachments:FileAttachment[])=>setForm(current=>({...current,attachments})),[setForm]);
+ const files=useFileAttachments({initialKey:attachmentKey(hostId,projectId,requestId),initialAttachments:(initial?itemDraft:draft)?.attachments,onAttachmentsChange});
+ const close=()=>{purgeFileAttachments(attachmentKey(hostId,projectId,requestId));onClose();};
+ const attachmentDisabled=readOnly||busy||!attachmentsSupported;
+ const unsupportedAttachments=!attachmentsSupported&&(files.attachments.length>0||Boolean(initial?.attachments?.length));
+ const uploadFiles=(selected:Iterable<File>)=>{if(!attachmentDisabled)void files.addFiles(selected);};
+ const save=()=>onSave(title.trim(),prompt,laneId,settings,requestId,isDraft,attachmentsSupported?files.attachments.map(file=>file.stagedPath?{path:file.stagedPath}:{name:file.name,mimeType:file.mimeType,data:file.data}):undefined);
+ return <div role="dialog" aria-modal="true" aria-label={initial?"Work item":"New work item"} onKeyDown={event=>{if(event.key==="Escape"&&!busy)close();}} className="absolute inset-0 z-20 flex flex-col bg-background">
+  <div className="flex shrink-0 items-center justify-between border-b border-border/50 px-6 py-3"><h2 className="text-sm font-medium">{initial?readOnly?"Saved work item":"Edit work item":"New work item"}</h2><Button variant="quiet" size="icon-sm" aria-label="Close work item" disabled={busy} onClick={close}><X/></Button></div>
   <div className="min-h-0 flex-1 overflow-auto px-6 py-8"><div className="mx-auto w-full max-w-(--ao-chat-max-width) space-y-6">
    <div><h3 className="text-xl font-medium">What do you want to work on?</h3><p className="mt-2 text-sm text-muted-foreground">{isDraft?"Drafts stay saved until you mark them as pending.":"The orchestrator starts a new lead with this prompt when its lane is free."}</p></div>
    <label className="block space-y-2 text-sm"><span>Title <span className="text-muted-foreground">(optional)</span></span><Input aria-label="Work item title" autoFocus={!readOnly} readOnly={readOnly} disabled={busy} maxLength={120} value={title} onChange={event=>{const title=event.target.value;setForm(current=>({...current,title}));}} placeholder="A short name for this work item"/></label>
-   <textarea aria-label="Work item prompt" readOnly={readOnly||busy} value={prompt} maxLength={102400} onChange={event=>{const prompt=event.target.value;setForm(current=>({...current,prompt}));}} placeholder="Describe the change or issue to work on…" className="min-h-44 w-full resize-y rounded-xl border border-border bg-muted/15 p-4 text-sm leading-relaxed outline-none focus:border-primary/40"/>
+   <div onDragOver={event=>{if(!attachmentDisabled&&event.dataTransfer.types.includes("Files"))event.preventDefault();}} onDrop={event=>{if(event.dataTransfer.files.length){event.preventDefault();uploadFiles(Array.from(event.dataTransfer.files));}}} className="space-y-3">
+   <textarea onPaste={event=>{const selected=Array.from(event.clipboardData.files);if(selected.length&&!attachmentDisabled){event.preventDefault();uploadFiles(selected);}}} aria-label="Work item prompt" readOnly={readOnly||busy} value={prompt} maxLength={102400} onChange={event=>{const prompt=event.target.value;setForm(current=>({...current,prompt}));}} placeholder="Describe the change or issue to work on…" className="min-h-44 w-full resize-y rounded-xl border border-border bg-muted/15 p-4 text-sm leading-relaxed outline-none focus:border-primary/40"/>
+   <div className="flex flex-wrap items-center gap-2">
+    {files.attachments.map(file=><div key={file.id} className="flex max-w-full items-center gap-2 rounded-md border border-border px-2 py-1.5 text-xs">
+     {file.dataUrl&&<AttachmentThumbnail src={file.dataUrl} name={file.name}/>}
+     <AttachmentFileText name={file.name} bytes={file.bytes}/>
+     {!readOnly&&<Button type="button" variant="quiet" size="icon-sm" aria-label={`Remove ${file.name}`} disabled={busy} onClick={()=>files.remove(file.id)}><X/></Button>}
+    </div>)}
+    {files.pendingAttachments.map(file=><div key={file.id} className="flex items-center gap-2 text-xs text-muted-foreground"><LoaderCircle className="size-3 animate-spin"/>{file.name}<Button variant="quiet" size="icon-sm" aria-label={`Cancel ${file.name}`} onClick={()=>files.cancelPending(file.id)}><X/></Button></div>)}
+   </div>
+   {!readOnly&&<><input ref={picker} type="file" multiple hidden aria-label="Work item attachments" disabled={attachmentDisabled} onChange={event=>{uploadFiles(Array.from(event.target.files??[]));event.target.value="";}}/><div className="flex items-center gap-3"><Button type="button" variant="quiet" size="sm" disabled={attachmentDisabled} onClick={()=>picker.current?.click()}><Paperclip/>Attach files</Button><p className="text-xs text-muted-foreground">{attachmentsSupported?"Drop or paste files, or choose up to 8 files. 50 MB per file, 100 MB total.":"Update this host’s daemon to attach files to work items."}</p></div></>}
+   {files.error&&<p role="alert" className="text-sm text-destructive">{files.error}</p>}
+   </div>
    <fieldset disabled={readOnly||busy} className="space-y-5 disabled:opacity-75">
     <div className="rounded-xl bg-muted/20 p-4"><label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={isDraft} disabled={!draftSupported} onChange={event=>{const isDraft=event.target.checked;setForm(current=>({...current,isDraft}));}}/>Draft</label><p className="mt-1 text-xs text-muted-foreground">{draftSupported?"Draft items stay editable and won’t start while the queue is running.":"Update this host’s daemon to save draft items."}</p></div>
     <div className="flex flex-wrap items-center gap-5 text-sm"><label className="flex items-center gap-2">Lane<select aria-label="Work item lane" className="rounded-md border border-border bg-background px-3 py-1.5" value={laneId} onChange={event=>{const laneId=event.target.value;setForm(current=>({...current,laneId}));}}>{lanes.map(lane=><option key={lane.id} value={lane.id}>{lane.name}</option>)}</select></label></div>
     <WorkItemSettingsFields settings={settings} setSettings={setSettings} hostId={hostId} projectId={projectId} autoMergeSupported={autoMergeSupported} onValidityChange={setSettingsValid}/>
    </fieldset>
    {error&&<p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
-   <div className="flex items-center justify-between gap-4"><p className="text-xs text-muted-foreground">{readOnly?"These launch settings are retained with the work item.":"Settings are saved with this item. Later project changes won’t alter it."}</p><div className="flex shrink-0 gap-2"><Button variant="quiet" disabled={busy} onClick={onClose}>{readOnly?"Close":"Cancel"}</Button>{!readOnly&&<Button disabled={busy||(isDraft&&!draftSupported)||!prompt.trim()||!settingsValid} onClick={()=>onSave(title.trim(),prompt,laneId,settings,requestId,isDraft)}>{busy?<LoaderCircle className="animate-spin"/>:<Plus/>}{initial?"Save changes":isDraft?"Save draft":"Add to queue"}</Button>}</div></div>
+   <div className="flex items-center justify-between gap-4"><p className="text-xs text-muted-foreground">{readOnly?"These launch settings are retained with the work item.":"Settings are saved with this item. Later project changes won’t alter it."}</p><div className="flex shrink-0 gap-2"><Button variant="quiet" disabled={busy} onClick={close}>{readOnly?"Close":"Cancel"}</Button>{!readOnly&&<Button disabled={busy||files.preparing||unsupportedAttachments||(isDraft&&!draftSupported)||!prompt.trim()||!settingsValid} onClick={save}>{busy?<LoaderCircle className="animate-spin"/>:<Plus/>}{initial?"Save changes":isDraft?"Save draft":"Add to queue"}</Button>}</div></div>
   </div></div>
  </div>;
 }

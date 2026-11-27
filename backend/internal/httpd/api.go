@@ -439,19 +439,23 @@ func sessionImportRoute(req *http.Request) bool {
 }
 
 func attachmentUploadRoute(req *http.Request) bool {
-	if req.Method != http.MethodPost {
+	if req.Method != http.MethodPost && req.Method != http.MethodPut {
 		return false
 	}
 	route := chi.RouteContext(req.Context()).RoutePattern()
 	// This route only accepts attachments, including from older clients.
-	if route == "/api/v1/sessions/{sessionId}/attachments" {
+	if req.Method == http.MethodPost && route == "/api/v1/sessions/{sessionId}/attachments" {
 		return true
 	}
 	if req.Header.Get(attachmentUploadHeader) != "1" {
 		return false
 	}
+	if req.Method == http.MethodPut {
+		return route == "/api/v1/projects/{projectId}/work-queue/items/{itemId}"
+	}
 	switch route {
-	case "/api/v1/sessions",
+	case "/api/v1/projects/{projectId}/work-queue/items",
+		"/api/v1/sessions",
 		"/api/v1/orchestrators/delegate",
 		"/api/v1/sessions/{sessionId}/send",
 		"/api/v1/sessions/{sessionId}/conversation/messages",

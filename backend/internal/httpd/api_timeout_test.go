@@ -21,6 +21,7 @@ import (
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionimport"
+	workqueuesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
 )
 
 func remainingRequestBudget(ctx context.Context) time.Duration {
@@ -531,5 +532,65 @@ func TestSessionImportUsesExtendedTimeout(t *testing.T) {
 	router.ServeHTTP(imported, httptest.NewRequest(http.MethodPost, "/api/v1/session-import", strings.NewReader(`{"ids":["a"]}`)))
 	if scan.Code != http.StatusOK || probe.scan < 9*time.Minute || imported.Code != http.StatusOK || probe.imported < 9*time.Minute {
 		t.Fatalf("scan %d in %s, import %d in %s: %s", scan.Code, probe.scan, imported.Code, probe.imported, imported.Body)
+	}
+}
+
+// Exercise the real router/middleware rather than only the queue controller.
+type timeoutProbeWorkQueueService struct {
+	controllers.WorkQueueService
+	budget chan time.Duration
+}
+
+func (s *timeoutProbeWorkQueueService) Create(ctx context.Context, _ domain.ProjectID, _ workqueuesvc.ItemInput) (domain.WorkQueueItem, error) {
+	s.budget <- remainingRequestBudget(ctx)
+	return domain.WorkQueueItem{ID: "item"}, nil
+}
+func (s *timeoutProbeWorkQueueService) Edit(ctx context.Context, _ domain.ProjectID, _ string, _ workqueuesvc.ItemInput) (domain.WorkQueueItem, error) {
+	s.budget <- remainingRequestBudget(ctx)
+	return domain.WorkQueueItem{ID: "item"}, nil
+}
+func (s *timeoutProbeWorkQueueService) SetRunning(ctx context.Context, _ domain.ProjectID, _ int64, _ bool) (domain.ProjectWorkQueue, error) {
+	s.budget <- remainingRequestBudget(ctx)
+	return domain.ProjectWorkQueue{}, nil
+}
+func TestWorkQueueAttachmentBudgetsThroughAPIRouter(t *testing.T) {
+	const ordinary = 250 * time.Millisecond
+	const itemBody = `{"clientRequestId":"file","laneId":"lane","prompt":"Use the file","revision":1,"attachments":[{"name":"spec.txt","mimeType":"text/plain","data":"YQ=="}]}`
+	for _, tc := range []struct {
+		name, method, path, body string
+		upload, extended         bool
+		status                   int
+	}{
+		{"create upload", http.MethodPost, "/api/v1/projects/p/work-queue/items", itemBody, true, true, 201},
+		{"edit upload", http.MethodPut, "/api/v1/projects/p/work-queue/items/item", itemBody, true, true, 200},
+		{"create without marker", http.MethodPost, "/api/v1/projects/p/work-queue/items", itemBody, false, false, 201},
+		{"edit without marker", http.MethodPut, "/api/v1/projects/p/work-queue/items/item", itemBody, false, false, 200},
+		{"unrelated queue PUT", http.MethodPut, "/api/v1/projects/p/work-queue", `{"revision":1,"running":false}`, true, false, 202},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &timeoutProbeWorkQueueService{budget: make(chan time.Duration, 1)}
+			router := NewRouterWithControl(config.Config{RequestTimeout: ordinary}, discardLogger(), nil, APIDeps{WorkQueue: svc}, ControlDeps{})
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			if tc.upload {
+				req.Header.Set(attachmentUploadHeader, "1")
+			}
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, req)
+			if response.Code != tc.status {
+				t.Fatal(response.Code, response.Body.String())
+			}
+			select {
+			case budget := <-svc.budget:
+				if tc.extended && (budget < 9*time.Minute || budget > 10*time.Minute) {
+					t.Fatalf("upload budget = %s", budget)
+				}
+				if !tc.extended && (budget <= 0 || budget > ordinary) {
+					t.Fatalf("ordinary budget = %s", budget)
+				}
+			default:
+				t.Fatal("queue route did not reach the service")
+			}
+		})
 	}
 }
