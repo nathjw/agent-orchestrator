@@ -1218,14 +1218,22 @@ try {
 		await expect(page.getByRole("heading", { name: "TLDR synthesis", exact: true })).toBeVisible();
 		await page.getByRole("button", { name: "Maximize", exact: true }).click();
 		await page.screenshot({ path: join(evidence, "navigation-markdown-expanded.png") });
-		if (!navigationBaseline) {
-			await page.getByRole("button", { name: "Open image: Evidence", exact: true }).click();
-			await expect(page.getByRole("dialog", { name: "Evidence", exact: true })).toBeVisible();
-			await page.screenshot({ path: join(evidence, "navigation-image-expanded.png") });
-			await mouseBack();
+		await page.getByRole("button", { name: "Open image: Evidence", exact: true }).click();
+		await expect(page.getByRole("dialog", { name: "Evidence", exact: true })).toBeVisible();
+		await page.screenshot({ path: join(evidence, "navigation-image-expanded.png") });
+		await mouseBack();
+		if (navigationBaseline) {
+			await expect(page).not.toHaveURL(sessionUrl);
+			await page.screenshot({ path: join(evidence, "navigation-image-result.png") });
+			await openSession();
+			await page.getByRole("link", { name: "Read TLDR report", exact: true }).click();
+			await expect(page.getByRole("heading", { name: "TLDR synthesis", exact: true })).toBeVisible();
+			await page.getByRole("button", { name: "Maximize", exact: true }).click();
+		} else {
 			await expect(page.getByRole("dialog", { name: "Evidence", exact: true })).toHaveCount(0);
 			await expect(page.getByRole("button", { name: "Return to panel", exact: true })).toBeVisible();
 			await expect(page).toHaveURL(sessionUrl);
+			await page.screenshot({ path: join(evidence, "navigation-image-result.png") });
 		}
 		await mouseBack();
 		if (navigationBaseline) {
@@ -1320,6 +1328,14 @@ try {
 			await checkSize();
 			assert.equal(await page.evaluate(() => document.fullscreenElement !== null), false);
 			await expect(notes).toHaveValue("Kept preview state");
+			const previewUrl = page.url();
+			const input = await page.context().newCDPSession(page);
+			await input.send("Input.dispatchMouseEvent", { type: "mousePressed", x: 10, y: 10, button: "back", buttons: 8, clickCount: 1 });
+			await input.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 10, y: 10, button: "back", buttons: 0, clickCount: 1 });
+			await expect(dialog).toHaveCount(0);
+			await expect(page).toHaveURL(previewUrl);
+			await expect(notes).toHaveValue("Kept preview state");
+			await page.getByRole("button", { name: "Expand preview", exact: true }).click();
 			await notes.click();
 			await pressEscape();
 			await expect(dialog).toHaveCount(0);

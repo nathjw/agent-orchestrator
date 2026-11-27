@@ -449,10 +449,10 @@ it("keeps a submitting work item open when Back is pressed",async()=>{
 });
 it.each(["lane","confirmation"])("dismisses a queue %s through Back",async(kind)=>{
  const {navigation,back}=backFixture();const user=await setup("host","p",navigation);
- if(kind==="lane")await user.click(screen.getByRole("button",{name:"Lane",exact:true}));
+ if(kind==="lane")await user.click(screen.getByRole("button",{name:"Lane"}));
  else {
   await user.click(screen.getByRole("button",{name:"Work item options: Implement first"}));
-  await user.click(screen.getByRole("menuitem",{name:"Delete",exact:true}));
+  await user.click(screen.getByRole("menuitem",{name:"Delete"}));
  }
  expect(screen.getByRole(kind==="lane"?"dialog":"alertdialog")).toBeVisible();
  back();expect(screen.queryByRole("dialog")).toBeNull();expect(screen.queryByRole("alertdialog")).toBeNull();
