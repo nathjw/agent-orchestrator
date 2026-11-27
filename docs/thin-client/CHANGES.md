@@ -58,7 +58,7 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   after durable turn completion; running/queued-work assertions remain immediate.
   Eleven private installer tests expect excluded cloudflared/Cua capabilities;
   they reproduce on the reviewed head, while the supported installer cases pass.
-- `9056a871d9` requires provider-owned background quiescence before automatic
+- `9056a871d9` and `c5daba7228` require provider-owned background quiescence before automatic
   reviewer retirement, rechecks generation and new sends after inventory, and
   uses native-preserving hibernation for the stop. False, failed or unsupported
   checks retain the provider. Cold settled hosts without a controller retain
