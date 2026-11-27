@@ -1100,28 +1100,31 @@ try {
   await expect(page.getByText(queueDraftBaseline?"Pending":"Draft",{exact:true})).toBeVisible();
   await page.screenshot({path:join(evidence,"draft-card.png")});
   const options=()=>page.getByRole("button",{name:"Work item options: Plan queue Draft support",exact:true});
+  const settled=async()=>{await expect(page.getByRole("menu")).toHaveCount(0);await expect(page.getByRole("button",{name:"Work item",exact:true})).toBeEnabled();};
   await options().click();
   await page.screenshot({path:join(evidence,"draft-menu.png")});
   if(queueDraftBaseline){
    await expect(page.getByRole("menuitem",{name:/Mark as/})).toHaveCount(0);
   }else{
    await page.getByRole("menuitem",{name:"Mark as pending",exact:true}).click();
-   await expect(page.getByText("Pending",{exact:true})).toBeVisible();assert.equal(saved.draft,false);
+   await expect(page.getByText("Pending",{exact:true})).toBeVisible();assert.equal(saved.draft,false);await settled();
    await options().click();await page.getByRole("menuitem",{name:"Mark as draft",exact:true}).click();
    await expect(page.getByText("Draft",{exact:true})).toBeVisible();assert.equal(saved.draft,true);
+   await settled();
    await page.getByRole("button",{name:/Plan queue Draft support Keep this work/}).click();
    const edit=page.getByRole("dialog",{name:"Work item",exact:true});
    await expect(edit.getByRole("checkbox",{name:"Draft",exact:true})).toBeChecked();
    await edit.getByRole("textbox",{name:"Work item prompt"}).fill("Edited while held in Draft.");
    await edit.getByRole("button",{name:"Save changes",exact:true}).click();await expect(edit).toHaveCount(0);
-   assert.equal(queueBriefs.get(saved.id).prompt,"Edited while held in Draft.");assert.equal(saved.draft,true);
+   assert.equal(queueBriefs.get(saved.id).prompt,"Edited while held in Draft.");assert.equal(saved.draft,true);await settled();
    await options().click();await page.getByRole("menuitem",{name:"Delete",exact:true}).click();
+   await expect(page.getByRole("menu")).toHaveCount(0);
    await page.getByRole("alertdialog",{name:"Delete work item?"}).getByRole("button",{name:"Confirm",exact:true}).click();
    await expect(page.getByText("Plan queue Draft support",{exact:true})).toHaveCount(0);assert.equal(queueFixture.items.length,0);
    // Fixture an already-admitted item to verify the UI's immutable boundary.
    Object.assign(saved,{state:"in_progress",phase:"running",draft:false});queueFixture.items.push(saved);
    queueBriefs.set(saved.id,{...saved,prompt:"Already admitted",settings:queueSettingsFixture});await page.reload();
-   await options().click();await expect(page.getByRole("menuitem",{name:/Mark as/})).toHaveCount(0);await page.keyboard.press("Escape");
+   await options().click();await expect(page.getByRole("menuitem",{name:/Mark as/})).toHaveCount(0);await page.keyboard.press("Escape");await settled();
    await page.getByRole("button",{name:/Plan queue Draft support Edited while held in Draft/}).click();
    const readOnly=page.getByRole("dialog",{name:"Work item",exact:true});await expect(readOnly.getByRole("checkbox",{name:"Draft",exact:true})).toBeDisabled();
    await page.screenshot({path:join(evidence,"draft-active-immutable.png")});
