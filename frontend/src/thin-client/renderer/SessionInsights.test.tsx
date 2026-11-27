@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { SessionInsights } from "./SessionInsights";
@@ -123,4 +123,37 @@ it("closes inspection when router or sidebar-panel location changes without a ha
 	view.rerender(element("session|appearance"));
 	await waitFor(() => expect(useSessionInsightsStore.getState().target).toBeUndefined());
 	expect(screen.queryByRole("region", { name: "Session inspection" })).not.toBeInTheDocument();
+});
+
+it("reads each reviewer's context and timeline with separate cache entries from its lead", async () => {
+	get.mockImplementation(async (path, options) => {
+		const id = options.params.path.reviewId;
+		if (path.endsWith("/context")) return { data: {
+			sessionId: id, live: false, warnings: [],
+			text: { source: "recorded-conversation", sources: [{
+				id: "message", title: `${id} request`, kind: "user_request",
+				text: `Review instructions for ${id}`, raw: { text: `Review instructions for ${id}` },
+				bytes: 30, truncated: false,
+			}], warnings: [] },
+		} };
+		return { data: {
+			sessionId: id, items: [{ id: "turn", kind: "request", title: `${id} review turn`, status: "completed",
+				startedAt: "2026-11-27T00:00:00Z", endedAt: "2026-11-27T00:00:05Z" }],
+			usage: [], warnings: [], hasMore: false, oldestSequence: 1,
+		} };
+	});
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	useSessionInsightsStore.getState().open({ hostId: "asb", sessionId: "lead", reviewId: "primary", title: "Reviewer", view: "context" });
+	render(<QueryClientProvider client={client}><SessionInsights /></QueryClientProvider>);
+	expect(await screen.findByText('"Review instructions for primary"', { exact: false })).toBeVisible();
+	expect(get).toHaveBeenCalledWith("/api/v1/reviews/{reviewId}/context", { params: { path: { reviewId: "primary" } } });
+	fireEvent.click(screen.getByRole("button", { name: "Timeline" }));
+	expect(await screen.findByRole("button", { name: "primary review turn" })).toBeVisible();
+	expect(get).toHaveBeenCalledWith("/api/v1/reviews/{reviewId}/timeline", { params: { path: { reviewId: "primary" }, query: {} } });
+	act(() => useSessionInsightsStore.getState().open({ hostId: "asb", sessionId: "lead", reviewId: "supporting", title: "Reviewer 2", view: "context" }));
+	expect(await screen.findByText('"Review instructions for supporting"', { exact: false })).toBeVisible();
+	expect(screen.queryByText('"Review instructions for primary"', { exact: false })).not.toBeInTheDocument();
+	fireEvent.click(screen.getByRole("button", { name: "Timeline" }));
+	expect(await screen.findByRole("button", { name: "supporting review turn" })).toBeVisible();
+	expect(get.mock.calls.every(([path]) => path.startsWith("/api/v1/reviews/"))).toBe(true);
 });

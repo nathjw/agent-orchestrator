@@ -121,3 +121,24 @@ and DAEMON.md. No Windows/macOS native execution is claimed for this goal.
 Codex currently uses the existing plain-JSONL rollout locator. If no supported
 rollout is available (including compressed-only histories), retain recorded AO
 conversation context rather than presenting an empty native view.
+
+## Reviewer inspection
+
+Reviewer Chat uses the same context button and Context / Timeline inspector as
+lead and task-agent Chat. The button remains available before the provider has
+reported usage. Primary and supporting reviewer tabs each inspect their own
+retained conversation and native binding on the selected host; switching views
+or reviewers does not reuse another owner's cached data.
+
+The owning daemon exposes authenticated `GET /api/v1/reviews/{reviewId}/context`
+and `GET /api/v1/reviews/{reviewId}/timeline` reads. The timeline accepts the same
+bounded `before` pagination as session inspection. Unknown reviewer IDs return
+`REVIEW_NOT_FOUND`. Native readers use the reviewer's harness and Chat/Terminal
+identity, with the worker's worktree directory and project environment. If native
+history is unavailable, the inspector retains labelled recorded reviewer events.
+It never falls back to the lead conversation, starts/resumes an agent or sends a
+prompt. The shared response's `sessionId` identifies the inspected reviewer on
+these routes. Existing native coverage and size limits still apply.
+
+This requires both the updated thin desktop and daemon. An older daemon's route
+error stays visible; the desktop does not substitute the lead's inspection.

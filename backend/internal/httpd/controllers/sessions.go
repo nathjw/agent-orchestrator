@@ -226,6 +226,8 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}", c.get)
 	r.Get("/sessions/{sessionId}/context", c.sessionContext)
 	r.Get("/sessions/{sessionId}/timeline", c.sessionTimeline)
+	r.Get("/reviews/{reviewId}/context", c.sessionContext)
+	r.Get("/reviews/{reviewId}/timeline", c.sessionTimeline)
 	r.Get("/sessions/{sessionId}/task-agents", c.taskAgents)
 	r.Patch("/sessions/{sessionId}/task-agent", c.manageTaskAgent)
 	r.Get("/sessions/{sessionId}/task-agent/terminal-history", c.taskAgentTerminalHistory)
