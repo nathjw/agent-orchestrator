@@ -140,6 +140,12 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   Deferred live-provider cleanup stays distinct from cold unfinished work that
   needs recovery; `8e0a56a45d` waits for actual inventory admission in the tests.
   `e853679938` orders queued-turn completion after the provider's start receipt.
+- `3d3ecad646` integrates actual main `3d5ac08086`, including intentional-stop
+  pause handling, notification eligibility, visible Chat outcomes and Claude
+  timeline deduplication. The sole conflict retained both intentional-stop
+  tracking and native-preserving reviewer retirement in `Controller.Terminate`.
+  The stale-generation test adopts main's explicit cleanup-reason argument;
+  the remaining lifecycle implementation and regressions are unchanged.
 - Private `ao_local` hosts enable the existing ten-minute idle hibernation policy
   at every boot; upstream remains opt-in. Orchestrators, viewed sessions and
   background work retain their existing guards and native resume behavior.
