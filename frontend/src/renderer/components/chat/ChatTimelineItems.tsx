@@ -1,4 +1,5 @@
 import { useKeepThinkingCollapsed } from "../../../thin-client/renderer/thinking-display";
+import { CoordinationPost } from "../../../thin-client/renderer/CoordinationPost";
 import { AppLink } from "../AppLink";
 import { TurnForkButton } from "../SessionForkControls";
 import { useAgentAccountLabel } from "../../hooks/useAgentAccounts";
@@ -1370,6 +1371,7 @@ export function OriginMessage({ message }: { message: ConversationMessage }) {
 	const preview = longReport
 		? originReportPreview(visibleText)
 		: visibleText;
+	if (import.meta.env.VITE_AO_THIN_CLIENT === "1") return <CoordinationPost text={visibleText} createdAt={message.createdAt} sessionId={senderSessionId} projectId={senderProjectId} name={message.senderDisplayName ?? message.senderLabel} />;
 
 	return (
 		<AutomationMessageFrame
@@ -1792,7 +1794,9 @@ export function ActivityRow({
 	else if (activity.activityKind === "reasoning") content = <ReasoningBlock activity={activity} />;
 	else if (activity.activityKind === "error") content = <ErrorActivityRow activity={activity} />;
 	else if (activity.activityKind === "ao_action") content = <AOActionRow activity={activity} />;
-	else if (activity.activityKind === "system" && activity.detail?.event === "agent.progress") content = (
+	else if (activity.activityKind === "system" && activity.detail?.event === "agent.progress") content = import.meta.env.VITE_AO_THIN_CLIENT === "1" ? (
+		<div data-testid="agent-progress-notice"><CoordinationPost progress text={activity.detail.text ?? activity.summary} createdAt={activity.createdAt} sessionId={activity.detail.senderSessionId} projectId={activity.detail.senderProjectId} name={activity.detail.senderDisplayName} /></div>
+	) : (
 		<div className="my-2 flex items-start gap-2 text-sm text-muted-foreground" data-testid="agent-progress-notice">
 			<Bot className="mt-0.5 size-4 shrink-0" />
 			<div className="min-w-0"><span className="font-medium">Progress from {activity.detail.senderDisplayName || activity.detail.senderSessionId}</span>
@@ -3622,6 +3626,14 @@ export function SteerMessage({
 				/>
 			{longReport ? <AutomationExpandButton expanded={expanded} onClick={() => setExpanded((current) => !current)} /> : null}
 		</>
+	);
+	if (automationSteer && import.meta.env.VITE_AO_THIN_CLIENT === "1") return (
+		<CoordinationPost text={body} createdAt={activity.createdAt} sessionId={senderSessionId} projectId={senderProjectId} name={activity.detail?.senderDisplayName} midTurn>
+			{annotationSummary}
+			<StagedAttachmentItems paths={attachments} sessionId={sessionId} apiBaseUrl={apiBaseUrl} ariaLabel="Steered attachments" className="mt-2" />
+			<ConversationContentItems content={remainingContent} ariaLabel="Steered content" imageLabel="Image" imageAlt={(position) => `Steered attachment ${position}`} className="mt-2" />
+			{activity.detail?.deliveredBeforeDelete && <p className="mt-2 text-xs text-muted-foreground">The agent received this before it could be deleted.</p>}
+		</CoordinationPost>
 	);
 	return (
 		<div className={cn("flex flex-col gap-1", automationSteer ? "items-stretch" : "items-end")}>
