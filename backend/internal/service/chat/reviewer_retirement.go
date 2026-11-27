@@ -11,6 +11,7 @@ import (
 )
 
 const reviewRetirementAttempts = 5
+const reviewRetirementManualMessage = "Automatic reviewer shutdown could not be confirmed; Resume or archive to retry cleanup"
 
 type reviewRetirementStore interface {
 	AdmitReviewChatRetirement(context.Context, string, string, string, time.Time) (bool, error)
@@ -96,7 +97,8 @@ func (s *Service) finishReviewRetirement(ctx context.Context, op domain.ReviewCh
 	if stopErr != nil {
 		state, message = "pending", stopErr.Error()
 		if op.Attempts >= reviewRetirementAttempts || errors.Is(stopErr, ports.ErrChatProviderHostChanged) {
-			state, message = "failed", retirementManualError(message)
+			stopErr = fmt.Errorf("%s: %w", reviewRetirementManualMessage, stopErr)
+			state, message = "failed", stopErr.Error()
 		}
 	}
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -112,5 +114,5 @@ func (s *Service) finishReviewRetirement(ctx context.Context, op domain.ReviewCh
 }
 
 func retirementManualError(cause string) string {
-	return fmt.Sprintf("Automatic reviewer shutdown could not be confirmed; Resume or archive to retry cleanup. %s", cause)
+	return fmt.Sprintf("%s: %s", reviewRetirementManualMessage, cause)
 }

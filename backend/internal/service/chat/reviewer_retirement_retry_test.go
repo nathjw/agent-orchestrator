@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -185,7 +186,13 @@ func TestReviewerRetirementBacksOffAndRequiresManualCleanupAfterExhaustion(t *te
 	}
 	for attempt := 2; attempt <= 5; attempt++ {
 		h.clock.Add(int64(time.Hour))
-		if err := h.engine.ReconcileReviewPanels(t.Context()); !errors.Is(err, h.hostError) {
+		var err error
+		if attempt == 5 {
+			err = h.engine.RecoverChatReviewers(t.Context())
+		} else {
+			err = h.engine.ReconcileReviewPanels(t.Context())
+		}
+		if !errors.Is(err, h.hostError) {
 			t.Fatalf("shutdown attempt %d: %v", attempt, err)
 		}
 		if err := h.engine.ReconcileReviewPanels(t.Context()); err != nil {
@@ -203,7 +210,7 @@ func TestReviewerRetirementBacksOffAndRequiresManualCleanupAfterExhaustion(t *te
 		}
 	}
 	saved, _, err := h.store.GetReviewByID(t.Context(), h.owner.ID)
-	if err != nil || saved.ControllerGeneration != h.generation || saved.ControllerError == "" || h.stops.Load() != 4 || h.starts.Load() != 1 {
+	if err != nil || saved.ControllerGeneration != h.generation || !strings.Contains(saved.ControllerError, "Resume or archive") || h.stops.Load() != 4 || h.starts.Load() != 1 {
 		t.Fatalf("exhaustion hid ownership or created diagnostic work: %+v stops=%d starts=%d err=%v", saved, h.stops.Load(), h.starts.Load(), err)
 	}
 	if err := h.engine.ArchiveReviewer(t.Context(), h.worker.ID); !errors.Is(err, h.hostError) {
