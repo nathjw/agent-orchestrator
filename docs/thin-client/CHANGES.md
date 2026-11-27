@@ -2710,6 +2710,8 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 
 ## Work queue categories (2026-11-27)
 
+- Implemented in `9a4348b1f2`.
+
 - Adds fixed Feature/Bug/Chore/Other selection to the thin new/pending work-item
   editor and compact badges to draft, pending, active and completed queue cards.
   New/legacy items default to Other; admitted briefs retain their category.
