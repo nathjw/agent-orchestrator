@@ -43,6 +43,11 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
 - Follow-up merge of main `984c068fab` preserves its HTML artifact, account-usage
   and notification changes. The ledger was the only conflict; the task-summary
   and process-lifecycle records are both retained.
+- Rebase onto main `c4c2610acf` preserves attributed work drafts and every main
+  ledger entry. Only ledger conflicts required resolution; the backend feature
+  patch and tests are byte-identical to published head `7ff54a35e9`. Rebased
+  implementation equivalents are `fe8e5bf546`, `d8b2af48bc`, `2f2dfc1830` and
+  `033135e66f`; earlier hashes above retain their published review provenance.
 - Private `ao_local` hosts enable the existing ten-minute idle hibernation policy
   at every boot; upstream remains opt-in. Orchestrators, viewed sessions and
   background work retain their existing guards and native resume behavior.
