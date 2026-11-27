@@ -6,6 +6,13 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
 ## Work item defaults (2026-11-27)
 
+- `83a6bb32dd` refreshes clean defaults forms when a background refetch
+  replaces cached data, updating both the draft and saved baseline. Unsaved
+  edits and pending saves remain protected. Regressions seed stale cached
+  settings, deliver changed daemon defaults and verify that an interface-only
+  save preserves the newly disabled Auto merge choice and other fresh settings.
+  A separate deferred-refetch test retains dirty edits. All 268 thin tests and
+  both TypeScript checks pass.
 - `7c8043a9c0` adds host-menu **Work item defaults**, copied into the typed remote
   project config at creation, and **Project settings → Work items** for later
   project overrides. Both editors reuse the New work item launch controls.
