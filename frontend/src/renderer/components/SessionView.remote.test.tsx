@@ -37,6 +37,7 @@ import { reviewerConversationQueryKey } from "../hooks/useReviewerConversation";
 import { remoteWorkspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { shellTerminalsQueryKey, shellTerminalsQueryKeyForHost } from "../hooks/useShellTerminals";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
+import { sessionReviewsQueryKey } from "../lib/session-reviews";
 import { SessionView } from "./SessionView";
 import { SessionTopbarProvider } from "./SessionTopbarPortal";
 import { PageTopbarSurface } from "./PageTopbar";
@@ -1086,4 +1087,45 @@ it("hides Chat switching for a remote harness outside that host's Chat list", as
 	await screen.findByTestId("remote-terminal-base");
 	await waitFor(() => expect(queryClient.getQueryData(["settings", "box-a"])).toMatchObject({ chatHarnesses: ["claude-code", "codex"] }));
 	expect(screen.queryByRole("button", { name: "Switch to chat UI" })).not.toBeInTheDocument();
+});
+
+it("shows same-harness panel reviewers as separate tabs and preserves the selected conversation on refresh", async () => {
+ HTMLElement.prototype.scrollTo = vi.fn();
+ localGet.mockReset();
+ localPost.mockReset();
+ remoteConnect.mockResolvedValue({ hostId: "box-a", label: "Box A", url: "http://box-a:3001", base: "http://127.0.0.1:4000" });
+ const primary = {mode: "chat", reviewId: "review-primary", harness: "codex"};
+ const first = {mode: "chat", reviewId: "review-support-a", harness: "codex"};
+ const second = {mode: "chat", reviewId: "review-support-b", harness: "codex"};
+ const reviews = {reviewerHandleId: "", reviewerSurface: primary, activeReviewers: [primary, second, first], reviews: [], runs: []};
+ const sends: string[] = [];
+ vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+  const request = input instanceof Request ? input : new Request(input);
+  const path = new URL(request.url).pathname;
+  if (path.endsWith("/projects")) return Response.json({ projects: [{id: "project-1", name: "Remote", path: "/remote"}] });
+  if (path.endsWith("/sessions")) return Response.json({ sessions: [{id: "session-1", projectId: "project-1", harness: "codex", status: "working", mode: "chat", prs: [{url: "https://github.com/acme/todo/pull/7", number: 7, state: "open"}]}] });
+  if (path.endsWith("/sessions/session-1/reviews")) return Response.json(reviews);
+  if (path.endsWith("/conversation/messages")) { sends.push(path); return Response.json({state: "accepted", turnId: "followup"}, {status: 202}); }
+  const reviewer = path.match(/\/reviews\/([^/]+)\/conversation$/)?.[1];
+  if (reviewer) return Response.json(conversationBody({sessionId: reviewer, messages: [{id: `${reviewer}-message`, role: "assistant", text: `Saved conversation for ${reviewer}`, sequence: 1}]}));
+  if (path.endsWith("/conversation")) return Response.json(conversationBody());
+  return Response.json({});
+ }));
+ await connectHost("http://box-a:3001");
+ const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+ renderRemoteSession(queryClient);
+ await userEvent.click(await screen.findByRole("tab", {name: "Reviewer 2 · codex"}));
+ expect(await screen.findByText("Saved conversation for review-support-a")).toBeVisible();
+ await act(async () => { queryClient.setQueryData(sessionReviewsQueryKey("session-1", "box-a"), {...reviews, activeReviewers: [second, primary, first]}); });
+ expect(screen.getByRole("tab", {name: "Reviewer 2 · codex"})).toHaveAttribute("aria-selected", "true");
+ expect(screen.getByText("Saved conversation for review-support-a")).toBeVisible();
+ const supportingChat = within(document.querySelector('[data-reviewer-chat="review-support-a"]') as HTMLElement);
+ await typeInLexicalEditor(supportingChat.getByRole("combobox", {name: "Message the agent"}), "Explain the supporting finding");
+ await userEvent.click(supportingChat.getByRole("button", {name: "Send message"}));
+ await waitFor(() => expect(sends).toEqual(["/api/v1/reviews/review-support-a/conversation/messages"]));
+ await userEvent.click(screen.getByRole("tab", {name: "Reviewer 3 · codex"}));
+ expect(await screen.findByText("Saved conversation for review-support-b")).toBeVisible();
+ await userEvent.click(screen.getByRole("tab", {name: "Reviewer"}));
+ expect(await screen.findByText("Saved conversation for review-primary")).toBeVisible();
+ expect(localPost).not.toHaveBeenCalled();
 });

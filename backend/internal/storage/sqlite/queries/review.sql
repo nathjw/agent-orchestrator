@@ -249,3 +249,14 @@ WHERE main_run.parent_run_id = '' AND main_run.panel_snapshot != ''
   WHERE report.parent_run_id = main_run.id AND member.is_archived = FALSE
  ))
 ORDER BY CASE main_run.status WHEN 'running' THEN 0 ELSE 1 END, main_run.created_at, main_run.id;
+
+-- name: ReviewPanelDispatchExists :one
+SELECT EXISTS (
+ SELECT 1 FROM conversation_turns turn
+ JOIN conversation_messages message ON message.turn_id = turn.id AND message.conversation_id = turn.conversation_id
+ WHERE turn.handled_by_review_id = ? AND message.client_message_id = ?
+ AND message.role = 'user' AND message.origin = 'daemon'
+);
+
+-- name: RecordReviewPanelDispatch :exec
+UPDATE review_run SET panel_snapshot = ? WHERE batch_id = ? AND parent_run_id = '' AND status = 'running' AND panel_dispatched = TRUE;

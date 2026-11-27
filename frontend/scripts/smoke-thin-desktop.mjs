@@ -32,6 +32,9 @@ const chatLinksBaseline = process.env.AO_THIN_SMOKE_CHAT_LINKS_BASELINE === "1";
 const orchestratorContextFocus = process.env.AO_THIN_SMOKE_ORCHESTRATOR_CONTEXT_ONLY === "1";
 const orchestratorContextBaseline = process.env.AO_THIN_SMOKE_ORCHESTRATOR_CONTEXT_BASELINE === "1";
 let orchestratorReset = false;
+const reviewWorkflowFocus = process.env.AO_THIN_SMOKE_REVIEW_WORKFLOW_ONLY === "1";
+const reviewWorkflowBaseline = process.env.AO_THIN_SMOKE_REVIEW_WORKFLOW_BASELINE === "1";
+let reviewWorkflowSynthesis = false;
 const multiReviewFocus = process.env.AO_THIN_SMOKE_MULTI_REVIEW_ONLY === "1";
 const multiReviewBaseline = process.env.AO_THIN_SMOKE_MULTI_REVIEW_BASELINE === "1";
 
@@ -91,7 +94,7 @@ const expect = nativeExpect.configure({ timeout: 15000 });
 const { WebSocketServer } = require("ws");
 const terminalInputs = [];
 let terminalOpened = false;
-let showReviewerFixture = false;
+let showReviewerFixture = reviewWorkflowFocus;
 let showCostFixture = false;
 let showLiveCostFixture = false;
 let liveCostAmount = 0.03;
@@ -566,6 +569,13 @@ const server = createServer(async (req, res) => {
 		incomplete: true, subscriptionAmount: 2.5, subscriptionMetered: true,
 		warnings: ["Some models have no published price; their cost is excluded."],
 	});
+	if (reviewWorkflowFocus && path === "/api/v1/sessions/smoke-session/reviews") return send({reviewerHandleId:"", reviewerHarness:"opencode-v2", reviewerSurface:{mode:"chat",reviewId:"smoke-review",harness:"opencode-v2"}, reviews:[],runs:[],activeReviewers:["smoke-review","support-a","support-b"].map(reviewId=>({mode:"chat",reviewId,harness:"opencode-v2"}))});
+	if (reviewWorkflowFocus && /^\/api\/v1\/reviews\/[^/]+\/conversation$/.test(path)) {
+		const id = path.split("/")[4];
+		const primary = id === "smoke-review";
+		const text = primary ? (reviewWorkflowSynthesis ? "I received reports from both additional reviewers. I compared them with my independent draft, verified the changed lines, combined duplicate findings and rejected an unsupported claim. The overall review is ready to post." : "My independent draft is complete. I am waiting for the two additional reviewer reports before checking their findings and posting the overall review.") : `Independent report from ${id}: verified the exact PR head and checked the dispatch boundary. This report is internal evidence for the primary reviewer.`;
+		return send({conversationId:`conversation-${id}`,sessionId:id,harness:"opencode-v2",mode:"chat",controller:"ready",latestSequence:2,activeBranchId:"root",turns:[],messages:[{id:`prompt-${id}`,role:"user",origin:"daemon",text:primary?"Review independently, then synthesize the panel reports before publishing.":"Independently inspect this PR and submit an internal report.",sequence:1},{id:`answer-${id}`,role:"assistant",text,sequence:2}],activities:[],settings:{model:"fixture-model",approvalMode:"bypass-permissions",reasoningEffort:"low"}});
+	}
 	if (path === "/api/v1/sessions/smoke-session/reviews") return send({ reviewerHandleId: "", reviewerHarness: "opencode-v2", reviews: [], runs: [], ...(showReviewerFixture ? { reviewerSurface: { mode: "chat", reviewId: "smoke-review", harness: "opencode-v2" }, activeReviewers: [{ mode: "chat", reviewId: "smoke-review", harness: "opencode-v2" }] } : { activeReviewers: [] }) });
 	if (path === "/api/v1/reviews/smoke-review/conversation") return send({
 		sessionId: "smoke-session", harness: "opencode-v2", mode: "chat", controller: "ready", latestSequence: 2,
@@ -903,6 +913,32 @@ try {
 	await page.getByRole("button", { name: "Add host", exact: true }).click();
 	await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
 	await closeSettings();
+	if (reviewWorkflowFocus) {
+		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-session"; });
+		const primary = () => page.getByRole("tab", {name:"Reviewer",exact:true});
+		await expect(primary()).toBeVisible({timeout:30000});
+		await primary().click();
+		await expect(page.getByText(/^My independent draft is complete/)).toBeVisible();
+		const capture = name => page.screenshot({path:join(evidence,`review-workflow-${name}-${reviewWorkflowBaseline?"before":"after"}.png`)});
+		await capture("waiting");
+		if (reviewWorkflowBaseline) {
+			await expect(page.getByRole("tab",{name:/Reviewer [23] ·/})).toHaveCount(0);
+		} else {
+			for (const [number,id] of [[2,"support-a"],[3,"support-b"]]) {
+				await page.getByRole("tab",{name:`Reviewer ${number} · opencode-v2`,exact:true}).click();
+				await expect(page.getByText(new RegExp(`^Independent report from ${id}:`))).toBeVisible();
+				await capture(id);
+			}
+			reviewWorkflowSynthesis = true;
+			await page.reload();
+			await primary().click();
+			await expect(page.getByText(/^I received reports from both additional reviewers/)).toBeVisible();
+			await capture("synthesis");
+		}
+		assert.deepEqual(errors,[]);
+		console.log(JSON.stringify({scope:"review panel tabs and synthesis chat",baseline:reviewWorkflowBaseline,ok:true,osSandbox:sandbox.enabled,noAgentStarted:true,evidence,errors}));
+		return;
+	}
 	if (notificationsRecoveryFocus) {
 		await expect(page.getByRole("button", { name: "Smoke project", exact: true })).toBeVisible({ timeout: 20000 });
 		assert.equal((await page.evaluate(() => window.ao.remotes.list()))[0].password, undefined);

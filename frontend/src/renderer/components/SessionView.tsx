@@ -22,7 +22,7 @@ import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import { isFileViewCapture } from "../../shared/chat-file-reference";
 import { BrowserPanelView, useBrowserAnnotationQueue } from "./BrowserPanel";
-import { CenterPane } from "./CenterPane";
+import { SessionPaneTab, CenterPane } from "./CenterPane";
 import { AgentAvatar } from "./AgentAvatar";
 import { SplitCloseFocusedContext, SplitHiddenTabKeysContext } from "./split-pane-context";
 import { agentLabel } from "../lib/agent-options";
@@ -965,7 +965,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 					harness: cloudReviewerQuery.data.reviewerHarness || session.provider,
 			  }
 			: undefined
-		: reviewerTerminalFromReviews(reviewerQuery.data, terminalTarget);
+		: reviewerTerminalFromReviews(reviewerQuery.data);
 	const retainedCloudReviewerTerminal =
 		session?.cloud && terminalTarget.kind === "reviewer"
 			? cloudReviewRunForTerminal(cloudReviewerQuery.data, terminalTarget.handleId)
@@ -980,6 +980,15 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 		? cloudReviewerChatFromReviews(cloudReviewerQuery.data)
 		: reviewerChatFromReviews(reviewerQuery.data);
 	const reviewerChat = session && sessionIsActive(session) ? availableReviewerChat : undefined;
+	// Keep every additional review identity in the strip, including same-harness
+	// members. The existing reviewer tab continues to represent the primary.
+	const additionalReviewerSurfaces = useMemo(() => session && sessionIsActive(session) && !session.cloud
+		? (reviewerQuery.data?.activeReviewers ?? []).filter(surface => surface.reviewId !== reviewerQuery.data?.reviewerSurface?.reviewId && (surface.mode === "chat" || Boolean(surface.handleId))).sort((a, b) => a.reviewId.localeCompare(b.reviewId))
+		: [], [session, reviewerQuery.data]);
+	const additionalReviewerTabs = additionalReviewerSurfaces.map((surface, index) => {
+		const key = surface.mode === "chat" ? `reviewer-chat:${surface.reviewId}` : `reviewer:${surface.handleId}`;
+		return { key, surface, label: `Reviewer ${index + 2} · ${surface.harness}` };
+	});
 	// The selected reviewer chat: a Cloud review's conversation lives on the
 	// control plane, a local one on this session's daemon.
 	const renderReviewerChat = (reviewId: string) => session?.cloud ? (
@@ -990,7 +999,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 			hostId={hostId}
 			hostUnreachable={hostUnreachable}
 			workerSessionId={sessionId}
+			workerSession={session}
 			reviewId={reviewId}
+			onOpenFile={handleOpenFile}
+			onOpenArtifact={handleOpenArtifact}
+			onOpenLinkInBrowser={browserView.openLink}
 			// The reviewer runs in this session's worktree, so its stopped banner's
 			// Open shell opens the same shell the worker's banner does.
 			onOpenShell={addShellTerminal}
@@ -1014,6 +1027,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 			...taskAgents.tabs.map(tab => tab.key),
 			...(reviewerTerminal ? [`reviewer:${reviewerTerminal.handleId}`] : []),
 			...(!reviewerTerminal && reviewerChat ? [`reviewer-chat:${reviewerChat.reviewId}`] : []),
+			...additionalReviewerTabs.map(tab => tab.key),
 			...prTabs.open.map(prTabKey),
 			...openFileKeys,
 			...openShellKeys,
@@ -1027,7 +1041,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 			if (!resolved.includes(key)) resolved.push(key);
 		}
 		return resolved;
-	}, [auxiliaryTabOrder, fileTabs.openPaths, prTabs.open, reviewerChat, reviewerTerminal, shellTerminals, taskAgents.tabs]);
+	}, [auxiliaryTabOrder, fileTabs.openPaths, prTabs.open, reviewerChat, reviewerTerminal, shellTerminals, taskAgents.tabs, additionalReviewerSurfaces]);
 	useEffect(() => {
 		setAuxiliaryTabOrderBySession((current) => {
 			const storedOrder = current[uiSessionId] ?? [];
@@ -1203,6 +1217,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 				}));
 				return;
 			}
+			const additional = additionalReviewerSurfaces.find(surface => key === (surface.mode === "chat" ? `reviewer-chat:${surface.reviewId}` : `reviewer:${surface.handleId}`));
+			if (additional) {
+				setActiveShellTerminal(null);
+				setReviewerChatId(additional.mode === "chat" ? additional.reviewId : null);
+				setTerminalTarget(additional.mode === "chat" ? {kind: "worker"} : {kind: "reviewer", handleId: additional.handleId!, harness: additional.harness, sessionId});
+				setFileTabsBySession(current => ({...current, [uiSessionId]: activateSessionFile(current[uiSessionId] ?? EMPTY_SESSION_FILE_TABS, null)}));
+				return;
+			}
 			if (reviewerTerminal && key === `reviewer:${reviewerTerminal.handleId}`) {
 				setActiveShellTerminal(null);
 				setTerminalTarget({
@@ -1250,7 +1272,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 				[uiSessionId]: activateSessionFile(current[uiSessionId] ?? EMPTY_SESSION_FILE_TABS, null),
 			}));
 		},
-		[reviewerChat, reviewerTerminal, sessionId, shellTerminals, setActiveShellTerminal, uiSessionId],
+		[additionalReviewerSurfaces, reviewerChat, reviewerTerminal, sessionId, shellTerminals, setActiveShellTerminal, uiSessionId],
 	);
 	const adjacentAuxiliaryTab = useCallback(
 		(closingKey: string) => {
@@ -1498,6 +1520,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 	useEffect(() => {
 		if (session?.cloud) return;
 		if ((!reviewerChatId && terminalTarget.kind !== "reviewer") || !reviewerQuery.isFetched || reviewerSwitchPending) return;
+		if (additionalReviewerSurfaces.some(surface => surface.mode === "chat" ? surface.reviewId === reviewerChatId : terminalTarget.kind === "reviewer" && surface.handleId === terminalTarget.handleId)) return;
 		if (availableReviewerChat) {
 			if (reviewerChatId !== availableReviewerChat.reviewId) selectReviewerChat(availableReviewerChat.reviewId);
 		} else if (availableReviewerTerminal) {
@@ -1507,7 +1530,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 		} else {
 			selectSessionTerminal();
 		}
-	}, [availableReviewerChat, availableReviewerTerminal, reviewerChatId, reviewerQuery.isFetched, reviewerSwitchPending, selectReviewerChat, selectReviewerTerminal, selectSessionTerminal, session?.cloud, terminalTarget]);
+	}, [additionalReviewerSurfaces, availableReviewerChat, availableReviewerTerminal, reviewerChatId, reviewerQuery.isFetched, reviewerSwitchPending, selectReviewerChat, selectReviewerTerminal, selectSessionTerminal, session?.cloud, terminalTarget]);
 	useEffect(() => {
 		if (!session?.cloud) return;
 		setTerminalTarget((current) =>
@@ -1710,8 +1733,21 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 				onClose: () => closeCenterPR(url),
 			})),
 			...centerFileTabs,
+			...additionalReviewerTabs.map(tab => ({
+				key: tab.key,
+				content: <SessionPaneTab
+					icon={<AgentAvatar className="size-icon-sm!" decorative provider={tab.surface.harness} />}
+					isActive={tab.surface.mode === "chat" ? reviewerChatId === tab.surface.reviewId : terminalTarget.kind === "reviewer" && terminalTarget.handleId === tab.surface.handleId}
+					label={tab.label}
+					onSelect={() => activateAuxiliaryTab(tab.key)}
+					tabKey={tab.key}
+					tabMenu
+					title={tab.surface.harness}
+				/>,
+				onSelect: () => activateAuxiliaryTab(tab.key),
+			})),
 		],
-		[activateAuxiliaryTab, activePRUrl, centerFileTabs, closeCenterPR, hostId, prTabs.open, session],
+		[activateAuxiliaryTab, activePRUrl, centerFileTabs, closeCenterPR, hostId, prTabs.open, session, additionalReviewerSurfaces, reviewerChatId, terminalTarget],
 	);
 	// Opening a PR's tab from the card puts the file tab in front away, and
 	// lets go of a selected shell, which would take the view back when it changes.
@@ -1728,7 +1764,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 	// A group without the session's tab is selected like a workspace tab. With
 	// it, the session surface is on screen and stays the selected tab there. A
 	// PR's tab is never in a group.
-	const activeWorkspaceTabKey = taskAgents.activeKey ?? (activePRUrl
+	const activeWorkspaceTabKey = taskAgents.activeKey ?? additionalReviewerTabs.find(tab => tab.surface.mode === "chat" ? tab.surface.reviewId === mainReviewerChatId : terminalTarget.kind === "reviewer" && tab.surface.handleId === terminalTarget.handleId)?.key ?? (activePRUrl
 		? prTabKey(activePRUrl)
 		: mainActiveFilePath
 			? `file:${mainActiveFilePath}`
@@ -1931,11 +1967,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 	// The reviewer chat stays mounted while it is a member of a split, so it
 	// survives moving between panes and leaving its group's tab. Otherwise it
 	// is only mounted while selected, as before split panes.
-	const groupedReviewerChatId = reviewerChat && groupedKeySet.has(`reviewer-chat:${reviewerChat.reviewId}`) ? reviewerChat.reviewId : null;
-	const retainedReviewerChatId = reviewerChatId ?? groupedReviewerChatId;
-	const reviewerPaneKey = retainedReviewerChatId ? `reviewer-chat:${retainedReviewerChatId}` : undefined;
-	const reviewerInPane = Boolean(reviewerPaneKey && shownLayout?.leaves.has(reviewerPaneKey));
-	const reviewerVisible = reviewerInPane || Boolean(retainedReviewerChatId && mainReviewerChatId === retainedReviewerChatId);
+	const retainedReviewerChatIds = [...new Set([
+		...(reviewerChatId ? [reviewerChatId] : []),
+		...(reviewerChat ? [reviewerChat.reviewId] : []),
+		...additionalReviewerSurfaces.filter(surface => surface.mode === "chat").map(surface => surface.reviewId),
+	])].filter(id => id === reviewerChatId || groupedKeySet.has(`reviewer-chat:${id}`));
 	const sessionPaneHidden = Boolean(shownLayout && !shownLayout.leaves.has(SESSION_TAB_KEY));
 	const paneCreateMux = useMemo(
 		() => (remoteBase ? () => createTerminalMux(muxUrlFromApiBase(remoteBase)) : undefined),
@@ -1943,6 +1979,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 	);
 	const paneDaemonReady = hostId ? Boolean(remoteBase) : daemonStatus.state === "ready";
 	const paneTerminalTarget = (key: string): TerminalTarget | undefined => {
+		const additional = additionalReviewerSurfaces.find(surface => surface.mode !== "chat" && key === `reviewer:${surface.handleId}`);
+		if (additional) return {kind: "reviewer", handleId: additional.handleId!, harness: additional.harness, sessionId};
 		if (reviewerTerminal && key === `reviewer:${reviewerTerminal.handleId}`) {
 			return { kind: "reviewer", handleId: reviewerTerminal.handleId, harness: reviewerTerminal.harness, sessionId };
 		}
@@ -2027,12 +2065,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 				return { key, onSelect, onClose, label: name, icon: <WorkspaceEntryIcon className="size-icon-sm shrink-0" kind="file" name={name} /> };
 			}
 			if (key.startsWith("reviewer")) {
+				const additional = additionalReviewerTabs.find(tab => tab.key === key);
+				const harness = additional?.surface.harness ?? reviewerHarness;
 				return {
 					key,
 					onSelect,
 					onClose,
-					label: t("terminal.reviewer"),
-					icon: reviewerHarness ? <AgentAvatar className="size-icon-sm!" decorative provider={reviewerHarness} /> : null,
+					label: additional?.label ?? t("terminal.reviewer"),
+					icon: harness ? <AgentAvatar className="size-icon-sm!" decorative provider={harness} /> : null,
 				};
 			}
 			const shell = shellTerminals.find((candidate) => candidate.handleId === key);
@@ -2047,7 +2087,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 				icon: <SquareTerminal aria-hidden="true" className="size-icon-sm" />,
 				agentHandleId: tracksAgent ? key : undefined,
 			};
-	}, [centerFileRequestsBySession, closePane, reviewerHarness, selectTab, sessionLabel, sessionProvider, leadWorking, shellTerminals, t, uiSessionId]);
+	}, [additionalReviewerSurfaces, centerFileRequestsBySession, closePane, reviewerHarness, selectTab, sessionLabel, sessionProvider, leadWorking, shellTerminals, t, uiSessionId]);
 	// Pressing a file pane's title bar moves keyboard focus into that file.
 	const [paneFocusRequests, setPaneFocusRequests] = useState<Record<string, number>>({});
 	const groupWorkspaceTabs = useMemo(() => {
@@ -3006,7 +3046,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 									auxiliaryTabOrder={mainAuxiliaryTabOrder}
 									onAuxiliaryTabOrderChange={setMainAuxiliaryTabOrder}
 									reviewerChat={reviewerChat}
-									reviewerChatSelected={Boolean(mainReviewerChatId)}
+									reviewerChatSelected={Boolean(mainReviewerChatId && mainReviewerChatId === reviewerChat?.reviewId)}
 									onOpenReviewerChat={(target) => selectReviewerChat(target.reviewId)}
 									onOpenLinkInBrowser={browserView.openLink}
 								/>
@@ -3023,7 +3063,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 									session={session}
 									reviewerTerminal={reviewerTerminal}
 									reviewerChat={reviewerChat}
-									reviewerChatSelected={Boolean(mainReviewerChatId)}
+									reviewerChatSelected={Boolean(mainReviewerChatId && mainReviewerChatId === reviewerChat?.reviewId)}
 									onOpenReviewerTerminal={selectReviewerTerminal}
 									onOpenReviewerChat={(target) => selectReviewerChat(target.reviewId)}
 									onSessionRenamed={refreshWorkspaces}
@@ -3096,7 +3136,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 									onSelectShellTerminal={selectShellTerminal}
 									reviewerTerminal={reviewerTerminal}
 									reviewerChat={reviewerChat}
-									reviewerChatSelected={Boolean(mainReviewerChatId)}
+									reviewerChatSelected={Boolean(mainReviewerChatId && mainReviewerChatId === reviewerChat?.reviewId)}
 									session={session}
 									shellTerminals={shellTerminals}
 									terminalTarget={routedTerminalTarget}
@@ -3144,17 +3184,23 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 										);
 									})
 								: null}
-							{retainedReviewerChatId && reviewerPaneKey ? (
+							{retainedReviewerChatIds.map(id => {
+								const reviewerPaneKey = `reviewer-chat:${id}`;
+								const reviewerInPane = Boolean(shownLayout?.leaves.has(reviewerPaneKey));
+								const reviewerVisible = reviewerInPane || mainReviewerChatId === id;
+								return (
 								<div
 									className={cn("min-h-0 min-w-0 overflow-hidden bg-background", !reviewerVisible && "invisible pointer-events-none [content-visibility:hidden]")}
 									data-split-pane={reviewerInPane ? reviewerPaneKey : undefined}
 									inert={!reviewerVisible ? true : undefined}
-									key={`reviewer-chat:${retainedReviewerChatId}`}
+									key={reviewerPaneKey}
+									data-reviewer-chat={id}
 									style={{ ...(reviewerInPane ? paneStyle(reviewerPaneKey) : FULL_PANE_STYLE), visibility: reviewerVisible ? undefined : "hidden" }}
 								>
-									{renderReviewerChat(retainedReviewerChatId)}
+									{renderReviewerChat(id)}
 								</div>
-							) : null}
+							);
+							})}
 							{fileTabs.openPaths.length > 0 ? (
 								<div className="pointer-events-none absolute inset-0">
 									{fileTabs.openPaths.map((fileKey) => {

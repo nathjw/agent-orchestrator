@@ -7,6 +7,7 @@ package gen
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -1059,6 +1060,20 @@ func (q *Queries) RecordReviewChatControllerError(ctx context.Context, arg Recor
 	return result.RowsAffected()
 }
 
+const recordReviewPanelDispatch = `-- name: RecordReviewPanelDispatch :exec
+UPDATE review_run SET panel_snapshot = ? WHERE batch_id = ? AND parent_run_id = '' AND status = 'running' AND panel_dispatched = TRUE
+`
+
+type RecordReviewPanelDispatchParams struct {
+	PanelSnapshot string
+	BatchID       string
+}
+
+func (q *Queries) RecordReviewPanelDispatch(ctx context.Context, arg RecordReviewPanelDispatchParams) error {
+	_, err := q.db.ExecContext(ctx, recordReviewPanelDispatch, arg.PanelSnapshot, arg.BatchID)
+	return err
+}
+
 const restoreReviewLaunchState = `-- name: RestoreReviewLaunchState :execrows
 UPDATE review SET pr_url = ?, interface_mode = ?, reviewer_handle_id = ?, agent_session_id = ?,
     reviewer_activity_state = ?, reviewer_launch_id = ?, provider_conversation_id = ?,
@@ -1099,6 +1114,27 @@ func (q *Queries) RestoreReviewLaunchState(ctx context.Context, arg RestoreRevie
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const reviewPanelDispatchExists = `-- name: ReviewPanelDispatchExists :one
+SELECT EXISTS (
+ SELECT 1 FROM conversation_turns turn
+ JOIN conversation_messages message ON message.turn_id = turn.id AND message.conversation_id = turn.conversation_id
+ WHERE turn.handled_by_review_id = ? AND message.client_message_id = ?
+ AND message.role = 'user' AND message.origin = 'daemon'
+)
+`
+
+type ReviewPanelDispatchExistsParams struct {
+	HandledByReviewID sql.NullString
+	ClientMessageID   string
+}
+
+func (q *Queries) ReviewPanelDispatchExists(ctx context.Context, arg ReviewPanelDispatchExistsParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, reviewPanelDispatchExists, arg.HandledByReviewID, arg.ClientMessageID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const setReviewInterfaceMode = `-- name: SetReviewInterfaceMode :execrows
