@@ -370,12 +370,12 @@ func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool
 			changedAny = changedAny || changed
 			continue
 		}
-		if i.RuntimeFailures > 0 {
+		if i.RuntimeFailures > 0 && (i.Phase == "running" || i.Phase == "starting") {
 			current, found, err := s.d.Store.GetWorkQueueItem(ctx, i.ID)
 			if err != nil {
 				return changedAny, err
 			}
-			if found && current.RuntimeFailures > 0 && q.Running && (current.Phase == "running" || current.Phase == "starting") && !strings.HasPrefix(current.Error, manualInterventionPrefix) {
+			if found && current.RuntimeFailures > 0 && current.LeadSessionID == i.LeadSessionID && q.Running && (current.Phase == "running" || current.Phase == "starting") && !strings.HasPrefix(current.Error, manualInterventionPrefix) {
 				current.RuntimeFailures = 0
 				if strings.HasPrefix(current.Error, "Retrying workflow operation (") {
 					current.Error = ""
@@ -426,7 +426,7 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 	}
 	if found && i.LeadSessionID != lead.ID {
 		i.LeadSessionID = lead.ID
-		return s.save(ctx, i)
+		return s.saveRestoration(ctx, i)
 	}
 	// Re-read intent after potentially slow runtime calls.
 	q, _, err = s.d.Store.GetWorkQueue(ctx, i.ProjectID)
@@ -491,7 +491,7 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 			i.DispatchID = "queue-start-" + i.Attempt
 			i.DispatchAccepted = false
 			i.OrchestratorID = ""
-			return s.save(ctx, i)
+			return s.saveRestoration(ctx, i)
 		}
 		if err := s.d.Runtime.Resume(ctx, i, q.Generation); err != nil {
 			if errors.Is(err, errRecoveryPending) {
@@ -517,8 +517,10 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 			i.Phase = "starting"
 		}
 		i.ResumeGeneration = q.Generation
-		i.Error = ""
-		return s.save(ctx, i)
+		if i.RuntimeFailures == 0 {
+			i.Error = ""
+		}
+		return s.saveRestoration(ctx, i)
 	}
 	if i.Phase == "blocked" {
 		if found {

@@ -14,6 +14,9 @@ remains an ordinary human-authorized task.
 - Queue runtime-operation failures use a persisted per-item counter with three
   attempts, separated by 30 and 60 seconds. Coalesced events and daemon replacement
   cannot bypass the delay or reset the counter. Successful recovery clears it.
+  PrepareShutdown/Recover and same-lead Resume preserve the failed operation's
+  count, diagnostic and retry clock. Restoring a controller does not acknowledge
+  a successful workflow retry or start a fresh backoff period.
   Revision conflicts, cancellation, and uncertain controller probes retain their
   existing conservative handling.
   Stop/cancel cleanup uses the same delayed, three-attempt budget, including a
