@@ -85,6 +85,29 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   Cloud, telemetry or updater authority is added. Rollout requires the compatible
   daemon and rebuilt desktop; do not downgrade while a parallel panel is active.
 
+## Routine automatic review findings (2026-11-27)
+
+- `fe75225caf` keeps **Review found changes** in the thin inbox and unread badge
+  without **Needs attention** or an icon pulse when automatic feedback is enabled
+  and the owning host reports a ready worker able to continue. Manual feedback,
+  blocked/stopped/exited workers, unknown policies and failed session reads retain
+  attention. Input requests, merge decisions, startup failures and inbox errors
+  keep their existing urgency.
+- Preserve host identity on the shared inbox's sidebar callback, the thin-only
+  unknown-policy mapping in `useWorkspaceQuery.ts`, and the session-state guard
+  in `NotificationNavigation.tsx` on upstream merges. Matching session IDs on
+  another host must never quiet a notification. This reads existing authenticated
+  session facts; no daemon/API, storage, IPC or execution capability changes.
+- All 431 thin tests, both frontend typechecks, Linux packaging/capability audit,
+  public-boundary check and three native Electron API-boundary tests pass.
+  Sandboxed native captures cover automatic/manual/blocked/stopped findings,
+  mixed input requests, both sidebar sizes, inbox acknowledgement and fullscreen.
+  The broad localization failure reproduces with an identical 29-entry diagnostic
+  on clean baseline `9a16f6880093`; detailed results and captures are registered in
+  the implementation session. Hosted Actions remain owner-disabled; native
+  Windows/macOS and live-host execution are unverified. The guarded-navigation
+  integration requires unavailable `xvfb-run`.
+
 ## Repeatable local daemon updates (2026-11-27)
 
 - `346e9c13a4` adds the owner-invoked `deploy-local-daemon.sh` and
