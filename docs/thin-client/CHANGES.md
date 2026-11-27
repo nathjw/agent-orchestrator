@@ -3091,3 +3091,7 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   cached prefix. It separately retains the original 380,104-byte inline preview
   and content-revision regression. Matched captures and exact final checks/gaps
   are recorded in the PR and implementation report.
+- Rebased onto private main `9a16f68800`. The shared fixture retains both main's
+  archived-agent report link and the dynamic HTML artifact path. Both independent
+  change-ledger entries and main's deployment documentation are preserved; the
+  HTML preview implementation is unchanged by the conflict resolution.
