@@ -6,7 +6,37 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
+
+func TestUnverifiedReviewerBackgroundWorkRetainsOwnershipWithoutRecovery(t *testing.T) {
+	st := newSQLiteReviewStore(t)
+	worker := liveWorker()
+	seedReviewWorker(t, st, worker)
+	now := time.Now().UTC()
+	review := domain.Review{ID: "unverified", SessionID: worker.ID, ProjectID: worker.ProjectID,
+		Harness: domain.ReviewerCodex, InterfaceMode: domain.ReviewerInterfaceChat,
+		ReviewerHandleID: reviewerChatHandlePrefix + "unverified", ReviewerActivityState: domain.ActivityIdle,
+		ControllerGeneration: "surviving-generation", ProviderConversationID: "saved-native-thread", CreatedAt: now, UpdatedAt: now}
+	if err := st.UpsertReview(t.Context(), review); err != nil {
+		t.Fatal(err)
+	}
+	launcher := &fakeLauncher{interfaceMode: domain.ReviewerInterfaceChat, retireErr: ports.ErrChatRecoveryInconclusive}
+	engine := newEngineForTest(st, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+	for _, sweep := range []func() error{
+		func() error { return engine.RecoverChatReviewers(t.Context()) },
+		func() error { return engine.ReconcileReviewPanels(t.Context()) },
+	} {
+		if err := sweep(); err != nil {
+			t.Fatal(err)
+		}
+		saved, _, err := st.GetReviewByID(t.Context(), review.ID)
+		if err != nil || saved.ControllerGeneration != review.ControllerGeneration || saved.ReviewerHandleID != review.ReviewerHandleID ||
+			saved.ControllerError != "" || saved.ProviderConversationID != review.ProviderConversationID || launcher.restored || launcher.destroyed {
+			t.Fatalf("unverified cleanup lost ownership or started a completed runtime: %+v, %v", saved, err)
+		}
+	}
+}
 
 func TestRecoverChatReviewersRetiresFinishedProviders(t *testing.T) {
 	for _, status := range []domain.ReviewRunStatus{"", domain.ReviewRunComplete, domain.ReviewRunDelivered, domain.ReviewRunFailed, domain.ReviewRunCancelled, domain.ReviewRunRunning} {

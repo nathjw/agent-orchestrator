@@ -68,9 +68,10 @@ func TestCompletedReviewerResumeSurvivesSweepAndDeliversFollowup(t *testing.T) {
 	if err := st.UpsertReview(t.Context(), review); err != nil {
 		t.Fatal(err)
 	}
-	original, resumed := newFakeConversation(), newFakeConversation()
+	original := &hibernationConversation{fakeConversation: newFakeConversation()}
+	resumed := &hibernationConversation{fakeConversation: newFakeConversation()}
 	resumed.turnSeq = 1 // Native resume continues this conversation's turn IDs.
-	for _, provider := range []*fakeConversation{original, resumed} {
+	for _, provider := range []*hibernationConversation{original, resumed} {
 		provider.providerConversationID = "native-review-thread"
 		provider.onSend = func(turn string) {
 			provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: turn})

@@ -46,7 +46,7 @@ func TestRetireIdleReviewerPreservesRunningAndQueuedTurns(t *testing.T) {
 		ProjectID: testProject, Harness: domain.ReviewerCodex, CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	provider := newFakeConversation()
+	provider := &hibernationConversation{fakeConversation: newFakeConversation()}
 	provider.onSend = func(turn string) {
 		provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: turn})
 	}
@@ -94,8 +94,8 @@ func TestRetireIdleReviewerPreservesRunningAndQueuedTurns(t *testing.T) {
 			}
 		}
 	}
-	if stopped, err := cold.RetireIdleReviewChat(t.Context(), owner.ID); err != nil || !stopped || hostStops != 1 {
-		t.Fatalf("cold idle retirement: stopped=%v hostStops=%d err=%v", stopped, hostStops, err)
+	if stopped, err := cold.RetireIdleReviewChat(t.Context(), owner.ID); stopped || !errors.Is(err, ports.ErrChatRecoveryInconclusive) || hostStops != 0 {
+		t.Fatalf("cold idle retirement assumed provider quiescence: stopped=%v hostStops=%d err=%v", stopped, hostStops, err)
 	}
 	// Durable completion precedes dispatch-lock release, so an idle sweep may
 	// defer retirement until the controller finishes processing that event.

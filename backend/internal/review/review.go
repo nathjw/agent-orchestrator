@@ -1125,7 +1125,13 @@ func (e *Engine) restoreRecoverableChatReviewer(ctx stdctx.Context, review domai
 	if err != nil {
 		return RestoreReviewerResult{}, err
 	}
-	if retired, err := e.retireFinishedChatReviewer(ctx, review, runs); err != nil || retired {
+	retired, err := e.retireFinishedChatReviewer(ctx, review, runs)
+	if errors.Is(err, ports.ErrChatRecoveryInconclusive) {
+		// A settled detached provider may still own background work. Preserve
+		// its ownership without recreating a completed reviewer runtime.
+		return RestoreReviewerResult{}, nil
+	}
+	if err != nil || retired {
 		return RestoreReviewerResult{}, err
 	}
 	return e.restorePersistedChatReviewerLocked(ctx, worker, review, reviewRunsForReview(runs, review.ID))
@@ -1186,6 +1192,9 @@ func (e *Engine) reapFinishedChatReviewers(ctx stdctx.Context) error {
 					break
 				}
 				_, readErr = e.retireFinishedChatReviewer(ctx, row, runs)
+				if errors.Is(readErr, ports.ErrChatRecoveryInconclusive) {
+					readErr = nil // Defer automatic cleanup; this is not proof of death.
+				}
 				break
 			}
 		}

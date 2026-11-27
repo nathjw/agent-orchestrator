@@ -403,6 +403,7 @@ func (sqliteReviewChatController) RetireIdleReviewChat(context.Context, string) 
 
 type fakeLauncher struct {
 	chatBusy         bool
+	retireErr        error
 	interfaceMode    domain.ReviewerInterfaceMode
 	handle           string
 	agentSessionID   string
@@ -527,6 +528,9 @@ func (f *fakeLauncher) Destroy(_ context.Context, handleID string) error {
 }
 
 func (f *fakeLauncher) RetireIdleChat(ctx context.Context, reviewID string) (bool, error) {
+	if f.retireErr != nil {
+		return false, f.retireErr
+	}
 	if f.chatBusy {
 		return false, nil
 	}

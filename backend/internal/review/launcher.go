@@ -64,6 +64,7 @@ type Launcher interface {
 	// worker session itself is torn down, not for user-facing review cancellation.
 	Destroy(ctx context.Context, handleID string) error
 	// RetireIdleChat stops a finished review's provider only after its Chat turn ends.
+	// ErrChatRecoveryInconclusive defers cleanup without restoring a settled runtime.
 	RetireIdleChat(ctx context.Context, reviewID string) (bool, error)
 }
 
