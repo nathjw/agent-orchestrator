@@ -70,9 +70,15 @@ func TestReadyCompletionRetiresFailedDeliveryResumePause(t *testing.T) {
 			}
 			sessions.restoreFails = true
 			start(t, s)
-			sweep(t, s, 1)
-			if blocked := read(t, s, item.ID); blocked.Phase != "blocked" || blocked.Error != "project orchestrator restoration failed" {
-				t.Fatal("Resume did not fail before restoring captured owners", blocked)
+			legacy := read(t, s, item.ID)
+			if err := runtime.Resume(t.Context(), legacy, view(t, s).Queue.Generation); err == nil || err.Error() != "project orchestrator restoration failed" {
+				t.Fatal("Resume did not fail before restoring captured owners", err)
+			}
+			// This is the persisted blocked record from before bounded manual
+			// recovery. Current failures must retain the newer retry policy.
+			legacy.Phase, legacy.Error = "blocked", "project orchestrator restoration failed"
+			if err := st.UpdateWorkQueueItem(t.Context(), legacy); err != nil {
+				t.Fatal(err)
 			}
 			if pause, found, err := st.GetWorkQueuePause(t.Context(), item.ID); err != nil || !found || len(pause.Agents) != 2 || pause.Stopped {
 				t.Fatal("failed Resume did not retain its owners", pause, found, err)

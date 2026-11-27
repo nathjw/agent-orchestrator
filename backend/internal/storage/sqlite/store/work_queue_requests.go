@@ -118,7 +118,7 @@ func queueRequestHeld(ctx context.Context, q *gen.Queries, id string) (bool, err
 	if err != nil {
 		return false, err
 	}
-	if !queue.Running || item.CancelRequested || item.Phase == "paused" || item.Phase == "stopping" {
+	if !queue.Running || item.CancelRequested || item.Phase == "paused" || item.Phase == "stopping" || strings.HasPrefix(item.Error, "Manual intervention required: ") {
 		return true, nil
 	}
 	if item.State == "completed" {
@@ -222,8 +222,12 @@ func (s *Store) CompleteWorkQueueFollowupCancellation(ctx context.Context, item 
 		if err := queueChanged(n, err); err != nil {
 			return err
 		}
-		if strings.HasPrefix(item.Error, "Follow-up ") {
-			n, err = q.SetWorkQueueFollowupError(ctx, gen.SetWorkQueueFollowupErrorParams{ID: item.ID, Revision: item.Revision, LeadSessionID: string(item.LeadSessionID), Error: "", Now: now})
+		message := item.Error
+		if strings.HasPrefix(message, "Follow-up ") {
+			message = ""
+		}
+		if message != item.Error || item.RuntimeFailures != 0 {
+			n, err = q.SetWorkQueueFollowupError(ctx, gen.SetWorkQueueFollowupErrorParams{ID: item.ID, Revision: item.Revision, LeadSessionID: string(item.LeadSessionID), Error: message, RuntimeFailures: 0, Now: now})
 			return queueChanged(n, err)
 		}
 		return nil

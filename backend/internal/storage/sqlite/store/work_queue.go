@@ -518,6 +518,6 @@ func (s *Store) CancelCompletedWorkQueueFollowup(ctx context.Context, item domai
 func (s *Store) SetWorkQueueFollowupError(ctx context.Context, item domain.WorkQueueItem, message string, now time.Time) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	n, err := s.qw.SetWorkQueueFollowupError(ctx, gen.SetWorkQueueFollowupErrorParams{ID: item.ID, Revision: item.Revision, LeadSessionID: string(item.LeadSessionID), Error: message, Now: now})
+	n, err := s.qw.SetWorkQueueFollowupError(ctx, gen.SetWorkQueueFollowupErrorParams{ID: item.ID, Revision: item.Revision, LeadSessionID: string(item.LeadSessionID), Error: message, RuntimeFailures: item.RuntimeFailures, Now: now})
 	return n > 0, err
 }

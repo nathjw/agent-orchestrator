@@ -282,6 +282,11 @@ func TestFollowupCancellationRequiresCurrentConfirmedShutdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	start(t, s)
+	// A failed completed-follow-up cleanup requires explicit cancellation
+	// recovery; Stop/Start alone cannot erase the manual failure fence.
+	if err := s.Cancel(t.Context(), "p", owner.ID, read(t, s, owner.ID).Revision); err != nil {
+		t.Fatal(err)
+	}
 	sweep(t, s, 3)
 	if pause, found, err := st.GetWorkQueuePause(t.Context(), owner.ID); err != nil || !found || !pause.Cancelled || !pause.Stopped || sessions.stops != 2 {
 		t.Error("current live owner was not stopped before proof completion", pause, sessions.stops, err)

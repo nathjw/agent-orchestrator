@@ -29,6 +29,7 @@ WHERE i.state='completed' AND i.outcome='completed' AND i.lead_session_id<>''
   OR i.id IN (SELECT item_id FROM work_queue_followup_live_owners))
  AND (
   EXISTS(SELECT 1 FROM work_queue_pauses p WHERE p.item_id=i.id)
+  OR i.error LIKE 'Manual intervention required:%'
   OR EXISTS(SELECT 1 FROM coordination_work_requests w JOIN sessions s
      ON s.id=w.caller_session_id OR s.id=w.target_session_id
      WHERE w.phase<>'finished' AND s.project_id=i.project_id

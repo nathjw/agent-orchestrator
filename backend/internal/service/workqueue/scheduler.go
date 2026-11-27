@@ -181,6 +181,18 @@ func (s *Service) HoldWork(ctx context.Context, w domain.CoordinationWork) (bool
 	if err != nil || !found {
 		return false, err
 	}
+	if historicalRootFailure(i, w) {
+		return true, s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Historical delivered task failure; do not replay", s.d.Now().UTC())
+	}
+	if i.State == "completed" && strings.HasPrefix(i.Error, manualInterventionPrefix) {
+		return true, nil
+	}
+	if i.State == "completed" && i.Outcome == "completed" && i.Settings.AutoMerge && w.Phase == "finished" && (w.Outcome == "failed" || w.Outcome == "delivery_unknown") {
+		if _, err := s.followupRuntimeError(ctx, i, "input", fmt.Errorf("agent request %s %s: %s", w.ID, w.Outcome, w.ErrorMessage)); err != nil {
+			return true, err
+		}
+		return true, s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Failure escalated for manual intervention", s.d.Now().UTC())
+	}
 	followup := i.State == "completed" && i.Outcome == "completed" && i.Settings.AutoMerge &&
 		w.Phase != "finished"
 	if i.State == "completed" && !followup {
@@ -232,6 +244,13 @@ func (s *Service) HoldWork(ctx context.Context, w domain.CoordinationWork) (bool
 		return true, nil
 	}
 	return false, nil
+}
+
+// A successfully delivered item's original failed root remains historical in
+// later PR cycles. Unknown delivery and newer owned-input failures stay fenced.
+func historicalRootFailure(item domain.WorkQueueItem, work domain.CoordinationWork) bool {
+	return work.ID == domain.WorkQueueLeadRequestID(item.ID) && work.Outcome == "failed" &&
+		(item.PRCycle > 0 || item.State == "completed" && item.Outcome == "completed")
 }
 
 // Start listens for coalesced CDC wakeups; the safety sweep recovers missed

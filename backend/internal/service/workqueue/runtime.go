@@ -243,6 +243,15 @@ func (r SessionRuntime) Stop(ctx context.Context, i domain.WorkQueueItem, genera
 
 // Resume restores only captured controllers and interrupted assignments.
 func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, generation int64) error {
+	if i.State == "completed" {
+		current, found, err := r.Store.GetWorkQueueItem(ctx, i.ID)
+		if err != nil {
+			return err
+		}
+		if found && strings.HasPrefix(current.Error, manualInterventionPrefix) {
+			return domain.ErrWorkQueueConflict
+		}
+	}
 	snapshot, found, err := r.Store.GetWorkQueuePause(ctx, i.ID)
 	if err != nil {
 		return err

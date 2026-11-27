@@ -39,7 +39,7 @@ func (q *Queries) AdvanceWorkQueueEpoch(ctx context.Context, arg AdvanceWorkQueu
 }
 
 const cancelCompletedWorkQueueFollowup = `-- name: CancelCompletedWorkQueueFollowup :execrows
-UPDATE work_queue_items SET cancel_requested=TRUE,revision=revision+1,updated_at=?1
+UPDATE work_queue_items SET cancel_requested=TRUE,runtime_failures=0,revision=revision+1,updated_at=?1
 WHERE id=?2 AND revision=?3 AND state='completed' AND outcome='completed'
  AND id IN (SELECT item_id FROM work_queue_followup_owners)
 `
@@ -1178,9 +1178,10 @@ func (q *Queries) RenameWorkQueueLane(ctx context.Context, arg RenameWorkQueueLa
 
 const reopenWorkQueueItemForPR = `-- name: ReopenWorkQueueItemForPR :execrows
 UPDATE work_queue_items SET state='in_progress',phase='running',outcome='',error='',completed_at=NULL,
- pr_cycle=pr_cycle+1,revision=revision+1,updated_at=?1
+ pr_cycle=pr_cycle+1,runtime_failures=0,revision=revision+1,updated_at=?1
 WHERE work_queue_items.id=?2 AND work_queue_items.revision=?3
  AND state='completed' AND outcome='completed' AND cancel_requested=FALSE
+ AND error NOT LIKE 'Manual intervention required:%'
  AND json_extract(settings_json,'$.autoMerge')=TRUE
  AND EXISTS(SELECT 1 FROM project_work_queues q JOIN projects p ON p.id=q.project_id
             WHERE q.project_id=work_queue_items.project_id AND q.running=TRUE
@@ -1273,18 +1274,19 @@ func (q *Queries) SetProjectWorkQueueError(ctx context.Context, arg SetProjectWo
 }
 
 const setWorkQueueFollowupError = `-- name: SetWorkQueueFollowupError :execrows
-UPDATE work_queue_items SET error=?1,revision=revision+1,updated_at=?2
-WHERE id=?3 AND revision=?4 AND lead_session_id=?5
+UPDATE work_queue_items SET error=?1,runtime_failures=?2,revision=revision+1,updated_at=?3
+WHERE id=?4 AND revision=?5 AND lead_session_id=?6
  AND state='completed' AND outcome='completed' AND json_extract(settings_json,'$.autoMerge')=TRUE
- AND error<>?1
+ AND (error<>?1 OR runtime_failures<>?2)
 `
 
 type SetWorkQueueFollowupErrorParams struct {
-	Error         string
-	Now           time.Time
-	ID            string
-	Revision      int64
-	LeadSessionID string
+	Error           string
+	RuntimeFailures int64
+	Now             time.Time
+	ID              string
+	Revision        int64
+	LeadSessionID   string
 }
 
 // Only the current completed lead may change this diagnostic. Workflow/history
@@ -1292,6 +1294,7 @@ type SetWorkQueueFollowupErrorParams struct {
 func (q *Queries) SetWorkQueueFollowupError(ctx context.Context, arg SetWorkQueueFollowupErrorParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setWorkQueueFollowupError,
 		arg.Error,
+		arg.RuntimeFailures,
 		arg.Now,
 		arg.ID,
 		arg.Revision,

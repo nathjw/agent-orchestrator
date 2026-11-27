@@ -58,17 +58,17 @@ SELECT * FROM work_queue_items WHERE project_id=? AND state='in_progress' ORDER 
 SELECT * FROM work_queue_items WHERE project_id=? AND id IN (SELECT item_id FROM work_queue_followup_owners) ORDER BY created_at,id;
 
 -- name: CancelCompletedWorkQueueFollowup :execrows
-UPDATE work_queue_items SET cancel_requested=TRUE,revision=revision+1,updated_at=sqlc.arg(now)
+UPDATE work_queue_items SET cancel_requested=TRUE,runtime_failures=0,revision=revision+1,updated_at=sqlc.arg(now)
 WHERE id=sqlc.arg(id) AND revision=sqlc.arg(revision) AND state='completed' AND outcome='completed'
  AND id IN (SELECT item_id FROM work_queue_followup_owners);
 
 -- name: SetWorkQueueFollowupError :execrows
 -- Only the current completed lead may change this diagnostic. Workflow/history
 -- fields are deliberately outside this mutation, and identical errors are no-ops.
-UPDATE work_queue_items SET error=sqlc.arg(error),revision=revision+1,updated_at=sqlc.arg(now)
+UPDATE work_queue_items SET error=sqlc.arg(error),runtime_failures=sqlc.arg(runtime_failures),revision=revision+1,updated_at=sqlc.arg(now)
 WHERE id=sqlc.arg(id) AND revision=sqlc.arg(revision) AND lead_session_id=sqlc.arg(lead_session_id)
  AND state='completed' AND outcome='completed' AND json_extract(settings_json,'$.autoMerge')=TRUE
- AND error<>sqlc.arg(error);
+ AND (error<>sqlc.arg(error) OR runtime_failures<>sqlc.arg(runtime_failures));
 
 -- name: NextWorkQueueItemPosition :one
 SELECT CAST(COALESCE(MAX(position),0)+1024 AS INTEGER) FROM work_queue_items WHERE lane_id=?;
@@ -99,9 +99,10 @@ WHERE id=? AND state<>'completed' AND revision=?;
 -- Successful auto-merge items have no open PRs at completion. A new tracked PR
 -- admits another cycle on the same lead, without replaying its launch request.
 UPDATE work_queue_items SET state='in_progress',phase='running',outcome='',error='',completed_at=NULL,
- pr_cycle=pr_cycle+1,revision=revision+1,updated_at=sqlc.arg(now)
+ pr_cycle=pr_cycle+1,runtime_failures=0,revision=revision+1,updated_at=sqlc.arg(now)
 WHERE work_queue_items.id=sqlc.arg(id) AND work_queue_items.revision=sqlc.arg(revision)
  AND state='completed' AND outcome='completed' AND cancel_requested=FALSE
+ AND error NOT LIKE 'Manual intervention required:%'
  AND json_extract(settings_json,'$.autoMerge')=TRUE
  AND EXISTS(SELECT 1 FROM project_work_queues q JOIN projects p ON p.id=q.project_id
             WHERE q.project_id=work_queue_items.project_id AND q.running=TRUE

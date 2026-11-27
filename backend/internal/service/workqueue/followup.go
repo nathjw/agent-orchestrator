@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
-	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -33,6 +32,23 @@ func (s *Service) reconcileFollowup(ctx context.Context, item domain.WorkQueueIt
 	}
 	if paused && pause.Cancelled {
 		return false, nil
+	}
+	if strings.HasPrefix(current.Error, manualInterventionPrefix) {
+		// A manual fence cannot authorize automatic restoration. Explicit
+		// Cancel rearms one cleanup attempt without adding a completed Retry.
+		if current.CancelRequested {
+			if current.RuntimeFailures > 0 {
+				return false, nil
+			}
+		} else {
+			reason := strings.TrimPrefix(current.Error, manualInterventionPrefix)
+			cleanupFailed := strings.HasPrefix(reason, "Follow-up stop failed:") || strings.HasPrefix(reason, "Follow-up delivery failed:") || strings.HasPrefix(reason, "Follow-up cancel failed:")
+			if q.Running || paused && pause.Stopped || cleanupFailed {
+				return false, nil
+			}
+			// A Stop after failed/partial restoration must still confirm
+			// shutdown once. Failure retains ownership and the manual reason.
+		}
 	}
 	if !q.Running || current.CancelRequested {
 		starting, err := s.d.Runtime.Starting(ctx, item.ID)
@@ -77,8 +93,8 @@ func (s *Service) reconcileFollowup(ctx context.Context, item domain.WorkQueueIt
 	return s.clearFollowupError(ctx, current, "delivery", "stop", "resume", "cancel")
 }
 
-// Retained ownership is retried on later sweeps. One runtime failure must not
-// prevent other owners from honoring Stop, completing or admitting new work.
+// A persistent completed-follow-up failure requires explicit recovery. Keep its
+// history and ownership without making later sweeps retry application failures.
 func (s *Service) followupRuntimeError(ctx context.Context, item domain.WorkQueueItem, operation string, err error) (bool, error) {
 	if ctx.Err() != nil {
 		return false, ctx.Err()
@@ -87,17 +103,17 @@ func (s *Service) followupRuntimeError(ctx context.Context, item domain.WorkQueu
 		return false, nil
 	}
 	prefix := "Follow-up " + operation + " failed: "
-	message := prefix + domain.BoundCoordinationText(err.Error(), 1000) + ". Inspect the task lead and its work receipts; correct the blocker or cancel the follow-up."
+	message := manualInterventionPrefix + prefix + domain.BoundCoordinationText(err.Error(), 400) + ". Inspect the task lead and its receipts; a person must correct the blocker or explicitly cancel the follow-up. Agents must not diagnose application failures."
 	if operation == "stop" {
 		message += " The task may still be running."
 	}
-	now := s.d.Now().UTC()
-	// Errors can contain changing timestamps. Do not turn diagnostic updates
-	// into a CDC-driven retry loop; refresh the same operation at sweep cadence.
-	if item.Error == message || strings.HasPrefix(item.Error, prefix) && now.Sub(item.UpdatedAt) < 30*time.Second {
-		return false, nil
+	if strings.HasPrefix(item.Error, manualInterventionPrefix) {
+		message += " Previous manual reason: " + strings.TrimPrefix(item.Error, manualInterventionPrefix)
 	}
-	changed, saveErr := s.d.Store.SetWorkQueueFollowupError(ctx, item, message, now)
+	if item.RuntimeFailures < runtimeRetryLimit {
+		item.RuntimeFailures++
+	}
+	changed, saveErr := s.d.Store.SetWorkQueueFollowupError(ctx, item, domain.BoundCoordinationText(message, 1000), s.d.Now().UTC())
 	if changed {
 		slog.WarnContext(ctx, "work queue: follow-up runtime", "item", item.ID, "operation", operation, "error", err)
 	}

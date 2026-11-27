@@ -134,7 +134,11 @@ func TestFollowupRuntimeFailureDoesNotBlockOtherItems(t *testing.T) {
 			if queue := view(t, s).Queue; queue.Revision != q.Revision || queue.Error != "" {
 				t.Error("owner failure poisoned queue intent", queue)
 			}
-			if runtime.attempts != 3 {
+			wantAttempts := 1
+			if errors.Is(test.failure, errRecoveryPending) {
+				wantAttempts = 3
+			}
+			if runtime.attempts != wantAttempts {
 				t.Error("failed owner was lost or retried in a busy loop", runtime.attempts)
 			}
 			seq, err := st.LatestSeq(t.Context())
@@ -165,15 +169,13 @@ func TestFollowupRuntimeFailureDoesNotBlockOtherItems(t *testing.T) {
 				}
 				s.d.Now = func() time.Time { return got.UpdatedAt.Add(time.Minute) }
 				sweep(t, s, 1)
-				if refreshed := read(t, s, owner.ID); !strings.Contains(refreshed.Error, "updated provider diagnostic") {
-					t.Error("diagnostic did not refresh at sweep cadence", refreshed.Error)
+				if refreshed := read(t, s, owner.ID); refreshed.Error != got.Error || refreshed.Revision != got.Revision {
+					t.Error("manual wait automatically retried or changed its diagnostic", refreshed)
 				}
-				if test.operation == "stop" {
-					runtime.failure = nil
-					sweep(t, s, 1)
-					if recovered := read(t, s, owner.ID); recovered.Error != "" || recovered.Outcome != owner.Outcome || !recovered.CompletedAt.Equal(*owner.CompletedAt) {
-						t.Error("confirmed recovery did not clear diagnostic while retaining success", recovered)
-					}
+				runtime.failure = nil
+				sweep(t, s, 1)
+				if recovered := read(t, s, owner.ID); recovered.Error != got.Error || recovered.Revision != got.Revision || recovered.Outcome != owner.Outcome || !recovered.CompletedAt.Equal(*owner.CompletedAt) {
+					t.Error("provider recovery alone bypassed the manual fence", recovered)
 				}
 			}
 		})
@@ -257,8 +259,8 @@ func TestPersistentFollowupSafetyFailureIsVisibleAndCanBeCancelled(t *testing.T)
 			}
 			sweep(t, s, 2)
 			got = read(t, s, owner.ID)
-			if got.Error != "" || !got.CancelRequested || got.Outcome != owner.Outcome || !got.CompletedAt.Equal(*owner.CompletedAt) {
-				t.Fatal("confirmed cancel did not clear follow-up diagnostic while retaining success", got)
+			if !strings.HasPrefix(got.Error, manualInterventionPrefix) || !got.CancelRequested || got.Outcome != owner.Outcome || !got.CompletedAt.Equal(*owner.CompletedAt) {
+				t.Fatal("cancel cleared a manual reason or changed successful history", got)
 			}
 			if !overflow {
 				w, found, err := st.GetCoordinationWork(t.Context(), "uncertain-followup")

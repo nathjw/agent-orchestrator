@@ -66,9 +66,12 @@ func followupFixtureRoot(t *testing.T, outcome string, change ...func(*domain.Wo
 	}
 	rt.work[id] = root
 	if outcome != "completed" {
-		sweep(t, s, 1)
-		if read(t, s, i.ID).Phase != "blocked" {
-			t.Fatal("failed launch did not block")
+		// Model already-delivered history from before manual recovery became
+		// mandatory. Do not make current failed requests bypass that policy.
+		i = read(t, s, i.ID)
+		i.Phase, i.Error = "blocked", "Legacy task request "+outcome
+		if err := st.UpdateWorkQueueItem(t.Context(), i); err != nil {
+			t.Fatal(err)
 		}
 	}
 	original := followupPR(t, st, read(t, s, i.ID), 1)
@@ -77,7 +80,16 @@ func followupFixtureRoot(t *testing.T, outcome string, change ...func(*domain.Wo
 	}
 	rt.ready[i.ID] = true
 	rt.merged = map[string]bool{i.ID: true}
-	sweep(t, s, 3)
+	if outcome != "completed" {
+		i = read(t, s, i.ID)
+		now := time.Now()
+		i.State, i.Phase, i.Outcome, i.CompletedAt, i.Error = "completed", "completed", "completed", &now, ""
+		if err := st.UpdateWorkQueueItem(t.Context(), i); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		sweep(t, s, 3)
+	}
 	i = read(t, s, i.ID)
 	if i.State != "completed" || i.LeadSessionID != lead.ID {
 		t.Fatal("first cycle did not complete", i)
