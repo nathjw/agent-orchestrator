@@ -214,3 +214,37 @@ func TestWorkQueueHTTPAcceptsAndReturnsCategory(t *testing.T) {
 		}
 	}
 }
+
+func (f *queueHTTPFake) Raise(_ context.Context, project domain.ProjectID, actor domain.SessionID, in workqueuesvc.AgentDraftInput) (domain.WorkQueueItem, error) {
+	f.project, f.caller = project, actor
+	f.calls++
+	f.input = workqueuesvc.ItemInput{Title: in.Title, Prompt: in.Description, LaneID: in.LaneID, Attachments: in.Attachments}
+	return domain.WorkQueueItem{Draft: true, RaisedByAgent: &domain.WorkQueueAgent{SessionID: actor, Name: "Agent"}}, f.err
+}
+
+func TestQueueRaiseRestrictsFieldsAndUsesTransportCaller(t *testing.T) {
+	f := &queueHTTPFake{}
+	r := chi.NewRouter()
+	r.Use(caller.Middleware)
+	(&WorkQueueController{Svc: f}).Register(r)
+	for _, field := range []string{`"settings":{}`, `"draft":false`, `"raisedByAgent":{"sessionId":"forged"}`, `"callerSessionId":"forged"`, `"state":"pending"`, `"revision":1`} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/projects/p/work-queue/raise", strings.NewReader(`{"clientRequestId":"proposal","description":"Fix reconnect",`+field+`}`)))
+		if w.Code != 400 || f.calls != 0 {
+			t.Fatal("unsafe field reached service", field, w.Code, f.calls)
+		}
+	}
+	request := httptest.NewRequest(http.MethodPost, "/projects/p/work-queue/raise", strings.NewReader(`{"clientRequestId":"proposal","title":"Reconnect","description":"Fix reconnect","laneId":"main","category":"bug","attachments":[{"name":"notes.txt","mimeType":"text/plain","data":"Tm90ZXM="}]}`))
+	request.Header.Set(caller.Header, "agent-session")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, request)
+	if w.Code != 201 || f.caller != "agent-session" || f.project != "p" || f.input.Prompt != "Fix reconnect" || f.input.Attachments == nil || string((*f.input.Attachments)[0].Content) != "Notes" {
+		t.Fatal(w.Code, w.Body.String(), f)
+	}
+	f.err = apierr.Forbidden("WORK_QUEUE_AGENT_REQUIRED", "A live agent is required")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/projects/p/work-queue/raise", strings.NewReader(`{"clientRequestId":"proposal","description":"Fix"}`)))
+	if w.Code != 403 || !strings.Contains(w.Body.String(), "WORK_QUEUE_AGENT_REQUIRED") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}

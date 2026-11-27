@@ -13,7 +13,7 @@ import (
 )
 
 func newWorkQueueCommand(ctx *commandContext) *cobra.Command {
-	cmd := &cobra.Command{Use: "work-queue", Short: "Inspect project work queues or launch a daemon-saved assignment", Long: "The daemon schedules lanes and supplies exact launch commands to the project orchestrator. Never poll a queue, rewrite a saved brief or manually spawn a replacement lead."}
+	cmd := &cobra.Command{Use: "work-queue", Short: "Raise draft work items, inspect queues or launch a saved assignment", Long: "The daemon schedules lanes and supplies exact launch commands to the project orchestrator. Never poll a queue, rewrite a saved brief or manually spawn a replacement lead."}
 	var project string
 	cmd.PersistentFlags().StringVar(&project, "project", "", "Project ID (default AO_PROJECT_ID)")
 	cmd.AddCommand(&cobra.Command{Use: "list", Short: "Read the project queue without waking any agents", Args: noArgs, RunE: func(cmd *cobra.Command, _ []string) error {
@@ -59,6 +59,7 @@ func newWorkQueueCommand(ctx *commandContext) *cobra.Command {
 	messageCmd.Flags().StringVar(&message, "message", "", "The next concrete step for the existing lead")
 	messageCmd.Flags().StringVar(&delivery, "delivery", "", "steer corrects active work; queue waits for its current turn")
 	cmd.AddCommand(messageCmd)
+	cmd.AddCommand(newWorkQueueRaiseCommand(ctx, &project))
 	return cmd
 }
 

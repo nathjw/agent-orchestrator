@@ -241,12 +241,13 @@ ordinary page headers no longer repeat its bell. Fullscreen panes keep an in-pan
 bell and inbox because they cover the sidebar. General and project sessions
 retain their own creation controls.
 
-Routine unread updates show a count badge. Unread input requests, merge decisions,
-review change requests and work-item startup failures additionally highlight the
-row with **Needs attention**
-and gently pulse its icon. The thin unread snapshot follows each host’s unread
+Routine unread updates show a plain count. Unread input requests, merge decisions,
+review change requests and work-item startup failures emphasize the single-line
+label and give the bell and count warm amber colours, with a soft glow and gentle
+pulse around the icon. The thin unread snapshot follows each host’s unread
 pages, so older decisions retain the cue. Resolved or acknowledged notices become
-quiet; inbox load failures highlight **Inbox unavailable** until recovery. Failed
+quiet; inbox load failures use a glowing alert icon until recovery, with details
+in the tooltip and accessible label. Failed
 snapshots retry even while SSE is connected; healthy streams stop that polling.
 Reduced-motion preferences disable the pulse. Opening the drawer acknowledges visible notices
 on their owning hosts; session and queue links respect pending settings saves and
@@ -438,6 +439,14 @@ A Chat HTML preview's **Expand preview** fills the app window, including the
 sidebar area. **Reduce preview** or **Escape** returns it inline; Escape also
 works while a control inside the sandboxed page has focus. Expanding and reducing
 keep the same page mounted, preserving its interactive state.
+
+The file/artifact viewer reads `.html` and `.htm` artifacts without a preview
+file-size rejection. Documents up to 1 MiB and 25,000 lines use the normal source
+view. Larger or denser files open as read-only 64 KiB source sections with
+**Previous section** and **Next section** controls. Sections stay on the owning
+host's authenticated file route and update when the open file refreshes. Hover
+cards read and parse only a 64 KiB excerpt. Other text previews and the existing
+edit limit are unchanged.
 
 An orchestrator's **⋮ → Remind orchestrator** resends its current core instructions
 to the same conversation, including after `/compact`. **Reset orchestrator…**

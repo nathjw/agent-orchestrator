@@ -12,6 +12,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+const queueAgentDraftPrompt = `## Propose project work
+
+To propose follow-up work for a person to review, use ao work-queue raise --request-id UNIQUE_ID --title TITLE --description TEXT. Use --description-file FILE for a longer brief, --attach FILE for up to 8 files (10 MiB combined), --category feature|bug|chore|other and --lane LANE_ID as needed. ao work-queue list shows this project's lane IDs. Reuse the request ID only for an exact retry. The daemon always saves an attributed draft with project defaults; only a person may approve it for execution. Do not change its execution settings, promote it or bypass the draft workflow.`
+
 const queueSupervisorPrompt = `## Project queue supervision
 
 Queue launch subscribes you to the lead's requested-turn completion automatically. A finished turn is not a finished queue item. On a queue completion/Needs attention notice, run ao work-queue inspect ITEM to check the saved target and remaining milestone; ao artifact read PATH --session SESSION reads registered reports. Guide unfinished work with ao work-queue message ITEM --request-id ID --message TEXT --delivery steer|queue. Every message subscribes to completion: steer corrects active Chat work; queue waits and supports Terminal leads. Continue the saved commit/push/PR/review workflow; the daemon handles optional Auto merge. Honour Stop/cancel and direct human restrictions. Do not poll, sleep, create replacement leads or just summarize incomplete work as done. AO CLI uses the daemon-issued private transport inside the sandbox. Legacy work_queue_* MCP tools are removed: translate old startup arguments to ao work-queue launch ITEM --attempt ATTEMPT exactly; never recreate dispatched work or change its settings.`

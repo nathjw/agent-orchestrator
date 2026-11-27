@@ -92,8 +92,15 @@ type WorkQueueAttachment struct {
 	Bytes    int64  `json:"bytes"`
 }
 
+// WorkQueueAgent preserves the submitting agent's identity even after it is removed.
+type WorkQueueAgent struct {
+	SessionID SessionID `json:"sessionId"`
+	Name      string    `json:"name"`
+}
+
 // WorkQueueItem is an assignment's durable history, not a stored session status.
 type WorkQueueItem struct {
+	RaisedByAgent    *WorkQueueAgent       `json:"raisedByAgent,omitempty"`
 	ID               string                `json:"id"`
 	CreationHash     string                `json:"-"`
 	ProjectID        ProjectID             `json:"projectId"`
@@ -138,30 +145,31 @@ type WorkQueueView struct {
 
 // WorkQueueItemSummary bounds list responses without repeating every saved brief.
 type WorkQueueItemSummary struct {
-	ID              string       `json:"id"`
-	ProjectID       ProjectID    `json:"projectId"`
-	LaneID          string       `json:"laneId"`
-	Position        int64        `json:"position"`
-	Title           string       `json:"title,omitempty" maxLength:"120"`
-	Category        string       `json:"category,omitempty" enum:"feature,bug,chore,other"`
-	Draft           bool         `json:"draft,omitempty"`
-	PromptPreview   string       `json:"promptPreview"`
-	Lead            RoleOverride `json:"lead"`
-	TaskAgentCount  int          `json:"taskAgentCount"`
-	AutoReview      bool         `json:"autoReview"`
-	AutoMerge       bool         `json:"autoMerge,omitempty"`
-	Mode            SessionMode  `json:"mode" enum:"chat,tui"`
-	State           string       `json:"state" enum:"pending,in_progress,completed"`
-	Phase           string       `json:"phase" enum:"pending,starting,running,stopping,paused,blocked,completed"`
-	Outcome         string       `json:"outcome,omitempty" enum:"completed,cancelled"`
-	Error           string       `json:"error,omitempty"`
-	LeadSessionID   SessionID    `json:"leadSessionId,omitempty"`
-	CancelRequested bool         `json:"cancelRequested"`
-	Revision        int64        `json:"revision"`
-	CreatedAt       time.Time    `json:"createdAt"`
-	UpdatedAt       time.Time    `json:"updatedAt"`
-	StartedAt       *time.Time   `json:"startedAt,omitempty"`
-	CompletedAt     *time.Time   `json:"completedAt,omitempty"`
+	RaisedByAgent   *WorkQueueAgent `json:"raisedByAgent,omitempty"`
+	ID              string          `json:"id"`
+	ProjectID       ProjectID       `json:"projectId"`
+	LaneID          string          `json:"laneId"`
+	Position        int64           `json:"position"`
+	Title           string          `json:"title,omitempty" maxLength:"120"`
+	Category        string          `json:"category,omitempty" enum:"feature,bug,chore,other"`
+	Draft           bool            `json:"draft,omitempty"`
+	PromptPreview   string          `json:"promptPreview"`
+	Lead            RoleOverride    `json:"lead"`
+	TaskAgentCount  int             `json:"taskAgentCount"`
+	AutoReview      bool            `json:"autoReview"`
+	AutoMerge       bool            `json:"autoMerge,omitempty"`
+	Mode            SessionMode     `json:"mode" enum:"chat,tui"`
+	State           string          `json:"state" enum:"pending,in_progress,completed"`
+	Phase           string          `json:"phase" enum:"pending,starting,running,stopping,paused,blocked,completed"`
+	Outcome         string          `json:"outcome,omitempty" enum:"completed,cancelled"`
+	Error           string          `json:"error,omitempty"`
+	LeadSessionID   SessionID       `json:"leadSessionId,omitempty"`
+	CancelRequested bool            `json:"cancelRequested"`
+	Revision        int64           `json:"revision"`
+	CreatedAt       time.Time       `json:"createdAt"`
+	UpdatedAt       time.Time       `json:"updatedAt"`
+	StartedAt       *time.Time      `json:"startedAt,omitempty"`
+	CompletedAt     *time.Time      `json:"completedAt,omitempty"`
 }
 
 // ValidateWorkQueueCategory restricts labels to the fixed work-item categories.

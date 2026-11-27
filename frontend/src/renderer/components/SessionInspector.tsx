@@ -508,7 +508,7 @@ const SummaryView = memo(function SummaryView({
 			activity={
 				<>
 					<ActivityTimeline hostId={hostId} prs={prSummaries} session={session} />
-					<SessionAccountSummary session={session} hostId={hostId} />
+					{import.meta.env.VITE_AO_THIN_CLIENT !== "1" && <SessionAccountSummary session={session} hostId={hostId} />}
 					<ResumeAgentControl
 						className="w-full"
 						containerClassName="mt-3 border-t border-(--color-border-settings-input) pt-3"

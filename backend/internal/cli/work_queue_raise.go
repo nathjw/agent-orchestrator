@@ -1,0 +1,128 @@
+package cli
+
+import (
+	"encoding/base64"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
+
+// These DTOs mirror the restricted daemon request without execution settings.
+type queueDraftAttachment struct {
+	Name     string `json:"name"`
+	MimeType string `json:"mimeType"`
+	Data     string `json:"data"`
+}
+type queueAgentDraft struct {
+	ClientRequestID string                 `json:"clientRequestId"`
+	Title           string                 `json:"title,omitempty"`
+	Description     string                 `json:"description"`
+	Attachments     []queueDraftAttachment `json:"attachments,omitempty"`
+	Category        string                 `json:"category,omitempty"`
+	LaneID          string                 `json:"laneId,omitempty"`
+}
+
+func newWorkQueueRaiseCommand(c *commandContext, project *string) *cobra.Command {
+	var in queueAgentDraft
+	var descriptionFile string
+	var attachments []string
+	cmd := &cobra.Command{Use: "raise", Short: "Raise an agent-authored draft for human review", Long: "Save a draft in your project with its saved defaults. Drafts never start until a person marks them pending. Only the brief, files, category and lane can be proposed. Reuse --request-id only for an exact retry.", Args: noArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		if cmd.Flags().Changed("description") && cmd.Flags().Changed("description-file") {
+			return usageError{fmt.Errorf("choose --description or --description-file")}
+		}
+		id := strings.TrimSpace(*project)
+		if id == "" {
+			id = strings.TrimSpace(os.Getenv("AO_PROJECT_ID"))
+		}
+		if callerSession() == "" || id == "" {
+			return usageError{fmt.Errorf("raise requires an agent AO_SESSION_ID and --project or AO_PROJECT_ID")}
+		}
+		if !domain.ValidCoordinationRequestID(in.ClientRequestID) || len(in.ClientRequestID) > 64 {
+			return usageError{fmt.Errorf("provide --request-id with a safe ID of at most 64 characters")}
+		}
+		if descriptionFile != "" {
+			data, err := readQueueDraftFile(descriptionFile, 102400)
+			if err != nil {
+				return err
+			}
+			in.Description = string(data)
+		}
+		if err := domain.ValidateWorkQueuePrompt(in.Description); err != nil {
+			return usageError{err}
+		}
+		if err := domain.ValidateWorkQueueTitle(in.Title); err != nil {
+			return usageError{err}
+		}
+		if err := domain.ValidateWorkQueueCategory(in.Category); err != nil {
+			return usageError{err}
+		}
+		if len(attachments) > 8 {
+			return usageError{fmt.Errorf("attach at most 8 files")}
+		}
+		// Base64 plus JSON must fit the scoped transport's 16 MiB request limit.
+		remaining := int64(10 << 20)
+		for _, path := range attachments {
+			data, err := readQueueDraftFile(path, remaining)
+			if err != nil {
+				return err
+			}
+			if len(data) == 0 {
+				return usageError{fmt.Errorf("attachment %s is empty", path)}
+			}
+			remaining -= int64(len(data))
+			media := mime.TypeByExtension(strings.ToLower(filepath.Ext(path)))
+			if media == "" {
+				media = http.DetectContentType(data)
+			}
+			if parsed, _, err := mime.ParseMediaType(media); err == nil {
+				media = parsed
+			}
+			in.Attachments = append(in.Attachments, queueDraftAttachment{Name: filepath.Base(path), MimeType: media, Data: base64.StdEncoding.EncodeToString(data)})
+		}
+		var out any
+		if err := c.postSetupJSON(cmd.Context(), "projects/"+url.PathEscape(id)+"/work-queue/raise", in, &out); err != nil {
+			return err
+		}
+		return writeJSON(cmd.OutOrStdout(), out)
+	}}
+	cmd.Flags().StringVar(&in.ClientRequestID, "request-id", "", "Stable create identity; reuse only for an exact retry (required)")
+	cmd.Flags().StringVar(&in.Title, "title", "", "Short title (up to 120 characters)")
+	cmd.Flags().StringVar(&in.Description, "description", "", "Work item description")
+	cmd.Flags().StringVar(&descriptionFile, "description-file", "", "Read the description from this UTF-8 file (up to 100 KiB)")
+	cmd.Flags().StringArrayVar(&attachments, "attach", nil, "Attach a file; repeat up to 8 times, 10 MiB combined")
+	cmd.Flags().StringVar(&in.Category, "category", "other", "feature, bug, chore or other")
+	cmd.Flags().StringVar(&in.LaneID, "lane", "", "Lane ID (defaults to the project's first lane; see work-queue list)")
+	return cmd
+}
+
+func readQueueDraftFile(path string, limit int64) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, usageError{fmt.Errorf("%s must be a regular file", path)}
+	}
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, usageError{fmt.Errorf("%s exceeds the remaining upload limit (%d bytes)", path, limit)}
+	}
+	return data, nil
+}

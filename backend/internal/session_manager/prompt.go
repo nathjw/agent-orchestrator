@@ -127,6 +127,9 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 	default:
 		return ""
 	}
+	if !cfg.Standalone && cfg.Project.ID != "" {
+		sections = append(sections, queueAgentDraftPrompt)
+	}
 	sections = append(sections, userOrientationPrompt(), externalCommunicationPrompt(), publishingScopePrompt())
 	if zone := timeZonePrompt(cfg.TimeZone); zone != "" {
 		sections = append(sections, zone)

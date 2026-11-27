@@ -96,6 +96,19 @@ async function startUpstream(
 }
 
 describe("startRemoteProxy", () => {
+	it("preserves file range authentication and exposes only range metadata in addition to existing headers", async () => {
+		const { port, seen } = await startUpstream((request) => {
+			expect(request.headers.range).toBe("bytes=0-5");
+			return { status: 206, body: "source", headers: { "content-range": "bytes 0-5/1099511627776", "access-control-expose-headers": "ETag" } };
+		});
+		proxy = await startRemoteProxy({ label: "box", url: `http://127.0.0.1:${port}`, password: "pw" });
+		const response = await fetch(`${proxy.base}/api/v1/sessions/worker/preview/files/report.html?source=artifact&raw=true`, { headers: { Range: "bytes=0-5" } });
+		expect(response.status).toBe(206);
+		expect(await response.text()).toBe("source");
+		expect(response.headers.get("access-control-expose-headers")).toBe("ETag, Content-Range");
+		expect(response.headers.get("content-range")).toBe("bytes 0-5/1099511627776");
+		expect(seen[0].auth).toBe("Bearer pw");
+	});
 	it.each([
 		[200, "Accept-Encoding, Accept-Language", "Accept-Encoding, Accept-Language, origin"],
 		[304, "Accept-Encoding", "Accept-Encoding, origin"],

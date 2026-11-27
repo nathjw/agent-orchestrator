@@ -25,6 +25,12 @@ const notificationsBaseline = process.env.AO_THIN_SMOKE_NOTIFICATIONS_BASELINE =
 let notificationLoadError = false;
 const markdownFocus = process.env.AO_THIN_SMOKE_MARKDOWN_ONLY === "1";
 const markdownBaseline = process.env.AO_THIN_SMOKE_MARKDOWN_BASELINE === "1";
+const pagedHtmlFocus = process.env.AO_THIN_SMOKE_PAGED_HTML_ONLY === "1";
+const pagedHtmlBaseline = process.env.AO_THIN_SMOKE_PAGED_HTML_BASELINE === "1";
+const largeHtmlFocus = process.env.AO_THIN_SMOKE_LARGE_HTML_ONLY === "1" || pagedHtmlFocus;
+const largeHtmlBaseline = process.env.AO_THIN_SMOKE_LARGE_HTML_BASELINE === "1";
+const largeHtmlRefreshBaseline = process.env.AO_THIN_SMOKE_LARGE_HTML_REFRESH_BASELINE === "1";
+const artifactPath = largeHtmlFocus ? "large-report.html" : "tldr-synthesis.md";
 const chatImagesFocus = process.env.AO_THIN_SMOKE_CHAT_IMAGES_ONLY === "1";
 const chatImagesBaseline = process.env.AO_THIN_SMOKE_CHAT_IMAGES_BASELINE === "1";
 const renderPreviewFocus = process.env.AO_THIN_SMOKE_RENDER_PREVIEW_ONLY === "1";
@@ -117,9 +123,14 @@ let showPassiveProgressFixture = false;
 let artifactDeleted = false;
 let artifactText = "# TLDR synthesis\n\nTwo task agents agree.\n\n![Evidence](images/evidence.png)\n";
 if (markdownFocus) artifactText = "# TLDR synthesis\n\n" + "The document preview follows the reading width selected for conversations. Review the evidence, compare the implementation and keep the full context in view. ".repeat(4) + "\n\n![Evidence](images/evidence.png)\n";
+if (largeHtmlFocus) artifactText = '<!doctype html>\n<html lang="en">\n<body>\n<h1>Large HTML report</h1>\n' + '<p>Report data</p>\n'.repeat(20_000) + '<p>End of report</p>\n</body>\n</html>\n';
+if (pagedHtmlFocus) artifactText = Array.from({ length: 20 }, (_, index) => (`<p>Section ${index + 1} source data</p>\n` + '<p>Bounded source row</p>\n'.repeat(3000)).slice(0, 64 * 1024).padEnd(64 * 1024, " ")).join("") + '<p>End of report</p>\n';
 const originalArtifactText = artifactText;
 const artifactWrites = [];
 const artifactRestores = [];
+const htmlRanges = [];
+let htmlRangeGate;
+let htmlUnsatisfiedRanges = 0;
 const artifactFingerprint = text => createHash("sha256").update(text).digest("hex");
 const nativeArtifactUrl = (sessionId,file) => {
  const alphabet="abcdefghijklmnopqrstuvwxyz234567";let bits=0,value=0,encoded="";
@@ -127,7 +138,7 @@ const nativeArtifactUrl = (sessionId,file) => {
  if(bits)encoded+=alphabet[(value<<(5-bits))&31];
  return `http://ao-preview-artifact.${encoded.match(/.{1,50}/g).join(".")}.localhost:3001/${file}?raw=true`;
 };
-const artifactNativeUrl=nativeArtifactUrl("smoke-session","tldr-synthesis.md");
+const artifactNativeUrl=nativeArtifactUrl("smoke-session",artifactPath);
 const libraryArtifact=(id,file)=>({id:`artifact-${id}`,name:file,path:file,kind:"markdown",size:30,updatedAt:"2026-11-22T00:00:00Z",registered:true,rawUrl:nativeArtifactUrl(id,file)});
 const libraryChild={id:"smoke-library-child",projectId:"smoke-project",taskParentId:"smoke-session",harness:"opencode-v2",kind:"task_agent",mode:"chat",displayName:"Archived research agent",isTerminated:true,taskAgentArchived:true,status:"exited",statusReadiness:"ready",activity:{state:"exited"},createdAt:"2026-11-22T00:00:00Z",updatedAt:"2026-11-22T00:00:00Z",artifactFiles:[libraryArtifact("smoke-library-child","archived-report.md")]};
 
@@ -467,6 +478,19 @@ const server = createServer(async (req, res) => {
  if (path.startsWith("/api/v1/sessions/smoke-session/preview/files/")) {
   const query = new URL(req.url, "http://host").searchParams;
   assert.equal(query.get("source"), "artifact"); assert.equal(query.get("raw"), "true");
+  if (pagedHtmlFocus) {
+   const bytes = Buffer.from(artifactText), range = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? "");
+   const start = range ? Number(range[1]) : 0, end = range ? Math.min(Number(range[2]), bytes.length - 1) : bytes.length - 1;
+   if (range) htmlRanges.push([start, end]);
+   if (range && htmlRangeGate) await htmlRangeGate;
+   if (start >= bytes.length) {
+    htmlUnsatisfiedRanges++;
+    res.writeHead(416, { "content-range": `bytes */${bytes.length}` });
+    return res.end();
+   }
+   res.writeHead(range ? 206 : 200, {"content-type":"text/html; charset=utf-8", "content-length":String(end-start+1), "cache-control":"no-store", "access-control-expose-headers":"ETag", ...(range ? {"content-range":`bytes ${start}-${end}/${bytes.length}`} : {})});
+   return res.end(bytes.subarray(start,end+1));
+  }
   if (path.endsWith("/images/evidence.png")) {
    if (markdownFocus) {
     res.writeHead(200, {"content-type":"image/svg+xml"});
@@ -498,7 +522,7 @@ const server = createServer(async (req, res) => {
  }
 	const smokeSession = {
 		id: "smoke-session",
-		artifactFiles: artifactDeleted ? [] : [{id:"smoke-artifact",name:"tldr-synthesis.md",path:"tldr-synthesis.md",kind:"markdown",size:Buffer.byteLength(artifactText),updatedAt:"2026-11-22T00:00:00Z",registered:true,rawUrl:artifactNativeUrl}],
+		artifactFiles: artifactDeleted ? [] : [{id:"smoke-artifact",name:artifactPath,path:artifactPath,kind:largeHtmlFocus?"html":"markdown",size:Buffer.byteLength(artifactText),updatedAt:"2026-11-22T00:00:00Z",registered:true,rawUrl:artifactNativeUrl}],
 		projectId: "smoke-project",
 		harness: showCostFixture || monitorPhase ? "claude-code" : "codex",
 		kind: coordinationFocus ? "orchestrator" : "worker",
@@ -614,7 +638,7 @@ const server = createServer(async (req, res) => {
 				{ id: "smoke-old-reply", turnId: "smoke-old-turn", role: "assistant", text: "Earlier response passage. ".repeat(150), sequence: 2 },
 				{ id: "smoke-prompt", turnId: "smoke-thought-turn", role: "user", origin: "human", text: "Remote smoke request", sequence: 3 },
 				{ id: "smoke-progress", turnId: "smoke-thought-turn", role: "assistant", text: "Checking the remote implementation", sequence: 14 },
-				{ id: "smoke-message", turnId: "smoke-thought-turn", role: "assistant", text: "Remote smoke reply\n\n[Read TLDR report](ao://sessions/smoke-project/smoke-session/artifacts/tldr-synthesis.md)" + (showLibraryFixture ? "\n\n[Read archived agent report](ao://sessions/smoke-project/smoke-library-child/artifacts/archived-report.md)" : "") + (chatLinksFocus ? "\n\n[Open documentation](https://example.test/documentation)" : "") + (showRichOutputFixture ? "\n\n```math\nx^2 + 1/2\n```\n\n```mermaid\nflowchart LR\n A[Updated renderers] --> B[Ready]\n```" : ""), sequence: 26 },
+				{ id: "smoke-message", turnId: "smoke-thought-turn", role: "assistant", text: `Remote smoke reply\n\n[Read TLDR report](ao://sessions/smoke-project/smoke-session/artifacts/${artifactPath})` + (showLibraryFixture ? "\n\n[Read archived agent report](ao://sessions/smoke-project/smoke-library-child/artifacts/archived-report.md)" : "") + (chatLinksFocus ? "\n\n[Open documentation](https://example.test/documentation)" : "") + (showRichOutputFixture ? "\n\n```math\nx^2 + 1/2\n```\n\n```mermaid\nflowchart LR\n A[Updated renderers] --> B[Ready]\n```" : ""), sequence: 26 },
 			],
 			activities: [
 				...(monitorPhase ? [
@@ -760,6 +784,13 @@ const progressFocus = process.env.AO_THIN_SMOKE_PROGRESS_ONLY === "1";
 const harnessMenuFocus = process.env.AO_THIN_SMOKE_HARNESS_MENU_ONLY === "1";
 const startupFailureFocus = process.env.AO_THIN_SMOKE_START_FAILURE_ONLY === "1";
 const startupFailureBaseline = process.env.AO_THIN_SMOKE_START_FAILURE_BASELINE === "1";
+const queueOriginFocus = process.env.AO_THIN_SMOKE_QUEUE_ORIGIN_ONLY === "1";
+const queueOriginBaseline = process.env.AO_THIN_SMOKE_QUEUE_ORIGIN_BASELINE === "1";
+if(queueOriginFocus){
+ const item={id:"wq-agent-proposal",projectId:"smoke-project",laneId:"queue-lane-a",position:1024,title:"Keep the selected host after reconnect",category:"bug",draft:true,prompt:"Reconnect to the selected host and preserve the current project and task.",attachments:[],settings:queueSettingsFixture,state:"pending",phase:"pending",revision:1,cancelRequested:false,createdAt:"2026-11-27T10:00:00Z",updatedAt:"2026-11-27T10:00:00Z",raisedByAgent:{sessionId:"smoke-session",name:"Discovery agent"}};
+ queueBriefs.set(item.id,item);
+ queueFixture.items.push({...item,promptPreview:item.prompt,lead:item.settings.lead,taskAgentCount:0,autoReview:item.settings.autoReview,autoMerge:item.settings.autoMerge,mode:item.settings.mode});
+}
 const queueFocus = process.env.AO_THIN_SMOKE_QUEUE_ONLY === "1";
 if(queueFocus)Object.assign(queueSettingsFixture,{autoReview:true,autoMerge:true});
 const queueDraftFocus = process.env.AO_THIN_SMOKE_QUEUE_DRAFTS_ONLY === "1";
@@ -994,7 +1025,7 @@ try {
 			if(notificationsReviewBaseline) await expect(trigger()).not.toHaveAttribute("data-notification-attention");
 			else {
 				await expect(trigger()).toHaveAttribute("data-notification-attention","true");
-				await expect(trigger().getByText("Needs attention",{exact:true})).toBeVisible();
+				await expect(trigger().getByText("Needs attention",{exact:true})).toHaveCount(0);
 				await expect.poll(()=>trigger().locator("svg").evaluate(el=>getComputedStyle(el).animationName)).not.toBe("none");
 				assert.ok(notificationPageRequests.some(req=>req.status==="unread"&&req.cursor==="100"));
 			}
@@ -1555,6 +1586,141 @@ try {
 		assert.deepEqual(errors, []);
 		assert.equal(requests.some(([method, path]) => method === "POST" && path.endsWith("/conversation/messages")), false);
 		console.log(JSON.stringify({ scope: "Maximized chat image gallery", baseline: chatImagesBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
+		return;
+	}
+	if (largeHtmlFocus) {
+		await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 1000));
+		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-session"; });
+		if (pagedHtmlFocus && !pagedHtmlBaseline) {
+			await page.evaluate(() => {
+				window.__htmlParseSizes = [];
+				const parse = DOMParser.prototype.parseFromString;
+				DOMParser.prototype.parseFromString = function(input, type) { if (type === "text/html") window.__htmlParseSizes.push(String(input).length); return parse.call(this, input, type); };
+			});
+			await page.getByRole("link", { name: "Read TLDR report", exact: true }).hover();
+			await expect.poll(() => page.evaluate(() => window.__htmlParseSizes.length)).toBeGreaterThan(0);
+			assert.ok((await page.evaluate(() => window.__htmlParseSizes)).every(size => size <= 64 * 1024));
+		}
+		await page.getByRole("link", { name: "Read TLDR report", exact: true }).click();
+		await page.getByRole("button", { name: "Maximize", exact: true }).click();
+		if (pagedHtmlBaseline) {
+			await expect(page.getByText(/File is too large to preview/)).toBeVisible();
+			await page.screenshot({ path: join(evidence, "large-html-sections-before.png") });
+			assert.deepEqual(errors, []);
+			console.log(JSON.stringify({ scope: "Large HTML before sectioned source", ok: true, bytes: Buffer.byteLength(artifactText), osSandbox: sandbox.enabled, evidence, errors }));
+			return;
+		}
+		if (pagedHtmlFocus) {
+			const source = page.locator('pre[aria-label="large-report.html"]');
+			await expect(source).toContainText("Section 1 source data");
+			await expect(page.getByText(/File is too large to preview/)).toHaveCount(0);
+			await expect(page.locator("diffs-container")).toHaveCount(0);
+			await page.getByRole("button", { name: "Next section", exact: true }).click();
+			await expect(source).toContainText("Section 2 source data");
+			await page.getByRole("button", { name: "Previous section", exact: true }).click();
+			await expect(source).toContainText("Section 1 source data");
+			await page.screenshot({ path: join(evidence, "large-html-sections.png") });
+			// Keep a real scroll position and selection through a slow unchanged
+			// background range read, after the shared query becomes stale.
+			await page.waitForTimeout(10_100);
+			await source.evaluate(element => {
+				let scroller = element.parentElement;
+				while (scroller && !(scroller.scrollHeight > scroller.clientHeight + 1500 && /auto|scroll/.test(getComputedStyle(scroller).overflowY))) scroller = scroller.parentElement;
+				if (!scroller) throw new Error("No source scroll container");
+				scroller.scrollTop = 1200;
+				const selection = getSelection(), range = document.createRange();
+				range.setStart(element.firstChild, 2000); range.setEnd(element.firstChild, 2020);
+				selection.removeAllRanges(); selection.addRange(range);
+				window.__htmlSourceRefresh = { element, scroller, scrollTop: scroller.scrollTop, selected: selection.toString() };
+			});
+			const assertRetainedSource = async () => {
+				await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+				assert.deepEqual(await page.evaluate(() => {
+					const state = window.__htmlSourceRefresh;
+					return { mounted: state.element.isConnected, scroll: state.scroller.scrollTop === state.scrollTop && state.scrollTop > 0, selection: getSelection().toString() === state.selected && state.selected.length > 0 };
+				}), { mounted: true, scroll: true, selection: true });
+			};
+			let releaseRange;
+			htmlRangeGate = new Promise(resolve => { releaseRange = resolve; });
+			const rangesBefore = htmlRanges.length;
+			const unchangedResponse = page.waitForResponse(response => response.status() === 206 && new URL(response.url()).pathname.endsWith(`/${artifactPath}`), { timeout: 15000 });
+			try {
+				await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+				await expect.poll(() => htmlRanges.length).toBeGreaterThan(rangesBefore);
+				await assertRetainedSource();
+				console.log("HTML sections: source, scroll and selection retained during delayed read");
+				await page.screenshot({ path: join(evidence, "large-html-background-refresh.png") });
+			} finally { htmlRangeGate = undefined; releaseRange(); }
+			await (await unchangedResponse).finished();
+			await assertRetainedSource();
+			console.log("HTML sections: unchanged background refresh complete");
+			for (let section = 2; section <= 21; section++) {
+				await page.getByRole("button", { name: "Next section", exact: true }).click();
+				await expect(source).toContainText(section === 21 ? "End of report" : `Section ${section} source data`);
+				assert.ok((await source.textContent()).length <= 64 * 1024 + 3);
+			}
+			await expect(page.getByRole("button", { name: "Next section", exact: true })).toBeDisabled();
+			artifactText = artifactText.replace("End of report", "New of report");
+			assert.equal(Buffer.byteLength(artifactText), Buffer.byteLength(originalArtifactText));
+			await page.waitForTimeout(10_100);
+			await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+			await expect(source).toContainText("New of report");
+			await page.getByRole("button", { name: artifactPath, exact: true }).press("ArrowDown");
+			await expect(page.getByRole("menu").last()).toBeVisible();
+			await expect(page.getByRole("menuitem", { name: "Edit file", exact: true })).toHaveCount(0);
+			await page.keyboard.press("Escape");
+			assert.ok(htmlRanges.every(([start,end]) => end-start+1 <= 64 * 1024 + 3));
+			await page.screenshot({ path: join(evidence, "large-html-final-section.png") });
+			// A shorter rewrite still needs sections, but no longer has section 21.
+			artifactText = artifactText.slice(0, 18 * 64 * 1024).replace("Section 1 source data", "Shorter report source");
+			assert.ok(Buffer.byteLength(artifactText) > 1024 * 1024);
+			await page.waitForTimeout(10_100);
+			await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+			await expect(source).toContainText("Shorter report source");
+			await expect(page.getByRole("button", { name: "Previous section", exact: true })).toBeDisabled();
+			await expect(page.getByRole("button", { name: "Next section", exact: true })).toBeEnabled();
+			assert.equal(htmlUnsatisfiedRanges, 1);
+			await page.screenshot({ path: join(evidence, "large-html-shorter-report.png") });
+			assert.deepEqual(errors, []);
+			console.log(JSON.stringify({ scope: "Bounded large HTML source", ok: true, osSandbox: sandbox.enabled, bytes: Buffer.byteLength(originalArtifactText), shorterBytes: Buffer.byteLength(artifactText), sections: 21, boundedHover: true, retainedScrollAndSelection: true, shrinkRecovery: true, ranges: htmlRanges.length, evidence, errors }));
+			return;
+		}
+		if (largeHtmlBaseline) await expect(page.getByText(/File is too large to preview/)).toBeVisible();
+		else {
+			await expect(page.locator("diffs-container")).toBeVisible();
+			await expect.poll(() => page.locator("diffs-container").evaluate(element => element.shadowRoot?.textContent?.includes("End of report"))).toBe(true);
+			await expect(page.getByText(/File is too large to preview/)).toHaveCount(0);
+			const mountedSource = await page.locator("diffs-container").elementHandle();
+			const contains = text => page.locator("diffs-container").evaluate((element, text) => element.shadowRoot?.textContent?.includes(text), text);
+			const checkReadOnly = async () => {
+				await page.getByRole("button", { name: artifactPath, exact: true }).press("ArrowDown");
+				await expect(page.getByRole("menu").last()).toBeVisible();
+				await expect(page.getByRole("menuitem", { name: "Edit file", exact: true })).toHaveCount(0);
+				await page.keyboard.press("Escape");
+				await expect(page.getByRole("menu")).toHaveCount(0);
+			};
+			const refresh = async () => {
+				// Exercise the app's focus-refetch listener after normal staleness;
+				// retain the viewer instead of reloading or navigating away.
+				await page.waitForTimeout(10_100);
+				const response = page.waitForResponse(response => new URL(response.url()).pathname.endsWith(`/${artifactPath}`) && response.request().method() === "GET");
+				await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+				await (await response).finished();
+				await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+			};
+			await refresh();
+			await expect.poll(() => contains("Large HTML report")).toBe(true);
+			artifactText = artifactText.replace("Large HTML report", "Fresh HTML report");
+			assert.equal(Buffer.byteLength(artifactText), Buffer.byteLength(originalArtifactText));
+			await refresh();
+			await expect.poll(() => contains(largeHtmlRefreshBaseline ? "Large HTML report" : "Fresh HTML report")).toBe(true);
+			await expect.poll(() => contains(largeHtmlRefreshBaseline ? "Fresh HTML report" : "Large HTML report")).toBe(false);
+			assert.equal(await page.locator("diffs-container").evaluate((element, mounted) => element === mounted, mountedSource), true);
+			await checkReadOnly();
+		}
+		await page.screenshot({ path: join(evidence, `large-html-${largeHtmlBaseline ? "before" : "after"}.png`) });
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({ scope: "Large HTML artifact preview", baseline: largeHtmlBaseline, refreshBaseline: largeHtmlRefreshBaseline, mountedRefresh: !largeHtmlBaseline, unchangedControl: !largeHtmlBaseline, bytes: Buffer.byteLength(artifactText), ok: true, osSandbox: sandbox.enabled, evidence, errors }));
 		return;
 	}
 	if (markdownFocus) {
@@ -2411,6 +2577,27 @@ try {
   const width=await page.locator('[data-slot="sidebar-container"]').evaluate(element=>element.getBoundingClientRect().width);
   await verifyCollapsedNavigation(page,app,width);
   assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"collapsed navigation",ok:true,osSandbox:sandbox.enabled,evidence,errors}));return;
+ }
+ if(queueOriginFocus){
+  await page.getByRole("button",{name:"Work queue in Smoke project on ASB smoke",exact:true}).click();
+  const card=page.getByRole("article").filter({hasText:"Keep the selected host after reconnect"});
+  await expect(card.getByText("Draft",{exact:true})).toBeVisible();
+  if(!queueOriginBaseline){
+   await expect(card.getByText(/Raised by agent/)).toBeVisible();
+   await expect(card.getByRole("link",{name:"Discovery agent"})).toHaveAttribute("href",/session\/smoke-session/);
+  }
+  await page.screenshot({path:join(evidence,"agent-proposal-board.png")});
+  await card.getByRole("button",{name:/^Keep the selected host after reconnect/}).click();
+  const editor=page.getByRole("dialog",{name:"Work item",exact:true});
+  if(!queueOriginBaseline)await expect(editor.getByRole("link",{name:"Discovery agent"})).toBeVisible();
+  await page.screenshot({path:join(evidence,"agent-proposal-details.png")});
+  if(!queueOriginBaseline){
+   await editor.getByRole("link",{name:"Discovery agent"}).click();
+   await expect(page.getByRole("button",{name:"Send message",exact:true})).toBeVisible();
+   await expect(page.getByRole("dialog",{name:"Work item",exact:true})).toHaveCount(0);
+  }
+  assert.deepEqual(errors,[]);
+  console.log(JSON.stringify({scope:"agent-raised draft",baseline:queueOriginBaseline,ok:true,osSandbox:sandbox.enabled,evidence,errors}));return;
  }
  if(queueDraftFocus){
   await page.getByRole("button",{name:"Work queue in Smoke project on ASB smoke",exact:true}).click();

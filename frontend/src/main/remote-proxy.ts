@@ -595,6 +595,11 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			delete headers["content-disposition"];
 		}
 		delete headers["x-ao-preview-api-sandbox"];
+		// Source paging validates the authenticated file response's byte range.
+		// Expose only that metadata, retaining the host's existing exposed headers.
+		if (kind === undefined && headers["content-range"] !== undefined) {
+			headers["access-control-expose-headers"] = [headers["access-control-expose-headers"], "Content-Range"].filter(Boolean).join(", ");
+		}
 		// CORS adds an Origin variant; it must not replace the host's encoding
 		// (or other) variants, including on cache revalidation responses.
 		const vary = (Array.isArray(headers.vary) ? headers.vary.join(", ") : String(headers.vary ?? ""))
