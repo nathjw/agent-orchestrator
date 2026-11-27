@@ -2246,6 +2246,25 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   Automatic review card badge and host-grouped settings alongside titles,
   including draft restoration and submission locks.
 
+## Explicit project Board navigation (2026-11-27)
+
+- `7fa7bb0b50` adds **Board** above **Work queue** in each thin-client project's
+  children. Board owns the existing host-scoped project navigation and selected
+  highlight. Clicking the project name does nothing; its chevron, creation
+  button and actions menu retain their independent behavior.
+- Preserve the explicit Board row and native smoke selectors when reconciling
+  upstream sidebar changes. Offline hosts disable Board like Work queue;
+  duplicate project IDs remain scoped to their owning host. This changes no
+  daemon API, preload, transport, authentication or execution capability.
+- Node 24.22.3 verification: all 224 thin tests, 39 sidebar regressions, frontend
+  and E2E typechecks, Linux packaging/capability audit and 9 daemon bundle script
+  tests pass. A focused sandboxed Electron fixture verifies Board selection,
+  Work queue navigation and the inert project label with no JavaScript errors.
+  Matching before/after captures and broader-suite results are session artifacts.
+  The initial full desktop smoke stalled and was stopped before the focused
+  rerun. Docker socket access is denied locally; the container bundle and
+  Windows/macOS desktop builds require private CI.
+
 ## Claude Code Monitor background commands (2026-11-27)
 
 - `304f067f81` recognizes Claude Code's completed **Monitor** start receipt in
@@ -2270,3 +2289,5 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   the unchanged base, then verifies launch, output refresh and stop. Registered
   session evidence records before/after captures and the exact validation results
   and platform gaps. No real provider turn or daemon deployment is included.
+- Merged private main `627f68cfb5`, retaining explicit Board navigation and
+  its native fixture selectors. The ledger conflict preserves both entries.

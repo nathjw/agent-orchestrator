@@ -336,8 +336,10 @@ submission retains the same draft and retry identity. Pending submission keeps t
 form locked across navigation until the response arrives. Failures unlock it
 and remain visible after returning, so retry cannot silently replace unsent edits.
 
-Project children show **Work queue**, **Artifacts**, then **Orchestrator** with
-the AO mascot icon. Tasks follow the Board's status order: Building, Validating,
+Project children show **Board**, **Work queue**, **Artifacts**, then **Orchestrator** with
+the AO mascot icon. **Board** opens the project board; clicking the project name
+does nothing. The project chevron still expands or collapses its children.
+Tasks follow the Board's status order: Building, Validating,
 In review, Ready. Within a status, the most recently active task comes first,
 using the agent activity timestamp and falling back to the session update time.
 Pins do not override this order. Task circles use the Board's status colors,
