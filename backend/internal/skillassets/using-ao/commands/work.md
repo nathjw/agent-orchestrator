@@ -148,3 +148,5 @@ This currently requires Chat participants and the target harness's existing
 steering support when it is working. Unsupported steering is reported, never
 silently queued. The checkpoint tool does not schedule resources or infer pause
 state from prose or an ended turn.
+
+A resume that definitively failed before acceptance can be withdrawn with `pause cancel`. Pending, uncertain or already-started resume delivery cannot be withdrawn through this protocol; inspect its exact receipt and use ordinary task controls.

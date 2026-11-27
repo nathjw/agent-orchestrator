@@ -72,3 +72,5 @@ authenticated HTTP fixtures. The same eight states are captured against base
 and changed renderers, including both sender receipts and recipient messages.
 Actual host transitions and dispatch boundaries are covered separately by
 SQLite-backed service/controller tests.
+
+A resume that definitively failed before acceptance can be withdrawn with `pause cancel`. Pending, uncertain or already-started resume delivery cannot be withdrawn through this protocol; inspect its exact receipt and use ordinary task controls.

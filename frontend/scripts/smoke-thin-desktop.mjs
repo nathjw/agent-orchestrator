@@ -132,7 +132,7 @@ function pauseConversation() {
  const passive = pausePhase % 2 === 1;
  return {conversationId:"pause-conversation", sessionId:"smoke-session", harness:"codex", mode:"chat", controller:"ready", latestSequence:3, activeBranchId:"root", turns:[{id:"pause-turn",state:"completed",requestedAt:at,completedAt:at}],
  messages:passive?[]:[{id:"pause-message",turnId:"pause-turn",role:"user",origin:"automation",sequence:2,text,senderSessionId:"smoke-child",senderProjectId:"smoke-project",senderDisplayName:pausePhase===2?"Task lead":"Orchestrator",createdAt:at}],
- activities:passive?[{id:"pause-notice",activityKind:"system",status:"completed",sequence:3,revision:0,summary:`Checkpoint pause: ${state}`,detail:{event:"agent.pause",pauseId:"publication-checkpoint",pauseState:state,checkpoint,pauseReason:reason,pauseLeadSessionId:"smoke-child",pauseLeadProjectId:"smoke-project"},createdAt:at}]:[],settings:{model:"fixture-model",approvalMode:"bypass-permissions",reasoningEffort:"low"}};
+ activities:passive?[{id:"pause-notice",activityKind:"system",status:"completed",sequence:3,revision:0,summary:`Checkpoint pause: ${state}`,detail:{event:"agent.pause",pauseId:"publication-checkpoint",pauseState:state,checkpoint,pauseReason:reason,pauseLeadSessionId:"smoke-child",pauseLeadProjectId:"smoke-project",senderDisplayName:"Checkpoint task"},createdAt:at}]:[],settings:{model:"fixture-model",approvalMode:"bypass-permissions",reasoningEffort:"low"}};
 }
 const coordinationFocus = process.env.AO_THIN_SMOKE_COORDINATION_ONLY === "1";
 const coordinationBaseline = process.env.AO_THIN_SMOKE_COORDINATION_BASELINE === "1";
@@ -1514,7 +1514,7 @@ try {
    pausePhase=phase;await page.reload();
    if (pauseBaseline) {await expect(page.getByTestId("checkpoint-pause")).toHaveCount(0);await expect(page.getByText(phase%2===1?/^Checkpoint pause:/:/After focused checks/).first()).toBeVisible();}
    else {
-    const card=page.getByTestId("checkpoint-pause");await expect(card).toBeVisible();await expect(card.getByText(labels[phase],{exact:true})).toBeVisible();await expect(card.locator("pre")).not.toBeVisible();
+    const card=page.getByTestId("checkpoint-pause");await expect(card).toBeVisible();await expect(card.getByText(labels[phase],{exact:true})).toBeVisible();if ([1,5,7].includes(phase)) await expect(card.getByText("Checkpoint task",{exact:true})).toBeVisible();await expect(card.locator("pre")).not.toBeVisible();
    }
    await page.screenshot({path:join(evidence,`pause-${phase}-${pauseBaseline?"before":"after"}.png`)});
    if (!pauseBaseline&&phase===0) {await page.getByText("Pause details",{exact:true}).click();await expect(page.getByTestId("checkpoint-pause").locator("pre")).toContainText("ao work pause ack publication-checkpoint");await page.screenshot({path:join(evidence,"pause-details-after.png")});}

@@ -69,6 +69,40 @@ func TestCooperativePauseQueuedResumeDoesNotReleaseAutomation(t *testing.T) {
 	}
 }
 
+func TestCooperativePauseFailedResumeCanBeWithdrawn(t *testing.T) {
+	s, st, m, in, turn := pauseFixture(t)
+	ctx := t.Context()
+	if _, err := s.RequestPause(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ActOnPause(ctx, in.ID, "ack", PauseAction{CallerSessionID: in.TargetSessionID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SettleTurnByID(ctx, turn, domain.TurnStateCompleted, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	m.workErr = errors.New("resume was refused before acceptance")
+	if _, err := s.ActOnPause(ctx, in.ID, "resume", PauseAction{CallerSessionID: in.CallerSessionID}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := s.RunOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := s.ActOnPause(ctx, in.ID, "cancel", PauseAction{CallerSessionID: in.CallerSessionID})
+	if err != nil || p.State != "cancelled" {
+		t.Fatal("failed resume trapped its checkpoint hold", p, err)
+	}
+	held, err := st.CooperativePauseInputHeld(ctx, in.TargetSessionID, "ordinary-input")
+	if err != nil || held {
+		t.Fatal("cancel retained failed resume hold", held, err)
+	}
+}
+
 func TestCooperativePauseDoesNotResumeTerminatedLead(t *testing.T) {
 	s, st, _, in, turn := pauseFixture(t)
 	ctx := t.Context()

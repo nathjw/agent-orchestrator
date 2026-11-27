@@ -175,7 +175,25 @@ func (s *Service) ActOnPause(ctx context.Context, id, action string, in PauseAct
 			if p.State == "cancelled" {
 				return nil
 			}
-			if p.State == "resuming" || p.State == "resumed" {
+			if p.State == "resuming" {
+				work, found, err := s.d.Store.GetCoordinationWork(ctx, domain.PauseDeliveryID(p.ID, "resume"))
+				if err != nil {
+					return err
+				}
+				if !found || work.Phase != "finished" || (work.Outcome != "failed" && work.Outcome != "cancelled" && work.Outcome != "interrupted") {
+					return apierr.Conflict("PAUSE_RESUME_PENDING", "Resume delivery is pending or uncertain; inspect it before cancelling", nil)
+				}
+				if work.TargetTurnID != "" {
+					turn, _, found, err := s.d.Store.CoordinationChatTurnByID(ctx, p.TargetSessionID, work.TargetTurnID)
+					if err != nil {
+						return err
+					}
+					if !found || turn.StartedAt != nil || turn.ProviderTurnID != "" {
+						return apierr.Conflict("PAUSE_ALREADY_RELEASED", "The resume turn already started; use ordinary task controls", nil)
+					}
+				}
+			}
+			if p.State == "resumed" {
 				return apierr.Conflict("PAUSE_ALREADY_RELEASED", "This pause was already released", nil)
 			}
 			p.State = "cancelled"
