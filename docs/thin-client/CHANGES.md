@@ -31,6 +31,9 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   no in-memory controller exists. Archived/missing workers no longer protect
   their reviewer hosts during startup reconciliation. Task archive propagates
   Chat shutdown errors and preserves the session/workspace for retry.
+- `11023235c1` rechecks the current interface under the worker lock during both
+  recovery and sweeping, so a delayed Chat snapshot cannot clear a live Terminal
+  reviewer's runtime ownership after an interface change.
 - Private `ao_local` hosts enable the existing ten-minute idle hibernation policy
   at every boot; upstream remains opt-in. Orchestrators, viewed sessions and
   background work retain their existing guards and native resume behavior.
