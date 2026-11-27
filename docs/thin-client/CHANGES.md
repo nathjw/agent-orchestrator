@@ -27,6 +27,31 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   suite results and platform gaps are recorded in the PR and session report;
   hosted Actions remain owner-disabled and macOS/Windows are not run locally.
 
+## Work queue pause diagnostics (2026-11-28)
+
+- `d45936707e` separates real spawn ownership from coordination receipt
+  processing. Routine observation no longer moves a paused item back through
+  Stopping or flashes `Waiting for task startup to settle` as Needs attention.
+  Genuine in-flight startup retains its lane as Stopping without an error or
+  repeated writes. A final intent check fences Stop/cancel before spawning.
+- Explicit Chat termination settles unfinished owned turns as interrupted,
+  cancels running activities and settles partial streaming output. Unexpected
+  controller loss still fails; completed and failed history remain unchanged.
+  Session/reviewer generation fences and retained-lead resume are preserved.
+- Regression coverage includes pause/cancel before and during startup, stable
+  repeated reconciliation, legacy wait cleanup, same-lead resume with one prompt,
+  stopped-event/stream-close paths, real crashes and preserved failures. Private
+  daemon build, affected-package vet, private-profile regressions, reproducible
+  sqlc generation and zero-new-findings pinned lint pass. Exact full-suite results
+  and shared-host/disabled-Actions gaps are recorded in the PR and worker report.
+- Preserve the separate spawn lease, last intent check and intentional-stop
+  cleanup flag when merging upstream. No frontend, listener, authentication,
+  migration or desktop execution capability changes. Roll out the updated daemon
+  to apply the fix; historical failures are not rewritten.
+- Rebased onto private main `8d8fdfa3b1`, retaining its visible Chat outcome
+  entry and the pause diagnostics entry. Only the ledger required resolution;
+  the complete backend tree remains identical to validated head `7a9dbc86c4`.
+
 ## Task summary account details (2026-11-27)
 
 - `de4c3abc47` hides the account picker and subscription limit meters from the

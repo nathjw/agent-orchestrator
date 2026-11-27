@@ -62,6 +62,10 @@ required.
   stopping durably disables scheduling first, then stops queue-owned leads,
   task agents and reviewers without deleting worktrees or history. Show stopping
   failures and retry them; do not claim paused while a controller is still live.
+  Waiting for an in-flight launch remains **Stopping**, without a Needs attention
+  error or repeated state writes. Receipt observation does not count as a launch.
+  Explicit Chat shutdown records interrupted turns and cancels running activities,
+  retaining partial output; unexpected controller loss still records a failure.
 - Items contain a prompt, lane/order and frozen settings for the lead, General
   task-agent presets and automatic reviewer, initially copied from effective
   project defaults. Editing later project defaults cannot change queued work.
