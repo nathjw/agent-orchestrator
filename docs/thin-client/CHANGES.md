@@ -3095,3 +3095,9 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   archived-agent report link and the dynamic HTML artifact path. Both independent
   change-ledger entries and main's deployment documentation are preserved; the
   HTML preview implementation is unchanged by the conflict resolution.
+- Section refresh follow-up keeps the current source DOM mounted while a
+  version-only range read is pending, preserving scroll position and selection
+  for unchanged content. A 416 from a shorter report cancels that response and
+  returns to section one instead of retrying an invalid offset. Mounted and
+  sandboxed native regressions cover a delayed unchanged focus refetch and a
+  shorter rewrite that still needs sections; read/edit/security bounds stay intact.

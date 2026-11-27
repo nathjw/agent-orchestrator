@@ -126,6 +126,8 @@ const originalArtifactText = artifactText;
 const artifactWrites = [];
 const artifactRestores = [];
 const htmlRanges = [];
+let htmlRangeGate;
+let htmlUnsatisfiedRanges = 0;
 const artifactFingerprint = text => createHash("sha256").update(text).digest("hex");
 const nativeArtifactUrl = (sessionId,file) => {
  const alphabet="abcdefghijklmnopqrstuvwxyz234567";let bits=0,value=0,encoded="";
@@ -477,6 +479,12 @@ const server = createServer(async (req, res) => {
    const bytes = Buffer.from(artifactText), range = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? "");
    const start = range ? Number(range[1]) : 0, end = range ? Math.min(Number(range[2]), bytes.length - 1) : bytes.length - 1;
    if (range) htmlRanges.push([start, end]);
+   if (range && htmlRangeGate) await htmlRangeGate;
+   if (start >= bytes.length) {
+    htmlUnsatisfiedRanges++;
+    res.writeHead(416, { "content-range": `bytes */${bytes.length}` });
+    return res.end();
+   }
    res.writeHead(range ? 206 : 200, {"content-type":"text/html; charset=utf-8", "content-length":String(end-start+1), "cache-control":"no-store", "access-control-expose-headers":"ETag", ...(range ? {"content-range":`bytes ${start}-${end}/${bytes.length}`} : {})});
    return res.end(bytes.subarray(start,end+1));
   }
@@ -1569,6 +1577,38 @@ try {
 			await page.getByRole("button", { name: "Previous section", exact: true }).click();
 			await expect(source).toContainText("Section 1 source data");
 			await page.screenshot({ path: join(evidence, "large-html-sections.png") });
+			// Keep a real scroll position and selection through a slow unchanged
+			// background range read, after the shared query becomes stale.
+			await page.waitForTimeout(10_100);
+			await source.evaluate(element => {
+				let scroller = element.parentElement;
+				while (scroller && !(scroller.scrollHeight > scroller.clientHeight + 1500 && /auto|scroll/.test(getComputedStyle(scroller).overflowY))) scroller = scroller.parentElement;
+				if (!scroller) throw new Error("No source scroll container");
+				scroller.scrollTop = 1200;
+				const selection = getSelection(), range = document.createRange();
+				range.setStart(element.firstChild, 2000); range.setEnd(element.firstChild, 2020);
+				selection.removeAllRanges(); selection.addRange(range);
+				window.__htmlSourceRefresh = { element, scroller, scrollTop: scroller.scrollTop, selected: selection.toString() };
+			});
+			const assertRetainedSource = async () => {
+				await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+				assert.deepEqual(await page.evaluate(() => {
+					const state = window.__htmlSourceRefresh;
+					return { mounted: state.element.isConnected, scroll: state.scroller.scrollTop === state.scrollTop && state.scrollTop > 0, selection: getSelection().toString() === state.selected && state.selected.length > 0 };
+				}), { mounted: true, scroll: true, selection: true });
+			};
+			let releaseRange;
+			htmlRangeGate = new Promise(resolve => { releaseRange = resolve; });
+			const rangesBefore = htmlRanges.length;
+			const unchangedResponse = page.waitForResponse(response => response.request().headers()["range"]?.startsWith("bytes=0-"));
+			try {
+				await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+				await expect.poll(() => htmlRanges.length).toBeGreaterThan(rangesBefore);
+				await assertRetainedSource();
+				await page.screenshot({ path: join(evidence, "large-html-background-refresh.png") });
+			} finally { htmlRangeGate = undefined; releaseRange(); }
+			await (await unchangedResponse).finished();
+			await assertRetainedSource();
 			for (let section = 2; section <= 21; section++) {
 				await page.getByRole("button", { name: "Next section", exact: true }).click();
 				await expect(source).toContainText(section === 21 ? "End of report" : `Section ${section} source data`);
@@ -1586,8 +1626,18 @@ try {
 			await page.keyboard.press("Escape");
 			assert.ok(htmlRanges.every(([start,end]) => end-start+1 <= 64 * 1024 + 3));
 			await page.screenshot({ path: join(evidence, "large-html-final-section.png") });
+			// A shorter rewrite still needs sections, but no longer has section 21.
+			artifactText = artifactText.slice(0, 18 * 64 * 1024).replace("Section 1 source data", "Shorter report source");
+			assert.ok(Buffer.byteLength(artifactText) > 1024 * 1024);
+			await page.waitForTimeout(10_100);
+			await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+			await expect(source).toContainText("Shorter report source");
+			await expect(page.getByRole("button", { name: "Previous section", exact: true })).toBeDisabled();
+			await expect(page.getByRole("button", { name: "Next section", exact: true })).toBeEnabled();
+			assert.equal(htmlUnsatisfiedRanges, 1);
+			await page.screenshot({ path: join(evidence, "large-html-shorter-report.png") });
 			assert.deepEqual(errors, []);
-			console.log(JSON.stringify({ scope: "Bounded large HTML source", ok: true, osSandbox: sandbox.enabled, bytes: Buffer.byteLength(artifactText), sections: 21, boundedHover: true, ranges: htmlRanges.length, evidence, errors }));
+			console.log(JSON.stringify({ scope: "Bounded large HTML source", ok: true, osSandbox: sandbox.enabled, bytes: Buffer.byteLength(originalArtifactText), shorterBytes: Buffer.byteLength(artifactText), sections: 21, boundedHover: true, retainedScrollAndSelection: true, shrinkRecovery: true, ranges: htmlRanges.length, evidence, errors }));
 			return;
 		}
 		if (largeHtmlBaseline) await expect(page.getByText(/File is too large to preview/)).toBeVisible();

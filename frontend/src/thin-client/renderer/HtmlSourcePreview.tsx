@@ -9,7 +9,8 @@ export function HtmlSourcePreview({ path, rawUrl, sessionId, version, savedVersi
 	const url = artifactContentUrl(sessionId, path, rawUrl, savedVersion);
 	const [page, setPage] = useState(0);
 	const [retry, setRetry] = useState(0);
-	const key = JSON.stringify([url, version, page, retry]);
+	// A refresh changes the request, but keeps the displayed section mounted.
+	const key = JSON.stringify([url, page]);
 	const [result, setResult] = useState<{ key: string; content: string; binary: boolean; hasNext: boolean; error?: string }>();
 	useEffect(() => {
 		const controller = new AbortController();
@@ -18,6 +19,12 @@ export function HtmlSourcePreview({ path, rawUrl, sessionId, version, savedVersi
 				if (!url) throw new Error("Unable to load this section.");
 				const start = page * HTML_SOURCE_PAGE_BYTES;
 				const response = await fetch(url, { headers: { Range: `bytes=${start}-${start + HTML_SOURCE_PAGE_BYTES + 2}` }, signal: controller.signal, cache: "no-store" });
+				if (response.status === 416 && page > 0) {
+					// A rewritten report may no longer contain this section.
+					await response.body?.cancel();
+					if (!controller.signal.aborted) setPage(0);
+					return;
+				}
 				const data = await readHtmlSourcePage(response, page);
 				if (!controller.signal.aborted) setResult({ key, ...data });
 			} catch {
@@ -25,7 +32,7 @@ export function HtmlSourcePreview({ path, rawUrl, sessionId, version, savedVersi
 			}
 		})();
 		return () => controller.abort();
-	}, [url, page, key]);
+	}, [url, page, key, version, retry]);
 	const current = result?.key === key ? result : undefined;
 	return <section aria-label="HTML source preview" className="flex min-h-0 flex-col">
 		<div className="sticky top-0 z-10 flex items-center gap-3 border-b bg-background px-3 py-2 text-xs">
