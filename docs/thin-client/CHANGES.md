@@ -185,6 +185,13 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   Stop before reconciliation, plus successful queue restoration and renewed
   shutdown. A wrong capture generation cannot release the fence.
 
+- `52e7a82624` consumes a delivery's retained pauses atomically with its
+  revision-guarded completion, including blocked-to-Ready completion after a
+  failed Resume. The unmerged feature migration also retires legacy completed
+  captures before adopting follow-up ownership, retaining active pauses and
+  all completed/native history. Rollback, stale writes, later captures and
+  restart/zero-CDC regressions protect the boundary.
+
 ## Visible compaction and consequential chat outcomes (2026-11-28)
 
 - `379aa85077` keeps compaction markers and available token savings outside

@@ -219,3 +219,10 @@ the retained pause still confirms shutdown. Queue restoration first invalidates
 that confirmation using the captured generation, then permits controller starts.
 A Stop arriving before restoration therefore cannot inherit stale proof for a
 publicly restarted controller. Successful completion history remains unchanged.
+
+Completing a delivery consumes its retained restoration snapshots in the same
+revision-guarded transaction. This includes Ready completion from Blocked after
+a failed Resume. A later follow-up must acquire fresh execution ownership; an
+old capture cannot restart completed controllers or create a follow-up error.
+The feature upgrade removes pre-feature captures for already completed items
+while preserving active pauses, successful/cancelled history and later captures.
