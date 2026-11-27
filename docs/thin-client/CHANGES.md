@@ -190,12 +190,21 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   error and true inventories for an OpenCode 2 reviewer and idle DSH session,
   retained ownership and native-preserving automatic shutdown. No new provider
   inventory, execution authority or profile setting is introduced.
+- `99124fffbe` journals an admitted automatic retirement before transport shutdown,
+  preserving a bounded retry after failed host shutdown removes its controller.
+  Recovery targets only the captured owner, generation and authenticated host
+  instance, without restoring the runtime or closing native conversation state.
+  Resume cancels intent before native launch; new generations, turns, passes and
+  archive invalidate it durably. Five attempts with backoff retain ownership and
+  expose a manual-cleanup error if unconfirmed. Generation/work-fenced settlement
+  cannot clear a replacement. Migration `20261127181715449` adds the internal
+  operation journal; it stores no bearer credential and grants no new capability.
 - Private `ao_local` hosts enable the existing ten-minute idle hibernation policy
   at every boot; upstream remains opt-in. Orchestrators, viewed sessions and
   background work retain their existing guards and native resume behavior.
 - Preserve these ownership/fencing seams when merging upstream, alongside
   PR #42's parallel drafts, supporting reports, synthesis and retained histories.
-  No migration, API wire change, thin IPC capability or listener change is added.
+  No API wire change, thin IPC capability or listener change is added.
   See [host lifecycle behavior and validation plan](PROCESS-LIFECYCLE.md).
 
 ## Parallel review stages and reviewer tabs (2026-11-27)
