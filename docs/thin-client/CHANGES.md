@@ -179,6 +179,10 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   and both ledger histories are retained. Combined validation reruns the affected
   Chat/store and reviewer lifecycle boundaries; main's frontend work is preserved
   without an additional broad frontend sweep.
+- `f68305a542` preserves subsequent main `51f3b8e451` (thin-chat message blocks)
+  without conflicts. Its frontend and documentation changes leave the complete
+  validated backend tree byte-identical; completed default/private lifecycle,
+  Chat/store, resume/native, API and build/vet/lint results remain applicable.
 - Private `ao_local` hosts enable the existing ten-minute idle hibernation policy
   at every boot; upstream remains opt-in. Orchestrators, viewed sessions and
   background work retain their existing guards and native resume behavior.
