@@ -2798,6 +2798,13 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   separately, with smaller complete shards used for the remaining validation.
   Hosted Actions remains owner-disabled. Docker, daemon bundles and native
   macOS/Windows verification are not claimed for this presentation-only change.
+- Integration `b3a5839a4d` preserves private main `dd15ba0dca`, its image gallery,
+  CLI sandbox fix and both independent native fixture flows. All 355 combined
+  thin tests, 73 shared notification/topbar tests and both typechecks pass;
+  Linux packaging/audit and sandboxed native comparisons are refreshed against
+  that PR base. Normal fixture access, a native SQLite dependency and a short
+  disk-backed temp alias resolve the broad-suite environment failures. Existing
+  startup, date-format and localization failures reproduce on the unchanged base.
 
 ## Maximised Chat image gallery (2026-11-27)
 
