@@ -1332,6 +1332,7 @@
 	"pr.tab.checksPassed": "{{passed}} of {{total}} passed",
 	"pr.stack.title": "Stack #{{number}}",
 	"pr.stack.label": "Stack",
+	"pr.stack.unavailable": "Some stack information is unavailable.",
 	"pr.stack.basedOn": "Based on #{{number}}",
 	"pr.stack.add": "Add to stack",
 	"pr.stack.addFailed": "Could not add this pull request to the stack.",

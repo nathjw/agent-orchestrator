@@ -1359,6 +1359,7 @@
 	"pr.tab.checksPassed": "Пройдено {{passed}} из {{total}}",
 	"pr.stack.title": "Стек #{{number}}",
 	"pr.stack.label": "Стек",
+	"pr.stack.unavailable": "Часть информации о стеках PR недоступна.",
 	"pr.stack.basedOn": "На основе #{{number}}",
 	"pr.stack.add": "Добавить в стек",
 	"pr.stack.addFailed": "Не удалось добавить этот pull request в стек.",

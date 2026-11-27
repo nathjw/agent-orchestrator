@@ -1347,6 +1347,7 @@
 	"pr.tab.checksPassed": "{{total}} 项中通过 {{passed}} 项",
 	"pr.stack.title": "堆栈 #{{number}}",
 	"pr.stack.label": "堆栈",
+	"pr.stack.unavailable": "部分 PR 堆栈信息暂不可用。",
 	"pr.stack.basedOn": "基于 #{{number}}",
 	"pr.stack.add": "添加到堆栈",
 	"pr.stack.addFailed": "无法将此拉取请求添加到堆栈。",

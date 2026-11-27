@@ -1365,6 +1365,7 @@
 	"pr.tab.checksPassed": "{{total}} 件中 {{passed}} 件成功",
 	"pr.stack.title": "スタック #{{number}}",
 	"pr.stack.label": "スタック",
+	"pr.stack.unavailable": "PRスタックの一部の情報を取得できません。",
 	"pr.stack.basedOn": "#{{number}} がベース",
 	"pr.stack.add": "スタックに追加",
 	"pr.stack.addFailed": "このプルリクエストをスタックに追加できませんでした。",

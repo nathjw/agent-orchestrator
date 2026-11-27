@@ -1379,6 +1379,7 @@
 	"pr.tab.checksPassed": "{{passed}} de {{total}} correctas",
 	"pr.stack.title": "Pila #{{number}}",
 	"pr.stack.label": "Pila",
+	"pr.stack.unavailable": "Parte de la información de las pilas de PR no está disponible.",
 	"pr.stack.basedOn": "Basado en #{{number}}",
 	"pr.stack.add": "Añadir a la pila",
 	"pr.stack.addFailed": "No se pudo añadir esta pull request a la pila.",

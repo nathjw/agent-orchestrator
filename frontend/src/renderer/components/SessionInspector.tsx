@@ -553,7 +553,7 @@ const SummaryView = memo(function SummaryView({
 											/>
 										</div>
 									) : null}
-									{prGroups.unavailable ? <p className="py-1 text-[11px] text-passive">Some stack information is unavailable.</p> : null}
+									{prGroups.unavailable ? <p className="py-1 text-[11px] text-passive">{t("pr.stack.unavailable")}</p> : null}
 									<PRSummaryCard
 										canOpenReviews={canOpenReviews}
 										cloudOrgId={session.cloud?.orgId}
@@ -588,7 +588,7 @@ const SummaryView = memo(function SummaryView({
 					pullRequests={hasPRs ? (
 						<>
 							{stackNavigation}
-							{prGroups.unavailable ? <p className="text-[11px] text-passive">Some stack information is unavailable.</p> : null}
+							{prGroups.unavailable ? <p className="text-[11px] text-passive">{t("pr.stack.unavailable")}</p> : null}
 							{orderedSummaries.map((pr) => (
 								<PRSummaryCard
 									canOpenReviews={canOpenReviews}
