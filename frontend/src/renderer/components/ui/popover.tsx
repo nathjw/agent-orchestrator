@@ -8,10 +8,13 @@ export const PopoverTrigger = PopoverPrimitive.Trigger;
 export function PopoverContent({
 	className,
 	sideOffset = 6,
+	portalContainer,
 	...props
-}: React.ComponentProps<typeof PopoverPrimitive.Content>) {
+}: React.ComponentProps<typeof PopoverPrimitive.Content> & {
+	portalContainer?: React.ComponentProps<typeof PopoverPrimitive.Portal>["container"];
+}) {
 	return (
-		<PopoverPrimitive.Portal>
+		<PopoverPrimitive.Portal container={portalContainer}>
 			<PopoverPrimitive.Content
 				className={cn(
 					"z-overlay rounded-lg border border-(--color-border-overlay) bg-overlay text-popover-foreground shadow-(--shadow-popover) outline-none",

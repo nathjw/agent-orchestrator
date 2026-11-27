@@ -768,7 +768,7 @@ export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession 
 					<PopoverTrigger asChild>
 						{renderSidebarTrigger ? renderSidebarTrigger({
 							unreadCount,
-							unreadNotifications: remoteUnread.hosts.flatMap((host) => host.data?.notifications ?? []),
+							unreadNotifications: remoteUnread.hosts.flatMap((host) => host.unreadHistory ?? host.data?.notifications ?? []),
 							loadFailed: remoteUnread.hosts.some((host) => host.isError),
 						}) : <Button type="button" size="icon-sm"
 							aria-label={unreadCount > 0 ? t("notify.unreadCount", { count: unreadCount }) : t("notify.bell")}
@@ -791,6 +791,7 @@ export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession 
 				</span>
 			</PopoverAnchor>
 			<PopoverContent
+				portalContainer={document.fullscreenElement?.contains(anchorRef.current) ? document.fullscreenElement : undefined}
 				side={renderSidebarTrigger ? "right" : "bottom"}
 				align={renderSidebarTrigger ? "start" : "end"}
 				aria-label={t("notify.title")}

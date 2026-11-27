@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 import { baseUrlForHost, clientForHost, connectedHosts, labelForHost, subscribeConnectedHosts } from "../lib/host-clients";
 import { probeRemoteSse } from "../lib/remote-sse-probe";
 import { useConnectedHosts } from "./useHostConnection";
-import { NOTIFICATION_PAGE_SIZE, type NotificationListStatus, type NotificationsPage } from "../lib/notifications";
+import { NOTIFICATION_PAGE_SIZE, type NotificationDTO, type NotificationListStatus, type NotificationsPage } from "../lib/notifications";
 
 export const remoteNotificationsQueryKey = (hostId: string, status: NotificationListStatus) =>
 	["remote-notifications", hostId, status] as const;
@@ -62,8 +62,9 @@ export function connectRemoteNotificationStreams(queryClient: QueryClient): () =
 	};
 }
 
-export async function fetchRemoteNotificationsPage(hostId: string, status: NotificationListStatus, cursor = ""): Promise<NotificationsPage> {
+export async function fetchRemoteNotificationsPage(hostId: string, status: NotificationListStatus, cursor = "", signal?: AbortSignal): Promise<NotificationsPage> {
 	const { data, error } = await clientForHost(hostId).GET("/api/v1/notifications", {
+		signal,
 		params: { query: { status, limit: NOTIFICATION_PAGE_SIZE, cursor: cursor || undefined } },
 	});
 	if (error || !data) throw apiErrorException(error, "Could not load notifications");
@@ -92,12 +93,29 @@ export async function clearRemoteNotification(hostId: string, id: string, queryC
 }
 
 export function useRemoteNotificationHosts(status: NotificationListStatus, enabled = true) {
+	const completeUnread = status === "unread" && import.meta.env.VITE_AO_THIN_CLIENT === "1";
 	const connected = useConnectedHosts();
 	const streaming = useSyncExternalStore(subscribeStreams, getStreamingHosts, getStreamingHosts);
 	const queries = useQueries({
 		queries: connected.map((hostId) => ({
-			queryKey: remoteNotificationsQueryKey(hostId, status),
-			queryFn: () => fetchRemoteNotificationsPage(hostId, status),
+			// Keep a partial full-desktop cache from satisfying the thin attention snapshot.
+			queryKey: completeUnread ? [...remoteNotificationsQueryKey(hostId, status), "complete"] : remoteNotificationsQueryKey(hostId, status),
+			queryFn: async ({ signal }): Promise<NotificationsPage & { unreadHistory?: NotificationDTO[] }> => {
+				const first = await fetchRemoteNotificationsPage(hostId, status, "", signal);
+				if (!completeUnread) return first;
+				const items = new Map(first.notifications.map((item) => [item.id, item]));
+				const cursors = new Set<string>();
+				let cursor = first.nextCursor;
+				while (cursor) {
+					if (cursors.has(cursor)) throw new Error("Could not load all unread notifications.");
+					cursors.add(cursor);
+					const page = await fetchRemoteNotificationsPage(hostId, status, cursor, signal);
+					for (const item of page.notifications) items.set(item.id, item);
+					cursor = page.nextCursor;
+				}
+				// The inbox still renders/acknowledges its ordinary first page.
+				return { ...first, unreadHistory: [...items.values()] };
+			},
 			enabled,
 			retry: 1,
 			refetchInterval: streaming.includes(hostId) ? false : 2_000,
@@ -108,6 +126,7 @@ export function useRemoteNotificationHosts(status: NotificationListStatus, enabl
 			hostId,
 			label: labelForHost(hostId) ?? hostId,
 			data: queries[index]?.isError ? undefined : queries[index]?.data,
+			unreadHistory: queries[index]?.isError ? undefined : queries[index]?.data?.unreadHistory,
 			isError: queries[index]?.isError ?? false,
 			isLoading: queries[index]?.isLoading ?? false,
 		})),

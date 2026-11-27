@@ -194,7 +194,7 @@ export function SessionTabsTopbar({
 						data-fullscreen={fullscreen || undefined}
 					>
 						{hideActions ? null : actions}
-						{fullscreen && import.meta.env.VITE_AO_THIN_CLIENT !== "1" ? <NotificationCenter style={noDragStyle} /> : null}
+						{fullscreen ? <NotificationCenter style={noDragStyle} /> : null}
 					</div>
 				) : null}
 			</div>

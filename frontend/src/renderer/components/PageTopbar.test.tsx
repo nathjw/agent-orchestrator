@@ -115,12 +115,14 @@ describe("SessionTabsTopbar", () => {
 	});
 });
 
-it("keeps thin notifications in navigation while retaining page and fullscreen actions", () => {
+it.each([false, true])("keeps thin notifications in navigation and exposes a fullscreen trigger (hideActions=%s)", (hideActions) => {
  vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
  const view = render(<PageTopbarSurface notifications><PageTopbarTrailingAction><button>Inspector</button></PageTopbarTrailingAction><PageTopbar /></PageTopbarSurface>);
  expect(screen.queryByRole("button", { name: "Notifications" })).not.toBeInTheDocument();
  expect(screen.getByRole("button", { name: "Inspector" })).toBeVisible();
- view.rerender(<SessionTabsTopbar fullscreen tabs={<div role="tablist" />} actions={<button>Archive</button>} />);
+ view.rerender(<SessionTabsTopbar fullscreen hideActions={hideActions} tabs={<div role="tablist" />} actions={<button>Archive</button>} />);
+ expect(within(screen.getByTestId("session-action-region")).getByRole("button", { name: "Notifications" })).toBeVisible();
+ expect(screen.queryByRole("button", { name: "Archive" }) !== null).toBe(!hideActions);
+ view.rerender(<SessionTabsTopbar tabs={<div role="tablist" />} actions={<button>Archive</button>} />);
  expect(screen.queryByRole("button", { name: "Notifications" })).not.toBeInTheDocument();
- expect(screen.getByRole("button", { name: "Archive" })).toBeVisible();
 });

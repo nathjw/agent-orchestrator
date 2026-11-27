@@ -11,6 +11,9 @@ import { createHash } from "node:crypto";
 // Run after thin:package in an isolated worktree. Only disposable fixture data is used.
 const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
 const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
+const notificationsReviewFocus = process.env.AO_THIN_SMOKE_NOTIFICATIONS_REVIEW_ONLY === "1";
+const notificationsReviewBaseline = process.env.AO_THIN_SMOKE_NOTIFICATIONS_REVIEW_BASELINE === "1";
+const notificationPageRequests = [];
 const notificationsFocus = process.env.AO_THIN_SMOKE_NOTIFICATIONS_ONLY === "1";
 const notificationsBaseline = process.env.AO_THIN_SMOKE_NOTIFICATIONS_BASELINE === "1";
 let notificationLoadError = false;
@@ -661,8 +664,13 @@ const server = createServer(async (req, res) => {
 	if (path === "/api/v1/notifications") {
 		if (notificationLoadError) return send({ error: { code: "UNAVAILABLE", message: "Fixture inbox unavailable" } }, 503);
 		const unread = notifications.filter((item) => item.status === "unread");
-		const status = new URL(req.url, "http://host").searchParams.get("status");
-		return send({ notifications: status === "unread" ? unread : notifications, unreadCount: unread.length, unresolvedCount: 0 });
+		const query = new URL(req.url, "http://host").searchParams;
+		const status = query.get("status");
+		const items = status === "unread" ? unread : notifications;
+		const offset = Number(query.get("cursor") || 0);
+		const limit = Number(query.get("limit") || 100);
+		notificationPageRequests.push({status,cursor:query.get("cursor")});
+		return send({ notifications: items.slice(offset,offset+limit), nextCursor: offset+limit < items.length ? String(offset+limit) : undefined, unreadCount: unread.length, unresolvedCount: 0 });
 	}
 	return send({});
 });
@@ -785,7 +793,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: (markdownFocus || chatImagesFocus || startupFailureFocus || chatLinksFocus || notificationsFocus) ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: (markdownFocus || chatImagesFocus || startupFailureFocus || chatLinksFocus || notificationsFocus || notificationsReviewFocus) ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -960,6 +968,60 @@ try {
 		assert.deepEqual(errors, []);
 		console.log(JSON.stringify({ scope: "Chat external browser default", baseline: chatLinksBaseline, ok: true, osSandbox: sandbox.enabled, externalUrls: await externalUrls(), previewRequests: previewRequests(), evidence, errors }));
 		return;
+	}
+	if (notificationsReviewFocus) {
+		const nav=page.getByRole("complementary",{name:"Navigation",exact:true});
+		await nav.getByRole("button",{name:"Board in Smoke project on ASB smoke",exact:true}).click();
+		const trigger=()=>nav.getByRole("button",{name:/^Notifications/});
+		const snapshot=name=>page.screenshot({path:join(evidence,`notification-review-${name}-${notificationsReviewBaseline ? "before" : "after"}.png`)});
+		const notice=(id,type="pr_merged",extra={})=>({id,type,title:type==="needs_input"?"Your decision is needed":id,body:"Recorded fixture notification",target:{kind:"session",sessionId:"smoke-session"},sessionId:"smoke-session",projectId:"smoke-project",prUrl:"",status:"unread",createdAt:"2026-11-27T00:00:00Z",...extra});
+		const recent=Array.from({length:100},(_,i)=>notice(`routine-${i}`));
+		for(const type of ["needs_input","ready_to_merge","review_changes_requested"]){
+			notifications=[...recent,notice(`older-${type}`,type)];notificationPageRequests.length=0;
+			await page.reload();
+			await expect(trigger()).toHaveAccessibleName(notificationsReviewBaseline ? "Notifications, 101 unread" : "Notifications, 101 unread, 1 item needs your attention");
+			if(notificationsReviewBaseline) await expect(trigger()).not.toHaveAttribute("data-notification-attention");
+			else {
+				await expect(trigger()).toHaveAttribute("data-notification-attention","true");
+				await expect(trigger().getByText("Needs attention",{exact:true})).toBeVisible();
+				await expect.poll(()=>trigger().locator("svg").evaluate(el=>getComputedStyle(el).animationName)).not.toBe("none");
+				assert.ok(notificationPageRequests.some(req=>req.status==="unread"&&req.cursor==="100"));
+			}
+			await snapshot(`page-two-${type}`);
+		}
+		for(const [name,last] of [["resolved",notice("older-resolved","needs_input",{resolvedAt:"2026-11-27T01:00:00Z"})],["routine",notice("older-routine")]]){
+			notifications=[...recent,last];notificationPageRequests.length=0;await page.reload();
+			await expect(trigger()).toHaveAccessibleName("Notifications, 101 unread");
+			await expect(trigger()).not.toHaveAttribute("data-notification-attention");
+			await expect(trigger().getByText("99+",{exact:true})).toBeVisible();
+			if(!notificationsReviewBaseline)assert.ok(notificationPageRequests.some(req=>req.status==="unread"&&req.cursor==="100"));
+			await snapshot(`page-two-${name}`);
+		}
+		notifications=[notice("needs-your-answer","needs_input"),notice("routine")];notify("notification_created");
+		await expect(trigger()).toHaveAccessibleName("Notifications, 2 unread, 1 item needs your attention");
+		await nav.getByRole("button",{name:"Smoke terminal",exact:true}).click();
+		const terminal=page.locator(".xterm-screen").first();await expect(terminal).toBeVisible();
+		await terminal.click({button:"right"});
+		await page.getByRole("menuitem",{name:"Fullscreen terminal",exact:true}).click();
+		await expect.poll(()=>page.evaluate(()=>Boolean(document.fullscreenElement))).toBe(true);
+		const fullscreen=page.locator(":fullscreen");
+		const bell=fullscreen.getByTestId("session-action-region").getByRole("button",{name:/notifications/i});
+		await expect(bell).toHaveCount(notificationsReviewBaseline?0:1);
+		await snapshot("fullscreen");
+		if(!notificationsReviewBaseline){
+			await expect(bell).toHaveAccessibleName("2 unread notifications");
+			await bell.click();
+			const inbox=fullscreen.getByRole("dialog",{name:"Notifications",exact:true});
+			await expect(inbox.getByText("Your decision is needed",{exact:true})).toBeVisible();
+			await snapshot("fullscreen-inbox");
+			await expect.poll(()=>notificationAcknowledgements.length).toBe(2);
+			await bell.click();await expect(inbox).toHaveCount(0);
+		}else await snapshot("fullscreen-inbox");
+		await page.evaluate(()=>document.exitFullscreen());
+		await expect.poll(()=>page.evaluate(()=>Boolean(document.fullscreenElement))).toBe(false);
+		assert.equal(requests.some(([method,path])=>method==="POST"&&path.endsWith("/conversation/messages")),false);
+		assert.deepEqual(errors,[]);
+		console.log(JSON.stringify({scope:"Notification review fixes",baseline:notificationsReviewBaseline,ok:true,osSandbox:sandbox.enabled,evidence,errors}));return;
 	}
 	if (notificationsFocus) {
 		const nav = page.getByRole("complementary", { name: "Navigation", exact: true });

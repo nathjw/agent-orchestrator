@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { runAppMenuAction } from "../hooks/useAppMenuCommand";
 import { aoBridge } from "../lib/bridge";
 import type { CloudCpNotification } from "../lib/cloud-cp/types";
 import {
@@ -1154,4 +1155,24 @@ describe("NotificationCenter cloud rows", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 		expect(refetch).toHaveBeenCalledTimes(1);
 	});
+});
+
+
+it("opens only the fullscreen-owned inbox from the menu and portals its contents inside the pane", async () => {
+ const pane=document.createElement("section");document.body.append(pane);
+ const descriptor=Object.getOwnPropertyDescriptor(document,"fullscreenElement");
+ Object.defineProperty(document,"fullscreenElement",{configurable:true,get:()=>pane});
+ const background=renderNotificationCenter();
+ const foreground=render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><NotificationCenter /></TooltipProvider></QueryClientProvider>,{container:pane});
+ try {
+  act(()=>runAppMenuAction("toggle-notifications"));
+  expect(await within(pane).findByRole("dialog",{name:"Notifications"})).toBeVisible();
+  expect(screen.getAllByRole("dialog",{name:"Notifications"})).toHaveLength(1);
+  act(()=>runAppMenuAction("toggle-notifications"));
+  await waitFor(()=>expect(screen.queryByRole("dialog",{name:"Notifications"})).not.toBeInTheDocument());
+ } finally {
+  foreground.unmount();background.unmount();pane.remove();
+  if(descriptor)Object.defineProperty(document,"fullscreenElement",descriptor);
+  else Reflect.deleteProperty(document,"fullscreenElement");
+ }
 });
