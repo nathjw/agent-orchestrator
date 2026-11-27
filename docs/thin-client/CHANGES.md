@@ -68,6 +68,14 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
 - Windows/macOS packaging, full daemon-bundle and browser-runtime integration
   are not local passes. Repository workflows are disabled at verification time;
   no remote CI result is claimed. See the task's registered validation report.
+- `21de11f823` guards both project creation entry points with the shared setup
+  pending state, including a synchronous Shell check for stale callbacks. This
+  retains the original mounted flow, retry UI and prepared-clone recovery while
+  registration/initialization is pending. The bug reproduces at `9fd48688e8` in
+  both deferred unit cases and sandboxed Electron. All 258 thin tests, 125 shared
+  creation/clone tests, both TypeScript checks, package/audit and native delayed
+  failure recovery pass. Native retry reuses one clone for two registrations;
+  Keep checkout succeeds and both host B actions work again after settling.
 - Preserve the additive thin sidebar/Shell seams and native fixture when merging
   upstream. No daemon/API, preload, execution or network capability is added.
 
