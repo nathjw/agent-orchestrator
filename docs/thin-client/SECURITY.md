@@ -112,6 +112,14 @@ launcher or daemon ownership to the thin artifact. Work sent to that paired host
 does execute on this machine with the daemon user's authority, outside ASB.
 See DAEMON.md for the isolated data directory and loopback-only listener.
 
+The owner-invoked `deploy-local-daemon.sh` updates that existing Linux service;
+it is not bundled into or invoked by the thin desktop. It retains `ao_local`,
+existing paired-host consent and credentials, loopback binding and
+`KillMode=process`. It validates a complete bundle before stopping the daemon,
+backs up SQLite and pairing/settings state, and refuses an automatic binary
+rollback across different schema compatibility markers. Build scratch and all
+deployment state default beneath `~/.ao`; no ASB connection is required.
+
 The standalone recorded-change viewer may display an absolute path outside its
 scratch directory only when a completed structured edit is durably attributed
 to that exact AO session. It returns the saved edit text/patch from SQLite,
