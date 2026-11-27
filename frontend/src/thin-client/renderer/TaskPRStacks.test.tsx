@@ -74,16 +74,17 @@ describe("task stack presentation", () => {
 		const layers = within(screen.getByRole("list", { name: "Stack #7 merge order" })).getAllByRole("listitem");
 		expect(layers.map((layer) => layer.textContent)).toEqual(["1#2Change 2", "2#3Change 3"]);
 		expect(screen.getByText("Merge order → main")).toBeVisible();
+		expect(screen.getByRole("link", { name: "acme/repo #2 Change 2, merged" })).toBeVisible();
 		expect(within(screen.getByRole("list", { name: "Other pull requests" })).getByRole("link")).toHaveAttribute("href", pr(4).url);
 	});
 	it("focuses only tracked task PRs, linking other layers externally", () => {
 		const onFocus = vi.fn();
 		const groups = groupTaskPRs([pr(3), reference(2)], [read(stack([pr(1), pr(2), pr(3)]))]);
 		render(<TaskPRStacks focused={pr(3)} onFocus={onFocus} groups={groups} />);
-		fireEvent.click(screen.getByRole("button", { name: "acme/repo #3 Change 3", pressed: true }));
+		fireEvent.click(screen.getByRole("button", { name: "acme/repo #3 Change 3, open", pressed: true }));
 		expect(onFocus).toHaveBeenCalledWith(pr(3));
-		expect(screen.getByRole("link", { name: "acme/repo #2 Change 2" })).toHaveAttribute("href", pr(2).url);
-		expect(screen.getByRole("link", { name: "acme/repo #1 Change 1" })).toHaveAttribute("href", pr(1).url);
+		expect(screen.getByRole("link", { name: "acme/repo #2 Change 2, open" })).toHaveAttribute("href", pr(2).url);
+		expect(screen.getByRole("link", { name: "acme/repo #1 Change 1, open" })).toHaveAttribute("href", pr(1).url);
 		expect(screen.getByText("Not linked to this task")).toBeVisible();
 	});
 	it("keeps compact links in order and stops board card clicks", () => {

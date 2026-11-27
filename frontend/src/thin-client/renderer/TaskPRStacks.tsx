@@ -18,6 +18,8 @@ export function TaskPRStacks({ groups, compact = false, focused, onFocus }: {
 		const StateIcon = prStateIcon[state ?? (tracked ? pr.state : "open")];
 		const repository = pr.repo || prRepositoryFromUrl(pr.url);
 		const label = `${repository ? `${repository} ` : ""}#${pr.number}${title ? ` ${title}` : ""}`;
+		const knownState = state ?? (tracked ? pr.state : undefined);
+		const accessibleLabel = `${label}${knownState ? `, ${knownState}` : ""}`;
 		const content = <>
 			<StateIcon.icon aria-hidden="true" className={cn("size-3 shrink-0", StateIcon.className)} />
 			<span className="shrink-0 font-medium">#{pr.number}</span>
@@ -25,9 +27,9 @@ export function TaskPRStacks({ groups, compact = false, focused, onFocus }: {
 		</>;
 		const className = "inline-flex min-w-0 max-w-full items-center gap-1 rounded-sm text-left hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 		return tracked && onFocus ? (
-			<button aria-label={label} aria-pressed={Boolean(focused && prDisplayKey(focused) === prDisplayKey(pr))} className={cn(className, focused && prDisplayKey(focused) === prDisplayKey(pr) && "font-medium text-foreground")} onClick={() => onFocus(pr)} title={`${label} · ${pr.state}`} type="button">{content}</button>
+			<button aria-label={accessibleLabel} aria-pressed={Boolean(focused && prDisplayKey(focused) === prDisplayKey(pr))} className={cn(className, focused && prDisplayKey(focused) === prDisplayKey(pr) && "font-medium text-foreground")} onClick={() => onFocus(pr)} title={`${label} · ${pr.state}`} type="button">{content}</button>
 		) : (
-			<ProductExternalLink ariaLabel={label} className={className} href={pr.url} stopPropagation title={`${label}${state ? ` · ${state}` : ""}`}>{content}</ProductExternalLink>
+			<ProductExternalLink ariaLabel={accessibleLabel} className={className} href={pr.url} stopPropagation title={accessibleLabel}>{content}</ProductExternalLink>
 		);
 	};
 	return (
