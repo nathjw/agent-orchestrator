@@ -81,8 +81,7 @@ func TestWorkQueuePublicResumeWaitsForCapturedOwnerRestoration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	item, err := svc.Create(t.Context(), "p", workqueuesvc.ItemInput{ClientRequestID: "resume-fence", Prompt: "Retained task", LaneID: queue.Lanes[0].ID})
-	if err != nil {
+	if _, err := svc.Create(t.Context(), "p", workqueuesvc.ItemInput{ClientRequestID: "resume-fence", Prompt: "Retained task", LaneID: queue.Lanes[0].ID}); err != nil {
 		t.Fatal(err)
 	}
 	setRunning := func(running bool) {
@@ -96,8 +95,8 @@ func TestWorkQueuePublicResumeWaitsForCapturedOwnerRestoration(t *testing.T) {
 		}
 	}
 	setRunning(true)
-	item, _, err = st.ClaimWorkQueueItem(t.Context(), "p", "attempt", "dispatch", now)
-	if err != nil {
+	item, claimed, err := st.ClaimWorkQueueItem(t.Context(), "p", "attempt", "dispatch", now)
+	if err != nil || !claimed {
 		t.Fatal(err)
 	}
 	lead, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, Mode: domain.SessionModeTUI, ClientRequestID: "work:" + domain.WorkQueueLeadRequestID(item.ID), Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir()}, Activity: domain.Activity{State: domain.ActivityActive}, CreatedAt: now, UpdatedAt: now})
