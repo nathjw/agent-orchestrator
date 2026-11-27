@@ -112,6 +112,27 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   Hosted workflows are manually disabled; no remote CI or macOS/Windows local
   deployment is claimed. DAEMON.md records evidence and deliberate scope.
 
+## Amber notification glow and single-line labels (2026-11-27)
+
+- `575a51c768` replaces the thin notification row's warning-coloured label and
+  visible attention/error subtitles with a single neutral label. Attention uses
+  a warm amber bell with a soft glow, a deeper amber light-theme count and soft
+  gold in dark mode. Routine counts are also plain text; compact counts retain
+  their position without a pill. Tooltip and accessible attention/error details,
+  host-scoped classification, acknowledgement and navigation remain unchanged.
+- Preserve this thin-only presentation and updated native-smoke expectation on
+  upstream merges. The existing pulse respects reduced motion; its static glow
+  adds no row background, border, API, IPC or desktop authority.
+- All 373 thin tests, both frontend typechecks, Linux packaging/capability audit,
+  three Electron API-boundary tests and the public-boundary script pass. Native
+  captures cover both themes/widths, routine and urgent counts, failures/recovery,
+  keyboard focus and reduced motion. Normal and hover count contrast pass.
+- The CI-related selection retains one base-reproduced localization failure;
+  updating the older native-smoke assertion also selects the complete frontend
+  suite. Its results and baseline comparisons are recorded in the registered
+  follow-up report. The guarded-navigation check lacks `xvfb-run`; hosted Actions
+  remain owner-disabled. Native macOS/Windows and live-host execution are unrun.
+
 ## Text and icon notification attention (2026-11-27)
 
 - `e72721fbd5` removes the warning background and inset ring from the thin

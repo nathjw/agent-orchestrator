@@ -21,7 +21,7 @@ it.each(["needs_input", "ready_to_merge", "review_changes_requested", "work_queu
 	inbox.unreadNotifications = [notification(type)];
 	const { rerender } = render(<ThinNotifications />);
 	expect(screen.getByRole("button", { name: "Notifications, 1 unread, 1 item needs your attention" })).toHaveAttribute("data-notification-attention", "true");
-	expect(screen.getByText("Needs attention")).toBeVisible();
+	expect(screen.queryByText("Needs attention")).toBeNull();
 	expect(document.querySelector(".motion-safe\\:animate-pulse")).not.toBeNull();
 	inbox.unreadNotifications = [notification(type, { resolvedAt: "2026-11-27T01:00:00Z" })];
 	rerender(<ThinNotifications />);
@@ -34,7 +34,7 @@ it.each(["needs_input", "ready_to_merge", "review_changes_requested", "work_queu
 	expect(screen.queryByText("Needs attention")).toBeNull();
 });
 
-it.each(["pr_merged", "pr_closed_unmerged", "review_completed"] as const)("shows only a badge for %s", (type) => {
+it.each(["pr_merged", "pr_closed_unmerged", "review_completed"] as const)("shows only a count for %s", (type) => {
 	inbox.unreadCount = 120;
 	inbox.unreadNotifications = [notification(type)];
 	render(<ThinNotifications />);
@@ -49,13 +49,14 @@ it("keeps an empty inbox available and calls attention to load failures until re
 	inbox.loadFailed = true;
 	rerender(<ThinNotifications />);
 	expect(screen.getByRole("button", { name: "Notifications, Could not load notifications" })).toHaveAttribute("data-notification-attention", "true");
-	expect(screen.getByText("Inbox unavailable")).toBeVisible();
+	expect(screen.getByRole("button")).toHaveAttribute("title", "Notifications, Could not load notifications");
+	expect(screen.queryByText("Inbox unavailable")).toBeNull();
 	inbox.loadFailed = false;
 	rerender(<ThinNotifications />);
 	expect(screen.getByRole("button")).not.toHaveAttribute("data-notification-attention");
 });
 
-it("retains the badge and accessible attention cue in the collapsed rail", () => {
+it("retains the count and accessible attention cue in the collapsed rail", () => {
 	inbox.unreadCount = 2;
 	inbox.unreadNotifications = [notification("needs_input"), notification("ready_to_merge")];
 	render(<ThinNotifications compact />);
