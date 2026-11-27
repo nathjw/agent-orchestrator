@@ -24,7 +24,7 @@ type lostRetirementTransport struct {
 func (c *lostRetirementTransport) ProviderHostIdentity() string { return "retirement-host" }
 func (c *lostRetirementTransport) Hibernate() error {
 	c.calls.Add(1)
-	_ = c.fakeConversation.Close()
+	_ = c.Close()
 	return c.err
 }
 

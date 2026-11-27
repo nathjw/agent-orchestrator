@@ -10,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
+// AdmitReviewChatRetirement records admission if ownership and durable work still match.
 func (s *Store) AdmitReviewChatRetirement(ctx context.Context, id, generation, host string, now time.Time) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -19,6 +20,7 @@ func (s *Store) AdmitReviewChatRetirement(ctx context.Context, id, generation, h
 	return n == 1, err
 }
 
+// GetReviewChatRetirement returns only the current generation's admitted operation.
 func (s *Store) GetReviewChatRetirement(ctx context.Context, id string) (domain.ReviewChatRetirement, bool, error) {
 	r, err := s.qr.GetReviewChatRetirement(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -28,6 +30,7 @@ func (s *Store) GetReviewChatRetirement(ctx context.Context, id string) (domain.
 		HostIdentity: r.HostIdentity, Attempts: r.Attempts, RetryAt: r.RetryAt, State: r.State, LastError: r.LastError}, err == nil, err
 }
 
+// ClaimReviewChatRetirement leases one attempt against the expected host and attempt count.
 func (s *Store) ClaimReviewChatRetirement(ctx context.Context, r domain.ReviewChatRetirement, now, retryAt time.Time) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -38,6 +41,7 @@ func (s *Store) ClaimReviewChatRetirement(ctx context.Context, r domain.ReviewCh
 	return n == 1, err
 }
 
+// FinishReviewChatRetirement records an outcome only for the still-current leased attempt.
 func (s *Store) FinishReviewChatRetirement(ctx context.Context, r domain.ReviewChatRetirement, state, message string, now time.Time) (applied bool, err error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -60,6 +64,7 @@ func (s *Store) FinishReviewChatRetirement(ctx context.Context, r domain.ReviewC
 	return applied, err
 }
 
+// CancelReviewChatRetirement revokes the specified generation's shutdown admission.
 func (s *Store) CancelReviewChatRetirement(ctx context.Context, id, generation string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()

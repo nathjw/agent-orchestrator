@@ -84,7 +84,10 @@ func (s *Service) retryReviewRetirement(ctx context.Context, owner domain.Conver
 }
 
 func (s *Service) claimReviewRetirement(ctx context.Context, op *domain.ReviewChatRetirement, journal reviewRetirementStore) (bool, error) {
-	delay := min(time.Minute<<uint(op.Attempts), 5*time.Minute)
+	delay := 5 * time.Minute
+	if op.Attempts >= 0 && op.Attempts < 3 {
+		delay = time.Minute << op.Attempts
+	}
 	claimed, err := journal.ClaimReviewChatRetirement(ctx, *op, s.now(), s.now().Add(delay))
 	if claimed && err == nil {
 		op.Attempts++

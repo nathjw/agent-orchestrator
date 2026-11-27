@@ -2036,6 +2036,7 @@ func (s *Service) RetireIdleReviewChat(ctx context.Context, reviewID string) (bo
 		controller.compactionPending || controller.operations != 0 || controller.sendingTurnID != previousSend
 	controller.mu.Unlock()
 	var intent *domain.ReviewChatRetirement
+	var retirementJournal reviewRetirementStore
 	if !retiring {
 		if busy {
 			return false, ports.ErrChatRecoveryInconclusive
@@ -2074,6 +2075,7 @@ func (s *Service) RetireIdleReviewChat(ctx context.Context, reviewID string) (bo
 				return false, ports.ErrChatRecoveryInconclusive
 			}
 			intent = &op
+			retirementJournal = journal
 		}
 		controller.mu.Lock()
 		controller.handoff = controllerHandoffRetire
@@ -2083,7 +2085,7 @@ func (s *Service) RetireIdleReviewChat(ctx context.Context, reviewID string) (bo
 	unlockDispatch()
 	err = s.terminateOwnerController(ctx, owner, controller)
 	if intent != nil {
-		return s.finishReviewRetirement(ctx, *intent, err, s.store.(reviewRetirementStore))
+		return s.finishReviewRetirement(ctx, *intent, err, retirementJournal)
 	}
 	return err == nil, err
 }
