@@ -72,6 +72,14 @@ function DefaultsForm({initial,hostId,projectId,save,onSaveState}: {
  const [error,setError]=useState("");
  const form=useRef<HTMLFormElement>(null);
  const dirty=JSON.stringify(draft)!==saved;
+ // A cached snapshot can mount before the daemon refetch finishes. Adopt fresh
+ // defaults only while clean; background refreshes must preserve unsaved edits.
+ useEffect(()=>{
+  if(dirty||saving)return;
+  const next=JSON.stringify(initial);
+  if(next===saved)return;
+  setDraft(structuredClone(initial));setSaved(next);
+ },[initial,dirty,saving,saved]);
  useEffect(()=>onSaveState({phase:saving?"saving":error?"failed":dirty?"pending":"saved",dirty,requestPending:saving,unsaveable:!valid,error,retry:()=>form.current?.requestSubmit()}),[dirty,saving,error,valid,onSaveState]);
  return <form ref={form} id="project-settings-form" className="space-y-5" onSubmit={async event=>{
   event.preventDefault();if(saving||!valid)return;

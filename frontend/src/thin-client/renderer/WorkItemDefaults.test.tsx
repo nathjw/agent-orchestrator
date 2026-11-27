@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -14,7 +14,7 @@ vi.mock("../../renderer/hooks/useAgentReadinessQuery",()=>({loadProjectAgentDefa
 vi.mock("../../renderer/lib/host-clients",()=>({clientForHost:(host:string)=>{mocks.host(host);return {GET:mocks.get,PUT:mocks.put};}}));
 vi.mock("./WorkItemSettingsFields",()=>({WorkItemSettingsFields:({settings,setSettings,onValidityChange}:{settings:WorkItemSettings;setSettings:(update:(current:WorkItemSettings)=>WorkItemSettings)=>void;onValidityChange:(valid:boolean)=>void})=>{
  useEffect(()=>onValidityChange(true),[onValidityChange]);
- return <><label><input type="checkbox" checked={settings.autoReview} onChange={event=>{const autoReview=event.target.checked;setSettings(current=>({...current,autoReview}));}}/>Automatic review</label><label><input type="checkbox" checked={Boolean(settings.autoMerge)} onChange={event=>{const autoMerge=event.target.checked;setSettings(current=>({...current,autoMerge}));}}/>Auto merge</label></>;
+ return <><select aria-label="Lead interface" value={settings.mode} onChange={event=>{const mode=event.target.value as WorkItemSettings["mode"];setSettings(current=>({...current,mode}));}}><option value="chat">Chat UI</option><option value="tui">Terminal UI</option></select><label><input type="checkbox" checked={settings.autoReview} onChange={event=>{const autoReview=event.target.checked;setSettings(current=>({...current,autoReview}));}}/>Automatic review</label><label><input type="checkbox" checked={Boolean(settings.autoMerge)} onChange={event=>{const autoMerge=event.target.checked;setSettings(current=>({...current,autoMerge}));}}/>Auto merge</label></>;
 }}));
 const defaults:WorkItemSettings={lead:{agent:"codex",agentConfig:{model:"model",effort:"high",permissions:"auto"}},reviewer:{harness:"codex",agentConfig:{model:"review"}},taskAgents:[{name:"Cross check",harness:"codex",agentConfig:{model:"model",permissions:"auto"}}],autoReview:true,autoMerge:true,mode:"tui"};
 beforeEach(()=>{vi.clearAllMocks();localStorage.clear();mocks.connected=true;mocks.supported=true;mocks.get.mockImplementation(async(path:string)=>({data:path==="/api/v1/settings"?{workQueueDefaultsSupported:true}:path.includes("work-queue")?{defaults}: {project:{config:{defaultBranch:"develop",autoReview:false}}}}));mocks.put.mockResolvedValue({data:{}});});
@@ -51,4 +51,41 @@ it.each([undefined,"project"])("reopens the saved defaults immediately for %s wi
  view();await screen.findByRole("checkbox",{name:"Auto merge"});const user=userEvent.setup();await user.click(screen.getByRole("checkbox",{name:"Auto merge"}));await user.click(screen.getByRole("button",{name:"Save defaults"}));
  await waitFor(()=>expect(screen.getByRole("button",{name:"Save defaults"})).toBeDisabled());cleanup();view();
  expect(await screen.findByRole("checkbox",{name:"Auto merge"})).not.toBeChecked();
+});
+
+it("refreshes a clean cached form from the daemon before saving another setting",async()=>{
+ const client=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:0}}});
+ client.setQueryData(["thin-work-item-defaults","a","project"],defaults);
+ const fresh:WorkItemSettings={...defaults,lead:{agent:"codex",agentConfig:{model:"new-model",permissions:"auto"}},taskAgents:[],autoReview:false,autoMerge:false,mode:"chat"};
+ let finish!:(value:unknown)=>void;
+ mocks.get.mockImplementation(path=>path.includes("work-queue")?new Promise(resolve=>{finish=resolve;}):Promise.resolve({data:path==="/api/v1/settings"?{workQueueDefaultsSupported:true}:{project:{config:{defaultBranch:"develop"}}}}));
+ render(<QueryClientProvider client={client}><WorkItemDefaults hostId="a" projectId="project" onSaveState={mocks.state}/></QueryClientProvider>);
+ expect(screen.getByRole("checkbox",{name:"Auto merge"})).toBeChecked();
+ await waitFor(()=>expect(finish).toBeDefined());
+ await act(async()=>finish({data:{defaults:fresh}}));
+ await waitFor(()=>expect(screen.getByRole("checkbox",{name:"Auto merge"})).not.toBeChecked());
+ expect(screen.getByRole("checkbox",{name:"Automatic review"})).not.toBeChecked();
+ expect(screen.getByRole("combobox",{name:"Lead interface"})).toHaveValue("chat");
+ expect(screen.getByRole("status")).toHaveTextContent("Saved");
+ expect(screen.getByRole("button",{name:"Save defaults"})).toBeDisabled();
+ const user=userEvent.setup();await user.selectOptions(screen.getByRole("combobox",{name:"Lead interface"}),"tui");
+ await user.click(screen.getByRole("button",{name:"Save defaults"}));
+ await waitFor(()=>expect(mocks.put).toHaveBeenCalledWith("/api/v1/projects/{id}/config",expect.objectContaining({body:{config:{defaultBranch:"develop",workQueueDefaults:{...fresh,mode:"tui"}}}})));
+});
+
+it("preserves dirty edits when cached defaults refetch in the background",async()=>{
+ const client=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:0}}});
+ client.setQueryData(["thin-work-item-defaults","a","project"],defaults);
+ let finish!:(value:unknown)=>void;
+ mocks.get.mockImplementation(()=>new Promise(resolve=>{finish=resolve;}));
+ render(<QueryClientProvider client={client}><WorkItemDefaults hostId="a" projectId="project" onSaveState={mocks.state}/></QueryClientProvider>);
+ const user=userEvent.setup();await user.click(screen.getByRole("checkbox",{name:"Automatic review"}));
+ await waitFor(()=>expect(finish).toBeDefined());
+ await act(async()=>finish({data:{defaults:{...defaults,autoMerge:false,mode:"chat"}}}));
+ await waitFor(()=>expect(client.isFetching()).toBe(0));
+ expect(screen.getByRole("checkbox",{name:"Automatic review"})).not.toBeChecked();
+ expect(screen.getByRole("checkbox",{name:"Auto merge"})).toBeChecked();
+ expect(screen.getByRole("combobox",{name:"Lead interface"})).toHaveValue("tui");
+ expect(screen.getByRole("button",{name:"Save defaults"})).toBeEnabled();
+ expect(screen.queryByRole("status")).not.toBeInTheDocument();
 });
