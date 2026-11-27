@@ -151,6 +151,7 @@ function WorkQueueEditor({draft,onDraftChange,initial,laneId:initialLane,lanes,d
  const files=useFileAttachments({initialKey:attachmentKey(hostId,projectId,requestId),initialAttachments:(initial?itemDraft:draft)?.attachments,onAttachmentsChange});
  const close=()=>{purgeFileAttachments(attachmentKey(hostId,projectId,requestId));onClose();};
  const attachmentDisabled=readOnly||busy||!attachmentsSupported;
+ const unsupportedAttachments=!attachmentsSupported&&(files.attachments.length>0||Boolean(initial?.attachments?.length));
  const uploadFiles=(selected:Iterable<File>)=>{if(!attachmentDisabled)void files.addFiles(selected);};
  const save=()=>onSave(title.trim(),prompt,laneId,settings,requestId,isDraft,attachmentsSupported?files.attachments.map(file=>file.stagedPath?{path:file.stagedPath}:{name:file.name,mimeType:file.mimeType,data:file.data}):undefined);
  return <div role="dialog" aria-modal="true" aria-label={initial?"Work item":"New work item"} onKeyDown={event=>{if(event.key==="Escape"&&!busy)close();}} className="absolute inset-0 z-20 flex flex-col bg-background">
@@ -164,7 +165,7 @@ function WorkQueueEditor({draft,onDraftChange,initial,laneId:initialLane,lanes,d
     {files.attachments.map(file=><div key={file.id} className="flex max-w-full items-center gap-2 rounded-md border border-border px-2 py-1.5 text-xs">
      {file.dataUrl&&<AttachmentThumbnail src={file.dataUrl} name={file.name}/>}
      <AttachmentFileText name={file.name} bytes={file.bytes}/>
-     {!readOnly&&<Button type="button" variant="quiet" size="icon-sm" aria-label={`Remove ${file.name}`} disabled={busy||!attachmentsSupported} onClick={()=>files.remove(file.id)}><X/></Button>}
+     {!readOnly&&<Button type="button" variant="quiet" size="icon-sm" aria-label={`Remove ${file.name}`} disabled={busy} onClick={()=>files.remove(file.id)}><X/></Button>}
     </div>)}
     {files.pendingAttachments.map(file=><div key={file.id} className="flex items-center gap-2 text-xs text-muted-foreground"><LoaderCircle className="size-3 animate-spin"/>{file.name}<Button variant="quiet" size="icon-sm" aria-label={`Cancel ${file.name}`} onClick={()=>files.cancelPending(file.id)}><X/></Button></div>)}
    </div>
@@ -177,7 +178,7 @@ function WorkQueueEditor({draft,onDraftChange,initial,laneId:initialLane,lanes,d
     <WorkItemSettingsFields settings={settings} setSettings={setSettings} hostId={hostId} projectId={projectId} autoMergeSupported={autoMergeSupported} onValidityChange={setSettingsValid}/>
    </fieldset>
    {error&&<p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
-   <div className="flex items-center justify-between gap-4"><p className="text-xs text-muted-foreground">{readOnly?"These launch settings are retained with the work item.":"Settings are saved with this item. Later project changes won’t alter it."}</p><div className="flex shrink-0 gap-2"><Button variant="quiet" disabled={busy} onClick={close}>{readOnly?"Close":"Cancel"}</Button>{!readOnly&&<Button disabled={busy||files.preparing||(isDraft&&!draftSupported)||!prompt.trim()||!settingsValid} onClick={save}>{busy?<LoaderCircle className="animate-spin"/>:<Plus/>}{initial?"Save changes":isDraft?"Save draft":"Add to queue"}</Button>}</div></div>
+   <div className="flex items-center justify-between gap-4"><p className="text-xs text-muted-foreground">{readOnly?"These launch settings are retained with the work item.":"Settings are saved with this item. Later project changes won’t alter it."}</p><div className="flex shrink-0 gap-2"><Button variant="quiet" disabled={busy} onClick={close}>{readOnly?"Close":"Cancel"}</Button>{!readOnly&&<Button disabled={busy||files.preparing||unsupportedAttachments||(isDraft&&!draftSupported)||!prompt.trim()||!settingsValid} onClick={save}>{busy?<LoaderCircle className="animate-spin"/>:<Plus/>}{initial?"Save changes":isDraft?"Save draft":"Add to queue"}</Button>}</div></div>
   </div></div>
  </div>;
 }

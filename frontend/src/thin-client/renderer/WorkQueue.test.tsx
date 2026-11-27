@@ -344,3 +344,12 @@ it("disables attachments on older hosts and blocks unsupported SVG files",async(
  await user.upload(screen.getByLabelText("Work item attachments"),new File(["<svg/>"],"unsafe.svg",{type:"image/svg+xml"}));
  expect(await screen.findByRole("alert")).toHaveTextContent("SVG files are not supported");expect(screen.queryByRole("button",{name:"Remove unsafe.svg"})).not.toBeInTheDocument();
 });
+
+it("does not silently drop files when an older host is opened with an unsent attachment draft",async()=>{
+ data.attachmentsSupported=false;
+ useWorkQueueDraftStore.getState().setDraft(JSON.stringify(["host","p"]),{requestId:"capability-draft",prompt:"Keep the attached context",laneId:"a",settings,attachments:[{id:"file",name:"spec.txt",mimeType:"text/plain",bytes:4,data:"c3BlYw=="}]});
+ const user=await setup();
+ const save=screen.getByRole("button",{name:"Add to queue"});expect(save).toBeDisabled();expect(mocks.post).not.toHaveBeenCalled();
+ await user.click(screen.getByRole("button",{name:"Remove spec.txt"}));expect(save).toBeEnabled();
+ await user.click(save);expect(mocks.post.mock.calls[0][1].body.attachments).toBeUndefined();
+});

@@ -1252,6 +1252,21 @@ try {
    await editor.getByRole("button",{name:"Remove specification.txt",exact:true}).click();
    await editor.getByRole("button",{name:"Save changes",exact:true}).click();await expect(editor).toHaveCount(0);
    assert.equal(queueBriefs.values().next().value.attachments.length,0);
+   await page.getByRole("button",{name:"Work item",exact:true}).click();
+   editor=page.getByRole("dialog",{name:"New work item",exact:true});
+   await editor.getByRole("textbox",{name:"Work item prompt"}).fill("Keep this attachment when the host changes.");
+   await editor.getByLabel("Work item attachments").setInputFiles({name:"retained-draft.txt",mimeType:"text/plain",buffer:Buffer.from("keep me")});
+   await expect(editor.getByRole("button",{name:"Remove retained-draft.txt",exact:true})).toBeVisible();
+   queueFixture.attachmentsSupported=false;
+   await page.getByRole("button",{name:"Board in Smoke project on ASB smoke",exact:true}).click();
+   await page.getByRole("button",{name:"Work queue in Smoke project on ASB smoke",exact:true}).click();
+   await expect(editor.getByRole("button",{name:"Attach files",exact:true})).toBeDisabled();
+   await expect(editor.getByRole("button",{name:"Add to queue",exact:true})).toBeDisabled();
+   await page.screenshot({path:join(evidence,"queue-attachments-older-host.png")});
+   await editor.getByRole("button",{name:"Remove retained-draft.txt",exact:true}).click();
+   await expect(editor.getByRole("button",{name:"Add to queue",exact:true})).toBeEnabled();
+   await editor.getByRole("button",{name:"Cancel",exact:true}).click();
+   queueFixture.attachmentsSupported=true;
   }
   assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"queue attachments",baseline,ok:true,osSandbox:sandbox.enabled,noAgentStarted:true,evidence,errors}));return;
  }
