@@ -329,10 +329,14 @@ describe("uploadShare", () => {
 		// failed response arrives, depending on filesystem scheduling.
 		const answer = failing.api.fetch;
 		let secondStarted!: () => void;
-		const secondInFlight = new Promise<void>((resolve) => { secondStarted = resolve; });
+		const secondInFlight = new Promise<void>((resolve) => {
+			secondStarted = resolve;
+		});
 		const partSignals: AbortSignal[] = [];
 		let secondStopped = false;
+		let stoppedBeforeCleanup: boolean | undefined;
 		failing.api.fetch = vi.fn(async (url: string, init: RequestInit) => {
+			if (url.endsWith("/uploads/abort")) stoppedBeforeCleanup = secondStopped;
 			const part = Number(new URL(url).pathname.match(/^\/part\/(\d+)$/)?.[1]);
 			if (part === 1 || part === 2) partSignals.push(init.signal!);
 			if (part === 1) await secondInFlight;
@@ -351,6 +355,7 @@ describe("uploadShare", () => {
 		});
 		await expect(uploadShare(failing.api, { baseUrl: "https://cp.test", snapshot, name: "upload.txt", project: "p", feature: "f" }, () => undefined)).rejects.toThrow("part 1");
 		expect(secondStopped).toBe(true);
+		expect(stoppedBeforeCleanup).toBe(true);
 		expect(partSignals).toHaveLength(2);
 		expect(partSignals.every((signal) => signal.aborted)).toBe(true);
 		const abort = failing.calls.findIndex((call) => call.url.endsWith("/uploads/abort"));

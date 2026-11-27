@@ -3305,3 +3305,8 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   and important chat notices alongside the stability/cold-import repairs. The
   existing lead's active backend source tree remains pinned during this merge;
   exact separate head/tree coverage is recorded in the validation report.
+
+- Multipart failure coverage now holds a second upload part in flight before
+  delivering the first failure, then checks that its abort settles before server
+  cleanup. A controlled late failure reproduces the former scheduling assumption;
+  the strict fewer-than-all-parts assertion remains, with no product upload change.
