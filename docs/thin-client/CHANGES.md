@@ -159,6 +159,11 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   reproduces the old hold leak and preserves explicit Resume follow-ups, history,
   native identity and the existing generation/account-admission guards. The
   HTTP route and response shapes are unchanged.
+- `3768e40e75` integrates actual main `7e634a84df` (queued-message steering and
+  removal clarity) without conflicts. Its queue/store/controller/frontend changes
+  and both ledger histories are retained. Combined validation reruns the affected
+  Chat/store and reviewer lifecycle boundaries; main's frontend work is preserved
+  without an additional broad frontend sweep.
 - Private `ao_local` hosts enable the existing ten-minute idle hibernation policy
   at every boot; upstream remains opt-in. Orchestrators, viewed sessions and
   background work retain their existing guards and native resume behavior.
