@@ -21,7 +21,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Test build and packaging boundaries
-        run: python3 -m unittest discover -s scripts -p test_asb_daemon.py
+        run: python3 -m unittest discover -s scripts -p 'test_*daemon.py'
       - name: Build complete Docker bundle
         id: build
         run: |
