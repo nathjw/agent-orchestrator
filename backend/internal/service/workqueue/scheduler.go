@@ -288,11 +288,16 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 	}
 	if !q.Running || i.CancelRequested || i.Phase == "stopping" {
 		if s.d.Runtime.Starting(i.ID) {
-			i.Phase = "stopping"
-			if i.Error == "Waiting for task startup to settle" {
+			// Startup is still allowed to settle, so retain the lane without
+			// treating this expected wait as a failure or churning CDC updates.
+			legacyWait := i.Error == "Waiting for task startup to settle"
+			if i.Phase == "stopping" && !legacyWait {
 				return false, nil
 			}
-			i.Error = "Waiting for task startup to settle"
+			i.Phase = "stopping"
+			if legacyWait {
+				i.Error = ""
+			}
 			return s.save(ctx, i)
 		}
 		if i.Phase == "paused" && !i.CancelRequested {

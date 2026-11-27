@@ -110,6 +110,7 @@ func (m *testMessenger) Steer(ctx context.Context, target domain.SessionID, text
 }
 
 type testSpawner struct {
+	onSpawn      func()
 	st           *testTurns
 	calls        int
 	cfg          ports.SpawnConfig
@@ -120,6 +121,9 @@ type testSpawner struct {
 }
 
 func (p *testSpawner) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
+	if p.onSpawn != nil {
+		p.onSpawn()
+	}
 	p.calls++
 	p.cfg = cfg
 	if cfg.Prompt != "" {
@@ -158,6 +162,75 @@ func (p *testSpawner) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.
 		Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now()},
 		Metadata: domain.SessionMetadata{WorkspacePath: "/fixture/child"}, CreatedAt: time.Now(), UpdatedAt: time.Now()})
 	return domain.Session{SessionRecord: rec}, 0, 1, err
+}
+
+func TestQueueStartupLeaseExcludesReceiptProcessing(t *testing.T) {
+	svc, _, _, caller, _ := coordinationFixture(t)
+	const id = "queue-startup-lease"
+	svc.d.HoldWork = func(_ context.Context, w domain.CoordinationWork) (bool, error) {
+		if w.Phase == "running" && svc.QueueRequestInFlight(w.ID) {
+			t.Error("receipt observation reported as an in-flight startup")
+		}
+		return false, nil
+	}
+	svc.d.Spawner.(*testSpawner).onSpawn = func() {
+		if !svc.QueueRequestInFlight(id) {
+			t.Error("seedless spawn did not reserve its startup lease")
+		}
+	}
+	w, err := svc.Submit(t.Context(), Input{RequestID: id, CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Harness: domain.HarnessFake, Mode: domain.SessionModeChat, Prompt: "work"}})
+	if err != nil || w.Phase != "running" {
+		t.Fatalf("launch: %+v %v", w, err)
+	}
+	if svc.QueueRequestInFlight(id) {
+		t.Fatal("startup lease survived the spawn")
+	}
+	if err := svc.Process(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestQueueStopBeforeSpawnPreventsControllerCreation(t *testing.T) {
+	svc, _, _, caller, _ := coordinationFixture(t)
+	checks := 0
+	svc.d.HoldWork = func(context.Context, domain.CoordinationWork) (bool, error) {
+		checks++
+		return checks > 1, nil
+	}
+	_, err := svc.Submit(t.Context(), Input{RequestID: "queue-stop-before-spawn", CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Harness: domain.HarnessFake, Mode: domain.SessionModeChat, Prompt: "work"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if svc.d.Spawner.(*testSpawner).calls != 0 {
+		t.Fatal("spawn bypassed Stop before acquiring its startup lease")
+	}
+}
+
+func TestQueueStopDuringSpawnKeepsLeadWithoutSendingItsPrompt(t *testing.T) {
+	svc, _, messenger, caller, _ := coordinationFixture(t)
+	const id = "queue-stop-during-spawn"
+	held := false
+	svc.d.HoldWork = func(context.Context, domain.CoordinationWork) (bool, error) { return held, nil }
+	svc.d.Spawner.(*testSpawner).onSpawn = func() {
+		held = true
+		if !svc.QueueRequestInFlight(id) {
+			t.Error("Stop could not see the in-flight spawn")
+		}
+	}
+	w, err := svc.Submit(t.Context(), Input{RequestID: id, CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Harness: domain.HarnessFake, Mode: domain.SessionModeChat, Prompt: "work"}})
+	if err != nil || w.Phase != "pending" || w.TargetSessionID == "" {
+		t.Fatalf("retained startup: %+v %v", w, err)
+	}
+	if len(messenger.deliveries) != 0 || svc.QueueRequestInFlight(id) {
+		t.Fatal("paused spawn sent work or retained its startup lease")
+	}
+	held = false
+	if err := svc.Process(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if svc.d.Spawner.(*testSpawner).calls != 1 || len(messenger.deliveries) != 1 || messenger.deliveries[0].target != w.TargetSessionID {
+		t.Fatal("resume did not use the same retained lead exactly once")
+	}
 }
 
 func TestCoordinationNativeLaunchCanFinishBeforeSpawnReturnsWithoutSecondPrompt(t *testing.T) {

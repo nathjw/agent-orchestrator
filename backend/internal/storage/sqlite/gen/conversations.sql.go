@@ -690,16 +690,18 @@ func (q *Queries) DetachSessionConversation(ctx context.Context, arg DetachSessi
 
 const failOrphanedConversationActivities = `-- name: FailOrphanedConversationActivities :exec
 UPDATE conversation_activities
-SET status = 'failed', revision = revision + 1, updated_at = ?1
+SET status = CASE WHEN CAST(?1 AS BOOLEAN) THEN 'cancelled' ELSE 'failed' END,
+    revision = revision + 1, updated_at = ?2
 WHERE status = 'running'
   AND turn_id IN (
       SELECT id FROM conversation_turns
-      WHERE handled_by_session_id = ?2
+      WHERE handled_by_session_id = ?3
         AND state IN ('queued', 'running')
   )
 `
 
 type FailOrphanedConversationActivitiesParams struct {
+	Interrupted        bool
 	UpdatedAt          time.Time
 	HandledBySessionID domain.SessionID
 }
@@ -708,33 +710,38 @@ type FailOrphanedConversationActivitiesParams struct {
 // controller. This runs before SettleOrphanedConversationTurns while their turn
 // states still identify the affected rows.
 func (q *Queries) FailOrphanedConversationActivities(ctx context.Context, arg FailOrphanedConversationActivitiesParams) error {
-	_, err := q.db.ExecContext(ctx, failOrphanedConversationActivities, arg.UpdatedAt, arg.HandledBySessionID)
+	_, err := q.db.ExecContext(ctx, failOrphanedConversationActivities, arg.Interrupted, arg.UpdatedAt, arg.HandledBySessionID)
 	return err
 }
 
 const failOrphanedReviewActivities = `-- name: FailOrphanedReviewActivities :exec
 UPDATE conversation_activities
-SET status = 'failed', revision = revision + 1, updated_at = ?1
-WHERE conversation_activities.conversation_id = ?2
+SET status = CASE WHEN CAST(?1 AS BOOLEAN) THEN 'cancelled' ELSE 'failed' END,
+    revision = revision + 1, updated_at = ?2
+WHERE conversation_activities.conversation_id = ?3
   AND status = 'running'
   AND conversation_activities.turn_id IN (
       SELECT conversation_turns.id FROM conversation_turns
-      WHERE conversation_turns.conversation_id = ?2
-        AND conversation_turns.handled_by_review_id = ?3
+      WHERE conversation_turns.conversation_id = ?3
+        AND conversation_turns.handled_by_review_id = ?4
         AND conversation_turns.state IN ('queued', 'running')
   )
 `
 
 type FailOrphanedReviewActivitiesParams struct {
+	Interrupted    bool
 	UpdatedAt      time.Time
 	ConversationID string
 	ReviewID       sql.NullString
 }
 
-// Reviewer Chat has its own controller generation on review, separate from
-// the worker session. Settle only turns owned by that review conversation.
 func (q *Queries) FailOrphanedReviewActivities(ctx context.Context, arg FailOrphanedReviewActivitiesParams) error {
-	_, err := q.db.ExecContext(ctx, failOrphanedReviewActivities, arg.UpdatedAt, arg.ConversationID, arg.ReviewID)
+	_, err := q.db.ExecContext(ctx, failOrphanedReviewActivities,
+		arg.Interrupted,
+		arg.UpdatedAt,
+		arg.ConversationID,
+		arg.ReviewID,
+	)
 	return err
 }
 
@@ -5397,46 +5404,102 @@ func (q *Queries) SettleConversationTurn(ctx context.Context, arg SettleConversa
 	return err
 }
 
+const settleOrphanedConversationMessages = `-- name: SettleOrphanedConversationMessages :exec
+UPDATE conversation_messages
+SET streaming = 0, revision = revision + 1, updated_at = ?1
+WHERE streaming = 1
+  AND turn_id IN (
+      SELECT id FROM conversation_turns
+      WHERE handled_by_session_id = ?2
+        AND state IN ('queued', 'running')
+  )
+`
+
+type SettleOrphanedConversationMessagesParams struct {
+	UpdatedAt          time.Time
+	HandledBySessionID domain.SessionID
+}
+
+// Retain partial output but stop streaming when its controller ends. Scope by
+// turn ownership because a conversation may already be rebound to another lead.
+func (q *Queries) SettleOrphanedConversationMessages(ctx context.Context, arg SettleOrphanedConversationMessagesParams) error {
+	_, err := q.db.ExecContext(ctx, settleOrphanedConversationMessages, arg.UpdatedAt, arg.HandledBySessionID)
+	return err
+}
+
 const settleOrphanedConversationTurns = `-- name: SettleOrphanedConversationTurns :exec
 UPDATE conversation_turns
-SET state = 'failed',
-    error_message = 'controller ended before the turn completed',
-    completed_at = ?
-WHERE handled_by_session_id = ? AND state IN ('queued', 'running')
+SET state = CASE WHEN CAST(?1 AS BOOLEAN) THEN 'interrupted' ELSE 'failed' END,
+    error_message = CASE WHEN CAST(?1 AS BOOLEAN) THEN '' ELSE 'controller ended before the turn completed' END,
+    completed_at = ?2
+WHERE handled_by_session_id = ?3 AND state IN ('queued', 'running')
 `
 
 type SettleOrphanedConversationTurnsParams struct {
+	Interrupted        bool
 	CompletedAt        sql.NullTime
 	HandledBySessionID domain.SessionID
 }
 
 // Restart reconciliation: a turn left running by a dead controller is not
 // evidence the work finished, so it is settled honestly rather than silently
-// completed.
+// completed. Explicit termination interrupts instead of reporting a crash.
 func (q *Queries) SettleOrphanedConversationTurns(ctx context.Context, arg SettleOrphanedConversationTurnsParams) error {
-	_, err := q.db.ExecContext(ctx, settleOrphanedConversationTurns, arg.CompletedAt, arg.HandledBySessionID)
+	_, err := q.db.ExecContext(ctx, settleOrphanedConversationTurns, arg.Interrupted, arg.CompletedAt, arg.HandledBySessionID)
+	return err
+}
+
+const settleOrphanedReviewMessages = `-- name: SettleOrphanedReviewMessages :exec
+UPDATE conversation_messages
+SET streaming = 0, revision = revision + 1, updated_at = ?1
+WHERE conversation_messages.conversation_id = ?2
+  AND streaming = 1
+  AND turn_id IN (
+      SELECT id FROM conversation_turns
+      WHERE conversation_turns.conversation_id = ?2
+        AND handled_by_review_id = ?3
+        AND state IN ('queued', 'running')
+  )
+`
+
+type SettleOrphanedReviewMessagesParams struct {
+	UpdatedAt      time.Time
+	ConversationID string
+	ReviewID       sql.NullString
+}
+
+// Reviewer Chat has its own controller generation on review, separate from
+// the worker session. Settle only turns owned by that review conversation.
+func (q *Queries) SettleOrphanedReviewMessages(ctx context.Context, arg SettleOrphanedReviewMessagesParams) error {
+	_, err := q.db.ExecContext(ctx, settleOrphanedReviewMessages, arg.UpdatedAt, arg.ConversationID, arg.ReviewID)
 	return err
 }
 
 const settleOrphanedReviewTurns = `-- name: SettleOrphanedReviewTurns :many
 UPDATE conversation_turns
-SET state = 'failed',
-    error_message = 'controller ended before the turn completed',
-    completed_at = ?1
-WHERE conversation_turns.conversation_id = ?2
-  AND conversation_turns.handled_by_review_id = ?3
+SET state = CASE WHEN CAST(?1 AS BOOLEAN) THEN 'interrupted' ELSE 'failed' END,
+    error_message = CASE WHEN CAST(?1 AS BOOLEAN) THEN '' ELSE 'controller ended before the turn completed' END,
+    completed_at = ?2
+WHERE conversation_turns.conversation_id = ?3
+  AND conversation_turns.handled_by_review_id = ?4
   AND conversation_turns.state IN ('queued', 'running')
 RETURNING id
 `
 
 type SettleOrphanedReviewTurnsParams struct {
+	Interrupted    bool
 	CompletedAt    sql.NullTime
 	ConversationID string
 	ReviewID       sql.NullString
 }
 
 func (q *Queries) SettleOrphanedReviewTurns(ctx context.Context, arg SettleOrphanedReviewTurnsParams) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, settleOrphanedReviewTurns, arg.CompletedAt, arg.ConversationID, arg.ReviewID)
+	rows, err := q.db.QueryContext(ctx, settleOrphanedReviewTurns,
+		arg.Interrupted,
+		arg.CompletedAt,
+		arg.ConversationID,
+		arg.ReviewID,
+	)
 	if err != nil {
 		return nil, err
 	}

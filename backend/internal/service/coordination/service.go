@@ -149,6 +149,7 @@ type Deps struct {
 type Service struct {
 	d            Deps
 	inFlight     sync.Map
+	spawnFlight  sync.Map
 	targetFlight sync.Map
 	wake         chan struct{}
 }
@@ -486,6 +487,16 @@ func (s *Service) Process(ctx context.Context, id string) error {
 			return s.finish(ctx, w, "failed", "", "Missing spawn request")
 		}
 		cfg := input.Spawn.config(w.CallerSessionID, w.ID, w.RequestHash)
+		// Publish startup ownership before the final Stop/cancel check. Ordinary
+		// receipt observation holds inFlight too, but cannot create a controller.
+		s.spawnFlight.Store(id, struct{}{})
+		defer s.spawnFlight.Delete(id)
+		if s.d.HoldWork != nil {
+			held, err := s.d.HoldWork(ctx, w)
+			if err != nil || held {
+				return err
+			}
+		}
 		child, _, _, err := s.d.Spawner.Spawn(ctx, cfg)
 		if err != nil {
 			if ctx.Err() != nil {

@@ -73,4 +73,7 @@ func (s *Service) ContinueQueueWork(ctx context.Context, item string, generation
 
 // QueueRequestInFlight reports a process-local spawn lease, not provider liveness.
 // Paused queue intent prevents a new lease from passing admission after this check.
-func (s *Service) QueueRequestInFlight(id string) bool { _, busy := s.inFlight.Load(id); return busy }
+func (s *Service) QueueRequestInFlight(id string) bool {
+	_, busy := s.spawnFlight.Load(id)
+	return busy
+}
