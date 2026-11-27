@@ -201,6 +201,14 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   bindings retain both counters and every migration. No completed-item Retry
   workflow, model diagnostic work, permissions or approval settings are added.
 
+- `bad9b69d53` exposes Cancel follow-up on eligible completed queue cards,
+  including retrying failed shutdown after explicit human confirmation. The daemon
+  derives the optional `canCancelFollowup` read capability from current ownership;
+  confirmed cancellation removes the action without clearing the earlier manual
+  reason or successful outcome. Existing revision-guarded cancellation is reused;
+  no completed Retry workflow or local desktop execution is added. Preserve both
+  generated API outputs and the mounted/public HTTP recovery regressions.
+
 ## Visible compaction and consequential chat outcomes (2026-11-28)
 
 - `379aa85077` keeps compaction markers and available token savings outside

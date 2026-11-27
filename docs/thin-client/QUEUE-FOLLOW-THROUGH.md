@@ -237,3 +237,14 @@ workflow. A manual reason blocks automatic restoration, queued agent callbacks
 and PR re-admission. Explicit cancellation can retry cleanup while preserving
 the original completed outcome, uncertain receipts and earlier manual reason.
 Only successful admission of a genuinely new PR cycle resets that cycle's budget.
+
+
+Completed cards with current follow-up ownership expose **Cancel follow-up**.
+The confirmation explains that the previous successful outcome and history stay
+intact. The same action retries failed stopping after a new human confirmation;
+it never adds Retry for completed items. The daemon derives the optional
+`canCancelFollowup` list capability from current ownership and project availability,
+so confirmed cancellation removes the action even when historical checkpoints and
+manual diagnostics remain. Older hosts omit the capability and retain their
+existing controls. Lifecycle diagnostics name Work queue → Completed → Cancel
+follow-up. Cancellation still uses the existing revision-guarded API.
