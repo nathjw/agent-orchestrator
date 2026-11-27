@@ -54,6 +54,10 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   ownership, stale-generation cleanup, shutdown failure and retained history.
   The subsequent main `8d833533ac` integration preserves reviewer context and
   timeline inspection; its ledger merged without conflicts.
+- `56d61934c8` makes the retirement regressions wait for controller quiescence
+  after durable turn completion; running/queued-work assertions remain immediate.
+  Eleven private installer tests expect excluded cloudflared/Cua capabilities;
+  they reproduce on the reviewed head, while the supported installer cases pass.
 - Private `ao_local` hosts enable the existing ten-minute idle hibernation policy
   at every boot; upstream remains opt-in. Orchestrators, viewed sessions and
   background work retain their existing guards and native resume behavior.
