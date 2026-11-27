@@ -196,6 +196,7 @@ import { ChatLinkProvider, ChatOpeningRef } from "./ChatMarkdown";
 import { admitArrivals, ChatEntrance, createChatEntranceGate } from "./chat-entrance";
 import { pageHidden } from "../../lib/page-hidden";
 import { ChatImageSourceProvider } from "./chat-image-source";
+import { ChatImageViewerScope } from "./ChatImage";
 import type { AgentSwitchProps } from "./AgentSwitchPicker";
 import type { ComposerPromptSuggestion } from "./ComposerEditor";
 import { ChatTokenSkills } from "./sentComposerTokens";
@@ -5592,6 +5593,7 @@ export function Timeline({
 			</RevealedChatActivity.Provider>,
 			subagentPanel.container,
 		) : null}
+		<ChatImageViewerScope key={`${apiBaseUrl}:${snapshot.conversationId}`}>
 		<ChatEntrance.Provider value={entranceGate}>
 		<RevealedChatActivity.Provider value={revealedActivity}>
 		<LiveStepChoices.Provider value={liveStepChoices}>
@@ -5924,6 +5926,7 @@ export function Timeline({
 		</LiveStepChoices.Provider>
 		</RevealedChatActivity.Provider>
 		</ChatEntrance.Provider>
+		</ChatImageViewerScope>
 		</OpenSubagentContext.Provider>
 		</ChatOpeningRef.Provider>
 	);

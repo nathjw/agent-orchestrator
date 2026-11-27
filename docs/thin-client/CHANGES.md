@@ -2731,3 +2731,30 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   and shared preview width/image improvements. The sole ledger conflict keeps
   both histories. SQL/API regeneration has no drift, and the attachment editor,
   runtime, timeout and cleanup code matches the previously approved head.
+
+## Maximised Chat image gallery (2026-11-27)
+
+- Implementation `934ce34de4` adds a thin-only, full-window image dialog with
+  X/Escape close, previous/next buttons, arrow keys, position count and focus
+  restoration. Image fitting preserves the full aspect ratio. The existing
+  compact dialog remains available to the upstream build.
+- Preserve `ChatImageViewerScope` around each `ChatWorkspace.Timeline`, keyed
+  by its proxy base and conversation identity. `ChatImage` registers resolved,
+  mounted thumbnail URLs; opening snapshots their DOM order. Separate chats,
+  drafts, linked images and failed thumbnails stay outside that gallery. New or
+  older history joins when it is rendered and the viewer is reopened. This
+  intentionally preserves the transcript's existing history/windowing limits.
+- Shared seams: `chat/ChatImage.tsx` and the scoped wrapper in
+  `chat/ChatWorkspace.tsx`. No daemon/API, storage, IPC, desktop execution or
+  network grants change; images retain the owning host's resolved proxy URL.
+- Ten new regression tests cover navigation, boundaries, inserted history,
+  scope changes, host URLs, failed images, nested Escape and upstream behavior.
+  All 346 thin tests and both frontend typechecks pass. Linux packaging,
+  capability audit, general native smoke and matched sandboxed before/after
+  image flows pass with zero JavaScript errors. Evidence is registered in the
+  implementation session rather than committed to Git.
+- The affected shared/CI selection exposes existing localization/startup test
+  gaps; its exact results and baseline comparisons are recorded with the PR.
+  The browser-profile file passes all 57 cases after installing its native test
+  dependency. Hosted workflows remain manually disabled; Windows/macOS native
+  execution and real remote-provider turns are not claimed verified.
