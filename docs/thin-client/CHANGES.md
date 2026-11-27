@@ -218,6 +218,21 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   no completed Retry workflow or local desktop execution is added. Preserve both
   generated API outputs and the mounted/public HTTP recovery regressions.
 
+- `3755a8d6b8` persists a failure revision for completed follow-up human notices,
+  retrying inbox delivery after restart without re-alerting acknowledged facts.
+  Cycle/failure identity separates later failures. Terminal callback-free Resume
+  receipts remain discoverable through a shared failed-input view; observation
+  precedes restoration and guarded PR admission. A stale diagnostic CAS keeps
+  its callback held until a current manual fence is saved or verified.
+- `3f9374622a` retains an explicit Cancel cleanup attempt when discovering a
+  failed/uncertain Resume receipt races that intent. Only actual shutdown
+  failure fences cleanup; outcomes, checkpoints and earlier manual reasons stay
+  intact. Real-store controls cover both receipt outcomes and intent orders.
+- `74cfbb747a` integrates merged main `79dd96105a`/PR59 stability changes once
+  before final interaction checks. Both feature migrations and their registry
+  entries remain, with generated bindings regenerated from source. Native Cancel
+  evidence uses disposable authenticated host fixtures and sandboxed Electron.
+
 ## Visible compaction and consequential chat outcomes (2026-11-28)
 
 - `379aa85077` keeps compaction markers and available token savings outside

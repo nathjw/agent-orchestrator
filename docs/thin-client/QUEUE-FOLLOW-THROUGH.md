@@ -100,7 +100,7 @@ Merge seams: the candidate and guarded-update queries in `work_queue.sql`,
 queue reconciliation and completed-item message admission, inspection workflow
 context and the shared lead instructions. The SQL bindings are regenerated;
 the additive `20261127165608289_work_queue_followup_ownership.sql` migration
-adds an internal PR-cycle counter, a view over durable execution ownership and
+adds internal PR-cycle/failure-notice identities, views over durable ownership and
 pause-snapshot change triggers. Later cycles retain the original failed or
 interrupted receipt without treating it as a new failure or replaying the opening
 assignment. No public API shape, listener or desktop execution capability changes.
@@ -248,3 +248,19 @@ so confirmed cancellation removes the action even when historical checkpoints an
 manual diagnostics remain. Older hosts omit the capability and retain their
 existing controls. Lifecycle diagnostics name Work queue → Completed → Cancel
 follow-up. Cancellation still uses the existing revision-guarded API.
+
+
+A completed follow-up's manual failure also writes the existing human
+`work_queue_failed` inbox notice. Its persisted failure revision and PR cycle
+identify the same fact across later intent changes, acknowledgements and daemon
+reconstruction, while later failures get a new identity. Notification delivery
+can recover even after confirmed cancellation removes runtime ownership. It
+never creates an agent diagnosis prompt.
+
+Failed or uncertain internal Resume receipts remain discoverable after
+coordination's callback-free work finishes. The shared failed-input view feeds
+completed ownership, active/completed failure observation and guarded admission.
+Observation fences the item before restoration or a new PR cycle; successful,
+interrupted and already-retired history keep their existing handling. If a
+revision race prevents saving the fence, the callback stays held and observable
+until fresh state is fenced. Receipt outcomes are never rewritten as success.
