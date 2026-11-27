@@ -413,3 +413,20 @@ it("retains an unsent category if host support disappears and blocks silent loss
  expect(screen.getByRole("combobox",{name:"Work item category"})).toHaveValue("bug");
  expect(screen.getByRole("button",{name:"Add to queue"})).toBeDisabled();expect(mocks.post).not.toHaveBeenCalled();
 });
+
+it("shows agent provenance and a transcript link on the board and in item details",async()=>{
+ const raisedByAgent={sessionId:"discovery-agent",name:"Discovery agent"};
+ const item={...make("proposal",{draft:true,raisedByAgent}),prompt:"Investigate reconnect",settings};
+ data.draftSupported=true;
+ data.items=[make("proposal",{draft:true,raisedByAgent})];
+ mocks.get.mockImplementation(async(path:string)=>({data:path.includes("/items/")?{item}:data}));
+ const user=await setup();
+ expect(screen.getByText(/Raised by agent/)).toBeVisible();
+ expect(screen.getByRole("link",{name:"Discovery agent"})).toHaveAttribute("href","#task/discovery-agent");
+ await user.click(screen.getByRole("button",{name:"Implement proposal"}));
+ const dialog=within(await screen.findByRole("dialog",{name:"Work item"}));
+ expect(dialog.getByText(/Raised by agent/)).toBeVisible();
+ expect(dialog.getByRole("link",{name:"Discovery agent"})).toHaveAttribute("href","#task/discovery-agent");
+ await user.click(dialog.getByRole("button",{name:"Save changes"}));
+ expect(mocks.put.mock.calls[0][1].body).not.toHaveProperty("raisedByAgent");
+});

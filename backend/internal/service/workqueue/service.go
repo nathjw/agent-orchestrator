@@ -164,7 +164,7 @@ func (s *Service) View(ctx context.Context, id domain.ProjectID) (domain.WorkQue
 }
 func summary(r domain.WorkQueueItem) domain.WorkQueueItemSummary {
 	return domain.WorkQueueItemSummary{
-		ID: r.ID, ProjectID: r.ProjectID, LaneID: r.LaneID, Position: r.Position, Title: r.Title, Category: r.Category, Draft: r.Draft, PromptPreview: domain.BoundCoordinationText(r.Prompt, 512), Lead: r.Settings.Lead,
+		RaisedByAgent: r.RaisedByAgent, ID: r.ID, ProjectID: r.ProjectID, LaneID: r.LaneID, Position: r.Position, Title: r.Title, Category: r.Category, Draft: r.Draft, PromptPreview: domain.BoundCoordinationText(r.Prompt, 512), Lead: r.Settings.Lead,
 		TaskAgentCount: len(r.Settings.TaskAgents), AutoReview: r.Settings.AutoReview, AutoMerge: r.Settings.AutoMerge, Mode: r.Settings.Mode, State: r.State, Phase: r.Phase, Outcome: r.Outcome, Error: r.Error,
 		LeadSessionID: r.LeadSessionID, CancelRequested: r.CancelRequested, Revision: r.Revision, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, StartedAt: r.StartedAt, CompletedAt: r.CompletedAt}
 }
@@ -195,6 +195,10 @@ func (s *Service) lane(ctx context.Context, project domain.ProjectID, id string)
 
 // Create saves one idempotent pending assignment.
 func (s *Service) Create(ctx context.Context, project domain.ProjectID, in ItemInput) (out domain.WorkQueueItem, err error) {
+	return s.create(ctx, project, in, nil)
+}
+
+func (s *Service) create(ctx context.Context, project domain.ProjectID, in ItemInput, raisedBy *domain.WorkQueueAgent) (out domain.WorkQueueItem, err error) {
 	p, err := s.project(ctx, project, true)
 	if err != nil {
 		return out, err
@@ -218,9 +222,10 @@ func (s *Service) Create(ctx context.Context, project domain.ProjectID, in ItemI
 		fingerprintInput.Draft = nil
 	}
 	data, _ := json.Marshal(struct {
-		Project domain.ProjectID
-		Input   ItemInput
-	}{project, fingerprintInput})
+		Project  domain.ProjectID
+		Input    ItemInput
+		RaisedBy domain.SessionID `json:",omitempty"`
+	}{project, fingerprintInput, agentSessionID(raisedBy)})
 	hash := sha256.Sum256(data)
 	fingerprint := hex.EncodeToString(hash[:])
 	id := "wq-" + in.ClientRequestID
@@ -239,6 +244,18 @@ func (s *Service) Create(ctx context.Context, project domain.ProjectID, in ItemI
 	}
 	if err := domain.ValidateWorkQueuePrompt(in.Prompt); err != nil {
 		return out, invalid(err)
+	}
+	// Resolve an omitted proposal lane after the retry lookup, keeping its original
+	// request identity stable if a person later moves the item or removes a lane.
+	if raisedBy != nil && in.LaneID == "" {
+		lanes, err := s.d.Store.ListWorkQueueLanes(ctx, project)
+		if err != nil {
+			return out, err
+		}
+		if len(lanes) == 0 {
+			return out, invalid(fmt.Errorf("choose a lane"))
+		}
+		in.LaneID = lanes[0].ID
 	}
 	if err := s.lane(ctx, project, in.LaneID); err != nil {
 		return out, err
@@ -259,7 +276,7 @@ func (s *Service) Create(ctx context.Context, project domain.ProjectID, in ItemI
 	if err != nil {
 		return out, err
 	}
-	out, err = s.d.Store.CreateWorkQueueItem(ctx, domain.WorkQueueItem{Attachments: attachments, ID: id, ProjectID: project, LaneID: in.LaneID, Title: strings.TrimSpace(in.Title), Category: category, Draft: in.Draft != nil && *in.Draft, Prompt: in.Prompt, Settings: *settings, CreationHash: fingerprint, CreatedAt: s.d.Now().UTC()})
+	out, err = s.d.Store.CreateWorkQueueItem(ctx, domain.WorkQueueItem{RaisedByAgent: raisedBy, Attachments: attachments, ID: id, ProjectID: project, LaneID: in.LaneID, Title: strings.TrimSpace(in.Title), Category: category, Draft: in.Draft != nil && *in.Draft, Prompt: in.Prompt, Settings: *settings, CreationHash: fingerprint, CreatedAt: s.d.Now().UTC()})
 	s.Wake()
 	return out, changed(err)
 }

@@ -2962,3 +2962,16 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   while expanded and preserves normal Escape interruption after returning
   inline. The native fixture now uses a running turn, focuses Reduce preview
   explicitly, and asserts that closing the preview sends no interrupt request.
+
+
+## Agent-raised work drafts (2026-11-27)
+
+- Adds a scoped `ao work-queue raise` path accepting only brief fields, files,
+  category and lane, with immutable retry identity. The daemon uses project
+  defaults and always saves a draft for human promotion.
+- Saves the submitting project agent's ID and name without a cascading session
+  reference; exposes attribution in queue summaries/details with transcript links.
+- Keeps agent queue administration blocked, validates live project membership,
+  and preserves the remote-only desktop/security profile. Generated SQL and API
+  contracts, migration compatibility, CLI/service/transport/UI regressions and
+  isolated native fixture evidence cover the boundary.

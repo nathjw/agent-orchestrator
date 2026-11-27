@@ -480,3 +480,30 @@ func TestPartialCredentialsFailClosedInsteadOfUsingHostHTTP(t *testing.T) {
 		t.Fatal("ordinary user CLI unexpectedly required private IPC", active, err)
 	}
 }
+
+func TestAgentDraftTransportOnlyAllowsOwnProjectProposal(t *testing.T) {
+	b, _ := testBroker(t)
+	startBroker(t, b, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(caller.Header) != "lead" {
+			t.Error("caller not bound to transport")
+		}
+		w.WriteHeader(http.StatusCreated)
+	}))
+	worker, _ := testTransport(t, b, Principal{SessionID: "lead", ProjectID: "p"}, true)
+	for _, tc := range []struct {
+		method, path string
+		status       int
+	}{
+		{"POST", "/api/v1/projects/p/work-queue/raise", 201},
+		{"POST", "/api/v1/projects/other/work-queue/raise", 403},
+		{"POST", "/api/v1/projects/p/work-queue/items", 403},
+		{"PUT", "/api/v1/projects/p/work-queue/items/item", 403},
+		{"PUT", "/api/v1/projects/p/work-queue", 403},
+		{"POST", "/api/v1/projects/p/work-queue/lanes", 403},
+	} {
+		status, body := doCall(t, worker, tc.method, tc.path, `{"description":"Proposal"}`)
+		if status != tc.status {
+			t.Fatal(tc.path, status, body)
+		}
+	}
+}

@@ -712,3 +712,25 @@ notification-table migration preserves history and source dedupe keys while
 allowing a project-owned failure without a session. Existing session/PR
 notification requirements remain enforced. No new listener, desktop IPC, OS
 notification permission, local execution or Cloud capability is added.
+
+## Agent-raised proposals
+
+Project agents may propose work with `ao work-queue raise --request-id UNIQUE_ID
+--title "Fix reconnect" --description "Preserve the selected host" --category bug`.
+Use `--description-file FILE` for a longer brief, repeat `--attach FILE` for up to
+8 files totaling 10 MiB, and select `--lane LANE_ID` from `ao work-queue list`.
+Omitting the lane uses the project's first lane. Reuse a request ID only for an
+exact retry. The scoped transport attributes the request to its project agent;
+standalone, stopped, locked, archived and foreign-project agents cannot submit.
+
+The dedicated strict API accepts only the title, description, attachments,
+category, lane and retry identity. It copies daemon-owned project defaults and
+always saves a draft. Agents cannot choose execution settings or promote items
+through their transport. A person reviews and edits the draft before marking it
+pending. Drafts never reserve a lane or launch work, even in a running queue.
+
+Both queue cards and item details show **Raised by agent**, the submitting name
+and a link to that agent's transcript. Attribution is immutable across edits,
+promotion, moves and workflow updates. It keeps the original session ID and name
+without a foreign key, so removing a session does not erase its recorded origin;
+the link can open its transcript only while that session is retained.

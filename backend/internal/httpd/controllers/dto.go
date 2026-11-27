@@ -4863,6 +4863,9 @@ type WorkQueueResponse domain.WorkQueueView
 // WorkQueueItemRequest contains a pending brief and frozen launch settings.
 type WorkQueueItemRequest workqueuesvc.ItemInput
 
+// WorkQueueAgentDraftRequest contains only the fields an agent may propose.
+type WorkQueueAgentDraftRequest workqueuesvc.AgentDraftInput
+
 // WorkQueueItemResponse returns one complete saved assignment.
 type WorkQueueItemResponse struct {
 	Item domain.WorkQueueItem `json:"item"`
