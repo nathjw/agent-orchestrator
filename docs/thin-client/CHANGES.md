@@ -120,6 +120,13 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
 - Preserve the candidate/guarded-update SQL, scheduler, supervision and workflow
   context when merging upstream. Generated sqlc bindings change together. No
   migration, new API shape, listener, desktop capability or rollout is added.
+- `2052a14b30` gates unfinished follow-up delivery by request phase rather
+  than timestamp ordering. A red/green reservation-versus-completion regression
+  preserves Stop, and generic workflow guidance respects each project's default
+  branch and explicit base overrides.
+- Integrated private main `3d5ac08086` once before publication. Its Claude
+  timeline implementation, regression tests and maintenance entry are preserved;
+  the only conflict was the adjacent ledger insertion.
 
 ## Visible compaction and consequential chat outcomes (2026-11-28)
 
