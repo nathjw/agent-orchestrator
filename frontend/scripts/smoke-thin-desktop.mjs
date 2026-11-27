@@ -16,7 +16,7 @@ const prStacksBaseline = process.env.AO_THIN_SMOKE_PR_STACKS_BASELINE === "1";
 const stackPR = (number, state = "open", repo = "repo") => ({
 	url: `https://github.com/fixture/${repo}/pull/${number}`, number, title: ({ 12: "Foundation", 7: "Shared dependency", 3: "API layer", 20: "Client integration", 90: "Independent fix", 40: "Build tooling", 41: "Tooling follow-up" })[number] ?? "Reference only",
 	state, provider: "github", repo: `fixture/${repo}`, author: "fixture", sourceBranch: `layer-${number}`, targetBranch: "main", headSha: "a".repeat(40), additions: 1, deletions: 0, changedFiles: 1, labels: [], requestedReviewers: [], commits: [], commitCount: 0,
-	ci: { state: "passing", autoInjectCI: false, failingChecks: [], checks: [] }, review: { decision: "none", hasUnresolvedHumanComments: false, unresolvedBy: [] }, mergeability: { state: "mergeable", reasons: [], prUrl: "" }, updatedAt: "2026-11-28T00:00:00Z",
+	ci: { state: "passing", autoInjectCI: false, failingChecks: [], checks: [] }, review: { decision: "none", hasUnresolvedHumanComments: [20, 90].includes(number), unresolvedBy: [20, 90].includes(number) ? [{ reviewerId: number === 20 ? "ada" : "lin", count: number === 20 ? 2 : 3, links: [], isBot: false }] : [] }, mergeability: { state: "mergeable", reasons: [], prUrl: "" }, updatedAt: "2026-11-28T00:00:00Z",
 });
 const stackPRs = [stackPR(90), stackPR(20), stackPR(3, "draft"), stackPR(12, "merged"), stackPR(40, "open", "tools")];
 const stackReferences = [stackPR(41, "open", "tools"), stackPR(91)].map(({ url, number, provider, repo }) => ({ url, number, provider, repo, host: "github.com" }));
@@ -1061,8 +1061,13 @@ try {
 		const card = page.getByTestId("board-session-card").filter({ has: page.getByRole("button", { name: "Smoke agent", exact: true }) });
 		await expect(card).toBeVisible();
 		if (!prStacksBaseline) await verifyOrder(card);
+		await expect(card.getByRole("link", { name: prStacksBaseline ? "2 comments on PR #20" : "Comments on PR #20: 2", exact: true })).toBeVisible();
+		await expect(card.getByRole("link", { name: prStacksBaseline ? "3 comments on PR #90" : "Comments on PR #90: 3", exact: true })).toBeVisible();
+		await expect(card.getByText("A", { exact: true })).toBeVisible();
+		await expect(card.getByText("L", { exact: true })).toBeVisible();
+		if (!prStacksBaseline) assert.equal(requests.filter(([method, path]) => method === "GET" && /^\/api\/v1\/prs\/\d+\/stack$/.test(path)).length, 3, "Two stacks and one standalone PR need three complete reads");
 		await page.screenshot({ path: join(evidence, `pr-stacks-board-${prStacksBaseline ? "before" : "after"}.png`) });
-		await card.click();
+		await card.getByText("Smoke agent", { exact: true }).click();
 		await expect(page.getByRole("combobox", { name: "Message the agent", exact: true })).toBeVisible();
 		const openInspector = page.getByRole("button", { name: "Open inspector panel", exact: true });
 		if (await openInspector.count()) await openInspector.click();

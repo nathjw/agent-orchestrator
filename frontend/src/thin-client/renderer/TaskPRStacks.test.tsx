@@ -1,12 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionPRReference, SessionPRSummary } from "../../renderer/hooks/useSessionScmSummary";
 import { prStackQueryKey } from "../../renderer/hooks/usePRStack";
 import { noPRDetails, prDisplayKey } from "../../renderer/lib/pr-display";
+import { appI18n } from "../../renderer/i18n";
 import type { PRStack } from "../../renderer/lib/pr-stack";
 import { TaskPRStacks } from "./TaskPRStacks";
-import { groupTaskPRs, useTaskPRStacks } from "./task-pr-stacks";
+import { BOARD_STACK_REFRESH_MS, groupTaskPRs, useTaskPRStacks } from "./task-pr-stacks";
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), host: vi.fn() }));
 vi.mock("../../renderer/lib/host-clients", () => ({ clientForSessionHost: (host: string) => { mocks.host(host); return { GET: mocks.get }; } }));
@@ -95,6 +96,38 @@ describe("task stack presentation", () => {
 		fireEvent.click(links[0]);
 		expect(openTask).not.toHaveBeenCalled();
 	});
+	it("preserves unresolved-comment links and reviewer faces for stacked and standalone PRs", () => {
+		const commented = (number: number, reviewerId: string, count: number) => pr(number, { review: { decision: "changes_requested", hasUnresolvedHumanComments: true, unresolvedBy: [{ reviewerId, count, links: [], isBot: false }] } });
+		const stacked = commented(1, "ada", 2), other = commented(9, "lin", 3);
+		const openTask = vi.fn();
+		render(<div onClick={openTask}><TaskPRStacks compact groups={groupTaskPRs([stacked, pr(2), other], [read(stack([stacked, pr(2)]))])} /></div>);
+		const layers = within(screen.getByRole("list", { name: "Stack #7 merge order" }));
+		const others = within(screen.getByRole("list", { name: "Other pull requests" }));
+		const stackedComments = layers.getByRole("link", { name: "Comments on PR #1: 2" });
+		expect(stackedComments).toHaveAttribute("href", stacked.url);
+		expect(within(stackedComments).getByTitle("ada")).toHaveTextContent("A");
+		expect(stackedComments.querySelector("img")).toHaveAttribute("src", expect.stringContaining("ada"));
+		const otherComments = others.getByRole("link", { name: "Comments on PR #9: 3" });
+		expect(otherComments).toHaveAttribute("href", other.url);
+		expect(within(otherComments).getByTitle("lin")).toHaveTextContent("L");
+		fireEvent.click(otherComments);
+		expect(openTask).not.toHaveBeenCalled();
+	});
+	it("uses current tracked state while retaining cached layer order", () => {
+		const current = pr(1, { state: "merged" });
+		render(<TaskPRStacks compact groups={groupTaskPRs([current], [read(stack([pr(1), pr(2)]))])} />);
+		expect(screen.getByRole("link", { name: "acme/repo #1 Change 1, merged" })).toBeVisible();
+	});
+	it("localizes stack labels and accessible comment counts", async () => {
+		await appI18n.changeLanguage("de");
+		try {
+			const other = pr(9, { review: { decision: "none", hasUnresolvedHumanComments: true, unresolvedBy: [{ reviewerId: "ada", count: 3, links: [], isBot: false }] } });
+			render(<TaskPRStacks compact groups={groupTaskPRs([pr(1), other], [read(stack([pr(1), pr(2)]))])} />);
+			expect(screen.getByRole("list", { name: "Merge-Reihenfolge von Stack #7" })).toBeVisible();
+			expect(screen.getByText("Andere PRs")).toBeVisible();
+			expect(screen.getByRole("link", { name: "Kommentare zu PR #9: 3" })).toBeVisible();
+		} finally { await appI18n.changeLanguage("en"); }
+	});
 });
 
 describe("host-scoped stack reads", () => {
@@ -103,9 +136,9 @@ describe("host-scoped stack reads", () => {
 		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
 		mocks.get.mockReset().mockResolvedValue({ data: {} });
 		mocks.host.mockClear();
-		client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
 	});
-	afterEach(() => { client.clear(); vi.unstubAllEnvs(); });
+	afterEach(() => { client.clear(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 	const wrapper = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 	it("uses the remote API and shares the existing per-PR cache", async () => {
 		mocks.get.mockResolvedValue({ data: { stack: stack([pr(1), pr(2)]) } });
@@ -128,12 +161,51 @@ describe("host-scoped stack reads", () => {
 		expect(mocks.get).not.toHaveBeenCalled();
 	});
 	it("keeps the last known order and reports incomplete stack data on refresh failure", async () => {
-		client.setQueryData(prStackQueryKey(pr(1).url, "asb"), { stack: stack([pr(1), pr(2)]) });
+		client.setQueryData(prStackQueryKey(pr(1).url, "asb"), { stack: stack([pr(1), pr(2)]) }, { updatedAt: Date.now() - 120_000 });
 		mocks.get.mockRejectedValue(new Error("offline"));
 		const { result } = renderHook(() => useTaskPRStacks([pr(2), pr(1), pr(3)], "asb"), { wrapper });
-		await client.invalidateQueries({ queryKey: prStackQueryKey(pr(1).url, "asb") });
 		await waitFor(() => expect(result.current.unavailable).toBe(true));
 		expect(result.current.stacks[0].layers.map((pr) => pr.number)).toEqual([1, 2]);
 		expect(result.current.others.map((pr) => pr.number)).toEqual([3]);
+	});
+	it("reads each complete stack once for multiple tracked layers, sharing the PR cache", async () => {
+		mocks.get.mockImplementation(async (_path, options) => ({ data: options.params.path.id === "9" ? {} : { stack: stack([pr(1), pr(2), pr(3)]) } }));
+		const { result } = renderHook(() => useTaskPRStacks([pr(3), pr(2), pr(1), pr(9)], "asb"), { wrapper });
+		await waitFor(() => expect(result.current.stacks).toHaveLength(1));
+		expect(mocks.get.mock.calls.map(([, options]) => options.params.path.id)).toEqual(["1", "9"]);
+		for (const number of [1, 2, 3]) expect(client.getQueryData(prStackQueryKey(pr(number).url, "asb"))).toEqual({ stack: stack([pr(1), pr(2), pr(3)]) });
+		const firstObserved = client.getQueryState(prStackQueryKey(pr(1).url, "asb"))?.dataUpdatedAt;
+		expect(client.getQueryState(prStackQueryKey(pr(2).url, "asb"))?.dataUpdatedAt).toBe(firstObserved);
+	});
+	it("bounds board refreshes to five minutes and performs one read per stack on refresh", async () => {
+		vi.useFakeTimers();
+		mocks.get.mockResolvedValue({ data: { stack: stack([pr(1), pr(2), pr(3)]) } });
+		renderHook(() => useTaskPRStacks([pr(1), pr(2), pr(3)], "asb", true, BOARD_STACK_REFRESH_MS), { wrapper });
+		await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+		expect(mocks.get).toHaveBeenCalledTimes(1);
+		await act(async () => { await vi.advanceTimersByTimeAsync(BOARD_STACK_REFRESH_MS - 2); });
+		expect(mocks.get).toHaveBeenCalledTimes(1);
+		await act(async () => { await vi.advanceTimersByTimeAsync(2); });
+		expect(mocks.get).toHaveBeenCalledTimes(2);
+		expect(mocks.get.mock.calls.map(([, options]) => options.params.path.id)).toEqual(["1", "1"]);
+	});
+	it("does not retry every layer when refreshing a known stack fails", async () => {
+		client.setQueryData(prStackQueryKey(pr(1).url, "asb"), { stack: stack([pr(1), pr(2), pr(3)]) }, { updatedAt: Date.now() - 120_000 });
+		mocks.get.mockRejectedValue(new Error("offline"));
+		const { result } = renderHook(() => useTaskPRStacks([pr(1), pr(2), pr(3)], "asb"), { wrapper });
+		await waitFor(() => expect(result.current.unavailable).toBe(true));
+		expect(mocks.get).toHaveBeenCalledTimes(1);
+		expect(result.current.stacks).toHaveLength(1);
+	});
+	it("stops the sequential pipeline after unmount without cancelling a shared PR read", async () => {
+		let finish!: (value: { data: object }) => void;
+		mocks.get.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+		const { unmount } = renderHook(() => useTaskPRStacks([pr(1), pr(9)], "asb"), { wrapper });
+		await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(1));
+		unmount();
+		await act(async () => { finish({ data: {} }); });
+		expect(mocks.get).toHaveBeenCalledTimes(1);
+		expect(mocks.get.mock.calls[0][1].signal.aborted).toBe(false);
+		expect(client.getQueryData(prStackQueryKey(pr(1).url, "asb"))).toEqual({});
 	});
 });

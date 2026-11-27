@@ -1,11 +1,12 @@
-import { useQueries } from "@tanstack/react-query";
-import { prStackQueryOptions } from "../../renderer/hooks/usePRStack";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { prStackQueryKey, prStackQueryOptions } from "../../renderer/hooks/usePRStack";
 import type { SessionPRReference, SessionPRSummary } from "../../renderer/hooks/useSessionScmSummary";
 import { prDisplayKey } from "../../renderer/lib/pr-display";
-import type { PRStack } from "../../renderer/lib/pr-stack";
+import type { PRStack, PRStackInfo } from "../../renderer/lib/pr-stack";
 
 export type TaskPR = SessionPRSummary | SessionPRReference;
 type StackRead = { data?: { stack?: PRStack }; dataUpdatedAt: number };
+export const BOARD_STACK_REFRESH_MS = 5 * 60_000;
 
 function taskPRsByURL(prs: TaskPR[]) {
 	const linked = new Map<string, TaskPR>();
@@ -48,13 +49,52 @@ export function groupTaskPRs(prs: TaskPR[], reads: StackRead[]) {
 
 export type TaskPRGroups = ReturnType<typeof groupTaskPRs>;
 
-export function useTaskPRStacks(prs: TaskPR[], hostId?: string, enabled = true) {
+export function useTaskPRStacks(prs: TaskPR[], hostId?: string, enabled = true, refreshInterval = 60_000) {
+	const queryClient = useQueryClient();
 	const remote = import.meta.env.VITE_AO_THIN_CLIENT === "1" && Boolean(hostId);
 	const unique = [...taskPRsByURL(prs).values()];
-	const reads = useQueries({
-		// References alone confer no tracking authority; the stack read route
-		// requires a tracked PR. They can still match layers returned for one.
-		queries: remote ? unique.filter((pr) => "state" in pr).map((pr) => prStackQueryOptions(pr, hostId, enabled)) : [],
+	// References can match returned layers, but cannot initiate a tracked read.
+	const tracked = unique.filter((pr): pr is SessionPRSummary => "state" in pr && pr.provider === "github" && Boolean(pr.url))
+		.sort((a, b) => prDisplayKey(a).localeCompare(prDisplayKey(b)));
+	const query = useQuery({
+		queryKey: ["task-pr-stacks", hostId ?? "local", ...tracked.map(prDisplayKey)],
+		enabled: remote && enabled && tracked.length > 0,
+		staleTime: refreshInterval,
+		refetchInterval: refreshInterval,
+		retry: false,
+		queryFn: async ({ signal }): Promise<{ reads: StackRead[]; unavailable: boolean }> => {
+			const covered = new Set<string>();
+			const reads: StackRead[] = [];
+			let unavailable = false;
+			for (const pr of tracked) {
+				signal.throwIfAborted();
+				if (covered.has(prDisplayKey(pr))) continue;
+				const options = prStackQueryOptions(pr, hostId);
+				let data: PRStackInfo | undefined;
+				let readFailed = false;
+				try {
+					// One complete stack read covers every tracked layer it returns.
+					// Shared PR-tab/action reads keep their existing cache and signal.
+					data = await queryClient.fetchQuery(options);
+				} catch {
+					unavailable = true;
+					readFailed = true;
+					data = queryClient.getQueryData<PRStackInfo>(options.queryKey);
+				}
+				signal.throwIfAborted();
+				const dataUpdatedAt = queryClient.getQueryState(options.queryKey)?.dataUpdatedAt ?? 0;
+				reads.push({ data, dataUpdatedAt });
+				const layers = new Set(data?.stack?.layers.map(prDisplayKey));
+				for (const member of tracked) {
+					if (!layers.has(prDisplayKey(member))) continue;
+					covered.add(prDisplayKey(member));
+					// Seed only tracked task PRs, retaining the observation time so
+					// a cache hit cannot make old membership perpetually fresh.
+					if (!readFailed && data) queryClient.setQueryData(prStackQueryKey(member.url, hostId), data, { updatedAt: dataUpdatedAt });
+				}
+			}
+			return { reads, unavailable };
+		},
 	});
-	return { ...groupTaskPRs(unique, reads), unavailable: reads.some((read) => read.isError) };
+	return { ...groupTaskPRs(unique, query.data?.reads ?? []), unavailable: query.data?.unavailable ?? false };
 }

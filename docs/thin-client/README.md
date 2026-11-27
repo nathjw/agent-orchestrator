@@ -431,6 +431,9 @@ GitHub.
 This uses the paired host's existing stack API. Reference-only PRs join a known
 stack when a tracked layer identifies it; otherwise they stay under Other PRs.
 Missing or unavailable stack data never hides a linked PR.
+Board stack reads run at most every five minutes; the open inspector refreshes
+every minute. One complete read covers the task's known layers in that stack.
+Comment counts and reviewer avatars remain visible for stacked and other PRs.
 
 Chat web links open in the desktop's external browser by default, including
 keyboard activation, middle clicks and links in hover previews. Use the link's

@@ -1,6 +1,6 @@
 import { TaskUsageBadge } from "../../thin-client/renderer/TaskUsageBadge";
 import { TaskPRStacks } from "../../thin-client/renderer/TaskPRStacks";
-import { useTaskPRStacks } from "../../thin-client/renderer/task-pr-stacks";
+import { BOARD_STACK_REFRESH_MS, useTaskPRStacks } from "../../thin-client/renderer/task-pr-stacks";
 import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -280,7 +280,7 @@ function DesktopSessionCard({
 	const [renameOpen, setRenameOpen] = useState(false);
 	const scm = useSessionScmSummary(session.id, live, session.cloud?.orgId, session.cloud?.orgId ? session.autoInjectCI === true : false, session.hostId);
 	const summaries = sessionPRDisplaySummaries(session, scm.data?.prs);
-	const prGroups = useTaskPRStacks([...summaries, ...(scm.data?.linkedPrs ?? [])], session.hostId, live && interactive && !compact && !session.cloud);
+	const prGroups = useTaskPRStacks([...summaries, ...(scm.data?.linkedPrs ?? [])], session.hostId, live && interactive && !compact && !session.cloud, BOARD_STACK_REFRESH_MS);
 	const termination = useTerminateSessionState(session.id, session.hostId, live);
 	// Archiving is the owner workspace's; a guest's archive would always be refused.
 	const showTerminate = interactive && session.isTerminated !== true && !session.cloud?.shared && onTerminate;
