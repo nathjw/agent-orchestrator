@@ -8,7 +8,7 @@ import { MoreVertical, Square } from "../../renderer/components/app-icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../renderer/components/ui/dropdown-menu";
 import { useAgentStopStore } from "../../renderer/stores/agent-stop-store";
 
-export function HostsForm({ hosts, onSaved }: { hosts: RemoteHost[]; onSaved: () => void }) {
+export function HostsForm({ hosts, onSaved, embedded = false }: { hosts: RemoteHost[]; onSaved: () => void; embedded?: boolean }) {
 	const [label, setLabel] = useState("");
 	const [url, setUrl] = useState("");
 	const [password, setPassword] = useState("");
@@ -45,9 +45,9 @@ export function HostsForm({ hosts, onSaved }: { hosts: RemoteHost[]; onSaved: ()
 		}
 	};
 	return (
-		<section className="flex max-w-2xl flex-col gap-5 p-6">
+		<section className={`flex max-w-2xl flex-col gap-5${embedded ? "" : " p-6"}`}>
 			<div>
-				<h1 className="text-xl font-semibold">Remote hosts</h1>
+				{!embedded && <h1 className="text-xl font-semibold">Remote hosts</h1>}
 				<p className="mt-2 text-sm text-muted-foreground">
 					Connect to an upstream AO host using its address through your existing SSH forward and a pairing code or
 					password. No AO Cloud account is needed.

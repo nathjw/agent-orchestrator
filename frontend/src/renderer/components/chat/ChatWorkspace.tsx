@@ -161,6 +161,7 @@ import {
 	RevealedChatActivity,
 	isLiveStepKind,
 	isModelReroute,
+	isBackgroundTaskEvent,
 	liveTaskLabel,
 	reconnectCopy,
 	stepInProgress,
@@ -2043,7 +2044,7 @@ function ChatWorkspaceContent({
 	const [settledDocked, setSettledDocked] = useState<boolean | undefined>(shellActive ? undefined : historyUnread);
 	if (settledDocked === undefined && !shellActive) setSettledDocked(historyUnread);
 	const openedDocked = settledDocked !== false;
-	const conversationEmpty = !openedDocked && !arrivingWithHistory && snapshot.items.length === 0 && !turn && (localEchos?.length ?? 0) === 0 && (!hasStartup || sessionRole === "orchestrator");
+	const conversationEmpty = !openedDocked && !arrivingWithHistory && snapshot.items.every(isBackgroundTaskEvent) && !turn && (localEchos?.length ?? 0) === 0 && (!hasStartup || sessionRole === "orchestrator");
 	const { t } = useTranslation();
 	const [emptyChatPlaceholder] = useState(
 		() => sessionRole === "orchestrator"
@@ -2853,6 +2854,8 @@ function runsOf(items: ConversationItem[]): TimelineRun[] {
  *     keeps across turns, which a later turn or run carries.
  *   - a completed html_render call. AO records the page it showed as a render row
  *     right after it, and the call's own answer is a note to the agent.
+ *   - background-task lifecycle facts. They feed the command panel without
+ *     adding work groups or timeline gaps for every monitor event.
  *
  * Everything else is kept, including an activity this build does not fully
  * understand — dropping an unrecognized item would hide work the agent really did.
@@ -2868,6 +2871,7 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 	);
 	return snapshot.items.filter((item) => {
 		if (item.kind !== "activity") return true;
+		if (isBackgroundTaskEvent(item)) return false;
 		if (item.activityKind === "usage") return false;
 		if (item.activityKind === "plan" && item.turnId && plannedTurns.has(item.turnId)) return false;
 		if (item.activityKind === "plan" && item.detail?.superseded) return false;

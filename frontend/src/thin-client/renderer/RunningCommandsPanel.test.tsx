@@ -2,6 +2,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 import { chatFixture } from "../../renderer/lib/chat-fixture";
+import { ActivityRow } from "../../renderer/components/chat/ChatTimelineItems";
 import type { ConversationActivity, ConversationSnapshot } from "../../renderer/types/conversation";
 import { RunningCommandsPanel, runningCommands } from "./RunningCommandsPanel";
 
@@ -36,6 +37,17 @@ const launch = (extra: Partial<ConversationActivity> = {}) => command("backgroun
 const wait = (extra: Partial<ConversationActivity> = {}) => command("background-wait", {
 	activityKind: "mcp_tool", status: "pending", summary: "job_output", sequence: 4,
 	detail: { input: { job_id: "bash-d6feb1348d014fa4", timeout_ms: 40000, wait: true }, output: "" },
+	...extra,
+});
+const monitor = (extra: Partial<ConversationActivity> = {}) => command("monitor-launch", {
+	activityKind: "mcp_tool", status: "completed", summary: "Watch CI", sequence: 2,
+	detail: { providerToolName: "Monitor", input: { command: "gh pr checks 42 --watch", persistent: true, cwd: "/asb/repo" }, output: '[{"type":"text","text":"Monitor started (task watch-1, persistent)."}]',
+		content: content("Monitor started (task watch-1, persistent — runs until TaskStop or session end). You will be notified on each event.") },
+	...extra,
+});
+const monitorEvent = (status = "", output = "", extra: Partial<ConversationActivity> = {}) => command("monitor-event", {
+	activityKind: "system", status: "completed", sequence: 3,
+	detail: { event: "claude.background_task", backgroundTask: { id: "watch-1", status }, output },
 	...extra,
 });
 afterEach(cleanup);
@@ -172,4 +184,65 @@ it("displays ACP shell text content even when detail.output is empty", async () 
 	})])} />);
 	await userEvent.click(screen.getByText("1 command in progress"));
 	expect(screen.getByText("build progress")).toBeVisible();
+});
+
+it("shows a completed Claude Monitor launch as a background command and updates its output", async () => {
+	const { rerender } = render(<RunningCommandsPanel snapshot={snapshot([monitor()])} />);
+	await userEvent.click(screen.getByText("1 command in progress"));
+	expect(screen.getByText("Waiting for background process")).toBeVisible();
+	expect(screen.getByText("Background command · Job watch-1")).toBeVisible();
+	expect(screen.getByText("gh pr checks 42 --watch", { selector: "pre" })).toBeVisible();
+	expect(screen.getByText("/asb/repo")).toBeVisible();
+	expect(screen.getByText("No output yet. Waiting for the command to finish…")).toBeVisible();
+	rerender(<RunningCommandsPanel snapshot={snapshot([monitorEvent("", "Checks: 2 pending"), monitor()])} />);
+	expect(screen.getByText("Checks: 2 pending")).toBeVisible();
+	rerender(<RunningCommandsPanel snapshot={snapshot([monitor(), monitorEvent("completed")])} />);
+	expect(screen.queryByRole("region", { name: "Commands in progress" })).not.toBeInTheDocument();
+});
+
+it("tracks persistent monitors across settled turns without reviving terminated or rolled-back work", () => {
+	const turns = [{ id: "live", state: "completed" as const, requestedAt: at }];
+	expect(runningCommands(snapshot([monitor()], { turns, controller: { state: "ready" } }))).toHaveLength(1);
+	for (const status of ["completed", "failed", "stopped", "killed", "paused"]) {
+		expect(runningCommands(snapshot([monitor(), monitorEvent(status)]))).toEqual([]);
+		// Fast tasks can end before the tool's start receipt is delivered.
+		expect(runningCommands(snapshot([monitorEvent(status, "", { sequence: 1 }), monitor()]))).toEqual([]);
+	}
+	expect(runningCommands(snapshot([monitor()], { turns: [{ ...turns[0], rolledBack: true }] }))).toEqual([]);
+	expect(runningCommands(snapshot([monitor()], { controller: { state: "stopped" } }))).toEqual([]);
+	const reset = monitorEvent("", "", { detail: { event: "claude.background_tasks_reset" } });
+	expect(runningCommands(snapshot([monitor(), reset]))).toEqual([]);
+	expect(runningCommands(snapshot([monitor(), monitorEvent("", "", { detail: { event: "provider_switch" } })]))).toEqual([]);
+});
+
+it("matches monitor events by task ID and keeps the last output through status-only updates", () => {
+	const other = monitorEvent("failed", "Other output", { detail: {
+		event: "claude.background_task", backgroundTask: { id: "watch-other", status: "failed" }, output: "Other output",
+	} });
+	const result = runningCommands(snapshot([monitor(), monitorEvent("", "Check 1 passed"), other,
+		monitorEvent("running", "", { sequence: 4 })]));
+	expect(result).toHaveLength(1);
+	expect(result[0].detail?.output).toBe("Check 1 passed");
+	expect(runningCommands(snapshot([monitorEvent("running", "Check 1 passed")]))).toEqual([]);
+});
+
+it("uses reported expiry rather than input timeouts and requires a confirmed shell Monitor receipt", () => {
+	const deadline = monitor({ detail: { toolName: "Monitor", input: { command: "tail -f build.log", timeout_ms: 5000 },
+		output: "Monitor started (task watch-1, timeout 5000ms)." } });
+	// The old tool timestamp can include time spent waiting for approval.
+	expect(runningCommands(snapshot([deadline]))).toHaveLength(1);
+	expect(runningCommands(snapshot([deadline, monitorEvent("stopped", "[Monitor expired after 5 seconds.]")]))).toEqual([]);
+	for (const item of [
+		monitor({ status: "failed" }),
+		monitor({ detail: { providerToolName: "Monitor", input: { command: "tail -f build.log" }, output: "Denied" } }),
+		monitor({ detail: { providerToolName: "Other", input: { command: "echo Monitor" }, output: "Monitor started (task watch-1, timeout 5000ms)." } }),
+		monitor({ detail: { providerToolName: "Monitor", input: { ws: { url: "wss://example.test/events" } }, output: "Monitor started (task watch-1, persistent)." } }),
+	]) expect(runningCommands(snapshot([item]))).toEqual([]);
+});
+
+it("keeps task lifecycle receipts out of the transcript while the command panel shows their output", () => {
+	const event = monitorEvent("", "Check 1 passed");
+	render(<><ActivityRow activity={event} /><RunningCommandsPanel snapshot={snapshot([monitor(), event])} /></>);
+	expect(screen.queryByText("monitor-event")).not.toBeInTheDocument();
+	expect(screen.getByText("Check 1 passed")).toBeInTheDocument();
 });

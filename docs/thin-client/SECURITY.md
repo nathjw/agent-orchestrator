@@ -60,7 +60,13 @@ isolated desktop profile, shared across its chats. The running-command disclosur
 only renders existing authenticated conversation metadata and bounded output.
 It adds no local or remote execution/kill operation, process inventory, polling,
 provider request or IPC authority. Completed tool calls do not establish that a
-detached shell is still running.
+detached shell is still running. Claude Monitor is the explicit exception: its
+start receipt and native task lifecycle/output events identify a background watch
+that can outlive the launch turn. These bounded facts use the existing authenticated
+conversation stream; no output-file read, process inspection or execution action
+is added. The extra raw SDK filter requests task notifications by origin rather
+than forwarding ordinary user prompts or tool results. Structured SDK task
+statuses determine completion; terminal-looking stdout stays display data.
 
 The renderer runs sandboxed with context isolation, no Node integration, no
 webviews, restricted navigation, denied permissions and downloads. The sole UI

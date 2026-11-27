@@ -182,7 +182,7 @@ Projects sections. The host chevron collapses both sections together; section
 and project chevrons remain independent, and their choices survive collapsing
 the host. Clicking the host name selects it for the top New session action.
 Each host heading's **⋮** menu opens Project defaults, Session defaults, Archive,
-Remote hosts and Harnesses for that host, including when another host's project
+and Harnesses for that host, including when another host's project
 or session is open. The menu remains available while its host is collapsed or
 offline. Each section’s creation button uses its own host,
 including that host’s project defaults. Search temporarily reveals matches in
@@ -190,7 +190,11 @@ collapsed hosts/projects and restores their expansion choices when cleared.
 Opening a session reveals its owning host and project. Offline hosts retain
 connection/retry status and allowed cached rows; password-rejected hosts hide
 cached rows. The sidebar keeps search within loaded remote lists, project
-creation/settings, new sessions, host settings menus and the Appearance footer.
+creation/settings, new sessions, host settings menus and the Settings footer.
+The **Settings** footer opens a dialog with **Appearance** and **Remote hosts**
+sections. Appearance controls apply across this desktop; Remote hosts manages
+saved host connections. With no saved hosts, **Add remote host** opens that
+dialog directly to Remote hosts. Closing Settings returns to the current page.
 Resize uses the upstream control. Collapsing leaves a 48px rail with Expand,
 Back and Forward stacked vertically.
 
@@ -336,8 +340,10 @@ submission retains the same draft and retry identity. Pending submission keeps t
 form locked across navigation until the response arrives. Failures unlock it
 and remain visible after returning, so retry cannot silently replace unsent edits.
 
-Project children show **Work queue**, **Artifacts**, then **Orchestrator** with
-the AO mascot icon. Tasks follow the Board's status order: Building, Validating,
+Project children show **Board**, **Work queue**, **Artifacts**, then **Orchestrator** with
+the AO mascot icon. **Board** opens the project board; clicking the project name
+does nothing. The project chevron still expands or collapses its children.
+Tasks follow the Board's status order: Building, Validating,
 In review, Ready. Within a status, the most recently active task comes first,
 using the agent activity timestamp and falling back to the session update time.
 Pins do not override this order. Task circles use the Board's status colors,
@@ -347,7 +353,7 @@ initially collapsed, including pinned tasks; a task still working or waiting for
 input stays active. Searching or opening a completed task reveals it. This
 grouping changes presentation while preserving session lifecycle state.
 
-**Appearance → Chat width** provides Normal (48rem), Wide (64rem), Wider (80rem),
+**Settings → Appearance → Chat width** provides Normal (48rem), Wide (64rem), Wider (80rem),
 and Full width. Full width is the default when no preference is saved; existing
 saved choices are retained. It changes both transcript and actual input box and
 persists across sessions/hosts in this desktop. The transcript reserves a gutter
@@ -426,6 +432,13 @@ the original background command (including commands moved to the background on
 timeout). Its row shows **Waiting for background process** and available output
 until that wait returns. If the launch is outside loaded history, the job ID is
 shown instead of inventing a command.
+
+Claude Code **Monitor** commands also appear here after their launch tool returns,
+including persistent watches between chat turns. Native task notifications refresh
+the latest event output and remove stopped, failed or completed watches. Provider
+restarts and agent switches clear the previous watches. WebSocket monitors are
+not shell commands and stay outside this panel. This lifecycle tracking needs the
+matching private daemon; the desktop starts no monitor and reads no output file.
 
 The UI renders thinking and context usage when the harness publishes them. Before
 the first usage measurement, a running turn shows **Context usage pending**.

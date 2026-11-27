@@ -41,6 +41,40 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   Fake-provider regressions cover both `/clear` and `/new`, unchanged rejected
   edits, retained queue entries, automation batches and replay, with an HTTP
   refusal-envelope regression. No native Terminal behavior changes.
+- Merge from private main `fdcadf6c31` retains Global Settings, explicit Board
+  navigation, work-queue drafts and Claude Monitor facts. Resolve the native
+  smoke fixture by preserving the independent Orchestrator and Monitor flows;
+  keep the reset dialog mounted alongside Global Settings. Both change-ledger
+  sections remain intact, and the shared tmux source/version/hash are unchanged.
+
+## Global Settings dialog (2026-11-27)
+
+- `93dd7037df` replaces the thin sidebar's Appearance footer with Settings.
+  It opens the shared project-settings dialog layout with Appearance and Remote
+  hosts sections, keeping the current page behind it. Appearance retains the
+  desktop's theme and chat-width preferences; Remote hosts retains the existing
+  authenticated pairing, editing and forgetting controls. Host menus no longer
+  contain Remote hosts. With no saved hosts, Add remote host opens that section
+  directly; forgetting the final host leaves setup accessible through Settings.
+- Preserve the thin-only settings component and the shared dialog's optional
+  navigation label/description when merging upstream. Project dialogs retain
+  their existing defaults. Host-specific defaults, archive and harness pages
+  remain separate. No daemon API, preload capability, local execution, Cloud,
+  telemetry or network permission is added.
+- `50e85f5917` preserves a covered project and its unsaved draft when Settings
+  is opened from the project's Harnesses recovery page. The shell regression
+  verifies that the project editor stays mounted through both global sections
+  and returns on close; the native fixture also exercises the recovery route.
+- `6e965531ec` merges private main `627f68cfb5`, preserving its explicit Board
+  navigation and inert project labels. The Board test uses the retained Harnesses
+  panel instead of the removed Appearance page and verifies that the global
+  Settings dialog leaves the underlying Board selection intact.
+- All 229 thin tests, frontend and E2E typechecks, thin packaging/audit and the
+  three real Electron API-boundary tests pass on Node 24.22.3. The focused native
+  settings fixture verifies first pairing, editing, forgetting the final host,
+  width changes, preserved route, Escape dismissal and restored footer focus.
+  Native before/after screenshots use identical fixture data and window sizes.
+  Full-suite results and environment gaps are recorded in the task/PR report.
 
 ## New work item navigation drafts (2026-11-27)
 
@@ -2283,3 +2317,92 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 - Rebase implementation `ebcb96f1c7` onto `d66171fda6` retains the new
   Automatic review card badge and host-grouped settings alongside titles,
   including draft restoration and submission locks.
+
+## Explicit project Board navigation (2026-11-27)
+
+- `7fa7bb0b50` adds **Board** above **Work queue** in each thin-client project's
+  children. Board owns the existing host-scoped project navigation and selected
+  highlight. Clicking the project name does nothing; its chevron, creation
+  button and actions menu retain their independent behavior.
+- Preserve the explicit Board row and native smoke selectors when reconciling
+  upstream sidebar changes. Offline hosts disable Board like Work queue;
+  duplicate project IDs remain scoped to their owning host. This changes no
+  daemon API, preload, transport, authentication or execution capability.
+- Node 24.22.3 verification: all 224 thin tests, 39 sidebar regressions, frontend
+  and E2E typechecks, Linux packaging/capability audit and 9 daemon bundle script
+  tests pass. A focused sandboxed Electron fixture verifies Board selection,
+  Work queue navigation and the inert project label with no JavaScript errors.
+  Matching before/after captures and broader-suite results are session artifacts.
+  The initial full desktop smoke stalled and was stopped before the focused
+  rerun. Docker socket access is denied locally; the container bundle and
+  Windows/macOS desktop builds require private CI.
+
+## Claude Code Monitor background commands (2026-11-27)
+
+- `304f067f81` recognizes Claude Code's completed **Monitor** start receipt in
+  **Commands in progress**, keeps persistent shell watches visible between turns,
+  and matches native task lifecycle/output updates by task ID. Reported expiry,
+  terminal task outcomes, fresh provider processes and agent switches clear watches.
+  WebSocket monitors remain outside shell presentation.
+- The private daemon requests selected raw SDK task messages and user-role
+  deliveries with the `task-notification` origin. It projects bounded task facts as
+  completed system activities with scoped, stable event identities, including
+  ordinary history capture. Turn completion cannot settle these background facts.
+  Structured task statuses determine completion; output remains display data.
+  ANSI control sequences are stripped before decoding native monitor envelopes.
+  Ordinary prompts/tool results are not requested on the extra stream; no output
+  file is read and no process polling or execution capability is added.
+- Preserve the narrow `claudeacp` subscription and ACP task normalization, the
+  shared semantic detail types and housekeeping-row suppression, and the thin
+  panel's receipt/event matching when merging upstream. The matching private
+  daemon is required for output and lifecycle tracking. No database migration,
+  HTTP endpoint, generated API contract, preload or thin package authority changes.
+- The isolated sandboxed Linux Electron fixture reproduces the missing panel on
+  the unchanged base, then verifies launch, output refresh and stop. Registered
+  session evidence records before/after captures and the exact validation results
+  and platform gaps. No real provider turn or daemon deployment is included.
+- Merged private main `627f68cfb5`, retaining explicit Board navigation and
+  its native fixture selectors. The ledger conflict preserves both entries.
+- Final Node 24.22.3 checks pass: 587 tests across the full thin suite and shared
+  Chat workspace/timeline suites, both typechecks, Linux packaging/capability
+  audit, and sandboxed Electron launch/output/stop comparisons against `627f68cfb5`.
+  ACP/Claude adapter race tests, complete chat tests in two groups, affected vet,
+  the private daemon build and all 9 bundle-script tests pass. Permission-fixture
+  packages pass with CI umask `022`. The supplemental repository-wide race run
+  was interrupted after the unsharded chat timeout; later unrelated suites remain
+  unrun. Docker socket access is denied locally; container and non-Linux builds
+  remain unverified. Hosted Actions are disabled by the owner because credits are
+  exhausted. No live daemon deployment or real provider turn was run.
+- Review follow-up `9a435a21f6` emits the task reset at successful setup of a
+  freshly spawned Claude provider process, preserving live reattachments. Repeated SDK `init`
+  messages from model or permission changes leave active watch receipts/output
+  intact; regressions cover both fresh-process startup and reattachment.
+- Merged private main `180994fe8d`, preserving Draft support and both ledger
+  entries. The native smoke fixture combines both flows without product conflicts.
+  All 597 thin/shared Chat tests, both typechecks, Linux thin packaging/audit and
+  the private daemon build pass on the combined tree; adapter race suites and vet
+  also pass on the review fix. Existing native captures identify their exact heads.
+
+## Work queue Draft support (2026-11-27)
+
+- `7803dfce06` adds a persisted Draft choice for pending queue items, editor/card-menu controls,
+  separate counts, and host capability gating. Drafts retain normal pending
+  editing, moving and deletion while the scheduler skips them, including at a
+  lane's head. Release returns them to their saved order.
+- Preserve the additive Draft migration and constraint, revision-fenced pending
+  edits, both claim-query exclusions, omitted-field edit preservation, capability
+  flag and regenerated SQL/API bindings when merging upstream queue changes.
+  A matching host daemon is required. Deployment remains separate; no desktop
+  execution, IPC, listener or authentication authority is added.
+- Node 24.22.3 verification: all 234 thin tests, both frontend/E2E typechecks,
+  Linux thin package/capability audit, private daemon build, Go vet, pinned
+  new-code lint and all 9 bundle-script tests pass. Matching sandboxed Electron
+  captures and the full Draft lifecycle pass without JavaScript exceptions or
+  starting agents. The task’s registered report records native evidence,
+  broad-suite resource interruptions, baseline frontend failures and CI results.
+- Broader checks run serially with low concurrency after shared-host memory/temp
+  pressure. Docker access is denied locally; the complete daemon bundle and
+  non-Linux packages require remote CI. No live daemon deployment is included.
+- Merge from private main `627f68cfb5` retains explicit Board navigation,
+  its native smoke selectors and both ledger entries. Queue UI, daemon, SQL and
+  API implementation remain unchanged; native evidence is refreshed on that base.

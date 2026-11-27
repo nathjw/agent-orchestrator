@@ -576,3 +576,27 @@ Regenerated SQL bindings and OpenAPI/frontend types are committed together.
 Use the matching private daemon bundle to save titles; older hosts continue to
 support untitled requests. This adds no listener, desktop execution or IPC
 capability. Deployment is separate from this implementation PR.
+
+## Draft items (2026-11-27)
+
+Pending items can be saved as **Draft**, including when first created. Drafts
+remain editable, movable, reorderable and deletable, and survive daemon/client
+restarts. They never reserve a lane or the project's startup slot while the
+queue runs; the next non-draft pending item in that lane can proceed. **Mark as
+pending** releases a draft back into the lane's saved order. The editor's Draft
+checkbox and pending-card menu both change this choice. Once an item is admitted,
+it cannot become Draft, even while paused or blocked.
+
+The daemon owns the flag in an additive `work_queue_items.draft` migration,
+with a pending-only constraint and revision-fenced edits. Both the scheduler's
+candidate and lane-head queries exclude drafts. API summaries and full items
+include the flag; omitting it in an edit preserves saved Draft intent. Existing
+rows default to non-draft. Create request fingerprints retain absent-field
+compatibility and distinguish Draft intent. The `draftSupported` capability
+keeps Draft unavailable on older hosts instead of silently submitting runnable
+work. A matching private daemon is required; this implementation does not deploy
+or restart any live host. Stop queues before downgrading to a pre-Draft daemon.
+
+The saved Draft flag is separate from the editor's unsent, in-memory form draft.
+The form keeps that choice across navigation and locks it during submission.
+No listener, authentication, local execution or desktop IPC capability changes.

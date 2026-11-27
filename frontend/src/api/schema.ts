@@ -10278,6 +10278,7 @@ export interface components {
             completedAt?: null | string;
             /** Format: date-time */
             createdAt: string;
+            draft?: boolean;
             error?: string;
             id: string;
             laneId: string;
@@ -10304,6 +10305,7 @@ export interface components {
         };
         WorkQueueItemRequest: {
             clientRequestId?: string;
+            draft?: null | boolean;
             laneId: string;
             prompt: string;
             /** Format: int64 */
@@ -10322,6 +10324,7 @@ export interface components {
             completedAt?: null | string;
             /** Format: date-time */
             createdAt: string;
+            draft?: boolean;
             error?: string;
             id: string;
             laneId: string;
@@ -10386,6 +10389,7 @@ export interface components {
         WorkQueueResponse: {
             autoMergeSupported: boolean;
             defaults: components["schemas"]["WorkQueueSettings"];
+            draftSupported?: boolean;
             hasMore: boolean;
             items: components["schemas"]["WorkQueueItemSummary"][];
             lanes: components["schemas"]["WorkQueueLane"][];

@@ -1784,6 +1784,9 @@ export function ActivityRow({
 	const artifactRef = activity.activityKind === "system" ? readArtifactRef(activity.detail) : undefined;
 
 	let content: ReactNode;
+	// Task lifecycle receipts feed the background-command panel. The launch
+	// tool remains in the transcript; each event need not add another work row.
+	if (isBackgroundTaskEvent(activity)) return null;
 	if (activity.activityKind === "mcp_tool") content = <McpToolRow activity={activity} />;
 	else if (activity.activityKind === "auto_review") content = <AutoReviewRow activity={activity} />;
 	else if (activity.activityKind === "reasoning") content = <ReasoningBlock activity={activity} />;
@@ -3256,6 +3259,12 @@ function AutoReviewRow({ activity }: { activity: ConversationActivity }) {
 /** A provider's note that another model answered. Never drawn: the model picker already names that model. */
 export function isModelReroute(item: ConversationItem): boolean {
 	return item.kind === "activity" && item.detail?.event === "model.rerouted";
+}
+
+/** Provider bookkeeping used by the command panel, rather than transcript work. */
+export function isBackgroundTaskEvent(item: ConversationItem): boolean {
+	return item.kind === "activity" && item.activityKind === "system" &&
+		(item.detail?.event === "claude.background_task" || item.detail?.event === "claude.background_tasks_reset");
 }
 
 /**

@@ -615,6 +615,19 @@ describe("Chat message timestamps", () => {
 });
 
 describe("ChatWorkspace timeline", () => {
+	it("keeps background-task bookkeeping out of grouping and the empty-chat decision", () => {
+		const items: ConversationActivity[] = (["claude.background_tasks_reset", "claude.background_task"] as const).map((event, index) => ({
+			kind: "activity", id: `task-fact-${index}`, sequence: index + 1, revision: 0,
+			activityKind: "system", status: "completed", summary: "Background task",
+			detail: { event, backgroundTask: { id: "watch-1", status: "running" } },
+			createdAt: "2026-11-27T00:00:00Z",
+		}));
+		render(<ChatWorkspace snapshot={{ ...chatFixtureEmpty, items, latestSequence: 2 }} historyUnread={false} />);
+		expect(document.querySelector("[data-composer-placement]")).toHaveAttribute("data-composer-placement", "center");
+		expect(screen.queryByText("Background task")).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /Worked for/ })).not.toBeInTheDocument();
+	});
+
 	it("keeps history readable without a prompt dock on locked task-agent tabs", () => {
 		render(<ChatWorkspace snapshot={chatFixtureLongHistory(2)} newWorkDisabled hideComposer hideControllerBanner />);
 		expect(screen.getByRole("log", { name: "Conversation" })).toBeInTheDocument();

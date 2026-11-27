@@ -4,6 +4,7 @@ import type { components } from "../../api/schema";
 export type WorkQueueDraft = {
 	requestId: string;
 	title?: string;
+	isDraft?: boolean;
 	prompt: string;
 	laneId: string;
 	settings: components["schemas"]["WorkQueueSettings"];

@@ -15,8 +15,7 @@ function commandFor(activity: ConversationActivity) {
 }
 
 // DSH sends shell/job results as ACP text content rather than detail.output.
-function outputFor(activity: ConversationActivity) {
-	if (activity.detail?.output) return activity.detail.output;
+function contentOutputFor(activity: ConversationActivity) {
 	const content = activity.detail?.content;
 	if (!Array.isArray(content)) return "";
 	return content
@@ -30,10 +29,61 @@ function outputFor(activity: ConversationActivity) {
 		})
 		.join("\n");
 }
+function outputFor(activity: ConversationActivity) {
+	return activity.detail?.output || contentOutputFor(activity);
+}
 
 type RunningCommand = ConversationActivity & { backgroundJobId?: string };
 
-/** Only unresolved shell work/waits in live turns, never liveness inferred from a completed launch. */
+// Monitor returns a start receipt immediately. Its task events, rather than the
+// launch tool or enclosing turn, report when the background command ends.
+function claudeMonitors(snapshot: ConversationSnapshot): RunningCommand[] {
+	const monitors = new Map<string, RunningCommand>();
+	const tasks = new Map<string, { status?: string; output?: string; outputTruncated?: boolean }>();
+	const rolledBack = new Set(snapshot.turns.filter((turn) => turn.rolledBack).map((turn) => turn.id));
+	for (const item of [...snapshot.items].sort((a, b) => a.sequence - b.sequence)) {
+		if (item.kind !== "activity" || (item.turnId && rolledBack.has(item.turnId))) continue;
+		if (item.activityKind === "system") {
+			if (item.detail?.event === "claude.background_tasks_reset" || item.detail?.event === "provider_switch") {
+				monitors.clear();
+				tasks.clear();
+			}
+			const task = item.detail?.event === "claude.background_task" ? item.detail.backgroundTask : undefined;
+			if (!task) continue;
+			const previous = tasks.get(task.id);
+			tasks.set(task.id, {
+				status: task.status || previous?.status,
+				output: item.detail?.output || previous?.output,
+				outputTruncated: item.detail?.output ? item.detail.textTruncated : previous?.outputTruncated,
+			});
+			continue;
+		}
+		if (
+			!["command", "mcp_tool"].includes(item.activityKind) || item.status !== "completed" ||
+			![item.detail?.providerToolName, item.detail?.toolName, item.summary].includes("Monitor") || !commandFor(item)
+		) continue;
+		// Claude can carry a JSON rawOutput alongside its model-facing ACP text.
+		const receipt = [item.detail?.output, contentOutputFor(item)].filter(Boolean).join("\n");
+		const taskId = receipt.match(/^Monitor started \(task ([\w.:-]+),/m)?.[1];
+		if (!taskId) continue;
+		monitors.set(taskId, {
+			...item, backgroundJobId: taskId,
+			detail: { ...item.detail, output: "", content: undefined },
+		});
+	}
+	return [...monitors.values()].filter((monitor) => {
+		const task = tasks.get(monitor.backgroundJobId!);
+		// Input timeouts can be clamped by Claude, and the launch can wait for
+		// approval. Only the reported lifecycle establishes that a watch ended.
+		return !task?.status || !["completed", "failed", "stopped", "killed", "paused"].includes(task.status);
+	}).map((monitor) => ({
+		...monitor,
+		detail: { ...monitor.detail, output: tasks.get(monitor.backgroundJobId!)?.output,
+			outputTruncated: tasks.get(monitor.backgroundJobId!)?.outputTruncated },
+	}));
+}
+
+/** Unresolved shell calls/waits, plus watches with an explicit Monitor start receipt. */
 export function runningCommands(snapshot: ConversationSnapshot) {
 	if (!["busy", "ready"].includes(snapshot.controller.state)) return [];
 	const rolledBack = new Set(snapshot.turns.filter((turn) => turn.rolledBack).map((turn) => turn.id));
@@ -99,7 +149,7 @@ export function runningCommands(snapshot: ConversationSnapshot) {
 			commands.push(item);
 		}
 	}
-	return commands;
+	return [...commands, ...claudeMonitors(snapshot)];
 }
 
 /** Kept above the composer so a quiet, blocking shell never vanishes in a long transcript. */
@@ -110,8 +160,8 @@ export function RunningCommandsPanel({
 	snapshot: ConversationSnapshot;
 	paused?: boolean;
 }) {
-	const commands = useMemo(() => (paused ? [] : runningCommands(snapshot)), [paused, snapshot]);
 	const [now, setNow] = useState(() => Date.now());
+	const commands = useMemo(() => (paused ? [] : runningCommands(snapshot)), [paused, snapshot]);
 	const active = commands.length > 0;
 	useEffect(() => {
 		if (!active) return;
