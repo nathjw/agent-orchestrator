@@ -32,7 +32,8 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   Broad `ao_local` HTTP tests retain upstream expectations for deliberately
   excluded browser/Cloud capabilities and fail at the profile fence. Full
   frontend testing exposes upstream browser-import/native-binding and shell
-  fixture failures. These checks are not marked passed. Hosted Actions remains
+  fixture failures and was stopped after remaining unfinished. These checks
+  are not marked passed. Hosted Actions remains
   intentionally disabled; native platform CI and bundle checks are unavailable.
 
 ## Project orchestrator context controls (2026-11-27)
