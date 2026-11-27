@@ -2701,3 +2701,9 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   create/edit/delete fences and committed-state pruning remove replaced,
   removed, deleted and failed-upload bytes without racing scheduler claims.
   Preserve this namespace and cleanup when merging attachment-store changes.
+
+- Rebased the attachment series from approved head `74f94b82bb` onto private
+  main `25e279237b`, retaining adversarial reviewer settings, readable Chat posts
+  and shared preview width/image improvements. The sole ledger conflict keeps
+  both histories. SQL/API regeneration has no drift, and the attachment editor,
+  runtime, timeout and cleanup code matches the previously approved head.
