@@ -11,7 +11,7 @@ from a host leaves that host's work running.
 | A normal Chat turn finishes | Keeps the conversation ready for follow-up work. A persistent conversation can have an `ao chat-host`, a harness process, and harness helpers. |
 | An ordinary Chat session becomes idle | The private `ao_local` daemon enables idle hibernation at every boot. After ten idle minutes, the existing 30-second sweep can release eligible providers. The next message resumes their native conversation. |
 | A review finishes | The existing one-minute review sweep retires its Chat provider once the controller is quiescent and no running pass remains for that exact reviewer identity. Results and readable Chat history remain available. |
-| A human explicitly resumes a reviewer | Keeps that controller available across idle sweeps for reading, composing and follow-up delivery. A later review pass or replacement generation ends this exemption; explicit archive still stops it. History/context inspection alone starts no provider. |
+| A human explicitly resumes a reviewer | Keeps that controller available across idle sweeps for reading, composing and follow-up delivery, including review passes reusing it. Replacement or explicit archive ends this exemption. History/context inspection alone starts no provider. |
 | The daemon restarts | Recovers unfinished reviews or Chat turns with their saved harness, model and approval settings. Completed, settled reviewer conversations remain stopped. Hosts belonging to archived or missing workers are excluded from recovery ownership. Ordinary session reconnection is preserved. |
 | An extra agent is locked or archived | Fences new work, stops its controller/runtime and owned shells, and retains history. Unlock/restore reveals the saved agent without starting it. |
 | A task/session is archived, including merge lifecycle cleanup | Stops its additional agents, its Chat provider or Terminal runtime, reviewer resources, and owned auxiliary resources. Dirty worktrees are preserved by the existing cleanup guards. |
@@ -26,8 +26,8 @@ warm-conversation policy; a turn ending alone is not task archival.
 
 Explicit reviewer Resume is a hold for the current live generation in this daemon
 lifetime. It is separate from automatic recovery and does not change the private
-idle policy for ordinary sessions. The hold expires when that review's pass set
-or runtime generation changes, so subsequent automatic work can retire normally.
+idle policy for ordinary sessions. The hold expires when its runtime generation
+changes. Ordinary automatic reviewers remain eligible for retirement.
 
 Provider shutdown uses the existing graceful stop and forced-stop fallback.
 Unix hosts signal the owned process group, allowing the harness to clean up its

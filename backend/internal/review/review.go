@@ -128,13 +128,8 @@ type Engine struct {
 	triggerMu    sync.Mutex
 	triggerLocks map[domain.SessionID]*sync.Mutex
 	// resumedChats protects an explicitly reopened conversation from automatic
-	// retirement for this generation and set of passes. Guarded by triggerMu.
-	resumedChats map[string]reviewerResume
-}
-
-type reviewerResume struct {
-	launchID string
-	runCount int
+	// retirement for this live generation. Guarded by triggerMu.
+	resumedChats map[string]string
 }
 
 const autoReviewFailedRetryLimit = domain.AutoReviewFailedRetryLimit
@@ -159,7 +154,7 @@ func New(d Deps) *Engine {
 		clock:        clock,
 		newID:        newID,
 		triggerLocks: make(map[domain.SessionID]*sync.Mutex),
-		resumedChats: make(map[string]reviewerResume),
+		resumedChats: make(map[string]string),
 
 		chatRecoveryDone: d.ChatRecoveryDone,
 	}
@@ -1140,19 +1135,14 @@ func (e *Engine) restoreRecoverableChatReviewer(ctx stdctx.Context, review domai
 // releasing its provider. Callers hold the worker lock, so a new trigger cannot
 // race the running-pass check and shutdown.
 func (e *Engine) retireFinishedChatReviewer(ctx stdctx.Context, review domain.Review, runs []domain.ReviewRun) (bool, error) {
-	runCount := 0
 	for _, run := range runs {
-		if run.ReviewID != review.ID {
-			continue
-		}
-		runCount++
-		if run.Status == domain.ReviewRunRunning {
+		if run.ReviewID == review.ID && run.Status == domain.ReviewRunRunning {
 			return false, nil
 		}
 	}
 	e.triggerMu.Lock()
 	resumed, keep := e.resumedChats[review.ID]
-	if keep && resumed.launchID == review.ReviewerLaunchID && resumed.runCount == runCount {
+	if keep && resumed == review.ReviewerLaunchID {
 		e.triggerMu.Unlock()
 		return false, nil
 	}
@@ -1331,7 +1321,7 @@ func (e *Engine) restoreReviewerLocked(
 			return RestoreReviewerResult{}, err
 		}
 		if alive {
-			e.rememberReviewerResume(reviewRow, runs)
+			e.rememberReviewerResume(reviewRow)
 			return RestoreReviewerResult{ReviewerHandleID: reviewRow.ReviewerHandleID, Restored: false}, nil
 		}
 	}
@@ -1431,18 +1421,18 @@ func (e *Engine) restoreReviewerLocked(
 		_ = e.launcher.Destroy(ctx, launch.HandleID)
 		return RestoreReviewerResult{}, err
 	}
-	e.rememberReviewerResume(reviewRow, runs)
+	e.rememberReviewerResume(reviewRow)
 	return RestoreReviewerResult{ReviewerHandleID: launch.HandleID, Restored: true}, nil
 }
 
-// Explicit Resume keeps this Chat available for a human follow-up. A later pass
-// or controller generation ends the exemption; ordinary recovery never grants it.
-func (e *Engine) rememberReviewerResume(review domain.Review, runs []domain.ReviewRun) {
+// Explicit Resume keeps this live Chat available for a human follow-up.
+// Ordinary recovery never grants this generation-scoped exemption.
+func (e *Engine) rememberReviewerResume(review domain.Review) {
 	if review.InterfaceMode != domain.ReviewerInterfaceChat {
 		return
 	}
 	e.triggerMu.Lock()
-	e.resumedChats[review.ID] = reviewerResume{launchID: review.ReviewerLaunchID, runCount: len(reviewRunsForReview(runs, review.ID))}
+	e.resumedChats[review.ID] = review.ReviewerLaunchID
 	e.triggerMu.Unlock()
 }
 
