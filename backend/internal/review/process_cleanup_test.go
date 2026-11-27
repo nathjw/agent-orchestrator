@@ -1,6 +1,7 @@
 package review
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -8,6 +9,55 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
+
+func TestPanelFailureDoesNotBlockUnrelatedReviewerRetirement(t *testing.T) {
+	st := newSQLiteReviewStore(t)
+	good, bad := liveWorker(), liveWorker()
+	bad.ID = "mer-2"
+	for _, worker := range []domain.SessionRecord{good, bad} {
+		seedReviewWorker(t, st, worker)
+	}
+	now := time.Now().UTC()
+	for _, worker := range []domain.SessionRecord{good, bad} {
+		id := string(worker.ID) + "-review"
+		if err := st.UpsertReview(t.Context(), domain.Review{ID: id, SessionID: worker.ID, ProjectID: worker.ProjectID,
+			Harness: domain.ReviewerCodex, InterfaceMode: domain.ReviewerInterfaceChat,
+			ProviderConversationID: id + "-native", ControllerGeneration: id + "-generation",
+			ReviewerHandleID: reviewerChatHandlePrefix + id, ReviewerActivityState: domain.ActivityIdle,
+			CreatedAt: now, UpdatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+		run := domain.ReviewRun{ID: id + "-run", ReviewID: id, SessionID: worker.ID, Harness: domain.ReviewerCodex,
+			BatchID: id + "-batch", PRURL: "https://github.com/o/r/pull/1", TargetSHA: "sha1",
+			Status: domain.ReviewRunComplete, Body: "saved result", CreatedAt: now}
+		if worker.ID == bad.ID {
+			run.Status, run.PanelSnapshot = domain.ReviewRunRunning, "{"
+		}
+		if err := st.InsertReviewRun(t.Context(), run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	launcher := &fakeLauncher{interfaceMode: domain.ReviewerInterfaceChat}
+	engine := newEngineForTest(st, fakeSessions{rec: good, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+	for range 2 {
+		err := engine.ReconcileReviewPanels(t.Context())
+		var malformed *json.SyntaxError
+		if !errors.As(err, &malformed) {
+			t.Fatalf("panel error was lost: %v", err)
+		}
+		retired, _, err := st.GetReviewByID(t.Context(), string(good.ID)+"-review")
+		if err != nil || retired.ReviewerHandleID != "" || retired.ControllerGeneration != "" || retired.IsArchived || retired.ProviderConversationID == "" {
+			t.Fatalf("failed panel blocked unrelated cleanup/history: %+v, %v", retired, err)
+		}
+		active, _, err := st.GetReviewByID(t.Context(), string(bad.ID)+"-review")
+		if err != nil || active.ControllerGeneration == "" || active.ReviewerHandleID == "" {
+			t.Fatalf("failed panel lost active ownership: %+v, %v", active, err)
+		}
+	}
+	if launcher.destroyCalls != 1 {
+		t.Fatalf("retirement was repeated: %d", launcher.destroyCalls)
+	}
+}
 
 func TestUnverifiedReviewerBackgroundWorkRetainsOwnershipWithoutRecovery(t *testing.T) {
 	st := newSQLiteReviewStore(t)
