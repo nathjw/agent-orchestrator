@@ -118,7 +118,7 @@ export function WorkQueue({hostId, projectId}: {hostId: string; projectId: strin
        {!live.length&&<p className="px-2 py-6 text-center text-xs text-muted-foreground">No pending work</p>}
        <Button variant="quiet" size="sm" className="w-full justify-start text-muted-foreground" disabled={busy} onClick={()=>openNewItem(lane.id)}><Plus/>Add work</Button>
       </div>
-      {completed.length>0&&<details className="mt-4 border-t border-border/40 pt-3"><summary className="cursor-pointer text-xs text-muted-foreground">Completed · {completed.length}</summary><div className="mt-3 space-y-2">{completed.map(item=><QueueCard key={item.id} item={item} running={data.queue.running} busy={busy} hostId={hostId} projectId={projectId} lanes={[]} onOpen={()=>void openItem(item.id)}/>)}</div></details>}
+      {completed.length>0&&<details className="mt-4 border-t border-border/40 pt-3"><summary className="cursor-pointer text-xs text-muted-foreground">Completed · {completed.length}</summary><div className="mt-3 space-y-2">{completed.map(item=><QueueCard key={item.id} item={item} running={data.queue.running} busy={busy} hostId={hostId} projectId={projectId} lanes={[]} onOpen={()=>void openItem(item.id)} onCancelFollowup={item.canCancelFollowup?()=>setConfirmation({title:"Cancel this follow-up?",description:"Its lead, task agents and reviewer will stop. The previous successful outcome and task history will be retained. If stopping failed, this tries again.",action:()=>client().POST("/api/v1/projects/{projectId}/work-queue/items/{itemId}/cancel",{params:{path:{...path,itemId:item.id}},body:{revision:item.revision}})}):undefined}/>)}</div></details>}
      </section>;
     })}
    </div>
@@ -130,7 +130,7 @@ export function WorkQueue({hostId, projectId}: {hostId: string; projectId: strin
  </section>;
 }
 
-function QueueCard({item,running,busy,hostId,projectId,lanes,onOpen,onToggleDraft,onMove,onUp,onDown,onRetry,onRemove}: {item: Summary; running: boolean; busy: boolean; hostId: string;projectId: string;lanes: Lane[];onOpen:()=>void;onToggleDraft?:()=>void;onMove?:(lane:string)=>void;onUp?:()=>void;onDown?:()=>void;onRetry?:()=>void;onRemove?:()=>void}) {
+function QueueCard({item,running,busy,hostId,projectId,lanes,onOpen,onToggleDraft,onMove,onUp,onDown,onRetry,onRemove,onCancelFollowup}: {item: Summary; running: boolean; busy: boolean; hostId: string;projectId: string;lanes: Lane[];onOpen:()=>void;onToggleDraft?:()=>void;onMove?:(lane:string)=>void;onUp?:()=>void;onDown?:()=>void;onRetry?:()=>void;onRemove?:()=>void;onCancelFollowup?:()=>void}) {
  const category=item.category??"other";
  const active=item.state==="in_progress";const label=workQueuePhase(item,running);
  return <article className={`rounded-lg border bg-background p-3 ${item.error?"border-destructive/35":active?"border-primary/25":"border-border/45"}`}>
@@ -143,6 +143,7 @@ function QueueCard({item,running,busy,hostId,projectId,lanes,onOpen,onToggleDraf
   {item.autoReview&&<p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground" title="This task’s PRs will be automatically reviewed."><ShieldCheck className="size-3.5"/>Auto review</p>}
   {item.autoMerge&&<p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground" title="This lane stays occupied until all of this task’s PRs are merged."><GitMerge className="size-3.5"/>Auto merge</p>}
   {item.error&&<p className="mt-2 break-words text-xs text-destructive">{item.error}</p>}
+  {onCancelFollowup&&<Button variant="secondary" size="sm" className="mt-3" disabled={busy} onClick={onCancelFollowup}>Cancel follow-up</Button>}
   {item.leadSessionId&&<Link to="/host/$hostId/project/$projectId/session/$sessionId" params={{hostId,projectId,sessionId:item.leadSessionId}} search={{}} className="mt-3 inline-flex items-center gap-1 text-xs text-primary hover:underline">Open task<ChevronRight className="size-3"/></Link>}
  </article>;
 }

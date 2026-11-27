@@ -335,6 +335,29 @@ func TestWorkQueueDerivedInputHoldAndPauseSnapshot(t *testing.T) {
 	if err != nil || !found || len(got.Agents) != 1 || !got.Reviewer {
 		t.Fatal("stop retry erased captured controllers", got, found, err)
 	}
+	if err := s.MarkWorkQueuePauseStopped(t.Context(), item.ID, pause.Generation); err != nil {
+		t.Fatal(err)
+	}
+	q, _, _ = s.GetWorkQueue(t.Context(), p)
+	if _, err := s.SetWorkQueueRunning(t.Context(), p, q.Revision, true, "ready", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []domain.SessionID{lead.ID, child.ID} {
+		if blocked, err := s.TaskAgentInputBlocked(t.Context(), id); err != nil || !blocked {
+			t.Fatal("Start released ordinary input before restoration", id, blocked, err)
+		}
+	}
+	if err := s.MarkWorkQueuePauseResuming(t.Context(), item.ID, pause.Generation+1); !errors.Is(err, domain.ErrWorkQueueConflict) {
+		t.Fatal("wrong generation released retained shutdown", err)
+	}
+	if err := s.MarkWorkQueuePauseResuming(t.Context(), item.ID, pause.Generation); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []domain.SessionID{lead.ID, child.ID} {
+		if blocked, err := s.TaskAgentInputBlocked(t.Context(), id); err != nil || blocked {
+			t.Fatal("proof invalidation did not release restoration", id, blocked, err)
+		}
+	}
 }
 
 func TestWorkQueueAutoMergePersistsInFrozenSettingsWithoutChangingLegacyDefaults(t *testing.T) {

@@ -39,6 +39,73 @@ a diagnostic follow-up for the orchestrator or task lead.
   ordinary Ready/review/merge guards still decide completion. Other merge/startup
   failures keep their existing explicit recovery behavior.
 
+## Follow-ups after a successful merge
+
+A person can steer the existing task lead with another change after its PR has
+merged. The saved publishing, reviewer, task-agent and Auto merge settings still
+apply. The lead branches from current `main` inside its session namespace, opens
+a new PR and tracks it with `ao session claim-pr PR --no-takeover`. The same
+orchestrator can also deliver a requested follow-up through the item's scoped
+message endpoint, with the normal durable completion receipt.
+
+The daemon discovers the new tracked open PR and atomically returns that
+successfully completed Auto merge item to Running. It retains the item, lead,
+original launch receipt and settings; it does not replay the opening prompt or
+create a replacement lead. Each later PR must satisfy current-head review and
+fresh provider checks before the daemon merges it. Confirmed merges complete
+each cycle, and subsequent follow-ups can repeat the same flow after restarts.
+The latest completion timestamp describes the latest finished cycle; retained
+PRs and conversation history preserve earlier deliveries.
+
+A message alone leaves the completed item closed until its next PR is tracked.
+This avoids treating a conversation about delivered work as another delivery.
+If the original lane is occupied, the follow-up waits for it to become free;
+other active items are never displaced. Once a lane frees, waiting tracked
+follow-ups are reconsidered before pending starts, so a backlog cannot starve
+their supervision. Execution ownership is independent of lane admission: delivered
+follow-ups, unsettled Chat turns and active task agents remain visible to Stop,
+shutdown capture and recovery while the item stays completed. Stop interrupts the
+lead and its agents; Start restores only captured owners and interrupted inputs.
+Before another PR is admitted, Cancel ends the running follow-up while retaining
+the prior successful outcome. Cancelling an already re-admitted PR cycle marks
+that cycle cancelled.
+For a follow-up on a completed item, confirmed cancellation stays in the
+retained pause record and no longer owns reconciliation, even if exited agents
+retain unsettled native checkpoints. The
+checkpoint facts are not falsified. Replacement, later queue generations and late
+restoration cannot revive or repeatedly stop checkpoint-only cancelled residue.
+A later currently owned live controller/new child invalidates only the latest
+shutdown proof before another Stop; known live ownership cannot be marked complete.
+Stale generations and foreign/reassigned captured IDs cannot change that proof or
+cause unrelated owners to stop. Confirmation is renewed after current shutdown.
+Runtime failures stay local to that follow-up: failed Stop or restoration cannot
+prevent other owners from stopping, completing or starting. Structured diagnostics
+include the item and operation. Persistent failures are also stored in the item's
+existing error field, visible in queue and saved-item responses and the existing
+Needs attention presentation. Revision/lead fences preserve the completed outcome,
+timestamp and saved settings. Persistent failures require manual intervention;
+later sweeps stay quiet until explicit recovery intent. Cancellation can retry
+cleanup while retaining the earlier manual reason and uncertain receipt history.
+Recovery-pending waits without changing queue intent or rewriting completed delivery history. Restoration durably invalidates confirmed shutdown
+before restarting any captured controller, retaining its owner set if restoration
+only partially succeeds. A subsequent Stop therefore stops every restarted owner.
+Stop fences delivery, reactivation and merging, and Start can resume eligible work. Pending input reserved around completion
+also honours Stop; an older creation timestamp does not let delivery through.
+Cancelled items, terminated/locked/archived
+leads, archived projects and items without saved Auto merge cannot reactivate
+through this path. Ordinary workflow writes still cannot reopen completed
+items, and concurrent admissions accept only one new cycle.
+
+Merge seams: the candidate and guarded-update queries in `work_queue.sql`,
+queue reconciliation and completed-item message admission, inspection workflow
+context and the shared lead instructions. The SQL bindings are regenerated;
+the additive `20261127165608289_work_queue_followup_ownership.sql` migration
+adds internal PR-cycle/failure-notice identities, views over durable ownership and
+pause-snapshot change triggers. Later cycles retain the original failed or
+interrupted receipt without treating it as a new failure or replaying the opening
+assignment. No public API shape, listener or desktop execution capability changes.
+The owning daemon needs updating to apply this repair; deployment is separate.
+
 ## Implementation and validation
 
 1. Queue-owned standing instructions plus per-item startup/follow-up context;
@@ -149,3 +216,51 @@ The saved queue milestone remains PR-based: this repair does not fabricate a PR,
 retroactively mark direct pushes merged or remove existing SCM/review safeguards.
 This is a workflow restriction to report, not evidence that a completed turn
 should release the lane. No production PR was merged as a validation step.
+
+Public Resume and ordinary lead/task-agent input remain held after Start while
+the retained pause still confirms shutdown. Queue restoration first invalidates
+that confirmation using the captured generation, then permits controller starts.
+A Stop arriving before restoration therefore cannot inherit stale proof for a
+publicly restarted controller. Successful completion history remains unchanged.
+
+Completing a delivery consumes its retained restoration snapshots in the same
+revision-guarded transaction. This includes Ready completion from Blocked after
+a failed Resume. A later follow-up must acquire fresh execution ownership; an
+old capture cannot restart completed controllers or create a follow-up error.
+The feature upgrade removes pre-feature captures for already completed items
+while preserving active pauses, successful/cancelled history and later captures.
+
+With PR54, an in-progress PR cycle retains the daemon's bounded retries, backoff
+and human-recovery budget across Stop/Start and daemon recovery. A completed
+follow-up retains the existing manual-cancel recovery path; it has no new Retry
+workflow. A manual reason blocks automatic restoration, queued agent callbacks
+and PR re-admission. Explicit cancellation can retry cleanup while preserving
+the original completed outcome, uncertain receipts and earlier manual reason.
+Only successful admission of a genuinely new PR cycle resets that cycle's budget.
+
+
+Completed cards with current follow-up ownership expose **Cancel follow-up**.
+The confirmation explains that the previous successful outcome and history stay
+intact. The same action retries failed stopping after a new human confirmation;
+it never adds Retry for completed items. The daemon derives the optional
+`canCancelFollowup` list capability from current ownership and project availability,
+so confirmed cancellation removes the action even when historical checkpoints and
+manual diagnostics remain. Older hosts omit the capability and retain their
+existing controls. Lifecycle diagnostics name Work queue → Completed → Cancel
+follow-up. Cancellation still uses the existing revision-guarded API.
+
+
+A completed follow-up's manual failure also writes the existing human
+`work_queue_failed` inbox notice. Its persisted failure revision and PR cycle
+identify the same fact across later intent changes, acknowledgements and daemon
+reconstruction, while later failures get a new identity. Notification delivery
+can recover even after confirmed cancellation removes runtime ownership. It
+never creates an agent diagnosis prompt.
+
+Failed or uncertain internal Resume receipts remain discoverable after
+coordination's callback-free work finishes. The shared failed-input view feeds
+completed ownership, active/completed failure observation and guarded admission.
+Observation fences the item before restoration or a new PR cycle; successful,
+interrupted and already-retired history keep their existing handling. If a
+revision race prevents saving the fence, the callback stays held and observable
+until fresh state is fenced. Receipt outcomes are never rewritten as success.

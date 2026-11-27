@@ -10422,6 +10422,7 @@ export interface components {
         WorkQueueItemSummary: {
             autoMerge?: boolean;
             autoReview: boolean;
+            canCancelFollowup?: boolean;
             cancelRequested: boolean;
             /** @enum {string} */
             category?: "feature" | "bug" | "chore" | "other";

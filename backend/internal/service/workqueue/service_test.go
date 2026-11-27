@@ -361,9 +361,9 @@ func TestQueuePresetSnapshotAndLaunchSettings(t *testing.T) {
 	}
 }
 
-func (r *fakeRuntime) Starting(id string) bool {
+func (r *fakeRuntime) Starting(_ context.Context, id string) (bool, error) {
 	rec, found := r.leads[id]
-	return r.starting || found && !rec.ClientRequestCommitted
+	return r.starting || found && !rec.ClientRequestCommitted, nil
 }
 
 func TestCancelWaitsForSpawnBeforeItsSeedRowExists(t *testing.T) {

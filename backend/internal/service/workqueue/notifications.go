@@ -2,6 +2,8 @@ package workqueue
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"log/slog"
 	"strings"
 
@@ -51,15 +53,16 @@ func (s *Service) notifyStartupFailure(ctx context.Context, i domain.WorkQueueIt
 // agent input or completion callback, including after restart or acknowledgement.
 func (s *Service) notifyManualIntervention(ctx context.Context, i domain.WorkQueueItem) {
 	shutdownFailure := (i.Phase == "stopping" || i.CancelRequested) && i.RuntimeFailures >= runtimeRetryLimit
-	if s.d.Notifications == nil || i.Attempt == "" || (i.Phase != "blocked" && !shutdownFailure) || !strings.HasPrefix(i.Error, manualInterventionPrefix) {
+	completedFollowup := i.State == "completed" && i.Outcome == "completed" && i.Settings.AutoMerge
+	if s.d.Notifications == nil || i.Attempt == "" || (i.Phase != "blocked" && !shutdownFailure && !completedFollowup) || !strings.HasPrefix(i.Error, manualInterventionPrefix) {
 		return
 	}
 	queue, found, err := s.d.Store.GetWorkQueue(ctx, i.ProjectID)
-	if err != nil || !found || (!queue.Running && !shutdownFailure) {
+	if err != nil || !found || (!queue.Running && !shutdownFailure && !completedFollowup) {
 		return
 	}
 	current, found, err := s.d.Store.GetWorkQueueItem(ctx, i.ID)
-	if err != nil || !found || current.Attempt != i.Attempt || current.Phase != i.Phase || current.Error != i.Error || current.RuntimeFailures != i.RuntimeFailures || (current.CancelRequested && !shutdownFailure) || current.State != "in_progress" {
+	if err != nil || !found || current.Attempt != i.Attempt || current.Phase != i.Phase || current.Error != i.Error || current.RuntimeFailures != i.RuntimeFailures || (current.CancelRequested && !shutdownFailure && !completedFollowup) || current.State != i.State || current.PRCycle != i.PRCycle || current.FollowupFailureRevision != i.FollowupFailureRevision || (current.State != "in_progress" && !completedFollowup) {
 		return
 	}
 	label := strings.TrimSpace(i.Title)
@@ -67,7 +70,17 @@ func (s *Service) notifyManualIntervention(ctx context.Context, i domain.WorkQue
 		label = domain.BoundCoordinationText(strings.Join(strings.Fields(i.Prompt), " "), 120)
 	}
 	sourceKey := "work-queue-manual:" + i.ID + ":" + i.Attempt
-	if shutdownFailure {
+	if i.PRCycle > 0 {
+		sourceKey += fmt.Sprintf(":cycle:%d", i.PRCycle)
+	}
+	if completedFollowup {
+		sourceKey += fmt.Sprintf(":followup:%d", i.FollowupFailureRevision)
+		if i.FollowupFailureRevision == 0 {
+			// Existing manual facts predate the persisted failure marker.
+			hash := sha256.Sum256([]byte(i.Error))
+			sourceKey += fmt.Sprintf(":%x", hash[:12])
+		}
+	} else if shutdownFailure {
 		sourceKey += ":shutdown"
 	}
 	if err := s.d.Notifications.Notify(ctx, ports.NotificationIntent{

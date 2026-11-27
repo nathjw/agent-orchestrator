@@ -29580,6 +29580,8 @@ components:
           type: boolean
         autoReview:
           type: boolean
+        canCancelFollowup:
+          type: boolean
         cancelRequested:
           type: boolean
         category:
