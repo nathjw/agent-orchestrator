@@ -5,7 +5,7 @@ INSERT INTO project_work_queues(project_id,created_at,updated_at) VALUES(?,?,?) 
 SELECT * FROM project_work_queues WHERE project_id=?;
 
 -- name: ListScheduledWorkQueues :many
-SELECT * FROM project_work_queues q WHERE running=TRUE OR EXISTS(SELECT 1 FROM work_queue_items i WHERE i.project_id=q.project_id AND i.state='in_progress') OR EXISTS(SELECT 1 FROM work_queue_followup_owners f JOIN work_queue_items i ON i.id=f.item_id WHERE i.project_id=q.project_id) ORDER BY q.updated_at,q.project_id LIMIT 1000;
+SELECT * FROM project_work_queues q WHERE running=TRUE OR EXISTS(SELECT 1 FROM work_queue_items i WHERE i.project_id=q.project_id AND i.state='in_progress') OR EXISTS(SELECT 1 FROM work_queue_followup_owners f JOIN work_queue_items i ON i.id=f.item_id WHERE i.project_id=q.project_id) OR EXISTS(SELECT 1 FROM work_queue_items i WHERE i.project_id=q.project_id AND i.state='completed' AND i.outcome='completed' AND json_extract(i.settings_json,'$.autoMerge')=TRUE AND i.error LIKE 'Manual intervention required:%') ORDER BY q.updated_at,q.project_id LIMIT 1000;
 
 -- name: UpdateProjectWorkQueue :execrows
 UPDATE project_work_queues SET running=?,generation=generation+1,revision=revision+1,completion_rule=?,error='',updated_at=? WHERE project_id=? AND revision=?;
@@ -46,9 +46,10 @@ ORDER BY CASE state WHEN 'in_progress' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,C
 -- name: ListActiveAndFailedWorkQueueItems :many
 SELECT * FROM work_queue_items
 WHERE project_id=? AND (state='in_progress' OR (state='pending' AND error<>'' AND attempt<>'')
- OR (state='completed' AND outcome='completed' AND cancel_requested=FALSE
+ OR (state='completed' AND outcome='completed'
      AND json_extract(settings_json,'$.autoMerge')=TRUE
-     AND EXISTS(SELECT 1 FROM pr WHERE pr.session_id=work_queue_items.lead_session_id AND pr.pr_state IN ('open','draft'))))
+     AND (error LIKE 'Manual intervention required:%' OR
+       (cancel_requested=FALSE AND EXISTS(SELECT 1 FROM pr WHERE pr.session_id=work_queue_items.lead_session_id AND pr.pr_state IN ('open','draft'))))))
 ORDER BY created_at,id;
 
 -- name: ListActiveWorkQueueItems :many
@@ -65,7 +66,9 @@ WHERE id=sqlc.arg(id) AND revision=sqlc.arg(revision) AND state='completed' AND 
 -- name: SetWorkQueueFollowupError :execrows
 -- Only the current completed lead may change this diagnostic. Workflow/history
 -- fields are deliberately outside this mutation, and identical errors are no-ops.
-UPDATE work_queue_items SET error=sqlc.arg(error),runtime_failures=sqlc.arg(runtime_failures),revision=revision+1,updated_at=sqlc.arg(now)
+UPDATE work_queue_items SET error=sqlc.arg(error),runtime_failures=sqlc.arg(runtime_failures),
+ followup_failure_revision=CASE WHEN sqlc.arg(error) LIKE 'Manual intervention required:%' THEN revision+1 ELSE followup_failure_revision END,
+ revision=revision+1,updated_at=sqlc.arg(now)
 WHERE id=sqlc.arg(id) AND revision=sqlc.arg(revision) AND lead_session_id=sqlc.arg(lead_session_id)
  AND state='completed' AND outcome='completed' AND json_extract(settings_json,'$.autoMerge')=TRUE
  AND (error<>sqlc.arg(error) OR runtime_failures<>sqlc.arg(runtime_failures));
@@ -99,10 +102,11 @@ WHERE id=? AND state<>'completed' AND revision=?;
 -- Successful auto-merge items have no open PRs at completion. A new tracked PR
 -- admits another cycle on the same lead, without replaying its launch request.
 UPDATE work_queue_items SET state='in_progress',phase='running',outcome='',error='',completed_at=NULL,
- pr_cycle=pr_cycle+1,runtime_failures=0,revision=revision+1,updated_at=sqlc.arg(now)
+ pr_cycle=pr_cycle+1,runtime_failures=0,followup_failure_revision=0,revision=revision+1,updated_at=sqlc.arg(now)
 WHERE work_queue_items.id=sqlc.arg(id) AND work_queue_items.revision=sqlc.arg(revision)
  AND state='completed' AND outcome='completed' AND cancel_requested=FALSE
  AND error NOT LIKE 'Manual intervention required:%'
+ AND NOT EXISTS(SELECT 1 FROM work_queue_unretired_failed_inputs f WHERE f.item_id=work_queue_items.id)
  AND json_extract(settings_json,'$.autoMerge')=TRUE
  AND EXISTS(SELECT 1 FROM project_work_queues q JOIN projects p ON p.id=q.project_id
             WHERE q.project_id=work_queue_items.project_id AND q.running=TRUE
@@ -148,21 +152,8 @@ ORDER BY w.created_at, w.id;
 
 -- name: ListFailedWorkQueueInputs :many
 SELECT w.* FROM coordination_work_requests w
-LEFT JOIN sessions caller ON caller.id = w.caller_session_id
-LEFT JOIN sessions target ON target.id = w.target_session_id
-JOIN work_queue_items i ON i.id = sqlc.arg(item_id)
-WHERE (
- (substr(w.id,1,length('queue-attention-' || i.id || '-')) = 'queue-attention-' || i.id || '-'
-  AND length(w.id) = length('queue-attention-' || i.id || '-') + 24)
- OR w.id = 'queue-lead-' || i.id
- OR caller.id = i.lead_session_id OR target.id = i.lead_session_id
- OR caller.task_parent_id = i.lead_session_id OR target.task_parent_id = i.lead_session_id
- OR caller.client_request_id = 'work:queue-lead-' || i.id
- OR target.client_request_id = 'work:queue-lead-' || i.id
-)
- AND w.phase = 'finished' AND w.outcome IN ('failed','delivery_unknown')
- AND w.wake_state = 'unavailable' AND w.wake_error IN ('','Managed by project work queue')
-ORDER BY w.created_at, w.id LIMIT 1001;
+WHERE w.id IN (SELECT request_id FROM work_queue_unretired_failed_inputs WHERE item_id=sqlc.arg(item_id))
+ORDER BY w.created_at,w.id LIMIT 1001;
 
 -- name: UncertainWorkQueueInput :one
 SELECT w.id FROM coordination_work_requests w

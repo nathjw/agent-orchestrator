@@ -1,5 +1,6 @@
 -- +goose Up
 ALTER TABLE work_queue_items ADD COLUMN pr_cycle INTEGER NOT NULL DEFAULT 0 CHECK(pr_cycle >= 0);
+ALTER TABLE work_queue_items ADD COLUMN followup_failure_revision INTEGER NOT NULL DEFAULT 0 CHECK(followup_failure_revision >= 0);
 
 -- Before this feature, only an unfinished delivery could capture controllers.
 -- Do not adopt its leftover snapshots as newly delivered follow-up ownership.
@@ -8,6 +9,25 @@ DELETE FROM work_queue_pauses WHERE item_id IN (SELECT id FROM work_queue_items 
 -- Ownership before PR admission must not reserve a lane or erase prior delivery.
 -- Requests, visible current-branch turns and retained pause snapshots are durable
 -- facts; this view does not store a derived session/display status.
+-- Terminal internal inputs must stay discoverable after coordination retires
+-- their callback-free work. Shared with scheduling and PR admission.
+CREATE VIEW work_queue_unretired_failed_inputs AS
+SELECT i.id AS item_id,w.id AS request_id FROM coordination_work_requests w
+LEFT JOIN sessions caller ON caller.id = w.caller_session_id
+LEFT JOIN sessions target ON target.id = w.target_session_id
+CROSS JOIN work_queue_items i
+WHERE (
+ (substr(w.id,1,length('queue-attention-' || i.id || '-')) = 'queue-attention-' || i.id || '-'
+  AND length(w.id) = length('queue-attention-' || i.id || '-') + 24)
+ OR w.id = 'queue-lead-' || i.id
+ OR caller.id = i.lead_session_id OR target.id = i.lead_session_id
+ OR caller.task_parent_id = i.lead_session_id OR target.task_parent_id = i.lead_session_id
+ OR caller.client_request_id = 'work:queue-lead-' || i.id
+ OR target.client_request_id = 'work:queue-lead-' || i.id
+)
+ AND w.phase = 'finished' AND w.outcome IN ('failed','delivery_unknown')
+ AND w.wake_state = 'unavailable' AND w.wake_error IN ('','Managed by project work queue');
+
 CREATE VIEW work_queue_followup_live_owners AS
 SELECT i.id AS item_id FROM work_queue_items i
 WHERE i.lead_session_id<>'' AND EXISTS(
@@ -30,6 +50,7 @@ WHERE i.state='completed' AND i.outcome='completed' AND i.lead_session_id<>''
  AND (
   EXISTS(SELECT 1 FROM work_queue_pauses p WHERE p.item_id=i.id)
   OR i.error LIKE 'Manual intervention required:%'
+  OR EXISTS(SELECT 1 FROM work_queue_unretired_failed_inputs f WHERE f.item_id=i.id)
   OR EXISTS(SELECT 1 FROM coordination_work_requests w JOIN sessions s
      ON s.id=w.caller_session_id OR s.id=w.target_session_id
      WHERE w.phase<>'finished' AND s.project_id=i.project_id
@@ -65,4 +86,6 @@ DROP TRIGGER work_queue_pause_update;
 DROP TRIGGER work_queue_pause_insert;
 DROP VIEW work_queue_followup_owners;
 DROP VIEW work_queue_followup_live_owners;
+DROP VIEW work_queue_unretired_failed_inputs;
+ALTER TABLE work_queue_items DROP COLUMN followup_failure_revision;
 ALTER TABLE work_queue_items DROP COLUMN pr_cycle;

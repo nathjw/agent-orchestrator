@@ -1196,37 +1196,38 @@ type WorkQueueFollowupOwner struct {
 }
 
 type WorkQueueItem struct {
-	ID                string
-	ProjectID         string
-	LaneID            string
-	Position          int64
-	Prompt            string
-	SettingsJson      string
-	CreationHash      string
-	State             string
-	Phase             string
-	Outcome           string
-	Error             string
-	LeadSessionID     string
-	OrchestratorID    string
-	Attempt           string
-	DispatchID        string
-	DispatchAccepted  bool
-	CancelRequested   bool
-	ResumeGeneration  int64
-	Revision          int64
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
-	StartedAt         sql.NullTime
-	CompletedAt       sql.NullTime
-	Title             string
-	Draft             bool
-	AttachmentsJson   string
-	Category          string
-	RaisedBySessionID string
-	RaisedByName      string
-	RuntimeFailures   int64
-	PRCycle           int64
+	ID                      string
+	ProjectID               string
+	LaneID                  string
+	Position                int64
+	Prompt                  string
+	SettingsJson            string
+	CreationHash            string
+	State                   string
+	Phase                   string
+	Outcome                 string
+	Error                   string
+	LeadSessionID           string
+	OrchestratorID          string
+	Attempt                 string
+	DispatchID              string
+	DispatchAccepted        bool
+	CancelRequested         bool
+	ResumeGeneration        int64
+	Revision                int64
+	CreatedAt               time.Time
+	UpdatedAt               time.Time
+	StartedAt               sql.NullTime
+	CompletedAt             sql.NullTime
+	Title                   string
+	Draft                   bool
+	AttachmentsJson         string
+	Category                string
+	RaisedBySessionID       string
+	RaisedByName            string
+	RuntimeFailures         int64
+	PRCycle                 int64
+	FollowupFailureRevision int64
 }
 
 type WorkQueueLane struct {
@@ -1241,6 +1242,11 @@ type WorkQueuePause struct {
 	ItemID       string
 	Generation   int64
 	SnapshotJson string
+}
+
+type WorkQueueUnretiredFailedInput struct {
+	ItemID    string
+	RequestID string
 }
 
 type WorkspaceRepo struct {

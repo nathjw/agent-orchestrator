@@ -185,11 +185,26 @@ func (s *Service) HoldWork(ctx context.Context, w domain.CoordinationWork) (bool
 		return true, s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Historical delivered task failure; do not replay", s.d.Now().UTC())
 	}
 	if i.State == "completed" && strings.HasPrefix(i.Error, manualInterventionPrefix) {
+		if w.Phase == "finished" && (w.Outcome == "failed" || w.Outcome == "delivery_unknown") {
+			return true, s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Failure escalated for manual intervention", s.d.Now().UTC())
+		}
 		return true, nil
 	}
 	if i.State == "completed" && i.Outcome == "completed" && i.Settings.AutoMerge && w.Phase == "finished" && (w.Outcome == "failed" || w.Outcome == "delivery_unknown") {
-		if _, err := s.followupRuntimeError(ctx, i, "input", fmt.Errorf("agent request %s %s: %s", w.ID, w.Outcome, w.ErrorMessage)); err != nil {
+		saved, err := s.followupRuntimeError(ctx, i, "input", fmt.Errorf("agent request %s %s: %s", w.ID, w.Outcome, w.ErrorMessage))
+		if err != nil {
 			return true, err
+		}
+		if !saved {
+			current, found, err := s.d.Store.GetWorkQueueItem(ctx, i.ID)
+			if err != nil {
+				return true, err
+			}
+			// Keep the callback observable after losing to PR admission or
+			// another revision. Only a verified current fence permits retirement.
+			if !found || current.State != "completed" || current.LeadSessionID != i.LeadSessionID || current.PRCycle != i.PRCycle || !strings.HasPrefix(current.Error, manualInterventionPrefix) {
+				return true, nil
+			}
 		}
 		return true, s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Failure escalated for manual intervention", s.d.Now().UTC())
 	}
@@ -251,6 +266,28 @@ func (s *Service) HoldWork(ctx context.Context, w domain.CoordinationWork) (bool
 func historicalRootFailure(item domain.WorkQueueItem, work domain.CoordinationWork) bool {
 	return work.ID == domain.WorkQueueLeadRequestID(item.ID) && work.Outcome == "failed" &&
 		(item.PRCycle > 0 || item.State == "completed" && item.Outcome == "completed")
+}
+
+// observeFailedInputs discovers callback-free failures before restoration,
+// readiness or admission can advance either an active cycle or its follow-up.
+func (s *Service) observeFailedInputs(ctx context.Context, item domain.WorkQueueItem) (domain.WorkQueueItem, bool, error) {
+	rows, err := s.d.Store.ListFailedWorkQueueInputs(ctx, item.ID)
+	if err != nil {
+		return item, false, err
+	}
+	if len(rows) == 0 {
+		return item, false, nil
+	}
+	for _, work := range rows {
+		if _, err := s.HoldWork(ctx, work); err != nil {
+			return item, false, err
+		}
+	}
+	current, found, err := s.d.Store.GetWorkQueueItem(ctx, item.ID)
+	if err != nil || !found {
+		return domain.WorkQueueItem{}, false, err
+	}
+	return current, current.Revision != item.Revision, nil
 }
 
 // Start listens for coalesced CDC wakeups; the safety sweep recovers missed
@@ -328,7 +365,15 @@ func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool
 	}
 	changedAny := false
 	for _, i := range followups {
-		changed, err := s.reconcileFollowup(ctx, i)
+		current, observed, err := s.observeFailedInputs(ctx, i)
+		if err != nil {
+			return changedAny, err
+		}
+		changedAny = changedAny || observed
+		if current.State != "completed" {
+			continue
+		}
+		changed, err := s.reconcileFollowup(ctx, current)
 		if err != nil {
 			return changedAny, err
 		}
@@ -339,39 +384,28 @@ func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool
 		return changedAny, err
 	}
 	for _, i := range items {
+		s.notifyManualIntervention(ctx, i)
 		if i.State == "completed" {
 			continue
 		}
 		if startupFailure(i) {
 			s.notifyStartupFailure(ctx, i, i.Error)
 		}
-		s.notifyManualIntervention(ctx, i)
 		if i.State != "in_progress" {
 			continue
 		}
 		// Callback-free queue inputs disappear from coordination's outstanding
 		// list after completion. Observe their durable failures before readiness or
 		// active-lead progress can clear attention or release the lane.
-		failedInputs, err := s.d.Store.ListFailedWorkQueueInputs(ctx, i.ID)
+		current, observed, err := s.observeFailedInputs(ctx, i)
 		if err != nil {
 			return changedAny, err
 		}
-		for _, work := range failedInputs {
-			if _, err := s.HoldWork(ctx, work); err != nil {
-				return changedAny, err
-			}
+		changedAny = changedAny || observed
+		if current.State != "in_progress" {
+			continue
 		}
-		if len(failedInputs) > 0 {
-			current, found, err := s.d.Store.GetWorkQueueItem(ctx, i.ID)
-			if err != nil {
-				return changedAny, err
-			}
-			if !found || current.State != "in_progress" {
-				continue
-			}
-			changedAny = changedAny || current.Revision != i.Revision
-			i = current
-		}
+		i = current
 		cleanup := i.CancelRequested || i.Phase == "stopping"
 		if cleanup && i.RuntimeFailures >= runtimeRetryLimit && strings.HasPrefix(i.Error, manualInterventionPrefix) {
 			continue

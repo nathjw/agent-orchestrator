@@ -156,6 +156,9 @@ func TestWorkQueueHTTPCompletedFollowupCancellationRecovery(t *testing.T) {
 	if err != nil || saved.Activity.State != domain.ActivityExited || !saved.Metadata.ConversationCheckpointUnsettled {
 		t.Fatal("cleanup falsified checkpoint or retained live controller", saved, err)
 	}
+	if queues, err := st.ListScheduledWorkQueues(t.Context()); err != nil || len(queues) != 1 || queues[0].ProjectID != "p" {
+		t.Fatal("completed failure lost human-notice recovery after cleanup", queues, err)
+	}
 	seq, err = st.LatestSeq(t.Context())
 	if err != nil {
 		t.Fatal(err)

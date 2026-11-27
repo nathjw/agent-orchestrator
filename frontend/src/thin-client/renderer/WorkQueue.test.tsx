@@ -516,7 +516,7 @@ it.each([false,true])("lets a person cancel a completed follow-up and retry fail
  data.queue.running=true;
  data.items=[make("followup",{state:"completed",phase:"completed",outcome:"completed",autoMerge:true,leadSessionId:"retained-lead",error:"Manual intervention required: Follow-up stop failed. In Work queue, open Completed and choose Cancel follow-up.",canCancelFollowup:true,cancelRequested,revision:7})];
  const user=await setup();fireEvent.click(screen.getByText("Completed · 1"));
- const action=screen.getByRole("button",{name:"Cancel follow-up",exact:true});
+ const action=screen.getByRole("button",{name:"Cancel follow-up"});
  await user.click(action);
  const dialog=within(screen.getByRole("alertdialog",{name:"Cancel this follow-up?"}));
  expect(dialog.getByText(/previous successful outcome.*retained/i)).toBeVisible();
@@ -531,7 +531,7 @@ it.each([false,true])("lets a person cancel a completed follow-up and retry fail
  data.items=[{...data.items[0],revision:8}];
  mocks.get.mockResolvedValue({data});
  cleanup();await setup();fireEvent.click(screen.getByText("Completed · 1"));
- await user.click(screen.getByRole("button",{name:"Cancel follow-up",exact:true}));
+ await user.click(screen.getByRole("button",{name:"Cancel follow-up"}));
  let complete!:()=>void;
  mocks.post.mockImplementationOnce(()=>new Promise(resolve=>{complete=()=>{data.items=[{...data.items[0],canCancelFollowup:false,cancelRequested:true}];resolve({data:{ok:true}});};}));
  await user.click(within(screen.getByRole("alertdialog")).getByRole("button",{name:"Confirm"}));
@@ -539,16 +539,16 @@ it.each([false,true])("lets a person cancel a completed follow-up and retry fail
  expect(mocks.post).toHaveBeenLastCalledWith("/api/v1/projects/{projectId}/work-queue/items/{itemId}/cancel",{params:{path:{projectId:"p",itemId:"followup"}},body:{revision:8}});
  await act(async()=>complete());
  await waitFor(()=>expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
- expect(screen.queryByRole("button",{name:"Cancel follow-up",exact:true})).not.toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:"Cancel follow-up"})).not.toBeInTheDocument();
  expect(screen.getByText("Needs attention",{exact:true})).toBeVisible();
  expect(mocks.post).not.toHaveBeenCalledWith(expect.stringContaining("/retry"),expect.anything());
  expect(mocks.delete).not.toHaveBeenCalled();
  cleanup();await setup();fireEvent.click(screen.getByText("Completed · 1"));
- expect(screen.queryByRole("button",{name:"Cancel follow-up",exact:true})).not.toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:"Cancel follow-up"})).not.toBeInTheDocument();
 });
 it("keeps ineligible completed work and older daemons free of follow-up cancellation controls",async()=>{
  data.items=[make("merged",{state:"completed",phase:"completed",outcome:"completed",autoMerge:true,leadSessionId:"lead"}),make("cancelled",{state:"completed",phase:"completed",outcome:"cancelled",autoMerge:true}),make("manual-merge",{state:"completed",phase:"completed",outcome:"completed",autoMerge:false,error:"Previous failure"})];
  await setup();fireEvent.click(screen.getByText("Completed · 3"));
- expect(screen.queryByRole("button",{name:"Cancel follow-up",exact:true})).not.toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:"Cancel follow-up"})).not.toBeInTheDocument();
  expect(screen.queryByText("Retry",{exact:true})).not.toBeInTheDocument();
 });

@@ -130,6 +130,9 @@ type WorkQueueItem struct {
 	UpdatedAt        time.Time             `json:"updatedAt"`
 	StartedAt        *time.Time            `json:"startedAt,omitempty"`
 	CompletedAt      *time.Time            `json:"completedAt,omitempty"`
+
+	// FollowupFailureRevision identifies one persisted human-intervention fact.
+	FollowupFailureRevision int64 `json:"-"`
 }
 
 // WorkQueueView is the bounded project screen snapshot.
