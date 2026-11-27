@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useBackNavigation } from "../lib/back-navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ChevronLeft, Code2, Eye, FolderOpen, Maximize2, MessageSquarePlus, Minimize2, SquareTerminal, ZoomIn, ZoomOut } from "@/components/app-icons";
@@ -631,12 +632,14 @@ function CloudHtmlArtifactView({
  * with isolated inline HTML previews and an optional full-screen view.
  */
 export function SessionArtifactsView({
+	active = true,
 	hostId,
 	onRequestConsumed,
 	request,
 	session,
 	renderBreadcrumb,
 }: {
+	active?: boolean;
 	hostId?: string;
 	onRequestConsumed?: (key: number) => void;
 	request?: ArtifactOpenRequest | null;
@@ -677,6 +680,8 @@ export function SessionArtifactsView({
 	const [htmlSourcePath, setHtmlSourcePath] = useState<string | null>(null);
 	const [toolbarHost, setToolbarHost] = useState<HTMLElement | null>(null);
 	const [fullscreen, setFullscreen] = useState(false);
+	useBackNavigation(selectedPath !== null && (active || fullscreen), () => setSelectedPath(null));
+	useBackNavigation(fullscreen, () => setFullscreen(false), 10);
 	const [previewVersion, setPreviewVersion] = useState<number | null>(null);
 	const [zoomController] = useState(() => new ArtifactZoomController());
 	// The shown file view's actions, which its name menu lists.

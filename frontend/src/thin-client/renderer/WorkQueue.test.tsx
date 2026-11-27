@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { components } from "../../api/schema";
 import { WorkQueue, orderedQueueItems, workQueuePhase } from "./WorkQueue";
 import { useWorkQueueDraftStore } from "./work-queue-drafts";
+import { BackNavigationContext, type BackNavigation } from "../../renderer/lib/back-navigation";
 
 const mocks=vi.hoisted(()=>({get:vi.fn(),post:vi.fn(),put:vi.fn(),delete:vi.fn(),connected:true}));
 vi.mock("../../renderer/hooks/useHostConnection",()=>({useHostConnection:()=>({baseUrl:mocks.connected?"http://fixture.localhost":undefined})}));
@@ -25,7 +26,7 @@ beforeEach(()=>{
  mocks.get.mockImplementation(async()=>({data}));for(const fn of [mocks.post,mocks.put,mocks.delete])fn.mockResolvedValue({data:{ok:true}});
 });
 afterEach(cleanup);
-async function setup(hostId="host",projectId="p"){const cache=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});render(<QueryClientProvider client={cache}><WorkQueue hostId={hostId} projectId={projectId}/></QueryClientProvider>);await screen.findByRole("heading",{name:/Work queue/});return userEvent.setup();}
+async function setup(hostId="host",projectId="p",navigation:BackNavigation|null=null){const cache=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});render(<QueryClientProvider client={cache}><BackNavigationContext.Provider value={navigation}><WorkQueue hostId={hostId} projectId={projectId}/></BackNavigationContext.Provider></QueryClientProvider>);await screen.findByRole("heading",{name:/Work queue/});return userEvent.setup();}
 it("orders active work before pending work and explains stop/cancel phases",()=>{
  const active=make("active",{state:"in_progress",phase:"running",position:4000});expect(orderedQueueItems([make("later",{position:2000}),active,make("first")],"a").map(i=>i.id)).toEqual(["active","first","later"]);
  expect(workQueuePhase(active,false)).toBe("Stopping");expect(workQueuePhase({...active,phase:"paused"},false)).toBe("Paused");expect(workQueuePhase({...active,cancelRequested:true},true)).toBe("Cancelling");
@@ -412,4 +413,48 @@ it("retains an unsent category if host support disappears and blocks silent loss
  cleanup();data.categorySupported=false;await setup();
  expect(screen.getByRole("combobox",{name:"Work item category"})).toHaveValue("bug");
  expect(screen.getByRole("button",{name:"Add to queue"})).toBeDisabled();expect(mocks.post).not.toHaveBeenCalled();
+});
+
+function backFixture() {
+ let dismiss: (()=>void)|undefined;
+ const navigation:BackNavigation={
+  register(callback){dismiss=callback;return()=>{dismiss=undefined;};},
+  dismiss(){if(!dismiss)return false;dismiss();return true;},
+  hasLayers:()=>Boolean(dismiss),subscribe:()=>()=>{},
+ };
+ return {navigation,back:()=>{act(()=>{expect(navigation.dismiss()).toBe(true);});}};
+}
+it("closes saved work-item details through Back without changing the saved item",async()=>{
+ const item={...make("first"),prompt:"Saved brief",settings,revision:7};
+ mocks.get.mockImplementation(async(path:string)=>({data:path.includes("/items/")?{item}:data}));
+ const {navigation,back}=backFixture();const user=await setup("host","p",navigation);
+ await user.click(screen.getByRole("button",{name:"Implement first"}));
+ await waitFor(()=>expect(screen.getByRole("button",{name:"Save changes"})).toBeEnabled());
+ back();expect(screen.queryByRole("dialog")).toBeNull();
+ expect(screen.getByRole("heading",{name:/Work queue/})).toBeVisible();
+ expect(mocks.put).not.toHaveBeenCalled();expect(mocks.delete).not.toHaveBeenCalled();
+ expect(navigation.hasLayers()).toBe(false);
+});
+it("keeps a submitting work item open when Back is pressed",async()=>{
+ let finish!: (result:unknown)=>void;
+ mocks.post.mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}));
+ const {navigation,back}=backFixture();const user=await setup("host","p",navigation);
+ await user.click(screen.getByRole("button",{name:"Work item"}));
+ await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Keep this submission");
+ await user.click(screen.getByRole("button",{name:"Add to queue"}));
+ back();expect(screen.getByRole("dialog",{name:"New work item"})).toBeVisible();
+ await act(async()=>{finish({data:{item:{}}});});
+ await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
+ expect(mocks.post).toHaveBeenCalledTimes(1);expect(navigation.hasLayers()).toBe(false);
+});
+it.each(["lane","confirmation"])("dismisses a queue %s through Back",async(kind)=>{
+ const {navigation,back}=backFixture();const user=await setup("host","p",navigation);
+ if(kind==="lane")await user.click(screen.getByRole("button",{name:"Lane",exact:true}));
+ else {
+  await user.click(screen.getByRole("button",{name:"Work item options: Implement first"}));
+  await user.click(screen.getByRole("menuitem",{name:"Delete",exact:true}));
+ }
+ expect(screen.getByRole(kind==="lane"?"dialog":"alertdialog")).toBeVisible();
+ back();expect(screen.queryByRole("dialog")).toBeNull();expect(screen.queryByRole("alertdialog")).toBeNull();
+ expect(mocks.post).not.toHaveBeenCalled();expect(mocks.delete).not.toHaveBeenCalled();
 });

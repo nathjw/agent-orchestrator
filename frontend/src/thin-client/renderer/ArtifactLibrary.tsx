@@ -11,6 +11,7 @@ import { AgentAvatar } from "../../renderer/components/AgentAvatar";
 import { Package, ChevronRight, MessageSquare } from "../../renderer/components/app-icons";
 import { Input } from "../../renderer/components/ui/input";
 import { Button } from "../../renderer/components/ui/button";
+import { useBackNavigation } from "../../renderer/lib/back-navigation";
 
 type Session = components["schemas"]["ControllersSessionView"];
 
@@ -71,6 +72,7 @@ export function ArtifactLibrary({
 }) {
 	const connection = useHostConnection(hostId);
 	const [selection, setSelection] = useState<{ sessionId: string; path?: string; key: number } | null>(null);
+	useBackNavigation(selection !== null, () => setSelection(null), -1);
 	useEffect(() => {
 		setSelection(owner ? { sessionId: owner, path, key: Date.now() } : null);
 	}, [owner, path]);

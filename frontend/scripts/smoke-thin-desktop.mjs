@@ -11,6 +11,9 @@ import { createHash } from "node:crypto";
 // Run after thin:package in an isolated worktree. Only disposable fixture data is used.
 const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
 const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
+const navigationFocus = process.env.AO_THIN_SMOKE_NAVIGATION_ONLY === "1";
+const navigationBaseline = process.env.AO_THIN_SMOKE_NAVIGATION_BASELINE === "1";
+if (navigationFocus) console.log("Navigation fixture evidence:", evidence);
 const notificationsRecoveryFocus = process.env.AO_THIN_SMOKE_NOTIFICATIONS_RECOVERY_ONLY === "1";
 const notificationsRecoveryBaseline = process.env.AO_THIN_SMOKE_NOTIFICATIONS_RECOVERY_BASELINE === "1";
 let notificationUnreadPageError = false;
@@ -798,7 +801,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: markdownFocus || chatImagesFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: navigationFocus || markdownFocus || chatImagesFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -1189,6 +1192,101 @@ try {
 		assert.equal(requests.some(([method,path])=>method === "POST" && path.endsWith("/conversation/messages")),false);
 		assert.deepEqual(errors, []);
 		console.log(JSON.stringify({scope:"Readable coordination posts", baseline:coordinationBaseline, ok:true, osSandbox:sandbox.enabled, evidence, errors}));
+		return;
+	}
+	if (navigationFocus) {
+		console.log("Navigation fixture: connected host, opening Markdown");
+		await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 1000));
+		const openSession = async () => {
+			await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-session"; });
+			await expect(page.getByRole("link", { name: "Read TLDR report", exact: true })).toBeVisible({ timeout: 45000 });
+		};
+		// Native Chromium side-button input, including a point outside the dialog.
+		const input = await page.context().newCDPSession(page);
+		const sideButton = async (button) => {
+			await input.send("Input.dispatchMouseEvent", { type: "mousePressed", x: 10, y: 10, button, buttons: button === "back" ? 8 : 16, clickCount: 1 });
+			await input.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 10, y: 10, button, buttons: 0, clickCount: 1 });
+		};
+		const mouseBack = () => sideButton("back");
+		const mouseForward = () => sideButton("forward");
+		await openSession();
+		const sessionUrl = page.url();
+		await page.getByRole("link", { name: "Read TLDR report", exact: true }).click();
+		await expect(page.getByRole("heading", { name: "TLDR synthesis", exact: true })).toBeVisible();
+		await page.getByRole("button", { name: "Maximize", exact: true }).click();
+		await page.screenshot({ path: join(evidence, "navigation-markdown-expanded.png") });
+		if (!navigationBaseline) {
+			await page.getByRole("button", { name: "Open image: Evidence", exact: true }).click();
+			await expect(page.getByRole("dialog", { name: "Evidence", exact: true })).toBeVisible();
+			await page.screenshot({ path: join(evidence, "navigation-image-expanded.png") });
+			await mouseBack();
+			await expect(page.getByRole("dialog", { name: "Evidence", exact: true })).toHaveCount(0);
+			await expect(page.getByRole("button", { name: "Return to panel", exact: true })).toBeVisible();
+			await expect(page).toHaveURL(sessionUrl);
+		}
+		await mouseBack();
+		if (navigationBaseline) {
+			await expect(page).not.toHaveURL(sessionUrl);
+		} else {
+			await expect(page.getByRole("button", { name: "Return to panel", exact: true })).toHaveCount(0);
+			await expect(page.getByRole("heading", { name: "TLDR synthesis", exact: true })).toBeVisible();
+			await expect(page).toHaveURL(sessionUrl);
+			await page.screenshot({ path: join(evidence, "navigation-markdown-back.png") });
+			await mouseBack();
+			await expect(page.getByRole("heading", { name: "TLDR synthesis", exact: true })).toHaveCount(0);
+			await expect(page).toHaveURL(sessionUrl);
+			await mouseBack();
+			await expect(page).not.toHaveURL(sessionUrl);
+			await mouseForward();
+			await expect(page).toHaveURL(sessionUrl);
+		}
+		await page.screenshot({ path: join(evidence, "navigation-markdown-result.png") });
+		console.log("Navigation fixture: Markdown checked, opening work queue details");
+		await openSession();
+		await page.getByRole("button", { name: "Work queue in Smoke project on ASB smoke", exact: true }).click();
+		await expect(page.getByRole("heading", { name: /Work queue/ })).toBeVisible();
+		const queueUrl = page.url();
+		await page.getByRole("button", { name: "Work item", exact: true }).click();
+		await page.getByRole("textbox", { name: "Work item title", exact: true }).fill("Navigation fixture");
+		await page.getByRole("textbox", { name: "Work item prompt", exact: true }).fill("Verify one-step Back navigation");
+		await page.getByRole("button", { name: "Add to queue", exact: true }).click();
+		await expect(page.getByRole("dialog", { name: "New work item", exact: true })).toHaveCount(0);
+		await page.getByRole("button", { name: /^Navigation fixture Verify one-step Back navigation$/ }).click();
+		const detail = page.getByRole("dialog", { name: "Work item", exact: true });
+		await expect(detail.getByRole("button", { name: "Save changes", exact: true })).toBeEnabled();
+		await page.screenshot({ path: join(evidence, "navigation-queue-details.png") });
+		await mouseBack();
+		if (navigationBaseline) await expect(page).not.toHaveURL(queueUrl);
+		else {
+			await expect(detail).toHaveCount(0);
+			await expect(page).toHaveURL(queueUrl);
+			await expect(page.getByRole("heading", { name: /Work queue/ })).toBeVisible();
+			await page.screenshot({ path: join(evidence, "navigation-queue-back.png") });
+			await mouseBack();
+			await expect(page).toHaveURL(sessionUrl);
+			await mouseForward();
+			await expect(page).toHaveURL(queueUrl);
+			await expect(detail).toHaveCount(0);
+			// Native history actions (for example OS gestures) use the same guard.
+			await page.getByRole("button", { name: /^Navigation fixture Verify one-step Back navigation$/ }).click();
+			await expect(detail.getByRole("button", { name: "Save changes", exact: true })).toBeEnabled();
+			await page.evaluate(() => window.history.back());
+			await expect(detail).toHaveCount(0);
+			await expect(page).toHaveURL(queueUrl);
+			await openSettings();
+			await expect(page.getByRole("dialog", { name: "Appearance", exact: true })).toBeVisible();
+			await mouseBack();
+			await expect(page.getByRole("dialog", { name: "Appearance", exact: true })).toHaveCount(0);
+			await expect(page).toHaveURL(queueUrl);
+			await openHostPanel("Archive");
+			await expect(page.getByRole("button", { name: "Back to sessions", exact: true })).toBeVisible();
+			await mouseBack();
+			await expect(page.getByRole("button", { name: "Back to sessions", exact: true })).toHaveCount(0);
+			await expect(page).toHaveURL(queueUrl);
+		}
+		await page.screenshot({ path: join(evidence, "navigation-queue-result.png") });
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({ scope: "Mouse Back navigation", baseline: navigationBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
 		return;
 	}
 	if (chatImagesFocus) {
@@ -3089,7 +3187,7 @@ try {
 	const page = app?.windows()[0];
 	if (page) {
 		await page.screenshot({ path: join(evidence, "failure.png") }).catch(() => undefined);
-		await writeFile(join(evidence, "failure.txt"), await page.locator("body").innerText()).catch(() => undefined);
+		await page.locator("body").innerText().then((body) => writeFile(join(evidence, "failure.txt"), body)).catch(() => undefined);
 	}
 	console.error("Smoke evidence:", evidence);
 	if (sessionAgentsFocus) console.error("Session agent fixture diagnostics:", JSON.stringify({errors,launches,taskAgents}));

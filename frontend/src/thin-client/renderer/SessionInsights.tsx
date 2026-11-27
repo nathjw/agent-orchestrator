@@ -6,6 +6,7 @@ import { Input } from "../../renderer/components/ui/input";
 import { clientForHost } from "../../renderer/lib/host-clients";
 import { apiErrorException } from "../../renderer/lib/api-error-exception";
 import { useSessionInsightsStore } from "../../renderer/stores/session-insights-store";
+import { useBackNavigation } from "../../renderer/lib/back-navigation";
 import {
 	contextCategories,
 	durationLabel,
@@ -34,6 +35,7 @@ const allocationLabels: Record<string, string> = {
 export function SessionInsights({ navigationKey }: { navigationKey?: string }) {
 	const target = useSessionInsightsStore((s) => s.target);
 	const close = useSessionInsightsStore((s) => s.close);
+	useBackNavigation(Boolean(target), close, 20);
 	const header = useRef<HTMLButtonElement>(null);
 	const previousLocation = useRef(navigationKey);
 	useEffect(() => {
@@ -51,13 +53,15 @@ export function SessionInsights({ navigationKey }: { navigationKey?: string }) {
 			}
 		};
 		document.addEventListener("keydown", key);
-		window.addEventListener("hashchange", close);
+		// In the shell, use committed router navigation above. A blocked native
+		// Back briefly changes the hash before the router restores it.
+		if (navigationKey === undefined) window.addEventListener("hashchange", close);
 		return () => {
 			document.removeEventListener("keydown", key);
 			window.removeEventListener("hashchange", close);
 			if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
 		};
-	}, [target?.hostId, target?.sessionId, close]);
+	}, [target?.hostId, target?.sessionId, close, navigationKey]);
 	if (!target) return null;
 	const switchView = (view: "context" | "timeline") => useSessionInsightsStore.getState().open({ ...target, view });
 	return (
