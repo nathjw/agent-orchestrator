@@ -20,9 +20,11 @@ import { HoverCard, HoverCardTrigger } from "./ui/hover-card";
 export const AppBrowserLinkContext = createContext<((url: string) => void) | undefined>(undefined);
 
 /** Shared web-link behavior; native fragments and special schemes retain their handlers. */
-export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, systemBrowser, filePath, menuPath, onFileOpen, hoverPreview, noHoverPreview, ref, ...props }: ComponentProps<"a"> & {
+export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, systemBrowser, externalByDefault, filePath, menuPath, onFileOpen, hoverPreview, noHoverPreview, ref, ...props }: ComponentProps<"a"> & {
 	onBrowserOpen?: (url: string) => void;
 	inAppLink?: (url: string) => boolean;
+	/** Default web activations to the OS browser, retaining the explicit Browser menu action. */
+	externalByDefault?: boolean;
 	/**
 	 * Open every activation (click, modifier click, Enter, middle click, and the
 	 * hover card's links) in the OS browser and never in the Orchestrator
@@ -43,6 +45,7 @@ export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, s
 	const contextPath = menuPath ?? filePath;
 	const openBrowser = systemBrowser ? undefined : onBrowserOpen ?? sessionBrowserOpen;
 	const webLink = !!href && isWebLink(href);
+	const defaultBrowser = externalByDefault && webLink ? undefined : openBrowser;
 	const browserLink = !systemBrowser && !!href && (inAppLink?.(href) ?? webLink);
 	const showBrowserAction = browserLink && !(contextPath && pathMenuContext);
 	const hasHoverPreview = !noHoverPreview && (webLink || Boolean(hoverPreview));
@@ -67,13 +70,13 @@ export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, s
 				}
 				if (!browserLink) return;
 				event.preventDefault();
-				if (openBrowser && (!webLink || (!event.ctrlKey && !event.metaKey && !event.altKey))) openBrowser(href);
+				if (defaultBrowser && (!webLink || (!event.ctrlKey && !event.metaKey && !event.altKey))) defaultBrowser(href);
 				else void openLinkInSystemBrowser(href);
 			}}
 			onAuxClick={(event) => {
 				onAuxClick?.(event);
 				// Middle click would otherwise open a window the shell routes on its own.
-				if (!systemBrowser || event.button !== 1 || event.defaultPrevented || !href) return;
+				if (!(systemBrowser || (externalByDefault && webLink)) || event.button !== 1 || event.defaultPrevented || !href) return;
 				event.preventDefault();
 				if (isSystemBrowserLink(href)) void openLinkInSystemBrowser(href);
 			}}
@@ -132,7 +135,7 @@ export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, s
 	return (
 		<HoverCard onOpenChange={setPreviewOpen}>
 			{menu}
-			{previewOpen && webLink && <LinkPreviewHoverCard url={href} query={previewQuery} onBrowserOpen={openBrowser} />}
+			{previewOpen && webLink && <LinkPreviewHoverCard url={href} query={previewQuery} onBrowserOpen={defaultBrowser} />}
 			{previewOpen && !webLink && hoverPreview?.(previewOpen)}
 		</HoverCard>
 	);

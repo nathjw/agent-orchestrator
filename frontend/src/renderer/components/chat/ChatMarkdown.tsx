@@ -528,6 +528,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node }: Markd
 	return (
 		<AppLink
 			href={href}
+			externalByDefault={import.meta.env.VITE_AO_THIN_CLIENT === "1"}
 			onBrowserOpen={onLinkOpen}
 			inAppLink={href ? () => browserLink : undefined}
 			filePath={ownArtifact ?? (filePath && href ? workspaceFileOpenTarget(href, filePath) : filePath)}
