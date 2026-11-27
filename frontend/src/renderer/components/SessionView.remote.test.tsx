@@ -1127,5 +1127,10 @@ it("shows same-harness panel reviewers as separate tabs and preserves the select
  expect(await screen.findByText("Saved conversation for review-support-b")).toBeVisible();
  await userEvent.click(screen.getByRole("tab", {name: "Reviewer"}));
  expect(await screen.findByText("Saved conversation for review-primary")).toBeVisible();
+ // An idle/failed primary can leave the existing reviewer tab following a
+ // working supporter. That identity must still appear only once in the strip.
+ await act(async () => { queryClient.setQueryData(sessionReviewsQueryKey("session-1", "box-a"), {...reviews, activeReviewers: [first, second]}); });
+ await waitFor(() => expect(screen.getAllByRole("tab", {name: /Reviewer/})).toHaveLength(2));
+ expect(await screen.findByText("Saved conversation for review-support-a")).toBeVisible();
  expect(localPost).not.toHaveBeenCalled();
 });

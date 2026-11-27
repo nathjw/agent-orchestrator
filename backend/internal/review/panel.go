@@ -308,7 +308,7 @@ func (e *Engine) advanceReviewPanel(ctx context.Context, store panelStore, root 
 		if (rows[i].Slot != "" || snapshot.Parallel && rows[i].ID == current.ReviewID) && rows[i].ReviewerHandleID == "" {
 			for _, run := range runs {
 				if run.ReviewID == rows[i].ID && run.Status == domain.ReviewRunRunning {
-					if _, err := e.store.UpdateReviewRunResult(ctx, run.ID, domain.ReviewRunFailed, domain.VerdictNone, "additional reviewer dispatch interrupted before launch", "", false); err != nil {
+					if _, err := e.store.UpdateReviewRunResult(ctx, run.ID, domain.ReviewRunFailed, domain.VerdictNone, "additional reviewer dispatch interrupted before launch", "", run.AutoInjectReview); err != nil {
 						return err
 					}
 				}

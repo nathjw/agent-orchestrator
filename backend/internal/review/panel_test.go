@@ -680,3 +680,22 @@ func TestLaunchOnlyPrimaryUsesFreshGenerationForSynthesis(t *testing.T) {
 		t.Fatalf("row=%+v found=%v error=%v", row, found, err)
 	}
 }
+
+func TestPrimaryLaunchFailureKeepsItsNotificationSetting(t *testing.T) {
+	e, st, _, result := panelFixture(t, 1)
+	row, found, err := st.GetReviewByID(t.Context(), result.Run.ReviewID)
+	if err != nil || !found {
+		t.Fatalf("primary identity: found=%v error=%v", found, err)
+	}
+	row.ReviewerHandleID = ""
+	if err := st.UpsertReview(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ReconcileReviewPanels(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	run, _, err := st.GetReviewRun(t.Context(), result.Run.ID)
+	if err != nil || run.Status != domain.ReviewRunFailed || !run.AutoInjectReview {
+		t.Fatalf("primary launch failure lost its notification policy: %+v error=%v", run, err)
+	}
+}

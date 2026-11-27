@@ -983,8 +983,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 	// Keep every additional review identity in the strip, including same-harness
 	// members. The existing reviewer tab continues to represent the primary.
 	const additionalReviewerSurfaces = useMemo(() => session && sessionIsActive(session) && !session.cloud
-		? (reviewerQuery.data?.activeReviewers ?? []).filter(surface => surface.reviewId !== reviewerQuery.data?.reviewerSurface?.reviewId && (surface.mode === "chat" || Boolean(surface.handleId))).sort((a, b) => a.reviewId.localeCompare(b.reviewId))
-		: [], [session, reviewerQuery.data]);
+		? (reviewerQuery.data?.activeReviewers ?? []).filter(surface => surface.reviewId !== reviewerQuery.data?.reviewerSurface?.reviewId && (surface.mode === "chat" ? surface.reviewId !== reviewerChat?.reviewId : Boolean(surface.handleId) && surface.handleId !== reviewerTerminal?.handleId)).sort((a, b) => a.reviewId.localeCompare(b.reviewId))
+		: [], [session, reviewerQuery.data, reviewerChat?.reviewId, reviewerTerminal?.handleId]);
 	const additionalReviewerTabs = additionalReviewerSurfaces.map((surface, index) => {
 		const key = surface.mode === "chat" ? `reviewer-chat:${surface.reviewId}` : `reviewer:${surface.handleId}`;
 		return { key, surface, label: `${t("terminal.reviewer")} ${index + 2} · ${surface.harness}` };
