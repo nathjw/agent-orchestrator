@@ -4,6 +4,21 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Top-level outgoing session messages (2026-11-28)
+
+- `5bd4a10189` keeps **Messaged session** blocks outside both **Worked for** and
+  ordinary activity groups in thin Chat, including after a live turn settles and
+  when reopening history. Commands and delivery output remain expandable in place.
+- Preserve the `session.send` command-step action and thin notice guard when
+  merging upstream. They reuse existing command parsing, including wrappers and
+  absolute executable paths; help, quoted command text and read-only session
+  commands retain their normal folds. Full desktop folding is unchanged.
+- Validation includes the focused regression/parser checks, complete thin suite,
+  both TypeScript checks, Linux thin packaging/capability audit and matching
+  sandboxed native Electron base/fixed captures. Exact broader frontend results
+  and environment/platform gaps are recorded in the PR and session report.
+- No daemon, API, network, credential, execution or permission-boundary change.
+
 ## Claude timeline setup repetition (2026-11-28)
 
 - `352191cc54` makes the native Claude reader emit the system prompt and tool

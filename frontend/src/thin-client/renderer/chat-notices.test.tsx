@@ -98,6 +98,46 @@ it("keeps each session and PR action visible between routine commands", async ()
 });
 
 it.each([
+	["command", "ao send --session cross-check --message 'Review the cancellation path' --notify on-completion"],
+	["command", "cd /work && env AO_PROJECT_ID=fixture /opt/ao send --session cross-check --message 'Review the cancellation path' --notify none"],
+] as const)("keeps a %s session send visible during and after a turn: %s", async (activityKind, command) => {
+	const send = activity({ activityKind, summary: "Send task guidance", detail: { command, output: "Message delivered to cross-check" } });
+	const view = renderChat(<ChatWorkspace snapshot={snapshot([send], "running")} />);
+	expect(await screen.findByRole("button", { name: /Messaged session cross-check/ })).toBeVisible();
+	view.rerender(<ChatWorkspace snapshot={snapshot([send])} />);
+	const worked = await screen.findByRole("button", { name: /Worked for/ });
+	expect(worked).toHaveAttribute("aria-expanded", "false");
+	const message = screen.getByRole("button", { name: /Messaged session cross-check/ });
+	expect(message).toBeVisible();
+	expect(message.closest("[data-turn-worked]")).toBeNull();
+	expect(view.container.querySelector('[data-chat-activity-id="routine-before"]')).toBeNull();
+	expect(view.container.querySelector('[data-chat-activity-id="routine-after"]')).toBeNull();
+	await userEvent.click(message);
+	await waitFor(() => expect(screen.getByText(command)).toBeVisible());
+	expect(screen.getByText("Message delivered to cross-check")).toBeVisible();
+	await userEvent.click(worked);
+	expect(screen.getAllByRole("button", { name: /Messaged session cross-check/ })).toHaveLength(1);
+	expect(view.container.querySelector('[data-chat-activity-id="routine-before"]')).not.toBeNull();
+});
+
+it.each([
+	"ao send --help",
+	"echo 'ao send --session cross-check --message hello'",
+	"ao session get cross-check --transcript 50 --json",
+] as const)("still folds routine commands that do not send a session message: %s", (command) => {
+	const { container } = renderChat(<ChatWorkspace snapshot={snapshot([activity({ activityKind: "command", detail: { command } })])} />);
+	expect(container.querySelector('[data-chat-activity-id="notice"]')).toBeNull();
+	expect(screen.getByRole("button", { name: /Worked for/ })).toHaveAttribute("aria-expanded", "false");
+});
+
+it("preserves the full desktop's session-send folding behavior", () => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "0");
+	renderChat(<ChatWorkspace snapshot={snapshot([activity({ activityKind: "command", detail: { command: "ao send --session cross-check --message hello --notify none" } })])} />);
+	expect(screen.queryByRole("button", { name: /Messaged session/ })).not.toBeInTheDocument();
+	expect(screen.getByRole("button", { name: /Worked for/ })).toHaveAttribute("aria-expanded", "false");
+});
+
+it.each([
 	["failed", "exit 2", { exitCode: 2 }],
 	["cancelled", "stopped", {}],
 	["recovered", "outcome unknown", {}],

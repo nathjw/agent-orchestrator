@@ -71,7 +71,7 @@ import {
 	type Virtualizer,
 } from "@tanstack/react-virtual";
 import { isShownAORender } from "../../lib/mcp-tool";
-import { isOrchestratorPlumbing } from "./activity-step";
+import { activityCommandStep, isOrchestratorPlumbing } from "./activity-step";
 import { cn } from "../../lib/utils";
 import { sessionBranchPresentation } from "../../lib/session-branch";
 import { annotationBody, annotationTextMatches, annotationReferenceRange, annotationDiagramBlock, highlightChatAnnotation, revealFoldedRange } from "../../lib/chat-annotation-navigation";
@@ -7645,7 +7645,10 @@ function isNoticeRun(run: TimelineRun): boolean {
 function isThinNoticeItem(item: ConversationItem): boolean {
 	if (import.meta.env.VITE_AO_THIN_CLIENT !== "1" || item.kind !== "activity") return false;
 	return isCompaction(item) || item.activityKind === "approval" || item.activityKind === "ao_action" || (
-		isOrdinaryActivity(item) && (item.status === "failed" || item.status === "cancelled" || item.status === "recovered")
+		isOrdinaryActivity(item) && (
+			activityCommandStep(item).action === "session.send" ||
+			item.status === "failed" || item.status === "cancelled" || item.status === "recovered"
+		)
 	);
 }
 
