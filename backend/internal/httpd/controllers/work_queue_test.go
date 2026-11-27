@@ -20,6 +20,7 @@ type queueHTTPFake struct {
 	project     domain.ProjectID
 	id, attempt string
 	caller      domain.SessionID
+	input       workqueuesvc.ItemInput
 	calls       int
 	err         error
 }
@@ -119,6 +120,7 @@ func TestWorkQueueHTTPCancelKeepsProjectScope(t *testing.T) {
 
 func (f *queueHTTPFake) Create(_ context.Context, project domain.ProjectID, in workqueuesvc.ItemInput) (domain.WorkQueueItem, error) {
 	f.project = project
+	f.input = in
 	return domain.WorkQueueItem{ID: "item", Title: in.Title, Prompt: in.Prompt, Draft: in.Draft != nil && *in.Draft}, f.err
 }
 func (f *queueHTTPFake) Edit(ctx context.Context, project domain.ProjectID, _ string, in workqueuesvc.ItemInput) (domain.WorkQueueItem, error) {
@@ -156,5 +158,34 @@ func TestWorkQueueHTTPAcceptsAndReturnsDraft(t *testing.T) {
 		if (w.Code != 200 && w.Code != 201) || !strings.Contains(w.Body.String(), `"draft":true`) {
 			t.Fatal("draft lost at HTTP boundary", w.Code, w.Body.String())
 		}
+	}
+}
+
+func TestWorkQueueHTTPValidatesAttachmentUploads(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		status     int
+	}{
+		{"upload", `{"mimeType":"text/plain","name":"spec.txt","data":"c3BlYw=="}`, 201},
+		{"retained", `{"path":"attachment-saved.txt"}`, 201},
+		{"base64", `{"mimeType":"text/plain","data":"not-base64"}`, 400},
+		{"empty", `{"mimeType":"text/plain","data":""}`, 400},
+		{"svg", `{"mimeType":" IMAGE/SVG+XML ","data":"c3BlYw=="}`, 400},
+		{"forged decoded bytes", `{"content":"c3BlYw==","ext":".txt"}`, 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &queueHTTPFake{}
+			r := chi.NewRouter()
+			(&WorkQueueController{Svc: f}).Register(r)
+			body := `{"clientRequestId":"file","laneId":"lane","prompt":"Implement","attachments":[` + tc.body + `]}`
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/projects/p/work-queue/items", strings.NewReader(body)))
+			if w.Code != tc.status {
+				t.Fatal(w.Code, w.Body.String())
+			}
+			if tc.name == "upload" && (f.input.Attachments == nil || string((*f.input.Attachments)[0].Content) != "spec" || (*f.input.Attachments)[0].Ext != ".txt") {
+				t.Fatal("upload was not decoded", f.input)
+			}
+		})
 	}
 }

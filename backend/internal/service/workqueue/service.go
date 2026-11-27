@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
@@ -46,11 +47,12 @@ type Store interface {
 
 // Deps injects host role defaults and the ordinary session execution boundary.
 type Deps struct {
-	Store    Store
-	Defaults func(context.Context, domain.ProjectRecord) (domain.WorkQueueSettings, error)
-	Now      func() time.Time
-	NewID    func() string
-	Runtime  Runtime
+	Attachments *attachmentstore.Store
+	Store       Store
+	Defaults    func(context.Context, domain.ProjectRecord) (domain.WorkQueueSettings, error)
+	Now         func() time.Time
+	NewID       func() string
+	Runtime     Runtime
 }
 
 // Service keeps UI requests independent from the scheduler's lifetime.
@@ -88,6 +90,7 @@ type ItemInput struct {
 	Draft           *bool                     `json:"draft,omitempty"`
 	Prompt          string                    `json:"prompt" maxLength:"102400"`
 	Settings        *domain.WorkQueueSettings `json:"settings,omitempty"`
+	Attachments     *[]AttachmentInput        `json:"attachments,omitempty" maxItems:"8"`
 	Revision        int64                     `json:"revision,omitempty"`
 }
 
@@ -124,7 +127,7 @@ func (s *Service) defaults(ctx context.Context, p domain.ProjectRecord) (domain.
 
 // View reads a bounded project queue screen and current launch defaults.
 func (s *Service) View(ctx context.Context, id domain.ProjectID) (domain.WorkQueueView, error) {
-	out := domain.WorkQueueView{AutoMergeSupported: true, DraftSupported: true}
+	out := domain.WorkQueueView{AutoMergeSupported: true, DraftSupported: true, AttachmentsSupported: true}
 	p, err := s.project(ctx, id, false)
 	if err != nil {
 		return out, err
@@ -233,7 +236,11 @@ func (s *Service) Create(ctx context.Context, project domain.ProjectID, in ItemI
 	if err := settings.Validate(); err != nil {
 		return out, invalid(err)
 	}
-	out, err = s.d.Store.CreateWorkQueueItem(ctx, domain.WorkQueueItem{ID: id, ProjectID: project, LaneID: in.LaneID, Title: strings.TrimSpace(in.Title), Draft: in.Draft != nil && *in.Draft, Prompt: in.Prompt, Settings: *settings, CreationHash: fingerprint, CreatedAt: s.d.Now().UTC()})
+	attachments, err := s.saveAttachments(ctx, id, nil, in.Attachments)
+	if err != nil {
+		return out, err
+	}
+	out, err = s.d.Store.CreateWorkQueueItem(ctx, domain.WorkQueueItem{Attachments: attachments, ID: id, ProjectID: project, LaneID: in.LaneID, Title: strings.TrimSpace(in.Title), Draft: in.Draft != nil && *in.Draft, Prompt: in.Prompt, Settings: *settings, CreationHash: fingerprint, CreatedAt: s.d.Now().UTC()})
 	s.Wake()
 	return out, changed(err)
 }
@@ -246,6 +253,9 @@ func (s *Service) Edit(ctx context.Context, project domain.ProjectID, id string,
 	r, err := s.Item(ctx, project, id)
 	if err != nil {
 		return r, err
+	}
+	if r.State != "pending" || r.Revision != in.Revision {
+		return r, changed(domain.ErrWorkQueueConflict)
 	}
 	if err := domain.ValidateWorkQueueTitle(in.Title); err != nil {
 		return r, invalid(err)
@@ -269,6 +279,10 @@ func (s *Service) Edit(ctx context.Context, project domain.ProjectID, id string,
 	}
 	if err := r.Settings.Validate(); err != nil {
 		return r, invalid(err)
+	}
+	r.Attachments, err = s.saveAttachments(ctx, id, r.Attachments, in.Attachments)
+	if err != nil {
+		return r, err
 	}
 	if err := s.d.Store.EditWorkQueueItem(ctx, r); err != nil {
 		return r, changed(err)

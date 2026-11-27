@@ -2661,3 +2661,20 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   affected-suite checks in 122 files and both typechecks pass. Nine-state native
   comparisons and exact gaps are recorded in the
   implementation session's registered report.
+
+## Work queue attachments (2026-11-27)
+
+- Adds picker/paste/drop, removable file chips and new-image thumbnails to thin
+  work item prompts, reusing Chat's reader, display components and file limits.
+  Unsent attachments remain in renderer memory across queue navigation.
+- Saves daemon-owned canonical files and a separate additive descriptor column.
+  Pending edits preserve omitted lists, scope retained references to the item,
+  and keep revision/admission fences. The regenerated SQL/API bindings and
+  `attachmentsSupported` capability must be preserved on upstream merges.
+- Queue lead preparation reads saved bytes only for the current queue identity.
+  Existing spawn projection and restore retain files in the task workspace;
+  durable deferred prompts include their paths without starting an early turn.
+- Linux native before/after captures use an isolated sandboxed Electron checkout
+  and disposable HTTP fixture. Client packaging and capability audit pass.
+  The task report records complete verification results and exact platform gaps.
+  This change does not deploy/restart a live daemon or restore desktop execution.

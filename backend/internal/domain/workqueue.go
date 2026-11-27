@@ -84,44 +84,54 @@ type WorkQueueLane struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
+// WorkQueueAttachment describes daemon-owned bytes retained before a lead exists.
+type WorkQueueAttachment struct {
+	Path     string `json:"path"`
+	Name     string `json:"name"`
+	MimeType string `json:"mimeType"`
+	Bytes    int64  `json:"bytes"`
+}
+
 // WorkQueueItem is an assignment's durable history, not a stored session status.
 type WorkQueueItem struct {
-	ID               string            `json:"id"`
-	CreationHash     string            `json:"-"`
-	ProjectID        ProjectID         `json:"projectId"`
-	LaneID           string            `json:"laneId"`
-	Position         int64             `json:"position"`
-	Title            string            `json:"title,omitempty" maxLength:"120"`
-	Draft            bool              `json:"draft,omitempty"`
-	Prompt           string            `json:"prompt"`
-	Settings         WorkQueueSettings `json:"settings"`
-	State            string            `json:"state" enum:"pending,in_progress,completed"`
-	Phase            string            `json:"phase" enum:"pending,starting,running,stopping,paused,blocked,completed"`
-	Outcome          string            `json:"outcome,omitempty" enum:"completed,cancelled"`
-	Error            string            `json:"error,omitempty"`
-	LeadSessionID    SessionID         `json:"leadSessionId,omitempty"`
-	OrchestratorID   SessionID         `json:"orchestratorId,omitempty"`
-	Attempt          string            `json:"-"`
-	DispatchID       string            `json:"-"`
-	DispatchAccepted bool              `json:"-"`
-	CancelRequested  bool              `json:"cancelRequested"`
-	ResumeGeneration int64             `json:"-"`
-	Revision         int64             `json:"revision"`
-	CreatedAt        time.Time         `json:"createdAt"`
-	UpdatedAt        time.Time         `json:"updatedAt"`
-	StartedAt        *time.Time        `json:"startedAt,omitempty"`
-	CompletedAt      *time.Time        `json:"completedAt,omitempty"`
+	ID               string                `json:"id"`
+	CreationHash     string                `json:"-"`
+	ProjectID        ProjectID             `json:"projectId"`
+	LaneID           string                `json:"laneId"`
+	Position         int64                 `json:"position"`
+	Title            string                `json:"title,omitempty" maxLength:"120"`
+	Draft            bool                  `json:"draft,omitempty"`
+	Prompt           string                `json:"prompt"`
+	Attachments      []WorkQueueAttachment `json:"attachments,omitempty"`
+	Settings         WorkQueueSettings     `json:"settings"`
+	State            string                `json:"state" enum:"pending,in_progress,completed"`
+	Phase            string                `json:"phase" enum:"pending,starting,running,stopping,paused,blocked,completed"`
+	Outcome          string                `json:"outcome,omitempty" enum:"completed,cancelled"`
+	Error            string                `json:"error,omitempty"`
+	LeadSessionID    SessionID             `json:"leadSessionId,omitempty"`
+	OrchestratorID   SessionID             `json:"orchestratorId,omitempty"`
+	Attempt          string                `json:"-"`
+	DispatchID       string                `json:"-"`
+	DispatchAccepted bool                  `json:"-"`
+	CancelRequested  bool                  `json:"cancelRequested"`
+	ResumeGeneration int64                 `json:"-"`
+	Revision         int64                 `json:"revision"`
+	CreatedAt        time.Time             `json:"createdAt"`
+	UpdatedAt        time.Time             `json:"updatedAt"`
+	StartedAt        *time.Time            `json:"startedAt,omitempty"`
+	CompletedAt      *time.Time            `json:"completedAt,omitempty"`
 }
 
 // WorkQueueView is the bounded project screen snapshot.
 type WorkQueueView struct {
-	DraftSupported     bool                   `json:"draftSupported,omitempty"`
-	AutoMergeSupported bool                   `json:"autoMergeSupported"`
-	Queue              ProjectWorkQueue       `json:"queue"`
-	Lanes              []WorkQueueLane        `json:"lanes"`
-	Items              []WorkQueueItemSummary `json:"items"`
-	Defaults           WorkQueueSettings      `json:"defaults"`
-	HasMore            bool                   `json:"hasMore"`
+	AttachmentsSupported bool                   `json:"attachmentsSupported,omitempty"`
+	DraftSupported       bool                   `json:"draftSupported,omitempty"`
+	AutoMergeSupported   bool                   `json:"autoMergeSupported"`
+	Queue                ProjectWorkQueue       `json:"queue"`
+	Lanes                []WorkQueueLane        `json:"lanes"`
+	Items                []WorkQueueItemSummary `json:"items"`
+	Defaults             WorkQueueSettings      `json:"defaults"`
+	HasMore              bool                   `json:"hasMore"`
 }
 
 // WorkQueueItemSummary bounds list responses without repeating every saved brief.

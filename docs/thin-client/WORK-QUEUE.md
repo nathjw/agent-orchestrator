@@ -627,3 +627,33 @@ or restart any live host. Stop queues before downgrading to a pre-Draft daemon.
 The saved Draft flag is separate from the editor's unsent, in-memory form draft.
 The form keeps that choice across navigation and locks it during submission.
 No listener, authentication, local execution or desktop IPC capability changes.
+
+## Work item attachments (2026-11-27)
+
+The thin client's work item editor accepts the same user-selected files as Chat:
+pick multiple files, paste images/files into the prompt, or drop them onto the
+prompt area. Chips show original names, sizes and new-image thumbnails; each
+file can be removed. The Chat limits apply: eight files, 50 MiB per file and
+100 MiB total, with SVG rejected. Saving waits until file reads finish. Unsent
+new-item files survive navigation in renderer memory alongside the prompt.
+
+Files upload when the item is saved. The daemon retains canonical bytes under
+its existing confined attachment store, scoped to the work item ID. A new
+`attachments_json` column stores only descriptors, never base64. Pending edits
+retain omitted attachments, accept references only from that item's saved list,
+and allow explicit removal with an empty list. Admitted/completed items are
+read-only. Large saves use Chat's upload timeout marker. The optional
+`attachmentsSupported` capability disables uploads on older hosts.
+
+Lead preparation resolves the durable queue create identity and verifies the
+project, orchestrator and active/noncancelled item before reading any bytes.
+The ordinary spawn attachment flow copies them into the lead's canonical store
+and Git-excluded `.ao/attachments` workspace directory. Both Chat and Terminal
+receive those paths in the durable deferred assignment. Staging must not create
+an attachment-only kickoff turn; preserve that fence on upstream spawn merges.
+Files remain available through ordinary session attachment restoration after
+worktree removal. Saved item chips retain names/sizes; reopening does not load
+file bytes or offer a new desktop filesystem capability.
+
+Deploy a matching daemon before using the controls. No listener, authentication,
+Cloud, telemetry, local process or preload authority changes are required.

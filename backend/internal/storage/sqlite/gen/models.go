@@ -1203,6 +1203,7 @@ type WorkQueueItem struct {
 	CompletedAt      sql.NullTime
 	Title            string
 	Draft            bool
+	AttachmentsJson  string
 }
 
 type WorkQueueLane struct {

@@ -10281,6 +10281,19 @@ export interface components {
         WorkQueueActionResponse: {
             ok: boolean;
         };
+        WorkQueueAttachment: {
+            /** Format: int64 */
+            bytes: number;
+            mimeType: string;
+            name: string;
+            path: string;
+        };
+        WorkQueueAttachmentInput: {
+            data?: string;
+            mimeType?: string;
+            name?: string;
+            path?: string;
+        };
         WorkQueueInspectionResponse: {
             item: components["schemas"]["WorkQueueItem"];
             lead?: components["schemas"]["ControllersSessionView"];
@@ -10290,6 +10303,7 @@ export interface components {
             workflow: string;
         };
         WorkQueueItem: {
+            attachments?: components["schemas"]["WorkQueueAttachment"][];
             cancelRequested: boolean;
             /** Format: date-time */
             completedAt?: null | string;
@@ -10321,6 +10335,7 @@ export interface components {
             updatedAt: string;
         };
         WorkQueueItemRequest: {
+            attachments?: null | components["schemas"]["WorkQueueAttachmentInput"][];
             clientRequestId?: string;
             draft?: null | boolean;
             laneId: string;
@@ -10404,6 +10419,7 @@ export interface components {
             found: boolean;
         };
         WorkQueueResponse: {
+            attachmentsSupported?: boolean;
             autoMergeSupported: boolean;
             defaults: components["schemas"]["WorkQueueSettings"];
             draftSupported?: boolean;

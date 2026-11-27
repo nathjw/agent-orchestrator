@@ -29169,6 +29169,37 @@ components:
       required:
       - ok
       type: object
+    WorkQueueAttachment:
+      properties:
+        bytes:
+          format: int64
+          type: integer
+        mimeType:
+          type: string
+        name:
+          type: string
+        path:
+          type: string
+      required:
+      - path
+      - name
+      - mimeType
+      - bytes
+      type: object
+    WorkQueueAttachmentInput:
+      properties:
+        data:
+          type: string
+        mimeType:
+          maxLength: 255
+          type: string
+        name:
+          maxLength: 255
+          type: string
+        path:
+          maxLength: 255
+          type: string
+      type: object
     WorkQueueInspectionResponse:
       properties:
         item:
@@ -29196,6 +29227,10 @@ components:
       type: object
     WorkQueueItem:
       properties:
+        attachments:
+          items:
+            $ref: '#/components/schemas/WorkQueueAttachment'
+          type: array
         cancelRequested:
           type: boolean
         completedAt:
@@ -29278,6 +29313,13 @@ components:
       type: object
     WorkQueueItemRequest:
       properties:
+        attachments:
+          items:
+            $ref: '#/components/schemas/WorkQueueAttachmentInput'
+          maxItems: 8
+          type:
+          - "null"
+          - array
         clientRequestId:
           maxLength: 64
           type: string
@@ -29497,6 +29539,8 @@ components:
       type: object
     WorkQueueResponse:
       properties:
+        attachmentsSupported:
+          type: boolean
         autoMergeSupported:
           type: boolean
         defaults:
