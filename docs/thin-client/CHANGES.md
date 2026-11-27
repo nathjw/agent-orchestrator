@@ -4,6 +4,15 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Consistent merged colours (2026-11-28)
+
+- `061fcafc0e` uses the board's existing `status-merged` purple token for
+  merged PR badges, merged/done inspector timeline markers, shared PR status
+  summaries and task-link preview labels/dots. Passing checks and merge
+  readiness retain their existing success colours.
+- Preserve the explicit merged presentation tones on upstream merges. This
+  changes renderer styling only; no daemon, API, IPC or execution boundary changes.
+
 ## Bounded workflow failure recovery (2026-11-28)
 
 - `4fa4d22338` keeps exhausted automatic reviews out of orchestrator attention
