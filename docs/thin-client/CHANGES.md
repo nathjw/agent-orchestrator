@@ -18,7 +18,11 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   their existing defaults. Host-specific defaults, archive and harness pages
   remain separate. No daemon API, preload capability, local execution, Cloud,
   telemetry or network permission is added.
-- All 226 thin tests, frontend and E2E typechecks, thin packaging/audit and the
+- `50e85f5917` preserves a covered project and its unsaved draft when Settings
+  is opened from the project's Harnesses recovery page. The shell regression
+  verifies that the project editor stays mounted through both global sections
+  and returns on close; the native fixture also exercises the recovery route.
+- All 227 thin tests, frontend and E2E typechecks, thin packaging/audit and the
   three real Electron API-boundary tests pass on Node 24.22.3. The focused native
   settings fixture verifies first pairing, editing, forgetting the final host,
   width changes, preserved route, Escape dismissal and restored footer focus.
