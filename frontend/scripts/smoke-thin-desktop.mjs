@@ -11,6 +11,30 @@ import { createHash } from "node:crypto";
 // Run after thin:package in an isolated worktree. Only disposable fixture data is used.
 const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
 const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
+const queuedMessagesFocus = process.env.AO_THIN_SMOKE_QUEUED_MESSAGES_ONLY === "1";
+const queuedMessagesBaseline = process.env.AO_THIN_SMOKE_QUEUED_MESSAGES_BASELINE === "1";
+const queuedTranscriptBaseline = process.env.AO_THIN_SMOKE_QUEUED_TRANSCRIPT_BASELINE === "1";
+let queuedPrompts = ["a", "b", "c"];
+let queuedPromotion;
+function queuedMessagesConversation() {
+	const at = "2026-11-28T00:00:00Z";
+	const carried = queuedPromotion?.sources.slice(0, -1) ?? [];
+	const providerInput = queuedPromotion?.sources.length > 1
+		? "Orchestrator pending messages in enqueue order. Each JSON item is one complete message; kind steer identifies active-turn guidance. Content blocks follow the same item order, using contentStart and contentCount indices.\n" + JSON.stringify(queuedPromotion.sources.map(text => ({ kind: "message", text, origin: "human" })))
+		: queuedPromotion?.selected;
+	return {
+		conversationId: "queued-conversation", sessionId: "smoke-session", harness: "codex", mode: "chat", controller: "busy", capabilities: ["steer"], latestSequence: queuedPromotion ? 6 : 4, activeBranchId: "root",
+		turns: [{ id: "active-turn", providerTurnId: "active-provider", state: "running", requestedAt: at, startedAt: at }, ...queuedPrompts.map(id => ({ id, state: "queued", requestedAt: at }))],
+		messages: [
+			{ id: "active-prompt", turnId: "active-turn", role: "user", origin: "human", text: "Continue the current request", sequence: 1, createdAt: at },
+			...[...carried, ...queuedPrompts].map(id => ({ id: `message-${id}`, turnId: id, clientMessageId: `queued-${id}`, role: "user", origin: "human", text: id, sequence: ["a", "b", "c"].indexOf(id) + 2, revision: 0, createdAt: at })),
+			...(queuedPromotion ? [{ id: "work-before-steer", turnId: "active-turn", role: "assistant", text: "Work before steering", sequence: 5, createdAt: at }] : []),
+		],
+		activities: queuedPromotion ? [{ id: "queued-steer", turnId: "active-turn", sequence: 6, revision: 0, activityKind: "system", status: "completed", summary: queuedPromotion.selected, providerItemId: `steer:queued-${queuedPromotion.selected}`, detail: { event: "steer", origin: "human", text: queuedPromotion.selected, clientMessageId: `queued-${queuedPromotion.selected}`, sourceTurnId: queuedPromotion.selected, providerInputCaptured: true, providerInputText: providerInput, providerInputContent: null, providerInputSourceTurnIds: queuedPromotion.sources, providerInputStoredOnTurn: false }, createdAt: at }] : [],
+		batchedDeliveries: carried.map(turnId => ({ turnId, deliveredWithTurnId: "active-turn", steerActivityId: "queued-steer" })),
+		settings: { model: "fixture-model", approvalMode: "bypass-permissions", reasoningEffort: "low" },
+	};
+}
 const noticesFocus = process.env.AO_THIN_SMOKE_NOTICES_ONLY === "1";
 const noticesBaseline = process.env.AO_THIN_SMOKE_NOTICES_BASELINE === "1";
 function noticesConversation() {
@@ -660,6 +684,18 @@ const server = createServer(async (req, res) => {
 			{ id: "image-reply", turnId: "image-turn", role: "assistant", text: "Here are the images to review.\n\n![First image](images/first.png) ![Second image](images/second.png) ![Third image](images/third.png)", sequence: 2 },
 		], activities: [], settings: { model: "fixture-model", approvalMode: "bypass-permissions", reasoningEffort: "low" },
 	});
+	if (queuedMessagesFocus && path.endsWith("/conversation")) return send(queuedMessagesConversation());
+	if (queuedMessagesFocus && req.method === "POST" && /\/conversation\/turns\/[^/]+\/(steer|cancel)$/.test(path)) {
+		const id = path.split("/").at(-2);
+		if (path.endsWith("/steer")) {
+			const index = queuedPrompts.indexOf(id);
+			queuedPromotion = { selected: id, sources: queuedMessagesBaseline ? [id] : queuedPrompts.slice(0, index + 1) };
+			queuedPrompts = queuedMessagesBaseline ? queuedPrompts.filter(value => value !== id) : queuedPrompts.slice(index + 1);
+			return send({ sourceTurnId: id, providerTurnId: "active-provider", activityId: "queued-steer" }, 202);
+		}
+		queuedPrompts = queuedPrompts.filter(value => value !== id);
+		res.writeHead(204); res.end(); return;
+	}
 	if (noticesFocus && path.endsWith("/conversation")) return send(noticesConversation());
 	if (coordinationFocus && path.endsWith("/conversation")) return send(coordinationConversation());
 	if (path.endsWith("/conversation"))
@@ -894,7 +930,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -1366,6 +1402,43 @@ try {
 		await expect.poll(previewRequests).toBe(chatLinksBaseline ? 2 : 1);
 		assert.deepEqual(errors, []);
 		console.log(JSON.stringify({ scope: "Chat external browser default", baseline: chatLinksBaseline, ok: true, osSandbox: sandbox.enabled, externalUrls: await externalUrls(), previewRequests: previewRequests(), evidence, errors }));
+		return;
+	}
+	if (queuedMessagesFocus) {
+		await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 1000));
+		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-session"; });
+		const dock = page.getByTestId("queued-message-dock");
+		await expect(dock).toBeVisible();
+		await expect(dock.getByRole("button", { name: "Delete queued message" })).toHaveCount(3);
+		await page.screenshot({ path: join(evidence, "queued-messages-initial.png") });
+		await page.getByTestId("queued-message-b").getByRole("button", { name: "Steer this queued message into the running turn" }).click();
+		await expect.poll(() => queuedPrompts).toEqual(queuedMessagesBaseline ? ["a", "c"] : ["c"]);
+		await expect(page.getByTestId("queued-message-b")).toHaveCount(0);
+		if (!queuedMessagesBaseline) await expect(page.getByTestId("queued-message-a")).toHaveCount(0);
+		await expect(page.getByTestId("queued-message-c")).toBeVisible();
+		const assertPersistedOrder = async () => {
+			if (queuedMessagesBaseline) return;
+			const first = page.getByText("a", { exact: true });
+			const selected = page.getByText("b", { exact: true });
+			await expect(first).toBeVisible();
+			await expect(selected).toBeVisible();
+			await expect.poll(async () => page.getByText("Work before steering", { exact: true }).evaluate((node, other) => Boolean(node.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING), await first.elementHandle())).toBe(true);
+			await expect.poll(async () => first.evaluate((node, other) => Boolean(node.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING), await selected.elementHandle())).toBe(!queuedTranscriptBaseline);
+		};
+		await assertPersistedOrder();
+		await page.reload();
+		await expect(page.getByTestId("queued-message-c")).toBeVisible();
+		await assertPersistedOrder();
+		await page.screenshot({ path: join(evidence, "queued-messages-steered.png") });
+		await page.getByTestId("queued-message-c").getByRole("button", { name: "Delete queued message" }).click();
+		await expect(page.getByTestId("queued-message-c")).toHaveCount(0);
+		await page.reload();
+		await expect(page.getByTestId("queued-message-c")).toHaveCount(0);
+		await assertPersistedOrder();
+		assert.equal(requests.filter(([method, path]) => method === "POST" && path.endsWith("/turns/b/steer")).length, 1);
+		assert.equal(requests.filter(([method, path]) => method === "POST" && path.endsWith("/turns/c/cancel")).length, 1);
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({ scope: "queued Chat steering and removal", baseline: queuedMessagesBaseline, transcriptBaseline: queuedTranscriptBaseline, persistedTranscriptOrder: !queuedMessagesBaseline && !queuedTranscriptBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
 		return;
 	}
 	if (noticesFocus) {

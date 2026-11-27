@@ -184,8 +184,8 @@ func (s *Service) SteerOrSend(
 	return controller.SteerOrSend(ctx, msg, recoverOnly)
 }
 
-// PromoteQueuedTurn delivers one already queued turn into the active turn. The
-// daemon reads the queued content; callers identify it but cannot replace it.
+// PromoteQueuedTurn delivers the queue through the selected turn into the active
+// turn. The daemon reads the content; callers identify it but cannot replace it.
 func (s *Service) PromoteQueuedTurn(
 	ctx context.Context,
 	id domain.SessionID,
@@ -212,8 +212,8 @@ func (c *Controller) steerer() (ports.ChatSteerer, bool) {
 	return steerer, ok && c.Capabilities().Has(ports.ChatCapabilitySteer)
 }
 
-// PromoteQueuedTurn reserves a durable queue item, asks the provider to absorb
-// it, then records the destination and retires the source as one store operation.
+// PromoteQueuedTurn reserves the queue through a selected item, asks the provider
+// to absorb it in order, then records and retires every source atomically.
 func (c *Controller) PromoteQueuedTurn(
 	ctx context.Context,
 	turnID string,
@@ -243,18 +243,19 @@ func (c *Controller) PromoteQueuedTurn(
 	if !ok {
 		return PromoteQueuedTurnResult{}, ErrNoActiveTurn
 	}
-	queued, err := c.store.ReserveQueuedTurnForPromotion(ctx, c.conversation.ID, turnID, c.now())
+	batch, err := c.store.ReserveQueuedTurnsForPromotion(ctx, c.conversation.ID, turnID, c.now())
 	if err != nil {
 		return PromoteQueuedTurnResult{}, fmt.Errorf("%w: %s: %w", ErrTurnNotQueued, turnID, err)
 	}
 	release := func() {
-		if releaseErr := c.store.ReleaseQueuedTurnPromotion(
-			context.WithoutCancel(ctx), c.conversation.ID, turnID); releaseErr != nil {
+		if releaseErr := c.store.ReleaseQueuedBatch(
+			context.WithoutCancel(ctx), c.conversation.ID, queuedBatchIDs(batch)); releaseErr != nil {
 			c.log.Error("failed to release queued turn promotion", "turn", turnID, "error", releaseErr)
 		}
 	}
 	// Only the user's own queued words can be promoted: typed messages, and
 	// user-authored content AO relayed as automation (Browser annotations).
+	queued := batch[len(batch)-1]
 	if queued.Origin != domain.MessageOriginHuman && !queued.AuthoredByUser {
 		release()
 		return PromoteQueuedTurnResult{}, fmt.Errorf("%w: %s", ErrTurnNotQueued, turnID)
@@ -264,8 +265,8 @@ func (c *Controller) PromoteQueuedTurn(
 		// may already have accepted the steer. The durable safety transition must
 		// survive that cancellation or the source remains visibly queued forever.
 		settleCtx := context.WithoutCancel(ctx)
-		if settleErr := c.store.SettleTurnByID(
-			settleCtx, turnID, domain.TurnStateFailed, ErrPromotionUncertain.Error(), c.now()); settleErr != nil {
+		if settleErr := c.store.FailQueuedBatch(
+			settleCtx, c.conversation.ID, queuedBatchIDs(batch), ErrPromotionUncertain.Error(), c.now()); settleErr != nil {
 			c.log.Error("failed to settle uncertain queued turn promotion",
 				"turn", turnID, "cause", cause, "error", settleErr)
 		}
@@ -282,8 +283,21 @@ func (c *Controller) PromoteQueuedTurn(
 	msg := ports.ChatUserMessage{
 		Text: queued.Text, Content: content, Origin: queued.Origin,
 		AuthoredByUser: queued.AuthoredByUser, ClientMessageID: queued.ClientMessageID,
+		SenderSessionID: queued.SenderSessionID, SenderProjectID: queued.SenderProjectID,
+		SenderDisplayName: queued.SenderDisplayName,
 	}
-	ref, err := steerer.Steer(ctx, target, excerptDeliveryMessage(msg))
+	providerMessage := excerptDeliveryMessage(msg)
+	if len(batch) > 1 {
+		providerMessage, err = c.queuedBatchInput(ctx, batch, nil)
+		if err != nil {
+			release()
+			return PromoteQueuedTurnResult{}, err
+		}
+	}
+	// Use the selected row's handle for the one provider operation.
+	providerMessage.ClientMessageID = msg.ClientMessageID
+	providerMessage.Origin = msg.Origin
+	ref, err := steerer.Steer(ctx, target, providerMessage)
 	if err != nil {
 		classified := classify(err)
 		switch {
@@ -310,13 +324,13 @@ func (c *Controller) PromoteQueuedTurn(
 	}
 	activityID := c.newID()
 	activity, err := makeSteerActivity(activityID, msg, turnID, steerProviderInput{
-		Text: msg.Text, Content: msg.Content, SourceTurnIDs: []string{turnID},
+		Text: providerMessage.Text, Content: providerMessage.Content, SourceTurnIDs: queuedBatchIDs(batch),
 	})
 	if err != nil {
 		return PromoteQueuedTurnResult{}, settleUncertain(err)
 	}
-	if err := c.store.CompleteQueuedTurnPromotion(
-		ctx, c.conversation.ID, turnID, landed, activity, c.now()); err != nil {
+	if err := c.store.CompleteQueuedTurnsPromotion(
+		context.WithoutCancel(ctx), c.conversation.ID, queuedBatchIDs(batch), landed, activity, c.now()); err != nil {
 		return PromoteQueuedTurnResult{}, settleUncertain(err)
 	}
 	return PromoteQueuedTurnResult{

@@ -16,6 +16,12 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   succeeds and retains manual-intervention facts through failed Stop attempts.
   Regressions prove transient recovery, three-attempt exhaustion and Stop/Start
   fences; uncertain delivery still requires cancellation rather than replay.
+- `5a04dd06b7` bounds Stop/cancel failures with the same delayed three-attempt
+  budget, retains stopped-queue diagnostics and sends exhausted cleanup to the
+  human inbox. Real-loop regressions prove bounded runtime calls, revisions and
+  CDC events; only explicit human recovery rearms cleanup.
+- Merged private main `51f3b8e451`, preserving both ledger entries. The only
+  conflict was this ledger; upstream chat and storage changes are retained.
 - Human-only `work_queue_failed` notifications reuse the authenticated remote
   inbox and queue target. An additive migration retains notification history
   and dedupe tombstones. Generated SQL/API artifacts accompany the source.
@@ -33,6 +39,21 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
 - Preserve the scheduler/supervision/callback and notification seams on upstream
   merges; see [the recovery contract](FAILURE-RECOVERY.md). No new listener,
   desktop execution, telemetry, model fallback or permission downgrade.
+
+## Top-level outgoing session messages (2026-11-28)
+
+- `5bd4a10189` keeps **Messaged session** blocks outside both **Worked for** and
+  ordinary activity groups in thin Chat, including after a live turn settles and
+  when reopening history. Commands and delivery output remain expandable in place.
+- Preserve the `session.send` command-step action and thin notice guard when
+  merging upstream. They reuse existing command parsing, including wrappers and
+  absolute executable paths; help, quoted command text and read-only session
+  commands retain their normal folds. Full desktop folding is unchanged.
+- Validation includes the focused regression/parser checks, complete thin suite,
+  both TypeScript checks, Linux thin packaging/capability audit and matching
+  sandboxed native Electron base/fixed captures. Exact broader frontend results
+  and environment/platform gaps are recorded in the PR and session report.
+- No daemon, API, network, credential, execution or permission-boundary change.
 
 ## Claude timeline setup repetition (2026-11-28)
 
@@ -3430,3 +3451,22 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   The ledger conflict retains both independent histories; merged API artifacts
   are regenerated from source. Reviewer owner IDs, archived history and admission
   boundaries are unchanged by the integration.
+
+## Steering queued prompts and removing messages (2026-11-28)
+
+- Steering a queued prompt now sends every preceding queued message with it in
+  the current durable order, as one provider input. Later messages remain queued.
+  Reservations and successful transcript updates are atomic; definitive refusal
+  restores the complete prefix, and ambiguous outcomes fail the complete prefix
+  without automatic redelivery. Earlier automation retains its sender metadata.
+- The thin queue's removal action uses a visible × button and the existing
+  authenticated cancellation route. Steer tooltips explain the inclusive prefix.
+  Preserve the shared queue/store seams and thin-only icon on upstream merges.
+- No new API, migration, listener, desktop execution or IPC capability is added.
+  Upgrade the paired daemon for inclusive steering; the desktop alone cannot
+  change an older host's queue delivery. Checks and native fixture evidence are
+  recorded in the task PR and session report.
+- Review follow-up keeps the delivered prefix before the selected prompt in
+  its steer segment, after earlier assistant work. Mounted and native tests use
+  the persisted steer/delivery receipts and reload the conversation; ordinary
+  batch placement, the steer's timestamp and its visual-turn identity survive.
