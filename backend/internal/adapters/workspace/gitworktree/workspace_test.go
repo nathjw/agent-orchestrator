@@ -862,6 +862,7 @@ func TestDestroyRefusesStillRegisteredPathAndPreservesDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	path := filepath.Join(ws.managedRoot, "proj", "sess")
 	if err := mkdirFile(path, "keep.txt"); err != nil {
 		t.Fatalf("seed path: %v", err)
@@ -916,6 +917,7 @@ func TestDestroyClassifiesDirtyWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	path := filepath.Join(ws.managedRoot, "proj", "sess")
 	if err := mkdirFile(path, "keep.txt"); err != nil {
 		t.Fatalf("seed path: %v", err)

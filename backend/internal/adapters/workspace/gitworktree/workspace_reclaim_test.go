@@ -25,6 +25,7 @@ func TestDestroyReclaimReportsAlreadyAbsentWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	ctx := context.Background()
 	cfg := ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess-absent", Branch: "feature/absent"}
 
@@ -70,6 +71,7 @@ func TestDestroyReclaimReportsRemovedWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	ctx := context.Background()
 	cfg := ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess-present", Branch: "feature/present"}
 

@@ -26,6 +26,7 @@ func TestWorkspaceIntegrationForceDestroyDirtyWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	ctx := context.Background()
 	cfg := ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess-fd", Branch: "feature/force-destroy"}
 

@@ -83,6 +83,7 @@ func TestDestroyDiscardStillRefusesDirtyWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	ctx := context.Background()
 	info, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: "feature/one"})
 	if err != nil {
@@ -248,6 +249,7 @@ func TestDestroyReportsAMissingProjectRepoAsUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	ctx := context.Background()
 	info, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: "feature/one"})
 	if err != nil {
@@ -283,6 +285,7 @@ func TestDestroyFallsBackToGitWhenTheMoveIsImpossible(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	ctx := context.Background()
 	info, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: "feature/one"})
 	if err != nil {
@@ -338,6 +341,7 @@ func TestDestroyDefersRemovalFailureWhenTheDirectoryStillExists(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	path := filepath.Join(ws.managedRoot, "proj", "sess")
 	if err := mkdirFile(path, "stray.txt"); err != nil {
 		t.Fatalf("seed stray path: %v", err)
@@ -377,6 +381,7 @@ func TestDestroyDoesNotDeferPermanentRemovalFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	path := filepath.Join(ws.managedRoot, "proj", "sess")
 	if err := mkdirFile(path, "stray.txt"); err != nil {
 		t.Fatalf("seed stray path: %v", err)
@@ -433,6 +438,7 @@ func TestForceRemovalDoesNotPromiseDeferredCleanup(t *testing.T) {
 			if err != nil {
 				t.Fatalf("new: %v", err)
 			}
+			t.Cleanup(ws.waitForDiscards)
 			path := filepath.Join(ws.managedRoot, "proj", "sess")
 			if err := mkdirFile(path, "stray.txt"); err != nil {
 				t.Fatalf("seed stray path: %v", err)

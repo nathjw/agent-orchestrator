@@ -2434,3 +2434,47 @@ in an independent checkout. Complete preserved upstream private-profile tests
 continue to expect excluded capabilities; focused private tests pass. Native
 macOS/Windows and hosted CI remain unavailable; Actions is still disabled. None
 of those wider checks is represented as passing.
+
+## Test isolation and repeatability (2026-11-27)
+
+Shuffling the complete thin suite with seed `4101` exposed a startup-test leak:
+a sandbox-refusal case retained its mocked Chromium flag and failed module
+import, making the later sandboxed-startup case fail. Each startup case now
+resets its module cache, mocks and IPC registrations before importing main.
+All sandbox, permission and network-denial assertions are retained.
+
+Run the full thin suite with different file and test orders:
+
+```bash
+for seed in 4101 4102 4103; do
+  npm --prefix frontend run thin:test -- --maxWorkers=2 --sequence.shuffle --sequence.seed="$seed" || exit
+done
+```
+
+Each seed passes all 43 files and 373 tests. Frontend and E2E typechecks,
+the production thin renderer, Linux packaging and capability audit also pass
+(649 archive entries; 88,133-byte main process bundle).
+
+Backend tests launched inside AO must discard the enclosing session's private
+CLI connection credentials as well as its data directory and session identity.
+The shared `testenv.ClearSession` helper covers the protected transport keys;
+the real-daemon E2E harness now calls it before running tests. Provider fixture
+markers remain available to child test binaries.
+
+Race-enabled backend shuffling with seed `41` also exposed discarded-worktree
+cleanup escaping its originating test: the clean-stash fixture's background
+removal read the retry hook while the following cancellation fixture replaced
+it. Workspace fixtures that can discard or roll back worktrees now register
+`t.Cleanup(ws.waitForDiscards)`, including shared task/orphan helpers, so their
+background work finishes before another test replaces the hooks.
+
+Match CI's `umask 0022` for backend fixture permissions. On this host, use owned
+disk-backed compiler/test scratch outside any Git worktree rather than the shared memory-backed `/tmp`;
+quota exhaustion can otherwise produce unrelated Git, SQLite and linker failures.
+Use a real short path such as `/var/tmp/ao41`: symlinks also invalidate fixtures
+that compare Git's canonical repository paths. Live coordination
+environment variables must remain intact in the invoking agent shell; cleanup
+belongs inside the test processes.
+
+Hosted workflows remain manually disabled. Native Windows/macOS execution and
+remote CI are unavailable and are not represented as passing.

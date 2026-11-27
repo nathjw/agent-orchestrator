@@ -31,6 +31,7 @@ func TestWorkspaceIntegrationStashApplyRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	ctx := context.Background()
 	cfg := ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess-preserve", Branch: "feature/preserve"}
 
@@ -140,6 +141,7 @@ func TestWorkspaceIntegrationApplyPreservedConflict(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	ctx := context.Background()
 	cfg := ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess-conflict", Branch: "feature/conflict-test"}
 
@@ -229,6 +231,7 @@ func TestWorkspaceIntegrationStashCleanWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	ctx := context.Background()
 	cfg := ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess-clean", Branch: "feature/clean-stash"}
 

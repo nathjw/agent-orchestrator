@@ -23,6 +23,7 @@ func TestRenameTaskBranch(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			t.Cleanup(ws.waitForDiscards)
 			ctx := context.Background()
 			var info ports.WorkspaceProjectInfo
 			runGit(t, git, repo, "branch", "ao/fix-login/other")
@@ -250,6 +251,7 @@ func newTwoRepoTask(t *testing.T) (string, *Workspace, ports.WorkspaceProjectInf
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(ws.waitForDiscards)
 	info, err := ws.CreateWorkspaceProject(context.Background(), ports.WorkspaceProjectConfig{ProjectID: "proj", SessionID: "proj-1", Kind: domain.KindWorker, Branch: "ao/proj-1", RootRepoPath: repo, BaseBranch: "main", Repos: []ports.WorkspaceProjectRepoConfig{{Name: "child", RepoPath: child, RelativePath: "packages/child", BaseBranch: "main"}}})
 	if err != nil || len(info.Worktrees) < 2 {
 		t.Fatalf("workspace project = %+v, %v", info, err)
