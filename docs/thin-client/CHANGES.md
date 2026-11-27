@@ -25,6 +25,10 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   receipts are retired once; uncertain attention requires cancellation rather
   than replay. Real asynchronous coordination/SQLite regressions cover pending,
   accepted, failed and uncertain delivery, restart, active leads and item ownership.
+- `7221e05b9c` keeps expected recovery waits local to their queue item and skips
+  success resets. Other lanes cancel, complete and claim work while attention
+  waits on a busy orchestrator. Regressions retain receipt identity, revisions and
+  retry budgets across pending/dispatching waits; project persistence errors surface.
 - Merged private main `51f3b8e451`, preserving both ledger entries. The only
   conflict was this ledger; upstream chat and storage changes are retained.
 - Human-only `work_queue_failed` notifications reuse the authenticated remote
