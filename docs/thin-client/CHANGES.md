@@ -183,6 +183,13 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   without conflicts. Its frontend and documentation changes leave the complete
   validated backend tree byte-identical; completed default/private lifecycle,
   Chat/store, resume/native, API and build/vet/lint results remain applicable.
+- `c6b5e849a3` treats a missing ACP inventory hook as unverified, even though the
+  transport exposes `ChatProviderHibernator`. Both automatic reviewer retirement
+  and the enabled private idle policy retain such providers; explicit Stop/archive
+  still works. Actual ACP/SQLite/Chat lifecycle controls cover missing, false,
+  error and true inventories for an OpenCode 2 reviewer and idle DSH session,
+  retained ownership and native-preserving automatic shutdown. No new provider
+  inventory, execution authority or profile setting is introduced.
 - Private `ao_local` hosts enable the existing ten-minute idle hibernation policy
   at every boot; upstream remains opt-in. Orchestrators, viewed sessions and
   background work retain their existing guards and native resume behavior.

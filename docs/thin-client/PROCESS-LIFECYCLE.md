@@ -44,6 +44,13 @@ the controller generation, sends and durable work so an earlier inventory cannot
 authorize stopping a replacement or a newly completed follow-up. The native
 hibernation stop preserves conversation history for later Resume.
 
+The ACP transport always exposes that interface. A binding without a configured
+background inventory returns false, so automatic reviewer retirement and idle
+hibernation leave its provider running. This includes native ACP bindings such as
+OpenCode 2 and DSH until they supply a supported inventory. Explicit archive/Stop
+still releases their owned provider. The private ten-minute idle policy remains
+enabled; interface presence alone never establishes background quiescence.
+
 A panel that cannot advance does not block cleanup for unrelated reviewers.
 The sweep attempts the remaining panels and independent retirement, then returns
 their errors together. Failed panel work keeps its existing ownership guards.
