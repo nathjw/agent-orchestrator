@@ -1,3 +1,5 @@
+import { ContextMeter } from "./ContextMeter";
+import { useSessionInsightsStore } from "../../stores/session-insights-store";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatModel, TurnSettings } from "../../types/conversation";
@@ -34,8 +36,9 @@ vi.mock("../../lib/use-session-link-navigation", () => ({
 	useSessionLinkNavigation: () => mocks.openSessionLink,
 }));
 vi.mock("./ChatWorkspace", () => ({
-	ChatWorkspace: ({ onOpenShell, openingShell, shellError, onResumeAgent, onSessionLinkOpen, draftOwner, models, onChooseSettings, approvalModes, annotationNavigationRequest, onAnnotationNavigationHandled }: { onOpenShell?: () => void; openingShell?: boolean; shellError?: string; onResumeAgent?: () => void; onSessionLinkOpen?: (url: string) => void; draftOwner?: { sessionId: string }; models?: ChatModel[]; onChooseSettings?: (settings: TurnSettings) => void; approvalModes?: string[]; annotationNavigationRequest?: { id: string; messageId?: string }; onAnnotationNavigationHandled?: (id: string) => void }) => (
+	ChatWorkspace: ({ inspectionSessionId, inspectionReviewId, remoteHostId, sessionTitle, onOpenShell, openingShell, shellError, onResumeAgent, onSessionLinkOpen, draftOwner, models, onChooseSettings, approvalModes, annotationNavigationRequest, onAnnotationNavigationHandled }: { inspectionSessionId?: string | null; inspectionReviewId?: string; remoteHostId?: string; sessionTitle?: string; onOpenShell?: () => void; openingShell?: boolean; shellError?: string; onResumeAgent?: () => void; onSessionLinkOpen?: (url: string) => void; draftOwner?: { sessionId: string }; models?: ChatModel[]; onChooseSettings?: (settings: TurnSettings) => void; approvalModes?: string[]; annotationNavigationRequest?: { id: string; messageId?: string }; onAnnotationNavigationHandled?: (id: string) => void }) => (
 		<>
+		<ContextMeter sessionId={inspectionSessionId ?? undefined} reviewId={inspectionReviewId} hostId={remoteHostId} sessionTitle={sessionTitle} />
 		<button type="button" data-message-id={annotationNavigationRequest?.messageId} onClick={() => annotationNavigationRequest && onAnnotationNavigationHandled?.(annotationNavigationRequest.id)}>Navigation request</button>
 		{onResumeAgent ? <button onClick={onResumeAgent}>Resume agent</button> : null}
 		{onOpenShell ? <button type="button" data-opening={String(Boolean(openingShell))} data-error={shellError} onClick={onOpenShell}>Open shell</button> : null}
@@ -49,6 +52,23 @@ vi.mock("./ChatWorkspace", () => ({
 
 describe("ReviewerChatSurface", () => {
 	beforeEach(() => { mocks.openSessionLink.mockReset(); mocks.chooseSettings.mockReset(); });
+
+	it("opens inspection for the selected reviewer on its host before usage is reported", () => {
+		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+		try {
+			const { rerender } = render(<ReviewerChatSurface workerSessionId="worker-1" reviewId="primary" hostId="asb" />);
+			fireEvent.click(screen.getByRole("button", { name: "Inspect context" }));
+			expect(useSessionInsightsStore.getState().target).toEqual({
+				hostId: "asb", sessionId: "worker-1", reviewId: "primary", title: "terminal.reviewer", view: "context",
+			});
+			rerender(<ReviewerChatSurface workerSessionId="worker-1" reviewId="supporting" hostId="other-host" allowResume={false} />);
+			fireEvent.click(screen.getByRole("button", { name: "Inspect context" }));
+			expect(useSessionInsightsStore.getState().target).toMatchObject({ hostId: "other-host", reviewId: "supporting", sessionId: "worker-1" });
+		} finally {
+			vi.unstubAllEnvs();
+			useSessionInsightsStore.getState().close();
+		}
+	});
 
 	it("connects the shared Resume control to reviewer recovery for its worker owner", () => {
 		render(<ReviewerChatSurface workerSessionId="worker-1" reviewId="review-1" />);

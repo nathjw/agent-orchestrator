@@ -3171,6 +3171,29 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   has 775 passes and only the existing localization failure. The history test
   now waits for browser rollback before issuing its next Back.
 
+## Reviewer context and timeline access (2026-11-27)
+
+- Reviewer Chat now enables its input's context control, including before usage
+  arrives, and opens the existing Context / Timeline inspector for that exact
+  primary or supporting reviewer. Host/reviewer query keys and component state
+  keep the lead, other reviewers and other hosts separate.
+- Added read-only reviewer context/timeline routes and regenerated API artifacts.
+  The inspection service uses the review conversation owner for durable/live
+  measurements; native resolution uses that review's harness and provider/TUI
+  binding with the worker's directory. Missing native data retains labelled AO
+  reviewer history; unknown review IDs fail without reading the lead history.
+- Preserve the optional reviewer-native reader seam, the shared inspection views,
+  and the thin-only context button when merging upstream. Desktop capabilities,
+  listeners, authentication, storage schema and agent admission remain unchanged.
+- Validation and implementing commit: recorded in the task PR and session report.
+  Both desktop and daemon must be upgraded for the new routes.
+
+- Compatibility follow-up on current private main `fcb8c3213f`: archived reviewer
+  context/timeline and Chat/Terminal native history are covered with runtime and
+  Chat launchers unavailable. The owning review ID and retained history remain
+  intact; 42 focused reviewer-tab seam tests and the archived Go checks pass at
+  one worker. This adds coverage without changing API implementation/contracts.
+
 ## Large HTML artifact previews (2026-11-27)
 
 - Implementation `ebb9d944bf` removes the shared artifact reader's 256 KiB
@@ -3219,3 +3242,9 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   returns to section one instead of retrying an invalid offset. Mounted and
   sandboxed native regressions cover a delayed unchanged focus refetch and a
   shorter rewrite that still needs sections; read/edit/security bounds stay intact.
+
+- Reviewer inspection integration preserves private main `c4c2610acf` (agent-raised
+  drafts, large HTML sections, notification styling and task-summary changes).
+  The ledger conflict retains both independent histories; merged API artifacts
+  are regenerated from source. Reviewer owner IDs, archived history and admission
+  boundaries are unchanged by the integration.

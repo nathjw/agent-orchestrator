@@ -5,7 +5,7 @@ import { Button } from "../../renderer/components/ui/button";
 import { Input } from "../../renderer/components/ui/input";
 import { clientForHost } from "../../renderer/lib/host-clients";
 import { apiErrorException } from "../../renderer/lib/api-error-exception";
-import { useSessionInsightsStore } from "../../renderer/stores/session-insights-store";
+import { useSessionInsightsStore, type SessionInsightsTarget } from "../../renderer/stores/session-insights-store";
 import { useBackNavigation } from "../../renderer/lib/back-navigation";
 import {
 	contextCategories,
@@ -61,7 +61,7 @@ export function SessionInsights({ navigationKey }: { navigationKey?: string }) {
 			window.removeEventListener("hashchange", close);
 			if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
 		};
-	}, [target?.hostId, target?.sessionId, close, navigationKey]);
+	}, [target?.hostId, target?.sessionId, target?.reviewId, close, navigationKey]);
 	if (!target) return null;
 	const switchView = (view: "context" | "timeline") => useSessionInsightsStore.getState().open({ ...target, view });
 	return (
@@ -92,23 +92,26 @@ export function SessionInsights({ navigationKey }: { navigationKey?: string }) {
 				</Button>
 			</header>
 			{target.view === "context" ? (
-				<ContextInspector key={`${target.hostId}/${target.sessionId}`} {...target} />
+				<ContextInspector key={`${target.hostId}/${target.sessionId}/${target.reviewId ?? ""}`} {...target} />
 			) : (
-				<TimelineInspector key={`${target.hostId}/${target.sessionId}`} {...target} />
+				<TimelineInspector key={`${target.hostId}/${target.sessionId}/${target.reviewId ?? ""}`} {...target} />
 			)}
 		</section>
 	);
 }
-function ContextInspector({ hostId, sessionId }: { hostId: string; sessionId: string }) {
+function ContextInspector({ hostId, sessionId, reviewId }: SessionInsightsTarget) {
 	const [search, setSearch] = useState("");
 	const [kind, setKind] = useState("all");
 	const [selected, setSelected] = useState("");
 	const query = useQuery({
-		queryKey: ["session-context", hostId, sessionId],
+		queryKey: ["session-context", hostId, sessionId, reviewId],
 		retry: 1,
 		staleTime: 30_000,
 		queryFn: async () => {
-			const { data, error } = await clientForHost(hostId).GET("/api/v1/sessions/{sessionId}/context", { params: { path: { sessionId } } });
+			const client = clientForHost(hostId);
+			const { data, error } = reviewId
+				? await client.GET("/api/v1/reviews/{reviewId}/context", { params: { path: { reviewId } } })
+				: await client.GET("/api/v1/sessions/{sessionId}/context", { params: { path: { sessionId } } });
 			if (error || !data) throw apiErrorException(error, "Could not inspect context.");
 			return data;
 		},
@@ -342,7 +345,7 @@ function RecordedTextAllocation({ sources, initiallyOpen = false }: { sources: C
 		</details>
 	);
 }
-function TimelineInspector({ hostId, sessionId }: { hostId: string; sessionId: string }) {
+function TimelineInspector({ hostId, sessionId, reviewId }: SessionInsightsTarget) {
 	const [expanded, setExpanded] = useState<Set<string>>(new Set());
 	const [selected, setSelected] = useState("");
 	const [filter, setFilter] = useState("");
@@ -356,7 +359,7 @@ function TimelineInspector({ hostId, sessionId }: { hostId: string; sessionId: s
 		return () => clearInterval(timer);
 	}, []);
 	const query = useInfiniteQuery<TimelineView, Error, InfiniteData<TimelineView, number>, string[], number>({
-		queryKey: ["session-timeline", hostId, sessionId],
+		queryKey: ["session-timeline", hostId, sessionId, reviewId ?? ""],
 		initialPageParam: 0,
 		retry: 1,
 		refetchInterval: (query) =>
@@ -366,9 +369,11 @@ function TimelineInspector({ hostId, sessionId }: { hostId: string; sessionId: s
 				? 5000
 				: false,
 		queryFn: async ({ pageParam }) => {
-			const { data, error } = await clientForHost(hostId).GET("/api/v1/sessions/{sessionId}/timeline", {
-				params: { path: { sessionId }, query: pageParam ? { before: pageParam } : {} },
-			});
+			const client = clientForHost(hostId);
+			const query = pageParam ? { before: pageParam } : {};
+			const { data, error } = reviewId
+				? await client.GET("/api/v1/reviews/{reviewId}/timeline", { params: { path: { reviewId }, query } })
+				: await client.GET("/api/v1/sessions/{sessionId}/timeline", { params: { path: { sessionId }, query } });
 			if (error || !data) throw apiErrorException(error, "Could not load timeline.");
 			return data;
 		},

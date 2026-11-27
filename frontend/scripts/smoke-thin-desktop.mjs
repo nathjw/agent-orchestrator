@@ -41,7 +41,9 @@ const chatLinksBaseline = process.env.AO_THIN_SMOKE_CHAT_LINKS_BASELINE === "1";
 const orchestratorContextFocus = process.env.AO_THIN_SMOKE_ORCHESTRATOR_CONTEXT_ONLY === "1";
 const orchestratorContextBaseline = process.env.AO_THIN_SMOKE_ORCHESTRATOR_CONTEXT_BASELINE === "1";
 let orchestratorReset = false;
-const reviewWorkflowFocus = process.env.AO_THIN_SMOKE_REVIEW_WORKFLOW_ONLY === "1";
+const reviewerInspectionFocus = process.env.AO_THIN_SMOKE_REVIEWER_INSPECTION_ONLY === "1";
+const reviewerInspectionBaseline = process.env.AO_THIN_SMOKE_REVIEWER_INSPECTION_BASELINE === "1";
+const reviewWorkflowFocus = process.env.AO_THIN_SMOKE_REVIEW_WORKFLOW_ONLY === "1" || reviewerInspectionFocus;
 const reviewWorkflowBaseline = process.env.AO_THIN_SMOKE_REVIEW_WORKFLOW_BASELINE === "1";
 let reviewWorkflowSynthesis = false;
 const multiReviewFocus = process.env.AO_THIN_SMOKE_MULTI_REVIEW_ONLY === "1";
@@ -285,6 +287,11 @@ const server = createServer(async (req, res) => {
   const body=await readBody(req);assert.equal(body.revision,item.revision);
   Object.assign(item,{category:body.category??item.category,attachments:body.attachments?.map(a=>item.attachments.find(saved=>saved.path===a.path))??item.attachments,title:body.title??"",prompt:body.prompt,laneId:body.laneId,settings:body.settings,draft:body.draft??item.draft,revision:item.revision+1});
   Object.assign(queueFixture.items.find(row=>row.id===item.id),item,{promptPreview:item.prompt});return send({item});
+ }
+ if (reviewerInspectionFocus && /^\/api\/v1\/reviews\/[^/]+\/(context|timeline)$/.test(path)) {
+  const id=path.split("/")[4];
+  if (path.endsWith("/context")) return send({sessionId:id,live:false,usage:{contextUsed:42000,contextWindow:200000},text:{source:"recorded-conversation",complete:false,sources:[{id:"review-instructions",kind:"user_request",role:"user",title:`Review request for ${id}`,text:`Inspect only the PR assigned to ${id}.`,raw:{role:"user",content:`Inspect only the PR assigned to ${id}.`},rawSource:"ao",bytes:60,truncated:false}],warnings:[]},warnings:[]});
+  return send({sessionId:id,items:[{id:"review-turn",kind:"request",title:`Review timeline for ${id}`,status:"completed",startedAt:inspectionTime(0),endedAt:inspectionTime(1000),text:`Review completed by ${id}.`,truncated:false}],usage:[],oldestSequence:1,hasMore:false,warnings:[]});
  }
  if (/^\/api\/v1\/sessions\/[^/]+\/context$/.test(path)) return send({sessionId:"smoke-session",live:true,observedAt:inspectionTime(1980),usage:{contextUsed:156000,contextWindow:1000000,inputTokens:1000,outputTokens:200,cachedTokens:0,totalTokens:1200},allocation:{categories:[{name:"Messages",tokens:102000},{name:"System prompt",tokens:32000},{name:"Tools",tokens:22000},{name:"Free space",tokens:844000}],memoryFiles:[{path:"AGENTS.md",tokens:840}],systemTools:[{name:"Read",tokens:240},{name:"Bash",tokens:340}]},text:{source:"claude-native-request",modelId:"claude-opus-5-5",observedAt:inspectionTime(1970),complete:true,sources:inspectionSources,warnings:[]},warnings:[]});
  if (/^\/api\/v1\/sessions\/[^/]+\/timeline$/.test(path)) return send({sessionId:"smoke-session",items:inspectionItems,usage:Array.from({length:5},(_,i)=>({at:inspectionTime(200+i*400),turnId:"inspect-request",contextUsed:40000+i*29000,contextWindow:1000000,contextReported:true,cost:.25+i*.45,currency:"USD",sourceEpoch:"claude-sdk:fixture",epochKnown:true})),oldestSequence:1,hasMore:false,warnings:[]});
@@ -602,7 +609,7 @@ const server = createServer(async (req, res) => {
 		const id = path.split("/")[4];
 		const primary = id === "smoke-review";
 		const text = primary ? (reviewWorkflowSynthesis ? "I received reports from both additional reviewers. I compared them with my independent draft, verified the changed lines, combined duplicate findings and rejected an unsupported claim. The overall review is ready to post." : "My independent draft is complete. I am waiting for the two additional reviewer reports before checking their findings and posting the overall review.") : `Independent report from ${id}: verified the exact PR head and checked the dispatch boundary. This report is internal evidence for the primary reviewer.`;
-		return send({conversationId:`conversation-${id}`,sessionId:id,harness:"opencode-v2",mode:"chat",controller:"ready",latestSequence:2,activeBranchId:"root",turns:[],messages:[{id:`prompt-${id}`,role:"user",origin:"daemon",text:primary?"Review independently, then synthesize the panel reports before publishing.":"Independently inspect this PR and submit an internal report.",sequence:1},{id:`answer-${id}`,role:"assistant",text,sequence:2}],activities:[],settings:{model:"fixture-model",approvalMode:"bypass-permissions",reasoningEffort:"low"}});
+		return send({...(reviewerInspectionFocus && primary ? {usage:{contextUsed:42000,contextWindow:200000}} : {}),conversationId:`conversation-${id}`,sessionId:id,harness:"opencode-v2",mode:"chat",controller:"ready",latestSequence:2,activeBranchId:"root",turns:[],messages:[{id:`prompt-${id}`,role:"user",origin:"daemon",text:primary?"Review independently, then synthesize the panel reports before publishing.":"Independently inspect this PR and submit an internal report.",sequence:1},{id:`answer-${id}`,role:"assistant",text,sequence:2}],activities:[],settings:{model:"fixture-model",approvalMode:"bypass-permissions",reasoningEffort:"low"}});
 	}
 	if (path === "/api/v1/sessions/smoke-session/reviews") return send({ reviewerHandleId: "", reviewerHarness: "opencode-v2", reviews: [], runs: [], ...(showReviewerFixture ? { reviewerSurface: { mode: "chat", reviewId: "smoke-review", harness: "opencode-v2" }, activeReviewers: [{ mode: "chat", reviewId: "smoke-review", harness: "opencode-v2" }] } : { activeReviewers: [] }) });
 	if (path === "/api/v1/reviews/smoke-review/conversation") return send({
@@ -846,7 +853,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -948,6 +955,34 @@ try {
 	await page.getByRole("button", { name: "Add host", exact: true }).click();
 	await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
 	await closeSettings();
+	if (reviewerInspectionFocus) {
+  await page.evaluate(()=>{window.location.hash="/host/smoke-asb/project/smoke-project/session/smoke-session";});
+  await page.getByRole("tab",{name:"Reviewer",exact:true}).click();
+  await expect(page.getByText(/^My independent draft is complete/)).toBeVisible();
+  await page.screenshot({path:join(evidence,`reviewer-context-${reviewerInspectionBaseline?"before":"after"}.png`)});
+  const inspect=()=>page.getByRole("button",{name:"Inspect context",exact:true});
+  if (reviewerInspectionBaseline) { await expect(inspect()).toHaveCount(0); }
+  else {
+   const panel=page.getByRole("region",{name:"Session inspection"});
+   for (const id of ["smoke-review","support-a"]) {
+    if(id==="support-a") await page.getByRole("tab",{name:"Reviewer 2 · opencode-v2",exact:true}).click();
+    await inspect().click();
+    await expect(panel.getByRole("button",{name:"Raw JSON",exact:true})).toHaveAttribute("aria-pressed","true");
+    await expect(panel.getByText(`"Inspect only the PR assigned to ${id}."`,{exact:false})).toBeVisible();
+    await page.screenshot({path:join(evidence,`${id}-context-after.png`)});
+    await panel.getByRole("button",{name:"Timeline",exact:true}).click();
+    await expect(panel.getByRole("button",{name:`Review timeline for ${id}`,exact:true})).toBeVisible();
+    await page.screenshot({path:join(evidence,`${id}-timeline-after.png`)});
+    await panel.getByRole("button",{name:"Back to conversation",exact:true}).click();
+   }
+   assert.ok(requests.some(([method,path])=>method==="GET"&&path==="/api/v1/reviews/smoke-review/context"));
+   assert.ok(requests.some(([method,path])=>method==="GET"&&path==="/api/v1/reviews/support-a/timeline"));
+   assert.equal(requests.some(([,path])=>/^\/api\/v1\/sessions\/[^/]+\/(context|timeline)$/.test(path)),false);
+  }
+  assert.equal(requests.some(([method,path])=>method==="POST"&&path.includes("/conversation/messages")),false);
+  assert.deepEqual(errors,[]);
+  console.log(JSON.stringify({scope:"reviewer context and timeline",baseline:reviewerInspectionBaseline,ok:true,osSandbox:sandbox.enabled,noPromptSubmitted:true,evidence,errors}));return;
+ }
 	if (reviewWorkflowFocus) {
 		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-session"; });
 		const primary = () => page.getByRole("tab", {name:"Reviewer",exact:true});
