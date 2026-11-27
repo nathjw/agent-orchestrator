@@ -877,6 +877,10 @@ func (c chatLauncher) StopReviewChat(ctx context.Context, reviewID string) error
 	return c.svc.StopForOwner(ctx, domain.ReviewConversationOwner(reviewID))
 }
 
+func (c chatLauncher) RetireIdleReviewChat(ctx context.Context, reviewID string) (bool, error) {
+	return c.svc.RetireIdleReviewChat(ctx, reviewID)
+}
+
 func (c chatLauncher) StartChat(ctx context.Context, cfg sessionmanager.ChatStart) (sessionmanager.ChatStarted, error) {
 	if err := c.waitForPersistentHostReconcile(ctx); err != nil {
 		return sessionmanager.ChatStarted{}, err

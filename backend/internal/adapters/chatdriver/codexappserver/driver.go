@@ -52,8 +52,9 @@ type codexPlugin interface {
 // process is a running app-server, abstracted so tests can substitute pipes for
 // a child process.
 type process struct {
-	stdin  io.WriteCloser
-	stdout io.Reader
+	hostIdentity string
+	stdin        io.WriteCloser
+	stdout       io.Reader
 	// reconnected means the provider process and initialized protocol connection
 	// survived a prior daemon. The replacement must not initialize/resume it a
 	// second time.
@@ -653,6 +654,7 @@ func (d *Driver) connectSession(
 		return nil, false, fmt.Errorf("%w: persistent host: %w", ports.ErrChatDriverUnavailable, err)
 	}
 	proc := &process{
+		hostIdentity:  transport.HostIdentity,
 		stdin:         transport.Stdin,
 		stdout:        transport.Stdout,
 		reconnected:   transport.Reconnected,
@@ -663,6 +665,13 @@ func (d *Driver) connectSession(
 			// As for ACP hosts: the host's own shutdown can take about 6 s.
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
+			if transport.HostIdentity != "" {
+				err := persistenthost.ShutdownOwned(shutdownCtx, dataDir, string(sessionID), transport.HostIdentity)
+				if errors.Is(err, persistenthost.ErrHostChanged) {
+					return ports.ErrChatProviderHostChanged
+				}
+				return err
+			}
 			return persistenthost.Shutdown(shutdownCtx, dataDir, string(sessionID))
 		},
 	}

@@ -29,6 +29,8 @@ distinct from the full upstream desktop.
 - [Independent task agents](TASK-AGENTS.md): shared-checkout subtabs, archive/restore,
   reversible locking, retained history and merge seams for project tasks and
   standalone sessions.
+- [Host process cleanup](PROCESS-LIFECYCLE.md): turn completion, reviewer retirement,
+  idle hibernation, archive shutdown and retained conversation history.
 - [Deterministic completion messages](DETERMINISTIC-MESSAGING.md): explicit caller
   notification choices, correlated work outcomes and durable queued wakeups.
 - [Messaging refinement and evaluation](MESSAGING-EVAL.md): quiet progress,

@@ -9,6 +9,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 )
 
 type hibernationSettingsStore struct{ err error }
@@ -32,21 +33,22 @@ func (*hibernationSettingsStore) SetAccountHandoff(context.Context, bool, time.T
 	return nil
 }
 
-func TestChatHibernationGateResetsOnDaemonBoot(t *testing.T) {
+func TestChatHibernationGateResetsToProfileDefaultOnDaemonBoot(t *testing.T) {
 	ctx := context.Background()
 	store := &hibernationSettingsStore{}
 	first := New(store, nil, Offering{}, nil)
-	if first.ChatHibernationEnabled() {
-		t.Fatal("new daemon enabled chat hibernation")
+	wantDefault := localprofile.Enabled
+	if first.ChatHibernationEnabled() != wantDefault {
+		t.Fatalf("new daemon chat hibernation = %v, want %v", first.ChatHibernationEnabled(), wantDefault)
 	}
-	snapshot, err := first.SetChatHibernationEnabled(ctx, true)
-	if err != nil || !snapshot.ChatHibernationEnabled || !first.ChatHibernationEnabled() {
-		t.Fatalf("enable chat hibernation: snapshot=%+v err=%v", snapshot, err)
+	snapshot, err := first.SetChatHibernationEnabled(ctx, !wantDefault)
+	if err != nil || snapshot.ChatHibernationEnabled == wantDefault || first.ChatHibernationEnabled() == wantDefault {
+		t.Fatalf("toggle chat hibernation: snapshot=%+v err=%v", snapshot, err)
 	}
 	second := New(store, nil, Offering{}, nil)
 	snapshot, err = second.Get(ctx)
-	if err != nil || snapshot.ChatHibernationEnabled || second.ChatHibernationEnabled() {
-		t.Fatalf("restarted daemon retained chat hibernation: snapshot=%+v err=%v", snapshot, err)
+	if err != nil || snapshot.ChatHibernationEnabled != wantDefault || second.ChatHibernationEnabled() != wantDefault {
+		t.Fatalf("restarted daemon chat hibernation default = %v: snapshot=%+v err=%v", wantDefault, snapshot, err)
 	}
 }
 

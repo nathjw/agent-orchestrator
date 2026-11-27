@@ -107,6 +107,108 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   desktop smoke times out at the old topbar Notifications selector on both heads.
   All GitHub workflows are disabled, and macOS/Windows were not checked locally.
 
+## Host process cleanup (2026-11-27)
+
+- `98a941a422` stops boot recovery from recreating settled reviewer providers.
+  The existing review sweep retires finished Chat reviewers under their worker
+  lock and the Chat send fence. Running passes, unfinished turns, queued input,
+  approvals and provider operations prevent retirement. Saved primary/supporting
+  history remains readable; supporting panel archival also confirms shutdown
+  when earlier idle retirement has already cleared its handle.
+- Typed reviewer teardown now uses authenticated persistent-host shutdown when
+  no in-memory controller exists. Archived/missing workers no longer protect
+  their reviewer hosts during startup reconciliation. Task archive propagates
+  Chat shutdown errors and preserves the session/workspace for retry.
+- `11023235c1` rechecks the current interface under the worker lock during both
+  recovery and sweeping, so a delayed Chat snapshot cannot clear a live Terminal
+  reviewer's runtime ownership after an interface change.
+- `7f37d3d6c0` and `d928cfd8fd` preserve explicit reviewer Resume across idle cleanup
+  sweeps for the current live generation, including automatic passes reusing it.
+  A real owner-bound delivery regression
+  covers complete review, retirement, read-only inspection, Resume, sweep and
+  follow-up in the same native conversation; ordinary automatic reviewers,
+  replacement generations and explicit archive retain their cleanup behavior.
+- Follow-up merge of main `984c068fab` preserves its HTML artifact, account-usage
+  and notification changes. The ledger was the only conflict; the task-summary
+  and process-lifecycle records are both retained.
+- Rebase onto main `c4c2610acf` preserves attributed work drafts and every main
+  ledger entry. Only ledger conflicts required resolution; the backend feature
+  patch and tests are byte-identical to published head `7ff54a35e9`. Rebased
+  implementation equivalents are `fe8e5bf546`, `d8b2af48bc`, `2f2dfc1830` and
+  `033135e66f`; earlier hashes above retain their published review provenance.
+- `17d95159a3` keeps the settled controller generation empty when recording
+  completed-review retirement, so stopped reviewers no longer block harness
+  maintenance. SQLite regressions cover the installer gate, active/resumed
+  ownership, stale-generation cleanup, shutdown failure and retained history.
+  The subsequent main `8d833533ac` integration preserves reviewer context and
+  timeline inspection; its ledger merged without conflicts.
+- `56d61934c8` makes the retirement regressions wait for controller quiescence
+  after durable turn completion; running/queued-work assertions remain immediate.
+  Eleven private installer tests expect excluded cloudflared/Cua capabilities;
+  they reproduce on the reviewed head, while the supported installer cases pass.
+- `9056a871d9`, `c5daba7228` and `50185a9255` require provider-owned background
+  quiescence before automatic reviewer retirement, recheck generation and new
+  sends after inventory, and use native-preserving hibernation for the stop. False, failed or unsupported
+  checks retain the provider. Cold settled hosts without a controller retain
+  unverified ownership without recreating a completed runtime; unfinished-work
+  recovery and explicit Resume/archive keep their existing lifecycle paths.
+  Deferred live-provider cleanup stays distinct from cold unfinished work that
+  needs recovery; `8e0a56a45d` waits for actual inventory admission in the tests.
+  `e853679938` orders queued-turn completion after the provider's start receipt.
+- `3d3ecad646` integrates actual main `3d5ac08086`, including intentional-stop
+  pause handling, notification eligibility, visible Chat outcomes and Claude
+  timeline deduplication. The sole conflict retained both intentional-stop
+  tracking and native-preserving reviewer retirement in `Controller.Terminate`.
+  The stale-generation test adopts main's explicit cleanup-reason argument;
+  the remaining lifecycle implementation and regressions are unchanged.
+- `ae6dd5414c` lets independent reviewer cleanup proceed after panel errors,
+  returning joined failures while retaining failed panels' ownership guards.
+  SQLite coverage proves an unrelated completed provider retires only once;
+  a real ACP/owned-host regression also verifies retirement avoids native
+  `session/close`, Resume retains conversation identity in a new process, and
+  explicit teardown still closes the native session.
+- `a628495648` grants the interactive retirement hold only through the existing
+  user-facing reviewer Resume route. Worker restore and reviewer switching use
+  ordinary restoration, including for already-live reviewers, and remain eligible
+  for completed-provider cleanup. Real service/SQLite/owner-bound Chat coverage
+  reproduces the old hold leak and preserves explicit Resume follow-ups, history,
+  native identity and the existing generation/account-admission guards. The
+  HTTP route and response shapes are unchanged.
+- `3768e40e75` integrates actual main `7e634a84df` (queued-message steering and
+  removal clarity) without conflicts. Its queue/store/controller/frontend changes
+  and both ledger histories are retained. Combined validation reruns the affected
+  Chat/store and reviewer lifecycle boundaries; main's frontend work is preserved
+  without an additional broad frontend sweep.
+- `f68305a542` preserves subsequent main `51f3b8e451` (thin-chat message blocks)
+  without conflicts. Its frontend and documentation changes leave the complete
+  validated backend tree byte-identical; completed default/private lifecycle,
+  Chat/store, resume/native, API and build/vet/lint results remain applicable.
+- `c6b5e849a3` treats a missing ACP inventory hook as unverified, even though the
+  transport exposes `ChatProviderHibernator`. Both automatic reviewer retirement
+  and the enabled private idle policy retain such providers; explicit Stop/archive
+  still works. Actual ACP/SQLite/Chat lifecycle controls cover missing, false,
+  error and true inventories for an OpenCode 2 reviewer and idle DSH session,
+  retained ownership and native-preserving automatic shutdown. No new provider
+  inventory, execution authority or profile setting is introduced.
+- `99124fffbe` journals an admitted automatic retirement before transport shutdown,
+  preserving a bounded retry after failed host shutdown removes its controller.
+  Recovery targets only the captured owner, generation and authenticated host
+  instance, without restoring the runtime or closing native conversation state.
+  Resume cancels intent before native launch; new generations, turns, passes and
+  archive invalidate it durably. Five attempts with backoff retain ownership and
+  expose a manual-cleanup error if unconfirmed. Generation/work-fenced settlement
+  cannot clear a replacement. Migration `20261127181715449` adds the internal
+  operation journal; it stores no bearer credential and grants no new capability.
+  `a78c10d390` preserves the manual-cleanup explanation when startup recovery
+  records an exhausted shutdown error; no model diagnostic work is started.
+- Private `ao_local` hosts enable the existing ten-minute idle hibernation policy
+  at every boot; upstream remains opt-in. Orchestrators, viewed sessions and
+  background work retain their existing guards and native resume behavior.
+- Preserve these ownership/fencing seams when merging upstream, alongside
+  PR #42's parallel drafts, supporting reports, synthesis and retained histories.
+  No API wire change, thin IPC capability or listener change is added.
+  See [host lifecycle behavior and validation plan](PROCESS-LIFECYCLE.md).
+
 ## Parallel review stages and reviewer tabs (2026-11-27)
 
 - `f188889fff` starts the primary's independent draft alongside the saved

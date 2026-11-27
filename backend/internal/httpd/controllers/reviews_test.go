@@ -37,6 +37,7 @@ type fakeReviewService struct {
 	killed            bool
 	teardown          bool
 	restored          bool
+	resumed           bool
 	switchedHarness   domain.ReviewerHarness
 	rereviewSession   domain.SessionID
 	rereviewPRURL     string
@@ -134,6 +135,14 @@ func (f *fakeReviewService) TeardownReviewerTerminal(context.Context, domain.Ses
 
 func (f *fakeReviewService) RestoreReviewer(context.Context, domain.SessionID) error {
 	f.restored = true
+	if f.list.ReviewerHandleID == "" {
+		f.list.ReviewerHandleID = "review-mer-1"
+	}
+	return nil
+}
+
+func (f *fakeReviewService) ResumeReviewer(context.Context, domain.SessionID) error {
+	f.resumed = true
 	if f.list.ReviewerHandleID == "" {
 		f.list.ReviewerHandleID = "review-mer-1"
 	}
@@ -421,8 +430,8 @@ func TestReviewsRestoreReturnsReviewerHandle(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("status = %d body=%s", status, body)
 	}
-	if !svc.restored {
-		t.Fatal("RestoreReviewer was not called")
+	if !svc.resumed || svc.restored {
+		t.Fatal("reviewer Resume did not use the explicit user action")
 	}
 	for _, want := range []string{`"reviewerHandleId":"review-mer-1"`, `"reviews"`, `"runs"`, `"run-1"`} {
 		if !strings.Contains(string(body), want) {
