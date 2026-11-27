@@ -35,7 +35,7 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
 - `5775c1122e` removes the temporary ncurses source-URL change from `c188d338f8`.
   Shared build-source proposals stay separate from Reset/Remind; the final tmux
   source, version and checksum match the current private base.
-- Review follow-up validates queued replacements before persistence, including
+- `f6398d91e9` validates queued replacements before persistence, including
   retained text blocks. Older queued reset commands fail at drain time without
   blocking later safe work; provider dispatch rejects retained retry input too.
   Fake-provider regressions cover both `/clear` and `/new`, unchanged rejected
