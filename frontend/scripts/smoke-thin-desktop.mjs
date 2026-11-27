@@ -24,6 +24,9 @@ const markdownFocus = process.env.AO_THIN_SMOKE_MARKDOWN_ONLY === "1";
 const markdownBaseline = process.env.AO_THIN_SMOKE_MARKDOWN_BASELINE === "1";
 const chatImagesFocus = process.env.AO_THIN_SMOKE_CHAT_IMAGES_ONLY === "1";
 const chatImagesBaseline = process.env.AO_THIN_SMOKE_CHAT_IMAGES_BASELINE === "1";
+const renderPreviewFocus = process.env.AO_THIN_SMOKE_RENDER_PREVIEW_ONLY === "1";
+const renderPreviewBaseline = process.env.AO_THIN_SMOKE_RENDER_PREVIEW_BASELINE === "1";
+const renderPreviewRunning = renderPreviewFocus && !renderPreviewBaseline;
 const chatLinksFocus = process.env.AO_THIN_SMOKE_CHAT_LINKS_ONLY === "1";
 const chatLinksBaseline = process.env.AO_THIN_SMOKE_CHAT_LINKS_BASELINE === "1";
 const orchestratorContextFocus = process.env.AO_THIN_SMOKE_ORCHESTRATOR_CONTEXT_ONLY === "1";
@@ -102,7 +105,7 @@ let firstCommandComplete = false;
 let shellOutput = "Building the fixture…";
 let shellStartedAt = new Date().toISOString();
 let backgroundWaitPhase = 0;
-let showRenderFixture = false;
+let showRenderFixture = renderPreviewFocus;
 let showLeadWorkingFixture = false;
 let showPassiveProgressFixture = false;
 let artifactDeleted = false;
@@ -442,7 +445,7 @@ const server = createServer(async (req, res) => {
 
  if(path === "/api/v1/sessions/smoke-session/renders/smoke-render"){
   res.writeHead(200,{"content-type":"text/html","content-security-policy":"sandbox allow-scripts allow-forms; worker-src 'none'"});
-  return res.end("<!doctype html><html><body><h1>Remote page works</h1><script>document.body.dataset.scriptRan='yes';</script></body></html>");
+  return res.end("<!doctype html><html><body><h1>Remote page works</h1><label>Preview notes <input aria-label='Preview notes'></label><script>document.body.dataset.scriptRan='yes';</script></body></html>");
  }
  if(path.startsWith("/api/v1/sessions/smoke-library-child/preview/files/") || path.startsWith("/api/v1/sessions/smoke-standalone/preview/files/")){
   res.writeHead(200,{"content-type":"text/markdown"});return res.end(path.includes("smoke-library-child")?"# Archived research output\nRetained artifact.":"# Standalone artifact output\nRetained scratch artifact.");
@@ -587,10 +590,10 @@ const server = createServer(async (req, res) => {
 			sessionId: path.split("/")[4],
 			harness: showCostFixture || monitorPhase ? "claude-code" : "codex",
 			mode: "chat",
-			controller: showRunningCommandsFixture || backgroundWaitPhase ? "busy" : "ready",
+			controller: showRunningCommandsFixture || backgroundWaitPhase || renderPreviewRunning ? "busy" : "ready",
 			latestSequence: monitorPhase ? (monitorPhase > 1 ? 30 : 29) : backgroundWaitPhase ? 33 : showRunningCommandsFixture ? 30 : showLiveThinkingFixture || showRenderFixture ? 28 : 26,
 			activeBranchId: "root",
-			turns: [...(showLiveCostFixture?[]:[{ id: "smoke-old-turn", state: "completed", requestedAt: "2026-11-21T00:00:00Z", completedAt: "2026-11-21T00:00:05Z" }]), { id: "smoke-thought-turn", state: showLiveCostFixture || showLiveThinkingFixture || showRunningCommandsFixture || backgroundWaitPhase ? "running" : "completed", requestedAt: "2026-11-22T00:00:00Z", startedAt: "2026-11-22T00:00:00Z", completedAt: showLiveCostFixture || showLiveThinkingFixture || showRunningCommandsFixture || backgroundWaitPhase ? undefined : "2026-11-22T00:00:05Z" }],
+			turns: [...(showLiveCostFixture?[]:[{ id: "smoke-old-turn", state: "completed", requestedAt: "2026-11-21T00:00:00Z", completedAt: "2026-11-21T00:00:05Z" }]), { id: "smoke-thought-turn", state: showLiveCostFixture || showLiveThinkingFixture || showRunningCommandsFixture || backgroundWaitPhase || renderPreviewRunning ? "running" : "completed", requestedAt: "2026-11-22T00:00:00Z", startedAt: "2026-11-22T00:00:00Z", completedAt: showLiveCostFixture || showLiveThinkingFixture || showRunningCommandsFixture || backgroundWaitPhase || renderPreviewRunning ? undefined : "2026-11-22T00:00:05Z" }],
 			usage: { contextUsed: 156000, contextWindow: 1000000, inputTokens: 0, outputTokens: 0, cachedTokens: 0, totalTokens: 0 },
 			messages: [
 				{ id: "smoke-old-prompt", turnId: "smoke-old-turn", role: "user", origin: "human", text: "Earlier remote prompt", sequence: 1 },
@@ -798,7 +801,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: markdownFocus || chatImagesFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -1189,6 +1192,69 @@ try {
 		assert.equal(requests.some(([method,path])=>method === "POST" && path.endsWith("/conversation/messages")),false);
 		assert.deepEqual(errors, []);
 		console.log(JSON.stringify({scope:"Readable coordination posts", baseline:coordinationBaseline, ok:true, osSandbox:sandbox.enabled, evidence, errors}));
+		return;
+	}
+	if (renderPreviewFocus) {
+		await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 1000));
+		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/session/smoke-session"; });
+		// CDP key dispatch bypasses Electron/browser modal Escape handling.
+		const pressEscape = () => app.evaluate(({ BrowserWindow }) => {
+			const window = BrowserWindow.getAllWindows()[0];
+			window.focus();
+			window.webContents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
+			window.webContents.sendInputEvent({ type: "keyUp", keyCode: "Escape" });
+		});
+		const frame = page.locator('iframe[title="Remote rendered page"]');
+		const notes = page.frameLocator('iframe[title="Remote rendered page"]').getByRole("textbox", { name: "Preview notes" });
+		await expect(notes).toBeVisible({ timeout: 45000 });
+		await notes.fill("Kept preview state");
+		await page.screenshot({ path: join(evidence, `render-preview-inline-${renderPreviewBaseline ? "before" : "after"}.png`) });
+		await page.getByRole("button", { name: "Expand preview", exact: true }).click();
+		await page.getByRole("button", { name: "Reduce preview", exact: true }).scrollIntoViewIfNeeded();
+		await page.screenshot({ path: join(evidence, `render-preview-expanded-${renderPreviewBaseline ? "before" : "after"}.png`) });
+		if (!renderPreviewBaseline) {
+			const dialog = page.getByRole("dialog", { name: "Remote rendered page", exact: true });
+			const checkSize = async () => {
+				const bounds = await dialog.boundingBox();
+				const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+				assert.ok(Math.abs(bounds.x) < 1 && Math.abs(bounds.y) < 1 && Math.abs(bounds.width - viewport.width) < 1 && Math.abs(bounds.height - viewport.height) < 1, "HTML preview must fill the app window");
+			};
+			await checkSize();
+			assert.equal(await page.evaluate(() => document.fullscreenElement !== null), false);
+			await expect(notes).toHaveValue("Kept preview state");
+			await notes.click();
+			await pressEscape();
+			await expect(dialog).toHaveCount(0);
+			await expect(notes).toBeVisible();
+			await expect(notes).toHaveValue("Kept preview state");
+			await page.screenshot({ path: join(evidence, "render-preview-escape-after.png") });
+			await page.getByRole("button", { name: "Expand preview", exact: true }).focus();
+			await page.keyboard.press("Enter");
+			await expect(dialog).toBeVisible();
+			await dialog.getByRole("button", { name: "Reduce preview", exact: true }).focus();
+			await pressEscape();
+			await expect(dialog).toHaveCount(0);
+			await expect(notes).toBeVisible();
+			await page.screenshot({ path: join(evidence, "render-preview-header-escape-after.png") });
+			await page.getByRole("button", { name: "Expand preview", exact: true }).click();
+			await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1100, 750));
+			await checkSize();
+			await page.screenshot({ path: join(evidence, "render-preview-resized-after.png") });
+			await page.getByRole("button", { name: "Reduce preview", exact: true }).click();
+			await expect(dialog).toHaveCount(0);
+			await expect(notes).toBeVisible();
+			await expect(notes).toHaveValue("Kept preview state");
+			assert.equal(await frame.evaluate(element => element.style.height), "300px");
+		} else {
+			await notes.click();
+			await pressEscape();
+			await expect(page.getByRole("button", { name: "Reduce preview", exact: true })).toBeVisible();
+			await page.screenshot({ path: join(evidence, "render-preview-escape-before.png") });
+		}
+		assert.equal(requests.some(([method, path]) => method === "POST" && path.endsWith("/conversation/interrupt")), false, "Closing an HTML preview must not interrupt the running agent");
+		assert.deepEqual(errors, []);
+		assert.equal(requests.some(([method, path]) => method === "POST" && path.endsWith("/conversation/messages")), false);
+		console.log(JSON.stringify({ scope: "Full-app HTML preview", baseline: renderPreviewBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
 		return;
 	}
 	if (chatImagesFocus) {
