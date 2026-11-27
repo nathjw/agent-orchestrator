@@ -6297,7 +6297,9 @@ const TurnGroup = memo(function TurnGroup({
 		const updates = workerUpdatesOf(item);
 		// A direct send or steer is one row; a batch of reports is one line that opens to them.
 		if (updates.length > 0 && updates[0]?.state === undefined) {
-			const rows = <WorkerUpdateRows key={run.key} updates={updates} />;
+			const rows = import.meta.env.VITE_AO_THIN_CLIENT === "1" && item.kind === "activity"
+				? renderRun(run)
+				: <WorkerUpdateRows key={run.key} updates={updates} />;
 			// Reports a worker's steer carried in travel with it, as their own line.
 			const carried = batched?.under.get(item.id) ?? [];
 			if (carried.length === 0) return rows;

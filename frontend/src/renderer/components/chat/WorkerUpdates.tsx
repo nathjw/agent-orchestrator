@@ -12,8 +12,6 @@
 import { Bot, ChevronDown, ChevronRight, FileText, GitPullRequest, LoaderCircle, Split, Tag } from "@/components/app-icons";
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Trans, useTranslation } from "react-i18next";
-import type { Options } from "react-markdown";
-import { remarkPlainReferences } from "../../lib/session-links";
 import { cn } from "../../lib/utils";
 import { isSteer, type BatchedDelivery, type ConversationItem } from "../../types/conversation";
 import type { PullRequestFacts, WorkspaceSession } from "../../types/workspace";
@@ -21,6 +19,9 @@ import { ArtifactPathCode, ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces
 import { formatTime, humanVisibleText, QueuedNote, stripSteerSenderPrefix } from "./ChatTimelineItems";
 import { AgentAvatar } from "../AgentAvatar";
 import { Pressable } from "../ui/pressable";
+import { CoordinationPost } from "../../../thin-client/renderer/CoordinationPost";
+import { usePlainReferences } from "./agent-prose";
+export { usePlainReferences } from "./agent-prose";
 
 export interface WorkerUpdate {
 	key: string;
@@ -309,32 +310,6 @@ function useWorkerSession(sessionId: string | undefined, projectId?: string): Wo
 	return undefined;
 }
 
-// Keyed on which sessions exist, not on the workspace list: that list changes with every session
-// event, and a new plugin list re-parses every message that renders it.
-// ponytail: one cached session set; chats on two hosts at once rebuild in turn, key the cache by set if that shows up.
-type References = { sessions: string; plugins: Options["remarkPlugins"] };
-const referencesByWorkspaces = new WeakMap<object, References>();
-let latestReferences: References | undefined;
-
-/**
- * Agents message each other in plain prose; their paths read as code and the
- * sessions they name link to them. Built once per workspace list and shared by
- * every message, and the same list until a session is added or removed.
- */
-export function usePlainReferences(): Options["remarkPlugins"] {
-	const workspaces = useChatLinkWorkspaces();
-	let references = referencesByWorkspaces.get(workspaces);
-	if (!references) {
-		const sessions = JSON.stringify(workspaces.flatMap((workspace) => workspace.sessions.map((entry) => [entry.id, workspace.id])));
-		references = latestReferences?.sessions === sessions
-			? latestReferences
-			: { sessions, plugins: [[remarkPlainReferences, new Map(JSON.parse(sessions) as [string, string][])]] };
-		referencesByWorkspaces.set(workspaces, references);
-	}
-	latestReferences = references;
-	return references.plugins;
-}
-
 /** Prose one agent sent another, with its plain references highlighted. Its own component, so only drawn prose reads them. */
 function AgentProse({ text, muted, className }: { text: string; muted?: boolean; className?: string }) {
 	const references = usePlainReferences();
@@ -352,6 +327,10 @@ function WorkerUpdateRow({ update }: { update: WorkerUpdate }) {
 	// An older message names its sender only by session id; the session supplies its project and title.
 	const href = sessionHref({ sessionId: update.sessionId, projectId: update.projectId ?? session?.workspaceId });
 	const name = <span className="block truncate">{update.name === update.sessionId ? session?.title || update.name : update.name}</span>;
+	if (import.meta.env.VITE_AO_THIN_CLIENT === "1") return (
+		<CoordinationPost text={text} originalText={update.body} createdAt={update.createdAt} sessionId={update.sessionId} projectId={update.projectId} name={update.name} state={update.state} superseded={Boolean(update.state && !isCurrent(index, update))}
+			artifacts={artifacts.length > 0 ? <div className="mt-3 flex flex-wrap gap-3">{artifacts.map((path) => <ArtifactPathCode key={path} text={artifactReference(path, update.sessionId)}>{path.split("/").at(-1)}</ArtifactPathCode>)}</div> : undefined} />
+	);
 	return (
 		<div className="min-w-0 text-xs" data-testid="worker-update">
 			<div className="group -mx-1.5 flex h-7 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 text-muted-foreground transition-colors hover:bg-interactive-hover">
@@ -483,6 +462,11 @@ export function FromAgent({ item, queued, children }: { item: ConversationItem; 
 	const update = updates.length === 1 && !updates[0]!.state ? updates[0] : undefined;
 	const session = useWorkerSession(update?.sessionId, update?.projectId);
 	const via = relayedVia(item);
+	// The steer renderer also owns attachments, annotations and delivery warnings.
+	if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && item.kind === "activity" && update) return <>{children}</>;
+	if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && (update || via)) return (
+		<CoordinationPost text={update?.body ?? via!.body} createdAt={item.createdAt} sessionId={update?.sessionId} projectId={update?.projectId} name={update?.name ?? via?.name} queued={queued} midTurn={item.kind === "activity"} />
+	);
 	if (via) {
 		return (
 			<SenderRow
