@@ -567,7 +567,7 @@ export function AgentModelPicker({
 										</span>
 									</OptionMenuItem>
 								) : null}
-								{thin && modelsProblem ? <OptionMenuItem onSelect={(event) => { event.preventDefault(); void shownCatalogQuery.refetch(); }} className="text-xs">Retry model discovery</OptionMenuItem> : null}
+								{thin && modelsProblem ? <OptionMenuItem onSelect={(event) => { event.preventDefault(); void shownCatalogQuery.refetch(); }} className="text-xs">{t("agentSwitch.retryModels")}</OptionMenuItem> : null}
 								{waiting ? (
 									<OptionMenuItem disabled className="gap-2 text-xs text-muted-foreground">
 										<Loader2 aria-hidden="true" className="size-3 animate-spin" />

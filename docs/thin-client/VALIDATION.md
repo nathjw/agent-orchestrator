@@ -2456,9 +2456,12 @@ for seed in 4101 4102 4103; do
 done
 ```
 
-Each seed passes all 43 files and 373 tests. Frontend and E2E typechecks,
-the production thin renderer, Linux packaging and capability audit also pass
-(649 archive entries; 88,133-byte main process bundle).
+On the initial base, each seed passed all 43 files and 373 tests. After
+integrating main `fcb8c3213f`, each seed passes 45 files and 406 tests (1,218
+completed executions). An earlier seed-4103 attempt was interrupted and is not
+counted as a pass. Both typechecks, the thin renderer, Linux packaging and
+capability audit pass on integrated head `c1e4214224a9` (649 archive entries;
+88,133-byte main process bundle).
 
 Backend tests launched inside AO must discard the enclosing session's private
 CLI connection credentials as well as its data directory and session identity.
@@ -2500,3 +2503,37 @@ belongs inside the test processes.
 
 Hosted workflows remain manually disabled. Native Windows/macOS execution and
 remote CI are unavailable and are not represented as passing.
+
+The first complete frontend run on `c1e4214224a9` used Node 24.22.3,
+`CI=true`, `TZ=UTC`, umask 0022, pinned agent-browser 0.38.1 and the locked
+better-sqlite3 native binding:
+
+```bash
+npm --prefix frontend test -- --maxWorkers=2
+```
+
+It completed 852 files: 850 passed and two failed; 15,351 cases passed, two
+failed and seven were skipped (747.60s). These failures are required repairs:
+the optimistic-chat shell fixture lacked a real query provider, and the
+localization gate found 29 hardcoded JSX literals across nine renderer files.
+The other five cases reported from an earlier full run pass in this completed
+run; they are not excluded from the selection.
+
+The shell fixture now supplies a QueryClientProvider while retaining its
+imperative-client mocks and composer-identity assertions. The history limit
+fixture crosses both caps with fewer repeated large serializations and now
+asserts a strict entry reduction below 5,000. Global settings preloads its real
+lazy Updates section during fixture setup, keeping module transformation out
+of interaction deadlines. Localization uses existing activity labels and 32
+new keys in all nine catalogs; the gate and interpolation checks remain intact.
+Visible English copy and the private artifact's capability boundary are preserved;
+the working spinner reuses the existing translated activity label.
+Focused checks pass; final repeated full-frontend validation remains pending.
+
+Focused shuffling then exposed ChatWorkspace cases sharing retained draft and
+attachment state, plus a platform mock left on Linux before a macOS Find test.
+Give each case fresh fixture session identities (stable across remounts inside
+that case), reset the platform mock and restore spies after each case. All 294
+ChatWorkspace tests pass with each of seeds 4101, 4102 and 4103, at one worker
+(882 passing executions). The four initial ordering failures pass alone;
+failed/intermediate runs are retained separately, not counted as passes.

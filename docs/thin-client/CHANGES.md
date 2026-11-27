@@ -3118,3 +3118,22 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   All 406 thin tests and both typechecks pass; the affected shell CI selection
   has 775 passes and only the existing localization failure. The history test
   now waits for browser rollback before issuing its next Back.
+
+
+## Test stability across integrated main (2026-11-28)
+
+- Preserve thin startup sandbox/permission assertions while isolating mocked
+  modules, Chromium flags, IPC handlers and Artifact Library request history.
+  Integrated main `f9e110ccb6` and `fcb8c3213f` retain the private entry points,
+  `ao_local` profile and excluded upstream source/tests.
+- Test commits `26fbb48d58`, `81390aca16` and `c1e4214224` isolate CLI transport
+  fixtures, keychain homes and asynchronous workspace/catalog work. Product
+  connection and lifecycle behavior stays with the existing implementation.
+- Full frontend validation exposed a missing query provider and untranslated
+  shared renderer copy. Repair the fixtures and translations while retaining
+  assertions, English wording and all supported locale/interpolation checks.
+  Bound the history fixture's repeated serialization work without lowering
+  either production limit; preload the real lazy settings section for tests.
+- See VALIDATION.md and the registered task report for exact heads, commands,
+  seeds and completed versus interrupted results. Hosted Actions remain
+  owner-disabled; native platform prerequisites are reported separately.

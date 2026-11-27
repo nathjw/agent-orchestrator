@@ -4,6 +4,9 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../i18n";
 import { GlobalSettingsForm, type GlobalSettingsSection } from "./GlobalSettingsForm";
+// Load the real lazy section during fixture setup, keeping cold module
+// transformation outside the accessibility queries' interaction deadline.
+import "./settings/UpdatesSection";
 import { newChatDraftScope, readChatSessionDraft } from "../lib/chat-drafts";
 import { REPORT_PROBLEM_PROMPT } from "../lib/report-problem";
 import { useLocaleStore } from "../stores/locale-store";

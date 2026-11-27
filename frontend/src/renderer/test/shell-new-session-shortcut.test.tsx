@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { CancelledError, type QueryClient } from "@tanstack/react-query";
+import { CancelledError, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Suspense, type ComponentType, type PropsWithChildren } from "react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppShortcutEvent, KeybindingOverrides } from "../../shared/shortcuts";
@@ -426,12 +426,15 @@ const workspaces = [
 ] as unknown as WorkspaceSummary[];
 
 async function renderShell() {
+	// Descendants such as the session cost meter use real query hooks even
+	// though the shell's imperative query-client calls are mocked above.
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
 	const view = await act(async () => {
 		return render(
 			<Suspense fallback={null}>
 				<ShellRoute />
 			</Suspense>,
-			{ wrapper: TooltipProvider },
+			{ wrapper: ({ children }) => <QueryClientProvider client={queryClient}><TooltipProvider>{children}</TooltipProvider></QueryClientProvider> },
 		);
 	});
 	await waitFor(() => expect(shellMocks.onNewSessionShortcut).toHaveBeenCalledTimes(1), { timeout: 30_000 });

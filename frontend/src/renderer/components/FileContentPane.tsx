@@ -619,7 +619,7 @@ export function FileContentPane({
 		return (
 			<div ref={selectionPane} data-selection-toolbar-scope="" className={cn("relative min-w-0", mediaPreview && "flex h-full min-h-0 flex-col")}>
 				{toolbarNode}
-				{recordedChange ? <p className="border-b border-border px-3 py-2 text-xs text-muted-foreground">Recorded change · This shows the agent’s saved edit, not the current file on the host.</p> : null}
+				{recordedChange ? <p className="border-b border-border px-3 py-2 text-xs text-muted-foreground">{t("file.recordedChangeHint")}</p> : null}
 				<EditProvider createEditor={createReviewEditor}>
 				{effectiveMode === "diff" ? (
 					<AoDiffFile annotationRange={annotationRange} annotationReady={annotationReady}
@@ -652,7 +652,7 @@ export function FileContentPane({
 	return (
 		<div ref={selectionPane} data-selection-toolbar-scope="" className={cn("relative min-w-0", mediaPreview && "flex h-full min-h-0 flex-col")}>
 			{toolbarNode}
-			{recordedChange ? <p className="border-b border-border px-3 py-2 text-xs text-muted-foreground">Recorded change · This shows the agent’s saved edit, not the current file on the host.</p> : null}
+			{recordedChange ? <p className="border-b border-border px-3 py-2 text-xs text-muted-foreground">{t("file.recordedChangeHint")}</p> : null}
 			<EditProvider createEditor={createReviewEditor}>
 			{effectiveMode === "rendered" && renderedAvailable ? renderedView : fileView}
 			</EditProvider>

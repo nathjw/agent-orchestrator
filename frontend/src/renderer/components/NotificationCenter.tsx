@@ -1102,7 +1102,7 @@ const NotificationItem = memo(function NotificationItem({
 				role={canOpenSession ? "button" : undefined}
 				tabIndex={canOpenSession ? 0 : undefined}
 				// Row actions set title="" so this native tooltip does not show over them.
-				title={canOpenQueue ? "Open work queue" : canOpenSession ? t("notify.openSessionTitle") : undefined}
+				title={canOpenQueue ? t("notify.openWorkQueue") : canOpenSession ? t("notify.openSessionTitle") : undefined}
 			>
 				<div
 					className={cn(
