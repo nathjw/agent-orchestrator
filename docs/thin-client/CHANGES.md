@@ -2832,6 +2832,25 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   packaging/audit, native notification/fullscreen flows and the intercepted
   web-link handoff fixture pass. No real browser or agent turn is started.
 
+- Rebase onto private main `714704ad3d` preserves work-item startup notifications,
+  category/gallery behavior and Chat external links. Shared fixture insertion and
+  recording remain independent of the notification-only scenarios.
+- Review fix `b1a160fd25` retries failed unread snapshots despite connected SSE,
+  then stops polling after success. Its regression keeps the all/history query
+  healthy with 100 recent read rows while older unread page two fails, and
+  verifies count/attention recovery without acknowledgements or stream events.
+- The new `work_queue_start_failed` type also raises the sidebar attention cue.
+  Sessionless queue links use the shell's pending-save/host-panel navigation
+  boundary, retaining their owning host/project even when Archive is open.
+
+- Final checks: all 371 thin tests, 501 affected shared checks, both typechecks,
+  Linux package/audit and sandboxed native recovery, pagination/fullscreen,
+  original navigation, startup-failure and Chat-link flows pass. The recovery
+  comparison proves count/attention restoration without acknowledgements. Cold
+  native session waits allow 45 seconds (`9a7a805243`); earlier 15-second waits
+  timed out while loading. No JavaScript exceptions or real agent turns occur.
+  Prior broad-suite/platform gaps remain recorded; hosted workflows stay disabled.
+
 ## Maximised Chat image gallery (2026-11-27)
 
 - Implementation `934ce34de4` adds a thin-only, full-window image dialog with

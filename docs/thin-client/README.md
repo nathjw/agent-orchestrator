@@ -225,14 +225,16 @@ ordinary page headers no longer repeat its bell. Fullscreen panes keep an in-pan
 bell and inbox because they cover the sidebar. General and project sessions
 retain their own creation controls.
 
-Routine unread updates show a count badge. Unread input requests, merge decisions
-and review change requests additionally highlight the row with **Needs attention**
+Routine unread updates show a count badge. Unread input requests, merge decisions,
+review change requests and work-item startup failures additionally highlight the
+row with **Needs attention**
 and gently pulse its icon. The thin unread snapshot follows each host’s unread
 pages, so older decisions retain the cue. Resolved or acknowledged notices become
-quiet; inbox load failures highlight **Inbox unavailable** until recovery. Reduced-motion
-preferences disable the pulse. Opening the drawer acknowledges visible notices
-on their owning hosts; session links respect pending settings saves and close
-host panels, while individual clearing and Clear all retain host ownership.
+quiet; inbox load failures highlight **Inbox unavailable** until recovery. Failed
+snapshots retry even while SSE is connected; healthy streams stop that polling.
+Reduced-motion preferences disable the pulse. Opening the drawer acknowledges visible notices
+on their owning hosts; session and queue links respect pending settings saves and
+close host panels, while individual clearing and Clear all retain host ownership.
 The thin desktop has no local inbox or native OS notifications.
 
 `SidebarNavigation.tsx` and `SidebarSessionStatus.tsx` hold presentation extracted

@@ -54,10 +54,12 @@ APIs and existing SSE streams. Its urgency styling uses existing notification
 types, unread/resolved states and host query errors; no new feed is introduced.
 Thin unread snapshots follow each host’s existing cursors in a separate query
 cache; failed or repeated-cursor history cannot establish a quiet inbox. Request
-cancellation follows the existing host/query lifecycle. Fullscreen inbox content
+cancellation follows the existing host/query lifecycle. Failed REST snapshots
+retain recovery polling despite a connected SSE stream; success restores the
+stream-only refresh policy. Fullscreen inbox content
 portals only into its owning visible pane, with no new IPC or OS permission. A thin-only guard keeps the shared local inbox
 query disabled with an empty snapshot, preventing a local-daemon request or a
-spurious local-load error. Acknowledgement, clear and session navigation remain
+spurious local-load error. Acknowledgement, clear and session/queue navigation remain
 host scoped. No OS notification IPC or notification runtime was added.
 
 The saved thinking-display choice is a nonsecret renderer preference within the
