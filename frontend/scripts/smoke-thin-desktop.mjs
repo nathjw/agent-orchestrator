@@ -1302,7 +1302,7 @@ try {
 	}
 	if (renderPreviewFocus) {
 		await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 1000));
-		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/session/smoke-session"; });
+		await page.getByRole("complementary", { name: "Navigation", exact: true }).getByRole("button", { name: "Smoke agent", exact: true }).click();
 		// CDP key dispatch bypasses Electron/browser modal Escape handling.
 		const pressEscape = () => app.evaluate(({ BrowserWindow }) => {
 			const window = BrowserWindow.getAllWindows()[0];
@@ -1332,6 +1332,13 @@ try {
 			const input = await page.context().newCDPSession(page);
 			await input.send("Input.dispatchMouseEvent", { type: "mousePressed", x: 10, y: 10, button: "back", buttons: 8, clickCount: 1 });
 			await input.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 10, y: 10, button: "back", buttons: 0, clickCount: 1 });
+			await expect(dialog).toHaveCount(0);
+			await expect(page).toHaveURL(previewUrl);
+			await expect(notes).toHaveValue("Kept preview state");
+			await page.getByRole("button", { name: "Expand preview", exact: true }).click();
+			// Input inside the opaque iframe cannot bubble to the renderer listener.
+			await input.send("Input.dispatchMouseEvent", { type: "mousePressed", x: 500, y: 350, button: "back", buttons: 8, clickCount: 1 });
+			await input.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 500, y: 350, button: "back", buttons: 0, clickCount: 1 });
 			await expect(dialog).toHaveCount(0);
 			await expect(page).toHaveURL(previewUrl);
 			await expect(notes).toHaveValue("Kept preview state");
