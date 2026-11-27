@@ -4,6 +4,28 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Markdown reading width and embedded images (2026-11-27)
+
+- `fa800df8c9` makes Markdown documents follow the thin client's saved Chat width
+  preset: Normal, Wide, Wider or Full width. The shell publishes the existing
+  width variable on the document root so expanded artifact/file portals inherit
+  it too. Shared Markdown retains its previous width when no preference is set
+  by the shell; upstream builds keep their existing behavior.
+- Embedded document images open the existing Chat image dialog by click or
+  keyboard, with Escape and the close button dismissing it. Relative workspace,
+  snapshot and artifact image resolution stays on the existing host boundary;
+  failed sources retain alt text and thumbnails stay inert. Linked pictures open
+  the image viewer without nesting a button in a link.
+- Preserve the shared Markdown renderer/image seams and the shell root variable
+  when merging upstream. No API, preload, network, filesystem or execution
+  capability is added.
+- Focused tests (32), all thin tests (288), both TypeScript checks, Linux thin
+  packaging and capability audit pass. Sandboxed native before/after checks
+  measure 832px before and 1600px after at Full width, verify every preset,
+  saved preference reload, and image mouse/keyboard dismissal. The complete
+  upstream frontend and renderer smoke results are recorded in the task's
+  registered validation report; repository Actions is disabled at verification.
+
 ## Work item defaults (2026-11-27)
 
 - `83a6bb32dd` refreshes clean defaults forms when a background refetch
