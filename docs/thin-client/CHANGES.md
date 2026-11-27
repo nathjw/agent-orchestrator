@@ -29,6 +29,11 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   recovery keeps it hidden without deleting reports. The regression reproduces
   the completed-panel archive failure before the fix. Both complete review
   profiles pass with the race detector, along with Go build and vet.
+- `d49a081209` matches retained secondary chats to the snapshot's canonical
+  main run, so tied multi-PR root timestamps cannot hide completed supporting
+  tabs. The two-PR regression covers both root orderings and explicit archive;
+  complete default and `ao_local` review/service race suites, Go build and vet
+  pass. The parent archive check remains authoritative.
 - The task strip exposes every supporting identity, including same-harness
   reviewers, preserves selection through refreshed state and supports multiple
   review chats in split panes. Reviewer Chat forwards worker files/artifacts and
@@ -43,8 +48,8 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   shape change is needed. The branch is rebased onto main `f9e110ccb6`,
   retaining its HTML-preview smoke coverage and local daemon update workflow.
   The ledger was the only rebase conflict; both entries are preserved. The
-  implementation and tests are byte-identical to published head `45eb832927`,
-  so the completed validation below remains applicable.
+  implementation and tests at that rebase were byte-identical to published head
+  `45eb832927`, so its completed validation remained applicable.
 - Validation: 373 thin tests and 362 focused task/reviewer UI tests pass, as do
   both frontend typechecks, review race tests under default and `ao_local`
   profiles, native CLI E2E, the complete CLI/supervisor/HTTP race suites, Go build
