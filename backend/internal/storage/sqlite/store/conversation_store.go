@@ -2842,6 +2842,62 @@ func (s *Store) FailReservedQueuedBatch(ctx context.Context, conversationID stri
 	})
 }
 
+// ReserveQueuedTurnsForPromotion reserves the queue through the selected turn in
+// one transaction. Later messages remain available for normal queue draining.
+func (s *Store) ReserveQueuedTurnsForPromotion(
+	ctx context.Context,
+	conversationID, turnID string,
+	now time.Time,
+) ([]domain.QueuedTurn, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var batch []domain.QueuedTurn
+	err := s.inTx(ctx, "reserve queued turns for promotion", func(q *gen.Queries) error {
+		rows, err := q.SelectQueuedConversationBatch(ctx, conversationID)
+		if err != nil {
+			return err
+		}
+		selected := -1
+		for i, row := range rows {
+			if row.ID == turnID {
+				selected = i
+				break
+			}
+		}
+		if selected < 0 {
+			return fmt.Errorf("%w: %s", ErrQueuedTurnNotAvailable, turnID)
+		}
+		for _, row := range rows[:selected+1] {
+			changed, err := q.ReserveQueuedConversationTurnForPromotion(ctx,
+				gen.ReserveQueuedConversationTurnForPromotionParams{
+					PromotionStartedAt: sql.NullTime{Time: now, Valid: true},
+					ID:                 row.ID, ConversationID: conversationID,
+				})
+			if err := expectBatchRow("reserve queued promotion", row.ID, changed, err); err != nil {
+				return err
+			}
+			batch = append(batch, domain.QueuedTurn{
+				TurnID: row.ID, Text: row.Text, ClientMessageID: row.ClientMessageID,
+				Origin: row.Origin, DeliveryContentJSON: row.DeliveryContentJson,
+				SenderSessionID: row.SenderSessionID, SenderProjectID: row.SenderProjectID,
+				SenderDisplayName: row.SenderDisplayName,
+			})
+		}
+		// Preserve the selected message's user-authored relay eligibility.
+		selectedRow, err := q.SelectReservedConversationTurnForPromotion(ctx,
+			gen.SelectReservedConversationTurnForPromotionParams{ID: turnID, ConversationID: conversationID})
+		if err != nil {
+			return err
+		}
+		batch[selected].AuthoredByUser = selectedRow.AuthoredByUser != 0
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("reserve queued promotion through %s: %w", turnID, err)
+	}
+	return batch, nil
+}
+
 // ReserveQueuedTurnForPromotion atomically removes one selected queued turn from
 // automatic drain and returns the durable content that must be steered.
 func (s *Store) ReserveQueuedTurnForPromotion(
@@ -2896,14 +2952,17 @@ func (s *Store) ReleaseQueuedTurnPromotion(
 	return nil
 }
 
-// CompleteQueuedTurnPromotion records the visible steer and retires its queued
-// source together, so snapshots can never show both copies or neither copy.
-func (s *Store) CompleteQueuedTurnPromotion(
+// CompleteQueuedTurnsPromotion records the visible steer and retires its queued
+// sources together, so snapshots can never show a partial delivery.
+func (s *Store) CompleteQueuedTurnsPromotion(
 	ctx context.Context,
-	conversationID, sourceTurnID, providerTurnID string,
+	conversationID string, sourceTurnIDs []string, providerTurnID string,
 	activity domain.ConversationActivity,
 	now time.Time,
 ) error {
+	if len(sourceTurnIDs) == 0 {
+		return ErrQueuedTurnNotAvailable
+	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "complete queued turn promotion", func(q *gen.Queries) error {
@@ -2918,6 +2977,18 @@ func (s *Store) CompleteQueuedTurnPromotion(
 		if err := s.UpsertActivity(txCtx, conversationID, providerTurnID, activity, now); err != nil {
 			return err
 		}
+		for _, id := range sourceTurnIDs[:len(sourceTurnIDs)-1] {
+			changed, err := q.CompleteQueuedConversationBatchMember(ctx, gen.CompleteQueuedConversationBatchMemberParams{
+				CompletedAt:       sql.NullTime{Time: now, Valid: true},
+				PromotedToTurnID:  sql.NullString{String: target.ID, Valid: true},
+				BatchDeliveryKind: batchDeliveryKind(activity.ID), BatchDeliverySteerID: activity.ID,
+				ID: id, ConversationID: conversationID,
+			})
+			if err := expectBatchRow("complete queued promotion member", id, changed, err); err != nil {
+				return err
+			}
+		}
+		sourceTurnID := sourceTurnIDs[len(sourceTurnIDs)-1]
 		rows, err := q.CompleteQueuedConversationTurnPromotion(ctx,
 			gen.CompleteQueuedConversationTurnPromotionParams{
 				CompletedAt:      sql.NullTime{Time: now, Valid: true},
@@ -2933,6 +3004,16 @@ func (s *Store) CompleteQueuedTurnPromotion(
 		}
 		return nil
 	})
+}
+
+// CompleteQueuedTurnPromotion records a single selected queue item atomically.
+func (s *Store) CompleteQueuedTurnPromotion(
+	ctx context.Context,
+	conversationID, sourceTurnID, providerTurnID string,
+	activity domain.ConversationActivity,
+	now time.Time,
+) error {
+	return s.CompleteQueuedTurnsPromotion(ctx, conversationID, []string{sourceTurnID}, providerTurnID, activity, now)
 }
 
 // CancelQueuedTurns closes out everything queued at or before cutoff.
