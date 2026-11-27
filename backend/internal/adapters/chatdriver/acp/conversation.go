@@ -432,6 +432,17 @@ func (c *conversation) start(
 	})
 	c.legacyMode = modes != nil
 	c.mu.Unlock()
+	// SDK init is also emitted for model/permission changes. Only startup on a
+	// newly spawned provider process establishes a new background-task epoch.
+	// A live host reattachment preserves its existing watches and history.
+	if c.harness == domain.HarnessClaudeCode && c.proc != nil && !c.proc.reconnected {
+		c.emit(ports.ChatEvent{
+			Kind: ports.ChatEventActivityCompleted, ActivityKind: domain.ActivityKindSystem,
+			ActivityStatus: domain.ActivityStatusCompleted, Summary: "Background task",
+			ProviderItemID: c.providerItemID("claude-background-process:" + uuid.NewString()),
+			Detail:         json.RawMessage(`{"event":"claude.background_tasks_reset"}`),
+		})
+	}
 	c.emit(ports.ChatEvent{Kind: ports.ChatEventControllerState, ControllerState: ports.ChatControllerReady})
 }
 

@@ -128,7 +128,7 @@ func TestACPDriverPromptResponseFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer opened.Close()
-			_ = nextEvent(t, opened.Events())
+			_ = nextControllerReady(t, opened.Events())
 			for attempt := 0; attempt < 2; attempt++ {
 				ref, err := opened.SendTurn(context.Background(), ports.ChatUserMessage{Text: "hello"})
 				if err != nil {

@@ -513,7 +513,11 @@ export interface AOActionDetail {
  * from the presence of text. Read the discriminator, never the kind.
  */
 export interface SystemEventDetail {
+	/** Claude's reported background-task facts, independent of the launch tool's status. */
+	backgroundTask?: { id: string; status?: string; toolUseId?: string };
 	event?:
+		| "claude.background_task"
+		| "claude.background_tasks_reset"
 		| "agent.progress"
 		| "compaction"
 		| "model.rerouted"

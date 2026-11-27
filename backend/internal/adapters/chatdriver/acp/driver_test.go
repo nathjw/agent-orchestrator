@@ -1437,7 +1437,7 @@ func TestACPDriverDefersPromptUntilDurableTurnBinding(t *testing.T) {
 	}
 
 	// Consume controller.ready from session setup.
-	_ = nextEvent(t, conversation.Events())
+	_ = nextControllerReady(t, conversation.Events())
 	ref, err := conversation.SendTurn(context.Background(), ports.ChatUserMessage{
 		Text: "change it", Settings: ports.ChatTurnSettings{
 			Model: "test-model", Approval: ports.PermissionModeAcceptEdits,
@@ -2393,7 +2393,7 @@ func TestACPDriverRefreshesHistoryWithAnotherSessionLoad(t *testing.T) {
 		t.Fatal("session/load conversation did not advertise replayable history")
 	}
 
-	ready := nextEvent(t, conv.Events())
+	ready := nextControllerReady(t, conv.Events())
 	if ready.Kind != ports.ChatEventControllerState || ready.ControllerState != ports.ChatControllerReady {
 		t.Fatalf("first live event = %#v, want controller ready", ready)
 	}
@@ -3125,7 +3125,7 @@ func TestACPDriverPreservesNestedToolAndTerminalMetadata(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 	defer opened.Close()
-	_ = nextEvent(t, opened.Events())
+	_ = nextControllerReady(t, opened.Events())
 	conv := opened.(*conversation)
 	conv.mu.Lock()
 	conv.activeTurn = "turn-1"
@@ -3195,7 +3195,7 @@ func TestACPDriverMarksPlansThatSpanTurns(t *testing.T) {
 				t.Fatalf("Start: %v", err)
 			}
 			defer opened.Close()
-			_ = nextEvent(t, opened.Events())
+			_ = nextControllerReady(t, opened.Events())
 			conv := opened.(*conversation)
 			conv.mu.Lock()
 			conv.activeTurn = "turn-1"
@@ -3251,7 +3251,7 @@ func TestACPDriverNamespacesOpaqueItemIDsByProviderScope(t *testing.T) {
 			t.Fatalf("Start: %v", err)
 		}
 		t.Cleanup(func() { _ = opened.Close() })
-		_ = nextEvent(t, opened.Events())
+		_ = nextControllerReady(t, opened.Events())
 		conv := opened.(*conversation)
 		conv.mu.Lock()
 		conv.activeTurn = "turn-1"
@@ -3382,7 +3382,7 @@ func TestACPDriverExtractsCommandFromExecuteToolInput(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 	defer opened.Close()
-	_ = nextEvent(t, opened.Events())
+	_ = nextControllerReady(t, opened.Events())
 	conv := opened.(*conversation)
 	conv.mu.Lock()
 	conv.activeTurn = "turn-1"
@@ -3679,7 +3679,7 @@ func TestACPDriverMapsCostRateLimitsAndAuthRecovery(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 	defer opened.Close()
-	_ = nextEvent(t, opened.Events())
+	_ = nextControllerReady(t, opened.Events())
 
 	if err := agent.conn.SessionUpdate(context.Background(), acpsdk.SessionNotification{
 		SessionId: acpsdk.SessionId(opened.ProviderConversationID()),
@@ -4939,6 +4939,22 @@ func fakeSpawn(agent *fakeAgent) spawnFunc {
 	}
 }
 
+func nextControllerReady(t *testing.T, events <-chan ports.ChatEvent) ports.ChatEvent {
+	t.Helper()
+	event := nextEvent(t, events)
+	if event.Kind == ports.ChatEventActivityCompleted && event.ActivityKind == domain.ActivityKindSystem &&
+		string(event.Detail) == `{"event":"claude.background_tasks_reset"}` {
+		if event.ProviderTurnID != "" || event.ActivityStatus != domain.ActivityStatusCompleted {
+			t.Fatalf("invalid process reset: %+v", event)
+		}
+		event = nextEvent(t, events)
+	}
+	if event.Kind != ports.ChatEventControllerState || event.ControllerState != ports.ChatControllerReady {
+		t.Fatalf("expected controller.ready after startup, got %+v", event)
+	}
+	return event
+}
+
 func nextEvent(t *testing.T, events <-chan ports.ChatEvent) ports.ChatEvent {
 	t.Helper()
 	select {
@@ -5281,7 +5297,7 @@ func TestACPCompactionExecutesPromptAndEmitsCompactedEvent(t *testing.T) {
 	}
 	defer opened.Close()
 
-	_ = nextEvent(t, opened.Events()) // controller.ready
+	_ = nextControllerReady(t, opened.Events()) // controller.ready
 
 	// Report initial usage
 	if err := agent.conn.SessionUpdate(context.Background(), acpsdk.SessionNotification{
@@ -5687,7 +5703,7 @@ func TestACPCompactionEmitsBusyBeforeCompactReturns(t *testing.T) {
 	}
 	defer opened.Close()
 
-	_ = nextEvent(t, opened.Events()) // controller.ready
+	_ = nextControllerReady(t, opened.Events()) // controller.ready
 
 	agent.mu.Lock()
 	blockPrompt := make(chan struct{})

@@ -2265,6 +2265,52 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   rerun. Docker socket access is denied locally; the container bundle and
   Windows/macOS desktop builds require private CI.
 
+## Claude Code Monitor background commands (2026-11-27)
+
+- `304f067f81` recognizes Claude Code's completed **Monitor** start receipt in
+  **Commands in progress**, keeps persistent shell watches visible between turns,
+  and matches native task lifecycle/output updates by task ID. Reported expiry,
+  terminal task outcomes, fresh provider processes and agent switches clear watches.
+  WebSocket monitors remain outside shell presentation.
+- The private daemon requests selected raw SDK task messages and user-role
+  deliveries with the `task-notification` origin. It projects bounded task facts as
+  completed system activities with scoped, stable event identities, including
+  ordinary history capture. Turn completion cannot settle these background facts.
+  Structured task statuses determine completion; output remains display data.
+  ANSI control sequences are stripped before decoding native monitor envelopes.
+  Ordinary prompts/tool results are not requested on the extra stream; no output
+  file is read and no process polling or execution capability is added.
+- Preserve the narrow `claudeacp` subscription and ACP task normalization, the
+  shared semantic detail types and housekeeping-row suppression, and the thin
+  panel's receipt/event matching when merging upstream. The matching private
+  daemon is required for output and lifecycle tracking. No database migration,
+  HTTP endpoint, generated API contract, preload or thin package authority changes.
+- The isolated sandboxed Linux Electron fixture reproduces the missing panel on
+  the unchanged base, then verifies launch, output refresh and stop. Registered
+  session evidence records before/after captures and the exact validation results
+  and platform gaps. No real provider turn or daemon deployment is included.
+- Merged private main `627f68cfb5`, retaining explicit Board navigation and
+  its native fixture selectors. The ledger conflict preserves both entries.
+- Final Node 24.22.3 checks pass: 587 tests across the full thin suite and shared
+  Chat workspace/timeline suites, both typechecks, Linux packaging/capability
+  audit, and sandboxed Electron launch/output/stop comparisons against `627f68cfb5`.
+  ACP/Claude adapter race tests, complete chat tests in two groups, affected vet,
+  the private daemon build and all 9 bundle-script tests pass. Permission-fixture
+  packages pass with CI umask `022`. The supplemental repository-wide race run
+  was interrupted after the unsharded chat timeout; later unrelated suites remain
+  unrun. Docker socket access is denied locally; container and non-Linux builds
+  remain unverified. Hosted Actions are disabled by the owner because credits are
+  exhausted. No live daemon deployment or real provider turn was run.
+- Review follow-up `9a435a21f6` emits the task reset at successful setup of a
+  freshly spawned Claude provider process, preserving live reattachments. Repeated SDK `init`
+  messages from model or permission changes leave active watch receipts/output
+  intact; regressions cover both fresh-process startup and reattachment.
+- Merged private main `180994fe8d`, preserving Draft support and both ledger
+  entries. The native smoke fixture combines both flows without product conflicts.
+  All 597 thin/shared Chat tests, both typechecks, Linux thin packaging/audit and
+  the private daemon build pass on the combined tree; adapter race suites and vet
+  also pass on the review fix. Existing native captures identify their exact heads.
+
 ## Work queue Draft support (2026-11-27)
 
 - `7803dfce06` adds a persisted Draft choice for pending queue items, editor/card-menu controls,

@@ -422,6 +422,13 @@ timeout). Its row shows **Waiting for background process** and available output
 until that wait returns. If the launch is outside loaded history, the job ID is
 shown instead of inventing a command.
 
+Claude Code **Monitor** commands also appear here after their launch tool returns,
+including persistent watches between chat turns. Native task notifications refresh
+the latest event output and remove stopped, failed or completed watches. Provider
+restarts and agent switches clear the previous watches. WebSocket monitors are
+not shell commands and stay outside this panel. This lifecycle tracking needs the
+matching private daemon; the desktop starts no monitor and reads no output file.
+
 The UI renders thinking and context usage when the harness publishes them. Before
 the first usage measurement, a running turn shows **Context usage pending**.
 Later turns retain the latest measured value until another update arrives. AO

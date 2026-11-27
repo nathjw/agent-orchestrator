@@ -14,6 +14,9 @@ const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
 const projectMenuFocus = process.env.AO_THIN_SMOKE_PROJECT_MENU_ONLY === "1";
 const sessionAgentsFocus = process.env.AO_THIN_SMOKE_SESSION_AGENTS_ONLY === "1";
 const sessionAgentsBaseline = process.env.AO_THIN_SMOKE_SESSION_AGENTS_BASELINE === "1";
+const monitorFocus = process.env.AO_THIN_SMOKE_MONITOR_ONLY === "1";
+const monitorBaseline = process.env.AO_THIN_SMOKE_MONITOR_BASELINE === "1";
+let monitorPhase = monitorFocus ? 1 : 0;
 const require = createRequire(join(frontend, "package.json"));
 const executablePath = require("electron");
 if (process.platform === "linux") {
@@ -384,7 +387,7 @@ const server = createServer(async (req, res) => {
 		id: "smoke-session",
 		artifactFiles: artifactDeleted ? [] : [{id:"smoke-artifact",name:"tldr-synthesis.md",path:"tldr-synthesis.md",kind:"markdown",size:Buffer.byteLength(artifactText),updatedAt:"2026-11-22T00:00:00Z",registered:true,rawUrl:artifactNativeUrl}],
 		projectId: "smoke-project",
-		harness: showCostFixture ? "claude-code" : "codex",
+		harness: showCostFixture || monitorPhase ? "claude-code" : "codex",
 		kind: "worker",
 		mode: "chat",
 		status: "idle",
@@ -468,10 +471,10 @@ const server = createServer(async (req, res) => {
 		return send({
 			conversationId: "smoke-conversation",
 			sessionId: path.split("/")[4],
-			harness: showCostFixture ? "claude-code" : "codex",
+			harness: showCostFixture || monitorPhase ? "claude-code" : "codex",
 			mode: "chat",
 			controller: showRunningCommandsFixture || backgroundWaitPhase ? "busy" : "ready",
-			latestSequence: backgroundWaitPhase ? 33 : showRunningCommandsFixture ? 30 : showLiveThinkingFixture || showRenderFixture ? 28 : 26,
+			latestSequence: monitorPhase ? (monitorPhase > 1 ? 30 : 29) : backgroundWaitPhase ? 33 : showRunningCommandsFixture ? 30 : showLiveThinkingFixture || showRenderFixture ? 28 : 26,
 			activeBranchId: "root",
 			turns: [...(showLiveCostFixture?[]:[{ id: "smoke-old-turn", state: "completed", requestedAt: "2026-11-21T00:00:00Z", completedAt: "2026-11-21T00:00:05Z" }]), { id: "smoke-thought-turn", state: showLiveCostFixture || showLiveThinkingFixture || showRunningCommandsFixture || backgroundWaitPhase ? "running" : "completed", requestedAt: "2026-11-22T00:00:00Z", startedAt: "2026-11-22T00:00:00Z", completedAt: showLiveCostFixture || showLiveThinkingFixture || showRunningCommandsFixture || backgroundWaitPhase ? undefined : "2026-11-22T00:00:05Z" }],
 			usage: { contextUsed: 156000, contextWindow: 1000000, inputTokens: 0, outputTokens: 0, cachedTokens: 0, totalTokens: 0 },
@@ -483,6 +486,10 @@ const server = createServer(async (req, res) => {
 				{ id: "smoke-message", turnId: "smoke-thought-turn", role: "assistant", text: "Remote smoke reply\n\n[Read TLDR report](ao://sessions/smoke-project/smoke-session/artifacts/tldr-synthesis.md)" + (showRichOutputFixture ? "\n\n```math\nx^2 + 1/2\n```\n\n```mermaid\nflowchart LR\n A[Updated renderers] --> B[Ready]\n```" : ""), sequence: 26 },
 			],
 			activities: [
+				...(monitorPhase ? [
+					{id:"smoke-monitor-launch",turnId:"smoke-thought-turn",activityKind:"mcp_tool",status:"completed",sequence:29,revision:0,summary:"Watch CI checks",detail:{providerToolName:"Monitor",input:{command:"gh pr checks 42 --watch",persistent:true,cwd:"/asb/smoke-project"},content:[{type:"content",content:{type:"text",text:"Monitor started (task watch-smoke, persistent — runs until TaskStop or session end). You will be notified on each event."}}]},createdAt:shellStartedAt},
+					...(monitorPhase > 1 ? [{id:"smoke-monitor-output",activityKind:"system",status:"completed",sequence:30,revision:0,summary:"Background task",detail:{event:"claude.background_task",backgroundTask:{id:"watch-smoke",status:monitorPhase===4?"stopped":""},output:"Checks: 2 passed, 1 pending",text:"Checks: 2 passed, 1 pending"},createdAt:shellStartedAt}] : []),
+				] : []),
 				...(showPassiveProgressFixture ? [{ id:"smoke-passive-progress", activityKind:"system", status:"completed", sequence:36, revision:0, summary:"Agent progress", detail:{event:"agent.progress",text:"Cross-check finished; preparing the synthesis",senderSessionId:"smoke-child",senderDisplayName:"DeepSeek review"},createdAt:"2026-11-24T00:00:00Z" }] : []),
 				...Array.from({ length: 20 }, (_, index) => ({ id: `smoke-thought-${index}`, turnId: "smoke-thought-turn", activityKind: "reasoning", status: "completed", sequence: index + (index < 10 ? 4 : 6), revision: 0, summary: "Reasoning", detail: { text: `Remote model thinking trace ${index + 1}` }, createdAt: "2026-11-22T00:00:00Z" })),
                 ...(showLiveThinkingFixture?[{id:"smoke-live-thought",turnId:"smoke-thought-turn",activityKind:"reasoning",status:"running",sequence:27,revision:0,summary:"Reasoning",detail:{text:"Streaming private thinking"},createdAt:"2026-11-22T00:00:00Z"}]:[]),
@@ -741,6 +748,34 @@ try {
 	await page.getByRole("button", { name: "Add host", exact: true }).click();
 	await expect(page.getByRole("button", { name: "Smoke project", exact: true })).toBeVisible({ timeout: 20000 });
 	assert.equal((await page.evaluate(() => window.ao.remotes.list()))[0].password, undefined);
+	if (monitorFocus) {
+		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/session/smoke-session"; });
+		await expect(page.getByText("Remote smoke reply", {exact:false}).first()).toBeVisible();
+		const panel=page.getByRole("region",{name:"Commands in progress",exact:true});
+		if (monitorBaseline) {
+			await expect(panel).toHaveCount(0);
+			await page.screenshot({path:join(evidence,"claude-monitor-before.png")});
+			monitorPhase=2;await page.reload();await expect(panel).toHaveCount(0);
+			await page.screenshot({path:join(evidence,"claude-monitor-output-before.png")});
+			monitorPhase=4;await page.reload();await expect(panel).toHaveCount(0);
+			await page.screenshot({path:join(evidence,"claude-monitor-stopped-before.png")});
+		} else {
+			await panel.getByText("1 command in progress",{exact:true}).click();
+			await expect(panel.getByText("Background command · Job watch-smoke",{exact:true})).toBeVisible();
+			await expect(panel.getByText("gh pr checks 42 --watch",{exact:true}).last()).toBeVisible();
+			await expect(panel.getByText("No output yet. Waiting for the command to finish…",{exact:true})).toBeVisible();
+			await page.screenshot({path:join(evidence,"claude-monitor-after.png")});
+			monitorPhase=2;await page.reload();
+			await panel.getByText("1 command in progress",{exact:true}).click();
+			await expect(panel.getByText("Checks: 2 passed, 1 pending",{exact:true})).toBeVisible();
+			await page.screenshot({path:join(evidence,"claude-monitor-output.png")});
+			monitorPhase=4;await page.reload();await expect(panel).toHaveCount(0);
+			await page.screenshot({path:join(evidence,"claude-monitor-stopped.png")});
+		}
+		assert.deepEqual(errors,[]);
+		console.log(JSON.stringify({scope:"Claude Monitor background command",baseline:monitorBaseline,ok:true,osSandbox:sandbox.enabled,evidence,errors}));
+		return;
+	}
 	if (sessionAgentsFocus) {
 		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/session/smoke-standalone"; });
 		await expect(page.getByText("Remote smoke reply", { exact: true })).toBeVisible();

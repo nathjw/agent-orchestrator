@@ -527,7 +527,16 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 	// a finished background task. AO has no turn for those, so the SDK's own
 	// running/idle report is the only sign that the agent is working.
 	claudeCode := map[string]any{
-		"emitRawSDKMessages": []map[string]string{{"type": "system", "subtype": "session_state_changed"}},
+		"emitRawSDKMessages": []map[string]string{
+			{"type": "system", "subtype": "session_state_changed"},
+			{"type": "system", "subtype": "task_started"},
+			{"type": "system", "subtype": "task_progress"},
+			{"type": "system", "subtype": "task_updated"},
+			{"type": "system", "subtype": "task_notification"},
+			// Monitor output is a user-role task notification. Do not request
+			// ordinary prompts or tool-result payloads on this extra stream.
+			{"type": "user", "origin": "task-notification"},
+		},
 	}
 	meta["claudeCode"] = claudeCode
 	// Also per session, so a choice made after the adapter started still applies.
