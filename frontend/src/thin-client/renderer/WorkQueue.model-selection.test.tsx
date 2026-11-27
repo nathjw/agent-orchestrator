@@ -139,4 +139,7 @@ it("blocks an incomplete additional reviewer and permits removing it", async () 
  expect(dialog.getByRole("button", {name: "Add to queue"})).toBeDisabled();
  await user.click(dialog.getByRole("button", {name: "Remove additional reviewer 1"}));
  await waitFor(() => expect(dialog.getByRole("button", {name: "Add to queue"})).toBeEnabled());
+ await user.click(dialog.getByRole("button", {name: "Add to queue"}));
+ const settings = JSON.parse(JSON.stringify(api.post.mock.calls[0][1].body.settings));
+ expect(settings).not.toHaveProperty("additionalReviewers");
 });

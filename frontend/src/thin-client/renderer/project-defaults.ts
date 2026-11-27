@@ -72,7 +72,7 @@ export function defaultsConfig(draft: ProjectSettingsDraft): ProjectConfig {
 		worker: { agent: draft.workerAgent, agentConfig: tuning("worker") },
 		orchestrator: { agent: draft.orchestratorAgent, agentConfig: tuning("orchestrator") },
 		reviewers: draft.reviewerHarness ? [{ harness: draft.reviewerHarness, agentConfig: tuning("reviewer") }] : [],
-		additionalReviewers: draft.additionalReviewers,
+		...(draft.additionalReviewers?.length ? { additionalReviewers: draft.additionalReviewers } : {}),
  autoReview: draft.autoReview,
 		workersRequestReview: draft.workersRequestReview,
 	};

@@ -236,8 +236,10 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 						...sharedAgentConfig,
 						permissions: undefined,
 					}),
-					...(values.additionalReviewers !== undefined ? {additionalReviewers: values.additionalReviewers} : {}),
- reviewers: values.reviewerHarness
+					...(config.additionalReviewers !== undefined || values.additionalReviewers !== undefined
+						? { additionalReviewers: values.additionalReviewers?.length ? values.additionalReviewers : undefined }
+						: {}),
+					reviewers: values.reviewerHarness
 						? [
 								{
 									harness: values.reviewerHarness,

@@ -154,3 +154,8 @@ it("refuses to copy a work-item template to a daemon without support",async()=>{
  mocks.get.mockResolvedValue({data:{}});
  await expect(resolveRemoteModels("old-host",{workQueueDefaults:{lead:{agent:"codex",agentConfig:{model:"model",permissions:"auto"}},reviewer:{harness:"codex"},taskAgents:[],autoReview:false,autoMerge:false,mode:"chat"}})).rejects.toThrow("Update this host");
 });
+
+
+it("omits the unused reviewer extension for older hosts", () => {
+ expect(defaultsConfig(emptyProjectDefaults)).not.toHaveProperty("additionalReviewers");
+});

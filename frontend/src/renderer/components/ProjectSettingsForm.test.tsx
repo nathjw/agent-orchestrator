@@ -1758,6 +1758,43 @@ describe("ProjectSettingsForm", () => {
 		);
 	});
 
+	it("clears the final supporting reviewer without sending an empty extension", async () => {
+		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+		try {
+			getMock.mockImplementation(async (path: string) => {
+				if (path === "/api/v1/agents/readiness") return agentCatalogResponse;
+				if (path === "/api/v1/agents/{agent}/models") {
+					return { data: { agentId: "codex", selectionMode: "list", models: [{ id: "review-model", label: "Review model", isDefault: true }] } };
+				}
+				return {
+					data: {
+						status: "ok",
+						project: {
+							id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one", repo: "",
+							config: {
+								defaultBranch: "main",
+								worker: { agent: "codex", agentConfig: { model: "review-model" } },
+								orchestrator: { agent: "claude-code", agentConfig: { model: "review-model" } },
+								reviewers: [{ harness: "codex", agentConfig: { model: "review-model" } }],
+								additionalReviewers: [{ harness: "codex", agentConfig: { model: "review-model" } }],
+							},
+						},
+					},
+				};
+			});
+			renderSettings("proj-1", undefined, "agents");
+			await waitFor(() => expect(screen.getByRole("button", { name: "Additional reviewer 1 model" })).toHaveTextContent("Review model"));
+			await userEvent.click(screen.getByRole("button", { name: "Remove additional reviewer 1" }));
+			submitSettings();
+			await waitFor(() => expect(putMock).toHaveBeenCalled());
+			const config = JSON.parse(JSON.stringify(putMock.mock.calls.at(-1)![1].body.config));
+			expect(config).not.toHaveProperty("additionalReviewers");
+			expect(config.reviewers[0].harness).toBe("codex");
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
 	it("persists reviewer approval selected from the inherited reviewer after reload", async () => {
 		let savedConfig: Record<string, unknown> = {
 			worker: { agent: "codex" },
