@@ -1102,7 +1102,7 @@ func (e *Engine) restoreRecoverableChatReviewer(ctx stdctx.Context, review domai
 			break
 		}
 	}
-	if !exists || current.IsArchived {
+	if !exists || current.IsArchived || current.InterfaceMode != domain.ReviewerInterfaceChat {
 		return RestoreReviewerResult{}, nil
 	}
 
@@ -1162,7 +1162,7 @@ func (e *Engine) reapFinishedChatReviewers(ctx stdctx.Context) error {
 		rows, readErr := e.store.ListReviewsBySession(ctx, candidate.SessionID)
 		if readErr == nil {
 			for _, row := range rows {
-				if row.ID != candidate.ID || row.IsArchived ||
+				if row.ID != candidate.ID || row.IsArchived || row.InterfaceMode != domain.ReviewerInterfaceChat ||
 					(row.ReviewerHandleID == "" && row.ReviewerActivityState == domain.ActivityExited) {
 					continue
 				}

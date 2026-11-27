@@ -42,6 +42,30 @@ func TestRecoverChatReviewersRetiresFinishedProviders(t *testing.T) {
 	}
 }
 
+func TestReviewerCleanupRechecksInterfaceUnderWorkerLock(t *testing.T) {
+	for _, recovery := range []bool{false, true} {
+		t.Run(map[bool]string{false: "sweep", true: "recovery"}[recovery], func(t *testing.T) {
+			candidate := domain.Review{ID: "changed-review", SessionID: "mer-1", Harness: domain.ReviewerCodex,
+				InterfaceMode: domain.ReviewerInterfaceChat, ProviderConversationID: "old-chat"}
+			current := candidate
+			current.InterfaceMode, current.ProviderConversationID = domain.ReviewerInterfaceTUI, ""
+			current.ReviewerHandleID, current.ReviewerActivityState = "terminal-generation", domain.ActivityIdle
+			st := &fakeStore{review: &current, recoverableReviews: []domain.Review{candidate}}
+			launcher := &fakeLauncher{}
+			eng := newEngineForTest(st, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+			var err error
+			if recovery {
+				err = eng.RecoverChatReviewers(t.Context())
+			} else {
+				err = eng.reapFinishedChatReviewers(t.Context())
+			}
+			if err != nil || launcher.destroyed || launcher.restored || st.review.ReviewerHandleID != "terminal-generation" {
+				t.Fatalf("stale Chat snapshot changed Terminal ownership: %+v, %v", st.review, err)
+			}
+		})
+	}
+}
+
 func TestReviewSweepRetiresFinishedChatAfterTurnAndRetriesShutdown(t *testing.T) {
 	st := newSQLiteReviewStore(t)
 	worker := liveWorker()
