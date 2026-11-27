@@ -40,6 +40,7 @@ import {
 	getChatDraftBoundary,
 } from "../../lib/chat-draft-boundary";
 import { renderChat as render } from "../../test/render-chat";
+import { RemoteRenderFrame } from "../../../thin-client/renderer/RemoteRenderFrame";
 import codexInput from "../../../../../backend/internal/adapters/chatdriver/codexappserver/testdata/user_input.json";
 
 vi.mock("../NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
@@ -2050,6 +2051,26 @@ describe("ChatWorkspace timeline", () => {
 			key: "Escape",
 		});
 
+		expect(onInterrupt).toHaveBeenCalledOnce();
+	});
+
+	it("leaves Escape's native default available to an expanded HTML preview during a running turn", async () => {
+		const onInterrupt = vi.fn();
+		const snapshot = structuredClone(chatFixture);
+		snapshot.items = snapshot.items.filter(item => !(item.kind === "activity" && item.activityKind === "approval" && item.status === "pending"));
+		render(<ChatWorkspace snapshot={snapshot} onInterrupt={onInterrupt} composerNotice={<RemoteRenderFrame resource={{ renderId: "page" }} title="HTML page" />} />);
+		const preview = screen.getByRole("region", { name: "HTML page" }) as HTMLDialogElement;
+		preview.close = () => { preview.open = false; };
+		preview.showModal = preview.show = () => { preview.open = true; };
+		await userEvent.click(screen.getByRole("button", { name: "Expand preview" }));
+		const reduce = screen.getByRole("button", { name: "Reduce preview" });
+		reduce.focus();
+		expect(fireEvent.keyDown(reduce, { key: "Escape" })).toBe(true);
+		expect(onInterrupt).not.toHaveBeenCalled();
+		// jsdom cannot run the browser's default close-request processing.
+		fireEvent(screen.getByRole("dialog", { name: "HTML page" }), new Event("cancel", { cancelable: true }));
+		expect(screen.queryByRole("dialog", { name: "HTML page" })).toBeNull();
+		fireEvent.keyDown(screen.getByLabelText("Message the agent"), { key: "Escape" });
 		expect(onInterrupt).toHaveBeenCalledOnce();
 	});
 

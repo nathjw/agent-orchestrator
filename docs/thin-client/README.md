@@ -426,6 +426,11 @@ unloaded or unmounted history are outside the current set; reopen the viewer
 after bringing them into the transcript. Images arriving while it is open join
 the next opening. Linked images keep their link action.
 
+A Chat HTML preview's **Expand preview** fills the app window, including the
+sidebar area. **Reduce preview** or **Escape** returns it inline; Escape also
+works while a control inside the sandboxed page has focus. Expanding and reducing
+keep the same page mounted, preserving its interactive state.
+
 An orchestrator's **⋮ → Remind orchestrator** resends its current core instructions
 to the same conversation, including after `/compact`. **Reset orchestrator…**
 confirms replacement with a fresh session seeded from the project's configured

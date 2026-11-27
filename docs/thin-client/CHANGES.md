@@ -2932,3 +2932,33 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 - Merge resolution: retained private main `eb658da5cc` (Chat external links),
   combined both optional recording flags in the shared Electron fixture, and
   preserved the independent Chat-link and startup-notification smoke flows.
+
+## Full-app Chat HTML previews (2026-11-27)
+
+- Implementation `bb0667d4d5` in `thin-client/renderer/RemoteRenderFrame.tsx`
+  uses a native modal dialog in
+  the browser top layer for **Expand preview**, filling the app window across
+  sidebar/chat constraints. **Reduce preview** or **Escape** returns it inline
+  without reloading the page. Native cancellation handles Escape
+  even while an opaque sandboxed iframe control has focus.
+- The same iframe stays mounted through each transition, retaining page state.
+  The existing render-only host URL, `allow-scripts` sandbox and no-referrer
+  policy are preserved. No daemon/API, IPC, fullscreen permission or network
+  boundary changes. Preserve this thin-only component when merging upstream.
+- Component regressions cover expansion, reduction, native cancel, retained
+  iframe identity and sandbox attributes. The native Electron fixture
+  adds matched base/current captures and checks full-window geometry, resize,
+  Escape from the page/header, repeated opening and retained input state.
+  Use Electron's native input delivery for Escape; CDP key dispatch bypasses
+  browser modal cancellation.
+- All 373 thin tests, frontend/E2E typechecks, Linux packaging and capability
+  audit pass. The final sandboxed native fixture passes with zero JavaScript
+  errors. Matched base/current screenshots and a keyboard recording are
+  registered in the implementation session. Shared frontend CI and native
+  Windows/macOS gaps are recorded in the PR; hosted workflows remain disabled.
+- Review follow-up marks the expanded native dialog `data-state="open"` so
+  Chat's shared Escape guard leaves native cancellation available during a
+  running turn. The integrated ChatWorkspace regression proves no interrupt
+  while expanded and preserves normal Escape interruption after returning
+  inline. The native fixture now uses a running turn, focuses Reduce preview
+  explicitly, and asserts that closing the preview sends no interrupt request.
