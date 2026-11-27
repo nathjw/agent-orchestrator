@@ -2291,3 +2291,12 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   and platform gaps. No real provider turn or daemon deployment is included.
 - Merged private main `627f68cfb5`, retaining explicit Board navigation and
   its native fixture selectors. The ledger conflict preserves both entries.
+- Final Node 24.22.3 checks pass: 587 tests across the full thin suite and shared
+  Chat workspace/timeline suites, both typechecks, Linux packaging/capability
+  audit, and sandboxed Electron launch/output/stop comparisons against `627f68cfb5`.
+  ACP/Claude adapter race tests, complete chat tests in two groups, affected vet,
+  the private daemon build and all 9 bundle-script tests pass. Permission-fixture
+  packages pass with CI umask `022`. The supplemental repository-wide race run
+  was interrupted after the unsharded chat timeout; later unrelated suites remain
+  unrun. Docker socket access is denied locally; container and non-Linux builds
+  require private CI. No live daemon deployment or real provider turn was run.
