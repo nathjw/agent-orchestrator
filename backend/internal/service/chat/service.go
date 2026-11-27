@@ -1927,12 +1927,12 @@ func (s *Service) RetireIdleReviewChat(ctx context.Context, reviewID string) (bo
 	owner := domain.ReviewConversationOwner(reviewID)
 	gate := s.controllerGate(owner)
 	if !gate.tryLock() {
-		return false, nil
+		return false, ports.ErrChatRecoveryInconclusive
 	}
 	unlockGate := sync.OnceFunc(gate.unlock)
 	defer unlockGate()
 	controller, err := s.ControllerForOwner(owner)
-	if errors.Is(err, ErrNoController) {
+	if errors.Is(err, ErrNoController) || (err == nil && controller.State() == ports.ChatControllerStopped) {
 		store, ok := s.store.(reviewerConversationStore)
 		if !ok {
 			return false, errors.New("reviewer conversation store is unavailable")
@@ -1952,7 +1952,7 @@ func (s *Service) RetireIdleReviewChat(ctx context.Context, reviewID string) (bo
 		return false, err
 	}
 	if controller.State() != ports.ChatControllerReady {
-		return false, nil
+		return false, ports.ErrChatRecoveryInconclusive
 	}
 	hibernator, ok := controller.conv.(ports.ChatProviderHibernator)
 	if !ok {
@@ -1961,7 +1961,7 @@ func (s *Service) RetireIdleReviewChat(ctx context.Context, reviewID string) (bo
 	// Provider inventory is I/O. Keep automatic retirement out while allowing
 	// sends and explicit teardown; recheck generation and work after the probe.
 	if !controller.sendMu.TryLock() {
-		return false, nil
+		return false, ports.ErrChatRecoveryInconclusive
 	}
 	controller.mu.Lock()
 	previousSend := controller.sendingTurnID
@@ -1972,7 +1972,7 @@ func (s *Service) RetireIdleReviewChat(ctx context.Context, reviewID string) (bo
 	controller.mu.Unlock()
 	if busyBeforeProbe {
 		controller.sendMu.Unlock()
-		return false, nil
+		return false, ports.ErrChatRecoveryInconclusive
 	}
 	release := controller.beginOperation()
 	controller.sendMu.Unlock()
@@ -1983,18 +1983,18 @@ func (s *Service) RetireIdleReviewChat(ctx context.Context, reviewID string) (bo
 		if err != nil {
 			return false, fmt.Errorf("check reviewer provider background work: %w", err)
 		}
-		return false, nil
+		return false, ports.ErrChatRecoveryInconclusive
 	}
 	if !gate.tryLock() {
-		return false, nil
+		return false, ports.ErrChatRecoveryInconclusive
 	}
 	defer gate.unlock()
 	current, err := s.ControllerForOwner(owner)
 	if err != nil || current != controller {
-		return false, nil
+		return false, ports.ErrChatRecoveryInconclusive
 	}
 	if !controller.sendMu.TryLock() {
-		return false, nil
+		return false, ports.ErrChatRecoveryInconclusive
 	}
 	unlockDispatch := sync.OnceFunc(controller.sendMu.Unlock)
 	defer unlockDispatch()
@@ -2006,10 +2006,13 @@ func (s *Service) RetireIdleReviewChat(ctx context.Context, reviewID string) (bo
 	controller.mu.Unlock()
 	if !retiring {
 		if busy {
-			return false, nil
+			return false, ports.ErrChatRecoveryInconclusive
 		}
 		if pending, err := s.conversationWorkPending(ctx, controller.conversation.ID); err != nil || pending {
-			return false, err
+			if err != nil {
+				return false, err
+			}
+			return false, ports.ErrChatRecoveryInconclusive
 		}
 		controller.mu.Lock()
 		controller.handoff = controllerHandoffRetire

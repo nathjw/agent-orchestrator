@@ -136,7 +136,7 @@ func TestReviewerRetirementChecksProviderBackgroundWork(t *testing.T) {
 			var stopped bool
 			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 				stopped, err = svc.RetireIdleReviewChat(t.Context(), owner.ID)
-				if stopped || err != nil || conv.backgroundChecks.Load() != 0 {
+				if stopped || conv.backgroundChecks.Load() != 0 || (tc.unknown && err != nil) || (err != nil && !errors.Is(err, ports.ErrChatRecoveryInconclusive)) {
 					break
 				}
 				if time.Now().After(deadline) {
@@ -144,7 +144,7 @@ func TestReviewerRetirementChecksProviderBackgroundWork(t *testing.T) {
 				}
 			}
 			wantErr := tc.err
-			if tc.unknown {
+			if tc.unknown || tc.running {
 				wantErr = ports.ErrChatRecoveryInconclusive
 			}
 			if stopped || !errors.Is(err, wantErr) || !svc.HasLiveControllerForOwner(owner) {
@@ -158,7 +158,7 @@ func TestReviewerRetirementChecksProviderBackgroundWork(t *testing.T) {
 				conv.backgroundRunning, conv.backgroundErr = false, nil
 				for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 					stopped, err = svc.RetireIdleReviewChat(t.Context(), owner.ID)
-					if err != nil {
+					if err != nil && !errors.Is(err, ports.ErrChatRecoveryInconclusive) {
 						t.Fatal(err)
 					}
 					if stopped {
@@ -234,7 +234,7 @@ func TestReviewerRetirementRechecksWorkAndGenerationAfterInventory(t *testing.T)
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 			defer cancel()
-			if stopped, err := svc.RetireIdleReviewChat(ctx, owner.ID); err != nil || stopped || !svc.HasLiveControllerForOwner(owner) {
+			if stopped, err := svc.RetireIdleReviewChat(ctx, owner.ID); !errors.Is(err, ports.ErrChatRecoveryInconclusive) || stopped || !svc.HasLiveControllerForOwner(owner) {
 				t.Fatalf("stale inventory retired new work/generation: %v, %v", stopped, err)
 			}
 			if original.backgroundChecks.Load() != 1 || original.calls.Load() != 0 || replacement.calls.Load() != 0 {

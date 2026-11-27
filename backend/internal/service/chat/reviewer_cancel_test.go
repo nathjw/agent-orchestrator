@@ -64,7 +64,7 @@ func TestRetireIdleReviewerPreservesRunningAndQueuedTurns(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if stopped, err := svc.RetireIdleReviewChat(t.Context(), owner.ID); err != nil || stopped {
+	if stopped, err := svc.RetireIdleReviewChat(t.Context(), owner.ID); !errors.Is(err, ports.ErrChatRecoveryInconclusive) || stopped {
 		t.Fatalf("retired accepted work: stopped=%v err=%v", stopped, err)
 	}
 	var hostStops int
@@ -89,7 +89,7 @@ func TestRetireIdleReviewerPreservesRunningAndQueuedTurns(t *testing.T) {
 			return len(snapshot.Turns) == 2 && snapshot.Turns[i-1].State == domain.TurnStateCompleted
 		})
 		if i == 1 {
-			if stopped, err := svc.RetireIdleReviewChat(t.Context(), owner.ID); err != nil || stopped {
+			if stopped, err := svc.RetireIdleReviewChat(t.Context(), owner.ID); !errors.Is(err, ports.ErrChatRecoveryInconclusive) || stopped {
 				t.Fatalf("retired queued follow-up: stopped=%v err=%v", stopped, err)
 			}
 		}
@@ -101,7 +101,7 @@ func TestRetireIdleReviewerPreservesRunningAndQueuedTurns(t *testing.T) {
 	// defer retirement until the controller finishes processing that event.
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		stopped, err := svc.RetireIdleReviewChat(t.Context(), owner.ID)
-		if err != nil {
+		if err != nil && !errors.Is(err, ports.ErrChatRecoveryInconclusive) {
 			t.Fatalf("idle retirement: %v", err)
 		}
 		if stopped {

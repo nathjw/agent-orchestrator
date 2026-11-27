@@ -65,6 +65,7 @@ type Launcher interface {
 	Destroy(ctx context.Context, handleID string) error
 	// RetireIdleChat stops a finished review's provider only after its Chat turn ends.
 	// ErrChatRecoveryInconclusive defers cleanup without restoring a settled runtime.
+	// A false, nil result requires recovery of durable unfinished Chat work.
 	RetireIdleChat(ctx context.Context, reviewID string) (bool, error)
 }
 

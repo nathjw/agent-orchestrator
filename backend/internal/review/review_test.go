@@ -532,7 +532,7 @@ func (f *fakeLauncher) RetireIdleChat(ctx context.Context, reviewID string) (boo
 		return false, f.retireErr
 	}
 	if f.chatBusy {
-		return false, nil
+		return false, ports.ErrChatRecoveryInconclusive
 	}
 	err := f.Destroy(ctx, reviewerChatHandlePrefix+reviewID)
 	return err == nil, err
