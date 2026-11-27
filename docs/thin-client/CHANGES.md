@@ -29,6 +29,12 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   Native screenshots are registered with this implementation session rather
   than committed. Reminders require the updated daemon; no deployment, new
   listener, authentication, desktop execution or IPC capability is introduced.
+- `6b4eda23a8` corrects the confirmation to promise retained conversation history
+  without claiming the worker-only archive browser lists retired orchestrators.
+  The native fixture now waits for menu-close completion before reopening.
+  `c188d338f8` recovers the bundle CI download by selecting GNU's canonical
+  ncurses archive; version and SHA-256 remain unchanged and match downloaded
+  bytes. Keep the checksum pin intact on future source/mirror changes.
 
 ## New work item navigation drafts (2026-11-27)
 
