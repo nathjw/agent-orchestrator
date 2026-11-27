@@ -47,8 +47,10 @@ func TestRetireIdleReviewerPreservesRunningAndQueuedTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := &hibernationConversation{fakeConversation: newFakeConversation()}
+	started := make(chan string, 2)
 	provider.onSend = func(turn string) {
 		provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: turn})
+		started <- turn
 	}
 	var ids atomic.Uint64
 	svc := chatsvc.New(chatsvc.Options{Store: st, Sessions: st, Reader: fullSnapshotReader(st),
@@ -83,8 +85,17 @@ func TestRetireIdleReviewerPreservesRunningAndQueuedTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 1; i <= 2; i++ {
+		turnID := fmt.Sprintf("provider-turn-%d", i)
+		select {
+		case got := <-started:
+			if got != turnID {
+				t.Fatalf("started %q, want %q", got, turnID)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("provider did not start queued turn %s", turnID)
+		}
 		provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted,
-			ProviderTurnID: fmt.Sprintf("provider-turn-%d", i), TurnState: domain.TurnStateCompleted})
+			ProviderTurnID: turnID, TurnState: domain.TurnStateCompleted})
 		awaitStoreSnapshot(t, st, conversation.ID, func(snapshot store.ConversationSnapshot) bool {
 			return len(snapshot.Turns) == 2 && snapshot.Turns[i-1].State == domain.TurnStateCompleted
 		})
