@@ -44,6 +44,8 @@ import { useCloudCp } from "../../renderer/hooks/useCloudCp";
 import { GlobalToast } from "../../renderer/components/GlobalToast";
 import { ProjectArchive } from "./ProjectArchive";
 import { SessionDefaults } from "./SessionDefaults";
+import { WorkItemDefaults } from "./WorkItemDefaults";
+import { readWorkItemDefaults } from "./work-item-defaults";
 
 const noLocalExecution = async (): Promise<never> => {
 	throw new Error("Choose a remote host. Local execution is unavailable in AO Remote.");
@@ -95,7 +97,7 @@ export function ThinShell() {
 	const afterDefaultsSaved = (action: () => void) => {
 		useSessionInsightsStore.getState().close();
 		const proceed = action;
-		if ((panel === "defaults" || panel === "sessionDefaults") && (defaultsSave.dirty || defaultsSave.requestPending) && !defaultsSave.unsaveable) {
+		if ((panel === "defaults" || panel === "sessionDefaults" || panel === "workItemDefaults") && (defaultsSave.dirty || defaultsSave.requestPending) && !defaultsSave.unsaveable) {
 			pendingDefaultsNavigation.current = proceed;
 			if (!defaultsSave.requestPending)
 				(document.getElementById("project-settings-form") as HTMLFormElement | null)?.requestSubmit();
@@ -204,6 +206,7 @@ export function ThinShell() {
 				: {}),
 			...(preset ? { autoReview: preset.autoReview, workersRequestReview: preset.workersRequestReview, additionalReviewers: preset.additionalReviewers } : {}),
 			trackerIntake: input.trackerIntake,
+			workQueueDefaults: readWorkItemDefaults(hostId),
 		});
 		const response = await client.POST("/api/v1/projects", {
 			body: {
@@ -393,6 +396,8 @@ export function ThinShell() {
 								</div>
 							) : visiblePanel === "archive" ? (
 								hostId ? <Archive key={hostId} hostId={hostId} hostLabel={host?.label ?? hostId} connected={host?.status === "connected"} /> : <p className="p-6">Connect to a host first.</p>
+							) : visiblePanel === "workItemDefaults" ? (
+								hostId ? <WorkItemDefaults key={hostId} hostId={hostId} hostLabel={host?.label ?? hostId} onSaveState={setDefaultsSave} /> : <p className="p-6">Connect to a remote host first.</p>
 							) : visiblePanel === "sessionDefaults" ? (
 								hostId ? <SessionDefaults key={hostId} hostId={hostId} hostLabel={host?.label ?? hostId}
 									connected={host?.status === "connected"} onSaveState={setDefaultsSave} saveError={defaultsSave.error} />

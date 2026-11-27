@@ -1,6 +1,9 @@
 package domain
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestProjectConfigValidate(t *testing.T) {
 	tests := []struct {
@@ -220,5 +223,20 @@ func TestProjectConfigIsZero(t *testing.T) {
 	}
 	if (ProjectConfig{AutoReview: true}).IsZero() {
 		t.Fatal("config with autoReview enabled should not be zero")
+	}
+}
+
+func TestProjectWorkItemDefaultsValidation(t *testing.T) {
+	settings := WorkQueueSettings{Lead: RoleOverride{Harness: HarnessCodex, AgentConfig: AgentConfig{Model: "model", Permissions: PermissionModeAuto}}, Mode: SessionModeChat, TaskAgents: []AgentPreset{}, AutoReview: true, Reviewer: ReviewerConfig{Harness: ReviewerCodex}}
+	config := ProjectConfig{WorkQueueDefaults: &settings}
+	if err := config.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	settings.Lead.AgentConfig.Permissions = "invalid"
+	if err := config.Validate(); err == nil || !strings.Contains(err.Error(), "work item defaults") {
+		t.Fatalf("invalid defaults accepted: %v", err)
+	}
+	if err := (ProjectConfig{}).Validate(); err != nil {
+		t.Fatalf("legacy project rejected: %v", err)
 	}
 }

@@ -4,6 +4,45 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Work item defaults (2026-11-27)
+
+- `83a6bb32dd` refreshes clean defaults forms when a background refetch
+  replaces cached data, updating both the draft and saved baseline. Unsaved
+  edits and pending saves remain protected. Regressions seed stale cached
+  settings, deliver changed daemon defaults and verify that an interface-only
+  save preserves the newly disabled Auto merge choice and other fresh settings.
+  A separate deferred-refetch test retains dirty edits. All 268 thin tests and
+  both TypeScript checks pass.
+- `7c8043a9c0` adds host-menu **Work item defaults**, copied into the typed remote
+  project config at creation, and **Project settings → Work items** for later
+  project overrides. Both editors reuse the New work item launch controls.
+  Explicit review/merge off choices and empty task-agent lists survive; saved
+  items, idempotent retries and open navigation drafts retain their settings.
+- Preserve `ProjectConfig.workQueueDefaults`, the CLI mirror, queue-service
+  precedence, generated API types, settings capability flag and the thin
+  template/cache/navigation seams on upstream merges. New-project copying and
+  project saves reject older daemons rather than silently dropping templates.
+  Model preparation respects host-disabled models inside each copied role.
+- Host templates stay in verified-host-scoped desktop preferences. Project
+  copies use the existing authenticated config API and JSON storage; no new
+  route, migration, listener, local execution or desktop authority is added.
+  Deploy the compatible daemon before using the new controls. See
+  [work queues](WORK-QUEUE.md) for precedence and legacy fallback behavior.
+- Thin tests, both TypeScript checks, complete normal-profile domain/queue/HTTP
+  suites, affected race checks and vet, and pinned changed-code lint pass.
+  Linux packaging, the capability audit and sandboxed native before/after
+  captures pass; the native flow verifies saving both levels and submitting the
+  project defaults. Final validation details and screenshots are registered in
+  the implementation session.
+- Full backend testing also encounters existing session-import and credential
+  lookup failures reproduced on the untouched base, plus missing `zsh`.
+  Broad `ao_local` HTTP tests retain upstream expectations for deliberately
+  excluded browser/Cloud capabilities and fail at the profile fence. Full
+  frontend testing exposes upstream browser-import/native-binding and shell
+  fixture failures and was stopped after remaining unfinished. These checks
+  are not marked passed. Hosted Actions remains
+  intentionally disabled; native platform CI and bundle checks are unavailable.
+
 ## Project orchestrator context controls (2026-11-27)
 
 - `4dedbc8ac0` adds **Remind orchestrator** and confirmed **Reset orchestrator…**
@@ -2432,3 +2471,66 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   host inotify exhaustion and an external SIGTERM interruption; passes and exact
   remaining gaps are recorded individually, without claiming a full CI pass.
   Native macOS/Windows and Docker validation are separate environment gaps.
+
+## Provider goals in thin Chat (2026-11-27)
+
+- `064dc47c5e` adds a read-only **Goal** panel above the composer, with the current
+  objective/status and expanded provider reason, token/time usage or round limit.
+  Goal completion is independent of turn completion. Explicit clears remove the
+  panel; snapshot metadata survives transcript pagination and desktop reloads.
+- Codex native goal notifications and best-effort history recovery use generated
+  provider contracts. Child-thread goal events cannot replace the root's goal.
+  Claude Code's pinned ACP goal metadata preserves its active/clear semantics;
+  it does not expose a distinct completed outcome. DSH successful native goal
+  receipts and version-1 durable goal changes carry phase, reason and round limits.
+  Activation is displayed only when supplied by the live receipt.
+- OpenCode V2 has native goals but its ACP bridge forwards neither the plugin's
+  change events nor its read; legacy OpenCode has no supported Chat goal contract.
+  DSH changes without a goal-tool receipt require native history recovery.
+  These transport limits and primary contract references are in [GOALS.md](GOALS.md).
+- Preserve completed `goal.updated` system facts, the branch/provider-scope-aware
+  current-state query, daemon snapshot-reader wiring, generated SQL/API contracts,
+  bookkeeping-row suppression and additive thin panel when merging upstream.
+  No database migration, new endpoint, execution control, preload capability or
+  network/authentication change was introduced. A matching private daemon is
+  required; desktop installation alone cannot recover discarded provider facts.
+- Node 24.22.3 verification includes all 678 thin/shared Chat tests, both
+  TypeScript checks, Linux packaging/capability audit and matching sandboxed
+  Electron captures covering live status/usage, reload and clearing, with no
+  JavaScript errors. Complete affected adapter/storage race suites and both full
+  Chat service groups pass; pinned lint reports zero new issues. The session's
+  registered report records remaining check results and exact environment gaps.
+  Initial restricted-host and temporary-filesystem quota failures were rerun
+  using CI flags, umask 022 and task-owned disk-backed scratch space. Native
+  Windows/macOS and Docker bundle checks are not claimed locally passed. No
+  real provider turn or live daemon deployment was performed.
+- Merged private main `60458a1655`, preserving Orchestrator Reset/Remind and
+  its independent native fixture flow alongside the Goal flow. Keep both
+  conditionals and their separate early returns on future fixture merges.
+- On the merged `6d9ddf5f47` tree, all 917 thin/shared Chat and composer tests
+  pass across 41 files, both typechecks pass, and Linux package/audit plus exact
+  base-`60458a1655` sandboxed Electron comparisons pass. Captures cover every
+  displayed status, usage/round fields, reload and clear without JavaScript errors.
+- Review correction `eb6fdaeaf0` assigns recovered Codex goal observations replay
+  IDs before service history validation, including null clears. Identical later
+  observations remain ordered rather than deduplicating a repeated clear away.
+  The real adapter/service/store regression resumes present/null conversations
+  14 times and checks durable state after repeated reads and clears.
+- The same correction resolves native edits' inherited empty provider scopes,
+  fences goals at the current provider binding, and retains visible reset/switch
+  boundaries regardless of scope. Storage regressions first reproduce both a
+  missing parent goal and stale goal resurrection after provider-away/back plus
+  another native edit, including both boundary event types. SQL bindings are
+  regenerated from source. Focused race regressions and the thin/native display
+  checks pass; complete affected suites and exact-head review are recorded in
+  the implementation session's registered report. Hosted Actions remains disabled.
+- The full Chat rerun exposed an existing provider-turn snapshot timing failure
+  on both pre-fix `41c0ad274f` (3/50) and the review-fix tree (2/50). Its assertion
+  now waits for the turn and activity rows together before checking correlation;
+  no production lifecycle behavior changes. The synchronized test passes 50
+  race runs, and its complete Chat group is rerun before handoff.
+
+- Merging private main `fc755fffe1` retains provider goals and work-item defaults.
+  Additional reviewers now use the shared work-item settings fields in queue and
+  host/project default editors; host model filtering also covers template rosters.
+  Both feature ledgers and native fixture entry points are preserved.

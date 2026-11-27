@@ -2036,6 +2036,7 @@ func (s *Service) StopAll(ctx context.Context) {
 
 // Snapshot is the durable read model a client bootstraps from.
 type Snapshot struct {
+	Goal                             *domain.ConversationGoal
 	Conversation                     domain.ConversationRecord
 	ActiveBranch                     domain.ConversationBranch
 	EditFloorSequence                int64
@@ -2089,6 +2090,7 @@ type SnapshotPageReader interface {
 
 // ConversationRows is the raw durable read.
 type ConversationRows struct {
+	Goal                             *domain.ConversationGoal
 	Conversation                     domain.ConversationRecord
 	ActiveBranch                     domain.ConversationBranch
 	EditFloorSequence                int64
@@ -2199,6 +2201,7 @@ func (s *Service) Snapshot(ctx context.Context, id domain.SessionID) (Snapshot, 
 
 	return Snapshot{
 		Conversation:                     rows.Conversation,
+		Goal:                             rows.Goal,
 		ActiveBranch:                     rows.ActiveBranch,
 		EditFloorSequence:                rows.EditFloorSequence,
 		NativeForkAvailableAfterSequence: rows.NativeForkAvailableAfterSequence,
@@ -2257,7 +2260,7 @@ func (s *Service) snapshotForReviewRows(review domain.Review, rows ConversationR
 		state, caps = controller.State(), controller.Capabilities()
 		dispatching = controller.DispatchingTurnIDs()
 	}
-	return Snapshot{Conversation: rows.Conversation, ActiveBranch: rows.ActiveBranch, EditFloorSequence: rows.EditFloorSequence, NativeForkAvailableAfterSequence: rows.NativeForkAvailableAfterSequence, SessionID: review.SessionID, Harness: domain.AgentHarness(review.Harness), Mode: domain.SessionModeChat, Controller: state, Turns: withDispatchingTurnRunning(rows.Turns, dispatching...), Messages: rows.Messages, Activities: rows.Activities, BranchPoints: rows.BranchPoints, BranchedFromEarlierMessage: rows.BranchedFromEarlierMessage, OldestSequence: rows.OldestSequence, HasMoreBefore: rows.HasMoreBefore, BatchedDeliveries: rows.BatchedDeliveries, Capabilities: caps, Usage: rows.Conversation.Usage, RateLimits: rows.Conversation.RateLimits}
+	return Snapshot{Goal: rows.Goal, Conversation: rows.Conversation, ActiveBranch: rows.ActiveBranch, EditFloorSequence: rows.EditFloorSequence, NativeForkAvailableAfterSequence: rows.NativeForkAvailableAfterSequence, SessionID: review.SessionID, Harness: domain.AgentHarness(review.Harness), Mode: domain.SessionModeChat, Controller: state, Turns: withDispatchingTurnRunning(rows.Turns, dispatching...), Messages: rows.Messages, Activities: rows.Activities, BranchPoints: rows.BranchPoints, BranchedFromEarlierMessage: rows.BranchedFromEarlierMessage, OldestSequence: rows.OldestSequence, HasMoreBefore: rows.HasMoreBefore, BatchedDeliveries: rows.BatchedDeliveries, Capabilities: caps, Usage: rows.Conversation.Usage, RateLimits: rows.Conversation.RateLimits}
 }
 
 // SnapshotPage reads one bounded timeline page. The live conversation metadata
@@ -2319,6 +2322,7 @@ func (s *Service) SnapshotPage(ctx context.Context, id domain.SessionID, beforeS
 	}
 	return Snapshot{
 		Conversation:                     rows.Conversation,
+		Goal:                             rows.Goal,
 		ActiveBranch:                     rows.ActiveBranch,
 		EditFloorSequence:                rows.EditFloorSequence,
 		NativeForkAvailableAfterSequence: rows.NativeForkAvailableAfterSequence,

@@ -57,6 +57,8 @@ type ProjectConfig struct {
 	// GeneralAgents inherits the daemon defaults when absent. A present empty
 	// array deliberately removes all General presets from this project.
 	GeneralAgents *[]AgentPreset `json:"generalAgents,omitempty"`
+	// WorkQueueDefaults is copied into new items only; saved assignments retain their settings.
+	WorkQueueDefaults *WorkQueueSettings `json:"workQueueDefaults,omitempty"`
 	// Worker and Orchestrator are role-specific harness/agent-config overrides.
 	Worker       RoleOverride `json:"worker,omitempty"`
 	Orchestrator RoleOverride `json:"orchestrator,omitempty"`
@@ -222,6 +224,11 @@ func (c ProjectConfig) IsZero() bool {
 // Validate rejects values outside the typed vocabulary so a bad config is
 // refused when it is set (CLI/API) rather than surfacing at spawn.
 func (c ProjectConfig) Validate() error {
+	if c.WorkQueueDefaults != nil {
+		if err := c.WorkQueueDefaults.Validate(); err != nil {
+			return fmt.Errorf("work item defaults: %w", err)
+		}
+	}
 	if c.GeneralAgents != nil {
 		if err := ValidateAgentPresets(*c.GeneralAgents); err != nil {
 			return err

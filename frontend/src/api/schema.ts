@@ -7253,6 +7253,17 @@ export interface components {
             total: number;
             transcriptRevision: string;
         };
+        ConversationGoal: {
+            activation?: string;
+            maxRounds?: null | number;
+            objective: string;
+            reason?: string;
+            rounds?: null | number;
+            status: string;
+            timeUsedSeconds?: null | number;
+            tokenBudget?: null | number;
+            tokensUsed?: null | number;
+        };
         ConversationImageContentRequest: {
             data: string;
             mimeType: string;
@@ -7382,6 +7393,7 @@ export interface components {
             /** @enum {string} */
             controller: "connecting" | "ready" | "busy" | "recovering" | "hibernated" | "stopped";
             conversationId: string;
+            goal?: components["schemas"]["ConversationGoal"];
             harness?: string;
             hasMoreBefore: boolean;
             /** Format: int64 */
@@ -8492,6 +8504,7 @@ export interface components {
             sessionPrefix?: string;
             symlinks?: string[];
             trackerIntake?: components["schemas"]["TrackerIntakeConfig"];
+            workQueueDefaults?: components["schemas"]["WorkQueueSettings"];
             worker?: components["schemas"]["RoleOverride"];
             workersRequestReview?: boolean;
         };
@@ -9506,6 +9519,7 @@ export interface components {
             trackerIntakeEnabled: boolean;
             /** @description After a harness update, idle open sessions restart on the new release instead of running the old one until they happen to restart. */
             versionRefresh: boolean;
+            workQueueDefaultsSupported?: boolean;
         };
         ShellTerminalEnvelope: {
             shellTerminal: components["schemas"]["ShellTerminalResponse"];

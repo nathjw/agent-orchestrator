@@ -18,6 +18,7 @@ export type HarnessDefault = Pick<components["schemas"]["HarnessDefault"], "disa
 export const settingsQueryKey = ["settings"] as const;
 
 export interface Settings {
+	workQueueDefaultsSupported?: boolean;
 	generalAgents?: components["schemas"]["AgentPreset"][];
 	harnessDefaults?: Record<string, HarnessDefault>;
 	/** Applies to sessions created from now on; never to an existing one. */
@@ -74,6 +75,7 @@ export function useSettings(hostId?: string, enabled = true) {
 			if (error) throw error;
 			return {
 				generalAgents: data?.generalAgents,
+				workQueueDefaultsSupported: data?.workQueueDefaultsSupported ?? false,
 				defaultSessionMode: (data?.defaultSessionMode ?? "tui") as SessionMode,
 				harnessDefaults: data?.harnessDefaults ?? {},
 				chatHarnesses: data?.chatHarnesses ?? [],

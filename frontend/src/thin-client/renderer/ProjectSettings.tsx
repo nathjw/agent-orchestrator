@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { Bot, MonitorCog } from "../../renderer/components/app-icons";
+import { Bot, Columns2, MonitorCog } from "../../renderer/components/app-icons";
 import { ProjectSettingsDialog } from "../../renderer/components/ProjectSettingsDialog";
 import {
 	ProjectSettingsForm,
 	type ProjectSettingsSaveState,
 	type ProjectSettingsSection,
 } from "../../renderer/components/ProjectSettingsForm";
+import { WorkItemDefaults } from "./WorkItemDefaults";
 import { Button } from "../../renderer/components/ui/button";
 import { useUiStore } from "../../renderer/stores/ui-store";
 
@@ -22,11 +23,11 @@ export function RemoteProjectSettings({
 	covered?: boolean;
 }) {
 	const close = useUiStore((state) => state.closeSettings);
-	const [section, setSection] = useState(initialSection);
+	const [section, setSection] = useState<ProjectSettingsSection | "workItems">(initialSection);
 	const [saveState, setSaveState] = useState<ProjectSettingsSaveState>({ phase: "idle" });
 	const pending = useRef<(() => void) | undefined>(undefined);
 	const whenSaved = (action: () => void) => {
-		if (saveState.dirty || saveState.requestPending) {
+		if ((saveState.dirty || saveState.requestPending) && !saveState.unsaveable) {
 			pending.current = action;
 			(document.getElementById("project-settings-form") as HTMLFormElement | null)?.requestSubmit();
 		} else action();
@@ -37,25 +38,25 @@ export function RemoteProjectSettings({
 		pending.current = undefined;
 		action();
 	}, [saveState]);
-	const select = (value: ProjectSettingsSection) => whenSaved(() => setSection(value));
+	const select = (value: ProjectSettingsSection | "workItems") => whenSaved(() => setSection(value));
 	const busy = saveState.requestPending === true;
 	return (
 		<ProjectSettingsDialog
 			covered={covered}
 			layer={{
-				title: section === "agents" ? "Agents" : "General",
+				title: section === "workItems" ? "Work items" : section === "agents" ? "Agents" : "General",
 				remoteHostId: hostId,
 				cueBusy: busy,
 				isBodyReady: true,
 				close: () => whenSaved(close),
 				body: () => (
-					<ProjectSettingsForm projectId={projectId} hostId={hostId} section={section} onSaveState={setSaveState} />
+					section === "workItems" ? <WorkItemDefaults hostId={hostId} projectId={projectId} onSaveState={setSaveState} /> : <ProjectSettingsForm projectId={projectId} hostId={hostId} section={section} onSaveState={setSaveState} />
 				),
 				navigation: {
-					canGoBack: section === "agents",
-					canGoForward: section === "general",
-					back: () => select("general"),
-					forward: () => select("agents"),
+					canGoBack: section !== "general",
+					canGoForward: section !== "workItems",
+					back: () => select(section === "workItems" ? "agents" : "general"),
+					forward: () => select(section === "general" ? "agents" : "workItems"),
 				},
 				navItems: [
 					{
@@ -74,6 +75,7 @@ export function RemoteProjectSettings({
 						disabled: busy,
 						onSelect: () => select("agents"),
 					},
+					{ id: "workItems", label: "Work items", icon: Columns2, active: section === "workItems", disabled: busy, onSelect: () => select("workItems") },
 				],
 			}}
 			footer={

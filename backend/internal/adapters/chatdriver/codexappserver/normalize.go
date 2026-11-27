@@ -612,6 +612,20 @@ func normalizeNotification(n notification, now time.Time) []ports.ChatEvent {
 			ProviderTurnID: p.TurnID,
 		}}
 
+	case codexproto.MethodThreadGoalUpdated:
+		var p codexproto.ThreadGoalUpdatedNotification
+		if json.Unmarshal(n.Params, &p) != nil || p.ThreadID == "" || p.Goal.ThreadID != p.ThreadID || strings.TrimSpace(p.Goal.Objective) == "" || p.Goal.Status == "" {
+			return nil
+		}
+		return []ports.ChatEvent{codexGoalEvent(p.ThreadID, &p.Goal)}
+
+	case codexproto.MethodThreadGoalCleared:
+		var p codexproto.ThreadGoalClearedNotification
+		if json.Unmarshal(n.Params, &p) != nil || p.ThreadID == "" {
+			return nil
+		}
+		return []ports.ChatEvent{codexGoalEvent(p.ThreadID, nil)}
+
 	case codexproto.MethodThreadNameUpdated:
 		var p codexproto.ThreadNameUpdatedNotification
 		if err := json.Unmarshal(n.Params, &p); err != nil {
@@ -676,7 +690,7 @@ func normalizeNotification(n notification, now time.Time) []ports.ChatEvent {
 
 	default:
 		// Provider bookkeeping: hook/started, hook/completed,
-		// remoteControl/status/changed, deprecationNotice, thread/goal/*,
+		// remoteControl/status/changed, deprecationNotice,
 		// model/safetyBuffering/updated, thread/settings/updated, and anything added
 		// by a newer provider build. Deliberately not conversation events.
 		//

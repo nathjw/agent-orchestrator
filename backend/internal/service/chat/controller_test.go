@@ -70,7 +70,7 @@ func fullSnapshotReader(st *sqlite.Store) chatsvc.SnapshotReader {
 			return chatsvc.ConversationRows{}, err
 		}
 		return chatsvc.ConversationRows{
-			Conversation: rows.Conversation, ActiveBranch: rows.ActiveBranch, Turns: rows.Turns,
+			Goal: rows.Goal, Conversation: rows.Conversation, ActiveBranch: rows.ActiveBranch, Turns: rows.Turns,
 			Messages: rows.Messages, Activities: rows.Activities,
 			BranchPoints: rows.BranchPoints, BranchedFromEarlierMessage: rows.BranchedFromEarlierMessage,
 		}, nil
@@ -80,7 +80,7 @@ func fullSnapshotReader(st *sqlite.Store) chatsvc.SnapshotReader {
 func boundedSnapshotReader(st *sqlite.Store) chatsvc.SnapshotPageReader {
 	return chatsvc.SnapshotPageReaderFunc(func(ctx context.Context, id string, before, after, limit int64) (chatsvc.ConversationRows, error) {
 		rows, err := st.LoadConversationSnapshotRange(ctx, id, before, after, limit)
-		return chatsvc.ConversationRows{Conversation: rows.Conversation, ActiveBranch: rows.ActiveBranch,
+		return chatsvc.ConversationRows{Goal: rows.Goal, Conversation: rows.Conversation, ActiveBranch: rows.ActiveBranch,
 			Turns: rows.Turns, Messages: rows.Messages, Activities: rows.Activities}, err
 	})
 }
@@ -7176,7 +7176,9 @@ func TestProviderStartedTurnIsAdoptedSoItsItemsCorrelate(t *testing.T) {
 	)
 
 	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return len(s.Activities) == 2
+		// The snapshot reads turns before activities. Wait for both facts so a
+		// concurrent adoption cannot pair an old turn list with new activities.
+		return len(s.Activities) == 2 && len(s.Turns) == 1
 	})
 
 	if len(snapshot.Turns) != 1 {

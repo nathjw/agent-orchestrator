@@ -14,6 +14,41 @@ func nativeEvent(seq int, kind, data string) deepseekharness.NativeSessionEvent 
 	return deepseekharness.NativeSessionEvent{Seq: seq, Type: kind, Data: json.RawMessage(data)}
 }
 
+func TestNativeHistoryRestoresGoalAndExplicitClear(t *testing.T) {
+	snapshot := deepseekharness.NativeSessionSnapshot{Events: []deepseekharness.NativeSessionEvent{
+		nativeEvent(0, "goal/change", `{"kind":"goal/change","version":1,"operation":"create","goal":{"id":"g","revision":1,"objective":"Ship it","phase":"active","maxGoalRounds":10},"roundsStarted":2}`),
+		nativeEvent(1, "goal/change", `{"kind":"goal/change","version":1,"operation":"complete","goal":{"id":"g","revision":2,"objective":"Ship it","phase":"complete","maxGoalRounds":10},"roundsStarted":4}`),
+		nativeEvent(2, "goal/change", `{"kind":"goal/change","version":1,"operation":"clear","cleared":{"id":"g","revision":2}}`),
+	}}
+	events, err := nativeHistory("native-id", snapshot)
+	if err != nil || len(events) != 3 {
+		t.Fatalf("events=%+v err=%v", events, err)
+	}
+	for i, event := range events {
+		if event.ProviderTurnID != "" || event.ProviderEventID != event.ProviderItemID || event.ActivityStatus != domain.ActivityStatusCompleted {
+			t.Fatal(event)
+		}
+		var detail struct {
+			Goal *domain.ConversationGoal `json:"goal"`
+		}
+		if json.Unmarshal(event.Detail, &detail) != nil {
+			t.Fatal(string(event.Detail))
+		}
+		if i == 2 {
+			if detail.Goal != nil {
+				t.Fatal("clear retained goal")
+			}
+			continue
+		}
+		if detail.Goal == nil || detail.Goal.Objective != "Ship it" || detail.Goal.Activation != "" {
+			t.Fatal(detail)
+		}
+		if i == 1 && detail.Goal.Status != "complete" {
+			t.Fatal(detail)
+		}
+	}
+}
+
 func TestNativeHistoryPreservesOrderIdentityAndOnlyHumanInput(t *testing.T) {
 	snapshot := deepseekharness.NativeSessionSnapshot{Events: []deepseekharness.NativeSessionEvent{
 		nativeEvent(0, "turn/start", `{"turn":1}`),

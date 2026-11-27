@@ -21358,6 +21358,40 @@ components:
       - offset
       - initialIndex
       type: object
+    ConversationGoal:
+      properties:
+        activation:
+          type: string
+        maxRounds:
+          type:
+          - "null"
+          - integer
+        objective:
+          type: string
+        reason:
+          type: string
+        rounds:
+          type:
+          - "null"
+          - integer
+        status:
+          type: string
+        timeUsedSeconds:
+          type:
+          - "null"
+          - integer
+        tokenBudget:
+          type:
+          - "null"
+          - integer
+        tokensUsed:
+          type:
+          - "null"
+          - integer
+      required:
+      - objective
+      - status
+      type: object
     ConversationImageContentRequest:
       properties:
         data:
@@ -21684,6 +21718,8 @@ components:
           type: string
         conversationId:
           type: string
+        goal:
+          $ref: '#/components/schemas/ConversationGoal'
         harness:
           type: string
         hasMoreBefore:
@@ -24618,6 +24654,8 @@ components:
           type: array
         trackerIntake:
           $ref: '#/components/schemas/TrackerIntakeConfig'
+        workQueueDefaults:
+          $ref: '#/components/schemas/WorkQueueSettings'
         worker:
           $ref: '#/components/schemas/RoleOverride'
         workersRequestReview:
@@ -27160,6 +27198,8 @@ components:
         versionRefresh:
           description: After a harness update, idle open sessions restart on the new
             release instead of running the old one until they happen to restart.
+          type: boolean
+        workQueueDefaultsSupported:
           type: boolean
       required:
       - generalAgents

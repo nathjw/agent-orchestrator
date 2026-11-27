@@ -110,7 +110,17 @@ type containerReapConfig struct {
 // client. The CLI sets common fields via flags and the whole object via
 // --config-json. Every domain key must be modeled here, or set-config drops it
 // (TestProjectConfigMirrorsDomainJSONKeys guards this).
+type workQueueSettings struct {
+	Lead       roleOverride   `json:"lead"`
+	TaskAgents []agentPreset  `json:"taskAgents"`
+	Reviewer   reviewerConfig `json:"reviewer"`
+	AutoReview bool           `json:"autoReview"`
+	AutoMerge  bool           `json:"autoMerge,omitempty"`
+	Mode       string         `json:"mode"`
+}
+
 type projectConfig struct {
+	WorkQueueDefaults     *workQueueSettings   `json:"workQueueDefaults,omitempty"`
 	GeneralAgents         *[]agentPreset       `json:"generalAgents,omitempty"`
 	ContainerReap         *containerReapConfig `json:"containerReap,omitempty"`
 	CanonicalRepoURL      string               `json:"canonicalRepoURL,omitempty"`
