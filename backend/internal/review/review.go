@@ -127,6 +127,9 @@ type Engine struct {
 	// lockWorker). Distinct workers never contend.
 	triggerMu    sync.Mutex
 	triggerLocks map[domain.SessionID]*sync.Mutex
+	// resumedChats protects an explicitly reopened conversation from automatic
+	// retirement for this live generation. Guarded by triggerMu.
+	resumedChats map[string]string
 }
 
 const autoReviewFailedRetryLimit = domain.AutoReviewFailedRetryLimit
@@ -151,6 +154,7 @@ func New(d Deps) *Engine {
 		clock:        clock,
 		newID:        newID,
 		triggerLocks: make(map[domain.SessionID]*sync.Mutex),
+		resumedChats: make(map[string]string),
 
 		chatRecoveryDone: d.ChatRecoveryDone,
 	}
@@ -957,7 +961,7 @@ func (e *Engine) SwitchReviewer(
 			return SessionReviews{}, err
 		}
 	}
-	if _, err := e.restoreReviewerLocked(ctx, workerID, worker, selected, selectedConfig); err != nil {
+	if _, err := e.restoreReviewerLocked(ctx, workerID, worker, selected, selectedConfig, false); err != nil {
 		return SessionReviews{}, err
 	}
 	return e.listLocked(ctx, workerID, selected)
@@ -1042,6 +1046,16 @@ func (e *Engine) resetReviewerRuntimeLocked(ctx stdctx.Context, workerID domain.
 // start a review; explicit trigger remains the only path that starts review
 // work.
 func (e *Engine) RestoreReviewer(ctx stdctx.Context, workerID domain.SessionID) (RestoreReviewerResult, error) {
+	return e.restoreReviewer(ctx, workerID, false)
+}
+
+// ResumeReviewer explicitly reopens the selected reviewer for a human follow-up.
+// Its live Chat generation stays available while the user reads or composes.
+func (e *Engine) ResumeReviewer(ctx stdctx.Context, workerID domain.SessionID) (RestoreReviewerResult, error) {
+	return e.restoreReviewer(ctx, workerID, true)
+}
+
+func (e *Engine) restoreReviewer(ctx stdctx.Context, workerID domain.SessionID, explicitResume bool) (RestoreReviewerResult, error) {
 	if workerID == "" {
 		return RestoreReviewerResult{}, fmt.Errorf("%w: worker session id is required", ErrInvalid)
 	}
@@ -1064,7 +1078,7 @@ func (e *Engine) RestoreReviewer(ctx stdctx.Context, workerID domain.SessionID) 
 	if err != nil {
 		return RestoreReviewerResult{}, err
 	}
-	return e.restoreReviewerLocked(ctx, workerID, worker, harness, config)
+	return e.restoreReviewerLocked(ctx, workerID, worker, harness, config, explicitResume)
 }
 
 // RecoverChatReviewers restores each durable chat reviewer by its persisted
@@ -1102,7 +1116,7 @@ func (e *Engine) restoreRecoverableChatReviewer(ctx stdctx.Context, review domai
 			break
 		}
 	}
-	if !exists || current.IsArchived {
+	if !exists || current.IsArchived || current.InterfaceMode != domain.ReviewerInterfaceChat {
 		return RestoreReviewerResult{}, nil
 	}
 
@@ -1121,7 +1135,95 @@ func (e *Engine) restoreRecoverableChatReviewer(ctx stdctx.Context, review domai
 	if err != nil {
 		return RestoreReviewerResult{}, err
 	}
+	retired, err := e.retireFinishedChatReviewer(ctx, review, runs)
+	if errors.Is(err, ports.ErrChatRecoveryInconclusive) {
+		// A settled detached provider may still own background work. Preserve
+		// its ownership without recreating a completed reviewer runtime.
+		return RestoreReviewerResult{}, nil
+	}
+	if err != nil || retired {
+		return RestoreReviewerResult{}, err
+	}
 	return e.restorePersistedChatReviewerLocked(ctx, worker, review, reviewRunsForReview(runs, review.ID))
+}
+
+// retireFinishedChatReviewer retains the saved surface and conversation while
+// releasing its provider. Callers hold the worker lock, so a new trigger cannot
+// race the running-pass check and shutdown.
+func (e *Engine) retireFinishedChatReviewer(ctx stdctx.Context, review domain.Review, runs []domain.ReviewRun) (bool, error) {
+	for _, run := range runs {
+		if run.ReviewID == review.ID && run.Status == domain.ReviewRunRunning {
+			return false, nil
+		}
+	}
+	e.triggerMu.Lock()
+	resumed, keep := e.resumedChats[review.ID]
+	if keep && resumed == review.ReviewerLaunchID {
+		e.triggerMu.Unlock()
+		return false, nil
+	}
+	delete(e.resumedChats, review.ID)
+	e.triggerMu.Unlock()
+	if stopped, err := e.launcher.RetireIdleChat(ctx, review.ID); err != nil || !stopped {
+		return false, err
+	}
+	if fenced, ok := e.store.(interface {
+		SettleReviewChatWorkForGeneration(stdctx.Context, string, string, time.Time) (bool, error)
+	}); ok {
+		settled, err := fenced.SettleReviewChatWorkForGeneration(ctx, review.ID, review.ControllerGeneration, e.clock())
+		if err != nil {
+			return false, err
+		}
+		if !settled {
+			return false, ports.ErrChatRecoveryInconclusive
+		}
+	} else if err := e.store.SettleReviewChatWork(ctx, review.ID, e.clock()); err != nil {
+		return false, err
+	}
+	// Do not restore the controller epoch that settlement just released.
+	review.ControllerGeneration = ""
+	review.ReviewerHandleID = ""
+	review.ReviewerActivityState = domain.ActivityExited
+	review.UpdatedAt = e.clock()
+	return true, e.store.UpsertReview(ctx, review)
+}
+
+// reapFinishedChatReviewers runs on the existing review sweep. Wait for idle
+// Chat quiescence after submission so the reviewer can finish its response.
+// Recovery also checks durable unfinished turns before retiring an old host.
+func (e *Engine) reapFinishedChatReviewers(ctx stdctx.Context) error {
+	reviews, err := e.store.ListRecoverableChatReviews(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, candidate := range reviews {
+		unlock := e.lockWorker(candidate.SessionID)
+		rows, readErr := e.store.ListReviewsBySession(ctx, candidate.SessionID)
+		if readErr == nil {
+			for _, row := range rows {
+				if row.ID != candidate.ID || row.IsArchived || row.InterfaceMode != domain.ReviewerInterfaceChat ||
+					(row.ReviewerHandleID == "" && row.ReviewerActivityState == domain.ActivityExited && row.ControllerGeneration == "") {
+					continue
+				}
+				runs, runErr := e.store.ListReviewRunsBySession(ctx, row.SessionID)
+				if runErr != nil {
+					readErr = runErr
+					break
+				}
+				_, readErr = e.retireFinishedChatReviewer(ctx, row, runs)
+				if errors.Is(readErr, ports.ErrChatRecoveryInconclusive) {
+					readErr = nil // Defer automatic cleanup; this is not proof of death.
+				}
+				break
+			}
+		}
+		unlock()
+		if readErr != nil {
+			errs = append(errs, fmt.Errorf("retire reviewer %s: %w", candidate.ID, readErr))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (e *Engine) restorePersistedChatReviewerLocked(ctx stdctx.Context, worker domain.SessionRecord, review domain.Review, previousRuns []domain.ReviewRun) (RestoreReviewerResult, error) {
@@ -1204,6 +1306,7 @@ func (e *Engine) restoreReviewerLocked(
 	worker domain.SessionRecord,
 	harness domain.ReviewerHarness,
 	config domain.AgentConfig,
+	explicitResume bool,
 ) (RestoreReviewerResult, error) {
 	reviewRows, err := e.store.ListReviewsBySession(ctx, workerID)
 	if err != nil {
@@ -1250,6 +1353,9 @@ func (e *Engine) restoreReviewerLocked(
 			return RestoreReviewerResult{}, err
 		}
 		if alive {
+			if explicitResume {
+				e.rememberReviewerResume(reviewRow)
+			}
 			return RestoreReviewerResult{ReviewerHandleID: reviewRow.ReviewerHandleID, Restored: false}, nil
 		}
 	}
@@ -1344,11 +1450,26 @@ func (e *Engine) restoreReviewerLocked(
 	if launch.AgentSessionID != "" {
 		agentSessionID = launch.AgentSessionID
 	}
-	if _, err := e.upsertReview(ctx, worker, harness, launch.HandleID, agentSessionID, launch.LaunchID, "", e.clock()); err != nil {
+	reviewRow, err = e.upsertReview(ctx, worker, harness, launch.HandleID, agentSessionID, launch.LaunchID, "", e.clock())
+	if err != nil {
 		_ = e.launcher.Destroy(ctx, launch.HandleID)
 		return RestoreReviewerResult{}, err
 	}
+	if explicitResume {
+		e.rememberReviewerResume(reviewRow)
+	}
 	return RestoreReviewerResult{ReviewerHandleID: launch.HandleID, Restored: true}, nil
+}
+
+// Explicit Resume keeps this live Chat available for a human follow-up.
+// Worker restore, switching and automatic recovery never grant this exemption.
+func (e *Engine) rememberReviewerResume(review domain.Review) {
+	if review.InterfaceMode != domain.ReviewerInterfaceChat {
+		return
+	}
+	e.triggerMu.Lock()
+	e.resumedChats[review.ID] = review.ReviewerLaunchID
+	e.triggerMu.Unlock()
 }
 
 func (e *Engine) failRunningRestoredRuns(ctx stdctx.Context, runs []domain.ReviewRun, body string) error {
@@ -1705,6 +1826,9 @@ func reviewerRowActive(review domain.Review, runs []domain.ReviewRun, reviewRows
 		return false
 	}
 
+	if review.InterfaceMode == domain.ReviewerInterfaceChat && review.ProviderConversationID != "" {
+		return true // Saved Chat history remains readable after its provider retires.
+	}
 	if review.ReviewerHandleID != "" && review.ReviewerActivityState != domain.ActivityExited {
 		return true
 	}

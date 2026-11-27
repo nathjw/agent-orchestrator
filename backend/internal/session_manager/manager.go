@@ -3091,7 +3091,11 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 	// process, and closing it also settles any turn left in flight so a later
 	// read does not show work that is no longer running.
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
-		m.stopChatBestEffort(ctx, id)
+		if m.chat != nil {
+			if err := m.chat.StopChat(ctx, id); err != nil {
+				return KillResult{}, fmt.Errorf("kill %s: chat controller: %w", id, err)
+			}
+		}
 	} else if handle.ID != "" {
 		// Any Destroy error stops the kill. Every runtime's Destroy already
 		// returns nil when it confirms the session is absent, so an error means

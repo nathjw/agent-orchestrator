@@ -18,7 +18,12 @@ func TestPersistentChatHostKeepSetUsesDurableOwnership(t *testing.T) {
 		{ID: "other-provider", Mode: domain.SessionModeChat, Harness: domain.HarnessClaudeCode},
 		{ID: "hibernated-chat", Mode: domain.SessionModeChat, Harness: domain.HarnessCodex, HibernatedAt: &before},
 	}
-	keep := persistentChatHostKeepSet(records, []domain.Review{{ID: "recoverable-review"}})
+	keep := persistentChatHostKeepSet(records, []domain.Review{
+		{ID: "recoverable-review", SessionID: "tui"},
+		{ID: "terminated-review", SessionID: "terminated-chat"},
+		{ID: "missing-worker-review", SessionID: "missing"},
+		{ID: "archived-review", SessionID: "live-chat", IsArchived: true},
+	})
 	if len(keep) != 3 {
 		t.Fatalf("keep = %v, want both live Chat providers and the reviewer", keep)
 	}

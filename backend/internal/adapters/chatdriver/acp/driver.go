@@ -216,6 +216,7 @@ type Config struct {
 	// reacts to stdin closing): a short session/close wait, then a quick signal.
 	QuickStop bool
 	// CanHibernate checks provider-owned work that outlives an ACP prompt.
+	// Nil leaves that work unverified and defers automatic shutdown.
 	CanHibernate func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) (bool, error)
 	// EncodeProviderConversationID and DecodeProviderConversationID let a binding
 	// persist ownership metadata around an opaque provider ID while keeping the
@@ -1124,7 +1125,8 @@ func (d *Driver) connectProcess(
 	}
 	gate := newGatedReader(transport.Stdout, !transport.Reconnected)
 	proc := &process{
-		stdin: transport.Stdin, stdout: gate, gate: gate,
+		hostIdentity: transport.HostIdentity,
+		stdin:        transport.Stdin, stdout: gate, gate: gate,
 		reconnected: transport.Reconnected, acpState: transport.ACPState,
 	}
 	proc.stop = persistentStop(gate, transport.Stdin)
@@ -1132,6 +1134,18 @@ func (d *Driver) connectProcess(
 		proc.quickStop.Store(true)
 	}
 	proc.terminate = persistentTerminate(gate, transport.Stdin, &proc.quickStop, func(shutdownCtx context.Context, quick bool) error {
+		if transport.HostIdentity != "" {
+			var err error
+			if quick {
+				err = persistenthost.ShutdownOwnedQuick(shutdownCtx, cfg.DataDir, string(cfg.SessionID), transport.HostIdentity)
+			} else {
+				err = persistenthost.ShutdownOwned(shutdownCtx, cfg.DataDir, string(cfg.SessionID), transport.HostIdentity)
+			}
+			if errors.Is(err, persistenthost.ErrHostChanged) {
+				return ports.ErrChatProviderHostChanged
+			}
+			return err
+		}
 		if quick {
 			return persistenthost.ShutdownQuick(shutdownCtx, cfg.DataDir, string(cfg.SessionID))
 		}

@@ -48,6 +48,10 @@ func TestPersistentClaudeACPHibernateAndNativeResume(t *testing.T) {
 	}
 	_ = nextEvent(t, first.Events()) // ready
 	providerID := first.ProviderConversationID()
+	firstHost := first.(ports.ChatProviderHostIdentity).ProviderHostIdentity()
+	if firstHost == "" {
+		t.Fatal("persistent ACP attachment lost its host fence")
+	}
 	firstPID := completedProviderPID(t, first)
 	if err := first.(ports.ChatProviderHibernator).Hibernate(); err != nil {
 		t.Fatalf("Hibernate: %v", err)
@@ -74,6 +78,9 @@ func TestPersistentClaudeACPHibernateAndNativeResume(t *testing.T) {
 	defer func() { _ = second.(ports.ChatProviderTerminator).Terminate() }()
 	if second.ProviderConversationID() != providerID || second.(ports.ChatLiveReconnector).ReconnectedLive() {
 		t.Fatal("Claude ACP did not native-resume the same session in a replacement process")
+	}
+	if host := second.(ports.ChatProviderHostIdentity).ProviderHostIdentity(); host == "" || host == firstHost {
+		t.Fatal("native ACP resume did not receive the replacement host's identity")
 	}
 	_ = nextEvent(t, second.Events()) // ready
 	if secondPID := completedProviderPID(t, second); secondPID == firstPID {

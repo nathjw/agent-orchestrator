@@ -202,6 +202,7 @@ const (
 	controllerHandoffInterfaceInterrupt
 	controllerHandoffIdleBranch
 	controllerHandoffHibernate
+	controllerHandoffRetire
 )
 
 func interfaceHandoff(policy domain.SessionInterfaceTransitionPolicy) controllerHandoff {
@@ -3094,12 +3095,16 @@ func (c *Controller) Terminate(ctx context.Context) error {
 	c.mu.Lock()
 	c.explicitClose = true
 	c.terminating = true
+	retiring := c.handoff == controllerHandoffRetire
 	if c.forkCancel != nil {
 		c.forkCancel()
 	}
 	c.mu.Unlock()
 	c.once.Do(func() {
-		if terminator, ok := c.conv.(ports.ChatProviderTerminator); ok {
+		if hibernator, ok := c.conv.(ports.ChatProviderHibernator); retiring && ok {
+			// Automatic retirement keeps the native conversation resumable.
+			c.closeErr = hibernator.Hibernate()
+		} else if terminator, ok := c.conv.(ports.ChatProviderTerminator); ok {
 			c.closeErr = terminator.Terminate()
 		} else {
 			c.closeErr = c.conv.Close()
