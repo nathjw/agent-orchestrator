@@ -226,11 +226,12 @@ it("matches monitor events by task ID and keeps the last output through status-o
 	expect(runningCommands(snapshot([monitorEvent("running", "Check 1 passed")]))).toEqual([]);
 });
 
-it("bounds monitors by explicit deadlines and requires a confirmed shell Monitor receipt", () => {
+it("uses reported expiry rather than input timeouts and requires a confirmed shell Monitor receipt", () => {
 	const deadline = monitor({ detail: { toolName: "Monitor", input: { command: "tail -f build.log", timeout_ms: 5000 },
 		output: "Monitor started (task watch-1, timeout 5000ms)." } });
-	expect(runningCommands(snapshot([deadline]), Date.parse(at) + 4999)).toHaveLength(1);
-	expect(runningCommands(snapshot([deadline]), Date.parse(at) + 5000)).toEqual([]);
+	// The old tool timestamp can include time spent waiting for approval.
+	expect(runningCommands(snapshot([deadline]))).toHaveLength(1);
+	expect(runningCommands(snapshot([deadline, monitorEvent("stopped", "[Monitor expired after 5 seconds.]")]))).toEqual([]);
 	for (const item of [
 		monitor({ status: "failed" }),
 		monitor({ detail: { providerToolName: "Monitor", input: { command: "tail -f build.log" }, output: "Denied" } }),

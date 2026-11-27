@@ -376,7 +376,7 @@ const server = createServer(async (req, res) => {
 		id: "smoke-session",
 		artifactFiles: artifactDeleted ? [] : [{id:"smoke-artifact",name:"tldr-synthesis.md",path:"tldr-synthesis.md",kind:"markdown",size:Buffer.byteLength(artifactText),updatedAt:"2026-11-22T00:00:00Z",registered:true,rawUrl:artifactNativeUrl}],
 		projectId: "smoke-project",
-		harness: showCostFixture ? "claude-code" : "codex",
+		harness: showCostFixture || monitorPhase ? "claude-code" : "codex",
 		kind: "worker",
 		mode: "chat",
 		status: "idle",
@@ -460,10 +460,10 @@ const server = createServer(async (req, res) => {
 		return send({
 			conversationId: "smoke-conversation",
 			sessionId: path.split("/")[4],
-			harness: showCostFixture ? "claude-code" : "codex",
+			harness: showCostFixture || monitorPhase ? "claude-code" : "codex",
 			mode: "chat",
 			controller: showRunningCommandsFixture || backgroundWaitPhase ? "busy" : "ready",
-			latestSequence: backgroundWaitPhase ? 33 : showRunningCommandsFixture ? 30 : showLiveThinkingFixture || showRenderFixture ? 28 : 26,
+			latestSequence: monitorPhase ? (monitorPhase > 1 ? 30 : 29) : backgroundWaitPhase ? 33 : showRunningCommandsFixture ? 30 : showLiveThinkingFixture || showRenderFixture ? 28 : 26,
 			activeBranchId: "root",
 			turns: [...(showLiveCostFixture?[]:[{ id: "smoke-old-turn", state: "completed", requestedAt: "2026-11-21T00:00:00Z", completedAt: "2026-11-21T00:00:05Z" }]), { id: "smoke-thought-turn", state: showLiveCostFixture || showLiveThinkingFixture || showRunningCommandsFixture || backgroundWaitPhase ? "running" : "completed", requestedAt: "2026-11-22T00:00:00Z", startedAt: "2026-11-22T00:00:00Z", completedAt: showLiveCostFixture || showLiveThinkingFixture || showRunningCommandsFixture || backgroundWaitPhase ? undefined : "2026-11-22T00:00:05Z" }],
 			usage: { contextUsed: 156000, contextWindow: 1000000, inputTokens: 0, outputTokens: 0, cachedTokens: 0, totalTokens: 0 },
@@ -742,6 +742,10 @@ try {
 		if (monitorBaseline) {
 			await expect(panel).toHaveCount(0);
 			await page.screenshot({path:join(evidence,"claude-monitor-before.png")});
+			monitorPhase=2;await page.reload();await expect(panel).toHaveCount(0);
+			await page.screenshot({path:join(evidence,"claude-monitor-output-before.png")});
+			monitorPhase=4;await page.reload();await expect(panel).toHaveCount(0);
+			await page.screenshot({path:join(evidence,"claude-monitor-stopped-before.png")});
 		} else {
 			await panel.getByText("1 command in progress",{exact:true}).click();
 			await expect(panel.getByText("Background command · Job watch-smoke",{exact:true})).toBeVisible();

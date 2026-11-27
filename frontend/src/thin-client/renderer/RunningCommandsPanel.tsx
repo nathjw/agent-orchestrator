@@ -37,7 +37,7 @@ type RunningCommand = ConversationActivity & { backgroundJobId?: string };
 
 // Monitor returns a start receipt immediately. Its task events, rather than the
 // launch tool or enclosing turn, report when the background command ends.
-function claudeMonitors(snapshot: ConversationSnapshot, now: number): RunningCommand[] {
+function claudeMonitors(snapshot: ConversationSnapshot): RunningCommand[] {
 	const monitors = new Map<string, RunningCommand>();
 	const tasks = new Map<string, { status?: string; output?: string; outputTruncated?: boolean }>();
 	const rolledBack = new Set(snapshot.turns.filter((turn) => turn.rolledBack).map((turn) => turn.id));
@@ -73,12 +73,9 @@ function claudeMonitors(snapshot: ConversationSnapshot, now: number): RunningCom
 	}
 	return [...monitors.values()].filter((monitor) => {
 		const task = tasks.get(monitor.backgroundJobId!);
-		if (task?.status && ["completed", "failed", "stopped", "killed", "paused"].includes(task.status)) return false;
-		const input = inputFor(monitor);
-		// An explicit provider deadline also bounds a quiet monitor if its final
-		// notification has not arrived. Persistent watches need a lifecycle event.
-		return input.persistent === true || typeof input.timeout_ms !== "number" || input.timeout_ms <= 0 ||
-			now < Date.parse(monitor.createdAt) + input.timeout_ms;
+		// Input timeouts can be clamped by Claude, and the launch can wait for
+		// approval. Only the reported lifecycle establishes that a watch ended.
+		return !task?.status || !["completed", "failed", "stopped", "killed", "paused"].includes(task.status);
 	}).map((monitor) => ({
 		...monitor,
 		detail: { ...monitor.detail, output: tasks.get(monitor.backgroundJobId!)?.output,
@@ -87,7 +84,7 @@ function claudeMonitors(snapshot: ConversationSnapshot, now: number): RunningCom
 }
 
 /** Unresolved shell calls/waits, plus watches with an explicit Monitor start receipt. */
-export function runningCommands(snapshot: ConversationSnapshot, now = Date.now()) {
+export function runningCommands(snapshot: ConversationSnapshot) {
 	if (!["busy", "ready"].includes(snapshot.controller.state)) return [];
 	const rolledBack = new Set(snapshot.turns.filter((turn) => turn.rolledBack).map((turn) => turn.id));
 	const live = new Set(
@@ -152,7 +149,7 @@ export function runningCommands(snapshot: ConversationSnapshot, now = Date.now()
 			commands.push(item);
 		}
 	}
-	return [...commands, ...claudeMonitors(snapshot, now)];
+	return [...commands, ...claudeMonitors(snapshot)];
 }
 
 /** Kept above the composer so a quiet, blocking shell never vanishes in a long transcript. */
@@ -164,7 +161,7 @@ export function RunningCommandsPanel({
 	paused?: boolean;
 }) {
 	const [now, setNow] = useState(() => Date.now());
-	const commands = useMemo(() => (paused ? [] : runningCommands(snapshot, now)), [paused, snapshot, now]);
+	const commands = useMemo(() => (paused ? [] : runningCommands(snapshot)), [paused, snapshot]);
 	const active = commands.length > 0;
 	useEffect(() => {
 		if (!active) return;

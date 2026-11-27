@@ -2245,3 +2245,28 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 - Rebase implementation `ebcb96f1c7` onto `d66171fda6` retains the new
   Automatic review card badge and host-grouped settings alongside titles,
   including draft restoration and submission locks.
+
+## Claude Code Monitor background commands (2026-11-27)
+
+- `304f067f81` recognizes Claude Code's completed **Monitor** start receipt in
+  **Commands in progress**, keeps persistent shell watches visible between turns,
+  and matches native task lifecycle/output updates by task ID. Reported expiry,
+  terminal task outcomes, provider initialization and agent switches clear watches.
+  WebSocket monitors remain outside shell presentation.
+- The private daemon requests selected raw SDK task messages and user-role
+  deliveries with the `task-notification` origin. It projects bounded task facts as
+  completed system activities with scoped, stable event identities, including
+  ordinary history capture. Turn completion cannot settle these background facts.
+  Structured task statuses determine completion; output remains display data.
+  ANSI control sequences are stripped before decoding native monitor envelopes.
+  Ordinary prompts/tool results are not requested on the extra stream; no output
+  file is read and no process polling or execution capability is added.
+- Preserve the narrow `claudeacp` subscription and ACP task normalization, the
+  shared semantic detail types and housekeeping-row suppression, and the thin
+  panel's receipt/event matching when merging upstream. The matching private
+  daemon is required for output and lifecycle tracking. No database migration,
+  HTTP endpoint, generated API contract, preload or thin package authority changes.
+- The isolated sandboxed Linux Electron fixture reproduces the missing panel on
+  the unchanged base, then verifies launch, output refresh and stop. Registered
+  session evidence records before/after captures and the exact validation results
+  and platform gaps. No real provider turn or daemon deployment is included.

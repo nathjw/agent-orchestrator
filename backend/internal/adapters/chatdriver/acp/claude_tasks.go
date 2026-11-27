@@ -5,6 +5,8 @@ import (
 	"encoding/xml"
 	"strings"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commanddetail"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -87,17 +89,17 @@ func claudeBackgroundTaskEvent(message claudeSDKMessage) (ports.ChatEvent, bool)
 			Event   string `xml:"event"`
 		}
 		// Decode the envelope only; Claude may append a reminder after it.
-		if xml.NewDecoder(strings.NewReader(content)).Decode(&note) != nil {
+		// Claude XML-escapes stdout but leaves terminal control sequences intact.
+		// Strip those before XML validation so colored command output is readable.
+		if xml.NewDecoder(strings.NewReader(ansi.Strip(content))).Decode(&note) != nil {
 			return ports.ChatEvent{}, false
 		}
 		taskID, toolID, status, text = note.TaskID, note.ToolID, note.Status, note.Event
 		if !strings.HasPrefix(note.Summary, "Monitor event:") {
 			return ports.ChatEvent{}, false
 		}
-		if strings.HasPrefix(text, "[Monitor stopped") || strings.HasPrefix(text, "[Monitor timed out") ||
-			strings.HasPrefix(text, "[Monitor expired") {
-			status = "stopped"
-		}
+		// Output can contain terminal-looking text. The SDK's structured task
+		// status reports completion; stdout alone must not settle a watch.
 	default:
 		return ports.ChatEvent{}, false
 	}

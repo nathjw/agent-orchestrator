@@ -22,8 +22,9 @@ func TestClaudeBackgroundTaskFacts(t *testing.T) {
 		{"end patch", `{"type":"system","subtype":"task_updated","task_id":"watch-1","patch":{"status":"killed"}}`, "killed", ""},
 		{"failure", `{"type":"system","subtype":"task_notification","task_id":"watch-1","status":"failed","summary":"Command failed"}`, "failed", "Command failed"},
 		{"output", `{"type":"user","origin":{"kind":"task-notification"},"message":{"content":"<task-notification><task-id>watch-1</task-id><summary>Monitor event: &quot;Watch checks&quot;</summary><event>build &lt;ready&gt;</event></task-notification>"}}`, "", "build <ready>"},
-		{"stop notice", `{"type":"user","isSynthetic":true,"message":{"content":[{"type":"text","text":"<task-notification><task-id>watch-1</task-id><summary>Monitor event: watch</summary><event>[Monitor stopped]</event></task-notification>\nReminder"}]}}`, "stopped", "[Monitor stopped]"},
-		{"expiry", `{"type":"user","isSynthetic":true,"message":{"content":"<task-notification><task-id>watch-1</task-id><summary>Monitor event: watch</summary><event>[Monitor expired after 10 minutes.]</event></task-notification>"}}`, "stopped", "[Monitor expired after 10 minutes.]"},
+		{"terminal-looking output", `{"type":"user","isSynthetic":true,"message":{"content":[{"type":"text","text":"<task-notification><task-id>watch-1</task-id><summary>Monitor event: watch</summary><event>[Monitor stopped]</event></task-notification>\nReminder"}]}}`, "", "[Monitor stopped]"},
+		{"expiry notice", `{"type":"user","isSynthetic":true,"message":{"content":"<task-notification><task-id>watch-1</task-id><summary>Monitor event: watch</summary><event>[Monitor expired after 10 minutes.]</event></task-notification>"}}`, "", "[Monitor expired after 10 minutes.]"},
+		{"colored output", `{"type":"user","origin":{"kind":"task-notification"},"message":{"content":"<task-notification><task-id>watch-1</task-id><summary>Monitor event: watch</summary><event>\u001b[32mCheck passed\u001b[0m</event></task-notification>"}}`, "", "Check passed"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var message claudeSDKMessage
@@ -90,7 +91,7 @@ func TestClaudeTaskParserRejectsOrdinaryOrMalformedMessages(t *testing.T) {
 		`{"type":"assistant","subtype":"task_started","task_id":"watch"}`,
 		`{"type":"system","subtype":"task_started"}`,
 		`{"type":"system","subtype":"unknown","task_id":"watch"}`,
-		`{"type":"user","origin":{"kind":"human"},"message":{"content":"<task-notification><task-id>watch</task-id><summary>Monitor event: watch</summary><event>text</event></task-notification>"}}`,
+		`{"type":"user","isSynthetic":true,"origin":{"kind":"human"},"message":{"content":"<task-notification><task-id>watch</task-id><summary>Monitor event: watch</summary><event>text</event></task-notification>"}}`,
 		`{"type":"user","isSynthetic":true,"message":{"content":"<task-notification>broken"}}`,
 		`{"type":"user","isSynthetic":true,"message":{"content":"<task-notification><task-id>watch</task-id><summary>Agent finished</summary></task-notification>"}}`,
 	} {
