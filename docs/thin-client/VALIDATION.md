@@ -2563,3 +2563,17 @@ repeat reads do not emit duplicates, matching their lifetime contract. All
 original assertions remain covered, with no source behavior change. Two focused
 batches (152 and68 cases) pass each of seeds4101/4102/4103 at one worker. The
 complete run that exposed these issues is still running and is not a pass.
+
+The completed integrated full-suite diagnostic on96ce0936c6, seed4101,
+maxWorkers2, took1173.75s:857files (846pass/11fail),15,414cases
+(15,393pass/14fail/7skip), plus2unhandled asynchronous errors. The thin
+subset passed50files/454cases; it is not the full suite total. Every failed
+fixture now has focused3-seed repairs. Repository picker caches are isolated
+per case; abort-aware SCM streams remove an undefined-promise error and assert
+unmount closes the signal. A controlled real-HoverCard diagnostic demonstrates
+that hover+focus creates2open timers but unmount cancels only1 (single-event
+controls clean up). Markdown routing clicks omit unrelated hover simulation;
+explicit hover-preview coverage uses a controlled clock and unmount. Product
+hover behavior is unchanged. Fixed repository/SCM/Markdown files pass4/5/136
+cases respectively, with seeds4101/4102/4103 and no unhandled errors. Complete
+repetitions including these final repairs remain required before publication.

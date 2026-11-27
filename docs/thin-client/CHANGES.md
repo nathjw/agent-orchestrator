@@ -3328,3 +3328,10 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   the exact code element text even when syntax spans are cached. File-explorer
   request/store resets now cover both test groups, retaining one-request and
   read-only endpoint assertions. Whole files136/136 and39/39 pass three seeds.
+
+- Repository picker cases now import a fresh component module for each own-repo
+  fixture and restore their bridge method; no test must run first. SCM stream
+  fixtures stay open until their own abort signal and assert unmount closes them.
+  Markdown routing clicks omit unrelated hover work, while the actual hover
+  preview uses a controlled clock and explicit unmount. This avoids a reproduced
+  third-party double-open timer escaping teardown without changing product code.
