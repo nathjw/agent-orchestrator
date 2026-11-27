@@ -153,3 +153,16 @@ func TestQueueSpawnAttachmentsDoNotStartAnEarlyChatTurn(t *testing.T) {
 		})
 	}
 }
+
+func TestProjectAgentsDiscoverDraftProposalCommand(t *testing.T) {
+	for _, role := range []sessionPromptRole{sessionPromptRoleWorker, sessionPromptRoleOrchestrator, sessionPromptRoleTaskAgent} {
+		text := buildSystemPromptText(systemPromptConfig{Role: role, Project: promptProject{ID: "p"}})
+		if !strings.Contains(text, "ao work-queue raise") || !strings.Contains(text, "only a person may approve") {
+			t.Fatal(role, "missing proposal guidance")
+		}
+	}
+	text := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleWorker, Standalone: true})
+	if strings.Contains(text, "ao work-queue raise") {
+		t.Fatal("standalone offered project proposals")
+	}
+}

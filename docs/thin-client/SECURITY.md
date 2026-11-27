@@ -246,6 +246,16 @@ use the authenticated daemon; HTML is source only. This adds no desktop
 filesystem, execution, browser, Cloud sharing or download capability.
 
 
+The ordinary HTML source viewer uses a separate bounded display path: a maximum
+1 MiB/25,000-line inline source, or read-only 64 KiB sections from the existing
+authenticated artifact file URL. These are escaped text, never executed HTML.
+Only the current section is retained; replaced reads are aborted. A host that
+ignores Range is streamed with preceding bytes discarded, rather than buffered.
+The proxy exposes existing Content-Range response metadata so the source reader
+can validate partial responses. No route, origin, credential, sandbox or IPC
+authority is added. HTML hover queries and DOM parsing each have a 64 KiB budget
+and cannot reuse the larger source query's cached content as an unbounded parse.
+
 ## Isolated remote render documents
 
 The owner explicitly requested remote `ao render` viewing. This exception does

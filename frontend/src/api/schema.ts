@@ -2341,6 +2341,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/work-queue/raise": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Raise a draft from a project agent using project defaults */
+        post: operations["raiseWorkQueueDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/archived": {
         parameters: {
             query?: never;
@@ -10315,6 +10332,19 @@ export interface components {
         WorkQueueActionResponse: {
             ok: boolean;
         };
+        WorkQueueAgent: {
+            name: string;
+            sessionId: string;
+        };
+        WorkQueueAgentDraftRequest: {
+            attachments?: null | components["schemas"]["WorkQueueAttachmentInput"][];
+            /** @enum {null|string} */
+            category?: "feature" | "bug" | "chore" | "other" | null;
+            clientRequestId: string;
+            description: string;
+            laneId?: string;
+            title?: string;
+        };
         WorkQueueAttachment: {
             /** Format: int64 */
             bytes: number;
@@ -10359,6 +10389,7 @@ export interface components {
             position: number;
             projectId: string;
             prompt: string;
+            raisedByAgent?: components["schemas"]["WorkQueueAgent"];
             /** Format: int64 */
             revision: number;
             settings: components["schemas"]["WorkQueueSettings"];
@@ -10412,6 +10443,7 @@ export interface components {
             position: number;
             projectId: string;
             promptPreview: string;
+            raisedByAgent?: components["schemas"]["WorkQueueAgent"];
             /** Format: int64 */
             revision: number;
             /** Format: date-time */
@@ -18959,6 +18991,86 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    raiseWorkQueueDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkQueueAgentDraftRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkQueueItemResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

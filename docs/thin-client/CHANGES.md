@@ -4,6 +4,21 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Task summary account details (2026-11-27)
+
+- `de4c3abc47` hides the account picker and subscription limit meters from the
+  thin client's task inspector Summary. Account details and plan usage remain
+  available in the host's Harnesses configuration; the full desktop keeps its
+  existing summary. Preserve the `VITE_AO_THIN_CLIENT` guard when merging upstream.
+- Validation: all 316 focused inspector/account tests, 433 thin-client tests,
+  both frontend typechecks, Linux thin packaging and the capability audit pass.
+  Native Electron captures verify the before/after Summary and retained host
+  Harnesses account details with disposable fixture credentials and usage windows.
+- Broader checks reproduce on base `8fb36b207d`: the frontend CI selection has
+  1,207 passing tests and the same two shell-startup/localization failures; full
+  desktop smoke times out at the old topbar Notifications selector on both heads.
+  All GitHub workflows are disabled, and macOS/Windows were not checked locally.
+
 ## Parallel review stages and reviewer tabs (2026-11-27)
 
 - `f188889fff` starts the primary's independent draft alongside the saved
@@ -96,6 +111,27 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   settings, artifact and credential preservation with no production redeploy.
   Hosted workflows are manually disabled; no remote CI or macOS/Windows local
   deployment is claimed. DAEMON.md records evidence and deliberate scope.
+
+## Amber notification glow and single-line labels (2026-11-27)
+
+- `575a51c768` replaces the thin notification row's warning-coloured label and
+  visible attention/error subtitles with a single neutral label. Attention uses
+  a warm amber bell with a soft glow, a deeper amber light-theme count and soft
+  gold in dark mode. Routine counts are also plain text; compact counts retain
+  their position without a pill. Tooltip and accessible attention/error details,
+  host-scoped classification, acknowledgement and navigation remain unchanged.
+- Preserve this thin-only presentation and updated native-smoke expectation on
+  upstream merges. The existing pulse respects reduced motion; its static glow
+  adds no row background, border, API, IPC or desktop authority.
+- All 373 thin tests, both frontend typechecks, Linux packaging/capability audit,
+  three Electron API-boundary tests and the public-boundary script pass. Native
+  captures cover both themes/widths, routine and urgent counts, failures/recovery,
+  keyboard focus and reduced motion. Normal and hover count contrast pass.
+- The CI-related selection retains one base-reproduced localization failure;
+  updating the older native-smoke assertion also selects the complete frontend
+  suite. Its results and baseline comparisons are recorded in the registered
+  follow-up report. The guarded-navigation check lacks `xvfb-run`; hosted Actions
+  remain owner-disabled. Native macOS/Windows and live-host execution are unrun.
 
 ## Text and icon notification attention (2026-11-27)
 
@@ -3056,6 +3092,22 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   inline. The native fixture now uses a running turn, focuses Reduce preview
   explicitly, and asserts that closing the preview sends no interrupt request.
 
+
+## Agent-raised work drafts (2026-11-27)
+
+- Adds a scoped `ao work-queue raise` path accepting only brief fields, files,
+  category and lane, with immutable retry identity. The daemon uses project
+  defaults and always saves a draft for human promotion.
+- Saves the submitting project agent's ID and name without a cascading session
+  reference; exposes attribution in queue summaries/details with transcript links.
+- Keeps agent queue administration blocked, validates live project membership,
+  and preserves the remote-only desktop/security profile. Generated SQL and API
+  contracts, migration compatibility, CLI/service/transport/UI regressions and
+  isolated native fixture evidence cover the boundary.
+- Main integration preserves the merged Back-navigation and parallel-review
+  changes. Both appended queue regression blocks and ledger entries are retained;
+  the saved reviewer roster, settings and permissions remain unchanged.
+
 ## Consistent mouse Back navigation (2026-11-27)
 
 - Implementation `d4fb9810b0` adds a thin-root dismissal registry shared by mouse,
@@ -3141,3 +3193,58 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   Chat launchers unavailable. The owning review ID and retained history remain
   intact; 42 focused reviewer-tab seam tests and the archived Go checks pass at
   one worker. This adds coverage without changing API implementation/contracts.
+
+## Large HTML artifact previews (2026-11-27)
+
+- Implementation `ebb9d944bf` removes the shared artifact reader's 256 KiB
+  preview rejection for remote `.html`/`.htm` artifacts in the thin build.
+  Review follow-up bounds the normal source view to 1 MiB/25,000 lines; larger
+  or denser files remain previewable in read-only 64 KiB sections. Hover cards
+  use a separate 64 KiB excerpt query and parser budget. Other text previews
+  and the existing edit limit stay bounded.
+- HTML retains its source view and binary detection. No daemon/API, IPC,
+  host authentication, render-origin, sandbox or network allowlist changes.
+  The proxy exposes the existing Content-Range response metadata for section
+  validation, preserving other exposed headers and the same authenticated route.
+  Preserve the thin-only extension/build guard in
+  `frontend/src/renderer/hooks/useSessionWorkspaceFiles.ts` on upstream merges.
+- Initial checks: all 382 thin tests, 78 focused artifact/workspace tests, frontend and E2E
+  typechecks pass. Linux packaging and the capability audit pass (649 entries;
+  unchanged 88,133-byte main). Native sandboxed Electron reproduces the error
+  on base and loads the same 380,104-byte document through its final line after
+  the fix, with zero JavaScript errors. Matched screenshots are registered in
+  the implementation session; the smoke fixture has an explicit large-HTML mode.
+- Shared frontend-suite results and exact remaining gaps are recorded in the
+  PR. Native Windows/macOS were not run; all hosted workflows remain manually
+  disabled. No installed desktop, live host or daemon was changed for validation.
+- Review follow-up preserves a content fingerprint for complete read-only HTML
+  independently of edit permission, so Pierre invalidates its source cache after
+  a same-path rewrite. The mounted regression uses the real renderer, checks an
+  unchanged-content control and a same-size rewrite, and retains the same viewer.
+  The native large-HTML fixture also exercises refetch through its focus listener
+  and checks that editing remains unavailable.
+- Controlled chunked responses announce 1 TiB while generating only small chunks;
+  tests establish cancellation, finite buffers, separate hover caching and bounded
+  DOM parsing without creating huge files. Source sections preserve UTF-8 across
+  byte boundaries, discard preceding bytes if a host ignores Range, keep only the
+  current section, and abort replaced reads. The native fixture browses the entire
+  1,310,741-byte report through 21 sections and refreshes an edit beyond an unchanged
+  cached prefix. It separately retains the original 380,104-byte inline preview
+  and content-revision regression. Matched captures and exact final checks/gaps
+  are recorded in the PR and implementation report.
+- Rebased onto private main `9a16f68800`. The shared fixture retains both main's
+  archived-agent report link and the dynamic HTML artifact path. Both independent
+  change-ledger entries and main's deployment documentation are preserved; the
+  HTML preview implementation is unchanged by the conflict resolution.
+- Section refresh follow-up keeps the current source DOM mounted while a
+  version-only range read is pending, preserving scroll position and selection
+  for unchanged content. A 416 from a shorter report cancels that response and
+  returns to section one instead of retrying an invalid offset. Mounted and
+  sandboxed native regressions cover a delayed unchanged focus refetch and a
+  shorter rewrite that still needs sections; read/edit/security bounds stay intact.
+
+- Reviewer inspection integration preserves private main `c4c2610acf` (agent-raised
+  drafts, large HTML sections, notification styling and task-summary changes).
+  The ledger conflict retains both independent histories; merged API artifacts
+  are regenerated from source. Reviewer owner IDs, archived history and admission
+  boundaries are unchanged by the integration.

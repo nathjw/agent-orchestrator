@@ -183,6 +183,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersWorkQueuePresetsResponse":                  "WorkQueuePresetsResponse",
 	"DomainProjectWorkQueue":                               "ProjectWorkQueue",
 	"DomainWorkQueueLane":                                  "WorkQueueLane",
+	"DomainWorkQueueAgent":                                 "WorkQueueAgent",
+	"ControllersWorkQueueAgentDraftRequest":                "WorkQueueAgentDraftRequest",
 	"DomainWorkQueueItem":                                  "WorkQueueItem",
 	"DomainWorkQueueItemSummary":                           "WorkQueueItemSummary",
 	"DomainWorkQueueSettings":                              "WorkQueueSettings",
@@ -4676,7 +4678,10 @@ func workQueueOperations() []operation {
 	inspect.resps = append(inspect.resps, respUnit{http.StatusForbidden, envelope.APIError{}})
 	message := makeOp("POST", "/api/v1/work-queue/items/{itemId}/message", "messageWorkQueueLead", "Guide this item's existing lead with a completion callback", []any{controllers.WorkQueueItemIDParam{}}, controllers.WorkQueueMessageRequest{}, controllers.CoordinationWorkResponse{}, 202)
 	message.resps = append(message.resps, respUnit{http.StatusForbidden, envelope.APIError{}})
+	raise := makeOp("POST", base+"/raise", "raiseWorkQueueDraft", "Raise a draft from a project agent using project defaults", project, controllers.WorkQueueAgentDraftRequest{}, controllers.WorkQueueItemResponse{}, 201)
+	raise.resps = append(raise.resps, respUnit{http.StatusForbidden, envelope.APIError{}})
 	return []operation{
+		raise,
 		makeOp("GET", base, "getProjectWorkQueue", "Read a project's work queue and frozen defaults", project, nil, controllers.WorkQueueResponse{}, 200),
 		makeOp("PUT", base, "setProjectWorkQueueRunning", "Start or stop a project work queue", project, controllers.WorkQueueRunningRequest{}, controllers.WorkQueueStateResponse{}, 202),
 		makeOp("POST", base+"/lanes", "createWorkQueueLane", "Add a sequential lane", project, controllers.WorkQueueLaneRequest{}, controllers.WorkQueueLaneResponse{}, 201),

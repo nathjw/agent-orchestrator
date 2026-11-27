@@ -6313,6 +6313,67 @@ paths:
       summary: Rename a lane
       tags:
       - projects
+  /api/v1/projects/{projectId}/work-queue/raise:
+    post:
+      operationId: raiseWorkQueueDraft
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkQueueAgentDraftRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkQueueItemResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Raise a draft from a project agent using project defaults
+      tags:
+      - projects
   /api/v1/projects/archived:
     get:
       operationId: listArchivedProjects
@@ -29262,6 +29323,49 @@ components:
       required:
       - ok
       type: object
+    WorkQueueAgent:
+      properties:
+        name:
+          type: string
+        sessionId:
+          type: string
+      required:
+      - sessionId
+      - name
+      type: object
+    WorkQueueAgentDraftRequest:
+      properties:
+        attachments:
+          items:
+            $ref: '#/components/schemas/WorkQueueAttachmentInput'
+          maxItems: 8
+          type:
+          - "null"
+          - array
+        category:
+          enum:
+          - feature
+          - bug
+          - chore
+          - other
+          type:
+          - "null"
+          - string
+        clientRequestId:
+          maxLength: 64
+          type: string
+        description:
+          maxLength: 102400
+          type: string
+        laneId:
+          type: string
+        title:
+          maxLength: 120
+          type: string
+      required:
+      - clientRequestId
+      - description
+      type: object
     WorkQueueAttachment:
       properties:
         bytes:
@@ -29375,6 +29479,8 @@ components:
           type: string
         prompt:
           type: string
+        raisedByAgent:
+          $ref: '#/components/schemas/WorkQueueAgent'
         revision:
           format: int64
           type: integer
@@ -29522,6 +29628,8 @@ components:
           type: string
         promptPreview:
           type: string
+        raisedByAgent:
+          $ref: '#/components/schemas/WorkQueueAgent'
         revision:
           format: int64
           type: integer

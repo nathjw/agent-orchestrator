@@ -1,3 +1,4 @@
+import { ARTIFACT_EXCERPT_BYTES, HTML_INLINE_BYTES, decodeArtifactText, htmlHasManyLines, readBoundedResponseBytes } from "../lib/artifact-text";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { QueryClient, UseQueryOptions } from "@tanstack/react-query";
@@ -357,7 +358,7 @@ export class CloudArtifactAccessError extends Error {}
 // A cloud file is read through the cloud bridge, which carries the whole body
 // as text; media and other non-text files are asked for with HEAD only, and a
 // small one is then read as bytes and kept as text when it is UTF-8.
-async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl: string | undefined, errorMessage: string, cloud = false): Promise<WorkspaceFileDetail> {
+async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl: string | undefined, errorMessage: string, cloud = false, preview: "full" | "excerpt" = "full"): Promise<WorkspaceFileDetail> {
 	if (!rawUrl) throw new Error(errorMessage);
 	const contentUrl = cloud ? rawUrl : artifactContentUrl(sessionId, path, rawUrl);
 	if (!contentUrl) throw new Error(errorMessage);
@@ -370,13 +371,17 @@ async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl:
 	if (cloud && response.status === 404) throw new Error(appI18n.t("artifacts.unavailable"));
 	if (!response.ok) throw new Error(errorMessage);
 	const headSize = Number(response.headers.get("content-length")) || 0;
+	// Large/dense HTML opens in bounded source sections; hover has its own budget.
+	const thinHtml = import.meta.env.VITE_AO_THIN_CLIENT === "1" && !cloud && /\.html?$/i.test(path);
+	const textLimit = preview === "excerpt" ? ARTIFACT_EXCERPT_BYTES : thinHtml ? HTML_INLINE_BYTES : MAX_ARTIFACT_TEXT_BYTES;
 	const sniffed = headOnly && !media ? await cloudArtifactText(contentUrl, headSize) : undefined;
-	const { binary, bytes, content, size, truncated } = sniffed
+	const { binary, bytes, content, size, truncated: readTruncated } = sniffed
 		?? (media || headOnly
 			? { binary: true, bytes: new Uint8Array(), content: "", size: headSize, truncated: false }
-			: await readArtifactTextResponse(response));
-	// Only a complete text file can be edited: the save sends it back whole.
-	const editable = !binary && !truncated;
+			: await readArtifactTextResponse(response, textLimit));
+	const truncated = readTruncated || (thinHtml && preview === "full" && htmlHasManyLines(content));
+	// Previewing large HTML does not raise the existing whole-file edit limit.
+	const editable = preview === "full" && !binary && !truncated && size <= MAX_ARTIFACT_TEXT_BYTES;
 	return {
 		additions: 0,
 		binary,
@@ -387,7 +392,8 @@ async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl:
 		diff: "",
 		diffTruncated: false,
 		editable,
-		fileFingerprint: editable ? await artifactFingerprint(bytes) : "",
+		// Read-only source views also need a revision to invalidate render caches.
+		fileFingerprint: !binary && !truncated ? await artifactFingerprint(bytes) : "",
 		imageMediaType: media === "image" ? response.headers.get("content-type") ?? "image" : undefined,
 		mediaVersion: media ? response.headers.get("etag") ?? response.headers.get("last-modified") ?? undefined : undefined,
 		path,
@@ -414,14 +420,14 @@ async function cloudArtifactText(url: string, size: number): Promise<{ binary: b
 	return decoded.binary ? undefined : { ...decoded, bytes, size: bytes.byteLength, truncated: false };
 }
 
-async function readArtifactTextResponse(response: Response): Promise<{ binary: boolean; bytes: Uint8Array; content: string; size: number; truncated: boolean }> {
+async function readArtifactTextResponse(response: Response, limit: number): Promise<{ binary: boolean; bytes: Uint8Array; content: string; size: number; truncated: boolean }> {
 	const headerSize = Number.parseInt(response.headers.get("content-length") ?? "", 10);
-	if (!response.body && Number.isFinite(headerSize) && headerSize > MAX_ARTIFACT_TEXT_BYTES) {
+	if (!response.body && Number.isFinite(headerSize) && headerSize > limit) {
 		return { binary: false, bytes: new Uint8Array(), content: "", size: headerSize, truncated: true };
 	}
-	const { bytes, size, truncated } = await readBoundedResponseBytes(response, MAX_ARTIFACT_TEXT_BYTES);
+	const { bytes, size, truncated } = await readBoundedResponseBytes(response, limit);
 	const decoded = decodeArtifactText(bytes, truncated);
-	return { ...decoded, bytes, size, truncated };
+	return { ...decoded, bytes, size: Math.max(Number.isFinite(headerSize) ? headerSize : 0, size), truncated };
 }
 
 /** The hex SHA-256 of an artifact's bytes, the fingerprint its write endpoint checks. */
@@ -430,64 +436,10 @@ async function artifactFingerprint(bytes: Uint8Array): Promise<string> {
 	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-async function readBoundedResponseBytes(response: Response, limit: number): Promise<{ bytes: Uint8Array; size: number; truncated: boolean }> {
-	if (!response.body) {
-		const buffer = await response.arrayBuffer();
-		const bytes = new Uint8Array(buffer);
-		return { bytes: bytes.slice(0, limit), size: bytes.byteLength, truncated: bytes.byteLength > limit };
-	}
-
-	const reader = response.body.getReader();
-	const chunks: Uint8Array[] = [];
-	let total = 0;
-	let truncated = false;
-	while (true) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		const remaining = limit - total;
-		if (value.byteLength > remaining) {
-			if (remaining > 0) chunks.push(value.slice(0, remaining));
-			total += value.byteLength;
-			truncated = true;
-			await reader.cancel();
-			break;
-		}
-		chunks.push(value);
-		total += value.byteLength;
-	}
-
-	const kept = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
-	const bytes = new Uint8Array(kept);
-	let offset = 0;
-	for (const chunk of chunks) {
-		bytes.set(chunk, offset);
-		offset += chunk.byteLength;
-	}
-	return { bytes, size: total, truncated };
-}
-
-function decodeArtifactText(bytes: Uint8Array, truncated: boolean): { binary: boolean; content: string } {
-	if (bytes.includes(0)) return { binary: true, content: "" };
-	try {
-		return { binary: false, content: new TextDecoder("utf-8", { fatal: true }).decode(bytes) };
-	} catch {
-		if (truncated) {
-			for (let trim = 1; trim < 4 && trim < bytes.byteLength; trim += 1) {
-				try {
-					return { binary: false, content: new TextDecoder("utf-8", { fatal: true }).decode(bytes.slice(0, bytes.byteLength - trim)) };
-				} catch {
-					// Invalid UTF-8 away from the bounded suffix is handled below as binary.
-				}
-			}
-		}
-		return { binary: true, content: "" };
-	}
-}
-
-export function sessionArtifactFileQueryOptions(sessionId: string, path: string, rawUrl: string | undefined, errorMessage = "Unable to load artifact", cloud = false): UseQueryOptions<WorkspaceFileDetail> {
+export function sessionArtifactFileQueryOptions(sessionId: string, path: string, rawUrl: string | undefined, errorMessage = "Unable to load artifact", cloud = false, preview: "full" | "excerpt" = "full"): UseQueryOptions<WorkspaceFileDetail> {
 	return {
-		queryKey: ["session-artifact-file", rawUrl ?? "", sessionId, path],
-		queryFn: () => fetchSessionArtifactFile(sessionId, path, rawUrl, errorMessage, cloud),
+		queryKey: ["session-artifact-file", rawUrl ?? "", sessionId, path, ...(preview === "excerpt" ? ["excerpt"] : [])],
+		queryFn: () => fetchSessionArtifactFile(sessionId, path, rawUrl, errorMessage, cloud, preview),
 		// A missing cloud file or a refused link does not change on retry. A
 		// cloud file's URL changes with the file, so a read never goes stale
 		// (and window focus does not carry the file over IPC again).
