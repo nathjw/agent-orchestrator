@@ -27,6 +27,39 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   suite results and platform gaps are recorded in the PR and session report;
   hosted Actions remain owner-disabled and macOS/Windows are not run locally.
 
+## Work queue pause diagnostics (2026-11-28)
+
+- `d45936707e` separates real spawn ownership from coordination receipt
+  processing. Routine observation no longer moves a paused item back through
+  Stopping or flashes `Waiting for task startup to settle` as Needs attention.
+  Genuine in-flight startup retains its lane as Stopping without an error or
+  repeated writes. A final intent check fences Stop/cancel before spawning.
+- Explicit Chat termination settles unfinished owned turns as interrupted,
+  cancels running activities and settles partial streaming output. Unexpected
+  controller loss still fails; completed and failed history remain unchanged.
+  Session/reviewer generation fences and retained-lead resume are preserved.
+- Regression coverage includes pause/cancel before and during startup, stable
+  repeated reconciliation, legacy wait cleanup, same-lead resume with one prompt,
+  stopped-event/stream-close paths, real crashes and preserved failures. Private
+  daemon build, affected-package vet, private-profile regressions, reproducible
+  sqlc generation and zero-new-findings pinned lint pass. Exact full-suite results
+  and shared-host/disabled-Actions gaps are recorded in the PR and worker report.
+- Preserve the separate spawn lease, last intent check and intentional-stop
+  cleanup flag when merging upstream. No frontend, listener, authentication,
+  migration or desktop execution capability changes. Roll out the updated daemon
+  to apply the fix; historical failures are not rewritten.
+- Rebased onto private main `8d8fdfa3b1`, retaining its visible Chat outcome
+  entry and the pause diagnostics entry. Only the ledger required resolution;
+  the backend tree at that point matched validated head `7a9dbc86c4`.
+- Review follow-up `5d5e346a65` retains delivery ownership for existing leads
+  too, before the final Stop/cancel admission check and until send returns.
+  A retained or deferred initial prompt cannot race controller shutdown and
+  overwrite interruption with failed-send cleanup. Receipt-only observation
+  stays outside the lease. Four blocked-delivery regressions reproduce the
+  failed overwrite before the fix and preserve the request, partial output and
+  eventual pause/cancel afterward; complete standard/private queue and
+  coordination races plus Chat/ownership regressions pass.
+
 ## Task summary account details (2026-11-27)
 
 - `de4c3abc47` hides the account picker and subscription limit meters from the

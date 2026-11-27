@@ -782,12 +782,25 @@ WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
   AND turn_id = sqlc.arg(turn_id)
   AND kind = 'plan';
 
+-- Retain partial output but stop streaming when its controller ends. Scope by
+-- turn ownership because a conversation may already be rebound to another lead.
+-- name: SettleOrphanedConversationMessages :exec
+UPDATE conversation_messages
+SET streaming = 0, revision = revision + 1, updated_at = sqlc.arg(updated_at)
+WHERE streaming = 1
+  AND turn_id IN (
+      SELECT id FROM conversation_turns
+      WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
+        AND state IN ('queued', 'running')
+  );
+
 -- The same invariant applies when startup discovers work abandoned by a dead
 -- controller. This runs before SettleOrphanedConversationTurns while their turn
 -- states still identify the affected rows.
 -- name: FailOrphanedConversationActivities :exec
 UPDATE conversation_activities
-SET status = 'failed', revision = revision + 1, updated_at = sqlc.arg(updated_at)
+SET status = CASE WHEN CAST(sqlc.arg(interrupted) AS BOOLEAN) THEN 'cancelled' ELSE 'failed' END,
+    revision = revision + 1, updated_at = sqlc.arg(updated_at)
 WHERE status = 'running'
   AND turn_id IN (
       SELECT id FROM conversation_turns
@@ -797,19 +810,32 @@ WHERE status = 'running'
 
 -- Restart reconciliation: a turn left running by a dead controller is not
 -- evidence the work finished, so it is settled honestly rather than silently
--- completed.
+-- completed. Explicit termination interrupts instead of reporting a crash.
 -- name: SettleOrphanedConversationTurns :exec
 UPDATE conversation_turns
-SET state = 'failed',
-    error_message = 'controller ended before the turn completed',
-    completed_at = ?
-WHERE handled_by_session_id = ? AND state IN ('queued', 'running');
+SET state = CASE WHEN CAST(sqlc.arg(interrupted) AS BOOLEAN) THEN 'interrupted' ELSE 'failed' END,
+    error_message = CASE WHEN CAST(sqlc.arg(interrupted) AS BOOLEAN) THEN '' ELSE 'controller ended before the turn completed' END,
+    completed_at = sqlc.arg(completed_at)
+WHERE handled_by_session_id = sqlc.arg(handled_by_session_id) AND state IN ('queued', 'running');
 
 -- Reviewer Chat has its own controller generation on review, separate from
 -- the worker session. Settle only turns owned by that review conversation.
+-- name: SettleOrphanedReviewMessages :exec
+UPDATE conversation_messages
+SET streaming = 0, revision = revision + 1, updated_at = sqlc.arg(updated_at)
+WHERE conversation_messages.conversation_id = sqlc.arg(conversation_id)
+  AND streaming = 1
+  AND turn_id IN (
+      SELECT id FROM conversation_turns
+      WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
+        AND handled_by_review_id = sqlc.arg(review_id)
+        AND state IN ('queued', 'running')
+  );
+
 -- name: FailOrphanedReviewActivities :exec
 UPDATE conversation_activities
-SET status = 'failed', revision = revision + 1, updated_at = sqlc.arg(updated_at)
+SET status = CASE WHEN CAST(sqlc.arg(interrupted) AS BOOLEAN) THEN 'cancelled' ELSE 'failed' END,
+    revision = revision + 1, updated_at = sqlc.arg(updated_at)
 WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
   AND status = 'running'
   AND conversation_activities.turn_id IN (
@@ -821,8 +847,8 @@ WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
 
 -- name: SettleOrphanedReviewTurns :many
 UPDATE conversation_turns
-SET state = 'failed',
-    error_message = 'controller ended before the turn completed',
+SET state = CASE WHEN CAST(sqlc.arg(interrupted) AS BOOLEAN) THEN 'interrupted' ELSE 'failed' END,
+    error_message = CASE WHEN CAST(sqlc.arg(interrupted) AS BOOLEAN) THEN '' ELSE 'controller ended before the turn completed' END,
     completed_at = sqlc.arg(completed_at)
 WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
   AND conversation_turns.handled_by_review_id = sqlc.arg(review_id)
