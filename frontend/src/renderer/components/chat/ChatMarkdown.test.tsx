@@ -178,9 +178,10 @@ describe("ChatMarkdown", () => {
 	});
 
 	it("renders a fenced code block with its language and a copy control, and no stray backticks", () => {
-		render(<ChatMarkdown text={"```go\nfunc main() {}\n```"} />);
+		const { container } = render(<ChatMarkdown text={"```go\nfunc main() {}\n```"} />);
 		expect(screen.getByText("go")).toBeInTheDocument();
-		expect(screen.getByText("func main() {}")).toBeInTheDocument();
+		// A warm highlight cache splits this same code across syntax spans.
+		expect(container.querySelector("pre code")).toHaveTextContent(/^func main\(\) \{\}$/);
 		expect(screen.getByRole("button", { name: /copy code/i })).toBeInTheDocument();
 		expect(document.body.textContent).not.toContain("```");
 	});

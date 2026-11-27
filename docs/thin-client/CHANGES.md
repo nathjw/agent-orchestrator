@@ -3323,3 +3323,8 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   Installer maker fixtures clear their build mock per case, retaining all
   executable-name, signing and no-publish assertions. Both files pass all86
   cases with each of seeds4101/4102/4103; thin telemetry remains excluded.
+
+- Warm syntax highlighting no longer breaks the fenced-code fixture: assert
+  the exact code element text even when syntax spans are cached. File-explorer
+  request/store resets now cover both test groups, retaining one-request and
+  read-only endpoint assertions. Whole files136/136 and39/39 pass three seeds.
