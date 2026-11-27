@@ -392,7 +392,9 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 	if i.Phase == "starting" {
 		if rootFound && root.Phase == "finished" && (root.Outcome != "completed" || root.TargetSessionID == "") {
 			i.Phase = "blocked"
-			i.LeadSessionID = root.TargetSessionID
+			if root.TargetSessionID != "" {
+				i.LeadSessionID = root.TargetSessionID
+			}
 			i.Error = "Task startup failed: " + root.ErrorMessage
 			return s.save(ctx, i)
 		}

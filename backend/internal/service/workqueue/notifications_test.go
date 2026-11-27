@@ -195,3 +195,17 @@ func TestSuccessfulStartupDoesNotNotify(t *testing.T) {
 		t.Fatal("unexpected startup failure")
 	}
 }
+
+func TestStartupFailureRetainsDiscoveredLead(t *testing.T) {
+	s, _, rt := fixture(t)
+	i := add(t, s, "broken", view(t, s).Lanes[0].ID)
+	start(t, s)
+	sweep(t, s, 3)
+	rt.leads[i.ID] = domain.SessionRecord{ID: "partial-lead"}
+	rt.work[domain.WorkQueueLeadRequestID(i.ID)] = domain.CoordinationWork{Phase: "finished", Outcome: "failed", ErrorMessage: "Provider failed before accepting the request"}
+	sweep(t, s, 2)
+	failed := read(t, s, i.ID)
+	if failed.Phase != "blocked" || failed.LeadSessionID != "partial-lead" {
+		t.Fatalf("startup failure lost the discovered lead: %+v", failed)
+	}
+}
