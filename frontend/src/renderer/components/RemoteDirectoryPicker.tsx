@@ -1,5 +1,6 @@
 import { apiErrorException } from "../lib/api-error-exception";
 import * as Dialog from "@radix-ui/react-dialog";
+import { Dialog as NavigationDialog } from "./ui/dialog";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowUp, ChevronRight, Folder, FolderGit2 } from "@/components/app-icons";
 import { useState } from "react";
@@ -33,7 +34,7 @@ export function RemoteDirectoryPicker({ hostId, hostLabel, connected, initialPat
 			return data;
 		},
 	});
-	return <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
+	return <NavigationDialog open onOpenChange={(open) => { if (!open) onClose(); }}>
 		<Dialog.Portal>
 			<Dialog.Overlay className="dialog-overlay" />
 			<Dialog.Content className="fixed left-1/2 top-1/2 z-overlay flex max-h-[min(640px,calc(100dvh-24px))] w-[min(560px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-(--color-border-overlay) bg-popover text-popover-foreground shadow-(--shadow-popover)">
@@ -60,5 +61,5 @@ export function RemoteDirectoryPicker({ hostId, hostLabel, connected, initialPat
 				</div>
 			</Dialog.Content>
 		</Dialog.Portal>
-	</Dialog.Root>;
+	</NavigationDialog>;
 }

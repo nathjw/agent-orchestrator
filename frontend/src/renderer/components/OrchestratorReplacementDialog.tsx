@@ -1,4 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
+import { Dialog as NavigationDialog } from "./ui/dialog";
 import { useNavigate } from "@tanstack/react-router";
 import { AlertTriangle, RotateCw } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
@@ -55,7 +56,7 @@ export function OrchestratorReplacementDialog({
 	};
 
 	return (
-		<Dialog.Root
+		<NavigationDialog
 			open={open}
 			onOpenChange={(open) => {
 				if (!pending) onOpenChange(open);
@@ -126,6 +127,6 @@ export function OrchestratorReplacementDialog({
 					</div>
 				</Dialog.Content>
 			</Dialog.Portal>
-		</Dialog.Root>
+		</NavigationDialog>
 	);
 }

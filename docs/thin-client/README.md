@@ -187,6 +187,16 @@ lab's dependencies independent and remove its scratch outputs after verification
 
 ## Navigation and upstream UI reuse
 
+Mouse Back, keyboard Back and the sidebar Back button dismiss the topmost
+temporary view before returning through page history. This includes image,
+Markdown and HTML previews, maximized Files/Browser panes, work-item details,
+inspection and host settings panels. Closing with X, Escape or a view's own Back control
+leaves no extra page-history step. Busy editors and settings saves retain their
+existing close guards. Forward continues through page history; it does not
+reopen dismissed dialogs.
+Keyboard Back uses `Cmd+[` on macOS and `Alt+Left` on Windows/Linux, with exact
+modifiers. macOS `Option+Left` retains native word navigation in editable fields.
+
 The thin sidebar uses upstream's titlebar/mascot, sidebar provider and controls,
 host connection indicators, project icons, row highlights, and session status
 indicators. Every saved host has a visible heading with a Sessions section and

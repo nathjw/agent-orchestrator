@@ -4,6 +4,72 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Parallel review stages and reviewer tabs (2026-11-27)
+
+- `f188889fff` starts the primary's independent draft alongside the saved
+  supporting roster. All initial reports remain private; the durable barrier
+  waits for the primary draft and every supporting PR report before continuing
+  the original primary Chat for checked synthesis and final publication.
+- `ca853e560c` records accepted queued synthesis through reviewer-owned
+  conversations and preserves completed supporting Chat history without exposing
+  the primary-only restore action. `9dca0177ce` reuses the primary's tab selection
+  behavior and translated label. `0d4a3faf31` gives launch-only Terminal synthesis
+  a new process generation; `2447918a1f` retains the primary notification policy
+  on launch failure and prevents duplicate fallback reviewer tabs.
+- `c3023d76f2` fixes cold recovery of an unsubmitted primary draft. Cold Chat
+  startup abandons unsubmitted review batches atomically with their orphaned
+  turns under the old controller generation, so the report barrier fails for a
+  rerun instead of waiting behind an idle replacement controller. A surviving
+  provider host keeps its draft; ordinary cleanup retains explicit cancellation.
+  Regressions cover completed supporting reports, live reattachment, generation
+  and batch isolation, preserved submitted reports and cancellation semantics.
+- `0ff09921eb` keeps explicit reviewer archive authoritative over retained
+  secondary Chat tabs. Completed supporting histories remain visible while
+  their parent reviewer is unarchived; archiving the panel hides every tab and
+  recovery keeps it hidden without deleting reports. The regression reproduces
+  the completed-panel archive failure before the fix. Both complete review
+  profiles pass with the race detector, along with Go build and vet.
+- `d49a081209` matches retained secondary chats to the snapshot's canonical
+  main run, so tied multi-PR root timestamps cannot hide completed supporting
+  tabs. The two-PR regression covers both root orderings and explicit archive;
+  complete default and `ao_local` review/service race suites, Go build and vet
+  pass. The parent archive check remains authoritative.
+- The task strip exposes every supporting identity, including same-harness
+  reviewers, preserves selection through refreshed state and supports multiple
+  review chats in split panes. Reviewer Chat forwards worker files/artifacts and
+  host-aware Browser links through the existing shared workspace and shows its
+  saved approval choice. Latest supporting Chat histories remain readable after
+  their runtimes retire; Terminal panes last until the next panel or teardown.
+- Preserve the internal primary-draft runs, `parent_run_id` readiness filters,
+  parallel snapshot version, synthesis receipt, exact-head/cancellation checks,
+  per-worker lock, reviewer launch fences and saved per-member settings on
+  upstream merges. Previously saved sequential panels retain their old barrier.
+  The two additional sqlc queries use existing schema; no migration or public API
+  shape change is needed. The branch is rebased onto main `f9e110ccb6`,
+  retaining its HTML-preview smoke coverage and local daemon update workflow.
+  The ledger was the only rebase conflict; both entries are preserved. The
+  implementation and tests at that rebase were byte-identical to published head
+  `45eb832927`, so its completed validation remained applicable.
+- Validation: 373 thin tests and 362 focused task/reviewer UI tests pass, as do
+  both frontend typechecks, review race tests under default and `ao_local`
+  profiles, native CLI E2E, the complete CLI/supervisor/HTTP race suites, Go build
+  and vet, and changed-code lint. The full linter's 18 findings reproduce on
+  base `7205599abd`. The complete frontend CI selection has 1,229 passing tests,
+  three skips and two failures that reproduce on the base: optimistic startup's
+  missing query provider and existing untranslated renderer strings.
+- Linux thin packaging, capability audit and before/after native Electron smoke
+  pass with the OS sandbox enabled, zero renderer errors and disposable paired
+  fixture data. Captures show the primary plus two supporting tabs, both private
+  conversations and primary waiting/synthesis states. Model inference and live
+  daemon deployment were not part of this UI check. Registered evidence and
+  final package-suite results are in [the session report](ao://sessions/agent-orchestrator/agent-orchestrator-38/artifacts/report.md).
+- Exact gaps: the broad backend sweep was interrupted by SIGTERM; no complete
+  monorepo pass is claimed. Docker fresh-install validation cannot access
+  `/var/run/docker.sock`; macOS/Windows runners are unavailable. Hosted workflows
+  remain owner-disabled. No listener, auth, sandbox, preload, local execution,
+  Cloud, telemetry or updater authority is added. Rollout requires the compatible
+  daemon and rebuilt desktop; do not downgrade while a parallel panel is active.
+
 ## Repeatable local daemon updates (2026-11-27)
 
 - `346e9c13a4` adds the owner-invoked `deploy-local-daemon.sh` and
@@ -3002,3 +3068,69 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   and preserves the remote-only desktop/security profile. Generated SQL and API
   contracts, migration compatibility, CLI/service/transport/UI regressions and
   isolated native fixture evidence cover the boundary.
+- Main integration preserves the merged Back-navigation and parallel-review
+  changes. Both appended queue regression blocks and ledger entries are retained;
+  the saved reviewer roster, settings and permissions remain unchanged.
+
+## Consistent mouse Back navigation (2026-11-27)
+
+- Implementation `d4fb9810b0` adds a thin-root dismissal registry shared by mouse,
+  keyboard, sidebar and native history Back. The topmost temporary view closes
+  before route history moves. Dialog depth and presentation priority preserve
+  nested previews; close callbacks retain busy/save guards and focus restoration.
+  Explicit X/Escape close creates no empty history step. Ordinary Back/Forward,
+  including unindexed hash-link entries, remains Chromium navigation.
+- Shared seams are the dialog root, project settings frame, maximized pane hook,
+  artifact view and titlebar. Thin shell panels, inspection, artifact owners and
+  the queue's custom item/lane/confirmation views register their own close action.
+  Hidden inspector previews stay out of the dismissal registry. The provider is
+  absent from the full desktop, so these hooks add no upstream navigation policy.
+- Merge `22203bb312` retains private main `7205599abd` and its native full-app HTML
+  preview. Follow-up `05eb07845b` registers that preview above ordinary dialogs;
+  Back reduces it without replacing its opaque sandboxed iframe or losing page
+  state. Both independent smoke recording modes survive the merge.
+- No daemon/API, storage, IPC, host authentication, network grant or desktop
+  execution capability changes. Temporary navigation state lives in the renderer.
+  Preserve the additive thin entry points and excluded upstream implementations.
+- Fifteen regression cases cover nested and trigger-controlled dialogs, mouse
+  pointer/compatibility events, first-route and keyboard Back, busy submissions,
+  manual close, route Back/Forward, unmount cleanup, actual queue details and
+  retained HTML frames. All 388 thin tests and both frontend typechecks pass.
+  Linux package/audit and matched sandboxed native image, Markdown, queue,
+  settings, Archive and HTML flows pass. The audit retains 649 entries and the
+  unchanged 88,133-byte main bundle. Recordings and comparison screenshots are
+  registered in the implementation session, outside Git.
+- The broad desktop smoke reaches an existing notification-button selector gap
+  on both the current base and this change. Full frontend results are recorded
+  with the PR. Hosted workflows remain manually disabled; native Windows/macOS
+  and deployment are not claimed verified.
+
+- Review follow-up `9a647c2bca` uses the shared platform-specific Back binding
+  with exact modifiers: macOS Cmd+[ and Windows/Linux Alt+Left. Option+Left and
+  modified editing chords leave the focused work-item draft and attachments
+  intact. The real queue regression asserts that clear/purge are not called.
+- Artifact-library View transcript and verified task-agent artifact links now
+  push indexed router entries, preserving host/project/owner/path. Forward
+  navigation with an active file no longer looks like Back to the history
+  blocker; native Back inside a subsequent opaque iframe reduces the preview
+  before returning to the library. Preserve these indexed transitions on merges.
+- Both findings reproduce against reviewed head `413051e3bc63` and pass with the
+  fixes. All 404 thin tests, 95 complete shortcut/link/platform checks, both
+  typechecks, Linux packaging/audit and extended sandboxed native flows pass.
+  The affected CI selection reports 4,039 passes and the same two baseline
+  shell/localization failures. Native checks exercise indexed transcript and
+  archived-agent links, frame state, Back/Forward order and no reload, plus
+  simulated macOS draft preservation. Actual macOS caret movement remains an
+  unrun platform check; the Linux native Alt+Left path passes. Capability and
+  main-bundle audit results are unchanged.
+- Host panels now dismiss before the route editors they cover. Archive and
+  host work-item defaults leave the same queue editor, prompt and attachments
+  intact after Back; a subsequent Back still closes the editor normally.
+  Integrated shell/queue tests assert no draft clear, attachment purge or
+  remote deletion while dismissing the panel. The sandboxed native mouse-Back
+  fixture covers both panels with a populated draft; the reviewed head
+  reproduces the loss and the fixed build preserves it. Dialogs opened above
+  the host panel keep their higher dismissal precedence.
+  All 406 thin tests and both typechecks pass; the affected shell CI selection
+  has 775 passes and only the existing localization failure. The history test
+  now waits for browser rollback before issuing its next Back.

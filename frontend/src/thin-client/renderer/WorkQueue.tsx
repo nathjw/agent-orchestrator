@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { components } from "../../api/schema";
 import { useHostConnection } from "../../renderer/hooks/useHostConnection";
+import { useBackNavigation } from "../../renderer/lib/back-navigation";
 import { clientForSessionHost } from "../../renderer/lib/host-clients";
 import { agentLabel } from "../../renderer/lib/agent-options";
 import { AgentAvatar } from "../../renderer/components/AgentAvatar";
@@ -56,6 +57,8 @@ export function WorkQueue({hostId, projectId}: {hostId: string; projectId: strin
  const editor = itemEditor ?? (draft ? {laneId:draft.laneId,item:undefined} : null);
  const [laneEditor, setLaneEditor] = useState<{id?: string; name: string} | null>(null);
  const [confirmation, setConfirmation] = useState<{title: string; description: string; action: () => Promise<unknown>} | null>(null);
+ useBackNavigation(Boolean(laneEditor),()=>{if(!busy)setLaneEditor(null);},50);
+ useBackNavigation(Boolean(confirmation),()=>{if(!busy)setConfirmation(null);},60);
  const query = useQuery({queryKey:workQueueKey(hostId,projectId),enabled:Boolean(connection.baseUrl),retry:false,queryFn:async()=>{
   const {data,error,response} = await client().GET("/api/v1/projects/{projectId}/work-queue",{params:{path:{projectId}}});
   if (error) throw new Error(response.status===404||response.status===501?"Update this host’s daemon to use work queues.":error.message ?? "Unable to load the work queue.");
@@ -160,6 +163,7 @@ function WorkQueueEditor({draft,onDraftChange,initial,laneId:initialLane,lanes,d
  const onAttachmentsChange=useCallback((attachments:FileAttachment[])=>setForm(current=>({...current,attachments})),[setForm]);
  const files=useFileAttachments({initialKey:attachmentKey(hostId,projectId,requestId),initialAttachments:(initial?itemDraft:draft)?.attachments,onAttachmentsChange});
  const close=()=>{purgeFileAttachments(attachmentKey(hostId,projectId,requestId));onClose();};
+ useBackNavigation(true,()=>{if(!busy)close();},50);
  const attachmentDisabled=readOnly||busy||!attachmentsSupported;
  const unsupportedAttachments=!attachmentsSupported&&(files.attachments.length>0||Boolean(initial?.attachments?.length));
  const uploadFiles=(selected:Iterable<File>)=>{if(!attachmentDisabled)void files.addFiles(selected);};

@@ -70,6 +70,7 @@ type LaunchSpec struct {
 	RunID             string
 	ReviewerSlot      string
 	ReportOnly        bool
+	PrimaryDraft      bool
 	SupportingReports []domain.ReviewRun
 	BatchID           string
 	ReviewSessionID   string

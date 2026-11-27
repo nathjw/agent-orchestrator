@@ -11,6 +11,9 @@ import { createHash } from "node:crypto";
 // Run after thin:package in an isolated worktree. Only disposable fixture data is used.
 const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
 const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
+const navigationFocus = process.env.AO_THIN_SMOKE_NAVIGATION_ONLY === "1";
+const navigationBaseline = process.env.AO_THIN_SMOKE_NAVIGATION_BASELINE === "1";
+if (navigationFocus) console.log("Navigation fixture evidence:", evidence);
 const notificationsRecoveryFocus = process.env.AO_THIN_SMOKE_NOTIFICATIONS_RECOVERY_ONLY === "1";
 const notificationsRecoveryBaseline = process.env.AO_THIN_SMOKE_NOTIFICATIONS_RECOVERY_BASELINE === "1";
 let notificationUnreadPageError = false;
@@ -32,6 +35,9 @@ const chatLinksBaseline = process.env.AO_THIN_SMOKE_CHAT_LINKS_BASELINE === "1";
 const orchestratorContextFocus = process.env.AO_THIN_SMOKE_ORCHESTRATOR_CONTEXT_ONLY === "1";
 const orchestratorContextBaseline = process.env.AO_THIN_SMOKE_ORCHESTRATOR_CONTEXT_BASELINE === "1";
 let orchestratorReset = false;
+const reviewWorkflowFocus = process.env.AO_THIN_SMOKE_REVIEW_WORKFLOW_ONLY === "1";
+const reviewWorkflowBaseline = process.env.AO_THIN_SMOKE_REVIEW_WORKFLOW_BASELINE === "1";
+let reviewWorkflowSynthesis = false;
 const multiReviewFocus = process.env.AO_THIN_SMOKE_MULTI_REVIEW_ONLY === "1";
 const multiReviewBaseline = process.env.AO_THIN_SMOKE_MULTI_REVIEW_BASELINE === "1";
 
@@ -91,7 +97,7 @@ const expect = nativeExpect.configure({ timeout: 15000 });
 const { WebSocketServer } = require("ws");
 const terminalInputs = [];
 let terminalOpened = false;
-let showReviewerFixture = false;
+let showReviewerFixture = reviewWorkflowFocus;
 let showCostFixture = false;
 let showLiveCostFixture = false;
 let liveCostAmount = 0.03;
@@ -236,6 +242,7 @@ const server = createServer(async (req, res) => {
 	)
 		return send({ hostId: "smoke-asb", token: "aod_smoke-device", credential: "pairing-code" });
 	if (req.headers.authorization !== "Bearer aod_smoke-device") return send({ code: "BAD_PASSWORD" }, 401);
+	if (showLibraryFixture && req.method === "GET" && path === "/api/v1/sessions/smoke-library-child") return send({ session: libraryChild });
 
 	if (orchestratorContextFocus && path === "/api/v1/orchestrators/smoke-orchestrator/remind" && req.method === "POST") {
 		res.writeHead(204); return res.end();
@@ -566,6 +573,13 @@ const server = createServer(async (req, res) => {
 		incomplete: true, subscriptionAmount: 2.5, subscriptionMetered: true,
 		warnings: ["Some models have no published price; their cost is excluded."],
 	});
+	if (reviewWorkflowFocus && path === "/api/v1/sessions/smoke-session/reviews") return send({reviewerHandleId:"", reviewerHarness:"opencode-v2", reviewerSurface:{mode:"chat",reviewId:"smoke-review",harness:"opencode-v2"}, reviews:[],runs:[],activeReviewers:["smoke-review","support-a","support-b"].map(reviewId=>({mode:"chat",reviewId,harness:"opencode-v2"}))});
+	if (reviewWorkflowFocus && /^\/api\/v1\/reviews\/[^/]+\/conversation$/.test(path)) {
+		const id = path.split("/")[4];
+		const primary = id === "smoke-review";
+		const text = primary ? (reviewWorkflowSynthesis ? "I received reports from both additional reviewers. I compared them with my independent draft, verified the changed lines, combined duplicate findings and rejected an unsupported claim. The overall review is ready to post." : "My independent draft is complete. I am waiting for the two additional reviewer reports before checking their findings and posting the overall review.") : `Independent report from ${id}: verified the exact PR head and checked the dispatch boundary. This report is internal evidence for the primary reviewer.`;
+		return send({conversationId:`conversation-${id}`,sessionId:id,harness:"opencode-v2",mode:"chat",controller:"ready",latestSequence:2,activeBranchId:"root",turns:[],messages:[{id:`prompt-${id}`,role:"user",origin:"daemon",text:primary?"Review independently, then synthesize the panel reports before publishing.":"Independently inspect this PR and submit an internal report.",sequence:1},{id:`answer-${id}`,role:"assistant",text,sequence:2}],activities:[],settings:{model:"fixture-model",approvalMode:"bypass-permissions",reasoningEffort:"low"}});
+	}
 	if (path === "/api/v1/sessions/smoke-session/reviews") return send({ reviewerHandleId: "", reviewerHarness: "opencode-v2", reviews: [], runs: [], ...(showReviewerFixture ? { reviewerSurface: { mode: "chat", reviewId: "smoke-review", harness: "opencode-v2" }, activeReviewers: [{ mode: "chat", reviewId: "smoke-review", harness: "opencode-v2" }] } : { activeReviewers: [] }) });
 	if (path === "/api/v1/reviews/smoke-review/conversation") return send({
 		sessionId: "smoke-session", harness: "opencode-v2", mode: "chat", controller: "ready", latestSequence: 2,
@@ -600,7 +614,7 @@ const server = createServer(async (req, res) => {
 				{ id: "smoke-old-reply", turnId: "smoke-old-turn", role: "assistant", text: "Earlier response passage. ".repeat(150), sequence: 2 },
 				{ id: "smoke-prompt", turnId: "smoke-thought-turn", role: "user", origin: "human", text: "Remote smoke request", sequence: 3 },
 				{ id: "smoke-progress", turnId: "smoke-thought-turn", role: "assistant", text: "Checking the remote implementation", sequence: 14 },
-				{ id: "smoke-message", turnId: "smoke-thought-turn", role: "assistant", text: "Remote smoke reply\n\n[Read TLDR report](ao://sessions/smoke-project/smoke-session/artifacts/tldr-synthesis.md)" + (chatLinksFocus ? "\n\n[Open documentation](https://example.test/documentation)" : "") + (showRichOutputFixture ? "\n\n```math\nx^2 + 1/2\n```\n\n```mermaid\nflowchart LR\n A[Updated renderers] --> B[Ready]\n```" : ""), sequence: 26 },
+				{ id: "smoke-message", turnId: "smoke-thought-turn", role: "assistant", text: "Remote smoke reply\n\n[Read TLDR report](ao://sessions/smoke-project/smoke-session/artifacts/tldr-synthesis.md)" + (showLibraryFixture ? "\n\n[Read archived agent report](ao://sessions/smoke-project/smoke-library-child/artifacts/archived-report.md)" : "") + (chatLinksFocus ? "\n\n[Open documentation](https://example.test/documentation)" : "") + (showRichOutputFixture ? "\n\n```math\nx^2 + 1/2\n```\n\n```mermaid\nflowchart LR\n A[Updated renderers] --> B[Ready]\n```" : ""), sequence: 26 },
 			],
 			activities: [
 				...(monitorPhase ? [
@@ -808,7 +822,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -910,6 +924,32 @@ try {
 	await page.getByRole("button", { name: "Add host", exact: true }).click();
 	await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
 	await closeSettings();
+	if (reviewWorkflowFocus) {
+		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-session"; });
+		const primary = () => page.getByRole("tab", {name:"Reviewer",exact:true});
+		await expect(primary()).toBeVisible({timeout:30000});
+		await primary().click();
+		await expect(page.getByText(/^My independent draft is complete/)).toBeVisible();
+		const capture = name => page.screenshot({path:join(evidence,`review-workflow-${name}-${reviewWorkflowBaseline?"before":"after"}.png`)});
+		await capture("waiting");
+		if (reviewWorkflowBaseline) {
+			await expect(page.getByRole("tab",{name:/Reviewer [23] ·/})).toHaveCount(0);
+		} else {
+			for (const [number,id] of [[2,"support-a"],[3,"support-b"]]) {
+				await page.getByRole("tab",{name:`Reviewer ${number} · opencode-v2`,exact:true}).click();
+				await expect(page.getByText(new RegExp(`^Independent report from ${id}:`))).toBeVisible();
+				await capture(id);
+			}
+			reviewWorkflowSynthesis = true;
+			await page.reload();
+			await primary().click();
+			await expect(page.getByText(/^I received reports from both additional reviewers/)).toBeVisible();
+			await capture("synthesis");
+		}
+		assert.deepEqual(errors,[]);
+		console.log(JSON.stringify({scope:"review panel tabs and synthesis chat",baseline:reviewWorkflowBaseline,ok:true,osSandbox:sandbox.enabled,noAgentStarted:true,evidence,errors}));
+		return;
+	}
 	if (notificationsRecoveryFocus) {
 		await expect(page.getByRole("button", { name: "Smoke project", exact: true })).toBeVisible({ timeout: 20000 });
 		assert.equal((await page.evaluate(() => window.ao.remotes.list()))[0].password, undefined);
@@ -1201,9 +1241,210 @@ try {
 		console.log(JSON.stringify({scope:"Readable coordination posts", baseline:coordinationBaseline, ok:true, osSandbox:sandbox.enabled, evidence, errors}));
 		return;
 	}
+	if (navigationFocus) {
+		console.log("Navigation fixture: connected host, opening Markdown");
+		await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 1000));
+		const openSession = async () => {
+			await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-session"; });
+			await expect(page.getByRole("link", { name: "Read TLDR report", exact: true })).toBeVisible({ timeout: 45000 });
+		};
+		// Native Chromium side-button input, including a point outside the dialog.
+		const input = await page.context().newCDPSession(page);
+		const sideButton = async (button, x = 10, y = 10) => {
+			await input.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button, buttons: button === "back" ? 8 : 16, clickCount: 1 });
+			await input.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button, buttons: 0, clickCount: 1 });
+		};
+		const mouseBack = () => sideButton("back");
+		const mouseForward = () => sideButton("forward");
+		await openSession();
+		const sessionUrl = page.url();
+		await page.getByRole("link", { name: "Read TLDR report", exact: true }).click();
+		await expect(page.getByRole("heading", { name: "TLDR synthesis", exact: true })).toBeVisible();
+		await page.getByRole("button", { name: "Maximize", exact: true }).click();
+		await page.screenshot({ path: join(evidence, "navigation-markdown-expanded.png") });
+		await page.getByRole("button", { name: "Open image: Evidence", exact: true }).click();
+		await expect(page.getByRole("dialog", { name: "Evidence", exact: true })).toBeVisible();
+		await page.screenshot({ path: join(evidence, "navigation-image-expanded.png") });
+		await mouseBack();
+		if (navigationBaseline) {
+			await expect(page).not.toHaveURL(sessionUrl);
+			await page.screenshot({ path: join(evidence, "navigation-image-result.png") });
+			await openSession();
+			await page.getByRole("link", { name: "Read TLDR report", exact: true }).click();
+			await expect(page.getByRole("heading", { name: "TLDR synthesis", exact: true })).toBeVisible();
+			await page.getByRole("button", { name: "Maximize", exact: true }).click();
+		} else {
+			await expect(page.getByRole("dialog", { name: "Evidence", exact: true })).toHaveCount(0);
+			await expect(page.getByRole("button", { name: "Return to panel", exact: true })).toBeVisible();
+			await expect(page).toHaveURL(sessionUrl);
+			await page.screenshot({ path: join(evidence, "navigation-image-result.png") });
+		}
+		await mouseBack();
+		if (navigationBaseline) {
+			await expect(page).not.toHaveURL(sessionUrl);
+		} else {
+			await expect(page.getByRole("button", { name: "Return to panel", exact: true })).toHaveCount(0);
+			await expect(page.getByRole("heading", { name: "TLDR synthesis", exact: true })).toBeVisible();
+			await expect(page).toHaveURL(sessionUrl);
+			await page.screenshot({ path: join(evidence, "navigation-markdown-back.png") });
+			await mouseBack();
+			await expect(page.getByRole("heading", { name: "TLDR synthesis", exact: true })).toHaveCount(0);
+			await expect(page).toHaveURL(sessionUrl);
+			await mouseBack();
+			await expect(page).not.toHaveURL(sessionUrl);
+			await mouseForward();
+			await expect(page).toHaveURL(sessionUrl);
+		}
+		await page.screenshot({ path: join(evidence, "navigation-markdown-result.png") });
+		console.log("Navigation fixture: Markdown checked, opening work queue details");
+		await openSession();
+		await page.getByRole("button", { name: "Work queue in Smoke project on ASB smoke", exact: true }).click();
+		await expect(page.getByRole("heading", { name: /Work queue/ })).toBeVisible();
+		const queueUrl = page.url();
+		await page.getByRole("button", { name: "Work item", exact: true }).click();
+		await page.getByRole("textbox", { name: "Work item title", exact: true }).fill("Navigation fixture");
+		await page.getByRole("textbox", { name: "Work item prompt", exact: true }).fill("Verify one-step Back navigation");
+		await page.getByRole("button", { name: "Add to queue", exact: true }).click();
+		await expect(page.getByRole("dialog", { name: "New work item", exact: true })).toHaveCount(0);
+		await page.getByRole("button", { name: /^Navigation fixture Verify one-step Back navigation$/ }).click();
+		const detail = page.getByRole("dialog", { name: "Work item", exact: true });
+		await expect(detail.getByRole("button", { name: "Save changes", exact: true })).toBeEnabled();
+		await page.screenshot({ path: join(evidence, "navigation-queue-details.png") });
+		await mouseBack();
+		if (navigationBaseline) await expect(page).not.toHaveURL(queueUrl);
+		else {
+			await expect(detail).toHaveCount(0);
+			await expect(page).toHaveURL(queueUrl);
+			await expect(page.getByRole("heading", { name: /Work queue/ })).toBeVisible();
+			await page.screenshot({ path: join(evidence, "navigation-queue-back.png") });
+			await mouseBack();
+			await expect(page).toHaveURL(sessionUrl);
+			await mouseForward();
+			await expect(page).toHaveURL(queueUrl);
+			await expect(detail).toHaveCount(0);
+			// Native history actions (for example OS gestures) use the same guard.
+			await page.getByRole("button", { name: /^Navigation fixture Verify one-step Back navigation$/ }).click();
+			await expect(detail.getByRole("button", { name: "Save changes", exact: true })).toBeEnabled();
+			await page.evaluate(() => window.history.back());
+			await expect(detail).toHaveCount(0);
+			await expect(page).toHaveURL(queueUrl);
+			await page.getByRole("button", { name: /^Navigation fixture Verify one-step Back navigation$/ }).click();
+			await expect(detail.getByRole("button", { name: "Save changes", exact: true })).toBeEnabled();
+			await page.keyboard.press("Alt+ArrowLeft");
+			await expect(detail).toHaveCount(0);
+			await expect(page).toHaveURL(queueUrl);
+			await openSettings();
+			await expect(page.getByRole("dialog", { name: "Appearance", exact: true })).toBeVisible();
+			await mouseBack();
+			await expect(page.getByRole("dialog", { name: "Appearance", exact: true })).toHaveCount(0);
+			await expect(page).toHaveURL(queueUrl);
+			await openHostPanel("Archive");
+			await expect(page.getByRole("button", { name: "Back to sessions", exact: true })).toBeVisible();
+			await mouseBack();
+			await expect(page.getByRole("button", { name: "Back to sessions", exact: true })).toHaveCount(0);
+			await expect(page).toHaveURL(queueUrl);
+			// Simulate the macOS renderer binding. The Linux runner cannot perform
+			// native macOS caret movement, so verify that editing stays unconsumed.
+			await page.getByRole("button", { name: "Work item", exact: true }).click();
+			const prompt = page.getByRole("textbox", { name: "Work item prompt", exact: true });
+			await prompt.fill("Retain this unfinished draft and its attachment");
+			await page.getByLabel("Work item attachments", { exact: true }).setInputFiles({ name: "back-review-spec.txt", mimeType: "text/plain", buffer: Buffer.from("retained specification") });
+			await expect(page.getByRole("button", { name: "Remove back-review-spec.txt", exact: true })).toBeVisible();
+			for (const panel of ["Archive", "Work item defaults"]) {
+				await openHostPanel(panel);
+				await expect(page.getByRole("heading", { name: panel, exact: true })).toBeVisible();
+				await mouseBack();
+				await expect(page.getByRole("button", { name: "Back to sessions", exact: true })).toHaveCount(0);
+				await expect(page.getByRole("dialog", { name: "New work item", exact: true })).toBeVisible();
+				await expect(prompt).toHaveValue("Retain this unfinished draft and its attachment");
+				await expect(page.getByRole("button", { name: "Remove back-review-spec.txt", exact: true })).toBeVisible();
+				await expect(page).toHaveURL(queueUrl);
+				await page.screenshot({ path: join(evidence, `navigation-covered-${panel === "Archive" ? "archive" : "defaults"}-draft.png`) });
+			}
+			await page.evaluate(() => {
+				window.__reviewPlatform = { platform: Object.getOwnPropertyDescriptor(navigator, "platform"), userAgent: Object.getOwnPropertyDescriptor(navigator, "userAgent") };
+				Object.defineProperty(navigator, "platform", { configurable: true, get: () => "MacIntel" });
+				Object.defineProperty(navigator, "userAgent", { configurable: true, get: () => "Macintosh" });
+			});
+			try {
+				await prompt.focus();
+				for (const metaKey of [false, true]) {
+					const consumed = await prompt.evaluate((element, metaKey) => {
+						const key = new KeyboardEvent("keydown", { key: "ArrowLeft", code: "ArrowLeft", altKey: true, metaKey, bubbles: true, cancelable: true });
+						element.dispatchEvent(key); return key.defaultPrevented;
+					}, metaKey);
+					assert.equal(consumed, false);
+					await expect(prompt).toBeFocused();
+					await expect(prompt).toHaveValue("Retain this unfinished draft and its attachment");
+					await expect(page.getByRole("button", { name: "Remove back-review-spec.txt", exact: true })).toBeVisible();
+				}
+				await page.screenshot({ path: join(evidence, "navigation-mac-option-draft.png") });
+				await prompt.evaluate(element => element.dispatchEvent(new KeyboardEvent("keydown", { key: "[", code: "BracketLeft", metaKey: true, bubbles: true, cancelable: true })));
+				await expect(page.getByRole("dialog", { name: "New work item", exact: true })).toHaveCount(0);
+			} finally {
+				await page.evaluate(() => {
+					for (const name of ["platform", "userAgent"]) {
+						const original = window.__reviewPlatform[name];
+						if (original) Object.defineProperty(navigator, name, original); else delete navigator[name];
+					}
+					delete window.__reviewPlatform;
+				});
+			}
+			await page.getByRole("button", { name: "Work item", exact: true }).click();
+			await expect(prompt).toHaveValue("");
+			await expect(page.getByRole("button", { name: "Remove back-review-spec.txt", exact: true })).toHaveCount(0);
+			await page.getByRole("button", { name: "Cancel", exact: true }).click();
+
+			showLibraryFixture = true; showRenderFixture = true; await page.reload();
+			await page.getByRole("button", { name: "Artifacts in Smoke project on ASB smoke", exact: true }).click();
+			await expect(page).toHaveURL(/project\/smoke-project\/artifacts$/);
+			const libraryUrl = page.url();
+			const libraryIndex = await page.evaluate(() => history.state.__TSR_index);
+			const timeOrigin = await page.evaluate(() => performance.timeOrigin);
+			assert.ok(libraryIndex > 0);
+			await page.getByRole("heading", { name: "Smoke agent", exact: true }).getByRole("button").click();
+			await page.getByRole("button", { name: /^tldr-synthesis\.md/ }).first().click();
+			await expect(page.getByRole("heading", { name: "TLDR synthesis", exact: true })).toBeVisible();
+			await page.getByRole("link", { name: "View transcript for Smoke agent", exact: true }).click();
+			await expect(page).toHaveURL(sessionUrl);
+			await expect.poll(() => page.evaluate(() => history.state.__TSR_index)).toBe(libraryIndex + 1);
+			await page.getByRole("button", { name: "Expand preview", exact: true }).click();
+			const html = page.getByRole("dialog", { name: "Remote rendered page", exact: true });
+			const notes = page.frameLocator('iframe[title="Remote rendered page"]').getByRole("textbox", { name: "Preview notes", exact: true });
+			await notes.fill("Retained after indexed transcript navigation");
+			await sideButton("back", 500, 350);
+			await expect(html).toHaveCount(0);
+			await expect(page).toHaveURL(sessionUrl);
+			await expect(notes).toHaveValue("Retained after indexed transcript navigation");
+			await expect.poll(() => page.evaluate(() => history.state.__TSR_index)).toBe(libraryIndex + 1);
+			await mouseBack();
+			await expect(page).toHaveURL(libraryUrl);
+			await expect.poll(() => page.evaluate(() => history.state.__TSR_index)).toBe(libraryIndex);
+			await mouseForward();
+			await expect(page).toHaveURL(sessionUrl);
+			await page.getByRole("link", { name: "Read TLDR report", exact: true }).click();
+			await expect(page.getByRole("heading", { name: "TLDR synthesis", exact: true })).toBeVisible();
+			await page.getByRole("link", { name: "Read archived agent report", exact: true }).click();
+			await expect(page).toHaveURL(/artifacts\?owner=smoke-library-child&path=archived-report\.md$/);
+			await expect(page.getByRole("heading", { name: "Archived research output", exact: true })).toBeVisible();
+			await expect.poll(() => page.evaluate(() => history.state.__TSR_index)).toBe(libraryIndex + 2);
+			await page.screenshot({ path: join(evidence, "navigation-indexed-agent-artifact.png") });
+			await mouseBack();
+			await expect(page.getByRole("heading", { name: "Archived research output", exact: true })).toHaveCount(0);
+			await mouseBack();
+			await expect(page.getByRole("heading", { name: "Smoke agent", exact: true })).toBeVisible();
+			await mouseBack();
+			await expect(page).toHaveURL(sessionUrl);
+			assert.equal(await page.evaluate(() => performance.timeOrigin), timeOrigin, "Indexed hash navigation must not reload through an incorrect rollback");
+		}
+		await page.screenshot({ path: join(evidence, "navigation-queue-result.png") });
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({ scope: "Mouse Back navigation", baseline: navigationBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
+		return;
+	}
 	if (renderPreviewFocus) {
 		await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 1000));
-		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/session/smoke-session"; });
+		await page.getByRole("complementary", { name: "Navigation", exact: true }).getByRole("button", { name: "Smoke agent", exact: true }).click();
 		// CDP key dispatch bypasses Electron/browser modal Escape handling.
 		const pressEscape = () => app.evaluate(({ BrowserWindow }) => {
 			const window = BrowserWindow.getAllWindows()[0];
@@ -1229,6 +1470,21 @@ try {
 			await checkSize();
 			assert.equal(await page.evaluate(() => document.fullscreenElement !== null), false);
 			await expect(notes).toHaveValue("Kept preview state");
+			const previewUrl = page.url();
+			const input = await page.context().newCDPSession(page);
+			await input.send("Input.dispatchMouseEvent", { type: "mousePressed", x: 10, y: 10, button: "back", buttons: 8, clickCount: 1 });
+			await input.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 10, y: 10, button: "back", buttons: 0, clickCount: 1 });
+			await expect(dialog).toHaveCount(0);
+			await expect(page).toHaveURL(previewUrl);
+			await expect(notes).toHaveValue("Kept preview state");
+			await page.getByRole("button", { name: "Expand preview", exact: true }).click();
+			// Input inside the opaque iframe cannot bubble to the renderer listener.
+			await input.send("Input.dispatchMouseEvent", { type: "mousePressed", x: 500, y: 350, button: "back", buttons: 8, clickCount: 1 });
+			await input.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 500, y: 350, button: "back", buttons: 0, clickCount: 1 });
+			await expect(dialog).toHaveCount(0);
+			await expect(page).toHaveURL(previewUrl);
+			await expect(notes).toHaveValue("Kept preview state");
+			await page.getByRole("button", { name: "Expand preview", exact: true }).click();
 			await notes.click();
 			await pressEscape();
 			await expect(dialog).toHaveCount(0);
@@ -3183,7 +3439,7 @@ try {
 	const page = app?.windows()[0];
 	if (page) {
 		await page.screenshot({ path: join(evidence, "failure.png") }).catch(() => undefined);
-		await writeFile(join(evidence, "failure.txt"), await page.locator("body").innerText()).catch(() => undefined);
+		await page.locator("body").innerText().then((body) => writeFile(join(evidence, "failure.txt"), body)).catch(() => undefined);
 	}
 	console.error("Smoke evidence:", evidence);
 	if (sessionAgentsFocus) console.error("Session agent fixture diagnostics:", JSON.stringify({errors,launches,taskAgents}));

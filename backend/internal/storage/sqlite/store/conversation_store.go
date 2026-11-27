@@ -1980,16 +1980,27 @@ func (s *Store) CleanupOwnedReviewControllerWork(
 	ctx context.Context,
 	reviewID, conversationID, generation string,
 	now time.Time,
-) (owned bool, err error) {
+) (bool, error) {
+	return s.cleanupReviewControllerWork(ctx, reviewID, conversationID, generation, now, false)
+}
+
+// AbandonOwnedReviewControllerWork also fails the unsubmitted review batches
+// whose turns cannot survive a cold restore. Explicit cancellation uses cleanup
+// without this failure transition, so its caller retains the cancellation reason.
+func (s *Store) AbandonOwnedReviewControllerWork(ctx context.Context, reviewID, conversationID, generation string, now time.Time) (bool, error) {
+	return s.cleanupReviewControllerWork(ctx, reviewID, conversationID, generation, now, true)
+}
+
+func (s *Store) cleanupReviewControllerWork(ctx context.Context, reviewID, conversationID, generation string, now time.Time, abandonBatches bool) (owned bool, err error) {
 	if q, ok := ctx.Value(conversationProjectionTxKey{}).(*gen.Queries); ok && q != nil {
-		return cleanupOwnedReviewControllerWork(ctx, q, reviewID, conversationID, generation, now)
+		return cleanupOwnedReviewControllerWork(ctx, q, reviewID, conversationID, generation, now, abandonBatches)
 	}
 
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	err = s.inTx(ctx, "clean up owned reviewer Chat work", func(q *gen.Queries) error {
 		var cleanupErr error
-		owned, cleanupErr = cleanupOwnedReviewControllerWork(ctx, q, reviewID, conversationID, generation, now)
+		owned, cleanupErr = cleanupOwnedReviewControllerWork(ctx, q, reviewID, conversationID, generation, now, abandonBatches)
 		return cleanupErr
 	})
 	return owned, err
@@ -2000,6 +2011,7 @@ func cleanupOwnedReviewControllerWork(
 	q *gen.Queries,
 	reviewID, conversationID, generation string,
 	now time.Time,
+	abandonBatches bool,
 ) (bool, error) {
 	owner, err := q.GetReviewByID(ctx, reviewID)
 	if err != nil {
@@ -2018,10 +2030,21 @@ func cleanupOwnedReviewControllerWork(
 	}); err != nil {
 		return false, fmt.Errorf("settle reviewer activities for %s: %w", reviewID, err)
 	}
-	if err := q.SettleOrphanedReviewTurns(ctx, gen.SettleOrphanedReviewTurnsParams{
+	turns, err := q.SettleOrphanedReviewTurns(ctx, gen.SettleOrphanedReviewTurnsParams{
 		CompletedAt: sql.NullTime{Time: now, Valid: true}, ConversationID: conversationID, ReviewID: review,
-	}); err != nil {
+	})
+	if err != nil {
 		return false, fmt.Errorf("settle reviewer turns for %s: %w", reviewID, err)
+	}
+	// Cold restore abandons these turns before claiming the next generation.
+	// Settle their unsubmitted batches under the same fence and transaction;
+	// an idle replacement controller cannot finish the old draft for a panel.
+	if abandonBatches {
+		for _, turnID := range turns {
+			if err := q.FailUnsubmittedReviewBatchForChatTurn(ctx, turnID); err != nil {
+				return false, fmt.Errorf("settle unsubmitted review batch for turn %s: %w", turnID, err)
+			}
+		}
 	}
 	if err := q.FailPendingReviewRequests(ctx, gen.FailPendingReviewRequestsParams{
 		UpdatedAt: now, ConversationID: conversationID, ReviewID: review,
@@ -5551,7 +5574,7 @@ func (s *Store) SettleReviewChatWork(ctx context.Context, reviewID string, now t
 			return err
 		}
 		if err == nil {
-			if _, err := cleanupOwnedReviewControllerWork(ctx, q, reviewID, conversation.ID, review.ControllerGeneration, now); err != nil {
+			if _, err := cleanupOwnedReviewControllerWork(ctx, q, reviewID, conversation.ID, review.ControllerGeneration, now, false); err != nil {
 				return err
 			}
 		}
