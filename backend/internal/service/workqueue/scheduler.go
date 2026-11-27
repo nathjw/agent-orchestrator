@@ -164,16 +164,25 @@ func (s *Service) HoldWork(ctx context.Context, w domain.CoordinationWork) (bool
 	if err != nil {
 		return true, err
 	}
-	if strings.HasPrefix(i.Error, manualInterventionPrefix) || !q.Running || i.CancelRequested || i.Phase == "paused" || i.Phase == "stopping" {
+	if !q.Running || i.CancelRequested || i.Phase == "paused" || i.Phase == "stopping" {
 		return true, nil
 	}
 	// Failed accepted work cannot be safely replayed as a fresh prompt. Route
 	// its failure to a person before its completion callback wakes any agent.
 	if w.Phase == "finished" && (w.Outcome == "failed" || w.Outcome == "delivery_unknown") {
-		i.Phase = "blocked"
-		i.Error = manualInterventionPrefix + "agent request " + w.ID + " " + w.Outcome + ". " + domain.BoundCoordinationText(w.ErrorMessage, 700)
-		_, err := s.save(ctx, i)
-		return true, err
+		if !strings.HasPrefix(i.Error, manualInterventionPrefix) {
+			i.Phase = "blocked"
+			i.Error = manualInterventionPrefix + "agent request " + w.ID + " " + w.Outcome + ". " + domain.BoundCoordinationText(w.ErrorMessage, 700)
+			if _, err := s.save(ctx, i); err != nil {
+				return true, err
+			}
+		}
+		// Retire the callback durably so a person's later Retry cannot deliver
+		// this old failure or immediately block the recovered item again.
+		return true, s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Failure escalated for manual intervention", s.d.Now().UTC())
+	}
+	if strings.HasPrefix(i.Error, manualInterventionPrefix) {
+		return true, nil
 	}
 	return false, nil
 }

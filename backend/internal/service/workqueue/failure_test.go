@@ -169,12 +169,27 @@ func TestFailedOwnedCallbackRequiresHumanWithoutWakingLead(t *testing.T) {
 	if _, _, err := st.ReserveCoordinationWork(t.Context(), w); err != nil {
 		t.Fatal(err)
 	}
-	w.Phase, w.Outcome, w.ErrorMessage = "finished", "failed", "provider crashed"
+	if err := st.FinishCoordinationWork(t.Context(), w.ID, "failed", "", "provider crashed", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	w, _, _ = st.GetCoordinationWork(t.Context(), w.ID)
 	held, err := s.HoldWork(t.Context(), w)
 	if err != nil || !held || !strings.HasPrefix(read(t, s, i.ID).Error, manualInterventionPrefix) {
 		t.Fatal("failed callback was not diverted", held, err, read(t, s, i.ID))
 	}
 	if len(rt.notices) != 0 || rt.messages != 0 {
 		t.Fatal("diagnostic work dispatched")
+	}
+	saved, _, err := st.GetCoordinationWork(t.Context(), w.ID)
+	if err != nil || saved.WakeState != "unavailable" {
+		t.Fatal("old failed callback was not retired", saved, err)
+	}
+	item := read(t, s, i.ID)
+	if err := s.Retry(t.Context(), "p", item.ID, item.Revision); err != nil {
+		t.Fatal(err)
+	}
+	sweep(t, s, 2)
+	if read(t, s, i.ID).Phase == "blocked" {
+		t.Fatal("human Retry replayed the failure")
 	}
 }
