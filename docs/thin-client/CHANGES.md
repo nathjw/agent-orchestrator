@@ -37,6 +37,10 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   observes terminal retry/resume inputs after they leave outstanding work.
   Real coordination/SQLite regressions retain the lead through human Retry,
   fence new failed/uncertain turns once, and prevent callback or prompt replay.
+- `f36ee4d8e8` preserves the original manual reason when Retry rearms cleanup.
+  Successful Stop and subsequent Start cannot bypass a retired uncertain-attention
+  fence. Cleanup-only exhaustion can still recover; asynchronous receipt tests
+  retain cancellation-only uncertainty, lane ownership and stable revisions/CDC.
 - Merged private main `51f3b8e451`, preserving both ledger entries. The only
   conflict was this ledger; upstream chat and storage changes are retained.
 - Integrated private main `7dc0c05018` with its process/reviewer lifecycle
