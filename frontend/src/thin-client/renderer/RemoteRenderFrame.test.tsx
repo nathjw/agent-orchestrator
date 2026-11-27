@@ -46,12 +46,14 @@ it("expands to an app-sized native modal and reduces without replacing the sandb
 	const dialog = screen.getByRole("dialog", { name: "HTML page" });
 	expect(dialog).toHaveClass("fixed", "inset-0", "h-svh", "w-screen", "max-h-none", "max-w-none");
 	expect(dialog).toHaveAttribute("aria-modal", "true");
+	expect(dialog).toHaveAttribute("data-state", "open");
 	expect(HTMLDialogElement.prototype.showModal).toHaveBeenCalledOnce();
 	expect(frame).toHaveStyle({ height: "100%" });
 	await user.click(screen.getByRole("button", { name: "Reduce preview" }));
 	expect(screen.queryByRole("dialog")).toBeNull();
 	expect(screen.getByTitle("HTML page")).toBe(frame);
 	expect(frame).toHaveStyle({ height: "300px" });
+	expect(screen.getByRole("region", { name: "HTML page" })).not.toHaveAttribute("data-state");
 	expect(renderUrl).toHaveBeenCalledWith("host", "session", { renderId: "page" });
 });
 

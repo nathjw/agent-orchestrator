@@ -2936,3 +2936,9 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   errors. Matched base/current screenshots and a keyboard recording are
   registered in the implementation session. Shared frontend CI and native
   Windows/macOS gaps are recorded in the PR; hosted workflows remain disabled.
+- Review follow-up marks the expanded native dialog `data-state="open"` so
+  Chat's shared Escape guard leaves native cancellation available during a
+  running turn. The integrated ChatWorkspace regression proves no interrupt
+  while expanded and preserves normal Escape interruption after returning
+  inline. The native fixture now uses a running turn, focuses Reduce preview
+  explicitly, and asserts that closing the preview sends no interrupt request.

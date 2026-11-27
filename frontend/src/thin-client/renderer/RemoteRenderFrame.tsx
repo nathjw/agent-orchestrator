@@ -47,6 +47,7 @@ export function RemoteRenderFrame({
 			ref={frame}
 			open
 			role={expanded ? "dialog" : "region"}
+			data-state={expanded ? "open" : undefined}
 			aria-modal={expanded || undefined}
 			aria-label={title}
 			className={`m-0 max-w-none overflow-hidden border border-border bg-background p-0 text-foreground ${expanded ? "fixed inset-0 flex h-svh max-h-none w-screen flex-col" : "relative my-3 w-full rounded-lg"}`}
