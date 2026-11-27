@@ -42,7 +42,6 @@ func (*followupDelivery) Steer(context.Context, domain.SessionID, string, string
 }
 
 type followupSessions struct {
-	queueSessions
 	store        *sqlite.Store
 	caller, lead domain.SessionID
 	stops        int
@@ -152,14 +151,14 @@ func TestDeliveredCompletedFollowupStopsResumesAndCancelsWithoutLane(t *testing.
 			sessions := &followupSessions{store: st, caller: i.OrchestratorID, lead: i.LeadSessionID}
 			delivery := &followupDelivery{store: st, conversation: conv.ID}
 			c := coordination.New(coordination.Deps{Store: st, Messenger: delivery, HoldWork: s.HoldWork})
-			real := SessionRuntime{Store: st, Sessions: sessions, Coordination: c}
-			s.d.Runtime = &followupRuntime{fakeRuntime: base, real: real}
+			runtime := SessionRuntime{Store: st, Sessions: sessions, Coordination: c}
+			s.d.Runtime = &followupRuntime{fakeRuntime: base, real: runtime}
 			var w domain.CoordinationWork
 			if test.direct {
 				delivery.human = true
 				err = delivery.Submit(t.Context(), i.LeadSessionID, "human follow-up", "direct-human", "")
 			} else {
-				w, err = real.Message(t.Context(), i, "delivered", "Implement follow-up", "queue")
+				w, err = runtime.Message(t.Context(), i, "delivered", "Implement follow-up", "queue")
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -338,8 +337,8 @@ func TestLaterPRCycleKeepsFailedOriginalReceiptWithoutBlockingOrReplay(t *testin
 			if err := st.SaveWorkQueuePause(t.Context(), i.ID, view(t, s).Queue.Generation, domain.WorkQueuePause{CapturedAt: time.Now()}); err != nil {
 				t.Fatal(err)
 			}
-			real := SessionRuntime{Store: st, Sessions: &followupSessions{store: st, caller: i.OrchestratorID, lead: i.LeadSessionID}, Coordination: coordination.New(coordination.Deps{Store: st})}
-			if err := real.Resume(t.Context(), i, view(t, s).Queue.Generation); err != nil {
+			runtime := SessionRuntime{Store: st, Sessions: &followupSessions{store: st, caller: i.OrchestratorID, lead: i.LeadSessionID}, Coordination: coordination.New(coordination.Deps{Store: st})}
+			if err := runtime.Resume(t.Context(), i, view(t, s).Queue.Generation); err != nil {
 				t.Fatal(err)
 			}
 			requests, err := st.ListWorkQueueOwnedRequests(t.Context(), i.ID)
