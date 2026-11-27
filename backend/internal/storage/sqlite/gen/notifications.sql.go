@@ -258,6 +258,40 @@ func (q *Queries) GetNotificationForDismissal(ctx context.Context, id string) (N
 	return i, err
 }
 
+const getNotificationReviewAutoInject = `-- name: GetNotificationReviewAutoInject :one
+SELECT CAST(CASE
+    WHEN r.auto_inject_review = FALSE THEN FALSE
+    WHEN EXISTS (
+        SELECT 1 FROM pr_reviews p
+        WHERE r.github_review_id != '' AND p.pr_url = r.pr_url AND p.review_id = r.github_review_id
+          AND p.auto_inject_review = FALSE
+    ) THEN FALSE
+    WHEN EXISTS (
+        SELECT 1 FROM pr_comment c
+        WHERE r.github_review_id != '' AND c.pr_url = r.pr_url AND c.review_id = r.github_review_id
+          AND c.auto_inject_review = FALSE
+    ) THEN FALSE
+    ELSE TRUE
+END AS INTEGER) AS eligible
+FROM notifications n
+JOIN review_run r ON r.id = substr(n.source_key, length('review_run:') + 1)
+    AND n.session_id = r.session_id AND n.pr_url = r.pr_url
+WHERE n.id = ? AND n.type = 'review_changes_requested'
+    AND n.source_key = 'review_run:' || r.id
+    AND r.status IN ('complete', 'delivered') AND r.verdict = 'changes_requested'
+    AND r.parent_run_id = ''
+    AND (r.auto_inject_review = FALSE OR r.github_review_id != '' OR r.status = 'delivered')
+`
+
+// The result's saved policy is independent of the session's current switch.
+// Provider feedback first observed with injection disabled remains manual too.
+func (q *Queries) GetNotificationReviewAutoInject(ctx context.Context, id string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, getNotificationReviewAutoInject, id)
+	var eligible int64
+	err := row.Scan(&eligible)
+	return eligible, err
+}
+
 const getOpenNotificationByDedupe = `-- name: GetOpenNotificationByDedupe :one
 SELECT id, session_id, project_id, pr_url, type, title, body, status, created_at, resolved_at, dismissed_at, source_key
 FROM notifications

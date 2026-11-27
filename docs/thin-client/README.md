@@ -29,6 +29,8 @@ distinct from the full upstream desktop.
 - [Independent task agents](TASK-AGENTS.md): shared-checkout subtabs, archive/restore,
   reversible locking, retained history and merge seams for project tasks and
   standalone sessions.
+- [Host process cleanup](PROCESS-LIFECYCLE.md): turn completion, reviewer retirement,
+  idle hibernation, archive shutdown and retained conversation history.
 - [Deterministic completion messages](DETERMINISTIC-MESSAGING.md): explicit caller
   notification choices, correlated work outcomes and durable queued wakeups.
 - [Messaging refinement and evaluation](MESSAGING-EVAL.md): quiet progress,
@@ -496,6 +498,8 @@ Compaction markers, including their reported token savings, stay visible after a
 turn finishes. Permission decisions, session/PR actions, failed/stopped/unknown
 tool outcomes and unsuccessful or missing subagent outcomes also stay outside
 **Worked for…** and routine activity groups. Detailed output remains expandable.
+Outgoing **Messaged session** blocks also stay at the top level, with the command
+and delivery output available in their own disclosure.
 Successful routine tools, finished thinking and successful subagent teams still
 fold into the work history. Context resets, agent switches, warnings, errors,
 questions, plans and artifacts retain their existing visible summaries.

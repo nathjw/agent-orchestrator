@@ -3,6 +3,7 @@ package review
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -222,6 +223,7 @@ func (e *Engine) ReconcileReviewPanels(ctx context.Context) error {
 		return err
 	}
 	seen := map[string]bool{}
+	var panelErrors []error
 	for _, root := range pending {
 		if seen[root.BatchID] {
 			continue
@@ -231,10 +233,10 @@ func (e *Engine) ReconcileReviewPanels(ctx context.Context) error {
 		err := e.advanceReviewPanel(ctx, store, root)
 		unlock()
 		if err != nil {
-			return err
+			panelErrors = append(panelErrors, fmt.Errorf("advance review panel %s: %w", root.ID, err))
 		}
 	}
-	return nil
+	return errors.Join(append(panelErrors, e.reapFinishedChatReviewers(ctx))...)
 }
 
 func (e *Engine) advanceReviewPanel(ctx context.Context, store panelStore, root domain.ReviewRun) error {
@@ -470,13 +472,10 @@ func (e *Engine) retirePanelMembers(ctx context.Context, parent string, rows []d
 		if row.InterfaceMode != domain.ReviewerInterfaceChat {
 			continue
 		}
-		if row.ReviewerHandleID == "" {
-			continue
-		}
-		if row.ReviewerHandleID != "" {
-			if err := e.launcher.Destroy(ctx, row.ReviewerHandleID); err != nil {
-				return err
-			}
+		// Idle retirement or a daemon restart can leave a saved conversation
+		// without a handle. Confirm typed host shutdown before archival anyway.
+		if err := e.stopReviewChatWork(ctx, row); err != nil {
+			return err
 		}
 		row.IsArchived, row.ReviewerActivityState = true, domain.ActivityExited
 		row.ReviewerHandleID = ""

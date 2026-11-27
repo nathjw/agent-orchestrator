@@ -300,7 +300,8 @@ func TestReconnectAdoptsInitializedHostWithoutNativeResume(t *testing.T) {
 			t.Fatal("startup reconnect allowed a provider launch")
 		}
 		return &persistenthost.Transport{
-			Stdin: proc.stdin, Stdout: proc.stdout, Reconnected: true, NextRequestID: 41,
+			HostIdentity: "captured-codex-host",
+			Stdin:        proc.stdin, Stdout: proc.stdout, Reconnected: true, NextRequestID: 41,
 		}, nil
 	}
 
@@ -318,6 +319,9 @@ func TestReconnectAdoptsInitializedHostWithoutNativeResume(t *testing.T) {
 	defer func() { _ = conv.Close() }()
 	if got := conv.ProviderConversationID(); got != "thread-survived" {
 		t.Fatalf("provider conversation id = %q", got)
+	}
+	if got := conv.(ports.ChatProviderHostIdentity).ProviderHostIdentity(); got != "captured-codex-host" {
+		t.Fatalf("Codex attachment lost its captured host identity: %q", got)
 	}
 	if prepareCalls != 0 {
 		t.Fatalf("live Codex reconnect prepared launch-only environment %d times", prepareCalls)

@@ -176,6 +176,11 @@ func TestReviewProviderEventsUseReviewControllerFence(t *testing.T) {
 }
 
 func TestCleanupOwnedReviewControllerWorkSettlesItsTurn(t *testing.T) {
+	t.Run("crash", func(t *testing.T) { testCleanupOwnedReviewControllerWork(t, false) })
+	t.Run("intentional-stop", func(t *testing.T) { testCleanupOwnedReviewControllerWork(t, true) })
+}
+
+func testCleanupOwnedReviewControllerWork(t *testing.T, interrupted bool) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	seedProject(t, s, "review-cleanup")
@@ -221,11 +226,11 @@ func TestCleanupOwnedReviewControllerWorkSettlesItsTurn(t *testing.T) {
 		t.Fatalf("upsert approval: %v", err)
 	}
 
-	owned, err := s.CleanupOwnedReviewControllerWork(ctx, review.ID, conversation.ID, "stale-generation", now.Add(time.Minute))
+	owned, err := s.CleanupOwnedReviewControllerWork(ctx, review.ID, conversation.ID, "stale-generation", interrupted, now.Add(time.Minute))
 	if err != nil || owned {
 		t.Fatalf("stale cleanup: owned=%v err=%v", owned, err)
 	}
-	owned, err = s.CleanupOwnedReviewControllerWork(ctx, review.ID, conversation.ID, "review-generation", now.Add(2*time.Minute))
+	owned, err = s.CleanupOwnedReviewControllerWork(ctx, review.ID, conversation.ID, "review-generation", interrupted, now.Add(2*time.Minute))
 	if err != nil || !owned {
 		t.Fatalf("owned cleanup: owned=%v err=%v", owned, err)
 	}
@@ -233,8 +238,12 @@ func TestCleanupOwnedReviewControllerWorkSettlesItsTurn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load conversation: %v", err)
 	}
-	if len(snapshot.Turns) != 1 || snapshot.Turns[0].State != domain.TurnStateFailed {
-		t.Fatalf("reviewer turns = %+v, want one failed turn", snapshot.Turns)
+	wantState := domain.TurnStateFailed
+	if interrupted {
+		wantState = domain.TurnStateInterrupted
+	}
+	if len(snapshot.Turns) != 1 || snapshot.Turns[0].State != wantState || interrupted && snapshot.Turns[0].ErrorMessage != "" {
+		t.Fatalf("reviewer turns = %+v, want one %s turn", snapshot.Turns, wantState)
 	}
 	if len(snapshot.Activities) != 1 || snapshot.Activities[0].Status != domain.ActivityStatusFailed {
 		t.Fatalf("reviewer activities = %+v, want one failed approval", snapshot.Activities)
@@ -977,7 +986,9 @@ func TestReviewCleanupFailsOnlyAbandonedOwnedBatches(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			cleanup := s.CleanupOwnedReviewControllerWork
+			cleanup := func(ctx context.Context, reviewID, conversationID, generation string, now time.Time) (bool, error) {
+				return s.CleanupOwnedReviewControllerWork(ctx, reviewID, conversationID, generation, false, now)
+			}
 			if abandon {
 				cleanup = s.AbandonOwnedReviewControllerWork
 			}

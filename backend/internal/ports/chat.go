@@ -1285,10 +1285,20 @@ type ChatProviderTerminator interface {
 // retaining the native conversation for a later Resume.
 type ChatProviderHibernator interface {
 	// CanHibernate checks provider-owned work that can outlive a settled turn.
-	// An error must leave the provider running.
+	// Only an affirmative inventory permits automatic shutdown; unavailable
+	// inventory returns false. False or an error must leave the provider running.
 	CanHibernate(ctx context.Context) (bool, error)
 	Hibernate() error
 }
+
+// ChatProviderHostIdentity identifies the persistent host of this attachment.
+// Empty means no instance-fenced automatic shutdown retry is available.
+type ChatProviderHostIdentity interface {
+	ProviderHostIdentity() string
+}
+
+// ErrChatProviderHostChanged fences stale cleanup from a replacement host.
+var ErrChatProviderHostChanged = errors.New("chat provider host instance changed")
 
 // ChatLiveReconnector identifies attachment to the same initialized provider
 // process, as distinct from native resume in a replacement process.

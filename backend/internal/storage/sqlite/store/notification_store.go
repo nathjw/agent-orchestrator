@@ -116,6 +116,20 @@ func (s *Store) CountUnreadNotifications(ctx context.Context) (int64, error) {
 	return count, nil
 }
 
+// GetNotificationReviewAutoInject reads the corresponding result's persisted
+// feedback eligibility. A missing or unverifiable result remains unknown.
+func (s *Store) GetNotificationReviewAutoInject(ctx context.Context, id string) (*bool, error) {
+	value, err := s.qr.GetNotificationReviewAutoInject(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read notification review eligibility: %w", err)
+	}
+	eligible := value != 0
+	return &eligible, nil
+}
+
 // CountUnresolvedNotifications returns how many notifications still have an
 // open underlying issue, independently from the bounded history page.
 func (s *Store) CountUnresolvedNotifications(ctx context.Context) (int64, error) {

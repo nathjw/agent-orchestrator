@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -878,15 +879,15 @@ func TestSteerRecordsTheTurnTheProviderNames(t *testing.T) {
 }
 
 // Promoting a selected queued turn must use AO's durable content, attach it to
-// the running provider turn, and remove only that source turn from the visible
-// queue. If this regresses to queue-head-only behavior, the second message below
-// is never the one the provider receives.
+// the running provider turn, and deliver every earlier message in queue order.
+// Later messages must remain queued.
 func TestPromoteSelectedQueuedTurnIntoTheRunningTurn(t *testing.T) {
 	h, provider := steerHarness(t)
 	ctx := context.Background()
 
 	first, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
 		Text: "first queued", ClientMessageID: "queued-1", Origin: domain.MessageOriginHuman,
+		Content: []ports.ChatContent{{Type: "image", Data: "Zmlyc3Q=", MIMEType: "image/jpeg"}},
 	})
 	if err != nil {
 		t.Fatalf("queue first: %v", err)
@@ -897,6 +898,13 @@ func TestPromoteSelectedQueuedTurnIntoTheRunningTurn(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("queue selected: %v", err)
+	}
+
+	later, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "third queued", ClientMessageID: "queued-3", Origin: domain.MessageOriginHuman,
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	result, err := h.svc.PromoteQueuedTurn(ctx, testSession, selected.ID)
@@ -910,10 +918,13 @@ func TestPromoteSelectedQueuedTurnIntoTheRunningTurn(t *testing.T) {
 	if len(calls) != 1 {
 		t.Fatalf("provider steers = %+v, want one", calls)
 	}
-	if calls[0].msg.Text != "second queued" || calls[0].msg.ClientMessageID != "queued-2" {
+	if !strings.Contains(calls[0].msg.Text, `"text":"first queued"`) ||
+		!strings.Contains(calls[0].msg.Text, `"text":"second queued"`) ||
+		strings.Index(calls[0].msg.Text, "first queued") > strings.Index(calls[0].msg.Text, "second queued") ||
+		strings.Contains(calls[0].msg.Text, "third queued") || calls[0].msg.ClientMessageID != "queued-2" {
 		t.Fatalf("provider message = %+v, want selected durable message", calls[0].msg)
 	}
-	if len(calls[0].msg.Content) != 1 || calls[0].msg.Content[0].MIMEType != "image/png" {
+	if len(calls[0].msg.Content) != 2 || calls[0].msg.Content[0].MIMEType != "image/jpeg" || calls[0].msg.Content[1].MIMEType != "image/png" {
 		t.Fatalf("provider content = %+v, want stored image", calls[0].msg.Content)
 	}
 
@@ -921,7 +932,7 @@ func TestPromoteSelectedQueuedTurnIntoTheRunningTurn(t *testing.T) {
 		return len(steerMarkers(s)) == 1
 	})
 	for _, turn := range snapshot.Turns {
-		if turn.ID == selected.ID {
+		if turn.ID == selected.ID || turn.ID == first.ID {
 			t.Fatalf("promoted source turn remains visible: %+v", turn)
 		}
 	}
@@ -929,8 +940,23 @@ func TestPromoteSelectedQueuedTurnIntoTheRunningTurn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("remaining queue: %v", err)
 	}
-	if next.TurnID != first.ID {
-		t.Fatalf("remaining queue head = %q, want %q", next.TurnID, first.ID)
+	if next.TurnID != later.ID {
+		t.Fatalf("remaining queue head = %q, want %q", next.TurnID, later.ID)
+	}
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, selected.ID); !errors.Is(err, chatsvc.ErrTurnNotQueued) {
+		t.Fatalf("repeat promotion = %v, want ErrTurnNotQueued", err)
+	}
+	if len(provider.steers()) != 1 {
+		t.Fatal("repeat promotion reached the provider")
+	}
+	found := false
+	for _, delivery := range snapshot.BatchedDeliveries {
+		if delivery.TurnID == first.ID && delivery.SteerActivityID == result.ActivityID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("earlier delivery missing: %+v", snapshot.BatchedDeliveries)
 	}
 }
 
@@ -939,11 +965,23 @@ func TestPromoteSelectedQueuedTurnIntoTheRunningTurn(t *testing.T) {
 func TestPromoteQueuedTurnRefusalRestoresItsQueuePosition(t *testing.T) {
 	h, provider := steerHarness(t)
 	ctx := context.Background()
+	first, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "first queued", ClientMessageID: "refusal-first", Origin: domain.MessageOriginHuman,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
 		Text: "keep me queued", ClientMessageID: "queued-refused", Origin: domain.MessageOriginHuman,
 	})
 	if err != nil {
 		t.Fatalf("queue: %v", err)
+	}
+	later, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "later queued", ClientMessageID: "refusal-later", Origin: domain.MessageOriginHuman,
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	provider.failWith(ports.ErrChatTurnNotSteerable)
 
@@ -951,9 +989,76 @@ func TestPromoteQueuedTurnRefusalRestoresItsQueuePosition(t *testing.T) {
 	if !errors.Is(err, chatsvc.ErrTurnNotSteerable) {
 		t.Fatalf("promotion error = %v, want ErrTurnNotSteerable", err)
 	}
-	next, err := h.st.NextQueuedTurn(ctx, h.ctrl.ConversationID())
-	if err != nil || next.TurnID != queued.ID {
-		t.Fatalf("restored queue head = %+v, %v; want %s", next, err, queued.ID)
+	batch, err := h.st.ListQueuedBatch(ctx, h.ctrl.ConversationID(), 0)
+	if err != nil || len(batch) != 3 || batch[0].TurnID != first.ID || batch[1].TurnID != queued.ID || batch[2].TurnID != later.ID {
+		t.Fatalf("restored queue = %+v, %v; want original order", batch, err)
+	}
+}
+
+// Promotion follows the current durable queue order, including automation before
+// a selected human message. Reordering is authoritative over original send order.
+func TestPromoteQueuedTurnUsesReorderedQueuePrefix(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+	var ids []string
+	for _, text := range []string{"a", "b", "report", "c"} {
+		h.advance(time.Second)
+		origin := domain.MessageOriginHuman
+		if text == "report" {
+			origin = domain.MessageOriginAutomation
+		}
+		turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+			Text: text, ClientMessageID: "reordered-" + text, Origin: origin,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, turn.ID)
+	}
+	if err := h.svc.ReorderQueuedTurns(ctx, testSession, []string{ids[2], ids[1], ids[0], ids[3]}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, ids[1]); err != nil {
+		t.Fatal(err)
+	}
+	calls := provider.steers()
+	if len(calls) != 1 {
+		t.Fatalf("steers = %+v", calls)
+	}
+	items := parseDeliveredBatch(t, calls[0].msg.Text)
+	if len(items) != 2 || items[0].Text != "report" || items[0].Origin != domain.MessageOriginAutomation || items[1].Text != "b" {
+		t.Fatalf("delivered prefix = %+v", items)
+	}
+	queue, err := h.st.ListQueuedBatch(ctx, h.ctrl.ConversationID(), 0)
+	if err != nil || len(queue) != 2 || queue[0].TurnID != ids[0] || queue[1].TurnID != ids[3] {
+		t.Fatalf("remaining queue = %+v, %v", queue, err)
+	}
+}
+
+func TestRemoveEarlierQueuedTurnBeforeSteering(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+	var ids []string
+	for _, text := range []string{"a", "b", "c"} {
+		turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: text, ClientMessageID: "remove-" + text, Origin: domain.MessageOriginHuman})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, turn.ID)
+	}
+	if err := h.svc.CancelQueuedTurn(ctx, testSession, ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, ids[1]); err != nil {
+		t.Fatal(err)
+	}
+	calls := provider.steers()
+	if len(calls) != 1 || calls[0].msg.Text != "b" {
+		t.Fatalf("delivered = %+v", calls)
+	}
+	queue, err := h.st.ListQueuedBatch(ctx, h.ctrl.ConversationID(), 0)
+	if err != nil || len(queue) != 1 || queue[0].TurnID != ids[2] {
+		t.Fatalf("queue = %+v, %v", queue, err)
 	}
 }
 
@@ -1060,6 +1165,12 @@ func TestPromoteQueuedTurnAmbiguousProviderFailureSettlesUncertainWithoutRedeliv
 		t.Fatalf("start running turn: %v", err)
 	}
 	provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	earlier, err := h.svc.Send(storeCtx, testSession, ports.ChatUserMessage{
+		Text: "earlier uncertain", ClientMessageID: "earlier-uncertain", Origin: domain.MessageOriginHuman,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	queued, err := h.svc.Send(storeCtx, testSession, ports.ChatUserMessage{
 		Text: "deliver me at most once", ClientMessageID: "queued-uncertain", Origin: domain.MessageOriginHuman,
 	})
@@ -1094,6 +1205,10 @@ func TestPromoteQueuedTurnAmbiguousProviderFailureSettlesUncertainWithoutRedeliv
 	}
 	if source.State != domain.TurnStateFailed || source.ErrorMessage != chatsvc.ErrPromotionUncertain.Error() {
 		t.Fatalf("uncertain source = %+v, want failed with promotion-uncertain error", *source)
+	}
+	previous, err := h.st.TurnByID(storeCtx, earlier.ID)
+	if err != nil || previous.State != domain.TurnStateFailed || previous.ErrorMessage != chatsvc.ErrPromotionUncertain.Error() {
+		t.Fatalf("earlier uncertain source = %+v, %v", previous, err)
 	}
 	if _, err := h.st.NextQueuedTurn(storeCtx, h.ctrl.ConversationID()); !errors.Is(err, domain.ErrNoQueuedTurn) {
 		t.Fatalf("uncertain source remained drainable: %v", err)

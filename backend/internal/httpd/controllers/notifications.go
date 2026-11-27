@@ -267,16 +267,17 @@ func notificationResponses(in []notificationsvc.Notification) []NotificationResp
 
 func notificationResponse(n notificationsvc.Notification) NotificationResponse {
 	return NotificationResponse{
-		ID:         n.ID,
-		SessionID:  string(n.SessionID),
-		ProjectID:  string(n.ProjectID),
-		PRURL:      n.PRURL,
-		Type:       string(n.Type),
-		Title:      n.Title,
-		Body:       n.Body,
-		Status:     string(n.Status),
-		CreatedAt:  n.CreatedAt,
-		ResolvedAt: optionalTime(n.ResolvedAt),
+		ID:               n.ID,
+		SessionID:        string(n.SessionID),
+		ProjectID:        string(n.ProjectID),
+		PRURL:            n.PRURL,
+		Type:             string(n.Type),
+		Title:            n.Title,
+		Body:             n.Body,
+		Status:           string(n.Status),
+		CreatedAt:        n.CreatedAt,
+		ResolvedAt:       optionalTime(n.ResolvedAt),
+		ReviewAutoInject: n.ReviewAutoInject,
 		Target: NotificationTarget{
 			Kind:      string(n.Target.Kind),
 			SessionID: string(n.Target.SessionID),

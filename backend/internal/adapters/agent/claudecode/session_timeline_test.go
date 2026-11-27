@@ -2,9 +2,12 @@ package claudecode
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestNativeTimelineSeparatesToolInputResultAndRetainsThinking(t *testing.T) {
@@ -35,6 +38,100 @@ func TestNativeTimelineDoesNotLoseStringToolResultMetadata(t *testing.T) {
 	out, _, err := readClaudeTimeline(t.Context(), path, "native", "native:")
 	if err != nil || len(out.Items) != 2 {
 		t.Fatal("string metadata rejected whole message", out, err)
+	}
+}
+
+func TestClaudeTimelineOnlyRepeatsChangedRequestContext(t *testing.T) {
+	read := map[string]any{"name": "Read", "input_schema": map[string]any{"type": "object"}}
+	edit := map[string]any{"name": "Edit", "input_schema": map[string]any{"type": "object"}}
+	changedRead := map[string]any{"name": "Read", "description": "Updated schema", "input_schema": map[string]any{"type": "object"}}
+	steps := []struct {
+		source string
+		system string
+		tools  []map[string]any
+	}{
+		{"sdk", "Rules", []map[string]any{read, edit}},
+		{"repl_main_thread", "Rules", []map[string]any{edit, read}}, // reordered, new shape hash
+		{"conversation_title", "Title rules", []map[string]any{read}},
+		{"", "Rules", []map[string]any{read, edit}}, // auxiliary request did not replace main context
+		{"sdk", "New rules", []map[string]any{changedRead, edit}},
+		{"sdk", "New rules", []map[string]any{changedRead}},
+		{"sdk", "Rules", []map[string]any{read, edit}}, // restored system/schema and reintroduced Edit
+	}
+	records := []map[string]any{}
+	for i, step := range steps {
+		records = append(records,
+			map[string]any{"type": "api-request-shape", "shapeHash": fmt.Sprint(i), "shape": map[string]any{"system": step.system, "tools": step.tools}},
+			map[string]any{"type": "api-request", "id": fmt.Sprint(i), "querySource": step.source, "shapeHash": fmt.Sprint(i), "timestamp": time.Date(2026, 11, 25, 0, 0, i, 0, time.UTC).Format(time.RFC3339)},
+		)
+	}
+	path := writeContextTrace(t, records...)
+	out, _, err := readClaudeTimeline(t.Context(), path, "native", "native:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []string{}
+	requests := 0
+	for _, item := range out.Items {
+		if item.Kind == "model_request" {
+			requests++
+			if !json.Valid(item.Raw) || item.RawSource != "native" {
+				t.Fatalf("request lost native raw data: %+v", item)
+			}
+			continue
+		}
+		got = append(got, item.ParentID+"/"+item.Title)
+		if item.RawSource != "native" || !json.Valid(item.Raw) || item.Text == "" {
+			t.Fatalf("changed context lost parsed/raw content: %+v", item)
+		}
+		if item.ParentID == "native:model:4" && item.Kind == "tool_definition" {
+			want, _ := json.Marshal(changedRead)
+			if string(item.Raw) != string(want) {
+				t.Fatalf("changed schema raw = %s, want %s", item.Raw, want)
+			}
+		}
+	}
+	want := []string{
+		"native:model:0/System prompt", "native:model:0/Read", "native:model:0/Edit",
+		"native:model:2/System prompt", "native:model:2/Read",
+		"native:model:4/System prompt", "native:model:4/Read",
+		"native:model:6/System prompt", "native:model:6/Read", "native:model:6/Edit",
+	}
+	if !reflect.DeepEqual(got, want) || requests != len(steps) || len(out.Warnings) != 0 {
+		t.Fatalf("context rows = %v, want %v; requests = %d, warnings = %v", got, want, requests, out.Warnings)
+	}
+}
+
+func TestClaudeTimelineRepeatedCatalogDoesNotExhaustHistory(t *testing.T) {
+	tools := []map[string]any{}
+	for i := range 32 {
+		tools = append(tools, map[string]any{"name": fmt.Sprintf("Tool%d", i), "description": strings.Repeat("schema ", 150), "input_schema": map[string]any{"type": "object"}})
+	}
+	records := []map[string]any{
+		{"type": "api-request-shape", "shapeHash": "shape", "shape": map[string]any{"system": "Rules", "tools": tools}},
+		{"type": "user", "uuid": "ask", "timestamp": "2026-11-25T00:00:00Z", "message": map[string]any{"role": "user", "content": "hi"}},
+	}
+	for i := range 80 {
+		if i == 40 {
+			records = append(records, map[string]any{"type": "user", "uuid": "follow-up", "timestamp": "2026-11-25T00:00:40Z", "message": map[string]any{"role": "user", "content": "Continue"}})
+		}
+		records = append(records, map[string]any{"type": "api-request", "id": fmt.Sprint(i), "querySource": "sdk", "shapeHash": "shape", "timestamp": time.Date(2026, 11, 25, 0, 0, i+1, 0, time.UTC).Format(time.RFC3339)})
+	}
+	records = append(records, map[string]any{"type": "assistant", "uuid": "done", "requestRef": "79", "timestamp": "2026-11-25T00:02:00Z", "message": map[string]any{"role": "assistant", "stop_reason": "end_turn", "content": "Final response"}})
+	path := writeContextTrace(t, records...)
+	out, _, err := readClaudeTimeline(t.Context(), path, "native", "native:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]int{}
+	for _, item := range out.Items {
+		kinds[item.Kind]++
+		if item.Kind == "assistant_response" && (item.Text != "Final response" || item.ParentID != "native:model:79") {
+			t.Fatalf("final response lost content/ownership: %+v", item)
+		}
+	}
+	if kinds["system_prompt"] != 1 || kinds["tool_definition"] != len(tools) || kinds["model_request"] != 80 || kinds["request"] != 2 || kinds["assistant_response"] != 1 || len(out.Warnings) != 0 {
+		t.Fatalf("repeated setup consumed history budget: kinds = %v, warnings = %v", kinds, out.Warnings)
 	}
 }
 

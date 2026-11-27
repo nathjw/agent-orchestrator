@@ -37,6 +37,8 @@ export type StepIcon =
 	| "run";
 
 export interface CommandStep {
+	/** Consequential actions that the thin timeline keeps outside routine work. */
+	action?: "session.send";
 	/** Past tense, for a finished row: "Read", "Searched for". */
 	done: string;
 	/** Present tense, for a running row and the live line: "Reading", "Searching for". */
@@ -718,7 +720,7 @@ function aoStep(args: string[]): CommandStep {
 			if (args.includes("--stuck")) return { done: "Reported a blocker", live: "Reporting a blocker", icon: "check" };
 			return { done: "Shared progress", live: "Sharing progress", icon: "check" };
 		case "send":
-			return { done: "Messaged session", live: "Messaging session", target: flagValue(args, ["--session"]), icon: "tool" };
+			return { action: "session.send", done: "Messaged session", live: "Messaging session", target: flagValue(args, ["--session"]), icon: "tool" };
 		case "spawn":
 			// The spawned agent's own row names it; repeating the name here shows it twice.
 			return { done: "Started a session", live: "Starting a session", icon: "tool" };

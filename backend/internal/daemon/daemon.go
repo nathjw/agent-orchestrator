@@ -492,6 +492,13 @@ func Run(buildVersion string) (retErr error) {
 		StopProviderHost: func(ctx context.Context, id domain.SessionID) error {
 			return persistenthost.Shutdown(ctx, cfg.DataDir, string(id))
 		},
+		StopOwnedProviderHost: func(ctx context.Context, id domain.SessionID, identity string) error {
+			err := persistenthost.ShutdownOwned(ctx, cfg.DataDir, string(id), identity)
+			if errors.Is(err, persistenthost.ErrHostChanged) {
+				return ports.ErrChatProviderHostChanged
+			}
+			return err
+		},
 		// Adapts the store's own snapshot type, so the chat service never has to
 		// import the storage layer.
 		Reader: chatsvc.SnapshotReaderFunc(func(ctx context.Context, conversationID string) (chatsvc.ConversationRows, error) {

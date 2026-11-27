@@ -129,6 +129,32 @@ func TestNotificationsAPI_ListUnread(t *testing.T) {
 	}
 }
 
+func TestNotificationsAPI_ExactReviewEligibilityIncludesFalseAndOmitsUnknown(t *testing.T) {
+	automatic, manual := true, false
+	for _, tc := range []struct {
+		name     string
+		eligible *bool
+		wire     string
+	}{
+		{"automatic", &automatic, `"reviewAutoInject":true`},
+		{"manual", &manual, `"reviewAutoInject":false`},
+		{"unknown", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &fakeNotificationService{items: []notificationsvc.Notification{{
+				NotificationRecord: domain.NotificationRecord{ID: "notice", Type: domain.NotificationReviewChangesRequested},
+				ReviewAutoInject:   tc.eligible,
+			}}}
+			body, status, _ := doRequest(t, newNotificationTestServer(t, svc), "GET", "/api/v1/notifications", "")
+			payload := string(body)
+			if status != http.StatusOK || (tc.wire != "" && !strings.Contains(payload, tc.wire)) ||
+				(tc.wire == "" && strings.Contains(payload, "reviewAutoInject")) {
+				t.Fatalf("eligibility response: status=%d body=%s", status, body)
+			}
+		})
+	}
+}
+
 func TestNotificationsAPI_ListAllHistory(t *testing.T) {
 	svc := &fakeNotificationService{}
 	srv := newNotificationTestServer(t, svc)

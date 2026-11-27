@@ -11,6 +11,30 @@ import { createHash } from "node:crypto";
 // Run after thin:package in an isolated worktree. Only disposable fixture data is used.
 const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
 const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
+const queuedMessagesFocus = process.env.AO_THIN_SMOKE_QUEUED_MESSAGES_ONLY === "1";
+const queuedMessagesBaseline = process.env.AO_THIN_SMOKE_QUEUED_MESSAGES_BASELINE === "1";
+const queuedTranscriptBaseline = process.env.AO_THIN_SMOKE_QUEUED_TRANSCRIPT_BASELINE === "1";
+let queuedPrompts = ["a", "b", "c"];
+let queuedPromotion;
+function queuedMessagesConversation() {
+	const at = "2026-11-28T00:00:00Z";
+	const carried = queuedPromotion?.sources.slice(0, -1) ?? [];
+	const providerInput = queuedPromotion?.sources.length > 1
+		? "Orchestrator pending messages in enqueue order. Each JSON item is one complete message; kind steer identifies active-turn guidance. Content blocks follow the same item order, using contentStart and contentCount indices.\n" + JSON.stringify(queuedPromotion.sources.map(text => ({ kind: "message", text, origin: "human" })))
+		: queuedPromotion?.selected;
+	return {
+		conversationId: "queued-conversation", sessionId: "smoke-session", harness: "codex", mode: "chat", controller: "busy", capabilities: ["steer"], latestSequence: queuedPromotion ? 6 : 4, activeBranchId: "root",
+		turns: [{ id: "active-turn", providerTurnId: "active-provider", state: "running", requestedAt: at, startedAt: at }, ...queuedPrompts.map(id => ({ id, state: "queued", requestedAt: at }))],
+		messages: [
+			{ id: "active-prompt", turnId: "active-turn", role: "user", origin: "human", text: "Continue the current request", sequence: 1, createdAt: at },
+			...[...carried, ...queuedPrompts].map(id => ({ id: `message-${id}`, turnId: id, clientMessageId: `queued-${id}`, role: "user", origin: "human", text: id, sequence: ["a", "b", "c"].indexOf(id) + 2, revision: 0, createdAt: at })),
+			...(queuedPromotion ? [{ id: "work-before-steer", turnId: "active-turn", role: "assistant", text: "Work before steering", sequence: 5, createdAt: at }] : []),
+		],
+		activities: queuedPromotion ? [{ id: "queued-steer", turnId: "active-turn", sequence: 6, revision: 0, activityKind: "system", status: "completed", summary: queuedPromotion.selected, providerItemId: `steer:queued-${queuedPromotion.selected}`, detail: { event: "steer", origin: "human", text: queuedPromotion.selected, clientMessageId: `queued-${queuedPromotion.selected}`, sourceTurnId: queuedPromotion.selected, providerInputCaptured: true, providerInputText: providerInput, providerInputContent: null, providerInputSourceTurnIds: queuedPromotion.sources, providerInputStoredOnTurn: false }, createdAt: at }] : [],
+		batchedDeliveries: carried.map(turnId => ({ turnId, deliveredWithTurnId: "active-turn", steerActivityId: "queued-steer" })),
+		settings: { model: "fixture-model", approvalMode: "bypass-permissions", reasoningEffort: "low" },
+	};
+}
 const noticesFocus = process.env.AO_THIN_SMOKE_NOTICES_ONLY === "1";
 const noticesBaseline = process.env.AO_THIN_SMOKE_NOTICES_BASELINE === "1";
 function noticesConversation() {
@@ -46,6 +70,7 @@ const notificationsRecoveryBaseline = process.env.AO_THIN_SMOKE_NOTIFICATIONS_RE
 let notificationUnreadPageError = false;
 const notificationsReviewFocus = process.env.AO_THIN_SMOKE_NOTIFICATIONS_REVIEW_ONLY === "1";
 const notificationsReviewBaseline = process.env.AO_THIN_SMOKE_NOTIFICATIONS_REVIEW_BASELINE === "1";
+let notificationWorkerOverride = {};
 const notificationPageRequests = [];
 const notificationsFocus = process.env.AO_THIN_SMOKE_NOTIFICATIONS_ONLY === "1";
 const notificationsBaseline = process.env.AO_THIN_SMOKE_NOTIFICATIONS_BASELINE === "1";
@@ -176,6 +201,10 @@ const requests = [];
 const launches = [];
 let notifications = [];
 const notificationStreams = new Set();
+const notificationCdcStreams = new Set();
+const notifyReviewDependency = (type, payload) => {
+	for (const stream of notificationCdcStreams) stream.write(`event: ${type}\ndata: ${JSON.stringify({type,sessionId:"smoke-session",payload})}\n\n`);
+};
 const notificationAcknowledgements = [];
 const notify = (event) => {
 	for (const stream of notificationStreams) stream.write(`event: ${event}\ndata: {}\n\n`);
@@ -573,6 +602,7 @@ const server = createServer(async (req, res) => {
 		prs: showReviewerFixture ? [{ url: "https://github.com/fixture/repo/pull/1", htmlUrl: "https://github.com/fixture/repo/pull/1", number: 1, title: "Fixture change", state: "open", headSha: "fixture-sha", baseBranch: "main", checks: [] }] : [],
 		...(showReviewerFixture ? { reviewerHarness: "opencode-v2" } : {}),
 		activity: { state: showLeadWorkingFixture ? "active" : "idle" },
+		...(notificationsReviewFocus ? { autoInjectReview: true, ...notificationWorkerOverride } : {}),
 	};
 	if (path === "/api/v1/sessions" && Number(new URL(req.url,"http://host").searchParams.get("limit")) > 200) return send({message:"limit must be an integer from 1 to 200"},400);
 	if (path === "/api/v1/sessions")
@@ -655,6 +685,18 @@ const server = createServer(async (req, res) => {
 			{ id: "image-reply", turnId: "image-turn", role: "assistant", text: "Here are the images to review.\n\n![First image](images/first.png) ![Second image](images/second.png) ![Third image](images/third.png)", sequence: 2 },
 		], activities: [], settings: { model: "fixture-model", approvalMode: "bypass-permissions", reasoningEffort: "low" },
 	});
+	if (queuedMessagesFocus && path.endsWith("/conversation")) return send(queuedMessagesConversation());
+	if (queuedMessagesFocus && req.method === "POST" && /\/conversation\/turns\/[^/]+\/(steer|cancel)$/.test(path)) {
+		const id = path.split("/").at(-2);
+		if (path.endsWith("/steer")) {
+			const index = queuedPrompts.indexOf(id);
+			queuedPromotion = { selected: id, sources: queuedMessagesBaseline ? [id] : queuedPrompts.slice(0, index + 1) };
+			queuedPrompts = queuedMessagesBaseline ? queuedPrompts.filter(value => value !== id) : queuedPrompts.slice(index + 1);
+			return send({ sourceTurnId: id, providerTurnId: "active-provider", activityId: "queued-steer" }, 202);
+		}
+		queuedPrompts = queuedPrompts.filter(value => value !== id);
+		res.writeHead(204); res.end(); return;
+	}
 	if (noticesFocus && path.endsWith("/conversation")) return send(noticesConversation());
 	if (coordinationFocus && path.endsWith("/conversation")) return send(coordinationConversation());
 	if (path.endsWith("/conversation"))
@@ -713,6 +755,13 @@ const server = createServer(async (req, res) => {
 		res.write("event: ready\ndata: {}\n\n");
 		notificationStreams.add(res);
 		res.on("close", () => notificationStreams.delete(res));
+		return;
+	}
+	if (notificationsReviewFocus && path === "/api/v1/events") {
+		res.writeHead(200, { "content-type": "text/event-stream" });
+		res.write("event: cursor\ndata: {}\n\n");
+		notificationCdcStreams.add(res);
+		res.on("close", () => notificationCdcStreams.delete(res));
 		return;
 	}
 	if (path.endsWith("/events") || path.endsWith("/stream")) {
@@ -882,7 +931,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -1084,13 +1133,18 @@ try {
 		await nav.getByRole("button",{name:"Board in Smoke project on ASB smoke",exact:true}).click();
 		const trigger=()=>nav.getByRole("button",{name:/^Notifications/});
 		const snapshot=name=>page.screenshot({path:join(evidence,`notification-review-${name}-${notificationsReviewBaseline ? "before" : "after"}.png`)});
-		const notice=(id,type="pr_merged",extra={})=>({id,type,title:type==="needs_input"?"Your decision is needed":id,body:"Recorded fixture notification",target:{kind:"session",sessionId:"smoke-session"},sessionId:"smoke-session",projectId:"smoke-project",prUrl:"",status:"unread",createdAt:"2026-11-27T00:00:00Z",...extra});
+		const notice=(id,type="pr_merged",extra={})=>({id,type,reviewAutoInject:type==="review_changes_requested"?true:undefined,title:type==="needs_input"?"Your decision is needed":id,body:"Recorded fixture notification",target:{kind:"session",sessionId:"smoke-session"},sessionId:"smoke-session",projectId:"smoke-project",prUrl:"",status:"unread",createdAt:"2026-11-27T00:00:00Z",...extra});
 		const recent=Array.from({length:100},(_,i)=>notice(`routine-${i}`));
 		for(const type of ["needs_input","ready_to_merge","review_changes_requested"]){
 			notifications=[...recent,notice(`older-${type}`,type)];notificationPageRequests.length=0;
 			await page.reload();
-			await expect(trigger()).toHaveAccessibleName(notificationsReviewBaseline ? "Notifications, 101 unread" : "Notifications, 101 unread, 1 item needs your attention");
-			if(notificationsReviewBaseline) await expect(trigger()).not.toHaveAttribute("data-notification-attention");
+			const attention = !notificationsReviewBaseline && type !== "review_changes_requested";
+			await expect(trigger()).toHaveAccessibleName(attention ? "Notifications, 101 unread, 1 item needs your attention" : "Notifications, 101 unread");
+			if(!attention) {
+				await expect(trigger()).not.toHaveAttribute("data-notification-attention");
+				await expect(trigger().getByText("Needs attention",{exact:true})).toHaveCount(0);
+				await expect.poll(()=>trigger().locator("svg").evaluate(el=>getComputedStyle(el).animationName)).toBe("none");
+			}
 			else {
 				await expect(trigger()).toHaveAttribute("data-notification-attention","true");
 				await expect(trigger().getByText("Needs attention",{exact:true})).toHaveCount(0);
@@ -1098,6 +1152,64 @@ try {
 				assert.ok(notificationPageRequests.some(req=>req.status==="unread"&&req.cursor==="100"));
 			}
 			await snapshot(`page-two-${type}`);
+		}
+		if(!notificationsReviewBaseline){
+			await expect.poll(()=>notificationCdcStreams.size).toBe(1);
+			await expect.poll(()=>notificationStreams.size).toBe(1);
+			const mountedCdc=[...notificationCdcStreams][0], mountedNotifications=[...notificationStreams][0];
+			await page.evaluate(()=>{window.notificationMountMarker="retained-notification-page";});
+			const delayedResult=notice("Delayed provider feedback","review_changes_requested");
+			notifications=[delayedResult,notice("Unchanged automatic control","review_changes_requested")];notify("notification_created");
+			await expect(trigger()).toHaveAccessibleName("Notifications, 2 unread");
+			await snapshot("mounted-initial-automatic");
+			notificationWorkerOverride={autoInjectReview:false};notifyReviewDependency("session_updated",{autoInjectReview:false});
+			await expect(trigger()).toHaveAccessibleName("Notifications, 2 unread, 2 items need your attention");
+			// No new notification event: provider observation changes only saved eligibility.
+			notifications=[{...delayedResult,reviewAutoInject:false},notifications[1]];
+			notifyReviewDependency("pr_updated",{id:"observed-provider-feedback"});
+			notificationWorkerOverride={autoInjectReview:true};notifyReviewDependency("session_updated",{autoInjectReview:true});
+			await expect(trigger()).toHaveAccessibleName("Notifications, 2 unread, 1 item needs your attention");
+			assert.equal(await page.evaluate(()=>window.notificationMountMarker),"retained-notification-page");
+			assert.ok(notificationCdcStreams.has(mountedCdc));assert.ok(notificationStreams.has(mountedNotifications));
+			await snapshot("mounted-delayed-manual-after-enable");
+			const manualResult=notice("Feedback captured while disabled","review_changes_requested",{reviewAutoInject:false});
+			notificationWorkerOverride={autoInjectReview:false};notifications=[manualResult];await page.reload();
+			await expect(trigger()).toHaveAccessibleName("Notifications, 1 unread, 1 item needs your attention");
+			await snapshot("saved-manual-feedback-off");
+			notificationWorkerOverride={autoInjectReview:true};await page.reload();
+			await expect(nav.getByRole("button",{name:"Smoke agent",exact:true})).toBeVisible();
+			await expect(trigger()).toHaveAccessibleName("Notifications, 1 unread, 1 item needs your attention");
+			await snapshot("saved-manual-feedback-on");
+			notifications=[manualResult,notice("Later automatic result","review_changes_requested")];await page.reload();
+			await expect(trigger()).toHaveAccessibleName("Notifications, 2 unread, 1 item needs your attention");
+			await snapshot("saved-manual-with-later-automatic");
+			notifications=[notice("Unknown result policy","review_changes_requested",{reviewAutoInject:undefined})];await page.reload();
+			await expect(trigger()).toHaveAccessibleName("Notifications, 1 unread, 1 item needs your attention");
+			await snapshot("unknown-result-policy");
+			for(const [name,override] of [["manual",{autoInjectReview:false}],["blocked",{activity:{state:"blocked"}}],["stopped",{displayStatus:"Interrupted"}]]){
+				notificationWorkerOverride=override;
+				notifications=[notice("review-findings","review_changes_requested")];await page.reload();
+				await expect(trigger()).toHaveAccessibleName("Notifications, 1 unread, 1 item needs your attention");
+				await snapshot(`review-${name}`);
+			}
+			notificationWorkerOverride={};
+			notifications=[notice("review-findings","review_changes_requested"),notice("input-request","needs_input")];await page.reload();
+			await expect(trigger()).toHaveAccessibleName("Notifications, 2 unread, 1 item needs your attention");
+			await snapshot("review-with-input");
+			notifications=[notice("Review found changes","review_changes_requested")];await page.reload();
+			await expect(trigger()).toHaveAccessibleName("Notifications, 1 unread");
+			await page.getByRole("button",{name:"Collapse sidebar",exact:true}).click();
+			const collapsed=page.getByRole("complementary",{name:"Collapsed navigation"});
+			await expect(collapsed.getByRole("button",{name:"Notifications, 1 unread"})).not.toHaveAttribute("data-notification-attention");
+			await expect.poll(()=>page.getByRole("main").evaluate(element=>element.getBoundingClientRect().left)).toBe(56);
+			await snapshot("review-collapsed");
+			await page.getByRole("button",{name:"Expand sidebar",exact:true}).click();
+			await trigger().click();
+			const reviewInbox=page.getByRole("dialog",{name:"Notifications",exact:true});
+			await expect(reviewInbox.getByText("Review found changes",{exact:true})).toBeVisible();
+			await snapshot("review-inbox");
+			await trigger().click();await expect(reviewInbox).toHaveCount(0);
+			notificationAcknowledgements.length=0;
 		}
 		for(const [name,last] of [["resolved",notice("older-resolved","needs_input",{resolvedAt:"2026-11-27T01:00:00Z"})],["routine",notice("older-routine")]]){
 			notifications=[...recent,last];notificationPageRequests.length=0;await page.reload();
@@ -1295,6 +1407,43 @@ try {
 		await expect.poll(previewRequests).toBe(chatLinksBaseline ? 2 : 1);
 		assert.deepEqual(errors, []);
 		console.log(JSON.stringify({ scope: "Chat external browser default", baseline: chatLinksBaseline, ok: true, osSandbox: sandbox.enabled, externalUrls: await externalUrls(), previewRequests: previewRequests(), evidence, errors }));
+		return;
+	}
+	if (queuedMessagesFocus) {
+		await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 1000));
+		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-session"; });
+		const dock = page.getByTestId("queued-message-dock");
+		await expect(dock).toBeVisible();
+		await expect(dock.getByRole("button", { name: "Delete queued message" })).toHaveCount(3);
+		await page.screenshot({ path: join(evidence, "queued-messages-initial.png") });
+		await page.getByTestId("queued-message-b").getByRole("button", { name: "Steer this queued message into the running turn" }).click();
+		await expect.poll(() => queuedPrompts).toEqual(queuedMessagesBaseline ? ["a", "c"] : ["c"]);
+		await expect(page.getByTestId("queued-message-b")).toHaveCount(0);
+		if (!queuedMessagesBaseline) await expect(page.getByTestId("queued-message-a")).toHaveCount(0);
+		await expect(page.getByTestId("queued-message-c")).toBeVisible();
+		const assertPersistedOrder = async () => {
+			if (queuedMessagesBaseline) return;
+			const first = page.getByText("a", { exact: true });
+			const selected = page.getByText("b", { exact: true });
+			await expect(first).toBeVisible();
+			await expect(selected).toBeVisible();
+			await expect.poll(async () => page.getByText("Work before steering", { exact: true }).evaluate((node, other) => Boolean(node.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING), await first.elementHandle())).toBe(true);
+			await expect.poll(async () => first.evaluate((node, other) => Boolean(node.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING), await selected.elementHandle())).toBe(!queuedTranscriptBaseline);
+		};
+		await assertPersistedOrder();
+		await page.reload();
+		await expect(page.getByTestId("queued-message-c")).toBeVisible();
+		await assertPersistedOrder();
+		await page.screenshot({ path: join(evidence, "queued-messages-steered.png") });
+		await page.getByTestId("queued-message-c").getByRole("button", { name: "Delete queued message" }).click();
+		await expect(page.getByTestId("queued-message-c")).toHaveCount(0);
+		await page.reload();
+		await expect(page.getByTestId("queued-message-c")).toHaveCount(0);
+		await assertPersistedOrder();
+		assert.equal(requests.filter(([method, path]) => method === "POST" && path.endsWith("/turns/b/steer")).length, 1);
+		assert.equal(requests.filter(([method, path]) => method === "POST" && path.endsWith("/turns/c/cancel")).length, 1);
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({ scope: "queued Chat steering and removal", baseline: queuedMessagesBaseline, transcriptBaseline: queuedTranscriptBaseline, persistedTranscriptOrder: !queuedMessagesBaseline && !queuedTranscriptBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
 		return;
 	}
 	if (noticesFocus) {

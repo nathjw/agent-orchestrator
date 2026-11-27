@@ -1100,6 +1100,14 @@ func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
 // Hibernate stops the app-server but leaves its native thread on disk for Resume.
 func (c *conversation) Hibernate() error { return c.Terminate() }
 
+// ProviderHostIdentity retains the authenticated attachment's instance fence.
+func (c *conversation) ProviderHostIdentity() string {
+	if c.proc == nil {
+		return ""
+	}
+	return c.proc.hostIdentity
+}
+
 // approvalPayload is the subset of an approval request AO renders.
 type approvalPayload struct {
 	ThreadID string `json:"threadId"`

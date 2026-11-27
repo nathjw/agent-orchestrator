@@ -1396,7 +1396,8 @@ func (c *conversation) Terminate() error {
 
 func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
 	if c.hibernationCheck == nil {
-		return true, nil
+		// Interface support alone does not prove provider-owned work is idle.
+		return false, nil
 	}
 	c.mu.Lock()
 	id := c.sessionID
@@ -1408,6 +1409,14 @@ func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
 // ACP session. session/close can delete the resume state on some agents.
 func (c *conversation) Hibernate() error {
 	return c.closeProvider(true, false)
+}
+
+// ProviderHostIdentity retains the authenticated attachment's instance fence.
+func (c *conversation) ProviderHostIdentity() string {
+	if c.proc == nil {
+		return ""
+	}
+	return c.proc.hostIdentity
 }
 
 // providerSessionLost classifies err from a session-scoped request. When the

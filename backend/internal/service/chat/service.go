@@ -71,14 +71,15 @@ type Service struct {
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation)
 	// onModelChanged syncs ChatUI's model override (including clearing it) to
 	// session metadata before the next prompt routes or a later TUI rebuild.
-	onModelChanged   func(domain.SessionID, string)
-	stopProviderHost func(context.Context, domain.SessionID) error
-	reports          *reportsvc.Coordinator
-	renders          RenderFiles
-	dataDir          string
-	reconcileOutput  func(context.Context, domain.SessionID) error
-	renderCheck      RenderCheck
-	renderMeasure    RenderMeasure
+	onModelChanged        func(domain.SessionID, string)
+	stopProviderHost      func(context.Context, domain.SessionID) error
+	stopOwnedProviderHost func(context.Context, domain.SessionID, string) error
+	reports               *reportsvc.Coordinator
+	renders               RenderFiles
+	dataDir               string
+	reconcileOutput       func(context.Context, domain.SessionID) error
+	renderCheck           RenderCheck
+	renderMeasure         RenderMeasure
 	// renderMeasures tracks background measures, so tests can wait for them.
 	renderMeasures     sync.WaitGroup
 	sides              *sideManager
@@ -201,6 +202,9 @@ type Options struct {
 	// StopProviderHost destroys current ownership on explicit teardown or failed hibernation,
 	// even if its daemon attachment already failed. Never used by StopAll.
 	StopProviderHost func(context.Context, domain.SessionID) error
+	// StopOwnedProviderHost retries a durably admitted retirement for the exact
+	// authenticated host instance, without attaching or restoring a controller.
+	StopOwnedProviderHost func(context.Context, domain.SessionID, string) error
 	// Renders stores agent HTML renders. Nil refuses PublishRender.
 	Renders RenderFiles
 	// DataDir locates a session's artifact directory when its record names
@@ -249,6 +253,7 @@ func New(opts Options) *Service {
 		onCodexCapacityChanged: opts.OnCodexCapacityChanged,
 		onModelChanged:         opts.OnModelChanged,
 		stopProviderHost:       opts.StopProviderHost,
+		stopOwnedProviderHost:  opts.StopOwnedProviderHost,
 		renders:                opts.Renders,
 		dataDir:                opts.DataDir,
 		reconcileOutput:        opts.ReconcileOutputType,
@@ -876,6 +881,21 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		handoffNote = cfg.ProviderSwitch.Bootstrap
 	}
 	providerSystemPrompt := withHandoffNote(cfg.SystemPrompt, handoffNote)
+	if owner.Kind == domain.ConversationOwnerReview {
+		if journal, ok := s.store.(reviewRetirementStore); ok {
+			intent, found, err := journal.GetReviewChatRetirement(ctx, owner.ID)
+			if err != nil {
+				return nil, err
+			}
+			if found {
+				// New launch intent supersedes delayed shutdown before native
+				// attachment, not only after the replacement claims its epoch.
+				if err := journal.CancelReviewChatRetirement(ctx, owner.ID, intent.ControllerGeneration); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
 
 	var conv ports.ChatConversation
 	hostID := providerHostID(cfg)
@@ -1917,6 +1937,173 @@ func (s *Service) StopForOwner(ctx context.Context, owner domain.ConversationOwn
 		return err
 	}
 	defer gate.unlock()
+	return s.stopOwnerController(ctx, owner)
+}
+
+// RetireIdleReviewChat fences intake only after the live controller and durable
+// queue and provider-owned work are quiescent. Admitted retirements may retry
+// their captured host; other missing ownership remains inconclusive.
+func (s *Service) RetireIdleReviewChat(ctx context.Context, reviewID string) (bool, error) {
+	owner := domain.ReviewConversationOwner(reviewID)
+	gate := s.controllerGate(owner)
+	if !gate.tryLock() {
+		return false, ports.ErrChatRecoveryInconclusive
+	}
+	unlockGate := sync.OnceFunc(gate.unlock)
+	defer unlockGate()
+	controller, err := s.ControllerForOwner(owner)
+	if s.stopOwnedProviderHost != nil {
+		if journal, ok := s.store.(reviewRetirementStore); ok {
+			intent, found, readErr := journal.GetReviewChatRetirement(ctx, reviewID)
+			if readErr != nil {
+				return false, readErr
+			}
+			if found {
+				return s.retryReviewRetirement(ctx, owner, controller, intent, journal)
+			}
+		}
+	}
+	if errors.Is(err, ErrNoController) || (err == nil && controller.State() == ports.ChatControllerStopped) {
+		store, ok := s.store.(reviewerConversationStore)
+		if !ok {
+			return false, errors.New("reviewer conversation store is unavailable")
+		}
+		conversation, readErr := store.ConversationForReview(ctx, reviewID)
+		if readErr != nil && !errors.Is(readErr, domain.ErrNoConversation) {
+			return false, readErr
+		}
+		if readErr == nil {
+			if pending, err := s.conversationWorkPending(ctx, conversation.ID); err != nil || pending {
+				return false, err
+			}
+		}
+		return false, fmt.Errorf("%w: reviewer background work cannot be checked without a controller", ports.ErrChatRecoveryInconclusive)
+	}
+	if err != nil {
+		return false, err
+	}
+	if controller.State() != ports.ChatControllerReady {
+		return false, ports.ErrChatRecoveryInconclusive
+	}
+	hibernator, ok := controller.conv.(ports.ChatProviderHibernator)
+	if !ok {
+		return false, fmt.Errorf("%w: reviewer provider cannot check background work", ports.ErrChatRecoveryInconclusive)
+	}
+	// Provider inventory is I/O. Keep automatic retirement out while allowing
+	// sends and explicit teardown; recheck generation and work after the probe.
+	if !controller.sendMu.TryLock() {
+		return false, ports.ErrChatRecoveryInconclusive
+	}
+	controller.mu.Lock()
+	previousSend := controller.sendingTurnID
+	busyBeforeProbe := controller.state != ports.ChatControllerReady ||
+		(controller.handoff != controllerHandoffNone && controller.handoff != controllerHandoffRetire) ||
+		controller.pendingTurnID != "" || controller.dispatchingTurnID != "" ||
+		controller.compactionPending || controller.operations != 0
+	controller.mu.Unlock()
+	if busyBeforeProbe {
+		controller.sendMu.Unlock()
+		return false, ports.ErrChatRecoveryInconclusive
+	}
+	release := controller.beginOperation()
+	controller.sendMu.Unlock()
+	unlockGate()
+	ready, err := hibernator.CanHibernate(ctx)
+	release()
+	if err != nil || !ready {
+		if err != nil {
+			return false, fmt.Errorf("check reviewer provider background work: %w", err)
+		}
+		return false, ports.ErrChatRecoveryInconclusive
+	}
+	if !gate.tryLock() {
+		return false, ports.ErrChatRecoveryInconclusive
+	}
+	defer gate.unlock()
+	current, err := s.ControllerForOwner(owner)
+	if err != nil || current != controller {
+		return false, ports.ErrChatRecoveryInconclusive
+	}
+	if !controller.sendMu.TryLock() {
+		return false, ports.ErrChatRecoveryInconclusive
+	}
+	unlockDispatch := sync.OnceFunc(controller.sendMu.Unlock)
+	defer unlockDispatch()
+	controller.mu.Lock()
+	retiring := controller.handoff == controllerHandoffRetire
+	busy := controller.state != ports.ChatControllerReady || controller.handoff != controllerHandoffNone ||
+		controller.pendingTurnID != "" || controller.dispatchingTurnID != "" ||
+		controller.compactionPending || controller.operations != 0 || controller.sendingTurnID != previousSend
+	controller.mu.Unlock()
+	var intent *domain.ReviewChatRetirement
+	var retirementJournal reviewRetirementStore
+	if !retiring {
+		if busy {
+			return false, ports.ErrChatRecoveryInconclusive
+		}
+		if pending, err := s.conversationWorkPending(ctx, controller.conversation.ID); err != nil || pending {
+			if err != nil {
+				return false, err
+			}
+			return false, ports.ErrChatRecoveryInconclusive
+		}
+		if s.stopOwnedProviderHost != nil {
+			journal, ok := s.store.(reviewRetirementStore)
+			host, identified := controller.conv.(ports.ChatProviderHostIdentity)
+			if !ok {
+				return false, errors.New("reviewer retirement journal is unavailable")
+			}
+			identity := ""
+			if identified {
+				identity = host.ProviderHostIdentity()
+			}
+			if identity == "" {
+				return false, ports.ErrChatRecoveryInconclusive
+			}
+			op := domain.ReviewChatRetirement{ReviewID: reviewID, ControllerGeneration: controller.Generation(),
+				HostIdentity: identity, RetryAt: s.now(), State: "pending"}
+			if admitted, err := journal.AdmitReviewChatRetirement(ctx, reviewID, op.ControllerGeneration, op.HostIdentity, s.now()); err != nil || !admitted {
+				if err != nil {
+					return false, err
+				}
+				return false, ports.ErrChatRecoveryInconclusive
+			}
+			if claimed, err := s.claimReviewRetirement(ctx, &op, journal); err != nil || !claimed {
+				if err != nil {
+					return false, err
+				}
+				return false, ports.ErrChatRecoveryInconclusive
+			}
+			intent = &op
+			retirementJournal = journal
+		}
+		controller.mu.Lock()
+		controller.handoff = controllerHandoffRetire
+		controller.mu.Unlock()
+	}
+	// Projection and final shutdown need the dispatch lock after intake closes.
+	unlockDispatch()
+	err = s.terminateOwnerController(ctx, owner, controller)
+	if intent != nil {
+		return s.finishReviewRetirement(ctx, *intent, err, retirementJournal)
+	}
+	return err == nil, err
+}
+
+func (s *Service) conversationWorkPending(ctx context.Context, conversationID string) (bool, error) {
+	if _, err := s.store.NextQueuedTurn(ctx, conversationID); err == nil {
+		return true, nil
+	} else if !errors.Is(err, domain.ErrNoQueuedTurn) {
+		return false, err
+	}
+	if running, err := s.store.ListVisibleRunningTurnProviderIDs(ctx, conversationID); err != nil || len(running) != 0 {
+		return len(running) != 0, err
+	}
+	return s.store.HasPendingConversationInteractions(ctx, conversationID)
+}
+
+// stopOwnerController is called with the owner's start/stop gate held.
+func (s *Service) stopOwnerController(ctx context.Context, owner domain.ConversationOwner) error {
 
 	controller, err := s.ControllerForOwner(owner)
 	if errors.Is(err, ErrNoController) {
@@ -1924,12 +2111,41 @@ func (s *Service) StopForOwner(ctx context.Context, owner domain.ConversationOwn
 		delete(s.startConfigs, owner)
 		delete(s.awakeInterrupted, owner)
 		s.mu.Unlock()
+		// A persistent reviewer host can survive daemon replacement, or the
+		// transport can end before its authenticated shutdown is confirmed.
+		// Missing in-memory ownership alone never proves that host stopped.
+		if owner.Kind == domain.ConversationOwnerReview && s.stopOwnedProviderHost != nil {
+			if journal, ok := s.store.(reviewRetirementStore); ok {
+				op, found, err := journal.GetReviewChatRetirement(ctx, owner.ID)
+				if err != nil {
+					return err
+				}
+				if found {
+					if op.State == "confirmed" {
+						return nil
+					}
+					err := s.stopOwnedProviderHost(ctx, providerHostID(StartConfig{Owner: owner}), op.HostIdentity)
+					if !errors.Is(err, ports.ErrChatProviderHostChanged) {
+						return err
+					}
+					// Explicit archive may stop the owner's current replacement;
+					// automatic retry never takes this unfenced fallback.
+				}
+			}
+		}
+		if owner.Kind == domain.ConversationOwnerReview && s.stopProviderHost != nil {
+			return s.stopProviderHost(ctx, providerHostID(StartConfig{Owner: owner}))
+		}
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	err = controller.Terminate(ctx)
+	return s.terminateOwnerController(ctx, owner, controller)
+}
+
+func (s *Service) terminateOwnerController(ctx context.Context, owner domain.ConversationOwner, controller *Controller) error {
+	err := controller.Terminate(ctx)
 	select {
 	case <-controller.stopped:
 		s.mu.Lock()

@@ -18,6 +18,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -137,7 +138,11 @@ func New(store Store, chat ChatCapability, offering Offering, now func() time.Ti
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
-	return &Service{store: store, chat: chat, offering: offering, now: now}
+	s := &Service{store: store, chat: chat, offering: offering, now: now}
+	// Private remote hosts reclaim idle providers without a desktop Developer
+	// Mode toggle. Keep the upstream build's opt-in behavior.
+	s.chatHibernation.Store(localprofile.Enabled)
+	return s
 }
 
 // Offering reports the boot-resolved offering gates.
@@ -270,8 +275,8 @@ func (s *Service) SetSessionRetentionDays(ctx context.Context, days int) (Snapsh
 	return s.Get(ctx)
 }
 
-// ChatHibernationEnabled is false on every daemon boot until Developer Mode
-// enables it through the settings route.
+// ChatHibernationEnabled defaults on in the private host profile and off in
+// upstream builds. The settings route can override it until the next boot.
 func (s *Service) ChatHibernationEnabled() bool { return s.chatHibernation.Load() }
 
 // SetChatHibernationEnabled changes the in-memory hibernation gate.

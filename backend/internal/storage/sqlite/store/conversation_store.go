@@ -1912,15 +1912,17 @@ func (s *Store) SettleUnboundRunningTurn(ctx context.Context, conversationID str
 //
 // Startup deliberately uses SettleOrphanedTurns and FailPending* directly: no
 // controller owns the abandoned generation then, and that repair must remain
-// unconditional.
+// unconditional. Explicit termination interrupts only unfinished turns; real
+// failures and completed history remain unchanged.
 func (s *Store) CleanupOwnedControllerWork(
 	ctx context.Context,
 	session domain.SessionID,
 	conversationID, generation string,
+	interrupted bool,
 	now time.Time,
 ) (owned bool, err error) {
 	if q, ok := ctx.Value(conversationProjectionTxKey{}).(*gen.Queries); ok && q != nil {
-		return cleanupOwnedControllerWork(ctx, q, session, conversationID, generation, now)
+		return cleanupOwnedControllerWork(ctx, q, session, conversationID, generation, interrupted, now)
 	}
 
 	s.writeMu.Lock()
@@ -1929,7 +1931,7 @@ func (s *Store) CleanupOwnedControllerWork(
 	err = s.inTx(ctx, "clean up owned Chat controller work", func(q *gen.Queries) error {
 		var cleanupErr error
 		owned, cleanupErr = cleanupOwnedControllerWork(
-			ctx, q, session, conversationID, generation, now)
+			ctx, q, session, conversationID, generation, interrupted, now)
 		return cleanupErr
 	})
 	return owned, err
@@ -1940,6 +1942,7 @@ func cleanupOwnedControllerWork(
 	q *gen.Queries,
 	session domain.SessionID,
 	conversationID, generation string,
+	interrupted bool,
 	now time.Time,
 ) (bool, error) {
 	owner, err := q.GetSession(ctx, session)
@@ -1949,9 +1952,14 @@ func cleanupOwnedControllerWork(
 	if owner.ControllerGeneration != generation {
 		return false, nil
 	}
+	if err := q.SettleOrphanedConversationMessages(ctx, gen.SettleOrphanedConversationMessagesParams{
+		UpdatedAt: now, HandledBySessionID: session,
+	}); err != nil {
+		return false, fmt.Errorf("settle partial messages for %s: %w", session, err)
+	}
 	if err := q.FailOrphanedConversationActivities(ctx,
 		gen.FailOrphanedConversationActivitiesParams{
-			UpdatedAt: now, HandledBySessionID: session,
+			UpdatedAt: now, HandledBySessionID: session, Interrupted: interrupted,
 		}); err != nil {
 		return false, fmt.Errorf("settle orphaned activities for %s: %w", session, err)
 	}
@@ -1959,6 +1967,7 @@ func cleanupOwnedControllerWork(
 		gen.SettleOrphanedConversationTurnsParams{
 			CompletedAt:        sql.NullTime{Time: now, Valid: true},
 			HandledBySessionID: session,
+			Interrupted:        interrupted,
 		}); err != nil {
 		return false, fmt.Errorf("settle orphaned turns for %s: %w", session, err)
 	}
@@ -1979,28 +1988,29 @@ func cleanupOwnedControllerWork(
 func (s *Store) CleanupOwnedReviewControllerWork(
 	ctx context.Context,
 	reviewID, conversationID, generation string,
+	interrupted bool,
 	now time.Time,
 ) (bool, error) {
-	return s.cleanupReviewControllerWork(ctx, reviewID, conversationID, generation, now, false)
+	return s.cleanupReviewControllerWork(ctx, reviewID, conversationID, generation, now, false, interrupted)
 }
 
 // AbandonOwnedReviewControllerWork also fails the unsubmitted review batches
 // whose turns cannot survive a cold restore. Explicit cancellation uses cleanup
 // without this failure transition, so its caller retains the cancellation reason.
 func (s *Store) AbandonOwnedReviewControllerWork(ctx context.Context, reviewID, conversationID, generation string, now time.Time) (bool, error) {
-	return s.cleanupReviewControllerWork(ctx, reviewID, conversationID, generation, now, true)
+	return s.cleanupReviewControllerWork(ctx, reviewID, conversationID, generation, now, true, false)
 }
 
-func (s *Store) cleanupReviewControllerWork(ctx context.Context, reviewID, conversationID, generation string, now time.Time, abandonBatches bool) (owned bool, err error) {
+func (s *Store) cleanupReviewControllerWork(ctx context.Context, reviewID, conversationID, generation string, now time.Time, abandonBatches, interrupted bool) (owned bool, err error) {
 	if q, ok := ctx.Value(conversationProjectionTxKey{}).(*gen.Queries); ok && q != nil {
-		return cleanupOwnedReviewControllerWork(ctx, q, reviewID, conversationID, generation, now, abandonBatches)
+		return cleanupOwnedReviewControllerWork(ctx, q, reviewID, conversationID, generation, now, abandonBatches, interrupted)
 	}
 
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	err = s.inTx(ctx, "clean up owned reviewer Chat work", func(q *gen.Queries) error {
 		var cleanupErr error
-		owned, cleanupErr = cleanupOwnedReviewControllerWork(ctx, q, reviewID, conversationID, generation, now, abandonBatches)
+		owned, cleanupErr = cleanupOwnedReviewControllerWork(ctx, q, reviewID, conversationID, generation, now, abandonBatches, interrupted)
 		return cleanupErr
 	})
 	return owned, err
@@ -2011,7 +2021,7 @@ func cleanupOwnedReviewControllerWork(
 	q *gen.Queries,
 	reviewID, conversationID, generation string,
 	now time.Time,
-	abandonBatches bool,
+	abandonBatches, interrupted bool,
 ) (bool, error) {
 	owner, err := q.GetReviewByID(ctx, reviewID)
 	if err != nil {
@@ -2025,13 +2035,18 @@ func cleanupOwnedReviewControllerWork(
 		return false, nil
 	}
 	review := sql.NullString{String: reviewID, Valid: true}
-	if err := q.FailOrphanedReviewActivities(ctx, gen.FailOrphanedReviewActivitiesParams{
+	if err := q.SettleOrphanedReviewMessages(ctx, gen.SettleOrphanedReviewMessagesParams{
 		UpdatedAt: now, ConversationID: conversationID, ReviewID: review,
+	}); err != nil {
+		return false, fmt.Errorf("settle reviewer partial messages for %s: %w", reviewID, err)
+	}
+	if err := q.FailOrphanedReviewActivities(ctx, gen.FailOrphanedReviewActivitiesParams{
+		UpdatedAt: now, ConversationID: conversationID, ReviewID: review, Interrupted: interrupted,
 	}); err != nil {
 		return false, fmt.Errorf("settle reviewer activities for %s: %w", reviewID, err)
 	}
 	turns, err := q.SettleOrphanedReviewTurns(ctx, gen.SettleOrphanedReviewTurnsParams{
-		CompletedAt: sql.NullTime{Time: now, Valid: true}, ConversationID: conversationID, ReviewID: review,
+		CompletedAt: sql.NullTime{Time: now, Valid: true}, ConversationID: conversationID, ReviewID: review, Interrupted: interrupted,
 	})
 	if err != nil {
 		return false, fmt.Errorf("settle reviewer turns for %s: %w", reviewID, err)
@@ -2827,6 +2842,62 @@ func (s *Store) FailReservedQueuedBatch(ctx context.Context, conversationID stri
 	})
 }
 
+// ReserveQueuedTurnsForPromotion reserves the queue through the selected turn in
+// one transaction. Later messages remain available for normal queue draining.
+func (s *Store) ReserveQueuedTurnsForPromotion(
+	ctx context.Context,
+	conversationID, turnID string,
+	now time.Time,
+) ([]domain.QueuedTurn, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var batch []domain.QueuedTurn
+	err := s.inTx(ctx, "reserve queued turns for promotion", func(q *gen.Queries) error {
+		rows, err := q.SelectQueuedConversationBatch(ctx, conversationID)
+		if err != nil {
+			return err
+		}
+		selected := -1
+		for i, row := range rows {
+			if row.ID == turnID {
+				selected = i
+				break
+			}
+		}
+		if selected < 0 {
+			return fmt.Errorf("%w: %s", ErrQueuedTurnNotAvailable, turnID)
+		}
+		for _, row := range rows[:selected+1] {
+			changed, err := q.ReserveQueuedConversationTurnForPromotion(ctx,
+				gen.ReserveQueuedConversationTurnForPromotionParams{
+					PromotionStartedAt: sql.NullTime{Time: now, Valid: true},
+					ID:                 row.ID, ConversationID: conversationID,
+				})
+			if err := expectBatchRow("reserve queued promotion", row.ID, changed, err); err != nil {
+				return err
+			}
+			batch = append(batch, domain.QueuedTurn{
+				TurnID: row.ID, Text: row.Text, ClientMessageID: row.ClientMessageID,
+				Origin: row.Origin, DeliveryContentJSON: row.DeliveryContentJson,
+				SenderSessionID: row.SenderSessionID, SenderProjectID: row.SenderProjectID,
+				SenderDisplayName: row.SenderDisplayName,
+			})
+		}
+		// Preserve the selected message's user-authored relay eligibility.
+		selectedRow, err := q.SelectReservedConversationTurnForPromotion(ctx,
+			gen.SelectReservedConversationTurnForPromotionParams{ID: turnID, ConversationID: conversationID})
+		if err != nil {
+			return err
+		}
+		batch[selected].AuthoredByUser = selectedRow.AuthoredByUser != 0
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("reserve queued promotion through %s: %w", turnID, err)
+	}
+	return batch, nil
+}
+
 // ReserveQueuedTurnForPromotion atomically removes one selected queued turn from
 // automatic drain and returns the durable content that must be steered.
 func (s *Store) ReserveQueuedTurnForPromotion(
@@ -2881,14 +2952,17 @@ func (s *Store) ReleaseQueuedTurnPromotion(
 	return nil
 }
 
-// CompleteQueuedTurnPromotion records the visible steer and retires its queued
-// source together, so snapshots can never show both copies or neither copy.
-func (s *Store) CompleteQueuedTurnPromotion(
+// CompleteQueuedTurnsPromotion records the visible steer and retires its queued
+// sources together, so snapshots can never show a partial delivery.
+func (s *Store) CompleteQueuedTurnsPromotion(
 	ctx context.Context,
-	conversationID, sourceTurnID, providerTurnID string,
+	conversationID string, sourceTurnIDs []string, providerTurnID string,
 	activity domain.ConversationActivity,
 	now time.Time,
 ) error {
+	if len(sourceTurnIDs) == 0 {
+		return ErrQueuedTurnNotAvailable
+	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "complete queued turn promotion", func(q *gen.Queries) error {
@@ -2903,6 +2977,18 @@ func (s *Store) CompleteQueuedTurnPromotion(
 		if err := s.UpsertActivity(txCtx, conversationID, providerTurnID, activity, now); err != nil {
 			return err
 		}
+		for _, id := range sourceTurnIDs[:len(sourceTurnIDs)-1] {
+			changed, err := q.CompleteQueuedConversationBatchMember(ctx, gen.CompleteQueuedConversationBatchMemberParams{
+				CompletedAt:       sql.NullTime{Time: now, Valid: true},
+				PromotedToTurnID:  sql.NullString{String: target.ID, Valid: true},
+				BatchDeliveryKind: batchDeliveryKind(activity.ID), BatchDeliverySteerID: activity.ID,
+				ID: id, ConversationID: conversationID,
+			})
+			if err := expectBatchRow("complete queued promotion member", id, changed, err); err != nil {
+				return err
+			}
+		}
+		sourceTurnID := sourceTurnIDs[len(sourceTurnIDs)-1]
 		rows, err := q.CompleteQueuedConversationTurnPromotion(ctx,
 			gen.CompleteQueuedConversationTurnPromotionParams{
 				CompletedAt:      sql.NullTime{Time: now, Valid: true},
@@ -2918,6 +3004,16 @@ func (s *Store) CompleteQueuedTurnPromotion(
 		}
 		return nil
 	})
+}
+
+// CompleteQueuedTurnPromotion records a single selected queue item atomically.
+func (s *Store) CompleteQueuedTurnPromotion(
+	ctx context.Context,
+	conversationID, sourceTurnID, providerTurnID string,
+	activity domain.ConversationActivity,
+	now time.Time,
+) error {
+	return s.CompleteQueuedTurnsPromotion(ctx, conversationID, []string{sourceTurnID}, providerTurnID, activity, now)
 }
 
 // CancelQueuedTurns closes out everything queued at or before cutoff.
@@ -5562,25 +5658,52 @@ func steerDeliveryToDomain(row gen.ConversationSteerDelivery) domain.Conversatio
 // SettleReviewChatWork closes the previous review epoch before a downgrade or
 // configuration replacement. There may be durable work without a live process.
 func (s *Store) SettleReviewChatWork(ctx context.Context, reviewID string, now time.Time) error {
+	_, err := s.settleReviewChatWork(ctx, reviewID, nil, now)
+	return err
+}
+
+// SettleReviewChatWorkForGeneration cannot clear a replacement's ownership.
+func (s *Store) SettleReviewChatWorkForGeneration(ctx context.Context, reviewID, generation string, now time.Time) (bool, error) {
+	return s.settleReviewChatWork(ctx, reviewID, &generation, now)
+}
+
+func (s *Store) settleReviewChatWork(ctx context.Context, reviewID string, generation *string, now time.Time) (settled bool, err error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	return s.inTx(ctx, "settle reviewer Chat epoch", func(q *gen.Queries) error {
+	err = s.inTx(ctx, "settle reviewer Chat epoch", func(q *gen.Queries) error {
 		review, err := q.GetReviewByID(ctx, reviewID)
 		if err != nil {
 			return err
+		}
+		if generation != nil {
+			if review.ControllerGeneration != *generation || review.InterfaceMode != "chat" || review.IsArchived {
+				return nil
+			}
+			pending, err := q.ReviewChatRetirementHasWork(ctx, reviewID)
+			if err != nil || pending {
+				return err
+			}
 		}
 		conversation, err := q.SelectConversationByReview(ctx, nullableString(reviewID))
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 		if err == nil {
-			if _, err := cleanupOwnedReviewControllerWork(ctx, q, reviewID, conversation.ID, review.ControllerGeneration, now, false); err != nil {
+			if generation != nil {
+				pending, err := q.HasPendingConversationInteractions(ctx, conversation.ID)
+				if err != nil || pending {
+					return err
+				}
+			}
+			if _, err := cleanupOwnedReviewControllerWork(ctx, q, reviewID, conversation.ID, review.ControllerGeneration, now, false, false); err != nil {
 				return err
 			}
 		}
 		_, err = q.ClearReviewChatController(ctx, gen.ClearReviewChatControllerParams{ID: reviewID, UpdatedAt: now})
+		settled = err == nil
 		return err
 	})
+	return settled, err
 }
 
 // RebindUnansweredBranchProvider points a branch that never had a turn at the

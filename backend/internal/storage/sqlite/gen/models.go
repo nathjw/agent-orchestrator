@@ -777,6 +777,16 @@ type Review struct {
 	AgentConfigJson        string
 }
 
+type ReviewChatRetirement struct {
+	ReviewID             string
+	ControllerGeneration string
+	HostIdentity         string
+	Attempts             int64
+	RetryAt              time.Time
+	State                string
+	LastError            string
+}
+
 type ReviewRun struct {
 	ID               string
 	ReviewID         string

@@ -71,7 +71,7 @@ import {
 	type Virtualizer,
 } from "@tanstack/react-virtual";
 import { isShownAORender } from "../../lib/mcp-tool";
-import { isOrchestratorPlumbing } from "./activity-step";
+import { activityCommandStep, isOrchestratorPlumbing } from "./activity-step";
 import { cn } from "../../lib/utils";
 import { sessionBranchPresentation } from "../../lib/session-branch";
 import { annotationBody, annotationTextMatches, annotationReferenceRange, annotationDiagramBlock, highlightChatAnnotation, revealFoldedRange } from "../../lib/chat-annotation-navigation";
@@ -7578,19 +7578,29 @@ function withSubagentSteps(segment: TimelineGroup, conversation: ConversationSub
  * last segment carries the live state, outcome, diff and plan of the real turn.
  */
 function splitAtSteers(group: TimelineGroup): TimelineGroup[] {
-	const starts = group.items.flatMap((item, index) =>
-		index > 0 && item.kind === "activity" && isSteer(item) && !item.detail?.senderSessionId ? [index] : [],
-	);
+	const starts = group.items.flatMap((item, index) => {
+		if (index === 0 || item.kind !== "activity" || !isSteer(item) || item.detail?.senderSessionId) return [];
+		let from = index;
+		if (item.detail?.sourceTurnId) {
+			// Keep the delivered prefix in the selected steer's visual turn, so
+			// earlier assistant work stays before every newly delivered prompt.
+			const sources = new Set(item.detail.providerInputSourceTurnIds);
+			while (from > 0) {
+				const previous = group.items[from - 1]!;
+				if (previous.kind !== "message" || previous.role !== "user" || !previous.turnId || !sources.has(previous.turnId)) break;
+				from--;
+			}
+		}
+		return from > 0 ? [{ from, steer: item }] : [];
+	});
 	if (starts.length === 0) return [group];
-	const bounds = [0, ...starts, group.items.length];
-	const segmentStarts = bounds.slice(0, -1).map((from, index) =>
-		index === 0 ? Date.parse(group.liveStartedAt ?? "") : Date.parse(group.items[from]!.createdAt),
-	);
+	const bounds = [0, ...starts.map(({ from }) => from), group.items.length];
+	const segmentStarts = [Date.parse(group.liveStartedAt ?? ""), ...starts.map(({ steer }) => Date.parse(steer.createdAt))];
 	const lastIndex = starts.length;
-	return starts.concat(group.items.length).map((_end, index) => {
+	return bounds.slice(1).map((_end, index) => {
 		const items = group.items.slice(bounds[index], bounds[index + 1]);
 		const first = items[0]!;
-		const key = index === 0 ? group.key : `${group.key}:steer:${first.id}`;
+		const key = index === 0 ? group.key : `${group.key}:steer:${starts[index - 1]!.steer.id}`;
 		const startedAt = segmentStarts[index]!;
 		if (index === lastIndex) {
 			const priorMs = Number.isFinite(startedAt) ? startedAt - segmentStarts[0]! : 0;
@@ -7641,7 +7651,10 @@ function isNoticeRun(run: TimelineRun): boolean {
 function isThinNoticeItem(item: ConversationItem): boolean {
 	if (import.meta.env.VITE_AO_THIN_CLIENT !== "1" || item.kind !== "activity") return false;
 	return isCompaction(item) || item.activityKind === "approval" || item.activityKind === "ao_action" || (
-		isOrdinaryActivity(item) && (item.status === "failed" || item.status === "cancelled" || item.status === "recovered")
+		isOrdinaryActivity(item) && (
+			activityCommandStep(item).action === "session.send" ||
+			item.status === "failed" || item.status === "cancelled" || item.status === "recovered"
+		)
 	);
 }
 
@@ -7718,8 +7731,17 @@ function atCarrier(items: ConversationItem[], deliveries: readonly BatchedDelive
 	}
 	const isCarried = new Set(carried);
 	const place = new Map([...blocks].flatMap(([carrier, block]) => {
-		const next = items.reduce((min, item) => (!isCarried.has(item) && item.sequence > carrier.sequence && item.sequence < min ? item.sequence : min), carrier.sequence + 1);
-		return block.map((item, index) => [item, carrier.sequence + ((next - carrier.sequence) * (index + 1)) / (block.length + 1)] as const);
+		// A selected queue promotion's activity is the last delivered message.
+		// Its carried prefix belongs immediately before it, after preceding work.
+		const before = carrier.kind === "activity" && Boolean(carrier.detail?.sourceTurnId);
+		const boundary = items.reduce((nearest, item) => {
+			if (isCarried.has(item)) return nearest;
+			if (before) return item.sequence < carrier.sequence ? Math.max(nearest, item.sequence) : nearest;
+			return item.sequence > carrier.sequence ? Math.min(nearest, item.sequence) : nearest;
+		}, carrier.sequence + (before ? -1 : 1));
+		const from = before ? boundary : carrier.sequence;
+		const to = before ? carrier.sequence : boundary;
+		return block.map((item, index) => [item, from + ((to - from) * (index + 1)) / (block.length + 1)] as const);
 	}));
 	return items
 		.map((item) => {
