@@ -62,7 +62,9 @@ export function useTaskPRStacks(prs: TaskPR[], hostId?: string, enabled = true, 
 		staleTime: refreshInterval,
 		refetchInterval: refreshInterval,
 		retry: false,
-		queryFn: async ({ signal }): Promise<{ reads: StackRead[]; unavailable: boolean }> => {
+		queryFn: async ({ signal, queryKey }): Promise<{ reads: StackRead[]; unavailable: boolean }> => {
+			const previousReads = [...(queryClient.getQueryData<{ reads: StackRead[] }>(queryKey)?.reads ?? [])]
+				.sort((a, b) => b.dataUpdatedAt - a.dataUpdatedAt);
 			const covered = new Set<string>();
 			const reads: StackRead[] = [];
 			let unavailable = false;
@@ -71,6 +73,7 @@ export function useTaskPRStacks(prs: TaskPR[], hostId?: string, enabled = true, 
 				if (covered.has(prDisplayKey(pr))) continue;
 				const options = prStackQueryOptions(pr, hostId);
 				let data: PRStackInfo | undefined;
+				let retainedRead: StackRead | undefined;
 				let readFailed = false;
 				try {
 					// One complete stack read covers every tracked layer it returns.
@@ -80,9 +83,15 @@ export function useTaskPRStacks(prs: TaskPR[], hostId?: string, enabled = true, 
 					unavailable = true;
 					readFailed = true;
 					data = queryClient.getQueryData<PRStackInfo>(options.queryKey);
+					if (!data) {
+						// Unobserved per-PR entries may be collected while the task
+						// remains visible. Its own last snapshot still covers the stack.
+						retainedRead = previousReads.find((read) => read.data?.stack?.layers.some((layer) => prDisplayKey(layer) === prDisplayKey(pr)));
+						data = retainedRead?.data;
+					}
 				}
 				signal.throwIfAborted();
-				const dataUpdatedAt = queryClient.getQueryState(options.queryKey)?.dataUpdatedAt ?? 0;
+				const dataUpdatedAt = retainedRead?.dataUpdatedAt ?? queryClient.getQueryState(options.queryKey)?.dataUpdatedAt ?? 0;
 				reads.push({ data, dataUpdatedAt });
 				const layers = new Set(data?.stack?.layers.map(prDisplayKey));
 				for (const member of tracked) {

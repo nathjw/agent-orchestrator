@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionPRReference, SessionPRSummary } from "../../renderer/hooks/useSessionScmSummary";
@@ -136,9 +136,9 @@ describe("host-scoped stack reads", () => {
 		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
 		mocks.get.mockReset().mockResolvedValue({ data: {} });
 		mocks.host.mockClear();
-		client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+		client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	});
-	afterEach(() => { client.clear(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
+	afterEach(() => { client.clear(); focusManager.setFocused(undefined); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 	const wrapper = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 	it("uses the remote API and shares the existing per-PR cache", async () => {
 		mocks.get.mockResolvedValue({ data: { stack: stack([pr(1), pr(2)]) } });
@@ -196,6 +196,49 @@ describe("host-scoped stack reads", () => {
 		await waitFor(() => expect(result.current.unavailable).toBe(true));
 		expect(mocks.get).toHaveBeenCalledTimes(1);
 		expect(result.current.stacks).toHaveLength(1);
+	});
+	it("retains the task snapshot after default cache collection and a failed background refresh", async () => {
+		vi.useFakeTimers();
+		const prs = [pr(1), pr(2), pr(3), pr(9)];
+		const known = stack([pr(99, { state: "merged" }), ...prs.slice(0, 3)]);
+		mocks.get.mockImplementation(async (_path, options) => ({ data: options.params.path.id === "9" ? {} : { stack: known } }));
+		const { result } = renderHook(() => useTaskPRStacks(prs, "asb", true, BOARD_STACK_REFRESH_MS), { wrapper });
+		await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+		expect(result.current.stacks).toEqual([known]);
+		expect(mocks.get).toHaveBeenCalledTimes(2);
+		const taskKey = ["task-pr-stacks", "asb", ...prs.map(prDisplayKey)];
+		const observed = client.getQueryData<{ reads: unknown[] }>(taskKey)?.reads[0];
+		expect(observed).toBeDefined();
+		await act(async () => {
+			focusManager.setFocused(false);
+			await vi.advanceTimersByTimeAsync(BOARD_STACK_REFRESH_MS + 1);
+		});
+		for (const item of prs) expect(client.getQueryState(prStackQueryKey(item.url, "asb"))).toBeUndefined();
+		expect(mocks.get).toHaveBeenCalledTimes(2);
+		mocks.get.mockRejectedValue(new Error("offline"));
+		await act(async () => {
+			focusManager.setFocused(true);
+			await vi.advanceTimersByTimeAsync(1);
+		});
+		expect(result.current.unavailable).toBe(true);
+		expect(result.current.stacks).toEqual([known]);
+		expect(result.current.ordered.map((item) => item.number)).toEqual([1, 2, 3, 9]);
+		expect(result.current.others.map((item) => item.number)).toEqual([9]);
+		expect(result.current.linked.has(prDisplayKey(pr(99)))).toBe(false);
+		expect(client.getQueryData<{ reads: unknown[] }>(taskKey)?.reads[0]).toEqual(observed);
+		expect(mocks.get.mock.calls.map(([, options]) => options.params.path.id)).toEqual(["1", "9", "1", "9"]);
+		const recovered = stack([pr(99, { state: "merged" }), pr(3), pr(1), pr(2)]);
+		mocks.get.mockImplementation(async (_path, options) => ({ data: options.params.path.id === "9" ? {} : { stack: recovered } }));
+		await act(async () => {
+			focusManager.setFocused(false);
+			await vi.advanceTimersByTimeAsync(BOARD_STACK_REFRESH_MS + 1);
+			focusManager.setFocused(true);
+			await vi.advanceTimersByTimeAsync(1);
+		});
+		expect(result.current.unavailable).toBe(false);
+		expect(result.current.stacks).toEqual([recovered]);
+		expect(result.current.ordered.map((item) => item.number)).toEqual([3, 1, 2, 9]);
+		expect(mocks.get.mock.calls.map(([, options]) => options.params.path.id)).toEqual(["1", "9", "1", "9", "1", "9"]);
 	});
 	it("stops the sequential pipeline after unmount without cancelling a shared PR read", async () => {
 		let finish!: (value: { data: object }) => void;
