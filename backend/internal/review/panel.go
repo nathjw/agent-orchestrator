@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -14,12 +15,16 @@ type panelStore interface {
 	CreateReviewPanel(context.Context, []string, string, []domain.Review, []domain.ReviewRun) error
 	ClaimReviewPanel(context.Context, string) (bool, error)
 	ListActiveReviewPanels(context.Context) ([]domain.ReviewRun, error)
+	ReviewPanelDispatchExists(context.Context, string, string) (bool, error)
+	RecordReviewPanelDispatch(context.Context, string, string) error
 	ReviewQueueSettings(context.Context, domain.SessionID) (domain.WorkQueueSettings, bool, error)
 }
 
 type panelSnapshot struct {
 	Main            LaunchSpec
 	ExpectedReports int
+	Parallel        bool
+	SynthesisSent   bool
 }
 
 func (e *Engine) additionalReviewers(ctx context.Context, worker domain.SessionRecord) ([]domain.ReviewerConfig, error) {
@@ -78,15 +83,22 @@ func (e *Engine) startReviewPanel(ctx context.Context, worker domain.SessionReco
 	}
 	mainSpec := reviewLaunchSpec(worker, main.Harness, config, runs[0], reviewQueue(runs), 0, "", e.newID())
 	mainSpec.InterfaceMode = mode
-	snapshot, err := json.Marshal(panelSnapshot{Main: mainSpec, ExpectedReports: len(roster) * len(runs)})
+	snapshot, err := json.Marshal(panelSnapshot{Main: mainSpec, ExpectedReports: (len(roster) + 1) * len(runs), Parallel: true})
 	if err != nil {
 		return TriggerResult{}, err
 	}
 	var rows []domain.Review
 	var reports []domain.ReviewRun
 	var specs []LaunchSpec
-	for _, member := range roster {
+	// The primary's independent draft is an internal report linked to the same
+	// final run as the supporting reports. It cannot affect readiness.
+	members := append([]domain.ReviewerConfig{{Harness: main.Harness, AgentConfig: config}}, roster...)
+	for index, member := range members {
 		row := domain.Review{ID: e.newID(), SessionID: worker.ID, ProjectID: worker.ProjectID, Harness: member.Harness, Slot: e.newID(), AgentConfig: member.AgentConfig, InterfaceMode: e.launcher.InterfaceMode(member.Harness), ReviewerLaunchID: e.newID(), ReviewerActivityState: domain.ActivityActive, CreatedAt: e.clock(), UpdatedAt: e.clock()}
+		if index == 0 {
+			row = main
+			row.ReviewerLaunchID = mainSpec.LaunchID
+		}
 		var tasks []domain.ReviewRun
 		for _, run := range runs {
 			report := domain.ReviewRun{ID: e.newID(), ReviewID: row.ID, SessionID: worker.ID, BatchID: e.newID(), ParentRunID: runs[0].ID, Harness: member.Harness, TriggerSource: run.TriggerSource, PRURL: run.PRURL, TargetSHA: run.TargetSHA, Status: domain.ReviewRunRunning, CreatedAt: e.clock()}
@@ -98,17 +110,43 @@ func (e *Engine) startReviewPanel(ctx context.Context, worker domain.SessionReco
 		}
 		spec := reviewLaunchSpec(worker, member.Harness, member.AgentConfig, tasks[0], reviewQueue(tasks), 0, "", row.ReviewerLaunchID)
 		spec.ReviewerSlot, spec.ReportOnly, spec.InterfaceMode = row.Slot, true, row.InterfaceMode
+		spec.PrimaryDraft = index == 0
 		rows, reports, specs = append(rows, row), append(reports, tasks...), append(specs, spec)
 	}
 	ids := make([]string, len(runs))
 	for i := range runs {
 		ids[i] = runs[i].ID
 	}
+	previousRows, err := e.store.ListReviewsBySession(ctx, worker.ID)
+	if err != nil {
+		return TriggerResult{}, err
+	}
+	for _, previous := range previousRows {
+		if previous.Slot == "" || previous.IsArchived {
+			continue
+		}
+		if previous.ReviewerHandleID != "" {
+			if err := e.launcher.Destroy(ctx, previous.ReviewerHandleID); err != nil {
+				return TriggerResult{}, err
+			}
+		}
+		previous.IsArchived, previous.ReviewerHandleID = true, ""
+		if err := e.store.UpsertReview(ctx, previous); err != nil {
+			return TriggerResult{}, err
+		}
+	}
 	if err := store.CreateReviewPanel(ctx, ids, string(snapshot), rows, reports); err != nil {
 		return TriggerResult{}, err
 	}
+	// Spawns may block on harness startup; dispatch every member independently.
+	var launches sync.WaitGroup
+	launchErrors := make([]error, len(specs))
 	for i, spec := range specs {
-		launchErr := e.launchPanelReviewer(ctx, worker, &rows[i], spec)
+		launches.Go(func() { launchErrors[i] = e.launchPanelReviewer(ctx, worker, &rows[i], spec) })
+	}
+	launches.Wait()
+	main = rows[0]
+	for i, launchErr := range launchErrors {
 		if launchErr != nil {
 			// Preserve each failed member as a terminal fact. Other members finish
 			// normally; the barrier will fail rather than silently omit this report.
@@ -129,7 +167,7 @@ func (e *Engine) startReviewPanel(ctx context.Context, worker domain.SessionReco
 	if err != nil {
 		return TriggerResult{}, err
 	}
-	return TriggerResult{Run: runs[0], Created: true, CreatedRuns: append(runs, reports...), Runs: all, Reviews: Plan(prs, all), ReviewerSurface: reviewerSurface(main)}, nil
+	return TriggerResult{Run: runs[0], Created: true, CreatedRuns: append(runs, reports...), Runs: all, Reviews: Plan(prs, all), ReviewerSurface: reviewerSurface(main), ReviewerHandleID: legacyReviewerHandle(main)}, nil
 }
 
 func (e *Engine) launchPanelReviewer(ctx context.Context, worker domain.SessionRecord, row *domain.Review, spec LaunchSpec) error {
@@ -205,7 +243,7 @@ func (e *Engine) advanceReviewPanel(ctx context.Context, store panelStore, root 
 		return err
 	}
 	var snapshot panelSnapshot
-	if err := json.Unmarshal([]byte(root.PanelSnapshot), &snapshot); err != nil {
+	if err := json.Unmarshal([]byte(current.PanelSnapshot), &snapshot); err != nil {
 		return err
 	}
 	worker, found, err := e.sessions.GetSession(ctx, root.SessionID)
@@ -220,13 +258,11 @@ func (e *Engine) advanceReviewPanel(ctx context.Context, store panelStore, root 
 	if err != nil {
 		return err
 	}
-	if current.Status != domain.ReviewRunRunning || current.PanelDispatched {
+	if current.Status != domain.ReviewRunRunning {
 		if err := e.retirePanelMembers(ctx, snapshot.Main.RunID, rows, runs); err != nil {
 			return err
 		}
-		if current.Status != domain.ReviewRunRunning {
-			return nil
-		}
+		return nil
 	}
 	if current.PanelDispatched {
 		for i := range rows {
@@ -243,22 +279,42 @@ func (e *Engine) advanceReviewPanel(ctx context.Context, store panelStore, root 
 				}
 				return nil
 			}
+			if snapshot.Parallel && !snapshot.SynthesisSent {
+				dispatched := false
+				if rows[i].InterfaceMode == domain.ReviewerInterfaceChat {
+					var err error
+					dispatched, err = store.ReviewPanelDispatchExists(ctx, rows[i].ID, BatchMessageID(snapshot.Main.BatchID))
+					if err != nil {
+						return err
+					}
+				}
+				if !dispatched {
+					for _, run := range runs {
+						if run.BatchID == current.BatchID && run.ParentRunID == "" {
+							if _, err := e.store.UpdateReviewRunResult(ctx, run.ID, domain.ReviewRunFailed, domain.VerdictNone, "primary synthesis dispatch interrupted; rerun the review panel", "", run.AutoInjectReview); err != nil {
+								return err
+							}
+						}
+					}
+					return nil
+				}
+			}
 			_, err := e.reconcileExitedReviewer(ctx, &rows[i], runs)
 			return err
 		}
 		return fmt.Errorf("main review identity missing")
 	}
 	for i := range rows {
-		if rows[i].Slot != "" && rows[i].ReviewerHandleID == "" {
+		if (rows[i].Slot != "" || snapshot.Parallel && rows[i].ID == current.ReviewID) && rows[i].ReviewerHandleID == "" {
 			for _, run := range runs {
 				if run.ReviewID == rows[i].ID && run.Status == domain.ReviewRunRunning {
-					if _, err := e.store.UpdateReviewRunResult(ctx, run.ID, domain.ReviewRunFailed, domain.VerdictNone, "additional reviewer dispatch interrupted before launch", "", false); err != nil {
+					if _, err := e.store.UpdateReviewRunResult(ctx, run.ID, domain.ReviewRunFailed, domain.VerdictNone, "additional reviewer dispatch interrupted before launch", "", run.AutoInjectReview); err != nil {
 						return err
 					}
 				}
 			}
 		}
-		if rows[i].Slot != "" {
+		if rows[i].Slot != "" || snapshot.Parallel && rows[i].ID == current.ReviewID {
 			if _, err := e.reconcileExitedReviewer(ctx, &rows[i], runs); err != nil {
 				return err
 			}
@@ -280,10 +336,10 @@ func (e *Engine) advanceReviewPanel(ctx context.Context, store panelStore, root 
 		}
 		reports = append(reports, run)
 		if run.Status == domain.ReviewRunRunning {
-			return nil
+			continue
 		}
 		if run.Status != domain.ReviewRunComplete {
-			failure = "additional reviewer failed or was cancelled; rerun the review panel"
+			failure = "a primary draft or additional reviewer failed or was cancelled; rerun the review panel"
 		}
 	}
 	if len(reports) != snapshot.ExpectedReports {
@@ -315,6 +371,11 @@ func (e *Engine) advanceReviewPanel(ctx context.Context, store panelStore, root 
 		}
 		return nil
 	}
+	for _, report := range reports {
+		if report.Status == domain.ReviewRunRunning {
+			return nil
+		}
+	}
 	claimed, err := store.ClaimReviewPanel(ctx, root.ID)
 	if err != nil || !claimed {
 		return err
@@ -329,7 +390,37 @@ func (e *Engine) advanceReviewPanel(ctx context.Context, store panelStore, root 
 	}
 	snapshot.Main.SupportingReports = reports
 	main.AgentConfig, main.InterfaceMode = snapshot.Main.AgentConfig, snapshot.Main.InterfaceMode
-	if err := e.launchPanelReviewer(ctx, worker, &main, snapshot.Main); err != nil {
+	var launchErr error
+	if snapshot.Parallel {
+		// Queue the synthesis in the original conversation, after its draft turn.
+		// The draft uses its own batch; the final keeps the main run batch
+		// as its durable, idempotent Chat dispatch identity.
+		snapshot.Main.LaunchID = main.ReviewerLaunchID
+		if main.InterfaceMode == domain.ReviewerInterfaceChat || e.launcher.Reusable(main.Harness) {
+			launchErr = e.launcher.Notify(ctx, main.ReviewerHandleID, snapshot.Main)
+		} else {
+			launchErr = e.launcher.Destroy(ctx, main.ReviewerHandleID)
+			if launchErr == nil {
+				snapshot.Main.LaunchID = e.newID()
+				snapshot.Main.AgentSessionID = main.AgentSessionID
+				launchErr = e.launchPanelReviewer(ctx, worker, &main, snapshot.Main)
+			}
+		}
+	} else {
+		launchErr = e.launchPanelReviewer(ctx, worker, &main, snapshot.Main)
+	}
+	if launchErr == nil && snapshot.Parallel {
+		snapshot.SynthesisSent = true
+		snapshot.Main.SupportingReports = nil
+		encoded, err := json.Marshal(snapshot)
+		if err != nil {
+			return err
+		}
+		if err := store.RecordReviewPanelDispatch(ctx, current.BatchID, string(encoded)); err != nil {
+			return err
+		}
+	}
+	if err := launchErr; err != nil {
 		for _, run := range mainRuns {
 			if _, updateErr := e.store.UpdateReviewRunResult(ctx, run.ID, domain.ReviewRunFailed, domain.VerdictNone, err.Error(), "", run.AutoInjectReview); updateErr != nil {
 				return fmt.Errorf("record main reviewer launch failure: %w", updateErr)
@@ -359,8 +450,8 @@ func (e *Engine) AdditionalReviewersUseCodex(ctx context.Context, id domain.Sess
 	return false, nil
 }
 
-// retirePanelMembers releases optional runtimes after synthesis has started (or
-// the attempt stopped). Reports and native conversations remain durable history.
+// retirePanelMembers releases supporting Chat runtimes after the attempt
+// stops. Reports and native conversations remain available for inspection.
 func (e *Engine) retirePanelMembers(ctx context.Context, parent string, rows []domain.Review, runs []domain.ReviewRun) error {
 	members := map[string]bool{}
 	for _, run := range runs {
@@ -374,6 +465,12 @@ func (e *Engine) retirePanelMembers(ctx context.Context, parent string, rows []d
 	}
 	for _, row := range rows {
 		if !members[row.ID] || row.Slot == "" || row.IsArchived {
+			continue
+		}
+		if row.InterfaceMode != domain.ReviewerInterfaceChat {
+			continue
+		}
+		if row.ReviewerHandleID == "" {
 			continue
 		}
 		if row.ReviewerHandleID != "" {

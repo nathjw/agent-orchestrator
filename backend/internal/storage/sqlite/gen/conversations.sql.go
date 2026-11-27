@@ -5418,7 +5418,7 @@ func (q *Queries) SettleOrphanedConversationTurns(ctx context.Context, arg Settl
 	return err
 }
 
-const settleOrphanedReviewTurns = `-- name: SettleOrphanedReviewTurns :exec
+const settleOrphanedReviewTurns = `-- name: SettleOrphanedReviewTurns :many
 UPDATE conversation_turns
 SET state = 'failed',
     error_message = 'controller ended before the turn completed',
@@ -5426,6 +5426,7 @@ SET state = 'failed',
 WHERE conversation_turns.conversation_id = ?2
   AND conversation_turns.handled_by_review_id = ?3
   AND conversation_turns.state IN ('queued', 'running')
+RETURNING id
 `
 
 type SettleOrphanedReviewTurnsParams struct {
@@ -5434,9 +5435,27 @@ type SettleOrphanedReviewTurnsParams struct {
 	ReviewID       sql.NullString
 }
 
-func (q *Queries) SettleOrphanedReviewTurns(ctx context.Context, arg SettleOrphanedReviewTurnsParams) error {
-	_, err := q.db.ExecContext(ctx, settleOrphanedReviewTurns, arg.CompletedAt, arg.ConversationID, arg.ReviewID)
-	return err
+func (q *Queries) SettleOrphanedReviewTurns(ctx context.Context, arg SettleOrphanedReviewTurnsParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, settleOrphanedReviewTurns, arg.CompletedAt, arg.ConversationID, arg.ReviewID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const settleRunningConversationActivitiesForTurn = `-- name: SettleRunningConversationActivitiesForTurn :exec

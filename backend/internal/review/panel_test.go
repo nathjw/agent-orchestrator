@@ -2,22 +2,36 @@ package review
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
 type panelLauncher struct {
+	mu sync.Mutex
 	fakeLauncher
 	stopped          []string
 	destroyedHandles []string
 }
 
+func (l *panelLauncher) Reusable(domain.ReviewerHarness) bool { return true }
+
+func (l *panelLauncher) Preflight(context.Context, domain.ReviewerHarness, string, ...domain.ReviewerInterfaceMode) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.preflightErr
+}
+
 func (l *panelLauncher) Spawn(_ context.Context, spec LaunchSpec) (LaunchResult, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.specs = append(l.specs, spec)
 	if l.spawnErr != nil {
 		return LaunchResult{}, l.spawnErr
@@ -50,6 +64,7 @@ func panelFixture(t *testing.T, count int, options ...TriggerOptions) (*Engine, 
 	if len(options) > 0 {
 		opts = options[0]
 	}
+	launcher.interfaceMode = opts.InterfaceMode
 	result, err := e.TriggerWithOptions(t.Context(), worker.ID, opts)
 	if err != nil {
 		t.Fatal(err)
@@ -99,10 +114,15 @@ func TestQueueChildReviewUsesSavedRosterIncludingEmpty(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !result.Created || result.Run.SessionID != child.ID || len(result.CreatedRuns) != count+1 || len(launcher.specs) != 1 {
+			if !result.Created || result.Run.SessionID != child.ID || len(result.CreatedRuns) != count+1+count || len(launcher.specs) != count+1 {
 				t.Fatalf("child review did not start: result=%+v launches=%d", result, len(launcher.specs))
 			}
 			spec := launcher.specs[0]
+			for _, candidate := range launcher.specs {
+				if candidate.ReportOnly && !candidate.PrimaryDraft {
+					spec = candidate
+				}
+			}
 			if spec.ReportOnly != (count > 0) || count > 0 && spec.AgentConfig.Model != "saved-supporter" {
 				t.Fatalf("child did not use saved roster: %+v", spec)
 			}
@@ -112,7 +132,7 @@ func TestQueueChildReviewUsesSavedRosterIncludingEmpty(t *testing.T) {
 
 func TestReviewPanelWaitsForAllReportsAndDispatchesOnceAfterRestart(t *testing.T) {
 	e, st, launcher, result := panelFixture(t, 2)
-	if len(launcher.specs) != 2 {
+	if len(launcher.specs) != 3 {
 		t.Fatalf("initial launches = %d", len(launcher.specs))
 	}
 	for _, spec := range launcher.specs {
@@ -130,7 +150,7 @@ func TestReviewPanelWaitsForAllReportsAndDispatchesOnceAfterRestart(t *testing.T
 			supporting = append(supporting, run)
 		}
 	}
-	if len(supporting) != 2 {
+	if len(supporting) != 3 {
 		t.Fatalf("supporting runs = %d: %+v", len(supporting), runs)
 	}
 	complete := func(run domain.ReviewRun) {
@@ -143,22 +163,26 @@ func TestReviewPanelWaitsForAllReportsAndDispatchesOnceAfterRestart(t *testing.T
 	if err := e.ReconcileReviewPanels(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if len(launcher.specs) != 2 {
+	if len(launcher.specs) != 3 {
 		t.Fatal("main started with missing report")
 	}
 	// A fresh engine recovers all panel intent from durable storage.
 	e = New(Deps{Store: st, Sessions: e.sessions, PRs: e.prs, Projects: fakeProjects{}, Launcher: launcher})
 	complete(supporting[1])
+	complete(supporting[2])
 	for range 2 {
 		if err := e.ReconcileReviewPanels(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if len(launcher.specs) != 3 {
+	if len(launcher.specs) != 4 {
 		t.Fatalf("main launches = %d", len(launcher.specs)-2)
 	}
-	final := launcher.specs[2]
-	if final.ReportOnly || len(final.SupportingReports) != 2 || final.RunID != result.Run.ID {
+	final := launcher.specs[3]
+	if !launcher.notified || final.ReviewSessionID != result.Run.ReviewID || launcher.gotHandle == "" {
+		t.Fatal("synthesis did not continue the primary reviewer")
+	}
+	if final.ReportOnly || len(final.SupportingReports) != 3 || final.RunID != result.Run.ID {
 		t.Fatalf("final spec = %+v", final)
 	}
 	prompt, _ := reviewTexts(final)
@@ -181,7 +205,7 @@ func TestReviewPanelFailuresAndCancellationNeverStartMain(t *testing.T) {
 				t.Fatal(err)
 			}
 			main, _, _ := st.GetReviewRun(t.Context(), result.Run.ID)
-			if main.Status != domain.ReviewRunFailed || len(launcher.specs) != 1 {
+			if main.Status != domain.ReviewRunFailed || len(launcher.specs) != 2 {
 				t.Fatalf("main = %+v; launches=%d", main, len(launcher.specs))
 			}
 		})
@@ -191,7 +215,7 @@ func TestReviewPanelFailuresAndCancellationNeverStartMain(t *testing.T) {
 		if _, err := e.Cancel(t.Context(), "mer-1"); err != nil {
 			t.Fatal(err)
 		}
-		if len(launcher.stopped) != 2 {
+		if len(launcher.stopped) != 3 {
 			t.Fatalf("stopped = %v", launcher.stopped)
 		}
 		runs, _ := st.ListRunningReviewRunsBySession(t.Context(), "mer-1")
@@ -201,7 +225,7 @@ func TestReviewPanelFailuresAndCancellationNeverStartMain(t *testing.T) {
 		if err := e.ReconcileReviewPanels(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if len(launcher.specs) != 2 {
+		if len(launcher.specs) != 3 {
 			t.Fatal("cancelled panel started main")
 		}
 	})
@@ -225,7 +249,7 @@ func TestReviewPanelFreezesMainUntilCancelled(t *testing.T) {
 	if !errors.Is(err, ErrReviewAlreadyRunning) {
 		t.Fatalf("error = %v", err)
 	}
-	if len(launcher.specs) != 2 {
+	if len(launcher.specs) != 3 {
 		t.Fatal("replacement bypassed supporting reports")
 	}
 }
@@ -296,14 +320,14 @@ func TestReviewPanelDefersTargetedManualTriggerUntilMainIsFree(t *testing.T) {
 				t.Fatal(err)
 			}
 			main, _, err := st.GetReviewRun(t.Context(), first.Run.ID)
-			if err != nil || main.Status != domain.ReviewRunRunning || !main.PanelDispatched || len(launcher.specs) != 2 {
+			if err != nil || main.Status != domain.ReviewRunRunning || !main.PanelDispatched || len(launcher.specs) != 3 {
 				t.Fatalf("first panel interrupted: main=%+v launches=%d error=%v", main, len(launcher.specs), err)
 			}
 			if _, err := st.UpdateReviewRunResult(t.Context(), main.ID, domain.ReviewRunComplete, domain.VerdictApproved, "verified", "", false); err != nil {
 				t.Fatal(err)
 			}
 			second, err = e.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{PRURL: prs.prs[1].URL})
-			if err != nil || !second.Created || second.Run.PRURL != prs.prs[1].URL || len(launcher.specs) != 3 {
+			if err != nil || !second.Created || second.Run.PRURL != prs.prs[1].URL || len(launcher.specs) != 5 {
 				t.Fatalf("next panel could not start after completion: result=%+v launches=%d error=%v", second, len(launcher.specs), err)
 			}
 		})
@@ -323,7 +347,7 @@ func TestReviewPanelRejectsChangedHead(t *testing.T) {
 		t.Fatal(err)
 	}
 	main, _, _ := st.GetReviewRun(t.Context(), result.Run.ID)
-	if main.Status != domain.ReviewRunFailed || len(launcher.specs) != 1 {
+	if main.Status != domain.ReviewRunFailed || len(launcher.specs) != 2 {
 		t.Fatalf("main=%+v launches=%d", main, len(launcher.specs))
 	}
 }
@@ -337,7 +361,7 @@ func TestReviewPanelRecoversInterruptedMainDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	main, _, _ := st.GetReviewRun(t.Context(), result.Run.ID)
-	if main.Status != domain.ReviewRunFailed || len(launcher.specs) != 1 {
+	if main.Status != domain.ReviewRunFailed || len(launcher.specs) != 2 {
 		t.Fatalf("interrupted main = %+v", main)
 	}
 }
@@ -346,7 +370,7 @@ func TestReviewPanelUsesExistingTriggerSources(t *testing.T) {
 	for _, source := range []domain.ReviewTriggerSource{domain.ReviewTriggerManual, domain.ReviewTriggerAgent, domain.ReviewTriggerAuto} {
 		t.Run(string(source), func(t *testing.T) {
 			_, st, launcher, _ := panelFixture(t, 1, TriggerOptions{Source: source})
-			if len(launcher.specs) != 1 || !launcher.specs[0].ReportOnly {
+			if len(launcher.specs) != 2 || !launcher.specs[0].ReportOnly {
 				t.Fatal("trigger bypassed supporting review")
 			}
 			runs, err := st.ListReviewRunsBySession(t.Context(), "mer-1")
@@ -373,10 +397,10 @@ func TestReviewPanelWaitsForEveryPRInTheQueue(t *testing.T) {
 	if _, err := e.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if len(launcher.specs) != 1 || len(launcher.specs[0].ReviewQueue) != 2 {
+	if len(launcher.specs) != 2 || len(launcher.specs[0].ReviewQueue) != 2 {
 		t.Fatal("supporting queue lost a PR")
 	}
-	tasks := launcher.specs[0].ReviewQueue
+	tasks := append(launcher.specs[0].ReviewQueue, launcher.specs[1].ReviewQueue...)
 	for i, task := range tasks {
 		if _, err := st.UpdateReviewRunResult(t.Context(), task.RunID, domain.ReviewRunComplete, domain.VerdictApproved, "checked", "", false); err != nil {
 			t.Fatal(err)
@@ -384,11 +408,11 @@ func TestReviewPanelWaitsForEveryPRInTheQueue(t *testing.T) {
 		if err := e.ReconcileReviewPanels(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if i == 0 && len(launcher.specs) != 1 {
+		if i < len(tasks)-1 && len(launcher.specs) != 2 {
 			t.Fatal("main started after only one PR report")
 		}
 	}
-	if len(launcher.specs) != 2 || len(launcher.specs[1].ReviewQueue) != 2 || len(launcher.specs[1].SupportingReports) != 2 {
+	if len(launcher.specs) != 3 || len(launcher.specs[2].ReviewQueue) != 2 || len(launcher.specs[2].SupportingReports) != 4 {
 		t.Fatal("main did not receive the complete PR queue and reports")
 	}
 }
@@ -410,8 +434,24 @@ func TestReviewPanelRetiresSupportingRuntimesAndKeepsTheirReports(t *testing.T) 
 	runs, _ := st.ListReviewRunsBySession(t.Context(), "mer-1")
 	var report domain.ReviewRun
 	for _, run := range runs {
-		if run.ParentRunID != "" {
+		if run.ParentRunID != "" && run.ReviewID != result.Run.ReviewID {
 			report = run
+		}
+	}
+	rows, _ := st.ListReviewsBySession(t.Context(), "mer-1")
+	for _, row := range rows {
+		if row.ID == report.ReviewID {
+			row.InterfaceMode, row.ProviderConversationID = domain.ReviewerInterfaceChat, "saved-native"
+			if err := st.UpsertReview(t.Context(), row); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, run := range runs {
+		if run.ParentRunID != "" && run.ID != report.ID {
+			if _, err := st.UpdateReviewRunResult(t.Context(), run.ID, domain.ReviewRunComplete, domain.VerdictApproved, "primary draft", "", false); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	if _, err := st.UpdateReviewRunResult(t.Context(), report.ID, domain.ReviewRunComplete, domain.VerdictApproved, "saved internal report", "", false); err != nil {
@@ -426,7 +466,7 @@ func TestReviewPanelRetiresSupportingRuntimesAndKeepsTheirReports(t *testing.T) 
 	if err := e.ReconcileReviewPanels(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	rows, _ := st.ListReviewsBySession(t.Context(), "mer-1")
+	rows, _ = st.ListReviewsBySession(t.Context(), "mer-1")
 	for _, row := range rows {
 		if row.ID == report.ReviewID && (!row.IsArchived || row.ReviewerHandleID != "") {
 			t.Fatal("supporting runtime remains live")
@@ -435,8 +475,421 @@ func TestReviewPanelRetiresSupportingRuntimesAndKeepsTheirReports(t *testing.T) 
 			t.Fatal("main reviewer was retired")
 		}
 	}
+	listed, err := e.List(t.Context(), "mer-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	visible := false
+	for _, surface := range listed.ActiveReviewers {
+		if surface.ReviewID == report.ReviewID {
+			visible = true
+		}
+	}
+	if !visible {
+		t.Fatal("completed supporting Chat disappeared from task tabs")
+	}
 	saved, found, err := st.GetReviewRun(t.Context(), report.ID)
 	if err != nil || !found || saved.Body != "saved internal report" || !launcher.destroyed {
 		t.Fatalf("report=%+v found=%v err=%v", saved, found, err)
+	}
+	if err := e.ArchiveReviewer(t.Context(), "mer-1"); err != nil {
+		t.Fatal(err)
+	}
+	listed, err = e.List(t.Context(), "mer-1")
+	if err != nil || len(listed.ActiveReviewers) != 0 || listed.ReviewerSurface.ReviewID != "" {
+		t.Fatalf("explicit archive still exposes reviewer tabs: %+v, %v", listed, err)
+	}
+	// A fresh daemon must keep the explicit archive while preserving the reports.
+	next := New(Deps{Store: st, Sessions: fakeSessions{rec: liveWorker(), ok: true}, PRs: prAt("sha1"), Projects: fakeProjects{}, Launcher: &panelLauncher{}})
+	if err := next.RecoverChatReviewers(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	listed, err = next.List(t.Context(), "mer-1")
+	if err != nil || len(listed.ActiveReviewers) != 0 || listed.ReviewerSurface.ReviewID != "" {
+		t.Fatalf("recovery exposes archived reviewer tabs: %+v, %v", listed, err)
+	}
+	saved, found, err = st.GetReviewRun(t.Context(), report.ID)
+	if err != nil || !found || saved.Body != "saved internal report" || saved.Status != domain.ReviewRunComplete {
+		t.Fatalf("archive changed the supporting report: %+v found=%v err=%v", saved, found, err)
+	}
+}
+
+func TestReviewPanelRetainsMultiPRChatsForEitherRootOrder(t *testing.T) {
+	for _, canonicalFirst := range []bool{true, false} {
+		t.Run(fmt.Sprintf("canonical-first-%t", canonicalFirst), func(t *testing.T) {
+			worker := liveWorker()
+			worker.ReviewerHarness = domain.ReviewerClaudeCode
+			primary := domain.Review{ID: "primary", SessionID: worker.ID, Harness: worker.ReviewerHarness, ReviewerHandleID: "primary-pane"}
+			support := domain.Review{ID: "support", SessionID: worker.ID, Harness: domain.ReviewerCodex, Slot: "support-slot", InterfaceMode: domain.ReviewerInterfaceChat, ProviderConversationID: "saved-native", IsArchived: true, ReviewerActivityState: domain.ActivityExited}
+			prs := prAt("sha1")
+			prs.prs = append(prs.prs, domain.PullRequest{URL: "https://github.com/o/r/pull/2", Number: 2, HeadSHA: "sha2"})
+			encoded, err := json.Marshal(panelSnapshot{Main: LaunchSpec{RunID: "root-1", ReviewSessionID: primary.ID, BatchID: "panel-batch"}, ExpectedReports: 4, Parallel: true, SynthesisSent: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().UTC()
+			var roots, reports []domain.ReviewRun
+			for i, pr := range prs.prs {
+				roots = append(roots, domain.ReviewRun{ID: fmt.Sprintf("root-%d", i+1), ReviewID: primary.ID, SessionID: worker.ID, Harness: primary.Harness, BatchID: "panel-batch", PRURL: pr.URL, TargetSHA: pr.HeadSHA, PanelSnapshot: string(encoded), PanelDispatched: true, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved, CreatedAt: now})
+				reports = append(reports, domain.ReviewRun{ID: fmt.Sprintf("report-%d", i+1), ReviewID: support.ID, SessionID: worker.ID, Harness: support.Harness, BatchID: "support-batch", PRURL: pr.URL, TargetSHA: pr.HeadSHA, ParentRunID: "root-1", Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved, Body: "saved supporting report", CreatedAt: now})
+				reports = append(reports, domain.ReviewRun{ID: fmt.Sprintf("draft-%d", i+1), ReviewID: primary.ID, SessionID: worker.ID, Harness: primary.Harness, BatchID: "draft-batch", PRURL: pr.URL, TargetSHA: pr.HeadSHA, ParentRunID: "root-1", Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved, Body: "saved primary draft", CreatedAt: now})
+			}
+			if !canonicalFirst {
+				roots[0], roots[1] = roots[1], roots[0]
+			}
+			store := &fakeStore{reviews: map[domain.ReviewerHarness]domain.Review{primary.Harness: primary, support.Harness: support}, runs: append(roots, reports...)}
+			engine := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prs, fakeProjects{}, &fakeLauncher{})
+			listed, err := engine.List(t.Context(), worker.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			visible := false
+			for _, surface := range listed.ActiveReviewers {
+				if surface.ReviewID == support.ID {
+					visible = true
+				}
+			}
+			if !visible {
+				t.Fatal("completed multi-PR supporting Chat disappeared from task tabs")
+			}
+			if err := engine.ArchiveReviewer(t.Context(), worker.ID); err != nil {
+				t.Fatal(err)
+			}
+			listed, err = engine.List(t.Context(), worker.ID)
+			if err != nil || len(listed.ActiveReviewers) != 0 || listed.ReviewerSurface.ReviewID != "" {
+				t.Fatalf("explicit archive still exposes multi-PR reviewer tabs: %+v, %v", listed, err)
+			}
+		})
+	}
+}
+
+type simultaneousPanelLauncher struct {
+	panelLauncher
+	started chan LaunchSpec
+	release chan struct{}
+}
+
+func (l *simultaneousPanelLauncher) Spawn(ctx context.Context, spec LaunchSpec) (LaunchResult, error) {
+	l.started <- spec
+	select {
+	case <-l.release:
+	case <-ctx.Done():
+		return LaunchResult{}, ctx.Err()
+	}
+	return l.panelLauncher.Spawn(ctx, spec)
+}
+
+func TestReviewPanelStartsPrimaryAndSupportingReviewersConcurrently(t *testing.T) {
+	st := newSQLiteReviewStore(t)
+	worker := liveWorker()
+	seedReviewWorker(t, st, worker)
+	launcher := &simultaneousPanelLauncher{started: make(chan LaunchSpec, 3), release: make(chan struct{})}
+	e := New(Deps{Store: st, Sessions: fakeSessions{rec: worker, ok: true}, PRs: prAt("sha1"), Projects: fakeProjects{cfg: domain.ProjectConfig{AdditionalReviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerCodex}, {Harness: domain.ReviewerCodex}}}}, Launcher: launcher})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := e.TriggerWithOptions(ctx, worker.ID, TriggerOptions{}); done <- err }()
+	primary := 0
+	identities := map[string]bool{}
+	for range 3 {
+		select {
+		case spec := <-launcher.started:
+			if !spec.ReportOnly {
+				t.Fatal("a reviewer can publish before the barrier")
+			}
+			if spec.PrimaryDraft {
+				primary++
+			}
+			identities[spec.ReviewSessionID] = true
+		case <-ctx.Done():
+			t.Fatal("reviewer startup waited for another launch")
+		}
+	}
+	close(launcher.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if primary != 1 || len(identities) != 3 {
+		t.Fatalf("primary=%d identities=%v", primary, identities)
+	}
+}
+
+func TestPrimaryDraftPromptExplainsWaitingAndFinalSynthesis(t *testing.T) {
+	prompt, system := reviewTexts(LaunchSpec{ReportOnly: true, PrimaryDraft: true, WorkerID: "worker"})
+	for _, expected := range []string{"starting alongside you", "waiting for the additional reports", "same conversation", "Do not wait or poll"} {
+		if !strings.Contains(prompt, expected) {
+			t.Fatalf("missing primary phase instruction %q", expected)
+		}
+	}
+	if !strings.Contains(system, "subsequent explicit synthesis task") {
+		t.Fatal("primary cannot transition to synthesis")
+	}
+	prompt, _ = reviewTexts(LaunchSpec{SupportingReports: []domain.ReviewRun{{Body: "private draft"}}})
+	for _, expected := range []string{"received the reports", "Compare your draft", "accepted, rejected or combined", "cross-check EVERY"} {
+		if !strings.Contains(prompt, expected) {
+			t.Fatalf("missing synthesis instruction %q", expected)
+		}
+	}
+}
+
+func TestPrimaryDraftWaitsForSupportingReportsBeforeSynthesis(t *testing.T) {
+	e, st, launcher, result := panelFixture(t, 1)
+	runs, err := st.ListReviewRunsBySession(t.Context(), "mer-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var support domain.ReviewRun
+	for _, run := range runs {
+		if run.ParentRunID == "" {
+			continue
+		}
+		if run.ReviewID != result.Run.ReviewID {
+			support = run
+			continue
+		}
+		if _, err := st.UpdateReviewRunResult(t.Context(), run.ID, domain.ReviewRunComplete, domain.VerdictApproved, "primary independent draft", "", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.ReconcileReviewPanels(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if launcher.notified {
+		t.Fatal("primary synthesized before the additional report arrived")
+	}
+	if _, err := st.UpdateReviewRunResult(t.Context(), support.ID, domain.ReviewRunComplete, domain.VerdictApproved, "additional evidence", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ReconcileReviewPanels(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !launcher.notified || len(launcher.gotSpec.SupportingReports) != 2 {
+		t.Fatal("primary did not receive its draft and the additional report")
+	}
+	main, _, err := st.GetReviewRun(t.Context(), result.Run.ID)
+	if err != nil || main.Status != domain.ReviewRunRunning || main.Verdict != domain.VerdictNone {
+		t.Fatalf("draft changed readiness: %+v error=%v", main, err)
+	}
+}
+
+func TestSavedSequentialPanelKeepsItsOriginalBarrier(t *testing.T) {
+	st := newSQLiteReviewStore(t)
+	worker := liveWorker()
+	seedReviewWorker(t, st, worker)
+	primary := domain.Review{ID: "primary", SessionID: worker.ID, ProjectID: worker.ProjectID, Harness: domain.ReviewerClaudeCode, InterfaceMode: domain.ReviewerInterfaceTUI}
+	if err := st.UpsertReview(t.Context(), primary); err != nil {
+		t.Fatal(err)
+	}
+	main := domain.ReviewRun{ID: "main", ReviewID: primary.ID, SessionID: worker.ID, BatchID: "batch", Harness: primary.Harness, PRURL: prAt("sha1").prs[0].URL, TargetSHA: "sha1", Status: domain.ReviewRunRunning}
+	if err := st.InsertReviewRun(t.Context(), main); err != nil {
+		t.Fatal(err)
+	}
+	member := domain.Review{ID: "support", SessionID: worker.ID, ProjectID: worker.ProjectID, Harness: domain.ReviewerCodex, Slot: "member", ReviewerHandleID: "member-pane", InterfaceMode: domain.ReviewerInterfaceTUI}
+	report := domain.ReviewRun{ID: "report", ReviewID: member.ID, SessionID: worker.ID, BatchID: "support-batch", ParentRunID: main.ID, Harness: member.Harness, PRURL: main.PRURL, TargetSHA: main.TargetSHA, Status: domain.ReviewRunRunning}
+	spec := reviewLaunchSpec(worker, primary.Harness, domain.AgentConfig{}, main, reviewQueue([]domain.ReviewRun{main}), 0, "", "launch")
+	spec.InterfaceMode = domain.ReviewerInterfaceTUI
+	snapshot, err := json.Marshal(panelSnapshot{Main: spec, ExpectedReports: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateReviewPanel(t.Context(), []string{main.ID}, string(snapshot), []domain.Review{member}, []domain.ReviewRun{report}); err != nil {
+		t.Fatal(err)
+	}
+	launcher := &panelLauncher{}
+	e := New(Deps{Store: st, Sessions: fakeSessions{rec: worker, ok: true}, PRs: prAt("sha1"), Launcher: launcher})
+	if err := e.ReconcileReviewPanels(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(launcher.specs) != 0 {
+		t.Fatal("legacy primary started before its reports")
+	}
+	if _, err := st.UpdateReviewRunResult(t.Context(), report.ID, domain.ReviewRunComplete, domain.VerdictApproved, "legacy report", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ReconcileReviewPanels(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(launcher.specs) != 1 || launcher.specs[0].ReportOnly || len(launcher.specs[0].SupportingReports) != 1 {
+		t.Fatal("legacy panel did not launch its original final review")
+	}
+}
+
+type fixedContextPanelLauncher struct{ *panelLauncher }
+
+func (*fixedContextPanelLauncher) Reusable(domain.ReviewerHarness) bool { return false }
+
+func TestLaunchOnlyPrimaryUsesFreshGenerationForSynthesis(t *testing.T) {
+	e, st, launcher, result := panelFixture(t, 1)
+	var draft LaunchSpec
+	for _, spec := range launcher.specs {
+		if spec.PrimaryDraft {
+			draft = spec
+		}
+	}
+	for _, run := range result.CreatedRuns {
+		if run.ParentRunID == "" {
+			continue
+		}
+		if _, err := st.UpdateReviewRunResult(t.Context(), run.ID, domain.ReviewRunComplete, domain.VerdictApproved, "private report", "", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.launcher = &fixedContextPanelLauncher{launcher}
+	if err := e.ReconcileReviewPanels(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(launcher.specs) != 3 {
+		t.Fatalf("launches=%d", len(launcher.specs))
+	}
+	final := launcher.specs[2]
+	if final.ReportOnly || final.LaunchID == draft.LaunchID || final.ReviewSessionID != draft.ReviewSessionID || len(final.SupportingReports) != 2 {
+		t.Fatalf("synthesis lost its launch fence or reports: %+v", final)
+	}
+	row, found, err := st.GetReviewByID(t.Context(), result.Run.ReviewID)
+	if err != nil || !found || row.ReviewerLaunchID != final.LaunchID {
+		t.Fatalf("row=%+v found=%v error=%v", row, found, err)
+	}
+}
+
+func TestPrimaryLaunchFailureKeepsItsNotificationSetting(t *testing.T) {
+	e, st, _, result := panelFixture(t, 1)
+	row, found, err := st.GetReviewByID(t.Context(), result.Run.ReviewID)
+	if err != nil || !found {
+		t.Fatalf("primary identity: found=%v error=%v", found, err)
+	}
+	row.ReviewerHandleID = ""
+	if err := st.UpsertReview(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ReconcileReviewPanels(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	run, _, err := st.GetReviewRun(t.Context(), result.Run.ID)
+	if err != nil || run.Status != domain.ReviewRunFailed || !run.AutoInjectReview {
+		t.Fatalf("primary launch failure lost its notification policy: %+v error=%v", run, err)
+	}
+}
+
+// A cold provider restore follows the Chat service's orphan cleanup path; a
+// surviving provider host reattaches without discarding its in-flight turn.
+type recoveringPanelLauncher struct {
+	*panelLauncher
+	store         *sqlite.Store
+	liveReconnect bool
+	restored      bool
+}
+
+func (*recoveringPanelLauncher) InterfaceMode(domain.ReviewerHarness) domain.ReviewerInterfaceMode {
+	return domain.ReviewerInterfaceChat
+}
+
+func (l *recoveringPanelLauncher) Alive(context.Context, string, string) (bool, error) {
+	return l.restored, nil
+}
+
+func (l *recoveringPanelLauncher) RestoreTerminal(ctx context.Context, spec LaunchSpec) (LaunchResult, error) {
+	if !l.liveReconnect {
+		row, _, err := l.store.GetReviewByID(ctx, spec.ReviewSessionID)
+		if err != nil {
+			return LaunchResult{}, err
+		}
+		conversation, err := l.store.ConversationForReview(ctx, row.ID)
+		if err != nil {
+			return LaunchResult{}, err
+		}
+		if _, err := l.store.AbandonOwnedReviewControllerWork(ctx, row.ID, conversation.ID, row.ControllerGeneration, time.Now().UTC()); err != nil {
+			return LaunchResult{}, err
+		}
+	}
+	l.restored = true
+	return LaunchResult{HandleID: reviewerChatHandlePrefix + spec.ReviewSessionID, LaunchID: spec.LaunchID, AgentSessionID: spec.AgentSessionID}, nil
+}
+
+func TestReviewPanelRecoveryWithUnsubmittedPrimaryDraft(t *testing.T) {
+	for _, reconnect := range []bool{false, true} {
+		name := "cold provider fails the abandoned draft"
+		if reconnect {
+			name = "surviving provider continues its draft"
+		}
+		t.Run(name, func(t *testing.T) {
+			original, st, initial, result := panelFixture(t, 1, TriggerOptions{InterfaceMode: domain.ReviewerInterfaceChat})
+			worker, _, _ := original.sessions.GetSession(t.Context(), result.Run.SessionID)
+			now := time.Now().UTC()
+			conversation, err := st.CreateReviewConversation(t.Context(), "primary-recovery-conversation", result.Run.ReviewID, worker.ProjectID, worker.ID, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := st.ClaimReviewChatController(t.Context(), result.Run.ReviewID, "provider-before-restart", "old-generation", now); err != nil || !ok {
+				t.Fatalf("claim=%v error=%v", ok, err)
+			}
+			var draft, support domain.ReviewRun
+			for _, run := range result.CreatedRuns {
+				if run.ParentRunID == "" {
+					continue
+				}
+				if run.ReviewID == result.Run.ReviewID {
+					draft = run
+					continue
+				}
+				support = run
+				if _, err := st.UpdateReviewRunResult(t.Context(), run.ID, domain.ReviewRunComplete, domain.VerdictApproved, "supporting evidence", "", false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if ok, err := st.AppendReviewUserMessage(t.Context(), conversation.ID, worker.ID, result.Run.ReviewID, "old-generation", domain.ConversationMessage{ID: "primary-draft-message", ClientMessageID: BatchMessageID(draft.BatchID), Origin: domain.MessageOriginDaemon, Text: "Inspect independently and submit your private draft"}, "primary-draft-turn", now); err != nil || !ok {
+				t.Fatalf("append=%v error=%v", ok, err)
+			}
+			if err := st.BindTurnToProvider(t.Context(), "primary-draft-turn", "old-provider-turn", now); err != nil {
+				t.Fatal(err)
+			}
+
+			launcher := &recoveringPanelLauncher{panelLauncher: initial, store: st, liveReconnect: reconnect}
+			next := New(Deps{Store: st, Sessions: original.sessions, PRs: original.prs, Projects: original.projects, Launcher: launcher})
+			if err := next.RecoverChatReviewers(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if !launcher.restored {
+				t.Fatal("primary controller was not restored")
+			}
+			if err := next.ReconcileReviewPanels(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			primary, _, err := st.GetReviewRun(t.Context(), result.Run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			savedDraft, _, err := st.GetReviewRun(t.Context(), draft.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			savedSupport, _, err := st.GetReviewRun(t.Context(), support.ID)
+			if err != nil || savedSupport.Status != domain.ReviewRunComplete || savedSupport.Body != "supporting evidence" {
+				t.Fatalf("supporting report changed: %+v error=%v", savedSupport, err)
+			}
+			if launcher.notified {
+				t.Fatal("recovery dispatched synthesis without a completed primary draft")
+			}
+			if !reconnect {
+				if primary.Status != domain.ReviewRunFailed || savedDraft.Status != domain.ReviewRunFailed || primary.PanelDispatched || primary.Verdict != domain.VerdictNone {
+					t.Fatalf("cold restore left the panel waiting: primary=%+v draft=%+v", primary, savedDraft)
+				}
+				if !strings.Contains(primary.Body, "rerun") {
+					t.Fatalf("missing rerun explanation: %q", primary.Body)
+				}
+				return
+			}
+			if primary.Status != domain.ReviewRunRunning || savedDraft.Status != domain.ReviewRunRunning {
+				t.Fatalf("live reattachment discarded recoverable work: primary=%+v draft=%+v", primary, savedDraft)
+			}
+			if _, err := st.UpdateReviewRunResult(t.Context(), draft.ID, domain.ReviewRunComplete, domain.VerdictApproved, "recovered primary draft", "", false); err != nil {
+				t.Fatal(err)
+			}
+			if err := next.ReconcileReviewPanels(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if !launcher.notified || launcher.gotSpec.ReviewSessionID != result.Run.ReviewID || len(launcher.gotSpec.SupportingReports) != 2 {
+				t.Fatal("reattached primary did not receive the complete synthesis")
+			}
+		})
 	}
 }

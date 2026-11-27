@@ -1,16 +1,63 @@
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState, useSyncExternalStore } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createHashHistory } from "@tanstack/react-router";
+import { ThinBackNavigation } from "./BackNavigation";
+import { Dialog, DialogContent, DialogTitle } from "../../renderer/components/ui/dialog";
 import { artifactSessionGroups, artifactOwnerName, artifactTranscriptHref } from "./ArtifactLibrary";
 import type { components } from "../../api/schema";
 vi.mock("../../renderer/hooks/useHostConnection", () => ({
 	useHostConnection: () => ({ baseUrl: "http://fixture.localhost" }),
 }));
-const mocks = vi.hoisted(() => ({ get: vi.fn() }));
+const mocks = vi.hoisted(() => ({ get: vi.fn(), history: undefined as unknown as ReturnType<typeof createHashHistory> }));
+vi.mock("@tanstack/react-router", async (original) => ({ ...await original<typeof import("@tanstack/react-router")>(), useRouter: () => ({ history: mocks.history }) }));
+beforeEach(() => {
+	window.history.replaceState(null, "", "#/start");
+	mocks.history = createHashHistory();
+});
+afterEach(() => { cleanup(); mocks.history.destroy(); });
 vi.mock("../../renderer/lib/host-clients", () => ({ clientForSessionHost: () => ({ GET: mocks.get }) }));
 vi.mock("../../renderer/lib/bridge", () => ({ aoBridge: { remotes: { previewUrl: vi.fn() } } }));
 vi.mock("../../renderer/components/SessionArtifactsView", () => ({
 	SessionArtifactsView: ({ session, request, renderBreadcrumb }: { session: { id: string }; request?: { path: string }; renderBreadcrumb?: () => React.ReactNode }) => <><div aria-label="Selected artifact">{session.id}: {request?.path}</div>{renderBreadcrumb?.()}</>,
 }));
 type Session = components["schemas"]["ControllersSessionView"];
+
+it("indexes View transcript from an active file and preserves subsequent native Back order", async () => {
+	const { ArtifactLibrary } = await import("./ArtifactLibrary");
+	const child = { id: "child", projectId: "project", taskParentId: "lead", kind: "worker", artifactFiles: [{ path: "report.md", name: "report.md" }] };
+	mocks.get.mockImplementation(async (path) => path.endsWith("task-agents") ? { data: { agents: [] } } : { data: { sessions: [child] } });
+	const artifacts = "/host/host/project/project/artifacts";
+	const transcript = "/host/host/project/project/session/lead?agent=child";
+	mocks.history.push(artifacts); mocks.history.flush();
+	function Routes() {
+		const href = useSyncExternalStore((notify) => mocks.history.subscribe(notify), () => mocks.history.location.href);
+		const [preview, setPreview] = useState(false);
+		return href === artifacts ? <ArtifactLibrary hostId="host" projectId="project" owner="child" path="report.md" /> : <>
+			<p>Transcript</p><button onClick={() => setPreview(true)}>Expand preview</button>
+			<Dialog open={preview} onOpenChange={setPreview}><DialogContent aria-describedby={undefined}><DialogTitle>Preview</DialogTitle></DialogContent></Dialog>
+		</>;
+	}
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	render(<QueryClientProvider client={client}><ThinBackNavigation><Routes /></ThinBackNavigation></QueryClientProvider>);
+	await screen.findByLabelText("Selected artifact");
+	const user = userEvent.setup();
+	await user.click(screen.getByRole("link", { name: "View transcript for child" }));
+	await waitFor(() => expect(mocks.history.location.href).toBe(transcript));
+	expect(mocks.history.location.state.__TSR_index).toBe(2);
+	await user.click(screen.getByRole("button", { name: "Expand preview" }));
+	await act(async () => mocks.history.back());
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	expect(mocks.history.location.href).toBe(transcript);
+	expect(mocks.history.location.state.__TSR_index).toBe(2);
+	await act(async () => mocks.history.back());
+	await screen.findByLabelText("Selected artifact");
+	expect(mocks.history.location.href).toBe(artifacts);
+	expect(mocks.history.location.state.__TSR_index).toBe(1);
+	client.clear();
+});
 it.each(["project", undefined])("opens an explicitly linked archived agent artifact for %s without showing archived groups by default", async (projectId) => {
 	const { render, screen } = await import("@testing-library/react");
 	const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");

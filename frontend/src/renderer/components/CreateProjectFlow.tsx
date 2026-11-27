@@ -2,6 +2,7 @@ import type { FirstRunPromptAction } from "../lib/experiments";
 import { apiErrorException } from "../lib/api-error-exception";
 import { AppLink } from "./AppLink";
 import * as Dialog from "@radix-ui/react-dialog";
+import { Dialog as NavigationDialog } from "./ui/dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useTranslation } from "react-i18next";
@@ -1322,7 +1323,7 @@ function CreateProjectSourceDialog({
 }) {
 	const { t } = useTranslation();
 	return (
-		<Dialog.Root open={open} onOpenChange={onOpenChange}>
+		<NavigationDialog open={open} onOpenChange={onOpenChange}>
 			<Dialog.Portal>
 				<Dialog.Content
 					hidden={childOpen}
@@ -1348,7 +1349,7 @@ function CreateProjectSourceDialog({
 					</div>
 				</Dialog.Content>
 			</Dialog.Portal>
-		</Dialog.Root>
+		</NavigationDialog>
 	);
 }
 
@@ -2079,7 +2080,7 @@ function ProjectImportDialog({
 	const missingApprovals = validation.root.requiredActions.filter((action) => !approvedActions.includes(action));
 	const continueDisabled = disabled || missingApprovals.length > 0 || (needsRemote && (!githubOwner || !githubName || (!remote && availability.state !== "available")));
 	return (
-		<Dialog.Root open={open} onOpenChange={onOpenChange}>
+		<NavigationDialog open={open} onOpenChange={onOpenChange}>
 			<Dialog.Portal>
 				<Dialog.Content
 					className={cn("fixed left-1/2 top-1/2 z-overlay flex max-h-[min(640px,calc(100svh-24px))] w-[min(560px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-(--color-border-overlay) bg-popover p-0 text-popover-foreground shadow-(--shadow-popover) data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out motion-reduce:animate-none", shake && "modal-shake")}
@@ -2363,7 +2364,7 @@ function ProjectImportDialog({
 					</div>
 				</Dialog.Content>
 			</Dialog.Portal>
-		</Dialog.Root>
+		</NavigationDialog>
 	);
 }
 
@@ -2419,7 +2420,7 @@ function CreateProjectFolderDialog({
 		) ?? [];
 	const hasScan = scan !== null;
 	return (
-		<Dialog.Root open={open} onOpenChange={onOpenChange}>
+		<NavigationDialog open={open} onOpenChange={onOpenChange}>
 			<Dialog.Portal>
 				<Dialog.Content className={cn("fixed left-1/2 top-1/2 z-overlay flex max-h-[min(640px,calc(100svh-24px))] w-[min(640px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-(--color-border-overlay) bg-popover p-0 text-popover-foreground shadow-(--shadow-popover) data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out motion-reduce:animate-none", shake && "modal-shake")}>
 					<div className="relative flex shrink-0 items-start gap-3 px-4 pt-3">
@@ -2521,7 +2522,7 @@ function CreateProjectFolderDialog({
 					</div>
 				</Dialog.Content>
 			</Dialog.Portal>
-		</Dialog.Root>
+		</NavigationDialog>
 	);
 }
 

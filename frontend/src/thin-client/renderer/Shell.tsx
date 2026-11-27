@@ -46,6 +46,7 @@ import { ProjectArchive } from "./ProjectArchive";
 import { SessionDefaults } from "./SessionDefaults";
 import { WorkItemDefaults } from "./WorkItemDefaults";
 import { readWorkItemDefaults } from "./work-item-defaults";
+import { useBackNavigation } from "../../renderer/lib/back-navigation";
 
 const noLocalExecution = async (): Promise<never> => {
 	throw new Error("Choose a remote host. Local execution is unavailable in AO Remote.");
@@ -264,6 +265,9 @@ export function ThinShell() {
 		openRemoteProjectSettings: (target, projectId) => useUiStore.getState().openProjectSettings(projectId, target),
 	};
 	const visiblePanel = panel;
+	// Host panels cover the mounted route, including its queue editors. Dismiss
+	// the panel first, while dialogs opened above it retain their precedence.
+	useBackNavigation(Boolean(visiblePanel), () => afterDefaultsSaved(() => { setPanel(null); closeSettings(); }), 80);
 	const globalSettingsOpen = settings?.scope === "global" && settings.section !== "harness";
 	return (
 		<><AgentStopDialog /><OrchestratorResetDialog />

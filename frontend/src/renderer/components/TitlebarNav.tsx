@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { SHELL_PANEL_SPRING } from "@/lib/motion-spring";
 import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { sidebarIsVisible, useUiStore } from "../stores/ui-store";
+import { useBackNavigationAction } from "../lib/back-navigation";
 import { AOMascot } from "./AOMascot";
 import type { AppShortcutId } from "../../shared/shortcuts";
 import { BuildInfoTooltip } from "./BuildInfoTooltip";
@@ -61,6 +62,7 @@ export function TitlebarNav({
   const isSidebarOpen = useUiStore(sidebarIsVisible);
   const router = useRouter();
   const canGoBack = useCanGoBack();
+  const temporaryBack = useBackNavigationAction();
   const canGoForward = useCanGoForward();
   // The brand and the arrows swap instantly with the sidebar toggle.
   const showBrand = isSidebarOpen;
@@ -176,9 +178,9 @@ export function TitlebarNav({
         >
           <div className="flex items-center gap-1">
             <TitlebarButton
-              disabled={!onBack && (historyLocked || !canGoBack)}
+              disabled={!onBack && (historyLocked || (!canGoBack && !temporaryBack.canDismiss))}
               label={t("titlebar.goBack")}
-              onClick={onBack ?? (() => router.history.back())}
+              onClick={onBack ?? (() => { if (!temporaryBack.dismiss?.()) router.history.back(); })}
               shortcut="history-back"
             >
               <ArrowLeft className="size-icon-lg" aria-hidden="true" />

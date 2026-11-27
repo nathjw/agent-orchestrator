@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { RemoteRenderFrame } from "./RemoteRenderFrame";
+import { BackNavigationContext, type BackNavigation } from "../../renderer/lib/back-navigation";
 
 const { renderUrl } = vi.hoisted(() => ({ renderUrl: vi.fn() }));
 vi.mock("../../renderer/lib/bridge", () => ({ aoBridge: { remotes: { renderUrl } } }));
@@ -30,12 +31,29 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-async function preview() {
+async function preview(navigation: BackNavigation | null = null) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	render(<QueryClientProvider client={client}><RemoteRenderFrame resource={{ renderId: "page" }} title="HTML page" height={300} /></QueryClientProvider>);
+	render(<QueryClientProvider client={client}><BackNavigationContext.Provider value={navigation}><RemoteRenderFrame resource={{ renderId: "page" }} title="HTML page" height={300} /></BackNavigationContext.Provider></QueryClientProvider>);
 	await screen.findByTitle("HTML page");
 	return { frame: screen.getByTitle("HTML page"), user: userEvent.setup() };
 }
+
+it("reduces on Back while retaining the same sandboxed page", async () => {
+	let dismiss: (() => void) | undefined;
+	const navigation: BackNavigation = {
+		register(callback) { dismiss = callback; return () => { dismiss = undefined; }; },
+		dismiss: () => false, hasLayers: () => Boolean(dismiss), subscribe: () => () => {},
+	};
+	const { frame, user } = await preview(navigation);
+	await user.click(screen.getByRole("button", { name: "Expand preview" }));
+	expect(dismiss).toBeDefined();
+	act(() => dismiss?.());
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(screen.getByTitle("HTML page")).toBe(frame);
+	expect(frame).toHaveAttribute("sandbox", "allow-scripts");
+	expect(screen.getByRole("button", { name: "Expand preview" })).toBeInTheDocument();
+	expect(dismiss).toBeUndefined();
+});
 
 it("expands to an app-sized native modal and reduces without replacing the sandboxed page", async () => {
 	const { frame, user } = await preview();

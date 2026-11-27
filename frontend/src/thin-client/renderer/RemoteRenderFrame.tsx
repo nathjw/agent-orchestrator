@@ -5,6 +5,7 @@ import { aoBridge } from "../../renderer/lib/bridge";
 import { connectedHost, connectedHosts } from "../../renderer/lib/host-clients";
 import { useChatRenderSource } from "../../renderer/components/chat/chat-image-source";
 import { Button } from "../../renderer/components/ui/button";
+import { useBackNavigation } from "../../renderer/lib/back-navigation";
 
 /** An opaque render-only origin contains no API capability or preload bridge. */
 export function RemoteRenderFrame({
@@ -30,6 +31,7 @@ export function RemoteRenderFrame({
 		else dialog.show();
 		setExpanded(expand);
 	};
+	useBackNavigation(expanded, () => resize(false), 200);
 	const remote = aoBridge.remotes as typeof aoBridge.remotes & {
 		renderUrl?: (hostId: string, sessionId: string, resource: RemoteRenderResource) => Promise<string>;
 	};

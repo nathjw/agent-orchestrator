@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { createPortal } from "react-dom";
+import { BackNavigationDialogScope, useBackNavigation } from "../lib/back-navigation";
 import { useTranslation } from "react-i18next";
 import type { AppIcon } from "./icons";
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
@@ -51,6 +52,7 @@ export function ProjectSettingsDialog({
 	description?: string;
 }) {
 	const { t } = useTranslation();
+	useBackNavigation(!covered, () => { if (!layer.cueBusy) layer.close(); }, 100);
 	const contentRef = useRef<HTMLDivElement>(null);
 	const restoreFocusOnClose = useRestoreFocusOnClose(!covered);
 	// The body renders into a detached host so it stays mounted (and keeps its draft)
@@ -68,7 +70,7 @@ export function ProjectSettingsDialog({
 	// for exactly that press. A press on the backdrop never passes through here.
 	const bodyPointerDown = useRef<Event | null>(null);
 	return (
-		<>
+		<BackNavigationDialogScope>
 			{createPortal(
 				<div
 					className="contents"
@@ -205,6 +207,6 @@ export function ProjectSettingsDialog({
 					</Dialog.Content>
 				</Dialog.Portal>
 			</Dialog.Root>
-		</>
+		</BackNavigationDialogScope>
 	);
 }
