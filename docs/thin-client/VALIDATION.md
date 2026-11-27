@@ -2443,6 +2443,11 @@ import, making the later sandboxed-startup case fail. Each startup case now
 resets its module cache, mocks and IPC registrations before importing main.
 All sandbox, permission and network-denial assertions are retained.
 
+After merging the newer navigation changes from main, the same shuffled seed
+exposed retained Artifact Library GET calls from the transcript case. Its
+pagination assertion then inspected the preceding test's project-filtered call.
+Reset the GET mock before each case, retaining cursor and earlier-page checks.
+
 Run the full thin suite with different file and test orders:
 
 ```bash
@@ -2460,6 +2465,11 @@ CLI connection credentials as well as its data directory and session identity.
 The shared `testenv.ClearSession` helper covers the protected transport keys;
 the real-daemon E2E harness now calls it before running tests. Provider fixture
 markers remain available to child test binaries.
+The CLI's shared `setConfigEnv` fixture also clears those protected keys within
+the test scope. Its account-list regression starts with a valid synthetic
+parent connection and requires the response from its own HTTP fixture. With
+the fixture guard disabled it fails at the synthetic lookup; with the guard
+restored it passes three race-enabled repetitions. No live host is contacted.
 
 Race-enabled backend shuffling with seed `41` also exposed discarded-worktree
 cleanup escaping its originating test: the clean-stash fixture's background
