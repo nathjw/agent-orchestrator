@@ -148,6 +148,10 @@ const requests = [];
 const launches = [];
 let notifications = [];
 const notificationStreams = new Set();
+const notificationCdcStreams = new Set();
+const notifyReviewDependency = (type, payload) => {
+	for (const stream of notificationCdcStreams) stream.write(`event: ${type}\ndata: ${JSON.stringify({type,sessionId:"smoke-session",payload})}\n\n`);
+};
 const notificationAcknowledgements = [];
 const notify = (event) => {
 	for (const stream of notificationStreams) stream.write(`event: ${event}\ndata: {}\n\n`);
@@ -681,6 +685,13 @@ const server = createServer(async (req, res) => {
 		res.on("close", () => notificationStreams.delete(res));
 		return;
 	}
+	if (notificationsReviewFocus && path === "/api/v1/events") {
+		res.writeHead(200, { "content-type": "text/event-stream" });
+		res.write("event: cursor\ndata: {}\n\n");
+		notificationCdcStreams.add(res);
+		res.on("close", () => notificationCdcStreams.delete(res));
+		return;
+	}
 	if (path.endsWith("/events") || path.endsWith("/stream")) {
 		res.writeHead(200, { "content-type": "text/event-stream" });
 		res.write(": smoke\n\n");
@@ -1032,6 +1043,24 @@ try {
 			await snapshot(`page-two-${type}`);
 		}
 		if(!notificationsReviewBaseline){
+			await expect.poll(()=>notificationCdcStreams.size).toBe(1);
+			await expect.poll(()=>notificationStreams.size).toBe(1);
+			const mountedCdc=[...notificationCdcStreams][0], mountedNotifications=[...notificationStreams][0];
+			await page.evaluate(()=>{window.notificationMountMarker="retained-notification-page";});
+			const delayedResult=notice("Delayed provider feedback","review_changes_requested");
+			notifications=[delayedResult,notice("Unchanged automatic control","review_changes_requested")];notify("notification_created");
+			await expect(trigger()).toHaveAccessibleName("Notifications, 2 unread");
+			await snapshot("mounted-initial-automatic");
+			notificationWorkerOverride={autoInjectReview:false};notifyReviewDependency("session_updated",{autoInjectReview:false});
+			await expect(trigger()).toHaveAccessibleName("Notifications, 2 unread, 2 items need your attention");
+			// No new notification event: provider observation changes only saved eligibility.
+			notifications=[{...delayedResult,reviewAutoInject:false},notifications[1]];
+			notifyReviewDependency("pr_updated",{id:"observed-provider-feedback"});
+			notificationWorkerOverride={autoInjectReview:true};notifyReviewDependency("session_updated",{autoInjectReview:true});
+			await expect(trigger()).toHaveAccessibleName("Notifications, 2 unread, 1 item needs your attention");
+			assert.equal(await page.evaluate(()=>window.notificationMountMarker),"retained-notification-page");
+			assert.ok(notificationCdcStreams.has(mountedCdc));assert.ok(notificationStreams.has(mountedNotifications));
+			await snapshot("mounted-delayed-manual-after-enable");
 			const manualResult=notice("Feedback captured while disabled","review_changes_requested",{reviewAutoInject:false});
 			notificationWorkerOverride={autoInjectReview:false};notifications=[manualResult];await page.reload();
 			await expect(trigger()).toHaveAccessibleName("Notifications, 1 unread, 1 item needs your attention");

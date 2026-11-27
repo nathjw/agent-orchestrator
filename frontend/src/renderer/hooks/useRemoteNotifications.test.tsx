@@ -4,12 +4,14 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 
 const remotes = vi.hoisted(() => ({ connect: vi.fn(), disconnect: vi.fn(async () => undefined) }));
-vi.mock("../lib/bridge", () => ({ aoBridge: { remotes } }));
+vi.mock("../lib/bridge", () => ({ aoBridge: { remotes, daemon: { onStatus: () => () => undefined } } }));
 
 import { connectHost, connectedHosts, disconnectHost } from "../lib/host-clients";
 import { useUiStore } from "../stores/ui-store";
 import * as remoteSseProbe from "../lib/remote-sse-probe";
 import { connectRemoteNotificationStreams, remoteNotificationsQueryKey, useRemoteNotificationHosts } from "./useRemoteNotifications";
+import { createEventTransport } from "../lib/event-transport";
+import { useRemoteWorkspaces } from "./useWorkspaceQuery";
 
 function wrapper({ children }: { children: ReactNode }) {
 	return <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider>;
@@ -201,4 +203,77 @@ it("recovers a failed complete unread snapshot while SSE stays live and all cont
   await act(async()=>{await new Promise(resolve=>setTimeout(resolve,2100));});
   expect(fetchMock).toHaveBeenCalledTimes(successfulCalls);
  }finally{view.unmount();stop();client.clear();}
+});
+
+it.each(["pr_updated", "review_run_updated", "session_updated"])("refreshes saved review eligibility after %s while both mounted streams stay healthy", async (dependency) => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	class Source {
+		static instances: Source[] = [];
+		handlers = new Map<string, (event: Event) => void>();
+		onmessage = null;
+		onerror = null;
+		constructor(readonly url: string) { Source.instances.push(this); }
+		addEventListener(name: string, listener: (event: Event) => void) { this.handlers.set(name, listener); }
+		emit(name: string, data: unknown = {}) { this.handlers.get(name)?.(new MessageEvent(name, { data: JSON.stringify(data) })); }
+		close() {}
+	}
+	vi.stubGlobal("EventSource", Source);
+	let feedback = true;
+	let savedEligibility = true;
+	const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+		const url = new URL(input instanceof Request ? input.url : String(input));
+		const host = url.port === "4101" ? "A" : "B";
+		let data: unknown;
+		if (url.pathname.endsWith("/projects")) data = { projects: [{ id: "same-project", name: "Project", path: "/project" }] };
+		else if (url.pathname.endsWith("/sessions")) data = { sessions: [{
+			id: "same-session", projectId: "same-project", kind: "worker", mode: "chat", harness: "codex", prs: [],
+			status: "idle", statusReadiness: "ready", activity: { state: "idle" }, autoInjectReview: host === "B" || feedback,
+		}] };
+		else data = { notifications: [
+			{ ...notice("same-id", "review_changes_requested"), reviewAutoInject: host === "B" || savedEligibility },
+			{ ...notice("automatic-control", "review_changes_requested"), reviewAutoInject: true },
+		], unreadCount: 2, unresolvedCount: 0 };
+		return new Response(JSON.stringify(data), { status: 200, headers: { "content-type": "application/json" } });
+	});
+	vi.stubGlobal("fetch", fetchMock);
+	await connect("A", 4101); await connect("B", 4102);
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+	const stopEvents = createEventTransport(client).connect();
+	const stopNotifications = connectRemoteNotificationStreams(client);
+	for (const source of Source.instances) source.emit(source.url.includes("/notifications/") ? "ready" : "cursor");
+	const view = renderHook(() => ({ unread: useRemoteNotificationHosts("unread"), all: useRemoteNotificationHosts("all"), workspaces: useRemoteWorkspaces() }), {
+		wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+	});
+	const events = Source.instances.find((source) => source.url.includes(":4101/api/v1/events"))!;
+	const items = () => view.result.current.unread.hosts[0]?.unreadHistory;
+	const policy = () => view.result.current.workspaces.data.find((workspace) => workspace.hostId === "A")?.sessions[0]?.autoInjectReview;
+	const requestsToB = () => fetchMock.mock.calls.filter(([input]) => new URL(input instanceof Request ? input.url : String(input)).port === "4102").length;
+	try {
+		await waitFor(() => expect(items()?.map((item) => item.reviewAutoInject)).toEqual([true, true]));
+		await waitFor(() => expect(policy()).toBe(true));
+		await waitFor(() => expect(client.isFetching()).toBe(0));
+		const bCalls = requestsToB();
+		feedback = false;
+		act(() => events.emit("session_updated", { type: "session_updated", sessionId: "same-session", payload: { autoInjectReview: false } }));
+		await waitFor(() => expect(policy()).toBe(false));
+		await waitFor(() => expect(client.isFetching()).toBe(0));
+		// Delayed provider rows preserve OFF even though the original run was ON.
+		savedEligibility = false;
+		act(() => events.emit(dependency, { type: dependency, sessionId: "same-session", payload: { autoInjectReview: false } }));
+		await waitFor(() => expect(items()?.map((item) => item.reviewAutoInject)).toEqual([false, true]));
+		await waitFor(() => expect(client.isFetching()).toBe(0));
+		feedback = true;
+		act(() => events.emit("session_updated", { type: "session_updated", sessionId: "same-session", payload: { autoInjectReview: true } }));
+		await waitFor(() => expect(policy()).toBe(true));
+		await waitFor(() => expect(items()?.map((item) => item.reviewAutoInject)).toEqual([false, true]));
+		expect(view.result.current.all.hosts[0]?.data?.notifications[0]?.reviewAutoInject).toBe(false);
+		await waitFor(() => expect(client.isFetching()).toBe(0));
+		expect(items()?.map((item) => item.reviewAutoInject)).toEqual([false, true]);
+		expect(view.result.current.unread.hosts[1]?.unreadHistory?.map((item) => item.reviewAutoInject)).toEqual([true, true]);
+		expect(requestsToB()).toBe(bCalls);
+		const calls = fetchMock.mock.calls.length;
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2100)); });
+		expect(fetchMock).toHaveBeenCalledTimes(calls);
+		// No notification event or page/query remount is needed to correct the cache.
+	} finally { view.unmount(); stopNotifications(); stopEvents(); client.clear(); }
 });
