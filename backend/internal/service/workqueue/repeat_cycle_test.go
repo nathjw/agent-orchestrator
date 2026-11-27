@@ -220,7 +220,10 @@ func TestSuccessfulCompletedItemAcceptsSupervisedFollowupWhileQueueRuns(t *testi
 func TestCompletedFollowupDeliveryHonoursStop(t *testing.T) {
 	s, st, _, i := followupFixture(t)
 	sink := &queueMessageSink{}
-	c := coordination.New(coordination.Deps{Store: st, Messenger: sink, HoldWork: s.HoldWork})
+	// A reservation racing completion can carry an older creation timestamp.
+	// Pending delivery must still honour a subsequent Stop.
+	c := coordination.New(coordination.Deps{Store: st, Messenger: sink, HoldWork: s.HoldWork,
+		Now: func() time.Time { return i.CompletedAt.Add(-time.Second) }})
 	r := SessionRuntime{Store: st, Coordination: c}
 	if _, err := s.SetRunning(t.Context(), "p", view(t, s).Queue.Revision, false); err != nil {
 		t.Fatal(err)

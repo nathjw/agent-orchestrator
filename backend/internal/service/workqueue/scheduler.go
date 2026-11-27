@@ -178,7 +178,7 @@ func (s *Service) HoldWork(ctx context.Context, w domain.CoordinationWork) (bool
 	}
 	followup := i.State == "completed" && i.Outcome == "completed" && i.Settings.AutoMerge &&
 		w.TargetSessionID == i.LeadSessionID && (w.Operation == "send" || w.Operation == "steer") &&
-		i.CompletedAt != nil && !w.CreatedAt.Before(*i.CompletedAt) && w.Phase != "finished"
+		w.Phase != "finished"
 	if i.State == "completed" && !followup {
 		return i.CancelRequested, nil
 	}
