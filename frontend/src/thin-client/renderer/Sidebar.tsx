@@ -1,6 +1,6 @@
 import { Package } from "../../renderer/components/app-icons";
 import { ProjectSessions } from "./project-sessions";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
 	Bot,
 	Archive,
@@ -53,6 +53,7 @@ import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary }
 export type ThinPanel = "harnesses" | "defaults" | "sessionDefaults" | "workItemDefaults" | "archive";
 type Props = {
 	hosts: RemoteHost[];
+	notifications?: ReactNode;
 	workspaces: WorkspaceSummary[];
 	failedHostIds: string[];
 	hostId?: string;
@@ -99,7 +100,6 @@ function readCollapsed(): ReadonlySet<string> {
 export function ThinSidebar(props: Props) {
 	const { hosts, hostId, activeHostId, activeProjectId, activeSessionId, panel } = props;
 	const projectCreationPending = useUiStore((state) => state.projectCreationPending);
-	const host = hosts.find((item) => item.hostId === hostId);
 	const scope = useRef<HTMLDivElement>(null);
 	const resize = useResizable({
 		cssVar: "--ao-sidebar-w",
@@ -302,12 +302,7 @@ export function ThinSidebar(props: Props) {
 					)}
 					<SidebarMenu>
 						<SidebarMenuItem>
-							<SidebarTopNavRow
-								icon={<Plus aria-hidden="true" />}
-								label="New session"
-								disabled={host?.status !== "connected"}
-								onClick={() => props.onNewSession(STANDALONE_WORKSPACE_ID, hostId)}
-							/>
+							{props.notifications}
 						</SidebarMenuItem>
 						<SidebarMenuItem>
 							<SidebarTopNavRow

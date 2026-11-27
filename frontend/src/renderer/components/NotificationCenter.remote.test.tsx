@@ -360,3 +360,19 @@ it("opens a failed work item's queue on its own host before any session exists",
 		vi.unstubAllEnvs();
 	}
 });
+
+
+it("supplies host-qualified sidebar attention facts and delegates navigation through the shell", async () => {
+ const openSession = vi.fn();
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}>
+  <TooltipProvider><NotificationCenter onOpenSession={openSession} renderSidebarTrigger={({unreadCount, unreadNotifications, loadFailed}) =>
+   <button aria-label="Sidebar notifications">{unreadCount} unread · {unreadNotifications.length} remote · {loadFailed ? "failed" : "available"}</button>
+  } /></TooltipProvider>
+ </QueryClientProvider>);
+ expect(screen.getByRole("button",{name:"Sidebar notifications"})).toHaveTextContent("3 unread · 2 remote · available");
+ await userEvent.click(screen.getByRole("button",{name:"Sidebar notifications"}));
+ await userEvent.click(within(await screen.findByRole("dialog",{name:"Notifications"})).getByText("B ping body"));
+ expect(openSession).toHaveBeenCalledWith("same-project", "same-session", "host-b");
+ expect(mocks.navigate).not.toHaveBeenCalled();
+ expect(screen.queryByRole("dialog",{name:"Notifications"})).not.toBeInTheDocument();
+});

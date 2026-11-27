@@ -55,7 +55,7 @@ export function PageTopbarSurface({ children, notifications = false }: { childre
 				{showControls ? (
 					<PageTopbarActions className="panel-topbar-controls" data-testid="panel-topbar-controls">
 						<div className="contents" ref={setActionsHost} />
-						<NotificationCenter style={noDragStyle} />
+						{import.meta.env.VITE_AO_THIN_CLIENT !== "1" ? <NotificationCenter style={noDragStyle} /> : null}
 					</PageTopbarActions>
 				) : null}
 			</div>
@@ -194,7 +194,7 @@ export function SessionTabsTopbar({
 						data-fullscreen={fullscreen || undefined}
 					>
 						{hideActions ? null : actions}
-						{fullscreen ? <NotificationCenter style={noDragStyle} /> : null}
+						{fullscreen && import.meta.env.VITE_AO_THIN_CLIENT !== "1" ? <NotificationCenter style={noDragStyle} /> : null}
 					</div>
 				) : null}
 			</div>

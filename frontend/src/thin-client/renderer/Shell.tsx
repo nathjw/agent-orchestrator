@@ -1,5 +1,6 @@
 import { OrchestratorResetDialog } from "./OrchestratorContext";
 import { CollapsedSidebar } from "./CollapsedSidebar";
+import { ThinNotifications } from "./NotificationNavigation";
 import { Archive } from "./Archive";
 import { ArchiveModalHost } from "../../renderer/components/ArchiveModalHost";
 import { useChatWidth } from "./chat-width";
@@ -269,8 +270,9 @@ export function ThinShell() {
 				style={{ "--ao-sidebar-collapsed-width": "56px" } as CSSProperties}
 			>
 				<div hidden={!sidebarOpen} className={sidebarOpen ? "contents" : undefined}><TitlebarNav /></div>
-				<CollapsedSidebar expanded={sidebarOpen} />
+				<CollapsedSidebar expanded={sidebarOpen} notifications={!sidebarOpen ? <ThinNotifications compact onOpenSession={openSession} /> : null} />
 				<ThinSidebar
+					notifications={sidebarOpen ? <ThinNotifications onOpenSession={openSession} /> : null}
 					hosts={hosts}
 					workspaces={workspaces}
 					failedHostIds={failedHostIds}

@@ -15,6 +15,7 @@ function setup(overrides: Partial<ComponentProps<typeof ThinSidebar>> = {}) {
 		{ hostId: "b", label: "Host B", url: "https://b.test", status: "connected" as const },
 	];
 	const props: ComponentProps<typeof ThinSidebar> = {
+		notifications: <button>Notifications</button>,
 		hosts,
 		workspaces: hosts.map((host) => ({
 			id: "shared-id",
@@ -141,9 +142,19 @@ it("uses upstream rejected-host behavior and disables creation for that host", (
 		hosts: [{ hostId: "b", label: "Host B", url: "https://b.test", status: "offline", failureReason: "unauthorized" }],
 	});
 	expect(screen.queryByRole("button", { name: "Project B" })).toBeNull();
-	expect(screen.getByRole("button", { name: "New session" })).toBeDisabled();
+	expect(screen.queryByRole("button", { name: "New session" })).toBeNull();
+	expect(screen.getByRole("button", { name: "Notifications" })).toBeEnabled();
 	fireEvent.click(screen.getByRole("button", { name: "Retry Host B" }));
 	expect(props.onRetry).toHaveBeenCalledOnce();
+});
+
+it("places notifications before search and host navigation", () => {
+	setup();
+	const buttons = within(screen.getByRole("complementary", { name: "Navigation" })).getAllByRole("button");
+	const notifications = buttons.indexOf(screen.getByRole("button", { name: "Notifications" }));
+	expect(notifications).toBeLessThan(buttons.indexOf(screen.getByRole("button", { name: "Search" })));
+	expect(notifications).toBeLessThan(buttons.indexOf(screen.getByRole("button", { name: "Host A" })));
+	expect(screen.queryByRole("button", { name: "New session" })).toBeNull();
 });
 
 it("offers only the retained settings and excludes unscoped local projects", () => {

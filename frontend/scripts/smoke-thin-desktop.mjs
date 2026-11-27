@@ -11,6 +11,9 @@ import { createHash } from "node:crypto";
 // Run after thin:package in an isolated worktree. Only disposable fixture data is used.
 const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
 const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
+const notificationsFocus = process.env.AO_THIN_SMOKE_NOTIFICATIONS_ONLY === "1";
+const notificationsBaseline = process.env.AO_THIN_SMOKE_NOTIFICATIONS_BASELINE === "1";
+let notificationLoadError = false;
 const markdownFocus = process.env.AO_THIN_SMOKE_MARKDOWN_ONLY === "1";
 const markdownBaseline = process.env.AO_THIN_SMOKE_MARKDOWN_BASELINE === "1";
 const chatImagesFocus = process.env.AO_THIN_SMOKE_CHAT_IMAGES_ONLY === "1";
@@ -656,6 +659,7 @@ const server = createServer(async (req, res) => {
 		return send({ notification });
 	}
 	if (path === "/api/v1/notifications") {
+		if (notificationLoadError) return send({ error: { code: "UNAVAILABLE", message: "Fixture inbox unavailable" } }, 503);
 		const unread = notifications.filter((item) => item.status === "unread");
 		const status = new URL(req.url, "http://host").searchParams.get("status");
 		return send({ notifications: status === "unread" ? unread : notifications, unreadCount: unread.length, unresolvedCount: 0 });
@@ -781,7 +785,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: markdownFocus || chatImagesFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: (markdownFocus || chatImagesFocus || startupFailureFocus || chatLinksFocus || notificationsFocus) ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -955,6 +959,89 @@ try {
 		await expect.poll(previewRequests).toBe(chatLinksBaseline ? 2 : 1);
 		assert.deepEqual(errors, []);
 		console.log(JSON.stringify({ scope: "Chat external browser default", baseline: chatLinksBaseline, ok: true, osSandbox: sandbox.enabled, externalUrls: await externalUrls(), previewRequests: previewRequests(), evidence, errors }));
+		return;
+	}
+	if (notificationsFocus) {
+		const nav = page.getByRole("complementary", { name: "Navigation", exact: true });
+		await nav.getByRole("button", { name: "Board in Smoke project on ASB smoke", exact: true }).click();
+		const trigger = () => notificationsBaseline ? page.getByTestId("panel-topbar-controls").getByRole("button", { name: /notifications/i }) : page.getByRole("button", { name: /^Notifications/ });
+		const snapshot = name => page.screenshot({ path: join(evidence, `notifications-${name}-${notificationsBaseline ? "before" : "after"}.png`) });
+		const item = (type, extra = {}) => ({ id: `notice-${type}`, type, title: type === "needs_input" ? "Your decision is needed" : "Pull request merged", body: type === "needs_input" ? "The agent needs your answer before continuing." : "The change is now available.", target: { kind: "session", sessionId: "smoke-session" }, sessionId: "smoke-session", projectId: "smoke-project", prUrl: "", status: "unread", createdAt: "2026-11-27T00:00:00Z", ...extra });
+		const refresh = async rows => { notifications = rows; notify("notification_created"); };
+		await expect(trigger()).toBeVisible();
+		await expect.poll(() => notificationStreams.size).toBe(1);
+		await snapshot("empty");
+		await refresh([item("pr_merged")]);
+		await expect(trigger()).toHaveAccessibleName(notificationsBaseline ? "1 unread notifications" : "Notifications, 1 unread");
+		if (!notificationsBaseline) await expect(trigger()).not.toHaveAttribute("data-notification-attention");
+		await snapshot("routine");
+		await refresh([item("pr_merged"), item("needs_input")]);
+		await expect(trigger()).toHaveAccessibleName(notificationsBaseline ? "2 unread notifications" : "Notifications, 2 unread, 1 item needs your attention");
+		if (!notificationsBaseline) {
+			await expect(trigger()).toHaveAttribute("data-notification-attention", "true");
+			await expect(page.getByTestId("panel-topbar-controls").getByRole("button", {name:/notifications/i})).toHaveCount(0);
+			await page.emulateMedia({ reducedMotion: "reduce" });
+			assert.equal(await trigger().locator("svg").evaluate(el => getComputedStyle(el).animationName), "none");
+			await page.emulateMedia({ reducedMotion: "no-preference" });
+			await expect.poll(() => trigger().locator("svg").evaluate(el => getComputedStyle(el).animationName)).not.toBe("none");
+		}
+		await snapshot("attention");
+		await trigger().focus();
+		await page.keyboard.press("Enter");
+		const inbox = page.getByRole("dialog", { name: "Notifications", exact: true });
+		await expect(inbox.getByText("Your decision is needed", {exact:true})).toBeVisible();
+		await expect.poll(() => notificationAcknowledgements.length).toBe(2);
+		await snapshot("inbox");
+		await page.keyboard.press("Escape");
+		await expect(inbox).toHaveCount(0);
+		await expect(trigger()).toBeFocused();
+		await expect(trigger()).toHaveAccessibleName("Notifications");
+		await refresh([item("needs_input", {resolvedAt:"2026-11-27T01:00:00Z"})]);
+		await expect(trigger()).toHaveAccessibleName(notificationsBaseline ? "1 unread notifications" : "Notifications, 1 unread");
+		if (!notificationsBaseline) await expect(trigger()).not.toHaveAttribute("data-notification-attention");
+		await snapshot("resolved");
+		await refresh([item("needs_input")]);
+		await expect(trigger()).toHaveAccessibleName(notificationsBaseline ? "1 unread notifications" : "Notifications, 1 unread, 1 item needs your attention");
+		await page.getByRole("button", {name:"Collapse sidebar",exact:true}).click();
+		if (!notificationsBaseline) await expect(page.getByRole("complementary",{name:"Collapsed navigation"}).getByRole("button",{name:/^Notifications/})).toHaveAttribute("data-notification-attention", "true");
+		await snapshot("collapsed");
+		await page.getByRole("button",{name:"Expand sidebar",exact:true}).click();
+		await expect(trigger()).toBeVisible();
+		notificationLoadError = true;
+		notify("notification_created");
+		if (!notificationsBaseline) await expect(trigger()).toHaveAccessibleName("Notifications, Could not load notifications");
+		else await expect(trigger()).toHaveAccessibleName("Notifications");
+		await snapshot("load-error");
+		notificationLoadError = false;
+		notify("notification_created");
+		await expect(trigger()).toHaveAccessibleName(notificationsBaseline ? "1 unread notifications" : "Notifications, 1 unread, 1 item needs your attention");
+		await nav.getByRole("button",{name:"Work queue in Smoke project on ASB smoke",exact:true}).click();
+		await snapshot("queue");
+		await openHostPanel("Archive");
+		await snapshot("archive");
+		if (notificationsBaseline) {
+			await nav.getByRole("button",{name:"Smoke agent",exact:true}).click();
+			await expect(page.getByRole("combobox",{name:"Message the agent",exact:true})).toBeVisible();
+			await snapshot("session");
+		} else {
+			await expect(trigger()).toBeVisible();
+			await expect(trigger()).toBeVisible();
+
+			await trigger().click();
+			await expect(inbox.getByText("Your decision is needed",{exact:true})).toBeVisible();
+			await inbox.getByRole("button",{name:/Your decision is needed/}).first().click();
+			await expect(page).toHaveURL(/host\/smoke-asb\/project\/smoke-project\/session\/smoke-session$/);
+			await expect(inbox).toHaveCount(0);
+			await expect(page.getByRole("combobox",{name:"Message the agent",exact:true})).toBeVisible();
+			await snapshot("session");
+			await expect(trigger()).toBeVisible();
+			await trigger().click();
+			await inbox.getByRole("button",{name:"Clear all",exact:true}).click();
+			await expect.poll(()=>notifications.length).toBe(0);
+		}
+		assert.equal(requests.some(([method,path])=>method === "POST" && path.endsWith("/conversation/messages")),false);
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({scope:"Notifications navigation",baseline:notificationsBaseline,ok:true,osSandbox:sandbox.enabled,evidence,errors}));
 		return;
 	}
 	if (coordinationFocus) {
@@ -1859,15 +1946,15 @@ try {
 		return;
 	}
 	const topbar = page.getByTestId("panel-topbar-controls");
-	await expect(topbar.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();
+	await expect(page.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();
 	await expect.poll(() => notificationStreams.size).toBe(1);
 	notifications = [
 		{ id: "smoke-needs-input", type: "needs_input", title: "Smoke task needs action", body: "The remote agent is waiting for your answer.", target: { kind: "session", sessionId: "smoke-session" } },
 		{ id: "smoke-merged", type: "pr_merged", title: "Smoke change merged", body: "The remote pull request was merged.", target: { kind: "session", sessionId: "smoke-session" } },
 	].map((item) => ({ ...item, sessionId: "smoke-session", projectId: "smoke-project", prUrl: "", status: "unread", createdAt: "2026-11-22T00:00:00Z" }));
 	notify("notification_created");
-	await expect(topbar.getByRole("button", { name: /2 unread notifications/i })).toBeVisible();
-	await topbar.getByRole("button", { name: /2 unread notifications/i }).click();
+	await expect(page.getByRole("button", { name: /^Notifications, 2 unread/ })).toBeVisible();
+	await page.getByRole("button", { name: /^Notifications, 2 unread/ }).click();
 	const inbox = page.getByRole("dialog", { name: "Notifications", exact: true });
 	await expect(inbox.getByText("Smoke task needs action", { exact: true })).toBeVisible();
 	await expect(inbox.getByText("Smoke change merged", { exact: true })).toBeVisible();
@@ -2277,7 +2364,7 @@ try {
 	await expect.poll(() => defaultInterface).toBe("tui");
 	await page.screenshot({ path: join(evidence, "project-defaults.png") });
 	await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
-	await page.getByRole("button", { name: "New session", exact: true }).click();
+	await page.getByRole("button", { name: "New general session on ASB smoke", exact: true }).click();
 	await expect(page).toHaveURL(/\/new\?/);
 	await expect(page.getByRole("dialog")).toHaveCount(0);
 	await expect(page.getByRole("button", { name: "Session interface", exact: true })).toHaveText("Terminal UI");
