@@ -22,7 +22,11 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   is opened from the project's Harnesses recovery page. The shell regression
   verifies that the project editor stays mounted through both global sections
   and returns on close; the native fixture also exercises the recovery route.
-- All 227 thin tests, frontend and E2E typechecks, thin packaging/audit and the
+- `6e965531ec` merges private main `627f68cfb5`, preserving its explicit Board
+  navigation and inert project labels. The Board test uses the retained Harnesses
+  panel instead of the removed Appearance page and verifies that the global
+  Settings dialog leaves the underlying Board selection intact.
+- All 229 thin tests, frontend and E2E typechecks, thin packaging/audit and the
   three real Electron API-boundary tests pass on Node 24.22.3. The focused native
   settings fixture verifies first pairing, editing, forgetting the final host,
   width changes, preserved route, Escape dismissal and restored footer focus.
