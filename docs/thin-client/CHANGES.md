@@ -96,6 +96,28 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
 - Requires an updated owning daemon; no renderer, API, listener, desktop execution
   or authentication boundary changes. Existing native transcripts are read-only.
 
+## Repeated queue PR cycles (2026-11-28)
+
+- `0f5830cb94` restores saved Auto merge supervision when a successfully
+  completed item's existing lead tracks another open PR. The same item, lead,
+  launch identity, publishing authority and reviewer/task-agent settings survive
+  every cycle. No opening prompt or completed PR is replayed.
+- Admission atomically checks the current queue generation, running intent,
+  successful outcome, saved Auto merge choice, lead/project availability, PR
+  ownership and free lane. Occupied lanes wait; Stop/cancel and ordinary stale
+  writes cannot reopen work. Current-head reviews and fresh provider merge
+  guards remain mandatory for every subsequent PR.
+- Completed-item inspection and requested orchestrator follow-ups retain the
+  saved workflow. Queued follow-up delivery honours Stop even before a new PR
+  reactivates the item. Direct human restrictions remain authoritative.
+- Focused checks cover four cycles, restart discovery, independent PR review,
+  lane waiting, ownership, cancellation, generation/revision races, concurrent
+  admission and stopped delivery. Broad validation and exact environment gaps
+  are recorded in the PR and session report.
+- Preserve the candidate/guarded-update SQL, scheduler, supervision and workflow
+  context when merging upstream. Generated sqlc bindings change together. No
+  migration, new API shape, listener, desktop capability or rollout is added.
+
 ## Visible compaction and consequential chat outcomes (2026-11-28)
 
 - `379aa85077` keeps compaction markers and available token savings outside
