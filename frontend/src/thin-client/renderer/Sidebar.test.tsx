@@ -73,11 +73,42 @@ it("keeps duplicate project/session ids scoped to the selected remote host", () 
 	expect(screen.getByRole("button", { name: "Agent B" })).toHaveAttribute("aria-current", "page");
 	expect(screen.getByRole("button", { name: "Agent A" })).not.toHaveAttribute("aria-current");
 	fireEvent.click(screen.getByRole("button", { name: "Project B" }));
+	expect(props.onProject).not.toHaveBeenCalled();
+	fireEvent.click(screen.getByRole("button", { name: "Board in Project B on Host B" }));
 	expect(props.onProject).toHaveBeenCalledWith("shared-id", "b");
 	fireEvent.click(screen.getByRole("button", { name: "Agent B" }));
 	expect(props.onSession).toHaveBeenCalledWith("shared-id", "shared-session", "b");
 	fireEvent.click(screen.getByRole("button", { name: "New session in Project B on Host B" }));
 	expect(props.onNewSession).toHaveBeenCalledWith("shared-id", "b");
+});
+
+it("selects Board only for the active host's board and leaves the project label inactive", () => {
+	const props = setup({ activeProjectId: "shared-id", activeSessionId: undefined });
+	const board = screen.getByRole("button", { name: "Board in Project B on Host B" });
+	expect(board).toHaveAttribute("aria-current", "page");
+	expect(screen.getByRole("button", { name: "Board in Project A on Host A" })).not.toHaveAttribute("aria-current");
+	expect(screen.getByRole("button", { name: "Project B" })).not.toHaveAttribute("aria-current");
+	for (const route of [{ activeQueue: "shared-id" }, { activeArtifacts: "shared-id" }, { activeSessionId: "shared-session" }, { panel: "harnesses" as const }]) {
+		props.rerender(route);
+		expect(board).not.toHaveAttribute("aria-current");
+	}
+	props.rerender({ settingsOpen: true });
+	expect(board).toHaveAttribute("aria-current", "page");
+});
+
+it("disables Board for an offline host and keeps project expansion independent", () => {
+	const props = setup({ hosts: [{ hostId: "b", label: "Host B", url: "https://b.test", status: "offline" }] });
+	const boardName = "Board in Project B on Host B";
+	expect(screen.getByRole("button", { name: boardName })).toBeDisabled();
+	fireEvent.click(screen.getByRole("button", { name: boardName }));
+	expect(props.onProject).not.toHaveBeenCalled();
+	fireEvent.click(screen.getByRole("button", { name: "Project B" }));
+	expect(screen.getByRole("button", { name: boardName })).toBeVisible();
+	fireEvent.click(screen.getByRole("button", { name: "Toggle Project B on Host B" }));
+	expect(screen.queryByRole("button", { name: boardName })).not.toBeInTheDocument();
+	fireEvent.click(screen.getByRole("button", { name: "Project B" }));
+	expect(screen.queryByRole("button", { name: boardName })).not.toBeInTheDocument();
+	expect(props.onProject).not.toHaveBeenCalled();
 });
 
 it("searches remote sessions with their parent project and restores the tree on Escape", () => {
@@ -152,7 +183,7 @@ it("keeps a collapsed offline host's settings menu available", async () => {
 	expect(screen.getByRole("button", { name: "Toggle Host B" })).toHaveAttribute("aria-expanded", "false");
 });
 
-it("puts work queue, artifacts and the orchestrator before status-ordered tasks and collapses completed work", () => {
+it("puts board, work queue, artifacts and the orchestrator before status-ordered tasks and collapses completed work", () => {
 	const task = (id: string, extra: Partial<WorkspaceSession> = {}): WorkspaceSession => ({ id, title: id, workspaceId: "p", workspaceName: "P", provider: "codex", status: "working", kanbanColumn: "building", updatedAt: "2026-11-22T00:00:00Z", prs: [], ...extra });
 	setup({ workspaces: [{ id: "p", name: "P", hostId: "b", path: "/p", sessions: [task("Completed task", { status: "exited", scmStatus: "merged", kanbanColumn: "ready" }), task("Ready to merge", { status: "mergeable", kanbanColumn: "ready" }), task("Active task"), task("Pinned task", { isPinned: true }), task("Orchestrator", { kind: "orchestrator", activity: { state: "active", lastActivityAt: "2026-11-24T00:00:00Z" } })] }] });
 	expect(screen.queryByRole("button", { name: "Completed task" })).not.toBeInTheDocument();
@@ -160,7 +191,7 @@ it("puts work queue, artifacts and the orchestrator before status-ordered tasks 
 	const rows = screen.getAllByRole("button").map((button) => button.textContent);
 	const artifacts = screen.getByRole("button", { name: "Artifacts in P on Host B" });
 	expect(Array.from(artifacts.closest("ul")!.querySelectorAll("button")).map(row => row.textContent)).toEqual([
-		"Work queue", "Artifacts", "Orchestrator", "Active task", "Pinned task", "Ready to merge", "Completed (1)",
+		"Board", "Work queue", "Artifacts", "Orchestrator", "Active task", "Pinned task", "Ready to merge", "Completed (1)",
 	]);
 	const orchestrator = within(artifacts.closest("ul")!).getByRole("button", { name: "Orchestrator" });
 	expect(orchestrator.querySelector("[data-orchestrator-icon] img")).toBeInTheDocument();

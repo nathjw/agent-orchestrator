@@ -823,14 +823,14 @@ try {
 	}
 	if (await page.getByRole("button", { name: "Back to sessions", exact: true }).count())
 		await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
-	await page.getByRole("button", { name: "Smoke project", exact: true }).click();
+	await page.getByRole("button", { name: "Board in Smoke project on ASB smoke", exact: true }).click();
 	await expect(page).toHaveURL(/host\/smoke-asb\/project\/smoke-project/);
 	await expect(page.getByText("Loading project…", { exact: true })).toHaveCount(0, { timeout: 20000 });
 	await expect(page.getByText("Task total", { exact: true })).toBeVisible();
 	const taskUsage = page.getByLabel(/^Task total across 4 agents, including archived tabs and reviewers\./);
 	await expect(taskUsage).toContainText("1.6M tok");
 	await expect(taskUsage).toContainText("$2.05");
-	await expect(page.getByRole("button", { name: "Smoke project", exact: true })).toHaveAttribute(
+	await expect(page.getByRole("button", { name: "Board in Smoke project on ASB smoke", exact: true })).toHaveAttribute(
 		"aria-current",
 		"page",
 	);
@@ -839,7 +839,7 @@ try {
 	assert.ok(projectRows.indexOf("Orchestrator") < projectRows.indexOf("Smoke pinned"));
 	assert.ok(projectRows.indexOf("Smoke pinned") < projectRows.indexOf("Smoke agent"));
 	const artifactRow = page.getByRole("button", { name: "Artifacts in Smoke project on ASB smoke", exact: true });
-	assert.deepEqual(await artifactRow.evaluate(row => Array.from(row.closest("ul").querySelectorAll("button")).slice(0,3).map(button=>button.textContent)),["Work queue","Artifacts","Orchestrator"]);
+	assert.deepEqual(await artifactRow.evaluate(row => Array.from(row.closest("ul").querySelectorAll("button")).slice(0,4).map(button=>button.textContent)),["Board","Work queue","Artifacts","Orchestrator"]);
 	const orchestratorRow = page.getByRole("complementary").getByRole("button", { name: "Orchestrator", exact: true });
 	await expect(orchestratorRow.locator("[data-orchestrator-icon] img")).toBeVisible();
 	const labelLeft = async (row,label) => row.evaluate((button,text)=>Array.from(button.querySelectorAll("span")).find(span=>span.textContent===text).getBoundingClientRect().left,label);
@@ -847,6 +847,20 @@ try {
 	assert.ok(Math.abs(await labelLeft(artifactRow,"Artifacts")-taskLabelLeft)<1);
 	assert.ok(Math.abs(await labelLeft(orchestratorRow,"Orchestrator")-taskLabelLeft)<1);
 	await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke ready", exact: true })).toBeVisible();
+	const projectLabel = page.getByRole("button", { name: "Smoke project", exact: true });
+	const boardRow = page.getByRole("button", { name: "Board in Smoke project on ASB smoke", exact: true });
+	await expect(projectLabel).not.toHaveAttribute("aria-current");
+	await page.screenshot({ path: join(evidence, "board-navigation-after.png") });
+	await page.getByRole("button", { name: "Work queue in Smoke project on ASB smoke", exact: true }).click();
+	await expect(page).toHaveURL(/project\/smoke-project\/queue$/);
+	const queueUrl = page.url();
+	await projectLabel.click();
+	await expect(page).toHaveURL(queueUrl);
+	await expect(boardRow).not.toHaveAttribute("aria-current");
+	await page.screenshot({ path: join(evidence, "board-navigation-queue-after.png") });
+	await boardRow.click();
+	await expect(page.getByText("Task total", { exact: true })).toBeVisible();
+	await expect(boardRow).toHaveAttribute("aria-current", "page");
 	await page.getByRole("button", { name: "Completed (1)", exact: true }).click();
 	await expect(page.getByRole("complementary").getByRole("button", { name: "Smoke merged", exact: true })).toBeVisible();
 	if (projectMenuFocus) {
@@ -979,7 +993,7 @@ try {
 	if (projectMenuFocus) {
 		const nav = page.getByRole("complementary");
 		const rows = await artifactRow.evaluate(row => Array.from(row.closest("ul").querySelectorAll("button")).map(button => button.textContent));
-		assert.deepEqual(rows, ["Work queue", "Artifacts", "Orchestrator", "Smoke recently active", "Smoke pinned", "Smoke agent", "Smoke terminal", "Smoke validating", "Smoke in review", "Smoke ready", "Completed (1)"]);
+		assert.deepEqual(rows, ["Board", "Work queue", "Artifacts", "Orchestrator", "Smoke recently active", "Smoke pinned", "Smoke agent", "Smoke terminal", "Smoke validating", "Smoke in review", "Smoke ready", "Completed (1)"]);
 		for (const [label, color] of [["Smoke recently active", "bg-status-working"], ["Smoke validating", "bg-status-validating"], ["Smoke in review", "bg-status-in-review"], ["Smoke ready", "bg-status-ready"]]) {
 			await expect(nav.getByRole("button", { name: label, exact: true }).locator("[data-session-status]")).toHaveClass(new RegExp(color));
 		}
@@ -1007,7 +1021,7 @@ try {
 		await page.reload();
 		await expect(first.getByRole("button", { name: "Scratch artifact session", exact: true })).toBeVisible();
 		await expect(second.getByRole("button", { name: "Second general session", exact: true })).toBeVisible();
-		await first.getByRole("button", { name: "Smoke project", exact: true }).click();
+		await first.getByRole("button", { name: "Board in Smoke project on ASB smoke", exact: true }).click();
 		await page.screenshot({ path: join(evidence, "host-tree-expanded.png") });
 		if (hostSettingsFocus) {
 			await second.getByRole("button", { name: "Host settings for Second host", exact: true }).click();
@@ -1260,7 +1274,7 @@ try {
   await page.getByRole("button",{name:"Inspect context",exact:true}).click();await expect(inspector).toBeVisible();
   await page.getByRole("complementary").getByRole("button",{name:"Smoke agent",exact:true}).click();await expect(inspector).toHaveCount(0);assert.equal(page.url(),originalURL);
   await page.getByRole("button",{name:"Inspect context",exact:true}).click();
-  await page.getByRole("button",{name:"Smoke project",exact:true}).click();await expect(inspector).toHaveCount(0);await expect(page).toHaveURL(/project\/smoke-project$/);
+  await page.getByRole("button",{name:"Board in Smoke project on ASB smoke",exact:true}).click();await expect(inspector).toHaveCount(0);await expect(page).toHaveURL(/project\/smoke-project$/);
   assert.equal(requests.some(([method,path])=>method==="POST"&&path.endsWith("/conversation/messages")),false);
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({scope:"context and session timeline",ok:true,osSandbox:sandbox.enabled,nativeChildrenExpanded:true,rawAndParsed:true,thinking:true,systemAndDefinitions:true,navigation:true,menuIcons:true,noPromptSubmitted:true,evidence,errors}));return;
@@ -1340,7 +1354,7 @@ try {
 	await expect(inbox.getByRole("listitem")).toHaveCount(0);
 	await expect(inbox.getByText(/could not|failed|choose a connected remote host/i)).toHaveCount(0);
 	await page.keyboard.press("Escape");
-	await page.getByRole("button", { name: "Smoke project", exact: true }).click();
+	await page.getByRole("button", { name: "Board in Smoke project on ASB smoke", exact: true }).click();
 	await page.getByRole("button", { name: "Actions for Smoke project on ASB smoke", exact: true }).click();
 	await page.getByRole("menuitem", { name: "Project settings", exact: true }).click();
 	const settingsDialog = page.getByRole("dialog");
