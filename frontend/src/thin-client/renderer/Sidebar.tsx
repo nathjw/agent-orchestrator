@@ -7,7 +7,6 @@ import {
 	Columns2,
 	ChevronRight,
 	MoreVertical,
-	Paintbrush,
 	Plus,
 	Search,
 	Server,
@@ -49,7 +48,7 @@ import { sessionReadKey, useSessionReadStore } from "../../renderer/stores/sessi
 import { useAgentStopStore } from "../../renderer/stores/agent-stop-store";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../../renderer/types/workspace";
 
-export type ThinPanel = "hosts" | "harnesses" | "defaults" | "sessionDefaults" | "archive" | "appearance";
+export type ThinPanel = "harnesses" | "defaults" | "sessionDefaults" | "archive";
 type Props = {
 	hosts: RemoteHost[];
 	workspaces: WorkspaceSummary[];
@@ -63,6 +62,8 @@ type Props = {
 	onHome: () => void;
 	onSelectHost: (hostId: string) => void;
 	onPanel: (panel: ThinPanel, hostId?: string) => void;
+	settingsOpen: boolean;
+	onSettings: () => void;
 	onProject: (projectId: string, hostId: string) => void;
 	activeQueue?: string;
 	onQueue?: (projectId: string, hostId: string) => void;
@@ -367,9 +368,6 @@ export function ThinSidebar(props: Props) {
 												<DropdownMenuItem onSelect={() => props.onPanel("archive", item.hostId)}>
 													<Archive aria-hidden="true" />Archive
 												</DropdownMenuItem>
-												<DropdownMenuItem onSelect={() => props.onPanel("hosts", item.hostId)}>
-													<Server aria-hidden="true" />Remote hosts
-												</DropdownMenuItem>
 												<DropdownMenuItem onSelect={() => props.onPanel("harnesses", item.hostId)}>
 													<Bot aria-hidden="true" />Harnesses
 												</DropdownMenuItem>
@@ -437,10 +435,10 @@ export function ThinSidebar(props: Props) {
 					<SidebarMenu className="gap-0.5">
 						<SidebarMenuItem>
 							<SidebarTopNavRow
-								icon={<Paintbrush aria-hidden="true" />}
-								label="Appearance"
-								active={panel === "appearance"}
-								onClick={() => props.onPanel("appearance")}
+									icon={<Settings aria-hidden="true" />}
+									label="Settings"
+									active={props.settingsOpen}
+									onClick={props.onSettings}
 							/>
 						</SidebarMenuItem>
 					</SidebarMenu>
