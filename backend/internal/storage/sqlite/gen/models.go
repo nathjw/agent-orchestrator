@@ -1187,6 +1187,10 @@ type WorkQueueContinuation struct {
 	CreatedAt            time.Time
 }
 
+type WorkQueueFollowupOwner struct {
+	ItemID string
+}
+
 type WorkQueueItem struct {
 	ID                string
 	ProjectID         string
@@ -1218,6 +1222,7 @@ type WorkQueueItem struct {
 	RaisedBySessionID string
 	RaisedByName      string
 	RuntimeFailures   int64
+	PRCycle           int64
 }
 
 type WorkQueueLane struct {

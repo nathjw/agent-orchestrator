@@ -14,6 +14,10 @@ import (
 )
 
 func followupFixture(t *testing.T, change ...func(*domain.WorkQueueSettings)) (*Service, *sqlite.Store, *fakeRuntime, domain.WorkQueueItem) {
+	return followupFixtureRoot(t, "completed", change...)
+}
+
+func followupFixtureRoot(t *testing.T, outcome string, change ...func(*domain.WorkQueueSettings)) (*Service, *sqlite.Store, *fakeRuntime, domain.WorkQueueItem) {
 	t.Helper()
 	s, st, rt := fixture(t)
 	settings := settingsFixture()
@@ -33,7 +37,7 @@ func followupFixture(t *testing.T, change ...func(*domain.WorkQueueSettings)) (*
 	if _, err := s.Launch(t.Context(), i.ID, i.Attempt, "orchestrator"); err != nil {
 		t.Fatal(err)
 	}
-	lead, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, Mode: domain.SessionModeChat, Harness: domain.HarnessCodex, ClientRequestCommitted: true,
+	lead, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, Mode: domain.SessionModeChat, Harness: domain.HarnessCodex, ClientRequestCommitted: true, Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir()},
 		ClientRequestID: "work:" + domain.WorkQueueLeadRequestID(i.ID), CreatedAt: time.Now(), UpdatedAt: time.Now()})
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +52,28 @@ func followupFixture(t *testing.T, change ...func(*domain.WorkQueueSettings)) (*
 	if err := st.UpdateWorkQueueItem(t.Context(), i); err != nil {
 		t.Fatal(err)
 	}
-	rt.work[domain.WorkQueueLeadRequestID(i.ID)] = domain.CoordinationWork{Phase: "finished", Outcome: "completed", TargetSessionID: lead.ID}
+	id := domain.WorkQueueLeadRequestID(i.ID)
+	if _, _, err := st.ReserveCoordinationWork(t.Context(), domain.CoordinationWork{ID: id, RequestHash: "root-hash", PayloadJSON: "{}", CallerSessionID: caller.ID, TargetSessionID: lead.ID, Operation: "spawn", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FinishCoordinationWork(t.Context(), id, outcome, "", "original receipt", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	root, found, err := st.GetCoordinationWork(t.Context(), id)
+	if err != nil || !found {
+		t.Fatal(root, err)
+	}
+	rt.work[id] = root
+	if outcome != "completed" {
+		sweep(t, s, 1)
+		if read(t, s, i.ID).Phase != "blocked" {
+			t.Fatal("failed launch did not block")
+		}
+	}
+	original := followupPR(t, st, read(t, s, i.ID), 1)
+	if err := st.MarkPRMerged(t.Context(), original.URL, "original-merge", time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	rt.ready[i.ID] = true
 	rt.merged = map[string]bool{i.ID: true}
 	sweep(t, s, 3)

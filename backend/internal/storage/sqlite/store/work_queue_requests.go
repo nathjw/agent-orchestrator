@@ -117,7 +117,19 @@ func queueRequestHeld(ctx context.Context, q *gen.Queries, id string) (bool, err
 	if err != nil {
 		return false, err
 	}
-	return !queue.Running || item.CancelRequested || item.Phase == "paused" || item.Phase == "stopping", nil
+	if !queue.Running || item.CancelRequested || item.Phase == "paused" || item.Phase == "stopping" {
+		return true, nil
+	}
+	if item.State == "completed" {
+		_, err := q.GetWorkQueuePause(ctx, item.ID)
+		if err == nil {
+			return true, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return false, err
+		}
+	}
+	return false, nil
 }
 
 // CancelWorkQueueRequests consumes pending outcomes only after confirmed process shutdown.
@@ -179,4 +191,12 @@ func (s *Store) ClearWorkQueuePause(ctx context.Context, item string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.qw.ClearWorkQueuePause(ctx, item)
+}
+
+// MarkWorkQueuePauseStopped records confirmed shutdown, without replacing owners.
+func (s *Store) MarkWorkQueuePauseStopped(ctx context.Context, item string, generation int64) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, err := s.qw.MarkWorkQueuePauseStopped(ctx, gen.MarkWorkQueuePauseStoppedParams{ItemID: item, Generation: generation})
+	return err
 }

@@ -41,6 +41,10 @@ type Store interface {
 	GetWorkQueueItem(context.Context, string) (domain.WorkQueueItem, bool, error)
 	WorkQueueItemForSession(context.Context, domain.SessionID) (domain.WorkQueueItem, bool, error)
 	ListWorkQueueItems(context.Context, domain.ProjectID) ([]domain.WorkQueueItem, error)
+	ListWorkQueueFollowupOwners(context.Context, domain.ProjectID) ([]domain.WorkQueueItem, error)
+	GetWorkQueuePause(context.Context, string) (domain.WorkQueuePause, bool, error)
+	ClearWorkQueuePause(context.Context, string) error
+	CancelCompletedWorkQueueFollowup(context.Context, domain.WorkQueueItem, time.Time) error
 	ListActiveWorkQueueItems(context.Context, domain.ProjectID) ([]domain.WorkQueueItem, error)
 	ListActiveAndFailedWorkQueueItems(context.Context, domain.ProjectID) ([]domain.WorkQueueItem, error)
 	EditWorkQueueItem(context.Context, domain.WorkQueueItem) error

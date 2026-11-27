@@ -123,6 +123,7 @@ type WorkQueueItem struct {
 	DispatchAccepted bool                  `json:"-"`
 	CancelRequested  bool                  `json:"cancelRequested"`
 	RuntimeFailures  int64                 `json:"-"`
+	PRCycle          int64                 `json:"-"`
 	ResumeGeneration int64                 `json:"-"`
 	Revision         int64                 `json:"revision"`
 	CreatedAt        time.Time             `json:"createdAt"`
@@ -213,6 +214,7 @@ func WorkQueueLeadRequestID(id string) string { return "queue-lead-" + id }
 // WorkQueuePause retains which controllers the queue actually stopped.
 // Starting must never resurrect tabs the user had already stopped or locked.
 type WorkQueuePause struct {
+	Stopped    bool        `json:"stopped,omitempty"`
 	CapturedAt time.Time   `json:"capturedAt"`
 	Generation int64       `json:"generation"`
 	Agents     []SessionID `json:"agents"`

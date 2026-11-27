@@ -27,6 +27,9 @@ func (s *Service) Recover(ctx context.Context) error {
 		if !q.Running {
 			continue
 		}
+		if err := s.captureFollowups(ctx, q.ProjectID, q.Generation); err != nil {
+			return err
+		}
 		items, err := s.d.Store.ListActiveWorkQueueItems(ctx, q.ProjectID)
 		if err != nil {
 			return err
@@ -58,11 +61,18 @@ func (s *Service) PrepareShutdown(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if len(items) == 0 {
+		followups, err := s.d.Store.ListWorkQueueFollowupOwners(ctx, q.ProjectID)
+		if err != nil {
+			return err
+		}
+		if len(items) == 0 && len(followups) == 0 {
 			continue
 		}
 		q, err = s.d.Store.AdvanceWorkQueueEpoch(ctx, q.ProjectID, s.d.Now().UTC())
 		if err != nil {
+			return err
+		}
+		if err := s.captureFollowups(ctx, q.ProjectID, q.Generation); err != nil {
 			return err
 		}
 		for _, i := range items {

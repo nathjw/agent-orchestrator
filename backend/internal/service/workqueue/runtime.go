@@ -28,7 +28,7 @@ type Runtime interface {
 	Startup(context.Context, domain.WorkQueueItem) (domain.CoordinationWork, error)
 	Launch(context.Context, domain.WorkQueueItem) (domain.CoordinationWork, error)
 	Work(context.Context, string) (domain.CoordinationWork, bool, error)
-	Starting(string) bool
+	Starting(context.Context, string) (bool, error)
 	Lead(context.Context, string) (domain.SessionRecord, bool, error)
 	Stop(context.Context, domain.WorkQueueItem, int64) error
 	Resume(context.Context, domain.WorkQueueItem, int64) error
@@ -57,6 +57,7 @@ type runtimeStore interface {
 	SaveWorkQueuePause(context.Context, string, int64, domain.WorkQueuePause) error
 	GetWorkQueuePause(context.Context, string) (domain.WorkQueuePause, bool, error)
 	ClearWorkQueuePause(context.Context, string) error
+	MarkWorkQueuePauseStopped(context.Context, string, int64) error
 	ConversationForSession(context.Context, domain.SessionID) (domain.ConversationRecord, error)
 	LatestVisibleUserTurnSettled(context.Context, string, domain.SessionID) (bool, error)
 	LatestConversationTurn(context.Context, string) (domain.ConversationTurn, error)
@@ -188,7 +189,21 @@ func (r SessionRuntime) Capture(ctx context.Context, i domain.WorkQueueItem, gen
 				continue
 			}
 			snapshot.Agents = append(snapshot.Agents, rec.ID)
-			if rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked || rec.Activity.State == domain.ActivityWaitingInput || rec.Metadata.ConversationCheckpointUnsettled {
+			active := rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked || rec.Activity.State == domain.ActivityWaitingInput || rec.Metadata.ConversationCheckpointUnsettled
+			if !active && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+				conv, err := r.Store.ConversationForSession(ctx, rec.ID)
+				if err != nil && !errors.Is(err, domain.ErrNoConversation) {
+					return err
+				}
+				if err == nil {
+					settled, err := r.Store.LatestVisibleUserTurnSettled(ctx, conv.ID, rec.ID)
+					if err != nil {
+						return err
+					}
+					active = !settled
+				}
+			}
+			if active {
 				snapshot.Active = append(snapshot.Active, rec.ID)
 			}
 		}
@@ -222,7 +237,7 @@ func (r SessionRuntime) Stop(ctx context.Context, i domain.WorkQueueItem, genera
 			return fmt.Errorf("%s: %s", a.SessionID, a.Error)
 		}
 	}
-	return nil
+	return r.Store.MarkWorkQueuePauseStopped(ctx, i.ID, generation)
 }
 
 // Resume restores only captured controllers and interrupted assignments.
@@ -336,7 +351,7 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 	if err != nil {
 		return err
 	}
-	if ok && root.Phase == "finished" && root.Outcome != "completed" {
+	if i.State != "completed" && i.PRCycle == 0 && ok && root.Phase == "finished" && root.Outcome != "completed" {
 		hash := sha256.Sum256([]byte(fmt.Sprintf("%s/retry/%s/%d", i.ID, i.Attempt, generation)))
 		if _, err = r.Coordination.TrackQueueInput(ctx, "queue-retry-"+hex.EncodeToString(hash[:20]), i.LeadSessionID, "[AO work queue retry] Continue the saved assignment in this task. Preserve retained work and finish the original deliverable without repeating completed work. Never diagnose Orchestrator or harness failures; persistent application failures require human intervention."); err != nil {
 			return err
@@ -570,7 +585,19 @@ func (r SessionRuntime) Cancel(ctx context.Context, id string) error {
 	return r.Store.CancelWorkQueueRequests(ctx, id, time.Now().UTC())
 }
 
-// Starting retains a lane while its lead spawn call can still create a controller.
-func (r SessionRuntime) Starting(item string) bool {
-	return r.Coordination.QueueRequestInFlight(domain.WorkQueueLeadRequestID(item))
+// Starting retains ownership while any owned spawn/input delivery is in flight.
+func (r SessionRuntime) Starting(ctx context.Context, item string) (bool, error) {
+	if r.Coordination.QueueRequestInFlight(domain.WorkQueueLeadRequestID(item)) {
+		return true, nil
+	}
+	requests, err := r.Store.ListWorkQueueOwnedRequests(ctx, item)
+	if err != nil {
+		return false, err
+	}
+	for _, w := range requests {
+		if r.Coordination.QueueRequestInFlight(w.ID) {
+			return true, nil
+		}
+	}
+	return false, nil
 }

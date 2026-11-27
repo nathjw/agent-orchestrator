@@ -39,6 +39,11 @@ func (s *Service) Cancel(ctx context.Context, project domain.ProjectID, id strin
 	if err != nil {
 		return err
 	}
+	if i.State == "completed" && i.Revision == revision {
+		err := s.d.Store.CancelCompletedWorkQueueFollowup(ctx, i, s.d.Now().UTC())
+		s.Wake()
+		return changed(err)
+	}
 	if i.State != "in_progress" || i.Revision != revision {
 		return changed(domain.ErrWorkQueueConflict)
 	}
@@ -177,10 +182,18 @@ func (s *Service) HoldWork(ctx context.Context, w domain.CoordinationWork) (bool
 		return false, err
 	}
 	followup := i.State == "completed" && i.Outcome == "completed" && i.Settings.AutoMerge &&
-		w.TargetSessionID == i.LeadSessionID && (w.Operation == "send" || w.Operation == "steer") &&
 		w.Phase != "finished"
 	if i.State == "completed" && !followup {
 		return i.CancelRequested, nil
+	}
+	if i.State == "completed" {
+		_, paused, err := s.d.Store.GetWorkQueuePause(ctx, i.ID)
+		if err != nil {
+			return false, err
+		}
+		if paused {
+			return true, nil
+		}
 	}
 	q, _, err := s.d.Store.GetWorkQueue(ctx, i.ProjectID)
 	if err != nil {
@@ -290,11 +303,22 @@ func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool
 			return false, err
 		}
 	}
-	items, err := s.d.Store.ListActiveAndFailedWorkQueueItems(ctx, project)
+	followups, err := s.d.Store.ListWorkQueueFollowupOwners(ctx, project)
 	if err != nil {
 		return false, err
 	}
 	changedAny := false
+	for _, i := range followups {
+		changed, err := s.reconcileFollowup(ctx, i)
+		if err != nil {
+			return changedAny, err
+		}
+		changedAny = changedAny || changed
+	}
+	items, err := s.d.Store.ListActiveAndFailedWorkQueueItems(ctx, project)
+	if err != nil {
+		return changedAny, err
+	}
 	for _, i := range items {
 		if i.State == "completed" {
 			continue
@@ -469,7 +493,11 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 		return false, err
 	}
 	if !q.Running || i.CancelRequested || i.Phase == "stopping" {
-		if s.d.Runtime.Starting(i.ID) {
+		starting, err := s.d.Runtime.Starting(ctx, i.ID)
+		if err != nil {
+			return false, err
+		}
+		if starting {
 			// Startup is still allowed to settle, so retain the lane without
 			// treating this expected wait as a failure or churning CDC updates.
 			legacyWait := i.Error == "Waiting for task startup to settle"
@@ -618,7 +646,7 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 		}
 		return false, nil
 	}
-	if rootFound && root.Phase == "finished" && root.Outcome != "completed" && i.ResumeGeneration == 0 {
+	if rootFound && root.Phase == "finished" && root.Outcome != "completed" && i.ResumeGeneration == 0 && i.PRCycle == 0 {
 		i.Phase = "blocked"
 		i.Error = manualInterventionPrefix + fmt.Sprintf("task request %s. %s", root.Outcome, root.ErrorMessage)
 		return s.save(ctx, i)

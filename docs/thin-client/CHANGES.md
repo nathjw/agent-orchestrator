@@ -118,8 +118,11 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   admission and stopped delivery. Broad validation and exact environment gaps
   are recorded in the PR and session report.
 - Preserve the candidate/guarded-update SQL, scheduler, supervision and workflow
-  context when merging upstream. Generated sqlc bindings change together. No
-  migration, new API shape, listener, desktop capability or rollout is added.
+  context when merging upstream. Generated sqlc bindings change together. The
+  review correction adds migration `20261127165608289` for durable follow-up
+  ownership and an internal PR-cycle counter. Pause changes use DB-trigger CDC.
+  No public API shape, listener or desktop capability changes; an owning-daemon
+  update is required and is separate from this implementation.
 - `2052a14b30` gates unfinished follow-up delivery by request phase rather
   than timestamp ordering. A red/green reservation-versus-completion regression
   preserves Stop, and generic workflow guidance respects each project's default

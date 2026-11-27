@@ -5,7 +5,7 @@ INSERT INTO project_work_queues(project_id,created_at,updated_at) VALUES(?,?,?) 
 SELECT * FROM project_work_queues WHERE project_id=?;
 
 -- name: ListScheduledWorkQueues :many
-SELECT * FROM project_work_queues q WHERE running=TRUE OR EXISTS(SELECT 1 FROM work_queue_items i WHERE i.project_id=q.project_id AND i.state='in_progress') ORDER BY q.updated_at,q.project_id LIMIT 1000;
+SELECT * FROM project_work_queues q WHERE running=TRUE OR EXISTS(SELECT 1 FROM work_queue_items i WHERE i.project_id=q.project_id AND i.state='in_progress') OR EXISTS(SELECT 1 FROM work_queue_followup_owners f JOIN work_queue_items i ON i.id=f.item_id WHERE i.project_id=q.project_id) ORDER BY q.updated_at,q.project_id LIMIT 1000;
 
 -- name: UpdateProjectWorkQueue :execrows
 UPDATE project_work_queues SET running=?,generation=generation+1,revision=revision+1,completion_rule=?,error='',updated_at=? WHERE project_id=? AND revision=?;
@@ -54,6 +54,14 @@ ORDER BY created_at,id;
 -- name: ListActiveWorkQueueItems :many
 SELECT * FROM work_queue_items WHERE project_id=? AND state='in_progress' ORDER BY created_at,id;
 
+-- name: ListWorkQueueFollowupOwners :many
+SELECT * FROM work_queue_items WHERE project_id=? AND id IN (SELECT item_id FROM work_queue_followup_owners) ORDER BY created_at,id;
+
+-- name: CancelCompletedWorkQueueFollowup :execrows
+UPDATE work_queue_items SET cancel_requested=TRUE,revision=revision+1,updated_at=sqlc.arg(now)
+WHERE id=sqlc.arg(id) AND revision=sqlc.arg(revision) AND state='completed' AND outcome='completed'
+ AND id IN (SELECT item_id FROM work_queue_followup_owners);
+
 -- name: NextWorkQueueItemPosition :one
 SELECT CAST(COALESCE(MAX(position),0)+1024 AS INTEGER) FROM work_queue_items WHERE lane_id=?;
 
@@ -83,7 +91,7 @@ WHERE id=? AND state<>'completed' AND revision=?;
 -- Successful auto-merge items have no open PRs at completion. A new tracked PR
 -- admits another cycle on the same lead, without replaying its launch request.
 UPDATE work_queue_items SET state='in_progress',phase='running',outcome='',error='',completed_at=NULL,
- revision=revision+1,updated_at=sqlc.arg(now)
+ pr_cycle=pr_cycle+1,revision=revision+1,updated_at=sqlc.arg(now)
 WHERE work_queue_items.id=sqlc.arg(id) AND work_queue_items.revision=sqlc.arg(revision)
  AND state='completed' AND outcome='completed' AND cancel_requested=FALSE
  AND json_extract(settings_json,'$.autoMerge')=TRUE
@@ -94,6 +102,7 @@ WHERE work_queue_items.id=sqlc.arg(id) AND work_queue_items.revision=sqlc.arg(re
             AND s.project_id=work_queue_items.project_id AND s.is_terminated=FALSE
             AND s.task_agent_locked=FALSE AND s.task_agent_archived=FALSE)
  AND EXISTS(SELECT 1 FROM pr WHERE pr.session_id=work_queue_items.lead_session_id AND pr.pr_state IN ('open','draft'))
+ AND NOT EXISTS(SELECT 1 FROM work_queue_pauses p WHERE p.item_id=work_queue_items.id)
  AND NOT EXISTS(SELECT 1 FROM work_queue_items active
                 WHERE active.lane_id=work_queue_items.lane_id AND active.state='in_progress');
 
@@ -126,7 +135,7 @@ WHERE w.id = 'queue-lead-' || i.id
  OR caller.task_parent_id = i.lead_session_id OR target.task_parent_id = i.lead_session_id
  OR caller.client_request_id = 'work:queue-lead-' || i.id
  OR target.client_request_id = 'work:queue-lead-' || i.id
-ORDER BY w.created_at, w.id LIMIT 1001;
+ORDER BY w.created_at, w.id;
 
 -- name: ListFailedWorkQueueInputs :many
 SELECT w.* FROM coordination_work_requests w
@@ -192,3 +201,7 @@ UPDATE project_work_queues SET generation=generation+1, revision=revision+1, upd
 
 -- name: ClearWorkQueuePause :exec
 DELETE FROM work_queue_pauses WHERE item_id=?;
+
+-- name: MarkWorkQueuePauseStopped :execrows
+UPDATE work_queue_pauses SET snapshot_json=json_set(snapshot_json,'$.stopped',json('true'))
+WHERE item_id=? AND generation=? AND COALESCE(json_extract(snapshot_json,'$.stopped'),FALSE)=FALSE;

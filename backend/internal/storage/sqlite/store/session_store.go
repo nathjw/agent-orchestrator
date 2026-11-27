@@ -1119,7 +1119,8 @@ func (s *Store) GetSession(ctx context.Context, id domain.SessionID) (domain.Ses
 			if err != nil {
 				return domain.SessionRecord{}, false, err
 			}
-			rec.WorkQueueHeld = item.CancelRequested || item.State == "in_progress" && !queue.Running
+			resumable := item.State == "in_progress" || item.Outcome == "completed" && item.Settings.AutoMerge
+			rec.WorkQueueHeld = item.CancelRequested || resumable && !queue.Running
 		}
 	}
 	return rec, true, nil

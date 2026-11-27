@@ -62,8 +62,12 @@ This avoids treating a conversation about delivered work as another delivery.
 If the original lane is occupied, the follow-up waits for it to become free;
 other active items are never displaced. Once a lane frees, waiting tracked
 follow-ups are reconsidered before pending starts, so a backlog cannot starve
-their supervision. Stop fences delivery, reactivation and merging,
-and Start can resume eligible work. Pending input reserved around completion
+their supervision. Execution ownership is independent of lane admission: delivered
+follow-ups, unsettled Chat turns and active task agents remain visible to Stop,
+shutdown capture and recovery while the item stays completed. Stop interrupts the
+lead and its agents; Start restores only captured owners and interrupted inputs.
+Cancel ends the running follow-up while retaining the prior successful outcome.
+Stop fences delivery, reactivation and merging, and Start can resume eligible work. Pending input reserved around completion
 also honours Stop; an older creation timestamp does not let delivery through.
 Cancelled items, terminated/locked/archived
 leads, archived projects and items without saved Auto merge cannot reactivate
@@ -73,7 +77,12 @@ items, and concurrent admissions accept only one new cycle.
 Merge seams: the candidate and guarded-update queries in `work_queue.sql`,
 queue reconciliation and completed-item message admission, inspection workflow
 context and the shared lead instructions. The SQL bindings are regenerated;
-there is no migration, new API shape, listener, desktop execution or deployment.
+the additive `20261127165608289_work_queue_followup_ownership.sql` migration
+adds an internal PR-cycle counter, a view over durable execution ownership and
+pause-snapshot change triggers. Later cycles retain the original failed or
+interrupted receipt without treating it as a new failure or replaying the opening
+assignment. No public API shape, listener or desktop execution capability changes.
+The owning daemon needs updating to apply this repair; deployment is separate.
 
 ## Implementation and validation
 
