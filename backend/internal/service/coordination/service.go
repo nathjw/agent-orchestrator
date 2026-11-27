@@ -147,11 +147,11 @@ type Deps struct {
 
 // Service reconciles requested work and delivers its durable completion receipt.
 type Service struct {
-	d            Deps
-	inFlight     sync.Map
-	spawnFlight  sync.Map
-	targetFlight sync.Map
-	wake         chan struct{}
+	d              Deps
+	inFlight       sync.Map
+	dispatchFlight sync.Map
+	targetFlight   sync.Map
+	wake           chan struct{}
 }
 
 // New constructs a coordinator; Start enables its bounded recovery loop.
@@ -482,15 +482,16 @@ func (s *Service) Process(ctx context.Context, id string) error {
 			return err
 		}
 	}
+	// Publish delivery ownership before the final Stop/cancel checks for both
+	// new and retained targets. Receipt-only processing returned above and must
+	// not make a paused queue wait on an unrelated observation.
+	s.dispatchFlight.Store(id, struct{}{})
+	defer s.dispatchFlight.Delete(id)
 	if w.TargetSessionID == "" {
 		if input.Spawn == nil {
 			return s.finish(ctx, w, "failed", "", "Missing spawn request")
 		}
 		cfg := input.Spawn.config(w.CallerSessionID, w.ID, w.RequestHash)
-		// Publish startup ownership before the final Stop/cancel check. Ordinary
-		// receipt observation holds inFlight too, but cannot create a controller.
-		s.spawnFlight.Store(id, struct{}{})
-		defer s.spawnFlight.Delete(id)
 		if s.d.HoldWork != nil {
 			held, err := s.d.HoldWork(ctx, w)
 			if err != nil || held {
