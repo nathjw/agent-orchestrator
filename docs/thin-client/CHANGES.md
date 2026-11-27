@@ -33,6 +33,10 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   through graceful/unclean daemon recovery and same-lead controller restoration.
   Restoration cannot clear an unresolved workflow failure. Controlled recovery
   tests cover counts one/two, exhaustion, successful retries and ownership waits.
+- `4cb4d1114e` retains a validated startup target before failure fencing and
+  observes terminal retry/resume inputs after they leave outstanding work.
+  Real coordination/SQLite regressions retain the lead through human Retry,
+  fence new failed/uncertain turns once, and prevent callback or prompt replay.
 - Merged private main `51f3b8e451`, preserving both ledger entries. The only
   conflict was this ledger; upstream chat and storage changes are retained.
 - Integrated private main `7dc0c05018` with its process/reviewer lifecycle
