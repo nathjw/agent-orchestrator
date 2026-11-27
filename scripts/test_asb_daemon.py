@@ -230,6 +230,50 @@ class BuildTests(unittest.TestCase):
                 builder.main()
             run.assert_not_called()
 
+    def test_native_local_runtime_build_needs_no_asb_or_ssh(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            resources = root / "installed/resources"
+            fixture(resources)
+            packager.package_bundle(resources, root / "old-bundle", COMMIT, COMPATIBILITY)
+            cache = root / "cache"
+            cache.mkdir()
+            args = argparse.Namespace(ref="HEAD", local_runtime=resources, runtime_bundle=None, runtime_ref=None, sandbox=None)
+
+            def git(*args):
+                if args[:2] == ("worktree", "add"):
+                    source = Path(args[3]) / "backend/internal/localprofile/enabled.go"
+                    source.parent.mkdir(parents=True)
+                    source.write_text("package localprofile\n")
+                return COMMIT if args[0] == "rev-parse" else ""
+
+            def run(command, **kwargs):
+                command = [str(value) for value in command]
+                self.assertIn(command[0], ("git", "go"))
+                result = ""
+                if command[0] == "go":
+                    if command[1] == "build":
+                        binary = Path(command[command.index("-o") + 1])
+                        binary.write_bytes(b"private daemon")
+                        binary.chmod(0o700)
+                    elif command[1] == "version":
+                        result = "CGO_ENABLED=0 ao_local"
+                elif "describe" in command:
+                    result = "v0.15.3"
+                else:
+                    result = "2026-11-27T00:00:00Z"
+                return subprocess.CompletedProcess(command, 0, result)
+
+            with patch.object(builder, "source_snapshot", return_value=COMMIT), patch.object(builder, "git", side_effect=git), \
+                    patch.object(builder, "schema", return_value=COMPATIBILITY), patch.object(builder, "run", side_effect=run):
+                artifact = builder.build_reusing_runtime(args, None, cache)
+            self.assertTrue(builder.verify_checksum(artifact))
+            with tarfile.open(artifact) as archive:
+                meta = json.load(archive.extractfile("resources/asb-bundle.json"))
+                self.assertEqual(meta["profile"], "ao_local")
+                self.assertEqual(meta["runtimeSourceCommit"], COMMIT)
+                self.assertEqual(archive.extractfile("resources/daemon/ao").read(), b"private daemon")
+
 
 if __name__ == "__main__":
     unittest.main()

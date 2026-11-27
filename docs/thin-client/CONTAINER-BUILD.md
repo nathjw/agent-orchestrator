@@ -1,5 +1,14 @@
 # Self-contained ASB bundle builds
 
+The same bundle can update an existing Linux x64 local host with
+`./deploy-local-daemon.sh --bundle /path/to/bundle.tar.gz`. Without `--bundle`,
+that command builds the working directory, reusing matching installed runtimes
+or selecting Docker automatically. See [local deployment](DAEMON.md#daemon-on-the-desktops-host).
+
+To build from an installed local runtime without installing anything, use
+`./build-asb-daemon.sh --builder reuse --local-runtime "$HOME/.ao/local-host/current/resources"`.
+The shared builder still compares every ACP/tmux source input before reusing it.
+
 The complete bundle also carries a checksum-pinned remote browser package and
 Ubuntu ASB installer (`scripts/asb-browser`). Nothing executes or installs that
 browser on the build/desktop OS. ASB config prepares it before bundle activation
@@ -98,7 +107,7 @@ the emulation for Apple Silicon.
 ## Checks
 
 ```bash
-python3 -m unittest discover -s scripts -p test_asb_daemon.py
+python3 -m unittest discover -s scripts -p 'test_*daemon.py'
 bash -n build-asb-daemon.sh deploy-asb-daemon.sh
 ```
 

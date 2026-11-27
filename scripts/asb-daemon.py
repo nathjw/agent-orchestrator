@@ -302,9 +302,20 @@ def build_reusing_runtime(args, asb, cache):
     # The stack closes the runtime archive before the stage directory is removed.
     with tempfile.TemporaryDirectory(prefix="ao-asb-build-", dir=cache) as temporary, contextlib.ExitStack() as stack:
         stage = Path(temporary)
-        run([asb, "start", args.sandbox], stdout=sys.stderr)
-        ssh = ssh_config(asb, args.sandbox, stage / "ssh-config")
-        info = remote_python(ssh, '''import hashlib,json,os,platform,subprocess,sys
+        local_runtime = getattr(args, "local_runtime", None)
+        if local_runtime:
+            local_runtime = local_runtime.resolve()
+            metadata = json.loads((local_runtime / "asb-bundle.json").read_text())
+            if metadata.get("profile") != "ao_local":
+                raise ValueError("Local runtime must belong to an installed ao_local bundle")
+            with (local_runtime / "daemon/ao").open("rb") as source:
+                digest = hashlib.file_digest(source, "sha256").hexdigest()
+            info = {"arch": "x86_64", "sha256": digest,
+                    "version": "commit " + metadata["sourceCommit"]}
+        else:
+            run([asb, "start", args.sandbox], stdout=sys.stderr)
+            ssh = ssh_config(asb, args.sandbox, stage / "ssh-config")
+            info = remote_python(ssh, '''import hashlib,json,os,platform,subprocess,sys
 r="/home/agent/.ao/host/current/resources"
 if not os.path.isfile(r+"/daemon/ao"):
  print(json.dumps({"version":"","sha256":"","arch":platform.machine(),"acp":{},"tmux":{}}));sys.exit()
@@ -315,7 +326,8 @@ print(json.dumps({"version":subprocess.check_output([r+"/daemon/ao","version"],t
             raise ValueError("This builder currently targets Linux x64 ASB guests")
         match = re.search(r"\bcommit ([0-9a-f]{7,40})\b", info["version"])
         previous_commit = git("rev-parse", "--verify", match[1] + "^{commit}") if match else ""
-        runtime_ref = args.runtime_ref if args.runtime_bundle else previous_commit
+        runtime_ref = (metadata.get("runtimeSourceCommit", previous_commit) if local_runtime
+                       else args.runtime_ref if args.runtime_bundle else previous_commit)
         if not runtime_ref:
             raise ValueError("The sandbox has no Orchestrator install to reuse ACP/tmux from; add --runtime-release with an upstream tag whose runtime inputs match (e.g. v0.15.3), or --runtime-bundle and its --runtime-ref")
         runtime_commit = git("rev-parse", "--verify", runtime_ref + "^{commit}")
@@ -326,6 +338,10 @@ print(json.dumps({"version":subprocess.check_output([r+"/daemon/ao","version"],t
         runtime_archive = stage / "runtime.tar.gz"
         if args.runtime_bundle:
             runtime_archive = args.runtime_bundle.resolve()
+        elif local_runtime:
+            with tarfile.open(runtime_archive, "w:gz") as target:
+                for name in RUNTIME_DIRS:
+                    target.add(local_runtime / name.removeprefix("resources/"), arcname=name)
         else:
             with runtime_archive.open("wb") as target:
                 run([*ssh, "tar -czf - -C /home/agent/.ao/host/current resources/acp-runtime resources/tmux"], stdout=target)
@@ -419,22 +435,25 @@ def main():
     parser.add_argument("--bundle", type=Path, help="deploy an already built bundle")
     parser.add_argument("--runtime-bundle", type=Path, help="compatible host bundle supplying ACP/tmux on a fresh guest")
     parser.add_argument("--runtime-ref", help="source commit/tag of --runtime-bundle")
+    parser.add_argument("--local-runtime", type=Path, help="reuse an installed private resources directory without ASB or SSH")
     parser.add_argument("--runtime-release", metavar="TAG", help="seed ACP/tmux on a fresh guest from this official upstream Linux release, e.g. v0.15.3")
     parser.add_argument("--no-tunnel", action="store_true")
     args = parser.parse_args()
     if args.sandbox_name and args.sandbox:
         parser.error("Use either a sandbox name or --sandbox, not both")
     args.sandbox = args.sandbox or args.sandbox_name
-    if (args.mode == "deploy" or (args.builder == "reuse" and not args.bundle)) and not args.sandbox:
+    if (args.mode == "deploy" or (args.builder == "reuse" and not args.bundle and not args.local_runtime)) and not args.sandbox:
         parser.error("A sandbox name is required for deploy or --builder reuse")
     if args.mode == "build" and args.bundle:
         parser.error("--bundle is only valid for deploy")
-    if any((args.runtime_release, args.runtime_bundle, args.runtime_ref)) and args.builder != "reuse":
+    if any((args.runtime_release, args.runtime_bundle, args.runtime_ref, args.local_runtime)) and args.builder != "reuse":
         parser.error("Runtime reuse flags require --builder reuse; Docker builds the runtime from source")
     if args.builder == "reuse" and sys.version_info < (3, 12):
         parser.error("--builder reuse requires Python 3.12 or later")
     if args.runtime_bundle and not args.runtime_ref:
         parser.error("--runtime-bundle requires --runtime-ref")
+    if args.local_runtime and any((args.runtime_release, args.runtime_bundle, args.runtime_ref)):
+        parser.error("--local-runtime cannot be combined with other runtime sources")
     if args.mode == "deploy" and not shutil.which(args.asb):
         parser.error("ASB CLI not found; install/update agent-sandbox or pass --asb /path/to/asb")
     cache = Path(os.environ.get("AO_FORK_BUILD_DIR", Path.home() / ".ao/fork-builds"))
