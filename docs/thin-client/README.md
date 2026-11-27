@@ -392,6 +392,12 @@ their IDs and stored names. Context usage shows actual abbreviated values such a
 **156k of 1M** beside the meter. Exact values and percentage remain in the tooltip;
 when the provider supplies no window size, the readout shows the used count.
 
+Chat web links open in the desktop's external browser by default, including
+keyboard activation, middle clicks and links in hover previews. Use the link's
+context menu **Open in Orchestrator Browser** to explicitly open the remote
+Browser panel. File, session and artifact links retain their existing navigation;
+remote host-local addresses remain unavailable on the desktop.
+
 Click a Chat image to open a maximised viewer filling the app window. Close it
 with **X** or **Escape**. **Left/Right arrow keys** and the header's previous/next
 buttons move through the rendered conversation images in order; the counter
