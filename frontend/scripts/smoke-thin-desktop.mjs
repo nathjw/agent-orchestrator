@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 // Run after thin:package in an isolated worktree. Only disposable fixture data is used.
 const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
 const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
+const globalSettingsFocus = process.env.AO_THIN_SMOKE_SETTINGS_ONLY === "1";
 const projectMenuFocus = process.env.AO_THIN_SMOKE_PROJECT_MENU_ONLY === "1";
 const sessionAgentsFocus = process.env.AO_THIN_SMOKE_SESSION_AGENTS_ONLY === "1";
 const sessionAgentsBaseline = process.env.AO_THIN_SMOKE_SESSION_AGENTS_BASELINE === "1";
@@ -683,12 +684,24 @@ try {
 		await page.getByRole("menuitem", { name, exact: true }).click();
 		await expect(page.getByRole("menu")).toHaveCount(0);
 	};
+	const openSettings = async (section = "Appearance") => {
+		await expect(page.locator('[role="menu"]')).toHaveCount(0);
+		if (!await page.getByRole("dialog", { name: /^(Appearance|Remote hosts)$/ }).count())
+			await page.getByRole("button", { name: "Settings", exact: true }).click();
+		await page.getByRole("dialog").getByRole("button", { name: section, exact: true }).click();
+		await expect(page.getByRole("dialog", { name: section, exact: true })).toBeVisible();
+	};
+	const closeSettings = async () => {
+		await page.getByRole("dialog").getByRole("button", { name: "Close settings", exact: true }).click();
+		await expect(page.locator('[role="dialog"]')).toHaveCount(0);
+	};
 	const checkEmptyHostSetupNavigation = async () => {
-		await page.getByRole("button", { name: "Appearance", exact: true }).click();
-		await expect(page.getByRole("heading", { name: "Appearance", exact: true })).toBeVisible();
+		if (await page.getByRole("dialog", { name: "Remote hosts", exact: true }).count()) await closeSettings();
+		await expect(page.getByRole("heading", { name: "Connect to a remote host", exact: true })).toBeVisible();
+		await openSettings();
 		await page.screenshot({ path: join(evidence, "empty-host-appearance.png") });
-		await page.getByRole("button", { name: "Back to host setup", exact: true }).click();
-		await expect(page.getByRole("heading", { name: "Remote hosts", exact: true })).toBeVisible();
+		await page.getByRole("dialog").getByRole("button", { name: "Remote hosts", exact: true }).click();
+		await expect(page.getByRole("dialog", { name: "Remote hosts", exact: true })).toBeVisible();
 		await expect(page.getByRole("textbox", { name: "Name", exact: true })).toBeVisible();
 	};
 	const sandbox = await app.evaluate(({ BrowserWindow }) => {
@@ -727,7 +740,10 @@ try {
 		});
 	};
 	watchErrors(page);
-	await expect(page.getByRole("heading", { name: "Remote hosts", exact: true })).toBeVisible({ timeout: 30000 });
+	await expect(page.getByRole("heading", { name: "Connect to a remote host", exact: true })).toBeVisible({ timeout: 30000 });
+	await page.screenshot({ path: join(evidence, "empty-host-settings.png") });
+	await page.getByRole("button", { name: "Add remote host", exact: true }).click();
+	await expect(page.getByRole("dialog", { name: "Remote hosts", exact: true })).toBeVisible();
 	await expect(page).toHaveTitle("Orchestrator");
 	assert.equal(await app.evaluate(({ app }) => app.getName()), "Orchestrator.inc");
 	await expect(page.locator("[data-sidebar-brand] img")).toBeVisible();
@@ -746,6 +762,8 @@ try {
 	await page.getByLabel("Address", { exact: true }).fill(`http://127.0.0.1:${server.address().port}`);
 	await page.getByLabel("Pairing code or password", { exact: true }).fill("smoke-code");
 	await page.getByRole("button", { name: "Add host", exact: true }).click();
+	await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
+	await closeSettings();
 	await expect(page.getByRole("button", { name: "Smoke project", exact: true })).toBeVisible({ timeout: 20000 });
 	assert.equal((await page.evaluate(() => window.ao.remotes.list()))[0].password, undefined);
 	if (monitorFocus) {
@@ -899,6 +917,56 @@ try {
 	}
 	await page.getByRole("button", { name: "Completed (1)", exact: true }).click();
 	await page.screenshot({ path: join(evidence, "connected.png") });
+	if (globalSettingsFocus) {
+		const originalURL = page.url();
+		await openSettings();
+		await expect(page.getByRole("dialog", { name: "Appearance", exact: true })).toBeVisible();
+		await page.screenshot({ path: join(evidence, "settings-appearance-after.png") });
+		await page.getByRole("button", { name: "Chat width", exact: true }).click();
+		await page.getByRole("menuitem", { name: "Wide", exact: true }).click();
+		// Keyboard dismissal must wait for the closing menu's Radix layer to unmount.
+		await expect(page.locator('[role="menu"]')).toHaveCount(0);
+		await expect(page.getByRole("dialog", { name: "Appearance", exact: true })).toBeVisible();
+		assert.equal(await page.evaluate(() => localStorage.getItem("ao.thin.chat-width.v1")), "wide");
+		await page.keyboard.press("Escape");
+		await expect(page.getByRole("dialog")).toHaveCount(0);
+		await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeFocused();
+		assert.equal(page.url(), originalURL);
+		await openSettings("Remote hosts");
+		await page.screenshot({ path: join(evidence, "settings-hosts-after.png") });
+		await closeSettings();
+		await page.getByRole("button", { name: "Host settings for ASB smoke", exact: true }).click();
+		await expect(page.getByRole("menuitem", { name: "Remote hosts", exact: true })).toHaveCount(0);
+		await page.screenshot({ path: join(evidence, "settings-host-menu-after.png") });
+		await page.keyboard.press("Escape");
+		await expect(page.locator('[role="menu"]')).toHaveCount(0);
+		await page.getByRole("button", { name: "Actions for Smoke project on ASB smoke", exact: true }).click();
+		await page.getByRole("menuitem", { name: "Project settings", exact: true }).click();
+		await page.getByRole("dialog").getByRole("button", { name: "Agents", exact: true }).click();
+		await page.getByRole("dialog").getByRole("button", { name: "Worker agent", exact: true }).click();
+		await page.getByRole("menuitem", { name: /Manage agents/ }).click();
+		await expect(page.getByRole("heading", { name: "Harnesses on ASB smoke", exact: true })).toBeVisible();
+		await openSettings();
+		await page.getByRole("dialog", { name: "Appearance", exact: true }).getByRole("button", { name: "Close settings", exact: true }).click();
+		await expect(page.getByRole("dialog", { name: /Agents/ })).toBeVisible();
+		await page.screenshot({ path: join(evidence, "settings-project-recovery.png") });
+		await page.getByRole("dialog").getByRole("button", { name: "Close settings", exact: true }).click();
+		await expect(page.locator('[role="dialog"]')).toHaveCount(0);
+		await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+		await openSettings("Remote hosts");
+		await page.getByRole("button", { name: "Edit", exact: true }).click();
+		await expect(page.getByLabel("Name", { exact: true })).toHaveValue("ASB smoke");
+		await page.getByRole("button", { name: "Cancel", exact: true }).click();
+		page.once("dialog", (dialog) => dialog.accept());
+		await page.getByRole("button", { name: "Forget", exact: true }).click();
+		await expect(page.getByRole("button", { name: "Forget", exact: true })).toHaveCount(0);
+		await checkEmptyHostSetupNavigation();
+		await closeSettings();
+		await expect(page.getByRole("heading", { name: "Connect to a remote host", exact: true })).toBeVisible();
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({ scope: "global settings dialog", ok: true, pairing: true, forgottenLastHost: true, preservedRoute: true, widthPicker: true, escapeFocus: true, osSandbox: sandbox.enabled, evidence, errors }));
+		return;
+	}
 	if (process.env.AO_THIN_SMOKE_COMPOSER_ONLY === "1") {
 		const resize = (width, height) => app.evaluate(({ BrowserWindow }, size) => {
 			BrowserWindow.getAllWindows()[0].setSize(...size);
@@ -983,11 +1051,13 @@ try {
 		return;
 	}
 	if (hostTreeFocus) {
-		await openHostPanel("Remote hosts");
+		await openSettings("Remote hosts");
 		await page.getByLabel("Name", { exact: true }).fill("Second host");
 		await page.getByLabel("Address", { exact: true }).fill(`http://127.0.0.1:${secondServer.address().port}`);
 		await page.getByLabel("Pairing code or password", { exact: true }).fill("smoke-code");
 		await page.getByRole("button", { name: "Add host", exact: true }).click();
+		await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
+		await closeSettings();
 		const nav = page.getByRole("complementary", { name: "Navigation", exact: true });
 		const first = nav.getByRole("region", { name: "ASB smoke", exact: true });
 		const second = nav.getByRole("region", { name: "Second host", exact: true });
@@ -1011,7 +1081,6 @@ try {
 				["Session defaults", "Session defaults", "For new general sessions on Second host from this desktop. Project sessions use their project's agent settings."],
 				["Archive", "Archive", "Archived work on Second host."],
 				["Harnesses", "Harnesses on Second host", null],
-				["Remote hosts", "Remote hosts", null],
 			]) {
 				await openHostPanel(label, "Second host");
 				await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
@@ -1028,7 +1097,7 @@ try {
 			await expect(page.getByText("Defaults for new projects created from this desktop on Second host.", { exact: true })).toBeVisible();
 			await expect(second.getByRole("button", { name: "Toggle Second host", exact: true })).toHaveAttribute("aria-expanded", "false");
 			await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
-			await openHostPanel("Remote hosts");
+			await openSettings("Remote hosts");
 			for (const remaining of [1, 0]) {
 				page.once("dialog", (dialog) => dialog.accept());
 				await page.getByRole("button", { name: "Forget", exact: true }).first().click();
@@ -1295,7 +1364,8 @@ try {
   const contextMenu=page.getByRole("menuitem",{name:"Session context",exact:true});await expect(contextMenu.locator("svg")).toBeVisible();await contextMenu.click();
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(inspector).toBeVisible();const originalURL=page.url();
-  await page.getByRole("button",{name:"Appearance",exact:true}).click();await expect(inspector).toHaveCount(0);assert.equal(page.url(),originalURL);
+  await openSettings();await expect(inspector).toHaveCount(0);assert.equal(page.url(),originalURL);
+  await closeSettings();
   await page.getByRole("complementary").getByRole("button",{name:"Smoke agent",exact:true}).click();
   await page.getByRole("button",{name:"Inspect context",exact:true}).click();await expect(inspector).toBeVisible();
   await page.getByRole("complementary").getByRole("button",{name:"Smoke agent",exact:true}).click();await expect(inspector).toHaveCount(0);assert.equal(page.url(),originalURL);
@@ -1473,18 +1543,18 @@ try {
 	assert.equal(await page.evaluate(() => localStorage.getItem("ao.thin.chat-width.v1")), null);
 	const defaultWidth = await composerColumn.evaluate((element) => element.getBoundingClientRect().width);
 	assert.ok(defaultWidth > 900, "An unset width preference must use full width");
-	await page.getByRole("button", { name: "Appearance", exact: true }).click();
+	await openSettings();
 	await page.getByRole("button", { name: "Chat width", exact: true }).click();
 	await page.getByRole("menuitem", { name: "Normal", exact: true }).click();
 	await expect(page.getByRole("menu")).toHaveCount(0);
-	await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+	await closeSettings();
 	await expect.poll(() => composerColumn.evaluate((element) => element.getBoundingClientRect().width)).toBeLessThan(defaultWidth - 100);
 	const normalWidth = await composerColumn.evaluate((element) => element.getBoundingClientRect().width);
-	await page.getByRole("button", { name: "Appearance", exact: true }).click();
+	await openSettings();
 	await page.getByRole("button", { name: "Chat width", exact: true }).click();
 	await page.getByRole("menuitem", { name: "Full width", exact: true }).click();
 	await expect(page.getByRole("menu")).toHaveCount(0);
-	await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+	await closeSettings();
 	await expect.poll(() => composerColumn.evaluate((element) => element.getBoundingClientRect().width)).toBeGreaterThan(normalWidth + 100);
 	await expect.poll(() => page.evaluate(() => localStorage.getItem("ao.thin.chat-width.v1"))).toBe("full");
 	await page.screenshot({ path: join(evidence, "general-session-starter.png") });
@@ -1536,11 +1606,11 @@ try {
 	};
 	await expectStartInMain();
 	for (const [label, rem] of [["Normal", 48], ["Wide", 64], ["Wider", 80], ["Full width", Infinity]]) {
-		await page.getByRole("button", { name: "Appearance", exact: true }).click();
+		await openSettings();
 		await page.getByRole("button", { name: "Chat width", exact: true }).click();
 		await page.getByRole("menuitem", { name: label, exact: true }).click();
 		await expect(page.getByRole("menu")).toHaveCount(0);
-		await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+		await closeSettings();
 		await page.getByRole("button", { name: "New general session on ASB smoke", exact: true }).click();
 		await expect(page).toHaveURL(/\/new\?/);
 		const rootFontSize = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
@@ -1616,11 +1686,11 @@ try {
 	// A narrower column must share the transcript's centre even though the
 	// transcript reserves room for its quick-jump rail on the right.
 	for (const width of ["Normal", "Wide", "Wider", "Full width"]) {
-		await page.getByRole("button", {name:"Appearance",exact:true}).click();
+		await openSettings();
 		await page.getByRole("button", {name:"Chat width",exact:true}).click();
 		await page.getByRole("menuitem", {name:width,exact:true}).click();
-		await page.getByRole("button", {name:"Back to sessions",exact:true}).press("Enter");
-		await expect(page.getByRole("button", {name:"Back to sessions",exact:true})).toHaveCount(0);
+		await page.getByRole("dialog").getByRole("button", {name:"Close settings",exact:true}).press("Enter");
+		await expect(page.getByRole("dialog")).toHaveCount(0);
 		await expect.poll(async () => {
 			const transcript = await page.locator("[data-chat-transcript-column]:visible").last().boundingBox();
 			const composer = await page.locator("[data-chat-composer-column]:visible").last().boundingBox();
@@ -1636,7 +1706,8 @@ try {
 	await page.getByRole("button", { name: "Expand sidebar", exact: true }).click();
 	const jumpRail = page.getByRole("scrollbar", { name: "Conversation scrollbar", exact: true });
 	await expect(jumpRail).toBeVisible();
-	await expect(jumpRail).toHaveAttribute("aria-hidden", "false");
+	// Dialog cleanup may restore the equivalent unhidden state by omitting the attribute.
+	await expect(jumpRail).not.toHaveAttribute("aria-hidden", "true");
 	await expect(jumpRail).toHaveAttribute("data-crowded", "false");
 	await jumpRail.focus();
 	await jumpRail.press("End");
@@ -2022,13 +2093,13 @@ try {
 	await expect(allHarnesses).toBeChecked();
 	await allHarnesses.uncheck();
 	await expect(page.locator('button[data-agent="unreal-agent"]')).toHaveCount(0);
-	await page.getByRole("button", { name: "Appearance", exact: true }).click();
+	await openSettings();
 	await page.getByRole("button", { name: "dark", exact: true }).click();
-	await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+	await closeSettings();
 	await page.screenshot({ path: join(evidence, "terminal-dark.png") });
-	await openHostPanel("Remote hosts");
-	await expect(page.getByRole("heading", { name: "Remote hosts", exact: true })).toBeVisible();
-	await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+	await openSettings("Remote hosts");
+	await expect(page.getByRole("dialog", { name: "Remote hosts", exact: true })).toBeVisible();
+	await closeSettings();
 	await page.getByRole("button", { name: "Actions for Smoke project on ASB smoke", exact: true }).click();
 	await page.getByRole("menuitem", { name: "Archive project", exact: true }).click();
 	await expect(page.getByRole("dialog")).toContainText("6 active sessions will be stopped.");

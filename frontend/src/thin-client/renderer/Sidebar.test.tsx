@@ -44,6 +44,8 @@ function setup(overrides: Partial<ComponentProps<typeof ThinSidebar>> = {}) {
 		onHome: vi.fn(),
 		onSelectHost: vi.fn(),
 		onPanel: vi.fn(),
+		settingsOpen: false,
+		onSettings: vi.fn(),
 		onProject: vi.fn(),
 		onSession: vi.fn(),
 		onNewSession: vi.fn(),
@@ -86,10 +88,12 @@ it("selects Board only for the active host's board and leaves the project label 
 	expect(board).toHaveAttribute("aria-current", "page");
 	expect(screen.getByRole("button", { name: "Board in Project A on Host A" })).not.toHaveAttribute("aria-current");
 	expect(screen.getByRole("button", { name: "Project B" })).not.toHaveAttribute("aria-current");
-	for (const route of [{ activeQueue: "shared-id" }, { activeArtifacts: "shared-id" }, { activeSessionId: "shared-session" }, { panel: "appearance" as const }]) {
+	for (const route of [{ activeQueue: "shared-id" }, { activeArtifacts: "shared-id" }, { activeSessionId: "shared-session" }, { panel: "harnesses" as const }]) {
 		props.rerender(route);
 		expect(board).not.toHaveAttribute("aria-current");
 	}
+	props.rerender({ settingsOpen: true });
+	expect(board).toHaveAttribute("aria-current", "page");
 });
 
 it("disables Board for an offline host and keeps project expansion independent", () => {
@@ -144,8 +148,9 @@ it("uses upstream rejected-host behavior and disables creation for that host", (
 it("offers only the retained settings and excludes unscoped local projects", () => {
 	const props = setup({ workspaces: [{ id: "local", name: "Local project", path: "/local", sessions: [] }] });
 	expect(screen.queryByText("Local project")).toBeNull();
-	fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
-	expect(props.onPanel).toHaveBeenLastCalledWith("appearance");
+	fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+	expect(props.onSettings).toHaveBeenCalledOnce();
+	expect(props.onPanel).not.toHaveBeenCalled();
 	for (const label of ["Project defaults", "Session defaults", "Archive", "Remote hosts", "Harnesses"])
 		expect(screen.queryByRole("button", { name: label })).toBeNull();
 	for (const label of [/sign in/i, /cloud/i, /updates/i, /local session/i])
@@ -156,14 +161,13 @@ it.each([
 	["Project defaults", "defaults"],
 	["Session defaults", "sessionDefaults"],
 	["Archive", "archive"],
-	["Remote hosts", "hosts"],
 	["Harnesses", "harnesses"],
 ])("opens %s for the menu's host instead of the selected host", async (label, panel) => {
 	const props = setup();
 	fireEvent.keyDown(screen.getByRole("button", { name: "Host settings for Host A" }), { key: "Enter" });
 	const menu = await screen.findByRole("menu");
 	expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-		"Project defaults", "Session defaults", "Archive", "Remote hosts", "Harnesses",
+		"Project defaults", "Session defaults", "Archive", "Harnesses",
 	]);
 	fireEvent.click(within(menu).getByRole("menuitem", { name: label }));
 	expect(props.onPanel).toHaveBeenCalledWith(panel, "a");
@@ -174,8 +178,8 @@ it("keeps a collapsed offline host's settings menu available", async () => {
 	const props = setup({ hosts: [{ hostId: "b", label: "Host B", url: "https://b.test", status: "offline" }] });
 	fireEvent.click(screen.getByRole("button", { name: "Toggle Host B" }));
 	fireEvent.keyDown(screen.getByRole("button", { name: "Host settings for Host B" }), { key: "Enter" });
-	fireEvent.click(await screen.findByRole("menuitem", { name: "Remote hosts" }));
-	expect(props.onPanel).toHaveBeenCalledWith("hosts", "b");
+	fireEvent.click(await screen.findByRole("menuitem", { name: "Harnesses" }));
+	expect(props.onPanel).toHaveBeenCalledWith("harnesses", "b");
 	expect(screen.getByRole("button", { name: "Toggle Host B" })).toHaveAttribute("aria-expanded", "false");
 });
 
@@ -402,4 +406,13 @@ it("retains offline cached rows and shows retry while hiding rejected-host rows"
 	expect(props.onRetry).toHaveBeenCalledOnce();
 	fireEvent.click(screen.getByRole("button", { name: "Host B" }));
 	expect(props.onSelectHost).toHaveBeenCalledWith("b");
+});
+
+it("keeps Settings available without saved hosts", () => {
+	const props = setup({ hosts: [], workspaces: [], settingsOpen: true });
+	const settings = screen.getByRole("button", { name: "Settings" });
+	expect(settings).toHaveAttribute("data-active", "true");
+	fireEvent.click(settings);
+	expect(props.onSettings).toHaveBeenCalledOnce();
+	expect(screen.queryByRole("button", { name: "Appearance" })).toBeNull();
 });

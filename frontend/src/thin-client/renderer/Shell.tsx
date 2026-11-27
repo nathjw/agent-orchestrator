@@ -1,7 +1,7 @@
 import { CollapsedSidebar } from "./CollapsedSidebar";
 import { Archive } from "./Archive";
 import { ArchiveModalHost } from "../../renderer/components/ArchiveModalHost";
-import { ChatWidthPicker, useChatWidth } from "./chat-width";
+import { useChatWidth } from "./chat-width";
 import { Outlet, useNavigate, useParams, useRouterState, useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -29,7 +29,7 @@ import { RemoteHarnesses } from "./Harnesses";
 import { Button } from "../../renderer/components/ui/button";
 import { CenterPanelShell } from "../../renderer/components/CenterPanelShell";
 import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
-import { HostsForm } from "./HostsForm";
+import { ThinSettings } from "./Settings";
 import { useHosts } from "./useHosts";
 import { ThinSidebar, type ThinPanel } from "./Sidebar";
 import { SessionInsights } from "./SessionInsights";
@@ -78,8 +78,6 @@ export function ThinShell() {
 	const [message, setMessage] = useState("");
 	const [defaultsSave, setDefaultsSave] = useState<ProjectSettingsSaveState>({ phase: "idle" });
 	const pendingDefaultsNavigation = useRef<(() => void) | undefined>(undefined);
-	const theme = useUiStore((state) => state.themePreference);
-	const setTheme = useUiStore((state) => state.setThemePreference);
 	const closeSettings = useUiStore((state) => state.closeSettings);
 	const [archiveTarget, setArchiveTarget] = useState<{ projectId: string; hostId: string }>();
 	const archiveWorkspace = archiveTarget && workspaces.find((item) => isRemoveTarget(item, archiveTarget.projectId, archiveTarget.hostId, false));
@@ -146,18 +144,16 @@ export function ThinShell() {
 		};
 	}, [newTask?.nonce]);
 	useEffect(() => {
-		if (settings?.scope === "global")
+		if (settings?.scope === "global" && settings.section === "harness")
 			afterDefaultsSaved(() => {
 				setPanelHostId(settings.hostId);
-				setPanel(
-					settings.section === "remoteHosts" ? "hosts" : settings.section === "harness" ? "harnesses" : "appearance",
-				);
+				setPanel("harnesses");
 			});
 	}, [settings]);
 	const newSession = (projectId = route.projectId ?? STANDALONE_WORKSPACE_ID, target = hostId) =>
 		afterDefaultsSaved(() => {
 			if (!target) {
-				setPanel("hosts");
+				useUiStore.getState().openGlobalSettings("remoteHosts");
 				return;
 			}
 			useUiStore.getState().requestNewTask(projectId, target);
@@ -246,7 +242,8 @@ export function ThinShell() {
 		initializeProjectRepository: noLocalExecution,
 		openRemoteProjectSettings: (target, projectId) => useUiStore.getState().openProjectSettings(projectId, target),
 	};
-	const visiblePanel = panel ?? (listed && hosts.length === 0 ? "hosts" : null);
+	const visiblePanel = panel;
+	const globalSettingsOpen = settings?.scope === "global" && settings.section !== "harness";
 	return (
 		<><AgentStopDialog />
 		<ShellProvider value={shell}>
@@ -270,6 +267,8 @@ export function ThinShell() {
 					activeSessionId={route.sessionId}
  activeArtifacts={artifactRoute && !panel && !settings ? route.projectId ?? STANDALONE_WORKSPACE_ID : undefined}
 					panel={visiblePanel}
+					settingsOpen={globalSettingsOpen}
+					onSettings={() => afterDefaultsSaved(() => useUiStore.getState().openGlobalSettings("general", { preserveProject: true }))}
 					error={error}
 					onHome={() =>
 						afterDefaultsSaved(() => {
@@ -363,24 +362,20 @@ export function ThinShell() {
 					)}
 					{visiblePanel && (
 						<div className="absolute inset-0 z-20 overflow-y-auto bg-background">
-							{(hosts.length > 0 || visiblePanel !== "hosts") && (
-								<Button
-									className="m-3"
-									size="sm"
-									variant="quiet"
-									onClick={() =>
-										afterDefaultsSaved(() => {
-											setPanel(null);
-											closeSettings();
-										})
-									}
-								>
-									{hosts.length > 0 ? "Back to sessions" : "Back to host setup"}
-								</Button>
-							)}
-							{visiblePanel === "hosts" ? (
-								<HostsForm hosts={hosts} onSaved={() => void refresh()} />
-							) : visiblePanel === "harnesses" ? (
+							<Button
+								className="m-3"
+								size="sm"
+								variant="quiet"
+								onClick={() =>
+									afterDefaultsSaved(() => {
+										setPanel(null);
+										closeSettings();
+									})
+								}
+							>
+								Back to sessions
+							</Button>
+							{visiblePanel === "harnesses" ? (
 								<div className="p-6">
 									<h1 className="mb-4 text-xl font-semibold">Harnesses on {host?.label ?? "a remote host"}</h1>
 									{hostId && host?.status === "connected" ? (
@@ -414,29 +409,22 @@ export function ThinShell() {
 								) : (
 									<p className="p-6">Connect to a remote host first.</p>
 								)
-							) : (
-								<div className="p-6">
-									<h1 className="mb-4 text-xl font-semibold">Appearance</h1>
-									<div className="mb-4 flex items-center gap-3"><span>Chat width</span><ChatWidthPicker /></div>
-									<div className="flex gap-2">
-										{(["system", "light", "dark"] as const).map((value) => (
-											<Button
-												key={value}
-												variant={theme === value ? "primary" : "quiet"}
-												onClick={() => setTheme(value)}
-											>
-												{value}
-											</Button>
-										))}
-									</div>
-								</div>
-							)}
+							) : null}
 						</div>
 					)}
-					<CenterPanelShell notifications={Boolean(route.projectId || route.sessionId)}>
-						<Outlet />
-					</CenterPanelShell>
+					{listed && hosts.length === 0 ? (
+						<div className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
+							<h1 className="text-xl font-semibold">Connect to a remote host</h1>
+							<p className="text-sm text-muted-foreground">Add a host in Settings to see your projects and sessions.</p>
+							<Button onClick={() => useUiStore.getState().openGlobalSettings("remoteHosts")}>Add remote host</Button>
+						</div>
+					) : (
+						<CenterPanelShell notifications={Boolean(route.projectId || route.sessionId)}>
+							<Outlet />
+						</CenterPanelShell>
+					)}
 				</main>
+				<ThinSettings hosts={hosts} onSaved={() => void refresh()} />
 				<GlobalToast />
 				<ArchiveModalHost />
 				{archiveWorkspace && archiveTarget && <ProjectArchive

@@ -4,6 +4,35 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Global Settings dialog (2026-11-27)
+
+- `93dd7037df` replaces the thin sidebar's Appearance footer with Settings.
+  It opens the shared project-settings dialog layout with Appearance and Remote
+  hosts sections, keeping the current page behind it. Appearance retains the
+  desktop's theme and chat-width preferences; Remote hosts retains the existing
+  authenticated pairing, editing and forgetting controls. Host menus no longer
+  contain Remote hosts. With no saved hosts, Add remote host opens that section
+  directly; forgetting the final host leaves setup accessible through Settings.
+- Preserve the thin-only settings component and the shared dialog's optional
+  navigation label/description when merging upstream. Project dialogs retain
+  their existing defaults. Host-specific defaults, archive and harness pages
+  remain separate. No daemon API, preload capability, local execution, Cloud,
+  telemetry or network permission is added.
+- `50e85f5917` preserves a covered project and its unsaved draft when Settings
+  is opened from the project's Harnesses recovery page. The shell regression
+  verifies that the project editor stays mounted through both global sections
+  and returns on close; the native fixture also exercises the recovery route.
+- `6e965531ec` merges private main `627f68cfb5`, preserving its explicit Board
+  navigation and inert project labels. The Board test uses the retained Harnesses
+  panel instead of the removed Appearance page and verifies that the global
+  Settings dialog leaves the underlying Board selection intact.
+- All 229 thin tests, frontend and E2E typechecks, thin packaging/audit and the
+  three real Electron API-boundary tests pass on Node 24.22.3. The focused native
+  settings fixture verifies first pairing, editing, forgetting the final host,
+  width changes, preserved route, Escape dismissal and restored footer focus.
+  Native before/after screenshots use identical fixture data and window sizes.
+  Full-suite results and environment gaps are recorded in the task/PR report.
+
 ## New work item navigation drafts (2026-11-27)
 
 - `58f65bb18d` retains a New work item draft in a thin-only renderer store keyed

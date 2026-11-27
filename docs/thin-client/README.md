@@ -182,7 +182,7 @@ Projects sections. The host chevron collapses both sections together; section
 and project chevrons remain independent, and their choices survive collapsing
 the host. Clicking the host name selects it for the top New session action.
 Each host heading's **⋮** menu opens Project defaults, Session defaults, Archive,
-Remote hosts and Harnesses for that host, including when another host's project
+and Harnesses for that host, including when another host's project
 or session is open. The menu remains available while its host is collapsed or
 offline. Each section’s creation button uses its own host,
 including that host’s project defaults. Search temporarily reveals matches in
@@ -190,7 +190,11 @@ collapsed hosts/projects and restores their expansion choices when cleared.
 Opening a session reveals its owning host and project. Offline hosts retain
 connection/retry status and allowed cached rows; password-rejected hosts hide
 cached rows. The sidebar keeps search within loaded remote lists, project
-creation/settings, new sessions, host settings menus and the Appearance footer.
+creation/settings, new sessions, host settings menus and the Settings footer.
+The **Settings** footer opens a dialog with **Appearance** and **Remote hosts**
+sections. Appearance controls apply across this desktop; Remote hosts manages
+saved host connections. With no saved hosts, **Add remote host** opens that
+dialog directly to Remote hosts. Closing Settings returns to the current page.
 Resize uses the upstream control. Collapsing leaves a 48px rail with Expand,
 Back and Forward stacked vertically.
 
@@ -349,7 +353,7 @@ initially collapsed, including pinned tasks; a task still working or waiting for
 input stays active. Searching or opening a completed task reveals it. This
 grouping changes presentation while preserving session lifecycle state.
 
-**Appearance → Chat width** provides Normal (48rem), Wide (64rem), Wider (80rem),
+**Settings → Appearance → Chat width** provides Normal (48rem), Wide (64rem), Wider (80rem),
 and Full width. Full width is the default when no preference is saved; existing
 saved choices are retained. It changes both transcript and actual input box and
 persists across sessions/hosts in this desktop. The transcript reserves a gutter
