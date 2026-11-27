@@ -61,7 +61,7 @@ func (m *Manager) queueSpawnAttachments(ctx context.Context, cfg ports.SpawnConf
 	}
 	out := make([]ports.SpawnAttachment, 0, len(item.Attachments))
 	for _, a := range item.Attachments {
-		file, info, err := m.attachments.Open(ctx, domain.SessionID(item.ID), a.Path)
+		file, info, err := m.attachments.ForWorkQueue().Open(ctx, domain.SessionID(item.ID), a.Path)
 		if err != nil {
 			return nil, fmt.Errorf("open saved attachment: %w", err)
 		}

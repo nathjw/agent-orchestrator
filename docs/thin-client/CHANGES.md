@@ -2694,3 +2694,10 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 - Follow-up `5ba2966b03` blocks silent loss of unsent files if the host no longer
   advertises attachment support. New draft files can be explicitly removed to
   submit text only. Unit and sandboxed native navigation regressions cover it.
+
+- Review follow-up extends the real router's attachment deadline to queue POST
+  creation and PUT editing. Unmarked/unrelated requests retain the REST budget.
+  Queue files now use a distinct, symlink-fenced canonical namespace; per-item
+  create/edit/delete fences and committed-state pruning remove replaced,
+  removed, deleted and failed-upload bytes without racing scheduler claims.
+  Preserve this namespace and cleanup when merging attachment-store changes.

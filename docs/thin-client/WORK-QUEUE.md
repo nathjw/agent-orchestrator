@@ -638,7 +638,8 @@ file can be removed. The Chat limits apply: eight files, 50 MiB per file and
 new-item files survive navigation in renderer memory alongside the prompt.
 
 Files upload when the item is saved. The daemon retains canonical bytes under
-its existing confined attachment store, scoped to the work item ID. A new
+`<data>/work-queue/attachments/<item-id>`, using its confined attachment store.
+The separate, symlink-fenced namespace cannot overlap ordinary session history. A new
 `attachments_json` column stores only descriptors, never base64. Pending edits
 retain omitted attachments, accept references only from that item's saved list,
 and allow explicit removal with an empty list. Admitted/completed items are
@@ -657,3 +658,15 @@ file bytes or offer a new desktop filesystem capability.
 
 Deploy a matching daemon before using the controls. No listener, authentication,
 Cloud, telemetry, local process or preload authority changes are required.
+
+Queue creates and pending edits carrying `X-AO-Attachment-Upload: 1` use the
+existing ten-minute attachment deadline for their exact POST/PUT routes. Other
+queue operations and unmarked requests retain the ordinary REST budget.
+
+File-owning create/edit/delete calls serialize by item. After the database
+mutation (including a failed or cancelled write), bounded uncancelled cleanup
+rereads the committed reference list and removes unowned bytes. Claims remain
+transactionally revision-fenced, so an edit losing to a claim cannot delete its
+retained files. A deleted row removes its queue owner directory. Unavailable
+ownership reads report an error and retain bytes; idempotent creation and stale
+edit retries also reconcile cleanup when reads recover.

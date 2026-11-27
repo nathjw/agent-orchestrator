@@ -74,7 +74,7 @@ func TestQueueSpawnAttachmentBytesAndLaunchFences(t *testing.T) {
 	m, st, _, _ := newManager()
 	m.attachments = attachmentstore.New(t.TempDir())
 	const name = "attachment-saved.txt"
-	if err := m.attachments.PutCanonical(t.Context(), "wq-files", name, []byte("spec")); err != nil {
+	if err := m.attachments.ForWorkQueue().PutCanonical(t.Context(), "wq-files", name, []byte("spec")); err != nil {
 		t.Fatal(err)
 	}
 	item := domain.WorkQueueItem{ID: "wq-files", ProjectID: "p", OrchestratorID: "orchestrator", State: "in_progress", Attachments: []domain.WorkQueueAttachment{{Path: name, Bytes: 4, Name: "spec.txt"}}}
@@ -125,7 +125,7 @@ func TestQueueSpawnAttachmentsDoNotStartAnEarlyChatTurn(t *testing.T) {
 			m.workspace.(*fakeWorkspace).path = t.TempDir()
 			m.attachments = attachmentstore.New(t.TempDir())
 			const name = "attachment-saved.txt"
-			if err := m.attachments.PutCanonical(t.Context(), "wq-files", name, []byte("spec")); err != nil {
+			if err := m.attachments.ForWorkQueue().PutCanonical(t.Context(), "wq-files", name, []byte("spec")); err != nil {
 				t.Fatal(err)
 			}
 			item := domain.WorkQueueItem{ID: "wq-files", ProjectID: chatTestProject, OrchestratorID: "orchestrator", State: "in_progress", Attachments: []domain.WorkQueueAttachment{{Path: name, Bytes: 4}}}

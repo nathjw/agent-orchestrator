@@ -57,10 +57,11 @@ type Deps struct {
 
 // Service keeps UI requests independent from the scheduler's lifetime.
 type Service struct {
-	d          Deps
-	wake       chan struct{}
-	mergeMu    sync.Mutex
-	mergeAfter map[string]time.Time
+	d               Deps
+	wake            chan struct{}
+	mergeMu         sync.Mutex
+	attachmentLocks [64]sync.Mutex
+	mergeAfter      map[string]time.Time
 }
 
 // New constructs the queue service without starting any agent.
@@ -187,8 +188,7 @@ func (s *Service) lane(ctx context.Context, project domain.ProjectID, id string)
 }
 
 // Create saves one idempotent pending assignment.
-func (s *Service) Create(ctx context.Context, project domain.ProjectID, in ItemInput) (domain.WorkQueueItem, error) {
-	var out domain.WorkQueueItem
+func (s *Service) Create(ctx context.Context, project domain.ProjectID, in ItemInput) (out domain.WorkQueueItem, err error) {
 	p, err := s.project(ctx, project, true)
 	if err != nil {
 		return out, err
@@ -208,13 +208,15 @@ func (s *Service) Create(ctx context.Context, project domain.ProjectID, in ItemI
 	hash := sha256.Sum256(data)
 	fingerprint := hex.EncodeToString(hash[:])
 	id := "wq-" + in.ClientRequestID
+	unlock := s.lockAttachmentOwner(id)
+	defer unlock()
 	if old, ok, err := s.d.Store.GetWorkQueueItem(ctx, id); err != nil {
 		return out, err
 	} else if ok {
 		if old.CreationHash != fingerprint || old.ProjectID != project {
 			return out, changed(domain.ErrWorkQueueConflict)
 		}
-		return old, nil
+		return old, s.pruneAttachments(ctx, project, id)
 	}
 	if err := domain.ValidateWorkQueueTitle(in.Title); err != nil {
 		return out, invalid(err)
@@ -236,6 +238,7 @@ func (s *Service) Create(ctx context.Context, project domain.ProjectID, in ItemI
 	if err := settings.Validate(); err != nil {
 		return out, invalid(err)
 	}
+	defer func() { err = errors.Join(err, s.pruneAttachments(ctx, project, id)) }()
 	attachments, err := s.saveAttachments(ctx, id, nil, in.Attachments)
 	if err != nil {
 		return out, err
@@ -246,7 +249,9 @@ func (s *Service) Create(ctx context.Context, project domain.ProjectID, in ItemI
 }
 
 // Edit changes only revision-matched pending work.
-func (s *Service) Edit(ctx context.Context, project domain.ProjectID, id string, in ItemInput) (domain.WorkQueueItem, error) {
+func (s *Service) Edit(ctx context.Context, project domain.ProjectID, id string, in ItemInput) (out domain.WorkQueueItem, err error) {
+	unlock := s.lockAttachmentOwner(id)
+	defer unlock()
 	if _, err := s.project(ctx, project, true); err != nil {
 		return domain.WorkQueueItem{}, err
 	}
@@ -254,6 +259,7 @@ func (s *Service) Edit(ctx context.Context, project domain.ProjectID, id string,
 	if err != nil {
 		return r, err
 	}
+	defer func() { err = errors.Join(err, s.pruneAttachments(ctx, project, id)) }()
 	if r.State != "pending" || r.Revision != in.Revision {
 		return r, changed(domain.ErrWorkQueueConflict)
 	}
@@ -292,11 +298,14 @@ func (s *Service) Edit(ctx context.Context, project domain.ProjectID, id string,
 }
 
 // Delete removes only a pending item.
-func (s *Service) Delete(ctx context.Context, project domain.ProjectID, id string, revision int64) error {
+func (s *Service) Delete(ctx context.Context, project domain.ProjectID, id string, revision int64) (err error) {
+	unlock := s.lockAttachmentOwner(id)
+	defer unlock()
 	if _, err := s.project(ctx, project, true); err != nil {
 		return err
 	}
 	defer s.Wake()
+	defer func() { err = errors.Join(err, s.pruneAttachments(ctx, project, id)) }()
 	return changed(s.d.Store.DeleteWorkQueueItem(ctx, project, id, revision))
 }
 

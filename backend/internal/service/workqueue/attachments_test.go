@@ -25,7 +25,7 @@ func TestQueueAttachmentsPersistEditReplayAndScope(t *testing.T) {
 		t.Fatal(saved, err)
 	}
 	// A new service/store handle reads the canonical bytes after navigation/restart.
-	file, _, err := attachmentstore.New(root).Open(t.Context(), domain.SessionID(item.ID), saved.Attachments[0].Path)
+	file, _, err := attachmentstore.New(root).ForWorkQueue().Open(t.Context(), domain.SessionID(item.ID), saved.Attachments[0].Path)
 	if err != nil {
 		t.Fatal(err)
 	}

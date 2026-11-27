@@ -40,7 +40,8 @@ var (
 
 // Store persists canonical attachment bytes beneath an AO data directory.
 type Store struct {
-	dataDir string
+	dataDir   string
+	workQueue bool
 	// ponytail: fixed stripes bound memory; use keyed locks if unrelated uploads contend.
 	projectionLocks [64]sync.Mutex
 }
@@ -305,8 +306,9 @@ func (s *Store) Open(ctx context.Context, id domain.SessionID, name string) (*os
 	return openRegularFile(ctx, sessionRoot, name)
 }
 
-// RemoveSession removes canonical files only when the owning session row was
-// itself permanently deleted. Kill and cleanup intentionally do not call it.
+// RemoveSession removes an owner directory after file ownership ends. Session
+// callers use it only after permanent row deletion; queue owners also use it
+// when no files remain referenced. Session kill/worktree cleanup do not call it.
 func (s *Store) RemoveSession(ctx context.Context, id domain.SessionID) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -379,6 +381,14 @@ func (s *Store) openCanonicalRoot(ctx context.Context, create bool) (*os.Root, e
 	dataRoot, err := os.OpenRoot(s.dataDir)
 	if err != nil {
 		return nil, err
+	}
+	if s.workQueue {
+		queueRoot, err := openChildDir(ctx, dataRoot, "work-queue", create, 0o700)
+		_ = dataRoot.Close()
+		if err != nil {
+			return nil, err
+		}
+		dataRoot = queueRoot
 	}
 	root, err := openChildDir(ctx, dataRoot, durableDir, create, 0o700)
 	_ = dataRoot.Close()

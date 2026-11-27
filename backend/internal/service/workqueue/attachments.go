@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -79,10 +80,46 @@ func (s *Service) saveAttachments(ctx context.Context, id string, saved []domain
 		if a.Path != "" {
 			continue
 		}
-		err := s.d.Attachments.PutCanonical(ctx, domain.SessionID(id), out[index].Path, a.Content)
+		err := s.d.Attachments.ForWorkQueue().PutCanonical(ctx, domain.SessionID(id), out[index].Path, a.Content)
 		if err != nil && !errors.Is(err, attachmentstore.ErrExists) {
 			return nil, fmt.Errorf("save work item attachment: %w", err)
 		}
 	}
 	return out, nil
+}
+
+// Fixed stripes serialize create/edit/delete file ownership without retaining
+// a lock for every historical item. Scheduler claims remain SQL-revision fenced.
+func (s *Service) lockAttachmentOwner(id string) func() {
+	hash := sha256.Sum256([]byte(id))
+	lock := &s.attachmentLocks[int(hash[0])%len(s.attachmentLocks)]
+	lock.Lock()
+	return lock.Unlock
+}
+
+func (s *Service) pruneAttachments(ctx context.Context, project domain.ProjectID, id string) error {
+	if s.d.Attachments == nil {
+		return nil
+	}
+	// Cleanup must survive an upload/request cancellation. Re-read committed
+	// ownership: an edit may have lost its revision race to a scheduler claim.
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	item, found, err := s.d.Store.GetWorkQueueItem(cleanupCtx, id)
+	if err != nil {
+		return fmt.Errorf("read queue attachment ownership: %w", err)
+	}
+	if found && item.ProjectID != project {
+		return nil
+	}
+	var keep []string
+	if found {
+		for _, a := range item.Attachments {
+			keep = append(keep, a.Path)
+		}
+	}
+	if err := s.d.Attachments.ForWorkQueue().PruneCanonical(cleanupCtx, domain.SessionID(id), keep); err != nil {
+		return fmt.Errorf("clean queue attachments: %w", err)
+	}
+	return nil
 }
