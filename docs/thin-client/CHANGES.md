@@ -148,6 +148,17 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   controller can restart, preserving the original owner set and generation across
   partial errors/waits and replacement. A later Stop must stop restarted owners.
   Red/green fixtures cover both partial outcomes, restart and repeated failures.
+- `01b14699f4` persists actionable follow-up lifecycle diagnostics through the
+  existing item error field and queue/item HTTP reads. Revision/lead fences retain
+  completed outcome/time; matching recovery or cancellation clears diagnostics.
+  Identical failures are no-ops; changing text refreshes at sweep cadence to avoid
+  a CDC-driven loop. Delivery-uncertainty/count guards remain authoritative.
+- `ab1fb97229` retains durable cancellation completion in the pause snapshot and
+  excludes it from follow-up ownership, including exited leads/task agents with
+  unsettled checkpoints. The checkpoint facts remain truthful. Restart, later
+  intent generations and late Resume cannot revive or repeatedly stop the task.
+  The ownership-view refinement is in this PR's still-unmerged migration; no
+  additional schema/API/frontend surface is introduced.
 - A later ledger-only conflict integrates pinned main `51f3b8e451`, preserving
   its Chat steering/store changes and top-level outgoing-message UI unchanged.
   Incoming Chat/store packages receive fresh affected race coverage. No additional
