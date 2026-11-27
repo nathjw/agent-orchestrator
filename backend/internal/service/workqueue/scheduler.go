@@ -121,8 +121,13 @@ func (s *Service) Launch(ctx context.Context, id, attempt string, caller domain.
 				return current, err
 			}
 			if queue.Running && !current.CancelRequested && current.Phase == "starting" {
-				current.Phase = "running"
-				current.DispatchAccepted = true
+				if work.Phase == "finished" && work.Outcome != "completed" {
+					current.Phase = "blocked"
+					current.Error = "Task startup failed: " + work.ErrorMessage
+				} else {
+					current.Phase = "running"
+					current.DispatchAccepted = true
+				}
 			}
 			_, err = s.save(ctx, current)
 			if err == nil {
@@ -225,15 +230,24 @@ func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool
 			return false, err
 		}
 	}
-	items, err := s.d.Store.ListActiveWorkQueueItems(ctx, project)
+	items, err := s.d.Store.ListActiveAndFailedWorkQueueItems(ctx, project)
 	if err != nil {
 		return false, err
 	}
 	changedAny := false
 	for _, i := range items {
+		if startupFailure(i) {
+			s.notifyStartupFailure(ctx, i, i.Error)
+		}
+		if i.State != "in_progress" {
+			continue
+		}
 		changed, err := s.reconcileItem(ctx, q, i)
 		changedAny = changedAny || changed
 		if err != nil {
+			if i.Phase == "starting" && !errors.Is(err, errRecoveryPending) && !errors.Is(err, domain.ErrWorkQueueConflict) && ctx.Err() == nil {
+				s.notifyStartupFailure(ctx, i, err.Error())
+			}
 			return changedAny, err
 		}
 	}
@@ -248,6 +262,9 @@ func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool
 func (s *Service) save(ctx context.Context, i domain.WorkQueueItem) (bool, error) {
 	i.UpdatedAt = s.d.Now().UTC()
 	err := s.d.Store.UpdateWorkQueueItem(ctx, i)
+	if err == nil && startupFailure(i) {
+		s.notifyStartupFailure(ctx, i, i.Error)
+	}
 	if err == nil && i.State == "completed" {
 		s.mergeMu.Lock()
 		delete(s.mergeAfter, i.ID)
@@ -378,6 +395,14 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 		return false, err
 	}
 	if i.Phase == "starting" {
+		if rootFound && root.Phase == "finished" && (root.Outcome != "completed" || root.TargetSessionID == "") {
+			i.Phase = "blocked"
+			if root.TargetSessionID != "" {
+				i.LeadSessionID = root.TargetSessionID
+			}
+			i.Error = "Task startup failed: " + root.ErrorMessage
+			return s.save(ctx, i)
+		}
 		if rootFound && (root.Phase == "running" || root.Phase == "finished") && root.TargetSessionID != "" {
 			i.LeadSessionID = root.TargetSessionID
 			i.Phase = "running"
@@ -403,11 +428,6 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 			if dispatch.ErrorMessage != "" {
 				i.Error += " " + domain.BoundCoordinationText(dispatch.ErrorMessage, 700)
 			}
-			return s.save(ctx, i)
-		}
-		if rootFound && root.Phase == "finished" {
-			i.Phase = "blocked"
-			i.Error = "Task startup failed: " + root.ErrorMessage
 			return s.save(ctx, i)
 		}
 		return false, nil

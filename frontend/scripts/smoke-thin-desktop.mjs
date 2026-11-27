@@ -724,6 +724,8 @@ let clipboardSaved=false;
 const artifactFocus = process.env.AO_THIN_SMOKE_ARTIFACTS_ONLY === "1";
 const progressFocus = process.env.AO_THIN_SMOKE_PROGRESS_ONLY === "1";
 const harnessMenuFocus = process.env.AO_THIN_SMOKE_HARNESS_MENU_ONLY === "1";
+const startupFailureFocus = process.env.AO_THIN_SMOKE_START_FAILURE_ONLY === "1";
+const startupFailureBaseline = process.env.AO_THIN_SMOKE_START_FAILURE_BASELINE === "1";
 const queueFocus = process.env.AO_THIN_SMOKE_QUEUE_ONLY === "1";
 if(queueFocus)Object.assign(queueSettingsFixture,{autoReview:true,autoMerge:true});
 const queueDraftFocus = process.env.AO_THIN_SMOKE_QUEUE_DRAFTS_ONLY === "1";
@@ -779,7 +781,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: markdownFocus || chatImagesFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: markdownFocus || chatImagesFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -880,6 +882,47 @@ try {
 	await closeSettings();
 	await expect(page.getByRole("button", { name: "Smoke project", exact: true })).toBeVisible({ timeout: 20000 });
 	assert.equal((await page.evaluate(() => window.ao.remotes.list()))[0].password, undefined);
+	if (startupFailureFocus) {
+		const failure = "Orchestrator ended without starting this item. Retry to start it again. Provider unavailable.";
+		queueFixture.queue.running = true;
+		queueFixture.items = [{ id: "wq-failed", projectId: "smoke-project", laneId: "queue-lane-a", position: 1024,
+			title: "Fix login", category: "bug", promptPreview: "Repair the login flow", state: "pending", phase: "pending",
+			error: failure, revision: 2, lead: queueSettingsFixture.lead, mode: "chat", taskAgentCount: 0,
+			autoReview: false, cancelRequested: false, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+		}];
+		await page.getByRole("button", { name: "Work queue in Smoke project on ASB smoke", exact: true }).click();
+		await expect(page.getByText(failure, { exact: true })).toBeVisible();
+		await page.getByRole("button", { name: "Smoke agent", exact: true }).click();
+		await expect(page.getByText("Remote smoke reply", { exact: true })).toBeVisible();
+		const topbar = page.getByTestId("panel-topbar-controls");
+		await expect.poll(() => notificationStreams.size).toBe(1);
+		if (!startupFailureBaseline) {
+			notifications = [{ id: "startup-failed", sessionId: "", projectId: "smoke-project", prUrl: "",
+				type: "work_queue_start_failed", title: "Work item failed to start: Fix login", body: failure,
+				status: "unread", createdAt: new Date().toISOString(), target: { kind: "work_queue", sessionId: "" },
+			}];
+			notify("notification_created");
+			await expect(topbar.getByRole("button", { name: /1 unread notification/i })).toBeVisible();
+		}
+		await topbar.getByRole("button", { name: startupFailureBaseline ? "Notifications" : /1 unread notification/i }).click();
+		const inbox = page.getByRole("dialog", { name: "Notifications", exact: true });
+		if (!startupFailureBaseline) await expect(inbox.getByText(failure, { exact: true })).toBeVisible();
+		await page.screenshot({ path: join(evidence, `startup-failure-${startupFailureBaseline ? "before" : "after"}.png`) });
+		if (!startupFailureBaseline) {
+			await inbox.getByTitle("Open work queue").click();
+			await expect(inbox).toHaveCount(0);
+			await expect(page).toHaveURL(/host\/smoke-asb\/project\/smoke-project\/queue/);
+			await expect(page.getByText(failure, { exact: true })).toBeVisible();
+			await page.reload();
+			await expect(page.getByText(failure, { exact: true })).toBeVisible();
+			await topbar.getByRole("button", { name: "Notifications", exact: true }).click();
+			await expect(inbox.getByText("Work item failed to start: Fix login", { exact: true })).toHaveCount(1);
+			await expect.poll(() => notificationAcknowledgements.includes("startup-failed")).toBe(true);
+		}
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({ scope: "work item startup failure notifications", baseline: startupFailureBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
+		return;
+	}
 	if (chatLinksFocus) {
 		// Observe the final OS handoff without launching a real browser or visiting an external site.
 		await app.evaluate(({ shell, BrowserWindow }) => {

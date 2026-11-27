@@ -17,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // Store is the queue's transactional persistence boundary.
@@ -38,6 +39,7 @@ type Store interface {
 	WorkQueueItemForSession(context.Context, domain.SessionID) (domain.WorkQueueItem, bool, error)
 	ListWorkQueueItems(context.Context, domain.ProjectID) ([]domain.WorkQueueItem, error)
 	ListActiveWorkQueueItems(context.Context, domain.ProjectID) ([]domain.WorkQueueItem, error)
+	ListActiveAndFailedWorkQueueItems(context.Context, domain.ProjectID) ([]domain.WorkQueueItem, error)
 	EditWorkQueueItem(context.Context, domain.WorkQueueItem) error
 	DeleteWorkQueueItem(context.Context, domain.ProjectID, string, int64) error
 	MoveWorkQueueItem(context.Context, domain.ProjectID, string, string, string, int64, time.Time) error
@@ -47,12 +49,15 @@ type Store interface {
 
 // Deps injects host role defaults and the ordinary session execution boundary.
 type Deps struct {
-	Attachments *attachmentstore.Store
-	Store       Store
-	Defaults    func(context.Context, domain.ProjectRecord) (domain.WorkQueueSettings, error)
-	Now         func() time.Time
-	NewID       func() string
-	Runtime     Runtime
+	Attachments   *attachmentstore.Store
+	Store         Store
+	Defaults      func(context.Context, domain.ProjectRecord) (domain.WorkQueueSettings, error)
+	Now           func() time.Time
+	NewID         func() string
+	Runtime       Runtime
+	Notifications interface {
+		Notify(context.Context, ports.NotificationIntent) error
+	}
 }
 
 // Service keeps UI requests independent from the scheduler's lifetime.

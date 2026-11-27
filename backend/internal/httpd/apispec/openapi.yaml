@@ -24219,6 +24219,7 @@ components:
           - pr_closed_unmerged
           - review_completed
           - review_changes_requested
+          - work_queue_start_failed
           type: string
       required:
       - id
@@ -24238,6 +24239,7 @@ components:
           enum:
           - session
           - pr
+          - work_queue
           type: string
         prUrl:
           type: string

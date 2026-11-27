@@ -43,6 +43,11 @@ OR COALESCE(p.client_request_id,s.client_request_id)='work:queue-lead-'||i.id LI
 SELECT * FROM work_queue_items WHERE project_id=?
 ORDER BY CASE state WHEN 'in_progress' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,CASE WHEN state='completed' THEN -position ELSE position END,id LIMIT 1001;
 
+-- name: ListActiveAndFailedWorkQueueItems :many
+SELECT * FROM work_queue_items
+WHERE project_id=? AND (state='in_progress' OR (state='pending' AND error<>'' AND attempt<>''))
+ORDER BY created_at,id;
+
 -- name: ListActiveWorkQueueItems :many
 SELECT * FROM work_queue_items WHERE project_id=? AND state='in_progress' ORDER BY created_at,id;
 

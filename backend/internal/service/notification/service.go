@@ -259,6 +259,9 @@ func notificationFromRecord(rec domain.NotificationRecord) Notification {
 }
 
 func targetForRecord(rec domain.NotificationRecord) Target {
+	if rec.Type == domain.NotificationWorkQueueStartFailed {
+		return Target{Kind: TargetWorkQueue}
+	}
 	if rec.PRURL != "" {
 		return Target{Kind: TargetPR, SessionID: rec.SessionID, PRURL: rec.PRURL}
 	}

@@ -339,3 +339,24 @@ it("shows only new remote OS notifications and opens their host-qualified sessio
 		params: { hostId: "host-b", projectId: "same-project", sessionId: "new-session" },
 	});
 });
+
+it("opens a failed work item's queue on its own host before any session exists", async () => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	try {
+		remoteSessionsReady = false;
+		remoteWorkspaceFailed = true;
+		remoteA = [{ ...notification("Work item failed to start: Fix login"),
+			sessionId: "", projectId: "project with/slash", type: "work_queue_start_failed",
+			body: "Worktree setup failed", target: { kind: "work_queue", sessionId: "" },
+		}];
+		render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+			<TooltipProvider><NotificationCenter /></TooltipProvider>
+		</QueryClientProvider>);
+		await userEvent.click(screen.getByRole("button", { name: "3 unread notifications" }));
+		expect(screen.getByText("Worktree setup failed")).toBeVisible();
+		await userEvent.click(screen.getByTitle("Open work queue"));
+		expect(mocks.navigate).toHaveBeenCalledWith({ href: "/host/host-a/project/project%20with%2Fslash/queue" });
+	} finally {
+		vi.unstubAllEnvs();
+	}
+});

@@ -17,6 +17,8 @@ const (
 	NotificationPRMerged NotificationType = "pr_merged"
 	// NotificationPRClosedUnmerged means a tracked PR closed without merging.
 	NotificationPRClosedUnmerged NotificationType = "pr_closed_unmerged"
+	// NotificationWorkQueueStartFailed means a saved work item could not start.
+	NotificationWorkQueueStartFailed NotificationType = "work_queue_start_failed"
 	// NotificationReviewCompleted means an AO reviewer approved a pull request.
 	NotificationReviewCompleted NotificationType = "review_completed"
 	// NotificationReviewChangesRequested means an AO reviewer found changes to make.
@@ -27,7 +29,7 @@ const (
 func (t NotificationType) Valid() bool {
 	switch t {
 	case NotificationNeedsInput, NotificationReadyToMerge, NotificationPRMerged, NotificationPRClosedUnmerged,
-		NotificationReviewCompleted, NotificationReviewChangesRequested:
+		NotificationReviewCompleted, NotificationReviewChangesRequested, NotificationWorkQueueStartFailed:
 		return true
 	default:
 		return false
@@ -145,7 +147,14 @@ var (
 
 // Validate checks the required fields and enum values for a stored notification.
 func (r NotificationRecord) Validate() error {
-	if r.SessionID == "" || r.Title == "" || r.CreatedAt.IsZero() {
+	if r.Title == "" || r.CreatedAt.IsZero() {
+		return ErrInvalidNotificationRecord
+	}
+	if r.Type == NotificationWorkQueueStartFailed {
+		if r.ProjectID == "" || r.SourceKey == "" {
+			return ErrInvalidNotificationRecord
+		}
+	} else if r.SessionID == "" {
 		return ErrInvalidNotificationRecord
 	}
 	if !r.Type.Valid() {

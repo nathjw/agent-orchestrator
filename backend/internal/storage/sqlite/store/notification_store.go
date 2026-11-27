@@ -31,7 +31,7 @@ func (s *Store) CreateNotification(ctx context.Context, rec domain.NotificationR
 	}
 	row, err := s.qw.CreateNotification(ctx, gen.CreateNotificationParams{
 		ID:        rec.ID,
-		SessionID: rec.SessionID,
+		SessionID: optionalSessionID(rec.SessionID),
 		ProjectID: optionalProjectID(rec.ProjectID),
 		PRURL:     rec.PRURL,
 		Type:      rec.Type,
@@ -141,14 +141,14 @@ func (s *Store) ResolveSessionNotifications(
 		var err error
 		rows, err = q.ResolveSessionNotificationsByType(ctx, gen.ResolveSessionNotificationsByTypeParams{
 			ResolvedAt: nullTime(at),
-			SessionID:  id,
+			SessionID:  optionalSessionID(id),
 			Type:       typ,
 		})
 		if err != nil {
 			return err
 		}
 		_, err = q.DeleteDismissedSessionNotificationsByType(ctx, gen.DeleteDismissedSessionNotificationsByTypeParams{
-			SessionID: id,
+			SessionID: optionalSessionID(id),
 			Type:      typ,
 		})
 		return err
@@ -365,7 +365,7 @@ func (s *Store) DeleteNotification(ctx context.Context, id string) (domain.Notif
 
 func (s *Store) getOpenNotificationByDedupe(ctx context.Context, rec domain.NotificationRecord) (domain.NotificationRecord, bool, error) {
 	row, err := s.qw.GetOpenNotificationByDedupe(ctx, gen.GetOpenNotificationByDedupeParams{
-		SessionID: rec.SessionID,
+		SessionID: optionalSessionID(rec.SessionID),
 		Type:      rec.Type,
 		PRURL:     rec.PRURL,
 	})
@@ -386,7 +386,7 @@ func isSQLiteUnique(err error) bool {
 func notificationFromGen(row gen.Notification) domain.NotificationRecord {
 	return domain.NotificationRecord{
 		ID:         row.ID,
-		SessionID:  row.SessionID,
+		SessionID:  domain.SessionID(row.SessionID.String),
 		ProjectID:  projectIDValue(row.ProjectID),
 		PRURL:      row.PRURL,
 		Type:       row.Type,

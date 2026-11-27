@@ -2797,3 +2797,38 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   The browser-profile file passes all 57 cases after installing its native test
   dependency. Hosted workflows remain manually disabled; Windows/macOS native
   execution and real remote-provider turns are not claimed verified.
+
+## Work-item startup failure inbox alerts (2026-11-27)
+
+- Queue reconciliation publishes per-attempt `work_queue_start_failed` facts
+  through the existing notification writer/hub, including startup preparation,
+  ended orchestrator dispatch and failed lead creation. Pending/blocked failures
+  retry delivery without replaying an accepted launch.
+- The additive notification migration retains history/dedupe tombstones and
+  permits project-owned startup facts before a session exists; existing types
+  still require their session. SQL bindings and API types are regenerated.
+- The shared inbox renders the failure icon/reason and the thin client navigates
+  directly to the owning host/project queue. Existing acknowledgement/clear
+  actions remain host scoped; no desktop capability or permission is added.
+- Merge seams: queue scheduler/runtime error transitions, notification intent
+  enrichment/persistence, API notification kinds/targets and shared inbox
+  navigation. Preserve the existing session/PR notification behavior and thin
+  build guard. Upstream implementations remain in source.
+- Implemented in `4d4d33dbc4`. Complete affected domain, queue, notification,
+  SQLite/store, HTTP/spec/controllers, daemon and CLI suites pass with race
+  detection. All 353 thin tests, 116 notification UI tests, frontend/E2E
+  typechecks, ordinary/private builds, private boundary tests and pinned
+  new-code lint pass. The sandboxed native Electron fixture verifies receipt
+  while Chat is open, queue navigation without a lead, acknowledgement and
+  reload. Thin packaging/audit pass (649 entries; unchanged 88,133-byte main).
+- Validation gaps are recorded in the PR: the base revision reproduces 50
+  unrelated frontend failures in shell startup/browser-profile import; full
+  pinned lint has 18 existing findings outside this change. Upstream full
+  daemon tests that expect excluded telemetry/mobile/Unreal capabilities are
+  retained and are not counted as private-profile passes. Native Windows/macOS
+  and the complete Docker bundle were not run locally. All repository workflows
+  are manually disabled, so remote checks cannot run. No live host was deployed.
+
+- Merge resolution: retained private main `eb658da5cc` (Chat external links),
+  combined both optional recording flags in the shared Electron fixture, and
+  preserved the independent Chat-link and startup-notification smoke flows.

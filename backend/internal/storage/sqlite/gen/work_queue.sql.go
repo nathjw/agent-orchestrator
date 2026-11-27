@@ -509,6 +509,63 @@ func (q *Queries) InsertWorkQueueLane(ctx context.Context, arg InsertWorkQueueLa
 	return err
 }
 
+const listActiveAndFailedWorkQueueItems = `-- name: ListActiveAndFailedWorkQueueItems :many
+SELECT id, project_id, lane_id, position, prompt, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category FROM work_queue_items
+WHERE project_id=? AND (state='in_progress' OR (state='pending' AND error<>'' AND attempt<>''))
+ORDER BY created_at,id
+`
+
+func (q *Queries) ListActiveAndFailedWorkQueueItems(ctx context.Context, projectID string) ([]WorkQueueItem, error) {
+	rows, err := q.db.QueryContext(ctx, listActiveAndFailedWorkQueueItems, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkQueueItem{}
+	for rows.Next() {
+		var i WorkQueueItem
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.LaneID,
+			&i.Position,
+			&i.Prompt,
+			&i.SettingsJson,
+			&i.CreationHash,
+			&i.State,
+			&i.Phase,
+			&i.Outcome,
+			&i.Error,
+			&i.LeadSessionID,
+			&i.OrchestratorID,
+			&i.Attempt,
+			&i.DispatchID,
+			&i.DispatchAccepted,
+			&i.CancelRequested,
+			&i.ResumeGeneration,
+			&i.Revision,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.Title,
+			&i.Draft,
+			&i.AttachmentsJson,
+			&i.Category,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listActiveWorkQueueItems = `-- name: ListActiveWorkQueueItems :many
 SELECT id, project_id, lane_id, position, prompt, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category FROM work_queue_items WHERE project_id=? AND state='in_progress' ORDER BY created_at,id
 `

@@ -247,6 +247,16 @@ func (s *Store) ListWorkQueueItems(ctx context.Context, project domain.ProjectID
 	return queueItemsFromGen(rows)
 }
 
+// ListActiveAndFailedWorkQueueItems includes pending startup failures for notification recovery,
+// without loading ordinary pending briefs or completed history on every scheduler wake.
+func (s *Store) ListActiveAndFailedWorkQueueItems(ctx context.Context, project domain.ProjectID) ([]domain.WorkQueueItem, error) {
+	rows, err := s.qr.ListActiveAndFailedWorkQueueItems(ctx, string(project))
+	if err != nil {
+		return nil, err
+	}
+	return queueItemsFromGen(rows)
+}
+
 // ListActiveWorkQueueItems reads only occupied lanes (at most sixteen).
 func (s *Store) ListActiveWorkQueueItems(ctx context.Context, project domain.ProjectID) ([]domain.WorkQueueItem, error) {
 	rows, err := s.qr.ListActiveWorkQueueItems(ctx, string(project))
