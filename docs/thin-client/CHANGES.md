@@ -199,6 +199,8 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   expose a manual-cleanup error if unconfirmed. Generation/work-fenced settlement
   cannot clear a replacement. Migration `20261127181715449` adds the internal
   operation journal; it stores no bearer credential and grants no new capability.
+  `a78c10d390` preserves the manual-cleanup explanation when startup recovery
+  records an exhausted shutdown error; no model diagnostic work is started.
 - Private `ao_local` hosts enable the existing ten-minute idle hibernation policy
   at every boot; upstream remains opt-in. Orchestrators, viewed sessions and
   background work retain their existing guards and native resume behavior.
