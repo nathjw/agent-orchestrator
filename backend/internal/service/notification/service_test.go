@@ -15,13 +15,15 @@ import (
 )
 
 type fakeStore struct {
-	rows            []domain.NotificationRecord
-	listStatus      ListStatus
-	listBeforeAt    time.Time
-	listBeforeID    string
-	listLimit       int
-	unreadCount     int64
-	unresolvedCount int64
+	rows                 []domain.NotificationRecord
+	listStatus           ListStatus
+	listBeforeAt         time.Time
+	listBeforeID         string
+	listLimit            int
+	unreadCount          int64
+	unresolvedCount      int64
+	reviewEligibility    map[string]*bool
+	reviewEligibilityErr error
 
 	markRow       domain.NotificationRecord
 	markOK        bool
@@ -80,6 +82,36 @@ func (f *fakeStore) ListNotifications(
 
 func (f *fakeStore) CountUnreadNotifications(context.Context) (int64, error) {
 	return f.unreadCount, f.err
+}
+
+func (f *fakeStore) GetNotificationReviewAutoInject(_ context.Context, id string) (*bool, error) {
+	return f.reviewEligibility[id], f.reviewEligibilityErr
+}
+
+func TestListUsesEachResultsPersistedReviewEligibility(t *testing.T) {
+	automatic, manual := true, false
+	st := &fakeStore{
+		rows: []domain.NotificationRecord{
+			{ID: "old-manual", Type: domain.NotificationReviewChangesRequested},
+			{ID: "new-automatic", Type: domain.NotificationReviewChangesRequested},
+			{ID: "unknown", Type: domain.NotificationReviewChangesRequested},
+		},
+		reviewEligibility: map[string]*bool{"old-manual": &manual, "new-automatic": &automatic},
+	}
+	got, err := New(Deps{Store: st}).List(t.Context(), ListFilter{})
+	if err != nil || len(got.Notifications) != 3 {
+		t.Fatalf("list = %+v, %v", got, err)
+	}
+	if got.Notifications[0].ReviewAutoInject == nil || *got.Notifications[0].ReviewAutoInject ||
+		got.Notifications[1].ReviewAutoInject == nil || !*got.Notifications[1].ReviewAutoInject ||
+		got.Notifications[2].ReviewAutoInject != nil {
+		t.Fatalf("result policies = %+v", got.Notifications)
+	}
+	st.reviewEligibilityErr = errors.New("review lookup unavailable")
+	got, err = New(Deps{Store: st}).List(t.Context(), ListFilter{})
+	if err != nil || len(got.Notifications) != 3 || got.Notifications[1].ReviewAutoInject != nil {
+		t.Fatalf("failed eligibility lookup must leave the inbox usable and policy unknown: %+v, %v", got, err)
+	}
 }
 
 func (f *fakeStore) CountUnresolvedNotifications(context.Context) (int64, error) {

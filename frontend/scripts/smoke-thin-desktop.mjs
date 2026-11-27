@@ -46,6 +46,7 @@ const notificationsRecoveryBaseline = process.env.AO_THIN_SMOKE_NOTIFICATIONS_RE
 let notificationUnreadPageError = false;
 const notificationsReviewFocus = process.env.AO_THIN_SMOKE_NOTIFICATIONS_REVIEW_ONLY === "1";
 const notificationsReviewBaseline = process.env.AO_THIN_SMOKE_NOTIFICATIONS_REVIEW_BASELINE === "1";
+let notificationWorkerOverride = {};
 const notificationPageRequests = [];
 const notificationsFocus = process.env.AO_THIN_SMOKE_NOTIFICATIONS_ONLY === "1";
 const notificationsBaseline = process.env.AO_THIN_SMOKE_NOTIFICATIONS_BASELINE === "1";
@@ -176,6 +177,10 @@ const requests = [];
 const launches = [];
 let notifications = [];
 const notificationStreams = new Set();
+const notificationCdcStreams = new Set();
+const notifyReviewDependency = (type, payload) => {
+	for (const stream of notificationCdcStreams) stream.write(`event: ${type}\ndata: ${JSON.stringify({type,sessionId:"smoke-session",payload})}\n\n`);
+};
 const notificationAcknowledgements = [];
 const notify = (event) => {
 	for (const stream of notificationStreams) stream.write(`event: ${event}\ndata: {}\n\n`);
@@ -572,6 +577,7 @@ const server = createServer(async (req, res) => {
 		prs: showReviewerFixture ? [{ url: "https://github.com/fixture/repo/pull/1", htmlUrl: "https://github.com/fixture/repo/pull/1", number: 1, title: "Fixture change", state: "open", headSha: "fixture-sha", baseBranch: "main", checks: [] }] : [],
 		...(showReviewerFixture ? { reviewerHarness: "opencode-v2" } : {}),
 		activity: { state: showLeadWorkingFixture ? "active" : "idle" },
+		...(notificationsReviewFocus ? { autoInjectReview: true, ...notificationWorkerOverride } : {}),
 	};
 	if (path === "/api/v1/sessions" && Number(new URL(req.url,"http://host").searchParams.get("limit")) > 200) return send({message:"limit must be an integer from 1 to 200"},400);
 	if (path === "/api/v1/sessions")
@@ -712,6 +718,13 @@ const server = createServer(async (req, res) => {
 		res.write("event: ready\ndata: {}\n\n");
 		notificationStreams.add(res);
 		res.on("close", () => notificationStreams.delete(res));
+		return;
+	}
+	if (notificationsReviewFocus && path === "/api/v1/events") {
+		res.writeHead(200, { "content-type": "text/event-stream" });
+		res.write("event: cursor\ndata: {}\n\n");
+		notificationCdcStreams.add(res);
+		res.on("close", () => notificationCdcStreams.delete(res));
 		return;
 	}
 	if (path.endsWith("/events") || path.endsWith("/stream")) {
@@ -1079,13 +1092,18 @@ try {
 		await nav.getByRole("button",{name:"Board in Smoke project on ASB smoke",exact:true}).click();
 		const trigger=()=>nav.getByRole("button",{name:/^Notifications/});
 		const snapshot=name=>page.screenshot({path:join(evidence,`notification-review-${name}-${notificationsReviewBaseline ? "before" : "after"}.png`)});
-		const notice=(id,type="pr_merged",extra={})=>({id,type,title:type==="needs_input"?"Your decision is needed":id,body:"Recorded fixture notification",target:{kind:"session",sessionId:"smoke-session"},sessionId:"smoke-session",projectId:"smoke-project",prUrl:"",status:"unread",createdAt:"2026-11-27T00:00:00Z",...extra});
+		const notice=(id,type="pr_merged",extra={})=>({id,type,reviewAutoInject:type==="review_changes_requested"?true:undefined,title:type==="needs_input"?"Your decision is needed":id,body:"Recorded fixture notification",target:{kind:"session",sessionId:"smoke-session"},sessionId:"smoke-session",projectId:"smoke-project",prUrl:"",status:"unread",createdAt:"2026-11-27T00:00:00Z",...extra});
 		const recent=Array.from({length:100},(_,i)=>notice(`routine-${i}`));
 		for(const type of ["needs_input","ready_to_merge","review_changes_requested"]){
 			notifications=[...recent,notice(`older-${type}`,type)];notificationPageRequests.length=0;
 			await page.reload();
-			await expect(trigger()).toHaveAccessibleName(notificationsReviewBaseline ? "Notifications, 101 unread" : "Notifications, 101 unread, 1 item needs your attention");
-			if(notificationsReviewBaseline) await expect(trigger()).not.toHaveAttribute("data-notification-attention");
+			const attention = !notificationsReviewBaseline && type !== "review_changes_requested";
+			await expect(trigger()).toHaveAccessibleName(attention ? "Notifications, 101 unread, 1 item needs your attention" : "Notifications, 101 unread");
+			if(!attention) {
+				await expect(trigger()).not.toHaveAttribute("data-notification-attention");
+				await expect(trigger().getByText("Needs attention",{exact:true})).toHaveCount(0);
+				await expect.poll(()=>trigger().locator("svg").evaluate(el=>getComputedStyle(el).animationName)).toBe("none");
+			}
 			else {
 				await expect(trigger()).toHaveAttribute("data-notification-attention","true");
 				await expect(trigger().getByText("Needs attention",{exact:true})).toHaveCount(0);
@@ -1093,6 +1111,64 @@ try {
 				assert.ok(notificationPageRequests.some(req=>req.status==="unread"&&req.cursor==="100"));
 			}
 			await snapshot(`page-two-${type}`);
+		}
+		if(!notificationsReviewBaseline){
+			await expect.poll(()=>notificationCdcStreams.size).toBe(1);
+			await expect.poll(()=>notificationStreams.size).toBe(1);
+			const mountedCdc=[...notificationCdcStreams][0], mountedNotifications=[...notificationStreams][0];
+			await page.evaluate(()=>{window.notificationMountMarker="retained-notification-page";});
+			const delayedResult=notice("Delayed provider feedback","review_changes_requested");
+			notifications=[delayedResult,notice("Unchanged automatic control","review_changes_requested")];notify("notification_created");
+			await expect(trigger()).toHaveAccessibleName("Notifications, 2 unread");
+			await snapshot("mounted-initial-automatic");
+			notificationWorkerOverride={autoInjectReview:false};notifyReviewDependency("session_updated",{autoInjectReview:false});
+			await expect(trigger()).toHaveAccessibleName("Notifications, 2 unread, 2 items need your attention");
+			// No new notification event: provider observation changes only saved eligibility.
+			notifications=[{...delayedResult,reviewAutoInject:false},notifications[1]];
+			notifyReviewDependency("pr_updated",{id:"observed-provider-feedback"});
+			notificationWorkerOverride={autoInjectReview:true};notifyReviewDependency("session_updated",{autoInjectReview:true});
+			await expect(trigger()).toHaveAccessibleName("Notifications, 2 unread, 1 item needs your attention");
+			assert.equal(await page.evaluate(()=>window.notificationMountMarker),"retained-notification-page");
+			assert.ok(notificationCdcStreams.has(mountedCdc));assert.ok(notificationStreams.has(mountedNotifications));
+			await snapshot("mounted-delayed-manual-after-enable");
+			const manualResult=notice("Feedback captured while disabled","review_changes_requested",{reviewAutoInject:false});
+			notificationWorkerOverride={autoInjectReview:false};notifications=[manualResult];await page.reload();
+			await expect(trigger()).toHaveAccessibleName("Notifications, 1 unread, 1 item needs your attention");
+			await snapshot("saved-manual-feedback-off");
+			notificationWorkerOverride={autoInjectReview:true};await page.reload();
+			await expect(nav.getByRole("button",{name:"Smoke agent",exact:true})).toBeVisible();
+			await expect(trigger()).toHaveAccessibleName("Notifications, 1 unread, 1 item needs your attention");
+			await snapshot("saved-manual-feedback-on");
+			notifications=[manualResult,notice("Later automatic result","review_changes_requested")];await page.reload();
+			await expect(trigger()).toHaveAccessibleName("Notifications, 2 unread, 1 item needs your attention");
+			await snapshot("saved-manual-with-later-automatic");
+			notifications=[notice("Unknown result policy","review_changes_requested",{reviewAutoInject:undefined})];await page.reload();
+			await expect(trigger()).toHaveAccessibleName("Notifications, 1 unread, 1 item needs your attention");
+			await snapshot("unknown-result-policy");
+			for(const [name,override] of [["manual",{autoInjectReview:false}],["blocked",{activity:{state:"blocked"}}],["stopped",{displayStatus:"Interrupted"}]]){
+				notificationWorkerOverride=override;
+				notifications=[notice("review-findings","review_changes_requested")];await page.reload();
+				await expect(trigger()).toHaveAccessibleName("Notifications, 1 unread, 1 item needs your attention");
+				await snapshot(`review-${name}`);
+			}
+			notificationWorkerOverride={};
+			notifications=[notice("review-findings","review_changes_requested"),notice("input-request","needs_input")];await page.reload();
+			await expect(trigger()).toHaveAccessibleName("Notifications, 2 unread, 1 item needs your attention");
+			await snapshot("review-with-input");
+			notifications=[notice("Review found changes","review_changes_requested")];await page.reload();
+			await expect(trigger()).toHaveAccessibleName("Notifications, 1 unread");
+			await page.getByRole("button",{name:"Collapse sidebar",exact:true}).click();
+			const collapsed=page.getByRole("complementary",{name:"Collapsed navigation"});
+			await expect(collapsed.getByRole("button",{name:"Notifications, 1 unread"})).not.toHaveAttribute("data-notification-attention");
+			await expect.poll(()=>page.getByRole("main").evaluate(element=>element.getBoundingClientRect().left)).toBe(56);
+			await snapshot("review-collapsed");
+			await page.getByRole("button",{name:"Expand sidebar",exact:true}).click();
+			await trigger().click();
+			const reviewInbox=page.getByRole("dialog",{name:"Notifications",exact:true});
+			await expect(reviewInbox.getByText("Review found changes",{exact:true})).toBeVisible();
+			await snapshot("review-inbox");
+			await trigger().click();await expect(reviewInbox).toHaveCount(0);
+			notificationAcknowledgements.length=0;
 		}
 		for(const [name,last] of [["resolved",notice("older-resolved","needs_input",{resolvedAt:"2026-11-27T01:00:00Z"})],["routine",notice("older-routine")]]){
 			notifications=[...recent,last];notificationPageRequests.length=0;await page.reload();

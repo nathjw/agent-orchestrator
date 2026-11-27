@@ -115,7 +115,7 @@ func (m *Manager) List(ctx context.Context, filter ListFilter) (ListPage, error)
 	}
 	out := make([]Notification, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, notificationFromRecord(row))
+		out = append(out, m.notificationFromRecord(ctx, row))
 	}
 	page := ListPage{Notifications: out, UnreadCount: int(unreadCount), UnresolvedCount: int(unresolvedCount)}
 	if hasMore {
@@ -139,7 +139,7 @@ func (m *Manager) MarkRead(ctx context.Context, id string) (Notification, bool, 
 	if !ok {
 		return Notification{}, false, apierr.NotFound("NOTIFICATION_NOT_FOUND", "Unknown unread notification")
 	}
-	return notificationFromRecord(row), true, nil
+	return m.notificationFromRecord(ctx, row), true, nil
 }
 
 // MarkAllRead acknowledges notifications as seen. With ids it acknowledges
@@ -179,7 +179,7 @@ func (m *Manager) Delete(ctx context.Context, id string) (Notification, error) {
 			m.logger.WarnContext(ctx, "notification delete event publish failed", "error", err)
 		}
 	}
-	return notificationFromRecord(row), nil
+	return m.notificationFromRecord(ctx, row), nil
 }
 
 // ClearAll deletes notification history and publishes the same ordered clear
@@ -254,8 +254,17 @@ func invalidCursor() error {
 	return apierr.Invalid("INVALID_NOTIFICATION_CURSOR", "Notification cursor is invalid", nil)
 }
 
-func notificationFromRecord(rec domain.NotificationRecord) Notification {
-	return Notification{NotificationRecord: rec, Target: targetForRecord(rec)}
+func (m *Manager) notificationFromRecord(ctx context.Context, rec domain.NotificationRecord) Notification {
+	n := Notification{NotificationRecord: rec, Target: targetForRecord(rec)}
+	if rec.Type == domain.NotificationReviewChangesRequested {
+		eligible, err := m.store.GetNotificationReviewAutoInject(ctx, rec.ID)
+		if err != nil {
+			m.logger.WarnContext(ctx, "notification review eligibility unavailable", "notification", rec.ID, "err", err)
+		} else {
+			n.ReviewAutoInject = eligible
+		}
+	}
+	return n
 }
 
 func targetForRecord(rec domain.NotificationRecord) Target {

@@ -366,10 +366,10 @@ it("supplies host-qualified sidebar attention facts and delegates navigation thr
  const openSession = vi.fn();
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}>
   <TooltipProvider><NotificationCenter onOpenSession={openSession} renderSidebarTrigger={({unreadCount, unreadNotifications, loadFailed}) =>
-   <button aria-label="Sidebar notifications">{unreadCount} unread · {unreadNotifications.length} remote · {loadFailed ? "failed" : "available"}</button>
+   <button aria-label="Sidebar notifications">{unreadCount} unread · {unreadNotifications.map(item => `${item.hostId}:${item.sessionId}`).join(", ")} · {loadFailed ? "failed" : "available"}</button>
   } /></TooltipProvider>
  </QueryClientProvider>);
- expect(screen.getByRole("button",{name:"Sidebar notifications"})).toHaveTextContent("3 unread · 2 remote · available");
+ expect(screen.getByRole("button",{name:"Sidebar notifications"})).toHaveTextContent("3 unread · host-a:same-session, host-b:same-session · available");
  await userEvent.click(screen.getByRole("button",{name:"Sidebar notifications"}));
  await userEvent.click(within(await screen.findByRole("dialog",{name:"Notifications"})).getByText("B ping body"));
  expect(openSession).toHaveBeenCalledWith("same-project", "same-session", "host-b");

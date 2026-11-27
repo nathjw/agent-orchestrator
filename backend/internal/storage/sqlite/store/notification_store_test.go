@@ -8,7 +8,128 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	notificationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/notification"
 )
+
+func TestReviewNotificationEligibilitySurvivesPolicyChanges(t *testing.T) {
+	s := newTestStore(t)
+	ctx := t.Context()
+	seedProject(t, s, "mer")
+	record := sampleRecord("mer")
+	record.AutoInjectReview = false
+	session, err := s.CreateSession(ctx, record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := s.UpsertReview(ctx, domain.Review{ID: "review", SessionID: session.ID, ProjectID: session.ProjectID,
+		Harness: domain.ReviewerCodex, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	pr := domain.PullRequest{URL: "https://github.com/acme/app/pull/42", SessionID: session.ID, HeadSHA: "head", UpdatedAt: now}
+	review := domain.PullRequestReview{ID: "provider-manual", State: domain.ReviewChangesRequest, SubmittedAt: now, AutoInjectReview: false}
+	comment := domain.PullRequestComment{ID: "manual-comment", ReviewID: review.ID, Body: "fix this", CreatedAt: now, AutoInjectReview: false}
+	if err := s.WriteSCMObservation(ctx, pr, nil, []domain.PullRequestReview{review}, nil, []domain.PullRequestComment{comment}, ports.ReviewWriteMerge); err != nil {
+		t.Fatal(err)
+	}
+	manual := domain.ReviewRun{ID: "manual", ReviewID: "review", SessionID: session.ID, Harness: domain.ReviewerCodex,
+		PRURL: pr.URL, TargetSHA: "head", Status: domain.ReviewRunComplete, Verdict: domain.VerdictChangesRequested,
+		GithubReviewID: review.ID, AutoInjectReview: false, CreatedAt: now}
+	if err := s.InsertReviewRun(ctx, manual); err != nil {
+		t.Fatal(err)
+	}
+	notice := domain.NotificationRecord{ID: "old-manual", SessionID: session.ID, ProjectID: session.ProjectID, PRURL: pr.URL,
+		Type: domain.NotificationReviewChangesRequested, SourceKey: "review_run:" + manual.ID, Title: "Review found changes",
+		Status: domain.NotificationUnread, CreatedAt: now}
+	if _, _, err := s.CreateNotification(ctx, notice); err != nil {
+		t.Fatal(err)
+	}
+	assertEligibility := func(id string, want *bool) {
+		t.Helper()
+		got, err := s.GetNotificationReviewAutoInject(ctx, id)
+		if err != nil || (got == nil) != (want == nil) || (got != nil && *got != *want) {
+			t.Fatalf("notification %s eligibility = %v, error=%v; want %v", id, got, err, want)
+		}
+	}
+	automatic, disabled := true, false
+	assertEligibility(notice.ID, &disabled)
+	if ok, err := s.SetSessionAutoInjectReview(ctx, session.ID, true, now.Add(time.Second)); err != nil || !ok {
+		t.Fatalf("enable feedback: %v, %v", ok, err)
+	}
+	// Refreshing the same provider feedback cannot rewrite its original policy.
+	review.AutoInjectReview, comment.AutoInjectReview = true, true
+	if err := s.WriteSCMObservation(ctx, pr, nil, []domain.PullRequestReview{review}, nil, []domain.PullRequestComment{comment}, ports.ReviewWriteMerge); err != nil {
+		t.Fatal(err)
+	}
+	assertEligibility(notice.ID, &disabled)
+	newRun := manual
+	newRun.ID, newRun.TargetSHA, newRun.GithubReviewID, newRun.AutoInjectReview = "automatic", "next-head", "provider-automatic", true
+	if err := s.InsertReviewRun(ctx, newRun); err != nil {
+		t.Fatal(err)
+	}
+	next := notice
+	next.ID, next.SourceKey = "new-automatic", "review_run:"+newRun.ID
+	if _, _, err := s.CreateNotification(ctx, next); err != nil {
+		t.Fatal(err)
+	}
+	assertEligibility(notice.ID, &disabled)
+	assertEligibility(next.ID, &automatic)
+	page, err := notificationsvc.New(notificationsvc.Deps{Store: s}).List(ctx, notificationsvc.ListFilter{})
+	if err != nil || len(page.Notifications) != 2 {
+		t.Fatalf("notification history: %+v, %v", page, err)
+	}
+	for _, n := range page.Notifications {
+		if n.ReviewAutoInject == nil || *n.ReviewAutoInject != (n.ID == next.ID) {
+			t.Fatalf("incorrect per-result policy: %+v", n)
+		}
+	}
+	// Even an enabled run must retain attention for provider feedback captured off.
+	providerManual := domain.PullRequestComment{ID: "later-manual-comment", ReviewID: newRun.GithubReviewID, Body: "not delivered", CreatedAt: now, AutoInjectReview: false}
+	if err := s.WriteSCMObservation(ctx, pr, nil, nil, nil, []domain.PullRequestComment{providerManual}, ports.ReviewWriteMerge); err != nil {
+		t.Fatal(err)
+	}
+	assertEligibility(next.ID, &disabled)
+	for _, tc := range []struct{ id, source, pr string }{
+		{"missing-result", "review_run:missing", pr.URL},
+		{"foreign-pr", "review_run:" + newRun.ID, "https://github.com/acme/app/pull/99"},
+		{"foreign-session", "", pr.URL},
+		{"no-provider-result", "", pr.URL},
+		{"unknown-source", "legacy:review", pr.URL},
+	} {
+		n := notice
+		n.ID, n.SourceKey, n.PRURL = tc.id, tc.source, tc.pr
+		// Source keys are unique, so use a separate result for the foreign-owner case.
+		if tc.id == "foreign-pr" {
+			other := newRun
+			other.ID, other.TargetSHA = "owned-result", "other-head"
+			if err := s.InsertReviewRun(ctx, other); err != nil {
+				t.Fatal(err)
+			}
+			n.SourceKey = "review_run:" + other.ID
+		}
+		if tc.id == "foreign-session" || tc.id == "no-provider-result" {
+			other := newRun
+			other.ID, other.TargetSHA = tc.id, tc.id
+			if tc.id == "foreign-session" {
+				owner, err := s.CreateSession(ctx, sampleRecord("mer"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				other.SessionID = owner.ID
+			} else {
+				other.GithubReviewID = ""
+			}
+			if err := s.InsertReviewRun(ctx, other); err != nil {
+				t.Fatal(err)
+			}
+			n.SourceKey = "review_run:" + other.ID
+		}
+		if _, inserted, err := s.CreateNotification(ctx, n); err != nil || !inserted {
+			t.Fatalf("seed notification %s: inserted=%v error=%v", n.ID, inserted, err)
+		}
+		assertEligibility(n.ID, nil)
+	}
+}
 
 func TestNotificationStore_InsertListAndDedupe(t *testing.T) {
 	s := newTestStore(t)

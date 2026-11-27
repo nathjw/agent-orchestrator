@@ -3,6 +3,7 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useNotificationsQuery } from "../../renderer/hooks/useNotificationsQuery";
+import { toWorkspaceSession } from "../../renderer/hooks/useWorkspaceQuery";
 import { fetchNotificationsPage, type NotificationListStatus } from "../../renderer/lib/notifications";
 
 vi.mock("../../renderer/lib/notifications", async (original) => ({
@@ -19,6 +20,24 @@ function setup(status: NotificationListStatus) {
 	});
 	return { ...view, client };
 }
+
+it("does not assume automatic review handling when an older thin host omits its policy", () => {
+	const wire: Parameters<typeof toWorkspaceSession>[0] = {
+		id: "worker", kind: "worker", mode: "chat", status: "idle", statusReadiness: "ready",
+		activity: { state: "idle", lastActivityAt: "2026-11-27T00:00:00Z" }, prs: [],
+		autoInjectReview: true, autoInjectCI: true, autoReviewEnabled: false,
+		chatProviderPreserved: false, isPinned: false, isTerminated: false, needsResume: false,
+		kanbanColumn: "building", displayStatus: "Idle", outputType: "none",
+		terminateOnPrMerge: false, workspacePublished: true,
+		createdAt: "2026-11-27T00:00:00Z", updatedAt: "2026-11-27T00:00:00Z", lastEventAt: "2026-11-27T00:00:00Z",
+	};
+	delete (wire as Partial<typeof wire>).autoInjectReview;
+	const project = { id: "project", name: "Project" };
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	expect(toWorkspaceSession(wire, project).autoInjectReview).toBeUndefined();
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "0");
+	expect(toWorkspaceSession(wire, project).autoInjectReview).toBe(true);
+});
 
 it.each(["unread", "all"] as const)("keeps the thin local %s inbox empty without contacting a local daemon", async (status) => {
 	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
