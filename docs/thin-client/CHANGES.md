@@ -29,6 +29,10 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
   success resets. Other lanes cancel, complete and claim work while attention
   waits on a busy orchestrator. Regressions retain receipt identity, revisions and
   retry budgets across pending/dispatching waits; project persistence errors surface.
+- `cf8378104e` retains failed-operation counts, diagnostics and original backoff
+  through graceful/unclean daemon recovery and same-lead controller restoration.
+  Restoration cannot clear an unresolved workflow failure. Controlled recovery
+  tests cover counts one/two, exhaustion, successful retries and ownership waits.
 - Merged private main `51f3b8e451`, preserving both ledger entries. The only
   conflict was this ledger; upstream chat and storage changes are retained.
 - Human-only `work_queue_failed` notifications reuse the authenticated remote
