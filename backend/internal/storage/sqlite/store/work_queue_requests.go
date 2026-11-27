@@ -30,16 +30,16 @@ func (s *Store) ListWorkQueueOwnedRequests(ctx context.Context, item string) ([]
 	return coordinationRows(r), err
 }
 
-// ListFailedWorkQueueAttention finds terminal inputs without completion callbacks.
+// ListFailedWorkQueueInputs finds terminal inputs without completion callbacks.
 // Retired failures have a wake diagnostic and must not re-block human recovery.
-func (s *Store) ListFailedWorkQueueAttention(ctx context.Context, item string) ([]domain.CoordinationWork, error) {
-	r, err := s.qr.ListFailedWorkQueueAttention(ctx, item)
+func (s *Store) ListFailedWorkQueueInputs(ctx context.Context, item string) ([]domain.CoordinationWork, error) {
+	r, err := s.qr.ListFailedWorkQueueInputs(ctx, item)
 	return coordinationRows(r), err
 }
 
-// UncertainWorkQueueAttention retains uncertainty even after callback retirement.
-func (s *Store) UncertainWorkQueueAttention(ctx context.Context, item string) (string, error) {
-	id, err := s.qr.UncertainWorkQueueAttention(ctx, item)
+// UncertainWorkQueueInput retains uncertainty even after callback retirement.
+func (s *Store) UncertainWorkQueueInput(ctx context.Context, item string) (string, error) {
+	id, err := s.qr.UncertainWorkQueueInput(ctx, item)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

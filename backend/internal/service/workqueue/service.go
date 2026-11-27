@@ -23,8 +23,8 @@ import (
 // Store is the queue's transactional persistence boundary.
 type Store interface {
 	SetCoordinationWakeState(context.Context, string, string, string, time.Time) error
-	ListFailedWorkQueueAttention(context.Context, string) ([]domain.CoordinationWork, error)
-	UncertainWorkQueueAttention(context.Context, string) (string, error)
+	ListFailedWorkQueueInputs(context.Context, string) ([]domain.CoordinationWork, error)
+	UncertainWorkQueueInput(context.Context, string) (string, error)
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 	AdvanceWorkQueueEpoch(context.Context, domain.ProjectID, time.Time) (domain.ProjectWorkQueue, error)
 	GetProject(context.Context, string) (domain.ProjectRecord, bool, error)

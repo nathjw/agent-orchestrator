@@ -26,12 +26,16 @@ remains an ordinary human-authorized task.
 - Reserving attention input is a local wait until its receipt proves acceptance.
   Initial reservation and pending/dispatching waits leave the item's state and
   retry budget unchanged while other lanes reconcile and claim eligible work.
-  Finished failed/uncertain attention inputs are observed from saved receipts even
-  after leaving coordination's outstanding-work list. They fence the item and
+  Finished failed/uncertain attention, retry and direct resume inputs are observed
+  from their queue-owned receipts after leaving coordination's outstanding-work
+  list. They fence the item and
   emit one human notice before late lead progress/readiness can clear attention.
   Retired receipts cannot wake an agent or re-block explicit human recovery;
   uncertain outcomes remain recorded and their prompts are never replayed.
-  Uncertain attention requires cancellation and human verification rather than Retry.
+  Uncertain owned input requires cancellation and human verification rather than Retry.
+- A failed startup request retains its validated root target before the manual
+  fence is saved, including when coordination finishes before queue bookkeeping.
+  Human Retry keeps that existing lead rather than requiring a replacement.
 - A failed or uncertain accepted coordination request is never replayed as a fresh
   task prompt: its side effects may already have happened. Its completion callback
   is retired after escalation and the owning queue item requires manual intervention.

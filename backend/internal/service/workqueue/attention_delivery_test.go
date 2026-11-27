@@ -350,7 +350,7 @@ func TestAsynchronousAttentionFailureRequiresHuman(t *testing.T) {
 				if rows, err := st.ListOutstandingCoordinationWork(t.Context(), 100); err != nil || len(rows) != 0 {
 					t.Fatal("finished callback-free input should no longer be outstanding", rows, err)
 				}
-				if rows, err := st.ListFailedWorkQueueAttention(t.Context(), short.ID); err != nil || len(rows) != 0 {
+				if rows, err := st.ListFailedWorkQueueInputs(t.Context(), short.ID); err != nil || len(rows) != 0 {
 					t.Fatal("attention failure was attributed to an item with a shorter ID", rows, err)
 				}
 				if active {

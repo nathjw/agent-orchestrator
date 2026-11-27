@@ -82,10 +82,10 @@ func (s *Service) Retry(ctx context.Context, project domain.ProjectID, id string
 	if i.Phase != "blocked" {
 		return changed(domain.ErrWorkQueueConflict)
 	}
-	if uncertain, err := s.d.Store.UncertainWorkQueueAttention(ctx, i.ID); err != nil {
+	if uncertain, err := s.d.Store.UncertainWorkQueueInput(ctx, i.ID); err != nil {
 		return err
 	} else if uncertain != "" {
-		return apierr.Conflict("WORK_QUEUE_DELIVERY_UNKNOWN", "Cancel this item and verify its uncertain attention receipt before requesting more work.", nil)
+		return apierr.Conflict("WORK_QUEUE_DELIVERY_UNKNOWN", "Cancel this item and verify its uncertain request receipt before requesting more work.", nil)
 	}
 	if i.LeadSessionID == "" {
 		return apierr.Conflict("WORK_QUEUE_REPLACEMENT_REQUIRED", "Cancel this item and add a new work item to retry its saved launch.", nil)
@@ -184,9 +184,21 @@ func (s *Service) HoldWork(ctx context.Context, w domain.CoordinationWork) (bool
 	// Failed accepted work cannot be safely replayed as a fresh prompt. Route
 	// its failure to a person before its completion callback wakes any agent.
 	if w.Phase == "finished" && (w.Outcome == "failed" || w.Outcome == "delivery_unknown") {
-		if !strings.HasPrefix(i.Error, manualInterventionPrefix) {
+		retainedLead := false
+		if i.LeadSessionID == "" && w.ID == domain.WorkQueueLeadRequestID(i.ID) && w.Operation == "spawn" && w.CallerSessionID == i.OrchestratorID && w.TargetSessionID != "" {
+			lead, found, err := s.d.Store.GetSession(ctx, w.TargetSessionID)
+			if err != nil {
+				return true, err
+			}
+			if found && lead.ProjectID == i.ProjectID && lead.ClientRequestID == domain.CoordinationWorkDeliveryID(w.ID) {
+				i.LeadSessionID, retainedLead = lead.ID, true
+			}
+		}
+		if !strings.HasPrefix(i.Error, manualInterventionPrefix) || retainedLead {
 			i.Phase = "blocked"
-			i.Error = manualInterventionPrefix + "agent request " + w.ID + " " + w.Outcome + ". " + domain.BoundCoordinationText(w.ErrorMessage, 700)
+			if !strings.HasPrefix(i.Error, manualInterventionPrefix) {
+				i.Error = manualInterventionPrefix + "agent request " + w.ID + " " + w.Outcome + ". " + domain.BoundCoordinationText(w.ErrorMessage, 700)
+			}
 			if _, err := s.save(ctx, i); err != nil {
 				return true, err
 			}
@@ -283,10 +295,10 @@ func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool
 		if i.State != "in_progress" {
 			continue
 		}
-		// Callback-free attention inputs disappear from coordination's outstanding
+		// Callback-free queue inputs disappear from coordination's outstanding
 		// list after completion. Observe their durable failures before readiness or
 		// active-lead progress can clear attention or release the lane.
-		failedInputs, err := s.d.Store.ListFailedWorkQueueAttention(ctx, i.ID)
+		failedInputs, err := s.d.Store.ListFailedWorkQueueInputs(ctx, i.ID)
 		if err != nil {
 			return changedAny, err
 		}

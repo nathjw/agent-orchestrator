@@ -107,20 +107,38 @@ WHERE w.id = 'queue-lead-' || i.id
  OR target.client_request_id = 'work:queue-lead-' || i.id
 ORDER BY w.created_at, w.id LIMIT 1001;
 
--- name: ListFailedWorkQueueAttention :many
+-- name: ListFailedWorkQueueInputs :many
 SELECT w.* FROM coordination_work_requests w
+LEFT JOIN sessions caller ON caller.id = w.caller_session_id
+LEFT JOIN sessions target ON target.id = w.target_session_id
 JOIN work_queue_items i ON i.id = sqlc.arg(item_id)
-WHERE substr(w.id,1,length('queue-attention-' || i.id || '-')) = 'queue-attention-' || i.id || '-'
- AND length(w.id) = length('queue-attention-' || i.id || '-') + 24
+WHERE (
+ (substr(w.id,1,length('queue-attention-' || i.id || '-')) = 'queue-attention-' || i.id || '-'
+  AND length(w.id) = length('queue-attention-' || i.id || '-') + 24)
+ OR w.id = 'queue-lead-' || i.id
+ OR caller.id = i.lead_session_id OR target.id = i.lead_session_id
+ OR caller.task_parent_id = i.lead_session_id OR target.task_parent_id = i.lead_session_id
+ OR caller.client_request_id = 'work:queue-lead-' || i.id
+ OR target.client_request_id = 'work:queue-lead-' || i.id
+)
  AND w.phase = 'finished' AND w.outcome IN ('failed','delivery_unknown')
  AND w.wake_state = 'unavailable' AND w.wake_error IN ('','Managed by project work queue')
 ORDER BY w.created_at, w.id LIMIT 1001;
 
--- name: UncertainWorkQueueAttention :one
+-- name: UncertainWorkQueueInput :one
 SELECT w.id FROM coordination_work_requests w
+LEFT JOIN sessions caller ON caller.id = w.caller_session_id
+LEFT JOIN sessions target ON target.id = w.target_session_id
 JOIN work_queue_items i ON i.id = sqlc.arg(item_id)
-WHERE substr(w.id,1,length('queue-attention-' || i.id || '-')) = 'queue-attention-' || i.id || '-'
- AND length(w.id) = length('queue-attention-' || i.id || '-') + 24
+WHERE (
+ (substr(w.id,1,length('queue-attention-' || i.id || '-')) = 'queue-attention-' || i.id || '-'
+  AND length(w.id) = length('queue-attention-' || i.id || '-') + 24)
+ OR w.id = 'queue-lead-' || i.id
+ OR caller.id = i.lead_session_id OR target.id = i.lead_session_id
+ OR caller.task_parent_id = i.lead_session_id OR target.task_parent_id = i.lead_session_id
+ OR caller.client_request_id = 'work:queue-lead-' || i.id
+ OR target.client_request_id = 'work:queue-lead-' || i.id
+)
  AND w.phase = 'finished' AND w.outcome = 'delivery_unknown'
 LIMIT 1;
 
