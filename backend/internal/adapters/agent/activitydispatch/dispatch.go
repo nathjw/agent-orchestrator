@@ -12,11 +12,9 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/activitystate"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cursor"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/deepseekharness"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/fake"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/gemini"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -37,8 +35,6 @@ var Derivers = map[string]DeriveFunc{
 	"codex":       codex.DeriveActivityState,
 	"opencode":    opencode.DeriveActivityState,
 	"opencode-v2": opencodev2.DeriveActivityState,
-	"memcode":     memcode.DeriveActivityState,
-	"cursor":      cursor.DeriveActivityState,
 	"qwen":        activitystate.StandardDeriveActivityState,
 	"gemini":      gemini.DeriveActivityState,
 	"copilot":     activitystate.StandardDeriveActivityState,
@@ -65,9 +61,7 @@ const (
 )
 
 // signalCoverageOverrides records harnesses with partial callback coverage.
-var signalCoverageOverrides = map[domain.AgentHarness]SignalCoverage{
-	domain.HarnessMemcode: SignalCoveragePartial,
-}
+var signalCoverageOverrides = map[domain.AgentHarness]SignalCoverage{}
 
 // CoverageForHarness returns the activity-signal coverage for a selectable
 // harness. Same-named callback pipelines are complete by default; exceptional

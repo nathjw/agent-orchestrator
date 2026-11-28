@@ -23,10 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/activitydispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/copilot"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cursor"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
 )
 
@@ -654,10 +651,6 @@ type sessionStartHookOutput struct {
 	} `json:"hookSpecificOutput"`
 }
 
-type cursorPermissionHookOutput struct {
-	Permission string `json:"permission"`
-}
-
 // claudePermissionHookOutput is Claude Code's PermissionRequest decision: the
 // hook answers the prompt in place of a human.
 type claudePermissionHookOutput struct {
@@ -879,25 +872,6 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 		// without a piped payload can't block on EOF.
 		return nil
 	}
-	if agent == "memcode" && strings.HasPrefix(event, "context-chunk-") {
-		if err := memcode.EmitInstructionChunk(c.deps.Out, event); err != nil {
-			c.reportHookFailure(agent, event, sessionID, err)
-		}
-		return nil
-	}
-	if agent == "memcode" && event == "session-start" {
-		reportAfterRestore, err := memcode.EmitStartWitness(c.deps.Out)
-		if err != nil {
-			c.reportHookFailure(agent, event, sessionID, err)
-			return nil
-		}
-		if os.Getenv("AO_MEMCODE_INTERACTIVE_RESTORE") == "1" && !reportAfterRestore {
-			return nil
-		}
-	}
-	if agent == "memcode" && event == "session-end" {
-		return nil
-	}
 	var payload []byte
 	if hookReadsStdin(agent, event) {
 		var err error
@@ -914,15 +888,9 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 	}
 	c.emitArtifactNudge(agent, event, sessionID, payload)
 	c.emitComputerUsePermissionNotice(agent, event, sessionID, payload)
-	if isCursorPermissionHook(agent, event) {
-		return c.runCursorPermissionHook(ctx, agent, event, sessionID, payload)
-	}
 
 	state, hasActivity := activitydispatch.Derive(agent, event, payload)
 	agentSessionID := hookAgentSessionIDForHarness(agent, payload)
-	if agent == "memcode" && event == "session-start" {
-		agentSessionID = os.Getenv("MEMCODE_SESSION_ID")
-	}
 	usage := hookUsageMetadata(agent, payload)
 	var subagentID string
 	var runningSubagentIDs *[]string
@@ -952,12 +920,6 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 	toolName, toolUseID := activityMeta(payload)
 	if domain.AgentHarness(agent) == domain.HarnessKimi && (event == "permission-request" || event == "permission-resolved") {
 		toolUseID = kimiApprovalID(payload)
-	}
-	if domain.AgentHarness(agent) == domain.HarnessCursor && event == "post-tool-use-failure" {
-		if failureEvent, failureTool, ok := cursor.TerminalFailureCorrelation(payload); ok {
-			event = failureEvent
-			toolName = failureTool
-		}
 	}
 	conversation := hookConversationSnapshot{}
 	switch domain.AgentHarness(agent) {
@@ -1075,49 +1037,6 @@ func (c *commandContext) postActivityHook(ctx context.Context, path string, req 
 		case <-timer.C:
 		}
 	}
-}
-
-func isCursorPermissionHook(agent, event string) bool {
-	if domain.AgentHarness(agent) != domain.HarnessCursor {
-		return false
-	}
-	switch event {
-	case "before-shell-execution", "before-mcp-execution":
-		return true
-	default:
-		return false
-	}
-}
-
-func (c *commandContext) runCursorPermissionHook(ctx context.Context, agent, event, sessionID string, payload []byte) error {
-	mode := ports.PermissionMode(strings.TrimSpace(os.Getenv(cursor.EnvPermissionMode)))
-	decision := cursor.EvaluatePermission(mode, event, payload)
-
-	launchID := validLaunchID(os.Getenv("AO_RUNTIME_LAUNCH_ID"))
-	if launchID == "" {
-		launchID = validLaunchID(hookLaunchID(payload))
-	}
-
-	path := "sessions/" + url.PathEscape(sessionID) + "/activity"
-	req := setActivityAPIRequest{
-		State:          string(decision.State),
-		Event:          event,
-		ToolName:       cursor.HookToolName(event, payload),
-		AgentSessionID: hookAgentSessionID(payload),
-		LaunchID:       launchID,
-	}
-	if err := c.postActivityHook(ctx, path, req); err != nil {
-		c.reportHookFailure(agent, event, sessionID, err)
-		if decision.Permission == "ask" {
-			return fmt.Errorf("persist blocked Cursor activity: %w", err)
-		}
-	}
-
-	out := cursorPermissionHookOutput{Permission: decision.Permission}
-	if err := json.NewEncoder(c.deps.Out).Encode(out); err != nil {
-		c.reportHookFailure(agent, event, sessionID, fmt.Errorf("write permission response: %w", err))
-	}
-	return nil
 }
 
 func isAgyModernHookEvent(agent, event string) bool {

@@ -217,11 +217,9 @@ func TestWiring_AgentResolverResolvesRealAdapters(t *testing.T) {
 		{domain.HarnessCodex, "codex"},
 		{domain.HarnessOpenCode, "opencode"},
 		{domain.HarnessGrok, "grok"},
-		{domain.HarnessCursor, "cursor"},
 		{domain.HarnessQwen, "qwen"},
 		{domain.HarnessCopilot, "copilot"},
 		{domain.HarnessKimi, "kimi"},
-		{domain.HarnessMemcode, "memcode"},
 	} {
 		agent, ok := resolver.Agent(tc.harness)
 		if !ok {
@@ -278,16 +276,13 @@ func TestWiring_StartupSignalGateComesFromAdapters(t *testing.T) {
 	}
 	gates := startupSignalGatesInput(agents)
 
-	if !gates(domain.HarnessCursor) {
-		t.Error("cursor declares startup-ready signaling; want its TUI input gated")
-	}
-	for _, harness := range []domain.AgentHarness{domain.HarnessOMP, "definitely-not-an-agent", ""} {
+	for _, harness := range domain.AllHarnesses {
 		if gates(harness) {
 			t.Errorf("harness %q must not require a startup signal", harness)
 		}
 	}
-	if startupSignalGatesInput(nil)(domain.HarnessCursor) {
-		t.Error("a nil resolver must leave startup input ungated")
+	if startupSignalGatesInput(nil)(domain.HarnessCodex) {
+		t.Error("nil resolver must leave startup input ungated")
 	}
 }
 
@@ -295,9 +290,8 @@ func TestWiring_StartupSignalGateComesFromAdapters(t *testing.T) {
 // nudge is fail-closed at a waiting_input prompt: it is only safe on a harness
 // that reports a permission dialog AS blocked (ports.BlockedActivitySignaler),
 // so a waiting_input prompt there is a genuine idle composer rather than a
-// masked permission decision. Codex, Droid, and the shared-hook harnesses all
-// fold permission prompts into waiting_input and must stay suppressed; only
-// blocked-signalling adapters (claude-code, kimchi) open the boundary.
+// masked permission decision. Only adapters that distinguish blocked dialogs
+// from an idle composer may open the boundary.
 func TestWiring_UrgentNudgeGateComesFromAdapters(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	agents, err := buildAgentResolver(config.DefaultAgent, log)
@@ -306,17 +300,14 @@ func TestWiring_UrgentNudgeGateComesFromAdapters(t *testing.T) {
 	}
 	safe := urgentNudgeWaitingInputSafe(agents)
 
-	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessKimchi} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode} {
 		if !safe(harness) {
 			t.Errorf("harness %q reports permission dialogs as blocked; urgent nudge must be allowed at waiting_input", harness)
 		}
 	}
-	// Codex maps permission-request to waiting_input; Droid folds both permission
-	// decisions and idle notifications into waiting_input; Goose/Devin ride the
-	// shared name-only StandardDeriveActivityState with no blocked signal. All
-	// must keep urgent delivery suppressed at a waiting_input prompt.
+	// These adapters cannot distinguish a pending decision from idle input.
 	for _, harness := range []domain.AgentHarness{
-		domain.HarnessCodex, domain.HarnessDroid, domain.HarnessGoose, domain.HarnessDevin,
+		domain.HarnessCodex, domain.HarnessOpenCode, domain.HarnessGrok,
 		"definitely-not-an-agent", "",
 	} {
 		if safe(harness) {
