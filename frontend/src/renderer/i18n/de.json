@@ -221,7 +221,6 @@
 	"settings.cloudProject.workingDirectoryPlaceholderOnly": "Der Arbeitsordner darf nur {repo} als Platzhalter verwenden.",
 	"settings.cloudProject.workingDirectoryInvalid": "Der Arbeitsordner muss ein absoluter Pfad sein oder mit ~/ oder $HOME/ beginnen und einen Ordner darunter benennen.",
 	"agentSelector.manage": "Agenten verwalten…",
-	"agentSelector.manageCloud": "Harness-Verbindungen verwalten…",
 	"agentSelector.noneReady": "Keine Agenten bereit",
 	"agentSelector.needsSetup": "Einrichtung erforderlich",
 	"agentSwitch.terminalAgent": "In diesem Terminal laufender Agent",

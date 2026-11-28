@@ -222,7 +222,6 @@
 	"settings.cloudProject.workingDirectoryPlaceholderOnly": "Le dossier de travail ne peut utiliser que {repo} comme espace réservé.",
 	"settings.cloudProject.workingDirectoryInvalid": "Le dossier de travail doit être un chemin absolu ou commencer par ~/ ou $HOME/, et nommer un dossier en dessous.",
 	"agentSelector.manage": "Gérer les agents…",
-	"agentSelector.manageCloud": "Gérer les connexions des harnesses…",
 	"agentSelector.noneReady": "Aucun agent prêt",
 	"agentSelector.needsSetup": "Configuration requise",
 	"agentSwitch.terminalAgent": "Agent en cours dans ce terminal",

@@ -105,7 +105,6 @@ export interface AgentSwitchProps {
 	/** The agents to offer in place of the chat switch targets, for choosing one before a session exists. */
 	agents?: Array<{ id: string; label: string }>;
 	/** Which agents settings "Manage agents" opens: a Cloud session's are the Cloud ones. */
-	harnessView?: "local" | "cloud";
 	account?: AccountChoice;
 }
 
@@ -236,7 +235,7 @@ export function AgentModelPicker({
 			return agent && !isLaunchableAgent(agent) ? [] : [{ id: id as string, label }];
 		}),
 	], [chatUnavailable, choices, currentHarness, readiness, terminal]);
-	const management = useAgentManagementMenu(undefined, hostId, agentSwitch.harnessView);
+	const management = useAgentManagementMenu(undefined, hostId);
 	const [open, setOpen] = useState(false);
 	const favorites = useModelFavorites(hostId);
 	const keepCurrent = () => { if (pending) onPendingChange(undefined); };

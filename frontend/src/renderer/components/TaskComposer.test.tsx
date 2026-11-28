@@ -60,13 +60,11 @@ vi.mock("./CreateProjectAgentSheet", () => ({
 		onChange,
 		triggerClassName,
 		disabled,
-		manageView,
 	}: {
 		value: string;
 		onChange: (value: string) => void;
 		triggerClassName?: string;
 		disabled?: boolean;
-		manageView?: "local" | "cloud";
 	}) => {
 		h.agentValues.push(value);
 		return (
@@ -76,7 +74,6 @@ vi.mock("./CreateProjectAgentSheet", () => ({
 				className={triggerClassName}
 				data-testid="agent-field"
 				data-value={value}
-				data-manage-view={manageView}
 				disabled={disabled}
 				onClick={() => onChange(value === "codex" ? "claude-code" : "codex")}
 			/>
@@ -2462,7 +2459,7 @@ describe("TaskComposer", () => {
 
 			await userEvent.click(screen.getByRole("button", { name: "Log in" }));
 			expect(useUiStore.getState().settingsModal).toEqual(expect.objectContaining({
-				scope: "global", section: "harness", focusAgentId: "claude-code", harnessView: "local", startLogin: true,
+				scope: "global", section: "harness", focusAgentId: "claude-code", startLogin: true,
 			}));
 
 			await userEvent.click(screen.getByRole("button", { name: "Retry" }));

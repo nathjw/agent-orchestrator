@@ -616,7 +616,6 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 		openGlobalSettings("harness", {
 			focusAgentId: selectedAgent,
 			...(hostId ? { hostId } : {}),
-			harnessView: "local",
 			startLogin: true,
 			preserveProject: true,
 		});
@@ -939,7 +938,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 		status,
 		errorAction: errorAction === "install-agent" ? {
 			label: t("newTask.openHarnessSettings", { defaultValue: "Open Agent Harnesses" }),
-			onClick: () => openGlobalSettings("harness", { focusAgentId: selectedAgent, ...(hostId ? { hostId } : {}), harnessView: "local", preserveProject: true }),
+			onClick: () => openGlobalSettings("harness", { focusAgentId: selectedAgent, ...(hostId ? { hostId } : {}), preserveProject: true }),
 		} : errorAction === "choose-branch" ? {
 			label: t("newTask.chooseNewBranch", { defaultValue: "Choose new branch" }),
 			input: {
@@ -1132,7 +1131,6 @@ function DesktopAgentControl({ hostId, ...control }: TaskComposerAgentControl & 
 		<RequiredAgentField
 			{...control}
 			hostId={hostId}
-			manageView="local"
 			managementLabel={t("agentSelector.manage").replace(/[.…]+$/u, "")}
 			variant="chip"
 			triggerClassName="composer-toolbar-option w-fit"

@@ -222,7 +222,6 @@
 	"settings.cloudProject.workingDirectoryPlaceholderOnly": "La carpeta de trabajo solo puede usar {repo} como marcador.",
 	"settings.cloudProject.workingDirectoryInvalid": "La carpeta de trabajo debe ser una ruta absoluta o empezar por ~/ o $HOME/, y nombrar una carpeta dentro.",
 	"agentSelector.manage": "Gestionar agentes…",
-	"agentSelector.manageCloud": "Administrar conexiones de harnesses…",
 	"agentSelector.noneReady": "No hay agentes listos",
 	"agentSelector.needsSetup": "Requiere configuración",
 	"agentSwitch.terminalAgent": "Agente que se ejecuta en este terminal",

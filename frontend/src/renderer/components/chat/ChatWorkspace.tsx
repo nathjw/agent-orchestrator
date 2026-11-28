@@ -481,12 +481,6 @@ export interface ChatWorkspaceProps {
 	agentInputDisabled?: boolean;
 	/** Fence new agent work without blocking decisions required by the current turn. */
 	newWorkDisabled?: boolean;
-	/**
-	 * A Freestyle cloud orchestrator being created, before its session exists:
-	 * drawn as that session's in-place start (prompt suggestions and the queue
-	 * placeholder) so the handoff to it changes nothing on screen.
-	 */
-	pendingInPlaceStart?: boolean;
 	reviewerTerminal?: { handleId: string; harness: string };
 	onOpenReviewerTerminal?: (target: { handleId: string; harness: string }) => void;
 	reviewerChat?: { reviewId: string; harness: string };
@@ -861,7 +855,6 @@ function ChatWorkspaceContent({
 	lastModel,
 	agentInputDisabled = false,
 	newWorkDisabled = false,
-	pendingInPlaceStart = false,
 	reviewerTerminal,
 	onOpenReviewerTerminal,
 	reviewerChat,
@@ -1010,7 +1003,6 @@ function ChatWorkspaceContent({
 		retryable: retryableTurns,
 		retryControl,
 		hostId: activeRemoteHostId,
-		cloud: Boolean(session?.cloud),
 		newWorkDisabled: Boolean(newWorkDisabled),
 	});
 	const limitedTurn = latestSettledTurn?.state === "failed" && latestSettledTurn.usageLimit &&
@@ -1039,7 +1031,7 @@ function ChatWorkspaceContent({
 	// A running turn cannot be running without a controller: it settles instead of
 	// spinning forever (#6064).
 	const turn = activeTurn(snapshot, { controllerStopped });
-	const signInRequired = needsReauth(snapshot) && agentAccountProviderFor(snapshot.harness) !== null && !activeRemoteHostId && !session?.cloud;
+	const signInRequired = needsReauth(snapshot) && agentAccountProviderFor(snapshot.harness) !== null && !activeRemoteHostId;
 	const startupState =
 		session?.provisionState === "provisioning" || session?.provisionState === "failed"
 			? session.provisionState
@@ -1825,7 +1817,7 @@ function ChatWorkspaceContent({
 				<TurnSettingsBar
  afterPicker={import.meta.env.VITE_AO_THIN_CLIENT === "1" ? <ThinkingDisplayToggle /> : undefined}
 					agentSwitch={agentSwitch}
-					beforePicker={agentSwitch ? <div className="flex flex-wrap items-center gap-2"><ContextMeter sessionTitle={session?.kind === "orchestrator" ? "Orchestrator" : sessionTitle || session?.title || snapshot.sessionId} reviewId={inspectionReviewId} sessionId={inspectionSessionId ?? undefined} hostId={activeRemoteHostId} pending={Boolean(durableTurn)} usage={stableUsage} rateLimits={stableRateLimits} compactsAt={compactsAt} /><SessionCostMeter sessionId={snapshot.sessionId} hostId={activeRemoteHostId} harness={snapshot.harness} cloud={Boolean(session?.cloud)} usage={stableUsage} running={Boolean(durableTurn)} /></div> : undefined}
+					beforePicker={agentSwitch ? <div className="flex flex-wrap items-center gap-2"><ContextMeter sessionTitle={session?.kind === "orchestrator" ? "Orchestrator" : sessionTitle || session?.title || snapshot.sessionId} reviewId={inspectionReviewId} sessionId={inspectionSessionId ?? undefined} hostId={activeRemoteHostId} pending={Boolean(durableTurn)} usage={stableUsage} rateLimits={stableRateLimits} compactsAt={compactsAt} /><SessionCostMeter sessionId={snapshot.sessionId} hostId={activeRemoteHostId} harness={snapshot.harness} usage={stableUsage} running={Boolean(durableTurn)} /></div> : undefined}
 					// While the agent wakes or starts; a chat reads "hibernated" until ready.
 					modelsLoading={settingsLoading}
 					lastModel={lastModel}
@@ -1836,7 +1828,7 @@ function ChatWorkspaceContent({
 					rememberPermissionsError={rememberPermissionsError}
 					rememberedPermissionMode={rememberedPermissionMode}
 					harness={snapshot.harness}
-					showApprovalMode={showApprovalMode ?? !session?.cloud}
+					showApprovalMode={showApprovalMode ?? true}
 					approvalModes={approvalModes}
 					approvalModeLimits={approvalModeLimits}
 					reroute={stableModelReroute}
@@ -1889,7 +1881,6 @@ function ChatWorkspaceContent({
 			showApprovalMode,
 			approvalModes,
 			approvalModeLimits,
-			session?.cloud,
 			snapshot.controller.state,
 			snapshot.items.length,
 			turn,
@@ -2260,7 +2251,7 @@ function ChatWorkspaceContent({
 					{/* The band on the chat box already offers the login; the banner would say it twice. */}
 					{snapshot.account && !chatLogin.band ? (
 						<ReauthBanner key={`${snapshot.sessionId}:${snapshot.conversationId}`} account={snapshot.account} harness={snapshot.harness} sessionId={snapshot.sessionId}
-							hostId={activeRemoteHostId} cloud={Boolean(session?.cloud)} onLogIn={chatLogin.logIn} />
+							hostId={activeRemoteHostId} onLogIn={chatLogin.logIn} />
 					) : null}
 					{!draftPersistenceAvailable ? (
 						<div role="status" className="flex shrink-0 items-center gap-2 border-b border-border bg-surface px-4 py-2 text-xs text-muted-foreground">
@@ -2328,7 +2319,6 @@ function ChatWorkspaceContent({
 									controllerStopped={controllerStopped}
 									assetBaseUrl={assetBaseUrl}
 									remoteHost={Boolean(activeRemoteHostId)}
-									findUnavailable={Boolean(session?.cloud)}
 									loginLines={chatLogin.lines}
 									retryableTurns={retryableTurns}
 									draftScope={draftScope}
@@ -2401,10 +2391,10 @@ function ChatWorkspaceContent({
 								<WelcomePromptSuggestions
 									// While an orchestrator starts the prompts stay put, disabled, so they don't
 									// pop in at the handoff. Other fenced chats keep them hidden.
-									open={conversationEmpty && composerEmpty && (!newWorkDisabled || pendingInPlaceStart || orchestratorStarting)}
+									open={conversationEmpty && composerEmpty && (!newWorkDisabled || orchestratorStarting)}
 									artifact={artifactSession}
-									unavailable={newWorkDisabled || pendingInPlaceStart}
-									onPick={(text) => { if (!newWorkDisabled && !pendingInPlaceStart) composerFocusRef.current?.setDraft(text); }}
+									unavailable={newWorkDisabled}
+									onPick={(text) => { if (!newWorkDisabled) composerFocusRef.current?.setDraft(text); }}
 								/>
 								<div ref={composerBoxRef} className="relative z-10" data-composer-tray={conversationEmpty && composerTray ? "" : undefined}>
 									{welcomeLeaving ? (
@@ -2466,7 +2456,7 @@ function ChatWorkspaceContent({
 										onContinue={canContinue && !queueEdit && !openingStarting ? onContinueTurn : undefined}
 										commandError={queueDraftError ?? (queueEdit && !queueEdit.clientMessageId && !queuedMessages.some((entry) => entry.turnId === queueEdit.turnId) ? "chat.draft.queueMissing" : commandError)}
 										settings={draftSettings ?? <>
-											{agentSwitch ? null : <div className="flex flex-wrap items-center gap-2"><ContextMeter sessionTitle={session?.kind === "orchestrator" ? "Orchestrator" : sessionTitle || session?.title || snapshot.sessionId} reviewId={inspectionReviewId} sessionId={inspectionSessionId ?? undefined} hostId={activeRemoteHostId} pending={Boolean(durableTurn)} usage={snapshot.usage} rateLimits={snapshot.rateLimits} compactsAt={compactsAt} /><SessionCostMeter sessionId={snapshot.sessionId} hostId={activeRemoteHostId} harness={snapshot.harness} cloud={Boolean(session?.cloud)} usage={snapshot.usage} running={Boolean(durableTurn)} /></div>}
+											{agentSwitch ? null : <div className="flex flex-wrap items-center gap-2"><ContextMeter sessionTitle={session?.kind === "orchestrator" ? "Orchestrator" : sessionTitle || session?.title || snapshot.sessionId} reviewId={inspectionReviewId} sessionId={inspectionSessionId ?? undefined} hostId={activeRemoteHostId} pending={Boolean(durableTurn)} usage={snapshot.usage} rateLimits={snapshot.rateLimits} compactsAt={compactsAt} /><SessionCostMeter sessionId={snapshot.sessionId} hostId={activeRemoteHostId} harness={snapshot.harness} usage={snapshot.usage} running={Boolean(durableTurn)} /></div>}
 											{composerSettings}
 										</>}
 										addMenuItems={agentSwitch ? (
@@ -2500,7 +2490,7 @@ function ChatWorkspaceContent({
 												? sendBlockedReason
 												: arrivingInChat
 												? arrivingPlaceholder
-												: (openingStarting && !session) || pendingInPlaceStart
+												: (openingStarting && !session)
 												// Same words the session shows once it can queue, so nothing changes on handoff.
 												? t("chat.startup.queuePlaceholder", { agent: agentLabel(snapshot.harness) })
 												: orchestratorBlocksComposer
@@ -6457,7 +6447,7 @@ const TurnGroup = memo(function TurnGroup({
 					error={group.outcome.error}
 					failureCode={group.outcome.failureCode}
 					onConfigure={harness === "deepseek-harness" && group.outcome.failureCode === "provider_key_missing"
-						? () => useUiStore.getState().openGlobalSettings("harness", { focusAgentId: harness, ...(hostId ? { hostId } : {}), harnessView: "local", preserveProject: true, startLogin: true })
+						? () => useUiStore.getState().openGlobalSettings("harness", { focusAgentId: harness, ...(hostId ? { hostId } : {}), preserveProject: true, startLogin: true })
 						: undefined}
 					login={login}
 					usageLimit={group.outcome.usageLimit}
@@ -7049,13 +7039,12 @@ function retryableFailedTurns(snapshot: ConversationSnapshot, consumed: Readonly
  * refused the same way and becomes the latest, so it is the one sent again after
  * the login: that is how it queues.
  */
-function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWorkDisabled }: {
+function useChatLogin({ snapshot, retryable, retryControl, hostId, newWorkDisabled }: {
 	snapshot: ConversationSnapshot;
 	/** The snapshot's failed turns a retry can pick up. */
 	retryable: ReadonlyMap<string, ConversationTurn>;
 	retryControl?: ChatRetryControl;
 	hostId?: string;
-	cloud: boolean;
 	newWorkDisabled: boolean;
 }): { band?: ChatLoginBandProps; lines: ReadonlyMap<string, TurnOutcomeLogin>; locked: boolean; logIn: () => void } {
 	const workedTurnIds = useMemo(() => turnsThatDidWork(snapshot), [snapshot]);
@@ -7079,13 +7068,12 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 	const refusedId = refused?.id;
 	const resendable = Boolean(refusedId && retryControl && retryable.has(refusedId));
 	// A message that ran no tool and changed nothing can be sent again on its own
-	// once the login takes: there is nothing it could do twice. Any other, and every
-	// cloud one (the cloud connection's login is not watched from here), is the
+	// once the login takes: there is nothing it could do twice. Any other is the
 	// user's to send again. So is one whose start paging left out: its work may not
 	// be loaded.
 	const historyLoaded = !snapshot.hasMoreBefore || snapshot.items.some((item) =>
 		item.kind === "message" && item.role === "user" && item.turnId === refusedId);
-	const queued = resendable && !cloud && historyLoaded && !workedTurnIds.has(refusedId!);
+	const queued = resendable && historyLoaded && !workedTurnIds.has(refusedId!);
 	// The daemon found this session's login working again after the refusal, however
 	// it came back (a login in a terminal, a token that refreshed): the user is in.
 	const account = snapshot.account;
@@ -7126,8 +7114,8 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 	});
 	// The account this session runs on, read as soon as a login is on offer, so Log
 	// in signs in that account rather than this computer's CLI login. A remote
-	// host's accounts are not readable from here, and the cloud's login is its own.
-	const readsAccount = Boolean(provider && !hostId && !cloud && (refused || needsReauth(snapshot)));
+	// host's accounts are not readable from here.
+	const readsAccount = Boolean(provider && !hostId && (refused || needsReauth(snapshot)));
 	const [sessionAccount, setSessionAccount] = useState<{ sessionId: string; provider: string; accountId?: string }>();
 	useEffect(() => {
 		if (!readsAccount || !provider) return;
@@ -7183,7 +7171,6 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 		ui.openGlobalSettings("harness", {
 			focusAgentId: snapshot.harness,
 			...(hostId ? { hostId } : {}),
-			harnessView: cloud ? "cloud" : "local",
 			...(accountId ? { loginAccountId: accountId } : { startLogin: true }),
 			preserveProject: true,
 		});
@@ -7245,9 +7232,8 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 		// Until the login takes, the daemon finds it working again, or the chat moves to
 		// another agent, nothing new can be sent: the agent would refuse it the same way.
 		// Only when the message can be sent again: the waiting band offers that, so a
-		// login finished where this chat does not look always has a way on. A cloud
-		// login is not watched from here, so a cloud chat stays open.
-		locked: Boolean(refused) && !cloud && resendable &&
+		// login finished where this chat does not look always has a way on.
+		locked: Boolean(refused) && resendable &&
 			(state === "signedOut" || state === "waiting" || (state === "failed" && !loggedIn)),
 		...(refused ? {
 			band: {

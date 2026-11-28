@@ -215,7 +215,6 @@
 	"settings.cloudProject.workingDirectoryPlaceholderOnly": "В пути к рабочей папке допустим только заполнитель {repo}.",
 	"settings.cloudProject.workingDirectoryInvalid": "Путь к рабочей папке должен быть абсолютным или начинаться с ~/ или $HOME/ и указывать вложенную папку.",
 	"agentSelector.manage": "Управление агентами…",
-	"agentSelector.manageCloud": "Управление подключениями агентов…",
 	"agentSelector.noneReady": "Нет готовых агентов",
 	"agentSelector.needsSetup": "Требуется настройка",
 	"agentSwitch.terminalAgent": "Агент, работающий в этом терминале",

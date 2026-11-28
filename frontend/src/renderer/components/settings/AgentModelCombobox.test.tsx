@@ -98,7 +98,7 @@ describe("AgentModelCombobox", () => {
 		expect(screen.getByRole("menuitem", { name: /Opus 5\.5/ })).toHaveAttribute("aria-disabled", "true");
 		expect(screen.getAllByRole("menuitem", { name: "Update Claude Code" })).toHaveLength(1);
 		await userEvent.click(screen.getByRole("menuitem", { name: "Update Claude Code" }));
-		expect(openGlobalSettings).toHaveBeenCalledWith("harness", expect.objectContaining({ hostId: "remote-host", focusAgentId: "claude-code", harnessView: "local", preserveProject: true }));
+		expect(openGlobalSettings).toHaveBeenCalledWith("harness", expect.objectContaining({ hostId: "remote-host", focusAgentId: "claude-code", preserveProject: true }));
 	});
 
 	it("closes only the effort submenu on Escape", async () => {

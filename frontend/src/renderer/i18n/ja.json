@@ -221,7 +221,6 @@
 	"settings.cloudProject.workingDirectoryPlaceholderOnly": "作業フォルダーでプレースホルダーとして使えるのは {repo} だけです。",
 	"settings.cloudProject.workingDirectoryInvalid": "作業フォルダーは絶対パスにするか ~/ または $HOME/ で始め、その下のフォルダーを指定してください。",
 	"agentSelector.manage": "エージェントを管理…",
-	"agentSelector.manageCloud": "ハーネスの接続を管理…",
 	"agentSelector.noneReady": "利用可能なエージェントがありません",
 	"agentSelector.needsSetup": "設定が必要",
 	"agentSwitch.terminalAgent": "このターミナルで実行中のエージェント",
