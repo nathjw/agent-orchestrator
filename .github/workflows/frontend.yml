@@ -36,11 +36,10 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: |
-            frontend/package-lock.json
-            packages/product-ui/package-lock.json
+          cache-dependency-path: package-lock.json
 
-      - name: Install frontend dependencies
+      - name: Install workspace dependencies
+        working-directory: .
         run: |
           for attempt in 1 2 3; do
             if npm ci; then
@@ -51,12 +50,6 @@ jobs:
             fi
             echo "npm ci failed; retrying Electron dependency download ($attempt/3)"
           done
-
-      # tsconfig maps @aoagents/product-ui to its source, whose imports resolve
-      # from packages/product-ui/node_modules.
-      - name: Install product UI dependencies
-        run: npm ci
-        working-directory: packages/product-ui
 
       - name: Typecheck project
         run: npm run typecheck
@@ -82,11 +75,10 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: |
-            frontend/package-lock.json
-            packages/product-ui/package-lock.json
+          cache-dependency-path: package-lock.json
 
-      - name: Install frontend dependencies
+      - name: Install workspace dependencies
+        working-directory: .
         run: |
           for attempt in 1 2 3; do
             if npm ci; then
@@ -97,10 +89,6 @@ jobs:
             fi
             echo "npm ci failed; retrying Electron dependency download ($attempt/3)"
           done
-
-      - name: Install product UI dependencies
-        run: npm ci
-        working-directory: packages/product-ui
 
       - name: Run vitest shard
         env:
@@ -131,9 +119,10 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: package-lock.json
 
-      - name: Install frontend dependencies
+      - name: Install workspace dependencies
+        working-directory: .
         run: |
           for attempt in 1 2 3; do
             if npm ci; then
@@ -154,20 +143,20 @@ jobs:
         working-directory: backend
         run: |
           # Keep lazy-download output out of the executable-path capture.
-          node ../frontend/node_modules/electron/install.js
-          AO_MUX_ELECTRON="$(node -p "require('../frontend/node_modules/electron')")" xvfb-run -a go test -count=1 -run '^TestMuxOriginElectron$' ./internal/httpd
+          node ../node_modules/electron/install.js
+          AO_MUX_ELECTRON="$(node -p "require('../node_modules/electron')")" xvfb-run -a go test -count=1 -run '^TestMuxOriginElectron$' ./internal/httpd
 
       - name: Verify daemon browser boundary in real Electron
         working-directory: backend
         run: |
-          AO_BOUNDARY_ELECTRON="$(node -p "require('../frontend/node_modules/electron')")" xvfb-run -a go test -count=1 -run '^TestBrowserBoundaryElectron$' ./internal/httpd
+          AO_BOUNDARY_ELECTRON="$(node -p "require('../node_modules/electron')")" xvfb-run -a go test -count=1 -run '^TestBrowserBoundaryElectron$' ./internal/httpd
 
       - name: Verify mobile control boundary in real Electron
         working-directory: backend
         run: |
           # Install first so lazy-download output cannot become part of the executable path.
-          node ../frontend/node_modules/electron/install.js
-          electron_binary="$(node -p "require('../frontend/node_modules/electron')")"
+          node ../node_modules/electron/install.js
+          electron_binary="$(node -p "require('../node_modules/electron')")"
           test -x "$electron_binary"
           AO_MOBILE_CONTROL_ELECTRON="$electron_binary" xvfb-run -a go test -count=1 -run '^TestMobileControlOriginElectron$' ./internal/httpd
 
@@ -185,9 +174,12 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: packages/product-ui/package-lock.json
+          cache-dependency-path: package-lock.json
 
-      - name: Install product UI dependencies
+      - name: Install workspace dependencies
+        working-directory: .
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
         run: npm ci
 
       - name: Verify product UI package

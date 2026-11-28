@@ -1,5 +1,5 @@
 {
-	"name": "agent-orchestrator",
+	"name": "agent-orchestrator-workspace",
 	"private": true,
 	"scripts": {
 		"lint": "cd backend && go test ./... && go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0 run --path-mode=abs",
@@ -12,5 +12,14 @@
 		"api": "npm run api:spec && npm run api:ts",
 		"runtime:acp": "node scripts/runtime/build-acp-runtime.mjs",
 		"runtime:tmux": "node scripts/runtime/build-tmux.mjs"
+	},
+	"workspaces": [
+		"frontend",
+		"packages/product-ui"
+	],
+	"overrides": {
+		"micromark-extension-llm-math": {
+			"katex": "^0.19.1"
+		}
 	}
 }

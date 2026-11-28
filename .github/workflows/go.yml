@@ -217,7 +217,7 @@ jobs:
           test -z "$(git ls-files --others --exclude-standard -- backend/internal/storage/sqlite/gen)"
 
       - name: Install API generation dependencies
-        run: npm --prefix frontend ci --ignore-scripts
+        run: npm ci --ignore-scripts
 
       - name: Regenerate API spec and TS types
         run: npm run api

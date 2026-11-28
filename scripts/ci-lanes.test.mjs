@@ -103,3 +103,11 @@ test('every always-run vitest file exists', () => {
     assert.equal(pick.vitest, 'all');
   }
  });
+
+test("workspace manifests select all consumers", () => {
+  for (const file of ["package.json", "package-lock.json"]) {
+    const result = pickLanes(pr([file]));
+    assert.deepEqual(result.lanes, everyLane);
+    assert.equal(result.vitest, "all");
+  }
+});

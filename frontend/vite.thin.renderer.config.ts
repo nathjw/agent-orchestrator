@@ -41,8 +41,6 @@ export default defineConfig({
 		alias: {
 			"@": path.join(root, "src/renderer"),
 			"@aoagents/product-ui": path.join(root, "../packages/product-ui/src/index.ts"),
-			clsx: path.join(root, "node_modules/clsx"),
-			"tailwind-merge": path.join(root, "node_modules/tailwind-merge"),
 		},
 	},
 	plugins: [

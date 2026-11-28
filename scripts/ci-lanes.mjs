@@ -14,8 +14,8 @@ export const LANES = {
 
 export const FRONTEND_WORKFLOW_LANES = ['frontend', 'boundary', 'product-ui'];
 
-const EVERY_LANE = /^(\.github\/(workflows|actions)\/|scripts\/ci-lanes\.mjs$)/;
-const ALL_VITEST = /^(scripts\/runtime\/|runtime\/acp\/|frontend\/(package(-lock)?\.json|vite[^/]*\.ts|vitest[^/]*\.ts|tsconfig[^/]*\.json|src\/renderer\/test\/|scripts\/)|packages\/(product-ui|shared)\/)/;
+const EVERY_LANE = /^(package(-lock)?\.json$|\.github\/(workflows|actions)\/|scripts\/ci-lanes\.mjs$)/;
+const ALL_VITEST = /^(package(-lock)?\.json$|scripts\/runtime\/|runtime\/acp\/|frontend\/(package(-lock)?\.json|vite[^/]*\.ts|vitest[^/]*\.ts|tsconfig[^/]*\.json|src\/renderer\/test\/|scripts\/)|packages\/(product-ui|shared)\/)/;
 const FILE_LIMIT = 3000;
 
 export function pickLanes({ event, draft = false, base = 'main', fork = false, labels = [], files = [] }) {
