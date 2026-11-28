@@ -926,7 +926,6 @@ func Run() (retErr error) {
 	// its own bounded backfill and sweep, so a slow transcript read can never
 	// delay the daemon's first response.
 	sessionSearchSvc := startSessionSearch(ctx, store, cfg.StateDir, log)
-	browserService := browsersvc.New(sessionSvc, browserBroker, browserAuthority)
 	var remoteBrowser httpd.RemoteBrowserService
 	if localprofile.Enabled {
 		binary := strings.TrimSpace(os.Getenv("AO_REMOTE_BROWSER_BINARY"))
@@ -1279,7 +1278,6 @@ func Run() (retErr error) {
 				return sqlite.OpenReadOnly(ctx, dataDir)
 			},
 		}),
-		Browser:                  browserService,
 		Panes:                    paneBroker,
 		LinkPreview:              linkpreviewsvc.New(nil),
 		SessionSearch:            sessionSearchSvc,

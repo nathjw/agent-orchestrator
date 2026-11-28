@@ -1271,10 +1271,7 @@ type PreviewServerStatusResponse struct {
 	Logs          []string         `json:"logs"`
 }
 
-// BrowserStatusQuery selects the session whose logical browser is inspected.
-type BrowserStatusQuery struct {
-	SessionID domain.SessionID `query:"sessionId" description:"AO session identifier."`
-}
+const browserCapabilityHeader = "X-AO-Browser-Capability"
 
 // BrowserCapabilityHeader proves that the caller owns the target session.
 type BrowserCapabilityHeader struct {
@@ -1285,62 +1282,6 @@ type BrowserCapabilityHeader struct {
 // own preview server, without granting browser automation access.
 type PreviewCapabilityHeader struct {
 	Capability string `header:"X-AO-Preview-Capability" description:"Opaque preview-only capability injected into a session-scoped user shell."`
-}
-
-// BrowserStatusResponse reports whether the desktop-owned browser transport is
-// ready. A connected runtime can create the session target while its panel is
-// hidden; panel visibility is intentionally not part of this state.
-type BrowserStatusResponse struct {
-	SessionID   domain.SessionID `json:"sessionId"`
-	Connected   bool             `json:"connected"`
-	ConnectedAt time.Time        `json:"connectedAt,omitempty"`
-	Transport   string           `json:"transport" enum:"electron-webcontents-debugger,chrome-extension"`
-	// Target is the browser this session's commands go to: the AO Browser
-	// panel or the user's own Chrome through the AO extension.
-	Target string `json:"target" enum:"panel,chrome"`
-	// Client and ClientVersion identify the connected Chrome extension.
-	Client        string `json:"client,omitempty"`
-	ClientVersion string `json:"clientVersion,omitempty"`
-}
-
-// BrowserChromeChannel is Chrome-mode registration for one Chrome channel.
-type BrowserChromeChannel struct {
-	Name         string `json:"name"`
-	Available    bool   `json:"available"`
-	Registered   bool   `json:"registered"`
-	ManifestPath string `json:"manifestPath"`
-}
-
-// BrowserChromeStatusResponse describes Chrome mode: whether AO's native host
-// is registered with Chrome, where the unpacked extension is, and whether the
-// extension is connected right now.
-type BrowserChromeStatusResponse struct {
-	Enabled          bool                   `json:"enabled"`
-	Connected        bool                   `json:"connected"`
-	ExtensionID      string                 `json:"extensionId"`
-	ExtensionPath    string                 `json:"extensionPath"`
-	ExtensionBundled bool                   `json:"extensionBundled"`
-	ExtensionVersion string                 `json:"extensionVersion,omitempty"`
-	ClientVersion    string                 `json:"clientVersion,omitempty"`
-	HostPath         string                 `json:"hostPath"`
-	Channels         []BrowserChromeChannel `json:"channels"`
-}
-
-// BrowserCommandRequest is the stable daemon-facing command envelope. Action
-// arguments remain action-specific JSON so new target-scoped operations do not
-// require a new transport or Electron IPC surface.
-type BrowserCommandRequest struct {
-	SessionID domain.SessionID       `json:"sessionId"`
-	Action    string                 `json:"action"`
-	Args      map[string]interface{} `json:"args,omitempty"`
-}
-
-// BrowserCommandResponse returns a correlated result from the browser runtime.
-type BrowserCommandResponse struct {
-	RequestID string           `json:"requestId"`
-	SessionID domain.SessionID `json:"sessionId"`
-	Action    string           `json:"action"`
-	Result    interface{}      `json:"result"`
 }
 
 // SetSessionMergePolicyRequest is the body of PATCH /api/v1/sessions/{sessionId}/merge-policy.

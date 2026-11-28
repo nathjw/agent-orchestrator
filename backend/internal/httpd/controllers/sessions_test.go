@@ -3764,7 +3764,7 @@ func TestSessionsAPI_ManagedPreviewRequiresOwningCapability(t *testing.T) {
 	}
 }
 
-func TestSessionsAPI_ShellPreviewCapabilityCannotAutomateBrowser(t *testing.T) {
+func TestSessionsAPI_ShellPreviewCapabilitySupportsPreviewAndRevocation(t *testing.T) {
 	authority := browsersvc.NewAuthority()
 	workerToken, workerVerifier, err := authority.Issue("ao-1")
 	if err != nil {
@@ -3784,7 +3784,6 @@ func TestSessionsAPI_ShellPreviewCapabilityCannotAutomateBrowser(t *testing.T) {
 	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{
 		Sessions: svc, PreviewServer: managed, SessionCapabilities: authority,
 		ShellPreviewCapabilities: shell,
-		Browser:                  browsersvc.New(svc, nil, authority),
 	}, httpd.ControlDeps{}))
 	t.Cleanup(srv.Close)
 	request := func(method, path, body, header, token string) (int, string) {
@@ -3817,16 +3816,6 @@ func TestSessionsAPI_ShellPreviewCapabilityCannotAutomateBrowser(t *testing.T) {
 	status, body := request(http.MethodGet, previewPath, "", "X-AO-Browser-Capability", workerToken)
 	if status != http.StatusOK {
 		t.Fatalf("worker preview = %d: %s", status, body)
-	}
-	for _, tc := range []struct{ method, path, body, header string }{
-		{http.MethodGet, "/api/v1/browser/status?sessionId=ao-1", "", "X-AO-Preview-Capability"},
-		{http.MethodGet, "/api/v1/browser/status?sessionId=ao-1", "", "X-AO-Browser-Capability"},
-		{http.MethodPost, "/api/v1/browser/commands", `{"sessionId":"ao-1","action":"snapshot"}`, "X-AO-Browser-Capability"},
-	} {
-		status, body := request(tc.method, tc.path, tc.body, tc.header, shellToken)
-		if status != http.StatusForbidden || !strings.Contains(body, "BROWSER_CAPABILITY_INVALID") {
-			t.Fatalf("shell token reached browser %s %s = %d: %s", tc.method, tc.path, status, body)
-		}
 	}
 	shell.revoked = true
 	status, body = request(http.MethodGet, previewPath, "", "X-AO-Preview-Capability", shellToken)
@@ -5563,4 +5552,14 @@ func TestSessionsAPI_DeleteSessionRefusal(t *testing.T) {
 	if status != http.StatusConflict || !strings.Contains(string(body), "WORKSPACE_NOT_RELEASED") {
 		t.Fatalf("delete = %d %s, want 409 WORKSPACE_NOT_RELEASED", status, body)
 	}
+}
+
+func containsAll(body []byte, parts ...string) bool {
+	value := string(body)
+	for _, part := range parts {
+		if !strings.Contains(value, part) {
+			return false
+		}
+	}
+	return true
 }

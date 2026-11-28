@@ -396,10 +396,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSetSessionPreviewRequest":                 "SetSessionPreviewRequest",
 	"ControllersStartPreviewServerRequest":                "StartPreviewServerRequest",
 	"ControllersPreviewServerStatusResponse":              "PreviewServerStatusResponse",
-	"ControllersBrowserStatusQuery":                       "BrowserStatusQuery",
-	"ControllersBrowserStatusResponse":                    "BrowserStatusResponse",
-	"ControllersBrowserCommandRequest":                    "BrowserCommandRequest",
-	"ControllersBrowserCommandResponse":                   "BrowserCommandResponse",
 	"ControllersSetSessionMergePolicyRequest":             "SetSessionMergePolicyRequest",
 	"ControllersSetSessionMergePolicyResponse":            "SetSessionMergePolicyResponse",
 	"ControllersSetSessionAutoInjectReviewRequest":        "SetSessionAutoInjectReviewRequest",
@@ -1291,64 +1287,7 @@ func paneOperations() []operation {
 }
 
 func browserOperations() []operation {
-	return []operation{
-		{
-			method: http.MethodGet, path: "/api/v1/browser/status", id: "getBrowserStatus", tag: "browser",
-			summary:    "Check whether the desktop browser runtime is connected for a session",
-			pathParams: []any{controllers.BrowserStatusQuery{}, controllers.BrowserCapabilityHeader{}},
-			resps: []respUnit{
-				{http.StatusOK, controllers.BrowserStatusResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusForbidden, envelope.APIError{}},
-				{http.StatusNotFound, envelope.APIError{}},
-				{http.StatusConflict, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodGet, path: "/api/v1/browser/chrome", id: "getBrowserChrome", tag: "browser",
-			summary: "Report Chrome mode: native host registration, extension bundle, and connection",
-			resps: []respUnit{
-				{http.StatusOK, controllers.BrowserChromeStatusResponse{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/browser/chrome", id: "setupBrowserChrome", tag: "browser",
-			summary: "Enable Chrome mode: install the AO extension bundle and register AO's native host with Chrome",
-			resps: []respUnit{
-				{http.StatusOK, controllers.BrowserChromeStatusResponse{}},
-				{http.StatusConflict, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodDelete, path: "/api/v1/browser/chrome", id: "removeBrowserChrome", tag: "browser",
-			summary: "Disable Chrome mode: unregister AO's native host and remove the installed extension bundle",
-			resps: []respUnit{
-				{http.StatusOK, controllers.BrowserChromeStatusResponse{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/browser/commands", id: "executeBrowserCommand", tag: "browser",
-			summary:    "Execute a target-scoped command in a session's desktop browser",
-			pathParams: []any{controllers.BrowserCapabilityHeader{}},
-			reqBody:    controllers.BrowserCommandRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.BrowserCommandResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusForbidden, envelope.APIError{}},
-				{http.StatusNotFound, envelope.APIError{}},
-				{http.StatusConflict, envelope.APIError{}},
-				{http.StatusUnprocessableEntity, envelope.APIError{}},
-				{http.StatusServiceUnavailable, envelope.APIError{}},
-				{http.StatusGatewayTimeout, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-	}
+	return []operation{}
 }
 
 type terminalShellCheckQuery struct {

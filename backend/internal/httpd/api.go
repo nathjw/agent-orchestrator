@@ -74,8 +74,6 @@ type APIDeps struct {
 	Mobile        *controllers.MobileController
 	BrowserLive   *BrowserLiveHub
 	RemoteBrowser RemoteBrowserService
-	Browser       controllers.BrowserService
-	BrowserChrome controllers.BrowserChromeService
 	// Panes relays split-pane requests from agents to the desktop window.
 	Panes controllers.PaneService
 	// PaneTerminals lets an agent type into and read its session's shell terminals.
@@ -176,7 +174,6 @@ type API struct {
 	conversations *controllers.ConversationsController
 	settings      *controllers.SettingsController
 	dev           *controllers.DevController
-	browser       *controllers.BrowserController
 	panes         *controllers.PanesController
 	system        *controllers.SystemController
 	identity      *controllers.IdentityController
@@ -246,7 +243,6 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		conversations: &controllers.ConversationsController{Svc: deps.Conversations, Renders: attachmentstore.New(cfg.DataDir), Search: deps.ConversationSearch},
 		settings:      &controllers.SettingsController{Svc: deps.Settings},
 		dev:           &controllers.DevController{Import: deps.DevImport},
-		browser:       &controllers.BrowserController{Svc: deps.Browser, Chrome: deps.BrowserChrome},
 		panes:         &controllers.PanesController{Svc: deps.Panes, Terminals: deps.PaneTerminals, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
 		system:        &controllers.SystemController{Checks: deps.SystemChecks},
 		identity:      &controllers.IdentityController{HostID: deps.HostID},
@@ -400,7 +396,6 @@ func (a *API) Register(root chi.Router) {
 			a.conversations.Register(r)
 			a.settings.Register(r)
 			a.dev.Register(r)
-			a.browser.Register(r)
 			a.panes.Register(r)
 			a.system.Register(r)
 			a.identity.Register(r)
