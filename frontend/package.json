@@ -24,8 +24,6 @@
 		"browser-runtime:prepare": "node ./scripts/prepare-agent-browser.mjs",
 		"cloudflared:prepare": "node ./scripts/prepare-cloudflared.mjs",
 		"build:daemon": "node ./scripts/build-daemon.mjs",
-		"build:wake-helper": "node ./scripts/build-wake-helper.mjs",
-		"build:dictation-helper": "node ./scripts/build-dictation-helper.mjs",
 		"build:host": "node ./scripts/build-host-bundle.mjs",
 		"dev": "npm run thin:dev",
 		"build": "npm run package",
