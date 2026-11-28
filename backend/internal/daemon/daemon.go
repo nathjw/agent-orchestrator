@@ -64,7 +64,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/preview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/previewserver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
-	"github.com/aoagents/agent-orchestrator/backend/internal/push"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 	agentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/agent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentaccounts"
@@ -1093,7 +1092,7 @@ func Run() (retErr error) {
 	// to start the daemon. pushRegistry (interface) is assigned only when load
 	// succeeds so a failure leaves a true nil interface (not a non-nil interface
 	// wrapping a nil pointer), which the controller's nil guard relies on to
-	// return 501. pushDevices keeps the concrete registry for the dispatcher.
+	// return 501.
 	// deviceRoster (interface) mirrors the same nil-guard as pushRegistry: it is
 	// assigned only when load succeeds, so a failed load leaves a true nil
 	// interface rather than a non-nil interface wrapping a nil *DeviceRegistry
@@ -1102,14 +1101,12 @@ func Run() (retErr error) {
 	// silently no-oping.
 	var (
 		pushRegistry controllers.PushRegistry
-		pushDevices  *mobilebridge.DeviceRegistry
 		deviceRoster controllers.DeviceRoster
 	)
 	if reg, regErr := mobilebridge.LoadRegistry(mobilebridge.PushDevicesPath(cfg.DataDir)); regErr != nil {
 		log.Warn("load push device registry failed; push notifications disabled", "err", regErr)
 	} else {
 		pushRegistry = reg
-		pushDevices = reg
 		deviceRoster = reg
 		bs.PushDevices = reg
 	}
@@ -1129,71 +1126,7 @@ func Run() (retErr error) {
 		log.Warn("could not establish host identity; /api/v1/identity will report unimplemented", "error", identityErr)
 	}
 
-	// Managed remote-access connector. Reap first: a daemon that died without
-	// stopping its connector leaves a public tunnel to this machine running
-	// with nobody watching it.
-	tunnelPID := mobilebridge.TunnelPIDPath(cfg.DataDir)
-	if reapErr := mobilebridge.ReapStaleTunnel(tunnelPID, mobilebridge.IsLiveCloudflared, mobilebridge.KillProcess); reapErr != nil {
-		log.Warn("could not reap a stale mobile tunnel", "error", reapErr)
-	}
-	managedTunnel := func(res mobilebridge.CloudflaredResolution) controllers.TunnelController {
-		log.Info("mobile remote access available", "cloudflared", res.Path, "source", res.Source)
-		deps := mobilebridge.ManagedTunnelDeps{Binary: res.Path, PIDPath: tunnelPID, Log: log}
-		// A machine a signed-in device links gets a fixed address from AO
-		// Cloud; it needs the host identity that AO Cloud registered.
-		if cfg.CloudControlPlaneURL != "" && hostIdentity.HostID != "" {
-			deps.Fixed = mobilebridge.NewFixedTunnelSource(cfg.CloudControlPlaneURL, cfg.DataDir)
-			deps.HostID = hostIdentity.HostID
-		}
-		return mobilebridge.NewManagedTunnel(deps)
-	}
-	// Looked up again whenever the bridge is enabled, so a cloudflared installed
-	// since boot is picked up without restarting AO. Finding none on a machine
-	// an AO account links starts AO's own pinned download, and the connector
-	// starts once it lands. Any other machine waits for the desktop's Install,
-	// as before fixed addresses.
-	bs.ConnectorInstalling = systemInstall.CloudflaredInstalling
-	bs.ResolveTunnel = func() controllers.TunnelController {
-		if localprofile.Enabled {
-			return nil
-		}
-		res := mobilebridge.ResolveCloudflared(mobilebridge.LocalCloudflaredLookup(cfg.DataDir, systeminstall.PinnedCloudflared))
-		if res.NeedsInstall {
-			if st, err := mobilebridge.Load(bs.ConfigPath); err == nil && st.AccountTokenHash != "" {
-				systemInstall.DownloadCloudflaredInBackground(bs.ConnectorInstalled)
-			}
-			return nil
-		}
-		return managedTunnel(res)
-	}
-	// A system cloudflared is version-checked by running it (30-120ms, up to a
-	// 5s timeout), so resolve off the boot path. Status reads and anything that
-	// needs a connector, such as restoring an enabled bridge, wait for this
-	// lookup rather than racing it.
-	bs.ResolveTunnelInBackground(func() controllers.TunnelController {
-		if localprofile.Enabled {
-			return nil
-		}
-		res := mobilebridge.ResolveCloudflared(mobilebridge.LocalCloudflaredLookup(cfg.DataDir, systeminstall.PinnedCloudflared))
-		if res.NeedsInstall {
-			// Not fatal: the LAN and Tailscale endpoints still work, and Connect
-			// Mobile behaves exactly as it did before remote access existed.
-			log.Info("mobile remote access unavailable; cloudflared not installed",
-				"rejectedSystemPath", res.SystemPath)
-			return nil
-		}
-		return managedTunnel(res)
-	})
-
 	bs.HostID = hostIdentity.HostID
-	// Pushes include the authoritative host identity so a phone can reject
-	// same-numbered sessions on another machine. No identity means no push.
-	if !localprofile.Enabled && pushDevices != nil && hostIdentity.HostID != "" {
-		dispatcher := push.NewDispatcher(notificationHub, pushDevices, push.NewExpoClient(os.Getenv("EXPO_ACCESS_TOKEN")), hostIdentity.HostID, log)
-		go func() {
-			dispatcher.Run(ctx)
-		}()
-	}
 	if mobilebridge.KeepAwakeSupported() {
 		ka := mobilebridge.NewKeepAwake(os.Getpid())
 		ka.SetLidController(mobilebridge.NewLidAwake(os.Getpid(), os.Getenv("AO_WAKE_HELPER"), cfg.DataDir))
