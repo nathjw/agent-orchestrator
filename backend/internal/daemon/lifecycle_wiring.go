@@ -208,12 +208,9 @@ type sessionLifecycle interface {
 	// records sessions with nothing left on disk; it never deletes a worktree
 	// the user has not asked to remove.
 	ReconcileWorkspaceCleanup(ctx context.Context) error
-	RefreshStaleChats(ctx context.Context, minIdle time.Duration) error
-	RefreshStaleTerminals(ctx context.Context, minIdle time.Duration) error
 	BusyHarnessSessions(ctx context.Context, harness domain.AgentHarness) ([]domain.SessionWait, error)
 	StopHarnessSessions(ctx context.Context, harness domain.AgentHarness) ([]domain.SessionID, error)
 	ResumeHarnessSessions(ctx context.Context, ids []domain.SessionID) error
-	SetVersionRefreshPolicy(policy func() sessionmanager.VersionRefreshPolicy)
 	RetryVersionMoves(ctx context.Context) error
 	ObserveChatVersionSwitch(id domain.SessionID, version, result string)
 	MarkHarnessUpdated(ctx context.Context, harness domain.AgentHarness, version string, at time.Time) error

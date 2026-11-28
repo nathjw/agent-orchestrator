@@ -1033,7 +1033,6 @@ retryProjection:
 		rec.Metadata = checkpoint
 		applyActivityMetadata(&rec.Metadata, s)
 	}
-	prevState := rec.Activity.State
 	act := domain.Activity{State: s.State, LastActivityAt: timeOr(s.Timestamp, now)}
 	sameState := sameActivity(rec.Activity, act)
 	// A same-state repeat is still a write when it is the FIRST signal for
@@ -1117,16 +1116,7 @@ retryProjection:
 	if nativeSessionChanged {
 		reactivateSessionUsage(ctx, id, next.Metadata.RuntimeLaunchID, usageReactivator)
 	}
-	if prevState != domain.ActivityIdle && next.Activity.State == domain.ActivityIdle {
-		m.operationGateMu.RLock()
-		gate := m.operationGate
-		m.operationGateMu.RUnlock()
-		// A session manager that moves sessions to a new release hears of every
-		// turn that ends. It must not block.
-		if ender, ok := gate.(interface{ SessionTurnEnded(domain.SessionRecord) }); ok {
-			ender.SessionTurnEnded(next)
-		}
-	}
+
 	m.emitNotification(ctx, intent)
 	m.resolveNotifications(ctx, resolutions...)
 	return nil

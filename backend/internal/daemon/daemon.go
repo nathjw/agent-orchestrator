@@ -837,9 +837,6 @@ func Run() (retErr error) {
 			invalidateHarnessBinary(agentSvc, harness, binaryCaches...)
 		}
 	})
-	sessMgr.SetVersionRefreshPolicy(func() sessionmanager.VersionRefreshPolicy {
-		return versionRefreshPolicy(ctx, cfg, settingsSvc)
-	})
 	chatSvc.SetVersionSwitchObserver(sessMgr.ObserveChatVersionSwitch)
 	systemInstall.SetOnSucceeded(func(target systeminstall.Target) {
 		harness, ok := installedAgentHarness(target)
@@ -1276,7 +1273,7 @@ func Run() (retErr error) {
 			}
 		}()
 		go func() {
-			runVersionRefreshSweep(ctx, cfg, settingsSvc, sessMgr, systemInstall, log)
+			runHarnessMaintenance(ctx, sessMgr, systemInstall, log)
 		}()
 	})
 

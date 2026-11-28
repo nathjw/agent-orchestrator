@@ -570,10 +570,6 @@ type Manager struct {
 	versionRetries versionRetries
 	// versionMoves bounds the version moves restarting sessions at once.
 	versionMoves versionMoveSlots
-	// versionPolicy says whether and when sessions move to a new release;
-	// nil means they do not (see SetVersionRefreshPolicy).
-	versionPolicyMu sync.Mutex
-	versionPolicy   func() VersionRefreshPolicy
 
 	reviewersMu sync.Mutex
 	reviewers   ReviewerTerminator
