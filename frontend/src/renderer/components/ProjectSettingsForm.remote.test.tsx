@@ -43,7 +43,6 @@ vi.mock("../lib/api-client", () => ({
 	hasTrustedApiBaseUrl: () => true,
 }));
 vi.mock("../lib/telemetry", () => ({ captureRendererEvent: vi.fn() }));
-vi.mock("../lib/orchestrator-replacement-telemetry", () => ({ captureOrchestratorReplacementFailure: vi.fn() }));
 vi.mock("../stores/ui-store", () => ({
 	useUiStore: (selector: (state: Record<string, unknown>) => unknown) => selector({
 		developerMode: true,

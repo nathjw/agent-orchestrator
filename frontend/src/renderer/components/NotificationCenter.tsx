@@ -48,8 +48,6 @@ import {
 import { useUiStore } from "../stores/ui-store";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { captureRendererEvent } from "../lib/telemetry";
-import { captureTopbarAction } from "../lib/topbar-telemetry";
-import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
@@ -97,7 +95,6 @@ function useNotificationTargetNavigation(
 			}
 			const sessionId = notification.target.sessionId || notification.sessionId;
 			if (!sessionId) return;
-			recordManualWorkerOpen(sessionId);
 			void captureRendererEvent("ao.notifications.opened", { target: "session" });
 			(onOpenSession ?? navigateToSession)(notification.projectId, sessionId, hostId);
 		},
@@ -333,7 +330,6 @@ export function NotificationRuntime() {
 				const notification = shownCloudNotifications.current.get(id) ??
 					cloudItemsRef.current.find((item) => item.id === notificationId);
 				if (notification?.sessionId && notification.projectId) {
-					recordManualWorkerOpen(notification.sessionId);
 					void captureRendererEvent("ao.notifications.opened", { target: "session" });
 					navigateToSession(notification.projectId, notification.sessionId);
 				}
@@ -568,7 +564,6 @@ export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession,
 
 	const setPanelOpen = useCallback((nextOpen: boolean) => {
 		setOpen(nextOpen);
-		if (nextOpen) captureTopbarAction("notifications");
 		if (!nextOpen) {
 			remoteHistoryGeneration.current += 1;
 			remoteFirstPageKeys.current.clear();
@@ -633,7 +628,6 @@ export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession,
 	// Cloud sessions live in the same workspace tree as local ones, keyed by
 	// their cloud project, so they open through the same session route.
 	const openCloudSession = useCallback((projectId: string, sessionId: string) => {
-		recordManualWorkerOpen(sessionId);
 		void captureRendererEvent("ao.notifications.opened", { target: "session" });
 		navigateToSession(projectId, sessionId);
 	}, [navigateToSession]);

@@ -36,7 +36,6 @@ import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiv
 import { TopbarOpenEditorButton } from "./TopbarOpenEditorButton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { CueRunMenu } from "./chat/CueRunMenu";
-import { captureTopbarAction } from "../lib/topbar-telemetry";
 import { SessionOwnerTag } from "./SessionOwnerTag";
 
 // The action cluster a session's tab strip hosts: open-in-editor, cues, and
@@ -108,10 +107,8 @@ export function SessionTopbarActions({
 		? t("shell.spawning") : orchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestrator");
 	const orchestratorTooltipShortcut = !isProjectRestarting && !isSpawning && orchestrator ? "open-orchestrator" : undefined;
 
-	const view = isOrchestrator ? "orchestrator" : "worker";
 	const showBoard = isOrchestrator || (import.meta.env.VITE_AO_THIN_CLIENT === "1" && Boolean(session && projectId) && supportsProjectActions);
 	const openBoard = () => {
-		captureTopbarAction("open_board", view);
 		void navigate(projectId ? projectNavigateTarget(projectId, hostId) : { to: "/" });
 	};
 	const archiveTarget = !isOrchestrator && session && canArchiveWorkerSession(session) ? session : undefined;
@@ -138,7 +135,6 @@ export function SessionTopbarActions({
 								data-priority="secondary"
 								disabled={isSpawning || isProjectRestarting || isProvisioning}
 								onClick={() => {
-									captureTopbarAction("open_orchestrator", view);
 									void openOrchestrator();
 								}}
 								variant="quiet"
@@ -191,7 +187,6 @@ export function SessionTopbarActions({
 					sessionCreatedAt={session.createdAt}
 					sessionTerminated={session.isTerminated}
 					style={noDragStyle}
-					telemetryView={view}
 				/>
 			) : null}
 			{/* A bring-your-own Coder session names the workspace it runs in, so
@@ -211,7 +206,6 @@ export function SessionTopbarActions({
 						sessionId={session.id}
 						cloudOrgId={session.cloud?.orgId}
 						disabled={!sessionCueTargetAvailable(session)}
-						onRun={() => captureTopbarAction("run_cue", view)}
 					/>
 				</span>
 			) : null}
@@ -263,7 +257,6 @@ export function SessionTopbarActions({
 										data-priority="primary"
 										disabled={startingOrchestrator || isProjectRestarting || isProvisioning}
 										onClick={() => {
-											captureTopbarAction("new_task", view);
 											openNewTask();
 										}}
 										variant="primary"

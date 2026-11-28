@@ -17,7 +17,6 @@ import { settingsQueryKey, type Settings } from "./useSettings";
 import type { CloudCpSession } from "../lib/cloud-cp";
 import { clientForHost } from "../lib/host-clients";
 import { LOCAL_HOST, refKey, sessionUiKey } from "../lib/hosts";
-import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
 import { useUiStore } from "../stores/ui-store";
 
 type TerminateSessionOptions = {
@@ -127,7 +126,6 @@ export function useTerminateSession(options: TerminateSessionOptions = {}) {
 	return useMutation({
 		mutationKey: terminateSessionMutationKey,
 		mutationFn: async (session: TerminateSessionRequest) => {
-			recordDirectWorkerInteraction(session.id, "lifecycle", session.kind, session.hostId);
 
 			return terminateSession(queryClient, session);
 		},
