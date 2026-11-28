@@ -1085,23 +1085,6 @@ type ShellTerminal struct {
 	AppTitle                  string
 }
 
-type TelemetryEvent struct {
-	ID          string
-	OccurredAt  time.Time
-	Name        string
-	Source      string
-	Level       string
-	ProjectID   sql.NullString
-	SessionID   sql.NullString
-	RequestID   string
-	PayloadJson string
-}
-
-type TelemetryLifetimeSession struct {
-	Singleton int64
-	Count     int64
-}
-
 type UsageBinding struct {
 	ID             int64
 	SessionID      domain.SessionID
