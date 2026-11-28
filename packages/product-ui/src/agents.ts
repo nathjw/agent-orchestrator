@@ -1,5 +1,3 @@
-import type { AgentProfile } from "./agent-capabilities";
-
 export const AGENT_OPTIONS = [
 	"claude-code",
 	"codex",
@@ -17,7 +15,9 @@ export const AGENT_OPTIONS = [
 export type AgentId = (typeof AGENT_OPTIONS)[number];
 export type AgentOption = AgentId;
 
-export type AgentIdentity = Pick<AgentProfile, "id" | "label"> & {
+export type AgentIdentity = {
+	id: string;
+	label: string;
 	logoKey?: string;
 	initial: string;
 };
