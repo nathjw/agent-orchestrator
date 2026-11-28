@@ -16,7 +16,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -238,7 +237,6 @@ type Collector struct {
 	store                   collectorStore
 	roots                   SourceRoots
 	notifySourcesChanged    func(reconcile bool)
-	notifyRouteResolved     func()
 	codexLogicalSourceLimit int
 	now                     func() time.Time
 	logger                  *slog.Logger
@@ -247,8 +245,6 @@ type Collector struct {
 	// guarded by mu. Unchanged bindings are not rewritten, so their updated_at
 	// cannot rotate the pass through more bindings than one limit holds.
 	discoveryAfterID int64
-	// Guarded separately from mu, which RecordHook holds across the whole hook.
-	routeMu sync.RWMutex
 }
 
 func (c *Collector) qwenUsageRoot(ctx context.Context, sessionID domain.SessionID) (string, error) {
@@ -308,25 +304,6 @@ func (c *Collector) qwenUsageRootForSession(ctx context.Context, session domain.
 		return c.roots.QwenUsage, nil
 	}
 	return filepath.Join(runtimeDir, "usage"), nil
-}
-
-// OnRouteResolved registers the handler called the first time a binding learns
-// its billing route. Only Claude needs it: a Claude transcript names no
-// provider, so events collected before the first hook are unattributed, and
-// this is the moment the evidence to repair them finally exists.
-func (c *Collector) OnRouteResolved(handler func()) {
-	if c == nil {
-		return
-	}
-	c.routeMu.Lock()
-	defer c.routeMu.Unlock()
-	c.notifyRouteResolved = handler
-}
-
-func (c *Collector) routeResolvedHandler() func() {
-	c.routeMu.RLock()
-	defer c.routeMu.RUnlock()
-	return c.notifyRouteResolved
 }
 
 // NewCollector constructs a transcript source registrar.
@@ -562,11 +539,6 @@ func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, 
 		strings.TrimSpace(signal.TranscriptPath) == "" {
 		lastErrorCode = domain.UsageErrorSourceDiscoveryPending
 	}
-	// A binding that existed without a billable route, and now has one, owns
-	// history whose inferred or unavailable price can be corrected immediately.
-	routeResolved := exists && signal.ProviderHint != "" &&
-		(existing.ProviderHint == "" || existing.ProviderHint == pricing.UnidentifiedBillingRoute) &&
-		existing.ProviderHint != signal.ProviderHint
 	binding, err := c.store.UpsertUsageBinding(ctx, domain.UsageBindingRecord{
 		SessionID:      sessionID,
 		Harness:        session.Harness,
@@ -579,11 +551,6 @@ func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, 
 	})
 	if err != nil {
 		return err
-	}
-	if routeResolved {
-		if notify := c.routeResolvedHandler(); notify != nil {
-			notify()
-		}
 	}
 
 	if mainArtifact != nil {

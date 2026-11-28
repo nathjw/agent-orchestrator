@@ -1773,11 +1773,6 @@ func TestApplyUsageChunkRehomesAnOpenDuplicateToTheReplacementSource(t *testing.
 	}, []domain.ModelUsageEvent{event}), "replay twice")
 	assertHomedTo(replacement.ID, "after a repeated replay")
 
-	open, err := s.HasOpenUsageAttribution(ctx, replacement.ID)
-	mustNoError(t, err, "check open attribution")
-	if !open {
-		t.Fatal("the rehomed row is not reported open, so ingestion will not ask for a repair pass")
-	}
 }
 
 // An inferred attribution is open everywhere else, so it has to move too:
@@ -1894,11 +1889,6 @@ WHERE source_event_key = 'provider-promotion'`).Scan(
 		t.Fatalf("promoted event = source %d provider %q/%q costs %d/%d/%d/%d version %q; want source %d zai/observed costs %d/%d/%d/%d version zai-v2",
 			sourceID, provider, providerSource, inputCost, cachedCost, outputCost, total, version,
 			replacement.ID, zaiInputCost, zaiCachedCost, zaiOutputCost, zaiTotal)
-	}
-	open, err := s.HasOpenUsageAttribution(ctx, replacement.ID)
-	mustNoError(t, err, "check promoted attribution")
-	if open {
-		t.Fatal("observed replacement remains open for attribution repair")
 	}
 }
 

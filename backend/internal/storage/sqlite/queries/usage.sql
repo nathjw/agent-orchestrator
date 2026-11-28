@@ -427,18 +427,6 @@ WHERE id = sqlc.arg(id)
   AND billing_provider_id = sqlc.arg(expected_billing_provider_id)
   AND billing_provider_source = 'inferred';
 
--- name: HasOpenUsageAttribution :one
--- Whether this source still owns an event a repair pass could finish. Cheaper
--- than listing them, and it is asked once per applied chunk on a routed
--- binding.
-SELECT CAST(EXISTS (
-    SELECT 1
-    FROM model_usage_events
-    WHERE model_usage_events.usage_source_id = ?
-      AND (model_usage_events.billing_provider_id IS NULL
-           OR model_usage_events.billing_provider_source = 'inferred')
-) AS INTEGER);
-
 -- name: EnrichModelUsageEventProviderUsage :execrows
 -- Replaying a durable prefix can supply the bounded provider object for an event
 -- stored before the capture existed. A captured object is never overwritten.

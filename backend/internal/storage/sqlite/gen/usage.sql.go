@@ -470,26 +470,6 @@ func (q *Queries) GetUsageSourceWithBindingAndSession(ctx context.Context, id in
 	return i, err
 }
 
-const hasOpenUsageAttribution = `-- name: HasOpenUsageAttribution :one
-SELECT CAST(EXISTS (
-    SELECT 1
-    FROM model_usage_events
-    WHERE model_usage_events.usage_source_id = ?
-      AND (model_usage_events.billing_provider_id IS NULL
-           OR model_usage_events.billing_provider_source = 'inferred')
-) AS INTEGER)
-`
-
-// Whether this source still owns an event a repair pass could finish. Cheaper
-// than listing them, and it is asked once per applied chunk on a routed
-// binding.
-func (q *Queries) HasOpenUsageAttribution(ctx context.Context, usageSourceID int64) (int64, error) {
-	row := q.db.QueryRowContext(ctx, hasOpenUsageAttribution, usageSourceID)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const hasPendingUsageDiscovery = `-- name: HasPendingUsageDiscovery :one
 SELECT CAST(EXISTS (
     SELECT 1
