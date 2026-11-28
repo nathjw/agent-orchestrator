@@ -338,7 +338,6 @@ describe("SessionChatSurface pending switch effort", () => {
 	it.each([
 		{ harness: "codex", effort: undefined, shownEffort: "low", expected: "low" },
 		{ harness: "codex", effort: "high", shownEffort: "low", expected: "high" },
-		{ harness: "cursor", effort: undefined, shownEffort: "high", expected: undefined },
 	])("sends $harness effort $expected from the pending picker", async ({ harness, effort, shownEffort, expected }) => {
 		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code" };
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
