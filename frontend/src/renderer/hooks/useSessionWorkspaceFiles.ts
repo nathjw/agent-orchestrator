@@ -208,20 +208,8 @@ async function fetchSessionWorkspaceFiles(sessionId: string, errorMessage: strin
 		params: { path: { sessionId } },
 	});
 	if (error) throw recordWorkspaceResult(sessionId, hostId, error, httpResponse, errorMessage, epoch);
-	const response = (data ? { ...data, commits: [] } : {
-		sessionId,
-		files: [],
-		truncated: false,
-		sections: { staged: [], unstaged: [], untracked: [], committed: [] },
-		commits: [],
-		summary: { files: 0, additions: 0, deletions: 0 },
-	}) as WorkspaceFilesResponse;
-	return {
-		...response,
-		commits: (response.commits ?? []).map((commit) => ({ ...commit, files: commit.files ?? [] })),
-		files: response.files ?? [],
-		sections: response.sections ?? { staged: [], unstaged: [], untracked: [], committed: [] },
-	};
+	if (!data) throw new Error(errorMessage);
+	return { ...data, commits: [] };
 }
 
 async function fetchSessionWorkspaceHistory(sessionId: string, errorMessage: string, hostId?: string, branch: FilesBranchTarget = CHECKED_OUT_BRANCH): Promise<WorkspaceHistoryResponse> {
