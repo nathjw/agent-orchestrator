@@ -932,6 +932,26 @@ func (s *Service) RequestKill(ctx context.Context, id domain.SessionID) (session
 	return result, nil
 }
 
+// RequestArchiveCompleted keeps the inactivity precondition inside the manager's
+// input/resume fences. Never fall back to an unconditional kill.
+func (s *Service) RequestArchiveCompleted(ctx context.Context, id domain.SessionID, projectID domain.ProjectID) (sessionmanager.KillResult, error) {
+	manager, ok := s.manager.(interface {
+		RequestArchiveCompleted(context.Context, domain.SessionID, domain.ProjectID) (sessionmanager.KillResult, error)
+	})
+	if !ok {
+		return sessionmanager.KillResult{}, apierr.Conflict("COMPLETED_ARCHIVE_UNSUPPORTED", "This daemon cannot safely archive completed tasks", nil)
+	}
+	result, err := manager.RequestArchiveCompleted(ctx, id, projectID)
+	if err != nil {
+		return result, toAPIError(err)
+	}
+	s.cancelTitleRefinement(id)
+	if !result.CleanupPending {
+		s.recordTerminated(ctx, id, domain.ActivityStatusCompleted, nil)
+	}
+	return result, nil
+}
+
 // artifactDeleter deletes a session's artifact files and version rows. The
 // production implementation is *artifactversions.Capturer.
 type artifactDeleter interface {
@@ -1653,6 +1673,8 @@ func mapSessionError(err error) error {
 	case errors.Is(err, sessionmanager.ErrAgentExitInProgress):
 		return apierr.Conflict("AGENT_EXIT_IN_PROGRESS",
 			"The agent is already exiting", nil)
+	case errors.Is(err, sessionmanager.ErrTaskNotSafelyCompleted):
+		return apierr.Conflict("TASK_NOT_SAFELY_COMPLETED", "Task kept because it or an additional agent is active, unverified, or no longer completed in this project", nil)
 	case errors.Is(err, sessionmanager.ErrOperationInProgress):
 		return apierr.Conflict("SESSION_OPERATION_IN_PROGRESS", "Another operation is already running on this session", nil)
 	case errors.Is(err, sessionmanager.ErrInterfaceTransitionInProgress):

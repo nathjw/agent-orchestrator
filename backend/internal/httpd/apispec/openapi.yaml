@@ -7398,6 +7398,58 @@ paths:
       summary: Report an agent activity-state signal for a session
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/archive-completed:
+    post:
+      operationId: archiveCompletedSession
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersArchiveCompletedSessionRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KillSessionResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Archive a merged task only while its lead and additional agents are
+        verified inactive
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/artifact-events:
     get:
       operationId: streamSessionArtifactChanges
@@ -18772,6 +18824,13 @@ components:
       - text
       - bytes
       - truncated
+      type: object
+    ControllersArchiveCompletedSessionRequest:
+      properties:
+        projectId:
+          type: string
+      required:
+      - projectId
       type: object
     ControllersConversationTurnArtifactResponse:
       properties:

@@ -283,6 +283,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/interface-transition", c.startInterfaceTransition)
 	r.Delete("/sessions/{sessionId}/interface-transition", c.cancelInterfaceTransition)
 	r.Put("/sessions/{sessionId}/interface-transition/{transitionId}/notice-acknowledgement", c.acknowledgeInterfaceTransitionNotice)
+	r.Post("/sessions/{sessionId}/archive-completed", c.archiveCompleted)
 	r.Post("/sessions/{sessionId}/kill", c.kill)
 	r.Post("/sessions/{sessionId}/rollback", c.rollback)
 	r.Post("/sessions/{sessionId}/send", c.send)
@@ -2189,6 +2190,29 @@ func (c *SessionsController) kill(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	envelope.WriteJSON(w, http.StatusOK, KillSessionResponse{OK: true, SessionID: sessionID(r), Freed: result.Freed, CleanupPending: result.CleanupPending, ArtifactsDeleted: artifactsDeleted})
+}
+
+// archiveCompleted deliberately has its own route: older daemons must fail
+// closed rather than ignore a new condition on the unconditional kill route.
+func (c *SessionsController) archiveCompleted(w http.ResponseWriter, r *http.Request) {
+	var in ArchiveCompletedSessionRequest
+	if err := decodeJSONStrict(r, &in); err != nil || strings.TrimSpace(string(in.ProjectID)) == "" {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_PROJECT", "A project ID is required", nil)
+		return
+	}
+	guarded, ok := c.Svc.(interface {
+		RequestArchiveCompleted(context.Context, domain.SessionID, domain.ProjectID) (sessionmanager.KillResult, error)
+	})
+	if !ok {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "COMPLETED_ARCHIVE_UNSUPPORTED", "This daemon cannot safely archive completed tasks", nil)
+		return
+	}
+	result, err := guarded.RequestArchiveCompleted(r.Context(), sessionID(r), in.ProjectID)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, KillSessionResponse{OK: true, SessionID: sessionID(r), Freed: result.Freed, CleanupPending: result.CleanupPending})
 }
 
 // rollback undoes a partially-completed spawn: if the session row is still in

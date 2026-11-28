@@ -27,17 +27,23 @@ export const terminateSessionMutationKey = ["terminate-session"] as const;
 /**
  * The session to archive. `deleteArtifacts` asks the daemon to delete the
  * session's artifact files; only
- * the archive dialog sets it.
+ * the archive dialog sets it. `onlyIfCompleted` uses the daemon's guarded
+ * project-scoped archive route and never deletes artifacts.
  */
-export type TerminateSessionRequest = WorkspaceSession & { deleteArtifacts?: boolean };
+export type TerminateSessionRequest = WorkspaceSession & { deleteArtifacts?: boolean; onlyIfCompleted?: boolean };
 
 /** Resolves to whether the daemon confirmed it deleted the artifacts. */
 async function terminateSession(session: TerminateSessionRequest): Promise<boolean> {
 
-	const { data, error, response } = await (session.hostId ? clientForHost(session.hostId) : apiClient).POST("/api/v1/sessions/{sessionId}/kill", {
-		params: { path: { sessionId: session.id } },
-		body: session.deleteArtifacts ? { deleteArtifacts: true } : undefined,
-	});
+	const client = session.hostId ? clientForHost(session.hostId) : apiClient;
+	const { data, error, response } = session.onlyIfCompleted
+		? await client.POST("/api/v1/sessions/{sessionId}/archive-completed", {
+			params: { path: { sessionId: session.id } }, body: { projectId: session.workspaceId },
+		})
+		: await client.POST("/api/v1/sessions/{sessionId}/kill", {
+			params: { path: { sessionId: session.id } },
+			body: session.deleteArtifacts ? { deleteArtifacts: true } : undefined,
+		});
 	if (error) {
 		const fallback = response ? `Failed to terminate session (${response.status})` : "Failed to terminate session";
 		throw apiErrorException(error, fallback);

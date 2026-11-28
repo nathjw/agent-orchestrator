@@ -89,7 +89,7 @@ it("archives only completed workers in the selected project and host, keeping ar
 	await confirmArchive();
 	await waitFor(() => expect(close).toHaveBeenCalledOnce());
 	expect(mocks.post.mock.calls).toEqual(["a-completed", "b-completed", "c-completed"].map((sessionId) => [
-		"host-b", "/api/v1/sessions/{sessionId}/kill", { params: { path: { sessionId } }, body: undefined },
+		"host-b", "/api/v1/sessions/{sessionId}/archive-completed", { params: { path: { sessionId } }, body: { projectId: "project" } },
 	]));
 	const [project, other] = cache.getQueryData<WorkspaceSummary[]>(key)!;
 	expect(project.sessions.filter((session) => session.isTerminated).map((session) => session.id)).toEqual(["a-completed", "b-completed", "c-completed", "archived"]);
@@ -245,7 +245,7 @@ it("does not add newly completed tasks to the confirmed batch or its partial-fai
 });
 
 const additionalAgent = (extra: Record<string, unknown> = {}) => ({
-	id: "child", taskParentId: "parent", projectId: "project", kind: "worker", harness: "codex",
+	id: "child", taskParentId: "parent", projectId: "project", kind: "task_agent", harness: "codex",
 	statusReadiness: "ready", activity: { state: "idle" }, ...extra,
 });
 
@@ -282,7 +282,7 @@ it("allows verified idle/exited additional agents and durably terminated history
 	const { close } = setup(true, [task("parent")]);
 	await confirmArchive();
 	await waitFor(() => expect(close).toHaveBeenCalledOnce());
-	expect(mocks.post).toHaveBeenCalledExactlyOnceWith("host-b", "/api/v1/sessions/{sessionId}/kill", { params: { path: { sessionId: "parent" } }, body: undefined });
+	expect(mocks.post).toHaveBeenCalledExactlyOnceWith("host-b", "/api/v1/sessions/{sessionId}/archive-completed", { params: { path: { sessionId: "parent" } }, body: { projectId: "project" } });
 });
 
 it.each([404, 501, 503])("keeps the parent when the additional-agent roster returns HTTP %s", async (status) => {
@@ -372,7 +372,7 @@ it.each(["active record", "missing record"])("refreshes an older inactive detail
 	cache.setQueryData(remoteSessionsQueryKey("host-b"), [{ id: "parent", projectId: "project", kind: "worker", harness: "codex", status: "merged", statusReadiness: "ready", activity: { state: "idle" } }]);
 	await confirmArchive();
 	await waitFor(() => expect(close).toHaveBeenCalledOnce());
-	expect(mocks.post).toHaveBeenCalledExactlyOnceWith("host-b", "/api/v1/sessions/{sessionId}/kill", { params: { path: { sessionId: "parent" } }, body: undefined });
+	expect(mocks.post).toHaveBeenCalledExactlyOnceWith("host-b", "/api/v1/sessions/{sessionId}/archive-completed", { params: { path: { sessionId: "parent" } }, body: { projectId: "project" } });
 	expect(mocks.detailGet.mock.calls.some((call) => call[1] === "/api/v1/sessions")).toBe(true);
 });
 
@@ -383,4 +383,28 @@ it("does not admit a sidebar-eligible task when the refreshed detail snapshot ve
 	expect(screen.getByRole("button", { name: "Archive all completed tasks" })).toBeDisabled();
 	expect(screen.getByText(/Archive 0 completed tasks in/)).toBeVisible();
 	expect(mocks.post).not.toHaveBeenCalled();
+});
+
+
+it("uses the daemon's conditional archive when an idle cached lead has resumed without a roster change", async () => {
+	mocks.post.mockImplementation(async (_host, path) => {
+		if (path !== "/api/v1/sessions/{sessionId}/archive-completed") throw new Error("Unconditional kill must never be sent");
+		return { error: { message: "Task kept because its lead is now active", code: "TASK_NOT_SAFELY_COMPLETED" }, response: { status: 409 } };
+	});
+	const { cache, key, close } = setup(true, [task("parent")]);
+	await confirmArchive();
+	expect(await screen.findByRole("alert")).toHaveTextContent("Task kept because its lead is now active");
+	expect(mocks.get.mock.calls.length).toBeGreaterThanOrEqual(2); // Empty roster does not establish lead inactivity.
+	expect(mocks.post).toHaveBeenCalledExactlyOnceWith("host-b", "/api/v1/sessions/{sessionId}/archive-completed", { params: { path: { sessionId: "parent" } }, body: { projectId: "project" } });
+	expect(cache.getQueryData<WorkspaceSummary[]>(key)?.[0].sessions[0].isTerminated).toBeUndefined();
+	expect(close).not.toHaveBeenCalled();
+});
+
+it("keeps tasks when the host does not support conditional archival", async () => {
+	mocks.post.mockResolvedValue({ error: { message: "Route not found" }, response: { status: 404 } });
+	setup(true, [task("parent")]);
+	await confirmArchive();
+	expect(await screen.findByRole("alert")).toHaveTextContent("Route not found");
+	expect(mocks.post).toHaveBeenCalledOnce();
+	expect(mocks.post.mock.calls[0][1]).toBe("/api/v1/sessions/{sessionId}/archive-completed");
 });

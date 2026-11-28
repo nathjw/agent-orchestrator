@@ -23,7 +23,7 @@ async function verifyAdditionalAgents(hostId: string, projectId: string, id: str
 	});
 	if (error || !Array.isArray(data?.agents)) throw apiErrorException(error, "Could not verify additional task agents.");
 	return data.agents.every((agent) => agent.taskParentId === id && agent.projectId === projectId
-		&& agent.kind === "worker" && !agent.taskAgentStopPending
+		&& agent.kind === "task_agent" && !agent.taskAgentStopPending
 		&& (agent.isTerminated || (agent.statusReadiness === "ready"
 			&& (agent.activity?.state === "idle" || agent.activity?.state === "exited"))));
 }
@@ -54,7 +54,7 @@ export function ArchiveCompletedTasks({ workspace, hostId, hostLabel, connected,
 		const latest = current.current;
 		if (!latest.connected || latest.hostId !== hostId || latest.workspace?.hostId !== hostId || latest.workspace.id !== projectId) return;
 		const detailState = queryClient.getQueryState(remoteWorkspaceQueryKey(hostId));
-		if (detailState?.status !== "success" || detailState.fetchStatus !== "idle") return;
+		if (detailState?.status !== "success") return;
 		const sources = [latest.workspace.sessions.find((session) => session.id === id)];
 		// A refresh can finish before React delivers the new workspace props.
 		// Check every available projection; stale views may only make us skip.
@@ -123,7 +123,7 @@ export function ArchiveCompletedTasks({ workspace, hostId, hostLabel, connected,
 						skipped++;
 						unsafeAgents++;
 					} else {
-						await archive.mutateAsync(verified);
+						await archive.mutateAsync({ ...verified, onlyIfCompleted: true });
 						archived++;
 					}
 				} catch (cause) {
