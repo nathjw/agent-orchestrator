@@ -1,8 +1,6 @@
 package chat
 
 import (
-	"crypto/md5" //nolint:gosec // matches Cursor's folder naming.
-	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,26 +30,25 @@ func TestHandoffHistoryFilesPointAtAgentsAOHasNoAnswersFor(t *testing.T) {
 			`{"sessionId":"session_gone","deleted":true}`+"\n"+
 			`{"sessionId":"session_a","sessionDir":"`+kimiDir+`","workDir":"`+workspace+`"}`+"\n"+
 			`{"sessionId":"session_b","sessionDir":"`+filepath.Join(data, "other")+`","workDir":"/elsewhere"}`+"\n")
-	write(filepath.Join(home, ".factory", "sessions", strings.ReplaceAll(workspace, "/", "-"), "d1.jsonl"), "{}\n")
-	key := md5.Sum([]byte(workspace)) //nolint:gosec // matches Cursor's folder naming.
-	write(filepath.Join(home, ".cursor", "chats", hex.EncodeToString(key[:]), "c1", "store.db"), "db")
 
 	s := &Service{dataDir: data}
 	record := domain.SessionRecord{Harness: domain.HarnessKimi, Metadata: domain.SessionMetadata{WorkspacePath: workspace}}
 	turns := []domain.HandoffTurn{
-		{Harness: domain.HarnessCursor, UserRequest: "asked"},
-		{Harness: domain.HarnessDroid, UserRequest: "asked", AgentResponse: "answered"},
+		{Harness: domain.HarnessKimi, UserRequest: "asked"},
 	}
 	files := s.handoffHistoryFiles(record, turns)
 	got := map[domain.AgentHarness]domain.HandoffHistoryFile{}
 	for _, file := range files {
 		got[file.Harness] = file
 	}
-	if len(files) != 2 || got[domain.HarnessKimi].Path != filepath.Join(kimiDir, "agents", "main", "wire.jsonl") {
-		t.Fatalf("files = %+v, want Kimi's live session and Cursor only", files)
+	if len(files) != 1 || got[domain.HarnessKimi].Path != filepath.Join(kimiDir, "agents", "main", "wire.jsonl") {
+		t.Fatalf("files = %+v, want Kimi's live session only", files)
 	}
-	if got[domain.HarnessKimi].RequestsOnly || !got[domain.HarnessCursor].RequestsOnly {
+	if !got[domain.HarnessKimi].RequestsOnly {
 		t.Fatalf("requests-only flags = %+v", files)
+	}
+	if answered := s.handoffHistoryFiles(record, []domain.HandoffTurn{{Harness: domain.HarnessKimi, AgentResponse: "answered"}}); len(answered) != 0 {
+		t.Fatalf("history repeated recorded answers: %+v", answered)
 	}
 	note := domain.BuildHandoffNote(domain.HandoffNoteInput{SourceHarness: domain.HarnessKimi, TargetHarness: domain.HarnessClaudeCode, Turns: []domain.HandoffTurn{{UserRequest: "hi"}}, HistoryFiles: files})
 	if !strings.Contains(note, "## Earlier agents' own history") || !strings.Contains(note, "- kimi: `"+got[domain.HarnessKimi].Path+"`") {
@@ -63,7 +60,8 @@ func TestHandoffHistoryFilesSkipChatsOlderThanTheSession(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	workspace := filepath.Join(home, "worktrees", "scratch-1")
-	old := filepath.Join(home, ".factory", "sessions", strings.ReplaceAll(workspace, "/", "-"), "old.jsonl")
+	kimiDir := filepath.Join(home, "kimi", "sessions", "old")
+	old := filepath.Join(kimiDir, "agents", "main", "wire.jsonl")
 	if err := os.MkdirAll(filepath.Dir(old), 0o750); err != nil {
 		t.Fatal(err)
 	}
@@ -74,9 +72,13 @@ func TestHandoffHistoryFilesSkipChatsOlderThanTheSession(t *testing.T) {
 	if err := os.Chtimes(old, created.Add(-time.Hour), created.Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	s := &Service{dataDir: t.TempDir()}
+	index := `{"sessionId":"old","sessionDir":"` + kimiDir + `","workDir":"` + workspace + `"}` + "\n"
+	if err := os.WriteFile(filepath.Join(home, "kimi", "session_index.jsonl"), []byte(index), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{dataDir: home}
 	record := domain.SessionRecord{Harness: domain.HarnessClaudeCode, CreatedAt: created, Metadata: domain.SessionMetadata{WorkspacePath: workspace}}
 	if files := s.handoffHistoryFiles(record, nil); len(files) != 0 {
-		t.Fatalf("files = %+v, want none: Droid never ran in this session", files)
+		t.Fatalf("files = %+v, want none: Kimi history predates this session", files)
 	}
 }
