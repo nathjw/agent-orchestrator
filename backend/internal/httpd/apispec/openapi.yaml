@@ -17673,10 +17673,6 @@ components:
           type: string
         message:
           type: string
-        reporting_owner:
-          enum:
-          - http
-          type: string
         requestId:
           type: string
       required:

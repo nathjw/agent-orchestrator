@@ -357,8 +357,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersListAutomationRunsResponse":                "ListAutomationRunsResponse",
 	// httpd/envelope
 	"EnvelopeAPIError": "APIError",
-	// observe/ownership
-	"OwnershipOwner": "ReportingOwner",
 	// domain
 	"DomainProjectID":                 "ProjectID",
 	"DomainSessionID":                 "SessionID",

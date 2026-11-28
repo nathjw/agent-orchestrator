@@ -173,17 +173,14 @@ func (c *PanesController) input(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch {
 	case in.Close:
-		envelope.SetTelemetryField(r, "pane_action", "close")
 		err = c.Terminals.CloseSessionTerminal(r.Context(), sessionID, in.Tab)
 	case in.Interrupt:
-		envelope.SetTelemetryField(r, "pane_action", "interrupt")
 		err = c.Terminals.InterruptSessionTerminal(r.Context(), sessionID, in.Tab)
 	case in.Text == nil:
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_PANE_COMMAND", "Pass text to type, or interrupt", nil)
 		return
 	default:
 		enter := in.Enter == nil || *in.Enter
-		envelope.SetTelemetryField(r, "pane_action", "type")
 		err = c.Terminals.TypeIntoSessionTerminal(r.Context(), sessionID, in.Tab, *in.Text, enter)
 	}
 	if err != nil {
@@ -265,7 +262,6 @@ func (c *PanesController) command(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusInternalServerError, "internal", "PANE_COMMAND_ENCODE", "Could not encode the pane command", nil)
 		return
 	}
-	envelope.SetTelemetryField(r, "pane_action", in.Action)
 	result, err := c.Svc.Execute(r.Context(), sessionID, in.Action, args)
 	switch {
 	case errors.Is(err, panes.ErrNoWindow):

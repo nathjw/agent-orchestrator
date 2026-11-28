@@ -5798,8 +5798,6 @@ export interface components {
             };
             error: string;
             message: string;
-            /** @enum {string} */
-            reporting_owner?: "http";
             requestId?: string;
         };
         AcknowledgeSessionInterfaceTransitionNoticeResponse: {
