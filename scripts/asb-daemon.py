@@ -17,7 +17,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME_INPUTS = ["runtime/acp", "scripts/runtime/build-acp-runtime.mjs", "scripts/runtime/build-acp-runtime-helpers.mjs", "scripts/runtime/build-tmux.mjs", "scripts/runtime/tmux-version.mjs"]
 RUNTIME_DIRS = ("resources/acp-runtime", "resources/tmux")
-CONTAINER_SOURCES = ("backend", *RUNTIME_INPUTS, "scripts/asb-container", "scripts/asb-browser")
+CONTAINER_SOURCES = ("frontend/package.json", "backend", *RUNTIME_INPUTS, "scripts/asb-container", "scripts/asb-browser")
 
 
 def run(args, **kwargs):
@@ -30,6 +30,13 @@ def output(args, **kwargs):
 
 def git(*args):
     return output(["git", "-C", ROOT, *args])
+
+
+def source_version(commit):
+    version = json.loads(git("show", commit + ":frontend/package.json"))["version"]
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?", version):
+        raise ValueError("Source package does not declare a valid version")
+    return version + "-private." + commit[:12]
 
 
 def source_snapshot(ref, cache):
@@ -157,7 +164,7 @@ def build_container(args, cache):
         stage = Path(temporary)
         context = stage / "source.tar"
         git("archive", "--format=tar", "--output=" + str(context), commit, "--", *CONTAINER_SOURCES)
-        version = git("describe", "--tags", "--abbrev=0", commit).removeprefix("v") + "-private." + commit[:12]
+        version = source_version(commit)
         export = stage / "export"
         # Buildx parses --output as CSV, so quote paths containing commas/quotes.
         destination = 'type=local,"dest=' + str(export).replace('"', '""') + '"'
@@ -261,7 +268,7 @@ print(json.dumps({"version":subprocess.check_output([r+"/daemon/ao","version"],t
                 raise ValueError("Selected source does not include the remote daemon browser service")
             env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH="amd64", GOCACHE=str(cache / "go-build"), GOMODCACHE=str(cache / "go-mod"), GOPATH=str(cache / "go"))
             (resources / "daemon").mkdir(exist_ok=True)
-            version = output(["git", "-C", source, "describe", "--tags", "--abbrev=0"]).removeprefix("v") + "-private." + commit[:12]
+            version = source_version(commit)
             date = output(["git", "-C", source, "show", "-s", "--format=%cI", commit])
             package = "github.com/aoagents/agent-orchestrator/backend/internal/cli"
             flags = f"-s -w -X {package}.Version={version} -X {package}.Commit={commit} -X {package}.Date={date}"

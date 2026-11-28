@@ -26,12 +26,10 @@ func writeLoginShellFixture(t *testing.T, path string) string {
 	return path
 }
 
-// linkDevLauncher reproduces the launcher scripts/daemon-build.sh leaves on
-// PATH: a link named ao into its build cache, with XDG_CACHE_HOME at
-// root/cache.
-func linkDevLauncher(t *testing.T, root string) string {
+// linkAlternateBinary creates an unrelated ao symlink on a startup-file PATH.
+func linkAlternateBinary(t *testing.T, root string) string {
 	t.Helper()
-	build := writeLoginShellFixture(t, filepath.Join(root, "cache", "aoagents", "agent-orchestrator", "bin", "ao"))
+	build := writeLoginShellFixture(t, filepath.Join(root, "alternate-install", "bin", "ao"))
 	link := filepath.Join(root, "local-bin", "ao")
 	if err := os.MkdirAll(filepath.Dir(link), 0o750); err != nil {
 		t.Fatal(err)
@@ -50,8 +48,6 @@ func TestDoctorLoginShellReportsWhichAOItRuns(t *testing.T) {
 	app := writeLoginShellFixture(t, filepath.Join(root, "app", "ao"))
 	daemon := writeLoginShellFixture(t, filepath.Join(root, "daemon", "ao"))
 	other := writeLoginShellFixture(t, filepath.Join(root, "other", "ao"))
-	devLink := linkDevLauncher(t, root)
-	t.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache"))
 	t.Setenv("SHELL", "/bin/zsh")
 	t.Setenv("PATH", "/usr/bin:/bin")
 
@@ -67,9 +63,7 @@ func TestDoctorLoginShellReportsWhichAOItRuns(t *testing.T) {
 	}{
 		{"app binary still wins", "", ptr(app + "\n"), nil, doctorPass, []string{"still runs this binary (" + app + ")"}, ""},
 		{"running daemon is the authority", daemon, ptr(daemon + "\n"), nil, doctorPass, []string{"the running daemon's binary (" + daemon + ")"}, ""},
-		{"startup file prepends another ao", "", ptr(other + "\n"), nil, doctorWarn, []string{"runs " + other + ", not this binary " + app, "Codex"}, "daemon-build.sh"},
-		// This app is not an installed desktop, so nothing will repoint the link.
-		{"AO dev launcher is named with its fix", "", ptr(devLink + "\n"), nil, doctorWarn, []string{"runs " + devLink, "scripts/daemon-build.sh", "rm '" + devLink + "'"}, "repoints"},
+		{"startup file prepends another ao", "", ptr(other + "\n"), nil, doctorWarn, []string{"runs " + other + ", not this binary " + app, "Codex"}, ""},
 		// command -v exits 1 when nothing resolves.
 		{"startup file replaces PATH", "", ptr(""), errors.New("exit status 1"), doctorWarn, []string{"finds no ao even with " + filepath.Dir(app) + " first"}, ""},
 		{"alias shadows ao", "", ptr("alias ao=/opt/old/ao\n"), nil, doctorWarn, []string{`"alias ao=/opt/old/ao"`, "alias or function"}, ""},
@@ -168,17 +162,16 @@ func TestDoctorLoginShellSkipsWhatItCannotProbe(t *testing.T) {
 
 // TestDoctorLoginShellCatchesStartupFilePrepend runs a real login shell with
 // an isolated HOME, the reproduction from #3562: the app's ao starts first on
-// PATH, then ~/.profile prepends the directory holding AO's old dev launcher.
+// PATH, then ~/.profile prepends the directory holding another ao binary.
 func TestDoctorLoginShellCatchesStartupFilePrepend(t *testing.T) {
 	root := t.TempDir()
 	app := writeLoginShellFixture(t, filepath.Join(root, "app", "ao"))
-	devLink := linkDevLauncher(t, root)
+	alternateLink := linkAlternateBinary(t, root)
 	home := filepath.Join(root, "home")
 	if err := os.MkdirAll(home, 0o750); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)
-	t.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache"))
 	t.Setenv("SHELL", "/bin/sh")
 	t.Setenv("ENV", "")
 	t.Setenv("PATH", "/usr/bin:/bin")
@@ -202,7 +195,7 @@ func TestDoctorLoginShellCatchesStartupFilePrepend(t *testing.T) {
 
 	// The background sleep keeps the shell's stdout open after it exits; doctor
 	// must still answer as soon as the shell itself is done.
-	profile := "export PATH='" + filepath.Dir(devLink) + "':\"$PATH\"\nsleep 5 &\n"
+	profile := "export PATH='" + filepath.Dir(alternateLink) + "':\"$PATH\"\nsleep 5 &\n"
 	if err := os.WriteFile(filepath.Join(home, ".profile"), []byte(profile), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -211,14 +204,13 @@ func TestDoctorLoginShellCatchesStartupFilePrepend(t *testing.T) {
 	if elapsed := time.Since(start); elapsed >= loginShellProbeTimeout {
 		t.Fatalf("probe took %s: a startup file's background process held doctor open", elapsed)
 	}
-	if !ok || check.Level != doctorWarn || !strings.Contains(check.Message, "runs "+devLink+", not this binary "+app) ||
-		!strings.Contains(check.Message, "scripts/daemon-build.sh") {
-		t.Fatalf("check after ~/.profile prepends the dev launcher = %+v (ok %v), want WARN naming %s", check, ok, devLink)
+	if !ok || check.Level != doctorWarn || !strings.Contains(check.Message, "runs "+alternateLink+", not this binary "+app) {
+		t.Fatalf("check after ~/.profile prepends another binary = %+v (ok %v), want WARN naming %s", check, ok, alternateLink)
 	}
 }
 
 // TestDoctorLoginShellPassesWhereAORepins runs real zsh and bash login shells
-// with an isolated HOME whose startup files prepend AO's old dev launcher, the
+// with an isolated HOME whose startup files prepend another binary, the
 // #3562 reproduction: the wrappers sessions use put the app's ao back, so
 // doctor reports what those sessions now run.
 func TestDoctorLoginShellPassesWhereAORepins(t *testing.T) {
@@ -232,12 +224,12 @@ func TestDoctorLoginShellPassesWhereAORepins(t *testing.T) {
 			}
 			root := t.TempDir()
 			app := writeLoginShellFixture(t, filepath.Join(root, "app", "ao"))
-			devLink := linkDevLauncher(t, root)
+			alternateLink := linkAlternateBinary(t, root)
 			home := filepath.Join(root, "home")
 			if err := os.MkdirAll(home, 0o750); err != nil {
 				t.Fatal(err)
 			}
-			profile := "export PATH='" + filepath.Dir(devLink) + "':\"$PATH\"\n"
+			profile := "export PATH='" + filepath.Dir(alternateLink) + "':\"$PATH\"\n"
 			if err := os.WriteFile(filepath.Join(home, tc.profile), []byte(profile), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -252,7 +244,7 @@ func TestDoctorLoginShellPassesWhereAORepins(t *testing.T) {
 			}.withDefaults()}
 			check, ok := c.checkAOLoginShell(context.Background(), "", filepath.Join(root, "data"))
 			if !ok || check.Level != doctorPass {
-				t.Fatalf("check with %s prepending the dev launcher = %+v (ok %v), want PASS", tc.profile, check, ok)
+				t.Fatalf("check with %s prepending another binary = %+v (ok %v), want PASS", tc.profile, check, ok)
 			}
 		})
 	}

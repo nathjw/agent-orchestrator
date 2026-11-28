@@ -11,7 +11,7 @@ import (
 
 // A login shell runs the user's startup files after AO pins its ao first on
 // PATH, so a ~/.zprofile or ~/.bash_profile that prepends a directory holding
-// another ao (an old npm or Homebrew install, the scripts/daemon-build.sh link)
+// another ao from an unrelated installation
 // wins. Codex runs every agent command through one, and every AO terminal is
 // one (#3562). zsh reads its startup files from ZDOTDIR, and a non-interactive
 // bash reads BASH_ENV after its profile, so AO points both at wrappers that

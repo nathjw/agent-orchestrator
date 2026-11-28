@@ -154,7 +154,7 @@ class BuildTests(unittest.TestCase):
                 path = source / name
                 if path.suffix:
                     path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_text("tracked\n")
+                    path.write_text(json.dumps({"version": "0.15.3"}) if name == "frontend/package.json" else "tracked\n")
                 else:
                     path.mkdir(parents=True, exist_ok=True)
                     (path / "tracked").write_text("tracked\n")
@@ -164,7 +164,6 @@ class BuildTests(unittest.TestCase):
             subprocess.run(["git", "-C", str(source), "add", "."], check=True)
             subprocess.run(["git", "-C", str(source), "-c", "user.name=Test", "-c", "user.email=test@localhost",
                             "commit", "-qm", "fixture"], check=True)
-            subprocess.run(["git", "-C", str(source), "tag", "v0.15.3"], check=True)
             (source / "backend/secret.env").write_text("must not enter Docker")
             (source / "backend/tracked").write_text("uncommitted modification")
             args = argparse.Namespace(ref="HEAD", docker=sys.executable, rebuild=False)
@@ -182,6 +181,7 @@ class BuildTests(unittest.TestCase):
                     return subprocess.CompletedProcess(command, 0, "linux\n")
                 if command[1:3] == ["buildx", "build"]:
                     self.assertEqual(command[command.index("--platform") + 1], "linux/amd64")
+                    self.assertIn("SOURCE_VERSION=0.15.3-private." + builder.git("rev-parse", "HEAD")[:12], command)
                     with tarfile.open(fileobj=kwargs["stdin"], mode="r:") as archive:
                         self.assertNotIn("backend/secret.env", archive.getnames())
                         self.assertFalse(any(".git/" in name for name in archive.getnames()))
@@ -245,6 +245,8 @@ class BuildTests(unittest.TestCase):
                     source = Path(args[3]) / "backend/internal/service/remotebrowser/service.go"
                     source.parent.mkdir(parents=True)
                     source.write_text("package remotebrowser\n")
+                if args == ("show", COMMIT + ":frontend/package.json"):
+                    return json.dumps({"version": "0.15.3"})
                 return COMMIT if args[0] == "rev-parse" else ""
 
             def run(command, **kwargs):
@@ -258,8 +260,6 @@ class BuildTests(unittest.TestCase):
                         binary.chmod(0o700)
                     elif command[1] == "version":
                         result = "CGO_ENABLED=0 ao_local"
-                elif "describe" in command:
-                    result = "v0.15.3"
                 else:
                     result = "2026-11-27T00:00:00Z"
                 return subprocess.CompletedProcess(command, 0, result)
