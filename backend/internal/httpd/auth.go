@@ -26,7 +26,6 @@ type authState struct {
 }
 type authHashes struct {
 	current string
-	account string
 	retired []string
 }
 
@@ -41,7 +40,6 @@ func (a *authState) setHash(h string) {
 		}
 		next := &authHashes{current: h}
 		if previous != nil {
-			next.account = previous.account
 			next.retired = append(next.retired, previous.retired...)
 			if previous.current != "" {
 				next.retired = append(next.retired, previous.current)
@@ -54,25 +52,6 @@ func (a *authState) setHash(h string) {
 			return
 		}
 	}
-}
-func (a *authState) setAccountHash(h string) {
-	for {
-		previous := a.hashes.Load()
-		next := &authHashes{account: h}
-		if previous != nil {
-			next.current = previous.current
-			next.retired = previous.retired
-		}
-		if a.hashes.CompareAndSwap(previous, next) {
-			return
-		}
-	}
-}
-func (a *authState) accountHash() string {
-	if hashes := a.hashes.Load(); hashes != nil {
-		return hashes.account
-	}
-	return ""
 }
 func (a *authState) currentHash() string {
 	if hashes := a.hashes.Load(); hashes != nil {
@@ -89,9 +68,6 @@ func (a *authState) authenticate(tok string, pairing bool) (credential requestsc
 			return requestscope.Credential{}, false, true
 		}
 		return requestscope.Credential{Kind: requestscope.CredentialPassword}, true, false
-	}
-	if mobilebridge.PasswordMatches(a.accountHash(), tok) {
-		return requestscope.Credential{Kind: requestscope.CredentialAccount}, true, false
 	}
 	if a.devices != nil {
 		if device, found := a.devices.Match(tok); found {
@@ -113,8 +89,6 @@ func (a *authState) noteUse(credential requestscope.Credential, now time.Time) {
 		a.devices.Touch(credential.DeviceID, now)
 	case requestscope.CredentialPassword:
 		a.devices.TouchShared(mobilebridge.SharedPassword, now)
-	case requestscope.CredentialAccount:
-		a.devices.TouchShared(mobilebridge.SharedAccount, now)
 	case requestscope.CredentialPairingCode:
 	}
 }

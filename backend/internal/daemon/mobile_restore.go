@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
@@ -14,6 +15,14 @@ func restoreMobileOnBoot(path string, bs *controllers.BridgeService) error {
 	state, err := mobilebridge.Load(path)
 	if err != nil {
 		return fmt.Errorf("load mobile bridge state: %w", err)
+	}
+	// Rewrite existing state once at startup to discard retired fields and credentials.
+	if _, err := os.Stat(path); err == nil {
+		if err := mobilebridge.Save(path, state); err != nil {
+			return fmt.Errorf("purge retired mobile bridge state: %w", err)
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("stat mobile bridge state: %w", err)
 	}
 	if !state.Enabled && !state.KeepAwake {
 		return nil

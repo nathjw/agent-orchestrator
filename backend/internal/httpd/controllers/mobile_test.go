@@ -67,11 +67,10 @@ func TestMobileBrowserRemoteAccess(t *testing.T) {
 
 // fakeLAN is a minimal LANController for exercising BridgeService directly.
 type fakeLAN struct {
-	running     bool
-	hash        string
-	accountHash string
-	stopCalls   int
-	bindHost    string
+	running   bool
+	hash      string
+	stopCalls int
+	bindHost  string
 }
 
 func (f *fakeLAN) Start(port int) (int, error) {
@@ -97,10 +96,8 @@ func (f *fakeLAN) BoundPort() int {
 	}
 	return 3011
 }
-func (f *fakeLAN) SetPasswordHash(h string)     { f.hash = h }
-func (f *fakeLAN) PasswordHash() string         { return f.hash }
-func (f *fakeLAN) SetAccountTokenHash(h string) { f.accountHash = h }
-func (f *fakeLAN) AccountTokenHash() string     { return f.accountHash }
+func (f *fakeLAN) SetPasswordHash(h string) { f.hash = h }
+func (f *fakeLAN) PasswordHash() string     { return f.hash }
 
 // When Save fails during a fresh enable, the listener that Start already opened
 // must be torn back down and the armed hash rolled back — otherwise a LAN
@@ -407,44 +404,14 @@ func (f *startErrorLAN) Start(int) (int, error) { return 0, f.err }
 
 func TestMobileRestoreOnBootRollsBackHashWhenStartFails(t *testing.T) {
 	startErr := errors.New("bind failed")
-	lan := &startErrorLAN{fakeLAN: fakeLAN{hash: "previous-hash", accountHash: "previous-account-hash"}, err: startErr}
+	lan := &startErrorLAN{fakeLAN: fakeLAN{hash: "previous-hash"}, err: startErr}
 	bridge := &BridgeService{LAN: lan}
 
-	err := bridge.RestoreOnBoot(mobilebridge.State{Enabled: true, Password: "restored-password", AccountTokenHash: "restored-account-hash", LastPort: 3011})
+	err := bridge.RestoreOnBoot(mobilebridge.State{Enabled: true, Password: "restored-password", LastPort: 3011})
 	if !errors.Is(err, startErr) {
 		t.Fatalf("RestoreOnBoot error = %v, want %v", err, startErr)
 	}
 	if got := lan.PasswordHash(); got != "previous-hash" {
 		t.Fatalf("password hash after failed restore = %q, want previous-hash", got)
-	}
-	if got := lan.AccountTokenHash(); got != "previous-account-hash" {
-		t.Fatalf("account token hash after failed restore = %q, want previous-account-hash", got)
-	}
-}
-
-// A held account token is not proof AO Cloud accepts the link: once AO Cloud
-// refuses the machine's address under it, status says so (#7976).
-func TestStatusReportsAnAccountLinkAOCloudRefuses(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "mobile.json")
-	if err := mobilebridge.Save(path, mobilebridge.State{Enabled: true, Password: "secret12", AccountTokenHash: "hash-a"}); err != nil {
-		t.Fatal(err)
-	}
-	bridge := &BridgeService{LAN: &fakeLAN{running: true}, ConfigPath: path, HostID: "h_test"}
-	if st := bridge.Status(); !st.AccountLinked || st.AccountLinkRefused {
-		t.Fatalf("before any publish: linked=%v refused=%v, want linked and not known refused", st.AccountLinked, st.AccountLinkRefused)
-	}
-	bridge.NoteAccountListing("hash-a", false)
-	if !bridge.Status().AccountLinkRefused {
-		t.Fatal("a refused publish under the current token was not reported")
-	}
-	// A refusal of an earlier token says nothing about the current one.
-	bridge.NoteAccountListing("hash-old", false)
-	if bridge.Status().AccountLinkRefused {
-		t.Fatal("a refusal of another token marked the current one refused")
-	}
-	bridge.NoteAccountListing("hash-a", false)
-	bridge.NoteAccountListing("hash-a", true)
-	if bridge.Status().AccountLinkRefused {
-		t.Fatal("an accepted publish left the link refused")
 	}
 }

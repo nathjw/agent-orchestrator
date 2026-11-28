@@ -33,18 +33,12 @@ type LiveSet interface {
 type DeviceAccess interface {
 	AccessDevices() []mobilebridge.AccessDevice
 	ConnectedCredentials() map[string]bool
-	AccountDevices() (tokenHash string, lastUsed time.Time)
 	RevokeDevice(id string) (installID string, found bool, err error)
-	UnlinkAccount() error
 }
-
-// AccountDevicesID is the one list row for all account devices, which share one token.
-const AccountDevicesID = "account"
 
 const (
 	deviceKindDevice   = "device"
 	deviceKindPassword = "password"
-	deviceKindAccount  = "account"
 )
 
 // MobileDevicesController owns the desktop-only device list routes. They are
@@ -125,9 +119,6 @@ func (c *MobileDevicesController) List(w http.ResponseWriter, r *http.Request) {
 			}
 			out = append(out, row)
 		}
-		if hash, used := c.Access.AccountDevices(); hash != "" {
-			out = append(out, MobileDeviceResponse{ID: AccountDevicesID, Kind: deviceKindAccount, Live: connected[hash], LastSeenAt: used})
-		}
 	}
 	for _, d := range devices {
 		if owned[d.InstallID] {
@@ -157,19 +148,10 @@ func (c *MobileDevicesController) List(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, MobileDevicesResponse{Devices: out})
 }
 
-// Remove handles DELETE /api/v1/mobile/devices/{id}: it revokes a device or unlinks
-// the account. A phone on the pairing password only loses its notifications.
+// Remove revokes a device. A phone on the pairing password only loses its notifications.
 func (c *MobileDevicesController) Remove(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if c.Access != nil {
-		if id == AccountDevicesID {
-			if err := c.Access.UnlinkAccount(); err != nil {
-				envelope.WriteAPIError(w, r, http.StatusInternalServerError, "internal", "DEVICE_DELETE_FAILED", "Could not remove device", nil)
-				return
-			}
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
 		installID, found, err := c.Access.RevokeDevice(id)
 		if err != nil {
 			envelope.WriteAPIError(w, r, http.StatusInternalServerError, "internal", "DEVICE_DELETE_FAILED", "Could not remove device", nil)

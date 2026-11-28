@@ -1,6 +1,7 @@
 package mobilebridge
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -108,8 +109,8 @@ func TestAccessDevicesTouchAndLink(t *testing.T) {
 	if !got.LastSeenAt.Equal(later) || got.InstallID != "install-1" {
 		t.Fatalf("reloaded device = %+v", got)
 	}
-	if !reloaded.SharedLastUsed(SharedPassword).Equal(later) || !reloaded.SharedLastUsed(SharedAccount).IsZero() {
-		t.Fatalf("shared last used = %v / %v", reloaded.SharedLastUsed(SharedPassword), reloaded.SharedLastUsed(SharedAccount))
+	if !reloaded.SharedLastUsed(SharedPassword).Equal(later) {
+		t.Fatalf("shared last used = %v", reloaded.SharedLastUsed(SharedPassword))
 	}
 }
 
@@ -222,5 +223,52 @@ func TestPairingCodesAreSingleUseAndExpire(t *testing.T) {
 	codes.Clear()
 	if codes.Valid(last) {
 		t.Fatal("Clear left a code")
+	}
+}
+
+func TestAccessDevicesPurgesRetiredSharedCredentials(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "devices.json")
+	devices, err := LoadAccessDevices(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	_, token, err := devices.Issue("kept", "linux", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	devices.TouchShared(SharedPassword, now)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file accessDevicesFile
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatal(err)
+	}
+	file.SharedLastUsed["account"] = now
+	raw, err = json.Marshal(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := LoadAccessDevices(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := reloaded.Match(token); !ok {
+		t.Fatal("retained device token stopped working")
+	}
+	if !reloaded.SharedLastUsed(SharedPassword).Equal(now) {
+		t.Fatal("password last-use changed")
+	}
+	raw, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"account"`) {
+		t.Fatal("retired account record survived on disk")
 	}
 }

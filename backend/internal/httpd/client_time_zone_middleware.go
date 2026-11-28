@@ -33,7 +33,7 @@ func trustedTimeZoneReporter(r *http.Request) bool {
 		return true
 	}
 	switch requestscope.CredentialFrom(r.Context()).Kind {
-	case requestscope.CredentialPassword, requestscope.CredentialAccount, requestscope.CredentialDevice:
+	case requestscope.CredentialPassword, requestscope.CredentialDevice:
 		return true
 	default:
 		return false

@@ -7998,10 +7998,10 @@ export interface components {
             /** @description The phone's install id, or empty for a device that never registered for notifications. */
             installId: string;
             /**
-             * @description device: holds its own token. password: a phone that still uses the pairing password, so removing it only stops its notifications. account: every device signed in to the linked account; they share one token.
+             * @description device: holds its own token. password: a phone that still uses the pairing password, so removing it only stops its notifications.
              * @enum {string}
              */
-            kind: "device" | "password" | "account";
+            kind: "device" | "password";
             /** Format: date-time */
             lastSeenAt: string;
             /** @description True when the device is connected, or the phone's app is open and polling. */
@@ -8021,8 +8021,6 @@ export interface components {
             secure: boolean;
         };
         MobileStatusResponse: {
-            accountLinkRefused: boolean;
-            accountLinked: boolean;
             browserRemoteAccess: boolean;
             enabled: boolean;
             endpoints: components["schemas"]["MobileEndpoint"][];

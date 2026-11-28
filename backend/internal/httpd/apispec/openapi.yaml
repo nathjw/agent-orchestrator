@@ -23470,13 +23470,10 @@ components:
           type: string
         kind:
           description: 'device: holds its own token. password: a phone that still
-            uses the pairing password, so removing it only stops its notifications.
-            account: every device signed in to the linked account; they share one
-            token.'
+            uses the pairing password, so removing it only stops its notifications.'
           enum:
           - device
           - password
-          - account
           type: string
         lastSeenAt:
           format: date-time
@@ -23528,10 +23525,6 @@ components:
       type: object
     MobileStatusResponse:
       properties:
-        accountLinkRefused:
-          type: boolean
-        accountLinked:
-          type: boolean
         browserRemoteAccess:
           type: boolean
         enabled:
@@ -23565,8 +23558,6 @@ components:
           type: string
       required:
       - enabled
-      - accountLinked
-      - accountLinkRefused
       - browserRemoteAccess
       - loopbackOnly
       - endpoints

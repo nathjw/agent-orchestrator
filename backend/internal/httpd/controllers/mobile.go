@@ -290,18 +290,6 @@ type BridgeService struct {
 	// state or listener state. Status deliberately does not
 	// take it, so a slow listener operation cannot freeze polling.
 	transitionMu sync.Mutex
-
-	// refusedAccountHash is the account token digest AO Cloud last refused
-	// the machine's address publish for. AO Cloud answers one 401 for a link
-	// no account lists and for a listed one whose credential it does not
-	// accept, so this says only that AO Cloud refuses the link. Empty once a
-	// publish is accepted.
-	refusedMu          sync.Mutex
-	refusedAccountHash string
-	// listingNudge asks the address publisher to publish now instead of
-	// waiting out its backoff. Buffered so a nudge is never lost or blocks.
-	listingNudgeOnce sync.Once
-	listingNudge     chan struct{}
 }
 
 func (b *BridgeService) lanHosts() []string {
@@ -327,42 +315,6 @@ func first(hosts []string) string {
 	return hosts[0]
 }
 
-// NoteAccountListing records whether AO Cloud accepted the machine's address
-// publish under the account token digest hash, so Status can tell a link AO
-// Cloud accepts from one it refuses.
-func (b *BridgeService) NoteAccountListing(hash string, accepted bool) {
-	b.refusedMu.Lock()
-	defer b.refusedMu.Unlock()
-	if accepted {
-		if b.refusedAccountHash == hash {
-			b.refusedAccountHash = ""
-		}
-		return
-	}
-	b.refusedAccountHash = hash
-}
-
-func (b *BridgeService) accountLinkRefused(hash string) bool {
-	b.refusedMu.Lock()
-	defer b.refusedMu.Unlock()
-	return hash != "" && b.refusedAccountHash == hash
-}
-
-// ListingNudges delivers a value whenever the address publisher should
-// publish again at once, such as right after a device linked the machine.
-func (b *BridgeService) ListingNudges() <-chan struct{} {
-	b.listingNudgeOnce.Do(func() { b.listingNudge = make(chan struct{}, 1) })
-	return b.listingNudge
-}
-
-func (b *BridgeService) nudgeListing() {
-	b.listingNudgeOnce.Do(func() { b.listingNudge = make(chan struct{}, 1) })
-	select {
-	case b.listingNudge <- struct{}{}:
-	default:
-	}
-}
-
 // Status reports the current bridge state, host, and port. The plaintext
 // password is included only while the bridge is enabled (loopback route only).
 func (b *BridgeService) Status() MobileStatusResponse {
@@ -374,9 +326,8 @@ func (b *BridgeService) Status() MobileStatusResponse {
 		lan, ts = nil, nil
 	}
 	res := MobileStatusResponse{
-		Enabled:             enabled,
-		AccountLinked:       st.AccountTokenHash != "",
-		AccountLinkRefused:  b.accountLinkRefused(st.AccountTokenHash),
+		Enabled: enabled,
+
 		LoopbackOnly:        st.LoopbackOnly,
 		Host:                first(lan),
 		TailscaleHost:       first(ts),
@@ -569,20 +520,12 @@ func (b *BridgeService) enableWithPasswordLocked(pw string, loopbackOnly bool) (
 	}
 	// Preserve wake and device preferences while rotating credentials.
 	retired := prevSt.RetiredPasswordHash
-	accountTokenHash := prevSt.AccountTokenHash
-	accountToken := prevSt.AccountToken
-	accountTokenOwner := prevSt.AccountTokenOwner
 	if prevSt.Password != "" && prevSt.Password != pw {
 		// ponytail: retain only one revoked password across daemon restarts;
 		// keep more history only if multi-rotation stale clients are observed.
 		retired = mobilebridge.HashPassword(prevSt.Password)
-		// Password rotation is the user's credential-revocation action. A
-		// previously synced account token must not bypass it.
-		accountTokenHash = ""
-		accountToken = ""
-		accountTokenOwner = ""
 	}
-	nextSt := mobilebridge.State{Enabled: true, Password: pw, LastPort: port, RetiredPasswordHash: retired, AccountTokenHash: accountTokenHash, AccountToken: accountToken, AccountTokenOwner: accountTokenOwner, RequireDeviceCredentials: prevSt.RequireDeviceCredentials, KeepAwake: prevSt.KeepAwake, KeepAwakeLid: prevSt.KeepAwakeLid, BrowserRemoteAccess: prevSt.BrowserRemoteAccess, LoopbackOnly: loopbackOnly}
+	nextSt := mobilebridge.State{Enabled: true, Password: pw, LastPort: port, RetiredPasswordHash: retired, RequireDeviceCredentials: prevSt.RequireDeviceCredentials, KeepAwake: prevSt.KeepAwake, KeepAwakeLid: prevSt.KeepAwakeLid, BrowserRemoteAccess: prevSt.BrowserRemoteAccess, LoopbackOnly: loopbackOnly}
 	if err := mobilebridge.Save(b.ConfigPath, nextSt); err != nil {
 		// Persist failed after the listener came up. A running listener still
 		// serves the old hash; a fresh enable must tear the listener back down.
@@ -601,12 +544,6 @@ func (b *BridgeService) enableWithPasswordLocked(pw string, loopbackOnly bool) (
 	}
 	if wasRunning {
 		b.LAN.SetPasswordHash(nextHash)
-	}
-	if accountTokenHash != prevSt.AccountTokenHash {
-		if setter, ok := b.LAN.(interface{ SetAccountTokenHash(string) }); ok {
-			setter.SetAccountTokenHash(accountTokenHash)
-		}
-
 	}
 	if revokeErr != nil {
 		return MobileStatusResponse{}, fmt.Errorf("the password changed, but device tokens were not revoked: %w", revokeErr)
@@ -627,21 +564,10 @@ func (b *BridgeService) RestoreOnBoot(state mobilebridge.State) error {
 	}
 
 	prevHash := b.LAN.PasswordHash()
-	accountSetter, hasAccountSetter := b.LAN.(interface {
-		SetAccountTokenHash(string)
-		AccountTokenHash() string
-	})
-	previousAccountHash := ""
-	if hasAccountSetter {
-		previousAccountHash = accountSetter.AccountTokenHash()
-	}
 	if state.RetiredPasswordHash != "" {
 		b.LAN.SetPasswordHash(state.RetiredPasswordHash)
 	}
 	b.LAN.SetPasswordHash(mobilebridge.HashPassword(state.Password))
-	if setter, ok := b.LAN.(interface{ SetAccountTokenHash(string) }); ok {
-		setter.SetAccountTokenHash(state.AccountTokenHash)
-	}
 	b.applyPasswordLogin(state)
 	start := b.LAN.Start
 	if state.LoopbackOnly {
@@ -650,9 +576,6 @@ func (b *BridgeService) RestoreOnBoot(state mobilebridge.State) error {
 	_, err := start(state.LastPort)
 	if err != nil {
 		b.LAN.SetPasswordHash(prevHash)
-		if hasAccountSetter {
-			accountSetter.SetAccountTokenHash(previousAccountHash)
-		}
 		return errors.Join(err, wakeErr)
 	}
 	return wakeErr
@@ -765,15 +688,6 @@ func (b *BridgeService) ConnectedCredentials() map[string]bool {
 	return map[string]bool{}
 }
 
-// AccountDevices returns the account token's SHA-256, empty when unlinked, and its last use.
-func (b *BridgeService) AccountDevices() (tokenHash string, lastUsed time.Time) {
-	st, _ := mobilebridge.Load(b.ConfigPath)
-	if st.AccountTokenHash == "" || b.Devices == nil {
-		return st.AccountTokenHash, time.Time{}
-	}
-	return st.AccountTokenHash, b.Devices.SharedLastUsed(mobilebridge.SharedAccount)
-}
-
 // RevokeDevice revokes a device and returns its push install ID.
 func (b *BridgeService) RevokeDevice(id string) (installID string, found bool, err error) {
 	if b.Devices == nil {
@@ -787,28 +701,6 @@ func (b *BridgeService) RevokeDevice(id string) (installID string, found bool, e
 		lan.DisconnectCredential(device.TokenHash)
 	}
 	return device.InstallID, true, nil
-}
-
-// UnlinkAccount revokes the account token, cutting off every account device.
-func (b *BridgeService) UnlinkAccount() error {
-	b.transitionMu.Lock()
-	defer b.transitionMu.Unlock()
-	st, err := mobilebridge.Load(b.ConfigPath)
-	if err != nil {
-		return err
-	}
-	if st.AccountTokenHash == "" {
-		return nil
-	}
-	st.AccountTokenHash, st.AccountToken, st.AccountTokenOwner = "", "", ""
-	if err := mobilebridge.Save(b.ConfigPath, st); err != nil {
-		return err
-	}
-	if setter, ok := b.LAN.(interface{ SetAccountTokenHash(string) }); ok {
-		setter.SetAccountTokenHash("")
-	}
-
-	return nil
 }
 
 // Enable generates a fresh password and starts the LAN listener. If it is
@@ -876,7 +768,7 @@ func (b *BridgeService) EnableLoopbackOnly() (MobileStatusResponse, error) {
 	return b.enableWithPasswordLocked(pw, true)
 }
 
-// Regenerate rotates the pairing password, which revokes every device and unlinks the account.
+// Regenerate rotates the pairing password, which revokes every device.
 func (b *BridgeService) Regenerate() (MobileStatusResponse, error) {
 	b.transitionMu.Lock()
 	defer b.transitionMu.Unlock()

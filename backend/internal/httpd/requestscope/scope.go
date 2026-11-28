@@ -25,7 +25,6 @@ type CredentialKind string
 // The credentials the LAN listener accepts. A pairing code counts only for pairing.
 const (
 	CredentialPassword    CredentialKind = "password"
-	CredentialAccount     CredentialKind = "account"
 	CredentialDevice      CredentialKind = "device"
 	CredentialPairingCode CredentialKind = "pairing-code"
 )

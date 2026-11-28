@@ -28,11 +28,3 @@ func TestLocalProfileRefusesExcludedRoutesBeforeHandlers(t *testing.T) {
 		}
 	}
 }
-
-func TestLocalProfileDoesNotAcceptLegacyCloudAccountTokens(t *testing.T) {
-	m := NewMobileLAN(http.NotFoundHandler(), "test-host", 3011, nil)
-	m.SetAccountTokenHash("legacy-cloud-token-hash")
-	if m.state.accountHash() != "" {
-		t.Fatal("legacy Cloud credential was accepted")
-	}
-}

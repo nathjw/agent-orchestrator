@@ -2,6 +2,9 @@ package daemon
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
@@ -138,5 +141,30 @@ func TestRestoreUsesAvailableListenerPort(t *testing.T) {
 	}
 	if !lan.started || lan.BoundPort() != 54014 || lan.PasswordHash() == "" {
 		t.Fatalf("restored listener: started=%v port=%d authenticated=%v", lan.started, lan.BoundPort(), lan.PasswordHash() != "")
+	}
+}
+
+func TestRestorePurgesRetiredCredentialsWhileDisabled(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	raw := `{"enabled":false,"password":"keep-password","accountToken":"old-secret","accountTokenHash":"old-hash","accountTokenOwner":"old-owner","securePairing":true,"noPublicTunnel":true}`
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	lan := &fakeLAN{}
+	if err := restoreMobileOnBoot(path, &controllers.BridgeService{LAN: lan}); err != nil {
+		t.Fatal(err)
+	}
+	cleaned, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, retired := range []string{"accountToken", "old-secret", "old-hash", "old-owner", "securePairing", "noPublicTunnel"} {
+		if strings.Contains(string(cleaned), retired) {
+			t.Fatalf("retired state survived: %s", retired)
+		}
+	}
+	state, err := mobilebridge.Load(path)
+	if err != nil || state.Password != "keep-password" || state.Enabled || lan.started {
+		t.Fatalf("retained state changed: %+v, %v", state, err)
 	}
 }

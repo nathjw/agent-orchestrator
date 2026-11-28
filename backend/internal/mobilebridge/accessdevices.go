@@ -31,10 +31,9 @@ type AccessDevice struct {
 // Keys of the shared credentials' last-used times.
 const (
 	SharedPassword = "password"
-	SharedAccount  = "account"
 )
 
-// DeviceTokenPrefix keeps a device token from looking like an account token.
+// DeviceTokenPrefix identifies per-device credentials.
 const DeviceTokenPrefix = "aod_"
 
 // maxAccessDevices bounds the tokens a holder of the pairing password can mint.
@@ -91,8 +90,18 @@ func LoadAccessDevices(path string) (*AccessDevices, error) {
 		r.devices[device.ID] = device
 		r.byHash[device.TokenHash] = device.ID
 	}
+	pruned := false
 	for kind, at := range file.SharedLastUsed {
+		if kind != SharedPassword {
+			pruned = true
+			continue
+		}
 		r.shared[kind] = at
+	}
+	if pruned {
+		if err := r.persistLocked(); err != nil {
+			return r, fmt.Errorf("purge retired shared credentials: %w", err)
+		}
 	}
 	return r, nil
 }

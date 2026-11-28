@@ -3150,17 +3150,7 @@ type LinkPreviewResponse struct {
 // regenerate endpoints. Password is populated only transiently, on enable and
 // regenerate responses (empty otherwise) — it is never persisted in plaintext.
 type MobileStatusResponse struct {
-	Enabled bool `json:"enabled"`
-	// AccountLinked means an AO account holds this machine's account token,
-	// whether or not it still lists the machine. Signing in links only a
-	// machine no account holds, so it never moves one to another account or
-	// lists one again that its account removed.
-	AccountLinked bool `json:"accountLinked"`
-	// AccountLinkRefused means AO Cloud refused the machine's last address
-	// publish under its current account token: no account lists the link, or
-	// AO Cloud does not accept its credential. Either way the account's
-	// devices may not list the machine, and linking again repairs both.
-	AccountLinkRefused  bool `json:"accountLinkRefused"`
+	Enabled             bool `json:"enabled"`
 	BrowserRemoteAccess bool `json:"browserRemoteAccess"`
 	// LoopbackOnly means direct LAN/Tailscale addresses are not listening.
 	LoopbackOnly bool `json:"loopbackOnly"`
@@ -4358,7 +4348,7 @@ type RequestRereviewResponse struct {
 // a phone on the pairing password, or the account's devices.
 type MobileDeviceResponse struct {
 	ID                   string    `json:"id" description:"What DELETE /api/v1/mobile/devices/{id} takes."`
-	Kind                 string    `json:"kind" enum:"device,password,account" description:"device: holds its own token. password: a phone that still uses the pairing password, so removing it only stops its notifications. account: every device signed in to the linked account; they share one token."`
+	Kind                 string    `json:"kind" enum:"device,password" description:"device: holds its own token. password: a phone that still uses the pairing password, so removing it only stops its notifications."`
 	InstallID            string    `json:"installId" description:"The phone's install id, or empty for a device that never registered for notifications."`
 	Token                string    `json:"token,omitempty"`
 	Platform             string    `json:"platform,omitempty"`
