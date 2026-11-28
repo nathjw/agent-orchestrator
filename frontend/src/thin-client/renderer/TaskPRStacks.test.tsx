@@ -23,7 +23,7 @@ const stack = (prs: SessionPRSummary[], overrides: Partial<PRStack> = {}): PRSta
 	number: 7, url: "https://github.com/acme/repo/stack/7", baseBranch: "main", open: true,
 	layers: prs.map((pr) => ({ number: pr.number, url: pr.url, title: pr.title, state: pr.state, headBranch: pr.sourceBranch, headSha: pr.headSha })), ...overrides,
 });
-const read = (value: PRStack, time = 1) => ({ data: { stack: value }, dataUpdatedAt: time });
+const read = (value: PRStack, time = 1) => ({ sourceKey: prDisplayKey(value.layers[0]), data: { stack: value }, dataUpdatedAt: time });
 
 describe("task PR stack grouping", () => {
 	it("keeps provider merge order across merged, draft and open layers and separates other PRs", () => {
@@ -37,6 +37,16 @@ describe("task PR stack grouping", () => {
 		const result = groupTaskPRs([pr(1), pr(2)], [read(stack([pr(2), pr(1)]), 1), read(stack([pr(1), pr(2)]), 2)]);
 		expect(result.stacks).toHaveLength(1);
 		expect(result.stacks[0].layers.map((pr) => pr.number)).toEqual([1, 2]);
+	});
+	it("reconciles newer no-stack membership while preserving unknown reads and later recovery", () => {
+		const prs = [pr(1), pr(2)], known = stack([pr(99), ...prs]);
+		const empty = { sourceKey: prDisplayKey(pr(2)), data: {}, dataUpdatedAt: 2 };
+		const result = groupTaskPRs(prs, [read(known), empty]);
+		expect(result.stacks[0].layers.map((layer) => layer.number)).toEqual([99, 1]);
+		expect(result.others).toEqual([pr(2)]);
+		expect(groupTaskPRs(prs, [read(known), { ...empty, data: undefined }]).stacks).toEqual([known]);
+		expect(groupTaskPRs(prs, [empty, read(stack([pr(2), pr(1)]), 3)]).others).toEqual([]);
+		expect(groupTaskPRs(prs, [read(known), read(stack([pr(99)]), 3)]).stacks).toEqual([]);
 	});
 	it("keeps same-number stacks and PRs in different repositories distinct", () => {
 		const a = pr(1), b = pr(1, { url: "https://github.com/other/repo/pull/1", repo: "other/repo" });
@@ -64,7 +74,7 @@ describe("task PR stack grouping", () => {
 	});
 	it("preserves every PR when membership is unknown or no native stack exists", () => {
 		const prs = [pr(2), pr(1), reference(3)];
-		expect(groupTaskPRs(prs, [{ data: {}, dataUpdatedAt: 1 }]).others).toEqual(prs);
+		expect(groupTaskPRs(prs, [{ sourceKey: prDisplayKey(prs[0]), data: {}, dataUpdatedAt: 1 }]).others).toEqual(prs);
 	});
 });
 
@@ -95,6 +105,16 @@ describe("task stack presentation", () => {
 		expect(links.map((link) => link.getAttribute("href"))).toEqual([pr(2).url, pr(3).url]);
 		fireEvent.click(links[0]);
 		expect(openTask).not.toHaveBeenCalled();
+	});
+	it.each([false, true])("normalizes tracked browser links and retains reference URLs (compact=%s)", (compact) => {
+		const stacked = pr(1, { url: "https://api.github.com/repos/acme/repo/pulls/1", htmlUrl: pr(1).url });
+		const raw = pr(8, { url: "https://api.github.com/repos/acme/repo/pulls/8", htmlUrl: pr(8).url, repo: "" });
+		const ref = reference(9);
+		render(<TaskPRStacks compact={compact} groups={groupTaskPRs([stacked, raw, ref], [read(stack([pr(1)]))])} />);
+		expect(screen.getByRole("link", { name: "acme/repo #1 Change 1, open" })).toHaveAttribute("href", stacked.htmlUrl);
+		const others = within(screen.getByRole("list", { name: "Other pull requests" }));
+		expect(others.getByRole("link", { name: "acme/repo #8 Change 8, open" })).toHaveAttribute("href", raw.htmlUrl);
+		expect(others.getByRole("link", { name: "acme/repo #9" })).toHaveAttribute("href", ref.url);
 	});
 	it("preserves unresolved-comment links and reviewer faces for stacked and standalone PRs", () => {
 		const commented = (number: number, reviewerId: string, count: number) => pr(number, { review: { decision: "changes_requested", hasUnresolvedHumanComments: true, unresolvedBy: [{ reviewerId, count, links: [], isBot: false }] } });
@@ -205,9 +225,25 @@ describe("host-scoped stack reads", () => {
 		const { result } = renderHook(() => useTaskPRStacks([pr(1), pr(2), pr(3)], "asb"), { wrapper });
 		await waitFor(() => expect(result.current.stacks).toHaveLength(2));
 		expect(result.current.stacks.map((item) => item.url)).toEqual([older.stack.url, newer.stack.url]);
+		expect(result.current.stacks[0].layers.map((layer) => layer.number)).toEqual([1]);
 		expect(client.getQueryState(memberKey)).toBe(memberBefore);
 		expect(client.getQueryData(prStackQueryKey(pr(3).url, "asb"))).toEqual(newer);
 		expect(client.getQueryState(prStackQueryKey(pr(3).url, "asb"))?.dataUpdatedAt).toBe(now);
+		expect(mocks.get).not.toHaveBeenCalled();
+	});
+	it.each([false, true])("honors a fresh no-stack member without overwriting its newer action cache (API URL=%s)", async (apiURL) => {
+		const now = Date.now(), known = stack([pr(99, { state: "merged" }), pr(1), pr(2), pr(3)]);
+		const member = pr(2, apiURL ? { url: "https://api.github.com/repos/acme/repo/pulls/2", htmlUrl: pr(2).url } : {});
+		client.setQueryData(prStackQueryKey(pr(1).url, "asb"), { stack: known }, { updatedAt: now - 30_000 });
+		const memberKey = prStackQueryKey(member.url, "asb");
+		client.setQueryData(memberKey, {}, { updatedAt: now });
+		const memberBefore = client.getQueryState(memberKey);
+		const { result } = renderHook(() => useTaskPRStacks([pr(1), member, pr(3)], "asb"), { wrapper });
+		await waitFor(() => expect(result.current.others).toEqual([member]));
+		expect(result.current.stacks[0].layers.map((layer) => layer.number)).toEqual([99, 1, 3]);
+		expect(client.getQueryState(memberKey)).toBe(memberBefore);
+		expect(client.getQueryData(memberKey)).toEqual({});
+		expect(client.getQueryState(memberKey)?.dataUpdatedAt).toBe(now);
 		expect(mocks.get).not.toHaveBeenCalled();
 	});
 	it("bounds board refreshes to five minutes and performs one read per stack on refresh", async () => {
@@ -272,6 +308,48 @@ describe("host-scoped stack reads", () => {
 		expect(result.current.stacks).toEqual([recovered]);
 		expect(result.current.ordered.map((item) => item.number)).toEqual([3, 1, 2, 9]);
 		expect(mocks.get.mock.calls.map(([, options]) => options.params.path.id)).toEqual(["1", "9", "1", "9", "1", "9"]);
+	});
+	it("retains newer no-stack observations through default GC and failure, then accepts rejoining", async () => {
+		vi.useFakeTimers();
+		const prs = [pr(1), pr(2), pr(3)], now = Date.now();
+		const known = stack([pr(99, { state: "merged" }), ...prs]);
+		client.setQueryData(prStackQueryKey(pr(1).url, "asb"), { stack: known }, { updatedAt: now - 30_000 });
+		client.setQueryData(prStackQueryKey(pr(2).url, "asb"), {}, { updatedAt: now });
+		const taskKey = ["task-pr-stacks", "asb", ...prs.map(prDisplayKey)];
+		const { result } = renderHook(() => useTaskPRStacks(prs, "asb", true, BOARD_STACK_REFRESH_MS), { wrapper });
+		await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+		expect(result.current.others).toEqual([pr(2)]);
+		expect(result.current.stacks[0].layers.map((layer) => layer.number)).toEqual([99, 1, 3]);
+		const observations = client.getQueryData<{ reads: { sourceKey: string; dataUpdatedAt: number }[] }>(taskKey)?.reads;
+		const empty = observations?.find((read) => read.sourceKey === prDisplayKey(pr(2)));
+		expect(empty?.dataUpdatedAt).toBe(now);
+		expect(mocks.get).not.toHaveBeenCalled();
+		await act(async () => {
+			focusManager.setFocused(false);
+			await vi.advanceTimersByTimeAsync(BOARD_STACK_REFRESH_MS + 1);
+		});
+		for (const item of prs) expect(client.getQueryState(prStackQueryKey(item.url, "asb"))).toBeUndefined();
+		mocks.get.mockRejectedValue(new Error("offline"));
+		await act(async () => {
+			focusManager.setFocused(true);
+			await vi.advanceTimersByTimeAsync(1);
+		});
+		expect(result.current.unavailable).toBe(true);
+		expect(result.current.others).toEqual([pr(2)]);
+		expect(result.current.stacks[0].layers.map((layer) => layer.number)).toEqual([99, 1, 3]);
+		expect(client.getQueryData<{ reads: unknown[] }>(taskKey)?.reads).toEqual(observations);
+		expect(mocks.get.mock.calls.map(([, options]) => options.params.path.id)).toEqual(["1", "2"]);
+		const recovered = stack([pr(99, { state: "merged" }), pr(3), pr(2), pr(1)]);
+		mocks.get.mockResolvedValue({ data: { stack: recovered } });
+		await act(async () => {
+			await client.invalidateQueries({ queryKey: taskKey });
+			await vi.advanceTimersByTimeAsync(1);
+		});
+		expect(result.current.unavailable).toBe(false);
+		expect(result.current.stacks).toEqual([recovered]);
+		expect(result.current.others).toEqual([]);
+		expect(client.getQueryData(prStackQueryKey(pr(2).url, "asb"))).toEqual({ stack: recovered });
+		expect(mocks.get.mock.calls.map(([, options]) => options.params.path.id)).toEqual(["1", "2", "1"]);
 	});
 	it("stops the sequential pipeline after unmount without cancelling a shared PR read", async () => {
 		let finish!: (value: { data: object }) => void;

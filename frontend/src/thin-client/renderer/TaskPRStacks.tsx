@@ -6,7 +6,7 @@ import { prBrowserUrl, prDisplayKey, prRepositoryFromUrl } from "../../renderer/
 import { cn } from "../../renderer/lib/utils";
 import { ProductExternalLink } from "../../renderer/components/ProductExternalLink";
 import { prStateIcon } from "../../renderer/components/PRPills";
-import type { TaskPR, TaskPRGroups } from "./task-pr-stacks";
+import { taskPRKey, type TaskPR, type TaskPRGroups } from "./task-pr-stacks";
 
 /** Ordered task navigation in the inspector, compact ordered links on the board. */
 export function TaskPRStacks({ groups, compact = false, focused, onFocus }: {
@@ -18,9 +18,10 @@ export function TaskPRStacks({ groups, compact = false, focused, onFocus }: {
 	const { t } = useTranslation();
 	const renderPR = (pr: TaskPR, title?: string, state?: SessionPRSummary["state"]) => {
 		const tracked = "state" in pr;
+		const url = tracked ? prBrowserUrl(pr) : pr.url;
 		const knownState = tracked ? pr.state : state;
 		const StateIcon = prStateIcon[knownState ?? "open"];
-		const repository = pr.repo || prRepositoryFromUrl(pr.url);
+		const repository = pr.repo || prRepositoryFromUrl(url);
 		const label = `${repository ? `${repository} ` : ""}#${pr.number}${title ? ` ${title}` : ""}`;
 		const accessibleLabel = `${label}${knownState ? `, ${t(`pr.state.${knownState}`)}` : ""}`;
 		const comments = compact && tracked ? pr.review.unresolvedBy.reduce((sum, reviewer) => sum + reviewer.count, 0) : 0;
@@ -32,16 +33,16 @@ export function TaskPRStacks({ groups, compact = false, focused, onFocus }: {
 		</>;
 		const className = "inline-flex min-w-0 max-w-full items-center gap-1 rounded-sm text-left hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 		const link = tracked && onFocus ? (
-			<button aria-label={accessibleLabel} aria-pressed={Boolean(focused && prDisplayKey(focused) === prDisplayKey(pr))} className={cn(className, focused && prDisplayKey(focused) === prDisplayKey(pr) && "font-medium text-foreground")} onClick={() => onFocus(pr)} title={accessibleLabel} type="button">{content}</button>
+			<button aria-label={accessibleLabel} aria-pressed={Boolean(focused && taskPRKey(focused) === taskPRKey(pr))} className={cn(className, focused && taskPRKey(focused) === taskPRKey(pr) && "font-medium text-foreground")} onClick={() => onFocus(pr)} title={accessibleLabel} type="button">{content}</button>
 		) : (
-			<ProductExternalLink ariaLabel={accessibleLabel} className={className} href={pr.url} stopPropagation title={accessibleLabel}>{content}</ProductExternalLink>
+			<ProductExternalLink ariaLabel={accessibleLabel} className={className} href={url} stopPropagation title={accessibleLabel}>{content}</ProductExternalLink>
 		);
 		return <>
 			{link}
-			{comments > 0 && tracked ? <ProductExternalLink ariaLabel={t("pr.stack.commentCount", { count: comments, number: pr.number })} className="inline-flex shrink-0 items-center gap-1 text-xs tabular-nums hover:text-foreground" href={prBrowserUrl(pr)} stopPropagation>
+			{comments > 0 && tracked ? <ProductExternalLink ariaLabel={t("pr.stack.commentCount", { count: comments, number: pr.number })} className="inline-flex shrink-0 items-center gap-1 text-xs tabular-nums hover:text-foreground" href={url} stopPropagation>
 				<span className="flex shrink-0 items-center pl-1">
 					{reviewers.slice(0, 3).map((reviewer, index) => <span key={reviewer.reviewerId} title={reviewer.reviewerId} className={index > 0 ? "-ml-1.5" : undefined}>
-						<UserAvatar name={reviewer.reviewerId} imageUrl={scmUserAvatarUrl(pr.provider, prBrowserUrl(pr), reviewer.reviewerId)} className="size-5 rounded-full border-2 border-surface object-cover ring-1 ring-border" />
+						<UserAvatar name={reviewer.reviewerId} imageUrl={scmUserAvatarUrl(pr.provider, url, reviewer.reviewerId)} className="size-5 rounded-full border-2 border-surface object-cover ring-1 ring-border" />
 					</span>)}
 				</span>
 				<MessageSquare aria-hidden="true" className="size-3" />{comments}
@@ -75,7 +76,7 @@ export function TaskPRStacks({ groups, compact = false, focused, onFocus }: {
 			{groups.others.length ? <div className="min-w-0">
 				<div className="mb-1 text-[11px] font-medium">{t("pr.stack.otherPRs")}</div>
 				<ul aria-label={t("pr.stack.otherPRsLabel")} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-					{groups.others.map((pr) => <li className="flex min-w-0 max-w-full items-center gap-1.5" key={prDisplayKey(pr)}>{renderPR(pr, "title" in pr ? pr.title : undefined)}</li>)}
+					{groups.others.map((pr) => <li className="flex min-w-0 max-w-full items-center gap-1.5" key={taskPRKey(pr)}>{renderPR(pr, "title" in pr ? pr.title : undefined)}</li>)}
 				</ul>
 			</div> : null}
 		</div>

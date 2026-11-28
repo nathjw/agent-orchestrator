@@ -14,7 +14,7 @@ const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
 const prStacksFocus = process.env.AO_THIN_SMOKE_PR_STACKS_ONLY === "1";
 const prStacksBaseline = process.env.AO_THIN_SMOKE_PR_STACKS_BASELINE === "1";
 const stackPR = (number, state = "open", repo = "repo") => ({
-	url: `https://github.com/fixture/${repo}/pull/${number}`, number, title: ({ 12: "Foundation", 7: "Shared dependency", 3: "API layer", 20: "Client integration", 90: "Independent fix", 40: "Build tooling", 41: "Tooling follow-up" })[number] ?? "Reference only",
+	url: number === 90 ? "https://api.github.com/repos/fixture/repo/pulls/90" : `https://github.com/fixture/${repo}/pull/${number}`, htmlUrl: number === 90 ? "https://github.com/fixture/repo/pull/90" : undefined, number, title: ({ 12: "Foundation", 7: "Shared dependency", 3: "API layer", 20: "Client integration", 90: "Independent fix", 40: "Build tooling", 41: "Tooling follow-up" })[number] ?? "Reference only",
 	state, provider: "github", repo: `fixture/${repo}`, author: "fixture", sourceBranch: `layer-${number}`, targetBranch: "main", headSha: "a".repeat(40), additions: 1, deletions: 0, changedFiles: 1, labels: [], requestedReviewers: [], commits: [], commitCount: 0,
 	ci: { state: "passing", autoInjectCI: false, failingChecks: [], checks: [] }, review: { decision: "none", hasUnresolvedHumanComments: [20, 90].includes(number), unresolvedBy: [20, 90].includes(number) ? [{ reviewerId: number === 20 ? "ada" : "lin", count: number === 20 ? 2 : 3, links: [], isBot: false }] : [] }, mergeability: { state: "mergeable", reasons: [], prUrl: "" }, updatedAt: "2026-11-28T00:00:00Z",
 });
@@ -1066,6 +1066,7 @@ try {
 		const card = page.getByTestId("board-session-card").filter({ has: page.getByRole("button", { name: "Smoke agent", exact: true }) });
 		await expect(card).toBeVisible();
 		if (!prStacksBaseline) await verifyOrder(card);
+		assert.equal(await card.getByText("#90", { exact: true }).evaluate((node) => node.closest("a")?.href), "https://github.com/fixture/repo/pull/90", "Tracked API URLs open their browser page");
 		await expect(card.getByRole("link", { name: prStacksBaseline ? "2 comments on PR #20" : "Comments on PR #20: 2", exact: true })).toBeVisible();
 		await expect(card.getByRole("link", { name: prStacksBaseline ? "3 comments on PR #90" : "Comments on PR #90: 3", exact: true })).toBeVisible();
 		await expect(card.getByText("A", { exact: true })).toBeVisible();
