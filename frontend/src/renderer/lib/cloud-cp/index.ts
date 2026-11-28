@@ -9,7 +9,6 @@ export type {
 	CloudCpRequestOptions,
 	CloudCpWorkspaceRequestOptions,
 	CloudCpSessionEventsOptions,
-	CloudCpNotificationEventsOptions,
 } from "./client";
 export { CloudCpAuthError, CloudCpError } from "./errors";
 export { joinWorkspaceRepositoryPath, splitWorkspaceRepositoryPath, withWorkspaceRepository, workspaceRepositoryOf } from "./workspace-repository";
