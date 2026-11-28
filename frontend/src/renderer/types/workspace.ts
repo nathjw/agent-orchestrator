@@ -473,7 +473,7 @@ export type WorkspaceSummary = {
 	path: string;
 	folderMissing?: boolean;
 	/** Automatic starts (tracker intake, schedules) the daemon paused after repeated identical failures. */
-	autoSpawnPauses?: import("../hooks/useAutoSpawnPauseNotice").AutoSpawnPause[];
+	autoSpawnPauses?: import("../../api/schema").components["schemas"]["AutoSpawnPause"][];
 	workspaceRepos?: WorkspaceRepoSummary[];
 	type?: "main" | "worktree";
 	orchestratorAgent?: AgentProvider;

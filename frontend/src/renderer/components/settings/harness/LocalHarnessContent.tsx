@@ -27,7 +27,7 @@ import {
 	upsertInstallJob,
 	type HarnessInUse,
 	type InstallJob,
-} from "../../../hooks/useHarnessUpdates";
+} from "../../../lib/harness-installs";
 import { useInvalidateProviderKeys, useProviderKeys } from "../../../hooks/useProviderKeys";
 import { shellTerminalsQueryKeyForHost, type ShellTerminal } from "../../../hooks/useShellTerminals";
 import { AgentCheckError } from "../../../lib/agent-check-error";

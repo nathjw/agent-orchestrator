@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import type { HarnessInUse } from "../../../hooks/useHarnessUpdates";
+import type { HarnessInUse } from "../../../lib/harness-installs";
 import { Pressable } from "../../ui/pressable";
 import { workspaceQueryKeyForHost } from "../../../hooks/useWorkspaceQuery";
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
@@ -9,7 +9,7 @@ import type { WorkspaceSummary } from "../../../types/workspace";
 import { useUiStore } from "../../../stores/ui-store";
 import { ConfirmDialog } from "../../ConfirmDialog";
 
-/** Explains why an update must wait and lists the sessions it waits for, each one link away. */
+/** Lists the active sessions blocking a harness install or reinstall. */
 export function HarnessSessionsDialog({ agentId, inUse, hostId, onOpenChange }: {
 	agentId: AgentId | null;
 	inUse?: HarnessInUse;

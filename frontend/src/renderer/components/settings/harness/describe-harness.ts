@@ -7,7 +7,7 @@ import {
 	isFailedInstallJob,
 	needsHarnessLogin,
 	type InstallJob,
-} from "../../../hooks/useHarnessUpdates";
+} from "../../../lib/harness-installs";
 import type { AgentId } from "../../../lib/agent-options";
 import type { AuthTerminalWorkflow } from "./HarnessAuthTerminalPanel";
 import type { HarnessTone } from "./harness-ui";

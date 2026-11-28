@@ -1,6 +1,6 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { InstallJob } from "../../../hooks/useHarnessUpdates";
+import type { InstallJob } from "../../../lib/harness-installs";
 import { installPercent, installStage } from "./describe-harness";
 import { HarnessInstallProgress, INSTALL_DONE_VISIBLE_MS, useInstallJustFinished } from "./HarnessInstallProgress";
 

@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
-import type { InstallJob } from "../../../hooks/useHarnessUpdates";
+import type { InstallJob } from "../../../lib/harness-installs";
 import { fetchSessionMemory, formatCPU, formatMemory, sessionMemoryQueryOptions } from "../../../hooks/useSessionMemory";
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
 import type { clientForSessionHost } from "../../../lib/host-clients";

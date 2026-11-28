@@ -2,7 +2,7 @@ import { BookOpen, Check, Copy, ExternalLink, LoaderCircle, LogOut } from "@/com
 import { useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { agentAccountProviderFor } from "../../../hooks/useAgentAccounts";
-import { type InstallJob } from "../../../hooks/useHarnessUpdates";
+import { type InstallJob } from "../../../lib/harness-installs";
 import type { TerminalSessionState } from "../../../hooks/useTerminalSession";
 import { aoBridge } from "../../../lib/bridge";
 import { Button } from "../../ui/button";

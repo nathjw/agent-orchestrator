@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { harnessInUseFromError, isActiveInstallJob, isFailedInstallJob, needsHarnessLogin } from "./useHarnessUpdates";
+import { harnessInUseFromError, isActiveInstallJob, isFailedInstallJob, needsHarnessLogin } from "./harness-installs";
 
 describe("harness job and login helpers", () => {
 	it("classifies running and failed install jobs", () => {
@@ -23,7 +23,7 @@ describe("installer active-session errors", () => {
 	it("lists worker and reviewer sessions once so the user can clear the block", () => {
 		expect(harnessInUseFromError({ code: "HARNESS_ACTIVE", details: {
 			sessionIds: ["worker", "shared"], reviewerSessionIds: ["shared", "reviewer"], starting: true,
-		} })).toEqual({ count: 3, sessionIds: ["worker", "shared", "reviewer"], level: "blocked", starting: true });
+		} })).toEqual({ count: 3, sessionIds: ["worker", "shared", "reviewer"], starting: true });
 	});
 	it("leaves unrelated and unstructured errors to the normal error message", () => {
 		expect(harnessInUseFromError({ code: "INSTALL_FAILED", details: { count: 1 } })).toBeUndefined();
