@@ -40,7 +40,7 @@ import { Button, GHOST_PILL_CLASS } from "../ui/button";
 import { agentLabel } from "../../lib/agent-options";
 import { AgentModelPicker, AutoCompactRow, compactsEarly, ToggleRow, type AgentSwitchProps, type PickerSource } from "./AgentSwitchPicker";
 import { ModelMenuChoices } from "./ModelMenuChoices";
-import { providerQualifiedChoice } from "../../lib/model-variants";
+import { providerQualifiedChoice } from "../../lib/model-labels";
 import type {
 	ApprovalMode,
 	ChatConfigOption,

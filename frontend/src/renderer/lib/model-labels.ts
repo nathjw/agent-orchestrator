@@ -1,0 +1,59 @@
+const UPPERCASE_WORDS = new Set(["gpt", "glm", "ai", "api"]);
+const GROUP_NAMES: Record<string, string> = { openai: "OpenAI", xai: "xAI", deepseek: "DeepSeek", "z.ai": "Z.ai", opencode: "OpenCode", zai: "Z.ai" };
+
+/** A readable name for a model listed only by id ("gpt-5.3-codex-spark" is "GPT-5.3 Codex Spark"); written-out labels are kept. */
+export function readableModelLabel(label: string): string {
+	// A routed id ("openrouter/anthropic/claude-haiku-4.5") is named by its last part.
+	label = label.slice(label.lastIndexOf("/") + 1);
+	if (!label || /[A-Z\s]/.test(label)) return label;
+	const words: string[] = [];
+	for (const part of label.split("-")) {
+		const previous = words[words.length - 1];
+		if (/^\d/.test(part) && previous && UPPERCASE_WORDS.has(previous.toLowerCase())) {
+			words[words.length - 1] = `${previous}-${part}`;
+		} else {
+			words.push(UPPERCASE_WORDS.has(part) ? part.toUpperCase() : part.charAt(0).toUpperCase() + part.slice(1));
+		}
+	}
+	return words.join(" ");
+}
+
+/** A running agent's "<provider>/<model>" choice named as its catalog shows it, under its provider. */
+export function providerQualifiedChoice<T extends { value: string; name: string; group?: string; groupName?: string }>(choice: T, harness: string): T {
+	const slash = choice.value.indexOf("/");
+	if (slash <= 0 || choice.group || choice.groupName) return choice;
+	const provider = choice.value.slice(0, slash);
+	const namedByProvider = choice.name.toLowerCase().startsWith(`${provider.toLowerCase()}/`);
+	const isOpenCode = harness === "opencode" || harness === "opencode-v2";
+	if (!namedByProvider && !isOpenCode) return choice;
+	return {
+		...choice,
+		name: namedByProvider ? readableModelLabel(choice.name.slice(slash + 1)) : choice.name,
+		// OpenCode's provider IDs are distinct routes, even its own opencode and
+		// opencode-go. Suppressing either group lets same-name choices collapse.
+		group: isOpenCode ? provider : modelGroupLabel(provider, harness),
+		...(isOpenCode ? { groupName: readableProviderName(provider) } : {}),
+	};
+}
+
+/**
+ * The heading for models listed under a provider id: "openai-codex" becomes "OpenAI Codex".
+ * An agent's own id yields none: Kimi's "managed:kimi-code" is not shown.
+ */
+export function modelGroupLabel(group: string | undefined, harness: string): string | undefined {
+	const raw = (group ?? "").trim();
+	if (!raw) return undefined;
+	const id = raw.slice(raw.lastIndexOf(":") + 1).toLowerCase();
+	if (!id || id.startsWith("[")) return undefined;
+	const own = harness.toLowerCase().replace(/[^a-z0-9]/g, "");
+	if (own && id.replace(/[^a-z0-9]/g, "").includes(own)) return undefined;
+	return readableProviderName(raw);
+}
+
+// Provider display names are independent of whether a harness hides its own group.
+function readableProviderName(raw: string): string {
+	// Vendor names from a variant catalog are already written out.
+	if (/[A-Z]/.test(raw)) return raw;
+	const id = raw.slice(raw.lastIndexOf(":") + 1).toLowerCase();
+	return id.split(/[-_\s]+/).map((word) => GROUP_NAMES[word] ?? word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
+}

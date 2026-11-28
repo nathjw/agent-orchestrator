@@ -42,8 +42,6 @@ import { CloudTaskFilesNeedChatError, CloudTaskFilesUndeliveredError, createClou
 import { uploadCloudAttachment } from "../lib/cloud-attachments";
 import { rememberStandaloneAgent } from "../lib/cloud-standalone-agents";
 import { cloudDefaultModel, cloudModelLabel, isConcreteModelID, isModelSelectable, modelChoiceLabel, splitClaudeModels, withoutLocalAvailability } from "../lib/agent-model-choices";
-import { collapseModelVariants, findModelVariant, listsModelVariants, pickModelVariant } from "../lib/model-variants";
-import { ToggleRow } from "./chat/AgentSwitchPicker";
 import { fallbackEffort } from "../lib/effort";
 import {
 	buildRankedAgentOptions,
@@ -946,16 +944,6 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 		: effort && effort !== "default"
 		? effort
 		: aoDefaultEffort ?? (isStandalone && effortOptions.includes(implicitEffort) ? implicitEffort : "");
-	// Cursor's effort and thinking are part of its model id; its effort button swaps the id.
-	const cursorFamilies = listsModelVariants(selectedAgent)
-		? collapseModelVariants((modelCatalog?.models ?? []).filter((item) => isConcreteModelID(item.id)))
-		: undefined;
-	const cursorChoice = cursorFamilies ? findModelVariant(cursorFamilies, selectedModel) : undefined;
-	const pickCursorVariant = (want: { effort?: string; thinking?: boolean }) => {
-		if (!cursorChoice) return;
-		setModel(pickModelVariant(cursorChoice.family, { ...cursorChoice.variant, ...want }).id);
-		setModelTouched(true);
-	};
 	const requestedEffort = isCloudProject
 		? effectiveEffort || undefined
 		: isStandalone
@@ -1339,7 +1327,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 
 	// A cloud task shows the effort it sends.
 	const shownEffort = isCloudProject ? effectiveEffort : effort;
-	const showEffort = cursorChoice ? cursorChoice.family.efforts.length > 1 : !requiresTuiFallback && (effortOptions.length > 0 || Boolean(shownEffort && shownEffort !== "default"));
+	const showEffort = !requiresTuiFallback && (effortOptions.length > 0 || Boolean(shownEffort && shownEffort !== "default"));
 	// The same choices in the chat composer's shape, so the new chat page can use its settings bar.
 	// The orchestrator's model says so in the model menus.
 	const orchestratorModelHint = orchestratorModelIsValid
@@ -1490,12 +1478,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 				setEffort("");
 			},
 		},
-		effort: cursorChoice ? {
-			disabled: isSubmitting,
-			options: cursorChoice.family.efforts,
-			value: cursorChoice.variant.effort ?? "",
-			onChange: (value: string) => pickCursorVariant({ effort: value }),
-		} : {
+		effort: {
 			disabled: isSubmitting,
 			options: effortOptions,
 			value: effectiveEffort,
@@ -1521,8 +1504,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 		catalogCloudOrgId: isCloudProject ? cloudOrg?.id : undefined,
 		switchAgent,
 		renderAgentControl: (control: TaskComposerAgentControl) => <DesktopAgentControl {...control} hostId={hostId} manageView={isCloudProject ? "cloud" : "local"} />,
-		renderEffortControl: (control: TaskComposerEffortControl) => <TaskEffortPicker {...control} value={control.value || cloudDefaultEffort} defaultEffort={cursorChoice ? undefined : inheritedEffort || effortModel?.defaultEffort} availability={cursorChoice ? "supported" : effortAvailability}
-			footer={cursorChoice?.family.hasThinkingChoice ? <ToggleRow label={t("agentSwitch.thinking")} checked={cursorChoice.variant.thinking} onChange={(thinking) => pickCursorVariant({ thinking })} /> : undefined} />,
+		renderEffortControl: (control: TaskComposerEffortControl) => <TaskEffortPicker {...control} value={control.value || cloudDefaultEffort} defaultEffort={inheritedEffort || effortModel?.defaultEffort} availability={effortAvailability} />,
 		renderModelControl: (control: TaskComposerModelControl) => <TaskModelPicker {...control}
 			hostId={hostId}
 			onRefresh={isCloudProject && !cloudCatalogAgent ? undefined : refreshSelectedModels}

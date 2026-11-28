@@ -29,7 +29,7 @@ const h = vi.hoisted(() => ({
 	cloudDefaultProvider: "",
 	cloudListUserAgentModels: vi.fn(),
 	cloudListProviderConnections: vi.fn(),
-	cloudChatHarnesses: ["claude-code", "codex", "cursor"],
+	cloudChatHarnesses: ["claude-code", "codex", "qwen"],
 	cloudOrgId: "org-1",
 	cloudBaseUrl: "https://cloud-a.example.test",
 	cloudUserId: "user-1",
@@ -278,7 +278,7 @@ afterEach(() => {
 	window.localStorage.removeItem("ao.cloudPreparedSessions.v1");
 	h.cloudListUserAgentModels.mockReset();
 	h.cloudListProviderConnections.mockReset();
-	h.cloudChatHarnesses = ["claude-code", "codex", "cursor"];
+	h.cloudChatHarnesses = ["claude-code", "codex", "qwen"];
 	h.cloudOrgId = "org-1";
 	h.cloudBaseUrl = "https://cloud-a.example.test";
 	h.cloudUserId = "user-1";
@@ -489,7 +489,7 @@ describe("TaskComposer", () => {
 			agents: [
 				agentReadiness("claude-code", "Claude Code"),
 				agentReadiness("codex", "Codex", { usageCount: 3, lastUsedAt: "2026-09-20T12:00:00Z" }),
-				agentReadiness("cursor", "Cursor", { authentication: "unauthorized" }),
+				agentReadiness("qwen", "Qwen", { authentication: "unauthorized" }),
 			],
 		};
 
@@ -1815,9 +1815,9 @@ describe("TaskComposer", () => {
 	it("offers an explicit approval-less retry from structured capability details", async () => {
 		h.get.mockImplementation(async (path: string) => {
 			if (path.includes("/models")) {
-				return { data: { agent: "cursor", selectionMode: "text", models: [], allowCustom: true } };
+				return { data: { agent: "qwen", selectionMode: "text", models: [], allowCustom: true } };
 			}
-			return { data: { status: "ok", project: { agent: "cursor", config: {} } } };
+			return { data: { status: "ok", project: { agent: "qwen", config: {} } } };
 		});
 		h.post
 			.mockResolvedValueOnce({
@@ -1838,7 +1838,7 @@ describe("TaskComposer", () => {
 				<TaskComposer projectId="proj-1" onCreated={onCreated} />
 			</Wrap>,
 		);
-		await waitFor(() => expect(screen.getByTestId("agent-field")).toHaveAttribute("data-value", "cursor"));
+		await waitFor(() => expect(screen.getByTestId("agent-field")).toHaveAttribute("data-value", "qwen"));
 		fireEvent.change(task(), { target: { value: "Use approval-less Chat" } });
 		fireEvent.click(screen.getByText("Start task"));
 
@@ -3032,7 +3032,6 @@ describe("TaskComposer Cloud model catalog", () => {
 	});
 
 	it.each([
-		{ agent: "cursor", config: {} },
 		{ agent: "opencode", config: {} },
 	])("offers the default and any model ID when Cloud has no $agent catalog", async ({ agent, config }) => {
 		const queryClient = cloudFixture(agent, {}, [{ id: "c", provider: agent, label: "default", validationState: "valid", updatedAt: "2026-10-24T00:00:00Z", config }]);
@@ -3755,34 +3754,7 @@ describe("TaskComposer Cloud model catalog", () => {
 		expect(h.cloudListUserAgentModels).not.toHaveBeenCalled();
 	});
 
-	it("keeps local Cursor effort and thinking variants", async () => {
-		h.get.mockImplementation(async (path: string) => {
-			if (path.includes("/models")) return { data: {
-				agentId: "cursor", selectionMode: "catalog", customModelEntry: "none", allowCustom: false,
-				models: [
-					{ id: "claude-opus-4-8-low", label: "Claude Opus 4.8 Low", isDefault: true },
-					{ id: "claude-opus-4-8-high", label: "Claude Opus 4.8 High" },
-					{ id: "claude-opus-4-8-thinking-low", label: "Claude Opus 4.8 Low Thinking" },
-					{ id: "claude-opus-4-8-thinking-high", label: "Claude Opus 4.8 High Thinking" },
-				],
-			} };
-			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "tui" } };
-			return { data: { status: "ok", project: { agent: "cursor", config: {} } } };
-		});
-		h.post.mockResolvedValue({ data: { workerId: "cursor-session" } });
-		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
-		const effortPicker = await screen.findByRole("button", { name: "Effort" });
-		await userEvent.click(effortPicker);
-		await userEvent.click(screen.getByRole("menuitemradio", { name: "High" }));
-		await userEvent.click(effortPicker);
-		await userEvent.click(screen.getByText("Thinking"));
-		expect(screen.getByRole("switch", { name: "Thinking" })).toBeChecked();
-		await userEvent.keyboard("{Escape}");
-		fireEvent.change(task(), { target: { value: "Run Cursor with high thinking" } });
-		fireEvent.click(startTask());
-		await waitFor(() => expect(h.post).toHaveBeenCalledWith("/api/v1/orchestrators/delegate", expect.objectContaining({ body: expect.objectContaining({ model: "claude-opus-4-8-thinking-high" }) })));
-		expect(h.cloudListUserAgentModels).not.toHaveBeenCalled();
-	});
+
 });
 
 describe("TaskComposer Cloud orchestrator model", () => {

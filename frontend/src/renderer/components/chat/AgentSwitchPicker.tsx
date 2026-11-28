@@ -21,15 +21,9 @@ import { CHAT_SWITCH_TARGETS, TERMINAL_ONE_SHOT_TARGETS, TERMINAL_SWITCH_TARGETS
 import { clientForSessionHost } from "../../lib/host-clients";
 import { toggleModelFavorite, useModelFavorites, type ModelFavorite } from "../../lib/model-favorites";
 import {
-	collapseModelVariants,
-	groupModelsByVendor,
-	findModelVariant,
-	listsModelVariants,
 	modelGroupLabel,
-	pickModelVariant,
 	readableModelLabel,
-	type ModelVariant,
-} from "../../lib/model-variants";
+} from "../../lib/model-labels";
 import { cn } from "../../lib/utils";
 import { GHOST_PILL_CLASS } from "../ui/button";
 import type { ApprovalMode, TurnSettings } from "../../types/conversation";
@@ -82,9 +76,9 @@ export interface PendingAgentSwitch {
 	approvalMode?: ApprovalMode;
 }
 
-/** The effort a switch starts at: the one the picker shows. A Cursor variant id already carries it. */
+/** The effort a switch starts at: the one the picker shows. */
 export function switchEffort(pending: PendingAgentSwitch): string | undefined {
-	return pending.effort ?? (listsModelVariants(pending.harness) ? undefined : pending.shownEffort);
+	return pending.effort ?? pending.shownEffort;
 }
 
 /** Claude Code only compacts early on its larger-window models. */
@@ -173,44 +167,6 @@ const DIVIDER = "mt-1 border-t border-border pt-1";
 // Shared with the review controls' reviewer picker, which is laid out like this menu.
 export { TRIGGER_CLASS as CHAT_PICKER_TRIGGER_CLASS, SUB_CLASS as CHAT_PICKER_SUB_CLASS, DIVIDER as CHAT_PICKER_DIVIDER };
 
-/** A variant-per-setting catalog as one model per family, with effort, thinking and speed as controls. */
-function variantSource(
-	models: PickerModel[],
-	selectedId: string | undefined,
-	fallbackLabel: string,
-	onPick: ((variant: ModelVariant, label: string) => void) | undefined,
-	t: TFunction,
-): PickerSource {
-	const families = collapseModelVariants(models);
-	const selected = findModelVariant(families, selectedId);
-	const family = selected?.family;
-	const variant = selected?.variant;
-	const choose = onPick && family
-		? (want: Partial<ModelVariant>) => onPick(pickModelVariant(family, { ...variant, ...want }), family.label)
-		: undefined;
-	return {
-		models: families.map((entry) => ({ id: entry.id, label: entry.label, group: entry.group, sendId: entry.defaultVariant.id })),
-		modelId: family?.id,
-		sendId: variant?.id,
-		onPickSetup: onPick && ((setup) => {
-			const found = findModelVariant(families, setup.model);
-			if (found) onPick(found.variant, found.family.label);
-		}),
-		modelLabel: family?.label ?? fallbackLabel,
-		onPickModel: onPick && ((id) => {
-			const next = families.find((entry) => entry.id === id);
-			if (next) onPick(next.defaultVariant, next.label);
-		}),
-		efforts: (family?.efforts ?? []).map((value) => ({ value, label: formatEffortLabel(value, t) })),
-		effort: variant?.effort,
-		onPickEffort: choose ? (effort) => choose({ effort }) : undefined,
-		fast: family?.hasFast ? Boolean(variant?.fast) : undefined,
-		onToggleFast: choose ? (fast) => choose({ fast }) : undefined,
-		thinking: family?.hasThinkingChoice ? Boolean(variant?.thinking) : undefined,
-		onToggleThinking: choose ? (thinking) => choose({ thinking }) : undefined,
-	};
-}
-
 export function AgentModelPicker({
 	currentHarness,
 	current,
@@ -296,10 +252,7 @@ export function AgentModelPicker({
 	const [open, setOpen] = useState(false);
 	const favorites = useModelFavorites(hostId);
 	const keepCurrent = () => { if (pending) onPendingChange(undefined); };
-	// Cursor's command-line ids fold settings into the model; a running Cursor chat reports its own, kept as is.
-	const live = listsModelVariants(currentHarness) && current.efforts.length === 0 && current.thinking === undefined
-		? variantSource(current.models, current.modelId, current.modelLabel, current.onPickModel && ((variant) => current.onPickModel?.(variant.id)), t)
-		: listsModelVariants(currentHarness) ? { ...current, models: groupModelsByVendor(current.models) } : current;
+	const live = current;
 	const { settings: hostSettings } = useSettings(hostId);
 	const thin = import.meta.env.VITE_AO_THIN_CLIENT === "1";
 	const generalDefaults = useSessionDefaults(thin && projectId === STANDALONE_WORKSPACE_ID ? hostId : undefined);
@@ -397,8 +350,8 @@ export function AgentModelPicker({
 		} else {
 			onPendingChange({
 				harness: favorite.harness, model: favorite.model, modelLabel: favorite.label, shownEffort: favorite.effort, fast: favorite.fast,
-				// A variant id already carries its effort, thinking and speed.
-				...(listsModelVariants(favorite.harness) ? { thinking: favorite.thinking } : { effort: favorite.effort, fastMode: favorite.fast }),
+				// Restore the saved model tuning.
+				effort: favorite.effort, fastMode: favorite.fast,
 			});
 		}
 	};
@@ -697,12 +650,6 @@ function otherAgentSource(
 	const shared = new Set(listed.filter((entry, index) => listed.findIndex((other) => other.label === entry.label) !== index).map((entry) => entry.label));
 	for (const entry of listed) {
 		if (entry.id.includes("/") && shared.has(entry.label)) entry.label = `${entry.label} (${entry.id.slice(0, entry.id.indexOf("/"))})`;
-	}
-	if (listsModelVariants(harness)) {
-		// With no model picked, the agent's default is shown as chosen; it is what starts.
-		return variantSource(listed, pending?.model ?? listed.find((model) => model.hint === "default")?.id, agentLabel(harness), (variant, modelLabel) => onPick({
-			harness, model: variant.id, modelLabel, shownEffort: variant.effort, fast: variant.fast, thinking: variant.thinking,
-		}), t);
 	}
 	const chosen = pending ? pending.model ?? "" : undefined;
 	// Effort levels belong to a model. With none picked they are the default's.
