@@ -166,9 +166,6 @@ const orchestratorSession: Session = {
 	prs: [],
 };
 
-const createProjectMock = vi.fn().mockResolvedValue(undefined);
-const cloneProjectMock = vi.fn().mockResolvedValue(undefined);
-const initializeProjectRepositoryMock = vi.fn().mockResolvedValue(undefined);
 
 // Kept from the latest renderBoard call so tests can rerender with the same
 // providers (e.g. simulating a projectId route-param change on a mounted board).
@@ -180,9 +177,6 @@ function renderBoard(ui: ReactNode) {
 	lastShell = {
 		daemonStatus: { state: "ready" } as ShellContextValue["daemonStatus"],
 		workspaceStartupState: "ready",
-		cloneProject: cloneProjectMock,
-		createProject: createProjectMock,
-		initializeProjectRepository: initializeProjectRepositoryMock,
 		openRemoteProjectSettings: vi.fn(),
 	};
 	return render(
@@ -199,9 +193,6 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	paramsMock.projectId = undefined;
 	paramsMock.sessionId = undefined;
-	cloneProjectMock.mockResolvedValue(undefined);
-	createProjectMock.mockResolvedValue(undefined);
-	initializeProjectRepositoryMock.mockResolvedValue(undefined);
 	clipboardWriteMock.mockResolvedValue(undefined);
 	postMock.mockResolvedValue({
 		data: {
@@ -232,9 +223,6 @@ describe("global board first launch", () => {
 		lastShell = {
 			daemonStatus: { state: "starting" } as ShellContextValue["daemonStatus"],
 			workspaceStartupState: "loading",
-			cloneProject: cloneProjectMock,
-			createProject: createProjectMock,
-			initializeProjectRepository: initializeProjectRepositoryMock,
 			openRemoteProjectSettings: vi.fn(),
 		};
 		render(
@@ -391,9 +379,6 @@ describe("global board first launch", () => {
 		lastShell = {
 			daemonStatus: { state: "stopped", code: "exited" } as ShellContextValue["daemonStatus"],
 			workspaceStartupState: "loading",
-			cloneProject: cloneProjectMock,
-			createProject: createProjectMock,
-			initializeProjectRepository: initializeProjectRepositoryMock,
 			openRemoteProjectSettings: vi.fn(),
 		};
 		render(

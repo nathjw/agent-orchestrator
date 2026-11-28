@@ -47,9 +47,6 @@ import { WorkItemDefaults } from "./WorkItemDefaults";
 import { readWorkItemDefaults } from "./work-item-defaults";
 import { useBackNavigation } from "../../renderer/lib/back-navigation";
 
-const noLocalExecution = async (): Promise<never> => {
-	throw new Error("Choose a remote host. Local execution is unavailable in AO Remote.");
-};
 
 export function ThinShell() {
 	const chatWidth = useChatWidth();
@@ -254,9 +251,6 @@ export function ThinShell() {
 		workspaceStartupState: "ready",
 		remoteHosts: hosts,
 		retryRemoteHosts: () => void refresh(),
-		createProject: noLocalExecution,
-		cloneProject: noLocalExecution,
-		initializeProjectRepository: noLocalExecution,
 		openRemoteProjectSettings: (target, projectId) => useUiStore.getState().openProjectSettings(projectId, target),
 	};
 	const visiblePanel = panel;
