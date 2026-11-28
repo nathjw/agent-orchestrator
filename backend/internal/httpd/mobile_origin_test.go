@@ -22,7 +22,7 @@ import (
 )
 
 // The real pairing service runs with counted collaborators: no LAN exposure,
-// cloudflared process, or persistent user configuration is touched by these tests.
+// or persistent user configuration is touched by these tests.
 type mobileOriginLAN struct {
 	mu      sync.Mutex
 	running bool

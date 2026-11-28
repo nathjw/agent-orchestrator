@@ -14,6 +14,9 @@ import (
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
+// processProbeTimeout bounds wake-control subprocess probes.
+const processProbeTimeout = 3 * time.Second
+
 // KeepAwakeSupported reports whether this platform can hold the machine awake.
 // Only macOS is supported; caffeinate ships with every install.
 func KeepAwakeSupported() bool { return runtime.GOOS == "darwin" }
