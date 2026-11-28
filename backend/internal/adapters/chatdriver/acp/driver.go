@@ -353,10 +353,6 @@ func (d *Driver) openConfigDiscovery(ctx context.Context, workingDir string) (*c
 		return nil, nil, normalizeACPError("ACP session/new", err)
 	}
 	options := normalizeConfigOptions(resp.ConfigOptions)
-	if d.cfg.Harness == domain.HarnessHermes {
-		// Hermes lists its model catalog only in the legacy response field.
-		options = normalizeSessionOptions(d.suppressedModeOptions(resp.ConfigOptions), conv.legacyWire.modelState(), d.sessionModes(resp.Modes))
-	}
 	conv.mu.Lock()
 	conv.sessionID = string(resp.SessionId)
 	conv.configOptions = cloneConfigOptions(options)
