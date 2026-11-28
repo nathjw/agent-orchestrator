@@ -197,7 +197,6 @@ if (typeof window !== "undefined") {
 			getStatus: async () => ({ state: "stopped" }),
 			onStatus: () => () => undefined,
 		},
-		agentLogin: { request: async () => null },
 		sideChats: {
 			protocolVersion: 1, mode: "desktop", capture: async () => undefined,
 			requestClose: async () => { throw new Error("Install a close fixture before requesting deletion"); },

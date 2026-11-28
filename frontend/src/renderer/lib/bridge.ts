@@ -87,7 +87,6 @@ const fallbackBridge = ({
 			}),
 			onStatus: () => () => undefined,
 		},
-		agentLogin: { request: async () => null },
 		sideChats: import.meta.env.VITE_NO_ELECTRON === "1" ? createWebSideCloseBridge() : {
 			protocolVersion: SIDE_CLOSE_PROTOCOL_VERSION,
 			mode: "desktop",

@@ -3,9 +3,8 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiClient } from "../lib/api-client";
-import { aoBridge } from "../lib/bridge";
 import { shellTerminalsQueryKey } from "./useShellTerminals";
-import { cancelAgentUILogin, getAgentUILogin, probeAgentAuth, startAgentUILogin, submitAgentUILoginCode, useAgentAuthPlans, useStartAgentAuth } from "./useAgentAuth";
+import { actOnAgentUILogin, cancelAgentUILogin, getAgentUILogin, probeAgentAuth, startAgentUILogin, submitAgentUILoginCode, useAgentAuthPlans, useStartAgentAuth } from "./useAgentAuth";
 
 function wrapper(queryClient: QueryClient) {
 	return ({ children }: PropsWithChildren) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
@@ -93,36 +92,26 @@ describe("agent authentication hooks", () => {
 		});
 	});
 
-	it("sends local sign-in through the main process so it never queues behind renderer sockets", async () => {
-		const snapshot = { id: "login-1", agentId: "codex", method: "browser", status: "running" };
-		const request = vi.spyOn(aoBridge.agentLogin, "request").mockResolvedValue({ status: 202, body: snapshot });
-		const post = vi.spyOn(apiClient, "POST");
-		await expect(startAgentUILogin("codex", "browser", "")).resolves.toEqual(snapshot);
-		await expect(startAgentUILogin("codex", "api_key", "test-secret", "local")).resolves.toEqual(snapshot);
-		await expect(startAgentUILogin("openhands", "env_LLM_API_KEY", "test-key", "local", "anthropic/claude-sonnet-4-5")).resolves.toEqual(snapshot);
-		expect(request).toHaveBeenNthCalledWith(1, { action: "start", agentId: "codex", method: "browser" });
-		expect(request).toHaveBeenNthCalledWith(2, { action: "start", agentId: "codex", method: "api_key", secret: "test-secret" });
-		expect(request).toHaveBeenNthCalledWith(3, { action: "start", agentId: "openhands", method: "env_LLM_API_KEY", secret: "test-key", model: "anthropic/claude-sonnet-4-5" });
-		request.mockResolvedValue({ status: 200, body: { ...snapshot, status: "succeeded" } });
-		await expect(getAgentUILogin("codex", "login-1")).resolves.toMatchObject({ status: "succeeded" });
-		await expect(submitAgentUILoginCode("claude-code", "login-1", "code#state")).resolves.toMatchObject({ status: "succeeded" });
-		await expect(cancelAgentUILogin("codex", "login-1")).resolves.toBeUndefined();
-		expect(request).toHaveBeenCalledWith({ action: "get", agentId: "codex", operationId: "login-1" });
-		expect(request).toHaveBeenCalledWith({ action: "code", agentId: "claude-code", operationId: "login-1", code: "code#state" });
-		expect(request).toHaveBeenCalledWith({ action: "cancel", agentId: "codex", operationId: "login-1" });
-		expect(post).not.toHaveBeenCalled();
+	it("sends login inputs through the daemon API without dropping explicit false settings", async () => {
+		const snapshot = { id: "login-1", agentId: "claude-code", method: "api_key", status: "running" };
+		const post = vi.spyOn(apiClient, "POST").mockResolvedValue({ data: snapshot } as never);
+		await expect(startAgentUILogin("claude-code", "api_key", "fixture-key", "local", "claude-sonnet", false)).resolves.toEqual(snapshot);
+		expect(post).toHaveBeenLastCalledWith("/api/v1/agents/{agent}/auth/operations", {
+			params: { path: { agent: "claude-code" } }, body: { method: "api_key", secret: "fixture-key", model: "claude-sonnet", device: false },
+		});
+		await submitAgentUILoginCode("claude-code", "login-1", "fixture-code");
+		expect(post).toHaveBeenLastCalledWith("/api/v1/agents/{agent}/auth/operations/{operationId}/code", {
+			params: { path: { agent: "claude-code", operationId: "login-1" } }, body: { code: "fixture-code" },
+		});
+		await actOnAgentUILogin("claude-code", "login-1", "select", undefined, "Browser login");
+		expect(post).toHaveBeenLastCalledWith("/api/v1/agents/{agent}/auth/operations/{operationId}/actions", {
+			params: { path: { agent: "claude-code", operationId: "login-1" } }, body: { action: "select", option: "Browser login" },
+		});
 	});
 
-	it("keeps daemon error codes and status from the main-process route", async () => {
-		const request = vi.spyOn(aoBridge.agentLogin, "request").mockResolvedValueOnce({ status: 409, body: { code: "AGENT_AUTH_IN_PROGRESS", details: { operationId: "existing" } } })
-			.mockResolvedValueOnce({ status: 200, body: { id: "existing", status: "running" } });
-		await expect(startAgentUILogin("codex", "browser", "")).resolves.toMatchObject({ id: "existing" });
-		expect(request).toHaveBeenLastCalledWith({ action: "get", agentId: "codex", operationId: "existing" });
-		request.mockResolvedValue({ status: 404, body: { code: "AGENT_AUTH_OPERATION_NOT_FOUND" } });
-		await expect(getAgentUILogin("codex", "missing")).rejects.toMatchObject({ code: "AGENT_AUTH_OPERATION_NOT_FOUND", status: 404 });
-		await expect(cancelAgentUILogin("codex", "missing")).resolves.toBeUndefined();
-		request.mockResolvedValue({ status: 503, body: { code: "DAEMON_UNAVAILABLE", message: "AO daemon is not reachable." } });
-		await expect(startAgentUILogin("codex", "browser", "")).rejects.toThrow("AO daemon is not reachable.");
+	it("accepts cancellation of an already removed login", async () => {
+		vi.spyOn(apiClient, "DELETE").mockResolvedValue({ error: { code: "AGENT_AUTH_OPERATION_NOT_FOUND" } } as never);
+		await expect(cancelAgentUILogin("codex", "gone")).resolves.toBeUndefined();
 	});
 
 	it.each([
@@ -130,22 +119,24 @@ describe("agent authentication hooks", () => {
 		["get", () => getAgentUILogin("codex", "login-1")],
 		["cancel", () => cancelAgentUILogin("codex", "login-1")],
 		["code", () => submitAgentUILoginCode("codex", "login-1", "test-code")],
-	] as const)("preserves %s daemon messages and causes across IPC", async (_action, invoke) => {
+	] as const)("preserves %s daemon messages and causes over HTTP", async (_action, invoke) => {
 		const body = { code: "AGENT_AUTH_CANCEL_PENDING", message: "Login is still stopping" };
-		vi.spyOn(aoBridge.agentLogin, "request").mockResolvedValue({ status: 409, body });
+		for (const method of ["POST", "GET", "DELETE"] as const) {
+			vi.spyOn(apiClient, method).mockResolvedValue({ error: body, response: new Response(null, { status: 409 }) } as never);
+		}
 		const error = await invoke().catch((error: unknown) => error);
 		expect(error).toBeInstanceOf(Error);
 		expect(error).toMatchObject({ message: body.message, cause: body });
 	});
 
-	it("rejects missing successful IPC data", async () => {
-		vi.spyOn(aoBridge.agentLogin, "request").mockResolvedValue({ status: 200, body: undefined });
+	it("rejects missing successful HTTP data", async () => {
+		vi.spyOn(apiClient, "GET").mockResolvedValue({ response: new Response(null, { status: 200 }) } as never);
 		const error = await getAgentUILogin("codex", "login-1").catch((error: unknown) => error);
 		expect(error).toBeInstanceOf(Error);
 	});
 
 	it("uses the host client for remote hosts", async () => {
-		const request = vi.spyOn(aoBridge.agentLogin, "request");
+		const request = vi.spyOn(apiClient, "POST");
 		await expect(startAgentUILogin("codex", "device_code", "", "remote-1")).rejects.toThrow("Host remote-1 is not connected");
 		expect(request).not.toHaveBeenCalled();
 	});

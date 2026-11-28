@@ -5,7 +5,6 @@ import { type SideCloseRequest, type SideCloseState } from "./side-close";
 import { type ChatDraftBoundaryKind, type ChatDraftDialogCopy } from "./chat-draft-risk";
 import { type TrayAttentionState, type TrayOpenSessionTarget } from "./tray";
 import type { DaemonStatus } from "./daemon-status";
-import type { AgentLoginRequest, AgentLoginResponse } from "../main/agent-login-ipc";
 import type { RemoteHostView } from "../main/remotes-ipc";
 import type { ConnectedHostView } from "../main/remote-registry";
 import type { RemoteHealth } from "../main/remote-request";
@@ -121,9 +120,6 @@ export type AoBridge = {
 	daemon: {
 		getStatus: () => Promise<DaemonStatus>;
 		onStatus: (listener: (status: DaemonStatus) => void) => () => void;
-	};
-	agentLogin: {
-		request: (input: AgentLoginRequest) => Promise<AgentLoginResponse | null>;
 	};
 	sideChats: {
 		protocolVersion: 1;
