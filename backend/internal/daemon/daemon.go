@@ -467,7 +467,6 @@ func Run() (retErr error) {
 		},
 	})
 	chatSvc.SetRenderCheck(renderViaDesktop(browserBroker, "__render-check"))
-	chatSvc.SetRenderMeasure(renderViaDesktop(browserBroker, "__render-measure"))
 
 	if err := chatSvc.InitializeSideChats(ctx); err != nil {
 		log.Warn("side chat initialization failed", "error", err)

@@ -13,10 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"syscall"
-	"time"
 	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -48,15 +46,6 @@ var ErrRenderInvalid = errors.New("invalid render")
 // ErrRenderNotFound reports a render id that names no stored page.
 var ErrRenderNotFound = errors.New("render not found")
 
-var (
-	// renderMeasureWidths are the reader widths a published page is measured
-	// at, T3 Code's set; each frame opens at the height for its own width.
-	renderMeasureWidths = []int{320, 375, 430, 520, 640, 728, 860, 1000, 1144}
-	// renderMeasureTimeout is how long publishing waits for heights before it
-	// publishes without them. A variable so tests can shorten it.
-	renderMeasureTimeout = 6 * time.Second
-)
-
 // RenderFiles stores render pages; *attachmentstore.Store satisfies it.
 type RenderFiles interface {
 	PutRender(ctx context.Context, id domain.SessionID, renderID string, data []byte) error
@@ -65,13 +54,11 @@ type RenderFiles interface {
 }
 
 // RenderInput is a self-contained HTML page an agent shows in its thread.
-// BaseURL is the daemon origin the desktop app can load to measure the page,
-// e.g. http://127.0.0.1:3001. Artifact also keeps the page as a session artifact.
+// Artifact also keeps the page as a session artifact.
 type RenderInput struct {
 	HTML     string
 	Title    string
 	Height   int
-	BaseURL  string
 	Artifact bool
 }
 
@@ -117,7 +104,7 @@ func (s *Service) PublishRender(ctx context.Context, id domain.SessionID, in Ren
 	path := "/api/v1/sessions/" + url.PathEscape(string(id)) + "/renders/" + url.PathEscape(renderID)
 	height := cmp.Or(in.Height, defaultRenderHeight)
 	height = min(max(height, minRenderHeight), maxRenderHeight)
-	activityID, turn, err := controller.recordRender(ctx, renderID, title, height, nil, path)
+	activityID, turn, err := controller.recordRender(ctx, renderID, title, height, path)
 	if err != nil {
 		// Only the timeline row lets anything find the page, so an unrecorded page goes.
 		if removeErr := s.renders.RemoveRender(context.WithoutCancel(ctx), id, renderID); removeErr != nil {
@@ -126,7 +113,6 @@ func (s *Service) PublishRender(ctx context.Context, id domain.SessionID, in Ren
 		return RenderResult{}, err
 	}
 	result := RenderResult{RenderID: renderID, ActivityID: activityID, Path: path}
-	s.measureRenderLater(ctx, controller, id, turn, activityID, renderID, title, height, path, strings.TrimRight(in.BaseURL, "/")+path)
 	// The page is already in the thread, so a failed save does not fail the publish.
 	if in.Artifact {
 		if artifact, err := s.SaveRenderAsArtifact(ctx, id, renderID, title); err != nil {
@@ -275,83 +261,10 @@ func sameRenderArtifact(root *os.Root, name string, doc []byte) bool {
 	return err == nil && bytes.Equal(existing, doc)
 }
 
-// measureRender asks the desktop app for the page's height at each reader
-// width, sorted by width. Measuring is best effort: without the desktop app,
-// past the timeout, or on any error, the page is published without heights and
-// opens at the agent's height.
-// measureRenderLater measures a recorded page in the background and settles
-// the heights onto its row. Measuring loads the page in the desktop app, which
-// takes up to renderMeasureTimeout (and a reconnect wait with no app at all), so
-// the agent does not wait for it; a reader's frame fits the page's own reported
-// height until the heights arrive.
-func (s *Service) measureRenderLater(ctx context.Context, controller *Controller, id domain.SessionID, turn, activityID, renderID, title string, height int, path, pageURL string) {
-	if s.renderMeasure == nil {
-		return
-	}
-	ctx = context.WithoutCancel(ctx)
-	s.renderMeasures.Add(1)
-	go func() {
-		defer s.renderMeasures.Done()
-		heights := s.measureRender(ctx, id, pageURL, renderIDNetwork(renderID))
-		if len(heights) == 0 {
-			return
-		}
-		if err := controller.upsertRender(ctx, turn, activityID, renderID, title, height, heights, path); err != nil {
-			s.log.Debug("render heights not recorded", "session", id, "render", renderID, "error", err)
-		}
-	}()
-}
-
-func (s *Service) measureRender(ctx context.Context, id domain.SessionID, pageURL, network string) [][2]int {
-	if s.renderMeasure == nil {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, renderMeasureTimeout)
-	defer cancel()
-	value, err := s.renderMeasure(ctx, id, map[string]any{"url": pageURL, "widths": renderMeasureWidths, "network": network})
-	var heights [][2]int
-	if err == nil {
-		heights, err = readRenderHeights(value)
-	}
-	if err != nil {
-		s.log.Debug("render measure failed; publishing without heights", "session", id, "url", pageURL, "error", err)
-		return nil
-	}
-	return heights
-}
-
-// readRenderHeights checks the desktop app's measure result: one height of
-// 1-2000 px for each measured width.
-func readRenderHeights(value any) ([][2]int, error) {
-	// The broker hands back decoded JSON, so numbers arrive as float64; a round
-	// trip through the typed result turns them into ints.
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		return nil, fmt.Errorf("encode render measure result: %w", err)
-	}
-	var result struct {
-		Heights [][2]int `json:"heights"`
-	}
-	if err := json.Unmarshal(encoded, &result); err != nil {
-		return nil, fmt.Errorf("unreadable render measure result: %w", err)
-	}
-	heights := result.Heights
-	if len(heights) != len(renderMeasureWidths) {
-		return nil, fmt.Errorf("render measure returned %d heights for %d widths", len(heights), len(renderMeasureWidths))
-	}
-	slices.SortFunc(heights, func(a, b [2]int) int { return cmp.Compare(a[0], b[0]) })
-	for i, pair := range heights {
-		if pair[0] != renderMeasureWidths[i] || pair[1] < 1 || pair[1] > maxRenderHeight {
-			return nil, fmt.Errorf("render measure returned %v for the widths %v", heights, renderMeasureWidths)
-		}
-	}
-	return heights, nil
-}
-
 // recordRender attaches a published page to the turn in flight, as a system
 // activity identified by its "render" discriminator, the way a steer is. It
 // returns the row's id and the provider turn it landed on.
-func (c *Controller) recordRender(ctx context.Context, renderID, title string, height int, heights [][2]int, path string) (string, string, error) {
+func (c *Controller) recordRender(ctx context.Context, renderID, title string, height int, path string) (string, string, error) {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
 	providerTurnID, ok := c.awaitAcknowledgedTurn(ctx)
@@ -359,20 +272,15 @@ func (c *Controller) recordRender(ctx context.Context, renderID, title string, h
 		return "", "", ErrNoActiveTurn
 	}
 	activityID := c.newID()
-	if err := c.upsertRender(ctx, providerTurnID, activityID, renderID, title, height, heights, path); err != nil {
+	if err := c.upsertRender(ctx, providerTurnID, activityID, renderID, title, height, path); err != nil {
 		return "", "", fmt.Errorf("record render on turn %s: %w", providerTurnID, err)
 	}
 	return activityID, providerTurnID, nil
 }
 
-// upsertRender writes a render row. A second write with the same render id
-// settles the existing row by its provider item id, so measured heights added
-// later keep the row's place in the thread, even after the turn has ended.
-func (c *Controller) upsertRender(ctx context.Context, providerTurnID, activityID, renderID, title string, height int, heights [][2]int, path string) error {
+// upsertRender writes a published page into the conversation timeline.
+func (c *Controller) upsertRender(ctx context.Context, providerTurnID, activityID, renderID, title string, height int, path string) error {
 	render := map[string]any{"id": renderID, "title": title, "height": height, "path": path}
-	if len(heights) > 0 {
-		render["heights"] = heights
-	}
 	detail, err := json.Marshal(map[string]any{"event": "render", "render": render})
 	if err != nil {
 		return fmt.Errorf("encode render detail: %w", err)
@@ -393,10 +301,6 @@ var ErrRenderCheckUnavailable = errors.New("render check needs the Orchestrator 
 // RenderCheck asks the desktop app to load a render URL in a hidden view. The
 // daemon wires it to the browser-runtime broker.
 type RenderCheck func(ctx context.Context, id domain.SessionID, args map[string]any) (any, error)
-
-// RenderMeasure asks the desktop app for a published page's height at each
-// width. The daemon wires it to the browser-runtime broker.
-type RenderMeasure func(ctx context.Context, id domain.SessionID, args map[string]any) (any, error)
 
 // RenderCheckInput is a page an agent wants to see before it publishes it.
 // BaseURL is the daemon origin the desktop app can load, e.g. http://127.0.0.1:3001.
@@ -449,14 +353,6 @@ func renderIDFor(network, id string) string {
 	return id
 }
 
-// renderIDNetwork is the network the page renderID may use.
-func renderIDNetwork(renderID string) string {
-	if RenderOffline(renderID) {
-		return RenderNetworkNone
-	}
-	return RenderNetworkPublic
-}
-
 // RenderOffline reports whether the page renderID must be served with no network.
 func RenderOffline(renderID string) bool {
 	return strings.HasPrefix(renderID, offlineRenderPrefix)
@@ -485,11 +381,6 @@ func (c *Controller) renderNetwork() string {
 // SetRenderCheck installs the desktop-app page loader after daemon wiring.
 func (s *Service) SetRenderCheck(check RenderCheck) {
 	s.renderCheck = check
-}
-
-// SetRenderMeasure installs the desktop-app page measurer after daemon wiring.
-func (s *Service) SetRenderMeasure(measure RenderMeasure) {
-	s.renderMeasure = measure
 }
 
 // CheckRender shows the agent its page as readers will see it: the page is

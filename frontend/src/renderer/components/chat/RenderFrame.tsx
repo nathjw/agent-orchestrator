@@ -6,7 +6,6 @@ import { useTranslation } from "react-i18next";
 import { apiClient, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import {
 	clampRenderHeight,
-	measuredRenderHeight,
 	readRenderContentHeight,
 	readRenderImageRequest,
 	readRenderLinkRequest,
@@ -37,7 +36,6 @@ interface FramePage {
 	/** Daemon-relative route the page is served from. */
 	path: string;
 	height: number;
-	heights?: Array<[number, number]>;
 	/** The file Save writes. */
 	fileName: string;
 	/**
@@ -54,7 +52,7 @@ interface FramePage {
 	scrollable?: boolean;
 }
 
-// An artifact is never measured: its frame opens at this height, then fits the
+// An artifact frame opens at this height, then fits the
 // page up to ARTIFACT_FRAME_MAX_HEIGHT, past which it scrolls inside the frame.
 const ARTIFACT_FRAME_HEIGHT = 400;
 const ARTIFACT_FRAME_MAX_HEIGHT = 640;
@@ -119,20 +117,6 @@ function RenderDocument({
 		[baseUrl, page.path, page.frameUrl, displayMode, page.scrollable],
 	);
 	const [contentHeight, setContentHeight] = useState<number>();
-	// The frame's width picks its measured first height; read before the first
-	// paint, so the frame opens at that height rather than the agent's.
-	const [width, setWidth] = useState<number>();
-	const { heights } = page;
-	useLayoutEffect(() => {
-		const frame = frameRef.current;
-		if (!frame || !heights) return;
-		setWidth(frame.getBoundingClientRect().width);
-		const observer = new ResizeObserver(([entry]) => {
-			if (entry) setWidth(entry.contentRect.width);
-		});
-		observer.observe(frame);
-		return () => observer.disconnect();
-	}, [heights]);
 	const postTheme = () =>
 		frameRef.current?.contentWindow?.postMessage(renderThemeMessage(themeRef.current, displayMode, page.scrollable, wrapContent), "*");
 	useEffect(() => {
@@ -169,7 +153,7 @@ function RenderDocument({
 			className={cn("block w-full border-0", className)}
 			style={{
 				height: Math.min(
-					clampRenderHeight(contentHeight ?? (heights && width ? measuredRenderHeight(heights, width) : page.height)),
+					clampRenderHeight(contentHeight ?? page.height),
 					page.scrollable && displayMode === "inline" ? ARTIFACT_FRAME_MAX_HEIGHT : Number.POSITIVE_INFINITY,
 				),
 			}}
@@ -278,7 +262,7 @@ export function RenderFrame(props: { render: RenderRef } | { artifact: ArtifactR
 	const links = useChatArtifactLinks("artifact" in props ? props.artifact.path : undefined);
 	const page: FramePage =
 		"render" in props
-			? { title: props.render.title, path: props.render.path, height: props.render.height, heights: props.render.heights, fileName: renderFileName(props.render.title) }
+			? { title: props.render.title, path: props.render.path, height: props.render.height, fileName: renderFileName(props.render.title) }
 			: {
 					title: props.artifact.name,
 					path: props.artifact.url,

@@ -79,12 +79,9 @@ type Service struct {
 	dataDir               string
 	reconcileOutput       func(context.Context, domain.SessionID) error
 	renderCheck           RenderCheck
-	renderMeasure         RenderMeasure
-	// renderMeasures tracks background measures, so tests can wait for them.
-	renderMeasures     sync.WaitGroup
-	sides              *sideManager
-	wakeChat           func(context.Context, domain.SessionID) error
-	hibernationEnabled func() bool
+	sides                 *sideManager
+	wakeChat              func(context.Context, domain.SessionID) error
+	hibernationEnabled    func() bool
 	// versionRefresh reports whether open sessions move to a newly installed
 	// harness release, and how long they must be quiet first.
 	versionRefresh func() (time.Duration, bool)

@@ -470,8 +470,6 @@ export interface RenderRef {
 	height: number;
 	/** Daemon-relative route, `/api/v1/sessions/{id}/renders/{renderId}`. */
 	path: string;
-	/** `[width, height]` pairs measured when the page was published, sorted by width. */
-	heights?: Array<[number, number]>;
 }
 
 /** An HTML session artifact the agent reported with `ao report --artifact`, shown inline in its turn. */
