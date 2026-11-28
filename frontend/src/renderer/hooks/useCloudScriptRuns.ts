@@ -15,7 +15,7 @@ export function cloudScriptStepsQueryKey(orgId: string, sessionId: string) {
 	return ["cloud-script-steps", orgId, sessionId] as const;
 }
 
-/** The chat surface's own event list (CloudSessionChatSurface); read, never fetched, here. */
+/** Cached Cloud chat events consumed by the remaining startup/script paths. */
 export function cloudChatEventsQueryKey(orgId: string, sessionId: string) {
 	return ["cloud-chat-events", orgId, sessionId] as const;
 }

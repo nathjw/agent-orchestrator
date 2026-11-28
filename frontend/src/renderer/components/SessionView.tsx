@@ -71,10 +71,8 @@ import { useShellAgentStore } from "../stores/shell-agent-store";
 import { createTerminalMux, muxUrlFromApiBase } from "../lib/terminal-mux";
 import type { FileOpenOptions, FileViewMode } from "./FileContentPane";
 import { SessionChatSurface } from "./chat/SessionChatSurface";
-import { CHAT_EVENTS_SAFETY_POLL_MS, CloudSessionChatSurface } from "./chat/CloudSessionChatSurface";
 import { useCloudOpening } from "../lib/cloud-opening";
 import { ReviewerChatSurface } from "./chat/ReviewerChatSurface";
-import { CloudReviewerChatSurface } from "./chat/CloudReviewerChatSurface";
 import { SessionInspectorRail, initialInspectorSize, inspectorSizing, sizingGeometryEqual, INSPECTOR_SPRING_MS, INSPECTOR_SPRING_EASING, type InspectorSizing } from "./SessionInspectorRail";
 import { SessionFileExplorer } from "./SessionFileExplorer";
 import { FilesTopbarHostContext } from "./files-topbar-host";
@@ -250,11 +248,6 @@ function cloudReviewRunForTerminal(
 	return data?.runs.find((run) => run.reviewerTerminalId === terminalID);
 }
 
-function cloudReviewerChatFromReviews(data: CloudCpSessionReviewState | undefined): ReviewerChatTarget | undefined {
-	const surface = data?.reviewerSurface;
-	return surface?.mode === "chat" && surface.reviewId ? { reviewId: surface.reviewId, harness: surface.harness || "claude-code" } : undefined;
-}
-
 function reviewerChatFromReviews(data?: ReviewsResponse): ReviewerChatTarget | undefined {
 	const surface = workingReviewerSurface(data) ?? data?.reviewerSurface;
 	if (surface?.mode !== "chat" || !surface.reviewId) return undefined;
@@ -417,7 +410,7 @@ function CloudSessionLifecycleLoader({ sessionId, orgId, createdAt, observedStat
 		let timer: number | undefined;
 		const poll = async () => {
 			try {
-				const interval = streamOpenRef.current ? CHAT_EVENTS_SAFETY_POLL_MS : STARTUP_EVENTS_POLL_MS;
+				const interval = streamOpenRef.current ? 10_000 : STARTUP_EVENTS_POLL_MS;
 				if (readAt !== undefined && Date.now() - readAt < interval) return;
 				readAt = Date.now();
 				const events: CloudCpClientEvent[] = [];
@@ -920,10 +913,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 	const reviewerTerminal = session && sessionIsActive(session)
 		? availableReviewerTerminal ?? retainedCloudReviewerTerminal
 		: undefined;
-	// A Cloud review that runs in Chat shows as a reviewer chat tab, as a local one does.
-	const availableReviewerChat = session?.cloud
-		? cloudReviewerChatFromReviews(cloudReviewerQuery.data)
-		: reviewerChatFromReviews(reviewerQuery.data);
+	const availableReviewerChat = reviewerChatFromReviews(reviewerQuery.data);
 	const reviewerChat = session && sessionIsActive(session) ? availableReviewerChat : undefined;
 	// Keep every additional review identity in the strip, including same-harness
 	// members. The existing reviewer tab continues to represent the primary.
@@ -934,11 +924,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 		const key = surface.mode === "chat" ? `reviewer-chat:${surface.reviewId}` : `reviewer:${surface.handleId}`;
 		return { key, surface, label: `${t("terminal.reviewer")} ${index + 2} · ${surface.harness}` };
 	});
-	// The selected reviewer chat: a Cloud review's conversation lives on the
-	// control plane, a local one on this session's daemon.
-	const renderReviewerChat = (reviewId: string) => session?.cloud ? (
-		<CloudReviewerChatSurface hideHeader session={session} reviewId={reviewId} harness={reviewerChat?.harness ?? "claude-code"} />
-	) : (
+	const renderReviewerChat = (reviewId: string) => (
 		<ReviewerChatSurface
 			hideHeader
 			hostId={hostId}
@@ -2863,46 +2849,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 								inert={taskAgents.selected || mainActiveFilePath || mainReviewerChatId || sessionPaneHidden || activePRUrl ? true : undefined}
 								style={paneStyle(SESSION_TAB_KEY)}
 							>
-							{/* Every Cloud Chat target stays on the Cloud surface: the local one
-							    asks this machine's daemon, which has never heard of a Cloud
-							    session and answers "session not found". */}
-							{showChatSurface && session?.cloud ? (
-								<>
-								<CloudSessionChatSurface
-									controllerTransitioning={interfaceUi.controllerTransitioning}
-									headerActions={sessionHeaderActions}
-									newWorkDisabled={interfaceUi.newWorkDisabled || taskAgents.selected || Boolean(session?.taskAgentLocked || session?.taskAgentArchived || session?.taskAgentStopPending)}
-									onConversationWorkChange={interfaceUi.onConversationWorkChange}
-									onOpenFiles={browserOnly ? undefined : prepareFilesInspector}
-									onOpenFile={openCenterFile}
-									onOpenArtifact={hasInspector ? handleOpenArtifact : undefined}
-									session={session}
-									sessionTabAction={sessionTabActions}
-									sessionTabActionPinned={sessionTabActionPinned}
-									reviewerTerminal={reviewerTerminal}
-									onOpenReviewerTerminal={selectReviewerTerminal}
-									reviewerTarget={routedTerminalTarget.kind === "reviewer" ? routedTerminalTarget : undefined}
-									onSelectChat={selectSessionTerminal}
-									shellTerminals={shellTerminals}
-									shellTarget={routedTerminalTarget.kind === "shell" ? routedTerminalTarget : undefined}
-									onSelectShellTerminal={selectShellTerminal}
-									onCloseShellTerminal={closeShellTerminalByHandle}
-									onRenameShellTerminal={renameShellTerminalByHandle}
-									daemonReady={hostId ? Boolean(remoteBase) : daemonStatus.state === "ready"}
-									theme={theme}
-									tabStripAction={<>{taskAgents.action}{newShellTerminalAction}</>}
-									workspaceTabs={mainWorkspaceTabs}
-									workspaceActiveTabKey={activeWorkspaceTabKey}
-									workspaceFileActive={Boolean(mainActiveFilePath)}
-									auxiliaryTabOrder={mainAuxiliaryTabOrder}
-									onAuxiliaryTabOrderChange={setMainAuxiliaryTabOrder}
-									reviewerChat={reviewerChat}
-									reviewerChatSelected={Boolean(mainReviewerChatId && mainReviewerChatId === reviewerChat?.reviewId)}
-									onOpenReviewerChat={(target) => selectReviewerChat(target.reviewId)}
-									onOpenLinkInBrowser={browserView.openLink}
-								/>
-								</>
-							) : showChatSurface ? (
+							{showChatSurface ? (
 								<>
 								<SessionChatSurface
 									sideChatContainer={sideChatContainer}

@@ -82,24 +82,6 @@ describe("useSessionInterfaceSwitch Cloud handoff", () => {
 		mocks.meUserId = "user-1";
 	});
 
-	it.each(["codex", "claude-code"] as const)("preserves %s model and effort when leaving Cloud Chat", async (provider) => {
-		mocks.status = { supported: true, targetMode: "tui" };
-		localStorage.setItem(`cloud-chat-settings:org-1:session-1:${provider}`, JSON.stringify({
-			model: "selected-model", reasoningEffort: "high",
-		}));
-		const { result } = renderHook(() => useSessionInterfaceSwitch("session-1", {
-			...cloudSession, provider, mode: "chat",
-		}, { orgId: "org-1" }));
-		act(() => result.current.onConversationWorkChange({
-			controllerBusy: false, hasRunningTurn: false, queuedTurnCount: 0,
-		}));
-		requestSwitch(result.current.switchControl as SwitchControl);
-		await waitFor(() => expect(mocks.start).toHaveBeenCalledWith({
-			targetMode: "tui", policy: "drain", historyPolicy: "strict",
-			model: "selected-model", reasoningEffort: "high",
-		}));
-	});
-
 	it("does not treat a handoff that finished before the view opened as a switch in progress", () => {
 		mocks.settling = true;
 		mocks.status = {

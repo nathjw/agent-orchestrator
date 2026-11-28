@@ -457,19 +457,6 @@ vi.mock("./chat/SessionChatSurface", async () => {
 	};
 });
 
-vi.mock("./chat/CloudSessionChatSurface", async (importOriginal) => ({
-	...await importOriginal<typeof import("./chat/CloudSessionChatSurface")>(),
-	CloudSessionChatSurface: ({ headerActions, sessionTabAction, controllerTransitioning, newWorkDisabled, onConversationWorkChange, reviewerTerminal, reviewerTarget, onOpenReviewerTerminal, onSelectChat, shellTarget }: { sessionTabAction?: ReactNode; controllerTransitioning?: boolean; newWorkDisabled?: boolean; onConversationWorkChange?: (state: typeof chatSurfaceWorkState) => void; reviewerTerminal?: { handleId: string; harness: string }; reviewerTarget?: { handleId: string; harness: string }; onOpenReviewerTerminal?: (target: { handleId: string; harness: string }) => void; onSelectChat?: () => void; shellTarget?: { handleId: string }; headerActions?: ReactNode }) => (
-		<div data-testid="cloud-chat-surface" data-transitioning={controllerTransitioning ? "true" : "false"} data-new-work-disabled={newWorkDisabled ? "true" : "false"}>
-			<div data-testid="cloud-chat-header-actions">{headerActions}</div>
-			{sessionTabAction}
-			<button type="button" onClick={() => onConversationWorkChange?.({ ...chatSurfaceWorkState })}>report cloud chat work</button>
-			<button type="button" onClick={() => onSelectChat?.()}>cloud chat tab</button>
-			{reviewerTerminal ? <button type="button" onClick={() => onOpenReviewerTerminal?.(reviewerTerminal)}>cloud reviewer tab</button> : null}
-			<span data-testid="cloud-chat-target">{reviewerTarget ? `reviewer:${reviewerTarget.handleId}:${reviewerTarget.harness}` : shellTarget ? `shell:${shellTarget.handleId}` : "chat"}</span>
-		</div>
-	),
-}));
 vi.mock("./TerminalAgentControls", () => ({ TerminalAgentPickerRow: () => null }));
 // The session tab's ⋮ menu is stood in for by its interface switch row, as a button.
 vi.mock("./TabContextMenu", async (importOriginal) => {
@@ -1358,40 +1345,6 @@ describe("SessionView", () => {
 		expect(resumeAgentPostMock).toHaveBeenCalledTimes(1);
 	});
 
-	it("keeps a Cloud Chat session's shell on the Cloud surface", () => {
-		const cloudSession: WorkspaceSession = {
-			...workerSession("sess-1"),
-			workspaceId: "cloud-project",
-			workspaceName: "Cloud project",
-			mode: "chat",
-			cloud: { orgId: "cloud-org" },
-		};
-		workspaceQueryState.data = [
-			...workspaces,
-			{ id: "cloud-project", name: "Cloud project", kind: "cloud", path: "", sessions: [cloudSession] },
-		];
-		shellTerminalsState.data = [{
-			handleId: "cloud-shell-1",
-			sessionId: "sess-1",
-			title: "sandbox shell",
-			workingDir: "",
-			createdAt: "2026-10-25T00:00:00Z",
-		}];
-
-		render(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" />);
-		expect(screen.getByTestId("cloud-chat-target")).toHaveTextContent("chat");
-
-		// The local Chat surface would ask this machine's daemon for the
-		// conversation, which answers "session not found" for a Cloud session.
-		act(() => useUiStore.getState().setActiveShellTerminal("cloud-shell-1"));
-		expect(screen.getByTestId("cloud-chat-surface")).toBeInTheDocument();
-		expect(screen.queryByTestId("chat-surface")).not.toBeInTheDocument();
-		expect(screen.getByTestId("cloud-chat-target")).toHaveTextContent("shell:cloud-shell-1");
-
-		fireEvent.click(screen.getByRole("button", { name: "cloud chat tab" }));
-		expect(screen.getByTestId("cloud-chat-target")).toHaveTextContent("chat");
-	});
-
 	it("waits for the direct session lookup after the workspace list has loaded", () => {
 		workspaceQueryState.data = [];
 		workspaceQueryState.directLoading = true;
@@ -1780,50 +1733,6 @@ describe("SessionView", () => {
 		);
 	});
 
-	it("opens a newly running Cloud reviewer terminal in the session view", async () => {
-		const session = workerSession("sess-2");
-		session.mode = "chat";
-		session.cloud = { orgId: "cloud-org" };
-		cloudReviewGetMock.mockResolvedValue({
-			sessionId: "sess-2",
-			reviewerHandleId: "cloud-reviewer-7",
-			reviewerHarness: "codex",
-			reviews: [{ status: "running" }],
-			runs: [],
-		});
-
-		render(<SessionView sessionId="sess-2" />);
-
-		// The reviewer opens as a tab inside the Cloud chat, not the local chat surface.
-		await waitFor(() => expect(screen.getByTestId("cloud-chat-target")).toHaveTextContent("reviewer:cloud-reviewer-7:codex"));
-		expect(screen.queryByTestId("chat-surface")).not.toBeInTheDocument();
-		// Chat stays reachable while the review runs, and the Reviewer tab reopens it.
-		fireEvent.click(screen.getByRole("button", { name: "cloud chat tab" }));
-		await waitFor(() => expect(screen.getByTestId("cloud-chat-target")).toHaveTextContent("chat"));
-		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
-		expect(screen.getByTestId("cloud-chat-target")).toHaveTextContent("chat");
-		fireEvent.click(screen.getByRole("button", { name: "cloud reviewer tab" }));
-		await waitFor(() => expect(screen.getByTestId("cloud-chat-target")).toHaveTextContent("reviewer:cloud-reviewer-7:codex"));
-	});
-
-	it("adds an automatic Cloud review as a tab without taking over the chat", async () => {
-		const session = workerSession("sess-2");
-		session.mode = "chat";
-		session.cloud = { orgId: "cloud-org" };
-		cloudReviewGetMock.mockResolvedValue({
-			sessionId: "sess-2",
-			reviewerHandleId: "cloud-reviewer-8",
-			reviewerHarness: "codex",
-			reviews: [{ status: "running" }],
-			runs: [{ id: "run-8", reviewerTerminalId: "cloud-reviewer-8", status: "running", triggerSource: "auto" }],
-		});
-
-		render(<SessionView sessionId="sess-2" />);
-
-		expect(await screen.findByRole("button", { name: "cloud reviewer tab" })).toBeInTheDocument();
-		expect(screen.getByTestId("cloud-chat-target")).toHaveTextContent("chat");
-	});
-
 	it("keeps a delivered Cloud reviewer terminal selected long enough to show its completion", async () => {
 		const session = workerSession("sess-2");
 		session.cloud = { orgId: "cloud-org" };
@@ -2165,46 +2074,6 @@ describe("SessionView", () => {
 		expect(screen.getByTestId("multi-step-loader-step")).toHaveTextContent("Connecting your terminal");
 	});
 
-	it("never covers a restored Chat-mode cloud session with the terminal reconnect loader", () => {
-		// Restore marks the session reconnecting; only its terminal pane clears
-		// that, and a Chat-mode session never mounts one.
-		const session = workerSession("sess-2");
-		session.mode = "chat";
-		session.runtimeConnected = true;
-		session.cloud = {
-			orgId: "cloud-org",
-			sandboxProvider: "freestyle",
-			desiredState: "running",
-			observedState: "running",
-		};
-		useTerminalResetStore.getState().bump("sess-2", 1);
-
-		render(<SessionView sessionId="sess-2" />);
-
-		expect(screen.queryByTestId("cloud-session-loader-screen")).not.toBeInTheDocument();
-		expect(screen.getByTestId("cloud-chat-surface")).toBeInTheDocument();
-		// The flag is kept: a later switch to the terminal still waits for the
-		// fresh worker's terminal.
-		expect(useTerminalResetStore.getState().reconnecting["sess-2"]).toBe(true);
-	});
-
-	it("opens a new Chat-mode cloud session on its conversation while the worker starts", () => {
-		const session = workerSession("sess-2");
-		session.mode = "chat";
-		session.runtimeConnected = false;
-		session.cloud = { orgId: "cloud-org", sandboxProvider: "freestyle", desiredState: "running", observedState: "provisioning" };
-
-		const view = render(<SessionView sessionId="sess-2" />);
-		expect(screen.queryByTestId("cloud-session-loader-screen")).not.toBeInTheDocument();
-		expect(screen.getByTestId("cloud-chat-surface")).toBeInTheDocument();
-
-		// The sandbox reports running a moment before its worker connects; the
-		// startup screen must not flash in over the conversation then.
-		session.cloud = { ...session.cloud, observedState: "running" };
-		view.rerender(<SessionView sessionId="sess-2" />);
-		expect(screen.queryByTestId("cloud-session-loader-screen")).not.toBeInTheDocument();
-	});
-
 	it("keeps the startup screen for a new Coder Chat session", () => {
 		const session = workerSession("sess-2");
 		session.mode = "chat";
@@ -2241,19 +2110,6 @@ describe("SessionView", () => {
 			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
 			expect(screen.getByTestId("cloud-session-loader-screen")).toBeInTheDocument();
 			expect(screen.queryByRole("figure", { name: queued })).not.toBeInTheDocument();
-		});
-
-		it("leaves a Freestyle Chat session starting in place on its conversation", async () => {
-			const session = workerSession("sess-2");
-			session.mode = "chat";
-			session.runtimeConnected = false;
-			session.cloud = { orgId: "cloud-org", sandboxProvider: "freestyle", desiredState: "running", observedState: "provisioning" };
-			const view = render(<SessionView sessionId="sess-2" />);
-			act(() => seedCloudOpening(view.client, "cloud-org", "sess-2", opening("chat")));
-			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
-			expect(screen.queryByTestId("cloud-session-loader-screen")).not.toBeInTheDocument();
-			expect(screen.queryByRole("figure", { name: queued })).not.toBeInTheDocument();
-			expect(screen.getByTestId("cloud-chat-surface")).toBeInTheDocument();
 		});
 	});
 
@@ -2356,18 +2212,6 @@ describe("SessionView", () => {
 		render(<SessionView sessionId={session.id} />);
 
 		expect(screen.getByTestId("cloud-session-loader-screen")).toBeInTheDocument();
-	});
-
-	it("drops the Coder Chat startup loader once the workspace is connected", () => {
-		const session = workerSession("sess-2");
-		session.mode = "chat";
-		session.runtimeConnected = true;
-		session.cloud = { orgId: "cloud-org", sandboxProvider: "coder", desiredState: "running", observedState: "running" };
-
-		render(<SessionView sessionId="sess-2" />);
-
-		expect(screen.getByTestId("cloud-chat-surface")).toBeInTheDocument();
-		expect(screen.queryByTestId("cloud-session-loader-screen")).not.toBeInTheDocument();
 	});
 
 	it("does not skip agent preparation just because the worker reports running", async () => {
@@ -3073,24 +2917,6 @@ describe("SessionView", () => {
 		expect(screen.getAllByRole("button", { name: action })).toHaveLength(1);
 	});
 
-	it.each(["codex", "claude-code"] as const)("passes a pending Cloud %s model and effort into Chat-to-terminal handoff", async (provider) => {
-		interfaceTransitionState.status = { supported: true, targetMode: "tui" };
-		const session = workerSession("sess-1");
-		session.cloud = { orgId: "org-1" };
-		session.provider = provider;
-		session.mode = "chat";
-		session.status = "idle";
-		session.activity = { state: "idle", lastActivityAt: "2026-08-06T00:00:00Z" };
-		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:${session.provider}`, JSON.stringify({ model: "selected-in-chat", reasoningEffort: "xhigh" }));
-		render(<SessionView sessionId="sess-1" />);
-		fireEvent.click(screen.getByRole("button", { name: "report cloud chat work" }));
-		await chooseSessionAction("Switch to terminal UI");
-		await waitFor(() => expect(interfaceTransitionMock.start).toHaveBeenCalledWith({
-			targetMode: "tui", policy: "drain", historyPolicy: "strict",
-			model: "selected-in-chat", reasoningEffort: "xhigh",
-		}));
-	});
-
 	it("keeps the Cloud terminal's worker epoch after Chat to Terminal completes", () => {
 		const session = workerSession("sess-1");
 		session.cloud = { orgId: "org-1" };
@@ -3224,37 +3050,6 @@ describe("SessionView", () => {
 		expect(loader.querySelector(".icon-loader-circle.animate-spin")).not.toBeNull();
 		expect(loader.querySelector("[data-testid='multi-step-loader']")).toBeNull();
 		expect(loader.querySelector(".text-success")).toBeNull();
-	});
-
-	it.each([
-		["tui", "chat", "Waiting to switch… Switching to Chat UI."],
-		["chat", "tui", "Waiting to switch… Switching to Terminal UI."],
-	] as const)("keeps the Cloud %s surface usable while work finishes before switching to %s", (mode, targetMode, label) => {
-		const session = workerSession("sess-1");
-		session.cloud = { orgId: "org-1", sandboxProvider: "docker" };
-		session.mode = mode;
-		interfaceTransitionState.status = {
-			supported: true,
-			targetMode,
-			transition: {
-				id: "waiting-cloud-interface", sessionId: session.id, sourceMode: mode, targetMode,
-				policy: "drain", historyPolicy: "strict", phase: "draining",
-				createdAt: "2026-09-28T00:00:00Z", updatedAt: "2026-09-28T00:00:01Z",
-			},
-		};
-
-		const view = render(<SessionView sessionId="sess-1" />);
-		expect(screen.queryByTestId("cloud-interface-switch-loader-screen")).not.toBeInTheDocument();
-		expect(screen.getByRole("status", { name: label })).toBeInTheDocument();
-		if (mode === "tui") {
-			expect(screen.getByTestId("terminal-center")).toHaveAttribute("data-agent-input-disabled", "false");
-		} else {
-			expect(screen.getByTestId("cloud-chat-surface")).toHaveAttribute("data-transitioning", "false");
-		}
-
-		interfaceTransitionState.status.transition!.phase = "source_stopping";
-		view.rerender(<SessionView sessionId="sess-1" />);
-		expect(screen.getByTestId("cloud-interface-switch-loader-screen")).toBeInTheDocument();
 	});
 
 	it("shows the compact wait spinner while a Cloud drain request is pending", () => {

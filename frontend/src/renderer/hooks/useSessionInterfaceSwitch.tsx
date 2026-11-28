@@ -34,7 +34,6 @@ import { sessionUiKey } from "../lib/hosts";
 import { agentSwitchTarget, useIsCloudSessionCreator } from "./useCloudAgentSwitch";
 import type { WorkspaceSession } from "../types/workspace";
 import { ComposerErrorNotice } from "../components/chat/AgentSwitchPicker";
-import { readCloudTurnSettings } from "../components/chat/CloudSessionChatSurface";
 import type { ConversationWorkState } from "../components/chat/SessionChatSurface";
 
 type Transition = components["schemas"]["SessionInterfaceTransition"];
@@ -361,13 +360,8 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 			pendingAttachments: decision.kind === "confirmed" ? decision.pendingAttachments : undefined,
 		});
 		try {
-			const selected = chatToTerminal && session?.cloud
-				? readCloudTurnSettings(`cloud-chat-settings:${session.cloud.orgId}:${session.id}:${session.provider}`)
-				: undefined;
 			const response = await interfaceSwitch.start({
 				targetMode, policy, historyPolicy,
-				...(selected?.model ? { model: selected.model } : {}),
-				...(selected?.reasoningEffort ? { reasoningEffort: selected.reasoningEffort } : {}),
 			});
 			if (!response?.transition) setSwitchIntent((current) => current?.owner === owner ? undefined : current);
 			if (requestId !== undefined) setChatLeaveLock((current) =>

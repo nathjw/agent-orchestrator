@@ -63,7 +63,7 @@ import { useModelCatalogAuthRecovery } from "../hooks/useModelCatalogAuthRecover
 import { sessionNameFromBrief } from "../lib/report-problem";
 import { useUiStore } from "../stores/ui-store";
 import { ModelCatalogNotice } from "./ModelCatalogNotice";
-import { CLOUD_STANDALONE_WORKSPACE_ID, STANDALONE_WORKSPACE_ID, toAgentProvider } from "../types/workspace";
+import { CLOUD_STANDALONE_WORKSPACE_ID, STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { CODER_PROVIDER, projectSandboxProvider } from "../lib/cloud-offering";
 import { type EffortAvailability } from "./settings/EffortPicker";
 import { COMPOSER_MENU_WIDTH, TaskEffortPicker, TaskModelPicker } from "./TaskModelControls";
@@ -316,7 +316,6 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 				}
 				// The session's Chat composer shows, and its turns keep, what the task
 				// was started with, as a local task's chat does.
-				rememberCloudChatSettings(cloudOrg.id, session.id, session.harness, input);
 				// The session view shows the brief from its first frame, with its start
 				// under it, while the sandbox comes up.
 				seedCloudOpening(queryClient, cloudOrg.id, session.id, {
@@ -1630,33 +1629,6 @@ export function lastCloudSessionModel(sessions: CloudCpSession[] | undefined, ag
 		.filter((session) => session.harness === agent && isConcreteModelID(session.model ?? "") && catalog.some((item) => item.id === session.model))
 		.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
 	return newest?.model ?? "";
-}
-
-// How long the page waits after its agent settles before starting a Cloud session.
-
-/** A Cloud session the new chat page started ahead of its brief. */
-/**
- * Seeds a new Cloud session's Chat settings (CloudSessionChatSurface reads this
- * key) with what its task was started with, so its composer shows them. Only a
- * picked approval mode is saved as the user's pick.
- */
-function rememberCloudChatSettings(
-	orgId: string,
-	sessionId: string,
-	harness: string,
-	input: Pick<CreateTaskInput, "model" | "effort" | "approvalMode">,
-): void {
-	const saved = {
-		...(input.model ? { model: input.model } : {}),
-		...(input.effort ? { reasoningEffort: input.effort } : {}),
-		...(input.approvalMode ? { approvalMode: input.approvalMode, approvalModeChosen: true } : {}),
-	};
-	if (Object.keys(saved).length === 0) return;
-	try {
-		window.localStorage.setItem(`cloud-chat-settings:${orgId}:${sessionId}:${toAgentProvider(harness)}`, JSON.stringify(saved));
-	} catch {
-		// The composer then shows the session's own defaults.
-	}
 }
 
 // Both local and cloud list only harnesses that can run, plus a way to manage
