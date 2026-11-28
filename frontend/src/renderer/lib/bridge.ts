@@ -2,7 +2,6 @@ import type { AoBridge } from "../../preload";
 import { coerceUiSettings, DEFAULT_UI_SETTINGS } from "../../shared/ui-locale";
 import { createWebSideCloseBridge } from "./web-side-close";
 import { SIDE_CLOSE_PROTOCOL_VERSION } from "../../shared/side-close";
-export type { FeatureBuild } from "../../main/feature-builds";
 
 
 const fallbackBridge = ({
@@ -403,11 +402,6 @@ const fallbackBridge = ({
 			replace: async () => ({ ok: false as const, code: "io" as const, message: "Not available in this environment." }),
 			reveal: async () => undefined,
 		},
-		updateSettings: {
-			get: async () => ({ enabled: false, channel: "latest", nightlyAck: false, feature: null, macDifferentialUpdates: false }),
-			set: async () => undefined,
-			setMacDifferentialUpdates: async () => undefined,
-		},
 		uiSettings: {
 			get: async () => ({ ...DEFAULT_UI_SETTINGS }),
 			set: async (settings) => coerceUiSettings({ ...DEFAULT_UI_SETTINGS, ...settings }),
@@ -416,21 +410,6 @@ const fallbackBridge = ({
 			get: async () => ({}),
 			set: async (overrides) => overrides,
 			setRecording: async () => undefined,
-		},
-		updates: {
-			getStatus: async () => ({ state: "idle" }),
-			check: async () => undefined,
-			returnHome: async () => undefined,
-			download: async () => undefined,
-			install: async () => undefined,
-			isPostUpdateRelaunch: async () => false,
-			relaunch: async () => undefined,
-			onStatus: () => () => undefined,
-			onTelemetry: () => () => undefined,
-		},
-		featureBuilds: {
-			list: async () => [],
-			getActive: async () => null,
 		},
 		// The daemon-served web build has no Electron bridge and so no access to
 		// ~/.ao/remotes.json. Reporting no hosts leaves the UI showing local only,
