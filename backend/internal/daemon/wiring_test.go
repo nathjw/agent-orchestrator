@@ -221,9 +221,7 @@ func TestWiring_AgentResolverResolvesRealAdapters(t *testing.T) {
 		{domain.HarnessQwen, "qwen"},
 		{domain.HarnessCopilot, "copilot"},
 		{domain.HarnessKimi, "kimi"},
-		{domain.HarnessAgy, "agy"},
 		{domain.HarnessAider, "aider"},
-		{domain.HarnessCommandCode, "command-code"},
 		{domain.HarnessMemcode, "memcode"},
 	} {
 		agent, ok := resolver.Agent(tc.harness)

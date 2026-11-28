@@ -64,8 +64,6 @@ func parseRecordsWithState(
 		parseGrok(source, records, &result)
 	case domain.UsageSourceDeepSeekSession:
 		parseDeepSeek(source, records, &result)
-	case domain.UsageSourceAgyConversation:
-		parseAgy(source, records, &result)
 	default:
 		result.Cursor.AnomalyCount++
 		result.Cursor.LastErrorCode = domain.UsageErrorUnsupportedSourceFormat

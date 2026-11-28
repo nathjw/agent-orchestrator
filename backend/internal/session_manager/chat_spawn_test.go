@@ -6,14 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/commandcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
@@ -2034,11 +2032,8 @@ func (a *hookRecordingAgent) GetAgentHooks(_ context.Context, cfg ports.Workspac
 	return a.hookErr
 }
 
-// TestChatSpawnInstallsAgentHooksBeforeControllerStart is the regression test
-// for the standing-instruction delivery gap: fresh Chat sessions used to start
-// the controller without ever installing the adapter'"'"'s workspace hooks, so
-// Command Code'"'"'s SessionStart hook (which injects the prompt file) was absent
-// and the session ran with no AO role or coordination instructions.
+// Install workspace hooks before starting a fresh Chat controller so its
+// first turn receives the standing instructions.
 func TestChatSpawnInstallsAgentHooksBeforeControllerStart(t *testing.T) {
 	for _, kind := range []domain.SessionKind{domain.KindWorker, domain.KindOrchestrator} {
 		t.Run(string(kind), func(t *testing.T) {
@@ -2050,7 +2045,7 @@ func TestChatSpawnInstallsAgentHooksBeforeControllerStart(t *testing.T) {
 			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
 			mgr := New(Deps{
 				Runtime:   &fakeRuntime{},
-				Agents:    testAgentRegistry{domain.HarnessCommandCode: hooks},
+				Agents:    testAgentRegistry{domain.HarnessClaudeCode: hooks},
 				Workspace: &fakeWorkspace{path: wsDir},
 				Store:     st,
 				Messenger: &fakeMessenger{},
@@ -2067,7 +2062,7 @@ func TestChatSpawnInstallsAgentHooksBeforeControllerStart(t *testing.T) {
 			rec, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
 				ProjectID:     chatTestProject,
 				Kind:          kind,
-				Harness:       domain.HarnessCommandCode,
+				Harness:       domain.HarnessClaudeCode,
 				Prompt:        "say hi",
 				RequestedMode: domain.SessionModeChat,
 			})
@@ -2107,7 +2102,7 @@ func TestChatSpawnFailsWhenHookInstallFails(t *testing.T) {
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
 	mgr := New(Deps{
 		Runtime:   &fakeRuntime{},
-		Agents:    testAgentRegistry{domain.HarnessCommandCode: hooks},
+		Agents:    testAgentRegistry{domain.HarnessClaudeCode: hooks},
 		Workspace: &fakeWorkspace{path: t.TempDir()},
 		Store:     st,
 		Messenger: &fakeMessenger{},
@@ -2120,7 +2115,7 @@ func TestChatSpawnFailsWhenHookInstallFails(t *testing.T) {
 	_, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
 		ProjectID:     chatTestProject,
 		Kind:          domain.KindWorker,
-		Harness:       domain.HarnessCommandCode,
+		Harness:       domain.HarnessClaudeCode,
 		Prompt:        "say hi",
 		RequestedMode: domain.SessionModeChat,
 	})
@@ -2129,52 +2124,6 @@ func TestChatSpawnFailsWhenHookInstallFails(t *testing.T) {
 	}
 	if len(launcher.started) != 0 {
 		t.Fatalf("started %d controllers after hook failure, want 0", len(launcher.started))
-	}
-}
-
-// TestChatSpawnWritesCommandCodeSessionStartHook drives a fresh Chat spawn
-// through the real Command Code adapter and asserts the workspace actually
-// receives the managed hooks (SessionStart for the TUI lifecycle plus
-// PreToolUse/PostToolUse/Stop for activity). The SessionStart hook itself
-// never fires under `cmd acp` (issue #6784); Chat standing instructions ride
-// the first prompt preamble instead, so this asserts hook installation — not
-// Chat delivery.
-func TestChatSpawnWritesCommandCodeSessionStartHook(t *testing.T) {
-	dataDir := t.TempDir()
-	wsDir := t.TempDir()
-	launcher := &recordingLauncher{}
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
-	mgr := New(Deps{
-		Runtime:   &fakeRuntime{},
-		Agents:    testAgentRegistry{domain.HarnessCommandCode: commandcode.New()},
-		Workspace: &fakeWorkspace{path: wsDir},
-		Store:     st,
-		Messenger: &fakeMessenger{},
-		Chat:      launcher,
-		Lifecycle: &fakeLCM{store: st},
-		DataDir:   dataDir,
-		LookPath:  func(string) (string, error) { return "/bin/true", nil },
-	})
-
-	if _, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
-		ProjectID:     chatTestProject,
-		Kind:          domain.KindWorker,
-		Harness:       domain.HarnessCommandCode,
-		Prompt:        "say hi",
-		RequestedMode: domain.SessionModeChat,
-	}); err != nil {
-		t.Fatalf("Spawn: %v", err)
-	}
-	settingsPath := filepath.Join(wsDir, ".commandcode", "settings.json")
-	raw, err := os.ReadFile(settingsPath)
-	if err != nil {
-		t.Fatalf("read %s: %v (hook was never installed)", settingsPath, err)
-	}
-	for _, want := range []string{"SessionStart", "ao hooks command-code session-start"} {
-		if !strings.Contains(string(raw), want) {
-			t.Errorf("settings.json missing %q; standing instructions have no delivery hook:\n%s", want, raw)
-		}
 	}
 }
 

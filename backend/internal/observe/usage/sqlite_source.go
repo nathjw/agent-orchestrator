@@ -21,10 +21,9 @@ const defaultSQLiteChunkRows = 1000
 type sqliteUsageReader func(ctx context.Context, db *sql.DB, nativeSessionID string, after int64, limit int) ([]jsonlRecord, error)
 
 var sqliteUsageReaders = map[domain.UsageSourceKind]sqliteUsageReader{
-	domain.UsageSourceGooseLedger:     readGooseLedgerRows,
-	domain.UsageSourceOpenCodeDB:      readOpenCodeSteps,
-	domain.UsageSourceKiloDB:          readOpenCodeSteps,
-	domain.UsageSourceAgyConversation: readAgyGenerations,
+	domain.UsageSourceGooseLedger: readGooseLedgerRows,
+	domain.UsageSourceOpenCodeDB:  readOpenCodeSteps,
+	domain.UsageSourceKiloDB:      readOpenCodeSteps,
 }
 
 type snapshotUsageReader func(ctx context.Context, path, nativeSessionID string, after int64, limit int) ([]jsonlRecord, error)

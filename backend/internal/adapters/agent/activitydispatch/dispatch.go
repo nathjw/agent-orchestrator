@@ -10,11 +10,9 @@ package activitydispatch
 
 import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/activitystate"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/aider"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/commandcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cursor"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/deepseekharness"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/fake"
@@ -37,10 +35,8 @@ var Derivers = map[string]DeriveFunc{
 	// Adapters that parse hook payloads for finer-grained state keep their own
 	// deriver; the rest share the name-only StandardDeriveActivityState.
 	"claude-code":  claudecode.DeriveActivityState,
-	"command-code": commandcode.DeriveActivityState,
 	"grok":         claudecode.DeriveActivityState,
 	"codex":        codex.DeriveActivityState,
-	"agy":          agy.DeriveActivityState,
 	"aider":        aider.DeriveActivityState,
 	"opencode":     opencode.DeriveActivityState,
 	"opencode-v2":  opencodev2.DeriveActivityState,
@@ -72,16 +68,10 @@ const (
 	SignalCoverageComplete
 )
 
-// signalCoverageOverrides records harnesses whose callback coverage cannot be
-// inferred from a same-named Derivers entry. Aider has only a completion
-// callback. Continue's Claude-compatible hooks vary by installed CLI version,
-// so its terminal fallback is useful without treating hook silence as broken.
-// Command Code exposes no permission-request hook, so hook silence cannot
-// prove an idle pipeline either.
+// signalCoverageOverrides records harnesses with partial callback coverage.
 var signalCoverageOverrides = map[domain.AgentHarness]SignalCoverage{
-	domain.HarnessAider:       SignalCoveragePartial,
-	domain.HarnessCommandCode: SignalCoveragePartial,
-	domain.HarnessMemcode:     SignalCoveragePartial,
+	domain.HarnessAider:   SignalCoveragePartial,
+	domain.HarnessMemcode: SignalCoveragePartial,
 }
 
 // CoverageForHarness returns the activity-signal coverage for a selectable
