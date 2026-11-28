@@ -212,7 +212,6 @@ type sessionLifecycle interface {
 	StopHarnessSessions(ctx context.Context, harness domain.AgentHarness) ([]domain.SessionID, error)
 	ResumeHarnessSessions(ctx context.Context, ids []domain.SessionID) error
 	RetryVersionMoves(ctx context.Context) error
-	ObserveChatVersionSwitch(id domain.SessionID, version, result string)
 	MarkHarnessUpdated(ctx context.Context, harness domain.AgentHarness, version string, at time.Time) error
 	CountStaleBinarySessions(ctx context.Context) (map[domain.AgentHarness]int64, error)
 	RestoreAll(ctx context.Context) error
@@ -693,7 +692,6 @@ var _ sessionmanager.ChatLauncher = chatLauncher{}
 
 // Session Manager asserts these optional capabilities at runtime: a missing
 // forward compiles but silently turns the feature off.
-var _ sessionmanager.ChatVersionRefresher = chatLauncher{}
 var _ sessionmanager.ChatUpdateHibernator = chatLauncher{}
 var _ interface {
 	RunBackgroundTask(context.Context, domain.AgentHarness, ports.ChatStartConfig, string) (string, error)
@@ -837,10 +835,6 @@ func (c chatLauncher) HibernateChat(ctx context.Context, id domain.SessionID) (b
 	return c.svc.HibernateChat(ctx, id)
 }
 
-func (c chatLauncher) SwitchToInstalledRelease(ctx context.Context, id domain.SessionID, minIdle time.Duration) (bool, error) {
-	return c.svc.SwitchToInstalledRelease(ctx, id, minIdle)
-}
-
 func (c chatLauncher) HibernateChatForUpdate(ctx context.Context, id domain.SessionID) (bool, error) {
 	return c.svc.HibernateChatForUpdate(ctx, id)
 }
@@ -855,7 +849,6 @@ func (c chatLauncher) WaitForWake(ctx context.Context, id domain.SessionID) erro
 // method the wrapper forgets to forward is lost silently.
 var (
 	_ sessionmanager.ChatWakeWaiter       = chatLauncher{}
-	_ sessionmanager.ChatVersionRefresher = chatLauncher{}
 	_ sessionmanager.ChatUpdateHibernator = chatLauncher{}
 )
 

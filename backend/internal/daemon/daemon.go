@@ -837,7 +837,6 @@ func Run() (retErr error) {
 			invalidateHarnessBinary(agentSvc, harness, binaryCaches...)
 		}
 	})
-	chatSvc.SetVersionSwitchObserver(sessMgr.ObserveChatVersionSwitch)
 	systemInstall.SetOnSucceeded(func(target systeminstall.Target) {
 		harness, ok := installedAgentHarness(target)
 		if !ok {

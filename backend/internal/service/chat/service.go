@@ -81,12 +81,6 @@ type Service struct {
 	sides                 *sideManager
 	wakeChat              func(context.Context, domain.SessionID) error
 	hibernationEnabled    func() bool
-	// versionSwitches holds the release each stopped-for-refresh session is
-	// moving to, until its wake succeeds or fails.
-	versionSwitchMu sync.Mutex
-	versionSwitches map[domain.SessionID]string
-	// versionSwitchObserver hears how each such move ended.
-	versionSwitchObserver func(id domain.SessionID, version, result string)
 	viewMu                sync.Mutex
 	viewLeases            map[domain.SessionID]map[string]time.Time
 	viewClosedAt          map[domain.SessionID]time.Time
@@ -723,11 +717,6 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	queuedBeforeFirstController := false
 	preserveUndispatchedQueue := false
 	waking := s.isWaking(cfg.SessionID)
-	// A session whose move to a new harness release failed kept its queued
-	// messages for this start, the way a wake does (see versionSwitchFailed).
-	if sessionFound && sessionRecord.StaleBinary != nil && sessionRecord.StaleBinary.SwitchFailedAt != nil {
-		waking = true
-	}
 	if sessionFound && s.accountMoveAwaitingTarget(ctx, cfg.SessionID) {
 		waking = true
 	}

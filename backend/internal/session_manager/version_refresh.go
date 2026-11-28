@@ -10,21 +10,14 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
-// staleBinaryStore is the durable stale-release mark. It is optional so stores
-// without it simply never move sessions to a new release.
+// staleBinaryStore tracks releases still used by live sessions so installer
+// cleanup does not remove them.
 type staleBinaryStore interface {
 	MarkHarnessSessionsStale(ctx context.Context, harness domain.AgentHarness, version string, at time.Time) (int64, error)
-	ListVersionRefreshChatCandidates(ctx context.Context, idleBefore time.Time) ([]domain.SessionID, error)
 	CountStaleBinarySessions(ctx context.Context) (map[domain.AgentHarness]int64, error)
 }
 
-// ChatVersionRefresher is the Chat side of a move to a new harness release.
-type ChatVersionRefresher interface {
-	SwitchToInstalledRelease(ctx context.Context, id domain.SessionID, minIdle time.Duration) (bool, error)
-}
-
-// ChatWakeWaiter waits for the provider start a version move set off, so the
-// move keeps its permit until the new process is up.
+// ChatWakeWaiter waits for an installer recovery to finish starting its provider.
 type ChatWakeWaiter interface {
 	WaitForWake(ctx context.Context, id domain.SessionID) error
 }
@@ -60,82 +53,10 @@ func (m *Manager) CountStaleBinarySessions(ctx context.Context) (map[domain.Agen
 	return store.CountStaleBinarySessions(ctx)
 }
 
-// RefreshStaleChats moves idle Chat sessions that still run a replaced harness
-// release to the installed one. Each is stopped only under the same checks as
-// idle hibernation (no turn, queued message, pending approval, open view or
-// background work, and no interface transition), after minIdle of quiet so a
-// warm prompt cache is not thrown away, and started again right away, as
-// Account Manager moves its chats (#6274): the user finds it ready on the new
-// release and never has to restart it, whatever the hibernation setting.
-func (m *Manager) RefreshStaleChats(ctx context.Context, minIdle time.Duration) error {
-	store, ok := m.store.(staleBinaryStore)
-	if !ok {
-		return nil
-	}
-	refresher, ok := m.chat.(ChatVersionRefresher)
-	if !ok {
-		return nil
-	}
-	ids, err := store.ListVersionRefreshChatCandidates(ctx, time.Now().UTC().Add(-minIdle))
-	if err != nil {
-		return err
-	}
-	return m.forEachVersionMove(ctx, ids, func(ctx context.Context, id domain.SessionID) error {
-		if err := m.refreshStaleChat(ctx, refresher, id, minIdle); err != nil {
-			return fmt.Errorf("move chat %s to the installed release: %w", id, err)
-		}
-		return nil
-	})
-}
-
-func (m *Manager) refreshStaleChat(ctx context.Context, refresher ChatVersionRefresher, id domain.SessionID, minIdle time.Duration) error {
-	stopped, err := m.stopStaleChat(ctx, refresher, id, minIdle)
-	if err != nil || !stopped {
-		return err
-	}
-	// The provider starts in the background once the claim above is released.
-	// Wait for it here, still holding the caller's permit, so no more than
-	// maxConcurrentVersionMoves providers start at once.
-	waiter, ok := m.chat.(ChatWakeWaiter)
-	if !ok {
-		return nil
-	}
-	waitCtx, cancel := context.WithTimeout(ctx, versionMoveWakeTimeout)
-	defer cancel()
-	if err := waiter.WaitForWake(waitCtx, id); err != nil {
-		return fmt.Errorf("wait for the provider to start: %w", err)
-	}
-	return nil
-}
-
-// stopStaleChat stops the provider under the hibernation claim and sets off
-// its start on the installed release. It reports whether it stopped it.
-func (m *Manager) stopStaleChat(ctx context.Context, refresher ChatVersionRefresher, id domain.SessionID, minIdle time.Duration) (bool, error) {
-	operationCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	// The same claim idle hibernation takes: a restore, kill or switch in
-	// progress keeps the session as it is until the next sweep.
-	if err := m.beginAgentOperation(operationCtx, id, agentOperationHibernate); err != nil {
-		if errors.Is(err, errAgentOperationInProgress) {
-			return false, nil
-		}
-		return false, err
-	}
-	defer m.endAgentOperation(id, agentOperationHibernate)
-	active, err := m.hasActiveInterfaceTransition(operationCtx, id)
-	if err != nil || active {
-		return false, err
-	}
-	// The wake runs in the background and waits for this claim.
-	return refresher.SwitchToInstalledRelease(operationCtx, id, minIdle)
-}
-
-// maxConcurrentVersionMoves bounds sessions restarted at once, as Account
-// Manager's session moves do (#6274): each restart starts a provider process.
+// maxConcurrentVersionMoves bounds installer recovery attempts in flight.
 const maxConcurrentVersionMoves = 4
 
-// versionMoveSlots is the permit every move to a new release holds, from a
-// sweep or a turn end alike, until the session's new process has started.
+// versionMoveSlots holds recovery permits until the new provider starts.
 type versionMoveSlots struct {
 	once  sync.Once
 	slots chan struct{}
@@ -152,36 +73,8 @@ func (v *versionMoveSlots) acquire(ctx context.Context) (func(), error) {
 	}
 }
 
-// forEachVersionMove runs move for each session, at most four at a time
-// across every move in flight.
-func (m *Manager) forEachVersionMove(ctx context.Context, ids []domain.SessionID, move func(context.Context, domain.SessionID) error) error {
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	var errs []error
-	for _, id := range ids {
-		release, err := m.versionMoves.acquire(ctx)
-		if err != nil {
-			wg.Wait()
-			return errors.Join(append(errs, err)...)
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer release()
-			if err := move(ctx, id); err != nil {
-				mu.Lock()
-				errs = append(errs, err)
-				mu.Unlock()
-			}
-		}()
-	}
-	wg.Wait()
-	return errors.Join(errs...)
-}
-
-// versionRetries remembers sessions a version move stopped but could not
-// start again, so every sweep tries to resume them, as #6274 does for its
-// moves, instead of leaving them stopped until the user notices.
+// versionRetries remembers sessions an installer stopped but could not
+// restart. Periodic harness maintenance retries their native resume.
 type versionRetries struct {
 	mu       sync.Mutex
 	attempts map[domain.SessionID]int
@@ -299,11 +192,4 @@ func versionMoveStopped(rec domain.SessionRecord, chat ChatLauncher) bool {
 		return rec.Activity.State == domain.ActivityExited
 	}
 	return chat != nil && !chat.HasLiveChatController(rec.ID)
-}
-
-// ObserveChatVersionSwitch retains failed moves for retry after the wake settles.
-func (m *Manager) ObserveChatVersionSwitch(id domain.SessionID, _, result string) {
-	if result == "failed" {
-		m.versionRetries.note(id)
-	}
 }

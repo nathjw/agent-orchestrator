@@ -2,7 +2,6 @@ package store_test
 
 import (
 	"context"
-	"slices"
 	"testing"
 	"time"
 
@@ -87,67 +86,6 @@ func TestStaleBinaryMarkAppliesOnlyToLiveLaunchesOfTheHarness(t *testing.T) {
 	}
 	if counts, _ := s.CountStaleBinarySessions(ctx); counts[domain.HarnessClaudeCode] != 0 {
 		t.Fatalf("counts after relaunch = %v", counts)
-	}
-}
-
-func TestVersionRefreshChatCandidatesWaitForQuietAndSkipFailedSwitches(t *testing.T) {
-	ctx := context.Background()
-	s := newTestStore(t)
-	seedProject(t, s, "mer")
-	now := time.Now().UTC().Truncate(time.Second)
-	create := func(lastActivity time.Time) domain.SessionID {
-		rec := sampleRecord("mer")
-		rec.Mode, rec.Metadata.ControllerGeneration, rec.Metadata.ProviderConversationID = domain.SessionModeChat, "gen-1", "native-id"
-		rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: lastActivity}
-		created, err := s.CreateSession(ctx, rec)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return created.ID
-	}
-	quiet := create(now.Add(-20 * time.Minute))
-	recent := create(now.Add(-time.Minute))
-	failed := create(now.Add(-20 * time.Minute))
-	if got, _ := s.ListVersionRefreshChatCandidates(ctx, now.Add(-10*time.Minute)); len(got) != 0 {
-		t.Fatalf("unmarked candidates = %v", got)
-	}
-	if _, err := s.MarkHarnessSessionsStale(ctx, domain.HarnessClaudeCode, "2.1.300", now); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetSessionVersionSwitchFailed(ctx, failed, "2.1.300", now); err != nil {
-		t.Fatal(err)
-	}
-	got, err := s.ListVersionRefreshChatCandidates(ctx, now.Add(-10*time.Minute))
-	if err != nil || !slices.Equal(got, []domain.SessionID{quiet}) {
-		t.Fatalf("candidates = %v, %v; want only %s (not recent %s or failed %s)", got, err, quiet, recent, failed)
-	}
-	rec, _, _ := s.GetSession(ctx, failed)
-	if rec.StaleBinary == nil || rec.StaleBinary.SwitchFailedAt == nil {
-		t.Fatalf("failed switch = %+v", rec.StaleBinary)
-	}
-}
-
-// An orchestrator moves like any Chat session: the move starts it again right
-// away, so idle hibernation keeping orchestrators awake does not apply.
-func TestVersionRefreshChatCandidatesIncludeOrchestrators(t *testing.T) {
-	ctx := context.Background()
-	s := newTestStore(t)
-	seedProject(t, s, "mer")
-	now := time.Now().UTC().Truncate(time.Second)
-	rec := sampleRecord("mer")
-	rec.Kind = domain.KindOrchestrator
-	rec.Mode, rec.Metadata.ControllerGeneration, rec.Metadata.ProviderConversationID = domain.SessionModeChat, "gen-1", "native-id"
-	rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: now.Add(-20 * time.Minute)}
-	created, err := s.CreateSession(ctx, rec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.MarkHarnessSessionsStale(ctx, domain.HarnessClaudeCode, "2.1.308", now); err != nil {
-		t.Fatal(err)
-	}
-	got, err := s.ListVersionRefreshChatCandidates(ctx, now.Add(-10*time.Minute))
-	if err != nil || !slices.Equal(got, []domain.SessionID{created.ID}) {
-		t.Fatalf("candidates = %v, %v; want the idle stale orchestrator %s", got, err, created.ID)
 	}
 }
 

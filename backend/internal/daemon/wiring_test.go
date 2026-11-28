@@ -959,8 +959,7 @@ func (*fakeSessionLifecycle) StopHarnessSessions(context.Context, domain.AgentHa
 func (*fakeSessionLifecycle) ResumeHarnessSessions(context.Context, []domain.SessionID) error {
 	return nil
 }
-func (*fakeSessionLifecycle) RetryVersionMoves(context.Context) error                   { return nil }
-func (*fakeSessionLifecycle) ObserveChatVersionSwitch(domain.SessionID, string, string) {}
+func (*fakeSessionLifecycle) RetryVersionMoves(context.Context) error { return nil }
 func (*fakeSessionLifecycle) MarkHarnessUpdated(context.Context, domain.AgentHarness, string, time.Time) error {
 	return nil
 }

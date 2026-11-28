@@ -175,22 +175,19 @@ func (s *Service) liveViewLeasesLocked(id domain.SessionID) map[string]time.Time
 }
 
 // hibernateOptions selects why a provider is stopped. Idle hibernation is the
-// developer-mode setting; a version refresh stops a provider still running a
-// replaced harness release so its next start uses the installed one.
+// developer-mode setting; installer stops allow an executable to be replaced.
 type hibernateOptions struct {
-	versionRefresh bool
 	// forUpdate stops an idle provider so an installer can replace its
 	// executable; the session wakes on its next message or once the update ends.
 	forUpdate bool
 	// minIdle is how long the session must have been quiet.
 	minIdle time.Duration
-	// ignoreViews lets a refresh run under an open view: the user's next
-	// message is about to wake the session anyway.
+	// ignoreViews lets an installer stop an idle provider under an open view.
 	ignoreViews bool
 }
 
 func (o hibernateOptions) enabled(s *Service) bool {
-	if o.versionRefresh || o.forUpdate {
+	if o.forUpdate {
 		return true
 	}
 	return s.hibernationEnabled != nil && s.hibernationEnabled()
@@ -200,16 +197,15 @@ func (o hibernateOptions) enabled(s *Service) bool {
 // provider confirms it has no background work.
 func (o hibernateOptions) eligible(s *Service, rec domain.SessionRecord) bool {
 	candidate := rec
-	if (o.forUpdate || o.versionRefresh) && candidate.Kind == domain.KindOrchestrator {
-		// Idle hibernation keeps orchestrators running. An update or a move to
-		// a new release stops them only to start them again, so they go too,
-		// under the same turn, queue and approval checks.
+	if o.forUpdate && candidate.Kind == domain.KindOrchestrator {
+		// Idle hibernation keeps orchestrators running. An installer restarts
+		// them after updating, under the same turn, queue and approval checks.
 		candidate.Kind = ""
 	}
 	if !candidate.EligibleForChatHibernation() || rec.Activity.LastActivityAt.Add(o.minIdle).After(s.now()) {
 		return false
 	}
-	return !o.versionRefresh || (rec.StaleBinary != nil && rec.StaleBinary.SwitchFailedAt == nil)
+	return true
 }
 
 func (o hibernateOptions) viewed(s *Service, id domain.SessionID) bool {
@@ -220,16 +216,6 @@ func (o hibernateOptions) viewed(s *Service, id domain.SessionID) bool {
 // false result means the final locked eligibility check found useful work.
 func (s *Service) HibernateChat(ctx context.Context, id domain.SessionID) (bool, error) {
 	return s.hibernateChat(ctx, id, hibernateOptions{minIdle: IdleBeforeHibernate})
-}
-
-// HibernateChatForVersionRefresh stops an idle provider that still runs a
-// harness release an update replaced, whatever the hibernation setting. It
-// applies the same checks as idle hibernation, so it never stops a provider
-// with a turn, queued message, pending approval or background work, and never
-// one the user is viewing. minIdle keeps a recently used session, whose
-// prompt cache is still warm, on its release until it has been quiet longer.
-func (s *Service) HibernateChatForVersionRefresh(ctx context.Context, id domain.SessionID, minIdle time.Duration) (bool, error) {
-	return s.hibernateChat(ctx, id, hibernateOptions{versionRefresh: true, minIdle: max(minIdle, chatHibernateGrace)})
 }
 
 // HibernateChatForUpdate stops an idle provider, whatever the hibernation
@@ -400,13 +386,6 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 		case <-recoveryCtx.Done():
 			return false, fmt.Errorf("wait for hibernated chat controller: %w", recoveryCtx.Err())
 		}
-	}
-	if opts.versionRefresh {
-		// The wake that follows starts the installed release; remember which
-		// one, so a failed start keeps the user's queued messages.
-		s.noteVersionSwitch(id, fresh.StaleBinary.Version)
-		s.log.Info("chat session stopped to move to a new harness release", "session", id, "harness", fresh.Harness, "version", fresh.StaleBinary.Version)
-		return true, nil
 	}
 	if opts.forUpdate {
 		// The update starts it again once installed. Until then a wake can
@@ -686,15 +665,9 @@ func (s *Service) startBackgroundWake(id domain.SessionID) {
 				s.log.Warn("chat session could not wake during a harness update; queued messages kept for its resume", "session", id, "err", err)
 				return
 			}
-			if s.versionSwitchFailed(ctx, id, err) {
-				return
-			}
 			s.log.Warn("chat session could not wake; failing its queued messages", "session", id, "err", err)
 			s.failQueuedTurns(ctx, id, fmt.Sprintf("could not wake the agent: %v", err))
 			return
-		}
-		if version, switched := s.takeVersionSwitch(id); switched {
-			s.observeVersionSwitch(id, version, "succeeded")
 		}
 		if err := s.DrainQueued(ctx, id); err != nil {
 			s.log.Warn("chat session woke but could not deliver its queued messages", "session", id, "err", err)
