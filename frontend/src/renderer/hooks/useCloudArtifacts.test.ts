@@ -1,7 +1,6 @@
-import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { CloudCpSession } from "../lib/cloud-cp/types";
-import { cloudArtifactFileUrl, usePinnedArtifactUrl } from "./useCloudArtifacts";
+import { cloudArtifactFileUrl } from "./useCloudArtifacts";
 import { toCloudWorkspaceSession } from "./useWorkspaceQuery";
 
 function cloudSession(overrides: Partial<CloudCpSession> = {}): CloudCpSession {
@@ -75,37 +74,5 @@ describe("toCloudWorkspaceSession artifacts", () => {
 		expect(toCloudWorkspaceSession(cloudSession({ artifactCount: 1, artifactFiles: [file] }), project, "org-1").artifactFilesPending).toBeUndefined();
 		expect(toCloudWorkspaceSession(cloudSession({ artifactCount: 0 }), project, "org-1").artifactFilesPending).toBeUndefined();
 		expect(toCloudWorkspaceSession(cloudSession({ artifactCount: 1, isTerminated: true }), project, "org-1").artifactFilesPending).toBeUndefined();
-	});
-});
-
-describe("usePinnedArtifactUrl", () => {
-	const first = "https://cp.test/api/cloud/v1/artifact-files/one/";
-	const second = "https://cp.test/api/cloud/v1/artifact-files/two/";
-
-	it("keeps a refused URL until the root gives a different one", () => {
-		const { result, rerender } = renderHook(({ root }) => usePinnedArtifactUrl(root, "a.png", "v1"), { initialProps: { root: first } });
-		expect(result.current.url).toBe(`${first}a.png?v=v1`);
-		act(() => result.current.repin());
-		// A refresh in the same second gives the same root: the file keeps its URL.
-		rerender({ root: first });
-		expect(result.current.url).toBe(`${first}a.png?v=v1`);
-		rerender({ root: second });
-		expect(result.current.url).toBe(`${second}a.png?v=v1`);
-	});
-
-	it("keeps an unrefused URL while the root is refreshed", () => {
-		const { result, rerender } = renderHook(({ root }) => usePinnedArtifactUrl(root, "a.png", "v1"), { initialProps: { root: first } });
-		rerender({ root: second });
-		expect(result.current.url).toBe(`${first}a.png?v=v1`);
-	});
-
-	// The open file's viewer starts over when its onAccessRefused changes,
-	// which would drop an edit begun from the file's menu.
-	it("keeps repin and refresh the same across renders", () => {
-		const { result, rerender } = renderHook(({ root }) => usePinnedArtifactUrl(root, "a.md", "v1"), { initialProps: { root: first } });
-		const { repin, refresh } = result.current;
-		rerender({ root: second });
-		expect(result.current.repin).toBe(repin);
-		expect(result.current.refresh).toBe(refresh);
 	});
 });

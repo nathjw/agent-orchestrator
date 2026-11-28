@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useState } from "react";
 import type { WorkspaceSession } from "../types/workspace";
 import { useCloudCp } from "./useCloudCp";
 
@@ -63,30 +62,4 @@ export function useCloudArtifactAccess(session: Pick<WorkspaceSession, "id" | "c
 export function cloudArtifactFileUrl(root: string, path: string, version?: string): string {
 	const url = root + path.split("/").map(encodeURIComponent).join("/");
 	return version ? `${url}?v=${encodeURIComponent(version)}` : url;
-}
-
-/**
- * The URL an open cloud file is shown from, and the access root it was taken
- * from (for its relative links). It is taken when the file opens or changes,
- * and kept while the root is refreshed, so a refresh does not reload the open
- * file. After a read with the kept URL was refused, repin keeps it until a
- * root gives a different URL, then takes that one; refresh takes the current
- * root now, for a view that reloads anyway.
- */
-export function usePinnedArtifactUrl(root: string | undefined, path: string | undefined, version: string | undefined) {
-	const [pinned, setPinned] = useState<{ key: string; url?: string; root?: string; refused?: string }>();
-	const key = path === undefined ? "" : `${path}\n${version ?? ""}`;
-	let current = pinned?.key === key ? pinned : { key };
-	if ((current.url === undefined || current.refused !== undefined) && root !== undefined && path !== undefined) {
-		const url = cloudArtifactFileUrl(root, path, version);
-		if (url !== current.refused) {
-			current = { key, url, root };
-			setPinned(current);
-		}
-	}
-	// Stable, since a viewer that takes repin as its file's onAccessRefused
-	// starts over (leaving an edit) when the callback changes.
-	const repin = useCallback(() => setPinned((previous) => (previous?.url ? { ...previous, refused: previous.url } : previous)), []);
-	const refresh = useCallback(() => setPinned(undefined), []);
-	return { url: current.url, root: current.root, repin, refresh };
 }
