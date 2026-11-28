@@ -273,7 +273,6 @@ describe("ShellTerminalTab agent name", () => {
 
 	it.each([
 		{ where: "a remote host", place: { hostId: "box-a" } },
-		{ where: "the cloud", place: { cloud: { orgId: "org-1" } } },
 	])("keeps a shell on $where plain and unwatched", ({ place }) => {
 		useShellAgentStore.setState({ agents: { "shellterm-1": claude } });
 		renderTab({ appearance: "connected", shell: { ...shell, title: "Terminal 3", ...place } });

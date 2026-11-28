@@ -233,51 +233,7 @@ describe("cloud terminal routing", () => {
 		).toBe("workspace");
 	});
 
-	it("mints a workspace ticket for a cloud shell tab", async () => {
-		const cloudSession = {
-			...worker,
-			cloud: { orgId: "cloud-org" },
-			terminalHandleId: "cloud-session",
-		} satisfies WorkspaceSession;
-		const shell = {
-			cloud: { orgId: "cloud-org" },
-			createdAt: "2026-09-01T00:00:00Z",
-			handleId: "cloud-shell-1",
-			projectId: "proj-1",
-			sessionId: cloudSession.id,
-			title: "Terminal 1",
-			workingDir: "/workspace/repository",
-		} satisfies ShellTerminal;
-		const target = {
-			kind: "shell",
-			handleId: shell.handleId,
-			generation: shell.createdAt,
-			sessionId: cloudSession.id,
-			title: shell.title,
-		} satisfies TerminalTarget;
-		const view = renderCachedPane({
-			session: cloudSession,
-			sessions: [cloudSession],
-			shellTerminals: [shell],
-			terminalTarget: target,
-		});
-		try {
-			const createMux = [...terminalSessionOptions].reverse().find(
-				(options) => options.shellTerminalHandleId === shell.handleId,
-			)?.createMux;
-			expect(createMux).toBeTypeOf("function");
-			const before = cloudMuxOptions.length;
-			createMux?.();
-			expect(cloudMuxOptions).toHaveLength(before + 1);
-			expect(cloudMuxOptions.at(-1)?.kind).toBe("workspace");
-			await cloudMuxOptions.at(-1)?.mintTicket("workspace");
-			expect(cloudTicketMock).toHaveBeenCalledWith("cloud-org", cloudSession.id, {
-				kind: "workspace",
-			});
-		} finally {
-			view.restore();
-		}
-	});
+
 });
 
 describe("TerminalPane dropped files", () => {

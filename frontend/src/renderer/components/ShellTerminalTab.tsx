@@ -51,7 +51,7 @@ export function ShellTerminalTab({
 	const lastClickAtRef = useRef(0);
 	const canEdit = Boolean(onRename) && !shell.optimistic;
 	// Only the local daemon watches shells, so cloud and remote-host tabs stay plain.
-	const tracksAgent = !shell.optimistic && !shell.cloud && !shell.hostId;
+	const tracksAgent = !shell.optimistic && !shell.hostId;
 	useShellAgentStream(tracksAgent);
 	const agent = useShellAgentStore((state) => (tracksAgent ? state.agents[shell.handleId] : undefined));
 	const unseenDone = useShellAgentStore((state) => Boolean(state.unseenDone[shell.handleId]));

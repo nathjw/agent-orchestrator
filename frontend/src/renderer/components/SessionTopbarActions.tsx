@@ -198,12 +198,11 @@ export function SessionTopbarActions({
 				/>
 			) : null}
 			{/* Cues run from the topbar into the selected session. */}
-			{session && (supportsLocalCues || (!hostId && session.cloud)) ? (
+			{session && (supportsLocalCues) ? (
 				<span className="inline-flex" style={noDragStyle}>
 					<CueRunMenu
 						projectId={session.workspaceId}
 						sessionId={session.id}
-						cloudOrgId={session.cloud?.orgId}
 						disabled={!sessionCueTargetAvailable(session)}
 					/>
 				</span>

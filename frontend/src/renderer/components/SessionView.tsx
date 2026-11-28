@@ -776,7 +776,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	// session's worktree (the project id is only the fallback when the session's
 	// workspace can no longer be resolved).
 	const addShellTerminal = useCallback(() => {
-		const shell = openShellTerminal.open({ projectId: session?.workspaceId, sessionId, cloud: session?.cloud });
+		const shell = openShellTerminal.open({ projectId: session?.workspaceId, sessionId });
 		if (!shell) return;
 		setFileTabsBySession((current) => ({
 			...current,
@@ -1673,7 +1673,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 			const shell = shellTerminals.find((candidate) => candidate.handleId === key);
 			// Like a strip tab, a local shell shows the agent running in it; the
 			// group tab looks the agent up.
-			const tracksAgent = shell && !shell.optimistic && !shell.cloud && !shell.hostId;
+			const tracksAgent = shell && !shell.optimistic && !shell.hostId;
 			return {
 				key,
 				onSelect,
@@ -1749,7 +1749,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	splitNewTerminalRef.current = (side, anchorKey) => {
 		if (!session || isOrchestrator || !splitPanes) return undefined;
 		const anchor = anchorKey ?? (splittableKeys.has(selectedTabKey) ? selectedTabKey : SESSION_TAB_KEY);
-		const shell = openShellTerminal.open({ projectId: session.workspaceId, sessionId, cloud: session.cloud });
+		const shell = openShellTerminal.open({ projectId: session.workspaceId, sessionId });
 		if (!shell) return undefined;
 		const key = shell.handleId;
 		updateGroups((current) => splitBeside(current, anchor, key, side));
