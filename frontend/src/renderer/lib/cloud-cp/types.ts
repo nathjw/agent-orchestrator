@@ -476,7 +476,7 @@ export interface CloudCpCreateSessionRequest {
 	 * interface from it exactly as the local daemon resolves a spawn's (an
 	 * orchestrator starts in Chat where its harness can), and an orchestrator
 	 * keeps it for the workers it spawns. An older control plane rejects the
-	 * field (see createCloudSession).
+	 * field.
 	 */
 	defaultInterfaceMode?: CloudCpInterfaceMode;
 }

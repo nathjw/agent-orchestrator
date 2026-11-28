@@ -6,7 +6,6 @@ import { useTranslation } from "react-i18next";
 import { useStableArray } from "./useStable";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorCode, hasTrustedApiBaseUrl } from "../lib/api-client";
-import { FREESTYLE_PROVIDER } from "../lib/cloud-offering";
 import { CLOUD_WORKSPACE_LAYOUT, isCloudWorkspaceProject, projectRepositoryUrls, repoDirName } from "../lib/cloud-project-repos";
 import { CloudCpError, type CloudCpClient, type CloudCpProject, type CloudCpSession, type CloudCpSharedProject, type CloudCpSessionArtifact } from "../lib/cloud-cp";
 import { useCloudCp } from "./useCloudCp";
@@ -426,29 +425,6 @@ export function refreshCloudSessionLifecycle(queryClient: QueryClient): Promise<
 		queryClient.invalidateQueries({ queryKey: sharedCloudWorkspacesQueryKey }),
 		queryClient.invalidateQueries({ queryKey: ["cloud-session"] }),
 	]).then(() => undefined);
-}
-
-/**
- * Adds a session the desktop just created to the sessions list, when it runs
- * on Freestyle, so its view opens on the in-place start instead of the
- * startup screen shown while a session it does not know yet resolves. Other
- * providers (Coder) are left to the next list refresh, so their start is
- * unchanged.
- */
-/**
- * Adds a standalone agent's project the desktop just created to the projects
- * list, so its session, listed under that project, shows in the Scratchpad and
- * opens at once rather than after the list's next read.
- */
-export function seedCreatedStandaloneAgent(queryClient: QueryClient, baseUrl: string, orgId: string, project: CloudCpProject): void {
-	queryClient.setQueryData<CloudCpProject[]>([...cloudProjectsQueryKey, baseUrl, orgId], (current) =>
-		current === undefined || current.some((candidate) => candidate.id === project.id) ? current : [...current, project]);
-}
-
-export function seedCreatedFreestyleSession(queryClient: QueryClient, baseUrl: string, orgId: string, session: CloudCpSession): void {
-	if (session.sandboxProvider !== FREESTYLE_PROVIDER) return;
-	queryClient.setQueryData<CloudCpSession[]>([...cloudSessionsQueryKey, baseUrl, orgId], (current) =>
-		current === undefined || current.some((candidate) => candidate.id === session.id) ? current : [...current, session]);
 }
 
 // Maps one control-plane session onto the board's session shape. Cloud sessions

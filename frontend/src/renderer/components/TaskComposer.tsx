@@ -19,7 +19,7 @@ import { clientForHost } from "../lib/host-clients";
 import { agentAccountProviderFor, type AgentAccountProvider } from "../hooks/useAgentAccounts";
 import { useConnectedHosts } from "../hooks/useHostConnection";
 import { useResetStaleProjectTuning } from "../hooks/useResetStaleProjectTuning";
-import { CloudCpError, type CloudCpSession } from "../lib/cloud-cp";
+import { type CloudCpSession } from "../lib/cloud-cp";
 import {
 	cacheAgentReadiness,
 	ensureAgentReadiness,
@@ -30,15 +30,12 @@ import { useChatPermissionModesQuery } from "../hooks/useChatPermissionModes";
 import { useSettings } from "../hooks/useSettings";
 import { useOfferedModels } from "../hooks/useOfferedModels";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { invalidateCloudModelCatalogs, useCloudModelCatalog } from "../hooks/useCloudModelCatalog";
+import { useCloudModelCatalog } from "../hooks/useCloudModelCatalog";
 import { cloudModelCatalogGap, cloudModelVerdict, listsLocalModelsForCloud } from "../lib/cloud-model-catalog";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useProviderConnections } from "../hooks/useProviderConnections";
 import { CLOUD_AGENT_PROVIDERS, cloudAgentInfos, connectedCredentialType, credentialModelScope } from "../lib/cloud-agents";
-import { CloudTaskFilesNeedChatError, CloudTaskFilesUndeliveredError, createCloudChatSessionWithFiles, createCloudSession } from "../lib/cloud-session-create";
-import { uploadCloudAttachment } from "../lib/cloud-attachments";
-import { rememberStandaloneAgent } from "../lib/cloud-standalone-agents";
 import { cloudDefaultModel, cloudModelLabel, isConcreteModelID, isModelSelectable, modelChoiceLabel, splitClaudeModels, withoutLocalAvailability } from "../lib/agent-model-choices";
 import { fallbackEffort } from "../lib/effort";
 import {
@@ -49,7 +46,7 @@ import {
 	unknownAgentReadiness,
 	type AgentInfo,
 } from "../lib/agent-select-options";
-import { cloudSessionsQueryKey, seedCreatedFreestyleSession, seedCreatedStandaloneAgent, useCloudProjectsQuery } from "../hooks/useWorkspaceQuery";
+import { cloudSessionsQueryKey, useCloudProjectsQuery } from "../hooks/useWorkspaceQuery";
 import {
 	agentModelsQueryKey,
 	agentModelsQueryOptions,
@@ -229,10 +226,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 		clear: clearAttachments,
 		toSettledPayload,
 	} = useFileAttachments();
-	// Cloud vs local is decided here and nowhere else: a cloud project routes task
-	// creation to the control plane (which provisions a sandbox), while a local
-	// project keeps the existing daemon flow untouched.
-	const { client: cloudClient, baseUrl: cloudBaseUrl, userId: cloudUserId } = useCloudCp();
+	const { baseUrl: cloudBaseUrl, userId: cloudUserId } = useCloudCp();
 	const { org: cloudOrg } = useCloudOrg();
 	const cloudOffering = useCloudOffering();
 	const cloudProjects = useCloudProjectsQuery();
@@ -253,88 +247,6 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 	const agentDrafts = useRef<Record<string, TaskComposerAgentPreference>>({
 		...persistedPreferences?.agents,
 	}).current;
-	const createCloudTask = useCallback(
-		async (input: CreateTaskInput): Promise<string> => {
-			try {
-				const files = input.attachments ?? [];
-				// Files ride the first message of a Chat session (createCloudChatSessionWithFiles),
-				// on a control plane that takes them. A standalone agent starts without
-				// them: its own project comes with its session, and a start the files
-				// did not reach would leave that project behind.
-				// Both are final refusals (a code), so the page hands the task back to change.
-				if (files.length > 0 && (isCloudStandalone || cloudOffering.maxAttachmentBytes === undefined)) {
-					throw new TaskCreateError(t("newTask.cloudAttachmentsUnsupported", { defaultValue: "File attachments are not supported for cloud tasks yet." }), "CLOUD_ATTACHMENTS_UNSUPPORTED");
-				}
-				if (files.length > 0 && input.mode !== "chat") {
-					// No switch on the page picks the interface: an agent Cloud runs
-					// only in the terminal starts there, any other as the default
-					// session interface in Settings says.
-					throw new TaskCreateError(input.agent && !cloudOffering.chatHarnesses.includes(input.agent)
-						? t("newTask.cloudAttachmentsNeedChatAgent", { agent: agentLabel(input.agent), defaultValue: "Files can start a Cloud task only in Chat, which {{agent}} doesn't run in on Cloud. Choose another agent, or remove the files." })
-						: t("newTask.cloudAttachmentsNeedChatDefault", { defaultValue: "Files can start a Cloud task only in Chat. Set the default session interface to Chat in Settings > General, or remove the files." }),
-					"CLOUD_ATTACHMENTS_NEED_CHAT");
-				}
-				if (!cloudOrg?.id) throw new Error(t("newTask.unableToStart"));
-				// The agent is always the one the picker shows; with none there is nothing to start.
-				if (!input.agent) throw new Error(t("newTask.noReadyAgent"));
-				// No provider: the control plane runs the session on the project's
-				// stored provider (config.sandboxProvider), else the org's default.
-				// The task starts in the interface the composer resolved (its choice,
-				// else the default session interface); an older control plane that
-				// predates the field starts it in the terminal (createCloudSession).
-				const body = {
-					harness: input.agent,
-					displayName: input.brief.trim().slice(0, 100) || input.agent,
-					prompt: input.brief,
-					...(input.model ? { model: input.model } : {}),
-					...(input.effort ? { reasoningEffort: input.effort } : {}),
-					...(input.mode ? { interfaceMode: input.mode } : {}),
-					// Only a permission the user picked, as for a local task; without
-					// one the worker derives it from the session's mode.
-					...(input.approvalMode ? { approvalMode: input.approvalMode } : {}),
-				};
-				const createOptions = input.clientRequestId ? { idempotencyKey: input.clientRequestId } : undefined;
-				const orgId = cloudOrg.id;
-				let session;
-				if (isCloudStandalone) {
-					// The agent and its project come back together; its project joins
-					// the list now so the Scratchpad shows the agent at once.
-					const created = await cloudClient.createStandaloneAgent(orgId, body, createOptions);
-					seedCreatedStandaloneAgent(queryClient, cloudBaseUrl, orgId, created.project);
-					rememberStandaloneAgent(created.session.id, created.project.id);
-					session = created.session;
-				} else if (files.length > 0) {
-					({ session } = await createCloudChatSessionWithFiles(cloudClient, orgId,
-						{ projectId: input.projectId, kind: "worker", ...body, interfaceMode: "chat" }, files,
-						(sessionId, file, signal) => uploadCloudAttachment(cloudBaseUrl, orgId, sessionId, { name: file.name || "attachment", data: file.data }, { signal }),
-						{ idempotencyKey: input.clientRequestId }));
-				} else {
-					({ session } = await createCloudSession(cloudClient, orgId, { projectId: input.projectId, kind: "worker", ...body }, createOptions));
-				}
-				// The session's Chat composer shows, and its turns keep, what the task
-				// was started with, as a local task's chat does.
-				// The control plane provisions the sandbox asynchronously; surface the
-				// new session on the board immediately.
-				seedCreatedFreestyleSession(queryClient, cloudBaseUrl, cloudOrg.id, session);
-				void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
-				return session.id;
-			} catch (err) {
-				// Cloud refused a model the account's list lacks: the list the picker
-				// showed is older than Cloud's, so it is read again (the message says why).
-				if (err instanceof CloudCpError && err.code === "MODEL_UNAVAILABLE" && cloudOrg?.id && input.agent) {
-					void invalidateCloudModelCatalogs(queryClient, { baseUrl: cloudBaseUrl, userId: cloudUserId, orgId: cloudOrg.id, agent: input.agent });
-				}
-				// The code drives the same fallbacks a local create error does ("Create as Terminal").
-				if (err instanceof CloudCpError) throw new TaskCreateError(err.message, err.code, undefined, err.status);
-				// A task with files that left nothing behind is refused as final, to send again.
-				if (err instanceof CloudTaskFilesNeedChatError) throw new TaskCreateError(t("newTask.cloudAttachmentsStartedInTerminal", { defaultValue: err.message }), err.code);
-				if (err instanceof CloudTaskFilesUndeliveredError) throw new TaskCreateError(err.message, err.code);
-				throw err instanceof Error ? err : new Error(t("newTask.unableToStart"));
-			}
-		},
-		[cloudBaseUrl, cloudClient, cloudOffering.chatHarnesses, cloudOffering.maxAttachmentBytes, cloudOrg, cloudUserId, isCloudStandalone, queryClient, t],
-	);
-
 	const createDaemonTask = useCallback(
 		async (input: CreateTaskInput): Promise<string> => {
 			try {
@@ -418,8 +330,8 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 
 	const createTask = useCallback(
 		(input: CreateTaskInput): Promise<string> =>
-			isStandalone || taskParentId ? createStandaloneTask(input) : isCloudProject ? createCloudTask(input) : createDaemonTask(input),
-		[isStandalone, taskParentId, isCloudProject, createStandaloneTask, createCloudTask, createDaemonTask],
+			isStandalone || taskParentId ? createStandaloneTask(input) : createDaemonTask(input),
+		[isStandalone, taskParentId, createStandaloneTask, createDaemonTask],
 	);
 
 	const projectQuery = useQuery({
