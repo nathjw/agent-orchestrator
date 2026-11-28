@@ -8,8 +8,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 )
 
-// Keep the upstream routes/spec intact. This artifact refuses excluded
-// capabilities before their handlers, even for authenticated loopback callers.
+// Refuse remaining excluded capabilities until their handlers are removed.
 func localProfileMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if localprofile.Enabled && localProfileRouteDisabled(r.URL.Path) {
@@ -22,10 +21,6 @@ func localProfileMiddleware(next http.Handler) http.Handler {
 
 func localProfileRouteDisabled(path string) bool {
 	path = strings.TrimSuffix(path, "/")
-	switch path {
-	case "/api/v1/remote-host/account-token", "/api/v1/mobile/remote-access", "/api/v1/mobile/enable-tunnel-only", "/api/v1/mobile/secure-pairing":
-		return true
-	}
 	if !strings.HasPrefix(path, "/api/v1/") {
 		return false
 	}

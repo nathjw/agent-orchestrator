@@ -2665,21 +2665,13 @@ func agentOperations() []operation {
 	}
 }
 
-// mobileOperations declares the 5 /mobile control operations. These are
+// mobileOperations declares remote pairing and listener controls. These are
 // mounted on the loopback router (mountMobile in router.go), not the REST
 // /api/v1 group — only the desktop/CLI may enable, disable, or regenerate the
 // phone's LAN access; the phone never toggles its own connection. Must stay
 // 1:1 with the routes mountMobile registers (enforced by the parity test).
 func mobileOperations() []operation {
 	return []operation{
-		{
-			method: http.MethodPost, path: "/api/v1/remote-host/account-token", id: "issueRemoteHostAccountToken", tag: "mobile",
-			summary: "Issue a host-scoped account credential using the pairing password or a device token",
-			resps: []respUnit{
-				{http.StatusOK, controllers.RemoteHostAccountTokenResponse{}},
-				{http.StatusForbidden, envelope.APIError{}},
-			},
-		},
 		{
 			method: http.MethodPost, path: "/api/v1/remote-host/devices", id: "pairRemoteHostDevice", tag: "mobile",
 			summary:         "Exchange a one-time pairing code, or the pairing password, for this device's own token",
@@ -2724,15 +2716,6 @@ func mobileOperations() []operation {
 			},
 		},
 		{
-			method: http.MethodPost, path: "/api/v1/mobile/remote-access", id: "startMobileRemoteAccess", tag: "mobile",
-			summary: "Look for a connector again and start it, without rotating the password",
-			resps: []respUnit{
-				{http.StatusOK, controllers.MobileStatusResponse{}},
-				{http.StatusForbidden, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-			},
-		},
-		{
 			method: http.MethodPost, path: "/api/v1/mobile/enable", id: "enableMobile", tag: "mobile",
 			summary: "Enable the Connect Mobile LAN bridge and issue a fresh password",
 			resps: []respUnit{
@@ -2748,15 +2731,6 @@ func mobileOperations() []operation {
 				{http.StatusOK, controllers.MobileStatusResponse{}},
 				{http.StatusForbidden, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/mobile/enable-tunnel-only", id: "enableMobileTunnelOnly", tag: "mobile",
-			summary: "Enable the authenticated listener on loopback for a managed tunnel",
-			resps: []respUnit{
-				{http.StatusOK, controllers.MobileStatusResponse{}},
-				{http.StatusConflict, envelope.APIError{}},
-				{http.StatusForbidden, envelope.APIError{}},
 			},
 		},
 		{
@@ -2782,17 +2756,6 @@ func mobileOperations() []operation {
 			summary: "Revoke every device: rotate the pairing password, remove all device tokens and unlink the account",
 			resps: []respUnit{
 				{http.StatusOK, controllers.MobileStatusResponse{}},
-				{http.StatusForbidden, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/mobile/secure-pairing", id: "setMobileSecurePairing", tag: "mobile",
-			summary: "Turn TLS-over-Tailscale secure pairing on or off",
-			reqBody: controllers.SetSecurePairingRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.MobileStatusResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusForbidden, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 			},

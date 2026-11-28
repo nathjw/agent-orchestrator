@@ -2,8 +2,6 @@ package controllers
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,11 +24,8 @@ type mobileBridge interface {
 	Enable() (MobileStatusResponse, error)
 	EnableLANOnly() (MobileStatusResponse, error)
 	EnableLoopbackOnly() (MobileStatusResponse, error)
-	EnableTunnelOnly() (MobileStatusResponse, error)
 	Disable() error
 	Regenerate() (MobileStatusResponse, error)
-	StartRemoteAccess() (MobileStatusResponse, error)
-	SetSecurePairing(on bool) (MobileStatusResponse, error)
 	SetKeepAwake(on bool) (MobileStatusResponse, error)
 	SetBrowserRemoteAccess(on bool) (MobileStatusResponse, error)
 	SetKeepAwakeLid(on, lidClosed bool) (MobileStatusResponse, error)
@@ -40,48 +35,6 @@ type mobileBridge interface {
 // (status/enable/disable/regenerate) over the loopback API, delegating to a
 // mobileBridge and stamping the unencrypted-LAN warning onto every response.
 type MobileController struct{ Bridge mobileBridge }
-
-// RemoteHostAccountTokenResponse carries a separate credential to register
-// under an AO account. It is returned only to a caller with the pairing
-// password or the current account credential; the Cloud account never
-// receives the pairing password.
-type RemoteHostAccountTokenResponse struct {
-	HostID string `json:"hostId"`
-	Token  string `json:"token"`
-	// HostKey is the machine's Ed25519 public key, unpadded base64url, for
-	// the account listing: AO Cloud then needs the machine's own signature.
-	HostKey string `json:"hostKey"`
-}
-
-// IssueAccountToken returns a credential for account discovery after the caller
-// proves knowledge of the host's original connection password.
-func (c *MobileController) IssueAccountToken(w http.ResponseWriter, r *http.Request) {
-	issuer, ok := c.Bridge.(interface {
-		IssueAccountToken(string, string) (RemoteHostAccountTokenResponse, error)
-	})
-	if !ok {
-		envelope.WriteAPIError(w, r, http.StatusNotImplemented, "not_implemented", "REMOTE_HOST_ACCOUNT_TOKEN", "account pairing is unavailable", nil)
-		return
-	}
-	password := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	accountID := strings.TrimSpace(r.Header.Get("X-AO-Account-ID"))
-	var result RemoteHostAccountTokenResponse
-	var err error
-	// A device token is the proof: the device holds no pairing password.
-	if device, ok := c.Bridge.(interface {
-		IssueAccountTokenForDevice(string) (RemoteHostAccountTokenResponse, error)
-	}); ok && requestscope.CredentialFrom(r.Context()).Kind == requestscope.CredentialDevice {
-		result, err = device.IssueAccountTokenForDevice(accountID)
-	} else {
-		result, err = issuer.IssueAccountToken(password, accountID)
-	}
-	if err != nil {
-		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "REMOTE_HOST_ACCOUNT_TOKEN", "connection password required", nil)
-		return
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	envelope.WriteJSON(w, http.StatusOK, result)
-}
 
 // NewPairingCode handles POST /api/v1/mobile/pairing-code. The route is
 // loopback-only, so only this machine can let a new device in.
@@ -185,17 +138,6 @@ func (c *MobileController) Status(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, withWarning(c.Bridge.Status()))
 }
 
-// StartRemoteAccess re-checks for a connector and starts it, leaving the
-// connection password alone so an already-paired phone keeps working.
-func (c *MobileController) StartRemoteAccess(w http.ResponseWriter, r *http.Request) {
-	res, err := c.Bridge.StartRemoteAccess()
-	if err != nil {
-		envelope.WriteAPIError(w, r, http.StatusInternalServerError, "internal", "MOBILE_REMOTE_ACCESS", err.Error(), nil)
-		return
-	}
-	envelope.WriteJSON(w, http.StatusOK, withWarning(res))
-}
-
 // Enable turns the bridge on and returns the resulting status (with password).
 func (c *MobileController) Enable(w http.ResponseWriter, r *http.Request) {
 	res, err := c.Bridge.Enable()
@@ -227,17 +169,6 @@ func (c *MobileController) EnableLoopbackOnly(w http.ResponseWriter, r *http.Req
 	envelope.WriteJSON(w, http.StatusOK, withWarning(res))
 }
 
-// EnableTunnelOnly binds the authenticated listener to loopback for a managed
-// connector without publishing its port on the host's network interfaces.
-func (c *MobileController) EnableTunnelOnly(w http.ResponseWriter, r *http.Request) {
-	res, err := c.Bridge.EnableTunnelOnly()
-	if err != nil {
-		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "MOBILE_ENABLE_TUNNEL_ONLY", err.Error(), nil)
-		return
-	}
-	envelope.WriteJSON(w, http.StatusOK, withWarning(res))
-}
-
 // Disable turns the bridge off and returns the resulting status.
 func (c *MobileController) Disable(w http.ResponseWriter, r *http.Request) {
 	if err := c.Bridge.Disable(); err != nil {
@@ -252,21 +183,6 @@ func (c *MobileController) Regenerate(w http.ResponseWriter, r *http.Request) {
 	res, err := c.Bridge.Regenerate()
 	if err != nil {
 		envelope.WriteAPIError(w, r, http.StatusInternalServerError, "internal", "MOBILE_REGEN", err.Error(), nil)
-		return
-	}
-	envelope.WriteJSON(w, http.StatusOK, withWarning(res))
-}
-
-// SecurePairing turns the TLS-over-Tailscale pairing mode on or off.
-func (c *MobileController) SecurePairing(w http.ResponseWriter, r *http.Request) {
-	var body SetSecurePairingRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "invalid_request", "MOBILE_SECURE_PAIRING", "invalid body", nil)
-		return
-	}
-	res, err := c.Bridge.SetSecurePairing(body.Enabled)
-	if err != nil {
-		envelope.WriteAPIError(w, r, http.StatusInternalServerError, "internal", "MOBILE_SECURE_PAIRING", err.Error(), nil)
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, withWarning(res))
@@ -1048,81 +964,6 @@ func (b *BridgeService) RestoreOnBoot(state mobilebridge.State) error {
 	}
 	b.startConnectorsLocked(port, state)
 	return wakeErr
-}
-
-// hostPublicKey is the machine's host key for the listing, or empty when it
-// cannot be read: the listing then has none, and the machine's requests keep
-// working with the digest alone.
-func (b *BridgeService) hostPublicKey() string {
-	key, err := mobilebridge.HostPublicKey(b.ConfigPath)
-	if err != nil {
-		return ""
-	}
-	return key
-}
-
-// IssueAccountToken returns the existing credential for a retry by the same
-// account, or replaces it after the caller proves the original pairing
-// password while linking a different account.
-func (b *BridgeService) IssueAccountToken(password, accountID string) (RemoteHostAccountTokenResponse, error) {
-	return b.issueAccountToken(password, false, accountID)
-}
-
-// IssueAccountTokenForDevice issues the account token to a device holding its own token.
-func (b *BridgeService) IssueAccountTokenForDevice(accountID string) (RemoteHostAccountTokenResponse, error) {
-	return b.issueAccountToken("", true, accountID)
-}
-
-func (b *BridgeService) issueAccountToken(password string, device bool, accountID string) (RemoteHostAccountTokenResponse, error) {
-	b.transitionMu.Lock()
-	defer b.transitionMu.Unlock()
-	state, err := mobilebridge.Load(b.ConfigPath)
-	if err != nil {
-		return RemoteHostAccountTokenResponse{}, err
-	}
-	if !state.Enabled {
-		return RemoteHostAccountTokenResponse{}, errors.New("connection password required")
-	}
-	// A current account token is already the desired credential. Returning it
-	// makes retries safe even when the cloud registration request was lost.
-	if state.AccountToken != "" && mobilebridge.PasswordMatches(state.AccountTokenHash, password) {
-		return RemoteHostAccountTokenResponse{HostID: b.HostID, Token: state.AccountToken, HostKey: b.hostPublicKey()}, nil
-	}
-	if !device && !mobilebridge.PasswordMatches(mobilebridge.HashPassword(state.Password), password) {
-		return RemoteHostAccountTokenResponse{}, errors.New("connection password required")
-	}
-	accountID = strings.TrimSpace(accountID)
-	if len(accountID) > 256 {
-		accountID = ""
-	}
-	// A pairing-password retry from the same signed-in account reuses the
-	// durable token. A different account intentionally rotates it.
-	if accountID != "" && accountID == state.AccountTokenOwner && state.AccountToken != "" &&
-		mobilebridge.PasswordMatches(state.AccountTokenHash, state.AccountToken) {
-		return RemoteHostAccountTokenResponse{HostID: b.HostID, Token: state.AccountToken, HostKey: b.hostPublicKey()}, nil
-	}
-	setter, ok := b.LAN.(interface{ SetAccountTokenHash(string) })
-	if !ok {
-		return RemoteHostAccountTokenResponse{}, errors.New("account pairing is unavailable")
-	}
-	secret := make([]byte, 32)
-	if _, err := rand.Read(secret); err != nil {
-		return RemoteHostAccountTokenResponse{}, err
-	}
-	token := hex.EncodeToString(secret)
-	state.AccountTokenHash = mobilebridge.HashPassword(token)
-	state.AccountToken = token
-	state.AccountTokenOwner = accountID
-	if err := mobilebridge.Save(b.ConfigPath, state); err != nil {
-		return RemoteHostAccountTokenResponse{}, err
-	}
-	setter.SetAccountTokenHash(state.AccountTokenHash)
-	// The connector asks AO Cloud now, so a machine another account took
-	// leaves the old account's tunnel. The device that asked lists the new
-	// token only after this returns; until then the connector reads AO
-	// Cloud's refusal as a link on its way and keeps serving.
-	b.nudgeTunnel()
-	return RemoteHostAccountTokenResponse{HostID: b.HostID, Token: token, HostKey: b.hostPublicKey()}, nil
 }
 
 var (

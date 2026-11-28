@@ -3280,11 +3280,6 @@ type SecurePairingStatus struct {
 	Reason string `json:"reason"`
 }
 
-// SetSecurePairingRequest is the body of POST /api/v1/mobile/secure-pairing.
-type SetSecurePairingRequest struct {
-	Enabled bool `json:"enabled"`
-}
-
 // PushPairingIDParam is the {id} path parameter for the unpair route. It accepts
 // either the phone's install ID or, from builds that predate install IDs, its
 // push token.
