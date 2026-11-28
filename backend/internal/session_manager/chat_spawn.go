@@ -301,7 +301,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		ForkHandoffNote:         forkHandoffNote,
 		ForkFirstStart:          in.cfg.Fork != nil && in.cfg.Fork.PrepareChat != nil,
 		AdditionalDirectories:   workspaceProjectDirectories(in.workspace.Path, in.workspaceProject),
-		MCPServers:              m.aoMCPServers(ctx, in.cfg.Harness, env),
+		MCPServers:              m.aoMCPServers(ctx, env),
 		ExpectedControllerOwner: in.record.ControllerOwner(),
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
 			prepared, launchEnv, prepareErr := m.prepareChatControllerEnv(
@@ -402,11 +402,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 // Service keeps it for every later start and resume of the session (edit,
 // rollback, fork). Its env holds only what the CLI needs to reach this daemon
 // for this session, never a credential such as AO_BROWSER_CAPABILITY.
-func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness, env map[string]string) []ports.ChatMCPServerConfig {
-	if harness == domain.HarnessUnreal {
-		// Its harness takes no tool servers; the agent uses `ao render`.
-		return nil
-	}
+func (m *Manager) aoMCPServers(ctx context.Context, env map[string]string) []ports.ChatMCPServerConfig {
 	executable, err := m.executable()
 	if err != nil || !filepath.IsAbs(executable) {
 		m.logger.Warn("chat session gets no ao tool server; the agent can still run ao render",
@@ -630,7 +626,7 @@ func (m *Manager) resumeChatController(
 		Permissions:             agentConfig.Permissions,
 		SystemPrompt:            systemPrompt,
 		AdditionalDirectories:   additionalDirectories,
-		MCPServers:              m.aoMCPServers(ctx, rec.Harness, env),
+		MCPServers:              m.aoMCPServers(ctx, env),
 		ExpectedControllerOwner: rec.ControllerOwner(),
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
 			if preparedImportEnv {

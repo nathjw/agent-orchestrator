@@ -311,7 +311,7 @@ func TestEffectiveHarnessAndAgentConfig(t *testing.T) {
 	}
 
 	// Explicit harness always wins.
-	if h := effectiveHarness(domain.HarnessAider, domain.KindWorker, cfg); h != domain.HarnessAider {
+	if h := effectiveHarness(domain.HarnessGemini, domain.KindWorker, cfg); h != domain.HarnessGemini {
 		t.Fatalf("explicit harness = %q, want aider", h)
 	}
 	// Empty harness falls back to the role override per kind.
@@ -334,7 +334,7 @@ func TestEffectiveHarnessAndAgentConfig(t *testing.T) {
 	// A launch harness that differs from the role's configured harness drops the
 	// role's model/mode — they were tuned for the other agent — but keeps the
 	// harness-neutral permissions.
-	if got := effectiveAgentConfig(domain.HarnessAider, domain.KindWorker, cfg); got.Model != "base" || got.Mode != "low" || got.Permissions != domain.PermissionModeAuto {
+	if got := effectiveAgentConfig(domain.HarnessGemini, domain.KindWorker, cfg); got.Model != "base" || got.Mode != "low" || got.Permissions != domain.PermissionModeAuto {
 		t.Fatalf("mismatched-harness worker config = %#v, want model=base mode=low permissions=auto", got)
 	}
 	// A role override with no harness pinned is deliberately treated as
@@ -346,7 +346,7 @@ func TestEffectiveHarnessAndAgentConfig(t *testing.T) {
 		AgentConfig: domain.AgentConfig{Model: "base", Mode: "low"},
 		Worker:      domain.RoleOverride{AgentConfig: domain.AgentConfig{Model: "worker", Mode: "high"}},
 	}
-	for _, harness := range []domain.AgentHarness{domain.HarnessAider, domain.HarnessCodex} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessGemini, domain.HarnessCodex} {
 		got := effectiveAgentConfig(harness, domain.KindWorker, unpinned)
 		if got.Model != "worker" || got.Mode != "high" {
 			t.Fatalf("unpinned worker config for %q = %#v, want model=worker mode=high", harness, got)
@@ -670,7 +670,7 @@ func TestResolveAgentConfigRejectsExplicitEffortForUnsupportedHarness(t *testing
 	m := &Manager{modelCatalog: tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
 		{ID: "gemini-2.5-pro", IsDefault: true, Efforts: []string{"low", "high"}},
 	}}}}
-	for _, harness := range []domain.AgentHarness{domain.HarnessDroid, domain.HarnessAider, domain.HarnessAmp} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessQwen, domain.HarnessGemini, domain.HarnessOpenCode} {
 		// A flagged explicit effort override must fail loudly instead of being
 		// silently discarded: the caller asked for something the harness cannot
 		// honor.
@@ -681,7 +681,7 @@ func TestResolveAgentConfigRejectsExplicitEffortForUnsupportedHarness(t *testing
 		if !errors.Is(err, ports.ErrUnsupportedEffort) {
 			t.Fatalf("harness %q override error = %v, want ErrUnsupportedEffort", harness, err)
 		}
-		if !strings.Contains(err.Error(), "only supported for codex, claude-code, command-code, and hermes") {
+		if !strings.Contains(err.Error(), "only supported for Codex, Claude Code, OpenCode 2") {
 			t.Fatalf("harness %q error = %v, want support hint", harness, err)
 		}
 		// Unflagged request-carried effort still clears silently, matching the
@@ -701,7 +701,7 @@ func TestResolveAgentConfigRejectsExplicitEffortForUnsupportedHarness(t *testing
 	// Inherited project/role effort still clears silently: nothing explicit was
 	// requested, so there is nothing to reject.
 	resolved, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
-		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessDroid,
+		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessQwen,
 		AgentConfig: ports.AgentConfig{Model: "gemini-2.5-pro"},
 	}, domain.ProjectConfig{Worker: domain.RoleOverride{AgentConfig: domain.AgentConfig{Effort: "high"}}})
 	if err != nil {
@@ -855,64 +855,6 @@ func TestResolveCodexTUIAgentConfigFallsBackWhenCatalogLookupTimesOut(t *testing
 	m.modelCatalog = tuningCatalog{err: context.Canceled}
 	if _, err := m.resolveTUIAgentConfig(ctx, cfg, domain.ProjectConfig{}, cfg.AgentConfig); err == nil {
 		t.Fatal("cancelled spawn launched")
-	}
-}
-
-func TestResolveHermesAgentConfigPassesReasoningThrough(t *testing.T) {
-	// Hermes takes effort as native --reasoning for any model, including typed
-	// IDs its configuration catalog does not list, so the level is forwarded.
-	m := &Manager{modelCatalog: tuningCatalog{err: errors.New("discovery failed")}}
-	resolved, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
-		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessHermes,
-		AgentConfig: ports.AgentConfig{Model: "MiniMax-M2", Effort: "high"}, EffortOverride: true,
-	}, domain.ProjectConfig{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resolved.Model != "MiniMax-M2" || resolved.Effort != "high" {
-		t.Fatalf("resolved = %#v, want model MiniMax-M2 effort high", resolved)
-	}
-}
-
-func TestResolveCommandCodeTUIAgentConfigPassesEffortThrough(t *testing.T) {
-	// Command Code's catalog advertises no effort levels, so resolution must
-	// forward the raw level without consulting the catalog at all — even a
-	// discovery failure must not clear it or fail the spawn.
-	m := &Manager{modelCatalog: tuningCatalog{err: errors.New("discovery failed")}}
-
-	resolved, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
-		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCommandCode,
-		RequestedMode: domain.SessionModeTUI,
-		AgentConfig:   ports.AgentConfig{Model: "deepseek/deepseek-v4-flash", Effort: "high"},
-	}, domain.ProjectConfig{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resolved.Model != "deepseek/deepseek-v4-flash" || resolved.Effort != "high" {
-		t.Fatalf("resolved = %#v, want model deepseek/deepseek-v4-flash effort high", resolved)
-	}
-
-	resolved, err = m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
-		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCommandCode,
-		RequestedMode: domain.SessionModeTUI,
-	}, domain.ProjectConfig{Worker: domain.RoleOverride{AgentConfig: domain.AgentConfig{Effort: "medium"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resolved.Effort != "medium" {
-		t.Fatalf("project effort = %q, want medium", resolved.Effort)
-	}
-
-	resolved, err = m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
-		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessOpenCode,
-		RequestedMode: domain.SessionModeTUI,
-		AgentConfig:   ports.AgentConfig{Effort: "high"},
-	}, domain.ProjectConfig{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resolved.Effort != "" {
-		t.Fatalf("non-effort harness effort = %q, want cleared", resolved.Effort)
 	}
 }
 

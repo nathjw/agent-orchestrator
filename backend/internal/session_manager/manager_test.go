@@ -2214,35 +2214,6 @@ func TestRestore_RotatesSupervisedAgentGeneration(t *testing.T) {
 	}
 }
 
-func TestRestore_RotatesSupervisedAgentGeneration_Agy(t *testing.T) {
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
-	seedTerminal(st, "mer-1", domain.SessionMetadata{WorkspacePath: "/ws/mer-1", Branch: "b", AgentSessionID: "agent-x", RuntimeLaunchID: "launch-old"})
-	rec := st.sessions["mer-1"]
-	rec.Harness = domain.HarnessAgy
-	st.sessions["mer-1"] = rec
-	rt := &fakeRuntime{}
-	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"agy", "--conversation", "agent-x"}}}
-	m := New(Deps{
-		Runtime: rt, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{}, Store: st,
-		Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st},
-		LookPath:    func(string) (string, error) { return "/bin/true", nil },
-		Executable:  func() (string, error) { return "/opt/ao", nil },
-		NewLaunchID: func() string { return "launch-new" },
-	})
-
-	result, err := m.RestoreWithMode(ctx, "mer-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Session.Metadata.RuntimeLaunchID != "launch-new" {
-		t.Fatalf("restored launch id = %q, want launch-new", result.Session.Metadata.RuntimeLaunchID)
-	}
-	if result.Session.Metadata.AgentSessionIDLaunchID != "launch-new" {
-		t.Fatalf("restored native identity launch = %q, want launch-new", result.Session.Metadata.AgentSessionIDLaunchID)
-	}
-}
-
 func TestExitAgentStopsOnlyControllerAndPreservesSessionIdentity(t *testing.T) {
 	m, st, runtime, _ := newManager()
 	st.sessions["mer-1"] = domain.SessionRecord{
@@ -6110,7 +6081,7 @@ func TestSpawnWorker_PromptFileFailureBlocksFileOnlyHarness(t *testing.T) {
 		LookPath:  lookPath,
 	})
 
-	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessAider, Prompt: "do it"})
+	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessOpenCode, Prompt: "do it"})
 	if err == nil {
 		t.Fatal("Spawn succeeded, want prompt-file error for file-only harness")
 	}
@@ -6122,7 +6093,7 @@ func TestSpawnWorker_PromptFileFailureBlocksFileOnlyHarness(t *testing.T) {
 	}
 }
 
-func TestSpawnWorker_PromptFileFailureBlocksCommandCode(t *testing.T) {
+func TestSpawnWorker_PromptFileFailureBlocksGemini(t *testing.T) {
 	st := newFakeStore()
 	agent := &recordingAgent{}
 	dataDir := blockedDataDir(t)
@@ -6138,7 +6109,7 @@ func TestSpawnWorker_PromptFileFailureBlocksCommandCode(t *testing.T) {
 		LookPath:  lookPath,
 	})
 
-	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCommandCode, Prompt: "do it"})
+	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessGemini, Prompt: "do it"})
 	if err == nil {
 		t.Fatal("Spawn succeeded, want prompt-file error for Command Code")
 	}
@@ -6705,7 +6676,7 @@ func TestRestore_FallsBackToInlineWhenPromptFileUnavailable(t *testing.T) {
 func TestRestore_PromptFileFailureBlocksFileOnlyHarness(t *testing.T) {
 	st := newFakeStore()
 	st.sessions["mer-1"] = domain.SessionRecord{
-		ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessAider, IsTerminated: true,
+		ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessOpenCode, IsTerminated: true,
 		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-1", Branch: "b", AgentSessionID: "agent-x", Prompt: "do it"},
 	}
 	agent := &recordingAgent{}
@@ -6917,12 +6888,11 @@ func TestRestore_OpenCodeWithoutAgentSessionIDFallsBackToSavedPrompt(t *testing.
 	}
 }
 
-func TestRestore_AgyAndCopilotWithoutAgentSessionIDFallBackToSavedPrompt(t *testing.T) {
+func TestRestore_CopilotWithoutAgentSessionIDFallBackToSavedPrompt(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		harness domain.AgentHarness
 	}{
-		{name: "agy", harness: domain.HarnessAgy},
 		{name: "copilot", harness: domain.HarnessCopilot},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -6965,12 +6935,11 @@ func TestRestore_AgyAndCopilotWithoutAgentSessionIDFallBackToSavedPrompt(t *test
 	}
 }
 
-func TestRestore_AgyAndCopilotWithAgentSessionIDUseNativeResume(t *testing.T) {
+func TestRestore_CopilotWithAgentSessionIDUseNativeResume(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		harness domain.AgentHarness
 	}{
-		{name: "agy", harness: domain.HarnessAgy},
 		{name: "copilot", harness: domain.HarnessCopilot},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -7017,12 +6986,11 @@ func TestRestore_AgyAndCopilotWithAgentSessionIDUseNativeResume(t *testing.T) {
 	}
 }
 
-func TestRestore_AgyAndCopilotPromptlessWorkersWithoutAgentSessionIDNotResumable(t *testing.T) {
+func TestRestore_CopilotPromptlessWorkersWithoutAgentSessionIDNotResumable(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		harness domain.AgentHarness
 	}{
-		{name: "agy", harness: domain.HarnessAgy},
 		{name: "copilot", harness: domain.HarnessCopilot},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -11703,7 +11671,7 @@ func TestSend_TUIStartupPendingRejectsDelivery(t *testing.T) {
 func TestSend_HooklessTUIStartupAllowsDelivery(t *testing.T) {
 	st := newFakeStore()
 	st.sessions["s1"] = domain.SessionRecord{
-		ID: "s1", Harness: domain.HarnessAider, Mode: domain.SessionModeTUI,
+		ID: "s1", Harness: domain.HarnessOpenCode, Mode: domain.SessionModeTUI,
 		Activity: domain.Activity{State: domain.ActivityIdle},
 		Metadata: domain.SessionMetadata{RuntimeHandleID: "h1"},
 	}
