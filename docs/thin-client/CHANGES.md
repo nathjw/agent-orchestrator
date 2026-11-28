@@ -6,6 +6,13 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
 ## Task pull request stacks (2026-11-28)
 
+- `7e5ad2f0df` reconciles each PR's newest membership observation, including
+  successful no-stack results, before displaying older stack layers. Source
+  identities and original observation times survive cache collection and
+  failed refreshes; newer complete snapshots can restore membership. Tracked
+  identities and links use existing browser-URL normalization while per-PR
+  action cache keys remain unchanged. Hook and native fixtures cover API-form
+  summary URLs, bounded refreshes, external layers and recovery.
 - `ea99bd5d33` stabilizes the settings recovery integration fixture by waiting
   for the focused Account tab. The initial list's search toolbar disappears
   when that page opens; settled-view, shuffled and cleanup controls identify
