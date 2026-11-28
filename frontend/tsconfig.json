@@ -39,7 +39,6 @@
 		"src/**/*.ts",
 		"src/**/*.tsx",
 		"forge.config.ts",
-		"makers/**/*.ts",
 		"vite.preload.config.ts",
 		"forge.thin-client.config.ts",
 		"vite.thin.main.config.ts",
