@@ -295,11 +295,9 @@ export const ChatComposer = memo(function ChatComposer({
 	skills = [],
 	filePaths = [],
 	filePathsTruncated,
-	onFileQuery,
 	onStageAttachments,
 	nativeImages,
 	onSteer,
-	showSteerButton,
 	onInterrupt,
 	onContinue,
 	canSteer,
@@ -390,16 +388,10 @@ export const ChatComposer = memo(function ChatComposer({
 	onHeldAttachmentsChange?: (attachments: FileAttachmentPayload[], preparing: boolean) => void;
 	/** A contextual prompt shown before an otherwise empty conversation begins. */
 	emptyPlaceholder?: string;
-	/** A proposed next message, kept out of the draft until accepted with Tab. */
 	/** The provider's skills. Empty leaves `/` an ordinary character. */
 	skills?: ChatSkill[];
 	/** Worktree-relative paths offered for `@`. Empty leaves `@` ordinary. */
 	filePaths?: string[];
-	/**
-	 * Told what follows "@" as it is typed, for a workspace whose files are searched
-	 * rather than listed up front (a Cloud session's): it answers through filePaths.
-	 */
-	onFileQuery?: (query: string) => void;
 	/** The path list was capped, so the menu says so rather than implying it is all. */
 	filePathsTruncated?: boolean;
 	/**
@@ -415,8 +407,6 @@ export const ChatComposer = memo(function ChatComposer({
 	 * cannot steer and the choice is never offered.
 	 */
 	onSteer?: (text: string, attachments?: FileAttachmentPayload[], clientMessageId?: string, recoverOnly?: boolean) => Promise<ChatSteerOutcome | void>;
-	/** Expose steering as a separate action while a Cloud turn is running. */
-	showSteerButton?: boolean;
 	/** Stop the turn already running when there is no draft to send. */
 	onInterrupt?: () => void;
 	/**
@@ -778,10 +768,6 @@ export const ChatComposer = memo(function ChatComposer({
 		() => suggestionsFor(trigger),
 		[trigger, dismissedKey, suggestionsFor],
 	);
-	const fileQuery = trigger?.kind === "file" ? trigger.query : undefined;
-	useEffect(() => {
-		if (fileQuery !== undefined) onFileQuery?.(fileQuery);
-	}, [fileQuery, onFileQuery]);
 
 	const menuOpen = suggestions.length > 0;
 	// Clamped rather than trusted: the list re-ranks on every keystroke, so the
@@ -2613,11 +2599,6 @@ export const ChatComposer = memo(function ChatComposer({
 					</div>
 
 					<div role="group" aria-label="Send message controls" className="flex h-7 shrink-0 items-center">
-						{showSteerButton && canSteerDraft && (hasText || staged) ? (
-							<Button type="button" variant="ghost" size="sm" disabled={!sendActionEnabled} onClick={() => void submit(undefined, true)} aria-label="Steer into running turn">
-								Steer
-							</Button>
-						) : null}
 
 						<Tooltip>
 							<TooltipTrigger asChild>
