@@ -4096,9 +4096,7 @@ type SettingsResponse struct {
 	LocalEnabled bool `json:"localEnabled"`
 	// ChatHibernationEnabled is the developer-mode gate for idle Chat process shutdown.
 	ChatHibernationEnabled bool `json:"chatHibernationEnabled"`
-	// VersionRefresh moves idle open sessions to a harness release installed while they ran.
-	VersionRefresh bool `json:"versionRefresh" description:"After a harness update, idle open sessions restart on the new release instead of running the old one until they happen to restart."`
-	AccountHandoff bool `json:"accountHandoff" description:"A Chat turn refused for a usage limit moves its session to another signed-in account of the same agent with room, and the prompt is retried there once (Settings, Agent accounts)."`
+	AccountHandoff         bool `json:"accountHandoff" description:"A Chat turn refused for a usage limit moves its session to another signed-in account of the same agent with room, and the prompt is retried there once (Settings, Agent accounts)."`
 	// SessionRetentionDays is how long an archived session is kept.
 	SessionRetentionDays int `json:"sessionRetentionDays" description:"Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it."`
 	// TrackerIntakeEnabled reports the AO_TRACKER_INTAKE gate, so a client can
@@ -4126,11 +4124,6 @@ type UpdateHarnessDefaultRequest struct {
 	// DisabledModels lists the model ids (each up to 256 characters) clients
 	// should leave out of their pickers. An empty list offers every catalog model.
 	DisabledModels *[]string `json:"disabledModels" required:"true" maxItems:"20000"`
-}
-
-// UpdateVersionRefreshRequest flips whether open sessions move to new harness releases.
-type UpdateVersionRefreshRequest struct {
-	Enabled *bool `json:"enabled"`
 }
 
 // UpdateSessionRetentionRequest sets how long archived sessions are kept.

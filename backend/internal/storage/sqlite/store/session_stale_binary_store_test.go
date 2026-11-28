@@ -88,18 +88,3 @@ func TestStaleBinaryMarkAppliesOnlyToLiveLaunchesOfTheHarness(t *testing.T) {
 		t.Fatalf("counts after relaunch = %v", counts)
 	}
 }
-
-func TestVersionRefreshSettingDefaultsOn(t *testing.T) {
-	ctx := context.Background()
-	s := newTestStore(t)
-	settings, err := s.GetAppSettings(ctx)
-	if err != nil || !settings.VersionRefresh {
-		t.Fatalf("default version refresh = %t, %v", settings.VersionRefresh, err)
-	}
-	if err := s.SetVersionRefresh(ctx, false, time.Now().UTC()); err != nil {
-		t.Fatal(err)
-	}
-	if settings, err = s.GetAppSettings(ctx); err != nil || settings.VersionRefresh {
-		t.Fatalf("version refresh after off = %t, %v", settings.VersionRefresh, err)
-	}
-}

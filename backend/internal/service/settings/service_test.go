@@ -19,9 +19,6 @@ func (s *hibernationSettingsStore) GetAppSettings(context.Context) (Snapshot, er
 func (*hibernationSettingsStore) SetDefaultSessionMode(context.Context, domain.SessionMode, time.Time) error {
 	return nil
 }
-func (*hibernationSettingsStore) SetVersionRefresh(context.Context, bool, time.Time) error {
-	return nil
-}
 func (*hibernationSettingsStore) SetSessionRetentionDays(context.Context, int, time.Time) error {
 	return nil
 }
@@ -72,36 +69,6 @@ func TestOfferingFromConfigCarriesTrackerIntake(t *testing.T) {
 
 func (*hibernationSettingsStore) SetHarnessDefault(context.Context, domain.AgentHarness, domain.HarnessDefault, time.Time) error {
 	return nil
-}
-
-type versionRefreshStore struct {
-	hibernationSettingsStore
-	refresh bool
-	reads   int
-}
-
-func (s *versionRefreshStore) GetAppSettings(context.Context) (Snapshot, error) {
-	s.reads++
-	return Snapshot{VersionRefresh: s.refresh}, nil
-}
-
-func (s *versionRefreshStore) SetVersionRefresh(_ context.Context, enabled bool, _ time.Time) error {
-	s.refresh = enabled
-	return nil
-}
-
-func TestVersionRefreshToggleIsReadOnceAndCached(t *testing.T) {
-	ctx := context.Background()
-	store := &versionRefreshStore{refresh: true}
-	svc := New(store, nil, Offering{}, nil)
-	first := svc.VersionRefreshEnabled(ctx)
-	if second := svc.VersionRefreshEnabled(ctx); !first || !second || store.reads != 1 {
-		t.Fatalf("enabled reads = %d, want one cached read", store.reads)
-	}
-	snapshot, err := svc.SetVersionRefresh(ctx, false)
-	if err != nil || snapshot.VersionRefresh || svc.VersionRefreshEnabled(ctx) {
-		t.Fatalf("turn off: snapshot=%+v err=%v enabled=%t", snapshot, err, svc.VersionRefreshEnabled(ctx))
-	}
 }
 
 type retentionStore struct {

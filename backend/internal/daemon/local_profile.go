@@ -9,8 +9,6 @@ func applyLocalProfile(cfg *config.Config) {
 	cfg.HarnessUpdateChecks = false
 	cfg.UpdateWhileRunning = false
 	cfg.UpdateWhenIdle = false
-	cfg.VersionRefresh = false
-	cfg.TUIVersionRefresh = false
 	cfg.AgentBrowserURL = ""
 	cfg.AgentBrowserToken = ""
 }

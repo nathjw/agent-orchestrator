@@ -26,7 +26,6 @@ func (s settingsStore) GetAppSettings(ctx context.Context) (settingssvc.Snapshot
 		GeneralAgents:        row.GeneralAgents,
 		DefaultSessionMode:   row.DefaultSessionMode,
 		HarnessDefaults:      row.HarnessDefaults,
-		VersionRefresh:       row.VersionRefresh,
 		SessionRetentionDays: row.SessionRetentionDays,
 		AccountHandoff:       row.AccountHandoff,
 		UpdatedAt:            row.UpdatedAt,
@@ -43,10 +42,6 @@ func (s settingsStore) SetDefaultSessionMode(
 	now time.Time,
 ) error {
 	return s.store.SetDefaultSessionMode(ctx, mode, now)
-}
-
-func (s settingsStore) SetVersionRefresh(ctx context.Context, enabled bool, now time.Time) error {
-	return s.store.SetVersionRefresh(ctx, enabled, now)
 }
 
 func (s settingsStore) SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error {

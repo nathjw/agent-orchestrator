@@ -25,9 +25,6 @@ type AppSettings struct {
 	// interface transition changes a live session's committed mode, so
 	// changing this only affects sessions created afterwards.
 	DefaultSessionMode domain.SessionMode
-	// VersionRefresh moves idle open sessions to a harness release installed
-	// while they ran.
-	VersionRefresh bool
 	// SessionRetentionDays is how long an archived session is kept before the
 	// daemon deletes it; 0 keeps it.
 	SessionRetentionDays int
@@ -55,7 +52,6 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		// Normalized on read: a value written by a build that knows a mode this
 		// one does not must still resolve to something dispatchable.
 		DefaultSessionMode:   domain.NormalizeSessionMode(row.DefaultSessionMode),
-		VersionRefresh:       row.VersionRefresh,
 		SessionRetentionDays: int(row.SessionRetentionDays),
 		AccountHandoff:       row.AccountHandoff,
 		UpdatedAt:            row.UpdatedAt,
@@ -92,19 +88,6 @@ func (s *Store) SetDefaultSessionMode(ctx context.Context, mode domain.SessionMo
 		UpdatedAt:          now,
 	}); err != nil {
 		return fmt.Errorf("set session mode: %w", err)
-	}
-	return nil
-}
-
-// SetVersionRefresh persists whether open sessions move to new harness releases.
-func (s *Store) SetVersionRefresh(ctx context.Context, enabled bool, now time.Time) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if err := s.qw.SetVersionRefresh(ctx, gen.SetVersionRefreshParams{
-		VersionRefresh: enabled,
-		UpdatedAt:      now,
-	}); err != nil {
-		return fmt.Errorf("set version refresh: %w", err)
 	}
 	return nil
 }

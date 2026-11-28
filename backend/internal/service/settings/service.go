@@ -27,7 +27,6 @@ type Store interface {
 	GetAppSettings(ctx context.Context) (Snapshot, error)
 	SetDefaultSessionMode(ctx context.Context, mode domain.SessionMode, now time.Time) error
 	SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, value domain.HarnessDefault, now time.Time) error
-	SetVersionRefresh(ctx context.Context, enabled bool, now time.Time) error
 	SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error
 	SetAccountHandoff(ctx context.Context, enabled bool, now time.Time) error
 }
@@ -38,9 +37,6 @@ type Snapshot struct {
 	HarnessDefaults        map[string]domain.HarnessDefault
 	DefaultSessionMode     domain.SessionMode
 	ChatHibernationEnabled bool
-	// VersionRefresh moves idle open sessions to a harness release installed
-	// while they ran (Settings, General). On by default.
-	VersionRefresh bool
 	// SessionRetentionDays is how long an archived session whose worktree is
 	// released is kept before the daemon deletes it (Settings, General). 0, the
 	// default, keeps it.
@@ -86,8 +82,6 @@ type Service struct {
 	offering        Offering
 	now             func() time.Time
 	chatHibernation atomic.Bool
-	// versionRefresh caches the durable toggle: 0 unread, 1 on, 2 off.
-	versionRefresh atomic.Int32
 }
 
 // SetGeneralAgents changes named defaults only. Project overrides and running
@@ -123,9 +117,6 @@ func (s *Service) Offering() Offering {
 func (s *Service) Get(ctx context.Context) (Snapshot, error) {
 	snapshot, err := s.store.GetAppSettings(ctx)
 	snapshot.ChatHibernationEnabled = s.chatHibernation.Load()
-	if err == nil {
-		s.cacheVersionRefresh(snapshot.VersionRefresh)
-	}
 	return snapshot, err
 }
 
@@ -140,41 +131,6 @@ func (s *Service) SetAccountHandoff(ctx context.Context, enabled bool) (Snapshot
 	if err := s.store.SetAccountHandoff(ctx, enabled, s.now()); err != nil {
 		return Snapshot{}, err
 	}
-	return s.Get(ctx)
-}
-
-func (s *Service) cacheVersionRefresh(enabled bool) {
-	if enabled {
-		s.versionRefresh.Store(1)
-	} else {
-		s.versionRefresh.Store(2)
-	}
-}
-
-// VersionRefreshEnabled reports the user's "move open sessions to new
-// versions" toggle. It reads the store once and then serves the cached value;
-// an unreadable store counts as off until a read succeeds.
-func (s *Service) VersionRefreshEnabled(ctx context.Context) bool {
-	switch s.versionRefresh.Load() {
-	case 1:
-		return true
-	case 2:
-		return false
-	}
-	snapshot, err := s.store.GetAppSettings(ctx)
-	if err != nil {
-		return false
-	}
-	s.cacheVersionRefresh(snapshot.VersionRefresh)
-	return snapshot.VersionRefresh
-}
-
-// SetVersionRefresh changes whether idle open sessions move to new harness releases.
-func (s *Service) SetVersionRefresh(ctx context.Context, enabled bool) (Snapshot, error) {
-	if err := s.store.SetVersionRefresh(ctx, enabled, s.now()); err != nil {
-		return Snapshot{}, err
-	}
-	s.cacheVersionRefresh(enabled)
 	return s.Get(ctx)
 }
 

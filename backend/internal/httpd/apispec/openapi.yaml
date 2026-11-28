@@ -15176,43 +15176,6 @@ paths:
       summary: Choose how long archived sessions are kept before they are deleted
       tags:
       - settings
-  /api/v1/settings/version-refresh:
-    patch:
-      operationId: updateVersionRefresh
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UpdateVersionRefreshRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SettingsResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Choose whether idle open sessions move to newly installed harness releases
-      tags:
-      - settings
   /api/v1/shell-terminals:
     get:
       operationId: listShellTerminals
@@ -26075,10 +26038,6 @@ components:
           type: integer
         trackerIntakeEnabled:
           type: boolean
-        versionRefresh:
-          description: After a harness update, idle open sessions restart on the new
-            release instead of running the old one until they happen to restart.
-          type: boolean
         workQueueDefaultsSupported:
           type: boolean
       required:
@@ -26088,7 +26047,6 @@ components:
       - client
       - localEnabled
       - chatHibernationEnabled
-      - versionRefresh
       - accountHandoff
       - sessionRetentionDays
       - trackerIntakeEnabled
@@ -27565,15 +27523,6 @@ components:
           type: string
       required:
       - title
-      type: object
-    UpdateVersionRefreshRequest:
-      properties:
-        enabled:
-          type:
-          - "null"
-          - boolean
-      required:
-      - enabled
       type: object
     UpdateWorkspaceFileRequest:
       properties:

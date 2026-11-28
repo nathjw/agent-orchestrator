@@ -15,16 +15,13 @@
 
 import { memo, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CircleArrowUp, Download, KeyRound, Plug, TriangleAlert } from "@/components/app-icons";
+import { Download, KeyRound, Plug, TriangleAlert } from "@/components/app-icons";
 import { agentAccountProviderFor, useSessionAgentAccounts } from "../../hooks/useAgentAccounts";
-import { useSettings } from "../../hooks/useSettings";
-import { versionLabel } from "../../hooks/useHarnessUpdates";
 import { agentLabel } from "../../lib/agent-options";
 import type { AgentBlock } from "../../lib/session-import";
 import { labelForHost } from "../../lib/host-clients";
-import { cn, truncateMiddle } from "../../lib/utils";
+import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
-import type { SessionStaleBinary } from "../../types/workspace";
 import { Button } from "../ui/button";
 import type { ConversationAccount, ConversationThreadState, McpServer } from "../../types/conversation";
 
@@ -257,53 +254,3 @@ export const McpServerBanner = memo(function McpServerBanner({
 		</div>
 	);
 });
-
-/**
- * A harness update replaced the release this session's agent runs. With
- * "move open sessions to new versions" on, the daemon restarts the agent on
- * the new release once it is idle, or before the next message; a failed
- * restart keeps the queued messages for a manual resume. A stopped agent is
- * never moved on its own: resuming it starts the new release.
- */
-export const VersionSwitchBanner = memo(function VersionSwitchBanner({
-	staleBinary,
-	hostId,
-	agentStopped,
-}: {
-	staleBinary?: SessionStaleBinary;
-	hostId?: string;
-	/** The agent controller stopped and waits for the user to resume it. */
-	agentStopped?: boolean;
-}) {
-	// Most sessions are current; only a marked one reads the setting.
-	return staleBinary?.version ? <VersionSwitchNotice staleBinary={staleBinary} hostId={hostId} agentStopped={agentStopped} /> : null;
-});
-
-function VersionSwitchNotice({ staleBinary, hostId, agentStopped }: { staleBinary: SessionStaleBinary; hostId?: string; agentStopped?: boolean }) {
-	const { t } = useTranslation();
-	const { settings } = useSettings(hostId);
-	const version = truncateMiddle(versionLabel(staleBinary.version));
-	if (staleBinary.switchFailedAt) {
-		return (
-			<div role="alert" className="flex shrink-0 items-start gap-2.5 border-b border-border bg-surface px-4 py-2.5">
-				<TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-warning" />
-				<div className="flex min-w-0 flex-col gap-0.5">
-					<strong className="text-xs font-medium text-warning">{t("chat.versionSwitch.failedTitle", { version })}</strong>
-					<span className="text-xs leading-snug text-muted-foreground">{t("chat.versionSwitch.failedBody")}</span>
-				</div>
-			</div>
-		);
-	}
-	if (!settings?.versionRefresh) return null;
-	return (
-		<div role="status" className="flex shrink-0 items-center gap-2 border-b border-border bg-surface px-4 py-1.5">
-			<span className="inline-flex items-center gap-1.5 rounded-full border border-border px-2 py-0.5 text-caption text-muted-foreground">
-				<CircleArrowUp aria-hidden="true" className="size-3 shrink-0 text-settings-accent" />
-				{t(agentStopped ? "chat.versionSwitch.installed" : "chat.versionSwitch.pending", { version })}
-			</span>
-			<span className="min-w-0 truncate text-caption text-muted-foreground">
-				{t(agentStopped ? "chat.versionSwitch.stoppedHint" : "chat.versionSwitch.pendingHint")}
-			</span>
-		</div>
-	);
-}

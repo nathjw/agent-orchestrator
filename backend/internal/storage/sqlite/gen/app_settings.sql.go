@@ -14,7 +14,7 @@ import (
 
 const getAppSettings = `-- name: GetAppSettings :one
 
-SELECT id, default_session_mode, updated_at, harness_defaults, version_refresh, session_retention_days, account_handoff, limit_history, general_agents FROM app_settings WHERE id = 1
+SELECT id, default_session_mode, updated_at, harness_defaults, session_retention_days, account_handoff, limit_history, general_agents FROM app_settings WHERE id = 1
 `
 
 // Daemon-owned user preferences. One row, seeded by migration 0042, so a read
@@ -27,7 +27,6 @@ func (q *Queries) GetAppSettings(ctx context.Context) (AppSetting, error) {
 		&i.DefaultSessionMode,
 		&i.UpdatedAt,
 		&i.HarnessDefaults,
-		&i.VersionRefresh,
 		&i.SessionRetentionDays,
 		&i.AccountHandoff,
 		&i.LimitHistory,
@@ -149,19 +148,5 @@ type SetSessionRetentionDaysParams struct {
 
 func (q *Queries) SetSessionRetentionDays(ctx context.Context, arg SetSessionRetentionDaysParams) error {
 	_, err := q.db.ExecContext(ctx, setSessionRetentionDays, arg.SessionRetentionDays, arg.UpdatedAt)
-	return err
-}
-
-const setVersionRefresh = `-- name: SetVersionRefresh :exec
-UPDATE app_settings SET version_refresh = ?, updated_at = ? WHERE id = 1
-`
-
-type SetVersionRefreshParams struct {
-	VersionRefresh bool
-	UpdatedAt      time.Time
-}
-
-func (q *Queries) SetVersionRefresh(ctx context.Context, arg SetVersionRefreshParams) error {
-	_, err := q.db.ExecContext(ctx, setVersionRefresh, arg.VersionRefresh, arg.UpdatedAt)
 	return err
 }

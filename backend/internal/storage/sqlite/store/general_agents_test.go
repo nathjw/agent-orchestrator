@@ -24,7 +24,7 @@ func TestGeneralAgentsPersistAndPreserveOtherDefaults(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got.GeneralAgents, agents) {
 		t.Fatalf("read: %+v %v", got, err)
 	}
-	if got.DefaultSessionMode != before.DefaultSessionMode || got.VersionRefresh != before.VersionRefresh || !reflect.DeepEqual(got.HarnessDefaults, before.HarnessDefaults) {
+	if got.DefaultSessionMode != before.DefaultSessionMode || !reflect.DeepEqual(got.HarnessDefaults, before.HarnessDefaults) {
 		t.Fatal("changed unrelated settings")
 	}
 	bad := []domain.AgentPreset{agents[0], agents[0]}

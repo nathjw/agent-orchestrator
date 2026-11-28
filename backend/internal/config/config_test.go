@@ -537,36 +537,16 @@ func TestLoadUpdateWhileRunningToggle(t *testing.T) {
 	}
 }
 
-func TestLoadVersionRefreshSettings(t *testing.T) {
-	t.Setenv("AO_VERSION_REFRESH", "")
-	t.Setenv("AO_VERSION_REFRESH_IDLE", "")
-	cfg, err := Load()
-	if err != nil || !cfg.VersionRefresh || cfg.VersionRefreshIdle != DefaultVersionRefreshIdle {
-		t.Fatalf("defaults: refresh=%t idle=%s err=%v", cfg.VersionRefresh, cfg.VersionRefreshIdle, err)
-	}
-	t.Setenv("AO_VERSION_REFRESH", "off")
-	t.Setenv("AO_VERSION_REFRESH_IDLE", "30m")
-	if cfg, err = Load(); err != nil || cfg.VersionRefresh || cfg.VersionRefreshIdle != 30*time.Minute {
-		t.Fatalf("overrides: refresh=%t idle=%s err=%v", cfg.VersionRefresh, cfg.VersionRefreshIdle, err)
-	}
-	t.Setenv("AO_VERSION_REFRESH_IDLE", "soon")
-	if _, err := Load(); err == nil {
-		t.Fatal("invalid AO_VERSION_REFRESH_IDLE was accepted")
-	}
-}
-
-func TestLoadPhaseThreeToggles(t *testing.T) {
-	t.Setenv("AO_TUI_VERSION_REFRESH", "")
+func TestLoadUpdateWhenIdleToggle(t *testing.T) {
 	t.Setenv("AO_WINDOWS_UPDATE_WHEN_IDLE", "")
 	t.Setenv("AO_UPDATE_WHEN_IDLE", "")
 	cfg, err := Load()
-	if err != nil || !cfg.TUIVersionRefresh || !cfg.UpdateWhenIdle {
-		t.Fatalf("defaults: tui=%t idle=%t err=%v", cfg.TUIVersionRefresh, cfg.UpdateWhenIdle, err)
+	if err != nil || !cfg.UpdateWhenIdle {
+		t.Fatalf("defaults: idle=%t err=%v", cfg.UpdateWhenIdle, err)
 	}
-	t.Setenv("AO_TUI_VERSION_REFRESH", "off")
 	t.Setenv("AO_UPDATE_WHEN_IDLE", "off")
-	if cfg, err = Load(); err != nil || cfg.TUIVersionRefresh || cfg.UpdateWhenIdle {
-		t.Fatalf("off: tui=%t idle=%t err=%v", cfg.TUIVersionRefresh, cfg.UpdateWhenIdle, err)
+	if cfg, err = Load(); err != nil || cfg.UpdateWhenIdle {
+		t.Fatalf("off: idle=%t err=%v", cfg.UpdateWhenIdle, err)
 	}
 	// The older Windows-only name still turns it off.
 	t.Setenv("AO_UPDATE_WHEN_IDLE", "")

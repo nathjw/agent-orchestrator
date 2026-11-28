@@ -112,7 +112,6 @@ type AppSetting struct {
 	DefaultSessionMode   domain.SessionMode
 	UpdatedAt            time.Time
 	HarnessDefaults      string
-	VersionRefresh       bool
 	SessionRetentionDays int64
 	AccountHandoff       bool
 	LimitHistory         bool

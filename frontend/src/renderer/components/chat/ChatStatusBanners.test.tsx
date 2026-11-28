@@ -2,12 +2,8 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../../stores/ui-store";
-import { McpServerBanner, ReauthBanner, ThreadStateBanner, VersionSwitchBanner } from "./ChatStatusBanners";
+import { McpServerBanner, ReauthBanner, ThreadStateBanner } from "./ChatStatusBanners";
 
-const versionRefreshSetting = vi.hoisted(() => ({ enabled: true }));
-vi.mock("../../hooks/useSettings", () => ({
-	useSettings: () => ({ settings: { versionRefresh: versionRefreshSetting.enabled }, isLoading: false, error: undefined }),
-}));
 const sessionAccounts = vi.hoisted(() => ({ bound: {} as Record<string, string> | undefined }));
 vi.mock("../../hooks/useAgentAccounts", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../hooks/useAgentAccounts")>()),
@@ -209,40 +205,5 @@ describe("McpServerBanner", () => {
 		expect(container).toBeEmptyDOMElement();
 		rerender(<McpServerBanner sessionId="mcp-healthy" servers={broken} />);
 		expect(screen.getByRole("status")).toBeInTheDocument();
-	});
-});
-
-describe("VersionSwitchBanner", () => {
-	afterEach(() => { versionRefreshSetting.enabled = true; });
-
-	it("says nothing for a session on the installed release", () => {
-		const { container } = render(<VersionSwitchBanner />);
-		expect(container).toBeEmptyDOMElement();
-	});
-
-	it("tells the user the session moves to the new release when idle", () => {
-		render(<VersionSwitchBanner staleBinary={{ version: "2.1.300", since: "2026-10-15T00:00:00Z" }} />);
-		expect(screen.getByRole("status")).toHaveTextContent("Switching to v2.1.300…");
-	});
-
-	it("asks for a resume instead of promising a switch when the agent stopped", () => {
-		render(<VersionSwitchBanner staleBinary={{ version: "2.1.308", since: "2026-10-20T00:00:00Z" }} agentStopped />);
-		const status = screen.getByRole("status");
-		expect(status).toHaveTextContent("v2.1.308 installed");
-		expect(status).toHaveTextContent("Resume the agent to start it on the new version.");
-		expect(status).not.toHaveTextContent("Switching");
-	});
-
-	it("stays quiet when moving sessions is turned off", () => {
-		versionRefreshSetting.enabled = false;
-		const { container } = render(<VersionSwitchBanner staleBinary={{ version: "2.1.300", since: "2026-10-15T00:00:00Z" }} />);
-		expect(container).toBeEmptyDOMElement();
-	});
-
-	it("explains a failed switch and that queued messages were kept", () => {
-		versionRefreshSetting.enabled = false;
-		render(<VersionSwitchBanner staleBinary={{ version: "2.1.300", since: "2026-10-15T00:00:00Z", switchFailedAt: "2026-10-15T00:10:00Z" }} />);
-		expect(screen.getByRole("alert")).toHaveTextContent("Couldn't switch to v2.1.300");
-		expect(screen.getByRole("alert")).toHaveTextContent("queued messages are kept");
 	});
 });
