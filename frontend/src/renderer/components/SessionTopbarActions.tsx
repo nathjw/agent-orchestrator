@@ -83,7 +83,6 @@ export function SessionTopbarActions({
 		projectId: supportsProjectActions ? projectId : undefined,
 		project: supportsProjectActions ? project : undefined,
 		orchestrator: supportsProjectActions ? orchestrator : undefined,
-		source: "topbar",
 		sessionId: currentSessionId,
 		hostId,
 	});

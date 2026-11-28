@@ -115,7 +115,6 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 		projectId,
 		project: workspace,
 		orchestrator,
-		source: "board",
 		hostId,
 	});
 	const { isProjectRestarting, isProvisioning } = projectActions;
@@ -247,7 +246,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 			setProjectRestarting(projectId, true, hostId);
 			setOrchestratorStartupError(projectId, null, hostId);
 			try {
-				const sessionId = await openRemoteOrchestrator(hostId, projectId, orchestrator, undefined, true, "restart");
+				const sessionId = await openRemoteOrchestrator(hostId, projectId, orchestrator, undefined, true);
 				await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 				if (activeScopeRef.current === scopeKey) void navigate(sessionNavigateTarget(projectId, sessionId, hostId));
 			} catch (error) {

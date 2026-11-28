@@ -49,8 +49,8 @@ export function RestoreUnavailableDialog({ open, session, hostId, onOpenChange, 
 		setError(undefined);
 		try {
 			const id = hostId
-				? await openRemoteOrchestrator(hostId, session.workspaceId, undefined, undefined, true, "restore_dialog")
-				: await spawnOrchestrator(session.workspaceId, "restore_dialog", true);
+				? await openRemoteOrchestrator(hostId, session.workspaceId, undefined, undefined, true)
+				: await spawnOrchestrator(session.workspaceId, true);
 			onOpenChange(false);
 			onRecreated(id);
 		} catch (err) {

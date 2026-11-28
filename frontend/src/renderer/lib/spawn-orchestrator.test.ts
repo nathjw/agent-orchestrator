@@ -7,7 +7,6 @@ import {
 	spawnOrchestrator,
 } from "./spawn-orchestrator";
 import { apiClient } from "./api-client";
-import { captureRendererEvent } from "./telemetry";
 
 const { notificationShowMock } = vi.hoisted(() => ({
 	notificationShowMock: vi.fn(),
@@ -37,15 +36,9 @@ vi.mock("./api-client", () => ({
 	},
 }));
 
-vi.mock("./telemetry", () => ({
-	captureRendererEvent: vi.fn().mockResolvedValue(undefined),
-}));
-
 vi.mock("./bridge", () => ({
 	aoBridge: { notifications: { show: notificationShowMock } },
 }));
-
-const captureMock = vi.mocked(captureRendererEvent);
 
 describe("spawnOrchestrator", () => {
 	beforeEach(() => {
@@ -58,7 +51,7 @@ describe("spawnOrchestrator", () => {
 			error: undefined,
 			response: { status: 201 },
 		});
-		const id = await spawnOrchestrator("proj", "restore_dialog", true);
+		const id = await spawnOrchestrator("proj", true);
 		expect(id).toBe("proj-9");
 		expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/orchestrators", {
 			body: { projectId: "proj", clean: true },
@@ -71,7 +64,7 @@ describe("spawnOrchestrator", () => {
 			error: undefined,
 			response: { status: 201 },
 		});
-		await spawnOrchestrator("proj", "board");
+		await spawnOrchestrator("proj");
 		expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/orchestrators", {
 			body: { projectId: "proj", clean: false },
 		});
@@ -83,50 +76,19 @@ describe("spawnOrchestrator", () => {
 			error: undefined,
 			response: { status: 201 },
 		});
-		await spawnOrchestrator("proj", "board", false, "tui");
+		await spawnOrchestrator("proj", false, "tui");
 		expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/orchestrators", {
 			body: { projectId: "proj", clean: false, mode: "tui" },
 		});
 	});
 
-	it("emits the succeeded outcome keyed by source", async () => {
-		(apiClient.POST as ReturnType<typeof vi.fn>).mockResolvedValue({
-			data: { orchestrator: { id: "proj-7" } },
-			error: undefined,
-			response: { status: 201 },
-		});
-		await spawnOrchestrator("proj", "sidebar");
-		expect(captureMock).not.toHaveBeenCalledWith("ao.renderer.orchestrator_spawn_requested", expect.anything());
-		expect(captureMock).toHaveBeenCalledWith("ao.orchestrators.spawned", {
-			project_id: "proj",
-			source: "sidebar",
-		});
-	});
-
-	it("accepts project_clone as a first-class orchestrator spawn source", async () => {
-		(apiClient.POST as ReturnType<typeof vi.fn>).mockResolvedValue({
-			data: { orchestrator: { id: "proj-8" } },
-			error: undefined,
-			response: { status: 201 },
-		});
-		await spawnOrchestrator("proj", "project_clone");
-		expect(captureMock).not.toHaveBeenCalledWith("ao.renderer.orchestrator_spawn_requested", expect.anything());
-	});
-
-	it("emits the failed event and rethrows when the daemon rejects the spawn", async () => {
+	it("rethrows when the daemon rejects the spawn", async () => {
 		(apiClient.POST as ReturnType<typeof vi.fn>).mockResolvedValue({
 			data: undefined,
 			error: { message: "boom" },
 			response: { status: 500 },
 		});
-		await expect(spawnOrchestrator("proj", "topbar")).rejects.toThrow("boom");
-		expect(captureMock).toHaveBeenCalledWith("ao.orchestrators.spawn_failed", {
-			project_id: "proj",
-			source: "topbar",
-			error_code: undefined,
-			http_status: 500,
-		});
-		expect(captureMock).not.toHaveBeenCalledWith("ao.orchestrators.spawned", expect.anything());
+		await expect(spawnOrchestrator("proj")).rejects.toThrow("boom");
 	});
 
 	it("surfaces daemon spawn error messages and codes", async () => {
@@ -140,7 +102,7 @@ describe("spawnOrchestrator", () => {
 			response: { status: 400 },
 		});
 
-		const error = await spawnOrchestrator("proj", "board").catch((caught: unknown) => caught);
+		const error = await spawnOrchestrator("proj").catch((caught: unknown) => caught);
 		expect(error).toBeInstanceOf(OrchestratorSpawnError);
 		expect(error).toMatchObject({
 			code: "CHAT_DRIVER_UNAVAILABLE",
@@ -157,7 +119,7 @@ describe("spawnOrchestrator", () => {
 			error: undefined,
 			response: { status: 201 },
 		});
-		await spawnOrchestrator("proj", "board", false, undefined, "bypass-permissions");
+		await spawnOrchestrator("proj", false, undefined, "bypass-permissions");
 		expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/orchestrators", {
 			body: { projectId: "proj", clean: false, approvalMode: "bypass-permissions" },
 		});
@@ -176,7 +138,7 @@ describe("spawnOrchestrator", () => {
 			response: { status: 400 },
 		});
 
-		const error = await spawnOrchestrator("proj", "board").catch((caught: unknown) => caught);
+		const error = await spawnOrchestrator("proj").catch((caught: unknown) => caught);
 		expect(error).toMatchObject({ code: "SESSION_MODE_UNSUPPORTED", details });
 		expect(canBypassOrchestratorApprovals(
 			(error as OrchestratorSpawnError).code,

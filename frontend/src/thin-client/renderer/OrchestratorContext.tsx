@@ -79,7 +79,7 @@ export function OrchestratorResetDialog() {
 		const { hostId, projectId } = target;
 		useUiStore.getState().setProjectRestarting(projectId, true, hostId);
 		try {
-			const id = await openRemoteOrchestrator(hostId, projectId, undefined, undefined, true, "restart");
+			const id = await openRemoteOrchestrator(hostId, projectId, undefined, undefined, true);
 			close();
 			void navigate(sessionNavigateTarget(projectId, id, hostId));
 		} catch (cause) {

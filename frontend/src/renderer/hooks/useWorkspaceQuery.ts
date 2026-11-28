@@ -18,7 +18,6 @@ import { useCloudOrg } from "./useCloudOrg";
 import { mockWorkspaces } from "../lib/mock-data";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
 import { toReviewerHarnessId } from "../lib/reviewer-harnesses";
-import { captureRendererEvent } from "../lib/telemetry";
 import { aoBridge } from "../lib/bridge";
 import { clientForHost } from "../lib/host-clients";
 import { useConnectedHosts } from "./useHostConnection";
@@ -98,9 +97,7 @@ export function toWorkspaceSession(
 	const scmStatus = session.scmStatus ? toSessionStatus(session.scmStatus) : undefined;
 	const kanbanColumn = toKanbanColumn(session.kanbanColumn, status);
 	const activity = statusReadiness === "ready" ? toSessionActivity(session.activity) : undefined;
-	if (statusReadiness === "ready" && status === "unknown") reportUnknownSessionField("status", session.status);
 	if (statusReadiness === "ready" && (!activity || activity.state === "unknown")) {
-		reportUnknownSessionField("activity", session.activity?.state);
 	}
 	return {
 		id: session.id,
@@ -191,19 +188,6 @@ export function workspaceStatusesChecking(workspaces: WorkspaceSummary[] | undef
 		false
 	);
 }
-const reportedUnknownSessionFields = new Set<string>();
-
-function reportUnknownSessionField(field: "status" | "activity", value?: string): void {
-	const reason = value ? "unrecognized" : "missing";
-	const key = `${field}:${reason}`;
-	if (reportedUnknownSessionFields.has(key)) return;
-	reportedUnknownSessionFields.add(key);
-	void captureRendererEvent("ao.renderer.session_state_unknown", {
-		field,
-		reason,
-	});
-}
-
 function toLocalWorkspaceSession(
 	session: components["schemas"]["ControllersSessionView"],
 	workspaceId: string,
@@ -213,8 +197,6 @@ function toLocalWorkspaceSession(
 	const scmStatus = session.scmStatus ? toSessionStatus(session.scmStatus) : undefined;
 	const kanbanColumn = toKanbanColumn(session.kanbanColumn, status);
 	const activity = toSessionActivity(session.activity);
-	if (status === "unknown") reportUnknownSessionField("status", session.status);
-	if (!activity || activity.state === "unknown") reportUnknownSessionField("activity", session.activity?.state);
 	return {
 		id: session.id,
 		terminalHandleId: session.terminalHandleId,

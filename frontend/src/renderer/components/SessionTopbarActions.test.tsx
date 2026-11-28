@@ -179,7 +179,6 @@ function BoardActionsHarness({ workspace }: { workspace: WorkspaceSummary }) {
 		projectId: workspace.id,
 		project: workspace,
 		orchestrator: workspace.sessions.find((candidate) => candidate.kind === "orchestrator"),
-		source: "board",
 	});
 	return <ProjectBoardActions actions={actions} placement="header" />;
 }

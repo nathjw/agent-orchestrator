@@ -5,7 +5,6 @@ import { CLOUD_AGENT_PROVIDERS } from "./cloud-agents";
 import { selectActiveOrganization } from "./cloud-offering";
 import { settingsQueryKey, type Settings } from "../hooks/useSettings";
 import { seedCreatedFreestyleSession } from "../hooks/useWorkspaceQuery";
-import { captureRendererEvent } from "./telemetry";
 import { cloudDefaultInterfaceMode, createCloudSession } from "./cloud-session-create";
 
 // A cloud project has no locally-configured orchestrator agent (that config
@@ -91,27 +90,21 @@ export async function spawnCloudOrchestrator(queryClient: QueryClient, projectId
 	const project = projects?.items.find((candidate) => candidate.id === projectId);
 	const harness = resolveConfiguredOrchestratorHarness(project, connections) ?? selectCloudOrchestratorHarness(connections);
 	if (!harness) throw new Error("Connect a Cloud coding agent before spawning an orchestrator.");
-	try {
-		// No provider: the control plane runs the session on the project's stored
-		// provider (config.sandboxProvider), else the org's default.
-		// The control plane resolves its interface as the local daemon does (an
-		// orchestrator starts in Chat where its harness can) and keeps the
-		// user's default for the workers it spawns.
-		const { session } = await createCloudSession(client, orgId, {
-			projectId,
-			kind: "orchestrator",
-			harness,
-			displayName: "Orchestrator",
-			// Role instructions are standing system configuration assembled by the
-			// worker; do not duplicate them as a visible user message.
-			prompt: "",
-			defaultInterfaceMode: cloudDefaultInterfaceMode(settings),
-		});
-		seedCreatedFreestyleSession(queryClient, baseUrl, orgId, session);
-		void captureRendererEvent("ao.renderer.cloud_orchestrator_spawn_succeeded", { project_id: projectId });
-		return session.id;
-	} catch (error) {
-		void captureRendererEvent("ao.renderer.cloud_orchestrator_spawn_failed", { project_id: projectId });
-		throw error;
-	}
+	// No provider: the control plane runs the session on the project's stored
+	// provider (config.sandboxProvider), else the org's default.
+	// The control plane resolves its interface as the local daemon does (an
+	// orchestrator starts in Chat where its harness can) and keeps the
+	// user's default for the workers it spawns.
+	const { session } = await createCloudSession(client, orgId, {
+		projectId,
+		kind: "orchestrator",
+		harness,
+		displayName: "Orchestrator",
+		// Role instructions are standing system configuration assembled by the
+		// worker; do not duplicate them as a visible user message.
+		prompt: "",
+		defaultInterfaceMode: cloudDefaultInterfaceMode(settings),
+	});
+	seedCreatedFreestyleSession(queryClient, baseUrl, orgId, session);
+	return session.id;
 }

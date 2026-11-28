@@ -47,7 +47,6 @@ import {
 } from "../lib/notifications";
 import { useUiStore } from "../stores/ui-store";
 import { useNavigateToSession } from "../lib/navigate-to-session";
-import { captureRendererEvent } from "../lib/telemetry";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
@@ -95,7 +94,6 @@ function useNotificationTargetNavigation(
 			}
 			const sessionId = notification.target.sessionId || notification.sessionId;
 			if (!sessionId) return;
-			void captureRendererEvent("ao.notifications.opened", { target: "session" });
 			(onOpenSession ?? navigateToSession)(notification.projectId, sessionId, hostId);
 		},
 		[navigate, navigateToSession, onOpenSession, onOpenQueue],
@@ -104,7 +102,6 @@ function useNotificationTargetNavigation(
 	const openPrimary = useCallback(
 		(notification: NotificationDTO, hostId: HostId = LOCAL_HOST) => {
 			if (notification.target.kind === "pr" && notification.target.prUrl) {
-				void captureRendererEvent("ao.notifications.opened", { target: "pr" });
 				window.open(notification.target.prUrl, "_blank", "noopener,noreferrer");
 				return;
 			}
@@ -330,7 +327,6 @@ export function NotificationRuntime() {
 				const notification = shownCloudNotifications.current.get(id) ??
 					cloudItemsRef.current.find((item) => item.id === notificationId);
 				if (notification?.sessionId && notification.projectId) {
-					void captureRendererEvent("ao.notifications.opened", { target: "session" });
 					navigateToSession(notification.projectId, notification.sessionId);
 				}
 				return;
@@ -490,9 +486,7 @@ export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession,
 
 		setMarkReadError(null);
 		void markAllMutate(newly)
-			.then(() => captureRendererEvent("ao.notifications.read", { scope: "all" }))
 			.catch((error: unknown) => {
-				void captureRendererEvent("ao.renderer.notification_mark_read_failed", { scope: "all" });
 				for (const id of newly) acknowledgedIdsRef.current.delete(id);
 				setMarkReadError(error instanceof Error ? error.message : t("notify.couldNotMarkAllRead"));
 			});
@@ -628,7 +622,6 @@ export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession,
 	// Cloud sessions live in the same workspace tree as local ones, keyed by
 	// their cloud project, so they open through the same session route.
 	const openCloudSession = useCallback((projectId: string, sessionId: string) => {
-		void captureRendererEvent("ao.notifications.opened", { target: "session" });
 		navigateToSession(projectId, sessionId);
 	}, [navigateToSession]);
 
@@ -1124,7 +1117,6 @@ const NotificationItem = memo(function NotificationItem({
 										href={titleLink.url}
 										onClick={(event) => {
 											event.stopPropagation();
-											void captureRendererEvent("ao.notifications.opened", { target: "pr" });
 										}}
 										rel="noopener noreferrer"
 										target="_blank"

@@ -15,7 +15,6 @@ import { isLaunchableAgent } from "../lib/agent-select-options";
 import { WORKER_DEFAULT_REVIEWERS } from "../lib/reviewer-harnesses";
 import { OrchestratorSpawnError, spawnOrchestrator } from "../lib/spawn-orchestrator";
 import { openRemoteOrchestrator } from "../lib/remote-orchestrator";
-import { captureRendererEvent } from "../lib/telemetry";
 import { importableProject } from "../lib/session-import";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { type OrchestratorReplacementFailure, useUiStore } from "../stores/ui-store";
@@ -276,8 +275,8 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 			replacementAttemptedRef.current = true;
 			try {
 				const sessionId = hostId
-					? await openRemoteOrchestrator(hostId, projectId, undefined, undefined, true, "settings")
-					: await spawnOrchestrator(projectId, "settings", true);
+					? await openRemoteOrchestrator(hostId, projectId, undefined, undefined, true)
+					: await spawnOrchestrator(projectId, true);
 				replacementFailedRef.current = false;
 				return {
 					replacementError: null,
@@ -318,7 +317,6 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 	const save = async (values: ProjectSettingsDraft) => {
 		try {
 			const result = await persist(values);
-			void captureRendererEvent("ao.settings.saved", { project_id: projectId });
 			void queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId, hostId) });
 			void queryClient.invalidateQueries({ queryKey: hostId ? ["project-config", hostId, projectId] : ["project-config", projectId] });
 			void onSaved();
@@ -327,7 +325,6 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 			}
 			return { replacementError: result.replacementError };
 		} catch (error) {
-			void captureRendererEvent("ao.renderer.settings_save_failed", { project_id: projectId });
 			throw error;
 		}
 	};
