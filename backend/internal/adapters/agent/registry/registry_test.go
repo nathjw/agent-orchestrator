@@ -72,9 +72,6 @@ func TestGetAgentHooksFootprintIsGitignored(t *testing.T) {
 	for _, ha := range Harnessed() {
 		t.Run(string(ha.Harness), func(t *testing.T) {
 			ws := t.TempDir()
-			if ha.Harness == "autohand" {
-				t.Setenv("AUTOHAND_CONFIG", filepath.Join(t.TempDir(), "config.json"))
-			}
 			cfg := ports.WorkspaceHookConfig{
 				SessionID:     "proj-1",
 				WorkspacePath: ws,
@@ -140,28 +137,6 @@ func TestRegistryIncludesFX(t *testing.T) {
 	t.Fatal("Harnessed does not contain fx")
 }
 
-func TestRegistryIncludesPrimeAgent(t *testing.T) {
-	reg, err := Build()
-	if err != nil {
-		t.Fatal(err)
-	}
-	adapter, ok := reg.Get("prime-agent")
-	if !ok {
-		t.Fatal("registry does not contain prime-agent")
-	}
-	manifest := adapter.Manifest()
-	if manifest.Name != "Prime Agent" {
-		t.Fatalf("prime-agent manifest name = %q, want Prime Agent", manifest.Name)
-	}
-
-	for _, item := range Harnessed() {
-		if item.Harness == "prime-agent" {
-			return
-		}
-	}
-	t.Fatal("Harnessed does not contain prime-agent")
-}
-
 func TestRegistryIncludesOMP(t *testing.T) {
 	reg, err := Build()
 	if err != nil {
@@ -204,51 +179,6 @@ func TestRegistryIncludesCommandCode(t *testing.T) {
 		}
 	}
 	t.Fatal("Harnessed does not contain command-code")
-}
-
-func TestRegistryIncludesCodewhale(t *testing.T) {
-	reg, err := Build()
-	if err != nil {
-		t.Fatal(err)
-	}
-	adapter, ok := reg.Get("codewhale")
-	if !ok || adapter.Manifest().Name != "Codewhale" {
-		t.Fatalf("codewhale adapter = %+v, ok=%v", adapter, ok)
-	}
-}
-
-func TestRegistryIncludesMiMoCode(t *testing.T) {
-	reg, err := Build()
-	if err != nil {
-		t.Fatal(err)
-	}
-	adapter, ok := reg.Get("mimo-code")
-	if !ok {
-		t.Fatal("registry does not contain mimo-code")
-	}
-	if got := adapter.Manifest().Name; got != "MiMo Code" {
-		t.Fatalf("mimo-code manifest name = %q", got)
-	}
-}
-
-func TestRegistryIncludesOpenHands(t *testing.T) {
-	reg, err := Build()
-	if err != nil {
-		t.Fatal(err)
-	}
-	adapter, ok := reg.Get("openhands")
-	if !ok {
-		t.Fatal("registry does not contain openhands")
-	}
-	if name := adapter.Manifest().Name; name != "OpenHands" {
-		t.Fatalf("openhands manifest name = %q, want OpenHands", name)
-	}
-	for _, item := range Harnessed() {
-		if item.Harness == domain.HarnessOpenHands {
-			return
-		}
-	}
-	t.Fatal("Harnessed does not contain openhands")
 }
 
 func TestHarnessedExcludesFakeHarness(t *testing.T) {
@@ -338,23 +268,6 @@ func TestMemcodeAdapterIsSelectable(t *testing.T) {
 		t.Fatal("Memcode is not selectable")
 	}
 	if adapter.Manifest().Name != "memcode" {
-		t.Fatal(adapter.Manifest())
-	}
-	if _, ok := adapter.(ports.Agent); !ok {
-		t.Fatal("missing TUI agent")
-	}
-}
-
-func TestStakpakAdapterIsSelectable(t *testing.T) {
-	reg, err := Build()
-	if err != nil {
-		t.Fatal(err)
-	}
-	adapter, ok := reg.Get("stakpak")
-	if !ok || !domain.HarnessStakpak.IsKnown() {
-		t.Fatal("Stakpak is not selectable")
-	}
-	if adapter.Manifest().Name != "Stakpak" {
 		t.Fatal(adapter.Manifest())
 	}
 	if _, ok := adapter.(ports.Agent); !ok {

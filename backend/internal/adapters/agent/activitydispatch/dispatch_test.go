@@ -7,7 +7,7 @@ import (
 )
 
 // Every deriver key must be a known harness name except fake, whose deriver is
-// retained for test fixtures and historical callbacks even though the harness is
+// retained for test fixtures even though the harness is
 // no longer user-selectable. SupportsHarness equates tokens and harnesses, so any
 // other drift would silently report a hooked harness as hook-less.
 func TestDeriverTokensAreKnownHarnesses(t *testing.T) {
@@ -22,7 +22,7 @@ func TestDeriverTokensAreKnownHarnesses(t *testing.T) {
 }
 
 func TestSupportsHarness(t *testing.T) {
-	for _, h := range []domain.AgentHarness{domain.HarnessCodex, domain.HarnessClaudeCode, domain.HarnessGrok, domain.HarnessMuse, domain.HarnessOpenCode, domain.HarnessOpenCodeV2, domain.HarnessKimi, domain.HarnessVibe, domain.HarnessPrimeAgent, domain.HarnessAmp, domain.HarnessPi, domain.HarnessAuggie, domain.HarnessContinue, domain.HarnessAider, domain.HarnessOMP, domain.HarnessCommandCode} {
+	for _, h := range []domain.AgentHarness{domain.HarnessCodex, domain.HarnessClaudeCode, domain.HarnessGrok, domain.HarnessMuse, domain.HarnessOpenCode, domain.HarnessOpenCodeV2, domain.HarnessKimi, domain.HarnessAmp, domain.HarnessPi, domain.HarnessContinue, domain.HarnessAider, domain.HarnessOMP, domain.HarnessCommandCode} {
 		if !SupportsHarness(h) {
 			t.Errorf("SupportsHarness(%q) = false, want true", h)
 		}
@@ -58,7 +58,6 @@ func TestAmpPiAndAuggieDispatchActivity(t *testing.T) {
 	}{
 		{agent: "amp", event: "thread-state", payload: `{"state":"awaiting-approval"}`, want: domain.ActivityWaitingInput},
 		{agent: "pi", event: "user-prompt-submit", payload: `{}`, want: domain.ActivityActive},
-		{agent: "auggie", event: "stop", payload: `{"agent_stop_cause":"error"}`, want: domain.ActivityWaitingInput},
 	}
 
 	for _, tt := range tests {
@@ -168,31 +167,6 @@ func TestContinueDerivesClaudeCompatibleNeedsInput(t *testing.T) {
 	got, ok := Derive("continue", "notification", []byte(`{"notification_type":"agent_needs_input"}`))
 	if !ok || got != domain.ActivityWaitingInput {
 		t.Fatalf("Derive(continue, notification) = (%q, %v), want (%q, true)", got, ok, domain.ActivityWaitingInput)
-	}
-}
-
-func TestPrimeAgentDerivesManagedExtensionActivity(t *testing.T) {
-	tests := []struct {
-		name    string
-		event   string
-		payload string
-		want    domain.ActivityState
-		wantOK  bool
-	}{
-		{"promptless startup", "session-start", `{"reason":"startup"}`, domain.ActivityIdle, true},
-		{"prompt submit", "user-prompt-submit", `{"prompt":"fix it"}`, domain.ActivityActive, true},
-		{"agent end", "stop", `{}`, domain.ActivityIdle, true},
-		{"quit", "session-end", `{"reason":"quit"}`, domain.ActivityExited, true},
-		{"internal reset", "session-end", `{"reason":"reload"}`, "", false},
-		{"malformed shutdown", "session-end", `{`, "", false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, ok := Derive("prime-agent", tt.event, []byte(tt.payload))
-			if ok != tt.wantOK || got != tt.want {
-				t.Fatalf("Derive(prime-agent, %q) = (%q, %v), want (%q, %v)", tt.event, got, ok, tt.want, tt.wantOK)
-			}
-		})
 	}
 }
 

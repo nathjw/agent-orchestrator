@@ -13,7 +13,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/aider"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/amp"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/auggie"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cline"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
@@ -27,15 +26,12 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kimchi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kiro"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/mimocode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/minimaxcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/muse"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/omp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/pi"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/primeagent"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/vibe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -62,16 +58,10 @@ var Derivers = map[string]DeriveFunc{
 	"kimchi":       kimchi.DeriveActivityState,
 	"opencode":     opencode.DeriveActivityState,
 	"opencode-v2":  opencodev2.DeriveActivityState,
-	"prime-agent":  primeagent.DeriveActivityState,
-	"mimo-code":    mimocode.DeriveActivityState,
 	"minimax-code": minimaxcode.DeriveActivityState,
 	"memcode":      memcode.DeriveActivityState,
 	"amp":          amp.DeriveActivityState,
 	"pi":           pi.DeriveActivityState,
-	"auggie":       auggie.DeriveActivityState,
-	"goose":        activitystate.StandardDeriveActivityState,
-	"openhands":    activitystate.StandardDeriveActivityState,
-	"devin":        activitystate.StandardDeriveActivityState,
 	"cursor":       cursor.DeriveActivityState,
 	"qwen":         activitystate.StandardDeriveActivityState,
 	"gemini":       gemini.DeriveActivityState,
@@ -79,9 +69,6 @@ var Derivers = map[string]DeriveFunc{
 	"kimi":         activitystate.StandardDeriveActivityState,
 	"cline":        cline.DeriveActivityState,
 	"kiro":         kiro.DeriveActivityState,
-	"kilocode":     activitystate.StandardDeriveActivityState,
-	"autohand":     activitystate.StandardDeriveActivityState,
-	"vibe":         vibe.DeriveActivityState,
 	"fake":         fake.DeriveActivityState,
 }
 
