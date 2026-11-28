@@ -59,7 +59,7 @@ import { OptionMenu, OptionMenuContent, OptionMenuLabel, OptionMenuTrigger } fro
 import { ComposerMenuRow } from "./TurnSettingsBar";
 import { Button, GHOST_PILL_CLASS } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
-import { formatCapturedFileReferences, type ChatFileReference } from "../../../shared/chat-file-reference";
+import type { ChatFileReference } from "../../../shared/chat-file-reference";
 import { chatDraftAnnotations, writeChatFileReferences } from "../../lib/chat-drafts";
 import { ChatAnnotationSummary } from "./ChatAnnotationSummary";
 import { UnsentMessageStrip } from "./UnsentMessageStrip";
@@ -338,8 +338,6 @@ export const ChatComposer = memo(function ChatComposer({
 	sentMessages,
 	sentMessagesScope,
 	fileReferencesEnabled = false,
-	fileReferenceDelivery,
-	messageByteLimit = LOCAL_CHAT_MESSAGE_BYTES,
 	parkUnsentSends = true,
 }: {
 	onSelectAnnotation?: (annotation: { text: string; messageId?: string; revision?: number }) => void;
@@ -348,9 +346,7 @@ export const ChatComposer = memo(function ChatComposer({
 	/** The conversation branch `sentMessages` belongs to; changing it ends an open walk. */
 	sentMessagesScope?: string;
 	fileReferencesEnabled?: boolean;
-	fileReferenceDelivery?: import("../../../shared/chat-file-reference").FileReferenceDelivery;
 	/** Complete prepared annotation payload budget for the destination transport. */
-	messageByteLimit?: number;
 	focusRef?: Ref<ChatComposerHandle>;
 	onSend: (
 		text: string,
@@ -360,7 +356,6 @@ export const ChatComposer = memo(function ChatComposer({
 		excerpts?: ChatDraftExcerptReference[],
 	fileReferences?: ChatFileReference[],
 		/** With text delivery, the message as typed, before its captures were inlined into `text`. */
-		displayText?: string,
 	) => void | Promise<unknown>;
 	settings?: ReactNode;
 	hideThinkingToggle?: boolean;
@@ -1851,7 +1846,7 @@ export const ChatComposer = memo(function ChatComposer({
 			return;
 		}
 
-  if ((recoveringDelivery?.fileReferences?.length || fileReferences.length) && (fileReferenceDelivery ?? (fileReferencesEnabled ? "structured" : "unsupported")) === "unsupported") {
+  if ((recoveringDelivery?.fileReferences?.length || fileReferences.length) && !fileReferencesEnabled) {
    setSendError("chat.draft.fileReferencesUnsupported");
    return;
   }
@@ -1867,7 +1862,7 @@ export const ChatComposer = memo(function ChatComposer({
 		let capturedReferences = recoveringDelivery?.excerpts ?? chatReferences.map(upgradeExcerpt);
 		if (!recoveringDelivery && (capturedReferences.length || capturedFiles.length)) {
 			try {
-				capturedReferences = fitExcerptContext(capturedReferences, requestText, messageByteLimit, capturedFiles);
+				capturedReferences = fitExcerptContext(capturedReferences, requestText, LOCAL_CHAT_MESSAGE_BYTES, capturedFiles);
 			} catch (error) {
 				setSendError(apiErrorMessage(error));
 				return;
@@ -1959,13 +1954,7 @@ export const ChatComposer = memo(function ChatComposer({
 			} else {
 				const deliveryAttachments = sendPayloads(sendNativeImages ? nativePayloads : []);
     if (delivery.fileReferences?.length) {
-     if (fileReferenceDelivery === "text") {
-      // The text carries the captures for the agent; they are passed too, so the
-      // surface can show the message as typed with its captures beside it.
-      await onSend(formatCapturedFileReferences(delivery.requestText, delivery.fileReferences, delivery.fileReferenceFormat === "quoted-v1"), deliveryAttachments, delivery.clientMessageId, undefined, delivery.excerpts, delivery.fileReferences, delivery.requestText);
-     } else {
-      await onSend(delivery.requestText, deliveryAttachments, delivery.clientMessageId, undefined, delivery.excerpts, delivery.fileReferences);
-     }
+     await onSend(delivery.requestText, deliveryAttachments, delivery.clientMessageId, undefined, delivery.excerpts, delivery.fileReferences);
     } else if (delivery.excerpts?.length) {
      await onSend(delivery.requestText, deliveryAttachments, delivery.clientMessageId, undefined, delivery.excerpts);
     } else {
@@ -2099,7 +2088,7 @@ export const ChatComposer = memo(function ChatComposer({
 			void submit(undefined, wantsSteer);
 			return true;
 		},
-		[canSteerDraft, canSteerNext, enterSends, fileAttachments, messageByteLimit, onCompact, pick, suggestionsFor],
+		[canSteerDraft, canSteerNext, enterSends, fileAttachments, onCompact, pick, suggestionsFor],
 	);
 
 	function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {

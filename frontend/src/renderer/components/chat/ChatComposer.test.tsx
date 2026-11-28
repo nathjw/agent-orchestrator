@@ -1,5 +1,4 @@
 import { upgradeExcerpt } from "../../lib/chat-excerpt-snapshot";
-import { CLOUD_CHAT_MESSAGE_BYTES } from "../../../shared/chat-excerpt";
 import { appI18n } from "../../i18n/instance";
 import { purgeFileAttachmentsForSession } from "../../hooks/useFileAttachments";
 import { act, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
@@ -3398,136 +3397,17 @@ it.each([
 	expect(props.onStageAttachments).toHaveBeenCalledOnce();
 });
 
-it.each([
-	{ destination: "local", messageByteLimit: undefined, accepts: true },
-	{ destination: "cloud", messageByteLimit: CLOUD_CHAT_MESSAGE_BYTES, accepts: false },
-].flatMap(destination => ["excerpt", "file"].map(annotation => ({ ...destination, annotation }))))(
-	"uses the $destination budget for a 70 KiB question with a captured $annotation", async ({ destination, messageByteLimit, accepts, annotation }) => {
-		const sessionId = `budget-${destination}-${annotation}`;
-		const text = "q".repeat(70 * 1024);
-		writeChatComposerText(sessionId, text);
-		if (annotation === "excerpt") writeChatExcerptReferences(sessionId, EXCERPTS);
-		else writeChatFileReferences(sessionId, [captureFileReference({ path: "code.ts", side: "file", line: 1, endLine: 1, lines: [{ kind: "context", oldNo: 1, newNo: 1, text: "code();" }] }, sessionId)]);
-		const onSend = vi.fn().mockResolvedValue(undefined);
-		render(<ChatComposer draftSessionId={sessionId} onSend={onSend} messageByteLimit={messageByteLimit} fileReferencesEnabled />);
-		fireEvent.keyDown(screen.getByLabelText("Message the agent"), { key: "Enter" });
-		if (accepts) {
-			await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
-			expect(onSend.mock.calls[0][0]).toBe(text);
-		} else {
-			await screen.findByText(appI18n.t("chat.draft.excerptMessageLimit"));
-			expect(onSend).not.toHaveBeenCalled();
-			expect(readChatSessionDraft(sessionId).composer.text).toBe(text);
-		}
-	},
-);
-
-it("keeps a frozen retry unchanged after the destination budget is lowered", async () => {
-	const sessionId = "budget-frozen-retry";
+it.each(["excerpt", "file"])("accepts a 70 KiB question with a captured %s within the daemon budget", async (annotation) => {
+	const sessionId = `budget-${annotation}`;
 	const text = "q".repeat(70 * 1024);
 	writeChatComposerText(sessionId, text);
-	writeChatExcerptReferences(sessionId, EXCERPTS);
-	prepareChatComposerDelivery(sessionId, { kind: "send", composerText: text, requestText: text, attachments: [], excerpts: EXCERPTS, clientMessageId: "frozen-budget-receipt" });
+	if (annotation === "excerpt") writeChatExcerptReferences(sessionId, EXCERPTS);
+	else writeChatFileReferences(sessionId, [captureFileReference({ path: "code.ts", side: "file", line: 1, endLine: 1, lines: [{ kind: "context", oldNo: 1, newNo: 1, text: "code();" }] }, sessionId)]);
 	const onSend = vi.fn().mockResolvedValue(undefined);
-	const frozen = structuredClone(readChatSessionDraft(sessionId).composer.delivery);
-	render(<ChatComposer parkUnsentSends={false} draftSessionId={sessionId} onSend={onSend} messageByteLimit={CLOUD_CHAT_MESSAGE_BYTES} />);
-	await userEvent.click(await screen.findByRole("button", { name: "Retry message safely" }));
+	render(<ChatComposer draftSessionId={sessionId} onSend={onSend} fileReferencesEnabled />);
+	fireEvent.keyDown(screen.getByLabelText("Message the agent"), { key: "Enter" });
 	await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
-	expect(onSend.mock.calls[0][0]).toBe(frozen!.requestText);
-	expect(onSend.mock.calls[0][2]).toBe(frozen!.clientMessageId);
-	expect(onSend.mock.calls[0][4]).toEqual(frozen!.excerpts);
-});
-
-it("keeps cloud captures in shared drafts through reload and retries with the same delivery", async () => {
-	const sessionId="cloud-file-recovery";
-	const onSend=vi.fn().mockRejectedValueOnce(new Error("connection lost")).mockResolvedValue(undefined);
-	const props={draftSessionId:sessionId,onSend,fileReferenceDelivery:"text" as const};
-	let view=render(<ChatComposer {...props} />);
-	const ref=captureFileReference({path:"cloud.ts",side:"file",line:1,endLine:1,lines:[{kind:"context",oldNo:1,newNo:1,text:"CLOUD_CAPTURE"}]},sessionId);
-	act(()=>{expect(sendReferenceToChat(sessionId,ref)).toBe(true)});
-	expect(screen.getByLabelText("Message the agent")).not.toHaveTextContent("CLOUD_CAPTURE");
-	view.unmount();view=render(<ChatComposer {...props} />);
-	expect(readChatSessionDraft(sessionId).composer.fileReferences?.[0].id).toBe(ref.id);
-	fireEvent.keyDown(screen.getByLabelText("Message the agent"),{key:"Enter"});
-	await screen.findByRole("button",{name:"Retry message safely"});
-	expect(readChatSessionDraft(sessionId).composer.fileReferences?.[0].id).toBe(ref.id);
-	await userEvent.click(screen.getByRole("button",{name:"Retry message safely"}));
-	await waitFor(()=>expect(onSend).toHaveBeenCalledTimes(2));
-	expect(onSend.mock.calls[1]).toEqual(onSend.mock.calls[0]);
-	expect(onSend.mock.calls[0][0]).toContain('"cloud.ts"#L1-L1');
-	expect(onSend.mock.calls[0][0].match(/CLOUD_CAPTURE/g)).toHaveLength(1);
-	// The captures come along for the transcript only, with the message as typed;
-	// the text already carries them for the agent.
-	expect(onSend.mock.calls[0][5]?.map((item: { id: string })=>item.id)).toEqual([ref.id]);
-	expect(onSend.mock.calls[0][6]).not.toContain("CLOUD_CAPTURE");
-	await waitFor(()=>expect(readChatSessionDraft(sessionId).composer.fileReferences ?? []).toHaveLength(0));
-	view.unmount();
-});
-
-it("retries a legacy cloud receipt with its original filename format and identity", async () => {
-	const sessionId="legacy-cloud-file-retry";
-	const ref=captureFileReference({path:"cloud.ts",side:"file",line:1,endLine:1,lines:[{kind:"context",oldNo:1,newNo:1,text:"LEGACY_CAPTURE"}]},sessionId);
-	writeChatComposerText(sessionId,"original question");writeChatFileReferences(sessionId,[ref]);
-	prepareChatComposerDelivery(sessionId,{kind:"send",composerText:"original question",requestText:"original question",attachments:[],fileReferences:[ref],clientMessageId:"legacy-receipt"});
-	// Model a receipt written by the previous app version, before the format marker.
-	for(let i=0;i<localStorage.length;i++){
-		const key=localStorage.key(i)!;const raw=localStorage.getItem(key)!;
-		if(raw.includes('"clientMessageId":"legacy-receipt"')){
-			const saved=JSON.parse(raw);delete saved.composer.delivery.fileReferenceFormat;localStorage.setItem(key,JSON.stringify(saved));
-		}
-	}
-	const onSend=vi.fn().mockResolvedValue(undefined);
-	render(<ChatComposer parkUnsentSends={false} draftSessionId={sessionId} onSend={onSend} fileReferenceDelivery="text"/>);
-	await userEvent.click(await screen.findByRole("button",{name:"Retry message safely"}));
-	await waitFor(()=>expect(onSend).toHaveBeenCalledOnce());
-	expect(onSend.mock.calls[0][0]).toContain("cloud.ts#L1-L1");
-	expect(onSend.mock.calls[0][0]).not.toContain('"cloud.ts"#L1-L1');
-	expect(onSend.mock.calls[0][2]).toBe("legacy-receipt");
-});
-
-// A Cloud chat's composer delivers captures as text and searches files for "@";
-// the IME guard and the send-key preference hold there as in a local chat.
-describe("Cloud delivery under the send-key preference", () => {
-	it("sends a quoted selection and a capture only on Cmd/Ctrl+Enter in newline mode, never on an IME Enter", async () => {
-		useUiStore.getState().setChatSendKeyMode("mod-enter");
-		const sessionId = "cloud-send-key-capture";
-		writeChatExcerptReferences(sessionId, EXCERPTS);
-		const onSend = vi.fn().mockResolvedValue(undefined);
-		render(<ChatComposer draftSessionId={sessionId} onSend={onSend} fileReferenceDelivery="text" onFileQuery={vi.fn()} />);
-		const ref = captureFileReference({ path: "cloud.ts", side: "file", line: 1, endLine: 1, lines: [{ kind: "context", oldNo: 1, newNo: 1, text: "CLOUD_CAPTURE" }] }, sessionId);
-		act(() => { expect(sendReferenceToChat(sessionId, ref)).toBe(true); });
-		const field = screen.getByLabelText("Message the agent");
-		await typeInComposer(field, "question");
-
-		await act(async () => { fireEvent.keyDown(field, { key: "Enter", isComposing: false, keyCode: 229, ctrlKey: true }); });
-		await act(async () => { fireEvent.keyDown(field, { key: "Enter" }); });
-		expect(onSend).not.toHaveBeenCalled();
-
-		fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
-		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
-		expect(onSend.mock.calls[0][0]).toContain('"cloud.ts"#L1-L1');
-		expect(onSend.mock.calls[0][4]?.map((item: { id: string }) => item.id)).toEqual(["excerpt"]);
-		expect(onSend.mock.calls[0][5]?.map((item: { id: string }) => item.id)).toEqual([ref.id]);
-		expect(onSend.mock.calls[0][6]).toContain("question");
-		expect(onSend.mock.calls[0][6]).not.toContain("CLOUD_CAPTURE");
-	});
-
-	it.each(["enter", "mod-enter"] as const)("in %s mode, an IME Enter leaves a searched @ file unpicked and the send key picks it", async (mode) => {
-		useUiStore.getState().setChatSendKeyMode(mode);
-		const onFileQuery = vi.fn();
-		const { onSend, field } = renderComposer({ filePaths: ["README.md"], onFileQuery, fileReferenceDelivery: "text" });
-		await typeInComposer(field, "@REA");
-		expect(onFileQuery).toHaveBeenLastCalledWith("REA");
-		expect(screen.getByRole("listbox")).toBeInTheDocument();
-
-		await act(async () => { fireEvent.keyDown(field, { key: "Enter", isComposing: true, keyCode: 13, ctrlKey: mode === "mod-enter" }); });
-		expect(field.querySelector("[data-composer-token]")).toBeNull();
-		expect(composerWireText(field)).toBe("@REA");
-
-		await act(async () => { fireEvent.keyDown(field, { key: "Enter", ctrlKey: mode === "mod-enter" }); });
-		expect(field.querySelector("[data-composer-token]")).not.toBeNull();
-		expect(onSend).not.toHaveBeenCalled();
-	});
+	expect(onSend.mock.calls[0][0]).toBe(text);
 });
 
 it("retains file annotations when the connected daemon lacks support", async () => {
