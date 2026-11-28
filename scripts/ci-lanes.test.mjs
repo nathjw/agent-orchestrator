@@ -55,8 +55,8 @@ test('packages/shared reaches the frontend, with all vitest files', () => {
 });
 
 test('the renderer typechecks against cloud-client types', () => {
-  assert.deepEqual(pickLanes(pr(['packages/cloud-client/src/types.ts'])).lanes, ['frontend', 'boundary', 'cloud']);
-  assert.deepEqual(pickLanes(pr(['contracts/cloud/openapi.yaml'])).lanes, ['cloud']);
+  assert.deepEqual(pickLanes(pr(['packages/cloud-client/src/types.ts'])).lanes, ['frontend', 'boundary']);
+  assert.deepEqual(pickLanes(pr(['contracts/cloud/openapi.yaml'])).lanes, []);
 });
 
 test('a workflow edit runs every lane', () => {
@@ -82,8 +82,8 @@ test('vitest runs all files when related selection cannot be trusted', () => {
 });
 
 test('outputs are one GitHub output line each', () => {
-  const text = outputs(pickLanes(pr(['frontend/src/docs/content/a.mdx'])));
-  assert.equal(text, 'lanes=["docs"]\nfrontend=true\nfull=false\nvitest=\n');
+  const text = outputs(pickLanes(pr(['packages/product-ui/src/index.ts'])));
+  assert.equal(text, 'lanes=["frontend","boundary","product-ui"]\nfrontend=true\nfull=false\nvitest=all\n');
 });
 
 test('every lane is used by a workflow', () => {
