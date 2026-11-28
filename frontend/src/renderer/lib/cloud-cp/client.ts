@@ -87,7 +87,6 @@ import type {
 	CloudCpTeamImpact,
 	CloudCpTeamMemberAccess,
 	CloudCpTeamMemberInput,
-	CloudCpSession,
 	CloudCpSessionChildrenResponse,
 	CloudCpHarnessInspectResponse,
 	CloudCpHarnessStatus,
@@ -97,9 +96,7 @@ import type {
 	CloudCpRestoreSessionResponse,
 	CloudCpRetrySessionStartupResponse,
 	CloudCpSessionResponse,
-	CloudCpSessionPinResponse,
 	CloudCpChatSearchResponse,
-	CloudCpSessionArtifact,
 	CloudCpWorkspaceDiff,
 	CloudCpWorkspaceDiffFileDetail,
 	CloudCpWorkspaceReviewDiffsRequest,
@@ -232,13 +229,6 @@ export interface CloudCpClient {
 	getSession(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionResponse>;
 	/** Rename a session for everyone who sees it. */
 	renameSession(orgId: string, sessionId: string, displayName: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionResponse>;
-	/** Pin or unpin a session in the caller's own sidebar. */
-	setSessionPinned(orgId: string, sessionId: string, pinned: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSessionPinResponse>;
-	listSessionArtifacts(
-		orgId: string,
-		sessionId: string,
-		options?: CloudCpRequestOptions,
-	): Promise<{ artifacts: CloudCpSessionArtifact[] }>;
 	/** Starts the agent again in a live session whose terminal agent exited. */
 	restartSessionAgent(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<{ requested: boolean }>;
 	/** Chat messages across the organization's sessions the caller can see that contain query. */
@@ -485,9 +475,6 @@ export interface CloudCpClient {
 	redeemShareLink(orgId: string, token: string, options?: CloudCpRequestOptions): Promise<{ shared: CloudCpSharedProject }>;
 	/** Redeems a link by its short code, which names no organization. */
 	redeemShareLinkCode(code: string, options?: CloudCpRequestOptions): Promise<{ shared: CloudCpSharedProject }>;
-	listSharedProjects(options?: CloudCpRequestOptions): Promise<{ shared: CloudCpSharedProject[] }>;
-	/** The sessions of a project shared with the caller that their grant reaches. */
-	listSharedProjectSessions(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<{ sessions: CloudCpSession[] }>;
 	/** The workspace's teams. */
 	listTeams(orgId: string, options?: CloudCpRequestOptions): Promise<{ teams: CloudCpTeam[] }>;
 	createTeam(orgId: string, body: { name: string; members?: CloudCpTeamMemberInput[] }, options?: CloudCpRequestOptions): Promise<CloudCpTeamDetail>;
@@ -898,10 +885,6 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}`, { signal: o?.signal }),
 		renameSession: (orgId, sessionId, displayName, o) =>
 			requestJson("PATCH", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}`, { body: { displayName }, signal: o?.signal }),
-		setSessionPinned: (orgId, sessionId, pinned, o) =>
-			requestJson(pinned ? "POST" : "DELETE", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pin`, { signal: o?.signal }),
-		listSessionArtifacts: (orgId, sessionId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/artifacts`, { signal: o?.signal }),
 		restartSessionAgent: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/agent/restart`, { signal: o?.signal }),
 		searchChats: (orgId, query, o) =>
@@ -1133,10 +1116,6 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("POST", "/share-links/redeem", { body: { orgId, token }, signal: o?.signal }),
 		redeemShareLinkCode: (code, o) =>
 			requestJson("POST", "/share-links/redeem", { body: { code }, signal: o?.signal }),
-		listSharedProjects: (o) =>
-			requestJson("GET", "/shared/projects", { signal: o?.signal }),
-		listSharedProjectSessions: (orgId, projectId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/shared/projects/${seg(projectId)}/sessions`, { signal: o?.signal }),
 		listTeams: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/teams`, { signal: o?.signal }),
 		createTeam: (orgId, body, o) => requestJson("POST", `/orgs/${seg(orgId)}/teams`, { body, signal: o?.signal }),
 		getTeam: (orgId, teamId, o) => requestJson("GET", `/orgs/${seg(orgId)}/teams/${seg(teamId)}`, { signal: o?.signal }),

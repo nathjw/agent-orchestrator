@@ -727,10 +727,7 @@ export interface CloudCpSession {
 	artifactCount?: number;
 	/** When the newest artifact file was committed; changes only when the files do. */
 	artifactsUpdatedAt?: string;
-	/**
-	 * Committed artifact files: on a session read, and filled in by
-	 * useCloudSessionsQuery for a listed session that has any.
-	 */
+	/** Committed artifact files returned by a session read. */
 	artifactFiles?: CloudCpSessionArtifact[];
 	/** Whether the caller pinned the session in their sidebar. A pin is one person's. Absent from older control planes. */
 	pinned?: boolean;
@@ -738,13 +735,6 @@ export interface CloudCpSession {
 	pinnedAt?: string;
 	createdAt: string;
 	updatedAt: string;
-}
-
-/** POST/DELETE /orgs/{orgId}/sessions/{sessionId}/pin */
-export interface CloudCpSessionPinResponse {
-	sessionId: string;
-	pinned: boolean;
-	pinnedAt?: string;
 }
 
 /** One committed artifact file of a cloud session. */

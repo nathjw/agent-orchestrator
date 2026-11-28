@@ -6,23 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
 import { useSessionLinkNavigation } from "./use-session-link-navigation";
 
-const mocks = vi.hoisted(() => ({ navigate: vi.fn(), workspace: vi.fn(), cloudProjects: vi.fn(), cloudSessions: vi.fn(), get: vi.fn(), history: undefined as unknown as ReturnType<typeof createHashHistory> }));
+const mocks = vi.hoisted(() => ({ navigate: vi.fn(), workspace: vi.fn(), get: vi.fn(), history: undefined as unknown as ReturnType<typeof createHashHistory> }));
 vi.mock("@tanstack/react-router", async (original) => ({ ...await original<typeof import("@tanstack/react-router")>(), useRouter: () => ({ history: mocks.history }) }));
 vi.mock("./host-clients", () => ({ clientForSessionHost: () => ({ GET: mocks.get }) }));
 vi.mock("./navigate-to-session", () => ({ useNavigateToSession: () => mocks.navigate }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => mocks.workspace(),
-	useCloudProjectsQuery: () => mocks.cloudProjects(),
-	useCloudSessionsQuery: () => mocks.cloudSessions(),
-	toCloudWorkspace: (project: { id: string; displayName?: string }, sessions: Array<{ id: string; projectId: string }>) => ({
-		id: project.id,
-		name: project.displayName ?? project.id,
-		path: "",
-		sessions: sessions.filter((session) => session.projectId === project.id),
-	}),
 	remoteWorkspaceQueryKey: (hostId: string) => ["remote-workspaces", hostId],
 }));
-vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ ready: true, org: { id: "org-1" } }) }));
 
 describe("useSessionLinkNavigation", () => {
 	beforeEach(() => {
@@ -31,10 +22,6 @@ describe("useSessionLinkNavigation", () => {
 		mocks.get.mockReset();
 		mocks.navigate.mockReset();
 		mocks.workspace.mockClear();
-		mocks.cloudProjects.mockClear();
-		mocks.cloudSessions.mockClear();
-		mocks.cloudProjects.mockReturnValue({ isSuccess: true, data: [] });
-		mocks.cloudSessions.mockReturnValue({ isSuccess: true, data: [] });
 		useUiStore.setState({ globalToast: null, globalToasts: [], globalToastSequence: 0 });
 		mocks.workspace.mockReturnValue({
 			isSuccess: true,
@@ -116,19 +103,6 @@ describe("useSessionLinkNavigation", () => {
 		act(() => expect(result.current("ao://sessions/project/session")).toBe(true));
 		expect(mocks.navigate).toHaveBeenCalledWith("project", "session", "box-a");
 		expect(mocks.workspace).not.toHaveBeenCalled();
-		expect(mocks.cloudProjects).not.toHaveBeenCalled();
-		expect(mocks.cloudSessions).not.toHaveBeenCalled();
-	});
-
-	it("resolves a Cloud chat link without querying local or remote workspaces", () => {
-			mocks.workspace.mockReturnValue({ isSuccess: false, data: undefined });
-			mocks.cloudProjects.mockReturnValue({ isSuccess: true, data: [{ id: "project" }] });
-			mocks.cloudSessions.mockReturnValue({ isSuccess: true, data: [{ id: "session", projectId: "project", isTerminated: false }] });
-			const { result } = renderHook(() => useSessionLinkNavigation(undefined, "cloud"));
-			act(() => expect(result.current("ao://sessions/project/session")).toBe(true));
-			expect(mocks.navigate).toHaveBeenCalledWith("project", "session");
-			expect(useUiStore.getState().globalToasts).toEqual([]);
-			expect(mocks.workspace).not.toHaveBeenCalled();
 	});
 
 	it("shows feedback instead of navigating to a terminated session", () => {

@@ -44,7 +44,6 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useRemoteHostWorkspacesQuery: (hostId: string) => ({
 		data: mocks.workspaces[hostId] ? [mocks.workspaces[hostId]] : undefined, isError: false,
 	}),
-	useCloudProjectsQuery: () => ({ data: undefined }),
 }));
 vi.mock("../hooks/useBoardPresentation", () => ({
 	useBoardPresentation: () => ({ showStartup: true, showWelcome: false, showProjectEmpty: false, workspaceStartupState: "error" }),

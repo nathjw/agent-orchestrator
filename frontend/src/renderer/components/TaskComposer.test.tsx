@@ -17,7 +17,6 @@ const h = vi.hoisted(() => ({
 	ensureTargetedReadiness: vi.fn(),
 	agentValues: [] as string[],
 	agentCatalog: undefined as { agents: ReturnType<typeof import("../test/agent-readiness-fixtures").agentReadiness>[] } | undefined,
-	cloudProjects: [] as Array<{ id: string; displayName: string; repositoryUrl: string; defaultBranch: string; config: Record<string, unknown> }>,
 	cloudCreateSession: vi.fn(),
 	cloudCreateStandaloneAgent: vi.fn(),
 	cloudDeleteSession: vi.fn(),
@@ -103,9 +102,7 @@ vi.mock("../lib/host-clients", () => ({
 }));
 
 vi.mock("../hooks/useWorkspaceQuery", () => ({
-	useCloudProjectsQuery: () => ({ data: h.cloudProjects }),
 	cloudProjectsQueryKey: ["cloud-projects"] as const,
-	useCloudSessionsQuery: () => ({ data: [] }),
 	cloudSessionsQueryKey: ["cloud-sessions"] as const,
 }));
 
@@ -193,7 +190,6 @@ afterEach(() => {
 	h.ensureReadiness.mockReset();
 	h.ensureTargetedReadiness.mockReset();
 	h.agentCatalog = undefined;
-	h.cloudProjects.length = 0;
 	h.cloudCreateSession.mockReset();
 	h.cloudCreateStandaloneAgent.mockReset();
 	h.cloudDeleteSession.mockReset().mockResolvedValue(undefined);
