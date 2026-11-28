@@ -27,22 +27,8 @@ export { readStoredThemePreference, readStoredThemeStyle, resolveTheme } from ".
 
 export type ChatSendKeyMode = "enter" | "mod-enter";
 
-export type GlobalSettingsSection =
-	| "general"
-	| "harness"
-	| "teams"
-	| "billing"
-	| "remoteHosts"
-	| "coder"
-	| "mobile"
-	| "shortcuts"
-	| "browserProfiles"
-	| "diagnostics"
-	| "updates"
-	| "help";
-
-/** Project settings pages: the project form sections plus the cues manager. */
-export type ProjectSettingsSection = ProjectFormSection | "environment" | "scripts" | "cues" | "repositories" | "instructions" | "sharing";
+export type GlobalSettingsSection = "general" | "harness" | "remoteHosts";
+export type ProjectSettingsSection = ProjectFormSection;
 
 /** Which failure a "Show diagnostics" shortcut is about: the job it produced,
  * if any, and the error the user saw. */
@@ -56,12 +42,8 @@ export type SettingsModal =
 			hostId?: string;
 			/** Start focusAgentId's login flow as soon as the Harness page can. */
 			startLogin?: boolean;
-			/** Turn Connect Mobile on as the page opens: the user asked to pair a phone. */
-			startPairing?: boolean;
 			/** Open the diagnostics of focusAgentId's failed install or update, ready to copy. */
 			showDiagnostics?: HarnessDiagnosticsRequest;
-			/** Visible label of one setting on the page to scroll to and highlight, e.g. a palette hit. */
-			focusSetting?: string;
 			/** Preserve the project form while global recovery settings is above it. */
 			returnTo?: Extract<SettingsModal, { scope: "project" }>;
 	}
@@ -323,7 +305,7 @@ export type UiState = {
 	updateInstallPromptOpen: boolean;
 	openUpdateInstallPrompt: () => void;
 	closeUpdateInstallPrompt: () => void;
-	openGlobalSettings: (section?: GlobalSettingsSection, options?: { focusAgentId?: string; hostId?: string; startLogin?: boolean; loginAccountId?: string; startPairing?: boolean; showDiagnostics?: HarnessDiagnosticsRequest; preserveProject?: boolean; focusSetting?: string }) => void;
+	openGlobalSettings: (section?: GlobalSettingsSection, options?: { focusAgentId?: string; hostId?: string; startLogin?: boolean; loginAccountId?: string; showDiagnostics?: HarnessDiagnosticsRequest; preserveProject?: boolean }) => void;
 	/** `options` as a string is the owning daemon's host ID (remote projects). */
 	openProjectSettings: (projectId: string, options?: string | { section?: ProjectSettingsSection }) => void;
 	closeSettings: () => void;
@@ -647,9 +629,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 			...(options?.focusAgentId ? { focusAgentId: options.focusAgentId } : {}),
 			...(options?.hostId && options.hostId !== "local" ? { hostId: options.hostId } : {}),
 			...(options?.startLogin && options.focusAgentId ? { startLogin: true } : {}),
-			...(options?.startPairing && section === "mobile" ? { startPairing: true } : {}),
 			...(options?.showDiagnostics && options.focusAgentId ? { showDiagnostics: options.showDiagnostics } : {}),
-			...(options?.focusSetting ? { focusSetting: options.focusSetting } : {}),
 			...(options?.preserveProject && state.settingsModal?.scope === "project"
 				? { returnTo: state.settingsModal }
 				: options?.preserveProject && state.settingsModal?.scope === "global" && state.settingsModal.returnTo

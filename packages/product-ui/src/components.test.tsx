@@ -144,11 +144,9 @@ describe("portable leaf components", () => {
 				countNounLabel={(count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`}
 				externalLink={ExternalLink}
 				inline
-				openedViaLabel="via Orchestrator"
 				pr={{
 					provider: "github",
-					author: "ao-by-untrivial[bot]",
-					openedBy: { name: "Ada Lovelace", githubLogin: "ada" },
+					author: "ada",
 					sourceBranch: "ao/taskr-edit-docs/document-taskr-edit",
 					targetBranch: "edit/cli",
 					changedFiles: 165,
@@ -161,8 +159,7 @@ describe("portable leaf components", () => {
 		expect(screen.getByText("ao/taskr-edit-docs/document-taskr-edit")).toHaveClass("sr-only");
 		expect(screen.getByText("+21,018")).toBeInTheDocument();
 		expect(screen.getByText("−664")).toBeInTheDocument();
-		// A PR AO's app opened names the person, and says so.
-		expect(screen.getByRole("link", { name: "ada via Orchestrator" })).toHaveAttribute("href", "https://github.com/ada");
+		expect(screen.getByRole("link", { name: "ada" })).toHaveAttribute("href", "https://github.com/ada");
 	});
 
 	it("renders precomputed PR presentation without controller dependencies", () => {

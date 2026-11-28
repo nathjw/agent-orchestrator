@@ -88,8 +88,8 @@ describe("global settings deep links", () => {
 			focusAgentId: "codex",
 		});
 
-		useUiStore.getState().openGlobalSettings("mobile");
-		expect(useUiStore.getState().settingsModal).toEqual({ scope: "global", section: "mobile" });
+		useUiStore.getState().openGlobalSettings("remoteHosts");
+		expect(useUiStore.getState().settingsModal).toEqual({ scope: "global", section: "remoteHosts" });
 	});
 
 	it("preserves project settings only for explicit recovery navigation", () => {

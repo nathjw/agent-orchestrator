@@ -220,11 +220,9 @@ function PRTabSide({ detailsFailed, hostId, pr, session }: { detailsFailed: bool
 	);
 }
 
-/** Who opened the PR: the person when AO's GitHub App opened it for them, otherwise its author. */
+/** The SCM author of the pull request. */
 function PRAuthor({ pr }: { pr: SessionPRSummary }) {
-	const { t } = useTranslation();
-	const opener = pr.openedBy;
-	const login = opener?.githubLogin?.replace(/^@/, "").trim() || opener?.name.trim() || pr.author.replace(/^@/, "");
+	const login = pr.author.replace(/^@/, "");
 	if (!login) return null;
 	const person = <><PRAvatar name={login} size="lg" /><span className="truncate text-foreground">{login}</span></>;
 	return (
@@ -232,7 +230,6 @@ function PRAuthor({ pr }: { pr: SessionPRSummary }) {
 			{pr.provider === "github" && /^[\w-]+$/.test(login) ? (
 				<ProductExternalLink className="inline-flex min-w-0 items-center gap-2 underline-offset-2 hover:underline" href={`https://github.com/${encodeURIComponent(login)}`}>{person}</ProductExternalLink>
 			) : person}
-			{opener ? <span className="shrink-0 text-passive">{t("pr.openedVia")}</span> : null}
 		</span>
 	);
 }

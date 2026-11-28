@@ -1,13 +1,10 @@
-import type { PROpener } from "@aoagents/product-ui";
 import { useQuery } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
 import { clientForHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
 
-// openedBy only comes from AO Cloud, which names the person behind a PR its
-// GitHub App opened for them.
-export type SessionPRSummary = components["schemas"]["SessionPRSummary"] & { openedBy?: PROpener };
+export type SessionPRSummary = components["schemas"]["SessionPRSummary"];
 export type SessionPRReference = components["schemas"]["SessionPRReference"];
 
 export const sessionScmSummaryQueryKey = (sessionId?: string, hostId?: string) =>

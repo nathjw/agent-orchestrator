@@ -344,7 +344,6 @@ export function InspectorPullRequestCardView({
 	mergeAction,
 	mergeError,
 	openLabel,
-	openedViaLabel,
 	pr,
 	pullRequestIcon,
 	readinessDetails,
@@ -370,7 +369,6 @@ export function InspectorPullRequestCardView({
 	mergeAction?: ReactNode;
 	mergeError?: string | null;
 	openLabel: string;
-	openedViaLabel?: string;
 	pr: InspectorPullRequest;
 	pullRequestIcon?: ReactNode;
 	/** More under a merge-readiness row, keyed by the row. */
@@ -420,7 +418,6 @@ export function InspectorPullRequestCardView({
 				countNounLabel={countNounLabel}
 				externalLink={ExternalLink}
 				inline={compact}
-				openedViaLabel={openedViaLabel}
 				pr={pr}
 			/>
 			{details}

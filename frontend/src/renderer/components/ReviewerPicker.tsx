@@ -234,7 +234,7 @@ export function ReviewerPicker({
 							</OptionMenuSub>
 							{rows.length > 0 ? (
 								<OptionMenuSub closeOnSelect>
-									<OptionMenuSubTrigger label={t(isMode ? "settings.cloudProject.mode" : "agentSwitch.model")} value={runsWithLabel} />
+									<OptionMenuSubTrigger label={t(isMode ? "settings.models.mode" : "agentSwitch.model")} value={runsWithLabel} />
 									<OptionMenuSubContent scrollable className={CHAT_PICKER_SUB_CLASS}>
 										<div className="model-menu-scroll max-h-[calc(var(--size-select-menu-max)-var(--space-2)*2)] overflow-y-auto overscroll-contain">
 											{model || mode ? (
