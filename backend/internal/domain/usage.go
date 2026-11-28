@@ -244,63 +244,6 @@ type UsagePriceOverride struct {
 	PriceAs                              string
 }
 
-// UsageCostCandidate is one event selected for a catalog or override pricing attempt.
-type UsageCostCandidate struct {
-	ID                 int64
-	BindingID          int64
-	ProviderID         UsageProviderID
-	BillingProviderID  string
-	ModelID            string
-	MeasurementKind    UsageMeasurementKind
-	Tokens             UsageTokenMetrics
-	ProviderUsageJSON  string
-	ServiceTier        string
-	PricingVersion     string
-	SourceEventKey     string
-	EstimatedCostNanos *int64
-}
-
-// UsageCostUpdate carries one candidate's immutable compare-and-swap facts and
-// the result of attempting it against a newer provider catalog version.
-type UsageCostUpdate struct {
-	Candidate UsageCostCandidate
-	Costs     UsageEventCosts
-}
-
-// LegacyUsageEvent is one open-attribution event selected for transcript
-// attribution repair: never attributed, or attributed only by inference and so
-// still replaceable by an observation. Its source and generic facts are
-// immutable CAS guards.
-type LegacyUsageEvent struct {
-	ID                    int64
-	BindingID             int64
-	UsageSourceID         int64
-	ProviderID            UsageProviderID
-	BillingProviderID     string
-	BillingProviderSource UsageBillingProviderSource
-	ModelID               string
-	MeasurementKind       UsageMeasurementKind
-	Tokens                UsageTokenMetrics
-	ProviderUsageJSON     string
-	PricingVersion        string
-	SourceEventKey        string
-}
-
-// LegacyUsageRepair carries transcript-derived attribution and the estimate
-// made from the same fenced pricing snapshot.
-type LegacyUsageRepair struct {
-	Candidate               LegacyUsageEvent
-	ExpectedFileIdentity    string
-	ExpectedByteOffset      int64
-	ExpectedParserStateJSON string
-	ExpectedSourceUpdatedAt time.Time
-	BillingProviderID       string
-	BillingProviderSource   UsageBillingProviderSource
-	ProviderUsageJSON       string
-	ServiceTier             string
-	Costs                   UsageEventCosts
-}
-
 // EstimatedCostCoverage describes how much of a usage scope has a durable
 // estimate. Token collection integrity is reported separately.
 type EstimatedCostCoverage string

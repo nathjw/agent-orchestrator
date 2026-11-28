@@ -1031,16 +1031,6 @@ type UsageCodexSourceDiscovery struct {
 	HasMixedChildTypes     int64
 }
 
-type UsagePriceOverride struct {
-	ModelID              string
-	InputUsdPerMtok      sql.NullString
-	OutputUsdPerMtok     sql.NullString
-	CacheReadUsdPerMtok  sql.NullString
-	CacheWriteUsdPerMtok sql.NullString
-	PriceAs              sql.NullString
-	UpdatedAt            time.Time
-}
-
 type UsageSessionIntegrity struct {
 	SessionID  string
 	Incomplete int64
@@ -1063,10 +1053,6 @@ type UsageSource struct {
 	NextRetryAt     sql.NullTime
 	LastErrorCode   string
 	UpdatedAt       time.Time
-}
-
-type UsageTierRepair struct {
-	UsageSourceID int64
 }
 
 type WorkQueueContinuation struct {
