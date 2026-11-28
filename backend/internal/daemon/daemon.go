@@ -239,11 +239,6 @@ func Run(buildVersion string) (retErr error) {
 	}
 	browserAuthority := browsersvc.NewAuthority()
 	browserBroker := browserruntime.New(log, browserRuntimeToken)
-	chrome := newChromeMode(cfg, log)
-	var browserLifecycle sessionmanager.BrowserLifecycle = browserBroker
-	if chrome != nil {
-		browserLifecycle = chrome.lifecycle(browserBroker)
-	}
 	browserStreamBroker := browserstream.New(log, browserRuntimeToken)
 
 	// Fail fast only if a daemon is genuinely still serving the recorded port.
@@ -685,7 +680,7 @@ func Run(buildVersion string) (retErr error) {
 		}
 		return fmt.Errorf("reviewer resolver: %w", err)
 	}
-	sessionSvc, reviewSvc, wiredSessMgr, err := startSession(ctx, cfg, runtimeAdapter, store, lcStack.LCM, lcStack.ArtifactVersions, messenger, telemetrySink, notificationWriter, agents, agentSvc, managedPreview, browserLifecycle, browserAuthority, chatLauncher{svc: chatSvc, persistentHostReconcileDone: persistentHostsReconciled}, reviewerChatsRecovered, settingsSvc, tracker, codexOperationGate, reviewers, reviewRefresher, log, cliTransport)
+	sessionSvc, reviewSvc, wiredSessMgr, err := startSession(ctx, cfg, runtimeAdapter, store, lcStack.LCM, lcStack.ArtifactVersions, messenger, telemetrySink, notificationWriter, agents, agentSvc, managedPreview, browserBroker, browserAuthority, chatLauncher{svc: chatSvc, persistentHostReconcileDone: persistentHostsReconciled}, reviewerChatsRecovered, settingsSvc, tracker, codexOperationGate, reviewers, reviewRefresher, log, cliTransport)
 	if err != nil {
 		stop()
 		lcStack.Stop()
@@ -1042,11 +1037,6 @@ func Run(buildVersion string) (retErr error) {
 		}
 		remoteBrowser = &remotebrowsersvc.Service{Sessions: sessionSvc, DataDir: cfg.DataDir, Lifetime: ctx, Driver: headless.Driver{Binary: binary}}
 	}
-	var browserChrome controllers.BrowserChromeService
-	if chrome != nil {
-		browserService.UseChrome(chrome.broker, chrome.targets, log)
-		browserChrome = chrome
-	}
 	browserLive := httpd.NewBrowserLiveHub(browserStreamBroker, sessionSvc, func() bool {
 		state, err := mobilebridge.Load(bs.ConfigPath)
 		return err == nil && state.Enabled && state.BrowserRemoteAccess
@@ -1402,7 +1392,6 @@ func Run(buildVersion string) (retErr error) {
 			},
 		}),
 		Browser:                  browserService,
-		BrowserChrome:            browserChrome,
 		Panes:                    paneBroker,
 		LinkPreview:              linkpreviewsvc.New(nil),
 		SessionSearch:            sessionSearchSvc,
@@ -1445,11 +1434,7 @@ func Run(buildVersion string) (retErr error) {
 				}
 			}()
 		}
-		if chrome != nil {
-			if err := chrome.serve(ctx, cfg.RunFilePath); err != nil {
-				log.Warn("browser chrome: listener unavailable; Chrome mode disabled", "err", err)
-			}
-		}
+
 		_ = os.Unsetenv(browserstream.RuntimeAddressEnv)
 		if ln, addr, err := browserstream.Listen(cfg.RunFilePath); err != nil {
 			log.Warn("browser stream: listener unavailable; mobile live browser disabled", "err", err)
@@ -1486,10 +1471,6 @@ func Run(buildVersion string) (retErr error) {
 	if err := restoreMobileOnBoot(mobilebridge.Path(cfg.DataDir), bs); err != nil {
 		log.Warn("restore mobile and awake settings on boot failed", "err", err)
 	}
-	go func() {
-		defer sentryobs.RecoverBackground()
-		runRemoteHostAddressPublisher(ctx, bs, cfg.CloudControlPlaneURL, log)
-	}()
 
 	if usagePipeline != nil {
 		usageDone = usagePipeline.Start(ctx)
@@ -1498,7 +1479,7 @@ func Run(buildVersion string) (retErr error) {
 	const supervisorGrace = 5 * time.Second
 
 	if ln, addr, err := supervisor.Listen(cfg.RunFilePath); err != nil {
-		// Non-fatal: without the link the daemon still works (e.g. headless "ao start"),
+		// Non-fatal: without the link the daemon still works (e.g. headless "ao daemon"),
 		// it just will not auto-stop when a frontend dies. Do not block startup on it.
 		log.Warn("supervisor: listener unavailable; frontend-death auto-stop disabled", "err", err)
 	} else {
