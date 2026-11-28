@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -59,9 +58,6 @@ const (
 	TargetGemini      Target = "gemini"
 	TargetDeepSeek    Target = "deepseek-harness"
 	TargetDockerAgent Target = "docker-agent"
-	// TargetCuaDriver is Cua Driver, the optional computer-use driver behind
-	// the agents' computer-use tools.
-	TargetCuaDriver Target = "cua-driver"
 )
 
 // agentTargets is the stable settings-page order.
@@ -86,7 +82,7 @@ var agentTargetSet = func() map[Target]bool {
 // Agent-only targets use /agents/{agent}/install instead.
 var systemTargetSet = map[Target]bool{
 	TargetTmux: true, TargetGH: true, TargetClaude: true,
-	TargetCuaDriver: true, TargetCodex: true, TargetOpencode: true, TargetOpencodeV2: true, TargetCopilot: true,
+	TargetCodex: true, TargetOpencode: true, TargetOpencodeV2: true, TargetCopilot: true,
 }
 
 // knownTargets is the exhaustive allowlist backing Valid.
@@ -305,7 +301,7 @@ const defaultPersistenceTimeout = 2 * time.Second
 
 // Job is the tracked state of one harness operation for a Target.
 type Job struct {
-	Target              Target    `json:"target" enum:"tmux,gh,claude,claude-code,codex,opencode,opencode-v2,copilot,grok,kimi,qwen,gemini,deepseek-harness,docker-agent,cua-driver" description:"Fixed install target this job ran (or is running) for."`
+	Target              Target    `json:"target" enum:"tmux,gh,claude,claude-code,codex,opencode,opencode-v2,copilot,grok,kimi,qwen,gemini,deepseek-harness,docker-agent" description:"Fixed install target this job ran (or is running) for."`
 	Status              Status    `json:"status" enum:"idle,running,waiting_for_idle,installing,verifying,succeeded,failed,unsupported,interrupted" description:"Current lifecycle state of the job. waiting_for_idle: the update runs once every session using the harness is idle (Windows)."`
 	Method              string    `json:"method,omitempty" description:"Server-owned installation method selected for this harness job."`
 	Command             string    `json:"command,omitempty" description:"Human-readable install command, e.g. \"brew install tmux\", for display even before/without output."`
@@ -448,8 +444,6 @@ type Service struct {
 	// officialVersion reads a vendor release channel when no package manager
 	// owns the harness binary.
 	officialVersion func(context.Context, Target) (string, error)
-	// systemResolvers find system targets installed outside the daemon's PATH.
-	systemResolvers map[Target]func(context.Context) (string, error)
 }
 
 // requestPlanner carries one immutable capability snapshot through all recipe
@@ -635,9 +629,6 @@ func installMethodLabel(method string) string {
 // the same target). target must be one of the fixed known values; anything else
 // is a caller bug and returns an error the controller turns into a 400.
 func (s *Service) Start(ctx context.Context, target Target) (Job, error) {
-	if localprofile.Enabled && target == TargetCuaDriver {
-		return Job{}, fmt.Errorf("%w: %s is excluded from the local daemon", ErrInstallMethod, target)
-	}
 	if err := ctx.Err(); err != nil {
 		return Job{}, err
 	}
@@ -1232,7 +1223,7 @@ func (s *Service) run(parent context.Context, plan Plan, job *Job) {
 	// A clean run of a system target must leave its binary findable. Checked
 	// before taking s.mu: a resolver may probe the filesystem.
 	needsBinary := runErr == nil && ctx.Err() == nil && !IsAgentTarget(job.Target)
-	found := !needsBinary || s.systemTargetInstalled(ctx, job.Target)
+	found := !needsBinary || s.systemTargetInstalled(job.Target)
 	now := time.Now()
 
 	s.mu.Lock()
@@ -1271,32 +1262,9 @@ func (s *Service) run(parent context.Context, plan Plan, job *Job) {
 	}
 }
 
-// SetSystemTargetResolver registers how to find target's executable once it
-// is installed, for a tool whose installer puts it somewhere the daemon's own
-// PATH may not reach (a desktop app launched from the Dock does not inherit
-// the shell's ~/.local/bin).
-func (s *Service) SetSystemTargetResolver(target Target, resolve func(context.Context) (string, error)) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.systemResolvers == nil {
-		s.systemResolvers = make(map[Target]func(context.Context) (string, error))
-	}
-	s.systemResolvers[target] = resolve
-}
-
-// systemTargetInstalled reports whether a system target's executable can now
-// be found: on PATH, or through its registered resolver.
-func (s *Service) systemTargetInstalled(ctx context.Context, target Target) bool {
-	if path, err := s.executables.LookPath(string(target)); err == nil && path != "" {
-		return true
-	}
-	s.mu.Lock()
-	resolve := s.systemResolvers[target]
-	s.mu.Unlock()
-	if resolve == nil {
-		return false
-	}
-	path, err := resolve(ctx)
+// systemTargetInstalled checks the retained system target on PATH.
+func (s *Service) systemTargetInstalled(target Target) bool {
+	path, err := s.executables.LookPath(string(target))
 	return err == nil && path != ""
 }
 
@@ -1671,8 +1639,6 @@ func (s *Service) planFor(target Target) Plan {
 		return s.planOpencode()
 	case TargetOpencodeV2:
 		return s.planAgent(TargetOpencodeV2)
-	case TargetCuaDriver:
-		return s.planCuaDriver()
 	default:
 		return Plan{Target: target, Unsupported: true, Reason: "unknown install target"}
 	}
@@ -1710,37 +1676,6 @@ func (s *Service) planGH() Plan {
 	default:
 		return Plan{Target: TargetGH, Unsupported: true, Reason: "gh installation is not supported on this platform."}
 	}
-}
-
-// Cua Driver's official installers. Both install per user without
-// administrator rights: macOS puts CuaDriver.app in /Applications, Linux and
-// macOS link the binary into ~/.local/bin, and Windows installs under
-// %LOCALAPPDATA%\Programs\Cua. Rerunning either installs the latest release,
-// so the same plan also updates.
-const (
-	cuaDriverUnixInstaller    = "https://cua.ai/driver/install.sh"
-	cuaDriverWindowsInstaller = "https://cua.ai/driver/install.ps1"
-	cuaDriverDocs             = "https://cua.ai/docs/how-to-guides/driver/install"
-)
-
-// planCuaDriver runs the official installer. When the shell AO would run it
-// with is missing from the daemon's PATH, the plan is unsupported but carries
-// Cua's own one-line install command, so Settings offers it to copy instead of
-// an Install button that fails the same way again.
-func (s *Service) planCuaDriver() Plan {
-	plan := s.officialByOS(TargetCuaDriver, cuaDriverUnixInstaller, "bash", cuaDriverWindowsInstaller, cuaDriverDocs)
-	if !plan.Unsupported || plan.Script != nil || len(plan.Command) > 0 {
-		return plan
-	}
-	switch s.goos {
-	case "windows":
-		plan.Command = []string{"irm", cuaDriverWindowsInstaller, "|", "iex"}
-		plan.Reason += " Copy the install command and run it in PowerShell, or follow " + cuaDriverDocs + "."
-	case "darwin", "linux":
-		plan.Command = []string{"curl", "-fsSL", cuaDriverUnixInstaller, "|", "bash"}
-		plan.Reason += " Copy the install command and run it in a terminal, or follow " + cuaDriverDocs + "."
-	}
-	return plan
 }
 
 func (s *Service) planNPM(target Target, pkg string) Plan {
