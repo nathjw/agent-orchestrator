@@ -13,21 +13,14 @@ type UsageSourceKind string
 
 // UsageSourceKind values identify certified native usage artifact shapes.
 const (
-	UsageSourceClaudeMain        UsageSourceKind = "claude_main"
-	UsageSourceClaudeSubagent    UsageSourceKind = "claude_subagent"
-	UsageSourceCodexRollout      UsageSourceKind = "codex_rollout"
-	UsageSourceKimiWire          UsageSourceKind = "kimi_wire"
-	UsageSourcePiSession         UsageSourceKind = "pi_session"
-	UsageSourceQwenMonthly       UsageSourceKind = "qwen_monthly"
-	UsageSourceOMPSession        UsageSourceKind = "omp_session"
-	UsageSourceKimchiSession     UsageSourceKind = "kimchi_session"
-	UsageSourcePrimeAgentSession UsageSourceKind = "prime_agent_session"
-	UsageSourceGooseLedger       UsageSourceKind = "goose_ledger"
-	UsageSourceOpenCodeDB        UsageSourceKind = "opencode_db"
-	UsageSourceKiloDB            UsageSourceKind = "kilo_db"
-	UsageSourceGrokUsage         UsageSourceKind = "grok_usage"
-	UsageSourceDeepSeekSession   UsageSourceKind = "deepseek_session"
-	UsageSourceAgyConversation   UsageSourceKind = "agy_conversation"
+	UsageSourceClaudeMain      UsageSourceKind = "claude_main"
+	UsageSourceClaudeSubagent  UsageSourceKind = "claude_subagent"
+	UsageSourceCodexRollout    UsageSourceKind = "codex_rollout"
+	UsageSourceKimiWire        UsageSourceKind = "kimi_wire"
+	UsageSourceQwenMonthly     UsageSourceKind = "qwen_monthly"
+	UsageSourceOpenCodeDB      UsageSourceKind = "opencode_db"
+	UsageSourceGrokUsage       UsageSourceKind = "grok_usage"
+	UsageSourceDeepSeekSession UsageSourceKind = "deepseek_session"
 )
 
 // AllUsageSourceKinds lists every certified usage artifact shape.
@@ -36,17 +29,10 @@ var AllUsageSourceKinds = []UsageSourceKind{
 	UsageSourceClaudeSubagent,
 	UsageSourceCodexRollout,
 	UsageSourceKimiWire,
-	UsageSourcePiSession,
 	UsageSourceQwenMonthly,
-	UsageSourceOMPSession,
-	UsageSourceKimchiSession,
-	UsageSourcePrimeAgentSession,
-	UsageSourceGooseLedger,
 	UsageSourceOpenCodeDB,
-	UsageSourceKiloDB,
 	UsageSourceGrokUsage,
 	UsageSourceDeepSeekSession,
-	UsageSourceAgyConversation,
 }
 
 // IsKnown reports whether k is a certified usage source kind.

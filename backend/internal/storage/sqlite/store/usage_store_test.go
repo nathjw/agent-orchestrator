@@ -137,13 +137,13 @@ func TestActiveKimiBindingRemainsDiscoverable(t *testing.T) {
 	}
 }
 
-func TestSourceLessPiBindingRemainsDiscoverable(t *testing.T) {
+func TestSourceLessDeepSeekBindingRemainsDiscoverable(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
-	sess := seedUsageSession(t, s, domain.HarnessPi)
+	sess := seedUsageSession(t, s, domain.HarnessDeepSeek)
 	now := time.Unix(1700000000, 0).UTC()
 	binding := mustUpsertUsageBinding(t, s, sess, now, domain.UsageBindingRecord{
-		NativeRootID:  "pi-late-transcript",
+		NativeRootID:  "deepseek-late-transcript",
 		State:         domain.UsageBindingActive,
 		LastErrorCode: domain.UsageErrorSourceDiscoveryPending,
 	})
@@ -151,12 +151,12 @@ func TestSourceLessPiBindingRemainsDiscoverable(t *testing.T) {
 	pending, err := s.HasPendingUsageDiscovery(ctx)
 	mustNoError(t, err)
 	if !pending {
-		t.Fatal("source-less Pi binding did not request discovery retry")
+		t.Fatal("source-less DeepSeek binding did not request discovery retry")
 	}
 	discovery, err := s.ListUsageDiscoveryBindings(ctx, 0, 8)
 	mustNoError(t, err)
 	if len(discovery) != 1 || discovery[0].ID != binding.ID {
-		t.Fatalf("discovery bindings = %+v, want Pi binding %d", discovery, binding.ID)
+		t.Fatalf("discovery bindings = %+v, want DeepSeek binding %d", discovery, binding.ID)
 	}
 }
 
@@ -1921,77 +1921,6 @@ func TestKimiUsageEventRoundTrip(t *testing.T) {
 	}
 }
 
-func TestPiUsageEventRoundTrip(t *testing.T) {
-	s := newTestStore(t)
-	now := time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC)
-	session := seedUsageSession(t, s, domain.HarnessPi)
-	binding := mustUpsertUsageBinding(t, s, session, now, domain.UsageBindingRecord{
-		NativeRootID: "pi-session",
-		State:        domain.UsageBindingActive,
-	})
-	source := mustInsertUsageSource(t, s, now, domain.UsageSourceRecord{
-		BindingID:       binding.ID,
-		Kind:            domain.UsageSourcePiSession,
-		NativeSessionID: "pi-session",
-		ArtifactPath:    "/tmp/pi/session.jsonl",
-		FileIdentity:    "dev:ino",
-		State:           domain.UsageSourcePending,
-	})
-	event := usageEvent("pi-event", canonicalUsageTokens(19, 5, 14, 7))
-	event.ModelID = "zai-glm/glm-4.5"
-	anthropicEvent := anthropicUsageEvent("pi-anthropic-event", 11, 3, 5, 7)
-	anthropicEvent.ModelID = "anthropic/claude-sonnet"
-	if err := s.ApplyUsageChunk(context.Background(), source.ID, 0, source.UpdatedAt, domain.SourceCursorState{
-		ByteOffset: 100, State: domain.UsageSourceActive, ParserStateJSON: `{}`, UpdatedAt: now,
-	}, []domain.ModelUsageEvent{event, anthropicEvent}); err != nil {
-		t.Fatalf("apply Pi usage: %v", err)
-	}
-	models, err := s.ListUsageModelAggregates(context.Background(), session.ID)
-	mustNoError(t, err)
-	if len(models) != 2 || models[0].Harness != domain.HarnessPi ||
-		models[1].Harness != domain.HarnessPi {
-		t.Fatalf("Pi aggregate = %+v", models)
-	}
-}
-
-func TestPiForkUsageEventsRoundTrip(t *testing.T) {
-	for _, test := range []struct {
-		harness domain.AgentHarness
-		kind    domain.UsageSourceKind
-	}{
-		{harness: domain.HarnessOMP, kind: domain.UsageSourceOMPSession},
-		{harness: domain.HarnessKimchi, kind: domain.UsageSourceKimchiSession},
-	} {
-		t.Run(string(test.harness), func(t *testing.T) {
-			s := newTestStore(t)
-			now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
-			session := seedUsageSession(t, s, test.harness)
-			binding := mustUpsertUsageBinding(t, s, session, now, domain.UsageBindingRecord{
-				NativeRootID: "fork-session", State: domain.UsageBindingActive,
-			})
-			source := mustInsertUsageSource(t, s, now, domain.UsageSourceRecord{
-				BindingID: binding.ID, Kind: test.kind,
-				NativeSessionID: "fork-session", ArtifactPath: "/tmp/fork/session.jsonl",
-				FileIdentity: "dev:ino", State: domain.UsageSourcePending,
-			})
-			event := usageEvent("fork-event", canonicalUsageTokens(41368, 40896, 472, 426))
-			event.ModelID = "glm-5.2"
-			anthropicEvent := anthropicUsageEvent("fork-anthropic-event", 11, 3, 5, 7)
-			anthropicEvent.ModelID = "claude-opus-4-8"
-			if err := s.ApplyUsageChunk(context.Background(), source.ID, 0, source.UpdatedAt, domain.SourceCursorState{
-				ByteOffset: 100, State: domain.UsageSourceActive, ParserStateJSON: `{}`, UpdatedAt: now,
-			}, []domain.ModelUsageEvent{event, anthropicEvent}); err != nil {
-				t.Fatalf("apply %s usage: %v", test.harness, err)
-			}
-			models, err := s.ListUsageModelAggregates(context.Background(), session.ID)
-			mustNoError(t, err)
-			if len(models) != 2 || models[0].Harness != test.harness || models[1].Harness != test.harness {
-				t.Fatalf("%s aggregates = %+v", test.harness, models)
-			}
-		})
-	}
-}
-
 func TestQwenUsageEventRoundTrip(t *testing.T) {
 	s := newTestStore(t)
 	now := time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC)
@@ -2021,43 +1950,6 @@ func TestQwenUsageEventRoundTrip(t *testing.T) {
 	}
 }
 
-func TestGooseUsageEventRoundTrip(t *testing.T) {
-	s := newTestStore(t)
-	now := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
-	session := seedUsageSession(t, s, domain.HarnessGoose)
-	binding := mustUpsertUsageBinding(t, s, session, now, domain.UsageBindingRecord{
-		NativeRootID: "20261103_1", State: domain.UsageBindingActive,
-	})
-	source := mustInsertUsageSource(t, s, now, domain.UsageSourceRecord{
-		BindingID: binding.ID, Kind: domain.UsageSourceGooseLedger,
-		NativeSessionID: "20261103_1", ArtifactPath: "/tmp/goose/sessions/sessions.db",
-		FileIdentity: "dev:ino", State: domain.UsageSourcePending,
-	})
-	reported := int64(12_500_000)
-	anthropic := usageEvent("goose-anthropic", canonicalUsageTokens(100, 30, 70, 20))
-	anthropic.ProviderID = domain.UsageProviderAnthropic
-	anthropic.ModelID = "claude-sonnet-4-5"
-	anthropic.Costs = domain.UsageEventCosts{EstimatedCostNanos: &reported, PricingVersion: "goose:provider_reported"}
-	openai := usageEvent("goose-openai", canonicalUsageTokens(50, 20, 30, 5))
-	openai.ProviderID = domain.UsageProviderOpenAI
-	openai.ModelID = "gpt-5"
-	if err := s.ApplyUsageChunk(context.Background(), source.ID, 0, source.UpdatedAt, domain.SourceCursorState{
-		ByteOffset: 2, State: domain.UsageSourceActive, ParserStateJSON: `{}`, UpdatedAt: now,
-	}, []domain.ModelUsageEvent{anthropic, openai}); err != nil {
-		t.Fatalf("apply Goose usage: %v", err)
-	}
-	models, err := s.ListUsageModelAggregates(context.Background(), session.ID)
-	mustNoError(t, err)
-	if len(models) != 2 {
-		t.Fatalf("Goose aggregates = %+v", models)
-	}
-	for _, model := range models {
-		if model.Harness != domain.HarnessGoose {
-			t.Fatalf("Goose aggregate harness = %+v", model)
-		}
-	}
-}
-
 func TestOpenCodeFamilyUsageEventRoundTrip(t *testing.T) {
 	for _, tt := range []struct {
 		harness domain.AgentHarness
@@ -2065,10 +1957,8 @@ func TestOpenCodeFamilyUsageEventRoundTrip(t *testing.T) {
 		path    string
 	}{
 		{domain.HarnessOpenCode, domain.UsageSourceOpenCodeDB, "/tmp/opencode/opencode.db"},
-		{domain.HarnessKilocode, domain.UsageSourceKiloDB, "/tmp/kilo/kilo.db"},
 		{domain.HarnessGrok, domain.UsageSourceGrokUsage, "/tmp/grok/sessions/repo/ses_root/usage.json"},
 		{domain.HarnessDeepSeek, domain.UsageSourceDeepSeekSession, "/tmp/dsh/sessions/--repo--/ses_root/session.v4.jsonl.zstd"},
-		{domain.HarnessAgy, domain.UsageSourceAgyConversation, "/tmp/gemini/antigravity-cli/conversations/ses_root.db"},
 	} {
 		t.Run(string(tt.harness), func(t *testing.T) {
 			s := newTestStore(t)

@@ -1220,10 +1220,7 @@ func validateUsageEvent(harness domain.AgentHarness, event domain.ModelUsageEven
 		expectedProvider = domain.UsageProviderOpenAI
 	}
 	validProvider := event.ProviderID == expectedProvider
-	if harness == domain.HarnessPi || harness == domain.HarnessOMP || harness == domain.HarnessKimchi ||
-		harness == domain.HarnessPrimeAgent ||
-		harness == domain.HarnessGoose || harness == domain.HarnessOpenCode || harness == domain.HarnessKilocode ||
-		harness == domain.HarnessGrok || harness == domain.HarnessDeepSeek || harness == domain.HarnessAgy {
+	if harness == domain.HarnessOpenCode || harness == domain.HarnessGrok || harness == domain.HarnessDeepSeek {
 		validProvider = event.ProviderID == domain.UsageProviderOpenAI ||
 			event.ProviderID == domain.UsageProviderAnthropic
 	}

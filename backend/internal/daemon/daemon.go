@@ -1907,19 +1907,10 @@ func usagePipelineWatchRoots(roots usagesvc.SourceRoots) []string {
 		roots.CodexSessions,
 		roots.CodexArchived,
 		roots.KimiHome,
-		roots.PiSessions,
-		roots.PiAgentSessions,
 		roots.QwenUsage,
-		roots.OMPSessions,
-		roots.KimchiSessions,
-		roots.PrimeAgentSessions,
-		roots.GooseSessions,
 		roots.OpenCodeData,
-		roots.KiloData,
 		roots.GrokSessions,
 		roots.DeepSeekSessions,
-		roots.AgyCLIConversations,
-		roots.AgyACPConversations,
 	}
 }
 

@@ -2129,17 +2129,10 @@ func TestSourceKindForHarness(t *testing.T) {
 		{harness: domain.HarnessClaudeCode, want: domain.UsageSourceClaudeMain, ok: true},
 		{harness: domain.HarnessCodex, want: domain.UsageSourceCodexRollout, ok: true},
 		{harness: domain.HarnessKimi, want: domain.UsageSourceKimiWire, ok: true},
-		{harness: domain.HarnessPi, want: domain.UsageSourcePiSession, ok: true},
 		{harness: domain.HarnessQwen, want: domain.UsageSourceQwenMonthly, ok: true},
-		{harness: domain.HarnessOMP, want: domain.UsageSourceOMPSession, ok: true},
-		{harness: domain.HarnessKimchi, want: domain.UsageSourceKimchiSession, ok: true},
-		{harness: domain.HarnessGoose, want: domain.UsageSourceGooseLedger, ok: true},
 		{harness: domain.HarnessOpenCode, want: domain.UsageSourceOpenCodeDB, ok: true},
-		{harness: domain.HarnessKilocode, want: domain.UsageSourceKiloDB, ok: true},
-		{harness: domain.HarnessPrimeAgent, want: domain.UsageSourcePrimeAgentSession, ok: true},
 		{harness: domain.HarnessGrok, want: domain.UsageSourceGrokUsage, ok: true},
 		{harness: domain.HarnessDeepSeek, want: domain.UsageSourceDeepSeekSession, ok: true},
-		{harness: domain.HarnessAgy, want: domain.UsageSourceAgyConversation, ok: true},
 		{harness: domain.HarnessAider, ok: false},
 	}
 	for _, tt := range tests {
