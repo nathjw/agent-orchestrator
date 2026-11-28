@@ -57,11 +57,6 @@ jobs:
       lanes: ${{ needs.changes.outputs.lanes }}
       vitest: ${{ needs.changes.outputs.vitest }}
 
-  mobile:
-    needs: changes
-    if: contains(fromJSON(needs.changes.outputs.lanes), 'mobile')
-    uses: ./.github/workflows/mobile.yml
-
   config:
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.lanes), 'config')
@@ -79,7 +74,7 @@ jobs:
 
   ci-ok:
     if: always()
-    needs: [changes, go, cli-e2e, frontend, mobile, config]
+    needs: [changes, go, cli-e2e, frontend, config]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

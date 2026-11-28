@@ -49,9 +49,9 @@ test('files backend tests and Go CI read from outside backend/ run the Go lane',
   assert.ok(pickLanes(pr(['frontend/scripts/prepare-cloudflared.mjs'])).lanes.includes('go'));
 });
 
-test('packages/shared reaches the frontend and mobile, with all vitest files', () => {
+test('packages/shared reaches the frontend, with all vitest files', () => {
   const pick = pickLanes(pr(['packages/shared/theme/palette.ts']));
-  assert.deepEqual(pick.lanes, ['frontend', 'boundary', 'mobile']);
+  assert.deepEqual(pick.lanes, ['frontend', 'boundary']);
   assert.equal(pick.vitest, 'all');
 });
 
