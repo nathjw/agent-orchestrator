@@ -96,11 +96,7 @@ func TestSpawnFailedCarriesStepsCauseAndLaunchFacts(t *testing.T) {
 			t.Errorf("spawn_failed carries %s for a step that never ran", key)
 		}
 	}
-	// The API error carries the classification for the request's Sentry capture.
-	var tagged interface{ SentryTags() map[string]string }
-	if !errors.As(err, &tagged) || tagged.SentryTags()["cause"] != "branch_exists" || tagged.SentryTags()["failed_step"] != "worktree" {
-		t.Fatalf("spawn error %v does not carry failed_step and cause tags", err)
-	}
+
 }
 
 func TestCancelledSpawnSendsSpawnCancelledNotFailed(t *testing.T) {

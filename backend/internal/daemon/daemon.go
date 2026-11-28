@@ -59,7 +59,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/nativeevents"
 	"github.com/aoagents/agent-orchestrator/backend/internal/notify"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	usagepipeline "github.com/aoagents/agent-orchestrator/backend/internal/observe/usage"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/presence"
@@ -239,7 +238,7 @@ func Run() (retErr error) {
 	//     chat StopAll, LAN listener; the harness installer gets I;
 	//   - fixed caps: 5s agent-switch fault enqueue, 3s `tailscale serve off`,
 	//     5s closed-lid lease release plus 3s caffeinate exit (keep-awake), and
-	//     a 2s Sentry flush.
+	//     a further 2s of shutdown margin.
 	// Wait 8T+I+18s (382s by default), one stage of margin. Run's uncapped waits
 	// (startup reconcile, preview servers, chat side stops, usage, pricing,
 	// lifecycle stack) are not covered: a predecessor stuck in one past the
@@ -373,7 +372,6 @@ func Run() (retErr error) {
 	recheckSessionAccount := func(sessionID domain.SessionID, harness domain.AgentHarness) {
 		if accounts := agentAccountSvc; accounts != nil {
 			go func() {
-				defer sentryobs.RecoverBackground()
 				accounts.RecheckSessionAccount(ctx, sessionID, harness)
 			}()
 		}
@@ -651,7 +649,6 @@ func Run() (retErr error) {
 	// of its own account finds the login working again, however it came back.
 	agentAccountSvc.SetLoginConfirmed(func(account domain.AgentAccount, at time.Time) {
 		go func() {
-			defer sentryobs.RecoverBackground()
 			waiting, err := store.ConversationsAwaitingLogin(ctx)
 			if err != nil {
 				log.Warn("list chats awaiting sign-in", "error", err)
@@ -1049,7 +1046,6 @@ func Run() (retErr error) {
 		// continuation transcripts) and rebuilds the watch set. Survives
 		// coordinator restarts because the pipeline forwards to the live instance.
 		go func() {
-			defer sentryobs.RecoverBackground()
 			ticker := time.NewTicker(usageReconcileTick)
 			defer ticker.Stop()
 			for {
@@ -1203,7 +1199,6 @@ func Run() (retErr error) {
 	if !localprofile.Enabled && pushDevices != nil && hostIdentity.HostID != "" {
 		dispatcher := push.NewDispatcher(notificationHub, pushDevices, push.NewExpoClient(os.Getenv("EXPO_ACCESS_TOKEN")), hostIdentity.HostID, log)
 		go func() {
-			defer sentryobs.RecoverBackground()
 			dispatcher.Run(ctx)
 		}()
 	}
@@ -1329,7 +1324,6 @@ func Run() (retErr error) {
 			}
 			log.Info("browser runtime: listening", "addr", addr)
 			go func() {
-				defer sentryobs.RecoverBackground()
 				if err := browserBroker.Serve(ctx, ln); err != nil {
 					log.Warn("browser runtime: serve stopped with error", "err", err)
 				}
@@ -1346,7 +1340,6 @@ func Run() (retErr error) {
 			}
 			log.Info("browser stream: listening", "addr", addr)
 			go func() {
-				defer sentryobs.RecoverBackground()
 				if err := browserStreamBroker.Serve(ctx, ln); err != nil {
 					log.Warn("browser stream: serve stopped with error", "err", err)
 				}
@@ -1390,7 +1383,6 @@ func Run() (retErr error) {
 			srv.RequestShutdownAfterDesktopExit()
 		}, log)
 		go func() {
-			defer sentryobs.RecoverBackground()
 			if err := sup.Serve(ctx, ln); err != nil {
 				log.Warn("supervisor: serve stopped with error", "err", err)
 			}
@@ -1407,7 +1399,6 @@ func Run() (retErr error) {
 		readinessDone := agentSvc.WarmReadiness()
 		if cfg.HarnessUpdateChecks {
 			go func() {
-				defer sentryobs.RecoverBackground()
 				watchInstalledHarnessUpdates(ctx, readinessDone, cfg.HarnessUpdateInterval, agentSvc.EnsureInstallationReadiness, func(ctx context.Context, target systeminstall.Target, refresh bool) (systeminstall.UpdateAdvisory, error) {
 					return systemInstall.UpdateAdvisory(ctx, target, refresh)
 				}, log)
@@ -1416,12 +1407,10 @@ func Run() (retErr error) {
 		done := make(chan struct{})
 		startupReconcileDone = done
 		go func() {
-			defer sentryobs.RecoverBackground()
 			defer close(done)
 			defer lcStack.StartReaperLoop()
 			if reconcileErr := reconcilePersistentChatHosts(ctx, cfg.DataDir, store, cfg.AppRunID); reconcileErr != nil {
 				log.Error("persistent chat host reconciliation on boot failed", "err", reconcileErr)
-				sentryobs.CaptureBackground(ctx, reconcileErr, "chat", "reconcile", map[string]string{"reason": "chat_host"})
 			}
 			close(persistentHostsReconciled)
 			// Reviewer-owned Chat controllers wait for persistent host reconciliation.
@@ -1436,11 +1425,9 @@ func Run() (retErr error) {
 			}
 			if reconcileErr := lcStack.ReconcileRuntime(ctx); reconcileErr != nil {
 				log.Error("background agent-process reconciliation on boot failed", "err", reconcileErr)
-				sentryobs.CaptureBackground(ctx, reconcileErr, "lifecycle", "reconcile", map[string]string{"reason": "runtime"})
 			}
 		}()
 		go func() {
-			defer sentryobs.RecoverBackground()
 			// The session operation gate skips reconciliation in progress, so
 			// a slow provider reconnect must not stall hibernation of others.
 			ticker := time.NewTicker(chatHibernateSweepTick)
@@ -1460,7 +1447,6 @@ func Run() (retErr error) {
 			}
 		}()
 		go func() {
-			defer sentryobs.RecoverBackground()
 			// Boot restore and reconciliation settle which terminated sessions
 			// are coming back before this pass looks at any of them.
 			select {
@@ -1490,7 +1476,6 @@ func Run() (retErr error) {
 		resumeDone := make(chan struct{})
 		usageLimitResumeDone = resumeDone
 		go func() {
-			defer sentryobs.RecoverBackground()
 			defer close(resumeDone)
 			var sweeps sync.WaitGroup
 			defer sweeps.Wait()
@@ -1510,13 +1495,11 @@ func Run() (retErr error) {
 				// The service bounds overlapping scans and provider attempts. A wake
 				// must not stop the next tick discovering another session's deadline.
 				sweeps.Go(func() {
-					defer sentryobs.RecoverBackground()
 					if err := chatSvc.ResumeUsageLimitedTurns(ctx); err != nil && ctx.Err() == nil {
 						log.Warn("usage-limit auto-resume failed", "err", err)
 					}
 				})
 				sweeps.Go(func() {
-					defer sentryobs.RecoverBackground()
 					if err := chatSvc.HandoffUsageLimitedTurns(ctx); err != nil && ctx.Err() == nil {
 						log.Warn("usage-limit account handoff failed", "err", err)
 					}
@@ -1529,7 +1512,6 @@ func Run() (retErr error) {
 			}
 		}()
 		go func() {
-			defer sentryobs.RecoverBackground()
 			runVersionRefreshSweep(ctx, cfg, settingsSvc, sessMgr, systemInstall, log)
 		}()
 	})

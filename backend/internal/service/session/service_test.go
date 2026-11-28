@@ -23,7 +23,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/ownership"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
@@ -1024,12 +1023,12 @@ func TestLinkedWorkspaceMissingCommonRepository(t *testing.T) {
 }
 
 func TestWorkspaceGitErrorClassificationPreservesUnknownFailure(t *testing.T) {
-	busy := classifyWorkspaceGitError(context.Background(), "/repo", "status", errors.New("git exit"), "fatal: Unable to create C:\\repo\\.git\\index.lock")
+	busy := classifyWorkspaceGitError(context.Background(), errors.New("git exit"), "fatal: Unable to create C:\\repo\\.git\\index.lock")
 	var apiErr *apierr.Error
 	if !errors.As(busy, &apiErr) || apiErr.Code != "WORKSPACE_GIT_BUSY" {
 		t.Fatalf("lock error = %v, want retryable WORKSPACE_GIT_BUSY", busy)
 	}
-	unknown := classifyWorkspaceGitError(context.Background(), "/repo-unknown", "status", errors.New("git exit"), "fatal: bad object")
+	unknown := classifyWorkspaceGitError(context.Background(), errors.New("git exit"), "fatal: bad object")
 	if !errors.As(unknown, &apiErr) || apiErr.Code != "WORKSPACE_GIT_READ_FAILED" {
 		t.Fatalf("unknown Git error = %v, want WORKSPACE_GIT_READ_FAILED", unknown)
 	}
@@ -3459,9 +3458,6 @@ func TestStandaloneSessionTelemetryKind(t *testing.T) {
 	svc := NewWithDeps(Deps{Store: st, Telemetry: sink})
 	svc.emitSpawned(rec, 1, 1, false, false, spawnFacts{createdBy: domain.SessionCreatedByUser})
 	svc.emitSpawnFailed(spawnFailure{kind: domain.KindWorker, harness: domain.HarnessCodex}, errors.New("launch failed"), 1, 1)
-	originalCapture := captureRelaunchError
-	captureRelaunchError = func(context.Context, error, map[string]string, string) {}
-	t.Cleanup(func() { captureRelaunchError = originalCapture })
 	cause := &sessionmanager.RelaunchError{Step: "runtime", Err: errors.New("launch failed")}
 	svc.emitRelaunchFailed(context.Background(), "resume_agent", rec.ID, cause, apierr.Conflict("AGENT_RESUME_FAILED", "Agent resume failed", nil))
 	if len(sink.events) != 3 {
@@ -6303,14 +6299,6 @@ func TestDeleteArtifactsAcceptsTheCanonicalArtifactDir(t *testing.T) {
 }
 
 func TestResumeAgentMapsRelaunchFailureToConflict(t *testing.T) {
-	var sentryErrs []error
-	var sentryTags []map[string]string
-	originalCapture := captureRelaunchError
-	captureRelaunchError = func(_ context.Context, err error, tags map[string]string, _ string) {
-		sentryErrs = append(sentryErrs, err)
-		sentryTags = append(sentryTags, tags)
-	}
-	t.Cleanup(func() { captureRelaunchError = originalCapture })
 	cause := sessionmanager.RelaunchError{Step: "runtime", Err: errors.New("tmux: secret-token failed")}
 	fc := &fakeCommander{restoreErr: fmt.Errorf("resume agent mer-1: %w", &cause)}
 	sink := &fakeTelemetrySink{}
@@ -6356,11 +6344,7 @@ func TestResumeAgentMapsRelaunchFailureToConflict(t *testing.T) {
 	if len(sink.events) != 2 {
 		t.Fatalf("a client that left mid-relaunch is not a failure to count; events = %#v", sink.events)
 	}
-	// The capture boundary receives the error, then removes its text before send.
-	if len(sentryErrs) != 2 || !strings.Contains(sentryErrs[0].Error(), "secret-token") ||
-		sentryTags[1]["operation"] != "restore_session" || sentryTags[1]["step"] != "runtime" {
-		t.Fatalf("sentry captures = %v / %v, want the raw error for both operations", sentryErrs, sentryTags)
-	}
+
 }
 
 // memMilestones is an in-memory ports.InstallMilestones.
@@ -6618,68 +6602,5 @@ func TestDeleteExpiredDeletesSessionsArchivedLongEnough(t *testing.T) {
 	mgr.refuse["mer-old"] = errors.New("disk I/O error")
 	if err := svc.DeleteExpired(ctx, 30); err == nil || !strings.Contains(err.Error(), "mer-old") {
 		t.Fatalf("failed delete err = %v, want it reported", err)
-	}
-}
-
-// A polled read against a repository stuck in one broken state reports to
-// Sentry once per state change, not once per poll (AO-DAEMON-9).
-func TestWorkspaceGitReadFailureReportsOncePerStateChange(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "w-1")
-	read := func(detail string) error {
-		return classifyWorkspaceGitError(context.Background(), root, "status", errors.New("git exit"), detail)
-	}
-	steps := []struct {
-		name   string
-		run    func() error
-		repeat bool
-	}{
-		{"first failure", func() error { return read("fatal: bad object HEAD") }, false},
-		{"same failure on the next poll", func() error { return read("fatal: bad object HEAD") }, true},
-		{"and the poll after", func() error { return read("fatal: bad object HEAD") }, true},
-		{"a different failure", func() error { return read("fatal: your current branch appears to be broken") }, false},
-		{"after a successful read", func() error {
-			noteWorkspaceGitReadOK(root, "status")
-			return read("fatal: your current branch appears to be broken")
-		}, false},
-	}
-	for _, step := range steps {
-		err := step.run()
-		var apiErr *apierr.Error
-		if !errors.As(err, &apiErr) || apiErr.Code != "WORKSPACE_GIT_READ_FAILED" {
-			t.Fatalf("%s: client sees %v, want WORKSPACE_GIT_READ_FAILED", step.name, err)
-		}
-		if got := sentryobs.IsRepeat(err); got != step.repeat {
-			t.Errorf("%s: skipped by Sentry = %v, want %v", step.name, got, step.repeat)
-		}
-	}
-	other := classifyWorkspaceGitError(context.Background(), filepath.Join(t.TempDir(), "w-2"), "status", errors.New("git exit"), "fatal: bad object HEAD")
-	if sentryobs.IsRepeat(other) {
-		t.Error("a second workspace's first failure was skipped")
-	}
-}
-
-func TestWorkspaceGitRecoveryIsScopedToOperation(t *testing.T) {
-	root := newWorkspaceRepo(t)
-	read := func(op string) error {
-		return classifyWorkspaceGitError(t.Context(), root, op, errors.New("git exit"), "fatal: bad object HEAD")
-	}
-	read("diff")
-	for _, capped := range []bool{false, true} {
-		read("status")
-		if capped {
-			if _, _, err := gitWorkspaceOutputCapped(t.Context(), root, 1, "status"); err != nil {
-				t.Fatal(err)
-			}
-		} else {
-			if _, err := gitWorkspaceOutput(t.Context(), root, "status"); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if sentryobs.IsRepeat(read("status")) {
-			t.Error("recovered status was still suppressed")
-		}
-		if !sentryobs.IsRepeat(read("diff")) {
-			t.Error("successful status rearmed unrelated diff")
-		}
 	}
 }
