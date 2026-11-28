@@ -12,7 +12,6 @@ yarn-error.log*
 __pycache__/
 
 # Go
-.go/
 bin/
 *.test
 *.out
@@ -41,7 +40,6 @@ session-events.jsonl.*
 /review.md
 
 # Environment
-.direnv/
 .env
 .env.*
 !.env.example
@@ -60,9 +58,6 @@ session-events.jsonl.*
 # OS
 .DS_Store
 Thumbs.db
-
-# Personal local overrides (not for the team)
-.envrc.local
 
 # electron-forge / vite build output
 .vite/
