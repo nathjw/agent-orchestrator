@@ -3568,8 +3568,6 @@
 	"session.interfaceSwitchFailed": "Could not switch interfaces",
 	"session.dismissInterfaceSwitchError": "Dismiss interface switch error",
 	"session.dismissInterfaceSwitchNotice": "Dismiss",
-	"session.interfaceSwitchDrainUnconfirmedTitle": "Switch to Chat cancelled",
-	"session.interfaceSwitchDrainUnconfirmed": "Couldn't confirm the agent finished, so the switch was cancelled. Switch again to stop the current turn and switch now.",
 	"session.interfaceStartFallbackTitle": "Started in the terminal",
 	"session.interfaceStartFallbackAdapter": "Chat for Claude needs the Claude ACP adapter, which this workspace doesn't have yet.",
 	"session.interfaceStartFallbackUnsupported": "The Orchestrator service in this workspace is an older version that can't set up Chat for Claude. You can switch this session to Chat.",

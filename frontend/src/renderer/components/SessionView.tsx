@@ -24,8 +24,6 @@ import { BrowserPanelView } from "../../thin-client/renderer/RemoteBrowser";
 import { SessionPaneTab, CenterPane } from "./CenterPane";
 import { AgentAvatar } from "./AgentAvatar";
 import { SplitCloseFocusedContext, SplitHiddenTabKeysContext } from "./split-pane-context";
-import { agentLabel } from "../lib/agent-options";
-import { useCloudAgentSwitch } from "../hooks/useCloudAgentSwitch";
 import { SessionTabAgentMenuContext, SessionTabMenuButton, TabSplitMenuContext, type SessionTabAgentMenu, type TabMenuSpec, type TabSplitActions } from "./TabContextMenu";
 import { useSplitPanesEnabled } from "../lib/split-panes";
 import { useSessionSplitGroups, useSplitPanesStore } from "../stores/split-panes-store";
@@ -245,7 +243,6 @@ function reviewerChatFromReviews(data?: ReviewsResponse): ReviewerChatTarget | u
 type SessionViewProps = {
 	initialTaskAgentId?: string;
 	sessionId: string;
-	cloudOrgId?: string;
 	projectId?: string;
 	hostId?: string;
 };
@@ -263,20 +260,7 @@ type SessionViewProps = {
 // profile before the conversation can become unusably narrow.
 const CHAT_VIEW_LEASE_MS = 30_000;
 
-function CloudInterfaceSwitchLoader({ target, agent }: { target: "chat" | "tui"; agent?: string }) {
-	// An agent switch keeps the interface and names the agent it switches to.
-	const label = agent ? `Switching to ${agentLabel(agent)}` : `Switching to ${target === "chat" ? "Chat UI" : "Terminal UI"}`;
-	return (
-		<div className="absolute inset-0 z-chrome grid place-items-center bg-background" data-testid="cloud-interface-switch-loader-screen" data-startup-cover="">
-			<div role="status" aria-live="polite" aria-label={label} className="flex flex-col items-center gap-3 text-muted-foreground">
-				<Loader2 aria-hidden="true" className="size-6 animate-spin" />
-				<span className="text-sm">{label}</span>
-			</div>
-		</div>
-	);
-}
-
-export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialTaskAgentId }: SessionViewProps) {
+export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }: SessionViewProps) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const uiSessionId = sessionUiKey(sessionId, hostId);
@@ -313,8 +297,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 	const sessionWorkspace = hostId ? undefined : workspaces.find((workspace) => workspace.id === session?.workspaceId);
 	const sessionWorkspaceKind = hostId ? remoteWorkspaceKind : sessionWorkspace?.kind;
 	const filesKind = session ? filesProjectKind(session, sessionWorkspaceKind) : undefined;
-	const interfaceContext = hostId ?? (session ? session.cloud ?? null : cloudOrgId && projectId ? { orgId: cloudOrgId } : undefined);
-	const interfaceUi = useSessionInterfaceSwitch(sessionId, session, interfaceContext);
+	const interfaceUi = useSessionInterfaceSwitch(sessionId, session, hostId);
 	const accountLabel = useAgentAccountLabel(Boolean(interfaceUi.accountMoveTarget), hostId);
 	const accountSwitchingLabel = interfaceUi.accountMoveTarget
 		? t("settings.agentAccounts.switching", { email: accountLabel(interfaceUi.accountMoveTarget) })
@@ -2001,19 +1984,17 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 			void setViewActive(false).catch(() => {});
 		};
 	}, [chatViewActive, hostId, queryClient, sessionId]);
-	// A session's tab menus hold the interface switch and, in a terminal, its agent: a Cloud
-	// terminal's where its control plane can switch the session's agent.
+	// A session's tab menus hold the interface switch and its daemon agent picker.
 	const agentWorking = chatDraftBoundaries.length > 0 || session?.isTerminated === true ||
 		session?.activity?.state === "active" || session?.activity?.state === "waiting_input" || session?.activity?.state === "blocked";
-	const cloudAgentSwitch = useCloudAgentSwitch(session?.cloud ? session : undefined);
 	// The agent rows apply while there is a switch to offer, or a local
 	// terminal's agent to pick and no switch running.
 	const sessionTabAgentMenu = useMemo<SessionTabAgentMenu | undefined>(() => {
 		if (!session) return undefined;
-		const picksAgent = (!session.cloud || cloudAgentSwitch.available) && (interfaceUi.target === "chat" || (import.meta.env.VITE_AO_THIN_CLIENT === "1" && !session.cloud));
+		const picksAgent = interfaceUi.target === "chat" || import.meta.env.VITE_AO_THIN_CLIENT === "1";
 		if (!interfaceUi.switchAction && !(picksAgent && (!interfaceUi.switchControl || import.meta.env.VITE_AO_THIN_CLIENT === "1"))) return undefined;
-		return { session, hostId, blocked: agentWorking || cloudAgentSwitch.switching, picksAgent, switchTarget: interfaceUi.target, switchAction: interfaceUi.switchAction };
-	}, [agentWorking, cloudAgentSwitch.available, cloudAgentSwitch.switching, hostId, interfaceUi.switchAction, interfaceUi.switchControl, interfaceUi.target, session]);
+		return { session, hostId, blocked: agentWorking, picksAgent, switchTarget: interfaceUi.target, switchAction: interfaceUi.switchAction };
+	}, [agentWorking, hostId, interfaceUi.switchAction, interfaceUi.switchControl, interfaceUi.target, session]);
 	// Cmd+K offers the same switch for the session on screen.
 	useEffect(() => {
 		if (!session) return;
@@ -2899,7 +2880,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 					</TooltipContent>
 				</Tooltip> : null}
 			</PageTopbarTrailingAction>
-			{interfaceUi.cloudLoader ? <CloudInterfaceSwitchLoader target={interfaceUi.target} agent={interfaceUi.agentSwitchTo} /> : null}
 			{interfaceUi.dialogs}
 			{/* Maximized files wear the maximized browser's chrome: a backdrop, the
           filter pinned in the titlebar band where the browser's address bar

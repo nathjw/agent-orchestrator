@@ -3587,8 +3587,6 @@
 	"session.interfaceSwitchFailed": "インターフェースを切り替えられませんでした",
 	"session.dismissInterfaceSwitchError": "インターフェース切り替えエラーを閉じる",
 	"session.dismissInterfaceSwitchNotice": "閉じる",
-	"session.interfaceSwitchDrainUnconfirmedTitle": "チャットへの切り替えを取り消しました",
-	"session.interfaceSwitchDrainUnconfirmed": "エージェントの完了を確認できなかったため、切り替えを取り消しました。もう一度切り替えると、現在のターンを停止してすぐに切り替えます。",
 	"session.interfaceStartFallbackTitle": "ターミナルで開始しました",
 	"session.interfaceStartFallbackAdapter": "Claude の Chat には Claude ACP アダプターが必要ですが、このワークスペースにはまだありません。",
 	"session.interfaceStartFallbackUnsupported": "このワークスペースの Orchestrator サービスは古いバージョンのため、Claude の Chat を準備できません。このセッションは Chat に切り替えられます。",

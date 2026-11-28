@@ -9,7 +9,6 @@ import { useUiStore } from "../stores/ui-store";
 const mocks = vi.hoisted(() => ({
 	picker: undefined as undefined | { agentSwitch: AgentSwitchProps; pendingFooter?: ReactNode; terminal?: boolean; confirmSwitch?: boolean },
 	localSwitch: vi.fn(),
-	cloudStart: vi.fn(),
 	closeMenu: vi.fn(),
 }));
 
@@ -23,13 +22,6 @@ vi.mock("./chat/AgentSwitchPicker", async (original) => ({
 vi.mock("../hooks/useConversation", () => ({
 	useProviderSwitchCommand: () => ({ mutateAsync: mocks.localSwitch, isPending: false }),
 }));
-vi.mock("../hooks/useCloudAgentSwitch", () => ({
-	useCloudAgentSwitch: (session: WorkspaceSession | undefined) => ({
-		available: Boolean(session), switching: false, running: undefined,
-		agents: session ? [{ id: "codex", label: "Codex" }, { id: "claude-code", label: "Claude Code" }] : [],
-		start: mocks.cloudStart,
-	}),
-}));
 vi.mock("./menu-model", () => ({ useCloseMenu: () => mocks.closeMenu }));
 
 const session: WorkspaceSession = {
@@ -41,18 +33,7 @@ describe("TerminalAgentPickerRow", () => {
 	afterEach(() => { vi.unstubAllEnvs(); useUiStore.setState({ globalToasts: [], globalToast: null }); });
 	beforeEach(() => {
 		mocks.localSwitch.mockReset().mockResolvedValue({});
-		mocks.cloudStart.mockReset().mockResolvedValue({});
 		mocks.closeMenu.mockReset();
-	});
-
-	it("switches a Cloud terminal's agent with its interface transition", async () => {
-		render(<TerminalAgentPickerRow session={{ ...session, cloud: { orgId: "org-1" } }} blocked={false} />);
-		expect(mocks.picker?.agentSwitch).toMatchObject({ cloudOrgId: "org-1", harnessView: "cloud", agents: [{ id: "codex" }, { id: "claude-code" }] });
-		act(() => mocks.picker?.agentSwitch.onPendingChange({ harness: "claude-code", model: "claude-opus-4-5" }));
-		fireEvent.click(await screen.findByRole("button", { name: "Switch" }));
-		await waitFor(() => expect(mocks.closeMenu).toHaveBeenCalled());
-		expect(mocks.cloudStart).toHaveBeenCalledWith(expect.objectContaining({ harness: "claude-code", model: "claude-opus-4-5" }));
-		expect(mocks.localSwitch).not.toHaveBeenCalled();
 	});
 
 	it("keeps a local terminal on the daemon's provider switch", async () => {
@@ -61,7 +42,6 @@ describe("TerminalAgentPickerRow", () => {
 		act(() => mocks.picker?.agentSwitch.onPendingChange({ harness: "claude-code" }));
 		fireEvent.click(await screen.findByRole("button", { name: "Switch" }));
 		await waitFor(() => expect(mocks.localSwitch).toHaveBeenCalledWith(expect.objectContaining({ targetHarness: "claude-code" })));
-		expect(mocks.cloudStart).not.toHaveBeenCalled();
 	});
 
 	it("offers an explicit Chat switch, waits for valid settings and preserves a failed switch's diagnostics", async () => {

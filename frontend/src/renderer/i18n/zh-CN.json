@@ -3569,8 +3569,6 @@
 	"session.interfaceSwitchFailed": "无法切换界面",
 	"session.dismissInterfaceSwitchError": "关闭界面切换错误提示",
 	"session.dismissInterfaceSwitchNotice": "关闭",
-	"session.interfaceSwitchDrainUnconfirmedTitle": "已取消切换到聊天",
-	"session.interfaceSwitchDrainUnconfirmed": "无法确认智能体已完成，因此已取消切换。再次切换即可停止当前轮次并立即切换。",
 	"session.interfaceStartFallbackTitle": "已在终端中启动",
 	"session.interfaceStartFallbackAdapter": "Claude 的 Chat 需要 Claude ACP 适配器，而此工作区尚未安装。",
 	"session.interfaceStartFallbackUnsupported": "此工作区中的 Orchestrator 服务版本较旧，无法为 Claude 设置 Chat。你可以将此会话切换到 Chat。",

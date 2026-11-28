@@ -3661,8 +3661,6 @@
 	"session.interfaceSwitchFailed": "Impossible de changer d’interface",
 	"session.dismissInterfaceSwitchError": "Fermer l’erreur de changement d’interface",
 	"session.dismissInterfaceSwitchNotice": "Fermer",
-	"session.interfaceSwitchDrainUnconfirmedTitle": "Passage au chat annulé",
-	"session.interfaceSwitchDrainUnconfirmed": "Impossible de confirmer que l’agent a terminé, le changement a donc été annulé. Relancez le changement pour arrêter le tour en cours et basculer maintenant.",
 	"session.interfaceStartFallbackTitle": "Démarré dans le terminal",
 	"session.interfaceStartFallbackAdapter": "Chat pour Claude nécessite l’adaptateur Claude ACP, que cet espace de travail n’a pas encore.",
 	"session.interfaceStartFallbackUnsupported": "Le service Orchestrator de cet espace de travail est une ancienne version qui ne peut pas préparer Chat pour Claude. Vous pouvez basculer cette session vers Chat.",

@@ -3725,8 +3725,6 @@
 	"session.interfaceSwitchFailed": "Не удалось сменить интерфейс",
 	"session.dismissInterfaceSwitchError": "Закрыть ошибку смены интерфейса",
 	"session.dismissInterfaceSwitchNotice": "Закрыть",
-	"session.interfaceSwitchDrainUnconfirmedTitle": "Переключение на чат отменено",
-	"session.interfaceSwitchDrainUnconfirmed": "Не удалось подтвердить, что агент завершил работу, поэтому переключение отменено. Переключитесь ещё раз, чтобы остановить текущий ход и сразу перейти в чат.",
 	"session.interfaceStartFallbackTitle": "Запущено в терминале",
 	"session.interfaceStartFallbackAdapter": "Для чата с Claude нужен адаптер Claude ACP, которого пока нет в этом рабочем пространстве.",
 	"session.interfaceStartFallbackUnsupported": "В этом рабочем пространстве установлена старая версия сервиса Orchestrator, которая не может настроить чат с Claude. Вы можете переключить эту сессию на чат.",

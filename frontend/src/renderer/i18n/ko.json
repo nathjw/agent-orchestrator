@@ -3587,8 +3587,6 @@
 	"session.interfaceSwitchFailed": "인터페이스를 전환할 수 없습니다",
 	"session.dismissInterfaceSwitchError": "인터페이스 전환 오류 닫기",
 	"session.dismissInterfaceSwitchNotice": "닫기",
-	"session.interfaceSwitchDrainUnconfirmedTitle": "채팅으로 전환이 취소됨",
-	"session.interfaceSwitchDrainUnconfirmed": "에이전트가 작업을 마쳤는지 확인할 수 없어 전환을 취소했습니다. 다시 전환하면 현재 턴을 중지하고 바로 전환합니다.",
 	"session.interfaceStartFallbackTitle": "터미널에서 시작됨",
 	"session.interfaceStartFallbackAdapter": "Claude용 Chat에는 Claude ACP 어댑터가 필요하지만 이 워크스페이스에는 아직 없습니다.",
 	"session.interfaceStartFallbackUnsupported": "이 워크스페이스의 Orchestrator 서비스는 이전 버전이라 Claude용 Chat을 설정할 수 없습니다. 이 세션을 Chat으로 전환할 수 있습니다.",

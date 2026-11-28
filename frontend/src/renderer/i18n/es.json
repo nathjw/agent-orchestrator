@@ -3661,8 +3661,6 @@
 	"session.interfaceSwitchFailed": "No se pudo cambiar de interfaz",
 	"session.dismissInterfaceSwitchError": "Descartar el error de cambio de interfaz",
 	"session.dismissInterfaceSwitchNotice": "Descartar",
-	"session.interfaceSwitchDrainUnconfirmedTitle": "Cambio al chat cancelado",
-	"session.interfaceSwitchDrainUnconfirmed": "No se pudo confirmar que el agente terminó, así que se canceló el cambio. Vuelve a cambiar para detener el turno actual y cambiar ahora.",
 	"session.interfaceStartFallbackTitle": "Iniciado en la terminal",
 	"session.interfaceStartFallbackAdapter": "Chat para Claude necesita el adaptador Claude ACP, que este espacio de trabajo aún no tiene.",
 	"session.interfaceStartFallbackUnsupported": "El servicio de Orchestrator de este espacio de trabajo es una versión anterior que no puede preparar Chat para Claude. Puedes cambiar esta sesión a Chat.",
