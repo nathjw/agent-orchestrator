@@ -137,7 +137,7 @@ func TestPersistentACPDriverSurvivesRealProcessDetach(t *testing.T) {
 	// every vendor. Each runs the real detached host with a fake ACP process.
 	for _, harness := range []domain.AgentHarness{
 		domain.HarnessClaudeCode, domain.HarnessCursor, domain.HarnessOpenCode, domain.HarnessOpenCodeV2,
-		domain.HarnessDroid, domain.HarnessKimi, domain.HarnessKimchi,
+		domain.HarnessDroid, domain.HarnessKimi, domain.HarnessQwen,
 		domain.HarnessPi, domain.HarnessOMP,
 	} {
 		t.Run(string(harness), func(t *testing.T) { testACPProcessDetach(t, harness, 0) })
@@ -1913,7 +1913,7 @@ func preambleText(prompt []acpsdk.ContentBlock) string {
 // standing context only as an embedded resource on the first prompt.
 func preambleConfig() Config {
 	return Config{
-		Harness:      domain.HarnessCommandCode,
+		Harness:      domain.HarnessQwen,
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
@@ -4153,9 +4153,9 @@ func TestDiscoverConfigOptionsReadsSessionCatalogWithoutPrompt(t *testing.T) {
 		selectConfigOption("model", "Model", "model", "sonnet", "sonnet", "opus"),
 	}}
 	driver := New(Config{
-		Harness: domain.HarnessCline,
+		Harness: domain.HarnessQwen,
 		Launch: func(context.Context, LaunchConfig) (Launch, error) {
-			return Launch{Command: "cline", Args: []string{"--acp"}}, nil
+			return Launch{Command: "qwen", Args: []string{"--acp"}}, nil
 		},
 	}, slog.New(slog.DiscardHandler))
 	driver.useTestProcess(fakeSpawn(agent))

@@ -1153,11 +1153,6 @@ type toolFlight struct {
 	// NOT be mistaken for the approval). Either way, empty means nothing
 	// tool-shaped may clear the block and it lifts only at a turn boundary.
 	blockedCandidate string
-	// cursorPending counts native Cursor permission dialogs by execution family
-	// and bounded tool name. Cursor does not provide tool-use ids, so a matching
-	// after-execution event can clear only its own key, and the session remains
-	// blocked until every observed dialog has completed.
-	cursorPending map[string]int
 	// kimiApprovals retains pending (false) and completed (true) native approval
 	// identities. Completion must survive an empty pending set and turn boundaries
 	// because Kimi's independent hook processes may deliver a result first.
@@ -1175,7 +1170,6 @@ func cloneToolFlight(flight *toolFlight) *toolFlight {
 	clone := &toolFlight{
 		inflight:             make(map[string]string, len(flight.inflight)),
 		blockedCandidate:     flight.blockedCandidate,
-		cursorPending:        make(map[string]int, len(flight.cursorPending)),
 		kimiApprovals:        make(map[string]bool, len(flight.kimiApprovals)),
 		kimiApprovalOrder:    append([]string(nil), flight.kimiApprovalOrder...),
 		kimiApprovalOverflow: flight.kimiApprovalOverflow,
@@ -1183,9 +1177,7 @@ func cloneToolFlight(flight *toolFlight) *toolFlight {
 	for id, name := range flight.inflight {
 		clone.inflight[id] = name
 	}
-	for key, count := range flight.cursorPending {
-		clone.cursorPending[key] = count
-	}
+
 	for id, completed := range flight.kimiApprovals {
 		clone.kimiApprovals[id] = completed
 	}
@@ -1216,37 +1208,7 @@ func isToolUseEvent(event string) bool {
 }
 
 func isPostToolUseEvent(event string) bool {
-	// post-tool-use-fail is retained for Kimchi hook files installed before the
-	// adapter switched to AO's canonical failure event name.
-	return event == "post-tool-use" || event == "post-tool-use-failure" || event == "post-tool-use-fail"
-}
-
-func cursorBeforeExecutionKey(s ports.ActivitySignal) (string, bool) {
-	if s.ToolName == "" {
-		return "", false
-	}
-	switch s.Event {
-	case "before-shell-execution":
-		return "shell\x00" + s.ToolName, true
-	case "before-mcp-execution":
-		return "mcp\x00" + s.ToolName, true
-	default:
-		return "", false
-	}
-}
-
-func cursorResolvedExecutionKey(s ports.ActivitySignal) (string, bool) {
-	if s.ToolName == "" {
-		return "", false
-	}
-	switch s.Event {
-	case "after-shell-execution", "cursor-shell-terminal-failure":
-		return "shell\x00" + s.ToolName, true
-	case "after-mcp-execution", "cursor-mcp-terminal-failure":
-		return "mcp\x00" + s.ToolName, true
-	default:
-		return "", false
-	}
+	return event == "post-tool-use" || event == "post-tool-use-failure"
 }
 
 // isTurnBoundaryEvent reports events that reliably mean the pending dialog is
@@ -1290,7 +1252,6 @@ func (m *Manager) applyToolPrecedenceLocked(id domain.SessionID, harness domain.
 			fl.settleKimiApprovals()
 			fl.inflight = map[string]string{}
 			fl.blockedCandidate = ""
-			fl.cursorPending = nil
 			return s
 		}
 	}
@@ -1305,7 +1266,7 @@ func (m *Manager) applyToolPrecedenceLocked(id domain.SessionID, harness domain.
 			}
 			f.inflight[s.ToolUseID] = s.ToolName
 		}
-	case "post-tool-use", "post-tool-use-failure", "post-tool-use-fail":
+	case "post-tool-use", "post-tool-use-failure":
 		if fl != nil {
 			delete(fl.inflight, s.ToolUseID)
 		}
@@ -1313,15 +1274,7 @@ func (m *Manager) applyToolPrecedenceLocked(id domain.SessionID, harness domain.
 
 	switch {
 	case s.State == domain.ActivityBlocked:
-		if key, ok := cursorBeforeExecutionKey(s); ok {
-			f := ensure()
-			f.blockedCandidate = ""
-			if f.cursorPending == nil {
-				f.cursorPending = map[string]int{}
-			}
-			f.cursorPending[key]++
-			return s
-		}
+
 		// Entering (or re-asserting) blocked: snapshot the dialog's identity.
 		// permission-request carries the blocking tool_name; the Notification
 		// duplicate does not and must not wipe an existing snapshot.
@@ -1336,7 +1289,6 @@ func (m *Manager) applyToolPrecedenceLocked(id domain.SessionID, harness domain.
 		// candidate is recorded and the block clears only at a turn boundary
 		// (fail-closed).
 		f := ensure()
-		f.cursorPending = nil
 		// Recompute only when this signal identifies a dialog. Claude can emit an
 		// identity-less Notification duplicate after permission-request; that
 		// duplicate must not erase the candidate captured by the first signal.
@@ -1348,7 +1300,7 @@ func (m *Manager) applyToolPrecedenceLocked(id domain.SessionID, harness domain.
 			// inflight map, use it directly — this is more precise than a
 			// name match and handles adapters whose notification payloads
 			// use a different tool_name casing than their PreToolUse/PostToolUse
-			// payloads (e.g. Kimchi: "bash" in notification vs "Bash" in hooks).
+			// payloads.
 			if _, ok := f.inflight[s.ToolUseID]; ok {
 				f.blockedCandidate = s.ToolUseID
 			}
@@ -1378,18 +1330,7 @@ func (m *Manager) applyToolPrecedenceLocked(id domain.SessionID, harness domain.
 			return s
 		default:
 			if fl != nil {
-				if key, ok := cursorResolvedExecutionKey(s); ok && fl.cursorPending[key] > 0 {
-					if fl.cursorPending[key] == 1 {
-						delete(fl.cursorPending, key)
-					} else {
-						fl.cursorPending[key]--
-					}
-					if len(fl.cursorPending) == 0 {
-						delete(m.flights, id)
-						return s
-					}
-					return suppressed
-				}
+
 				if isPostToolUseEvent(s.Event) && fl.blockedCandidate != "" && s.ToolUseID == fl.blockedCandidate {
 					// The single unambiguous blocking tool finished: the dialog was
 					// answered. Clear the candidate so a later dialog in the same turn

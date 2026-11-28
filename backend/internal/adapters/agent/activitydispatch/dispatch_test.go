@@ -28,7 +28,7 @@ func TestSupportsHarness(t *testing.T) {
 		}
 	}
 	// Harnesses with no callback pipeline must read as unsupported.
-	for _, h := range []domain.AgentHarness{domain.HarnessCrush, domain.AgentHarness("")} {
+	for _, h := range []domain.AgentHarness{domain.AgentHarness("unsupported"), domain.AgentHarness("")} {
 		if SupportsHarness(h) {
 			t.Errorf("SupportsHarness(%q) = true, want false", h)
 		}

@@ -25,23 +25,14 @@ func readinessAgentsJSON(agent, installation, authentication string) string {
 		`,"effectiveReadiness":"unknown","usageCount":0}]}`
 }
 
-func TestSpawnHelpListsPrimeAgentHarness(t *testing.T) {
-	out, errOut, err := executeCLI(t, Deps{}, "spawn", "--help")
-	if err != nil {
-		t.Fatalf("spawn --help: %v\nstderr: %s", err, errOut)
-	}
-	if !strings.Contains(out, "prime-agent") {
-		t.Fatalf("spawn help does not list prime-agent:\n%s", out)
-	}
-}
-
-func TestSpawnHelpListsFXHarness(t *testing.T) {
+func TestSpawnHelpListsSupportedHarnesses(t *testing.T) {
 	out, _, err := executeCLI(t, Deps{}, "spawn", "--help")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, ", fx,") {
-		t.Fatalf("spawn help does not list fx:\n%s", out)
+	want := "Agent harness / --agent: claude-code, codex, opencode, opencode-v2, grok, qwen, gemini, copilot, kimi, deepseek-harness, docker-agent (default:"
+	if !strings.Contains(out, want) {
+		t.Fatalf("spawn help has an unexpected harness list:\n%s", out)
 	}
 }
 

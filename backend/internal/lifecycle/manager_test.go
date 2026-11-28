@@ -4963,17 +4963,18 @@ func TestActivitySignalFencesChatByControllerGenerationDespiteStaleRuntimeMetada
 	}
 }
 
-func TestActivitySignalRetryPreservesCursorPermissionCorrelation(t *testing.T) {
+func TestActivitySignalRetryPreservesToolPermissionCorrelation(t *testing.T) {
 	st := &activityRevisionConflictStore{fakeStore: newFakeStore()}
 	seedSignaled(st.fakeStore, "mer-1", domain.ActivityActive)
 	m := New(st, nil)
-	mustApply(t, m, "mer-1", sig(domain.ActivityBlocked, "before-shell-execution", "git push", ""))
+	mustApply(t, m, "mer-1", sig(domain.ActivityActive, "pre-tool-use", "Bash", "tool-1"))
+	blockOnDialog(t, m, st.fakeStore, "mer-1", "Bash", "tool-1")
 
 	// Finishing the approved tool removes its in-memory correlation before the
 	// durable write. A revision miss must restore that correlation for the retry,
 	// or the real completion is suppressed and the UI remains stuck on approval.
 	st.conflictNext = true
-	mustApply(t, m, "mer-1", sig(domain.ActivityActive, "after-shell-execution", "git push", ""))
+	mustApply(t, m, "mer-1", sig(domain.ActivityActive, "post-tool-use", "Bash", "tool-1"))
 	if st.conflictNext {
 		t.Fatal("test did not exercise a conflicting activity projection")
 	}
@@ -5040,7 +5041,7 @@ func TestScopedPostAgentRefreshesIdleProofWithoutStateTransition(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m, st, _ := newManager()
 			at := time.Now().Add(-time.Minute)
-			rec := domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Harness: domain.HarnessVibe, Mode: domain.SessionModeTUI,
+			rec := domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Harness: domain.HarnessGrok, Mode: domain.SessionModeTUI,
 				Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: at}, FirstSignalAt: at,
 				Metadata: domain.SessionMetadata{RuntimeLaunchID: "launch-1", AgentSessionID: "native-1", AgentSessionIDLaunchID: "launch-1"}}
 			st.sessions["mer-1"] = rec
