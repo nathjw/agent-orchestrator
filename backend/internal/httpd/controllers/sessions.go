@@ -208,10 +208,6 @@ type SessionsController struct {
 	PreviewServer            ManagedPreviewServer
 	Capabilities             SessionCapabilityValidator
 	ShellPreviewCapabilities ShellPreviewCapabilityValidator
-	// AgentBrowser is the host's agent browser and its credential
-	// (config.AgentBrowserURL); nil when the host has none.
-	AgentBrowser      *url.URL
-	AgentBrowserToken string
 	// ArtifactVersions serves artifact version history; nil leaves those routes unimplemented.
 	ArtifactVersions ArtifactVersionService
 }
@@ -249,9 +245,6 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/artifact-versions/sync", c.syncArtifactVersions)
 	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
 		r.Method(method, "/sessions/{sessionId}/preview/app/*", http.HandlerFunc(c.previewApp))
-	}
-	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost} {
-		r.Method(method, "/sessions/{sessionId}/agent-browser/*", http.HandlerFunc(c.agentBrowser))
 	}
 	r.Post("/sessions/{sessionId}/attachments", c.stageAttachments)
 	r.Post("/sessions/{sessionId}/conversation/file-references/resolve", c.resolveFileReference)

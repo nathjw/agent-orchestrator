@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -121,14 +120,6 @@ type Config struct {
 	// (AO_LOCAL_OFFERING). It defaults to true; only an explicit false/0
 	// switches it off.
 	LocalOffering bool
-	// AgentBrowserURL is the host's agent browser (AO_AGENT_BROWSER_URL): the
-	// Chromium its sessions' agents drive, which clients show as the agent's
-	// tab through /sessions/{id}/agent-browser. A loopback http URL; empty
-	// means this host has none.
-	AgentBrowserURL string
-	// AgentBrowserToken is the agent browser's own credential
-	// (AO_AGENT_BROWSER_TOKEN). The daemon adds it; clients never see it.
-	AgentBrowserToken string
 }
 
 // Addr returns the host:port the HTTP server binds. It uses net.JoinHostPort so
@@ -157,8 +148,6 @@ func (c Config) Addr() string {
 //	AO_GITLAB_HOST_TOKENS      host=token,host=token per-host token overrides
 //	AO_CLIENT                  client identity reported to clients (trimmed, default empty)
 //	AO_LOCAL_OFFERING          local offering off|on (default on)
-//	AO_AGENT_BROWSER_URL       the host's agent browser (loopback http URL, default none)
-//	AO_AGENT_BROWSER_TOKEN     that browser's credential (trimmed, required with AO_AGENT_BROWSER_URL)
 //
 // The bind host is not configurable: the daemon is loopback-only by design.
 func Load() (Config, error) {
@@ -286,18 +275,6 @@ func Load() (Config, error) {
 		cfg.LocalOffering = v
 	}
 
-	if raw := strings.TrimSpace(os.Getenv("AO_AGENT_BROWSER_URL")); raw != "" {
-		u, err := parseAgentBrowserURL(raw)
-		if err != nil {
-			return Config{}, err
-		}
-		cfg.AgentBrowserURL = u
-		cfg.AgentBrowserToken = strings.TrimSpace(os.Getenv("AO_AGENT_BROWSER_TOKEN"))
-		if cfg.AgentBrowserToken == "" {
-			return Config{}, fmt.Errorf("AO_AGENT_BROWSER_URL is set but AO_AGENT_BROWSER_TOKEN is empty: the agent browser refuses every request without its token")
-		}
-	}
-
 	stateDir, dataDir, runFile, err := ResolvePaths()
 	if err != nil {
 		return Config{}, err
@@ -347,22 +324,6 @@ func parseHostTokenMap(name, raw string) (map[string]string, error) {
 		tokens[host] = token
 	}
 	return tokens, nil
-}
-
-// parseAgentBrowserURL accepts only a loopback http URL: the daemon proxies
-// to it with clients' requests, so it must never reach another machine.
-func parseAgentBrowserURL(raw string) (string, error) {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return "", fmt.Errorf("invalid AO_AGENT_BROWSER_URL %q: %w", raw, err)
-	}
-	host := u.Hostname()
-	ip := net.ParseIP(host)
-	loopback := strings.EqualFold(host, "localhost") || ip != nil && ip.IsLoopback()
-	if u.Scheme != "http" || u.User != nil || u.RawQuery != "" || !loopback {
-		return "", fmt.Errorf("invalid AO_AGENT_BROWSER_URL %q: must be a loopback http URL without credentials or query", raw)
-	}
-	return strings.TrimRight(raw, "/"), nil
 }
 
 // parsePositiveDuration rejects zero and negative durations: a zero

@@ -22,7 +22,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import path from "node:path";
 import type { Duplex } from "node:stream";
 import { WebSocket, createWebSocketStream } from "ws";
-import { agentBrowserRunning, agentViewerUrl, HOP_BY_HOP_HEADERS, listenOnStablePort } from "./agent-viewer";
+import { HOP_BY_HOP_HEADERS, listenOnStablePort } from "./preview-proxy-utils";
 import { previewCertificate } from "./preview-certificate";
 import { IncompatibleRemoteVersionError, readRemoteIdentity } from "./remote-request";
 import type { RemoteEntry } from "./remotes-store";
@@ -44,18 +44,12 @@ export type ActiveProxy = {
 	listeningAddress?: string;
 	previewUrl: (sessionId: string, sourceUrl: string) => string;
 	resolvePreviewUrl: (sessionId: string, viewedUrl: string) => string;
-	/** The host's agent browser for a session's agent tab; "" when the host has none. */
-	agentBrowserUrl: (sessionId: string) => Promise<string>;
-	/** Whether a URL is one of this host's agent-browser viewers (see agentBrowserUrl). */
-	isAgentBrowserUrl: (url: string) => boolean;
 	/** A preview's address for a browser outside AO; any other URL unchanged. */
 	externalUrl: (url: string) => string;
 	close: () => Promise<void>;
 };
 
-// "agent" is the host's agent browser (the Chromium the session's agent drives),
-// streamed through the daemon's agent-browser route.
-type PreviewTarget = { sessionId: string; kind: "static" | "app" | "artifact" | "agent" | "render"; entry: string };
+type PreviewTarget = { sessionId: string; kind: "static" | "app" | "artifact" | "render"; entry: string };
 
 // What both loopback servers hand the shared handler: HTTP/1.1 requests from
 // the plain server, and HTTP/1.1 or HTTP/2 ones from the TLS server.
@@ -223,24 +217,19 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		return prefix + (slash === -1 ? "/" : rawUrl.slice(slash));
 	};
 
-	const previewPath = (rawHost: string | undefined, rawUrl: string | undefined, method: string | undefined, scheme: "http" | "https"): { path: string; kind: PreviewTarget["kind"] } | null => {
+	const previewPath = (rawHost: string | undefined, rawUrl: string | undefined, method: string | undefined): { path: string; kind: PreviewTarget["kind"] } | null => {
 		if (!rawHost || !rawUrl?.startsWith("/")) return null;
 		// By hostname, whatever the port: the plain server answers a preview too,
 		// at the address a browser outside AO opens (externalUrl).
 		const target = previewHosts.get(rawHost.toLowerCase().replace(/:\d+$/, ""));
-		// Except the agent viewer, which drives the host's browser: it is the
-		// Browser panel's alone, over HTTPS.
-		if (!target || (scheme === "http" && target.kind === "agent")) return null;
-		if (target.kind !== "app" && target.kind !== "agent" && method !== "GET" && method !== "HEAD") return null;
+		if (!target) return null;
+		if (target.kind !== "app" && method !== "GET" && method !== "HEAD") return null;
 		// The target is a path: "//x" names no host, and must not throw as one.
 		const parsed = new URL(`http://localhost${rawUrl}`);
 		const asset = target.kind === "static" ? previewAssetPath(target.entry, parsed.pathname) : parsed.pathname.replace(/^\/+/, "");
 		if (target.kind === "render") {
 			if (parsed.pathname !== "/" || parsed.search) return null;
 			return { path: prefix + target.entry, kind: target.kind };
-		}
-		if (target.kind === "agent") {
-			return { path: `${prefix}/api/v1/sessions/${encodeURIComponent(target.sessionId)}/agent-browser/${asset}${parsed.search}`, kind: target.kind };
 		}
 		if (target.kind === "artifact") {
 			const query = new URLSearchParams(parsed.search);
@@ -286,7 +275,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			: req.headers.origin === rendererOrigin;
 
 	const validPreviewOrigin = (scheme: "http" | "https", host: string | undefined, origin: string | undefined, kind?: PreviewTarget["kind"]): boolean =>
-		(kind !== "app" && kind !== "agent") || !origin || origin === `${scheme}://${host}`;
+		(kind !== "app") || !origin || origin === `${scheme}://${host}`;
 
 	// Addresses can be reassigned while the desktop stays open. Check before
 	// HTTP/1.1 requests and WebSockets carry the credential, not only when the
@@ -730,7 +719,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 	const handleRequest = async (req: ProxyRequest, res: ProxyResponse, scheme: "http" | "https"): Promise<void> => {
 		// HTTP/2 carries the host in :authority rather than a Host header.
 		const host = req.headers.host ?? (req as Http2ServerRequest).authority;
-		const preview = previewPath(host, req.url, req.method, scheme);
+		const preview = previewPath(host, req.url, req.method);
 		const renderOrigin = host && previewHosts.get(host.toLowerCase().replace(/:\d+$/, ""))?.kind === "render";
 		const path = renderOrigin ? preview?.path ?? null : preview?.path ?? stripToken(req.url);
 		if (path === null) {
@@ -784,11 +773,11 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 	};
 
 	const handleUpgrade = (req: IncomingMessage, socket: Socket, head: Buffer, scheme: "http" | "https"): void => {
-		const preview = previewPath(req.headers.host, req.url, req.method, scheme);
+		const preview = previewPath(req.headers.host, req.url, req.method);
 		if (req.headers.host && previewHosts.get(req.headers.host.toLowerCase().replace(/:\d+$/, ""))?.kind === "render") { socket.destroy(); return; }
 		// Static preview hosts never tunnel sockets. In particular a path
 		// containing the control token must not fall back to the daemon mux.
-		if (preview && preview.kind !== "app" && preview.kind !== "agent") {
+		if (preview && preview.kind !== "app") {
 			socket.destroy();
 			return;
 		}
@@ -956,32 +945,11 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			source.hash = viewed.hash;
 			return source.href;
 		},
-		agentBrowserUrl: async (sessionId) => {
-			if (!sessionId || sessionId.length > 256) throw new Error("invalid preview session");
-			// Only a host whose agent browser answers has one. A daemon without one
-			// (or too old for the route) answers 404, and a host this proxy cannot
-			// reach gets the proxy's own 502: neither may show an agent tab.
-			const probe = await fetch(`http://127.0.0.1:${port}/${token}/api/v1/sessions/${encodeURIComponent(sessionId)}/agent-browser/stats`, { signal: AbortSignal.timeout(8_000) })
-				.catch(() => null);
-			if (!(await agentBrowserRunning(probe))) return "";
-			// Its own origin per session: never the app's, so the two keep apart.
-			const host = `ao-preview-${originMac(`agent\n${sessionId}`).toString("hex", 0, 16)}.localhost`;
-			previewHosts.set(host, { sessionId, kind: "agent", entry: "" });
-			return agentViewerUrl(host, securePort);
-		},
-		isAgentBrowserUrl: (url) => {
-			try {
-				const parsed = new URL(url);
-				return parsed.protocol === "https:" && parsed.port === String(securePort) && parsed.pathname === "/v/cdp" && previewHosts.get(parsed.hostname)?.kind === "agent";
-			} catch {
-				return false;
-			}
-		},
 		externalUrl: (url) => {
 			let parsed: URL;
 			try { parsed = new URL(url); } catch { return url; }
 			const target = previewHosts.get(parsed.hostname);
-			if (!target || target.kind === "agent") return url;
+			if (!target) return url;
 			// The plain server: the system browser does not trust the preview certificate.
 			parsed.protocol = "http:";
 			parsed.port = String(port);

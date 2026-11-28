@@ -144,21 +144,6 @@ func TestManagedPreviewAppProxyHasNoRequestTimeout(t *testing.T) {
 }
 
 // The agent browser's stream socket stays open as long as its tab does.
-func TestAgentBrowserProxyHasNoRequestTimeout(t *testing.T) {
-	svc := &timeoutProbeSessionService{previewBudget: make(chan time.Duration, 1)}
-	router := NewRouterWithControl(
-		config.Config{RequestTimeout: 250 * time.Millisecond, AgentBrowserURL: "http://127.0.0.1:9"},
-		discardLogger(),
-		nil,
-		APIDeps{Sessions: svc},
-		ControlDeps{},
-	)
-	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/sessions/ao-1/agent-browser/ws/cdp", nil))
-	if budget := svc.recordBudget(t); budget != 0 {
-		t.Fatalf("agent browser budget = %s, want no deadline", budget)
-	}
-}
-
 func TestAttachmentCapableSendUsesExtendedTimeoutOnlyForUploads(t *testing.T) {
 	const configuredTimeout = 250 * time.Millisecond
 	svc := &timeoutProbeSessionService{sendBudget: make(chan time.Duration, 2)}

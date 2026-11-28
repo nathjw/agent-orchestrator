@@ -216,15 +216,6 @@ const (
 	EnvRunFile = "AO_RUN_FILE"
 	// EnvBrowserCapability proves ownership of the session's browser target.
 	EnvBrowserCapability = "AO_BROWSER_CAPABILITY"
-	// EnvAgentBrowserURL names the host's self-hosted agent-browser service
-	// (config AO_AGENT_BROWSER_URL). Set on session processes only when the
-	// daemon itself was started with it, so `ao browser` forwards to the
-	// remote command interface.
-	EnvAgentBrowserURL = "AO_AGENT_BROWSER_URL"
-	// EnvAgentBrowserToken is that browser service's credential, paired with
-	// EnvAgentBrowserURL.
-	EnvAgentBrowserToken = "AO_AGENT_BROWSER_TOKEN" //nolint:gosec // Environment variable name, not a credential.
-
 )
 
 type lifecycleRecorder interface {
@@ -457,8 +448,6 @@ type Manager struct {
 	lcm                         lifecycleRecorder
 	preview                     PreviewLifecycle
 	browserCapabilities         BrowserCapabilityIssuer
-	agentBrowserURL             string
-	agentBrowserToken           string
 	agentAccounts               ports.AgentAccountLaunchEnv
 	accountOverrideMu           sync.Mutex
 	accountOverrides            map[domain.SessionID]string
@@ -895,13 +884,6 @@ type Deps struct {
 	Lifecycle           lifecycleRecorder
 	Preview             PreviewLifecycle
 	BrowserCapabilities BrowserCapabilityIssuer
-	// AgentBrowserURL/Token name the host's self-hosted agent-browser service
-	// (config AO_AGENT_BROWSER_URL/AO_AGENT_BROWSER_TOKEN). When set, session
-	// processes receive both in their environment and the system prompt points
-	// at the remote browser guide, so `ao browser` targets the remote service
-	// instead of the desktop browser bridge.
-	AgentBrowserURL   string
-	AgentBrowserToken string
 	// DataDir owns durable attachment storage and is exported to spawned agents
 	// as AO_DATA_DIR so their hook commands can open the same store.
 	DataDir string
@@ -969,8 +951,6 @@ func New(d Deps) *Manager {
 		lcm:                            d.Lifecycle,
 		preview:                        d.Preview,
 		browserCapabilities:            d.BrowserCapabilities,
-		agentBrowserURL:                d.AgentBrowserURL,
-		agentBrowserToken:              d.AgentBrowserToken,
 		attachments:                    attachmentstore.New(d.DataDir),
 		attachmentSuffix:               randomSuffix,
 		dataDir:                        d.DataDir,
@@ -6911,16 +6891,6 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 		}
 	}
 	setProtectedEnv(env, EnvBrowserCapability, "", caseInsensitive)
-	// The agent-browser service credential is host configuration, not a
-	// session secret: every session on a self-hosted host shares that browser,
-	// and `ao browser` inside the session needs both values to route to it.
-	// Unset on desktop hosts, where the desktop bridge remains the target.
-	deleteProtectedEnv(env, EnvAgentBrowserURL, caseInsensitive)
-	deleteProtectedEnv(env, EnvAgentBrowserToken, caseInsensitive)
-	if m.agentBrowserURL != "" {
-		env[EnvAgentBrowserURL] = m.agentBrowserURL
-		env[EnvAgentBrowserToken] = m.agentBrowserToken
-	}
 	accountErr := m.applyAgentAccountEnv(id, accountID, env, caseInsensitive)
 	path, err := hookPATHForOS(m.executable, os.Getenv, projectEnv, m.dataDir, caseInsensitive)
 	if err != nil {

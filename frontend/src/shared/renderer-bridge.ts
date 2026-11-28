@@ -179,7 +179,6 @@ export type AoBridge = {
 		disconnect: (url: string) => Promise<void>;
 		previewUrl: (hostId: string, sessionId: string, sourceUrl: string) => Promise<string>;
 		resolvePreviewUrl: (hostId: string, sessionId: string, viewedUrl: string) => Promise<string>;
-		agentBrowserUrl: (hostId: string, sessionId: string) => Promise<string>;
 		externalUrl: (hostId: string, url: string) => Promise<string>;
 	};
 };

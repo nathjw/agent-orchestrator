@@ -1,6 +1,6 @@
 import type { AddressInfo, Server } from "node:net";
 
-// Helpers for the remote host browser proxy.
+// Shared helpers for the authenticated remote daemon and app-preview proxy.
 
 /** Connection-specific headers: meaningless past one hop, and an HTTP/2 response refuses them. */
 export const HOP_BY_HOP_HEADERS = ["connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade", "te", "http2-settings"];
@@ -23,21 +23,4 @@ export async function listenOnStablePort(server: Server, mac: Buffer): Promise<n
 		throw new Error("could not listen on loopback");
 	}
 	return (server.address() as AddressInfo).port;
-}
-
-/** The remote agent browser viewer, embedded with the supervisor toolbar. */
-export const agentViewerUrl = (host: string, port: number): string => `https://${host}:${port}/v/cdp?embed=1&sq=70&ss=1`;
-
-/**
- * Whether an agent browser's stats answer means an agent tab to show: it
- * answered, and its browser runs. Avoid opening the viewer when the remote
- * browser reports that it has not started.
- */
-export async function agentBrowserRunning(response: Response | null): Promise<boolean> {
-	if (!response?.ok) {
-		await response?.body?.cancel().catch(() => undefined);
-		return false;
-	}
-	const stats: unknown = await response.json().catch(() => undefined);
-	return (stats as { running?: unknown } | null | undefined)?.running !== false;
 }

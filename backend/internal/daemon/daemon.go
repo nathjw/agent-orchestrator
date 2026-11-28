@@ -132,7 +132,6 @@ func Run() (retErr error) {
 	if err != nil {
 		return err
 	}
-	applyLocalProfile(&cfg)
 	if err := prepareLocalStateDirectory(cfg.StateDir); err != nil {
 		return fmt.Errorf("prepare private daemon state: %w", err)
 	}

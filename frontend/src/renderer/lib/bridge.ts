@@ -149,7 +149,6 @@ const fallbackBridge = ({
 			disconnect: async () => undefined,
 			previewUrl: async (_hostId: string, _sessionId: string, sourceUrl: string) => sourceUrl,
 			resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
-			agentBrowserUrl: async () => "",
 			externalUrl: async (_hostId: string, url: string) => url,
 		},
 	} satisfies AoBridge);
