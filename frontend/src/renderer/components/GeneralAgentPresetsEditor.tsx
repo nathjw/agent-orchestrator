@@ -82,7 +82,7 @@ export function GeneralAgentPresetsEditor({ value, inherited = [], scope, hostId
 				<ProjectSettingsRow label="Agent" className="flex-wrap items-start justify-end gap-x-2 gap-y-1.5 [&>:first-child]:mr-auto [&>:first-child]:min-h-control-md [&>:last-child]:contents"><div className="contents"><div className="min-w-0">
 					<RequiredAgentField id={`general-agent-${index}`} label={`General agent ${index + 1} harness`} placeholder={t("newTask.selectAgent")} variant="settings-control" value={preset.harness} hostId={hostId} agents={agents.data?.agents.filter(isLaunchableAgent)} disabled={agents.isFetching && !agents.data} onChange={(harness) => patch(index, { harness, agentConfig: { permissions: preset.agentConfig.permissions || "auto" } })} />
 				</div><div className="contents">
-					<AgentModelField warningClassName="order-last basis-full px-0" role="worker" roleLabel={`General agent ${index + 1}`} agentId={preset.harness} projectId="" hostId={hostId} model={preset.agentConfig.model ?? ""} mode={preset.agentConfig.mode ?? ""} effort={preset.agentConfig.effort ?? ""} keepDefaultSelection
+					<AgentModelField warningClassName="order-last basis-full px-0" role="worker" roleLabel={`General agent ${index + 1}`} agentId={preset.harness} hostId={hostId} model={preset.agentConfig.model ?? ""} mode={preset.agentConfig.mode ?? ""} effort={preset.agentConfig.effort ?? ""} keepDefaultSelection
 						onModelChange={(model) => patchConfig(index, { model })}
 						onModeChange={(mode) => patchConfig(index, { mode })}
 						onEffortChange={(effort) => patchConfig(index, { effort })}

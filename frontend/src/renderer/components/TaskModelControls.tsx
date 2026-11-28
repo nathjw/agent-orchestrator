@@ -50,17 +50,13 @@ export function TaskModelPicker({
 	onModeChange,
 	onRefresh,
 	showFollowAgentAction,
-	allowNativeSelection = false,
 	footer,
 }: TaskComposerModelControl & {
 	onRefresh?: () => Promise<void>;
 	showFollowAgentAction: boolean;
 	hostId?: string;
-	/** Offer the native default as a choice and any model ID, as a cloud task can run them. */
-	allowNativeSelection?: boolean;
 	/** Where the listed models come from. */
 	footer?: ReactNode;
-	/** A quiet note beside one model's name, such as the one the orchestrator runs. */
 }) {
 	const { t } = useTranslation();
 
@@ -106,12 +102,7 @@ export function TaskModelPicker({
 			aria-label={t("newTask.model")}
 			value={value}
 			models={displayModels}
-			allowCustom={allowNativeSelection && catalog?.allowCustom}
-			customModelEntry={allowNativeSelection ? catalog?.customModelEntry : catalog?.customModelEntry === "configured" ? "configured" : "none"}
-			onCustom={allowNativeSelection ? onModelChange : undefined}
-			// Default sends no model, so the project's or the agent's own applies.
-			onUseDefault={allowNativeSelection ? () => onModelChange("") : undefined}
-			emptyLabel={allowNativeSelection ? t("newTask.cloudConfiguredDefault") : undefined}
+			customModelEntry={catalog?.customModelEntry === "configured" ? "configured" : "none"}
 			footer={footer}
 			agentLabel={agentLabel}
 			onRefresh={onRefresh}

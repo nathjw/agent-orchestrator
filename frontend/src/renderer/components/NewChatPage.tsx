@@ -152,7 +152,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent }: {
 		const providerOptions = template ? draftProviderOptions(template.options, harness, task.chatModels, settings, task.approvalModes) : undefined;
 		return {
 			harness,
-			projectId: task.catalogProjectId,
+			projectId,
 			hostId,
 			models: providerOptions ? [] : task.chatModels,
 			settings,
@@ -456,7 +456,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent }: {
 							// The session's own picker, so the bar is the one the chat keeps. With no
 							// session to switch yet, picking another agent changes it at once.
 							agentSwitch={{
-								projectId: task.catalogProjectId,
+								projectId,
 								hostId,
 								agents: task.agentChoices,
 								disabled: task.agent.disabled,

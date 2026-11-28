@@ -4425,7 +4425,6 @@
 	"settings.harness.loginUi.hints.setup_token": "Paste a token from claude setup-token.",
 	"settings.harness.loginUi.setupToken": "Setup token",
 	"settings.harness.loginUi.setupTokenPlaceholder": "sk-ant-oat01-…",
-	"newTask.cloudConfiguredDefault": "Project or agent default",
 	"newTask.cloudCredentialModels": "From your connected provider's model list",
 	"newTask.cloudLegacyModels": "This Cloud server can't list its models. These suggestions come from this computer and may not run in Cloud.",
 	"newTask.cloudProjectModelUnavailable": "This project's model, {{model}}, isn't available to your {{agent}} account on Cloud, so its tasks use the default. Change it in Project settings.",

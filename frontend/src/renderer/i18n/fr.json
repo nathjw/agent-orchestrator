@@ -4473,7 +4473,6 @@
 	"settings.harness.loginUi.hints.setup_token": "Collez un jeton généré par claude setup-token.",
 	"settings.harness.loginUi.setupToken": "Jeton de configuration",
 	"settings.harness.loginUi.setupTokenPlaceholder": "sk-ant-oat01-…",
-	"newTask.cloudConfiguredDefault": "Valeur par défaut du projet ou de l’agent",
 	"newTask.cloudCredentialModels": "D’après la liste de modèles de votre fournisseur connecté",
 	"newTask.cloudLegacyModels": "Ce serveur cloud ne peut pas lister ses modèles. Ces suggestions viennent de cet ordinateur et risquent de ne pas fonctionner dans le cloud.",
 	"newTask.cloudProjectModelUnavailable": "Le modèle de ce projet, {{model}}, n'est pas disponible pour votre compte {{agent}} dans le cloud, donc ses tâches utilisent le modèle par défaut. Modifiez-le dans les paramètres du projet.",

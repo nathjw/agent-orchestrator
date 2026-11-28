@@ -6,7 +6,7 @@ import { prepareChatComposerDelivery, readChatSessionDraft, writeChatComposerTex
 import { REPORT_PROBLEM_PROMPT } from "../lib/report-problem";
 import type { ApprovalMode, ChatModel } from "../types/conversation";
 import { rememberChatSettingsTemplate } from "../lib/chat-settings-template";
-import type { PickerSource } from "./chat/AgentSwitchPicker";
+import type { AgentSwitchProps, PickerSource } from "./chat/AgentSwitchPicker";
 import type { ChatWorkspaceProps } from "./chat/ChatWorkspace";
 import { NewChatPage } from "./NewChatPage";
 import { useUiStore } from "../stores/ui-store";
@@ -38,11 +38,12 @@ vi.mock("@tanstack/react-router", () => ({
 	useRouter: () => ({ preloadRoute: async () => undefined, history: { canGoBack: () => false, back: vi.fn() } }),
 }));
 // What the settings bar's agent and model picker is given; the picker is tested on its own.
-const modelPicker = vi.hoisted(() => ({ current: undefined as PickerSource | undefined }));
+const modelPicker = vi.hoisted(() => ({ current: undefined as PickerSource | undefined, agentSwitch: undefined as AgentSwitchProps | undefined }));
 vi.mock("./chat/AgentSwitchPicker", async (original) => ({
 	...await original<typeof import("./chat/AgentSwitchPicker")>(),
-	AgentModelPicker: ({ current }: { current: PickerSource }) => {
+	AgentModelPicker: ({ current, agentSwitch }: { current: PickerSource; agentSwitch: AgentSwitchProps }) => {
 		modelPicker.current = current;
+		modelPicker.agentSwitch = agentSwitch;
 		return null;
 	},
 }));
@@ -63,7 +64,6 @@ vi.mock("./TaskComposer", () => ({
 		errorAction: h.errorAction,
 		submitMode: undefined,
 		canSubmit: true,
-		catalogProjectId: "proj-1",
 		launchSnapshot: () => ({ ...h.replay }),
 		effectiveInterface: "chat",
 		refreshModels: async () => undefined,
@@ -112,6 +112,7 @@ beforeEach(() => {
 	h.chatModels = [{ id: "gpt-6", displayName: "GPT-6", default: true }];
 	h.model = "gpt-6";
 	modelPicker.current = undefined;
+	modelPicker.agentSwitch = undefined;
 	h.approvalMode = "auto";
 	h.approvalModes = undefined;
 	h.modelWarning = undefined;
@@ -127,6 +128,8 @@ describe("NewChatPage", () => {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(<QueryClientProvider client={queryClient}><NewChatPage projectId={projectId} hostId="asb" taskAgent={{ parentId: "task-1", onCreated, onCancel: vi.fn() }} /></QueryClientProvider>);
 		expect(h.workspace?.uiSessionId).toBe("new-chat:asb:task-agent:task-1");
+		render(<QueryClientProvider client={queryClient}>{h.workspace?.draftSettings}</QueryClientProvider>);
+		expect(modelPicker.agentSwitch).toMatchObject({ projectId, hostId: "asb" });
 		fireEvent.change(screen.getByLabelText("Agent name"), { target: { value: "Second review" } });
 		expect(h.launchOptions).toHaveBeenLastCalledWith({ projectId, hostId: "asb", taskParentId: "task-1", taskAgentName: "Second review" });
 		await act(async () => { await h.workspace!.onSend!("Review cancellation"); });

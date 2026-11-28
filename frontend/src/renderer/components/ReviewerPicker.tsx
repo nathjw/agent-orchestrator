@@ -59,7 +59,6 @@ export function ReviewerPicker({
 	effort: string;
 	/** What an empty session field inherits from the project's reviewer for this agent. */
 	inherited?: ReviewerModelConfig;
-	projectId: string;
 	hostId?: string;
 	disabled?: boolean;
 	ariaLabel: string;

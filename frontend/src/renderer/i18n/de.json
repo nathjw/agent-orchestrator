@@ -4365,7 +4365,6 @@
 	"settings.harness.loginUi.hints.setup_token": "Fügen Sie ein Token aus claude setup-token ein.",
 	"settings.harness.loginUi.setupToken": "Setup-Token",
 	"settings.harness.loginUi.setupTokenPlaceholder": "sk-ant-oat01-…",
-	"newTask.cloudConfiguredDefault": "Projekt- oder Agent-Standard",
 	"newTask.cloudCredentialModels": "Aus der Modellliste Ihres verbundenen Anbieters",
 	"newTask.cloudLegacyModels": "Dieser Cloud-Server kann seine Modelle nicht auflisten. Diese Vorschläge stammen von diesem Computer und laufen in der Cloud möglicherweise nicht.",
 	"newTask.cloudProjectModelUnavailable": "Das Modell dieses Projekts, {{model}}, ist für Ihr {{agent}}-Konto in der Cloud nicht verfügbar, daher verwenden seine Aufgaben das Standardmodell. Ändern Sie es in den Projekteinstellungen.",

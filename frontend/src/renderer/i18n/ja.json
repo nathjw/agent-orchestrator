@@ -4365,7 +4365,6 @@
 	"settings.harness.loginUi.hints.setup_token": "claude setup-token で取得したトークンを貼り付けます。",
 	"settings.harness.loginUi.setupToken": "セットアップトークン",
 	"settings.harness.loginUi.setupTokenPlaceholder": "sk-ant-oat01-…",
-	"newTask.cloudConfiguredDefault": "プロジェクトまたはエージェントの既定",
 	"newTask.cloudCredentialModels": "接続済みプロバイダーのモデル一覧から",
 	"newTask.cloudLegacyModels": "このクラウドサーバーはモデルを一覧表示できません。これらの候補はこのコンピューターのもので、クラウドでは動作しない場合があります。",
 	"newTask.cloudProjectModelUnavailable": "このプロジェクトのモデル {{model}} はクラウドのあなたの {{agent}} アカウントでは利用できないため、タスクは既定のモデルを使います。プロジェクト設定で変更してください。",

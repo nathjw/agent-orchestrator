@@ -2468,7 +2468,6 @@ function ReviewPanel({
 							mode={reviewerMode}
 							effort={reviewerEffort}
 							inherited={inheritedReviewerConfig(config, reviewerOverride || resolvedDefaultHarness)}
-							projectId={session.workspaceId}
 							hostId={hostId}
 							disabled={reviewerControlsLocked}
 							onAgentChange={(next) => onReviewerOverrideChange(next as ReviewerHarness | "", {})}

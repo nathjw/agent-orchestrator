@@ -39,7 +39,6 @@ it.each([true, false])("persists the displayed default only for explicit presets
 				<AgentModelField
 					role="worker"
 					agentId="deepseek-harness"
-					projectId=""
 					hostId="sandbox"
 					model={value}
 					mode=""

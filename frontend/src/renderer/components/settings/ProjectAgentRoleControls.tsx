@@ -18,7 +18,6 @@ export function AgentModelField({
 	role,
 	variant = "settings",
 	agentId,
-	projectId,
 	hostId,
 	model,
 	mode,
@@ -34,7 +33,6 @@ export function AgentModelField({
 	role: "worker" | "orchestrator" | "reviewer";
 	variant?: "settings" | "task";
 	agentId: string;
-	projectId: string;
 	hostId?: string;
 	model: string;
 	mode: string;
@@ -86,7 +84,7 @@ export function AgentModelField({
 
 	if (variant === "task") {
 		return <>
-			<TaskModelSelection id="automation-model" fetching={query.isFetching} agentId={agentId} agentLabel={agentId} projectId={projectId}
+			<TaskModelSelection id="automation-model" fetching={query.isFetching} agentId={agentId} agentLabel={agentId}
 				catalog={catalog ? { ...catalog, models: offeredModels } : undefined}
 				value={model} mode={mode} effort={effort}
 				disabled={agentId === "" || (query.isFetching && !catalog)}

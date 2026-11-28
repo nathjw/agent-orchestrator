@@ -4347,7 +4347,6 @@
 	"settings.harness.loginUi.hints.setup_token": "粘贴 claude setup-token 生成的令牌。",
 	"settings.harness.loginUi.setupToken": "设置令牌",
 	"settings.harness.loginUi.setupTokenPlaceholder": "sk-ant-oat01-…",
-	"newTask.cloudConfiguredDefault": "项目或智能体默认值",
 	"newTask.cloudCredentialModels": "来自你已连接提供商的模型列表",
 	"newTask.cloudLegacyModels": "此云端服务器无法列出其模型。这些建议来自此电脑，可能无法在云端运行。",
 	"newTask.cloudProjectModelUnavailable": "此项目的模型 {{model}} 对你在云端的 {{agent}} 账号不可用，因此其任务使用默认模型。请在项目设置中更改。",

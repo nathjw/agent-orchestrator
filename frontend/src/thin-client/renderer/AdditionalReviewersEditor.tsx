@@ -15,13 +15,11 @@ type Update = (current: Reviewer[]) => Reviewer[];
 export function AdditionalReviewersEditor({
 	value,
 	hostId,
-	projectId = "",
 	onChange,
 	onValidityChange,
 }: {
 	value: Reviewer[];
 	hostId?: string;
-	projectId?: string;
 	onChange: (update: Update) => void;
 	onValidityChange: (valid: boolean) => void;
 }) {
@@ -106,7 +104,6 @@ export function AdditionalReviewersEditor({
 								role="reviewer"
 								roleLabel={label}
 								agentId={reviewer.harness}
-								projectId={projectId}
 								hostId={hostId}
 								model={config.model ?? ""}
 								mode={config.mode ?? ""}

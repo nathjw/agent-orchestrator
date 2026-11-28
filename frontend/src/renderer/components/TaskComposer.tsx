@@ -970,7 +970,6 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 		model: {
 			agentId: selectedAgent,
 			agentLabel: selectedAgentLabel,
-			projectId: isStandalone ? "" : (projectId ?? ""),
 			disabled: isSubmitting,
 			value: selectedModel,
 			mode: selectedMode,
@@ -1017,7 +1016,6 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 		turnSettings,
 		chooseTurnSettings,
 		agentChoices,
-		catalogProjectId: isStandalone ? "" : projectId ?? "",
 		switchAgent,
 		renderAgentControl: (control: TaskComposerAgentControl) => <DesktopAgentControl {...control} hostId={hostId} />,
 		renderEffortControl: (control: TaskComposerEffortControl) => <TaskEffortPicker {...control} value={control.value} defaultEffort={inheritedEffort || effortModel?.defaultEffort} availability={effortAvailability} />,

@@ -56,7 +56,6 @@ export function ReviewerSelect({
 	onConfigChange,
 	model = "",
 	mode = "",
-	projectId,
 	hostId,
 	triggerClassName,
 	ariaLabel,
@@ -72,7 +71,6 @@ export function ReviewerSelect({
 	onConfigChange?: (harness: string, config: ReviewerAgentConfig) => void;
 	model?: string;
 	mode?: string;
-	projectId?: string;
 	hostId?: string;
 	triggerClassName?: string;
 	ariaLabel?: string;
@@ -112,7 +110,6 @@ export function ReviewerSelect({
 	const effectiveHarness = value || defaultHarness;
 	const needsSetup = agents !== undefined && Boolean(effectiveHarness && !options.some((agent) => agent.id === effectiveHarness && isSelectable(agent)));
 	const management = useAgentManagementMenu(needsSetup ? effectiveHarness : undefined, hostId);
-	const menuProjectID = projectId ?? "";
 	const triggerCatalog = useQuery(agentModelsQueryOptions(effectiveHarness, hostId));
 
 	useEffect(() => {
@@ -126,7 +123,7 @@ export function ReviewerSelect({
 			if (!harness) continue;
 			void queryClient.prefetchQuery(agentModelsQueryOptions(harness, hostId));
 		}
-	}, [defaultHarness, hostId, menuOpen, menuProjectID, queryClient, selectableOptions]);
+	}, [defaultHarness, hostId, menuOpen, queryClient, selectableOptions]);
 	// An unidentified model is left off the trigger rather than labelled.
 	const selectedModelLabel = modelOrModeLabel(triggerCatalog.data, model, mode, "");
 	const triggerLabel = [value ? agentLabel(value) : defaultHarnessLabel, harnessOnly ? null : selectedModelLabel]
@@ -162,7 +159,6 @@ export function ReviewerSelect({
 						onChange(nextHarness);
 						onConfigChange?.(nextHarness, nextConfig);
 					}}
-					projectId={menuProjectID}
 					hostId={hostId}
 					harnessOnly={harnessOnly}
 					resolvedHarness={defaultHarness}
@@ -181,7 +177,6 @@ export function ReviewerSelect({
 							onChange(nextHarness);
 							onConfigChange?.(nextHarness, nextConfig);
 						}}
-						projectId={menuProjectID}
 						hostId={hostId}
 						harnessOnly={harnessOnly}
 						resolvedHarness={agent.id}
@@ -212,7 +207,6 @@ function ReviewerHarnessOption({
 	currentModel: string;
 	currentMode: string;
 	onSelect: (harness: string, config: ReviewerAgentConfig) => void;
-	projectId: string;
 	hostId?: string;
 	harnessOnly: boolean;
 	resolvedHarness: string;

@@ -21,7 +21,7 @@ function setup(save = vi.fn().mockResolvedValue({})) {
 	render(<QueryClientProvider client={client}><TooltipProvider>
 		<ProjectSettingsEditor initialValues={initialValues} section="general"
 			capabilities={{ workflow: true, sessionPrefix: true, intake: true, reviewer: true, requiredAgents: true }}
-			details={[]} modelScope={() => ""} renderAgent={() => null} save={save} onSaveState={onSaveState} />
+			details={[]} renderAgent={() => null} save={save} onSaveState={onSaveState} />
 	</TooltipProvider></QueryClientProvider>);
 	return { save, onSaveState };
 }
