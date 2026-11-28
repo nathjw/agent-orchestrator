@@ -95,52 +95,50 @@ func TestSaveProviderKeyPublishesOnlyWhenChosen(t *testing.T) {
 
 func TestRemoveProviderKeyWithdrawsOnlyWhatAOPublished(t *testing.T) {
 	_, withdrawn := stubDeviceEnvironment(t)
-	t.Setenv("LLM_API_KEY", "")
-	t.Setenv("LLM_MODEL", "")
+	t.Setenv("OPENAI_API_KEY", "")
 	t.Setenv("XAI_API_KEY", "")
 	dir := t.TempDir()
-	svc := NewWithAgentResolver(foundExecutable("openhands"), nil, nil, dir)
-	if _, err := svc.StartLoginWithOptions(t.Context(), "openhands", "env_LLM_API_KEY", "test-secret", LoginOptions{Model: "openai/gpt-5", Device: new(true)}); err != nil {
+	svc := NewWithAgentResolver(foundExecutable("docker-agent"), nil, nil, dir)
+	if _, err := svc.StartLoginWithOptions(t.Context(), "docker-agent", "env_OPENAI_API_KEY", "test-secret", LoginOptions{Device: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.SaveProviderKey(t.Context(), "XAI_API_KEY", "xai-secret", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.RemoveProviderKey(t.Context(), "LLM_API_KEY"); err != nil {
+	if _, err := svc.RemoveProviderKey(t.Context(), "OPENAI_API_KEY"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.RemoveProviderKey(t.Context(), "XAI_API_KEY"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := withdrawn["LLM_MODEL"]; !ok {
-		t.Fatalf("companion model stayed in the device environment: %v", withdrawn)
+	if _, ok := withdrawn["OPENAI_API_KEY"]; !ok {
+		t.Fatalf("published key stayed in the device environment: %v", withdrawn)
 	}
 	if _, ok := withdrawn["XAI_API_KEY"]; ok {
 		t.Fatal("withdrew a variable AO never published")
 	}
 	keys, err := providerkeys.Load(dir)
-	if err != nil || len(keys) != 0 || os.Getenv("LLM_API_KEY") != "" || os.Getenv("LLM_MODEL") != "" {
+	if err != nil || len(keys) != 0 || os.Getenv("OPENAI_API_KEY") != "" {
 		t.Fatalf("keys after removal = %v, %v", keys, err)
 	}
 }
 
 func TestEnvironmentLoginReusesSavedKey(t *testing.T) {
 	stubDeviceEnvironment(t)
-	t.Setenv("LLM_API_KEY", "")
-	t.Setenv("LLM_MODEL", "")
+	t.Setenv("OPENAI_API_KEY", "")
 	dir := t.TempDir()
-	svc := NewWithAgentResolver(foundExecutable("openhands"), nil, nil, dir)
-	if _, err := svc.StartLoginWithModel(t.Context(), "openhands", "env_LLM_API_KEY", "", "openai/gpt-5"); err == nil {
+	svc := NewWithAgentResolver(foundExecutable("docker-agent"), nil, nil, dir)
+	if _, err := svc.StartLogin(t.Context(), "docker-agent", "env_OPENAI_API_KEY", ""); err == nil {
 		t.Fatal("accepted an empty key with nothing saved")
 	}
-	if _, err := svc.SaveProviderKey(t.Context(), "LLM_API_KEY", "saved-secret", false); err != nil {
+	if _, err := svc.SaveProviderKey(t.Context(), "OPENAI_API_KEY", "saved-secret", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.StartLoginWithModel(t.Context(), "openhands", "env_LLM_API_KEY", "", "anthropic/claude-sonnet-4-5"); err != nil {
+	if _, err := svc.StartLogin(t.Context(), "docker-agent", "env_OPENAI_API_KEY", ""); err != nil {
 		t.Fatal(err)
 	}
 	keys, err := providerkeys.Load(dir)
-	if err != nil || keys["LLM_API_KEY"] != "saved-secret" || keys["LLM_MODEL"] != "anthropic/claude-sonnet-4-5" {
+	if err != nil || keys["OPENAI_API_KEY"] != "saved-secret" {
 		t.Fatalf("keys = %v, %v", keys, err)
 	}
 	if _, err := svc.StartLoginWithOptions(t.Context(), "codex", "browser", "", LoginOptions{Device: new(true)}); err == nil {
@@ -474,20 +472,20 @@ func TestKeyLoginReportsAWithdrawalThatFailed(t *testing.T) {
 	unpublishProviderKey = func(context.Context, string, string) error { return errors.New("no user bus") }
 	t.Setenv("OPENAI_API_KEY", "")
 	t.Cleanup(func() { _ = providerkeys.RestoreInherited("OPENAI_API_KEY") })
-	svc := NewWithAgentResolver(foundExecutable("goose"), nil, nil, t.TempDir())
+	svc := NewWithAgentResolver(foundExecutable("docker-agent"), nil, nil, t.TempDir())
 	t.Cleanup(svc.Close)
-	shared, err := svc.StartLoginWithOptions(t.Context(), "goose", "env_OPENAI_API_KEY", "sk-goose-secret", LoginOptions{Device: new(true)})
+	shared, err := svc.StartLoginWithOptions(t.Context(), "docker-agent", "env_OPENAI_API_KEY", "sk-test-secret", LoginOptions{Device: new(true)})
 	if err != nil || shared.Status != "succeeded" || shared.WithdrawFailed {
 		t.Fatalf("sharing = %+v, %v", shared, err)
 	}
-	off, err := svc.StartLoginWithOptions(t.Context(), "goose", "env_OPENAI_API_KEY", "", LoginOptions{Device: new(false)})
+	off, err := svc.StartLoginWithOptions(t.Context(), "docker-agent", "env_OPENAI_API_KEY", "", LoginOptions{Device: new(false)})
 	if err != nil || off.Status != "succeeded" {
 		t.Fatalf("turning sharing off = %+v, %v; want it saved", off, err)
 	}
 	if !off.WithdrawFailed {
 		t.Fatal("the login did not report that AO's copy could not be withdrawn")
 	}
-	if found, err := svc.Login(t.Context(), "goose", off.ID); err != nil || !found.WithdrawFailed {
+	if found, err := svc.Login(t.Context(), "docker-agent", off.ID); err != nil || !found.WithdrawFailed {
 		t.Fatalf("polled login = %+v, %v; want the warning kept", found, err)
 	}
 }
