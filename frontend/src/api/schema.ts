@@ -278,23 +278,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/agents/{agent}/update-advisory": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Compare an installed harness version with its known package source */
-        get: operations["getAgentUpdateAdvisory"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/agents/{agent}/verify": {
         parameters: {
             query?: never;
@@ -5743,32 +5726,6 @@ export interface components {
             lastUsedAt?: null | string;
             usageCount: number;
         };
-        AgentUpdateAdvisory: {
-            agentId: string;
-            binaryPath?: string;
-            /** Format: date-time */
-            checkedAt: string;
-            currentVersion?: string;
-            inUse?: components["schemas"]["AgentUpdateInUse"];
-            latestVersion?: string;
-            maintenanceMethod?: string;
-            /** @enum {string} */
-            reason?: "ownership_unconfirmed" | "unsupported_source" | "version_unparseable" | "channel_unconfirmed" | "lookup_failed" | "disabled" | "build_unordered";
-            source?: string;
-            /** @enum {string} */
-            status: "unknown" | "current" | "behind_latest" | "ahead_of_latest";
-        };
-        AgentUpdateInUse: {
-            /**
-             * @description Whether an update can run while they do: safe keeps the running release, warn may disturb it, blocked requires them to end, idle waits until they are idle and restarts them around the update.
-             * @enum {string}
-             */
-            level: "safe" | "warn" | "blocked" | "idle";
-            /** @description Sessions running this harness, directly or through their reviewer. */
-            liveSessions: number;
-            /** @description Sessions that run this harness or own a reviewer that does. */
-            sessionIds?: string[];
-        };
         AppMemoryResponse: {
             /** @description False when there was no earlier sample to measure against: cpuPercent is unknown, not zero. */
             cpuMeasured: boolean;
@@ -9277,7 +9234,7 @@ export interface components {
             terminalInput?: string;
         };
         StartAgentInstallRequest: {
-            /** @description For updates, the available version explicitly approved by the user. The update must reach it. It is installed only when it lies between the installed version and the latest release AO found; otherwise that latest release is installed. A version at or below the installed one, or one sent with another operation, is rejected with INVALID_UPDATE_VERSION. */
+            /** @description For updates, the version explicitly requested by the user. Managed installations pin this version; other installers must reach at least this version. A version at or below the installed one, or one sent with another operation, is rejected with INVALID_UPDATE_VERSION. */
             expectedVersion?: string;
             /** @description Server-issued installation method id. Omit to use the recommended viable method for an install or reinstall, and the method that owns the installed copy for an update. */
             method?: string;
@@ -11179,59 +11136,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProbeAgentResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    getAgentUpdateAdvisory: {
-        parameters: {
-            query?: {
-                /** @description Re-probe the installed binary, ownership and latest release instead of reusing cached advisory evidence. */
-                refresh?: boolean;
-            };
-            header?: never;
-            path: {
-                /** @description Agent adapter identifier. */
-                agent: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentUpdateAdvisory"];
                 };
             };
             /** @description Bad Request */

@@ -31,8 +31,6 @@ type fakeInstaller struct {
 	agentJobs       []systeminstall.Job
 	verifyJob       systeminstall.Job
 	verifyErr       error
-	advisory        systeminstall.UpdateAdvisory
-	refreshAdvisory bool
 	expectedVersion string
 	cancelJob       systeminstall.Job
 	cancelErr       error
@@ -76,12 +74,6 @@ func (f *fakeInstaller) Verify(_ context.Context, target systeminstall.Target) (
 	return f.verifyJob, f.verifyErr
 }
 
-func (f *fakeInstaller) UpdateAdvisory(_ context.Context, target systeminstall.Target, refresh bool) (systeminstall.UpdateAdvisory, error) {
-	f.lastTarget = target
-	f.refreshAdvisory = refresh
-	return f.advisory, nil
-}
-
 func TestAgentInstallRoutes(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	installer := &fakeInstaller{
@@ -118,34 +110,6 @@ func TestAgentInstallRoutes(t *testing.T) {
 	body, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/agents/not-real/install", "")
 	if status != http.StatusBadRequest || !strings.Contains(string(body), `"code":"UNKNOWN_AGENT_INSTALL_TARGET"`) {
 		t.Fatalf("POST /agents/not-real/install = %d, body=%s", status, body)
-	}
-}
-
-func TestAgentUpdateAdvisoryRoute(t *testing.T) {
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	installer := &fakeInstaller{advisory: systeminstall.UpdateAdvisory{AgentID: "codex", Status: systeminstall.UpdateStatusBehindLatest, CurrentVersion: "1.2.3", LatestVersion: "1.3.0", Source: "npm"}}
-	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Installer: installer}, httpd.ControlDeps{}))
-	defer srv.Close()
-	body, status, _ := doRequest(t, srv, http.MethodGet, "/api/v1/agents/codex/update-advisory", "")
-	if status != http.StatusOK || installer.lastTarget != systeminstall.TargetCodex || !strings.Contains(string(body), `"status":"behind_latest"`) || !strings.Contains(string(body), `"latestVersion":"1.3.0"`) || strings.Contains(string(body), `"reason"`) {
-		t.Fatalf("status=%d target=%q body=%s", status, installer.lastTarget, body)
-	}
-	installer.advisory = systeminstall.UpdateAdvisory{AgentID: "codex", Status: systeminstall.UpdateStatusUnknown, Reason: "lookup_failed"}
-	_, status, _ = doRequest(t, srv, http.MethodGet, "/api/v1/agents/codex/update-advisory?refresh=true", "")
-	if status != http.StatusOK || !installer.refreshAdvisory {
-		t.Fatalf("refresh not forwarded: status=%d refresh=%v", status, installer.refreshAdvisory)
-	}
-	_, status, _ = doRequest(t, srv, http.MethodGet, "/api/v1/agents/codex/update-advisory?refresh=maybe", "")
-	if status != http.StatusBadRequest {
-		t.Fatalf("invalid refresh status=%d", status)
-	}
-	body, status, _ = doRequest(t, srv, http.MethodGet, "/api/v1/agents/codex/update-advisory", "")
-	if status != http.StatusOK || !strings.Contains(string(body), `"reason":"lookup_failed"`) || strings.Contains(string(body), "/Users/") {
-		t.Fatalf("unknown advisory status=%d body=%s", status, body)
-	}
-	body, status, _ = doRequest(t, srv, http.MethodGet, "/api/v1/agents/not-real/update-advisory", "")
-	if status != http.StatusBadRequest || !strings.Contains(string(body), `"code":"UNKNOWN_AGENT_INSTALL_TARGET"`) {
-		t.Fatalf("invalid target status=%d body=%s", status, body)
 	}
 }
 

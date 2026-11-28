@@ -78,7 +78,7 @@ export function detectedCredential(details: HarnessDetails, t: TFunction): strin
 }
 
 export function healthText(details: HarnessDetails, { hostId, authCheckError, t }: { hostId?: string; authCheckError?: string; t: TFunction }): string {
-	const { agentId, readinessAgent, advisory } = details;
+	const { agentId, readinessAgent } = details;
 	const credential = detectedCredential(details, t);
 	return [
 		`${agentLabel(agentId)} health`,
@@ -104,11 +104,5 @@ export function healthText(details: HarnessDetails, { hostId, authCheckError, t 
 			step.reason,
 			step.nextStep ? `Next step: ${step.nextStep}` : "",
 		].filter(Boolean).join("\n")),
-		`Installed version: ${details.currentVersion ?? "unknown"}`,
-		`Latest version: ${advisory?.latestVersion ?? "unknown"}`,
-		advisory?.checkedAt ? `Update checked: ${advisory.checkedAt}` : "",
-		advisory?.status ? `Update status: ${advisory.status}${advisory.reason ? ` (${advisory.reason})` : ""}` : "",
-		`Maintenance method: ${details.methodId || "unverified"}`,
-		details.advisory?.binaryPath ? `Executable: ${details.advisory.binaryPath}` : "",
 	].filter(Boolean).join("\n");
 }

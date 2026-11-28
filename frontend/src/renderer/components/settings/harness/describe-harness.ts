@@ -1,17 +1,11 @@
-import type { UseQueryResult } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import type { components } from "../../../../api/schema";
 import type { AgentAuthPlan } from "../../../hooks/useAgentAuth";
 import type { AgentReadinessSnapshot } from "../../../hooks/useAgentReadinessQuery";
 import {
-	hasConfirmedHarnessUpdate,
-	hasDefinitiveUpdateStatus,
 	isActiveInstallJob,
 	isFailedInstallJob,
-	maintenanceMethodId,
 	needsHarnessLogin,
-	versionLabel,
-	type AgentUpdateAdvisory,
 	type InstallJob,
 } from "../../../hooks/useHarnessUpdates";
 import type { AgentId } from "../../../lib/agent-options";
@@ -24,10 +18,6 @@ export type AgentOperation = "install" | "reinstall" | "update";
 export type OperationAttempt = { operation: AgentOperation; startedAt?: string };
 export type AgentAuthState = { pending: boolean; error: string | null };
 
-export function supportsUpdate(method: AgentInstallMethod | undefined): boolean {
-	return Boolean(method?.available && method.updateAvailable);
-}
-
 export type HarnessDescribeInput = {
 	agentId: AgentId;
 	t: TFunction;
@@ -37,7 +27,6 @@ export type HarnessDescribeInput = {
 	installed: boolean;
 	/** The install method the user picked after a failure, if any. */
 	selectedMethodId?: string;
-	advisoryQuery?: Pick<UseQueryResult<AgentUpdateAdvisory>, "data" | "isError" | "isPending" | "isFetching">;
 	pending: boolean;
 	actionError?: string;
 	attempt?: OperationAttempt;
@@ -64,21 +53,9 @@ export function describeHarness(input: HarnessDescribeInput) {
 	// that fails one way can be retried through another available method.
 	const installMethod = availableMethods.find((method) => method.id === input.selectedMethodId)
 		?? availableMethods.find((method) => method.recommended) ?? availableMethods[0];
-	const advisoryQuery = input.advisoryQuery;
-	const advisory = advisoryQuery?.data;
-	const methodId = maintenanceMethodId(advisory);
-	const maintenanceMethod = plan?.methods.find((method) => method.id === methodId);
-	const canUpdate = supportsUpdate(maintenanceMethod);
 	// A harness with no installable method (built into AO, or an installer
 	// that must run interactively here) explains itself; ownership is not the question.
 	const manualOnly = Boolean(plan?.methods.length) && plan!.methods.every((method) => method.id === "manual");
-	const ownershipReason = !methodId ? (manualOnly && plan?.reason ? plan.reason : t("settings.harness.ownershipUnknown")) : undefined;
-	const updateReason = ownershipReason || maintenanceMethod?.updateReason || maintenanceMethod?.reason || t("settings.harness.updateUnsupported");
-	const updateUnknown = advisoryQuery?.isError || !hasDefinitiveUpdateStatus(advisory);
-	// A failed background fetch is not a new observation. Keep the last
-	// action; the click-time probe still verifies target and ownership.
-	const updateAvailable = hasConfirmedHarnessUpdate(advisory);
-	const currentVersion = advisory?.currentVersion?.trim();
 	const busy = pending || isActiveInstallJob(job);
 	const currentOperation = attempt && (pending || actionError || attempt.startedAt === job?.startedAt) ? attempt.operation : undefined;
 	const jobFailed = isFailedInstallJob(job);
@@ -112,7 +89,6 @@ export function describeHarness(input: HarnessDescribeInput) {
 	const authBusy = Boolean(rowAuthWorkflow || authState?.pending);
 	const needsLogin = needsHarnessLogin(authPlan, authStatus);
 	const showSetup = isSetupAction && authStatus === "unknown";
-	const showUpdate = updateAvailable && !input.authPlansPending && !input.authPlansFailed;
 	const hasDiagnostics = Boolean(job && jobFailed && (job.error || job.output || job.method || job.expectedDestination));
 	const unverifiedProvider = readinessAgent?.authentication.diagnostics?.some((step) => step.method === "provider_validation"
 		&& ["provider_unsupported", "provider_inconclusive", "provider_unreachable", "probe_timeout", "probe_cancelled"].includes(step.code))
@@ -162,14 +138,12 @@ export function describeHarness(input: HarnessDescribeInput) {
 		: installationPending ? t("settings.harness.installationUnknown")
 		: job?.status === "interrupted" ? t("settings.harness.interrupted")
 		: rowError ?? installNote;
-	const versionText = currentVersion ? versionLabel(currentVersion) : t("settings.harness.versionUnavailable");
-	const versionUnverified = Boolean(advisoryQuery?.isError || job?.status === "verifying" || (currentOperation === "update" && (busy || failed)));
 	const canRelogin = Boolean(authPlan?.available && authPlan.action !== "instructions" && (authStatus === "authorized" || authStatus === "configured"));
 	return {
-		agentId, plan, job, isInstalled, availableMethods, installMethod, methodId, maintenanceMethod, canUpdate, manualOnly, updateReason,
-		advisoryQuery, advisory, updateUnknown, updateAvailable, currentVersion, busy, failed, jobFailed, currentOperation, readinessAgent,
+		agentId, plan, job, isInstalled, availableMethods, installMethod, manualOnly,
+		busy, failed, jobFailed, currentOperation, readinessAgent,
 		authPlan, authState, authStatus, authSummary, authTone, renewsOnRun, loginUnconfirmed, unverifiedProvider, accountDescription, rowAuthWorkflow, authBusy, needsLogin, showSetup, isSetupAction, isDocumentationAction, canRelogin,
-		showUpdate, hasDiagnostics, rowError, versionText, versionUnverified, updatedAt: input.updatedAt, progressLabel, installationPending, installNote, listTone, statusLabel,
+		hasDiagnostics, rowError, updatedAt: input.updatedAt, progressLabel, installationPending, installNote, listTone, statusLabel,
 	};
 }
 

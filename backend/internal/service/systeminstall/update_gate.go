@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -209,53 +208,4 @@ func (s *Service) gateRunningSessions(ctx context.Context, target Target, operat
 	// Install now and leave running processes alone: they keep
 	// the release they loaded and restart on the new one once idle.
 	return true, nil
-}
-
-// UpdateInUse describes the live work an update would run alongside, computed
-// when the advisory is read rather than when its release check ran. It is
-// absent when nothing runs the harness.
-type UpdateInUse struct {
-	LiveSessions int                `json:"liveSessions" description:"Sessions running this harness, directly or through their reviewer."`
-	SessionIDs   []string           `json:"sessionIds,omitempty" description:"Sessions that run this harness or own a reviewer that does."`
-	Level        UpdateWhileRunning `json:"level" enum:"safe,warn,blocked,idle" description:"Whether an update can run while they do: safe keeps the running release, warn may disturb it, blocked requires them to end, idle waits until they are idle and restarts them around the update."`
-}
-
-func (s *Service) updateInUse(ctx context.Context, target Target, advisory UpdateAdvisory) *UpdateInUse {
-	sessions, reviewers, err := s.harnessInUse(ctx, target)
-	if err != nil {
-		return nil
-	}
-	if len(sessions)+len(reviewers) == 0 {
-		return nil
-	}
-	ids := make([]string, 0, len(sessions)+len(reviewers))
-	for _, id := range uniqueSessionIDs(append(slices.Clone(sessions), reviewers...)) {
-		ids = append(ids, string(id))
-	}
-	level := updateWhileRunningLevel(s.goos, target, advisory.MaintenanceMethod, advisory.maintenanceCask, advisory.maintenancePackage)
-	_, officialRecipe := officialManagedRecipes[target]
-	officialManaged := advisory.MaintenanceMethod == "official-installer" && officialRecipe && (s.goos == "darwin" || s.goos == "linux")
-	if _, ok := officialManagedCaskFor(s.goos, Plan{Target: target, Method: advisory.MaintenanceMethod, PackageCask: advisory.maintenanceCask, Package: advisory.maintenancePackage}); ok {
-		officialManaged = true
-	}
-	if (managedMethods[advisory.MaintenanceMethod] || officialManaged) && s.managedRoot != "" {
-		// MaintenanceMethod is the ownership-checked source of this advisory.
-		// Use the same update recipe as StartAgentOperation: the raw method
-		// overwrites files, but its eligible managed recipe keeps them intact.
-		// Recheck capabilities so a rejected runtime cannot advertise safety.
-		level = UpdateWhileRunningBlocked
-		if planner, err := s.newRequestPlanner(ctx); err == nil {
-			for _, plan := range planner.agentMethodPlans(target, AgentOperationUpdate) {
-				if plan.ownershipMethod() == advisory.MaintenanceMethod && !plan.Unsupported {
-					level = plan.UpdateWhileRunning
-					break
-				}
-			}
-		}
-	}
-	level = s.effectiveUpdateLevel(level)
-	if strings.TrimSpace(advisory.MaintenanceMethod) == "" {
-		level = UpdateWhileRunningBlocked
-	}
-	return &UpdateInUse{LiveSessions: len(ids), SessionIDs: ids, Level: level}
 }

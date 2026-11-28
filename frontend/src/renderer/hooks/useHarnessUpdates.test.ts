@@ -1,33 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hasConfirmedHarnessUpdate, maintenanceMethodId, isActiveInstallJob, isFailedInstallJob, needsHarnessLogin, updateAdvisoryRefreshInterval } from "./useHarnessUpdates";
-
-describe("harness update evidence", () => {
-	it("never offers an update without both observed versions and a confirmed verdict", () => {
-		const advisory = { agentId: "codex", status: "behind_latest" as const, currentVersion: "1.2.3", latestVersion: "1.3.0", checkedAt: "2026-10-07T00:00:00Z" };
-		expect(hasConfirmedHarnessUpdate(advisory)).toBe(true);
-		for (const patch of [{ status: "unknown" as const }, { currentVersion: "" }, { latestVersion: " " }, { latestVersion: "1.2.3" }]) {
-			expect(hasConfirmedHarnessUpdate({ ...advisory, ...patch })).toBe(false);
-		}
-	});
-	it("does not infer installer ownership from an official release lookup", () => {
-		const advisory = { agentId: "claude-code", status: "behind_latest" as const, source: "official-release", checkedAt: "2026-10-07T00:00:00Z" };
-		expect(maintenanceMethodId(advisory)).toBe("");
-		expect(maintenanceMethodId({ ...advisory, maintenanceMethod: "official-installer" })).toBe("official-installer");
-		expect(maintenanceMethodId({ ...advisory, reason: "ownership_unconfirmed" })).toBe("");
-		expect(maintenanceMethodId({ ...advisory, source: "homebrew" })).toBe("homebrew");
-	});
-
-});
-
-describe("updateAdvisoryRefreshInterval", () => {
-	it("reads the daemon's cached advisory every fifteen minutes", () => {
-		expect(updateAdvisoryRefreshInterval()).toBe(15 * 60_000);
-	});
-
-	it("retries a failed fetch after five minutes", () => {
-		expect(updateAdvisoryRefreshInterval(true)).toBe(5 * 60_000);
-	});
-});
+import { harnessInUseFromError, isActiveInstallJob, isFailedInstallJob, needsHarnessLogin } from "./useHarnessUpdates";
 
 describe("harness job and login helpers", () => {
 	it("classifies running and failed install jobs", () => {
@@ -43,5 +15,18 @@ describe("harness job and login helpers", () => {
 		expect(needsHarnessLogin({ action: "instructions" }, "unauthorized")).toBe(false);
 		expect(needsHarnessLogin({ action: "login" }, "authorized")).toBe(false);
 		expect(needsHarnessLogin(undefined, "unauthorized")).toBe(false);
+	});
+});
+
+
+describe("installer active-session errors", () => {
+	it("lists worker and reviewer sessions once so the user can clear the block", () => {
+		expect(harnessInUseFromError({ code: "HARNESS_ACTIVE", details: {
+			sessionIds: ["worker", "shared"], reviewerSessionIds: ["shared", "reviewer"], starting: true,
+		} })).toEqual({ count: 3, sessionIds: ["worker", "shared", "reviewer"], level: "blocked", starting: true });
+	});
+	it("leaves unrelated and unstructured errors to the normal error message", () => {
+		expect(harnessInUseFromError({ code: "INSTALL_FAILED", details: { count: 1 } })).toBeUndefined();
+		expect(harnessInUseFromError({ code: "HARNESS_ACTIVE" })).toBeUndefined();
 	});
 });

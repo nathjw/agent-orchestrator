@@ -38,24 +38,3 @@ func TestManagerOwnsBinaryTracesSymlinkIntoNPMPackage(t *testing.T) {
 		t.Fatalf("wrong package owned=%t err=%v", owned, err)
 	}
 }
-
-type resolveOnlyAdvisoryVerifier struct {
-	t    *testing.T
-	path string
-}
-
-func (v resolveOnlyAdvisoryVerifier) Resolve(context.Context, Target) (string, error) {
-	return v.path, nil
-}
-func (v resolveOnlyAdvisoryVerifier) Verify(context.Context, Target) (VerifyResult, error) {
-	v.t.Fatal("local path lookup must not execute a version probe")
-	return VerifyResult{}, nil
-}
-func TestUpdateAdvisoryKeepsExecutableWithoutReleaseChecks(t *testing.T) {
-	s := newTestService("darwin")
-	s.verifier = resolveOnlyAdvisoryVerifier{t: t, path: "/opt/bin/codex"}
-	got, err := s.UpdateAdvisory(context.Background(), TargetCodex, false)
-	if err != nil || got.BinaryPath != "/opt/bin/codex" || got.Status != UpdateStatusUnknown {
-		t.Fatalf("advisory = %+v, err=%v", got, err)
-	}
-}
