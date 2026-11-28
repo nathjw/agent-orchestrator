@@ -243,6 +243,9 @@ func Run() (retErr error) {
 	}
 	openLogFile(cfg.DataDir)
 	defer func() { _ = dataDirLock.Release() }()
+	if err := purgeRetiredState(cfg.DataDir); err != nil {
+		return err
+	}
 
 	// Open the durable store and bring up the CDC substrate: DB triggers capture
 	// changes into change_log, the poller tails it, and the broadcaster fans
