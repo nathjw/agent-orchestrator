@@ -8,7 +8,6 @@ import {
 	type ChatDraftBoundaryKind,
 	type ChatDraftDialogCopy,
 } from "./shared/chat-draft-risk";
-import type { UserBrowser } from "./main/user-browser";
 import {
 	TRAY_OPEN_SESSION_CHANNEL,
 	TRAY_RENDERER_READY_CHANNEL,

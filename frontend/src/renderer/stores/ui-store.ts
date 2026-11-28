@@ -483,11 +483,6 @@ function initialChatSendKeyMode(): ChatSendKeyMode {
 	return getLocalStorage()?.getItem(chatSendKeyModeStorageKey) === "mod-enter" ? "mod-enter" : "enter";
 }
 
-function syncDeveloperModeToUpdater(enabled: boolean): void {
-	const request = aoBridge.updateSettings?.setMacDifferentialUpdates?.(enabled);
-	void request?.catch(() => undefined);
-}
-
 /** The waiting chat's login took: mark when, and close global settings back to the chat. */
 function loginTaken(state: UiState, waiting: LoginReturn): Partial<UiState> {
 	const modal = state.settingsModal;
@@ -617,7 +612,6 @@ export const useUiStore = create<UiState>((set, get) => ({
 	setDeveloperMode: (developerMode) => {
 		getLocalStorage()?.setItem(developerModeStorageKey, String(developerMode));
 		set({ developerMode });
-		syncDeveloperModeToUpdater(developerMode);
 	},
 	setRemoteHosts: (remoteHosts) => {
 		getLocalStorage()?.setItem(remoteHostsStorageKey, String(remoteHosts));
@@ -1083,7 +1077,6 @@ try {
 
 // Hydration synchronizes legacy renderer-only Developer Mode state into the
 // main-process updater mirror. Until this completes, the updater is fail-closed.
-syncDeveloperModeToUpdater(initialDeveloperModeValue);
 
 export function useResolvedTheme(): Theme {
 	return useUiStore((state) => state.resolvedTheme);

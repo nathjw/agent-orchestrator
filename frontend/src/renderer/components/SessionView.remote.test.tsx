@@ -5,7 +5,6 @@ import { afterEach, expect, it, vi } from "vitest";
 import { typeInLexicalEditor } from "../test/lexical";
 import { setChatDraftBoundary } from "../lib/chat-draft-boundary";
 import { sessionUiKey } from "../lib/hosts";
-import { aoBridge } from "../lib/bridge";
 import { useUiStore } from "../stores/ui-store";
 
 const { localGet, localPost, remoteConnect } = vi.hoisted(() => ({ localGet: vi.fn(), localPost: vi.fn(), remoteConnect: vi.fn() }));

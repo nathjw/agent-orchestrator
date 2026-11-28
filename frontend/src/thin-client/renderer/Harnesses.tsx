@@ -40,7 +40,7 @@ export function RemoteHarnesses({
 				{...props}
 				hostId={hostId}
 				search=""
-				filterAgent={(agentId, readiness) =>
+				filterAgent={(_agentId, readiness) =>
 					(showAll || readiness?.installation.state === "installed")}
 			/>
 		</div>
