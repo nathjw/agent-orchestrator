@@ -26,10 +26,10 @@ export type PRStackSectionData = {
 };
 
 /** What the side column shows of a PR's stack; nothing when there's nothing to do with one. */
-export function usePRStackSection(pr: SessionPRSummary, session: WorkspaceSession, info: PRStackInfo | undefined): PRStackSectionData | undefined {
+export function usePRStackSection(pr: SessionPRSummary, info: PRStackInfo | undefined): PRStackSectionData | undefined {
 	const { t } = useTranslation();
 	// Not read yet is not the same as no stack: a mid-stack PR can't take a new task.
-	if (session.cloud || pr.provider !== "github" || !info) return undefined;
+	if (pr.provider !== "github" || !info) return undefined;
 	const canStartTask = (pr.state === "open" || pr.state === "draft") && Boolean(pr.sourceBranch) && canStackOn(info.stack, pr.number);
 	if (!info.stack && !info.parent && !canStartTask) return undefined;
 	return {

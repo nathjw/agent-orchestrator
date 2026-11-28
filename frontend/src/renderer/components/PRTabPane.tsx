@@ -137,8 +137,8 @@ const SideLoading = () => <Skeleton aria-hidden="true" className="my-1 h-4 w-32 
  */
 function PRTabSide({ detailsFailed, hostId, pr, session }: { detailsFailed: boolean; hostId?: string; pr: SessionPRSummary; session: WorkspaceSession }) {
 	const { t } = useTranslation();
-	const stack = usePRStack(pr, hostId, !session.cloud).data;
-	const stackSection = usePRStackSection(pr, session, stack);
+	const stack = usePRStack(pr, hostId, true).data;
+	const stackSection = usePRStackSection(pr, stack);
 	const loaded = Boolean(pr.detailsObservedAt);
 	const reviewers = prReviewers(pr);
 	const checks = sortedChecks(pr.ci.checks ?? []);
@@ -256,7 +256,7 @@ export function PRTabPane({ hostId, onViewInDiff, request, session, url }: {
 }) {
 	const { t } = useTranslation();
 	const pr = useSessionPR(session, url, hostId);
-	const detailsFailed = usePRDetailsLoad(pr, session.id, hostId, !session.cloud);
+	const detailsFailed = usePRDetailsLoad(pr, session.id, hostId, true);
 	usePRNoChecksClock([pr]);
 	const [section, setSection] = useState<PRTabSection>(request?.section ?? "summary");
 	const scrollerRef = useRef<HTMLDivElement>(null);
@@ -326,7 +326,7 @@ export function PRTabPane({ hostId, onViewInDiff, request, session, url }: {
 						</div>
 						<div className="flex min-w-0 flex-col items-start gap-2.5 @xl:flex-row @xl:gap-4">
 							<h2 className="m-0 min-w-0 flex-1 text-heading font-medium leading-tight text-foreground [overflow-wrap:anywhere]">{pr.title}</h2>
-							{(pr.state === "open" || pr.state === "draft") && !session.cloud ? (
+							{(pr.state === "open" || pr.state === "draft") ? (
 								<div className="max-w-full shrink-0">
 									<PRActionButton canMerge={prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) && Boolean(pr.url && pr.headSha)} hostId={hostId} pr={pr} sessionId={session.id} />
 								</div>

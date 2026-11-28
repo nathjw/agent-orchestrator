@@ -52,7 +52,6 @@ import { Pressable } from "./ui/pressable";
 import { ArtifactPreviewCard } from "./SessionLinkPreviewCard";
 import { HoverCard, HoverCardTrigger } from "./ui/hover-card";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
-import { SessionOwnerTag } from "./SessionOwnerTag";
 
 export function toBoardSessionPresentation(
 	session: WorkspaceSession,
@@ -195,8 +194,7 @@ export function ArchivedSessionCardAdapter({
 						label={t("shell.restoreNamed", { title: session.title })}
 						onClick={restoreAction}
 					/>
-					{/* The control plane owns a cloud session's record; this daemon cannot delete it. */}
-					{session.cloud ? null : <ArchiveDeleteButton isDisabled={isRestoreDisabled || isRestoring} onRequest={onDelete} session={session} />}
+					<ArchiveDeleteButton isDisabled={isRestoreDisabled || isRestoring} onRequest={onDelete} session={session} />
 				</div>
 			}
 			branchAction={
@@ -260,10 +258,10 @@ function DesktopSessionCard({
 	const [renameOpen, setRenameOpen] = useState(false);
 	const scm = useSessionScmSummary(session.id, live, session.hostId);
 	const summaries = sessionPRDisplaySummaries(session, scm.data?.prs);
-	const prGroups = useTaskPRStacks([...summaries, ...(scm.data?.linkedPrs ?? [])], session.hostId, live && interactive && !compact && !session.cloud, BOARD_STACK_REFRESH_MS);
+	const prGroups = useTaskPRStacks([...summaries, ...(scm.data?.linkedPrs ?? [])], session.hostId, live && interactive && !compact, BOARD_STACK_REFRESH_MS);
 	const termination = useTerminateSessionState(session.id, session.hostId, live);
 	// Archiving is the owner workspace's; a guest's archive would always be refused.
-	const showTerminate = interactive && session.isTerminated !== true && !session.cloud?.shared && onTerminate;
+	const showTerminate = interactive && session.isTerminated !== true && onTerminate;
 	const keepTerminateVisible = session.status === "merged";
 	const resourcePresentation = toResourcePresentation(memory, session.activity?.state === "active", memoryTone, t);
 	const translate: ProductUITranslator = (key, values) => t(key as MessageKey, values);
@@ -367,7 +365,6 @@ function DesktopSessionCard({
 				url: prBrowserUrl(pr),
 			}))}
 			renderAvatar={(provider) => <AgentAvatar provider={provider} />}
-			tag={session.cloud?.requestedBy ? <SessionOwnerTag session={session} /> : undefined}
 			session={
 				hideTerminatedStatus
 					? hideTerminatedCardStatus(toBoardSessionPresentation(session))
