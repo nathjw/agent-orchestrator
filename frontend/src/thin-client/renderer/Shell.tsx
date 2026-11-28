@@ -42,6 +42,7 @@ import { TitlebarNav } from "../../renderer/components/TitlebarNav";
 import { useRemoveProject, isRemoveTarget } from "../../renderer/hooks/useRemoveProject";
 import { GlobalToast } from "../../renderer/components/GlobalToast";
 import { ProjectArchive } from "./ProjectArchive";
+import { ArchiveCompletedTasks } from "./ArchiveCompletedTasks";
 import { SessionDefaults } from "./SessionDefaults";
 import { WorkItemDefaults } from "./WorkItemDefaults";
 import { readWorkItemDefaults } from "./work-item-defaults";
@@ -90,6 +91,9 @@ export function ThinShell() {
 	const pendingDefaultsNavigation = useRef<(() => void) | undefined>(undefined);
 	const closeSettings = useUiStore((state) => state.closeSettings);
 	const [archiveTarget, setArchiveTarget] = useState<{ projectId: string; hostId: string }>();
+	const [archiveCompletedTarget, setArchiveCompletedTarget] = useState<{ projectId: string; hostId: string }>();
+	const archiveCompletedWorkspace = archiveCompletedTarget && workspaces.find((item) =>
+		item.id === archiveCompletedTarget.projectId && item.hostId === archiveCompletedTarget.hostId);
 	const archiveWorkspace = archiveTarget && workspaces.find((item) => isRemoveTarget(item, archiveTarget.projectId, archiveTarget.hostId));
 	const removeProject = useRemoveProject({
 		findWorkspace: (projectId, target) => workspaces.find((item) => Boolean(target) && isRemoveTarget(item, projectId, target)),
@@ -316,6 +320,7 @@ export function ThinShell() {
 					onProjectSettings={(projectId, target) => useUiStore.getState().openProjectSettings(projectId, target)}
 					onArchiveProject={(projectId, target) => afterDefaultsSaved(() => setArchiveTarget({ projectId, hostId: target }))}
 					onSessionArchive={(projectId, target) => afterDefaultsSaved(() => useUiStore.getState().openArchive({ projectId, hostId: target }))}
+					onArchiveCompleted={(projectId, target) => afterDefaultsSaved(() => setArchiveCompletedTarget({ projectId, hostId: target }))}
 					onRetry={() => void refresh()}
 					onCreateProject={(target) => {
 						// Setup hides its sheet while submitting; retain its retry and clone state.
@@ -426,6 +431,13 @@ export function ThinShell() {
 				<ThinSettings hosts={hosts} onSaved={() => void refresh()} />
 				<GlobalToast />
 				<ArchiveModalHost />
+				{archiveCompletedTarget && <ArchiveCompletedTasks
+					workspace={archiveCompletedWorkspace}
+					hostId={archiveCompletedTarget.hostId}
+					hostLabel={hosts.find((item) => item.hostId === archiveCompletedTarget.hostId)?.label ?? archiveCompletedTarget.hostId}
+					connected={hosts.some((item) => item.hostId === archiveCompletedTarget.hostId && item.status === "connected")}
+					onClose={() => setArchiveCompletedTarget(undefined)}
+				/>}
 				{archiveWorkspace && archiveTarget && <ProjectArchive
 					workspace={archiveWorkspace}
 					hostLabel={hosts.find((item) => item.hostId === archiveTarget.hostId)?.label ?? archiveTarget.hostId}

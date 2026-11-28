@@ -77,6 +77,7 @@ type Props = {
 	onProjectSettings: (projectId: string, hostId: string) => void;
 	onArchiveProject: (projectId: string, hostId: string) => void;
 	onSessionArchive: (projectId: string, hostId: string) => void;
+	onArchiveCompleted: (projectId: string, hostId: string) => void;
 	onRetry: () => void;
 	onCreateProject: (hostId: string) => void;
 };
@@ -266,6 +267,21 @@ export function ThinSidebar(props: Props) {
 						</SidebarMenuSubItem>
 						<ProjectSessions queueItem={<SidebarMenuSubItem><button type="button" aria-label={`Work queue in ${workspace.name} on ${item.label}`} disabled={item.status!=="connected"} onClick={()=>props.onQueue?.(workspace.id,item.hostId)} aria-current={props.activeQueue===workspace.id&&activeHostId===item.hostId?"page":undefined} className={cn(NAV_ROW_HIGHLIGHT_HOST_CLASS,"flex h-8 w-full items-center gap-1.5 rounded-lg px-1.5 text-left text-sm disabled:opacity-50",props.activeQueue===workspace.id&&activeHostId===item.hostId?"text-foreground":"text-muted-foreground hover:text-foreground")}><NavRowHighlight active={props.activeQueue===workspace.id&&activeHostId===item.hostId}/><span className="relative z-[1] inline-flex w-5 shrink-0 justify-center"><Columns2 className="size-icon-md"/></span><span className="relative z-[1]">Work queue</span></button></SidebarMenuSubItem>} artifactsItem={<SidebarMenuSubItem><ArtifactNavRow active={props.activeArtifacts===workspace.id && activeHostId===item.hostId} onOpen={() => props.onArtifacts?.(workspace.id,item.hostId)} disabled={item.status!=="connected"} label={`Artifacts in ${workspace.name} on ${item.label}`} /></SidebarMenuSubItem>} sessions={workspace.sessions} searching={Boolean(query)}
 							selectedId={workspace.hostId === activeHostId ? activeSessionId : undefined}
+							completedActions={<DropdownMenu>
+								<DropdownMenuTrigger asChild>
+									<Button size="icon-xs" variant="quiet"
+										className="sidebar-icon-action shrink-0 [&_svg]:size-icon-md"
+										aria-label={`Completed task actions in ${workspace.name} on ${item.label}`}>
+										<MoreVertical aria-hidden="true" />
+									</Button>
+								</DropdownMenuTrigger>
+								<DropdownMenuContent side="right" align="start">
+									<DropdownMenuItem disabled={item.status !== "connected"}
+										onSelect={() => props.onArchiveCompleted(workspace.id, item.hostId)}>
+										<Archive aria-hidden="true" />Archive all completed tasks
+									</DropdownMenuItem>
+								</DropdownMenuContent>
+							</DropdownMenu>}
 							renderSession={(session) => renderSession(workspace, session)} />
 					</SidebarMenuSub>
 				)}

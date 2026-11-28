@@ -25,8 +25,9 @@ export function projectSessionGroups(sessions: WorkspaceSession[]) {
 		completed: tasks.filter(completed).sort(recent),
 	};
 }
-export function ProjectSessions({ sessions, selectedId, searching, renderSession, artifactsItem, queueItem }: {
+export function ProjectSessions({ sessions, selectedId, searching, renderSession, artifactsItem, queueItem, completedActions }: {
 	artifactsItem?: ReactNode; queueItem?: ReactNode; sessions: WorkspaceSession[]; selectedId?: string; searching: boolean;
+	completedActions?: ReactNode;
 	renderSession: (session: WorkspaceSession) => ReactNode;
 }) {
 	const groups = projectSessionGroups(sessions);
@@ -40,11 +41,14 @@ export function ProjectSessions({ sessions, selectedId, searching, renderSession
 		{groups.orchestrators.map(renderSession)}
 		{groups.active.map(renderSession)}
 		{groups.completed.length > 0 && <SidebarMenuSubItem>
-			<button type="button" aria-expanded={visible} onClick={() => setExpanded(!expanded)}
-				className="flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-sidebar-accent">
-				<ChevronRight aria-hidden="true" className={`size-3 ${visible ? "rotate-90" : ""}`} />
-				Completed ({groups.completed.length})
-			</button>
+			<div className="flex items-center gap-0.5 pr-1">
+				<button type="button" aria-expanded={visible} onClick={() => setExpanded(!expanded)}
+					className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-sidebar-accent">
+					<ChevronRight aria-hidden="true" className={`size-3 ${visible ? "rotate-90" : ""}`} />
+					Completed ({groups.completed.length})
+				</button>
+				{completedActions}
+			</div>
 			{visible && <ul>{groups.completed.map(renderSession)}</ul>}
 		</SidebarMenuSubItem>}
 	</>;
