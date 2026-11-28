@@ -11,6 +11,17 @@ import { createHash } from "node:crypto";
 // Run after thin:package in an isolated worktree. Only disposable fixture data is used.
 const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
 const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
+const prStacksFocus = process.env.AO_THIN_SMOKE_PR_STACKS_ONLY === "1";
+const prStacksBaseline = process.env.AO_THIN_SMOKE_PR_STACKS_BASELINE === "1";
+const stackPR = (number, state = "open", repo = "repo") => ({
+	url: number === 90 ? "https://api.github.com/repos/fixture/repo/pulls/90" : `https://github.com/fixture/${repo}/pull/${number}`, htmlUrl: number === 90 ? "https://github.com/fixture/repo/pull/90" : undefined, number, title: ({ 12: "Foundation", 7: "Shared dependency", 3: "API layer", 20: "Client integration", 90: "Independent fix", 40: "Build tooling", 41: "Tooling follow-up" })[number] ?? "Reference only",
+	state, provider: "github", repo: `fixture/${repo}`, author: "fixture", sourceBranch: `layer-${number}`, targetBranch: "main", headSha: "a".repeat(40), additions: 1, deletions: 0, changedFiles: 1, labels: [], requestedReviewers: [], commits: [], commitCount: 0,
+	ci: { state: "passing", autoInjectCI: false, failingChecks: [], checks: [] }, review: { decision: "none", hasUnresolvedHumanComments: [20, 90].includes(number), unresolvedBy: [20, 90].includes(number) ? [{ reviewerId: number === 20 ? "ada" : "lin", count: number === 20 ? 2 : 3, links: [], isBot: false }] : [] }, mergeability: { state: "mergeable", reasons: [], prUrl: "" }, updatedAt: "2026-11-28T00:00:00Z",
+});
+const stackPRs = [stackPR(90), stackPR(20), stackPR(3, "draft"), stackPR(12, "merged"), stackPR(40, "open", "tools")];
+const stackReferences = [stackPR(41, "open", "tools"), stackPR(91)].map(({ url, number, provider, repo }) => ({ url, number, provider, repo, host: "github.com" }));
+const fixtureStack = (repo, prs) => ({ number: 7, url: `https://github.com/fixture/${repo}/stack/7`, baseBranch: "main", open: true, layers: prs.map((pr) => ({ number: pr.number, url: pr.url, title: pr.title, state: pr.state, headBranch: pr.sourceBranch, headSha: pr.headSha })) });
+const fixtureStacks = [fixtureStack("repo", [stackPR(12, "merged"), stackPR(7), stackPR(3, "draft"), stackPR(20)]), fixtureStack("tools", [stackPR(40, "open", "tools"), stackPR(41, "open", "tools")])];
 const queuedMessagesFocus = process.env.AO_THIN_SMOKE_QUEUED_MESSAGES_ONLY === "1";
 const queuedMessagesBaseline = process.env.AO_THIN_SMOKE_QUEUED_MESSAGES_BASELINE === "1";
 const queuedTranscriptBaseline = process.env.AO_THIN_SMOKE_QUEUED_TRANSCRIPT_BASELINE === "1";
@@ -327,6 +338,11 @@ const server = createServer(async (req, res) => {
 	)
 		return send({ hostId: "smoke-asb", token: "aod_smoke-device", credential: "pairing-code" });
 	if (req.headers.authorization !== "Bearer aod_smoke-device") return send({ code: "BAD_PASSWORD" }, 401);
+	if (prStacksFocus && path === "/api/v1/sessions/smoke-session/pr") return send({ sessionId: "smoke-session", prs: stackPRs, linkedPrs: stackReferences });
+	if (prStacksFocus && /^\/api\/v1\/prs\/\d+\/stack$/.test(path)) {
+		const url = new URL(req.url, "http://host").searchParams.get("prUrl");
+		return send({ stack: fixtureStacks.find((stack) => stack.layers.some((layer) => layer.url === url)) });
+	}
 	if (showLibraryFixture && req.method === "GET" && path === "/api/v1/sessions/smoke-library-child") return send({ session: libraryChild });
 
 	if (orchestratorContextFocus && path === "/api/v1/orchestrators/smoke-orchestrator/remind" && req.method === "POST") {
@@ -615,7 +631,7 @@ const server = createServer(async (req, res) => {
 		displayName: "Smoke agent",
 		createdAt: "2026-11-21T00:00:00Z",
 		updatedAt: "2026-11-21T00:00:00Z",
-		prs: showReviewerFixture ? [{ url: "https://github.com/fixture/repo/pull/1", htmlUrl: "https://github.com/fixture/repo/pull/1", number: 1, title: "Fixture change", state: "open", headSha: "fixture-sha", baseBranch: "main", checks: [] }] : [],
+		prs: prStacksFocus ? stackPRs : showReviewerFixture ? [{ url: "https://github.com/fixture/repo/pull/1", htmlUrl: "https://github.com/fixture/repo/pull/1", number: 1, title: "Fixture change", state: "open", headSha: "fixture-sha", baseBranch: "main", checks: [] }] : [],
 		...(showReviewerFixture ? { reviewerHarness: "opencode-v2" } : {}),
 		activity: { state: showLeadWorkingFixture ? "active" : "idle" },
 		...(notificationsReviewFocus ? { autoInjectReview: true, ...notificationWorkerOverride } : {}),
@@ -948,7 +964,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -1054,6 +1070,38 @@ try {
 	await page.getByRole("button", { name: "Add host", exact: true }).click();
 	await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
 	await closeSettings();
+	if (prStacksFocus) {
+		const verifyOrder = async (scope) => {
+			const lists = scope.getByRole("list", { name: "Stack #7 merge order", exact: true });
+			await expect(lists).toHaveCount(2);
+			assert.deepEqual(await lists.nth(0).getByRole("listitem").evaluateAll((items) => items.map((item) => item.querySelector("a,button").textContent.trim().match(/^#\d+/)[0])), ["#12", "#7", "#3", "#20"]);
+			assert.deepEqual(await lists.nth(1).getByRole("listitem").evaluateAll((items) => items.map((item) => item.querySelector("a,button").textContent.trim().match(/^#\d+/)[0])), ["#40", "#41"]);
+			await expect(scope.getByRole("list", { name: "Other pull requests" }).getByText("#90", { exact: true })).toBeVisible();
+			await expect(scope.getByRole("list", { name: "Other pull requests" }).getByText("#91", { exact: true })).toBeVisible();
+		};
+		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project"; });
+		const card = page.getByTestId("board-session-card").filter({ has: page.getByRole("button", { name: "Smoke agent", exact: true }) });
+		await expect(card).toBeVisible();
+		if (!prStacksBaseline) await verifyOrder(card);
+		assert.equal(await card.getByText("#90", { exact: true }).evaluate((node) => node.closest("a")?.href), "https://github.com/fixture/repo/pull/90", "Tracked API URLs open their browser page");
+		await expect(card.getByRole("link", { name: prStacksBaseline ? "2 comments on PR #20" : "Comments on PR #20: 2", exact: true })).toBeVisible();
+		await expect(card.getByRole("link", { name: prStacksBaseline ? "3 comments on PR #90" : "Comments on PR #90: 3", exact: true })).toBeVisible();
+		await expect(card.getByText("A", { exact: true })).toBeVisible();
+		await expect(card.getByText("L", { exact: true })).toBeVisible();
+		if (!prStacksBaseline) assert.equal(requests.filter(([method, path]) => method === "GET" && /^\/api\/v1\/prs\/\d+\/stack$/.test(path)).length, 3, "Two stacks and one standalone PR need three complete reads");
+		await page.screenshot({ path: join(evidence, `pr-stacks-board-${prStacksBaseline ? "before" : "after"}.png`) });
+		await card.getByText("Smoke agent", { exact: true }).click();
+		await expect(page.getByRole("combobox", { name: "Message the agent", exact: true })).toBeVisible();
+		const openInspector = page.getByRole("button", { name: "Open inspector panel", exact: true });
+		if (await openInspector.count()) await openInspector.click();
+		await expect(page.getByRole("button", { name: "Close inspector panel", exact: true })).toBeVisible();
+		await expect(page.getByText("Independent fix", { exact: true }).first()).toBeVisible();
+		if (!prStacksBaseline) await verifyOrder(page.getByTestId("task-pr-stacks"));
+		await page.screenshot({ path: join(evidence, `pr-stacks-inspector-${prStacksBaseline ? "before" : "after"}.png`) });
+		assert.equal(errors.filter((error) => /Invalid hook call|TypeError|ReferenceError/.test(error)).length, 0, errors.join("\n"));
+		console.log("PR stack fixture evidence:", evidence);
+		return;
+	}
 	if (reviewerInspectionFocus) {
   await page.evaluate(()=>{window.location.hash="/host/smoke-asb/project/smoke-project/session/smoke-session";});
   await page.getByRole("tab",{name:"Reviewer",exact:true}).click();

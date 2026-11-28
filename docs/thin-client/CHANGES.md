@@ -4,6 +4,68 @@ This file is the maintenance record for future upstream merges. Entries below
 must reference the commit that implements the described trim, not merely the
 documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
+## Task pull request stacks (2026-11-28)
+
+- `7e5ad2f0df` reconciles each PR's newest membership observation, including
+  successful no-stack results, before displaying older stack layers. Source
+  identities and original observation times survive cache collection and
+  failed refreshes; newer complete snapshots can restore membership. Tracked
+  identities and links use existing browser-URL normalization while per-PR
+  action cache keys remain unchanged. Hook and native fixtures cover API-form
+  summary URLs, bounded refreshes, external layers and recovery.
+- `ea99bd5d33` stabilizes the settings recovery integration fixture by waiting
+  for the focused Account tab. The initial list's search toolbar disappears
+  when that page opens; settled-view, shuffled and cleanup controls identify
+  the fixture race on head and base. Behavior assertions and budgets are
+  unchanged; no production settings or stack behavior changes.
+- `4d11971b1f` selects the freshest compatible member observation before
+  covering a stack. Cache sharing preserves entries that are equally fresh or
+  newer, and newer incompatible observations remain eligible for processing.
+  Hook regressions cover reordered member snapshots and shared-cache freshness.
+- `23f106d320` retains the task's last aggregate stack observations after
+  unobserved per-PR cache entries are collected. Failed refreshes preserve merge
+  order, outside-task dependencies and observation times without retrying each
+  known layer. Default five-minute cache tests cover background collection,
+  failed refresh request counts and recovery to a newer provider order.
+- `0b9b335c6a` preserves board unresolved-comment counts and reviewer avatars
+  across stacked and other PRs. Task reads now cover each returned stack once,
+  share per-PR cache observations, and stop their sequential pipeline after
+  unmount without cancelling another consumer's shared read. Board refreshes
+  use five minutes; the inspector retains one minute. Labels and accessible
+  state/comment text use all nine existing locale catalogs. Native regressions
+  verify mixed review signals and three complete reads for two stacks plus one
+  standalone tracked PR; focused tests cover refresh request counts and cancellation.
+- `14d8b72cf7` groups a task's native GitHub stacks on the thin board and
+  inspector, retaining bottom-first merge order across open, draft and merged
+  layers. Multiple stacks carry their repository names; other linked PRs stay
+  separate. Dependencies outside the task remain visible and labelled in the
+  inspector. Classic detail cards follow stack order, and the optional shared
+  PR selector can focus tracked layers without promoting linked references.
+- Preserve the thin-only `TaskPRStacks` presentation and grouping hook, shared
+  stack query options/cache, the small board PR presentation slot and inspector
+  guards on upstream merges. The full desktop keeps its existing presentation.
+  Reads remain host scoped and use the existing authenticated stack API; no
+  daemon contract, local execution, IPC or mutation authority changes.
+- Reference-only PRs join a discovered stack through a tracked layer. Unknown
+  membership retains the PR; a failed refresh preserves the last known order
+  and the inspector identifies incomplete information. Stack identities use
+  URLs, keeping same-number stacks in different repositories distinct.
+- Regression tests cover mixed membership, multiple repositories, merged and
+  external layers, cache scoping, disabled reads, focus and refresh failures.
+  `AO_THIN_SMOKE_PR_STACKS_ONLY=1` exercises the real sandboxed thin Electron
+  board and shipped classic inspector with disposable remote fixture data.
+  Native before/after screenshots and a recording are registered with the task;
+  they are deliberately excluded from the checkout.
+- Integrated private main `5ea07ad81e` without changing the stack implementation.
+  The ledger retains both the stack and bounded failure-recovery histories; the
+  README retains both features and the existing daemon/security boundaries.
+- Integrated private main `50b47cc667` while retaining its explicit merged
+  presentation tones and purple indicators. Only the ledger required conflict
+  resolution; stack ordering, mixed review badges and bounded reads are unchanged.
+- Integrated private main `79dd96105a`, preserving its isolated HTTP fixtures,
+  chat settling fixes, translations and serialized CI renderer configuration.
+  Existing stack ordering, mixed review badges and bounded reads are unchanged.
+
 ## Consistent merged colours (2026-11-28)
 
 - `061fcafc0e` uses the board's existing `status-merged` purple token for
