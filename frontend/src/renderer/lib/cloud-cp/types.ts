@@ -297,180 +297,6 @@ export interface CloudCpSessionResponse {
 // ---------------------------------------------------------------------------
 
 export type CloudCpWorkspaceReviewScope = "combined" | "committed" | "staged" | "unstaged" | "untracked";
-export type CloudCpWorkspaceReviewStatus = "unmodified" | "modified" | "added" | "deleted" | "renamed" | "copied" | "untracked";
-export type CloudCpWorkspaceReviewSide = "before" | "after";
-
-export interface CloudCpWorkspaceReviewFileSummary {
-	path: string;
-	previousPath?: string;
-	status: CloudCpWorkspaceReviewStatus;
-	additions: number;
-	deletions: number;
-	size: number;
-	binary: boolean;
-	editable: boolean;
-	fileFingerprint: string;
-}
-
-export interface CloudCpWorkspaceReviewSections {
-	staged: CloudCpWorkspaceReviewFileSummary[];
-	unstaged: CloudCpWorkspaceReviewFileSummary[];
-	untracked: CloudCpWorkspaceReviewFileSummary[];
-	committed: CloudCpWorkspaceReviewFileSummary[];
-}
-
-export interface CloudCpWorkspaceReviewCommit {
-	sha: string;
-	subject: string;
-	author: string;
-	timestamp: string;
-	files: CloudCpWorkspaceReviewFileSummary[];
-}
-
-export interface CloudCpWorkspaceReviewResponse {
-	workspaceVersion: string;
-	compareBaseSha?: string;
-	compareBaseRef?: string;
-	compareMode?: "base" | "head_fallback";
-	files: CloudCpWorkspaceReviewFileSummary[];
-	truncated: boolean;
-	sections: CloudCpWorkspaceReviewSections;
-	commits: CloudCpWorkspaceReviewCommit[];
-	summary: { files: number; additions: number; deletions: number };
-	ahead?: number;
-	behind?: number;
-	/**
-	 * Every repository of a multi-repository session, the main one first. The
-	 * workspace endpoints take a sibling's `name` as their `repository`
-	 * parameter. Absent for a single-repository session.
-	 */
-	repositories?: CloudCpWorkspaceRepository[];
-}
-
-/** One repository checked out in a cloud session's workspace. */
-export interface CloudCpWorkspaceRepository {
-	/** The folder it is checked out into; the `repository` parameter for a sibling. */
-	name: string;
-	/** The name to show when it differs from the folder (the main repository's own name). */
-	label?: string;
-	/** owner/name on GitHub, when known. */
-	repository?: string;
-	branch?: string;
-	/** True for the project's main repository. */
-	main?: boolean;
-	/** False while (or when) its checkout is missing from the workspace. */
-	present: boolean;
-}
-
-export interface CloudCpWorkspaceReviewFileQuery {
-	path: string;
-	scope?: CloudCpWorkspaceReviewScope;
-	commitSha?: string;
-}
-
-export interface CloudCpWorkspaceReviewFileResponse extends CloudCpWorkspaceReviewFileSummary {
-	deleted: boolean;
-	imageMediaType?: string;
-	content: string;
-	contentTruncated: boolean;
-	diff: string;
-	diffTruncated: boolean;
-	compareBaseSha?: string;
-	compareBaseRef?: string;
-	compareMode?: "base" | "head_fallback";
-	workspaceVersion: string;
-	historical?: boolean;
-}
-
-export interface CloudCpWorkspaceReviewDiffsRequest {
-	scope: CloudCpWorkspaceReviewScope;
-	paths: string[];
-	contextLines: number;
-	ignoreWhitespace: boolean;
-	workspaceVersion?: string;
-	commitSha?: string;
-}
-
-export interface CloudCpWorkspaceReviewDiffsResponse {
-	workspaceVersion: string;
-	groups: Array<{
-		repository?: string;
-		patch: string;
-		truncated: boolean;
-		includedPaths: string[];
-		deferred: Array<{ path: string; reason: "binary" | "oversized" | "generated" | "long_line" | "budget_exceeded" }>;
-		errors: Array<{ code: string; message: string }>;
-	}>;
-}
-
-export interface CloudCpWorkspaceReviewRevisionQuery {
-	path: string;
-	scope?: CloudCpWorkspaceReviewScope;
-	side?: CloudCpWorkspaceReviewSide;
-	workspaceVersion?: string;
-	expectedRevision?: string;
-	commitSha?: string;
-}
-
-export interface CloudCpWorkspaceReviewRevisionResponse {
-	path: string;
-	side: CloudCpWorkspaceReviewSide;
-	revision?: string;
-	workspaceVersion: string;
-	mediaType?: string;
-	encoding?: string;
-	size: number;
-	exists: boolean;
-	binary: boolean;
-	truncated: boolean;
-	content: string;
-}
-
-export interface CloudCpWorkspaceReviewTreeResponse {
-	path: string;
-	entries: Array<{
-		name: string;
-		path: string;
-		type: "file" | "dir";
-		status?: CloudCpWorkspaceReviewStatus;
-		hasChanges?: boolean;
-		size?: number;
-		binary?: boolean;
-	}>;
-	truncated: boolean;
-}
-
-export interface CloudCpWorkspaceReviewSearchQuery {
-	query: string;
-	cursor?: string;
-	limit?: number;
-	/** "content" also returns where each file's text matches; a worker that predates it returns paths only. */
-	mode?: "content";
-}
-
-export interface CloudCpWorkspaceReviewSearchResponse {
-	query: string;
-	results: Array<Pick<CloudCpWorkspaceReviewFileSummary, "path" | "status" | "size" | "binary" | "fileFingerprint"> & {
-		/** With mode "content": the matching lines, 1-based. */
-		matches?: Array<{ line: number; text: string }>;
-	}>;
-	nextCursor?: string;
-	truncated: boolean;
-}
-
-export interface CloudCpWorkspaceReviewWriteRequest {
-	path: string;
-	content: string;
-	expectedFileFingerprint: string;
-}
-
-export interface CloudCpWorkspaceReviewWriteResponse {
-	path: string;
-	content: string;
-	size: number;
-	fileFingerprint: string;
-	workspaceVersion: string;
-}
 
 /** One pull request on a children listing (GET .../sessions/{id}/children). */
 export interface CloudCpSessionPullRequest {
@@ -501,60 +327,6 @@ export interface CloudCpSessionChild extends CloudCpSession {
 export interface CloudCpSessionChildrenResponse {
 	items: CloudCpSessionChild[];
 	page: CloudCpPageInfo;
-}
-
-export type CloudCpAOReviewRunStatus = "running" | "complete" | "delivered" | "failed" | "cancelled";
-export type CloudCpAOReviewVerdict = "" | "approved" | "changes_requested";
-export type CloudCpAOReviewState = "needs_review" | "running" | "up_to_date" | "changes_requested" | "ineligible";
-
-export interface CloudCpAOReviewRun {
-	id: string;
-	reviewId: string;
-	sessionId: string;
-	batchId: string;
-	harness: string;
-	triggerSource: "manual" | "auto";
-	pullRequestUrl: string;
-	targetSha: string;
-	status: CloudCpAOReviewRunStatus;
-	verdict: CloudCpAOReviewVerdict;
-	body: string;
-	providerReviewId: string;
-	reviewerTerminalId?: string;
-	/** "chat" for a review that runs as a Chat conversation (an older control plane omits it). */
-	interfaceMode?: "chat";
-	createdAt: string;
-	deliveredAt?: string;
-	autoInjectReview: boolean;
-}
-
-/** The reviewer conversation a Cloud session shows: its newest review that runs in Chat. */
-export interface CloudCpReviewerSurface {
-	mode: "chat";
-	/** The review run whose conversation this is. */
-	reviewId: string;
-	harness: string;
-}
-
-export interface CloudCpPRReviewState {
-	pullRequestUrl: string;
-	pullRequestNumber: number;
-	title: string;
-	targetSha: string;
-	status: CloudCpAOReviewState;
-	latestRun?: CloudCpAOReviewRun;
-	previousRun?: CloudCpAOReviewRun;
-}
-
-export interface CloudCpSessionReviewState {
-	sessionId: string;
-	reviewerHandleId?: string;
-	reviewerHarness?: string;
-	availableReviewerHarnesses: string[];
-	reviews: CloudCpPRReviewState[];
-	runs: CloudCpAOReviewRun[];
-	/** Absent from an older control plane, whose reviews all run in a terminal. */
-	reviewerSurface?: CloudCpReviewerSurface;
 }
 
 /** POST /orgs/{orgId}/sessions/{sessionId}/resume accepts user resume intent. */
@@ -605,20 +377,6 @@ export interface CloudCpClientEvent {
 
 export interface CloudCpSendMessageResponse {
 	event: CloudCpClientEvent;
-}
-
-/** POST /orgs/{orgId}/sessions/{sessionId}/chat/prompt-suggestion */
-export interface CloudCpPromptSuggestionRequest {
-	/** The settled turn the suggestion follows; echoed back. */
-	turnId: string;
-	/** The conversation's most recent text messages (at most 8), oldest first. */
-	messages: { role: "user" | "assistant"; text: string }[];
-}
-
-export interface CloudCpPromptSuggestionResponse {
-	turnId: string;
-	/** Empty when there is no clear next step. */
-	prompt: string;
 }
 
 export interface CloudCpProviderConnection {
@@ -759,15 +517,6 @@ export interface CloudCpComposerLease {
 export interface CloudCpComposerDraft {
 	text: string;
 	cursor: number;
-}
-
-/** Answer to every composer request; a refusal is this answer with `granted` false. */
-export interface CloudCpComposerAnswer {
-	composer: CloudCpComposerLease & {
-		/** How long the caller's grant has left; 0 unless granted. */
-		expiresInMs: number;
-	};
-	granted: boolean;
 }
 
 /** Someone with the session open right now. */

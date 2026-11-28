@@ -10,8 +10,6 @@
 import { CloudCpAuthError, CloudCpError } from "./errors";
 import { createSseFrameParser } from "./sse";
 import type {
-	CloudCpPromptSuggestionRequest,
-	CloudCpPromptSuggestionResponse,
 	CloudCpClientEvent,
 	CloudCpCreateOrganizationRequest,
 	CloudCpCreateOrganizationResponse,
@@ -19,28 +17,14 @@ import type {
 	CloudCpListQuery,
 	CloudCpMeResponse,
 	CloudCpBillingSummary,
-	CloudCpSessionReviewState,
 	CloudCpProviderConnectionsResponse,
 	CloudCpGitHubReposResponse,
 	CloudCpGitHubRepositoriesPage,
 	CloudCpSendMessageRequest,
 	CloudCpSendMessageResponse,
-	CloudCpComposerAnswer,
 	CloudCpSessionChildrenResponse,
 	CloudCpResumeSessionResponse,
 	CloudCpSessionResponse,
-	CloudCpWorkspaceReviewDiffsRequest,
-	CloudCpWorkspaceReviewDiffsResponse,
-	CloudCpWorkspaceReviewFileQuery,
-	CloudCpWorkspaceReviewFileResponse,
-	CloudCpWorkspaceReviewResponse,
-	CloudCpWorkspaceReviewRevisionQuery,
-	CloudCpWorkspaceReviewRevisionResponse,
-	CloudCpWorkspaceReviewSearchQuery,
-	CloudCpWorkspaceReviewSearchResponse,
-	CloudCpWorkspaceReviewTreeResponse,
-	CloudCpWorkspaceReviewWriteRequest,
-	CloudCpWorkspaceReviewWriteResponse,
 } from "./types";
 
 const API_PREFIX = "/api/cloud/v1";
@@ -114,23 +98,11 @@ export interface CloudCpClient {
 		query?: CloudCpListQuery,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpSessionChildrenResponse>;
-	getSessionReviewState(
-		orgId: string,
-		sessionId: string,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpSessionReviewState>;
 	resumeSession(
 		orgId: string,
 		sessionId: string,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpResumeSessionResponse>;
-	getWorkspaceReview(orgId: string, sessionId: string, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceReviewResponse>;
-	getWorkspaceReviewTree(orgId: string, sessionId: string, path?: string, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceReviewTreeResponse>;
-	searchWorkspaceReview(orgId: string, sessionId: string, query: CloudCpWorkspaceReviewSearchQuery, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceReviewSearchResponse>;
-	getWorkspaceReviewFile(orgId: string, sessionId: string, query: CloudCpWorkspaceReviewFileQuery, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceReviewFileResponse>;
-	getWorkspaceReviewDiffs(orgId: string, sessionId: string, body: CloudCpWorkspaceReviewDiffsRequest, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceReviewDiffsResponse>;
-	getWorkspaceReviewRevision(orgId: string, sessionId: string, query: CloudCpWorkspaceReviewRevisionQuery, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceReviewRevisionResponse>;
-	updateWorkspaceReviewFile(orgId: string, sessionId: string, body: CloudCpWorkspaceReviewWriteRequest, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceReviewWriteResponse>;
 
 	sendSessionMessage(
 		orgId: string,
@@ -138,20 +110,6 @@ export interface CloudCpClient {
 		body: CloudCpSendMessageRequest,
 		options?: CloudCpMutationOptions,
 	): Promise<CloudCpSendMessageResponse>;
-	/** The next message the person could send after a settled turn; a worker that cannot suggest fails. */
-	suggestChatPrompt(orgId: string, sessionId: string, body: CloudCpPromptSuggestionRequest, options?: CloudCpRequestOptions): Promise<CloudCpPromptSuggestionResponse>;
-	/** Takes a shared session's composer lease, or renews it when already held. */
-	acquireComposer(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpComposerAnswer>;
-	/** Extends a held grant; `typing` reports a keystroke since the last renewal. */
-	renewComposer(orgId: string, sessionId: string, epoch: number, typing: boolean, options?: CloudCpRequestOptions): Promise<CloudCpComposerAnswer>;
-	releaseComposer(orgId: string, sessionId: string, epoch: number, options?: CloudCpRequestOptions): Promise<CloudCpComposerAnswer>;
-	/** Gets in line for the composer lease. */
-	requestComposerTurn(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpComposerAnswer>;
-	leaveComposerQueue(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpComposerAnswer>;
-	/** Takes the lease from its holder (session creator, org owners and admins). */
-	takeOverComposer(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpComposerAnswer>;
-	/** Shares the holder's draft and caret live with the session; counts as a keystroke. */
-	publishComposerDraft(orgId: string, sessionId: string, epoch: number, text: string, cursor: number, options?: CloudCpRequestOptions): Promise<CloudCpComposerAnswer>;
 	/**
 	 * Subscribe to the session's live SSE stream. Resolves when the stream ends
 	 * (server close or abort); failures are reported through `onError`, never as
@@ -197,12 +155,6 @@ function buildUrl(baseUrl: string, path: string, query?: QueryParams): string {
 }
 
 /** The `repository` query parameter of a workspace call; undefined for the main repository. */
-function repositoryQuery(options: CloudCpWorkspaceRequestOptions | undefined): QueryParams | undefined {
-	const repository = options?.repository?.trim();
-	return repository ? { repository } : undefined;
-}
-
-/** Build one path segment from a caller-supplied identifier. */
 function seg(value: string): string {
 	return encodeURIComponent(value);
 }
@@ -376,42 +328,9 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				query: { limit: query?.limit, cursor: query?.cursor },
 				signal: o?.signal,
 			}),
-		getSessionReviewState: (orgId, sessionId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/reviews`, { signal: o?.signal }),
 		resumeSession: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/resume`, {
 				signal: o?.signal,
-			}),
-		getWorkspaceReview: (orgId, sessionId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review`, {
-				query: repositoryQuery(o), signal: o?.signal,
-			}),
-		getWorkspaceReviewTree: (orgId, sessionId, path, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/tree`, {
-				query: { path, ...repositoryQuery(o) }, signal: o?.signal,
-			}),
-		searchWorkspaceReview: (orgId, sessionId, query, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/search`, {
-				query: { query: query.query, cursor: query.cursor, limit: query.limit, mode: query.mode, ...repositoryQuery(o) }, signal: o?.signal,
-			}),
-		getWorkspaceReviewFile: (orgId, sessionId, query, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review/file`, {
-				query: { path: query.path, scope: query.scope, commitSha: query.commitSha, ...repositoryQuery(o) }, signal: o?.signal,
-			}),
-		getWorkspaceReviewDiffs: (orgId, sessionId, body, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review/diffs`, {
-				body, query: repositoryQuery(o), signal: o?.signal,
-			}),
-		getWorkspaceReviewRevision: (orgId, sessionId, query, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review/revision`, {
-				query: {
-					path: query.path, scope: query.scope, side: query.side, workspaceVersion: query.workspaceVersion,
-					expectedRevision: query.expectedRevision, commitSha: query.commitSha, ...repositoryQuery(o),
-				}, signal: o?.signal,
-			}),
-		updateWorkspaceReviewFile: (orgId, sessionId, body, o) =>
-			requestJson("PUT", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review/file`, {
-				body, query: repositoryQuery(o), signal: o?.signal,
 			}),
 
 		sendSessionMessage: (orgId, sessionId, body, o) =>
@@ -420,22 +339,6 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				signal: o?.signal,
 				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
 			}),
-		suggestChatPrompt: (orgId, sessionId, body, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/chat/prompt-suggestion`, { body, signal: o?.signal }),
-		acquireComposer: (orgId, sessionId, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/composer/acquire`, { signal: o?.signal }),
-		renewComposer: (orgId, sessionId, epoch, typing, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/composer/renew`, { body: { epoch, typing }, signal: o?.signal }),
-		releaseComposer: (orgId, sessionId, epoch, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/composer/release`, { body: { epoch }, signal: o?.signal }),
-		requestComposerTurn: (orgId, sessionId, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/composer/queue`, { signal: o?.signal }),
-		leaveComposerQueue: (orgId, sessionId, o) =>
-			requestJson("DELETE", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/composer/queue`, { signal: o?.signal }),
-		takeOverComposer: (orgId, sessionId, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/composer/takeover`, { signal: o?.signal }),
-		publishComposerDraft: (orgId, sessionId, epoch, text, cursor, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/composer/draft`, { body: { epoch, text, cursor }, signal: o?.signal }),
 		subscribeSessionEvents,
 
 		listUserProviderConnections: (o) => requestJson("GET", "/me/providers", { signal: o?.signal }),

@@ -662,15 +662,6 @@ vi.mock("./SessionFileWorkspace", () => ({
 		);
 	},
 }));
-vi.mock("./CloudWorkspaceDiff", () => ({
-	CloudFileContentPane: ({ path }: { path: string }) => <div data-testid="cloud-file-workspace">{path}</div>,
-	CloudWorkspaceDiff: ({ onOpenFile }: { onOpenFile?: (path: string) => void }) => (
-		<>
-			<button onClick={() => onOpenFile?.("src/cloud.ts")} type="button">open cloud file</button>
-			<button onClick={() => onOpenFile?.("src/other.ts")} type="button">open other cloud file</button>
-		</>
-	),
-}));
 const { browserDestroy, browserViewOptions, browserViewState } = vi.hoisted(() => ({
 	browserDestroy: vi.fn(),
 	browserViewOptions: { current: undefined as { active: boolean; sessionId: string; terminated: boolean } | undefined },
@@ -1718,36 +1709,6 @@ describe("SessionView", () => {
 		fireEvent.click(newTerminalButton);
 		expect(openShellTerminalMock).toHaveBeenCalledWith({ projectId: "proj-1", sessionId: "sess-2" });
 		expect(useUiStore.getState().activeShellTerminalHandleId).toBe("pending-shell:test");
-	});
-
-
-
-	it("keeps a delivered Cloud reviewer terminal selected long enough to show its completion", async () => {
-		const session = workerSession("sess-2");
-		session.cloud = { orgId: "cloud-org" };
-		cloudReviewGetMock.mockResolvedValue({
-			sessionId: "sess-2",
-			reviewerHandleId: "cloud-reviewer-7",
-			reviewerHarness: "codex",
-			reviews: [{ status: "running" }],
-			runs: [{ id: "run-7", reviewerTerminalId: "cloud-reviewer-7", status: "running" }],
-		});
-
-		const view = render(<SessionView sessionId="sess-2" />);
-		await waitFor(() => expect(screen.getByTestId("terminal-target")).toHaveTextContent("reviewer"));
-
-		act(() => {
-			view.client.setQueryData(["cloud-session-reviews", "https://cloud.example.test", "cloud-org", "sess-2"], {
-				sessionId: "sess-2",
-				reviewerHandleId: "",
-				reviewerHarness: "codex",
-				reviews: [{ status: "up_to_date" }],
-				runs: [{ id: "run-7", reviewerTerminalId: "cloud-reviewer-7", status: "delivered" }],
-			});
-		});
-
-		await waitFor(() => expect(screen.getByTestId("terminal-target")).toHaveTextContent("reviewer"));
-		expect(screen.getByTestId("reviewer-harness")).toHaveTextContent("codex");
 	});
 
 	it("shows a pending Terminal import archive and switches to Terminal after adoption", () => {
@@ -4680,7 +4641,7 @@ describe("SessionView", () => {
 		}
 	});
 
-	it("takes the baseline from a cloud session's artifact list once it loads", () => {
+	it("takes the baseline from a delayed artifact list once it loads", () => {
 		const worker = workerSession("sess-1");
 		// The session arrives before its artifact list.
 		worker.artifactFilesPending = true;
@@ -4865,41 +4826,6 @@ describe("SessionView", () => {
 		).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "files center" })).not.toBeInTheDocument();
 		expect(screen.getByText("terminal center")).toBeInTheDocument();
-	});
-
-	it("opens a selected cloud diff file in the shared center file tab", () => {
-		workerSession("sess-1").cloud = { orgId: "cloud-org", sandboxProvider: "docker" };
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
-		render(<SessionView sessionId="sess-1" />);
-
-		fireEvent.click(screen.getByRole("button", { name: "open files" }));
-		fireEvent.click(screen.getByRole("button", { name: "open cloud file" }));
-
-		expect(screen.getByRole("tab", { name: "cloud.ts" })).toHaveAttribute("aria-selected", "true");
-		expect(screen.getByTestId("cloud-file-workspace")).toHaveTextContent("src/cloud.ts");
-	});
-
-	it("keeps each open Cloud file's view mounted behind the others, as local file tabs do", () => {
-		workerSession("sess-1").cloud = { orgId: "cloud-org", sandboxProvider: "docker" };
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
-		render(<SessionView sessionId="sess-1" />);
-
-		fireEvent.click(screen.getByRole("button", { name: "open files" }));
-		fireEvent.click(screen.getByRole("button", { name: "open cloud file" }));
-		const first = screen.getByTestId("cloud-file-workspace");
-		fireEvent.click(screen.getByRole("button", { name: "open other cloud file" }));
-
-		expect(screen.getByRole("tab", { name: "other.ts" })).toHaveAttribute("aria-selected", "true");
-		const views = screen.getAllByTestId("cloud-file-workspace");
-		expect(views.map((view) => view.textContent)).toEqual(["src/cloud.ts", "src/other.ts"]);
-		// The first file is hidden, not unmounted, so it keeps its mode, scroll and edit.
-		expect(views[0]).toBe(first);
-		expect(first.closest("[inert]")).not.toBeNull();
-		expect(views[1].closest("[inert]")).toBeNull();
-
-		fireEvent.click(screen.getByRole("tab", { name: "cloud.ts" }));
-		expect(screen.getAllByTestId("cloud-file-workspace")[0]).toBe(first);
-		expect(first.closest("[inert]")).toBeNull();
 	});
 
 	it("opens a selected tree file in a center tab while retaining the right-side tree", () => {
