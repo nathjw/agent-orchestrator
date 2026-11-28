@@ -157,7 +157,7 @@ func TestInferTrackerProvider(t *testing.T) {
 func TestResolveReviewerHarness(t *testing.T) {
 	// A configured reviewer always wins, regardless of the worker harness.
 	cfg := ProjectConfig{Reviewers: []ReviewerConfig{{Harness: ReviewerClaudeCode}}}
-	if got := cfg.ResolveReviewerHarness(HarnessAider); got != ReviewerClaudeCode {
+	if got := cfg.ResolveReviewerHarness(HarnessGemini); got != ReviewerClaudeCode {
 		t.Fatalf("configured reviewer = %q, want claude-code", got)
 	}
 
@@ -173,16 +173,14 @@ func TestResolveReviewerHarness(t *testing.T) {
 		t.Fatalf("opencode worker = %q, want reviewer opencode", got)
 	}
 
-	// A worker harness that is not itself a reviewer (e.g. crush, aider) falls
+	// A worker harness that is not itself a reviewer (e.g. Gemini) falls
 	// back to claude-code.
-	if got := (ProjectConfig{}).ResolveReviewerHarness(HarnessCrush); got != FallbackReviewerHarness {
-		t.Fatalf("crush worker = %q, want %q", got, FallbackReviewerHarness)
+	if got := (ProjectConfig{}).ResolveReviewerHarness(HarnessGemini); got != FallbackReviewerHarness {
+		t.Fatalf("gemini worker = %q, want %q", got, FallbackReviewerHarness)
 	}
 	for _, worker := range []AgentHarness{
-		HarnessCopilot, HarnessCursor, HarnessKilocode, HarnessKiro, HarnessPi,
-		HarnessAider, HarnessAmp, HarnessQwen, HarnessAgy, HarnessContinue,
-		HarnessGoose, HarnessVibe, HarnessDevin, HarnessDroid, HarnessKimi,
-		HarnessGrok, HarnessCrush, HarnessAuggie, HarnessCline, HarnessAutohand,
+		HarnessCopilot, HarnessQwen, HarnessGemini, HarnessKimi, HarnessGrok,
+		HarnessDeepSeek, HarnessDockerAgent,
 	} {
 		if got := (ProjectConfig{}).ResolveReviewerHarness(worker); got != FallbackReviewerHarness {
 			t.Errorf("%s worker = %q, want explicit-selection fallback %q", worker, got, FallbackReviewerHarness)

@@ -22805,46 +22805,15 @@ components:
           enum:
           - claude-code
           - codex
-          - aider
           - opencode
           - opencode-v2
           - grok
-          - droid
-          - amp
-          - agy
-          - crush
-          - cursor
           - qwen
           - gemini
           - copilot
-          - goose
-          - auggie
-          - continue
-          - devin
-          - cline
           - kimi
-          - muse
-          - kiro
-          - kilocode
-          - vibe
-          - pi
-          - kimchi
-          - omp
-          - fx
-          - prime-agent
-          - autohand
-          - unreal-agent
-          - codewhale
-          - mimo-code
-          - minimax-code
           - deepseek-harness
-          - openhands
-          - command-code
           - docker-agent
-          - memcode
-          - hermes
-          - stakpak
-          - fake
           type: string
         approvalMode:
           enum:
@@ -23696,45 +23665,15 @@ components:
           - claude
           - claude-code
           - codex
-          - cursor
           - opencode
           - opencode-v2
-          - aider
           - copilot
           - grok
           - kimi
-          - pi
-          - amp
-          - auggie
-          - droid
-          - crush
-          - cline
-          - goose
           - qwen
           - gemini
-          - continue
-          - devin
-          - kiro
-          - kilocode
-          - vibe
-          - muse
-          - agy
-          - autohand
-          - kimchi
-          - prime-agent
-          - omp
-          - fx
-          - unreal-agent
-          - codewhale
-          - mimo-code
-          - minimax-code
           - deepseek-harness
-          - openhands
-          - command-code
           - docker-agent
-          - memcode
-          - hermes
-          - stakpak
           - cloudflared
           - cua-driver
           type: string
@@ -27542,25 +27481,10 @@ components:
           - claude-code
           - codex
           - copilot
-          - cursor
-          - kilocode
+          - grok
+          - kimi
           - opencode
           - opencode-v2
-          - kiro
-          - pi
-          - agy
-          - devin
-          - droid
-          - kimi
-          - kimchi
-          - muse
-          - amp
-          - aider
-          - grok
-          - crush
-          - auggie
-          - cline
-          - autohand
           type: string
       type: object
     SetTurnAutoResumeRequest:
@@ -28159,45 +28083,15 @@ components:
           enum:
           - claude-code
           - codex
-          - aider
           - opencode
           - opencode-v2
           - grok
-          - droid
-          - amp
-          - agy
-          - crush
-          - cursor
           - qwen
           - gemini
           - copilot
-          - goose
-          - auggie
-          - continue
-          - devin
-          - cline
           - kimi
-          - muse
-          - kiro
-          - kilocode
-          - vibe
-          - pi
-          - kimchi
-          - omp
-          - fx
-          - prime-agent
-          - autohand
-          - unreal-agent
-          - codewhale
-          - mimo-code
-          - minimax-code
           - deepseek-harness
-          - openhands
-          - command-code
           - docker-agent
-          - memcode
-          - hermes
-          - stakpak
           type: string
         issueId:
           type: string
@@ -28893,25 +28787,10 @@ components:
           - claude-code
           - codex
           - copilot
-          - cursor
-          - kilocode
+          - grok
+          - kimi
           - opencode
           - opencode-v2
-          - kiro
-          - pi
-          - agy
-          - devin
-          - droid
-          - kimi
-          - kimchi
-          - muse
-          - amp
-          - aider
-          - grok
-          - crush
-          - auggie
-          - cline
-          - autohand
           type: string
         interfaceMode:
           enum:
@@ -29202,6 +29081,15 @@ components:
           enum:
           - claude-code
           - codex
+          - opencode
+          - opencode-v2
+          - grok
+          - qwen
+          - gemini
+          - copilot
+          - kimi
+          - deepseek-harness
+          - docker-agent
           type: string
         modelId:
           type: string
