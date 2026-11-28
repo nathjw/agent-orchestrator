@@ -10,8 +10,6 @@ declare global {
 		readonly VITE_AO_GIT_COMMIT?: string;
 		readonly VITE_AO_GIT_WORKTREE?: string;
 		readonly VITE_AO_GIT_DIRTY?: string;
-		/** "on", "off" or "" (unset). */
-		readonly VITE_AO_TEAMS?: string;
 	}
 }
 

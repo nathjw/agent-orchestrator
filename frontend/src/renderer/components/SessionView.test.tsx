@@ -1,3 +1,4 @@
+import { aoBridge } from "../lib/bridge";
 import { StrictMode, useEffect, type ReactNode } from "react";
 import { noPRDetails } from "../lib/pr-display";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
@@ -1358,7 +1359,7 @@ describe("SessionView", () => {
 	});
 
 	it("ignores session shortcuts while the global Settings page covers the session", async () => {
-		const copy = vi.spyOn(window.ao!.editorHandoff, "copyWorkspacePath").mockResolvedValue(undefined);
+		const copy = vi.spyOn(aoBridge.editorHandoff, "copyWorkspacePath").mockResolvedValue(undefined);
 		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
 		render(<SessionView sessionId="sess-1" />);
 		act(() => useUiStore.setState({ settingsModal: { scope: "global", section: "general" } as never }));
@@ -1372,7 +1373,7 @@ describe("SessionView", () => {
 	});
 
 	it("copies the session path from its shortcut and says so", async () => {
-		const copy = vi.spyOn(window.ao!.editorHandoff, "copyWorkspacePath").mockResolvedValue(undefined);
+		const copy = vi.spyOn(aoBridge.editorHandoff, "copyWorkspacePath").mockResolvedValue(undefined);
 		render(<SessionView sessionId="sess-1" />);
 
 		act(() => appShortcutBus.emit({ id: "copy-session-path" }));
@@ -1383,7 +1384,7 @@ describe("SessionView", () => {
 	});
 
 	it("reports a failed path copy instead of failing silently", async () => {
-		const copy = vi.spyOn(window.ao!.editorHandoff, "copyWorkspacePath").mockRejectedValue(new Error("Workspace removed"));
+		const copy = vi.spyOn(aoBridge.editorHandoff, "copyWorkspacePath").mockRejectedValue(new Error("Workspace removed"));
 		render(<SessionView sessionId="sess-1" />);
 
 		act(() => appShortcutBus.emit({ id: "copy-session-path" }));
@@ -2343,7 +2344,7 @@ describe("SessionView", () => {
 	});
 
 	it("publishes the full stable native risk set and clears it only on unmount", async () => {
-		const publishRisk = vi.spyOn(window.ao!.app, "setChatDraftRisk");
+		const publishRisk = vi.spyOn(aoBridge.app, "setChatDraftRisk");
 		const view = render(<SessionView sessionId="sess-1" />);
 		await waitFor(() => expect(publishRisk).toHaveBeenLastCalledWith([], expect.objectContaining({ stay: "Stay" })));
 

@@ -58,15 +58,15 @@ describe("GitHub report fallback", () => {
 	});
 
 	it("derives route surface from the hash-history route", async () => {
-		window.ao!.app.getVersion = vi.fn().mockResolvedValue("1.2.3-test");
-		window.ao!.daemon.getStatus = vi.fn().mockResolvedValue({ state: "ready" });
+		aoBridge.app.getVersion = vi.fn().mockResolvedValue("1.2.3-test");
+		aoBridge.daemon.getStatus = vi.fn().mockResolvedValue({ state: "ready" });
 		window.location.hash = "#/projects/demo/sessions/demo-1";
 		expect((await collectReportProblemDiagnostics()).routeSurface).toBe("session_detail");
 	});
 
 	it("keeps the fallback available when diagnostic calls fail", async () => {
-		window.ao!.app.getVersion = vi.fn().mockRejectedValue(new Error("offline"));
-		window.ao!.daemon.getStatus = vi.fn().mockRejectedValue(new Error("stopped"));
+		aoBridge.app.getVersion = vi.fn().mockRejectedValue(new Error("offline"));
+		aoBridge.daemon.getStatus = vi.fn().mockRejectedValue(new Error("stopped"));
 		const url = new URL(reportProblemDestinationUrl(await collectReportProblemDiagnostics()));
 		expect(url.searchParams.get("body")).toContain("App version: unknown");
 		expect(url.searchParams.get("body")).toContain("Daemon: unknown");

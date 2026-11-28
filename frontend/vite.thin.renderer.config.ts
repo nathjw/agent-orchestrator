@@ -34,7 +34,6 @@ const csp = [
 export default defineConfig({
 	define: {
 		"import.meta.env.VITE_AO_THIN_CLIENT": JSON.stringify("1"),
-		"import.meta.env.VITE_AO_TEAMS": JSON.stringify("off"),
 	},
 	resolve: {
 		dedupe: ["react", "react-dom", "motion"],

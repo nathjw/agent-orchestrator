@@ -1,3 +1,4 @@
+import { aoBridge } from "../lib/bridge";
 import React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -59,7 +60,7 @@ describe("clone repository input", () => {
 	it("walks the first run prompt from welcome to the clone form with the repo picker", async () => {
 		const onOpenLocalFolder = vi.fn();
 		const onStartStandaloneAgent = vi.fn();
-		window.ao!.app.listGitHubRepos = vi.fn().mockResolvedValue([
+		aoBridge.app.listGitHubRepos = vi.fn().mockResolvedValue([
 			{ fullName: "acme/web-app", description: "", isPrivate: false, url: "https://github.com/acme/web-app", avatarUrl: "https://github.com/acme.png?size=40" },
 		]);
 		const { props, view } = renderCloneDialog({
@@ -174,13 +175,13 @@ describe("clone repository input", () => {
 	});
 
 	it("edits the destination without opening the picker and submits the updated path", async () => {
-		window.ao!.app.checkGitRepository = vi.fn().mockResolvedValue(true);
-		window.ao!.app.chooseDirectory = vi.fn();
+		aoBridge.app.checkGitRepository = vi.fn().mockResolvedValue(true);
+		aoBridge.app.chooseDirectory = vi.fn();
 		const { props, view } = renderCloneDialog();
 		const input = screen.getByRole("textbox", { name: "Clone into" });
 		fireEvent.click(input);
 		fireEvent.change(input, { target: { value: "/Projects/new folder" } });
-		expect(window.ao!.app.chooseDirectory).not.toHaveBeenCalled();
+		expect(aoBridge.app.chooseDirectory).not.toHaveBeenCalled();
 		expect(props.onChange).toHaveBeenCalledWith({ ...props.value, destinationParent: "/Projects/new folder" });
 		view.rerender(React.createElement(CloneRepositoryDialog, { ...props, value: { ...props.value, destinationParent: "/Projects/new folder" } }));
 		expect(screen.getByText("Repository will be created at /Projects/new folder/web-app.")).toBeInTheDocument();
@@ -191,11 +192,11 @@ describe("clone repository input", () => {
 	});
 
 	it("opens the destination picker at the default folder and submits its selection", async () => {
-		window.ao!.app.checkGitRepository = vi.fn().mockResolvedValue(true);
-		window.ao!.app.chooseDirectory = vi.fn().mockResolvedValue("/Projects/new folder");
+		aoBridge.app.checkGitRepository = vi.fn().mockResolvedValue(true);
+		aoBridge.app.chooseDirectory = vi.fn().mockResolvedValue("/Projects/new folder");
 		const { props, view } = renderCloneDialog();
 		fireEvent.click(screen.getByRole("button", { name: "Choose where to clone the repository" }));
-		expect(window.ao!.app.chooseDirectory).toHaveBeenCalledWith({
+		expect(aoBridge.app.chooseDirectory).toHaveBeenCalledWith({
 			title: "Choose where to clone the repository", defaultPath: "/code",
 		});
 		await waitFor(() => expect(props.onChange).toHaveBeenCalledWith({ ...props.value, destinationParent: "/Projects/new folder" }));
@@ -266,7 +267,7 @@ describe("clone repository input", () => {
 	});
 
 	it("allows the same project name at a different target path", async () => {
-		window.ao!.app.checkGitRepository = vi.fn().mockResolvedValue(true);
+		aoBridge.app.checkGitRepository = vi.fn().mockResolvedValue(true);
 		renderCloneDialog({
 			existingProjectNames: ["web-app"],
 			existingProjectPaths: ["/other/web-app"],
@@ -277,7 +278,7 @@ describe("clone repository input", () => {
 	});
 
 	it("reports a duplicate target once and does not repeat it as a parent alert", async () => {
-		window.ao!.app.checkGitRepository = vi.fn().mockResolvedValue(true);
+		aoBridge.app.checkGitRepository = vi.fn().mockResolvedValue(true);
 		const onError = vi.fn();
 		const { props, view } = renderCloneDialog({
 			existingProjectPaths: ["/code/web-app/"],
@@ -331,7 +332,7 @@ describe("clone repository input", () => {
 	});
 
 	it("keeps Continue disabled until a destination is selected", async () => {
-		window.ao!.app.checkGitRepository = vi.fn().mockResolvedValue(true);
+		aoBridge.app.checkGitRepository = vi.fn().mockResolvedValue(true);
 		const onContinue = vi.fn();
 		const onError = vi.fn();
 		renderCloneDialog({
@@ -340,7 +341,7 @@ describe("clone repository input", () => {
 			value: { remoteUrl: "https://github.com/acme/web-app.git", destinationParent: "" },
 		});
 
-		expect(window.ao!.app.checkGitRepository).not.toHaveBeenCalled();
+		expect(aoBridge.app.checkGitRepository).not.toHaveBeenCalled();
 		const continueButton = screen.getByRole("button", { name: "Continue" });
 		expect(continueButton).toBeDisabled();
 		fireEvent.submit(continueButton.closest("form")!);
@@ -431,14 +432,14 @@ describe("clone repository input", () => {
 
 	it("discards a destination picker result after the dialog closes", async () => {
 		let resolvePicker: ((path: string) => void) | undefined;
-		window.ao!.app.chooseDirectory = vi.fn(() => new Promise<string>((resolve) => {
+		aoBridge.app.chooseDirectory = vi.fn(() => new Promise<string>((resolve) => {
 			resolvePicker = resolve;
 		}));
 		const onChange = vi.fn();
 		const { props, view } = renderCloneDialog({ onChange });
 
 		fireEvent.click(screen.getByRole("button", { name: "Choose where to clone the repository" }));
-		await waitFor(() => expect(window.ao!.app.chooseDirectory).toHaveBeenCalledOnce());
+		await waitFor(() => expect(aoBridge.app.chooseDirectory).toHaveBeenCalledOnce());
 		view.rerender(React.createElement(CloneRepositoryDialog, { ...props, open: false }));
 		await act(async () => resolvePicker?.("/stale/path"));
 
