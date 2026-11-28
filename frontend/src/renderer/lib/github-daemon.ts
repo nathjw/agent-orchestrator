@@ -1,7 +1,6 @@
 import { getApiBaseUrl, daemonFetch as fetchDaemonResponse } from "./api-client";
 
 export interface GitHubStatusResponse {
-	connected: boolean;
 	/** GitHub username AO is signed in as; absent when it could not be resolved. */
 	login?: string;
 }

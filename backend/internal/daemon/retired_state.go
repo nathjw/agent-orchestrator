@@ -19,6 +19,7 @@ func purgeRetiredState(dataDir string) (result error) {
 	defer func() { result = errors.Join(result, root.Close()) }()
 	paths := []string{
 		filepath.Join("harnesses", "claude-code", "oauth-token"),
+		"github-pat.json",
 		"cloud-auth.bin",
 		"cloud-session.json",
 		"cloud-agent-browser.key",

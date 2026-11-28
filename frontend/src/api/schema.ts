@@ -1322,41 +1322,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/github/pat": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Store a GitHub personal access token locally */
-        put: operations["putGitHubPAT"];
-        post?: never;
-        /** Remove the stored GitHub personal access token */
-        delete: operations["deleteGitHubPAT"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/github/repos": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List repositories accessible with the stored GitHub token */
-        get: operations["listGitHubRepos"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/github/status": {
         parameters: {
             query?: never;
@@ -1364,7 +1329,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Report whether a GitHub token is stored and the GitHub username AO is signed in as */
+        /** Report the GitHub username used by the daemon SCM provider */
         get: operations["getGitHubStatus"];
         put?: never;
         post?: never;
@@ -7349,21 +7314,13 @@ export interface components {
             parent?: components["schemas"]["PRStackParentResponse"];
             stack?: components["schemas"]["PRStackResponse"];
         };
-        GitHubRepo: {
-            clone_url: string;
-            default_branch: string;
-            full_name: string;
-            name: string;
-            private: boolean;
-        };
         GitHubRepositoryPreparation: {
             name?: string;
             owner?: string;
             private?: null | boolean;
         };
         GitHubStatusResponse: {
-            connected: boolean;
-            /** @description GitHub username AO is signed in as, from a stored token or the gh CLI; absent when it could not be resolved. */
+            /** @description GitHub username resolved by the daemon SCM provider; absent when it could not be resolved. */
             login?: string;
         };
         GitPreparationEvent: {
@@ -8094,12 +8051,6 @@ export interface components {
             artifactPath?: string;
             path: string;
             renderId: string;
-        };
-        PutGitHubPATRequest: {
-            expiresIn?: number;
-            pat: string;
-            refreshToken?: string;
-            refreshTokenExpiresIn?: number;
         };
         RecordAgentSignInResponse: {
             releasedKey?: string;
@@ -14460,121 +14411,6 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    putGitHubPAT: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PutGitHubPATRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: string;
-                    };
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    deleteGitHubPAT: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: string;
-                    };
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    listGitHubRepos: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: components["schemas"]["GitHubRepo"][];
-                    };
-                };
-            };
-            /** @description Unauthorized */
-            401: {
                 headers: {
                     [name: string]: unknown;
                 };

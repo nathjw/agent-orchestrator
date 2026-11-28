@@ -8,6 +8,8 @@ For a daemon on the same machine, `ao remote-host enable --loopback-only` binds 
 
 For a host reached over SSH, forward the authenticated endpoint through the existing SSH connection. The client does not own the daemon or tunnel lifecycle. Keep pairing codes and credentials out of logs, screenshots, and commits.
 
+GitHub access uses `AO_GITHUB_TOKEN` in the daemon environment or `gh auth login` on the daemon host. The thin client has no separate GitHub login or token store.
+
 ## Build a daemon bundle
 
 The bundle includes the daemon and its ACP/Node/tmux runtime, plus the pinned remote-browser payload. It does not include Electron or provider CLI installations. Git, Python 3.12+, Docker with Buildx, and working Docker access are required for a fresh container build.

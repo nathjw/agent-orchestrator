@@ -3405,88 +3405,6 @@ paths:
       summary: List the subdirectories of a directory on the daemon host
       tags:
       - fs
-  /api/v1/github/pat:
-    delete:
-      operationId: deleteGitHubPAT
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                additionalProperties:
-                  type: string
-                type: object
-          description: OK
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-      summary: Remove the stored GitHub personal access token
-      tags:
-      - github
-    put:
-      operationId: putGitHubPAT
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/PutGitHubPATRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                additionalProperties:
-                  type: string
-                type: object
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-      summary: Store a GitHub personal access token locally
-      tags:
-      - github
-  /api/v1/github/repos:
-    get:
-      operationId: listGitHubRepos
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                additionalProperties:
-                  items:
-                    $ref: '#/components/schemas/GitHubRepo'
-                  type: array
-                type: object
-          description: OK
-        "401":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Unauthorized
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-      summary: List repositories accessible with the stored GitHub token
-      tags:
-      - github
   /api/v1/github/status:
     get:
       operationId: getGitHubStatus
@@ -3503,8 +3421,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Internal Server Error
-      summary: Report whether a GitHub token is stored and the GitHub username AO
-        is signed in as
+      summary: Report the GitHub username used by the daemon SCM provider
       tags:
       - github
   /api/v1/identity:
@@ -21726,25 +21643,6 @@ components:
         stack:
           $ref: '#/components/schemas/PRStackResponse'
       type: object
-    GitHubRepo:
-      properties:
-        clone_url:
-          type: string
-        default_branch:
-          type: string
-        full_name:
-          type: string
-        name:
-          type: string
-        private:
-          type: boolean
-      required:
-      - name
-      - full_name
-      - private
-      - default_branch
-      - clone_url
-      type: object
     GitHubRepositoryPreparation:
       properties:
         name:
@@ -21758,14 +21656,10 @@ components:
       type: object
     GitHubStatusResponse:
       properties:
-        connected:
-          type: boolean
         login:
-          description: GitHub username AO is signed in as, from a stored token or
-            the gh CLI; absent when it could not be resolved.
+          description: GitHub username resolved by the daemon SCM provider; absent
+            when it could not be resolved.
           type: string
-      required:
-      - connected
       type: object
     GitPreparationEvent:
       properties:
@@ -23653,19 +23547,6 @@ components:
       - renderId
       - activityId
       - path
-      type: object
-    PutGitHubPATRequest:
-      properties:
-        expiresIn:
-          type: integer
-        pat:
-          type: string
-        refreshToken:
-          type: string
-        refreshTokenExpiresIn:
-          type: integer
-      required:
-      - pat
       type: object
     RecordAgentSignInResponse:
       properties:
