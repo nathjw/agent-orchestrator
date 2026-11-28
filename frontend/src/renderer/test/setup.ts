@@ -144,8 +144,6 @@ if (typeof window !== "undefined") {
 		triage: { launch: async () => ({ ok: true }) },
 		app: {
 			getVersion: async () => "0.0.0-test",
-			chooseDirectory: async () => null,
-			checkGitRepository: async () => true,
 			openExternal: async () => undefined,
 			onCloseShellTerminalShortcut: () => () => undefined,
 			setCloseShellTerminalShortcutEnabled: () => undefined,

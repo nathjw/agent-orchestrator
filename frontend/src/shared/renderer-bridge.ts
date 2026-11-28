@@ -15,11 +15,6 @@ export type AoBridge = {
 	};
 	app: {
 		getVersion: () => Promise<string>;
-		chooseDirectory: (input?: string | {
-			title?: string;
-			defaultPath?: string;
-		}) => Promise<string | null>;
-		checkGitRepository: (remoteUrl: string) => Promise<boolean>;
 		openExternal: (url: string) => Promise<void>;
 		onCloseShellTerminalShortcut: (listener: () => void) => () => void;
 		setCloseShellTerminalShortcutEnabled: (enabled: boolean) => void;

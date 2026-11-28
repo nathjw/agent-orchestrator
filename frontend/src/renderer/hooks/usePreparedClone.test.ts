@@ -47,7 +47,7 @@ it("only bypasses an existing destination for the current flow's owned checkout"
 	const prepared = { path: "/projects/source", remoteUrl: "file:///source", preparationId: "owned" };
 	const destination = { remoteUrl: prepared.remoteUrl, path: prepared.path, exists: true, canUseExisting: true };
 	api.POST.mockResolvedValue({ data: destination });
-	const { result } = renderHook(() => usePreparedClone());
+	const { result } = renderHook(() => usePreparedClone("test-host"));
 	const input = { remoteUrl: prepared.remoteUrl, destinationParent: "~/projects" };
 	await expect(result.current.checkDestination(input, new AbortController().signal)).resolves.toEqual(destination);
 	api.POST.mockResolvedValueOnce({ data: prepared });
@@ -93,7 +93,7 @@ it("cancels the active clone request", async () => {
 	api.POST.mockImplementation((_path, { signal }: { signal: AbortSignal }) => new Promise((_resolve, reject) => {
 		signal.addEventListener("abort", () => reject(new DOMException("Cancelled", "AbortError")), { once: true });
 	}));
-	const { result } = renderHook(() => usePreparedClone());
+	const { result } = renderHook(() => usePreparedClone("test-host"));
 	const pending = result.current.prepare("file:///source", "~/projects");
 	const rejection = expect(pending).rejects.toMatchObject({ name: "AbortError" });
 	act(() => result.current.cancel());
@@ -104,7 +104,7 @@ it("cancels the active clone request", async () => {
 it("retains a checkout and its original input spelling for validation retries", async () => {
 	const prepared = { path: "/Users/example/projects/source", remoteUrl: "file:///source", preparationId: "prepared" };
 	api.POST.mockResolvedValue({ data: prepared });
-	const { result } = renderHook(() => usePreparedClone());
+	const { result } = renderHook(() => usePreparedClone("test-host"));
 	await result.current.prepare("file:///source", "~/projects");
 	expect(result.current.current()).toEqual(prepared);
 	expect(result.current.matches({ remoteUrl: "file:///source", destinationParent: "~/projects" })).toBe(true);
@@ -139,7 +139,7 @@ it("reports each streamed git step and resolves with the streamed checkout", asy
 	});
 	api.POST.mockResolvedValueOnce({ data: stream, response: { status: 200 } });
 	const onProgress = vi.fn();
-	const { result } = renderHook(() => usePreparedClone());
+	const { result } = renderHook(() => usePreparedClone("test-host"));
 	await expect(result.current.prepare(prepared.remoteUrl, "/projects", onProgress)).resolves.toEqual(prepared);
 	expect(onProgress.mock.calls.map(([progress]) => progress.phase)).toEqual(["receiving_objects", "resolving_deltas"]);
 	expect(api.POST).toHaveBeenCalledOnce();
@@ -150,7 +150,7 @@ it("reports each streamed git step and resolves with the streamed checkout", asy
 it("rejects with the daemon's error envelope from the stream", async () => {
 	const failure = { error: "bad_request", code: "GIT_CLONE_FAILED", message: "Could not clone this repository." };
 	api.POST.mockResolvedValueOnce({ data: new Response(`data: ${JSON.stringify({ error: failure })}\n\n`).body, response: { status: 200 } });
-	const { result } = renderHook(() => usePreparedClone());
+	const { result } = renderHook(() => usePreparedClone("test-host"));
 	await expect(result.current.prepare("file:///source", "/projects", vi.fn())).rejects.toEqual(failure);
 	expect(result.current.current()).toBeNull();
 });

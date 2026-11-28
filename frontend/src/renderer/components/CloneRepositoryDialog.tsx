@@ -8,7 +8,6 @@ import type { components } from "../../api/schema";
 import type { CloneProgress } from "../hooks/usePreparedClone";
 import type { MessageKey } from "../i18n/messages";
 import { apiErrorMessage } from "../lib/api-client";
-import { aoBridge } from "../lib/bridge";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
 import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
@@ -31,7 +30,6 @@ type DestinationCheck =
 	| { kind: "ready"; key: string; destination: CloneDestination }
 	| { kind: "error"; key: string; message: string };
 
-export const LAST_CLONE_DESTINATION_KEY = "ao.clone.lastDestinationParent";
 
 export default function CloneRepositoryDialog({
 	cloning = false,
@@ -49,7 +47,6 @@ export default function CloneRepositoryDialog({
 	onError,
 	onChooseRemoteDestination,
 	open,
-	remote = false,
 	shake: externalShake = false,
 	existingProjectPaths = [],
 	value,
@@ -68,9 +65,8 @@ export default function CloneRepositoryDialog({
 	/** The git step the running clone last reported. */
 	progress?: CloneProgress | null;
 	onError?: (message: string) => void;
-	onChooseRemoteDestination?: () => void;
+	onChooseRemoteDestination: () => void;
 	open: boolean;
-	remote?: boolean;
 	shake?: boolean;
 	existingProjectPaths?: readonly string[];
 	existingProjectNames?: readonly string[];
@@ -82,14 +78,11 @@ export default function CloneRepositoryDialog({
 	const [checkAttempt, setCheckAttempt] = useState(0);
 	const [elapsed, setElapsed] = useState(0);
 	const repositoryCheckRequest = useRef(0);
-	const destinationPickerRequest = useRef(0);
 	const shakeFrame = useRef<number | null>(null);
 	const shakeTimer = useRef<number | null>(null);
 	const lastReportedRepositoryError = useRef<string | null>(null);
-	const [choosingDestination, setChoosingDestination] = useState(false);
 	const [repositoryFieldTouched, setRepositoryFieldTouched] = useState(false);
 	const [shake, setShake] = useState(false);
-	const [destinationPickerError, setDestinationPickerError] = useState<string | null>(null);
 	const repositoryName = repositoryNameFromGitUrl(value.remoteUrl);
 	const repositoryAvatar = repositoryAvatarFromGitUrl(value.remoteUrl);
 	const hasRemoteUrl = value.remoteUrl.trim().length > 0;
@@ -116,8 +109,7 @@ export default function CloneRepositoryDialog({
 		destination && !destination.exists &&
 		hasDestination &&
 		!projectExists &&
-		!disabled &&
-		!choosingDestination,
+		!disabled,
 	);
 
 	const clearShake = useCallback(() => {
@@ -144,12 +136,9 @@ export default function CloneRepositoryDialog({
 	useEffect(() => {
 		if (open) return;
 		repositoryCheckRequest.current += 1;
-		destinationPickerRequest.current += 1;
 		setSubmitted(false);
 		setDestinationCheck({ kind: "idle" });
-		setChoosingDestination(false);
 		setRepositoryFieldTouched(false);
-		setDestinationPickerError(null);
 		lastReportedRepositoryError.current = null;
 		clearShake();
 	}, [clearShake, open]);
@@ -167,7 +156,6 @@ export default function CloneRepositoryDialog({
 
 	useEffect(() => () => {
 		repositoryCheckRequest.current += 1;
-		destinationPickerRequest.current += 1;
 		if (shakeFrame.current !== null) window.cancelAnimationFrame(shakeFrame.current);
 		if (shakeTimer.current !== null) window.clearTimeout(shakeTimer.current);
 	}, []);
@@ -199,39 +187,6 @@ export default function CloneRepositoryDialog({
 		return () => window.clearInterval(timer);
 	}, [activity]);
 
-	const chooseDestination = async () => {
-		if (remote) {
-			onChooseRemoteDestination?.();
-			return;
-		}
-		const requestId = ++destinationPickerRequest.current;
-		setDestinationPickerError(null);
-		setChoosingDestination(true);
-		try {
-			const selected = await aoBridge.app.chooseDirectory({
-				title: t("createProject.cloneChooseDestination"),
-				...(value.destinationParent ? { defaultPath: value.destinationParent } : {}),
-			});
-			if (requestId !== destinationPickerRequest.current) return;
-			if (!selected) return;
-			try {
-				window.localStorage.setItem(LAST_CLONE_DESTINATION_KEY, selected);
-			} catch {
-				// Remembering the folder is a convenience; cloning still works if
-				// browser storage is unavailable.
-			}
-			onChange({ ...value, destinationParent: selected });
-		} catch (err) {
-			if (requestId !== destinationPickerRequest.current) return;
-			const message = err instanceof Error ? err.message : t("createProject.couldNotAdd");
-			setDestinationPickerError(message);
-			triggerShake();
-			onError?.(message);
-		} finally {
-			if (requestId === destinationPickerRequest.current) setChoosingDestination(false);
-		}
-	};
-
 	const submit = (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
 		setSubmitted(true);
@@ -242,13 +197,6 @@ export default function CloneRepositoryDialog({
 				onError?.(message);
 			}
 			return;
-		}
-		if (!remote) {
-			try {
-				window.localStorage.setItem(LAST_CLONE_DESTINATION_KEY, value.destinationParent.trim());
-			} catch {
-				// Remembering the folder is optional.
-			}
 		}
 		onContinue({
 			...value,
@@ -269,7 +217,7 @@ export default function CloneRepositoryDialog({
 							variant="secondary"
 							size="icon"
 							aria-label={t("createProject.cloneBack")}
-							disabled={disabled || choosingDestination}
+							disabled={disabled}
 							onClick={onBack}
 						>
 							<ChevronLeft className="size-4" aria-hidden="true" />
@@ -279,21 +227,21 @@ export default function CloneRepositoryDialog({
 								{t("createProject.cloneTitle")}
 							</Dialog.Title>
 							<Dialog.Description className="sr-only">
-								{t(remote ? "remote.cloneDescription" : "createProject.cloneDescription")}
+								{t("remote.cloneDescription")}
 							</Dialog.Description>
 						</div>
 						<CloseButton
 							aria-label={t("createProject.cloneClose")}
-							disabled={disabled || choosingDestination}
+							disabled={disabled}
 							onClick={onClose}
 						/>
 					</div>
 
 					<form className="min-h-0 overflow-y-auto" onSubmit={submit}>
 						<div className="space-y-4 px-4 pb-1 pt-4">
-							{parentError || destinationPickerError ? (
+							{parentError ? (
 								<div className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-pretty text-[12px] leading-5 text-destructive" role="alert">
-									{destinationPickerError ?? parentError}
+									{parentError}
 								</div>
 							) : null}
 
@@ -357,7 +305,7 @@ export default function CloneRepositoryDialog({
 											className="border-transparent bg-transparent pl-10 text-[13px] font-mono"
 											aria-describedby={`cloneDestinationHelp${destinationError ? " cloneDestinationError" : ""}`}
 											aria-invalid={Boolean(destinationError)}
-											disabled={disabled || choosingDestination}
+											disabled={disabled}
 											autoCapitalize="none"
 											autoComplete="off"
 											spellCheck={false}
@@ -371,9 +319,9 @@ export default function CloneRepositoryDialog({
 										variant="ghost"
 										size="none"
 										className="h-full rounded-none border-0 border-l border-border/60 px-4"
-										disabled={disabled || choosingDestination}
+										disabled={disabled}
 										type="button"
-										onClick={() => void chooseDestination()}
+										onClick={onChooseRemoteDestination}
 									>
 										{t("createProject.cloneChoose")}
 									</Button>

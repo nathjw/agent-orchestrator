@@ -22,8 +22,7 @@ import { useProjectAgentDefaults } from "../hooks/useAgentReadinessQuery";
 import { useSettings } from "../hooks/useSettings";
 import { type CloneProgress, usePreparedClone } from "../hooks/usePreparedClone";
 import { clientForSessionHost } from "../lib/host-clients";
-import { apiClient, apiErrorCode, apiErrorMessage } from "../lib/api-client";
-import { aoBridge } from "../lib/bridge";
+import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { useUiStore } from "../stores/ui-store";
 import {
 	onboardingPanelClass,
@@ -57,8 +56,6 @@ export type CreateProjectInput = {
 	clonePreparationId?: string;
 } & ProjectAgents;
 
-const LAST_CLONE_DESTINATION_KEY = "ao.clone.lastDestinationParent";
-const LAST_IMPORT_REMOTE_URL_KEY = "ao.import.lastRemoteUrl";
 const GIT_PREPARATION_ACTIONS = ["git_init", "git_commit", "create_remote_repository", "set_remote"] as const;
 const GIT_ACTION_LABELS: Record<string, string> = {
 	git_init: "Git initialization", git_commit: "Initial commit", create_remote_repository: "Create remote repository", set_remote: "Remote setup",
@@ -79,12 +76,8 @@ type ProjectSource = "clone" | "local" | "workspace";
 
 type RemoteBrowseRequest = { kind: ProjectKind; preserveCurrentDialog: boolean } | { kind: "clone_destination" };
 
-function initialCloneDetails(hostId?: string): CloneRepositoryDetails {
-	return {
-		remoteUrl: "",
-		destinationParent: hostId ? "" :
-			typeof window === "undefined" ? "~/ao/projects" : (window.localStorage.getItem(LAST_CLONE_DESTINATION_KEY) || "~/ao/projects"),
-	};
+function initialCloneDetails(): CloneRepositoryDetails {
+	return { remoteUrl: "", destinationParent: "" };
 }
 
 function createProjectViewReducer(state: CreateProjectView, action: CreateProjectViewAction): CreateProjectView {
@@ -118,7 +111,7 @@ export function CreateProjectFlow({
 	existingProjectNames?: readonly string[];
 	existingProjectPaths?: readonly string[];
 	idleLabel?: string;
-	hostId?: string;
+	hostId: string;
 	hostLabel?: string;
 	initialOpen?: boolean;
 	mode?: CreateProjectFlowMode;
@@ -138,7 +131,7 @@ export function CreateProjectFlow({
 	const [activeView, dispatchView] = useReducer(createProjectViewReducer, initialOpen ? "source" : null);
 	const modePickerOpen = activeView === "source";
 	const cloneDialogOpen = activeView === "clone";
-	const [cloneDetails, setCloneDetails] = useState<CloneRepositoryDetails>(() => initialCloneDetails(hostId));
+	const [cloneDetails, setCloneDetails] = useState<CloneRepositoryDetails>(() => initialCloneDetails());
 	const [cloneSelection, setCloneSelection] = useState<CloneRepositorySelection | null>(null);
 	const [cloneActivity, setCloneActivity] = useState<"cloning" | "validating" | null>(null);
 	const [cloneProgress, setCloneProgress] = useState<CloneProgress | null>(null);
@@ -246,20 +239,18 @@ export function CreateProjectFlow({
 		setValidationScan(null);
 		resetProjectImportState();
 		if (source === "clone") {
-			setCloneDetails(initialCloneDetails(hostId));
+			setCloneDetails(initialCloneDetails());
 			setCloneSelection(null);
 			transitionToChild(() => setCloneDialogOpen(true));
 			return;
 		}
 		setCloneSelection(null);
 		preparedClone.complete();
-		// Keep the selector mounted behind the native picker. Closing it first
-		// exposes a blank compositor frame on Windows before Explorer takes focus.
 		void chooseDirectory(source === "workspace" ? "workspace" : "single_repo");
 	};
 
 	const chooseDirectory = async (kind: ProjectKind, presetPath?: string, preserveCurrentDialog = false) => {
-		if (hostId && !presetPath) {
+		if (!presetPath) {
 			setRemoteBrowse({ kind, preserveCurrentDialog });
 			return;
 		}
@@ -273,12 +264,8 @@ export function CreateProjectFlow({
 		}
 		setIsChoosingPath(true);
 		try {
-			if (hostId && !connected) throw new Error(t("remote.connectBeforeStart"));
-			const path =
-				presetPath ??
-				(await aoBridge.app.chooseDirectory(
-					kind === "workspace" ? t("createProject.chooseWorkspace") : t("createProject.chooseRepo"),
-				));
+			if (!connected) throw new Error(t("remote.connectBeforeStart"));
+			const path = presetPath;
 			if (path && kind === "single_repo") {
 				const registeredPath = existingProjectPaths.find((candidate) => sameProjectPath(candidate, path));
 				if (registeredPath && onOpenExistingProject) {
@@ -379,7 +366,7 @@ export function CreateProjectFlow({
 
 	const startFlow = () => {
 		resetProjectImportState();
-		setCloneDetails(initialCloneDetails(hostId));
+		setCloneDetails(initialCloneDetails());
 		if (hasModePicker) {
 			setError(null);
 			setCloneSelection(null);
@@ -484,7 +471,7 @@ export function CreateProjectFlow({
 	}, [selectedPath, sheetNeeded, settingsLoading, isCreating, isInitializing]);
 
 	const prepareClone = async (next: CloneRepositorySelection) => {
-		if (hostId && !connected) {
+		if (!connected) {
 			reportProjectError(t("remote.connectBeforeStart"));
 			return;
 		}
@@ -553,7 +540,7 @@ export function CreateProjectFlow({
 		setError(null);
 		setCloneDialogOpen(false);
 		setCloneSelection(null);
-		setCloneDetails(initialCloneDetails(hostId));
+		setCloneDetails(initialCloneDetails());
 		if (back) setModePickerOpen(true);
 		else onDismiss?.();
 	};
@@ -565,7 +552,7 @@ export function CreateProjectFlow({
 
 	const prepareProjectGit = async () => {
 		if (!projectValidation) return;
-		if (hostId && !connected) {
+		if (!connected) {
 			reportProjectError(t("remote.connectBeforeStart"));
 			return;
 		}
@@ -578,24 +565,6 @@ export function CreateProjectFlow({
 		if (remoteUrl !== "" && !isValidProjectRemote(remoteUrl)) {
 			reportProjectError(t("createProject.cloneInvalidUrl"));
 			return;
-		}
-		if (!hostId && projectApprovedActions.includes("set_remote") && remoteUrl !== "") {
-			setIsPreparingGit(true);
-			try {
-				if (!(await aoBridge.app.checkGitRepository(remoteUrl))) {
-					reportProjectError(t("createProject.cloneRepositoryUnavailable", {
-						defaultValue: "This isn't a repository or you don't have access",
-					}));
-					return;
-				}
-			} catch {
-				reportProjectError(t("createProject.cloneRepositoryUnavailable", {
-					defaultValue: "This isn't a repository or you don't have access",
-				}));
-				return;
-			} finally {
-				setIsPreparingGit(false);
-			}
 		}
 		setProjectPrepEvents((current) => mergePreparationEvents(current, projectRequestedActionEvents(
 			projectValidation.root.repoPath,
@@ -612,7 +581,7 @@ export function CreateProjectFlow({
 					action: activeAction as GitPreparationEvent["action"],
 					state: "running",
 				}]));
-				const { data, error: apiError } = await (hostId ? clientForSessionHost(hostId) : apiClient).POST("/api/v1/imports/prepare-git", {
+				const { data, error: apiError } = await clientForSessionHost(hostId).POST("/api/v1/imports/prepare-git", {
 					body: {
 						importKind: "project",
 						path: currentValidation.root.repoPath,
@@ -644,7 +613,6 @@ export function CreateProjectFlow({
 				}
 				currentValidation = data.validation;
 			}
-			if (remoteUrl !== "" && !hostId) persistSuggestedProjectRemoteUrl(remoteUrl);
 			setModePickerOpen(false);
 			setProjectImportStep(null);
 			setSelectedPath(currentValidation.root.repoPath);
@@ -693,7 +661,6 @@ export function CreateProjectFlow({
 					/>
 					{cloneDialogOpen ? (
 						<CloneRepositoryDialog
-							remote={Boolean(hostId)}
 							onChooseRemoteDestination={() => setRemoteBrowse({ kind: "clone_destination" })}
 							disabled={isBusy}
 							cloning={cloneActivity === "cloning"}
@@ -849,7 +816,7 @@ export function CreateProjectFlow({
 									if (!(await abandonPreparedClone())) return;
 									setCloneSelection(null);
 									setSelectedPath(null);
-									setCloneDetails(initialCloneDetails(hostId));
+									setCloneDetails(initialCloneDetails());
 									setCloneDialogOpen(true);
 								})();
 							}
@@ -861,10 +828,10 @@ export function CreateProjectFlow({
 				repositorySetupNeeded={repositorySetup !== null}
 				repositorySetupWarning={repositorySetupWarning}
 			/>
-			{hostId && hostLabel && remoteBrowse ? <RemoteDirectoryPicker
+			{remoteBrowse ? <RemoteDirectoryPicker
 				key={`${hostId}:${remoteBrowse.kind}`}
 				hostId={hostId}
-				hostLabel={hostLabel}
+				hostLabel={hostLabel ?? hostId}
 				connected={connected}
 				initialPath={remoteBrowse.kind === "clone_destination" ? cloneDetails.destinationParent : ""}
 				onClose={() => setRemoteBrowse(null)}
@@ -910,8 +877,8 @@ function safeProjectCreationError(message: string, fallback: string, code?: stri
 	return cleaned;
 }
 
-async function validateImportFolder(path: string, importKind: "project" | "workspace", hostId?: string): Promise<ImportValidationResult> {
-	const { data, error } = await (hostId ? clientForSessionHost(hostId) : apiClient).POST("/api/v1/imports/validate", { body: { importKind, path } });
+async function validateImportFolder(path: string, importKind: "project" | "workspace", hostId: string): Promise<ImportValidationResult> {
+	const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/imports/validate", { body: { importKind, path } });
 	if (error || !data) throw apiErrorException(error, "Could not validate this folder.");
 	return data;
 }
@@ -1008,11 +975,6 @@ function isValidProjectRemote(value: string): boolean {
 	} catch {
 		return false;
 	}
-}
-
-function persistSuggestedProjectRemoteUrl(remoteUrl: string) {
-	if (typeof window === "undefined") return;
-	window.localStorage.setItem(LAST_IMPORT_REMOTE_URL_KEY, remoteUrl.trim());
 }
 
 function projectPreparationFailureMessage(event: GitPreparationEvent): string {

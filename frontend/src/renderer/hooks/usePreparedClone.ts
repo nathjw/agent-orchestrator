@@ -1,7 +1,6 @@
 import { apiErrorException } from "../lib/api-error-exception";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { components } from "../../api/schema";
-import { apiClient } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
 
 type PreparedClone = components["schemas"]["ClonePreparationResult"];
@@ -9,15 +8,15 @@ export type CloneProgress = components["schemas"]["CloneProgress"];
 type ClonePrepareStreamEvent = components["schemas"]["ClonePrepareStreamEvent"];
 type DaemonClient = ReturnType<typeof clientForSessionHost>;
 
-export function usePreparedClone(hostId?: string) {
+export function usePreparedClone(hostId: string) {
 	const currentRef = useRef<PreparedClone | null>(null);
 	const inputRef = useRef<{ remoteUrl: string; destinationParent: string } | null>(null);
 	const [isCleaning, setIsCleaning] = useState(false);
 	const activeRequest = useRef<AbortController | null>(null);
-	const supportsCheckoutRelease = useRef(!hostId);
+	const supportsCheckoutRelease = useRef(true);
 
 	useEffect(() => {
-		supportsCheckoutRelease.current = !hostId;
+		supportsCheckoutRelease.current = true;
 		return () => {
 			activeRequest.current?.abort();
 			currentRef.current = null;
@@ -48,7 +47,7 @@ export function usePreparedClone(hostId?: string) {
 		const controller = new AbortController();
 		activeRequest.current = controller;
 		try {
-			const client = hostId ? clientForSessionHost(hostId) : apiClient;
+			const client = clientForSessionHost(hostId);
 			const body = { remoteUrl, destinationParent };
 			const data = (onProgress ? await prepareCloneStream(client, body, controller.signal, onProgress) : null)
 				?? await prepareCloneOnce(client, body, controller.signal);
@@ -78,7 +77,7 @@ export function usePreparedClone(hostId?: string) {
 		}
 		setIsCleaning(true);
 		try {
-			const { error } = await (hostId ? clientForSessionHost(hostId) : apiClient).POST("/api/v1/projects/clone/cleanup", {
+			const { error } = await (clientForSessionHost(hostId)).POST("/api/v1/projects/clone/cleanup", {
 				body: { path: current.path, preparationId: current.preparationId, keepCheckout: true },
 			});
 			if (error) throw apiErrorException(error, "Could not keep the cloned checkout");
