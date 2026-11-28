@@ -225,26 +225,6 @@ if (typeof window !== "undefined") {
 			fetch: async () => ({ bytes: new Uint8Array(), mimeType: "image/png" }),
 			save: async () => true,
 		},
-		sessionShareUrls: {
-			remember: async () => undefined,
-			recall: async () => ({}),
-			forget: async () => undefined,
-		},
-		cloudShare: {
-			available: async () => true,
-			inspect: async () => ({ name: "", size: 0, unsupported: false, fingerprint: "" }),
-			list: async () => ({ shares: [], limit: 3, used: 0, unlimited: false, privateLinks: false }),
-			publish: async () => ({ status: "cancelled" as const }),
-			cancel: async () => undefined,
-			unpublish: async () => undefined,
-			setAccess: async () => {
-				throw new Error("not stubbed");
-			},
-			grants: async () => [],
-			invite: async () => [],
-			removeGrant: async () => undefined,
-			onProgress: () => () => undefined,
-		},
 		artifactSnapshot: {
 			request: async () => false,
 		},

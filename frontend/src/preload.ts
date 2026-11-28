@@ -34,17 +34,6 @@ import type {
 } from "./shared/editor-handoff";
 import type { PrivacyGuideRequest, PrivacyGuideTarget, PrivacyPane } from "./main/privacy-guide";
 import type { CloudAccount, CloudPendingSignIn } from "./shared/cloud-account";
-import {
-	CLOUD_SHARE_PROGRESS_CHANNEL,
-	type CloudShareAccess,
-	type CloudShareFile,
-	type CloudShareGrant,
-	type CloudShareInspection,
-	type CloudShareLink,
-	type CloudShareLinks,
-	type CloudShareProgress,
-	type CloudSharePublishResult,
-} from "./shared/cloud-share";
 import type { LocalLoginInput, LocalRegisterInput } from "./shared/cloud-desktop-contract";
 import type { PushFolderInput, PushFolderPreview, PushFolderResult } from "./shared/cloud-desktop-contract";
 export type { PushFolderInput, PushFolderPreview, PushFolderResult };
@@ -419,40 +408,6 @@ const api = {
 	artifactSnapshot: {
 		/** Renders a missing preview; true once it is cached. */
 		request: (job: unknown) => ipcRenderer.invoke("artifactSnapshot:request", job) as Promise<boolean>,
-	},
-	// Session and project share links this device made (main/session-share-urls.ts).
-	sessionShareUrls: {
-		remember: (baseUrl: string, linkId: string, url: string) =>
-			ipcRenderer.invoke("sessionShareUrls:remember", { baseUrl, linkId, url }) as Promise<void>,
-		recall: (baseUrl: string, linkIds: readonly string[]) =>
-			ipcRenderer.invoke("sessionShareUrls:recall", { baseUrl, linkIds }) as Promise<Record<string, string>>,
-		forget: (baseUrl: string, linkIds: readonly string[]) =>
-			ipcRenderer.invoke("sessionShareUrls:forget", { baseUrl, linkIds }) as Promise<void>,
-	},
-	// Share links, published from the share popover's Publish button.
-	// The main process reads and uploads the file; the renderer never sees
-	// the file or the token. See shared/cloud-share.ts.
-	cloudShare: {
-		inspect: (file: CloudShareFile) => ipcRenderer.invoke("cloudShare:inspect", file) as Promise<CloudShareInspection>,
-		available: (baseUrl: string) => ipcRenderer.invoke("cloudShare:available", { baseUrl }) as Promise<boolean | null>,
-		list: (baseUrl: string) => ipcRenderer.invoke("cloudShare:list", { baseUrl }) as Promise<CloudShareLinks>,
-		publish: (file: CloudShareFile) => ipcRenderer.invoke("cloudShare:publish", file) as Promise<CloudSharePublishResult>,
-		cancel: () => ipcRenderer.invoke("cloudShare:cancel") as Promise<void>,
-		unpublish: (baseUrl: string, shareId: string) => ipcRenderer.invoke("cloudShare:unpublish", { baseUrl, shareId }) as Promise<void>,
-		setAccess: (baseUrl: string, shareId: string, access: CloudShareAccess) =>
-			ipcRenderer.invoke("cloudShare:setAccess", { baseUrl, shareId, access }) as Promise<CloudShareLink>,
-		grants: (baseUrl: string, shareId: string) => ipcRenderer.invoke("cloudShare:grants", { baseUrl, shareId }) as Promise<CloudShareGrant[]>,
-		invite: (baseUrl: string, shareId: string, emails: string[]) =>
-			ipcRenderer.invoke("cloudShare:invite", { baseUrl, shareId, emails }) as Promise<CloudShareGrant[]>,
-		removeGrant: (baseUrl: string, shareId: string, grantId: string) =>
-			ipcRenderer.invoke("cloudShare:removeGrant", { baseUrl, shareId, grantId }) as Promise<void>,
-		onProgress: (listener: (progress: CloudShareProgress) => void) => {
-			const wrapped = (_event: Electron.IpcRendererEvent, progress: CloudShareProgress) => listener(progress);
-			ipcRenderer.on(CLOUD_SHARE_PROGRESS_CHANNEL, wrapped);
-			return () => {
-				ipcRenderer.off(CLOUD_SHARE_PROGRESS_CHANNEL, wrapped);
-			};
-		},
 	},
 	daemon: {
 		getStatus: () => ipcRenderer.invoke("daemon:getStatus") as Promise<DaemonStatus>,
