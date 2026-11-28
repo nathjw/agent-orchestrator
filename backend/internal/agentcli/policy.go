@@ -121,6 +121,24 @@ func (b *Broker) authorize(ctx context.Context, p Principal, in request) error {
 				return nil // existing service owns original-caller, Stop/cancel and attempt fences
 			}
 		}
+	case "work-pauses":
+		if len(parts) == 1 && in.Method == http.MethodPost && body.CallerSessionID == p.SessionID {
+			_, err := b.session(ctx, p, body.TargetSessionID)
+			return err
+		}
+		if len(parts) >= 2 && (in.Method == http.MethodGet || body.CallerSessionID == p.SessionID) {
+			if store, ok := b.store.(interface {
+				GetCooperativePause(context.Context, string) (domain.CooperativePause, bool, error)
+			}); ok {
+				pause, found, err := store.GetCooperativePause(ctx, parts[1])
+				if err != nil {
+					return err
+				}
+				if found && (string(pause.CallerSessionID) == p.SessionID || string(pause.TargetSessionID) == p.SessionID) {
+					return nil
+				}
+			}
+		}
 	case "work-requests":
 		if len(parts) == 1 && in.Method == http.MethodPost {
 			if body.CallerSessionID != p.SessionID {

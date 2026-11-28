@@ -514,6 +514,12 @@ export interface AOActionDetail {
  * from the presence of text. Read the discriminator, never the kind.
  */
 export interface SystemEventDetail {
+	pauseId?: string;
+	pauseLeadSessionId?: string;
+	pauseLeadProjectId?: string;
+	pauseState?: string;
+	checkpoint?: string;
+	pauseReason?: string;
 	/** Claude's reported background-task facts, independent of the launch tool's status. */
 	backgroundTask?: { id: string; status?: string; toolUseId?: string };
 	event?:
@@ -521,6 +527,7 @@ export interface SystemEventDetail {
 		| "claude.background_task"
 		| "claude.background_tasks_reset"
 		| "agent.progress"
+		| "agent.pause"
 		| "compaction"
 		| "model.rerouted"
 		| "auth.reauth_required"

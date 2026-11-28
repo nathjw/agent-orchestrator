@@ -393,6 +393,11 @@ func (c *Controller) Steer(ctx context.Context, msg ports.ChatUserMessage) (Stee
 }
 
 func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage) (SteerResult, error) {
+	if held, err := c.pauseInputHeld(ctx, msg); err != nil {
+		return SteerResult{}, err
+	} else if held {
+		return SteerResult{}, ErrCooperativePauseHeld
+	}
 	if err := validateChatLifecycleCommand(msg); err != nil {
 		return SteerResult{}, err
 	}

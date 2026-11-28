@@ -316,7 +316,7 @@ function AgentProse({ text, muted, className }: { text: string; muted?: boolean;
 	return <ChatMarkdown text={text} muted={muted} safeOrigin remarkPlugins={references} className={className} />;
 }
 
-function WorkerUpdateRow({ update }: { update: WorkerUpdate }) {
+function WorkerUpdateRow({ update, queued }: { update: WorkerUpdate; queued?: boolean }) {
 	const [open, setOpen] = useState(false);
 	const session = useWorkerSession(update.sessionId, update.projectId);
 	const index = useContext(WorkerUpdateIndexContext);
@@ -328,7 +328,7 @@ function WorkerUpdateRow({ update }: { update: WorkerUpdate }) {
 	const href = sessionHref({ sessionId: update.sessionId, projectId: update.projectId ?? session?.workspaceId });
 	const name = <span className="block truncate">{update.name === update.sessionId ? session?.title || update.name : update.name}</span>;
 	if (import.meta.env.VITE_AO_THIN_CLIENT === "1") return (
-		<CoordinationPost text={text} originalText={update.body} createdAt={update.createdAt} sessionId={update.sessionId} projectId={update.projectId} name={update.name} state={update.state} superseded={Boolean(update.state && !isCurrent(index, update))}
+		<CoordinationPost text={text} originalText={update.body} createdAt={update.createdAt} sessionId={update.sessionId} projectId={update.projectId} name={update.name} state={update.state} queued={queued} superseded={Boolean(update.state && !isCurrent(index, update))}
 			artifacts={artifacts.length > 0 ? <div className="mt-3 flex flex-wrap gap-3">{artifacts.map((path) => <ArtifactPathCode key={path} text={artifactReference(path, update.sessionId)}>{path.split("/").at(-1)}</ArtifactPathCode>)}</div> : undefined} />
 	);
 	return (
@@ -386,11 +386,11 @@ function artifactReference(path: string, sessionId: string | undefined): string 
 	return absolute || !sessionId ? path : `${sessionId}/${path}`;
 }
 
-export function WorkerUpdateRows({ updates }: { updates: readonly WorkerUpdate[] }) {
+export function WorkerUpdateRows({ updates, queued }: { updates: readonly WorkerUpdate[]; queued?: boolean }) {
 	return (
 		<div className="flex min-w-0 flex-col">
 			{updates.map((update) => (
-				<WorkerUpdateRow key={update.key} update={update} />
+				<WorkerUpdateRow key={update.key} update={update} queued={queued} />
 			))}
 		</div>
 	);
@@ -404,7 +404,8 @@ export function WorkerUpdateRows({ updates }: { updates: readonly WorkerUpdate[]
  * report whose worker still waits on the user (stuck counts too) keeps its count
  * on the closed line; a newer update from that worker clears it.
  */
-export function ReportsLine({ updates, open, onOpenChange }: {
+export function ReportsLine({ updates, open, onOpenChange, queued }: {
+	queued?: boolean;
 	updates: readonly WorkerUpdate[];
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
@@ -434,7 +435,7 @@ export function ReportsLine({ updates, open, onOpenChange }: {
 				) : null}
 				<ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
 			</Pressable>
-			{open ? <WorkerUpdateRows updates={updates} /> : null}
+			{open ? <WorkerUpdateRows updates={updates} queued={queued} /> : null}
 		</div>
 	);
 }

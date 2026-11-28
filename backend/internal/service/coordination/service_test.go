@@ -54,6 +54,7 @@ func (s *testTurns) CoordinationChatTurnByID(_ context.Context, id domain.Sessio
 type deliveredMessage struct {
 	target    domain.SessionID
 	key, text string
+	sender    domain.SessionID
 }
 type testMessenger struct {
 	st             *testTurns
@@ -67,12 +68,12 @@ type testMessenger struct {
 	recoveredSteer bool
 }
 
-func (m *testMessenger) Submit(ctx context.Context, target domain.SessionID, text, key string, _ domain.SessionID) error {
+func (m *testMessenger) Submit(ctx context.Context, target domain.SessionID, text, key string, sender domain.SessionID) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.seen[key] {
 		m.seen[key] = true
-		m.deliveries = append(m.deliveries, deliveredMessage{target, key, text})
+		m.deliveries = append(m.deliveries, deliveredMessage{target: target, key: key, text: text, sender: sender})
 	}
 	if id, work := domain.CoordinationWorkID(key); work {
 		if _, found, err := m.st.GetCoordinationWork(ctx, id); err != nil || !found {
@@ -87,7 +88,8 @@ func (m *testMessenger) Submit(ctx context.Context, target domain.SessionID, tex
 		}
 		m.st.mu.Lock()
 		if _, exists := m.st.turns[string(target)+":"+key]; !exists {
-			m.st.turns[string(target)+":"+key] = domain.ConversationTurn{ID: "turn-" + id, State: state}
+			now := time.Now()
+			m.st.turns[string(target)+":"+key] = domain.ConversationTurn{ID: "turn-" + id, State: state, ProviderTurnID: "provider-" + id, StartedAt: &now}
 		}
 		m.st.mu.Unlock()
 		return nil

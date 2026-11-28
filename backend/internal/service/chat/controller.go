@@ -1664,7 +1664,11 @@ func (c *Controller) sendLocked(
 			return domain.ConversationTurn{}, err
 		}
 	}
-	shouldQueue := queueWhenBusy && (c.busy() || queuedAhead)
+	pauseHeld, err := c.pauseInputHeld(ctx, msg)
+	if err != nil {
+		return domain.ConversationTurn{}, err
+	}
+	shouldQueue := pauseHeld || queueWhenBusy && (c.busy() || queuedAhead)
 	markedSending := false
 	if !shouldQueue {
 		c.setSendingTurn(turnID)

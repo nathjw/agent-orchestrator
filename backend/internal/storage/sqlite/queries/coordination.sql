@@ -51,7 +51,11 @@ WHERE id = sqlc.arg(id) AND phase IN ('pending', 'dispatching');
 
 -- name: FinishCoordinationWork :execrows
 UPDATE coordination_work_requests SET phase = 'finished', outcome = sqlc.arg(outcome), result_excerpt = sqlc.arg(result_excerpt), error_message = sqlc.arg(error_message),
-    completed_at = sqlc.arg(completed_at), updated_at = sqlc.arg(completed_at)
+    completed_at = sqlc.arg(completed_at), updated_at = sqlc.arg(completed_at),
+    wake_state = CASE WHEN wake_state = 'unavailable' AND (sqlc.arg(outcome) = 'failed' OR sqlc.arg(outcome) = 'delivery_unknown')
+        AND COALESCE(json_extract(payload_json, '$.pauseId'), '') <> ''
+        AND COALESCE(json_extract(payload_json, '$.pauseStage'), '') <> 'ready'
+        THEN 'pending' ELSE wake_state END
 WHERE id = sqlc.arg(id) AND phase <> 'finished';
 
 -- name: SetCoordinationWakeState :execrows

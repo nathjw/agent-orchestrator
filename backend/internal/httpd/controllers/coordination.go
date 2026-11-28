@@ -31,6 +31,11 @@ func (c *CoordinationController) Register(r chi.Router) {
 	r.Get("/work-requests/{requestId}", c.get)
 	r.Get("/work-requests/{requestId}/result", c.result)
 	r.Post("/work-progress", c.progress)
+	r.Post("/work-pauses", c.pauseRequest)
+	r.Get("/work-pauses/{pauseId}", c.pauseGet)
+	r.Post("/work-pauses/{pauseId}/ack", c.pauseAction("ack"))
+	r.Post("/work-pauses/{pauseId}/resume", c.pauseAction("resume"))
+	r.Post("/work-pauses/{pauseId}/cancel", c.pauseAction("cancel"))
 	r.Post("/work-joins", c.join)
 }
 

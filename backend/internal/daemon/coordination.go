@@ -24,6 +24,34 @@ type coordinationRecords interface {
 	ListSessionArtifactsForSessions(context.Context, []domain.SessionID) (map[domain.SessionID][]domain.SessionArtifactRecord, error)
 }
 
+func recordPauseNotice(store coordinationRecords) func(context.Context, domain.CooperativePause) error {
+	return func(ctx context.Context, p domain.CooperativePause) error {
+		// The recipient sees the protocol delivery; the sender gets a passive
+		// receipt. Neither side needs to write a second acknowledgement.
+		target, sender := p.CallerSessionID, p.TargetSessionID
+		if p.State == "paused" {
+			target, sender = p.TargetSessionID, p.CallerSessionID
+		}
+		if p.State == "resuming" {
+			return nil
+		}
+		rec, found, err := store.GetSession(ctx, sender)
+		if err != nil || !found {
+			return err
+		}
+		conversation, err := store.ConversationForSession(ctx, target)
+		if err != nil {
+			return err
+		}
+		key := "ao-pause:" + p.ID + ":" + p.State
+		detail, err := json.Marshal(map[string]string{"event": "agent.pause", "pauseId": p.ID, "pauseState": p.State, "checkpoint": p.Checkpoint, "pauseReason": p.Reason, "pauseLeadSessionId": string(p.TargetSessionID), "pauseLeadProjectId": string(rec.ProjectID), "senderSessionId": string(sender), "senderProjectId": string(rec.ProjectID), "senderDisplayName": rec.DisplayName})
+		if err != nil {
+			return err
+		}
+		return store.UpsertActivity(ctx, conversation.ID, "", domain.ConversationActivity{ID: key, ProviderItemID: key, Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, Summary: "Checkpoint pause: " + p.State, Detail: detail}, p.UpdatedAt)
+	}
+}
+
 func recordCoordinationProgress(store coordinationRecords) func(context.Context, coordinationsvc.ProgressInput, domain.SessionRecord, domain.SessionRecord) (string, error) {
 	return func(ctx context.Context, in coordinationsvc.ProgressInput, sender, target domain.SessionRecord) (string, error) {
 		conversation, err := store.ConversationForSession(ctx, target.ID)
@@ -114,7 +142,7 @@ func (d coordinationDelivery) Steer(ctx context.Context, id domain.SessionID, me
 }
 
 func coordinationDeliveryError(err error) error {
-	if errors.Is(err, chatsvc.ErrNoController) || errors.Is(err, sessionmanager.ErrComposerBusy) || errors.Is(err, sessionmanager.ErrStartupPending) || errors.Is(err, sessionmanager.ErrOperationInProgress) || errors.Is(err, sessionmanager.ErrAwaitingDecision) {
+	if errors.Is(err, chatsvc.ErrCooperativePauseHeld) || errors.Is(err, chatsvc.ErrNoController) || errors.Is(err, sessionmanager.ErrComposerBusy) || errors.Is(err, sessionmanager.ErrStartupPending) || errors.Is(err, sessionmanager.ErrOperationInProgress) || errors.Is(err, sessionmanager.ErrAwaitingDecision) {
 		return fmt.Errorf("%w: %w", coordinationsvc.ErrDeliveryDeferred, err)
 	}
 	if errors.Is(err, sessionmanager.ErrDeliveryUnconfirmed) || errors.Is(err, sessionmanager.ErrSemanticAcceptanceUnsupported) ||

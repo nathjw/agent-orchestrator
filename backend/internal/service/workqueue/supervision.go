@@ -183,6 +183,14 @@ func (r SessionRuntime) Message(ctx context.Context, item domain.WorkQueueItem, 
 // Progress classifies only durable turn/PR facts; uncertain ownership stays unknown.
 func (r SessionRuntime) Progress(ctx context.Context, item domain.WorkQueueItem) (Progress, error) {
 	unknown := Progress{State: "unknown"}
+	if store, ok := r.Store.(interface {
+		CooperativePauseActive(context.Context, domain.SessionID) (bool, error)
+	}); ok {
+		held, err := store.CooperativePauseActive(ctx, item.LeadSessionID)
+		if err != nil || held {
+			return unknown, err
+		}
+	}
 	task, err := r.Sessions.Get(ctx, item.LeadSessionID)
 	if err != nil {
 		return unknown, err

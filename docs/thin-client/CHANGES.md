@@ -3871,3 +3871,36 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
   Main's reviewer process retirement and queue changes remain their owners'
   implementations. Earlier exact-head backend/renderer results remain separate
   from changed-tree coverage; preserve the thin and private daemon boundaries.
+
+
+## Explicit cooperative checkpoint pauses (2026-11-28)
+
+Implementation: `849269bbf6`; origin-main integration: `f190ec6203`.
+Follow-up safeguards: `af1bdcf601`; translations: `5750d1b53c`.
+
+PR #60 review follow-up isolates each pause's reconciliation errors from later
+pauses and ordinary coordination work, retaining all errors in the sweep result.
+A persistent delivery-ID collision regression covers cross-project dispatch,
+completion observation and notification without duplicate healthy delivery.
+Further review corrections require provider binding/start evidence before
+releasing a queued resume, match the original work caller before replacing a
+completion callback, and preserve trusted user-authored feedback through live,
+sleeping and queued Chat delivery. The renderer is unchanged by these fixes.
+
+- Adds durable checkpoint request/acknowledgement/pause/resume/cancel facts and
+  the thin `ao work pause` CLI over authenticated daemon app routes. Stable IDs,
+  original requester ownership, actual turn settlement and durable delivery
+  prevent prose-only pause inference and acknowledgement loops.
+- Holds automated Chat input, completion callbacks and queue supervision while
+  paused; ordinary human controls remain available. There is no capacity
+  governor, resource monitoring or automatic test gate.
+- Reuses shared Chat presentation for compact lifecycle cards and details on
+  demand. The remote-only entry points and all excluded upstream source/tests
+  remain intact. No network listener, local execution or telemetry is enabled.
+- Ready notices belong to the requester while displaying the lead's identity;
+  they cannot add the shared orchestrator to lead-owned queue work. Queued resume
+  cards retain their pending state through the ordinary worker-report renderer.
+- Adds a new migration and regenerates sqlc/OpenAPI/TypeScript; never modifies
+  shipped migrations. Preserve the new host/service/queue seams and shared
+  presentation when merging upstream. See [the protocol](COOPERATIVE-PAUSES.md)
+  and the session's registered validation report for tests and native evidence.

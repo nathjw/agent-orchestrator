@@ -29,6 +29,8 @@ var (
 
 // Input is the normalized request saved before any provider I/O.
 type Input struct {
+	PauseID            string           `json:"pauseId,omitempty"`
+	PauseStage         string           `json:"pauseStage,omitempty"`
 	RequestID          string           `json:"requestId" minLength:"1" maxLength:"96"`
 	CallerSessionID    domain.SessionID `json:"callerSessionId"`
 	NotificationPolicy string           `json:"notificationPolicy" enum:"on-completion"`
@@ -130,6 +132,8 @@ type InputGate interface {
 
 // Deps supplies existing session/controller boundaries and the recovery clock.
 type Deps struct {
+	PauseBoundary       func(context.Context, domain.SessionID, func() error) error
+	PauseNotice         func(context.Context, domain.CooperativePause) error
 	Store               Store
 	Spawner             Spawner
 	Messenger           Messenger
@@ -383,20 +387,23 @@ func (s *Service) RunOnce(ctx context.Context) error {
 			return err
 		}
 	}
+	var failures []error
+	if err := s.processPauses(ctx); err != nil {
+		failures = append(failures, err)
+	}
 	rows, err := s.d.Store.ListOutstandingCoordinationWork(ctx, 100)
 	if err != nil {
-		return err
+		return errors.Join(append(failures, err)...)
 	}
-	var first error
 	for _, w := range rows {
-		if err := s.Process(ctx, w.ID); err != nil && first == nil {
-			first = err
+		if err := s.Process(ctx, w.ID); err != nil {
+			failures = append(failures, err)
 		}
-		if err := s.d.Store.TouchCoordinationWork(ctx, w.ID, s.d.Now().UTC()); err != nil && first == nil {
-			first = err
+		if err := s.d.Store.TouchCoordinationWork(ctx, w.ID, s.d.Now().UTC()); err != nil {
+			failures = append(failures, err)
 		}
 	}
-	return first
+	return errors.Join(failures...)
 }
 
 // Process advances one request through existing session and delivery boundaries.
@@ -547,6 +554,32 @@ func (s *Service) Process(ctx context.Context, id string) error {
 }
 
 func (s *Service) dispatch(ctx context.Context, w domain.CoordinationWork, input Input) error {
+	sender := w.CallerSessionID
+	if input.PauseID != "" && w.Phase == "pending" {
+		p, err := s.GetPause(ctx, input.PauseID)
+		if err != nil {
+			return err
+		}
+		valid := input.PauseStage == "request" && p.State == "requested" || input.PauseStage == "ready" && p.State == "paused" || input.PauseStage == "resume" && p.State == "resuming" || input.PauseStage == "cancel" && p.State == "cancelled"
+		if !valid {
+			return s.finish(ctx, w, "cancelled", "", "Pause transition superseded before delivery")
+		}
+	}
+	if input.PauseStage == "ready" && input.PauseID != "" {
+		p, err := s.GetPause(ctx, input.PauseID)
+		if err != nil {
+			return err
+		}
+		sender = p.TargetSessionID
+	}
+	if store, ok := s.d.Store.(interface {
+		CooperativePauseInputHeld(context.Context, domain.SessionID, string) (bool, error)
+	}); ok {
+		held, err := store.CooperativePauseInputHeld(ctx, w.TargetSessionID, domain.CoordinationWorkDeliveryID(w.ID))
+		if err != nil || held {
+			return err
+		}
+	}
 	target, found, err := s.d.Store.GetSession(ctx, w.TargetSessionID)
 	if err != nil {
 		return err
@@ -602,13 +635,13 @@ func (s *Service) dispatch(ctx context.Context, w domain.CoordinationWork, input
 	}
 	key := domain.CoordinationWorkDeliveryID(w.ID)
 	if w.Operation == "steer" {
-		turnID, err := s.d.Messenger.Steer(ctx, target.ID, input.Message, key, w.CallerSessionID, recovering)
+		turnID, err := s.d.Messenger.Steer(ctx, target.ID, input.Message, key, sender, recovering)
 		if err != nil {
 			return s.dispatchError(ctx, w, mode, err)
 		}
 		return s.d.Store.AcceptCoordinationChatTurn(ctx, w.ID, turnID, s.d.Now().UTC())
 	}
-	err = s.d.Messenger.Submit(ctx, target.ID, input.Message, key, w.CallerSessionID)
+	err = s.d.Messenger.Submit(ctx, target.ID, input.Message, key, sender)
 	if err != nil {
 		return s.dispatchError(ctx, w, mode, err)
 	}
@@ -703,6 +736,15 @@ func (s *Service) finish(ctx context.Context, w domain.CoordinationWork, outcome
 }
 
 func (s *Service) deliverWake(ctx context.Context, w domain.CoordinationWork) error {
+	if store, ok := s.d.Store.(PauseStore); ok {
+		consumed, err := store.CooperativePauseConsumesCompletion(ctx, w.CallerSessionID, w.TargetSessionID, w.TargetTurnID)
+		if err != nil {
+			return err
+		}
+		if consumed {
+			return s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Replaced by correlated checkpoint pause notice", s.d.Now().UTC())
+		}
+	}
 	if w.WakeState != "pending" && w.WakeState != "dispatching" {
 		return nil
 	}

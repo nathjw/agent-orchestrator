@@ -5,6 +5,8 @@ import { cn } from "../../renderer/lib/utils";
 import { postOutcomes, readCompletionPost, readQueuePost, reportStates } from "./coordination-post";
 import { usePlainReferences } from "../../renderer/components/chat/agent-prose";
 
+import { CheckpointPausePost, readCheckpointPause } from "../../renderer/components/chat/CheckpointPausePost";
+
 interface CoordinationPostProps {
 	text: string;
 	createdAt: string;
@@ -28,9 +30,11 @@ export function CoordinationPost(props: CoordinationPostProps) {
 	const references = usePlainReferences();
 	const [expanded, setExpanded] = useState(false);
 	const displayText = props.text.replace(/^(?::robot:|🤖)\s+/, "");
+	const pause = !props.state && !props.progress ? readCheckpointPause(displayText) : undefined;
+	if (pause?.state === "resumed" && props.queued) pause.state = "resuming";
 	const completion = !props.state && !props.progress ? readCompletionPost(displayText) : undefined;
 	const notice = !props.state && !props.progress ? readQueuePost(displayText) : undefined;
-	const sessionId = props.sessionId ?? completion?.sessionId;
+	const sessionId = pause?.leadSessionId ?? props.sessionId ?? completion?.sessionId;
 	const candidates = workspaces.filter((workspace) => !props.projectId || workspace.id === props.projectId)
 		.flatMap((workspace) => workspace.sessions.filter((session) => session.id === sessionId));
 	// Resolve only an unambiguous identity within this Chat's owning-host scope.
@@ -41,6 +45,7 @@ export function CoordinationPost(props: CoordinationPostProps) {
 		: savedName && savedName !== sessionId ? savedName
 			: session?.title && session.title !== sessionId ? session.title
 				: sessionId ? "Agent" : savedName || "Orchestrator";
+	if (pause) return <CheckpointPausePost pause={pause} originalText={props.originalText ?? props.text} createdAt={props.createdAt} sessionId={sessionId} projectId={projectId} name={session?.title} />;
 	const outcome = completion && Object.hasOwn(postOutcomes, completion.outcome) ? postOutcomes[completion.outcome] : undefined;
 	const report = props.state && Object.hasOwn(reportStates, props.state) ? reportStates[props.state] : undefined;
 	const status = completion

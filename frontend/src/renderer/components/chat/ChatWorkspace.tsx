@@ -6282,6 +6282,7 @@ const TurnGroup = memo(function TurnGroup({
 		<ReportsLine
 			key={key}
 			updates={updates}
+			queued={queued}
 			open={Boolean(activityDisclosureOverrides[key])}
 			onOpenChange={(open) => onActivityDisclosureChange(key, open)}
 		/>
@@ -6316,7 +6317,7 @@ const TurnGroup = memo(function TurnGroup({
 		if (updates.length > 0 && updates[0]?.state === undefined) {
 			const rows = import.meta.env.VITE_AO_THIN_CLIENT === "1" && item.kind === "activity"
 				? renderRun(run)
-				: <WorkerUpdateRows key={run.key} updates={updates} />;
+				: <WorkerUpdateRows key={run.key} updates={updates} queued={queued} />;
 			// Reports a worker's steer carried in travel with it, as their own line.
 			const carried = batched?.under.get(item.id) ?? [];
 			if (carried.length === 0) return rows;
@@ -7650,7 +7651,7 @@ function isNoticeRun(run: TimelineRun): boolean {
 /** State changes and consequential outcomes must survive both thin-client work folds. */
 function isThinNoticeItem(item: ConversationItem): boolean {
 	if (import.meta.env.VITE_AO_THIN_CLIENT !== "1" || item.kind !== "activity") return false;
-	return isCompaction(item) || item.activityKind === "approval" || item.activityKind === "ao_action" || (
+	return item.detail?.event === "agent.pause" || isCompaction(item) || item.activityKind === "approval" || item.activityKind === "ao_action" || (
 		isOrdinaryActivity(item) && (
 			activityCommandStep(item).action === "session.send" ||
 			item.status === "failed" || item.status === "cancelled" || item.status === "recovered"

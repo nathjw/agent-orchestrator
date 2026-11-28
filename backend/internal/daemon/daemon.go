@@ -877,6 +877,7 @@ func Run(buildVersion string) (retErr error) {
 	var workQueueSvc *workqueuesvc.Service
 	coordinationSvc := coordinationsvc.New(coordinationsvc.Deps{
 		Store: store, Spawner: sessionSvc, InputGate: coordinationSessions, Log: log,
+		PauseBoundary: chatSvc.WithPauseBoundary, PauseNotice: recordPauseNotice(store),
 		Messenger: coordinationDelivery{sessions: coordinationSessions, chat: chatSvc, store: store},
 		OnProcessed: func(string) {
 			if workQueueSvc != nil {

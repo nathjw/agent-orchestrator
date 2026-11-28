@@ -34,6 +34,15 @@ function receipt(outcome = "completed", joined = false, response = "The accessib
 beforeEach(() => vi.stubEnv("VITE_AO_THIN_CLIENT", "1"));
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 
+it("shows a queued resume without claiming the lead already resumed", () => {
+	const text = "[AO resume: checkpoint-1]\nCheckpoint: Before publication\nReason: Wait for a decision\nContinue from this checkpoint. Publish the change.";
+	const view = render(<CoordinationPost text={text} createdAt={createdAt} queued />);
+	expect(screen.getByLabelText("Resume queued")).toBeVisible();
+	expect(screen.queryByLabelText("Resumed")).not.toBeInTheDocument();
+	view.rerender(<CoordinationPost text={text} createdAt={createdAt} />);
+	expect(screen.getByLabelText("Resumed")).toBeVisible();
+});
+
 it.each(["completed", "failed", "interrupted", "cancelled", "delivery_unknown"])("reads the recorded %s outcome without claiming task completion", (outcome) => {
 	expect(readCompletionPost(receipt(outcome))).toMatchObject({ requestId, sessionId: "proj-7", outcome, joined: false, body: "The accessibility check passed. Keyboard navigation works." });
 });

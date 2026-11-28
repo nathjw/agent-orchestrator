@@ -117,3 +117,36 @@ sleep, rediscover APIs or spawn replacement leads. The CLI uses its protected
 local transport inside the sandbox. Legacy work_queue_* MCP tools are removed;
 translate old arguments to the corresponding CLI command without replaying work.
 `ao agent-preset list` in a queue-owned agent returns its frozen task-agent profiles.
+
+## Cooperative checkpoint pauses
+
+For an explicit checkpoint handoff between Chat sessions:
+
+```bash
+ao work pause request --session LEAD --checkpoint 'After focused checks, before publication' --reason 'Wait for the requested decision' --request-id TASK-publication
+# The lead runs this only when it reaches the checkpoint, then ends its turn:
+ao work pause ack TASK-publication
+# After the daemon confirms acknowledgement AND the ended turn:
+ao work pause resume TASK-publication --message 'Continue publication'
+```
+
+The requester gets one paused notice. Do not send acknowledgement pings, poll,
+or mark the task done. Ordinary completion callbacks for the acknowledged turn
+are replaced by the correlated pause notice. Automated follow-ups stay queued;
+human input and Stop controls remain available. Resume uses the same lead and
+context. It does not override queue Stop, cancellation, locks or archive.
+
+`ao work pause get ID` reads the workflow and exact delivery phase/outcome/error.
+A failed or uncertain instruction generates one normal failure receipt to its
+requester; it never proves the lead paused. Retry only identical requests with
+the same ID. A conflicting ID reuse, second active pause, wrong actor, early
+resume or late acknowledgement fails explicitly. The requester can withdraw an
+obsolete request with `ao work pause cancel ID`. Cancellation clears only this
+checkpoint hold and sends a correlated withdrawal instruction.
+
+This currently requires Chat participants and the target harness's existing
+steering support when it is working. Unsupported steering is reported, never
+silently queued. The checkpoint tool does not schedule resources or infer pause
+state from prose or an ended turn.
+
+A resume that definitively failed before acceptance can be withdrawn with `pause cancel`. Pending, uncertain or already-started resume delivery cannot be withdrawn through this protocol; inspect its exact receipt and use ordinary task controls.
