@@ -1,9 +1,18 @@
 import { useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import type { components } from "../../api/schema";
 import { ConfirmDialog } from "../../renderer/components/ConfirmDialog";
 import { useTerminateSession } from "../../renderer/hooks/useTerminateSession";
+import { remoteSessionsQueryKey, remoteWorkspaceQueryKey, toWorkspaceSession } from "../../renderer/hooks/useWorkspaceQuery";
 import { useUiStore } from "../../renderer/stores/ui-store";
-import type { WorkspaceSummary } from "../../renderer/types/workspace";
+import type { WorkspaceSession, WorkspaceSummary } from "../../renderer/types/workspace";
 import { projectSessionGroups } from "./project-sessions";
+
+function safelyCompleted(session: WorkspaceSession) {
+	return !session.taskParentId && projectSessionGroups([session]).completed.length > 0
+		&& session.statusReadiness === "ready"
+		&& (session.activity?.state === "idle" || session.activity?.state === "exited");
+}
 
 export function ArchiveCompletedTasks({ workspace, hostId, hostLabel, connected, onClose }: {
 	workspace?: WorkspaceSummary;
@@ -13,36 +22,68 @@ export function ArchiveCompletedTasks({ workspace, hostId, hostLabel, connected,
 	onClose: () => void;
 }) {
 	const archive = useTerminateSession();
+	const queryClient = useQueryClient();
 	const running = useRef(false);
+	const current = useRef({ workspace, hostId, connected });
+	current.current = { workspace, hostId, connected };
 	const [progress, setProgress] = useState<{ done: number; total: number }>();
 	const [error, setError] = useState("");
+	const [retryIds, setRetryIds] = useState<ReadonlySet<string>>();
 	const tasks = workspace?.hostId === hostId ? projectSessionGroups(workspace.sessions).completed : [];
 	// SCM completion and sidebar placement cannot establish runtime inactivity.
-	const completed = tasks.filter((session) => session.statusReadiness === "ready"
-		&& (session.activity?.state === "idle" || session.activity?.state === "exited"));
+	const eligible = tasks.filter((session) => session.hostId === hostId && session.workspaceId === workspace?.id && safelyCompleted(session));
+	const completed = retryIds ? eligible.filter((session) => retryIds.has(session.id)) : eligible;
 	const confirm = async () => {
-		if (running.current || !connected || completed.length === 0) return;
+		if (running.current || !connected || !workspace || completed.length === 0) return;
+		const projectId = workspace.id;
+		const confirmedIds = completed.map((session) => session.id);
+		const resolveCurrent = (id: string) => {
+			const latest = current.current;
+			if (!latest.connected || latest.hostId !== hostId || latest.workspace?.hostId !== hostId || latest.workspace.id !== projectId) return;
+			const sources = [latest.workspace.sessions.find((session) => session.id === id)];
+			// A refresh can finish before React delivers the new workspace props.
+			// Check every available projection; stale views may only make us skip.
+			const cached = queryClient.getQueryData<WorkspaceSummary[]>(remoteWorkspaceQueryKey(hostId));
+			if (cached) sources.push(cached.find((item) => item.hostId === hostId && item.id === projectId)?.sessions.find((session) => session.id === id));
+			const remote = queryClient.getQueryData<components["schemas"]["ControllersSessionView"][]>(remoteSessionsQueryKey(hostId));
+			if (remote) {
+				const session = remote.find((session) => session.id === id && session.projectId === projectId);
+				sources.push(session ? { ...toWorkspaceSession(session, latest.workspace), hostId } : undefined);
+			}
+			if (sources.some((session) => !session || session.hostId !== hostId || session.workspaceId !== projectId || !safelyCompleted(session))) return;
+			return sources.at(-1);
+		};
 		running.current = true;
 		setError("");
-		setProgress({ done: 0, total: completed.length });
-		const failures: string[] = [];
+		setProgress({ done: 0, total: confirmedIds.length });
+		const failures: { id: string; message: string }[] = [];
 		let done = 0;
+		let archived = 0;
+		let skipped = 0;
 		// Serial requests keep the archive mutation's optimistic rollback snapshots
 		// independent, and avoid flooding the host with workspace cleanup requests.
-		for (const session of completed) {
-			try {
-				await archive.mutateAsync({ ...session, hostId });
-			} catch (cause) {
-				failures.push(`${session.title}: ${cause instanceof Error ? cause.message : "Could not archive task."}`);
+		for (const id of confirmedIds) {
+			const session = resolveCurrent(id);
+			if (!session) {
+				skipped++;
+			} else {
+				try {
+					await archive.mutateAsync(session);
+					archived++;
+				} catch (cause) {
+					failures.push({ id, message: `${session.title}: ${cause instanceof Error ? cause.message : "Could not archive task."}` });
+				}
 			}
-			setProgress({ done: ++done, total: completed.length });
+			setProgress({ done: ++done, total: confirmedIds.length });
 		}
 		running.current = false;
 		setProgress(undefined);
+		const kept = skipped ? `Kept ${skipped} ${skipped === 1 ? "task" : "tasks"} whose state changed.` : "";
 		if (failures.length) {
-			setError(`${completed.length - failures.length} of ${completed.length} tasks archived. Could not archive ${failures.length}: ${failures.join("; ")}`);
+			setRetryIds(new Set(failures.map(({ id }) => id)));
+			setError(`${archived} of ${confirmedIds.length} tasks archived. ${kept ? `${kept} ` : ""}Could not archive ${failures.length}: ${failures.map(({ message }) => message).join("; ")}`);
 		} else {
-			useUiStore.getState().showGlobalToast(`Archived ${completed.length} completed ${completed.length === 1 ? "task" : "tasks"}`, workspace?.name, "success");
+			useUiStore.getState().showGlobalToast(`Archived ${archived} completed ${archived === 1 ? "task" : "tasks"}`, [workspace.name, kept].filter(Boolean).join(" · "), archived ? "success" : "info");
 			onClose();
 		}
 	};
@@ -56,7 +97,8 @@ export function ArchiveCompletedTasks({ workspace, hostId, hostLabel, connected,
 		error={error || (!connected ? "Connect to this host before archiving tasks." : undefined)}
 		description={<>
 			<p>Archive {progress?.total ?? completed.length} completed {(progress?.total ?? completed.length) === 1 ? "task" : "tasks"} in <strong>{workspace?.name ?? "this project"}</strong> on <strong>{hostLabel}</strong>?</p>
-			{tasks.length > completed.length && <p className="mt-2">Tasks whose activity cannot be verified are kept.</p>}
+			{tasks.length > eligible.length && <p className="mt-2">Tasks whose activity cannot be verified are kept.</p>}
+			{retryIds && <p className="mt-2">Only failed tasks from this batch will be retried.</p>}
 			<p className="mt-2">Task history and artifacts are kept. You can restore tasks from Archived sessions in the project menu. Dirty worktrees are protected.</p>
 		</>}
 		onOpenChange={(open) => { if (!open && !running.current) onClose(); }}

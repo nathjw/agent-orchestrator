@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-quer
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { remoteWorkspaceQueryKey } from "../../renderer/hooks/useWorkspaceQuery";
+import { remoteSessionsQueryKey, remoteWorkspaceQueryKey } from "../../renderer/hooks/useWorkspaceQuery";
 import { useUiStore } from "../../renderer/stores/ui-store";
 import type { WorkspaceSession, WorkspaceSummary } from "../../renderer/types/workspace";
 import { ArchiveCompletedTasks } from "./ArchiveCompletedTasks";
@@ -135,4 +135,80 @@ it.each([
 	expect(confirm).toBeDisabled();
 	await userEvent.click(confirm);
 	expect(mocks.post).not.toHaveBeenCalled();
+});
+
+async function startDelayedBatch() {
+	let finishFirst!: () => void;
+	mocks.post.mockImplementationOnce(() => new Promise((resolve) => { finishFirst = () => resolve({ data: { ok: true } }); }));
+	const view = setup(true, [task("a-completed"), task("b-completed")]);
+	fireEvent.click(screen.getByRole("button", { name: "Archive all completed tasks" }));
+	await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1));
+	return { ...view, finishFirst };
+}
+
+it.each([
+	["active", { activity: { state: "active", lastActivityAt: "" } }],
+	["waiting for input", { activity: { state: "waiting_input", lastActivityAt: "" } }],
+	["blocked", { activity: { state: "blocked", lastActivityAt: "" } }],
+	["unknown", { activity: { state: "unknown", lastActivityAt: "" } }],
+	["checking", { statusReadiness: "checking", activity: undefined }],
+	["unavailable", { statusReadiness: "unavailable", activity: undefined }],
+	["moved to another project", { workspaceId: "other-project" }],
+	["moved to another host", { hostId: "host-a" }],
+	["already archived", { isTerminated: true }],
+	["an orchestrator", { kind: "orchestrator" }],
+	["a child agent", { taskParentId: "parent" }],
+	["removed", null],
+] satisfies [string, Partial<WorkspaceSession> | null][])("skips a queued task that becomes %s while the first archive is pending", async (_label, extra) => {
+	const { cache, key, close, finishFirst } = await startDelayedBatch();
+	act(() => cache.setQueryData<WorkspaceSummary[]>(key, (items) => items?.map((item) => item.id !== "project" ? item : {
+		...item, name: "Updated project", sessions: item.sessions.flatMap((session) =>
+			session.id !== "b-completed" ? [session] : extra ? [{ ...session, ...extra }] : []),
+	})));
+	// The dialog uses the actual refreshed workspace props before the first request finishes.
+	await waitFor(() => expect(screen.getByText(/Archive 2 completed tasks in/)).toHaveTextContent("Updated project"));
+	await act(async () => finishFirst());
+	await waitFor(() => expect(close).toHaveBeenCalledOnce());
+	expect(mocks.post.mock.calls.map((call) => call[2].params.path.sessionId)).toEqual(["a-completed"]);
+	expect(useUiStore.getState().globalToast).toMatchObject({ title: "Archived 1 completed task", body: expect.stringContaining("Kept 1 task whose state changed.") });
+});
+
+it.each(["active", "checking", "unavailable"] as const)("checks the host session cache for a queued task becoming %s before props refresh", async (state) => {
+	const { cache, close, finishFirst } = await startDelayedBatch();
+	cache.setQueryData(remoteSessionsQueryKey("host-b"), [{
+		id: "b-completed", projectId: "project", kind: "worker", harness: "codex", status: "working", scmStatus: "merged",
+		statusReadiness: state === "active" ? "ready" : state, activity: { state: "active" }, updatedAt: "2026-11-29T00:00:00Z",
+	}]);
+	await act(async () => finishFirst());
+	await waitFor(() => expect(close).toHaveBeenCalledOnce());
+	expect(mocks.post.mock.calls.map((call) => call[2].params.path.sessionId)).toEqual(["a-completed"]);
+});
+
+it.each(["disconnected", "removed project"])("keeps queued tasks when the owning host/project becomes %s", async (change) => {
+	const { cache, key, close, finishFirst, rerender } = await startDelayedBatch();
+	if (change === "disconnected") rerender(false);
+	else await act(async () => { cache.setQueryData(key, []); });
+	await act(async () => finishFirst());
+	await waitFor(() => expect(close).toHaveBeenCalledOnce());
+	expect(mocks.post.mock.calls.map((call) => call[2].params.path.sessionId)).toEqual(["a-completed"]);
+});
+
+it("does not add newly completed tasks to the confirmed batch or its partial-failure retry", async () => {
+	mocks.post.mockImplementation(async (_host, _path, options) => options.params.path.sessionId === "b-completed"
+		? { error: { message: "Archive refused" }, response: { status: 409 } }
+		: { data: { ok: true } });
+	const { cache, key, close, finishFirst } = await startDelayedBatch();
+	act(() => cache.setQueryData<WorkspaceSummary[]>(key, (items) => items?.map((item) => item.id !== "project" ? item : {
+		...item, name: "Updated project", sessions: [...item.sessions, task("newly-completed")],
+	})));
+	await waitFor(() => expect(screen.getByText(/Archive 2 completed tasks in/)).toHaveTextContent("Updated project"));
+	await act(async () => finishFirst());
+	expect(await screen.findByRole("alert")).toHaveTextContent("1 of 2 tasks archived. Could not archive 1");
+	expect(screen.getByText(/Archive 1 completed task in/)).toBeVisible();
+	expect(screen.getByText("Only failed tasks from this batch will be retried.")).toBeVisible();
+	mocks.post.mockResolvedValue({ data: { ok: true } });
+	await userEvent.click(screen.getByRole("button", { name: "Retry remaining tasks" }));
+	await waitFor(() => expect(close).toHaveBeenCalledOnce());
+	expect(mocks.post.mock.calls.map((call) => call[2].params.path.sessionId)).toEqual(["a-completed", "b-completed", "b-completed"]);
+	expect(cache.getQueryData<WorkspaceSummary[]>(key)?.[0].sessions.find((session) => session.id === "newly-completed")?.isTerminated).toBeUndefined();
 });
