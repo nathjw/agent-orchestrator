@@ -309,8 +309,8 @@ describe("CreateProjectFlow remote host", () => {
 	it("prepares a clone on the selected host and passes its token to project registration", async () => {
 		const user = userEvent.setup();
 		const onCreateProject = vi.fn().mockResolvedValue(undefined);
-		hostMocks.bPost.mockImplementation(async (path: string) => path === "/api/v1/projects/clone/prepare"
-			? { data: { path: "/repo/empty-repository", preparationId: "prepared-b" } }
+		hostMocks.bPost.mockImplementation(async (path: string) => path === "/api/v1/projects/clone/prepare/stream"
+			? cloneStream({ result: { path: "/repo/empty-repository", preparationId: "prepared-b" } })
 			: { data: projectValidation("/repo/empty-repository") });
 		render(<QueryClientProvider client={new QueryClient()}><CreateProjectFlow
 			mode="choose" initialOpen hostId="host-b" hostLabel="Host B" connected
@@ -324,9 +324,10 @@ describe("CreateProjectFlow remote host", () => {
 		await waitFor(() => expect(onCreateProject).toHaveBeenCalledWith({
 			path: "/repo/empty-repository", clonePreparationId: "prepared-b", workerAgent: "codex", orchestratorAgent: "codex",
 		}));
-		expect(hostMocks.bPost).toHaveBeenCalledWith("/api/v1/projects/clone/prepare", {
+		expect(hostMocks.bPost).toHaveBeenCalledWith("/api/v1/projects/clone/prepare/stream", {
 			body: { remoteUrl: "file:///source/empty-repository.git", destinationParent: "/repo" },
 			signal: expect.any(AbortSignal),
+			parseAs: "stream",
 		});
 		expect(apiMocks.POST).not.toHaveBeenCalled();
 	});
@@ -489,7 +490,7 @@ describe("CreateProjectFlow opening and cloning", () => {
 		const user = userEvent.setup();
 		let validations = 0;
 		apiMocks.POST.mockImplementation(async (path: string) => {
-			if (path === "/api/v1/projects/clone/prepare") return { data: { path: "/repo/empty-repository", remoteUrl: "file:///source/empty-repository.git", preparationId: "prep-incomplete" } };
+			if (path === "/api/v1/projects/clone/prepare/stream") return cloneStream({ result: { path: "/repo/empty-repository", remoteUrl: "file:///source/empty-repository.git", preparationId: "prep-incomplete" } });
 			if (path === "/api/v1/imports/validate") return ++validations === 1 ? { error: { message: "rpc failed: request_id=secret" } } : { data: projectValidation("/repo/empty-repository") };
 			return {};
 		});
@@ -500,15 +501,15 @@ describe("CreateProjectFlow opening and cloning", () => {
 		expect(useUiStore.getState().globalToast?.body).not.toContain("request_id");
 		fireEvent.click(screen.getByText("Continue clone"));
 		expect(await screen.findByTestId("agent-sheet")).toHaveAttribute("data-path", "/repo/empty-repository");
-		expect(apiMocks.POST.mock.calls.filter(([path]) => path === "/api/v1/projects/clone/prepare")).toHaveLength(1);
+		expect(apiMocks.POST.mock.calls.filter(([path]) => path === "/api/v1/projects/clone/prepare/stream")).toHaveLength(1);
 		expect(apiMocks.POST.mock.calls.some(([path]) => path === "/api/v1/projects/clone/cleanup")).toBe(false);
 	});
 
 	it("retries registration without cloning again and lets users keep a failed checkout", async () => {
 		const user = userEvent.setup();
 		const create = vi.fn().mockRejectedValue(new Error("Choose another project name."));
-		apiMocks.POST.mockImplementation(async (path: string) => path === "/api/v1/projects/clone/prepare"
-			? { data: { path: "/repo/empty-repository", remoteUrl: "file:///source/empty-repository.git", preparationId: "prep-kept" } }
+		apiMocks.POST.mockImplementation(async (path: string) => path === "/api/v1/projects/clone/prepare/stream"
+			? cloneStream({ result: { path: "/repo/empty-repository", remoteUrl: "file:///source/empty-repository.git", preparationId: "prep-kept" } })
 			: { data: projectValidation("/repo/empty-repository") });
 		renderChooseFlow({ onCreateProject: create });
 		await openSource(user, "Clone a repo");
@@ -519,7 +520,7 @@ describe("CreateProjectFlow opening and cloning", () => {
 		await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
 		fireEvent.click(await screen.findByText("Keep checkout and close"));
 		await waitFor(() => expect(screen.queryByTestId("agent-sheet")).not.toBeInTheDocument());
-		expect(apiMocks.POST.mock.calls.filter(([path]) => path === "/api/v1/projects/clone/prepare")).toHaveLength(1);
+		expect(apiMocks.POST.mock.calls.filter(([path]) => path === "/api/v1/projects/clone/prepare/stream")).toHaveLength(1);
 		expect(apiMocks.POST).toHaveBeenCalledWith("/api/v1/projects/clone/cleanup", {
 			body: { path: "/repo/empty-repository", preparationId: "prep-kept", keepCheckout: true },
 		});
@@ -528,23 +529,23 @@ describe("CreateProjectFlow opening and cloning", () => {
 	it("automatically retries a temporary registration failure", async () => {
 		const user = userEvent.setup();
 		const create = vi.fn().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValue(undefined);
-		apiMocks.POST.mockImplementation(async (path: string) => path === "/api/v1/projects/clone/prepare"
-			? { data: { path: "/repo/empty-repository", remoteUrl: "file:///source/empty-repository.git", preparationId: "prep-retry" } }
+		apiMocks.POST.mockImplementation(async (path: string) => path === "/api/v1/projects/clone/prepare/stream"
+			? cloneStream({ result: { path: "/repo/empty-repository", remoteUrl: "file:///source/empty-repository.git", preparationId: "prep-retry" } })
 			: { data: projectValidation("/repo/empty-repository") });
 		renderChooseFlow({ onCreateProject: create });
 		await openSource(user, "Clone a repo");
 		fireEvent.click(await screen.findByText("Continue clone"));
 		fireEvent.click(await screen.findByText("Submit agents"));
 		await waitFor(() => expect(create).toHaveBeenCalledTimes(2), { timeout: 5000 });
-		expect(apiMocks.POST.mock.calls.filter(([path]) => path === "/api/v1/projects/clone/prepare")).toHaveLength(1);
+		expect(apiMocks.POST.mock.calls.filter(([path]) => path === "/api/v1/projects/clone/prepare/stream")).toHaveLength(1);
 	});
 
 	it("keeps a failed checkout cleanup retryable before leaving clone", async () => {
 		const user = userEvent.setup();
 		let cleanupAttempts = 0;
 		apiMocks.POST.mockImplementation(async (path: string) => {
-			if (path === "/api/v1/projects/clone/prepare") {
-				return { data: { path: "/repo/incomplete", remoteUrl: "file:///source/incomplete.git", preparationId: "prep-incomplete" } };
+			if (path === "/api/v1/projects/clone/prepare/stream") {
+				return cloneStream({ result: { path: "/repo/incomplete", remoteUrl: "file:///source/incomplete.git", preparationId: "prep-incomplete" } });
 			}
 			if (path === "/api/v1/imports/validate") return { error: { message: "validation unavailable" } };
 			if (path === "/api/v1/projects/clone/cleanup") {

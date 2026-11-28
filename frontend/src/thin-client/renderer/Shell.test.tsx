@@ -166,7 +166,7 @@ it.each(["New project on Host B", "Add project on Host B"])("retains a pending h
 	let registrations = 0;
 	defaultsMocks.post.mockImplementation((path: string) => {
 		if (path === "/api/v1/projects/clone/check") return { data: { remoteUrl: "https://github.com/fixture/project.git", path: "/clones/project", exists: false, canUseExisting: false } };
-		if (path === "/api/v1/projects/clone/prepare") return { data: { path: "/clones/project", preparationId: "prepared-a", remoteUrl: "https://github.com/fixture/project.git" } };
+		if (path === "/api/v1/projects/clone/prepare/stream") return { data: new Response(`data: ${JSON.stringify({ result: { path: "/clones/project", preparationId: "prepared-a", remoteUrl: "https://github.com/fixture/project.git" } })}\n\n`).body };
 		if (path === "/api/v1/projects") return ++registrations === 1 ? pending : Promise.reject(new Error("Registration needs attention"));
 		return {};
 	});
@@ -186,7 +186,7 @@ it.each(["New project on Host B", "Add project on Host B"])("retains a pending h
 	await user.click(screen.getByRole("button", { name: "Retry project setup" }));
 	await waitFor(() => expect(registrations).toBe(2));
 	expect(await screen.findByRole("button", { name: "Keep checkout and close" })).toBeVisible();
-	expect(defaultsMocks.post.mock.calls.filter(([path]) => path === "/api/v1/projects/clone/prepare")).toHaveLength(1);
+	expect(defaultsMocks.post.mock.calls.filter(([path]) => path === "/api/v1/projects/clone/prepare/stream")).toHaveLength(1);
 	await user.click(screen.getByRole("button", { name: "Keep checkout and close" }));
 	await waitFor(() => expect(defaultsMocks.post).toHaveBeenCalledWith("/api/v1/projects/clone/cleanup", {
 		body: { path: "/clones/project", preparationId: "prepared-a", keepCheckout: true },
