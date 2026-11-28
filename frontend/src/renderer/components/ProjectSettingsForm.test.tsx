@@ -409,6 +409,10 @@ describe("ProjectSettingsForm", () => {
 			params: { path: { id: "tg_content_factory_5863f66be3" } },
 			body: expect.objectContaining({ displayName: "TG Content Factory" }),
 		});
+		// Saving can blur the inline editor; check the committed value after reopening it.
+		await screen.findByText("Saved");
+		await userEvent.tab();
+		await beginEdit("Project name");
 		expect(screen.getByLabelText("Project name")).toHaveValue("TG Content Factory");
 	});
 
