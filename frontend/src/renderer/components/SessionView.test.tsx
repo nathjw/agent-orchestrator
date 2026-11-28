@@ -23,7 +23,6 @@ import { setChatDraftBoundary } from "../lib/chat-draft-boundary";
 import { chatDraftScopeKey } from "../lib/chat-drafts";
 import { seedCloudOpening } from "../lib/cloud-opening";
 import { useFileAttachments, type FileAttachment } from "../hooks/useFileAttachments";
-import { forgetSharedSessions, rememberSharedSessions } from "../lib/shared-session-memory";
 
 const navigateMock = vi.hoisted(() => vi.fn());
 const annotationOpen = vi.hoisted(() => ({ current: undefined as import("../../shared/chat-file-reference").OpenFileAnnotation | undefined }));
@@ -83,16 +82,8 @@ const chatSurfaceWorkState = vi.hoisted(() => ({
 	hasRunningTurn: false,
 	queuedTurnCount: 0,
 }));
-const cloudSessionQueryState = vi.hoisted(() => ({
-	data: undefined as WorkspaceSession | undefined,
-	isLoading: false,
-	isError: false,
-	error: null as unknown,
-}));
 // The person's own Cloud workspace.
 const ownCloudOrgState = vi.hoisted(() => ({ org: { id: "cloud-org", slug: "mine", displayName: "Mine", role: "owner" } as { id: string; slug: string; displayName: string; role: string } | undefined }));
-const cloudSessionLookup = vi.hoisted(() => vi.fn());
-const cloudSessionPoll = vi.hoisted(() => vi.fn());
 const cloudGateState = vi.hoisted(() => ({ cloudEnabled: true }));
 const workspaceSessionLookup = vi.hoisted(() => vi.fn());
 const resumeAgentPostMock = vi.hoisted(() => vi.fn());
@@ -828,14 +819,8 @@ vi.mock("../lib/shell-context", async (importOriginal) => ({
 }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	workspaceQueryKeyForHost: (hostId?: string) => hostId ? ["remote-workspaces", hostId] : ["workspaces"],
-	toCloudWorkspaceSession: vi.fn(),
 	refetchCloudProjectsForUnknownSessions: vi.fn(),
 	refreshCloudSessionLifecycle: refreshCloudSessionLifecycleMock,
-	useCloudSessionQuery: (orgId: string | undefined, sessionId: string, enabled: boolean, poll?: boolean) => {
-		cloudSessionLookup(orgId, sessionId, enabled);
-		cloudSessionPoll(poll);
-		return cloudSessionQueryState;
-	},
 	cloudSessionsQueryKey: ["cloud-sessions"],
 	useRemoteSessionProjectKind: () => undefined,
 	workspaceQueryKey: ["workspaces"],
@@ -1104,11 +1089,6 @@ describe("SessionView", () => {
 		interfaceTransitionState.settling = false;
 		interfaceTransitionState.startError = undefined;
 		interfaceTransitionState.status = undefined;
-		cloudSessionQueryState.data = undefined;
-		cloudSessionQueryState.isLoading = false;
-		cloudSessionQueryState.isError = false;
-		cloudSessionQueryState.error = null;
-		forgetSharedSessions();
 		settingsState.chatHarnesses = undefined;
 		chatSurfaceWorkState.controllerBusy = false;
 		chatSurfaceWorkState.hasRunningTurn = false;
@@ -1378,42 +1358,6 @@ describe("SessionView", () => {
 		expect(resumeAgentPostMock).toHaveBeenCalledTimes(1);
 	});
 
-	it("keeps a newly selected Cloud session mounted while its row resolves", () => {
-		workspaceQueryState.data = [];
-		cloudSessionQueryState.isLoading = true;
-		workspaceSessionLookup.mockClear();
-
-		render(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="cloud-session" />);
-
-		expect(screen.queryByText("session not found")).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Switch to chat UI" })).not.toBeInTheDocument();
-		expect(workspaceSessionLookup).toHaveBeenCalledWith("cloud-session", undefined, false);
-		expect(screen.getByTestId("cloud-session-loader-screen")).toBeInTheDocument();
-	});
-
-	it("polls the direct Cloud lookup only while the session list does not have it", () => {
-		// Opened before the list has it (created through the API, or in a project
-		// the list has not fetched yet), the view shows the direct lookup, which
-		// must keep refreshing or its lifecycle stays where it was at open.
-		workspaceQueryState.data = [];
-		cloudSessionPoll.mockClear();
-		const view = render(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" />);
-		expect(cloudSessionPoll).toHaveBeenLastCalledWith(true);
-
-		workspaceQueryState.data = [
-			...workspaces,
-			{
-				id: "cloud-project", name: "Cloud project", kind: "cloud", path: "",
-				sessions: [{ ...workerSession("sess-1"), workspaceId: "cloud-project", cloud: { orgId: "cloud-org" } }],
-			},
-		];
-		view.rerender(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" />);
-		expect(cloudSessionPoll).toHaveBeenLastCalledWith(false);
-	});
-
-
-
-
 	it("keeps a Cloud Chat session's shell on the Cloud surface", () => {
 		const cloudSession: WorkspaceSession = {
 			...workerSession("sess-1"),
@@ -1448,13 +1392,6 @@ describe("SessionView", () => {
 		expect(screen.getByTestId("cloud-chat-target")).toHaveTextContent("chat");
 	});
 
-	it("keeps an unscoped local session available when Cloud is offline", () => {
-		cloudSessionQueryState.isError = true;
-		render(<SessionView cloudOrgId="cloud-org" sessionId="sess-1" />);
-		expect(screen.getByTestId("terminal-center")).toBeInTheDocument();
-		expect(cloudSessionLookup).toHaveBeenLastCalledWith("cloud-org", "sess-1", false);
-	});
-
 	it("waits for the direct session lookup after the workspace list has loaded", () => {
 		workspaceQueryState.data = [];
 		workspaceQueryState.directLoading = true;
@@ -1462,40 +1399,6 @@ describe("SessionView", () => {
 		expect(screen.queryByText(/Session not found/)).not.toBeInTheDocument();
 		workspaceQueryState.directLoading = false;
 		view.rerender(<SessionView projectId="proj-1" sessionId="starting-orchestrator" />);
-		expect(screen.getByText(/Session not found/)).toBeInTheDocument();
-	});
-
-	it("says a session from another workspace is no longer shared, not that it was cleaned up", async () => {
-		const { CloudCpError } = await vi.importActual<typeof import("../lib/cloud-cp")>("../lib/cloud-cp");
-		workspaceQueryState.data = [];
-		cloudSessionQueryState.isError = true;
-		cloudSessionQueryState.error = new CloudCpError("You do not have access to this session.", { status: 403, code: "forbidden" });
-		render(<SessionView cloudOrgId="owners-org" projectId="shared-project" sessionId="unshared" />);
-		expect(screen.getByText("This session is no longer shared with you. Pick another from the sidebar.")).toBeInTheDocument();
-		expect(screen.queryByText(/cleaned up/)).not.toBeInTheDocument();
-	});
-
-	it("says a session shared earlier is no longer shared once it drops off the list, though its route names no workspace", () => {
-		// The shared list showed it earlier in this run; now the owner removed access.
-		rememberSharedSessions("https://cloud.example.test", "guest-user", ["was-shared"]);
-		workspaceQueryState.data = [];
-		render(<SessionView projectId="shared-project" sessionId="was-shared" />);
-		expect(screen.getByText("This session is no longer shared with you. Pick another from the sidebar.")).toBeInTheDocument();
-	});
-
-	it("still says not found for a missing session that was never shared, or shared with another account", () => {
-		rememberSharedSessions("https://cloud.example.test", "another-account", ["was-shared"]);
-		workspaceQueryState.data = [];
-		render(<SessionView projectId="my-project" sessionId="was-shared" />);
-		expect(screen.getByText(/Session not found/)).toBeInTheDocument();
-	});
-
-	it("still says not found for a missing session in the person's own workspace", async () => {
-		const { CloudCpError } = await vi.importActual<typeof import("../lib/cloud-cp")>("../lib/cloud-cp");
-		workspaceQueryState.data = [];
-		cloudSessionQueryState.isError = true;
-		cloudSessionQueryState.error = new CloudCpError("Not found.", { status: 404, code: "not_found" });
-		render(<SessionView cloudOrgId="cloud-org" projectId="my-project" sessionId="deleted" />);
 		expect(screen.getByText(/Session not found/)).toBeInTheDocument();
 	});
 
@@ -2329,21 +2232,6 @@ describe("SessionView", () => {
 			expect(within(loader).getByTestId("multi-step-loader-step")).toHaveTextContent("Creating the workspace");
 		});
 
-		it("shows from the first frame, before a just-created Chat session resolves", async () => {
-			workspaceQueryState.data = [];
-			cloudSessionQueryState.isLoading = true;
-			try {
-				const view = render(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" />);
-				act(() => seedCloudOpening(view.client, "cloud-org", "sess-1", opening("chat")));
-				expect(await within(screen.getByTestId("cloud-session-loader-screen")).findByRole("figure", { name: queued })).toBeInTheDocument();
-				// One started in the terminal does not show it: the agent gets it as its prompt.
-				act(() => seedCloudOpening(view.client, "cloud-org", "sess-1", opening("tui")));
-				await waitFor(() => expect(screen.queryByRole("figure", { name: queued })).not.toBeInTheDocument());
-			} finally {
-				cloudSessionQueryState.isLoading = false;
-			}
-		});
-
 		it("does not show on a terminal session's startup screen", async () => {
 			const session = workerSession("sess-2");
 			session.runtimeConnected = false;
@@ -2367,42 +2255,6 @@ describe("SessionView", () => {
 			expect(screen.queryByRole("figure", { name: queued })).not.toBeInTheDocument();
 			expect(screen.getByTestId("cloud-chat-surface")).toBeInTheDocument();
 		});
-	});
-
-	it("leaves a booting Coder Chat session's events to its chat, from before the session resolves", async () => {
-		vi.useFakeTimers({ shouldAdvanceTime: true });
-		try {
-			// Just created: the list does not have it yet.
-			workspaceQueryState.data = [];
-			cloudSessionQueryState.isLoading = true;
-			const view = render(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" />);
-			expect(screen.getByTestId("cloud-session-loader-screen")).toBeInTheDocument();
-			await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
-			expect(listSessionEventsMock).not.toHaveBeenCalled();
-			// It resolves as a Chat session whose Coder workspace boots for minutes.
-			workspaceQueryState.data = [...workspaces, {
-				id: "cloud-project", name: "Cloud project", kind: "cloud", path: "",
-				sessions: [{
-					...workerSession("sess-1"), workspaceId: "cloud-project", mode: "chat", runtimeConnected: false,
-					cloud: { orgId: "cloud-org", sandboxProvider: "coder", desiredState: "running", observedState: "provisioning" },
-				}],
-			}];
-			cloudSessionQueryState.isLoading = false;
-			view.rerender(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" />);
-			expect(screen.getByTestId("cloud-session-loader-screen")).toBeInTheDocument();
-			expect(screen.getByTestId("cloud-chat-surface")).toBeInTheDocument();
-			await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-			// The chat under the screen reads them (mocked here); the screen reads none itself.
-			expect(listSessionEventsMock).not.toHaveBeenCalled();
-			// Its steps follow the chat's list.
-			act(() => view.client.setQueryData(["cloud-chat-events", "cloud-org", "sess-1"], [
-				{ type: "worker.connected", createdAt: new Date().toISOString(), sequence: 1, sessionId: "sess-1", payload: {} },
-			]));
-			await waitFor(() => expect(screen.getByTestId("multi-step-loader-step")).toHaveTextContent("Preparing your repository and agent"));
-		} finally {
-			vi.useRealTimers();
-			cloudSessionQueryState.isLoading = false;
-		}
 	});
 
 	it("reads a booting terminal session's events once, then only as a safety net while its stream is open", async () => {

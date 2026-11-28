@@ -117,14 +117,10 @@ import { conversationQueryKey, conversationSettled } from "../hooks/useConversat
 import { discardCapturedPendingFileAttachments } from "../hooks/useFileAttachments";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOffering } from "../hooks/useCloudOffering";
-import { CloudCpError, type CloudCpAOReviewRun, type CloudCpClientEvent, type CloudCpSessionReviewState } from "../lib/cloud-cp";
-import { useCloudOrg } from "../hooks/useCloudOrg";
-import { sessionWasSharedWithYou } from "../lib/shared-session-memory";
+import { type CloudCpAOReviewRun, type CloudCpClientEvent, type CloudCpSessionReviewState } from "../lib/cloud-cp";
 import {
 	refetchCloudProjectsForUnknownSessions,
 	refreshCloudSessionLifecycle,
-	toCloudWorkspaceSession,
-	useCloudSessionQuery,
 	useRemoteSessionProjectKind,
 	useWorkspaceQuery,
 	useWorkspaceSession,
@@ -165,7 +161,6 @@ import { cn } from "../lib/utils";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
 import { canArchiveWorkerSession, isOrchestratorSession, sessionAgentExited, sessionIsActive, type SessionArtifact, type WorkspaceSummary } from "../types/workspace";
 import { terminalTargetBelongsToSession, type TerminalTarget } from "../types/terminal";
-import { useCloudSessionPresence } from "../hooks/useCloudSessionPresence";
 import { useSessionMenuAvailable } from "../hooks/useAppMenuCommand";
 import { focusAfterPaint, useSessionShortcut } from "../hooks/useAppShortcut";
 import { openComposerModelPicker, toggleComposerDictation } from "../lib/composer-shortcuts";
@@ -511,54 +506,17 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 	const listedMatches = (projectId ? routedWorkspaces : workspaces.filter((workspace) => workspace.kind !== "cloud"))
 		.flatMap((workspace) => workspace.sessions.filter((candidate) => candidate.id === sessionId));
 	const listedSession = listedMatches.length === 1 ? listedMatches[0] : undefined;
-	const routedWorkspace = projectId
-		? routedWorkspaces.find((workspace) => listedSession && workspace.sessions.includes(listedSession)) ??
-			(routedWorkspaces.length === 1 ? routedWorkspaces[0] : undefined)
-		: undefined;
 	const ambiguousRoute = listedMatches.length > 1 || Boolean(projectId && routedWorkspaces.length > 1 && !listedSession);
-	const isCloudRoute = routedWorkspace?.kind === "cloud";
-	// The unscoped /sessions/:id route is local; Cloud sessions have project routes.
-	// Newly-created Cloud sessions can be routed before the list cache refreshes.
-	const cloudLookupEnabled = Boolean(cloudOrgId && projectId && !ambiguousRoute && (isCloudRoute || (!routedWorkspace && !listedSession)));
-	// A project shared from another organization is looked up in that one.
-	const routeCloudOrgId = routedWorkspace?.cloudOrgId ?? cloudOrgId;
-	const cloudRouteSession = useCloudSessionQuery(
-		routeCloudOrgId,
-		sessionId,
-		cloudLookupEnabled,
-		!listedSession,
-	);
-	// The person's own workspace: a missing session in another one was shared
-	// with them, so it is gone because it no longer is.
-	const { org: ownCloudOrg } = useCloudOrg(Boolean(routeCloudOrgId) && !hostId);
-	const localLookupEnabled = !ambiguousRoute && !isCloudRoute && (
-		!cloudOrgId || !projectId || Boolean(listedSession && !listedSession.cloud) ||
-		Boolean(routedWorkspace) || cloudRouteSession.isError ||
-		Boolean(projectId && cloudRouteSession.data && cloudRouteSession.data.projectId !== projectId)
-	);
-	const workspaceSessionQuery = useWorkspaceSession(sessionId, undefined, !hostId && localLookupEnabled);
-	const directCloudWorkspace = cloudRouteSession.data
-		? workspaces.find((workspace) => workspace.kind === "cloud" && workspace.id === cloudRouteSession.data?.projectId)
-		: undefined;
-	const cloudSessionWorkspace = directCloudWorkspace ?? (isCloudRoute ? routedWorkspace : undefined);
-	const directCloudSession = routeCloudOrgId && cloudRouteSession.data && (!routedWorkspace || isCloudRoute) &&
-		projectId === cloudRouteSession.data.projectId
-		? toCloudWorkspaceSession(cloudRouteSession.data, {
-			id: cloudSessionWorkspace?.id ?? cloudRouteSession.data.projectId,
-			displayName: cloudSessionWorkspace?.name ?? "Cloud project",
-		}, routeCloudOrgId)
-		: undefined;
+	const workspaceSessionQuery = useWorkspaceSession(sessionId, undefined, !hostId && !ambiguousRoute);
 	const fallbackSession = !projectId || workspaceSessionQuery.data?.workspaceId === projectId
 		? workspaceSessionQuery.data : undefined;
-	const scopedFallback = routedWorkspace && fallbackSession && Boolean(fallbackSession.cloud) !== isCloudRoute
-		? undefined : fallbackSession;
 	// What a host showed last stays until a read replaces it, also across a failed
 	// read or a reconnect; only a host that refuses this device takes it away.
 	const remoteCode = hostId && remoteSessionQuery.error ? apiErrorCode(remoteSessionQuery.error) : undefined;
 	const hostUnreachable = Boolean(hostId) && (!remoteBase || HOST_UNREACHABLE_CODES.has(remoteCode));
 	const hostRefused = remoteCode === "BAD_PASSWORD" || remoteCode === "HOST_API_INCOMPATIBLE";
 	const session = hostId ? (!hostRefused && remoteSessionQuery.data?.workspaceId === (projectId ?? remoteSessionQuery.data?.workspaceId) ? remoteSessionQuery.data : undefined)
-		: ambiguousRoute ? undefined : listedSession ?? directCloudSession ?? scopedFallback;
+		: ambiguousRoute ? undefined : listedSession ?? fallbackSession;
 	const taskAgents = useTaskAgents(session, hostId, initialTaskAgentId);
 	const [linkedWorktree, setLinkedWorktree] = useState<{ sessionId: string; hostId?: string; path: string }>();
 	const linkedWorktreePath = linkedWorktree?.sessionId === sessionId && linkedWorktree.hostId === hostId ? linkedWorktree.path : undefined;
@@ -574,9 +532,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 	const accountSwitchingLabel = interfaceUi.accountMoveTarget
 		? t("settings.agentAccounts.switching", { email: accountLabel(interfaceUi.accountMoveTarget) })
 		: undefined;
-	// Reading a cloud session counts as using it, so it is not idle-paused
-	// under someone who is watching the agent work.
-	useCloudSessionPresence(session?.cloud?.orgId, session?.cloud ? session.id : undefined, Boolean(session?.cloud));
 	const { draftBoundaries: chatDraftBoundaries, confirmUnsafeDraftLeave } = interfaceUi;
 	const remoteHostsEnabled = useUiStore((state) => state.remoteHosts);
 	const setRemoteHosts = useUiStore((state) => state.setRemoteHosts);
@@ -605,7 +560,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 		() => () => aoBridge.app.setChatDraftRisk?.([]),
 		[sessionId],
 	);
-	const { client: cloudCpClient, ready: cloudCpReady, baseUrl: cloudCpBaseUrl, userId: cloudCpUserId } = useCloudCp();
+	const { client: cloudCpClient, ready: cloudCpReady, baseUrl: cloudCpBaseUrl } = useCloudCp();
 	// The session's own organization decides whether it can be shared (feature=share).
 	const sessionOffering = useCloudOffering(Boolean(session?.cloud), session?.cloud?.orgId);
 	const theme = useResolvedTheme();
@@ -853,7 +808,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 	// "restoring_agent" while the sandbox is still running (a transient runtime
 	// relay drop mid-turn). A terminal re-mint (cloudReconnecting, covers a blank
 	// flash) and a genuine workspace restart still raise the loader.
-	const cloudSessionResolving = cloudLookupEnabled && cloudRouteSession.isLoading;
 	// A Freestyle Chat session starting or waking stays on its conversation, not
 	// the startup screen: its composer shimmers and its messages queue until the
 	// worker connects (cloudChatStartingInPlace). Latched until it connects, so
@@ -871,7 +825,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 	if (freestyleChat && (isCloudPausedStage(cloudStage) || cloudStage === "resuming_workspace")) chatWakingRef.current = sessionId;
 	else if (!chatStartingInPlace) chatWakingRef.current = "";
 	const chatWaking = chatWakingRef.current === sessionId && chatStartingInPlace;
-	const showLifecycleLoader = !startupFailure && !chatStartingInPlace && ((!session && cloudSessionResolving) || (hasConnectedOnce
+	const showLifecycleLoader = !startupFailure && !chatStartingInPlace && ((hasConnectedOnce
 		? (cloudReconnecting || workspaceRestarting)
 		: (cloudReconnecting || (cloudStage != null && !isCloudPausedStage(cloudStage) && !sessionReady))));
 	const loaderVisibleLongEnoughRef = useRef("");
@@ -2837,31 +2791,16 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 			inspectorMotionReadyRef.current = null;
 		};
 	}, [hasInspector, uiSessionId]);
-	// A Cloud tab may arrive before the paginated workspace cache contains its
-	// row. Keep the session surface (and its switch control) mounted while the
-	// direct control-plane lookup is in flight; only show "not found" after
-	// both sources have settled.
-	if (!session && (hostId ? !remoteSessionQuery.isLoading : !workspaceQuery.isLoading && !workspaceSessionQuery.isLoading && !cloudSessionResolving)) {
+	if (!session && (hostId ? !remoteSessionQuery.isLoading : !workspaceQuery.isLoading && !workspaceSessionQuery.isLoading)) {
 		const remoteError = hostId ? t(remoteCode === "BAD_PASSWORD" ? "remote.hostUnauthorized"
 			: remoteCode === "HOST_API_INCOMPATIBLE" ? "remote.hostIncompatible"
 			: hostUnreachable
 				? "remote.hostOffline" : remoteSessionQuery.isError ? "remote.loadSessionFailed" : "session.notFound") : undefined;
-		// A shared session's route names no organization, and once its sharing
-		// ends it is gone from the shared list too: it reads as shared because
-		// the list showed it earlier in this run.
-		const routeError = cloudRouteSession.error;
-		const noLongerShared = !hostId && (
-			sessionWasSharedWithYou(cloudCpBaseUrl, cloudCpUserId, sessionId) ||
-			(Boolean(routeCloudOrgId) && (
-				(ownCloudOrg !== undefined && routeCloudOrgId !== ownCloudOrg.id) ||
-				(routeError instanceof CloudCpError && routeError.status === 403)
-			))
-		);
 		return (
 			<div className="flex h-full min-h-0 flex-col bg-background" data-testid="session-missing">
 				<PageTopbar />
 				<div className="grid min-h-0 flex-1 place-items-center p-6 text-center font-mono text-xs text-passive" role={remoteError ? "alert" : undefined}>
-					{remoteError ?? t(noLongerShared ? "session.noLongerShared" : "session.notFound")}
+					{remoteError ?? t("session.notFound")}
 				</div>
 			</div>
 		);
