@@ -11,7 +11,7 @@ export function isCommandPaletteEnabled(version?: string, isDev: boolean = impor
  * settings page, shared-with-you notices, access tags). VITE_AO_TEAMS decides
  * when the build set it ("on" or "off"); otherwise dev and nightly builds have
  * Teams and stable ones don't. Without Teams, Share makes links only, as
- * before Teams. See src/shared/teams-flag.ts.
+ * before Teams.
  */
 export function isTeamsEnabled(
 	version?: string,

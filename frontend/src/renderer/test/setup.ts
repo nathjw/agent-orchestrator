@@ -440,25 +440,6 @@ if (typeof window !== "undefined") {
 			setAttentionState: () => undefined,
 			onOpenSession: () => () => undefined,
 		},
-		appState: {
-			getMigration: async () => ({ status: "pending" }),
-			setMigration: async () => undefined,
-			getExperimentCohort: async () => null,
-			claimFirstRunExperimentExposure: async () => false,
-			getFirstRunProjectPrompt: async () => "seen",
-			markFirstRunProjectPromptSeen: async () => undefined,
-		},
-		cliLink: {
-			setEnabled: async () => undefined,
-			inspect: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
-			link: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
-			unlink: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
-		},
-		cliShadow: {
-			inspect: async () => ({ kind: "unknown" as const }),
-			replace: async () => ({ ok: false as const, code: "io" as const, message: "Not available in this environment." }),
-			reveal: async () => undefined,
-		},
 		uiSettings: {
 			get: async () => ({ ...DEFAULT_UI_SETTINGS }),
 			set: async (settings) => coerceUiSettings({ ...DEFAULT_UI_SETTINGS, ...settings }),

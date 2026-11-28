@@ -383,25 +383,6 @@ const fallbackBridge = ({
 			setAttentionState: () => undefined,
 			onOpenSession: () => () => undefined,
 		},
-		appState: {
-			getMigration: async () => ({ status: "pending" }),
-			setMigration: async () => undefined,
-			getExperimentCohort: async () => null,
-			claimFirstRunExperimentExposure: async () => false,
-			getFirstRunProjectPrompt: async () => "seen" as const,
-			markFirstRunProjectPromptSeen: async () => undefined,
-		},
-		cliLink: {
-			setEnabled: async () => undefined,
-			inspect: async () => ({ ok: false as const, code: "unsupported" as const, message: "The desktop app is required to link the global ao command." }),
-			link: async () => ({ ok: false as const, code: "unsupported" as const, message: "The desktop app is required to link the global ao command." }),
-			unlink: async () => ({ ok: false as const, code: "unsupported" as const, message: "The desktop app is required to link the global ao command." }),
-		},
-		cliShadow: {
-			inspect: async () => ({ kind: "unknown" as const }),
-			replace: async () => ({ ok: false as const, code: "io" as const, message: "Not available in this environment." }),
-			reveal: async () => undefined,
-		},
 		uiSettings: {
 			get: async () => ({ ...DEFAULT_UI_SETTINGS }),
 			set: async (settings) => coerceUiSettings({ ...DEFAULT_UI_SETTINGS, ...settings }),

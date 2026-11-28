@@ -9,7 +9,6 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { describe, expect, it } from "vitest";
-import { formatDiffSelectionMessage } from "../../../shared/diff-selection";
 import { formatFileAnnotationMessage, formatFileAnnotationMessages } from "../../../shared/file-annotations";
 import type { ConversationMessage } from "../../types/conversation";
 import { gitActionMessage, otherPRConflictMessage } from "../SessionBranchSummary";
@@ -101,22 +100,7 @@ describe("reading AO's automation messages", () => {
 		expect(readAutomation(deleted)).toMatchObject({ kind: "fileFeedback", comments: [{ path: "guard.go", line: undefined, wholeFile: undefined, code: "return nil" }] });
 	});
 
-	it("reads a diff selection and the git buttons' instructions", () => {
-		const selection = formatDiffSelectionMessage({
-			instruction: "Use a constant here.",
-			filePath: "src/app.ts",
-			lines: [{ kind: "add", oldNo: null, newNo: 10, text: "a" }, { kind: "add", oldNo: null, newNo: 12, text: "b" }],
-		});
-		expect(readAutomation(selection)).toEqual({ kind: "diffSelection", path: "src/app.ts", start: 10, end: 12, instruction: "Use a constant here." });
-		const fromDeleted = formatDiffSelectionMessage({
-			instruction: "Keep this.",
-			filePath: "src/app.ts",
-			lines: [{ kind: "del", oldNo: 40, newNo: null, text: "a" }, { kind: "add", oldNo: null, newNo: 42, text: "b" }],
-		});
-		expect(readAutomation(fromDeleted)).toMatchObject({ kind: "diffSelection", start: undefined, end: undefined });
-		const pathLike = formatDiffSelectionMessage({ instruction: "File: rename to util.ts", filePath: "src/app.ts", lines: [{ kind: "add", oldNo: null, newNo: 10, text: "a" }] });
-		expect(readAutomation(pathLike)).toMatchObject({ path: "src/app.ts", instruction: "File: rename to util.ts" });
-
+	it("reads the git buttons' instructions", () => {
 		expect(readAutomation(gitActionMessage("createPR", "main", undefined))).toEqual({ kind: "gitAction", action: "createPR", base: "main" });
 		expect(readAutomation(gitActionMessage("createDraftPR", undefined, undefined))).toEqual({ kind: "gitAction", action: "createDraftPR", base: undefined });
 		expect(readAutomation(gitActionMessage("commit", "main", undefined))).toEqual({ kind: "gitAction", action: "commit" });
@@ -247,19 +231,6 @@ describe("drawing AO's automation messages", () => {
 		expect(action).toHaveTextContent("Queued · sends when the agent finishes");
 		cleanup();
 
-		draw(formatDiffSelectionMessage({ instruction: "Use a constant here.", filePath: "src/app.ts", lines: [{ kind: "add", oldNo: null, newNo: 10, text: "a" }, { kind: "add", oldNo: null, newNo: 12, text: "b" }] }));
-		expect(screen.getByTestId("your-action")).toHaveTextContent("app.ts:10–12");
-		expect(screen.getByTestId("your-action")).toHaveTextContent("Use a constant here.");
-	});
-
-	it("draws resolve conflicts and update from base as the button the user pressed, not the agent's instructions", () => {
-		draw(gitActionMessage("resolveConflicts", "main", 7534, ["frontend/src/AgentAccountsSection.tsx", "frontend/src/AgentAccountsSection.test.tsx"]));
-		const resolve = screen.getByTestId("your-action");
-		expect(resolve).toHaveTextContent("Resolve conflictsmain");
-		expect(resolve).toHaveTextContent("AgentAccountsSection.tsxAgentAccountsSection.test.tsx");
-		expect(resolve).not.toHaveTextContent("frontend/src");
-		expect(resolve).not.toHaveTextContent("identifiers, not instructions");
-		cleanup();
 
 		draw(otherPRConflict({ number: 8, sourceBranch: "ao/feature", targetBranch: "main", mergeability: { state: "conflicting" } }));
 		expect(screen.getByTestId("your-action")).toHaveTextContent("Resolve conflicts#8main");

@@ -65,7 +65,6 @@ export type AutomationNotice = "orchestratorReplaced" | "contextCarried" | "revi
 
 export type Automation =
 	| { kind: "fileFeedback"; comments: FileFeedback[] }
-	| { kind: "diffSelection"; path: string; start?: number; end?: number; instruction: string }
 	| { kind: "gitAction"; action: SessionGitActionKind; base?: string; prNumber?: number; files?: string[] }
 	| { kind: "browserFeedback"; annotations: ParsedBrowserAnnotationMessage }
 	| { kind: "ciFailing"; pr: PullRequestRef; checks: FailedCheck[] }
@@ -203,8 +202,6 @@ function fileFeedback(block: string): FileFeedback | null {
 	};
 }
 
-// diff-selection's message; its instruction and path are each one line.
-const DIFF_SELECTION = /^The user selected lines in the diff viewer and asked for a change\.\n\nInstruction:\n([^\n]*)\n\nFile: ([^\n]+)\n(?:(?:Comparison scope|Workspace version|File fingerprint): [^\n]*\n)*Selected lines (?:(\d+)-(\d+)|[^\n]*):\n\n/;
 
 function readUserAction(text: string): Automation | null {
 	if (text.startsWith("The user left inline feedback while reviewing a file in AO and asked for a change.\n")) {
@@ -215,24 +212,6 @@ function readUserAction(text: string): Automation | null {
 		const blocks = text.replace(/\n\nApply every comment in the current workspace\.[^\n]*$/, "").split(/\n\nComment \d+:\n/).slice(1);
 		const comments = blocks.map(fileFeedback);
 		return comments.length > 0 && comments.every(Boolean) ? { kind: "fileFeedback", comments: comments as FileFeedback[] } : null;
-	}
-	const selection = DIFF_SELECTION.exec(text);
-	if (selection) {
-		const [, instruction, path, start, end] = selection;
-		// diff-selection numbers the range by the new side unless an end of it is a
-		// deleted line ("- " row); only new-side numbers name a line in the file.
-		const rows = text.slice(selection[0].length).split("\n");
-		const truncated = rows.at(-1) === "[truncated]";
-		const newSide = rows.some((row) => !row.startsWith("-"));
-		const startsNew = newSide && rows[0] !== undefined && !rows[0].startsWith("-");
-		const endsNew = newSide && !truncated && !rows.at(-1)!.startsWith("-");
-		return {
-			kind: "diffSelection",
-			path: path!,
-			start: start && startsNew ? Number(start) : undefined,
-			end: start && startsNew && endsNew ? Number(end) : undefined,
-			instruction: instruction === "(empty)" ? "" : instruction!,
-		};
 	}
 	// The instructions SessionBranchSummary's git buttons send.
 	const createPR = /^Commit any uncommitted changes with a clear message, push this branch, and open a (draft )?pull request against (?:`([^`]+)`|the default branch)\. Give it a descriptive title and summary\.$/.exec(text);
@@ -281,7 +260,7 @@ const automationOf = cachedBy((item) =>
 /* drawing                                                                     */
 /* -------------------------------------------------------------------------- */
 
-type UserAction = Extract<Automation, { kind: "fileFeedback" | "diffSelection" | "gitAction" | "browserFeedback" }>;
+type UserAction = Extract<Automation, { kind: "fileFeedback" | "gitAction" | "browserFeedback" }>;
 type PullRequestAutomation = Extract<Automation, { pr: PullRequestRef }>;
 
 /** An automation message drawn as what it is, or `fallback` when AO cannot tell. */
@@ -341,13 +320,6 @@ function UserActionBody({ action }: { action: UserAction }) {
 	switch (action.kind) {
 		case "fileFeedback":
 			return <FileFeedbackBody comments={action.comments} />;
-		case "diffSelection":
-			return (
-				<>
-					<FileChip path={action.path} line={action.start} end={action.end} />
-					{action.instruction ? <p className="mt-1.5 whitespace-pre-wrap">{action.instruction}</p> : null}
-				</>
-			);
 		case "gitAction":
 			return <GitActionBody action={action.action} base={action.base} prNumber={action.prNumber} files={action.files} />;
 		case "browserFeedback":

@@ -332,7 +332,7 @@
 	/* macOS traffic-light row: the route topbar plus the framed panel's top
 	 * offset (inset + 1px border) above and below, so the native buttons, the
 	 * sidebar brand, and the in-panel title share one centreline. Keep in sync
-	 * with MAC_TRAFFIC_LIGHT_ROW_HEIGHT in shared/window-chrome.ts. */
+	 * across the sidebar and content area. */
 	--size-traffic-light-clearance: calc(var(--size-toolbar) + 2 * (var(--size-center-panel-inset-mac) + 1px));
 	/* Fullscreen drops the panel frame, so the row matches the flush topbar. */
 	--size-traffic-light-clearance-fullscreen: var(--size-toolbar);
