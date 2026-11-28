@@ -128,13 +128,8 @@ type Config struct {
 	// extension, which is enabled when the agent advertises it.
 	SteerRequest *SteerRequest
 	// SteerDrain is for an agent that collects mid-turn guidance itself with
-	// an agent-to-client request. It takes precedence over SteerPrompt and
-	// SteerRequest.
+	// an agent-to-client request. It takes precedence over SteerRequest.
 	SteerDrain *SteerDrain
-	// SteerPrompt is for an agent that takes mid-turn guidance as another
-	// session/prompt on the running session. It takes precedence over
-	// SteerRequest.
-	SteerPrompt *SteerPrompt
 	// ValidateTurnSettings rejects provider settings that cannot be applied to a
 	// live process. The initial permission mode is the launch-time value.
 	ValidateTurnSettings TurnSettingsValidator

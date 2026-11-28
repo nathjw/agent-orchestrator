@@ -12,7 +12,6 @@ const (
 	HarnessOpenCodeV2  AgentHarness = "opencode-v2"
 	HarnessGrok        AgentHarness = "grok"
 	HarnessDroid       AgentHarness = "droid"
-	HarnessAgy         AgentHarness = "agy"
 	HarnessCursor      AgentHarness = "cursor"
 	HarnessQwen        AgentHarness = "qwen"
 	HarnessGemini      AgentHarness = "gemini"
@@ -24,7 +23,6 @@ const (
 	HarnessUnreal      AgentHarness = "unreal-agent"
 	HarnessDeepSeek    AgentHarness = "deepseek-harness"
 	HarnessDockerAgent AgentHarness = "docker-agent"
-	HarnessHermes      AgentHarness = "hermes"
 	// HarnessFake is retained for existing test fixtures and historical session
 	// rows, but is not user-selectable.
 	HarnessFake AgentHarness = "fake"
