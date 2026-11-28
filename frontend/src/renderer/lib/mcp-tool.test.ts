@@ -141,68 +141,7 @@ describe("aoToolView: pages", () => {
 	});
 });
 
-describe("aoToolView: computer use", () => {
-	it.each([
-		["launch_app", { name: "Calculator" }, "Opened Calculator"],
-		["launch_app", { name: "/Applications/Xcode.app" }, "Opened Xcode"],
-		["launch_app", { bundle_id: "com.apple.calculator" }, "Opened com.apple.calculator"],
-		["list_windows", { app: "Calculator" }, "Looked at Calculator windows"],
-		["list_windows", {}, "Looked at open windows"],
-		["get_window_state", { pid: 1, window_id: 2 }, "Looked at a window"],
-		["bring_to_front", { pid: 1 }, "Brought an app to the front"],
-		["click", { element_token: "s00000001:5" }, "Clicked"],
-		["click", { x: 1, y: 2, button: "right" }, "Right-clicked"],
-		["click", { x: 1, y: 2, count: 2 }, "Double-clicked"],
-		["click", { x: 1, y: 2, modifier: ["cmd"] }, "⌘-clicked"],
-		["type_text", { text: "12" }, 'Typed "12"'],
-		["press_key", { key: "return" }, "Pressed Return"],
-		["press_key", { key: "s", modifiers: ["cmd", "shift"] }, "Pressed ⌘⇧S"],
-	])("%s %j reads %s", (tool, input, label) => {
-		expect(aoToolView(claude(tool, input, ["✅ Performed AXPress on [5] AXButton \"\".\n\nwindow_id=1634 pid=92562"]))?.label).toBe(label);
-	});
-
-	it("never opens onto the agent's accessibility tree", () => {
-		const view = aoToolView(claude("get_window_state", { pid: 1, window_id: 2 }, ["window_id=1634 pid=92562 size=460x816\n- [0] AXWindow"]));
-		expect(view?.text).toBeUndefined();
-		expect(view?.lines).toBeUndefined();
-	});
-
-	it("shows the whole of a typed text only when the label had to cut it", () => {
-		const long = "The quick brown fox jumps over the lazy dog, twice over";
-		const view = aoToolView(claude("type_text", { text: long }, []));
-		expect(view?.label).toBe('Typed "The quick brown fox jumps over the lazy…"');
-		expect(view?.text).toBe(long);
-		expect(aoToolView(claude("type_text", { text: "12" }, []))?.text).toBeUndefined();
-	});
-
-	it("keeps a tool's name as written when stripping the code and request from its error", () => {
-		const call = claude(
-			"type_text",
-			{ pid: 1, text: "12" },
-			["type_text needs the element_token of the field to type into. (COMPUTER_USE_TEXT_TARGET_REQUIRED) [request h/2z80-001806]"],
-			"failed",
-		);
-		expect(aoToolView(call)).toMatchObject({
-			label: "Couldn't type",
-			error: "type_text needs the element_token of the field to type into.",
-		});
-	});
-
-	it("lists run_steps in plain words and says where a batch stopped", () => {
-		const steps = [
-			{ click: { name: "All Clear", role: "button" } },
-			{ tool: "press_key", args: { key: "s", modifiers: ["cmd"] } },
-			{ type_text: { text: "hello" } },
-		];
-		const done = aoToolView(claude("run_steps", { app: "Calculator", steps }, ["run_steps: 3/3 steps ok\n1. click ok"]));
-		expect(done).toMatchObject({ label: "Took 3 actions in Calculator", state: "completed" });
-		expect(done?.lines?.map((line) => line.text)).toEqual(['1. Clicked "All Clear"', "2. Pressed ⌘S", '3. Typed "hello"']);
-
-		const stopped = aoToolView(claude("run_steps", { app: "Calculator", steps }, ["run_steps: 1/3 steps ok\n1. click ok\n2. press_key failed"]));
-		expect(stopped).toMatchObject({ label: "Stopped in Calculator at step 2 of 3", state: "failed" });
-		expect(stopped?.lines?.[1]).toEqual({ tone: "error", text: "2. Pressed ⌘S" });
-	});
-
+describe("aoToolView: generic fallback", () => {
 	it("leaves an ao tool this build does not know to the generic row", () => {
 		expect(aoToolView(claude("zoom", {}, []))).toBeUndefined();
 		expect(aoToolView(activity({ summary: "Called linear/create_issue" }))).toBeUndefined();

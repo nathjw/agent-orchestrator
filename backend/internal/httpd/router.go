@@ -44,7 +44,6 @@ type ControlDeps struct {
 //	requestLogger → slog-backed access log and 5xx errors, carries the request id
 //	recoverer     → turn a handler panic into 500 instead of crashing the daemon
 //	rendererOrigin → exact renderer-origin boundary for Codex account management
-//	                 and computer use
 //	cors          → CORS allowlist for the Electron renderer / dev origins
 //
 // The per-request timeout is deliberately not global: it wraps only bounded
@@ -60,7 +59,7 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	r.Use(requestLogger(log))
 	r.Use(recoverPanics(log))
 	r.Use(localProfileMiddleware)
-	// Account-management and computer-use routes retain their exact
+	// Account-management routes retain their exact
 	// renderer-only boundary, even for authenticated LAN callers, and so do
 	// mobile controls. Check before CORS can answer a preflight.
 	r.Use(rendererOriginMiddleware(cfg.AllowedOrigins))

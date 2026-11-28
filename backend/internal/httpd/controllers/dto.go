@@ -15,7 +15,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentaccounts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentauth"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
-	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
 	coordinationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
@@ -2526,27 +2525,6 @@ type InstallTargetParam struct {
 	Target string `path:"target" enum:"tmux,gh,claude,codex,opencode,opencode-v2,copilot" description:"Install target identifier: tmux, gh, claude, codex, opencode, opencode-v2, or copilot."`
 }
 
-// ComputerUseStatusResponse is the body of GET /api/v1/computer-use/status and
-// of the daemon-start and permission-grant actions.
-type ComputerUseStatusResponse = computeruse.Status
-
-// ComputerUseCallRequest is the body of POST /api/v1/computer-use/call.
-type ComputerUseCallRequest = computeruse.CallRequest
-
-// ComputerUseCallResponse is the body of POST /api/v1/computer-use/call.
-type ComputerUseCallResponse = computeruse.CallResult
-
-// ComputerUseDoctorResponse is the body of GET /api/v1/computer-use/doctor.
-type ComputerUseDoctorResponse struct {
-	Report string `json:"report" description:"Cua Driver's own environment report (cua-driver doctor)."`
-}
-
-// ComputerUseAgentToolsResponse lists the driver tools AO offers agents as
-// MCP tools, with their input schemas.
-type ComputerUseAgentToolsResponse struct {
-	Tools []computeruse.AgentTool `json:"tools"`
-}
-
 // StartInstallResponse is the body of POST /api/v1/system/install/{target} (202).
 type StartInstallResponse = systeminstall.Job
 
@@ -4257,8 +4235,6 @@ type SettingsResponse struct {
 	ChatHibernationEnabled bool `json:"chatHibernationEnabled"`
 	// VersionRefresh moves idle open sessions to a harness release installed while they ran.
 	VersionRefresh bool `json:"versionRefresh" description:"After a harness update, idle open sessions restart on the new release instead of running the old one until they happen to restart."`
-	// ComputerUse gives new chat sessions the computer-use tools.
-	ComputerUse    bool `json:"computerUse" description:"New chat sessions get tools to drive desktop apps through Cua Driver (Settings, Computer use agents)."`
 	AccountHandoff bool `json:"accountHandoff" description:"A Chat turn refused for a usage limit moves its session to another signed-in account of the same agent with room, and the prompt is retried there once (Settings, Agent accounts)."`
 	// SessionRetentionDays is how long an archived session is kept.
 	SessionRetentionDays int `json:"sessionRetentionDays" description:"Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it."`
@@ -4304,11 +4280,6 @@ type UpdateVersionRefreshRequest struct {
 // UpdateSessionRetentionRequest sets how long archived sessions are kept.
 type UpdateSessionRetentionRequest struct {
 	Days *int `json:"days" description:"Days to keep an archived session whose worktree is released; 0 keeps it." minimum:"0" maximum:"3650"`
-}
-
-// UpdateComputerUseRequest flips whether new chat sessions get the computer-use tools.
-type UpdateComputerUseRequest struct {
-	Enabled *bool `json:"enabled"`
 }
 
 // UpdateAccountHandoffRequest turns the usage-limit account handoff on or off.

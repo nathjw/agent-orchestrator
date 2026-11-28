@@ -60,9 +60,7 @@ func NewLANManager(handler http.Handler, state *authState, defaultPort int, log 
 // prefixes that must never be reachable through the LAN listener: /shutdown,
 // the internal control routes and the Connect Mobile control
 // surface under /api/v1/mobile, developer maintenance routes under /api/v1/dev,
-// host-mutating installer routes under /api/v1/system/install, desktop control
-// through Cua Driver under /api/v1/computer-use and the switch that hands it to
-// new chat sessions at /api/v1/settings/computer-use, and personal
+// host-mutating installer routes under /api/v1/system/install, and personal
 // Codex account-management routes under /api/v1/agents/codex/accounts and
 // /api/v1/agents/codex/account-switches (the harmless read-only Codex model
 // routes stay reachable so mobile can pick a model). Some routes
@@ -81,8 +79,7 @@ var lanControlBlockedPrefixes = []string{
 	"/api/v1/desktop",
 	"/api/v1/side-chats/launch",
 	"/api/v1/system/install",
-	"/api/v1/computer-use",
-	"/api/v1/settings/computer-use",
+
 	"/api/v1/agents/codex/accounts",
 	"/api/v1/agents/codex/account-switches",
 }

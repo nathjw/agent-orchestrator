@@ -90,9 +90,7 @@ type APIDeps struct {
 	// phone's endpoint-refresh route.
 	Endpoints controllers.EndpointSource
 	Installer controllers.Installer
-	// ComputerUse is the Cua Driver integration behind Settings and the computer-use tools.
-	ComputerUse controllers.ComputerUse
-	AgentAuth   controllers.AgentAuthService
+	AgentAuth controllers.AgentAuthService
 	// GitHub is the local GitHub PAT + repos surface.
 	GitHub controllers.GitHubPATService
 	// LinkPreview unfurls external URLs for the renderer's hover cards; nil
@@ -179,7 +177,6 @@ type API struct {
 	identity      *controllers.IdentityController
 	endpoints     *controllers.EndpointsController
 	systemInstall *controllers.SystemInstallController
-	computerUse   *controllers.ComputerUseController
 	agentAuth     *controllers.AgentAuthController
 	linkPreview   *controllers.LinkPreviewController
 	sessionSearch *controllers.SessionSearchController
@@ -248,7 +245,6 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		identity:      &controllers.IdentityController{HostID: deps.HostID},
 		endpoints:     &controllers.EndpointsController{Source: deps.Endpoints},
 		systemInstall: &controllers.SystemInstallController{Installer: deps.Installer},
-		computerUse:   &controllers.ComputerUseController{Svc: deps.ComputerUse},
 		agentAuth:     &controllers.AgentAuthController{Svc: deps.AgentAuth},
 		linkPreview:   &controllers.LinkPreviewController{Svc: deps.LinkPreview},
 		sessionSearch: &controllers.SessionSearchController{Svc: deps.SessionSearch},
@@ -315,7 +311,6 @@ func (a *API) Register(root chi.Router) {
 				ordinary := middleware.Timeout(timeout)(next)
 				upload := middleware.Timeout(max(timeout, 10*time.Minute))(next)
 				clone := middleware.Timeout(max(timeout, 30*time.Minute))(next)
-				computerUse := middleware.Timeout(max(timeout, 2*time.Minute))(next)
 				stackMerge := middleware.Timeout(max(timeout, 3*time.Minute))(next)
 				return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 					// A clone downloads the whole repository inside the request,
@@ -323,13 +318,6 @@ func (a *API) Register(root chi.Router) {
 					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/projects/clone" ||
 						pattern == "/api/v1/projects/clone/prepare" || pattern == "/api/v1/projects/clone/prepare/stream" {
 						clone.ServeHTTP(w, req)
-						return
-					}
-					// A run_steps batch may run for the driver's full 60 s before
-					// its step report and closing window read, and an action is
-					// followed by its own read: either outlasts the REST budget.
-					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/computer-use/call" {
-						computerUse.ServeHTTP(w, req)
 						return
 					}
 					// A stack merge waits up to two minutes for the provider to land
@@ -401,7 +389,6 @@ func (a *API) Register(root chi.Router) {
 			a.identity.Register(r)
 			a.endpoints.Register(r)
 			a.systemInstall.Register(r)
-			a.computerUse.Register(r)
 			a.agentAuth.Register(r)
 			a.linkPreview.Register(r)
 			a.sessionSearch.Register(r)

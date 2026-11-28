@@ -11,7 +11,6 @@ func TestLocalProfileRefusesExcludedRoutesBeforeHandlers(t *testing.T) {
 	for _, path := range []string{
 		"/api/v1/mobile/browser-control", "/api/v1/browser/commands",
 		"/api/v1/sessions/test/browser/live", "/api/v1/agents/unreal-agent/models",
-		"/api/v1/computer-use/status", "/api/v1/settings/computer-use",
 	} {
 		for _, method := range []string{http.MethodGet, http.MethodPost} {
 			rr := httptest.NewRecorder()

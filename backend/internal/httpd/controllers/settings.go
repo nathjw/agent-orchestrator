@@ -21,7 +21,6 @@ type SettingsService interface {
 	SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, value domain.HarnessDefault) (settingssvc.Snapshot, error)
 	SetChatHibernationEnabled(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetVersionRefresh(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
-	SetComputerUse(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetSessionRetentionDays(ctx context.Context, days int) (settingssvc.Snapshot, error)
 	SetAccountHandoff(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	ChatHarnesses(candidates []domain.AgentHarness) []domain.AgentHarness
@@ -44,7 +43,6 @@ func (c *SettingsController) Register(r chi.Router) {
 	r.Patch("/settings/session-interface", c.setSessionInterface)
 	r.Patch("/settings/chat-hibernation", c.setChatHibernation)
 	r.Patch("/settings/version-refresh", c.setVersionRefresh)
-	r.Patch("/settings/computer-use", c.setComputerUse)
 	r.Patch("/settings/session-retention", c.setSessionRetention)
 	r.Patch("/settings/account-handoff", c.setAccountHandoff)
 	r.Patch("/settings/harness-defaults/{agent}", c.setHarnessDefault)
@@ -157,28 +155,6 @@ func (c *SettingsController) setVersionRefresh(w http.ResponseWriter, r *http.Re
 	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
 }
 
-func (c *SettingsController) setComputerUse(w http.ResponseWriter, r *http.Request) {
-	if c.Svc == nil {
-		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/computer-use")
-		return
-	}
-	var req UpdateComputerUseRequest
-	if !decodeConversationBody(w, r, &req) {
-		return
-	}
-	if req.Enabled == nil {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
-			"COMPUTER_USE_INVALID", "enabled must be true or false", nil)
-		return
-	}
-	snapshot, err := c.Svc.SetComputerUse(r.Context(), *req.Enabled)
-	if err != nil {
-		envelope.WriteError(w, r, err)
-		return
-	}
-	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
-}
-
 func (c *SettingsController) setSessionRetention(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/session-retention")
@@ -242,7 +218,6 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		LocalEnabled:               offering.LocalEnabled,
 		ChatHibernationEnabled:     snapshot.ChatHibernationEnabled,
 		VersionRefresh:             snapshot.VersionRefresh,
-		ComputerUse:                snapshot.ComputerUse,
 		SessionRetentionDays:       snapshot.SessionRetentionDays,
 		CloudEnabled:               offering.CloudEnabled(),
 		AccountHandoff:             snapshot.AccountHandoff,

@@ -38,7 +38,6 @@ export interface Settings {
 	/** Idle open sessions move to a harness release installed while they ran. */
 	versionRefresh?: boolean;
 	/** New chat sessions get tools to drive desktop apps through Cua Driver. */
-	computerUse?: boolean;
 	/** Days an archived session with a released worktree is kept before the daemon deletes it; 0 keeps it. */
 	sessionRetentionDays?: number;
 	accountHandoff?: boolean;
@@ -89,7 +88,6 @@ export function useSettings(hostId?: string, enabled = true) {
 				// A daemon that predates the setting never moves sessions.
 				versionRefresh: data?.versionRefresh ?? false,
 				// A daemon that predates the setting never adds the instruction.
-				computerUse: data?.computerUse ?? false,
 				// Absent on a daemon that predates retention, which keeps every session.
 				sessionRetentionDays: data?.sessionRetentionDays,
 				accountHandoff: data?.accountHandoff ?? false,
@@ -198,27 +196,6 @@ export function useUpdateAccountHandoff() {
 			if (error) throw error;
 			return data;
 		},
-		onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
-	});
-
-	return {
-		update: (enabled: boolean) => mutation.mutate(enabled),
-		saving: mutation.isPending,
-		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
-	};
-}
-
-export function useUpdateComputerUse() {
-	const queryClient = useQueryClient();
-	const mutation = useMutation({
-		mutationFn: async (enabled: boolean) => {
-			const { data, error } = await apiClient.PATCH("/api/v1/settings/computer-use", {
-				body: { enabled },
-			});
-			if (error) throw error;
-			return data;
-		},
-		// The daemon is the source of truth: refetch instead of assuming the write.
 		onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
 	});
 

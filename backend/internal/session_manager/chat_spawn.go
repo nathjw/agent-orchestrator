@@ -417,9 +417,6 @@ func (m *Manager) aoMCPServers(ctx context.Context, env map[string]string) []por
 			serverEnv[key] = value
 		}
 	}
-	if m.computerUseEnabled(ctx) {
-		serverEnv[envComputerUse] = "1"
-	}
 	return []ports.ChatMCPServerConfig{{
 		Name: "ao", Type: "stdio", Command: executable, Args: []string{"mcp"}, Env: serverEnv,
 	}}

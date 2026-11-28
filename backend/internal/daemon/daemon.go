@@ -33,7 +33,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/dockeragentacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	chatdriverregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/registry"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/cuadriver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runtime/runtimeselect"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/systemexec"
@@ -71,7 +70,6 @@ import (
 	awakesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/awake"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
-	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
 	coordinationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	cuesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/cue"
 	devimportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/devimport"
@@ -873,20 +871,6 @@ func Run() (retErr error) {
 			invalidateHarnessBinary(agentSvc, harness, binaryCaches...)
 		}
 	})
-	// Cua Driver installs to ~/.local/bin or %LOCALAPPDATA%, which a
-	// desktop-launched daemon's PATH rarely includes.
-	cuaDriver := cuadriver.New()
-	computerUse := computeruse.New(cuaDriver, cfg.DataDir)
-	// Computer-use calls run only while "Let agents use this computer" is on,
-	// and it turns on only with Cua Driver installed.
-	computerUseEnabled := settingsSvc.ComputerUseEnabled
-	if localprofile.Enabled {
-		computerUseEnabled = func(context.Context) bool { return false }
-	}
-	computerUse.SetEnabled(computerUseEnabled)
-	settingsSvc.SetCuaDriverInstalled(computerUse.Installed)
-	// "Let agents use this computer" gives new chat sessions the computer-use tools.
-	sessMgr.SetComputerUseEnabled(computerUseEnabled)
 	sessMgr.SetVersionRefreshPolicy(func() sessionmanager.VersionRefreshPolicy {
 		return versionRefreshPolicy(ctx, cfg, settingsSvc)
 	})
@@ -1158,7 +1142,6 @@ func Run() (retErr error) {
 		AgentAccounts:      freshAccountUsage{agentAccountSvc, usagePipeline},
 		SystemChecks:       systemChecks,
 		Installer:          systemInstall,
-		ComputerUse:        computerUse,
 		Sessions:           sessionSvc,
 		SessionInsights:    wireSessionInsights(store, sessMgr, chatSvc),
 		Automations:        automationSvc,
@@ -1468,11 +1451,6 @@ func Run() (retErr error) {
 		log.Error("harness installer shutdown", "err", err)
 	}
 	installStopCancel()
-	computerUseStopCtx, computerUseStopCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
-	if err := computerUse.Close(computerUseStopCtx); err != nil {
-		log.Error("computer use shutdown", "err", err)
-	}
-	computerUseStopCancel()
 	if startupReconcileDone != nil {
 		<-startupReconcileDone
 	}

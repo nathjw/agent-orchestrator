@@ -184,7 +184,6 @@ type AppSetting struct {
 	CloudOffering        bool
 	HarnessDefaults      string
 	VersionRefresh       bool
-	ComputerUse          bool
 	SessionRetentionDays int64
 	AccountHandoff       bool
 	LimitHistory         bool

@@ -25,7 +25,7 @@ func localProfileRouteDisabled(path string) bool {
 		return false
 	}
 	for _, part := range strings.Split(path, "/") {
-		if part == "browser" || part == "browser-control" || part == "computer-use" || part == "unreal-agent" {
+		if part == "browser" || part == "browser-control" || part == "unreal-agent" {
 			return true
 		}
 	}
