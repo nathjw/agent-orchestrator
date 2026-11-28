@@ -225,17 +225,6 @@ beforeEach(() => {
 });
 
 describe("global board first launch", () => {
-	it("runs the lightweight requirements preflight while loading the board", async () => {
-		respondWith([], []);
-		renderBoard(<SessionsBoard />);
-
-		await waitFor(() => {
-			expect(getMock.mock.calls.some(([url]) => url === "/api/v1/projects")).toBe(true);
-			expect(getMock.mock.calls.some(([url]) => url === "/api/v1/sessions")).toBe(true);
-		});
-		expect(await screen.findByText("New project")).toBeInTheDocument();
-		expect(getMock.mock.calls.some(([url]) => url === "/api/v1/system/requirements")).toBe(true);
-	});
 
 	it("renders the board shell while the daemon is booting", async () => {
 		respondWith([], []);
@@ -260,36 +249,8 @@ describe("global board first launch", () => {
 		expect(screen.getByTestId("daemon-startup-loader")).toBeInTheDocument();
 	});
 
-	it("shows the import chooser instead of empty columns when no projects exist", async () => {
-		respondWith([], []);
-		renderBoard(<SessionsBoard />);
 
-		expect(await screen.findByText("New project")).toBeInTheDocument();
-		expect(await screen.findByText("How do you want to start?")).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Clone a repo" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Open a workspace" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Open a local folder" })).toBeInTheDocument();
-		expect(columnCount()).toBe(0);
-		// The welcome carries its own orientation — no dangling "Board" header.
-		expect(screen.queryByText("Board")).not.toBeInTheDocument();
-	});
 
-	it("keeps GitHub sign-in user initiated when the board loads signed out", async () => {
-		respondWith([], [], false);
-		renderBoard(<StrictMode><SessionsBoard /></StrictMode>);
-
-		expect(await screen.findByText("New project")).toBeInTheDocument();
-		expect(screen.queryByTestId("github-auth-terminal")).not.toBeInTheDocument();
-		expect(postMock).not.toHaveBeenCalledWith("/api/v1/system/github-auth/terminal");
-	});
-
-	it("does not open GitHub sign-in when the initial auth check succeeds", async () => {
-		respondWith([], []);
-		renderBoard(<SessionsBoard />);
-
-		expect(await screen.findByText("New project")).toBeInTheDocument();
-		expect(postMock).not.toHaveBeenCalledWith("/api/v1/system/github-auth/terminal");
-	});
 
 	describe("explicit GitHub setup", () => {
 		it("starts sign-in once on user action and focuses the attached terminal", async () => {
@@ -412,35 +373,8 @@ describe("global board first launch", () => {
 		});
 	});
 
-	it("opens the native folder picker from the Project card", async () => {
-		respondWith([], []);
-		chooseDirectoryMock.mockResolvedValue(null);
-		renderBoard(<SessionsBoard />);
 
-		await userEvent.click(await screen.findByRole("button", { name: "Open a local folder" }));
-		expect(chooseDirectoryMock).toHaveBeenCalledTimes(1);
-		expect(chooseDirectoryMock).toHaveBeenCalledWith("Choose a project repository");
-	});
 
-	it("opens the native folder picker from the Workspace card", async () => {
-		respondWith([], []);
-		chooseDirectoryMock.mockResolvedValue(null);
-		renderBoard(<SessionsBoard />);
-
-		await userEvent.click(await screen.findByRole("button", { name: "Open a workspace" }));
-		expect(chooseDirectoryMock).toHaveBeenCalledTimes(1);
-		expect(chooseDirectoryMock).toHaveBeenCalledWith("Choose a workspace folder");
-	});
-
-	it("shows a visible error when the folder picker fails", async () => {
-		respondWith([], []);
-		chooseDirectoryMock.mockRejectedValue(new Error("dialog unavailable"));
-		renderBoard(<SessionsBoard />);
-
-		await userEvent.click(await screen.findByRole("button", { name: "Open a local folder" }));
-		const messages = await screen.findAllByText("dialog unavailable");
-		expect(messages.some((el) => !el.classList.contains("sr-only"))).toBe(true);
-	});
 
 	it("keeps the columns once a project exists", async () => {
 		respondWith([project], [workerSession]);

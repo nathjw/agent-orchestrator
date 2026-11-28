@@ -30,7 +30,7 @@ import { useSessionMenuAvailable } from "../hooks/useAppMenuCommand";
 import { useSessionShortcut } from "../hooks/useAppShortcut";
 import { useTerminateSession } from "../hooks/useTerminateSession";
 import { useRemoteProjectQuery, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
-import { BoardWelcome, ProjectBoardEmpty } from "./BoardEmptyStates";
+import { ProjectBoardEmpty } from "./BoardEmptyStates";
 import { ProjectImportOffer } from "./ProjectImportOffer";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { restartProjectOrchestrator } from "../lib/restart-orchestrator";
@@ -129,7 +129,6 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 		hasWorkerSessions: liveSessions.length > 0,
 	});
 	const showStartup = !hostId && presentation.showStartup;
-	const showWelcome = !hostId && presentation.showWelcome;
 	const showProjectEmpty = hostId
 		? connected && remoteProjectQuery.isSuccess && Boolean(workspace) && liveSessions.length === 0
 		: presentation.showProjectEmpty;
@@ -218,7 +217,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	return (
 		<div className="relative flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="board" data-host-id={hostId} data-project-id={projectId}>
 			<PageTopbar
-				lead={showWelcome ? undefined : (
+				lead={(
 					<PageTopbarTitle
 						data-testid="board-topbar-label"
 					>
@@ -226,7 +225,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 						{hostLabel ? <span className="truncate text-muted-foreground">· {hostLabel}</span> : null}
 					</PageTopbarTitle>
 				)}
-				actions={showWelcome ? undefined : actions}
+				actions={actions}
 			/>
 			{connected && remoteProjectQuery.isError ? <p role="alert" className="px-4 py-3 text-sm text-destructive">{t("shell.couldNotLoadProjects")}</p> : null}
 			{hostId && remoteProjectQuery.isSuccess && !workspace ? <p role="alert" className="px-4 py-3 text-sm text-destructive">{t("session.notFound")}</p> : null}
@@ -279,9 +278,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 							<p className="mt-2 text-md-sm leading-relaxed text-muted-foreground">{t(hostOfflineReasonKey(savedHost))}</p>
 						</div>
 					</div>
-				) : hostId && !workspace ? null : showWelcome ? (
-				<BoardWelcome />
-				) : showProjectEmpty ? (
+				) : hostId && !workspace ? null : showProjectEmpty ? (
 					<ProjectBoardEmpty
 						actions={<ProjectBoardActions actions={projectActions} placement="empty" />}
 						offer={projectId && !hostId ? <ProjectImportOffer className="mt-8 w-full text-left" projectId={projectId} /> : null}

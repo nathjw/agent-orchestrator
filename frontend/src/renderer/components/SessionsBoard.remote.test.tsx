@@ -45,7 +45,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	}),
 }));
 vi.mock("../hooks/useBoardPresentation", () => ({
-	useBoardPresentation: () => ({ showStartup: true, showWelcome: false, showProjectEmpty: false, workspaceStartupState: "error" }),
+	useBoardPresentation: () => ({ showStartup: true, showProjectEmpty: false, workspaceStartupState: "error" }),
 }));
 vi.mock("../hooks/useProjectOrchestratorAction", () => ({
 	useProjectOrchestratorAction: () => ({

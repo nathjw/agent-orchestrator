@@ -30,7 +30,6 @@ export function useBoardPresentation({
 		isLoaded,
 		showStartup,
 		workspaceStartupState,
-		showWelcome: !projectId && isLoaded && !hasProjects,
 		showProjectEmpty: projectId !== undefined && isLoaded && hasProjects && !hasVisibleWorkers,
 	};
 }
