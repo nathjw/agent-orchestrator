@@ -225,7 +225,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     requested_output,
     provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
     claude_activity_facts, codex_activity_facts,
-    hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
+    hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, task_parent_id, task_agent_locked, task_agent_archived, task_agent_stop_pending, task_agent_terminal_output, task_agent_terminal_generation
 FROM sessions WHERE id = ?
@@ -306,7 +306,6 @@ type GetSessionRow struct {
 	StaleBinarySince                 sql.NullTime
 	StaleBinaryVersion               string
 	StaleBinaryLaunch                string
-	StaleBinarySwitchFailedAt        sql.NullTime
 	ClientRequestID                  string
 	ClientRequestHash                string
 	ClientRequestCommitted           bool
@@ -398,7 +397,6 @@ func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessi
 		&i.StaleBinarySince,
 		&i.StaleBinaryVersion,
 		&i.StaleBinaryLaunch,
-		&i.StaleBinarySwitchFailedAt,
 		&i.ClientRequestID,
 		&i.ClientRequestHash,
 		&i.ClientRequestCommitted,
@@ -431,7 +429,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     requested_output,
     provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
     claude_activity_facts, codex_activity_facts,
-    hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
+    hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, task_parent_id, task_agent_locked, task_agent_archived, task_agent_stop_pending, task_agent_terminal_output, task_agent_terminal_generation
 FROM sessions WHERE automation_run_id = ?
@@ -512,7 +510,6 @@ type GetSessionByAutomationRunIDRow struct {
 	StaleBinarySince                 sql.NullTime
 	StaleBinaryVersion               string
 	StaleBinaryLaunch                string
-	StaleBinarySwitchFailedAt        sql.NullTime
 	ClientRequestID                  string
 	ClientRequestHash                string
 	ClientRequestCommitted           bool
@@ -604,7 +601,6 @@ func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRun
 		&i.StaleBinarySince,
 		&i.StaleBinaryVersion,
 		&i.StaleBinaryLaunch,
-		&i.StaleBinarySwitchFailedAt,
 		&i.ClientRequestID,
 		&i.ClientRequestHash,
 		&i.ClientRequestCommitted,
@@ -817,7 +813,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     requested_output,
     provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
     claude_activity_facts, codex_activity_facts,
-    hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
+    hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, task_parent_id, task_agent_locked, task_agent_archived, task_agent_stop_pending, task_agent_terminal_output, task_agent_terminal_generation
 FROM sessions ORDER BY project_id, num
@@ -898,7 +894,6 @@ type ListAllSessionsRow struct {
 	StaleBinarySince                 sql.NullTime
 	StaleBinaryVersion               string
 	StaleBinaryLaunch                string
-	StaleBinarySwitchFailedAt        sql.NullTime
 	ClientRequestID                  string
 	ClientRequestHash                string
 	ClientRequestCommitted           bool
@@ -996,7 +991,6 @@ func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, er
 			&i.StaleBinarySince,
 			&i.StaleBinaryVersion,
 			&i.StaleBinaryLaunch,
-			&i.StaleBinarySwitchFailedAt,
 			&i.ClientRequestID,
 			&i.ClientRequestHash,
 			&i.ClientRequestCommitted,
@@ -1128,7 +1122,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     requested_output,
     provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
     claude_activity_facts, codex_activity_facts,
-    hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
+    hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, task_parent_id, task_agent_locked, task_agent_archived, task_agent_stop_pending, task_agent_terminal_output, task_agent_terminal_generation
 FROM sessions WHERE project_id IS ? ORDER BY num
@@ -1209,7 +1203,6 @@ type ListSessionsByProjectRow struct {
 	StaleBinarySince                 sql.NullTime
 	StaleBinaryVersion               string
 	StaleBinaryLaunch                string
-	StaleBinarySwitchFailedAt        sql.NullTime
 	ClientRequestID                  string
 	ClientRequestHash                string
 	ClientRequestCommitted           bool
@@ -1307,7 +1300,6 @@ func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.P
 			&i.StaleBinarySince,
 			&i.StaleBinaryVersion,
 			&i.StaleBinaryLaunch,
-			&i.StaleBinarySwitchFailedAt,
 			&i.ClientRequestID,
 			&i.ClientRequestHash,
 			&i.ClientRequestCommitted,
@@ -1395,8 +1387,7 @@ SET stale_binary_since = CASE
             (CASE WHEN session_mode = 'chat' THEN controller_generation ELSE runtime_launch_id END)
         THEN stale_binary_since ELSE ?1 END,
     stale_binary_version = ?2,
-    stale_binary_launch = CASE WHEN session_mode = 'chat' THEN controller_generation ELSE runtime_launch_id END,
-    stale_binary_switch_failed_at = NULL
+    stale_binary_launch = CASE WHEN session_mode = 'chat' THEN controller_generation ELSE runtime_launch_id END
 WHERE harness = ?3 AND is_terminated = 0 AND is_task_preparation = 0
     AND hibernated_at IS NULL AND activity_state <> 'exited'
 `
@@ -2083,30 +2074,6 @@ type SetSessionTerminateOnPRMergeParams struct {
 
 func (q *Queries) SetSessionTerminateOnPRMerge(ctx context.Context, arg SetSessionTerminateOnPRMergeParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setSessionTerminateOnPRMerge, arg.TerminateOnPRMerge, arg.UpdatedAt, arg.ID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-const setSessionVersionSwitchFailed = `-- name: SetSessionVersionSwitchFailed :execrows
-UPDATE sessions
-SET stale_binary_switch_failed_at = ?1,
-    stale_binary_since = COALESCE(stale_binary_since, ?1),
-    stale_binary_version = ?2,
-    stale_binary_launch = CASE WHEN session_mode = 'chat' THEN controller_generation ELSE runtime_launch_id END
-WHERE id = ?3
-`
-
-type SetSessionVersionSwitchFailedParams struct {
-	FailedAt sql.NullTime
-	Version  string
-	ID       domain.SessionID
-}
-
-// Records that the move to the new release failed for the launch that tried it.
-func (q *Queries) SetSessionVersionSwitchFailed(ctx context.Context, arg SetSessionVersionSwitchFailedParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, setSessionVersionSwitchFailed, arg.FailedAt, arg.Version, arg.ID)
 	if err != nil {
 		return 0, err
 	}

@@ -124,7 +124,6 @@ export type SessionBranchState = {
 };
 
 /** The session's current launch still runs a harness release an update has replaced. */
-export type SessionStaleBinary = { version: string; since: string; switchFailedAt?: string };
 
 export type WorkspaceSession = {
 	taskParentId?: string;
@@ -213,7 +212,6 @@ export type WorkspaceSession = {
 	/** Set while the task's generated branch name is on the way; keep `branch` private meanwhile. */
 	branchNaming?: boolean;
 	/** Set while this launch runs a harness release an update replaced; it moves to `version` when idle. */
-	staleBinary?: SessionStaleBinary;
 	/** Durable runtime fact from the daemon; independent of the derived SCM-aware status. */
 	isTerminated?: boolean;
 	chatProviderPreserved?: boolean;

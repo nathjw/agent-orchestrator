@@ -8829,8 +8829,6 @@ export interface components {
         SessionStaleBinary: {
             /** Format: date-time */
             since: string;
-            /** Format: date-time */
-            switchFailedAt?: null | string;
             /** @description Harness release now installed; the session moves to it on its next launch. */
             version: string;
         };

@@ -25610,11 +25610,6 @@ components:
         since:
           format: date-time
           type: string
-        switchFailedAt:
-          format: date-time
-          type:
-          - "null"
-          - string
         version:
           description: Harness release now installed; the session moves to it on its
             next launch.

@@ -42,7 +42,7 @@ describe("GitHubRepoPicker", () => {
 		own = [];
 		remote = {};
 		({ GitHubRepoPicker } = await import("./GitHubRepoPicker"));
-	});
+	}, 20_000); // Fresh module imports share the full-suite test timeout.
 
 	it("explains how to recover when no repositories load", async () => {
 		own = [];

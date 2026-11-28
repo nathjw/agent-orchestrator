@@ -81,8 +81,7 @@ func TestFailedVersionMoveRetryNeverStartsFreshConversation(t *testing.T) {
 	rt := &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}}
 	mgr, st, _ := newExitedResumeManager(t, rt, fakeAgent{})
 	rec := st.sessions["mer-1"]
-	failed := time.Now()
-	rec.StaleBinary = &domain.SessionStaleBinary{Version: "new", SwitchFailedAt: &failed}
+	rec.StaleBinary = &domain.SessionStaleBinary{Version: "new"}
 	rec.Metadata.AgentSessionID = ""
 	st.sessions[rec.ID] = rec
 	mgr.versionRetries.note(rec.ID)

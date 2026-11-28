@@ -826,7 +826,6 @@ type Session struct {
 	StaleBinarySince                 sql.NullTime
 	StaleBinaryVersion               string
 	StaleBinaryLaunch                string
-	StaleBinarySwitchFailedAt        sql.NullTime
 	LaunchOptions                    string
 	BranchNaming                     bool
 	TemporaryBranch                  string

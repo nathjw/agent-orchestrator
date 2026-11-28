@@ -419,19 +419,6 @@ func (s *Store) MarkHarnessSessionsStale(ctx context.Context, harness domain.Age
 	return rows, nil
 }
 
-// SetSessionVersionSwitchFailed records that moving the session's current
-// launch to version failed.
-func (s *Store) SetSessionVersionSwitchFailed(ctx context.Context, id domain.SessionID, version string, at time.Time) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if _, err := s.qw.SetSessionVersionSwitchFailed(ctx, gen.SetSessionVersionSwitchFailedParams{
-		FailedAt: sql.NullTime{Time: at, Valid: true}, Version: version, ID: id,
-	}); err != nil {
-		return fmt.Errorf("record version switch failure for %s: %w", id, err)
-	}
-	return nil
-}
-
 // CountStaleBinarySessions counts live launches still on a replaced release, per harness.
 func (s *Store) CountStaleBinarySessions(ctx context.Context) (map[domain.AgentHarness]int64, error) {
 	rows, err := s.qr.CountStaleBinarySessions(ctx)
@@ -1319,9 +1306,8 @@ func staleBinaryFromRow(row gen.GetSessionRow) *domain.SessionStaleBinary {
 		return nil
 	}
 	return &domain.SessionStaleBinary{
-		Version:        row.StaleBinaryVersion,
-		Since:          row.StaleBinarySince.Time,
-		SwitchFailedAt: nullTimeToTimePtr(row.StaleBinarySwitchFailedAt),
+		Version: row.StaleBinaryVersion,
+		Since:   row.StaleBinarySince.Time,
 	}
 }
 

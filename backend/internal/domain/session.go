@@ -538,9 +538,6 @@ type SessionStaleBinary struct {
 	Version string `json:"version" description:"Harness release now installed; the session moves to it on its next launch."`
 	// Since is when an update first left this launch on an older release.
 	Since time.Time `json:"since"`
-	// SwitchFailedAt is set when an automatic move to Version failed. The
-	// session keeps its queued messages and waits for the user to resume it.
-	SwitchFailedAt *time.Time `json:"switchFailedAt,omitempty"`
 }
 
 // SessionWaitReason says why an update that runs when sessions are idle is

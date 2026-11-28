@@ -80,8 +80,7 @@ type versionRetries struct {
 	attempts map[domain.SessionID]int
 }
 
-// maxVersionResumeAttempts gives up on a session whose resume keeps failing;
-// its switchFailedAt notice then asks the user to resume it.
+// maxVersionResumeAttempts bounds retries of a persistently failing resume.
 const maxVersionResumeAttempts = 10
 
 func (r *versionRetries) note(id domain.SessionID) {
@@ -135,14 +134,6 @@ func (m *Manager) RetryVersionMoves(ctx context.Context) error {
 			continue
 		}
 		if !versionMoveStopped(rec, m.chat) {
-			// A failed terminal move can still have inconclusive liveness. Keep
-			// the retry intent until stopped state is proven or a successful
-			// native resume clears the failure; never replace a possibly live
-			// child merely because its startup probe was unknown.
-			if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI &&
-				rec.StaleBinary != nil && rec.StaleBinary.SwitchFailedAt != nil {
-				continue
-			}
 			m.versionRetries.done(id)
 			continue
 		}

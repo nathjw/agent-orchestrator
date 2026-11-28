@@ -80,19 +80,9 @@ SET stale_binary_since = CASE
             (CASE WHEN session_mode = 'chat' THEN controller_generation ELSE runtime_launch_id END)
         THEN stale_binary_since ELSE sqlc.arg(since) END,
     stale_binary_version = sqlc.arg(version),
-    stale_binary_launch = CASE WHEN session_mode = 'chat' THEN controller_generation ELSE runtime_launch_id END,
-    stale_binary_switch_failed_at = NULL
+    stale_binary_launch = CASE WHEN session_mode = 'chat' THEN controller_generation ELSE runtime_launch_id END
 WHERE harness = sqlc.arg(harness) AND is_terminated = 0 AND is_task_preparation = 0
     AND hibernated_at IS NULL AND activity_state <> 'exited';
-
--- name: SetSessionVersionSwitchFailed :execrows
--- Records that the move to the new release failed for the launch that tried it.
-UPDATE sessions
-SET stale_binary_switch_failed_at = sqlc.arg(failed_at),
-    stale_binary_since = COALESCE(stale_binary_since, sqlc.arg(failed_at)),
-    stale_binary_version = sqlc.arg(version),
-    stale_binary_launch = CASE WHEN session_mode = 'chat' THEN controller_generation ELSE runtime_launch_id END
-WHERE id = sqlc.arg(id);
 
 -- name: CountStaleBinarySessions :many
 -- Live launches still on a replaced release, per harness.
@@ -271,7 +261,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     requested_output,
     provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
     claude_activity_facts, codex_activity_facts,
-    hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
+    hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, task_parent_id, task_agent_locked, task_agent_archived, task_agent_stop_pending, task_agent_terminal_output, task_agent_terminal_generation
 FROM sessions WHERE id = ?;
@@ -293,7 +283,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     requested_output,
     provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
     claude_activity_facts, codex_activity_facts,
-    hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
+    hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, task_parent_id, task_agent_locked, task_agent_archived, task_agent_stop_pending, task_agent_terminal_output, task_agent_terminal_generation
 FROM sessions WHERE automation_run_id = ?;
@@ -315,7 +305,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     requested_output,
     provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
     claude_activity_facts, codex_activity_facts,
-    hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
+    hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, task_parent_id, task_agent_locked, task_agent_archived, task_agent_stop_pending, task_agent_terminal_output, task_agent_terminal_generation
 FROM sessions WHERE project_id IS ? ORDER BY num;
@@ -337,7 +327,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     requested_output,
     provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
     claude_activity_facts, codex_activity_facts,
-    hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
+    hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, task_parent_id, task_agent_locked, task_agent_archived, task_agent_stop_pending, task_agent_terminal_output, task_agent_terminal_generation
 FROM sessions ORDER BY project_id, num;

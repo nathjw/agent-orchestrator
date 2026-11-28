@@ -136,9 +136,8 @@ func TestLiveClaimKeepsTheOldReleaseThroughAPrune(t *testing.T) {
 	}
 }
 
-// A failed terminal move must keep both the stale notice and its old release
-// until a successful replacement commits a different runtime launch.
-func TestFailedTerminalRefreshRetainsRelease(t *testing.T) {
+// A live terminal keeps its old release until a new runtime launch is committed.
+func TestTerminalRetainsReleaseUntilNextLaunch(t *testing.T) {
 	for _, harness := range domain.AllHarnesses {
 		switch harness {
 		case domain.HarnessDeepSeek:
@@ -165,19 +164,16 @@ func TestFailedTerminalRefreshRetainsRelease(t *testing.T) {
 			if _, err := s.MarkHarnessSessionsStale(ctx, harness, "new", now); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.SetSessionVersionSwitchFailed(ctx, terminal.ID, "new", now); err != nil {
-				t.Fatal(err)
-			}
 			if err := s.PruneSessionHarnessReleases(ctx); err != nil {
 				t.Fatal(err)
 			}
 			releases, err := s.ListHarnessReleasesInUse(ctx, harness)
 			if err != nil || !slices.Equal(releases, []string{"v1"}) {
-				t.Fatalf("failed refresh released old binary: %v, %v", releases, err)
+				t.Fatalf("live launch released old binary: %v, %v", releases, err)
 			}
 			current, _, err := s.GetSession(ctx, terminal.ID)
-			if err != nil || current.StaleBinary == nil || current.StaleBinary.SwitchFailedAt == nil {
-				t.Fatalf("failure notice missing: %+v, %v", current.StaleBinary, err)
+			if err != nil || current.StaleBinary == nil {
+				t.Fatalf("stale release mark missing: %+v, %v", current.StaleBinary, err)
 			}
 			current.Metadata.RuntimeLaunchID = "launch-success"
 			if err := s.UpdateSession(ctx, current); err != nil {
@@ -188,7 +184,7 @@ func TestFailedTerminalRefreshRetainsRelease(t *testing.T) {
 			}
 			releases, err = s.ListHarnessReleasesInUse(ctx, harness)
 			if err != nil || !slices.Equal(releases, []string{"v2"}) {
-				t.Fatalf("successful refresh did not release v1: %v, %v", releases, err)
+				t.Fatalf("new launch did not release v1: %v, %v", releases, err)
 			}
 			current, _, err = s.GetSession(ctx, terminal.ID)
 			if err != nil || current.StaleBinary != nil {
