@@ -43,24 +43,3 @@ func (s *Service) recordCreatedBy(ctx context.Context, id domain.SessionID, crea
 		s.logger.Warn("telemetry: record created_by", "session", id, "err", err)
 	}
 }
-
-// usageSendStore counts human sends into the per-session usage summary that
-// ao.usage.messages_sent exports. Optional so focused fakes need not have it.
-type usageSendStore interface {
-	RecordUsageHumanSend(ctx context.Context, id domain.SessionID, steer bool) error
-}
-
-// RecordUserMessage counts a steer or `/send` a person sent to a session.
-// Direct Chat messages are already counted where they are durably inserted,
-// so the HTTP controllers call this only for the two sends that insert does
-// not see, and only for requests no AO session sent. The message itself is
-// never read; the request surface rides the context.
-func (s *Service) RecordUserMessage(ctx context.Context, id domain.SessionID, isSteer bool) {
-	store, ok := s.store.(usageSendStore)
-	if !ok {
-		return
-	}
-	if err := store.RecordUsageHumanSend(context.WithoutCancel(ctx), id, isSteer); err != nil && s.logger != nil {
-		s.logger.Warn("telemetry: count human send", "session", id, "err", err)
-	}
-}

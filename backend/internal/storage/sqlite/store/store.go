@@ -23,12 +23,11 @@ import (
 // CDC is captured by DB triggers (migration 0001), NOT by this layer: the store
 // never writes change_log, it only reads it for the CDC poller.
 type Store struct {
-	writeDB               *sql.DB
-	readDB                *sql.DB
-	qw                    *gen.Queries // bound to the single writer connection
-	qr                    *gen.Queries // bound to the reader pool
-	writeMu               *contextMutex
-	usageTelemetryAllowed func() bool
+	writeDB *sql.DB
+	readDB  *sql.DB
+	qw      *gen.Queries // bound to the single writer connection
+	qr      *gen.Queries // bound to the reader pool
+	writeMu *contextMutex
 	// The session search index lives in its own file, search.db
 	// (storage/sqlite/search_db.go), and is optional: nothing outside search
 	// touches it. searchDB is its single writer; searchReadDB is a separate
@@ -91,16 +90,6 @@ func (s *Store) searchReader() *sql.DB {
 		return s.searchReadDB
 	}
 	return s.readDB
-}
-
-// SetUsageTelemetryAllowed installs the live consent check before session
-// services start. Usage facts are recorded only while export is permitted.
-func (s *Store) SetUsageTelemetryAllowed(allowed func() bool) {
-	s.usageTelemetryAllowed = allowed
-}
-
-func (s *Store) usageAllowed() bool {
-	return s.usageTelemetryAllowed != nil && s.usageTelemetryAllowed()
 }
 
 // SetWriteLockObserver reports every write lock held for a second or more,

@@ -41,12 +41,16 @@ func TestTelemetryPurgePreservesSessions(t *testing.T) {
 	insertSession("kept-1", 1)
 	exec(`INSERT INTO telemetry_event (id, occurred_at, name, source, level, payload_json)
   VALUES ('retired', CURRENT_TIMESTAMP, 'old-event', 'daemon', 'info', '{}')`)
+	exec(`INSERT INTO usage_project_identity (project_id, install_id, telemetry_id) VALUES ('kept', 'old-install', 'old-identity')`)
+	exec(`INSERT INTO usage_message_summary (session_id, pending_count) VALUES ('kept-1', 10)`)
+	exec(`INSERT INTO usage_pr_measurement (pr_key, project_id) VALUES ('old-pr', 'kept')`)
 	if err := migrate(db); err != nil {
 		t.Fatal(err)
 	}
 	var count int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name IN (
   'telemetry_event', 'telemetry_lifetime_sessions',
+  'usage_project_identity', 'usage_message_summary', 'usage_pr_measurement',
   'telemetry_lifetime_sessions_insert', 'telemetry_lifetime_sessions_promote')`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}

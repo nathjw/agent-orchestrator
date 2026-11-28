@@ -1110,29 +1110,6 @@ type UsageCodexSourceDiscovery struct {
 	HasMixedChildTypes     int64
 }
 
-type UsageMessageSummary struct {
-	SessionID    string
-	PendingCount int64
-	FirstAt      sql.NullTime
-	LastAt       sql.NullTime
-	SteerCount   int64
-	SendCount    int64
-	DesktopCount int64
-	MobileCount  int64
-	CliCount     int64
-}
-
-type UsagePRMeasurement struct {
-	PRKey              string
-	ProjectID          string
-	Historical         int64
-	HistoricalMerged   int64
-	AssociatedReported int64
-	MergedReported     int64
-	ClosedReported     int64
-	MergedVia          string
-}
-
 type UsagePriceOverride struct {
 	ModelID              string
 	InputUsdPerMtok      sql.NullString
@@ -1141,12 +1118,6 @@ type UsagePriceOverride struct {
 	CacheWriteUsdPerMtok sql.NullString
 	PriceAs              sql.NullString
 	UpdatedAt            time.Time
-}
-
-type UsageProjectIdentity struct {
-	ProjectID   string
-	InstallID   string
-	TelemetryID string
 }
 
 type UsageSessionIntegrity struct {

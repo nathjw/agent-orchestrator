@@ -97,43 +97,6 @@ func TestSpawnCreatedByAndSurface(t *testing.T) {
 	}
 }
 
-// usageSendFakeStore records counted human sends on top of the shared fake.
-type usageSendFakeStore struct {
-	*fakeStore
-	sends []usageSend
-}
-
-type usageSend struct {
-	id      domain.SessionID
-	steer   bool
-	surface domain.RequestSurface
-}
-
-func (s *usageSendFakeStore) RecordUsageHumanSend(ctx context.Context, id domain.SessionID, steer bool) error {
-	surface, _ := telemetrymeta.SurfaceFromContext(ctx)
-	s.sends = append(s.sends, usageSend{id: id, steer: steer, surface: surface})
-	return nil
-}
-
-// Steers and sends are counted into the usage summary, with the request
-// surface still on the context the store reads it from; nothing is emitted
-// directly.
-func TestRecordUserMessageCountsIntoUsageSummary(t *testing.T) {
-	st := &usageSendFakeStore{fakeStore: newFakeStore()}
-	sink := &fakeTelemetrySink{}
-	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: st, Telemetry: sink})
-
-	svc.RecordUserMessage(telemetrymeta.WithSurface(context.Background(), domain.RequestSurfaceMobile), "orch-1", true)
-	svc.RecordUserMessage(telemetrymeta.WithSurface(context.Background(), domain.RequestSurfaceCLI), "work-1", false)
-	want := []usageSend{{"orch-1", true, domain.RequestSurfaceMobile}, {"work-1", false, domain.RequestSurfaceCLI}}
-	if len(st.sends) != len(want) || st.sends[0] != want[0] || st.sends[1] != want[1] {
-		t.Fatalf("sends = %+v, want %+v", st.sends, want)
-	}
-	if len(sink.events) != 0 {
-		t.Fatalf("emitted %#v; counts go out with ao.usage.messages_sent", sink.events)
-	}
-}
-
 func TestOrchestratorReplacementPreservesRetirementErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
