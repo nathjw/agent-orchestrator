@@ -19,9 +19,9 @@ func configuredProviders(ctx context.Context, agentID string, env map[string]str
 	}
 	value := func(name string) string {
 		if v, ok := env[name]; ok {
-			return credentialPresence(v)
+			return strings.TrimSpace(v)
 		}
-		return credentialPresence(os.Getenv(name))
+		return strings.TrimSpace(os.Getenv(name))
 	}
 	found := map[string]bool{}
 	if agentID == "opencode" || agentID == "opencode-v2" {
@@ -116,15 +116,6 @@ func configuredProviders(ctx context.Context, agentID string, env map[string]str
 	}
 	sort.Strings(providers)
 	return providers
-}
-
-// Catalog-only cloud placeholders never count as configured credentials.
-func credentialPresence(value string) string {
-	value = strings.TrimSpace(value)
-	if value == modelDiscoveryPresenceValue {
-		return ""
-	}
-	return value
 }
 
 type providerEnvEntry struct {

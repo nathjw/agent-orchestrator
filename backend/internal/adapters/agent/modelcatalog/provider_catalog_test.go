@@ -82,15 +82,6 @@ func TestProviderCatalogMissingOrInvalidCacheKeepsDiscoveryUsable(t *testing.T) 
 	}
 }
 
-func TestCatalogPlaceholderNeverMarksProviderConfigured(t *testing.T) {
-	env := providerTestEnv(t)
-	env["XDG_CACHE_HOME"] = t.TempDir()
-	env["ANTHROPIC_API_KEY"] = modelDiscoveryPresenceValue
-	if got := configuredProviders(context.Background(), "opencode", env); len(got) != 0 {
-		t.Fatalf("placeholder configured: %v", got)
-	}
-}
-
 func TestReportedJSONProvidersKeepsEmptyContainers(t *testing.T) {
 	got := reportedJSONProviders([]byte(`{"providers":[{"id":"empty","models":[]},{"id":"reported","models":[{"id":"native-model"}]}]}`))
 	if !reflect.DeepEqual(got, []string{"empty", "reported"}) {
@@ -98,7 +89,7 @@ func TestReportedJSONProvidersKeepsEmptyContainers(t *testing.T) {
 	}
 }
 
-func TestSharedCatalogIncludesNativeCacheButCredentialScopeDoesNot(t *testing.T) {
+func TestSharedCatalogIncludesNativeCache(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake CLI is a shell script")
 	}
@@ -131,16 +122,5 @@ func TestSharedCatalogIncludesNativeCacheButCredentialScopeDoesNot(t *testing.T)
 	if !reflect.DeepEqual(task.RunnableModels, []string{"anthropic/claude-sonnet"}) {
 		t.Fatalf("shared catalog runnable models = %v, want only what OpenCode listed", task.RunnableModels)
 	}
-	sharedFingerprint := (Discoverer{}).CatalogFingerprint(context.Background(), request)
-	request.CredentialType = "anthropic_api_key"
-	scoped, err := (Discoverer{}).Discover(context.Background(), request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(scoped.Models) != 1 || scoped.Models[0].ID != "anthropic/claude-sonnet" {
-		t.Fatalf("credential catalog = %#v, want no local-cache expansion", scoped.Models)
-	}
-	if sharedFingerprint == (Discoverer{}).CatalogFingerprint(context.Background(), request) {
-		t.Fatal("credential and shared catalogs have the same fingerprint")
-	}
+
 }

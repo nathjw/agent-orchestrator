@@ -12,7 +12,7 @@ export function purgeRetiredStorage(storage: Storage): void {
 	// Removing backwards preserves indexes even when adjacent keys are retired.
 	for (let index = storage.length - 1; index >= 0; index--) {
 		const key = storage.key(index);
-		if (key && (retiredKeys.has(key) || retiredPrefixes.some((prefix) => key.startsWith(prefix)))) {
+		if (key && ((key.startsWith("ao.agentModels.v1:") && !key.endsWith(':""')) || retiredKeys.has(key) || retiredPrefixes.some((prefix) => key.startsWith(prefix)))) {
 			storage.removeItem(key);
 		}
 	}

@@ -42,14 +42,6 @@ func TestModelDiscoveryRequestCarriesRuntimeCredential(t *testing.T) {
 		t.Fatalf("discovery env = %v, want the saved setup token", request.Env)
 	}
 
-	// A cloud credential scope reflects the pushed credential, not this computer's.
-	request, err = svc.modelDiscoveryRequest(context.Background(), "claude-code", "@cred:anthropic_api_key", "/bin/claude")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(request.Env) != 0 {
-		t.Fatalf("credential-scope discovery env = %v, want none", request.Env)
-	}
 }
 
 func TestModelDiscoveryRequestFollowsSavedDefaultAccount(t *testing.T) {
@@ -92,9 +84,7 @@ func TestModelDiscoveryRequestFollowsSavedDefaultAccount(t *testing.T) {
 	if _, err := svc.modelDiscoveryRequest(context.Background(), "claude-code", "", "/bin/claude"); !errors.Is(err, wantErr) {
 		t.Fatalf("account error = %v, want %v", err, wantErr)
 	}
-	if request, err := svc.modelDiscoveryRequest(context.Background(), "claude-code", "@cred:anthropic_api_key", "/bin/claude"); err != nil || len(request.Env) != 0 {
-		t.Fatalf("cloud discovery inherited a local account: %v", err)
-	}
+
 }
 
 func TestModelCatalogFingerprintsAndDiscoversWithSavedAccount(t *testing.T) {

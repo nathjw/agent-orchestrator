@@ -216,10 +216,7 @@ func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscov
 			return catalog, err
 		}
 	}
-	if request.AgentID == "opencode" && request.CredentialType != "" {
-		return discoverCommandCatalog(ctx, request.AgentID, request.Binary, request.WorkingDir,
-			withOpenCodeCredentialPresence(request.Env, request.CredentialType), false)
-	}
+
 	env := request.Env
 	if request.AgentID == "opencode-v2" {
 		dataHome, err := opencodev2.DataHome(ctx)
@@ -232,41 +229,7 @@ func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscov
 		}
 		env["XDG_DATA_HOME"] = dataHome
 	}
-	return discoverCommandCatalog(ctx, request.AgentID, request.Binary, request.WorkingDir, env, request.CredentialType == "")
-}
-
-// opencodeCredentialEnv maps an opencode cloud credential type to the env var
-// whose presence makes `opencode models` include that provider's catalog.
-// opencode lists a provider's models when the variable is SET, without
-// validating it, so a placeholder surfaces exactly what a cloud session holding
-// the real credential can run — without the secret ever leaving the control
-// plane.
-var opencodeCredentialEnv = map[string]string{
-	"opencode_api_key":   "OPENCODE_API_KEY",
-	"anthropic_api_key":  "ANTHROPIC_API_KEY",
-	"openai_api_key":     "OPENAI_API_KEY",
-	"openrouter_api_key": "OPENROUTER_API_KEY",
-}
-
-// modelDiscoveryPresenceValue is a non-secret placeholder written to a provider
-// key solely so opencode includes that provider when listing models. It is never
-// a real credential and never leaves the local, read-only `opencode models` run.
-const modelDiscoveryPresenceValue = "ao-model-discovery-presence"
-
-// withOpenCodeCredentialPresence returns env with the credential type's provider
-// key marked present, copied so the caller's map is left untouched. An unknown
-// credential type is a no-op.
-func withOpenCodeCredentialPresence(env map[string]string, credentialType string) map[string]string {
-	envVar, ok := opencodeCredentialEnv[credentialType]
-	if !ok {
-		return env
-	}
-	next := make(map[string]string, len(env)+1)
-	for key, value := range env {
-		next[key] = value
-	}
-	next[envVar] = modelDiscoveryPresenceValue
-	return next
+	return discoverCommandCatalog(ctx, request.AgentID, request.Binary, request.WorkingDir, env, true)
 }
 
 // discoverClaudeCatalog reports only provider-discovered models. Errors leave
@@ -321,7 +284,7 @@ func applyClaudeConfiguredDefault(models []ports.AgentModelInfo, configured stri
 // cached catalog, since the binary alone does not change when settings do.
 func (d Discoverer) CatalogFingerprint(ctx context.Context, request ports.AgentModelDiscoveryRequest) string {
 	fingerprint := CatalogFingerprint(ctx, request.AgentID, request.Binary, request.WorkingDir, request.Env)
-	if request.CredentialType == "" && (hasLocalProviderCatalog(request.AgentID) || browseProviderCredentials[request.AgentID] != nil) {
+	if hasLocalProviderCatalog(request.AgentID) || browseProviderCredentials[request.AgentID] != nil {
 		// Replace older task-only snapshots through the normal background refresh.
 		if listsRunnableModels(request.AgentID) {
 			// Snapshots from before RunnableModels lack it.

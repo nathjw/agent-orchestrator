@@ -251,13 +251,13 @@ func (s *Service) prefetchModelCatalogs(ctx context.Context, force bool) {
 			installed[item.ID] = struct{}{}
 		}
 	}
-	// Retain the newest row for every device and credential scope and seed one
+	// Retain the newest row for every device scope and seed one
 	// device job for installed adapters that have never been discovered.
 	latest := make(map[string]ports.CachedAgentModelCatalog, len(records)+len(installed))
 	for _, record := range records {
 		// Older builds persisted per-project and Settings catalogs. They are no
 		// longer read.
-		if !activeModelCatalogScope(record.ProjectID) {
+		if record.ProjectID != "" {
 			continue
 		}
 		key := record.AgentID + "\x00" + record.ProjectID
@@ -334,8 +334,7 @@ func (s *Service) monitorModelCatalogFreshness(ctx context.Context) {
 // Models returns one normalized model catalog, stamped with when this user last
 // ran each model. Catalogs are device-wide: a project ID is accepted for API
 // compatibility and ignored, so every project shares one catalog per agent and
-// a picker opened in a new project never waits on discovery. Only a cloud
-// credential scope (credentialScopePrefix) caches separately. Cached values
+// a picker opened in a new project never waits on discovery. Cached values
 // survive daemon restarts; refresh forces a new documented CLI discovery
 // attempt. Discovery failures degrade to the last cached catalog or a custom
 // model input.
@@ -371,7 +370,7 @@ func (s *Service) modelCatalog(ctx context.Context, agentID, scope string, refre
 	if s.discoverer == nil {
 		return ports.AgentModelCatalog{}, apierr.Internal("MODEL_DISCOVERY_UNAVAILABLE", "Model discovery is unavailable")
 	}
-	projectID := modelCatalogScope(scope)
+	projectID := ""
 	if !refresh {
 		if _, ok := s.agent(agentID); !ok {
 			return ports.AgentModelCatalog{}, apierr.NotFound("AGENT_NOT_FOUND", "Unknown agent adapter")
@@ -561,48 +560,8 @@ func (s *Service) modelCatalogInputsChanged(ctx context.Context, agentID, projec
 	return s.discoverer.CatalogFingerprint(ctx, request) != cachedFingerprint
 }
 
-// credentialScopePrefix marks a model-catalog scope that is not a project but a
-// cloud credential kind. A cloud session has no local project, yet its picker
-// must show the models the pushed credential can run; encoding the credential
-// type into the scope caches each provider's catalog separately with no schema
-// change. '@' and ':' cannot appear in a real project ID (projectIDPattern), so
-// the project and credential namespaces never collide.
-const credentialScopePrefix = "@cred:"
-
-// credentialTypeFromScope returns the credential type a scope carries, if any.
-func credentialTypeFromScope(scope string) (string, bool) {
-	rest, ok := strings.CutPrefix(scope, credentialScopePrefix)
-	if !ok || strings.TrimSpace(rest) == "" {
-		return "", false
-	}
-	return rest, true
-}
-
-// modelCatalogScope maps a caller's scope to the cache scope. A credential scope
-// has no backing project and caches under its own key; anything else, including
-// a project ID, is the single device scope.
-func modelCatalogScope(scope string) string {
-	if _, ok := credentialTypeFromScope(scope); ok {
-		return scope
-	}
-	return ""
-}
-
-// activeModelCatalogScope reports whether a persisted scope is still read: the
-// device scope or a credential scope. Older builds also wrote per-project rows.
-func activeModelCatalogScope(scope string) bool {
-	return modelCatalogScope(scope) == scope
-}
-
 func (s *Service) modelDiscoveryRequest(ctx context.Context, agentID, projectID, binary string) (ports.AgentModelDiscoveryRequest, error) {
 	request := ports.AgentModelDiscoveryRequest{AgentID: agentID, Binary: binary}
-	// Credential-scoped discovery reflects a cloud session's pushed credential,
-	// not a local project: leave WorkingDir/Env empty and let the adapter unlock
-	// that provider's models from the credential type alone.
-	if credentialType, ok := credentialTypeFromScope(projectID); ok {
-		request.CredentialType = credentialType
-		return request, nil
-	}
 	if agentID == string(domain.HarnessClaudeCode) && s.savedDefaultLaunchEnv != nil {
 		var err error
 		request.Env, err = s.savedDefaultLaunchEnv(ctx, domain.HarnessClaudeCode)
@@ -666,7 +625,7 @@ func (s *Service) RevalidateModels(ctx context.Context, agentID, scope string) (
 // revalidateModels is the unstamped variant for background callers that discard
 // the catalog and should not pay for a session-history scan.
 func (s *Service) revalidateModels(ctx context.Context, agentID, scope string) (ports.AgentModelCatalog, error) {
-	return s.coalesceModelLoad(ctx, agentID, modelCatalogScope(scope), modelLoadRevalidate)
+	return s.coalesceModelLoad(ctx, agentID, "", modelLoadRevalidate)
 }
 
 // InvalidateModelCatalogs marks existing scopes due and schedules cache-first
@@ -681,7 +640,7 @@ func (s *Service) InvalidateModelCatalogs(agentID string) {
 			return
 		}
 		for _, record := range records {
-			if !activeModelCatalogScope(record.ProjectID) {
+			if record.ProjectID != "" {
 				continue
 			}
 			if s.ctx.Err() != nil {

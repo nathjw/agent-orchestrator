@@ -4,7 +4,6 @@ import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
 import { foldClaudeAliasDefault } from "../lib/agent-model-choices";
 import { cacheAgentModels, clearCachedAgentModels, readCachedAgentModels, withCachedModelUsage } from "../lib/agent-model-cache";
-import { modelCatalogScope } from "../lib/cloud-agents";
 import { clientForHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
 
@@ -22,16 +21,15 @@ export const agentModelsQueryPrefix = (agentId: string) =>
 	["agent-models", agentId] as const;
 
 // Model catalogs are device-wide, so every project shares one query per host and
-// agent. `scope` only distinguishes a cloud credential scope (credentialModelScope);
-// any other value, including a project id, reads the device catalog.
-export const agentModelsQueryKey = (agentId: string, scope: string, hostId?: string) => {
-	const catalogScope = modelCatalogScope(scope);
+// agent. Project IDs do not create separate catalogs.
+export const agentModelsQueryKey = (agentId: string, _scope: string, hostId?: string) => {
+	const catalogScope = "";
 	return hostId ? ["agent-models", hostId, agentId, catalogScope] as const : [...agentModelsQueryPrefix(agentId), catalogScope] as const;
 };
 
 async function requestAgentModels(
 	agentId: string,
-	scope: string,
+	_scope: string,
 	mode: "cached" | "refresh" | "revalidate",
 	hostId?: string,
 	catalogOnly = false,
@@ -39,7 +37,7 @@ async function requestAgentModels(
 ): Promise<AgentModelCatalog> {
 	const client = hostId ? clientForHost(hostId) : apiClient;
 	const path = { agent: agentId };
-	const catalogScope = modelCatalogScope(scope);
+	const catalogScope = "";
 	const result =
 		mode === "cached"
 			? await client.GET("/api/v1/agents/{agent}/models", {
@@ -62,8 +60,8 @@ async function requestAgentModels(
 	return normalized;
 }
 
-export function agentModelsQueryOptions(agentId: string, scope: string, hostId?: string, catalogOnly = false) {
-	const catalogScope = modelCatalogScope(scope);
+export function agentModelsQueryOptions(agentId: string, _scope: string, hostId?: string, catalogOnly = false) {
+	const catalogScope = "";
 	const key = agentModelsQueryKey(agentId, catalogScope, hostId);
 	return queryOptions<AgentModelCatalog>({
 		// Both read the shared daemon catalog; only task responses add recency.
