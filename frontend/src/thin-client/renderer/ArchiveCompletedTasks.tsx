@@ -5,6 +5,8 @@ import { ConfirmDialog } from "../../renderer/components/ConfirmDialog";
 import { useTerminateSession } from "../../renderer/hooks/useTerminateSession";
 import { remoteSessionsQueryKey, remoteWorkspaceQueryKey, toWorkspaceSession } from "../../renderer/hooks/useWorkspaceQuery";
 import { useUiStore } from "../../renderer/stores/ui-store";
+import { clientForHost } from "../../renderer/lib/host-clients";
+import { apiErrorException } from "../../renderer/lib/api-error-exception";
 import type { WorkspaceSession, WorkspaceSummary } from "../../renderer/types/workspace";
 import { projectSessionGroups } from "./project-sessions";
 
@@ -60,6 +62,7 @@ export function ArchiveCompletedTasks({ workspace, hostId, hostLabel, connected,
 		let done = 0;
 		let archived = 0;
 		let skipped = 0;
+		let unsafeAgents = 0;
 		// Serial requests keep the archive mutation's optimistic rollback snapshots
 		// independent, and avoid flooding the host with workspace cleanup requests.
 		for (const id of confirmedIds) {
@@ -68,8 +71,24 @@ export function ArchiveCompletedTasks({ workspace, hostId, hostLabel, connected,
 				skipped++;
 			} else {
 				try {
-					await archive.mutateAsync(session);
-					archived++;
+					const { data, error } = await clientForHost(hostId).GET("/api/v1/sessions/{sessionId}/task-agents", {
+						params: { path: { sessionId: id } },
+					});
+					if (error || !Array.isArray(data?.agents)) throw apiErrorException(error, "Could not verify additional task agents.");
+					// Roster reads can take time: verify the lead again after this await.
+					const verified = resolveCurrent(id);
+					if (!verified) {
+						skipped++;
+					} else if (!data.agents.every((agent) => agent.taskParentId === id && agent.projectId === projectId
+						&& agent.kind === "worker" && !agent.taskAgentStopPending
+						&& (agent.isTerminated || (agent.statusReadiness === "ready"
+							&& (agent.activity?.state === "idle" || agent.activity?.state === "exited"))))) {
+						skipped++;
+						unsafeAgents++;
+					} else {
+						await archive.mutateAsync(verified);
+						archived++;
+					}
 				} catch (cause) {
 					failures.push({ id, message: `${session.title}: ${cause instanceof Error ? cause.message : "Could not archive task."}` });
 				}
@@ -78,7 +97,9 @@ export function ArchiveCompletedTasks({ workspace, hostId, hostLabel, connected,
 		}
 		running.current = false;
 		setProgress(undefined);
-		const kept = skipped ? `Kept ${skipped} ${skipped === 1 ? "task" : "tasks"} whose state changed.` : "";
+		const reason = unsafeAgents ? (unsafeAgents === skipped ? "with active or unverified additional agents"
+			: "because their state changed or additional agents could not be verified as inactive") : "whose state changed";
+		const kept = skipped ? `Kept ${skipped} ${skipped === 1 ? "task" : "tasks"} ${reason}.` : "";
 		if (failures.length) {
 			setRetryIds(new Set(failures.map(({ id }) => id)));
 			setError(`${archived} of ${confirmedIds.length} tasks archived. ${kept ? `${kept} ` : ""}Could not archive ${failures.length}: ${failures.map(({ message }) => message).join("; ")}`);
@@ -99,6 +120,7 @@ export function ArchiveCompletedTasks({ workspace, hostId, hostLabel, connected,
 			<p>Archive {progress?.total ?? completed.length} completed {(progress?.total ?? completed.length) === 1 ? "task" : "tasks"} in <strong>{workspace?.name ?? "this project"}</strong> on <strong>{hostLabel}</strong>?</p>
 			{tasks.length > eligible.length && <p className="mt-2">Tasks whose activity cannot be verified are kept.</p>}
 			{retryIds && <p className="mt-2">Only failed tasks from this batch will be retried.</p>}
+			<p className="mt-2">Additional agents are checked before archiving. Tasks with active or unverified agents are kept.</p>
 			<p className="mt-2">Task history and artifacts are kept. You can restore tasks from Archived sessions in the project menu. Dirty worktrees are protected.</p>
 		</>}
 		onOpenChange={(open) => { if (!open && !running.current) onClose(); }}
