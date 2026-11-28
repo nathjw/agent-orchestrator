@@ -41,7 +41,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/autoreview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
-	"github.com/aoagents/agent-orchestrator/backend/internal/browserstream"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
@@ -188,7 +187,6 @@ func Run() (retErr error) {
 	}
 	browserAuthority := browsersvc.NewAuthority()
 	browserBroker := browserruntime.New(log, browserRuntimeToken)
-	browserStreamBroker := browserstream.New(log, browserRuntimeToken)
 
 	// Fail fast only if a daemon is genuinely still serving the recorded port.
 	// CheckStale confirms the run-file's PID is alive, but that alone is not
@@ -893,12 +891,6 @@ func Run() (retErr error) {
 	}
 	remoteBrowser := &remotebrowsersvc.Service{Sessions: sessionSvc, DataDir: cfg.DataDir, Lifetime: ctx, Driver: headless.Driver{Binary: binary}}
 
-	browserLive := httpd.NewBrowserLiveHub(browserStreamBroker, sessionSvc, func() bool {
-		state, err := mobilebridge.Load(bs.ConfigPath)
-		return err == nil && state.Enabled && state.BrowserRemoteAccess
-	}, log)
-	bs.OnBrowserRemoteAccessDisabled = browserLive.CloseAll
-
 	// Standalone shell terminals: user-opened shells with no agent session
 	// behind them. They reuse the same runtime adapter (and therefore the same
 	// terminal mux) as session panes, but keep their own ids, storage, and
@@ -1097,7 +1089,6 @@ func Run() (retErr error) {
 		SessionMemory:      memoryReader,
 		SessionSteps:       lcStack.LCM,
 		Mobile:             mc,
-		BrowserLive:        browserLive,
 		RemoteBrowser:      remoteBrowser,
 		DevImport: devimportsvc.New(devimportsvc.Deps{
 			Store:         store,
@@ -1128,10 +1119,8 @@ func Run() (retErr error) {
 			}
 		}()
 	}
-	browserLive.SetLoopbackBaseURL("http://" + srv.Addr().String())
 	previewDone := preview.NewPoller(store, sessionSvc, "http://"+srv.Addr().String(), preview.PollerConfig{Logger: log}).Start(ctx)
 	_ = os.Unsetenv(browserruntime.RuntimeAddressEnv)
-	_ = os.Unsetenv(browserstream.RuntimeAddressEnv)
 
 	var usageDone <-chan struct{}
 

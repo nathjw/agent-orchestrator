@@ -66,7 +66,7 @@ func TestMobileControlRejectsHostileBrowserBeforeSideEffects(t *testing.T) {
 	for _, origin := range []string{"http://standalone-1.localhost:3001", "http://ao-preview.mfxs2mi.localhost:3001", "http://127.0.0.1:8080", "http://[::1]:8080", "http://localhost", "http://evil.example", "null"} {
 		t.Run(origin, func(t *testing.T) {
 			router, bridge, lan := mobileOriginRouter(t)
-			for _, path := range []string{"enable", "regenerate", "enable-lan-only", "disable", "keep-awake", "browser-control", "pairing-code", "require-device-credentials", "status"} {
+			for _, path := range []string{"enable", "regenerate", "enable-lan-only", "disable", "keep-awake", "pairing-code", "require-device-credentials", "status"} {
 				methods := []string{http.MethodPost, http.MethodOptions}
 				if path == "status" {
 					methods = []string{http.MethodGet}
@@ -81,9 +81,6 @@ func TestMobileControlRejectsHostileBrowserBeforeSideEffects(t *testing.T) {
 					w := httptest.NewRecorder()
 					router.ServeHTTP(w, r)
 					wantCode := "ORIGIN_FORBIDDEN"
-					if path == "browser-control" {
-						wantCode = "LOCAL_PROFILE_DISABLED"
-					}
 					if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), wantCode) || strings.Contains(w.Body.String(), `"password"`) {
 						t.Fatalf("%s %s: status=%d body=%s", method, path, w.Code, w.Body.String())
 					}

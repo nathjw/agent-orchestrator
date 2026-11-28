@@ -40,10 +40,6 @@ type State struct {
 	// Enabled state does not acquire or release wake ownership.
 	KeepAwake    bool `json:"keepAwake"`
 	KeepAwakeLid bool `json:"keepAwakeLid,omitempty"`
-	// BrowserRemoteAccess is an explicit, additional opt-in for streaming and
-	// controlling the desktop-owned browser from a paired phone. Existing
-	// installations deserialize the omitted field as false.
-	BrowserRemoteAccess bool `json:"browserRemoteAccess"`
 }
 
 // Path returns the Connect Mobile config file location under the data dir

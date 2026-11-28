@@ -149,7 +149,7 @@ func TestRestorePurgesRetiredCredentialsWhileDisabled(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "push-devices.json"), []byte(`{"devices":[]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	raw := `{"enabled":false,"password":"keep-password","accountToken":"old-secret","accountTokenHash":"old-hash","accountTokenOwner":"old-owner","securePairing":true,"noPublicTunnel":true}`
+	raw := `{"browserRemoteAccess":true,"enabled":false,"password":"keep-password","accountToken":"old-secret","accountTokenHash":"old-hash","accountTokenOwner":"old-owner","securePairing":true,"noPublicTunnel":true}`
 	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestRestorePurgesRetiredCredentialsWhileDisabled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, retired := range []string{"accountToken", "old-secret", "old-hash", "old-owner", "securePairing", "noPublicTunnel"} {
+	for _, retired := range []string{"accountToken", "old-secret", "old-hash", "old-owner", "securePairing", "noPublicTunnel", "browserRemoteAccess"} {
 		if strings.Contains(string(cleaned), retired) {
 			t.Fatalf("retired state survived: %s", retired)
 		}

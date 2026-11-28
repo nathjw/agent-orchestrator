@@ -77,7 +77,6 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	mountTerminalMux(r, termMgr, log, cfg.AllowedOrigins)
 	mountControl(r, control)
 	mountMobile(r, deps.Mobile)
-	mountBrowserLive(r, deps.BrowserLive)
 	mountRemoteBrowser(r, deps.RemoteBrowser, cfg.AllowedOrigins)
 	mountAwake(r, &controllers.AwakeController{Svc: deps.Awake})
 	mountMobileDevices(r, &controllers.MobileDevicesController{Access: deps.DeviceAccess})
@@ -184,7 +183,6 @@ func mountMobile(r chi.Router, c *controllers.MobileController) {
 	r.Post("/api/v1/remote-host/devices", c.PairDevice)
 	r.Post("/api/v1/mobile/pairing-code", c.NewPairingCode)
 	r.Post("/api/v1/mobile/require-device-credentials", c.RequireDeviceCredentials)
-	r.Post("/api/v1/mobile/browser-control", c.BrowserRemoteAccess)
 }
 
 // mountMobileDevices registers the desktop-only mobile device roster. These sit

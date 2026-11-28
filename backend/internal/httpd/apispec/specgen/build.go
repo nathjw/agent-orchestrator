@@ -724,7 +724,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersDevImportProjectsResponse": "DevImportProjectsResponse",
 	// httpd/controllers: mobile wire envelopes
 	"ControllersMobileStatusResponse":             "MobileStatusResponse",
-	"ControllersSetBrowserRemoteAccessRequest":    "SetBrowserRemoteAccessRequest",
 	"MobilebridgeEndpoint":                        "MobileEndpoint",
 	"ControllersIdentityResponse":                 "IdentityResponse",
 	"ControllersEndpointsResponse":                "EndpointsResponse",
@@ -2620,17 +2619,6 @@ func mobileOperations() []operation {
 			method: http.MethodPost, path: "/api/v1/mobile/keep-awake", id: "setMobileKeepAwake", tag: "mobile",
 			summary: "Keep this Mac from idle-sleeping while Connect Mobile is on",
 			reqBody: controllers.SetKeepAwakeRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.MobileStatusResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusForbidden, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/mobile/browser-control", id: "setMobileBrowserRemoteAccess", tag: "mobile",
-			summary: "Allow or deny paired-device access to the desktop browser",
-			reqBody: controllers.SetBrowserRemoteAccessRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.MobileStatusResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},

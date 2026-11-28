@@ -68,7 +68,6 @@ type APIDeps struct {
 	CDC           cdc.Source
 	Events        cdcSubscriber
 	Mobile        *controllers.MobileController
-	BrowserLive   *BrowserLiveHub
 	RemoteBrowser RemoteBrowserService
 	// Panes relays split-pane requests from agents to the desktop window.
 	Panes controllers.PaneService
