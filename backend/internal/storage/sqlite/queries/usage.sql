@@ -129,15 +129,6 @@ SELECT CAST(EXISTS (
           ub.harness IN ('kimi', 'qwen')
           OR ub.state = 'discovering'
           OR ub.last_error_code = 'source_discovery_pending'
-          OR (
-              ub.harness = 'pi'
-              AND NOT EXISTS (
-                  SELECT 1
-                  FROM usage_sources source
-                  WHERE source.binding_id = ub.id
-                    AND source.kind = 'pi_session'
-              )
-          )
           OR EXISTS (
               SELECT 1
               FROM usage_codex_pending_children pending
@@ -158,23 +149,6 @@ SELECT CAST(EXISTS (
                     LIMIT 1
                 )
           )
-      )
-) OR EXISTS (
-    SELECT 1
-    FROM sessions s
-    WHERE s.is_terminated = 0
-      AND s.activity_state <> 'exited'
-      AND s.harness = 'pi'
-      AND trim(s.agent_session_id) <> ''
-      AND (
-          trim(s.runtime_launch_id) = ''
-          OR s.agent_session_id_launch_id = s.runtime_launch_id
-      )
-      AND NOT EXISTS (
-          SELECT 1
-          FROM usage_bindings ub
-          WHERE ub.session_id = s.id
-            AND ub.harness = 'pi'
       )
 ) AS INTEGER);
 
@@ -217,20 +191,11 @@ WHERE (s.is_terminated = 0 OR ub.state = 'finalizing')
           WHERE us.binding_id = ub.id
             AND us.kind = 'codex_rollout'
       ))
-      OR (ub.harness = 'pi' AND NOT EXISTS (
-          SELECT 1
-          FROM usage_sources us
-          WHERE us.binding_id = ub.id
-            AND us.kind = 'pi_session'
-      ))
       OR EXISTS (
           SELECT 1
           FROM usage_sources us
           WHERE us.binding_id = ub.id
-            AND (
-                ub.harness = 'codex' AND us.kind = 'codex_rollout'
-                OR ub.harness = 'pi' AND us.kind = 'pi_session'
-            )
+            AND ub.harness = 'codex' AND us.kind = 'codex_rollout'
             AND us.state = 'error'
             AND us.last_error_code IN ('artifact_missing', 'source_read_failed')
       )

@@ -234,30 +234,6 @@ func TestListLatestRetiredCodexReplacementClaimsByPath(t *testing.T) {
 	assertClaims()
 }
 
-func TestCurrentPiNativeIdentityWithoutBindingKeepsDiscoveryPending(t *testing.T) {
-	s := newTestStore(t)
-	session := seedUsageSession(t, s, domain.HarnessPi)
-	session.Metadata.AgentSessionID = "pi-current"
-	session.Metadata.RuntimeLaunchID = "launch-current"
-	session.Metadata.AgentSessionIDLaunchID = "launch-current"
-	session.Activity.State = domain.ActivityIdle
-	mustNoError(t, s.UpdateSession(context.Background(), session))
-
-	pending, err := s.HasPendingUsageDiscovery(context.Background())
-	mustNoError(t, err)
-	if !pending {
-		t.Fatal("live Pi session with a current native identity did not request discovery")
-	}
-
-	session.Metadata.AgentSessionIDLaunchID = "launch-stale"
-	mustNoError(t, s.UpdateSession(context.Background(), session))
-	pending, err = s.HasPendingUsageDiscovery(context.Background())
-	mustNoError(t, err)
-	if pending {
-		t.Fatal("stale Pi native identity requested discovery for the current launch")
-	}
-}
-
 func TestUsageBindingUpsertDoesNotRegressSettledLifecycle(t *testing.T) {
 	s := newTestStore(t)
 	sess := seedUsageSession(t, s, domain.HarnessCodex)

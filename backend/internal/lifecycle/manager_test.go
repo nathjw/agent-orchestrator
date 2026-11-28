@@ -1966,8 +1966,8 @@ func TestApplyActivitySignalNativeSessionIDReactivatesUsageDiscovery(t *testing.
 	m.SetUsageFinalizer(usage)
 
 	if err := m.ApplyActivitySignal(ctx, rec.ID, ports.ActivitySignal{
-		AgentSessionID: "pi-native-1",
-		TranscriptPath: "/ao/data/pi/sessions/pi-native-1.jsonl",
+		AgentSessionID: "native-1",
+		TranscriptPath: "/ao/data/provider/sessions/native-1.jsonl",
 		LaunchID:       "launch-1",
 	}); err != nil {
 		t.Fatal(err)
@@ -1977,7 +1977,7 @@ func TestApplyActivitySignalNativeSessionIDReactivatesUsageDiscovery(t *testing.
 		t.Fatalf("usage discovery = calls:%d id:%q launch:%q live:%v",
 			usage.reactivateCalls, usage.reactivateID, usage.reactivateLaunch, usage.sawLive)
 	}
-	if got := st.sessions[rec.ID].Metadata.NativeTranscriptPath; got != "/ao/data/pi/sessions/pi-native-1.jsonl" {
+	if got := st.sessions[rec.ID].Metadata.NativeTranscriptPath; got != "/ao/data/provider/sessions/native-1.jsonl" {
 		t.Fatalf("native transcript path = %q", got)
 	}
 }
@@ -3574,7 +3574,7 @@ func TestLifecycleNudgeStartupGateUsesAdapterCapability(t *testing.T) {
 		gate     bool
 		wantSent bool
 	}{
-		{name: "startup-signaling adapter is gated", harness: domain.HarnessCursor, gate: true, wantSent: false},
+		{name: "startup-signaling adapter is gated", harness: domain.HarnessCopilot, gate: true, wantSent: false},
 		{name: "hookless adapter remains deliverable", harness: domain.HarnessQwen, gate: false, wantSent: true},
 	}
 	for _, tt := range tests {

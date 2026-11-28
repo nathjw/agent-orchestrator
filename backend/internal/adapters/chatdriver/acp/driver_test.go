@@ -136,9 +136,8 @@ func TestPersistentACPDriverSurvivesRealProcessDetach(t *testing.T) {
 	// These are protocol contract tests, not claims of authenticated E2E for
 	// every vendor. Each runs the real detached host with a fake ACP process.
 	for _, harness := range []domain.AgentHarness{
-		domain.HarnessClaudeCode, domain.HarnessCursor, domain.HarnessOpenCode, domain.HarnessOpenCodeV2,
-		domain.HarnessDroid, domain.HarnessKimi, domain.HarnessQwen,
-		domain.HarnessPi, domain.HarnessOMP,
+		domain.HarnessClaudeCode, domain.HarnessOpenCode, domain.HarnessOpenCodeV2,
+		domain.HarnessKimi, domain.HarnessQwen,
 	} {
 		t.Run(string(harness), func(t *testing.T) { testACPProcessDetach(t, harness, 0) })
 	}
@@ -319,7 +318,7 @@ func TestPersistentACPLateAckSurvivesHostLocalPromptRejection(t *testing.T) {
 				env[key] = value
 			}
 			driver := New(Config{
-				Harness: domain.HarnessOMP,
+				Harness: domain.HarnessClaudeCode,
 				Capabilities: ports.ChatCapabilities{
 					ports.ChatCapabilityStreaming: true, ports.ChatCapabilityResume: true,
 				},
@@ -1507,7 +1506,7 @@ func TestACPDriverValidatesHandshakeIdentityBeforeOpeningSession(t *testing.T) {
 	agent := &fakeAgent{}
 	validated := false
 	driver := New(Config{
-		Harness: domain.HarnessPi,
+		Harness: domain.HarnessQwen,
 		Capabilities: ports.ChatCapabilities{
 			ports.ChatCapabilityStreaming: true,
 			ports.ChatCapabilityApprovals: true,
@@ -2524,7 +2523,7 @@ func TestConversationCapabilitiesTreatLoadSessionAsResume(t *testing.T) {
 func TestACPDriverUsesProviderPermissionPolicyBeforeParking(t *testing.T) {
 	agent := &fakeAgent{promptNoPermission: true}
 	driver := New(Config{
-		Harness:      domain.HarnessCursor,
+		Harness:      domain.HarnessCopilot,
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityApprovals: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
@@ -2671,7 +2670,7 @@ func TestACPDriverPolicyCanCancelARequest(t *testing.T) {
 func TestACPDriverRefusesReadOnlyWithoutBinding(t *testing.T) {
 	launches := 0
 	driver := New(Config{
-		Harness: domain.HarnessCursor,
+		Harness: domain.HarnessCopilot,
 		Probe:   func(context.Context) error { return nil },
 		Launch: func(context.Context, LaunchConfig) (Launch, error) {
 			launches++
@@ -2706,7 +2705,7 @@ func TestACPDriverRefusesReadOnlyWithoutBinding(t *testing.T) {
 func TestACPDriverKeepsPermissionPolicyWhenLaterTurnSettingFails(t *testing.T) {
 	agent := &fakeAgent{}
 	driver := New(Config{
-		Harness: domain.HarnessCursor,
+		Harness: domain.HarnessCopilot,
 		Probe:   func(context.Context) error { return nil },
 		Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
 		SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
@@ -5215,7 +5214,7 @@ func TestACPDriverFailsStartWhenRequiredLaunchOptionIsRejected(t *testing.T) {
 		configErr: acpsdk.NewInvalidParams(map[string]any{"error": "required option is unsupported"}),
 	}
 	driver := New(Config{
-		Harness:      domain.HarnessFake,
+		Harness:      domain.AgentHarness("fake"),
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },

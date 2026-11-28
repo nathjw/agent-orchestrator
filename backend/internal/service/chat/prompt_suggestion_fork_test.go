@@ -90,10 +90,10 @@ func suggestionForkConfig() ports.ChatStartConfig {
 }
 
 func TestPromptSuggestionForkUsesNativeContextAndStaysInvisible(t *testing.T) {
-	for _, provider := range []domain.AgentHarness{domain.HarnessCodex, domain.HarnessClaudeCode, domain.HarnessOpenCode, domain.HarnessOpenCodeV2, domain.HarnessKimi, domain.HarnessOMP, domain.HarnessPi, domain.HarnessUnreal} {
+	for _, provider := range []domain.AgentHarness{domain.HarnessCodex, domain.HarnessClaudeCode, domain.HarnessOpenCode, domain.HarnessOpenCodeV2, domain.HarnessKimi} {
 		t.Run(string(provider), func(t *testing.T) {
 			capability := ports.ChatCapabilityForkCurrent
-			if provider == domain.HarnessCodex || provider == domain.HarnessUnreal {
+			if provider == domain.HarnessCodex {
 				capability = ports.ChatCapabilityFork
 			}
 			h, parent, driver, turnID := newSuggestionForkHarness(t, provider, capability)
@@ -270,7 +270,7 @@ func TestPromptSuggestionForkRecordsReturnedChildBeforeLoadFailure(t *testing.T)
 func suggestionJournalDir(h *harness) string { return filepath.Join(h.rendersDir, "side-forks") }
 
 func TestPromptSuggestionForkFallsBackWhenNativeCapabilityIsMissing(t *testing.T) {
-	h, _, driver, turnID := newSuggestionForkHarness(t, domain.HarnessCursor, ports.ChatCapabilityResume)
+	h, _, driver, turnID := newSuggestionForkHarness(t, domain.HarnessCopilot, ports.ChatCapabilityResume)
 	driver.fork = func(context.Context, string, string, ports.ChatStartConfig) (ports.ChatConversation, error) {
 		t.Fatal("fork called without a negotiated capability")
 		return nil, nil
@@ -280,7 +280,7 @@ func TestPromptSuggestionForkFallsBackWhenNativeCapabilityIsMissing(t *testing.T
 		started = cfg
 		return newSuggestionChild(), nil
 	}
-	answer, err := h.svc.RunPromptSuggestionTask(t.Context(), testSession, turnID, domain.HarnessCursor, suggestionForkConfig(), "Recent transcript plus suggestion instructions")
+	answer, err := h.svc.RunPromptSuggestionTask(t.Context(), testSession, turnID, domain.HarnessCopilot, suggestionForkConfig(), "Recent transcript plus suggestion instructions")
 	if err != nil || answer != `{"prompt":"Add a regression test."}` || !strings.HasPrefix(string(started.SessionID), "background-") || !started.ReadOnly || !started.DisableNetwork {
 		t.Fatalf("fallback=%q config=%+v err=%v", answer, started, err)
 	}

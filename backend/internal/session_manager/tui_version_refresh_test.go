@@ -220,13 +220,13 @@ func TestRefreshStaleTerminalWithoutChatHandoff(t *testing.T) {
 	for _, scenario := range []string{"success", "active", "typing", "workload", "unverified identity", "restart failure", "startup failure", "delayed startup failure", "history missing", "history probe failure", "unknown startup probe"} {
 		t.Run(scenario, func(t *testing.T) {
 			rt := &refreshTestRuntime{fakeRestartRuntime: &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}}}
-			agent := refreshTestAgent{supervisedLaunchAgent{launchArgvAgent{argv: []string{"pi", "--session", "agent-x"}}}}
+			agent := refreshTestAgent{supervisedLaunchAgent{launchArgvAgent{argv: []string{"qwen", "--session", "agent-x"}}}}
 			mgr, st, _ := newExitedResumeManager(t, rt, agent)
 			mgr.launchStartWait = time.Millisecond
 			store := &refreshTestStore{fakeStore: st}
 			mgr.store = store
 			rec := st.sessions["mer-1"]
-			rec.Harness = domain.HarnessPi
+			rec.Harness = domain.HarnessQwen
 			rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now().Add(-time.Hour)}
 			rec.Metadata.AgentSessionIDLaunchID = rec.Metadata.RuntimeLaunchID
 			rec.StaleBinary = &domain.SessionStaleBinary{Version: "new", Since: time.Now().Add(-time.Hour)}
@@ -327,14 +327,14 @@ func TestFailedTerminalChildStartupCanRetryWithoutOldExitCallback(t *testing.T) 
 	rt := &refreshTestRuntime{fakeRestartRuntime: &fakeRestartRuntime{fakeRuntime: &fakeRuntime{
 		aliveByHandle: map[string]bool{"tmux-mer-1": true}, supervisedSequence: []bool{true, false}, supervisedAliveOverride: &dead,
 	}}}
-	agent := refreshTestAgent{supervisedLaunchAgent{launchArgvAgent{argv: []string{"pi", "--session", "agent-x"}}}}
+	agent := refreshTestAgent{supervisedLaunchAgent{launchArgvAgent{argv: []string{"qwen", "--session", "agent-x"}}}}
 	mgr, st, _ := newExitedResumeManager(t, rt, agent)
 	store := &refreshTestStore{fakeStore: st}
 	mgr.store = store
 	mgr.SetTerminalInputGate(&refreshInputGate{})
 	mgr.launchStartWait = time.Millisecond
 	rec := st.sessions["mer-1"]
-	rec.Harness = domain.HarnessPi
+	rec.Harness = domain.HarnessQwen
 	rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now().Add(-time.Hour)}
 	rec.Metadata.AgentSessionIDLaunchID = rec.Metadata.RuntimeLaunchID
 	rec.StaleBinary = &domain.SessionStaleBinary{Version: "new", Since: time.Now().Add(-time.Hour)}

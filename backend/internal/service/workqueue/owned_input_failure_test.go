@@ -31,7 +31,7 @@ func (d *ownedInputDriver) Spawn(ctx context.Context, cfg ports.SpawnConfig) (do
 	}
 	now := time.Now().UTC()
 	rec, err := d.store.CreateSession(ctx, domain.SessionRecord{ProjectID: cfg.ProjectID, Kind: domain.KindWorker,
-		Harness: domain.HarnessFake, Mode: domain.SessionModeChat, ClientRequestID: cfg.ClientRequestID,
+		Harness: domain.AgentHarness("fake"), Mode: domain.SessionModeChat, ClientRequestID: cfg.ClientRequestID,
 		ClientRequestHash: cfg.ClientRequestHash, ClientRequestCommitted: true,
 		Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: now, UpdatedAt: now})
 	if err != nil {
@@ -104,7 +104,7 @@ func ownedInputFixture(t *testing.T) (*Service, *sqlite.Store, *SessionRuntime, 
 	i = read(t, s, i.ID)
 	now := time.Now().UTC()
 	orchestrator, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "p", Kind: domain.KindOrchestrator,
-		Harness: domain.HarnessFake, Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: now, UpdatedAt: now})
+		Harness: domain.AgentHarness("fake"), Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: now, UpdatedAt: now})
 	if err != nil {
 		t.Fatal(err)
 	}

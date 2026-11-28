@@ -165,7 +165,7 @@ func TestWaitForMessageDeliveryReadyWaitsForFirstHookSignal(t *testing.T) {
 	st.sessions["cursor-1"] = domain.SessionRecord{
 		ID:        "cursor-1",
 		ProjectID: "phoenix",
-		Harness:   domain.HarnessCursor,
+		Harness:   domain.HarnessCopilot,
 		Mode:      domain.SessionModeTUI,
 		Activity:  domain.Activity{State: domain.ActivityIdle},
 		Metadata:  domain.SessionMetadata{RuntimeHandleID: "cursor-1"},

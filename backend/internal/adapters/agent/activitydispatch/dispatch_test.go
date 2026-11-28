@@ -12,7 +12,7 @@ import (
 // other drift would silently report a hooked harness as hook-less.
 func TestDeriverTokensAreKnownHarnesses(t *testing.T) {
 	for token := range Derivers {
-		if token == string(domain.HarnessFake) {
+		if token == string(domain.AgentHarness("fake")) {
 			continue
 		}
 		if !domain.AgentHarness(token).IsKnown() {

@@ -160,7 +160,7 @@ func (p *testSpawner) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.
 		}
 		return domain.Session{SessionRecord: rec}, 0, 0, p.nativeErr
 	}
-	rec, err := p.st.CreateSession(ctx, domain.SessionRecord{ProjectID: "coord", Kind: domain.KindWorker, Harness: domain.HarnessFake,
+	rec, err := p.st.CreateSession(ctx, domain.SessionRecord{ProjectID: "coord", Kind: domain.KindWorker, Harness: domain.AgentHarness("fake"),
 		Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now()},
 		Metadata: domain.SessionMetadata{WorkspacePath: "/fixture/child"}, CreatedAt: time.Now(), UpdatedAt: time.Now()})
 	return domain.Session{SessionRecord: rec}, 0, 1, err
@@ -180,7 +180,7 @@ func TestQueueStartupLeaseExcludesReceiptProcessing(t *testing.T) {
 			t.Error("seedless spawn did not reserve its startup lease")
 		}
 	}
-	w, err := svc.Submit(t.Context(), Input{RequestID: id, CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Harness: domain.HarnessFake, Mode: domain.SessionModeChat, Prompt: "work"}})
+	w, err := svc.Submit(t.Context(), Input{RequestID: id, CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Harness: domain.AgentHarness("fake"), Mode: domain.SessionModeChat, Prompt: "work"}})
 	if err != nil || w.Phase != "running" {
 		t.Fatalf("launch: %+v %v", w, err)
 	}
@@ -199,7 +199,7 @@ func TestQueueStopBeforeSpawnPreventsControllerCreation(t *testing.T) {
 		checks++
 		return checks > 1, nil
 	}
-	_, err := svc.Submit(t.Context(), Input{RequestID: "queue-stop-before-spawn", CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Harness: domain.HarnessFake, Mode: domain.SessionModeChat, Prompt: "work"}})
+	_, err := svc.Submit(t.Context(), Input{RequestID: "queue-stop-before-spawn", CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Harness: domain.AgentHarness("fake"), Mode: domain.SessionModeChat, Prompt: "work"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +219,7 @@ func TestQueueStopDuringSpawnKeepsLeadWithoutSendingItsPrompt(t *testing.T) {
 			t.Error("Stop could not see the in-flight spawn")
 		}
 	}
-	w, err := svc.Submit(t.Context(), Input{RequestID: id, CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Harness: domain.HarnessFake, Mode: domain.SessionModeChat, Prompt: "work"}})
+	w, err := svc.Submit(t.Context(), Input{RequestID: id, CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Harness: domain.AgentHarness("fake"), Mode: domain.SessionModeChat, Prompt: "work"}})
 	if err != nil || w.Phase != "pending" || w.TargetSessionID == "" {
 		t.Fatalf("retained startup: %+v %v", w, err)
 	}
@@ -302,7 +302,7 @@ func coordinationFixture(t *testing.T) (*Service, *testTurns, *testMessenger, do
 		t.Fatal(err)
 	}
 	create := func() domain.SessionID {
-		rec, err := db.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "coord", Kind: domain.KindWorker, Harness: domain.HarnessFake,
+		rec, err := db.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "coord", Kind: domain.KindWorker, Harness: domain.AgentHarness("fake"),
 			Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now()},
 			Metadata: domain.SessionMetadata{WorkspacePath: "/fixture/shared"}, CreatedAt: time.Now(), UpdatedAt: time.Now()})
 		if err != nil {
@@ -483,7 +483,7 @@ func TestCoordinationSpawnRegistersBeforeStartingAndUsesTrackedPrompt(t *testing
 	svc, _, msg, caller, _ := coordinationFixture(t)
 	msg.fast = true
 	input := Input{RequestID: "spawn-1", CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn",
-		Spawn: &SpawnSpec{ProjectID: "coord", Kind: domain.KindWorker, Harness: domain.HarnessFake, Prompt: "Implement this small change", DisplayName: "Implementation"}}
+		Spawn: &SpawnSpec{ProjectID: "coord", Kind: domain.KindWorker, Harness: domain.AgentHarness("fake"), Prompt: "Implement this small change", DisplayName: "Implementation"}}
 	w, err := svc.Submit(t.Context(), input)
 	spawner := svc.d.Spawner.(*testSpawner)
 	if err != nil || w.TargetSessionID == "" || w.Outcome != "completed" || spawner.calls != 1 ||

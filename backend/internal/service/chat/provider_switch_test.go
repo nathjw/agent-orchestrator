@@ -459,23 +459,23 @@ func TestProviderSwitchStartsATargetThatRunsOnlyBypassedWithPermissionsBypassed(
 	}); err != nil {
 		t.Fatalf("SetTurnSettings: %v", err)
 	}
-	// Like Pi, the target cannot ask before acting.
+	// The test target cannot ask before acting.
 	driver.mu.Lock()
 	driver.onlyMode = ports.PermissionModeBypassPermissions
 	driver.mu.Unlock()
-	modes, err := h.svc.PermissionModes(ctx, domain.HarnessPi)
+	modes, err := h.svc.PermissionModes(ctx, domain.HarnessQwen)
 	if err != nil || len(modes) != 1 || modes[0] != ports.PermissionModeBypassPermissions {
 		t.Fatalf("PermissionModes = %v, %v; want only bypass-permissions", modes, err)
 	}
 
-	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessPi}); err != nil {
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessQwen}); err != nil {
 		t.Fatalf("SwitchProvider: %v", err)
 	}
 	if got := lastStart(driver).Permissions; got != ports.PermissionModeBypassPermissions {
 		t.Fatalf("target permissions = %q, want the only mode the agent runs in", got)
 	}
 
-	// Leaving it goes back to the chat's own mode, not the one Pi needed.
+	// Leaving it goes back to the chat's own mode, not the one the target needed.
 	driver.mu.Lock()
 	driver.onlyMode = ""
 	driver.mu.Unlock()
@@ -483,7 +483,7 @@ func TestProviderSwitchStartsATargetThatRunsOnlyBypassedWithPermissionsBypassed(
 		t.Fatalf("switch back: %v", err)
 	}
 	if got := lastStart(driver).Permissions; got != ports.PermissionModeAuto {
-		t.Fatalf("permissions after leaving Pi = %q, want the chat's auto", got)
+		t.Fatalf("permissions after leaving the target = %q, want the chat's auto", got)
 	}
 }
 

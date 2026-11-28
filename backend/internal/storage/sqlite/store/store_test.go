@@ -53,7 +53,7 @@ func TestSessionCreateAllowsFakeHarness(t *testing.T) {
 	ctx := context.Background()
 	seedProject(t, s, "mer")
 	rec := sampleRecord("mer")
-	rec.Harness = domain.HarnessFake
+	rec.Harness = domain.AgentHarness("fake")
 	if _, err := s.CreateSession(ctx, rec); err != nil {
 		t.Fatalf("create fake-harness session: %v", err)
 	}

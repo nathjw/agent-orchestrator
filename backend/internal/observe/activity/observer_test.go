@@ -54,7 +54,7 @@ func (*pollingAgent) ContinuouslyDetectTerminalActivity() bool { return true }
 
 func TestPollEmitsOnlyOnStateChange(t *testing.T) {
 	now := time.Unix(500, 0).UTC()
-	session := activeSession(now, domain.HarnessFake)
+	session := activeSession(now, domain.AgentHarness("fake"))
 	agent := &pollingAgent{state: domain.ActivityActive}
 	sink := &fakeSink{}
 	observer := New(fakeSessions{rows: []domain.SessionRecord{session}}, sink, &fakeRuntime{}, fakeAgents{session.Harness: agent}, Config{Clock: func() time.Time { return now }, Logger: testLogger()})
@@ -90,7 +90,7 @@ func TestPollReconcilesRenderedActivity(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			now := time.Unix(500, 0).UTC()
-			session := activeSession(now, domain.HarnessFake)
+			session := activeSession(now, domain.AgentHarness("fake"))
 			session.Activity.State = tt.current
 			session.Metadata.AgentSessionID = "previous-native-id"
 			agent := &pollingAgent{
@@ -206,7 +206,7 @@ func TestPollPreservesHookBlockedContinuousDetectors(t *testing.T) {
 		harness domain.AgentHarness
 		agent   ports.Agent
 	}{
-		{domain.HarnessFake, unrenderedWaitingAgent{}},
+		{domain.AgentHarness("fake"), unrenderedWaitingAgent{}},
 	} {
 		t.Run(string(tt.harness), func(t *testing.T) {
 			now := time.Unix(500, 0).UTC()
@@ -253,10 +253,10 @@ func TestPollLeavesOtherHarnessesUntouched(t *testing.T) {
 	sink := &fakeSink{}
 	runtime := &fakeRuntime{output: "› prompt\nmodel · ~/project\n"}
 	observer := New(
-		fakeSessions{rows: []domain.SessionRecord{activeSession(now, domain.HarnessFake)}},
+		fakeSessions{rows: []domain.SessionRecord{activeSession(now, domain.AgentHarness("fake"))}},
 		sink,
 		runtime,
-		fakeAgents{domain.HarnessFake: struct{ ports.Agent }{}},
+		fakeAgents{domain.AgentHarness("fake"): struct{ ports.Agent }{}},
 		Config{Clock: func() time.Time { return now }, Logger: testLogger()},
 	)
 
@@ -388,10 +388,10 @@ func (renderedWaitingAgent) RequiresRenderedActivity() bool           { return t
 
 func TestRenderedModalResolutionKeepsBoundaryEvent(t *testing.T) {
 	now := time.Unix(500, 0).UTC()
-	rec := activeSession(now, domain.HarnessFake)
+	rec := activeSession(now, domain.AgentHarness("fake"))
 	rec.Activity.State = domain.ActivityBlocked
 	sink := &fakeSink{}
-	observer := New(fakeSessions{rows: []domain.SessionRecord{rec}}, sink, &renderedRuntime{}, fakeAgents{domain.HarnessFake: renderedWaitingAgent{}}, Config{Clock: func() time.Time { return now }, Logger: testLogger()})
+	observer := New(fakeSessions{rows: []domain.SessionRecord{rec}}, sink, &renderedRuntime{}, fakeAgents{domain.AgentHarness("fake"): renderedWaitingAgent{}}, Config{Clock: func() time.Time { return now }, Logger: testLogger()})
 	if err := observer.Poll(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -405,10 +405,10 @@ func (r *renderedRuntime) GetStyledOutput(context.Context, ports.RuntimeHandle, 
 }
 func TestRenderedAdapterNeverUsesOldRingComposer(t *testing.T) {
 	now := time.Unix(500, 0).UTC()
-	rec := activeSession(now, domain.HarnessFake)
+	rec := activeSession(now, domain.AgentHarness("fake"))
 	sink := &fakeSink{}
 	runtime := &renderedRuntime{fakeRuntime: fakeRuntime{output: "❯ \n"}, renderedErr: errors.New("surface unavailable")}
-	observer := New(fakeSessions{rows: []domain.SessionRecord{rec}}, sink, runtime, fakeAgents{domain.HarnessFake: renderedWaitingAgent{}}, Config{Clock: func() time.Time { return now }, Logger: testLogger()})
+	observer := New(fakeSessions{rows: []domain.SessionRecord{rec}}, sink, runtime, fakeAgents{domain.AgentHarness("fake"): renderedWaitingAgent{}}, Config{Clock: func() time.Time { return now }, Logger: testLogger()})
 	if err := observer.Poll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -475,7 +475,7 @@ func TestPollRetainsClaudeAndCodexReconciliationOnOlderHosts(t *testing.T) {
 
 func TestStartPollsAtOnce(t *testing.T) {
 	now := time.Unix(500, 0).UTC()
-	session := activeSession(now, domain.HarnessFake)
+	session := activeSession(now, domain.AgentHarness("fake"))
 	agent := &pollingAgent{state: domain.ActivityIdle}
 	applied := make(chan struct{}, 1)
 	sink := &fakeSink{applied: func() {

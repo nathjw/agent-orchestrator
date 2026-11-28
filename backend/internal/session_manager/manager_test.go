@@ -1838,7 +1838,7 @@ func (g *rejectingHarnessUseGate) TryBeginHarnessUse(harness domain.AgentHarness
 func TestSpawnHarnessGateUsesResolvedProjectDefault(t *testing.T) {
 	m, st, rt, _ := newManager()
 	project := st.projects["mer"]
-	project.Config.Worker.Harness = domain.HarnessDroid
+	project.Config.Worker.Harness = domain.HarnessGrok
 	st.projects["mer"] = project
 	gate := &rejectingHarnessUseGate{}
 	m.SetHarnessUseGate(gate)
@@ -1847,11 +1847,11 @@ func TestSpawnHarnessGateUsesResolvedProjectDefault(t *testing.T) {
 	if !errors.Is(err, ErrHarnessInstallActive) {
 		t.Fatalf("Spawn error = %v, want ErrHarnessInstallActive", err)
 	}
-	if gate.harness != domain.HarnessDroid {
-		t.Fatalf("gated harness = %q, want resolved Droid default", gate.harness)
+	if gate.harness != domain.HarnessGrok {
+		t.Fatalf("gated harness = %q, want resolved Grok default", gate.harness)
 	}
 	if rt.created != 0 {
-		t.Fatal("runtime was created while Droid installer owned the gate")
+		t.Fatal("runtime was created while Grok installer owned the gate")
 	}
 }
 
@@ -6459,7 +6459,7 @@ func TestRestore_OrchestratorRederivesSystemPrompt(t *testing.T) {
 		ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, IsTerminated: true,
 		Metadata: domain.SessionMetadata{
 			WorkspacePath: "/ws/mer-1", Branch: "b", AgentSessionID: "agent-x",
-			NativeTranscriptPath: "/ao/data/pi/sessions/agent-x.jsonl",
+			NativeTranscriptPath: "/ao/data/provider/sessions/agent-x.jsonl",
 		},
 	}
 	agent := &recordingAgent{}
@@ -6476,7 +6476,7 @@ func TestRestore_OrchestratorRederivesSystemPrompt(t *testing.T) {
 	if !strings.Contains(agent.lastRestore.SystemPrompt, "Use workers for implementation.") {
 		t.Fatalf("restore system prompt missing project rules:\n%s", agent.lastRestore.SystemPrompt)
 	}
-	if got := agent.lastRestore.Session.Metadata[ports.MetadataKeyNativeTranscriptPath]; got != "/ao/data/pi/sessions/agent-x.jsonl" {
+	if got := agent.lastRestore.Session.Metadata[ports.MetadataKeyNativeTranscriptPath]; got != "/ao/data/provider/sessions/agent-x.jsonl" {
 		t.Fatalf("restore transcript path = %q", got)
 	}
 	wantPath := filepath.Join(dataDir, "prompts", "mer-1", "system.md")
@@ -7682,7 +7682,7 @@ func TestSpawn_RejectsExplicitEffortForUnsupportedHarnessBeforeSessionRow(t *tes
 	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
 		ProjectID:     "mer",
 		Kind:          domain.KindWorker,
-		Harness:       domain.HarnessDroid,
+		Harness:       domain.HarnessGrok,
 		RequestedMode: domain.SessionModeTUI,
 		AgentConfig: ports.AgentConfig{
 			Model: "gemini-2.5-pro", Effort: "high",
@@ -10526,9 +10526,9 @@ func TestReconcileLive_ScratchChatReattachesPersistentController(t *testing.T) {
 	})
 	rec := domain.SessionRecord{
 		ID: "scratch-chat", ProjectID: "scratch", Kind: domain.KindWorker,
-		Harness: domain.HarnessCursor, Mode: domain.SessionModeChat,
+		Harness: domain.HarnessCopilot, Mode: domain.SessionModeChat,
 		Metadata: domain.SessionMetadata{
-			WorkspacePath: "/ws/scratch-chat", ProviderConversationID: "cursor-thread",
+			WorkspacePath: "/ws/scratch-chat", ProviderConversationID: "copilot-thread",
 			ControllerGeneration: "generation-old",
 		},
 		Activity: domain.Activity{State: domain.ActivityActive},
@@ -10545,7 +10545,7 @@ func TestReconcileLive_ScratchChatReattachesPersistentController(t *testing.T) {
 		t.Fatalf("StartChat calls = %d, want 1", len(launcher.started))
 	}
 	started := launcher.started[0]
-	if started.ProviderConversationID != "cursor-thread" || started.WorkspacePath != "/ws/scratch-chat" {
+	if started.ProviderConversationID != "copilot-thread" || started.WorkspacePath != "/ws/scratch-chat" {
 		t.Fatalf("StartChat = %#v, want durable Cursor conversation and scratch workspace", started)
 	}
 }
@@ -11490,7 +11490,7 @@ func TestSend_ExitedAgentRejectsDelivery(t *testing.T) {
 func TestSend_TUIStartupPendingRejectsDelivery(t *testing.T) {
 	st := newFakeStore()
 	st.sessions["s1"] = domain.SessionRecord{
-		ID: "s1", Harness: domain.HarnessCursor, Mode: domain.SessionModeTUI,
+		ID: "s1", Harness: domain.HarnessCopilot, Mode: domain.SessionModeTUI,
 		Activity: domain.Activity{State: domain.ActivityIdle},
 		Metadata: domain.SessionMetadata{RuntimeHandleID: "h1"},
 	}

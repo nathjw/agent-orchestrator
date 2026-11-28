@@ -22,8 +22,8 @@ func (l permissionModesLauncher) PermissionModes(_ context.Context, harness doma
 // An import with no chosen permission mode uses a mode the harness supports.
 func TestImportedChatPermissionsFollowTheHarness(t *testing.T) {
 	m := &Manager{chat: permissionModesLauncher{modes: map[domain.AgentHarness][]ports.PermissionMode{
-		domain.HarnessFake:       {ports.PermissionModeBypassPermissions},
-		domain.HarnessClaudeCode: {ports.PermissionModeAuto, ports.PermissionModeBypassPermissions},
+		domain.AgentHarness("fake"): {ports.PermissionModeBypassPermissions},
+		domain.HarnessClaudeCode:    {ports.PermissionModeAuto, ports.PermissionModeBypassPermissions},
 	}}}
 	imported := func(harness domain.AgentHarness) domain.SessionRecord {
 		rec := domain.SessionRecord{Harness: harness}
@@ -31,18 +31,18 @@ func TestImportedChatPermissionsFollowTheHarness(t *testing.T) {
 		return rec
 	}
 	ctx := context.Background()
-	if got := m.importedChatPermissions(ctx, imported(domain.HarnessFake), ports.PermissionModeAuto); got != ports.PermissionModeBypassPermissions {
+	if got := m.importedChatPermissions(ctx, imported(domain.AgentHarness("fake")), ports.PermissionModeAuto); got != ports.PermissionModeBypassPermissions {
 		t.Fatalf("imported chat permissions = %q, want bypass", got)
 	}
 	if got := m.importedChatPermissions(ctx, imported(domain.HarnessClaudeCode), ports.PermissionModeAuto); got != ports.PermissionModeAuto {
 		t.Fatalf("a mode the harness accepts was replaced: %q", got)
 	}
-	chosen := imported(domain.HarnessFake)
+	chosen := imported(domain.AgentHarness("fake"))
 	chosen.Metadata.Permissions = ports.PermissionModeAuto
 	if got := m.importedChatPermissions(ctx, chosen, ports.PermissionModeAuto); got != ports.PermissionModeAuto {
 		t.Fatalf("a mode the session chose was replaced: %q", got)
 	}
-	if got := m.importedChatPermissions(ctx, domain.SessionRecord{Harness: domain.HarnessFake}, ports.PermissionModeAuto); got != ports.PermissionModeAuto {
+	if got := m.importedChatPermissions(ctx, domain.SessionRecord{Harness: domain.AgentHarness("fake")}, ports.PermissionModeAuto); got != ports.PermissionModeAuto {
 		t.Fatalf("a native session's mode was replaced: %q", got)
 	}
 }

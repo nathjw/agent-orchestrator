@@ -10,20 +10,12 @@ const (
 	HarnessOpenCode    AgentHarness = "opencode"
 	HarnessOpenCodeV2  AgentHarness = "opencode-v2"
 	HarnessGrok        AgentHarness = "grok"
-	HarnessDroid       AgentHarness = "droid"
-	HarnessCursor      AgentHarness = "cursor"
 	HarnessQwen        AgentHarness = "qwen"
 	HarnessGemini      AgentHarness = "gemini"
 	HarnessCopilot     AgentHarness = "copilot"
 	HarnessKimi        AgentHarness = "kimi"
-	HarnessPi          AgentHarness = "pi"
-	HarnessOMP         AgentHarness = "omp"
-	HarnessUnreal      AgentHarness = "unreal-agent"
 	HarnessDeepSeek    AgentHarness = "deepseek-harness"
 	HarnessDockerAgent AgentHarness = "docker-agent"
-	// HarnessFake is retained for existing test fixtures and historical session
-	// rows, but is not user-selectable.
-	HarnessFake AgentHarness = "fake"
 )
 
 // AllHarnesses lists every supported harness. It is the canonical set used to

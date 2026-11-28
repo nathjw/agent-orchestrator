@@ -19,11 +19,11 @@ func TestManifestReportsFakeHarness(t *testing.T) {
 	if m.ID != "fake" {
 		t.Fatalf("Manifest().ID = %q, want %q", m.ID, "fake")
 	}
-	if domain.AgentHarness(m.ID) != domain.HarnessFake {
-		t.Fatalf("manifest id %q does not match domain.HarnessFake %q", m.ID, domain.HarnessFake)
+	if domain.AgentHarness(m.ID) != domain.AgentHarness("fake") {
+		t.Fatalf("manifest id %q does not match fake fixture %q", m.ID, domain.AgentHarness("fake"))
 	}
-	if domain.HarnessFake.IsKnown() {
-		t.Fatal("domain.HarnessFake must not be registered as a user-selectable harness")
+	if domain.AgentHarness("fake").IsKnown() {
+		t.Fatal("fake must not be registered as a user-selectable harness")
 	}
 	found := false
 	for _, c := range m.Capabilities {
@@ -349,7 +349,7 @@ func TestFullLifecycleSpawnToTermination(t *testing.T) {
 		"fake-1": {
 			ID:        "fake-1",
 			ProjectID: "proj-1",
-			Harness:   domain.HarnessFake,
+			Harness:   domain.AgentHarness("fake"),
 			Activity:  domain.Activity{State: "", LastActivityAt: time.Now()},
 		},
 	}}

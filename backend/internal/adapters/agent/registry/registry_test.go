@@ -115,7 +115,7 @@ func TestEveryHarnessReportsAuthStatus(t *testing.T) {
 
 func TestHarnessedExcludesFakeHarness(t *testing.T) {
 	for _, ha := range Harnessed() {
-		if ha.Harness == domain.HarnessFake {
+		if ha.Harness == domain.AgentHarness("fake") {
 			t.Fatal("fake harness must not be returned as a shipped selectable agent")
 		}
 	}
@@ -166,12 +166,6 @@ func ensureAgentBinary(t *testing.T, name string) {
 	dir := t.TempDir()
 	binPath := filepath.Join(dir, name)
 	version := "0.80.6"
-	if name == "omp" {
-		version = "17.1.0"
-	}
-	if name == "codewhale" {
-		version = "0.10.0"
-	}
 	script := "#!/usr/bin/env sh\nif [ \"${1:-}\" = \"--version\" ]; then\n  echo \"" + name + " " + version + "\"\nfi\nexit 0\n"
 	if err := os.WriteFile(binPath, []byte(script), 0755); err != nil {
 		t.Fatalf("write fake agent binary %q: %v", binPath, err)
