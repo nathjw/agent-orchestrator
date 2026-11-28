@@ -7,7 +7,6 @@ type AgentHarness string
 const (
 	HarnessClaudeCode  AgentHarness = "claude-code"
 	HarnessCodex       AgentHarness = "codex"
-	HarnessAider       AgentHarness = "aider"
 	HarnessOpenCode    AgentHarness = "opencode"
 	HarnessOpenCodeV2  AgentHarness = "opencode-v2"
 	HarnessGrok        AgentHarness = "grok"
@@ -16,7 +15,6 @@ const (
 	HarnessQwen        AgentHarness = "qwen"
 	HarnessGemini      AgentHarness = "gemini"
 	HarnessCopilot     AgentHarness = "copilot"
-	HarnessContinue    AgentHarness = "continue"
 	HarnessKimi        AgentHarness = "kimi"
 	HarnessPi          AgentHarness = "pi"
 	HarnessOMP         AgentHarness = "omp"

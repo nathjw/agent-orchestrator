@@ -87,8 +87,8 @@ func TestFullySupportsHarnessRequiresCompleteCoverage(t *testing.T) {
 	if !FullySupportsHarness(domain.HarnessClaudeCode) {
 		t.Fatal("FullySupportsHarness(claude-code) = false, want true")
 	}
-	if FullySupportsHarness(domain.HarnessContinue) {
-		t.Fatal("FullySupportsHarness(continue) = true, want false for version-dependent hooks")
+	if FullySupportsHarness(domain.HarnessDockerAgent) {
+		t.Fatal("FullySupportsHarness(docker-agent) = true, want false without hooks")
 	}
 }
 

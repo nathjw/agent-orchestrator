@@ -3575,7 +3575,7 @@ func TestLifecycleNudgeStartupGateUsesAdapterCapability(t *testing.T) {
 		wantSent bool
 	}{
 		{name: "startup-signaling adapter is gated", harness: domain.HarnessCursor, gate: true, wantSent: false},
-		{name: "hookless adapter remains deliverable", harness: domain.HarnessAider, gate: false, wantSent: true},
+		{name: "hookless adapter remains deliverable", harness: domain.HarnessQwen, gate: false, wantSent: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -27,8 +27,8 @@ func TestTerminalForkArgvPerAgent(t *testing.T) {
 			t.Errorf("%s: got %v, %v; want %v", tc.harness, got, ok, tc.want)
 		}
 	}
-	if _, ok := terminalForkArgv(domain.HarnessAider, []string{"aider"}, "S"); ok {
-		t.Error("aider has no fork command")
+	if _, ok := terminalForkArgv(domain.HarnessQwen, []string{"qwen"}, "S"); ok {
+		t.Error("qwen has no fork command")
 	}
 	if _, ok := terminalForkArgv(domain.HarnessOpenCode, []string{"opencode", "--model", "m"}, "S"); ok {
 		t.Error("a restore argv without the session id can't be forked")
@@ -37,7 +37,7 @@ func TestTerminalForkArgvPerAgent(t *testing.T) {
 
 func TestTerminalForkWithoutCommandRefused(t *testing.T) {
 	m, _, _, _ := newManager()
-	src, err := m.TerminalForkSource(context.Background(), domain.SessionRecord{ID: "mer-0", Harness: domain.HarnessAider, Metadata: domain.SessionMetadata{AgentSessionID: "S"}}, "")
+	src, err := m.TerminalForkSource(context.Background(), domain.SessionRecord{ID: "mer-0", Harness: domain.HarnessQwen, Metadata: domain.SessionMetadata{AgentSessionID: "S"}}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -60,16 +60,9 @@ const (
 	SignalCoverageComplete
 )
 
-// signalCoverageOverrides records harnesses with partial callback coverage.
-var signalCoverageOverrides = map[domain.AgentHarness]SignalCoverage{}
-
 // CoverageForHarness returns the activity-signal coverage for a selectable
-// harness. Same-named callback pipelines are complete by default; exceptional
-// aliases and partial pipelines are declared above.
+// harness. Registered callback pipelines provide complete coverage.
 func CoverageForHarness(h domain.AgentHarness) SignalCoverage {
-	if coverage, ok := signalCoverageOverrides[h]; ok {
-		return coverage
-	}
 	if _, ok := Derivers[string(h)]; ok {
 		return SignalCoverageComplete
 	}
