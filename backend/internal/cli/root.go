@@ -15,7 +15,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentcli"
-	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
@@ -23,7 +22,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/processalive"
-	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
 // Execute runs the ao CLI with process stdio.
@@ -35,11 +33,7 @@ func executeWithDeps(deps Deps, args []string) error {
 	deps = deps.withDefaults()
 	cmd := NewRootCommand(deps)
 	cmd.SetArgs(args)
-	err := cmd.Execute()
-	if err != nil && ExitCode(err) == 2 {
-		(&commandContext{deps: deps}).emitCLIUsageError(context.Background(), args, err)
-	}
-	return err
+	return cmd.Execute()
 }
 
 // usageError marks a command-line misuse (bad flag, wrong arg count). It lets
@@ -212,13 +206,10 @@ func NewRootCommand(deps Deps) *cobra.Command {
 				parts := strings.Fields(cmd.CommandPath())
 				if len(parts) > 1 {
 					switch parts[1] {
-					case "daemon", "start", "stop", "triage", "remote-host", "doctor":
+					case "daemon", "stop", "triage", "remote-host", "doctor":
 						return errors.New("host management is unavailable from an agent CLI connection")
 					}
 				}
-			}
-			if !localprofile.Enabled && shouldEmitCLIInvocation(cmd) {
-				ctx.emitCLIInvoked(cmd.Context(), cmd)
 			}
 			return nil
 		},
@@ -234,9 +225,6 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	})
 
 	root.AddCommand(newDaemonCommand())
-	if !localprofile.Enabled {
-		root.AddCommand(newStartCommand(ctx))
-	}
 	root.AddCommand(newStopCommand(ctx))
 	root.AddCommand(newStatusCommand(ctx))
 	root.AddCommand(newRemoteHostCommand(ctx))
@@ -281,88 +269,6 @@ func NewRootCommand(deps Deps) *cobra.Command {
 
 type commandContext struct {
 	deps Deps
-}
-
-func shouldEmitCLIInvocation(cmd *cobra.Command) bool {
-	commandPath := telemetrymeta.NormalizeCommandPath(cmd.CommandPath())
-	if telemetrymeta.IsRoutineInternalCLICommand(commandPath) {
-		return false
-	}
-	switch commandPath {
-	// "ao daemon"/"ao start" are supervisor-driven bootstrapping, and
-	// "ao completion"/"ao help" are shell setup and self-documentation.
-	// "ao pty-host", "ao browser-host", "ao agent-process", and "ao mcp" are internal runtime
-	// processes. None reflect user activity.
-	case "ao triage", "ao daemon", "ao start", "ao completion", "ao help", "ao pty-host", "ao chat-host", "ao browser-host", "ao unreal-provider", "ao codex-login", "ao claude-login", "ao agent-process", "ao agent-process supervise", "ao mcp":
-		return false
-	default:
-		return true
-	}
-}
-
-func (c *commandContext) emitCLIInvoked(ctx context.Context, cmd *cobra.Command) {
-	reqCtx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
-	_ = c.postLoopbackJSON(reqCtx, "/internal/telemetry/cli-invoked", map[string]string{
-		"command":     cmd.Name(),
-		"commandPath": cmd.CommandPath(),
-		"actorType":   cliInvocationActorType(cmd),
-	})
-}
-
-func cliInvocationActorType(cmd *cobra.Command) string {
-	if strings.TrimSpace(cmd.CommandPath()) == "ao hooks" {
-		return "agent"
-	}
-	if sessionIDPattern.MatchString(strings.TrimSpace(os.Getenv("AO_SESSION_ID"))) {
-		return "agent"
-	}
-	return "user"
-}
-
-func (c *commandContext) emitCLIUsageError(ctx context.Context, args []string, err error) {
-	if localprofile.Enabled {
-		return
-	}
-	command, commandPath := usageErrorCommand(args)
-	reqCtx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
-	_ = c.postLoopbackJSON(reqCtx, "/internal/telemetry/cli-usage-error", map[string]string{
-		"command":     command,
-		"commandPath": commandPath,
-		"error":       err.Error(),
-	})
-}
-
-func usageErrorCommand(args []string) (string, string) {
-	// Only tokens that match registered subcommands may enter the reported
-	// path: anything past the deepest match is user data (session names,
-	// prompts, orchestrator names) and must never ride into telemetry.
-	current := NewRootCommand(Deps{})
-	tokens := []string{"ao"}
-	for _, arg := range args {
-		if strings.HasPrefix(arg, "-") {
-			break
-		}
-		var next *cobra.Command
-		for _, sub := range current.Commands() {
-			if sub.Name() == arg || sub.HasAlias(arg) {
-				next = sub
-				break
-			}
-		}
-		if next == nil {
-			break
-		}
-		tokens = append(tokens, arg)
-		current = next
-	}
-	commandPath := strings.Join(tokens, " ")
-	command := "ao"
-	if len(tokens) > 1 {
-		command = tokens[len(tokens)-1]
-	}
-	return command, commandPath
 }
 
 func usageArgs(validate cobra.PositionalArgs) cobra.PositionalArgs {

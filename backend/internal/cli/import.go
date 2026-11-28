@@ -179,7 +179,7 @@ func confirm(in io.Reader, out io.Writer, prompt string, defaultYes bool) (bool,
 // stdinIsInteractive reports whether in is an interactive terminal. It only
 // treats the real os.Stdin as potentially interactive; a piped reader or test
 // buffer is non-interactive. It is a var so tests can exercise prompt paths
-// without a real terminal, mirroring start.go's appScanLocations.
+// without a real terminal.
 var stdinIsInteractive = func(in io.Reader) bool {
 	f, ok := in.(*os.File)
 	if !ok {
