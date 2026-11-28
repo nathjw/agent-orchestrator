@@ -15,8 +15,6 @@ import type {
 	CloudCpAddAgentAccountRequest,
 	CloudCpAgentAccountResponse,
 	CloudCpAgentAccountsResponse,
-	CloudCpSessionAgentAccount,
-	CloudCpSwitchSessionAgentAccountRequest,
 	CloudCpCancelTurnResponse,
 	CloudCpChatEventsQuery,
 	CloudCpChatEventsResponse,
@@ -109,11 +107,6 @@ import type {
 	CloudCpChatSearchResponse,
 	CloudCpSaveArtifactRequest,
 	CloudCpSessionArtifact,
-	CloudCpAcknowledgeInterfaceTransitionNoticeResponse,
-	CloudCpCancelInterfaceTransitionResponse,
-	CloudCpInterfaceTransitionStatusResponse,
-	CloudCpStartInterfaceTransitionRequest,
-	CloudCpStartInterfaceTransitionResponse,
 	CloudCpWorkspaceDiff,
 	CloudCpWorkspaceDiffFileDetail,
 	CloudCpWorkspaceReviewDiffsRequest,
@@ -296,24 +289,6 @@ export interface CloudCpClient {
 		harness: string,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpHarnessStatus>;
-	getInterfaceTransition(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpInterfaceTransitionStatusResponse>;
-	startInterfaceTransition(
-		orgId: string,
-		sessionId: string,
-		body: CloudCpStartInterfaceTransitionRequest,
-		options?: CloudCpMutationOptions,
-	): Promise<CloudCpStartInterfaceTransitionResponse>;
-	cancelInterfaceTransition(
-		orgId: string,
-		sessionId: string,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpCancelInterfaceTransitionResponse>;
-	acknowledgeInterfaceTransitionNotice(
-		orgId: string,
-		sessionId: string,
-		transitionId: string,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpAcknowledgeInterfaceTransitionNoticeResponse>;
 	setSessionAutoInjectCI(orgId: string, sessionId: string, autoInjectCI: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSessionResponse>;
 	setSessionAutoInjectReview(orgId: string, sessionId: string, autoInjectReview: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSessionResponse>;
 	setSessionMergePolicy(orgId: string, sessionId: string, terminateOnPrMerge: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSessionResponse>;
@@ -611,14 +586,6 @@ export interface CloudCpClient {
 	makeAgentAccountDefault(accountId: string, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
 	/** Signs an account in again: the login must be the same one, of the same kind. */
 	replaceAgentAccountCredential(accountId: string, body: CloudCpPutAgentConnectionRequest, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
-	getSessionAgentAccount(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionAgentAccount>;
-	/** Moves the session's agent to another of its creator's accounts: an interface transition in the session's current interface. */
-	switchSessionAgentAccount(
-		orgId: string,
-		sessionId: string,
-		body: CloudCpSwitchSessionAgentAccountRequest,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpStartInterfaceTransitionResponse>;
 	/** Removes a GitHub token saved before Cloud reached GitHub through the App (DELETE /me/github-pat). */
 	deleteGitHubPAT(options?: CloudCpRequestOptions): Promise<void>;
 	listGitHubRepos(options?: CloudCpRequestOptions): Promise<CloudCpGitHubReposResponse>;
@@ -1001,24 +968,6 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/chat-search`, { query: { q: query.query, limit: query.limit }, signal: o?.signal }),
 		deleteSessionArtifact: (orgId, sessionId, path, o) =>
 			requestVoid("DELETE", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/artifacts?path=${encodeURIComponent(path)}`, { signal: o?.signal }),
-		getInterfaceTransition: (orgId, sessionId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/interface-transition`, { signal: o?.signal }),
-		startInterfaceTransition: (orgId, sessionId, body, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/interface-transition`, {
-				body,
-				signal: o?.signal,
-				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
-			}),
-		cancelInterfaceTransition: (orgId, sessionId, o) =>
-			requestJson("DELETE", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/interface-transition`, {
-				signal: o?.signal,
-			}),
-		acknowledgeInterfaceTransitionNotice: (orgId, sessionId, transitionId, o) =>
-			requestJson(
-				"PUT",
-				`/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/interface-transition/${seg(transitionId)}/notice-acknowledgement`,
-				{ signal: o?.signal },
-			),
 		setSessionAutoInjectCI: (orgId, sessionId, autoInjectCI, o) =>
 			requestJson("PATCH", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/auto-inject-ci`, { body: { autoInjectCI }, signal: o?.signal }),
 		setSessionAutoInjectReview: (orgId, sessionId, autoInjectReview, o) =>
@@ -1318,10 +1267,6 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("POST", `/me/agent-accounts/${seg(accountId)}/default`, { signal: o?.signal }),
 		replaceAgentAccountCredential: (accountId, body, o) =>
 			requestJson("PUT", `/me/agent-accounts/${seg(accountId)}/credential`, { body, signal: o?.signal }),
-		getSessionAgentAccount: (orgId, sessionId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/agent-account`, { signal: o?.signal }),
-		switchSessionAgentAccount: (orgId, sessionId, body, o) =>
-			requestJson("PUT", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/agent-account`, { body, signal: o?.signal }),
 		deleteGitHubPAT: (o) => requestVoid("DELETE", "/me/github-pat", { signal: o?.signal }),
 		listGitHubRepos: (o) => requestJson("GET", "/me/github/repos", { signal: o?.signal }),
 

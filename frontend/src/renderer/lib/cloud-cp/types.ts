@@ -257,7 +257,7 @@ export interface CloudCpProjectListQuery extends CloudCpListQuery {
 // Projects (`resource_handlers.go`)
 // ---------------------------------------------------------------------------
 
-import type { AddAgentAccountInput, CloudAgentAccount, SessionAgentAccount } from "../../../../../packages/cloud-client/src/types";
+import type { AddAgentAccountInput, CloudAgentAccount } from "../../../../../packages/cloud-client/src/types";
 import type { ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Cue, CueDefinitionInput, InvokeCueResult } from "../../../../../packages/cloud-client/src/types";
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
@@ -846,74 +846,6 @@ export interface CloudCpSessionStartupError {
 /** POST /orgs/{orgId}/sessions/{sessionId}/startup-retry responds 202. */
 export interface CloudCpRetrySessionStartupResponse {
 	session: CloudCpSession;
-}
-
-export interface CloudCpInterfaceTransition {
-	id: string;
-	/** Mirrors the durable Cloud coordinator state machine. */
-	phase:
-		| "requested"
-		| "preflighting"
-		| "draining"
-		| "source_stopping"
-		| "source_stopped"
-		| "target_starting"
-		| "activating"
-		| "completed"
-		| "failed"
-		| "cancelled"
-		| "recovery_required";
-	policy: "drain" | "interrupt";
-	sessionId: string;
-	sourceMode: CloudCpInterfaceMode;
-	targetMode: CloudCpInterfaceMode;
-	nativeConversationId?: string;
-	errorCode?: string;
-	errorDetail?: string;
-	noticeAcknowledgedAt?: string;
-	/** An agent switch's agents and models; absent on an interface-only switch. */
-	sourceHarness?: string;
-	targetHarness?: string;
-	sourceModel?: string;
-	targetModel?: string;
-	targetReasoningEffort?: string;
-	/** An account switch's accounts; absent on any other switch. */
-	sourceAccountId?: string;
-	targetAccountId?: string;
-	createdAt: string;
-	updatedAt: string;
-	completedAt?: string;
-}
-
-export interface CloudCpInterfaceTransitionStatusResponse {
-	supported: boolean;
-	targetMode: CloudCpInterfaceMode;
-	reasonCode?: string;
-	reason?: string;
-	transition?: CloudCpInterfaceTransition;
-}
-
-export interface CloudCpStartInterfaceTransitionRequest {
-	targetMode: CloudCpInterfaceMode;
-	policy: "drain" | "interrupt";
-	model?: string;
-	reasoningEffort?: string;
-	/** Switches the session's agent to this harness, in targetMode (which may be its current one). */
-	targetHarness?: string;
-}
-
-export interface CloudCpStartInterfaceTransitionResponse {
-	transition: CloudCpInterfaceTransition;
-}
-
-/** DELETE /orgs/{orgId}/sessions/{sessionId}/interface-transition */
-export interface CloudCpCancelInterfaceTransitionResponse {
-	ok: boolean;
-}
-
-/** PUT /orgs/{orgId}/sessions/{sessionId}/interface-transition/{transitionId}/notice-acknowledgement */
-export interface CloudCpAcknowledgeInterfaceTransitionNoticeResponse {
-	ok: boolean;
 }
 
 export interface CloudCpSessionResponse {
@@ -1604,7 +1536,6 @@ export interface CloudCpProviderConnectionResponse {
 
 export type CloudCpAgentAccount = CloudAgentAccount;
 export type CloudCpAddAgentAccountRequest = AddAgentAccountInput;
-export type CloudCpSessionAgentAccount = SessionAgentAccount;
 
 /** GET /me/agent-accounts */
 export interface CloudCpAgentAccountsResponse {
@@ -1614,12 +1545,6 @@ export interface CloudCpAgentAccountsResponse {
 /** POST /me/agent-accounts and the account's own routes. */
 export interface CloudCpAgentAccountResponse {
 	agentAccount: CloudCpAgentAccount;
-}
-
-/** PUT /orgs/{orgId}/sessions/{sessionId}/agent-account */
-export interface CloudCpSwitchSessionAgentAccountRequest {
-	accountId: string;
-	policy?: "drain" | "interrupt";
 }
 
 /** GET /me/github/repos */

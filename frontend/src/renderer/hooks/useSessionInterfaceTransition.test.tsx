@@ -3,8 +3,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { cloudCpMock, deleteMock, getMock, postMock, putMock } = vi.hoisted(() => ({
-	cloudCpMock: { client: {}, ready: false, baseUrl: "" },
+const { deleteMock, getMock, postMock, putMock } = vi.hoisted(() => ({
 	deleteMock: vi.fn(),
 	getMock: vi.fn(),
 	postMock: vi.fn(),
@@ -25,15 +24,6 @@ vi.mock("../lib/api-client", () => ({
 	hasTrustedApiBaseUrl: () => true,
 }));
 vi.mock("../lib/host-clients", () => ({ clientForSessionHost: clientForSessionHostMock }));
-
-// Keep these hook tests focused on the local daemon path. The real Cloud
-// readiness hooks subscribe to settings/auth queries and can trigger an
-// unrelated refetch while the test is asserting the first response.
-vi.mock("./useCloudCp", () => ({
-	useCloudCp: () => cloudCpMock,
-}));
-
-import { CloudCpAuthError, CloudCpError } from "../lib/cloud-cp";
 
 import {
 	interfaceTransitionRefetchInterval,
@@ -67,9 +57,6 @@ beforeEach(() => {
 	clientForSessionHostMock.mockReset().mockImplementation((hostId?: string) => hostId
 		? { GET: remoteGetMock, POST: remotePostMock, DELETE: remoteDeleteMock, PUT: remotePutMock }
 		: { GET: getMock, POST: postMock, DELETE: deleteMock, PUT: putMock });
-	cloudCpMock.client = {};
-	cloudCpMock.ready = false;
-	cloudCpMock.baseUrl = "";
 });
 
 describe("session-scoped interface transition mutations", () => {
@@ -109,198 +96,6 @@ describe("session-scoped interface transition mutations", () => {
 		expect(postA).toHaveBeenCalledOnce();
 		expect(queryClient.getQueryData(["session-interface-transition", "box-a", "same"])).toBeDefined();
 		expect(queryClient.getQueryData(["session-interface-transition", "box-b", "same"])).toBeDefined();
-	});
-	it.each([
-		["tui", "chat"],
-		["chat", "tui"],
-	] as const)("retains a completed Cloud %s to %s handoff until the session list catches up", async (sourceMode, targetMode) => {
-		const transition = {
-			id: "transition-1", sessionId: "session-a", sourceMode, targetMode,
-			policy: "interrupt" as const, phase: "target_starting" as const,
-			createdAt: "2026-09-01T00:00:00Z", updatedAt: "2026-09-01T00:00:01Z",
-		};
-		const getSession = vi.fn()
-			.mockResolvedValueOnce({ session: { interfaceMode: sourceMode } })
-			.mockResolvedValue({ session: { interfaceMode: targetMode } });
-		const getInterfaceTransition = vi.fn()
-			.mockResolvedValueOnce({ supported: true, targetMode, transition })
-			.mockResolvedValue({ supported: true, targetMode: sourceMode });
-		cloudCpMock.client = { getSession, getInterfaceTransition };
-		cloudCpMock.ready = true;
-
-		const { result } = renderHook(
-			() => useSessionInterfaceTransition("session-a", { orgId: "org-a" }),
-			{ wrapper },
-		);
-		await waitFor(() => expect(result.current.transition?.phase).toBe("target_starting"));
-		await act(async () => { await result.current.refreshStatus(); });
-		await waitFor(() => expect(result.current.transition?.phase).toBe("completed"));
-		expect(result.current.transition?.targetMode).toBe(targetMode);
-		await act(async () => { await result.current.refreshStatus(); });
-		await waitFor(() => expect(result.current.transition?.phase).toBe("completed"));
-	});
-
-	it("clears a cancelled Cloud handoff when the source mode remains selected", async () => {
-		const transition = {
-			id: "transition-1", sessionId: "session-a", sourceMode: "tui" as const,
-			targetMode: "chat" as const, policy: "drain" as const,
-			phase: "draining" as const, createdAt: "2026-09-01T00:00:00Z",
-			updatedAt: "2026-09-01T00:00:01Z",
-		};
-		const getSession = vi.fn().mockResolvedValue({ session: { interfaceMode: "tui" } });
-		const getInterfaceTransition = vi.fn()
-			.mockResolvedValueOnce({ supported: true, targetMode: "chat", transition })
-			.mockResolvedValue({ supported: true, targetMode: "chat" });
-		cloudCpMock.client = { getSession, getInterfaceTransition };
-		cloudCpMock.ready = true;
-
-		const { result } = renderHook(
-			() => useSessionInterfaceTransition("session-a", { orgId: "org-a" }),
-			{ wrapper },
-		);
-		await waitFor(() => expect(result.current.transition?.phase).toBe("draining"));
-		await act(async () => { await result.current.refreshStatus(); });
-		await waitFor(() => expect(result.current.transition).toBeUndefined());
-	});
-
-	it("keeps a Cloud handoff active across its status refetch", async () => {
-		const transition = {
-			id: "transition-1",
-			sessionId: "session-a",
-			sourceMode: "tui" as const,
-			targetMode: "chat" as const,
-			policy: "drain" as const,
-			phase: "source_stopping" as const,
-			createdAt: "2026-09-01T00:00:00Z",
-			updatedAt: "2026-09-01T00:00:01Z",
-		};
-		const getSession = vi.fn().mockResolvedValue({
-			session: { interfaceMode: "tui" },
-		});
-		const getInterfaceTransition = vi.fn().mockResolvedValue({
-			supported: true,
-			targetMode: "chat",
-			transition,
-		});
-		cloudCpMock.client = { getSession, getInterfaceTransition };
-		cloudCpMock.ready = true;
-
-		const { result } = renderHook(
-			() => useSessionInterfaceTransition("session-a", { orgId: "org-a" }),
-			{ wrapper },
-		);
-
-		await waitFor(() => expect(result.current.transition?.id).toBe("transition-1"));
-		expect(result.current.transition?.phase).toBe("source_stopping");
-		expect(getMock).not.toHaveBeenCalled();
-	});
-
-	it("cancels a Cloud handoff through the control-plane client", async () => {
-		const cancelInterfaceTransition = vi.fn().mockResolvedValue({ ok: true });
-		cloudCpMock.client = {
-			getSession: vi.fn().mockResolvedValue({ session: { interfaceMode: "tui" } }),
-			getInterfaceTransition: vi.fn().mockResolvedValue({
-				supported: true,
-				targetMode: "chat",
-				transition: {
-					id: "transition-1",
-					sessionId: "session-a",
-					sourceMode: "tui",
-					targetMode: "chat",
-					policy: "drain",
-					phase: "draining",
-					createdAt: "2026-09-01T00:00:00Z",
-					updatedAt: "2026-09-01T00:00:01Z",
-				},
-			}),
-			cancelInterfaceTransition,
-		};
-		cloudCpMock.ready = true;
-
-		const { result } = renderHook(
-			() => useSessionInterfaceTransition("session-a", { orgId: "org-a" }),
-			{ wrapper },
-		);
-		await waitFor(() => expect(result.current.transition?.id).toBe("transition-1"));
-
-		await act(async () => {
-			await result.current.cancel();
-		});
-		expect(cancelInterfaceTransition).toHaveBeenCalledWith("org-a", "session-a");
-		expect(result.current.cancelError).toBeUndefined();
-	});
-
-	it("surfaces a Cloud cancellation failure instead of silently succeeding", async () => {
-		const cancelInterfaceTransition = vi.fn().mockRejectedValue(new Error("cancellation denied"));
-		cloudCpMock.client = {
-			getSession: vi.fn().mockResolvedValue({ session: { interfaceMode: "tui" } }),
-			getInterfaceTransition: vi.fn().mockResolvedValue({
-				supported: true,
-				targetMode: "chat",
-				transition: {
-					id: "transition-1",
-					sessionId: "session-a",
-					sourceMode: "tui",
-					targetMode: "chat",
-					policy: "drain",
-					phase: "draining",
-					createdAt: "2026-09-01T00:00:00Z",
-					updatedAt: "2026-09-01T00:00:01Z",
-				},
-			}),
-			cancelInterfaceTransition,
-		};
-		cloudCpMock.ready = true;
-
-		const { result } = renderHook(
-			() => useSessionInterfaceTransition("session-a", { orgId: "org-a" }),
-			{ wrapper },
-		);
-		await waitFor(() => expect(result.current.transition?.id).toBe("transition-1"));
-		await act(async () => {
-			await expect(result.current.cancel()).rejects.toThrow("cancellation denied");
-		});
-		await waitFor(() => expect(result.current.cancelError).toBe("request failed"));
-		expect(cancelInterfaceTransition).toHaveBeenCalledWith("org-a", "session-a");
-	});
-
-	it("acknowledges a Cloud failure notice through the control-plane client", async () => {
-		const acknowledgeInterfaceTransitionNotice = vi.fn().mockResolvedValue({ ok: true });
-		cloudCpMock.client = {
-			getSession: vi.fn().mockResolvedValue({ session: { interfaceMode: "chat" } }),
-			getInterfaceTransition: vi.fn().mockResolvedValue({
-				supported: true,
-				targetMode: "tui",
-				transition: {
-					id: "transition-1",
-					sessionId: "session-a",
-					sourceMode: "tui",
-					targetMode: "chat",
-					policy: "drain",
-					phase: "failed",
-					createdAt: "2026-09-01T00:00:00Z",
-					updatedAt: "2026-09-01T00:00:01Z",
-				},
-			}),
-			acknowledgeInterfaceTransitionNotice,
-		};
-		cloudCpMock.ready = true;
-
-		const { result } = renderHook(
-			() => useSessionInterfaceTransition("session-a", { orgId: "org-a" }),
-			{ wrapper },
-		);
-		await waitFor(() => expect(result.current.transition?.id).toBe("transition-1"));
-
-		await act(async () => {
-			await result.current.acknowledgeNotice("transition-1");
-		});
-		expect(acknowledgeInterfaceTransitionNotice).toHaveBeenCalledWith(
-			"org-a",
-			"session-a",
-			"transition-1",
-		);
-		expect(result.current.acknowledgeNoticeError).toBeUndefined();
 	});
 
 	it("keeps a deferred start attached to its initiating session after navigation", async () => {
@@ -1095,26 +890,6 @@ describe("interface transition poll budget", () => {
 		expect(delays.at(-1)).toBe(8_000);
 	});
 
-	it.each([draining, waiting])("stops on Cloud authentication refusal and recovers after a successful read (%#)", (status) => {
-		const poll = fakeQuery(status);
-		expect(poll.fail(new CloudCpAuthError("Sign in again", { status: 401 }))).toBe(false);
-		expect(poll.next()).toBe(false);
-		expect(poll.answer()).toBe(status === draining ? 250 : 1_000);
-	});
-
-	it("stops when the first scheduler check sees a cached authentication error", () => {
-		expect(interfaceTransitionRefetchInterval({ state: {
-			data: draining as never, dataUpdateCount: 1, dataUpdatedAt: 1,
-			error: new CloudCpAuthError("Sign in again", { status: 401 }), errorUpdateCount: 1,
-		} })).toBe(false);
-	});
-
-	it("keeps retrying ordinary Cloud failures during a live handoff", () => {
-		const poll = fakeQuery(draining);
-		const error = new CloudCpError("Unavailable", { status: 503 });
-		expect(Array.from({ length: 6 }, () => poll.fail(error))).toEqual([1_000, 2_000, 4_000, 8_000, 8_000, 8_000]);
-	});
-
 	it("stops polling once the daemon says the session is gone", () => {
 		const live = fakeQuery(draining);
 		expect(live.fail({ code: "SESSION_NOT_FOUND" })).toBe(false);
@@ -1160,41 +935,6 @@ describe("interface transition polling through react-query", () => {
 		renderHook(() => useSessionInterfaceTransition("session-1"), { wrapper });
 		await elapse(30_000);
 		expect(getMock).toHaveBeenCalledTimes(11);
-	});
-
-	it.each(["getSession", "getInterfaceTransition"] as const)("stops a cached live Cloud handoff when %s refuses authentication", async (refusingRead) => {
-		const transition = {
-			id: "cloud-transition", sessionId: "session-1", sourceMode: "tui", targetMode: "chat",
-			policy: "drain", phase: "draining", createdAt: "2026-11-11T00:00:00Z", updatedAt: "2026-11-11T00:00:00Z",
-		};
-		const getSession = vi.fn().mockResolvedValue({ session: { interfaceMode: "tui" } });
-		const getInterfaceTransition = vi.fn().mockResolvedValue({ supported: true, targetMode: "chat", transition });
-		const reads = { getSession, getInterfaceTransition };
-		cloudCpMock.ready = true;
-		cloudCpMock.client = reads;
-		const { result } = renderHook(() => useSessionInterfaceTransition("session-1", { orgId: "org-1" }), { wrapper });
-		await elapse(0);
-		expect(result.current.transition?.phase).toBe("draining");
-		reads[refusingRead].mockRejectedValue(new CloudCpAuthError("Sign in again", { status: 401 }));
-		await elapse(251);
-		expect(result.current.statusError).toBe("request failed");
-		expect(result.current.transition?.phase).toBe("draining");
-		expect(getSession).toHaveBeenCalledTimes(2);
-		expect(getInterfaceTransition).toHaveBeenCalledTimes(2);
-		await elapse(60_000);
-		expect(getSession).toHaveBeenCalledTimes(2);
-		expect(getInterfaceTransition).toHaveBeenCalledTimes(2);
-
-		// A successful explicit refresh after sign-in can settle the handoff.
-		getSession.mockResolvedValue({ session: { interfaceMode: "chat" } });
-		getInterfaceTransition.mockResolvedValue({ supported: true, targetMode: "chat", transition: { ...transition, phase: "completed" } });
-		await act(async () => { await result.current.refreshStatus(); });
-		await elapse(1);
-		expect(result.current.transition?.phase).toBe("completed");
-		expect(result.current.statusError).toBeUndefined();
-		await elapse(30_000);
-		expect(getSession).toHaveBeenCalledTimes(3);
-		expect(getInterfaceTransition).toHaveBeenCalledTimes(3);
 	});
 
 	it("backs off a failing poll and gives up after five failures", async () => {
