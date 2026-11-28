@@ -462,7 +462,7 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 	rec, promptBytes, systemPromptBytes, err := s.spawnWithPolicy(ctx, cfg, project)
 	if err != nil {
 		s.invalidateAgentReadinessAfterLaunchFailure(cfg.Harness, err)
-		apiErr := withSpawnClassification(toSpawnAPIError(err), err)
+		apiErr := toSpawnAPIError(err)
 		s.recordSpawnOutcome(ctx, cfg, domain.SessionRecord{}, actionStatusForError(err), apiErr)
 		return domain.Session{}, 0, 0, apiErr
 	}
@@ -482,10 +482,9 @@ func (s *Service) spawnWithPolicy(ctx context.Context, cfg ports.SpawnConfig, pr
 		cfg.NameFromPrompt = true
 		cfg.KeepDisplayName = cfg.DisplayName != ""
 	}
-	ctx, _ = sessionmanager.WithSpawnTrace(ctx)
 	acc := &spawnAcceptance{autoSpawn: autoSpawnAttemptFrom(ctx)}
 	rec, promptBytes, systemPromptBytes, err := s.manager.Spawn(context.WithValue(ctx, spawnAcceptanceKey{}, acc), cfg)
-	err = sessionmanager.ClassifySpawnError(ctx, sessionmanager.RelabelSpawnTimeout(err, ctx))
+	err = sessionmanager.RelabelSpawnTimeout(err, ctx)
 	if err != nil {
 		if acc.deferred {
 			s.abandonAsyncSpawn(acc)

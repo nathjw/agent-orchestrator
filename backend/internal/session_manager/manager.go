@@ -1264,11 +1264,9 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			mode = domain.SessionModeTUI
 		}
 		if mode == domain.SessionModeChat {
-			checked := BeginSpawnStep(ctx, SpawnStepModelCheck)
 			chatCfg := cfg
 			chatCfg.RequestedMode = mode
 			resolved, err := m.resolveAgentConfig(ctx, chatCfg, project.Config)
-			checked(err)
 			if err != nil {
 				return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
 			}
@@ -1277,9 +1275,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 	}
 	if mode == domain.SessionModeTUI && (cfg.Harness == domain.HarnessClaudeCode || cfg.Harness == domain.HarnessCodex || cfg.EffortOverride || strings.TrimSpace(cfg.AgentConfig.Effort) != "") {
-		checked := BeginSpawnStep(ctx, SpawnStepModelCheck)
 		resolved, err := m.resolveTUIAgentConfig(ctx, cfg, project.Config, agentConfig)
-		checked(err)
 		if err != nil {
 			return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
 		}
@@ -1296,7 +1292,6 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 		cfg.Prompt = cfg.CoordinationPrompt
 	}
-	NoteSpawnLaunch(ctx, mode, false)
 
 	// Adapters whose model picker is an agent-owned mode list (e.g. Amp) keep
 	// their selectable values in AgentConfig.Mode. Normalize a copy for the
@@ -1538,10 +1533,8 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	var ws ports.WorkspaceInfo
 	var workspaceProject *ports.WorkspaceProjectInfo
 	if prep != nil {
-		prepared := BeginSpawnStep(ctx, SpawnStepWorktree)
 		ws, workspaceProject, err = m.awaitTaskPreparation(ctx, prep)
 		if err != nil && ctx.Err() != nil {
-			prepared(err)
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
 			m.discardClaimedTaskPreparation(cleanupCtx, prep)
 			cancel()
@@ -1549,19 +1542,14 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrWorkspaceCreate, err)
 		}
 		// A preparation that failed on its own is not the spawn's failure: the
-		// worktree is created afresh below, which records its own outcome.
-		prepared(nil)
+		// worktree is created afresh below.
 	}
 	if ws.Path == "" {
-		fetched := BeginSpawnStep(ctx, SpawnStepBranchFetch)
 		var baseRefs map[string]string
 		if cfg.TaskParentID == "" {
 			baseRefs = m.refreshDefaultBranchesBestEffort(ctx, project)
 		}
-		fetched(nil)
-		created := BeginSpawnStep(ctx, SpawnStepWorktree)
 		ws, workspaceProject, err = m.createSessionWorkspace(ctx, project, cfg, id, branch, baseRefs)
-		created(err)
 	}
 	if err != nil {
 		if ws.Path != "" {
@@ -1575,11 +1563,9 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	// Per-project workspace provisioning: symlink shared files, then run any
 	// post-create commands (e.g. `pnpm install`) before the agent launches.
-	provisioned := BeginSpawnStep(ctx, SpawnStepSetup)
 	if !ws.Borrowed {
 		err = m.provisionWorkspace(ctx, project, ws.Path)
 	}
-	provisioned(err)
 	if err != nil {
 		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
 		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrWorkspaceProvision, err)
@@ -1607,7 +1593,6 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// provisioning, attachments. From here the two modes launch different
 	// controllers, and exactly one of them runs.
 	if mode == domain.SessionModeChat {
-		started := BeginSpawnStep(ctx, SpawnStepAgentStart)
 		rec, err = m.launchChatController(ctx, chatSpawn{
 			cfg:              cfg,
 			project:          project,
@@ -1619,7 +1604,6 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			systemPrompt:     systemPrompt,
 			systemPromptFile: systemPromptFile,
 		})
-		started(err)
 		if err != nil {
 			return domain.SessionRecord{}, 0, 0, err
 		}
@@ -1772,14 +1756,12 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			return domain.SessionRecord{}, 0, 0, fmt.Errorf("bind tracked native spawn: %w", err)
 		}
 	}
-	started := BeginSpawnStep(ctx, SpawnStepAgentStart)
 	handle, err := m.runtime.Create(ctx, ports.RuntimeConfig{
 		SessionID:     id,
 		WorkspacePath: ws.Path,
 		Argv:          argv,
 		Env:           env,
 	})
-	started(err)
 	if err != nil {
 		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
 		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrRuntimeCreate, agentlaunch.RedactError(err, project.Config.Env))
@@ -1966,7 +1948,6 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ports.AgentConfig{}, fmt.Errorf("model catalog: %w", ctxErr)
 		}
-		NoteSpawnModel(ctx, modelID, false)
 		if modelChangedWithoutExplicitEffort {
 			resolved.Effort = ""
 		}
@@ -1987,8 +1968,6 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 			break
 		}
 	}
-	NoteSpawnModel(ctx, modelID, selected != nil ||
-		containsString(claudeFamilyAliases, strings.ToLower(strings.TrimSuffix(modelID, "[1m]"))))
 	if selected != nil && selected.RequiresVersion != "" {
 		// Launching would only fail on the first turn with the provider's
 		// claude_code_version_too_old rejection; say so before spawning. A model

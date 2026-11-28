@@ -45,9 +45,6 @@ func TestKilledStagesUnderAnExpiredBudgetAreSpawnTimeouts(t *testing.T) {
 		if !errors.As(toSpawnAPIError(relabelled), &apiErr) || apiErr.Code != "SPAWN_TIMEOUT" {
 			t.Errorf("%s under an expired budget = %v, want SPAWN_TIMEOUT", name, toSpawnAPIError(relabelled))
 		}
-		if _, cause := sessionmanager.ClassifySpawnFailure(relabelled, sessionmanager.SpawnTraceFacts{}); cause != "timeout" {
-			t.Errorf("%s cause = %q, want timeout", name, cause)
-		}
 		live := sessionmanager.RelabelSpawnTimeout(stageErr, context.Background())
 		if !errors.As(toSpawnAPIError(live), &apiErr) || apiErr.Code != wantLive[name] {
 			t.Errorf("%s with a live budget = %v, want %s", name, toSpawnAPIError(live), wantLive[name])
