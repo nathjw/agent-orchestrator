@@ -20474,28 +20474,6 @@ components:
       - harness
       - memory
       type: object
-    ControllersSecurePairingStatus:
-      properties:
-        active:
-          type: boolean
-        available:
-          type: boolean
-        enabled:
-          type: boolean
-        host:
-          type: string
-        port:
-          type: integer
-        reason:
-          type: string
-      required:
-      - enabled
-      - available
-      - active
-      - host
-      - port
-      - reason
-      type: object
     ControllersSessionForkOptionsResponse:
       properties:
         allowed:
@@ -23999,8 +23977,6 @@ components:
           $ref: '#/components/schemas/ControllersKeepAwakeStatus'
         loopbackOnly:
           type: boolean
-        noPublicTunnel:
-          type: boolean
         password:
           type: string
         passwordLastUsedAt:
@@ -24012,12 +23988,8 @@ components:
           type: integer
         requireDeviceCredentials:
           type: boolean
-        securePairing:
-          $ref: '#/components/schemas/ControllersSecurePairingStatus'
         tailscaleHost:
           type: string
-        tunnel:
-          $ref: '#/components/schemas/MobileTunnelStatus'
         warning:
           type: string
       required:
@@ -24026,46 +23998,15 @@ components:
       - accountLinkRefused
       - browserRemoteAccess
       - loopbackOnly
-      - noPublicTunnel
       - endpoints
       - hostId
-      - tunnel
       - host
       - tailscaleHost
       - port
       - password
       - warning
-      - securePairing
       - keepAwake
       - requireDeviceCredentials
-      type: object
-    MobileTunnelStatus:
-      properties:
-        fixed:
-          type: boolean
-        hostname:
-          type: string
-        installing:
-          type: boolean
-        lastError:
-          type: string
-        location:
-          type: string
-        ready:
-          type: boolean
-        running:
-          type: boolean
-        supported:
-          type: boolean
-      required:
-      - supported
-      - installing
-      - running
-      - ready
-      - fixed
-      - hostname
-      - location
-      - lastError
       type: object
     NativeContextSnapshot:
       properties:

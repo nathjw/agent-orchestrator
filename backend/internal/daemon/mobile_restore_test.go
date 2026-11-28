@@ -100,14 +100,12 @@ func (f *restoreWake) LidStatus() (bool, bool, string) { return true, f.lid, "" 
 func TestRestoreWakeWithoutEnablingMobile(t *testing.T) {
 	for _, lid := range []bool{false, true} {
 		path := mobilebridge.Path(t.TempDir())
-		state := mobilebridge.State{KeepAwake: true, KeepAwakeLid: lid, SecurePairing: true}
+		state := mobilebridge.State{KeepAwake: true, KeepAwakeLid: lid}
 		if err := mobilebridge.Save(path, state); err != nil {
 			t.Fatal(err)
 		}
 		lan, wake := &fakeLAN{}, &restoreWake{}
-		bs := &controllers.BridgeService{LAN: lan, KeepAwake: wake,
-			ApplyServe: func(int) error { t.Fatal("wake restoration enabled network access"); return nil },
-		}
+		bs := &controllers.BridgeService{LAN: lan, KeepAwake: wake}
 		if err := restoreMobileOnBoot(path, bs); err != nil {
 			t.Fatal(err)
 		}

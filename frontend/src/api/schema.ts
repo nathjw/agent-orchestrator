@@ -6887,14 +6887,6 @@ export interface components {
             /** @description The worker session this reviewer reviews, not the reviewer's own identity. */
             sessionId: string;
         };
-        ControllersSecurePairingStatus: {
-            active: boolean;
-            available: boolean;
-            enabled: boolean;
-            host: string;
-            port: number;
-            reason: string;
-        };
         ControllersSessionForkOptionsResponse: {
             allowed: boolean;
             anyTurn?: boolean;
@@ -8230,26 +8222,13 @@ export interface components {
             hostId: string;
             keepAwake: components["schemas"]["ControllersKeepAwakeStatus"];
             loopbackOnly: boolean;
-            noPublicTunnel: boolean;
             password: string;
             /** Format: date-time */
             passwordLastUsedAt?: null | string;
             port: number;
             requireDeviceCredentials: boolean;
-            securePairing: components["schemas"]["ControllersSecurePairingStatus"];
             tailscaleHost: string;
-            tunnel: components["schemas"]["MobileTunnelStatus"];
             warning: string;
-        };
-        MobileTunnelStatus: {
-            fixed: boolean;
-            hostname: string;
-            installing: boolean;
-            lastError: string;
-            location: string;
-            ready: boolean;
-            running: boolean;
-            supported: boolean;
         };
         NativeContextSnapshot: {
             complete: boolean;

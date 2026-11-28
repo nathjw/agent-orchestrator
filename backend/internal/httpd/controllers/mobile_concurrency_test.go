@@ -2,7 +2,6 @@ package controllers
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -79,46 +78,6 @@ func (f *concurrencyLAN) PasswordHash() string {
 	return f.hash
 }
 
-// Removing synchronization around the serve error snapshot makes this test
-// fail under the race detector: Status reads it while the secure-pairing
-// transition replaces it after each failed clear.
-func TestBridgeStatusConcurrentSecurePairing(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "mobile.json")
-	if err := mobilebridge.Save(path, mobilebridge.State{Enabled: true, Password: "pw", LastPort: 3011, ServeCleanupPending: true}); err != nil {
-		t.Fatal(err)
-	}
-	bridge := &BridgeService{
-		LAN:                &concurrencyLAN{running: true, bound: 3011},
-		ConfigPath:         path,
-		PickLANHosts:       func() []string { return nil },
-		PickTailscaleHosts: func() []string { return nil },
-		ClearServe:         func() error { return errors.New("clear failed") },
-	}
-
-	start := make(chan struct{})
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		<-start
-		for range 200 {
-			if _, err := bridge.SetSecurePairing(false); err != nil {
-				t.Errorf("SetSecurePairing: %v", err)
-				return
-			}
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		<-start
-		for range 2_000 {
-			_ = bridge.Status()
-		}
-	}()
-	close(start)
-	wg.Wait()
-}
-
 // Removing the transition mutex lets Disable reach LAN.Stop while Enable is
 // still inside LAN.Start. Besides overlapping listener operations, the later
 // Enable save can overwrite the disabled state with a password/hash for a
@@ -182,102 +141,6 @@ func TestBridgeSerializesConcurrentEnableAndDisable(t *testing.T) {
 	}
 	if state.Password == "" || !mobilebridge.PasswordMatches(lan.PasswordHash(), state.Password) {
 		t.Fatal("persisted password and armed listener hash disagree after serialized transitions")
-	}
-}
-
-// Status must not hold the short error-snapshot lock while a connector call is
-// blocked. Otherwise ordinary UI polling freezes behind a slow Tailscale CLI.
-func TestBridgeStatusResponsiveWhileSecurePairingConnectorIsSlow(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "mobile.json")
-	if err := mobilebridge.Save(path, mobilebridge.State{Enabled: true, Password: "pw", LastPort: 3011, ServeCleanupPending: true}); err != nil {
-		t.Fatal(err)
-	}
-	clearEntered := make(chan struct{})
-	clearRelease := make(chan struct{})
-	bridge := &BridgeService{
-		LAN:                &concurrencyLAN{running: true, bound: 3011},
-		ConfigPath:         path,
-		PickLANHosts:       func() []string { return nil },
-		PickTailscaleHosts: func() []string { return nil },
-		ClearServe: func() error {
-			close(clearEntered)
-			<-clearRelease
-			return errors.New("clear failed")
-		},
-	}
-
-	transitionDone := make(chan error, 1)
-	go func() {
-		_, err := bridge.SetSecurePairing(false)
-		transitionDone <- err
-	}()
-	awaitSignal(t, clearEntered, "secure-pairing connector call")
-
-	statusDone := make(chan MobileStatusResponse, 1)
-	go func() { statusDone <- bridge.Status() }()
-	var status MobileStatusResponse
-	select {
-	case status = <-statusDone:
-	case <-time.After(time.Second):
-		close(clearRelease)
-		t.Fatal("Status blocked behind the slow secure-pairing connector")
-	}
-	close(clearRelease)
-	if err := awaitResult(t, transitionDone, "SetSecurePairing"); err != nil {
-		t.Fatalf("SetSecurePairing: %v", err)
-	}
-	if !status.Enabled || status.SecurePairing.Enabled {
-		t.Fatalf("Status returned an unexpected persisted snapshot: %+v", status)
-	}
-}
-
-// Resolving a connector may inspect the filesystem and launch a version probe.
-// Holding tunnelMu across that work makes Status wait before it can report the
-// last known connector state.
-func TestBridgeStatusResponsiveWhileTunnelResolutionIsSlow(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "mobile.json")
-	if err := mobilebridge.Save(path, mobilebridge.State{Enabled: true, Password: "pw", LastPort: 3011}); err != nil {
-		t.Fatal(err)
-	}
-	resolveEntered := make(chan struct{})
-	resolveRelease := make(chan struct{})
-	bridge := &BridgeService{
-		LAN:                &concurrencyLAN{running: true, bound: 3011},
-		ConfigPath:         path,
-		PickLANHosts:       func() []string { return nil },
-		PickTailscaleHosts: func() []string { return nil },
-		ResolveTunnel: func() TunnelController {
-			close(resolveEntered)
-			<-resolveRelease
-			return nil
-		},
-	}
-
-	transitionDone := make(chan error, 1)
-	go func() {
-		_, err := bridge.StartRemoteAccess()
-		transitionDone <- err
-	}()
-	awaitSignal(t, resolveEntered, "tunnel resolution")
-
-	statusDone := make(chan struct{})
-	go func() {
-		_ = bridge.Status()
-		close(statusDone)
-	}()
-	responsive := true
-	select {
-	case <-statusDone:
-	case <-time.After(time.Second):
-		responsive = false
-	}
-	close(resolveRelease)
-	if err := awaitResult(t, transitionDone, "StartRemoteAccess"); err != nil {
-		t.Fatalf("StartRemoteAccess: %v", err)
-	}
-	if !responsive {
-		awaitSignal(t, statusDone, "Status after tunnel resolution")
-		t.Fatal("Status blocked behind slow tunnel resolution")
 	}
 }
 

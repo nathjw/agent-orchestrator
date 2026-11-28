@@ -743,7 +743,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersMobileStatusResponse":             "MobileStatusResponse",
 	"ControllersSetBrowserRemoteAccessRequest":    "SetBrowserRemoteAccessRequest",
 	"MobilebridgeEndpoint":                        "MobileEndpoint",
-	"MobilebridgeTunnelStatus":                    "MobileTunnelStatus",
 	"ControllersIdentityResponse":                 "IdentityResponse",
 	"ControllersEndpointsResponse":                "EndpointsResponse",
 	"ControllersLinkPreviewQuery":                 "LinkPreviewQuery",

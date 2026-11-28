@@ -3186,8 +3186,6 @@ type MobileStatusResponse struct {
 	BrowserRemoteAccess bool `json:"browserRemoteAccess"`
 	// LoopbackOnly means direct LAN/Tailscale addresses are not listening.
 	LoopbackOnly bool `json:"loopbackOnly"`
-	// NoPublicTunnel means the user disabled the managed public connector.
-	NoPublicTunnel bool `json:"noPublicTunnel"`
 	// Endpoints is every way the phone can reach this daemon, in the client's
 	// preference order. The phone races them; Host/TailscaleHost below are the
 	// head of each kind, kept for the existing renderer.
@@ -3195,21 +3193,17 @@ type MobileStatusResponse struct {
 	// HostID is this machine's stable identity, echoed into the pairing code.
 	// The phone checks every endpoint it races against this value.
 	HostID string `json:"hostId"`
-	// Tunnel is the managed remote-access connector's state, so the desktop can
-	// show progress during the tens of seconds before it is advertisable.
-	Tunnel mobilebridge.TunnelStatus `json:"tunnel"`
-	Host   string                    `json:"host"`
+	Host   string `json:"host"`
 	// TailscaleHost is this machine's 100.64.0.0/10 Tailscale address, or "" when
 	// Tailscale is not up. The renderer encodes it into the pairing QR when the
 	// user selects the Tailscale tab, and shows a hint instead when it is empty.
-	TailscaleHost            string              `json:"tailscaleHost"`
-	Port                     int                 `json:"port"`
-	Password                 string              `json:"password"`
-	Warning                  string              `json:"warning"`
-	SecurePairing            SecurePairingStatus `json:"securePairing"`
-	KeepAwake                KeepAwakeStatus     `json:"keepAwake"`
-	RequireDeviceCredentials bool                `json:"requireDeviceCredentials"`
-	PasswordLastUsedAt       *time.Time          `json:"passwordLastUsedAt,omitempty"`
+	TailscaleHost            string          `json:"tailscaleHost"`
+	Port                     int             `json:"port"`
+	Password                 string          `json:"password"`
+	Warning                  string          `json:"warning"`
+	KeepAwake                KeepAwakeStatus `json:"keepAwake"`
+	RequireDeviceCredentials bool            `json:"requireDeviceCredentials"`
+	PasswordLastUsedAt       *time.Time      `json:"passwordLastUsedAt,omitempty"`
 }
 
 // PairingCodeResponse is a one-time pairing code.
@@ -3261,23 +3255,6 @@ type SetKeepAwakeRequest struct {
 // POST /api/v1/mobile/browser-control.
 type SetBrowserRemoteAccessRequest struct {
 	Enabled bool `json:"enabled"`
-}
-
-// SecurePairingStatus describes the optional TLS-over-Tailscale pairing mode,
-// in which `tailscale serve` fronts the bridge with a real certificate so iOS
-// can pair by scanning (App Transport Security blocks cleartext to Tailscale's
-// 100.64.0.0/10 range).
-type SecurePairingStatus struct {
-	Enabled   bool   `json:"enabled"`   // the user turned the mode on
-	Available bool   `json:"available"` // CLI present, MagicDNS name known, certs enabled
-	Active    bool   `json:"active"`    // proxy verified pointing at the live bridge port
-	Host      string `json:"host"`      // MagicDNS name; "" when unknown
-	Port      int    `json:"port"`      // 443 when active, else 0
-	// Reason is a fixed enum the renderer maps to localized setup steps:
-	// no_cli, no_magicdns, no_certs, serve_failed, port_mismatch, clear_failed.
-	// Empty when Available. Never a raw error string — those are untranslated
-	// and can leak paths.
-	Reason string `json:"reason"`
 }
 
 // PushPairingIDParam is the {id} path parameter for the unpair route. It accepts

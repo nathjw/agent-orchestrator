@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -55,29 +54,19 @@ func (l *mobileOriginLAN) BoundPort() int {
 func (l *mobileOriginLAN) SetPasswordHash(h string) { l.mu.Lock(); defer l.mu.Unlock(); l.hash = h }
 func (l *mobileOriginLAN) PasswordHash() string     { l.mu.Lock(); defer l.mu.Unlock(); return l.hash }
 
-type mobileOriginTunnel struct{ starts atomic.Int32 }
-
-func (t *mobileOriginTunnel) Start(int)                            { t.starts.Add(1) }
-func (*mobileOriginTunnel) Stop()                                  {}
-func (*mobileOriginTunnel) Endpoint() *mobilebridge.TunnelEndpoint { return nil }
-func (*mobileOriginTunnel) Status() mobilebridge.TunnelStatus {
-	return mobilebridge.TunnelStatus{Supported: true}
-}
-
-func mobileOriginRouter(t *testing.T) (http.Handler, *controllers.BridgeService, *mobileOriginLAN, *mobileOriginTunnel) {
+func mobileOriginRouter(t *testing.T) (http.Handler, *controllers.BridgeService, *mobileOriginLAN) {
 	t.Helper()
 	lan := &mobileOriginLAN{}
-	tunnel := &mobileOriginTunnel{}
-	bridge := &controllers.BridgeService{LAN: lan, Tunnel: tunnel, ConfigPath: filepath.Join(t.TempDir(), "mobile", "config.json"), HostID: "test-host", PickLANHosts: func() []string { return []string{"192.0.2.1"} }, PickTailscaleHosts: func() []string { return nil }, QueryTS: func() mobilebridge.TailscaleInfo { return mobilebridge.TailscaleInfo{} }}
+	bridge := &controllers.BridgeService{LAN: lan, ConfigPath: filepath.Join(t.TempDir(), "mobile", "config.json"), HostID: "test-host", PickLANHosts: func() []string { return []string{"192.0.2.1"} }, PickTailscaleHosts: func() []string { return nil }}
 	router := NewRouterWithControl(config.Config{AllowedOrigins: []string{"app://renderer", "http://localhost:5173"}}, discardLogger(), nil, APIDeps{Mobile: &controllers.MobileController{Bridge: bridge}}, ControlDeps{})
-	return router, bridge, lan, tunnel
+	return router, bridge, lan
 }
 
 func TestMobileControlRejectsHostileBrowserBeforeSideEffects(t *testing.T) {
 	for _, origin := range []string{"http://standalone-1.localhost:3001", "http://ao-preview.mfxs2mi.localhost:3001", "http://127.0.0.1:8080", "http://[::1]:8080", "http://localhost", "http://evil.example", "null"} {
 		t.Run(origin, func(t *testing.T) {
-			router, bridge, lan, tunnel := mobileOriginRouter(t)
-			for _, path := range []string{"enable", "regenerate", "enable-lan-only", "enable-tunnel-only", "remote-access", "disable", "secure-pairing", "keep-awake", "browser-control", "pairing-code", "require-device-credentials", "status"} {
+			router, bridge, lan := mobileOriginRouter(t)
+			for _, path := range []string{"enable", "regenerate", "enable-lan-only", "disable", "keep-awake", "browser-control", "pairing-code", "require-device-credentials", "status"} {
 				methods := []string{http.MethodPost, http.MethodOptions}
 				if path == "status" {
 					methods = []string{http.MethodGet}
@@ -91,13 +80,17 @@ func TestMobileControlRejectsHostileBrowserBeforeSideEffects(t *testing.T) {
 					}
 					w := httptest.NewRecorder()
 					router.ServeHTTP(w, r)
-					if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "ORIGIN_FORBIDDEN") || strings.Contains(w.Body.String(), `"password"`) {
+					wantCode := "ORIGIN_FORBIDDEN"
+					if path == "browser-control" {
+						wantCode = "LOCAL_PROFILE_DISABLED"
+					}
+					if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), wantCode) || strings.Contains(w.Body.String(), `"password"`) {
 						t.Fatalf("%s %s: status=%d body=%s", method, path, w.Code, w.Body.String())
 					}
 				}
 			}
-			if lan.Running() || tunnel.starts.Load() != 0 {
-				t.Fatal("hostile request enabled listener or tunnel")
+			if lan.Running() {
+				t.Fatal("hostile request enabled listener")
 			}
 			if _, err := os.Stat(bridge.ConfigPath); !os.IsNotExist(err) {
 				t.Fatalf("hostile request persisted state: %v", err)
@@ -109,7 +102,7 @@ func TestMobileControlRejectsHostileBrowserBeforeSideEffects(t *testing.T) {
 func TestMobileControlTrustedPairingLifecycle(t *testing.T) {
 	for _, origin := range []string{"app://renderer", "http://localhost:5173", ""} {
 		t.Run(origin, func(t *testing.T) {
-			router, bridge, lan, tunnel := mobileOriginRouter(t)
+			router, bridge, lan := mobileOriginRouter(t)
 			call := func(method, path string) controllers.MobileStatusResponse {
 				t.Helper()
 				r := httptest.NewRequest(method, "/api/v1/mobile/"+path, nil)
@@ -131,7 +124,7 @@ func TestMobileControlTrustedPairingLifecycle(t *testing.T) {
 				return status
 			}
 			first := call(http.MethodPost, "enable")
-			if !first.Enabled || first.Password == "" || !lan.Running() || tunnel.starts.Load() != 1 {
+			if !first.Enabled || first.Password == "" || !lan.Running() {
 				t.Fatal("trusted enable did not start bridge")
 			}
 			if call(http.MethodGet, "status").Password != first.Password {
@@ -169,7 +162,7 @@ func TestMobileControlTrustedPairingLifecycle(t *testing.T) {
 }
 
 func TestMobileControlNoOriginIsNotBrowserTrust(t *testing.T) {
-	router, _, _, _ := mobileOriginRouter(t)
+	router, _, _ := mobileOriginRouter(t)
 	for _, headers := range []http.Header{{"Sec-Fetch-Site": {"cross-site"}}, {"Sec-Fetch-Site": {"none"}}, {"Origin": {""}}, {"Origin": {"app://renderer", "http://localhost"}}} {
 		r := httptest.NewRequest(http.MethodPost, "/api/v1/mobile/enable", nil)
 		r.Header = headers
@@ -207,7 +200,7 @@ func TestMobileControlOriginElectron(t *testing.T) {
 	if binary == "" {
 		t.Skip("set AO_MOBILE_CONTROL_ELECTRON for real browser regression")
 	}
-	router, bridge, _, _ := mobileOriginRouter(t)
+	router, bridge, _ := mobileOriginRouter(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/mobile-hostile-fixture" {
 			w.Header().Set("Content-Type", "text/html")
@@ -242,7 +235,7 @@ func TestMobileControlOriginElectron(t *testing.T) {
 
 // Only this machine's app or CLI may make a pairing code, not a page on another origin.
 func TestPairingCodeIsMadeOnlyForTheLocalApp(t *testing.T) {
-	router, bridge, _, _ := mobileOriginRouter(t)
+	router, bridge, _ := mobileOriginRouter(t)
 	devices, err := mobilebridge.LoadAccessDevices(filepath.Join(filepath.Dir(bridge.ConfigPath), "access-devices.json"))
 	if err != nil {
 		t.Fatal(err)

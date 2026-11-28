@@ -43,22 +43,9 @@ type State struct {
 	AccountTokenOwner string `json:"accountTokenOwner,omitempty"`
 	// RequireDeviceCredentials makes the remote listener refuse the pairing password.
 	RequireDeviceCredentials bool `json:"requireDeviceCredentials,omitempty"`
-	// NoPublicTunnel keeps the self-hosted remote listener off the managed
-	// Cloudflare tunnel, including after daemon restart. Old Connect Mobile
-	// configs default to false and keep their existing behavior.
-	NoPublicTunnel bool `json:"noPublicTunnel"`
 	// LoopbackOnly keeps the authenticated listener reachable only by a local
 	// connector. Old Connect Mobile configs remain LAN-bound by default.
 	LoopbackOnly bool `json:"loopbackOnly,omitempty"`
-	// SecurePairing is the opt-in TLS-over-Tailscale mode. Persisted so a daemon
-	// restart (backend/internal/daemon/mobile_restore.go, via
-	// BridgeService.RestoreOnBoot) knows to re-apply the `tailscale serve` proxy
-	// — pointed at whatever port the restarted LAN listener actually bound, not
-	// this struct's LastPort, since Start can fall back to an ephemeral port.
-	SecurePairing bool `json:"securePairing"`
-	// ServeCleanupPending survives a failed Tailscale Serve teardown so a later
-	// tunnel-only setup cannot inherit an AO-owned tailnet route.
-	ServeCleanupPending bool `json:"serveCleanupPending,omitempty"`
 	// KeepAwake is an independent wake choice. Changing the mobile listener's
 	// Enabled state does not acquire or release wake ownership.
 	KeepAwake    bool `json:"keepAwake"`
