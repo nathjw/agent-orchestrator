@@ -80,6 +80,7 @@ type WorkQueueLane struct {
 	ID        string    `json:"id"`
 	ProjectID ProjectID `json:"projectId"`
 	Name      string    `json:"name"`
+	Paused    bool      `json:"paused"`
 	Position  int64     `json:"position"`
 	CreatedAt time.Time `json:"createdAt"`
 }

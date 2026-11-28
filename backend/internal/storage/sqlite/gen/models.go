@@ -1080,6 +1080,7 @@ type WorkQueueLane struct {
 	Name      string
 	Position  int64
 	CreatedAt time.Time
+	Paused    bool
 }
 
 type WorkQueuePause struct {

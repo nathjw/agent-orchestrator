@@ -36,6 +36,7 @@ type Store interface {
 	ListWorkQueueLanes(context.Context, domain.ProjectID) ([]domain.WorkQueueLane, error)
 	CreateWorkQueueLane(context.Context, domain.WorkQueueLane) (domain.WorkQueueLane, error)
 	RenameWorkQueueLane(context.Context, domain.ProjectID, string, string) error
+	SetWorkQueueLanePaused(context.Context, domain.ProjectID, string, bool) error
 	DeleteWorkQueueLane(context.Context, domain.ProjectID, string) error
 	CreateWorkQueueItem(context.Context, domain.WorkQueueItem) (domain.WorkQueueItem, error)
 	GetWorkQueueItem(context.Context, string) (domain.WorkQueueItem, bool, error)
@@ -406,6 +407,16 @@ func (s *Service) RenameLane(ctx context.Context, project domain.ProjectID, id, 
 		return invalid(err)
 	}
 	return changed(s.d.Store.RenameWorkQueueLane(ctx, project, id, name))
+}
+
+// SetLanePaused holds new admissions without interrupting existing work.
+func (s *Service) SetLanePaused(ctx context.Context, project domain.ProjectID, id string, paused bool) error {
+	if _, err := s.project(ctx, project, true); err != nil {
+		return err
+	}
+	err := s.d.Store.SetWorkQueueLanePaused(ctx, project, id, paused)
+	s.Wake()
+	return changed(err)
 }
 
 // DeleteLane removes an empty lane while retaining the last lane.

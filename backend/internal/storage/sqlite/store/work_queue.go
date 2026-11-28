@@ -145,6 +145,14 @@ func (s *Store) RenameWorkQueueLane(ctx context.Context, project domain.ProjectI
 	return queueChanged(n, err)
 }
 
+// SetWorkQueueLanePaused serializes admission intent with item claims.
+func (s *Store) SetWorkQueueLanePaused(ctx context.Context, project domain.ProjectID, id string, paused bool) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.SetWorkQueueLanePaused(ctx, gen.SetWorkQueueLanePausedParams{ID: id, ProjectID: string(project), Paused: paused})
+	return queueChanged(n, err)
+}
+
 // DeleteWorkQueueLane retains nonempty lanes and the project's final lane.
 func (s *Store) DeleteWorkQueueLane(ctx context.Context, project domain.ProjectID, id string) error {
 	s.writeMu.Lock()
@@ -466,7 +474,7 @@ func workQueueFromGen(r gen.ProjectWorkQueue) domain.ProjectWorkQueue {
 	return domain.ProjectWorkQueue{ProjectID: domain.ProjectID(r.ProjectID), Running: r.Running, Generation: r.Generation, Revision: r.Revision, CompletionRule: r.CompletionRule, Error: r.Error, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 }
 func laneFromGen(r gen.WorkQueueLane) domain.WorkQueueLane {
-	return domain.WorkQueueLane{ID: r.ID, ProjectID: domain.ProjectID(r.ProjectID), Name: r.Name, Position: r.Position, CreatedAt: r.CreatedAt}
+	return domain.WorkQueueLane{ID: r.ID, ProjectID: domain.ProjectID(r.ProjectID), Name: r.Name, Paused: r.Paused, Position: r.Position, CreatedAt: r.CreatedAt}
 }
 func itemFromGen(r gen.WorkQueueItem) (domain.WorkQueueItem, error) {
 	var settings domain.WorkQueueSettings

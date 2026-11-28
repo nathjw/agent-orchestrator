@@ -60,8 +60,8 @@ func (q *Queries) CancelCompletedWorkQueueFollowup(ctx context.Context, arg Canc
 
 const claimNextWorkQueueItem = `-- name: ClaimNextWorkQueueItem :one
 UPDATE work_queue_items SET state='in_progress',phase='starting',attempt=?1,dispatch_id=?2,dispatch_accepted=FALSE,orchestrator_id='',error='',revision=revision+1,started_at=?3,updated_at=?3
-WHERE id=(SELECT i.id FROM work_queue_items i JOIN project_work_queues q ON q.project_id=i.project_id
-WHERE i.project_id=?4 AND q.running=TRUE AND i.state='pending' AND i.draft=FALSE AND i.error=''
+WHERE id=(SELECT i.id FROM work_queue_items i JOIN project_work_queues q ON q.project_id=i.project_id JOIN work_queue_lanes l ON l.id=i.lane_id
+WHERE i.project_id=?4 AND q.running=TRUE AND l.paused=FALSE AND i.state='pending' AND i.draft=FALSE AND i.error=''
 AND NOT EXISTS(SELECT 1 FROM work_queue_items a WHERE a.lane_id=i.lane_id AND a.state='in_progress')
 AND i.id=(SELECT h.id FROM work_queue_items h WHERE h.lane_id=i.lane_id AND h.state='pending' AND h.draft=FALSE ORDER BY h.position,h.created_at,h.id LIMIT 1)
 AND NOT EXISTS(SELECT 1 FROM work_queue_items a WHERE a.project_id=i.project_id AND a.phase='starting')
@@ -1015,7 +1015,7 @@ func (q *Queries) ListWorkQueueFollowupOwners(ctx context.Context, projectID str
 }
 
 const listWorkQueueLanes = `-- name: ListWorkQueueLanes :many
-SELECT id, project_id, name, position, created_at FROM work_queue_lanes WHERE project_id=? ORDER BY position,id
+SELECT id, project_id, name, position, created_at, paused FROM work_queue_lanes WHERE project_id=? ORDER BY position,id
 `
 
 func (q *Queries) ListWorkQueueLanes(ctx context.Context, projectID string) ([]WorkQueueLane, error) {
@@ -1033,6 +1033,7 @@ func (q *Queries) ListWorkQueueLanes(ctx context.Context, projectID string) ([]W
 			&i.Name,
 			&i.Position,
 			&i.CreatedAt,
+			&i.Paused,
 		); err != nil {
 			return nil, err
 		}
@@ -1181,6 +1182,7 @@ WHERE work_queue_items.id=?2 AND work_queue_items.revision=?3
  AND error NOT LIKE 'Manual intervention required:%'
  AND NOT EXISTS(SELECT 1 FROM work_queue_unretired_failed_inputs f WHERE f.item_id=work_queue_items.id)
  AND json_extract(settings_json,'$.autoMerge')=TRUE
+ AND EXISTS(SELECT 1 FROM work_queue_lanes l WHERE l.id=work_queue_items.lane_id AND l.paused=FALSE)
  AND EXISTS(SELECT 1 FROM project_work_queues q JOIN projects p ON p.id=q.project_id
             WHERE q.project_id=work_queue_items.project_id AND q.running=TRUE
               AND q.generation=?4 AND p.archived_at IS NULL)
@@ -1300,6 +1302,24 @@ func (q *Queries) SetWorkQueueFollowupError(ctx context.Context, arg SetWorkQueu
 		arg.Revision,
 		arg.LeadSessionID,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setWorkQueueLanePaused = `-- name: SetWorkQueueLanePaused :execrows
+UPDATE work_queue_lanes SET paused=? WHERE id=? AND project_id=?
+`
+
+type SetWorkQueueLanePausedParams struct {
+	Paused    bool
+	ID        string
+	ProjectID string
+}
+
+func (q *Queries) SetWorkQueueLanePaused(ctx context.Context, arg SetWorkQueueLanePausedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setWorkQueueLanePaused, arg.Paused, arg.ID, arg.ProjectID)
 	if err != nil {
 		return 0, err
 	}

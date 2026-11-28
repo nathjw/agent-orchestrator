@@ -26,6 +26,7 @@ type WorkQueueService interface {
 	Move(context.Context, domain.ProjectID, string, string, string, int64) error
 	AddLane(context.Context, domain.ProjectID, string) (domain.WorkQueueLane, error)
 	RenameLane(context.Context, domain.ProjectID, string, string) error
+	SetLanePaused(context.Context, domain.ProjectID, string, bool) error
 	DeleteLane(context.Context, domain.ProjectID, string) error
 	SetRunning(context.Context, domain.ProjectID, int64, bool) (domain.ProjectWorkQueue, error)
 	Cancel(context.Context, domain.ProjectID, string, int64) error
@@ -45,6 +46,7 @@ func (c *WorkQueueController) Register(r chi.Router) {
 	r.Put("/projects/{projectId}/work-queue", c.running)
 	r.Post("/projects/{projectId}/work-queue/lanes", c.lane)
 	r.Put("/projects/{projectId}/work-queue/lanes/{laneId}", c.lane)
+	r.Put("/projects/{projectId}/work-queue/lanes/{laneId}/paused", c.lanePaused)
 	r.Delete("/projects/{projectId}/work-queue/lanes/{laneId}", c.lane)
 	r.Post("/projects/{projectId}/work-queue/raise", c.raise)
 	r.Post("/projects/{projectId}/work-queue/items", c.item)
@@ -164,6 +166,22 @@ func (c *WorkQueueController) lane(w http.ResponseWriter, r *http.Request) {
 	}
 	queueReply(w, r, 200, WorkQueueActionResponse{OK: err == nil}, err)
 }
+func (c *WorkQueueController) lanePaused(w http.ResponseWriter, r *http.Request) {
+	if !c.available(w, r) {
+		return
+	}
+	var in WorkQueueLanePauseRequest
+	if !queueDecode(w, r, &in) {
+		return
+	}
+	if in.Paused == nil {
+		envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_LANE_PAUSE", "A paused boolean is required", nil)
+		return
+	}
+	err := c.Svc.SetLanePaused(r.Context(), queueProject(r), chi.URLParam(r, "laneId"), *in.Paused)
+	queueReply(w, r, 200, WorkQueueActionResponse{OK: err == nil}, err)
+}
+
 func (c *WorkQueueController) move(w http.ResponseWriter, r *http.Request) {
 	if !c.available(w, r) {
 		return

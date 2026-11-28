@@ -9,6 +9,51 @@ import (
 	"testing"
 )
 
+func TestWorkQueueLanePauseAndResumeUseDaemonProjectScope(t *testing.T) {
+	cfg := setConfigEnv(t)
+	t.Setenv("AO_PROJECT_ID", "environment")
+	var paused bool
+	var project string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut || r.URL.Path != "/api/v1/projects/"+project+"/work-queue/lanes/lane/paused" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var body struct {
+			Paused bool `json:"paused"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Paused != paused {
+			t.Error("lost lane pause state", body, err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	for _, action := range []string{"pause", "resume"} {
+		paused = action == "pause"
+		for _, explicit := range []bool{false, true} {
+			project = "environment"
+			args := []string{"work-queue", "lane", action, "lane"}
+			if explicit {
+				project = "explicit"
+				args = append(args, "--project", project)
+			}
+			out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...)
+			if err != nil || !strings.Contains(out, `"ok": true`) {
+				t.Fatal(out, err)
+			}
+		}
+	}
+	t.Setenv("AO_PROJECT_ID", "")
+	for _, args := range [][]string{{"work-queue", "lane", "pause", "lane"}, {"work-queue", "lane", "resume"}} {
+		if _, _, err := executeCLI(t, Deps{}, args...); ExitCode(err) != 2 {
+			t.Fatal("missing lane/project is not a usage error", args, err)
+		}
+	}
+}
+
 func TestWorkQueueLaunchRequiresSavedAttemptAndCaller(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "")
 	for _, args := range [][]string{{"work-queue", "launch"}, {"work-queue", "launch", "item", "--attempt", "token"}, {"work-queue", "list"}} {

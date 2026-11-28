@@ -4534,6 +4534,11 @@ type WorkQueueLaneRequest struct {
 	Name string `json:"name" maxLength:"60"`
 }
 
+// WorkQueueLanePauseRequest changes whether a lane admits new work.
+type WorkQueueLanePauseRequest struct {
+	Paused *bool `json:"paused" required:"true" nullable:"false"`
+}
+
 // WorkQueueLaneResponse returns one saved lane.
 type WorkQueueLaneResponse struct {
 	Lane domain.WorkQueueLane `json:"lane"`
