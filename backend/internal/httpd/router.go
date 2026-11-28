@@ -57,7 +57,6 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	r.Use(caller.Middleware)
 	r.Use(requestLogger(log))
 	r.Use(recoverPanics(log))
-	r.Use(localProfileMiddleware)
 	// Account-management routes retain their exact
 	// renderer-only boundary, even for authenticated LAN callers, and so do
 	// mobile controls. Check before CORS can answer a preflight.

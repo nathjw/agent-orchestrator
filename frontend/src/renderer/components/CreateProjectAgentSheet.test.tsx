@@ -202,9 +202,9 @@ describe("CreateProjectAgentSheet", () => {
 			agents={[
 				agentReadiness("claude-code", "Claude Code", { freshness: "stale" }),
 				agentReadiness("codex", "Codex", { authentication: "unauthorized" }),
-				agentReadiness("aider", "Aider", { authentication: "not_applicable" }),
-				agentReadiness("fx", "fx", { authentication: "configured" }),
-				agentReadiness("cursor", "Cursor", { installation: "not_installed" }),
+				agentReadiness("docker-agent", "Docker Agent", { authentication: "not_applicable" }),
+				agentReadiness("qwen", "qwen", { authentication: "configured" }),
+				agentReadiness("gemini", "Gemini", { installation: "not_installed" }),
 				agentReadiness("opencode", "OpenCode", { authentication: "unknown" }),
 			]}
 		/>);
@@ -215,19 +215,19 @@ describe("CreateProjectAgentSheet", () => {
 		await userEvent.click(trigger);
 		const role = variant === "stacked" ? "option" : "menuitem";
 		expect(screen.getByRole(role, { name: /Claude Code/ })).toBeInTheDocument();
-		expect(screen.getByRole(role, { name: /Aider/ })).toBeInTheDocument();
-		expect(screen.getByRole(role, { name: "fx" })).toBeInTheDocument();
+		expect(screen.getByRole(role, { name: /Docker Agent/ })).toBeInTheDocument();
+		expect(screen.getByRole(role, { name: "qwen" })).toBeInTheDocument();
 		expect(screen.queryByText("Unverified")).not.toBeInTheDocument();
 		expect(screen.getByRole(role, { name: "OpenCode" })).not.toHaveAttribute("aria-disabled", "true");
 		expect(screen.queryByText("Auth unknown")).not.toBeInTheDocument();
-		for (const name of [/Codex/, /Cursor/]) expect(screen.queryByRole(role, { name })).not.toBeInTheDocument();
+		for (const name of [/Codex/, /Gemini/]) expect(screen.queryByRole(role, { name })).not.toBeInTheDocument();
 		await userEvent.keyboard("{End}{Enter}");
 		await waitFor(() => expect(useUiStore.getState().settingsModal).toEqual({ scope: "global", section: "harness", focusAgentId: "codex" }));
 		expect(onChange).not.toHaveBeenCalled();
 		expect(trigger).toHaveTextContent("Codex");
 	});
 
-	it("preserves cloud agent choices without offering local Harness management", async () => {
+	it("preserves remote agent choices without offering local Harness management", async () => {
 		render(<RequiredAgentField id="agent" label="Agent" placeholder="Choose agent" value="" manageAgents={false} variant="chip" onChange={() => undefined}
 			agents={[agentReadiness("codex", "Codex", { authentication: "unknown" })]} />);
 		await userEvent.click(screen.getByLabelText("Agent"));
@@ -236,10 +236,10 @@ describe("CreateProjectAgentSheet", () => {
 	});
 
 	it("does not send an installed configured agent back to setup", () => {
-		render(<RequiredAgentField id="agent" label="Agent" placeholder="Choose agent" value="fx" variant="chip" onChange={() => undefined}
-			agents={[agentReadiness("fx", "fx", { authentication: "configured" })]} />);
+		render(<RequiredAgentField id="agent" label="Agent" placeholder="Choose agent" value="qwen" variant="chip" onChange={() => undefined}
+			agents={[agentReadiness("qwen", "qwen", { authentication: "configured" })]} />);
 
-		expect(screen.getByLabelText("Agent")).toHaveTextContent("fx");
+		expect(screen.getByLabelText("Agent")).toHaveTextContent("qwen");
 		expect(screen.getByLabelText("Agent")).not.toHaveTextContent("Needs setup");
 	});
 

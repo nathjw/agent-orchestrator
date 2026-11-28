@@ -15,7 +15,7 @@ it("scopes session defaults by host and updates mounted readers when saved", () 
 });
 
 it("rejects unsupported harnesses, approval values and corrupt preferences", () => {
-	for (const value of ["broken", JSON.stringify({ ...defaults, harness: "unreal-agent" }), JSON.stringify({ ...defaults, approvalMode: "invented" })]) {
+	for (const value of ["broken", JSON.stringify({ ...defaults, harness: "unknown-agent" }), JSON.stringify({ ...defaults, approvalMode: "invented" })]) {
 		localStorage.setItem("ao.thin.session-defaults.a", value);
 		expect(readSessionDefaults("a")).toBeUndefined();
 	}

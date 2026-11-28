@@ -700,40 +700,6 @@ describe("TaskComposer", () => {
 		);
 	});
 
-	it("sends the visible default mode when starting a standalone mode-list worker", async () => {
-		h.agentCatalog = { agents: [agentReadiness("amp", "Amp")] };
-		h.get.mockImplementation(async (path: string) => {
-			if (path.includes("/models")) {
-				return {
-					data: {
-						agent: "amp",
-						selectionMode: "mode",
-						models: [
-							{ id: "high", label: "High", isDefault: true },
-							{ id: "low", label: "Low" },
-						],
-						allowCustom: false,
-						refreshRecommended: false,
-					},
-				};
-			}
-			return { data: { status: "ok", project: { config: {} } } };
-		});
-		h.post.mockResolvedValueOnce({ data: { session: { id: "standalone-1" } } });
-
-		render(<Wrap><TaskComposer projectId="__standalone__" onCreated={vi.fn()} /></Wrap>);
-
-		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("High"));
-		fireEvent.click(screen.getByText("Start task"));
-
-		await waitFor(() =>
-			expect(h.post).toHaveBeenCalledWith(
-				"/api/v1/sessions",
-				expect.objectContaining({ body: expect.objectContaining({ model: "high" }) }),
-			),
-		);
-	});
-
 	it("sends the visible default effort when starting a standalone worker", async () => {
 		h.agentCatalog = { agents: [agentReadiness("codex", "Codex")] };
 		h.get.mockImplementation(async (path: string) => {
@@ -1548,41 +1514,6 @@ describe("TaskComposer", () => {
 		expect(h.post.mock.calls[1][1].body).not.toHaveProperty("mode");
 	});
 
-	it("starts a standalone Unreal task in Chat after approval-less retry", async () => {
-		h.agentCatalog = { agents: [agentReadiness("unreal-agent", "Unreal Agent")] };
-		h.get.mockImplementation(async (path: string) => {
-			if (path === "/api/v1/settings") {
-				return { data: { defaultSessionMode: "tui", chatHarnesses: ["unreal-agent"] } };
-			}
-			if (path.includes("/models")) {
-				return { data: { agent: "unreal-agent", selectionMode: "text", models: [], allowCustom: true } };
-			}
-			return { data: { status: "ok", project: { config: {} } } };
-		});
-		h.post
-			.mockResolvedValueOnce({
-				error: {
-					code: "SESSION_MODE_UNSUPPORTED",
-					message: "This provider cannot satisfy the selected approval policy",
-					details: { missingCapabilities: ["approvals"], allowedApprovalModes: ["bypass-permissions"] },
-				},
-			})
-			.mockResolvedValueOnce({ data: { session: { id: "sess-unreal" } } });
-		const onCreated = vi.fn();
-
-		render(<Wrap><TaskComposer projectId="__standalone__" onCreated={onCreated} /></Wrap>);
-		await waitFor(() => expect(screen.getByTestId("agent-field")).toHaveAttribute("data-value", "unreal-agent"));
-		fireEvent.change(task(), { target: { value: "Say hello" } });
-		fireEvent.click(startTask());
-		fireEvent.click(await screen.findByRole("button", { name: "Start without approvals" }));
-
-		await waitFor(() => expect(onCreated).toHaveBeenCalledWith("sess-unreal"));
-		expect(h.post.mock.calls[0][1].body).toMatchObject({ harness: "unreal-agent", mode: "chat" });
-		expect(h.post.mock.calls[1][1].body).toMatchObject({
-			harness: "unreal-agent", mode: "chat", approvalMode: "bypass-permissions",
-		});
-	});
-
 	it("starts Docker Agent in Chat without a terminal fallback", async () => {
 		h.agentCatalog = { agents: [agentReadiness("docker-agent", "Docker Agent")] };
 		h.get.mockImplementation(async (path: string) => {
@@ -1918,27 +1849,6 @@ describe("TaskComposer", () => {
 		expect(h.post.mock.calls[0][1].body).toHaveProperty("model", "gpt-5");
 	});
 
-	it("shows Memcode's native model list and sends an explicit choice", async () => {
-		h.agentCatalog = { agents: [agentReadiness("memcode", "memcode", { authentication: "configured" })] };
-		h.get.mockImplementation(async (path: string) => {
-			if (path.includes("/models")) return { data: { agentId: "memcode", selectionMode: "catalog", models: [{ id: "sonnet", label: "Sonnet 5" }, { id: "opus", label: "Opus 5.5" }], customModelEntry: "none", allowCustom: false } };
-			return { data: { status: "ok", project: { agent: "memcode", config: { worker: { agent: "memcode" } } } } };
-		});
-
-		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
-
-		const picker = await screen.findByRole("button", { name: "Model" });
-		await userEvent.click(picker);
-		expect(await screen.findByRole("menuitem", { name: "Sonnet 5" })).toBeInTheDocument();
-		await userEvent.click(screen.getByRole("menuitem", { name: "Opus 5.5" }));
-		expect(picker).toHaveTextContent("Opus 5.5");
-		h.post.mockResolvedValueOnce({ data: { workerId: "memcode-task" } });
-		fireEvent.change(task(), { target: { value: "Use the native model" } });
-		fireEvent.click(startTask());
-		await waitFor(() => expect(h.post).toHaveBeenCalled());
-		expect(h.post.mock.calls[0][1].body).toHaveProperty("model", "opus");
-	});
-
 	it("inherits the project worker model without saving it as a task override", async () => {
 		h.get.mockImplementation(async (path: string) => {
 			if (path.includes("/models")) {
@@ -2139,45 +2049,6 @@ describe("TaskComposer", () => {
 		expect(task()).toBeVisible();
 		fireEvent.change(task(), { target: { value: "Use the native model" } });
 		expect(task()).toHaveValue("Use the native model");
-	});
-
-	// A model is always selected: with no reported default, FX starts on its first offered model.
-	it.each([false, true])("selects FX's first offered model when no default is reported (unrelated model hidden: %s)", async (hideUnrelated) => {
-		h.agentCatalog = { agents: [agentReadiness("fx", "FX")] };
-		h.get.mockImplementation(async (path: string) => {
-			if (path === "/api/v1/settings") {
-				return { data: { defaultSessionMode: "tui", chatHarnesses: [], harnessDefaults: { fx: {
-					disabledModels: hideUnrelated ? ["fx:gateway:beta"] : [],
-				} } } };
-			}
-			if (path.includes("/models")) {
-				return { data: { agent: "fx", selectionMode: "catalog", allowCustom: true, refreshRecommended: false, models: [
-					{ id: "fx:codex:alpha", label: "Codex Alpha", provider: "codex" },
-					{ id: "fx:gateway:beta", label: "Gateway Beta", provider: "gateway" },
-					{ id: "fx:gateway:zeta", label: "Gateway Zeta", provider: "gateway" },
-				] } };
-			}
-			return { data: { status: "ok", project: { config: { worker: { agent: "fx" } } } } };
-		});
-		h.post.mockResolvedValue({ data: { workerId: "sess-fx-native" } });
-
-		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
-		await waitFor(() => expect(screen.getByTestId("agent-field")).toHaveAttribute("data-value", "fx"));
-		const picker = await screen.findByRole("button", { name: "Model" });
-		await userEvent.click(picker);
-		expect(await screen.findByRole("menuitem", { name: "Gateway Zeta" })).toBeInTheDocument();
-		if (hideUnrelated) {
-			expect(screen.queryByRole("menuitem", { name: "Gateway Beta" })).not.toBeInTheDocument();
-		} else {
-			expect(screen.getByRole("menuitem", { name: "Gateway Beta" })).toBeInTheDocument();
-		}
-		await userEvent.keyboard("{Escape}");
-		expect(picker).toHaveTextContent("Codex Alpha");
-		fireEvent.change(task(), { target: { value: "Start FX on its first model" } });
-		await waitForTaskReady();
-		fireEvent.click(startTask());
-		await waitFor(() => expect(h.post).toHaveBeenCalledTimes(1));
-		expect(h.post.mock.calls[0][1].body).toMatchObject({ agent: "fx", model: "fx:codex:alpha" });
 	});
 
 	it("keeps the catalog default when Settings switches off no model", async () => {
@@ -2560,14 +2431,14 @@ describe("useTaskLaunch agent choices", () => {
 		h.get.mockResolvedValue({ data: { status: "ok", project: { agent: "claude-code", config: {} } } });
 		h.agentCatalog = { agents: [
 			agentReadiness("claude-code", "Claude Code"),
-			agentReadiness("amp", "Amp", { authentication: "unknown" }),
-			agentReadiness("fx", "fx", { authentication: "configured" }),
-			agentReadiness("goose", "Goose", { authentication: "unauthorized" }),
-			agentReadiness("crush", "Crush", { installation: "unknown" }),
-			agentReadiness("aider", "Aider", { installation: "not_installed" }),
+			agentReadiness("kimi", "Kimi", { authentication: "unknown" }),
+			agentReadiness("qwen", "qwen", { authentication: "configured" }),
+			agentReadiness("gemini", "Gemini", { authentication: "unauthorized" }),
+			agentReadiness("grok", "Grok", { installation: "unknown" }),
+			agentReadiness("copilot", "GitHub Copilot", { installation: "not_installed" }),
 		] };
 		render(<Wrap><Choices /></Wrap>);
-		await waitFor(() => expect(screen.getAllByRole("listitem").map((item) => item.textContent).sort()).toEqual(["claude-code", "fx"]));
+		await waitFor(() => expect(screen.getAllByRole("listitem").map((item) => item.textContent).sort()).toEqual(["claude-code", "qwen"]));
 	});
 });
 
@@ -2720,7 +2591,7 @@ describe("useTaskLaunch on the new chat page", () => {
 	);
 
 	it("says at once that Scratchpad has no ready agent", async () => {
-		h.agentCatalog = { agents: [agentReadiness("goose", "Goose", { authentication: "unauthorized" })] };
+		h.agentCatalog = { agents: [agentReadiness("gemini", "Gemini", { authentication: "unauthorized" })] };
 		render(<Wrap><LoadError /></Wrap>);
 		await screen.findByText("No agent is ready. Set one up in Settings.");
 	});
@@ -2770,34 +2641,6 @@ describe("useTaskLaunch on the new chat page", () => {
 });
 
 describe("Chat launch permission capability boundary", () => {
-	it.each(["proj-1", "__standalone__"])("preserves Unreal's omitted harness policy for direct and replay launches in %s", async (projectId) => {
-		h.realPermissionDiscovery = true;
-		h.agentCatalog = { agents: [agentReadiness("unreal-agent", "Unreal Agent")] };
-		h.get.mockImplementation(async (path: string) => {
-			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["unreal-agent"], agent: "unreal-agent" } };
-			if (path === "/api/v1/agents/chat/permission-modes") return { data: { agents: [{ agent: "unreal-agent", modes: ["bypass-permissions"] }] } };
-			if (path.includes("/models")) return { data: { models: [], allowCustom: true, selectionMode: "text" } };
-			return { data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "unreal-agent" } } } } };
-		});
-		h.post.mockResolvedValue({ data: { session: { id: "standalone-1" }, workerId: "proj-1-1" } });
-		let task!: ReturnType<typeof useTaskLaunch>;
-		function Launcher() { task = useTaskLaunch({ projectId }); return null; }
-		render(<Wrap><Launcher /></Wrap>);
-		await waitFor(() => expect(task.canSubmit).toBe(true));
-		await waitFor(() => expect(task.approvalModes).toEqual(["bypass-permissions"]));
-		const replay = task.launchSnapshot();
-		expect(replay.approvalMode).toBeUndefined();
-		const path = projectId === "__standalone__" ? "/api/v1/sessions" : "/api/v1/orchestrators/delegate";
-		await act(async () => { await task.launch("use harness default"); });
-		await act(async () => { await task.launch("replay harness default", { replay }); });
-		const launches = h.post.mock.calls.filter(([route]) => route === path);
-		expect(launches).toHaveLength(2);
-		for (const [, options] of launches) expect(options.body).not.toHaveProperty("approvalMode");
-		act(() => task.chooseTurnSettings({ ...task.turnSettings, approvalMode: "bypass-permissions" }));
-		expect(task.launchSnapshot().approvalMode).toBe("bypass-permissions");
-		await act(async () => { await task.launch("explicit policy"); });
-		expect(h.post).toHaveBeenLastCalledWith(path, expect.objectContaining({ body: expect.objectContaining({ approvalMode: "bypass-permissions" }) }));
-	});
 	it.each(["proj-1", "__standalone__"])("uses Kimi native permissions and preserves the chosen policy when switching back in %s", async (projectId) => {
 		h.get.mockImplementation(async (path: string) => {
 			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex", "kimi"], agent: "codex" } };

@@ -339,7 +339,7 @@ describe("AgentModelPicker", () => {
 	});
 
 	it("leaves out a chat agent whose chat adapter is missing", async () => {
-		unavailableGet.mockResolvedValue({ data: { agents: [{ agent: "pi", reason: "pi-acp is not installed" }] }, error: undefined });
+		unavailableGet.mockResolvedValue({ data: { agents: [{ agent: "qwen", reason: "Qwen adapter is not installed" }] }, error: undefined });
 		const user = userEvent.setup();
 		open();
 		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));

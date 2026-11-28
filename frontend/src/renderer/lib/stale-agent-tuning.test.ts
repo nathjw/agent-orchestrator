@@ -16,7 +16,6 @@ describe("staleSavedTuning", () => {
 	it("keeps unlisted dynamic models for agent-side validation", () => {
 		expect(staleSavedTuning(catalog, "claude-gone-4", "high", "claude-code")).toBeUndefined();
 		expect(staleSavedTuning({ ...catalog, customModelEntry: "configured" }, "other", "high", "codex")).toBeUndefined();
-		expect(staleSavedTuning({ ...catalog, source: "official-modes", customModelEntry: "none" }, "removed", "high", "memcode")).toEqual({ model: true, effort: true });
 	});
 	it("preserves a model that needs a newer Claude Code", () => {
 		expect(staleSavedTuning(catalog, "claude-fable-5-1", "max", "claude-code")).toBeUndefined();

@@ -53,11 +53,6 @@ describe("useResetStaleProjectTuning", () => {
 
 	it.each([
 		{
-			name: "removed project model with worker effort",
-			saved: { agentConfig: { model: "claude-gone-4", effort: "max" }, worker: { agentConfig: { effort: "high" } } },
-			expected: { agentConfig: { effort: "max" }, worker: { agentConfig: {} } },
-		},
-		{
 			name: "unsupported project effort with worker model",
 			saved: { agentConfig: { effort: "max" }, worker: { agentConfig: { model: "claude-sonnet-5-5" } } },
 			expected: { agentConfig: {}, worker: { agentConfig: { model: "claude-sonnet-5-5" } } },
@@ -67,17 +62,12 @@ describe("useResetStaleProjectTuning", () => {
 			saved: { agentConfig: { model: "claude-sonnet-5-5" }, worker: { agentConfig: { effort: "max" } } },
 			expected: { agentConfig: { model: "claude-sonnet-5-5" }, worker: { agentConfig: {} } },
 		},
-		{
-			name: "removed worker model with project effort",
-			saved: { agentConfig: { effort: "high" }, worker: { agentConfig: { model: "claude-gone-4" } } },
-			expected: { agentConfig: {}, worker: { agentConfig: {} } },
-		},
 	])("resets each effective field in its owning slot: $name", async ({ saved, expected }) => {
 		const savedConfig = { env: { KEEP: "1" }, ...saved };
 		getMock.mockResolvedValue({ data: { status: "ok", project: { id: "mer", name: "Mer", config: savedConfig } } });
 		renderHook(() => useResetStaleProjectTuning({
-			projectId: "mer", agent: saved.agentConfig?.model === "claude-gone-4" || saved.worker?.agentConfig?.model === "claude-gone-4" ? "memcode" : "claude-code", agentLabel: "Agent", projectAgent: saved.agentConfig?.model === "claude-gone-4" || saved.worker?.agentConfig?.model === "claude-gone-4" ? "memcode" : "claude-code",
-			config: savedConfig, catalog: saved.agentConfig?.model === "claude-gone-4" || saved.worker?.agentConfig?.model === "claude-gone-4" ? { ...catalog, source: "official", customModelEntry: "none" } : catalog,
+			projectId: "mer", agent: "claude-code", agentLabel: "Agent", projectAgent: "claude-code",
+			config: savedConfig, catalog,
 		}), { wrapper });
 		await confirmReset();
 		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
