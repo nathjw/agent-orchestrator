@@ -1,13 +1,11 @@
-// Package pricing owns shared lookup identity rules for usage pricing.
+// Package pricing normalizes provider identity and reported usage service tiers.
 package pricing
 
 import (
-	"regexp"
-	"strconv"
 	"strings"
 )
 
-// CanonicalProviderID normalizes a reported provider for exact catalog lookup.
+// CanonicalProviderID normalizes a reported usage provider.
 func CanonicalProviderID(raw string) string {
 	providerID := strings.ToLower(strings.TrimSpace(raw))
 	if alias, ok := providerAliases[providerID]; ok {
@@ -53,16 +51,6 @@ var providerAliases = map[string]string{
 	"lambda":                 "lambda_ai",
 }
 
-// RequiredProviderIDs are the providers every catalog must price.
-var RequiredProviderIDs = []string{"anthropic", "openai", "zai"}
-
-var providerIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
-
-// ValidProviderID reports whether id can name a catalog provider: it is also a path segment of the provider's blob.
-func ValidProviderID(id string) bool {
-	return len(id) <= 64 && providerIDPattern.MatchString(id)
-}
-
 // UnidentifiedBillingRoute marks a Claude route the hook saw and could not
 // name: ANTHROPIC_BASE_URL pointed somewhere, but not at a host AO bills
 // against. It is deliberately not a provider — it is the difference between
@@ -105,45 +93,10 @@ func TrustedClaudeRoute(raw string) string {
 	return ""
 }
 
-// CanonicalModelID normalizes a reported model for exact provider-local lookup.
-// It removes at most one exact canonical provider prefix.
-func CanonicalModelID(providerID, raw string) string {
-	modelID := strings.ToLower(strings.TrimSpace(raw))
-	prefix := CanonicalProviderID(providerID)
-	if prefix != "" {
-		modelID = strings.TrimPrefix(modelID, prefix+"/")
-	}
-	return modelID
-}
-
-// Service tiers the catalog prices apart from a model's standard rates.
+// Service tier names preserve the provider-reported speed classification.
 const (
 	ServiceTierPriority  = "priority"
 	ServiceTierFlex      = "flex"
 	ServiceTierUltrafast = "ultrafast"
 	ServiceTierFast      = "fast"
 )
-
-// TierModelID names the catalog row that prices modelID at a service tier: "gpt-6.1-sol#priority".
-func TierModelID(modelID, tier string) string {
-	return modelID + "#" + tier
-}
-
-// LongContextModelID names the catalog row that prices modelID for a request with more than aboveK thousand input tokens: "gpt-6.1-sol#above272k", and "gpt-6.1-sol#priority#above272k" for a tier's row.
-func LongContextModelID(modelID string, aboveK int64) string {
-	return modelID + longContextMarker + strconv.FormatInt(aboveK, 10) + "k"
-}
-
-const longContextMarker = "#above"
-
-func longContextThreshold(rowID string) (base string, aboveK int64, ok bool) {
-	index := strings.LastIndex(rowID, longContextMarker)
-	if index < 0 || !strings.HasSuffix(rowID, "k") {
-		return "", 0, false
-	}
-	aboveK, err := strconv.ParseInt(rowID[index+len(longContextMarker):len(rowID)-1], 10, 64)
-	if err != nil || aboveK <= 0 {
-		return "", 0, false
-	}
-	return rowID[:index], aboveK, true
-}

@@ -237,13 +237,6 @@ type ModelUsageEvent struct {
 	SourceEventKey        string
 }
 
-// UsagePriceOverride is the user's own price for one stored model ID: either their own rates in USD per million tokens, or the rates of a catalog model to price as.
-type UsagePriceOverride struct {
-	ModelID                              string
-	Input, Output, CacheRead, CacheWrite string
-	PriceAs                              string
-}
-
 // EstimatedCostCoverage describes how much of a usage scope has a durable
 // estimate. Token collection integrity is reported separately.
 type EstimatedCostCoverage string

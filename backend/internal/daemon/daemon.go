@@ -1092,7 +1092,7 @@ func Run() (retErr error) {
 		PRRefresh:          reviewRefresher,
 		UsageHooks:         usageCollector,
 		UsageSummary:       freshUsageSummary{usagesvc.NewSummaryReader(store), usagePipeline},
-		UsageReport:        freshUsageReport{usagesvc.NewReportReader(store, nil), usagePipeline},
+		UsageReport:        freshUsageReport{usagesvc.NewReportReader(store), usagePipeline},
 		UsageLimitHistory:  usagesvc.NewLimitHistoryReader(store, agentAccountSvc),
 		UsageLimitSetting:  store,
 		SessionMemory:      memoryReader,
