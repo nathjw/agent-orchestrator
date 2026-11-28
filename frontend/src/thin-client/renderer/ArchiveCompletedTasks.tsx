@@ -24,7 +24,7 @@ async function verifyAdditionalAgents(hostId: string, projectId: string, id: str
 	if (error || !Array.isArray(data?.agents)) throw apiErrorException(error, "Could not verify additional task agents.");
 	return data.agents.every((agent) => agent.taskParentId === id && agent.projectId === projectId
 		&& agent.kind === "task_agent" && !agent.taskAgentStopPending
-		&& (agent.isTerminated || (agent.statusReadiness === "ready"
+		&& (agent.isTerminated || (agent.statusReadiness === "ready" && agent.status !== "no_signal"
 			&& (agent.activity?.state === "idle" || agent.activity?.state === "exited"))));
 }
 

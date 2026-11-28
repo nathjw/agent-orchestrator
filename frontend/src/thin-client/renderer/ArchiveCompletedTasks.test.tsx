@@ -254,6 +254,7 @@ it.each([
 	["waiting for input", { activity: { state: "waiting_input" } }],
 	["blocked", { activity: { state: "blocked" } }],
 	["unknown activity", { activity: { state: "unknown" } }],
+	["no signal despite ready idle activity", { status: "no_signal", statusReadiness: "ready", activity: { state: "idle" } }],
 	["missing activity", { activity: undefined }],
 	["checking", { statusReadiness: "checking" }],
 	["unavailable", { statusReadiness: "unavailable" }],
@@ -277,7 +278,7 @@ it("allows verified idle/exited additional agents and durably terminated history
 	mocks.get.mockResolvedValue({ data: { agents: [
 		additionalAgent(), additionalAgent({ id: "exited", activity: { state: "exited" } }),
 		additionalAgent({ id: "archived", taskAgentArchived: true, activity: { state: "exited" } }),
-		additionalAgent({ id: "terminated", isTerminated: true, statusReadiness: "unavailable", activity: undefined }),
+		additionalAgent({ id: "terminated", isTerminated: true, status: "no_signal", statusReadiness: "unavailable", activity: undefined }),
 	] } });
 	const { close } = setup(true, [task("parent")]);
 	await confirmArchive();
@@ -352,10 +353,13 @@ it("does not admit a lead while its additional-agent verification is pending", a
 	expect(mocks.get).toHaveBeenCalledTimes(2);
 });
 
-it("keeps a queued parent when its additional agent starts after admission while the first archive is pending", async () => {
+it.each([
+	["active", { activity: { state: "active" } }],
+	["no signal despite ready idle activity", { status: "no_signal", statusReadiness: "ready", activity: { state: "idle" } }],
+])("keeps a queued parent when its additional agent becomes %s while the first archive is pending", async (_label, extra) => {
 	let childStarted = false;
 	mocks.get.mockImplementation(async (_host, _path, options) => ({ data: { agents: childStarted && options.params.path.sessionId === "b-completed"
-		? [additionalAgent({ taskParentId: "b-completed", activity: { state: "active" } })] : [] } }));
+		? [additionalAgent({ taskParentId: "b-completed", ...extra })] : [] } }));
 	const { close, finishFirst } = await startDelayedBatch();
 	childStarted = true;
 	await act(async () => finishFirst());
