@@ -21,7 +21,6 @@ import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
 import { TooltipProvider } from "./ui/tooltip";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { sessionScmSummaryQueryKey } from "../hooks/useSessionScmSummary";
-import { settingsQueryKey } from "../hooks/useSettings";
 import { sessionWorkspaceFilesQueryKey } from "../hooks/useSessionWorkspaceFiles";
 import { sessionInterfaceTransitionQueryKey } from "../hooks/useSessionInterfaceTransition";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
@@ -40,18 +39,8 @@ import type {
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { noPRDetails } from "../lib/pr-display";
 
-const { cloudCpMock, getMock, navigateMock, patchMock, putMock, postMock } = vi.hoisted(
+const { getMock, navigateMock, patchMock, putMock, postMock } = vi.hoisted(
   () => ({
-    cloudCpMock: {
-      getSessionReviewState: vi.fn(),
-      // Pending unless a test answers: most suites never read a Cloud files count.
-      getWorkspaceReview: vi.fn(() => new Promise(() => {})),
-      listChatEvents: vi.fn(),
-      listSessionPullRequests: vi.fn(),
-      mergePullRequest: vi.fn(),
-      sendSessionMessage: vi.fn(),
-      updateSessionPreferences: vi.fn(),
-    },
     getMock: vi.fn(),
     navigateMock: vi.fn(),
     patchMock: vi.fn(),
@@ -98,20 +87,6 @@ vi.mock("../lib/api-client", () => ({
     return fallback;
   },
 }));
-
-// Only the Cloud reviews suite swaps in a ready control-plane client; other
-// suites exercise the real hook through the desktop bridge.
-const cloudCpMockState = vi.hoisted(() => ({ enabled: false }));
-vi.mock("../hooks/useCloudCp", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../hooks/useCloudCp")>();
-  return {
-    ...actual,
-    useCloudCp: () =>
-      cloudCpMockState.enabled
-        ? { client: cloudCpMock, ready: true, baseUrl: "https://cloud.example.test" }
-        : actual.useCloudCp(),
-  };
-});
 
 vi.mock("../lib/host-clients", async (importOriginal) => ({
   ...await importOriginal<typeof import("../lib/host-clients")>(),
@@ -341,26 +316,6 @@ beforeEach(() => {
   resetPRFocus();
   resetPRTabs();
   resetPRMergeMethods();
-  cloudCpMock.getSessionReviewState.mockReset();
-  cloudCpMock.listSessionPullRequests.mockReset();
-  cloudCpMock.mergePullRequest.mockReset();
-  cloudCpMock.sendSessionMessage.mockReset();
-  cloudCpMock.updateSessionPreferences.mockReset();
-  cloudCpMock.listSessionPullRequests.mockResolvedValue({
-    sessionId: "sess-1",
-    pullRequests: [],
-  });
-  cloudCpMock.getSessionReviewState.mockResolvedValue({
-    sessionId: "sess-1",
-    reviews: [],
-    runs: [],
-  });
-  cloudCpMock.updateSessionPreferences.mockResolvedValue({
-    session: { harness: "claude-code", reviewerHarness: "claude-code" },
-  });
-  cloudCpMock.sendSessionMessage.mockResolvedValue({
-    event: { id: "event-1" },
-  });
   getMock.mockReset();
   navigateMock.mockReset();
   patchMock.mockReset();
@@ -2347,16 +2302,6 @@ describe("SessionInspector completion controls", () => {
       params: { path: { sessionId: "sess-1" } },
     });
     expect(navigateMock).toHaveBeenCalledWith({ to: "/" });
-  });
-
-  it("keeps Archive out of a shared Cloud standalone agent, and out of a Cloud project session without a PR", () => {
-    const { unmount } = renderWithQuery(
-      <SessionInspector session={session([], { workspaceId: "agent-1", status: "idle", cloud: { orgId: "org-1", shared: true } })} standaloneAgent />,
-    );
-    expect(screen.queryByRole("button", { name: "Archive session" })).not.toBeInTheDocument();
-    unmount();
-    renderWithQuery(<SessionInspector session={session([], { status: "idle", cloud: { orgId: "org-1" } })} />);
-    expect(screen.queryByRole("button", { name: "Archive session" })).not.toBeInTheDocument();
   });
 
   it("keeps the confirmation dismissed after a termination failure", async () => {
@@ -6280,78 +6225,6 @@ describe("SessionInspector branch summary", () => {
     expect(message).toContain("The conflicting files are `README.md`.");
     expect(message).toContain("push the branch to update PR #8.");
     expect(await within(screen.getByTestId("pr-card")).findByRole("button", { name: "Resolving conflicts…" })).toBeDisabled();
-  });
-
-  it.each([
-    { who: "the owner", shared: false },
-    { who: "a guest", shared: true },
-  ])("hands a Cloud PR's conflicts to the agent through the control plane for $who", async ({ shared }) => {
-    cloudCpMockState.enabled = true;
-    cloudCpMock.sendSessionMessage.mockReset().mockResolvedValue({});
-    cloudCpMock.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
-    const conflicting = prSummary(7, "open", {
-      sourceBranch: "feat/ns",
-      mergeability: { state: "conflicting", reasons: [], prUrl: "https://github.com/acme/repo/pull/7", conflictFiles: [{ path: "src/a.ts" }] },
-    });
-    try {
-      renderWithQuery(
-        <SessionInspector session={session([pr(7, "open")], { cloud: { orgId: "cloud-org-1", ...(shared ? { shared: true } : {}) } })} />,
-        undefined,
-        (client) => {
-          client.setQueryData(settingsQueryKey, {
-            defaultSessionMode: "tui", chatHarnesses: [], client: "", localEnabled: true,
-            cloudEnabled: true, cloudControlPlaneUrl: "https://cloud.example.test",
-          }, { updatedAt: Date.now() + 60_000 });
-          // Both fresh for the test's length, so no refetch replaces the seeded PR.
-          client.setQueryData(["cloud-session-scm-summary", "https://cloud.example.test", "cloud-org-1", "sess-1"], { prs: [conflicting], linkedPrs: [] }, { updatedAt: Date.now() + 60_000 });
-        },
-      );
-      const card = await screen.findByTestId("pr-card");
-      if (shared) {
-        expect(within(card).queryByRole("button", { name: "Resolve conflicts" })).not.toBeInTheDocument();
-        return;
-      }
-      await userEvent.click(within(card).getByRole("button", { name: "Resolve conflicts" }));
-
-      await waitFor(() => expect(cloudCpMock.sendSessionMessage).toHaveBeenCalledTimes(1));
-      const [orgId, sessionId, body] = cloudCpMock.sendSessionMessage.mock.calls[0] as unknown as [string, string, { text: string }];
-      expect([orgId, sessionId]).toEqual(["cloud-org-1", "sess-1"]);
-      expect(body.text).toContain("PR #7 conflicts with `main`.");
-      expect(body.text).toContain("The conflicting files are `src/a.ts`.");
-      // Never the local daemon's send route.
-      expect(sendCalls()).toHaveLength(0);
-      expect(await within(card).findByRole("button", { name: "Resolving conflicts…" })).toBeDisabled();
-    } finally {
-      cloudCpMockState.enabled = false;
-    }
-  });
-
-  it("offers no Resolve conflicts on an archived Cloud session's PR: its agent can take no message", async () => {
-    cloudCpMockState.enabled = true;
-    cloudCpMock.sendSessionMessage.mockReset().mockResolvedValue({});
-    cloudCpMock.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
-    const conflicting = prSummary(7, "open", {
-      sourceBranch: "feat/ns",
-      mergeability: { state: "conflicting", reasons: [], prUrl: "https://github.com/acme/repo/pull/7", conflictFiles: [{ path: "src/a.ts" }] },
-    });
-    try {
-      renderWithQuery(
-        <SessionInspector session={session([pr(7, "open")], { isTerminated: true, status: "terminated", cloud: { orgId: "cloud-org-1" } })} />,
-        undefined,
-        (client) => {
-          client.setQueryData(settingsQueryKey, {
-            defaultSessionMode: "tui", chatHarnesses: [], client: "", localEnabled: true,
-            cloudEnabled: true, cloudControlPlaneUrl: "https://cloud.example.test",
-          }, { updatedAt: Date.now() + 60_000 });
-          client.setQueryData(["cloud-session-scm-summary", "https://cloud.example.test", "cloud-org-1", "sess-1"], { prs: [conflicting], linkedPrs: [] }, { updatedAt: Date.now() + 60_000 });
-        },
-      );
-      const card = await screen.findByTestId("pr-card");
-      expect(within(card).queryByRole("button", { name: "Resolve conflicts" })).not.toBeInTheDocument();
-      expect(cloudCpMock.sendSessionMessage).not.toHaveBeenCalled();
-    } finally {
-      cloudCpMockState.enabled = false;
-    }
   });
 
   it("keeps committing first and puts the update in the menu while work is uncommitted", async () => {

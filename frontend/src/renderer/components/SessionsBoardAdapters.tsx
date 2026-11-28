@@ -258,7 +258,7 @@ function DesktopSessionCard({
 	const queryClient = useQueryClient();
 	const [confirmOpen, setConfirmOpen] = useState(false);
 	const [renameOpen, setRenameOpen] = useState(false);
-	const scm = useSessionScmSummary(session.id, live, session.cloud?.orgId, session.cloud?.orgId ? session.autoInjectCI === true : false, session.hostId);
+	const scm = useSessionScmSummary(session.id, live, session.hostId);
 	const summaries = sessionPRDisplaySummaries(session, scm.data?.prs);
 	const prGroups = useTaskPRStacks([...summaries, ...(scm.data?.linkedPrs ?? [])], session.hostId, live && interactive && !compact && !session.cloud, BOARD_STACK_REFRESH_MS);
 	const termination = useTerminateSessionState(session.id, session.hostId, live);

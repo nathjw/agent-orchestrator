@@ -69,7 +69,7 @@ import { CopyButton } from "./chat/CopyButton";
 import { ResumeAgentControl } from "./ResumeAgentControl";
 import { SessionBranchSummary, useOtherPRConflictStep, type BranchWork } from "./SessionBranchSummary";
 import { SessionAccountSummary } from "./SessionAccountSummary";
-import { CloudPRGitStepButton, PRActionButton } from "./PRActions";
+import { PRActionButton } from "./PRActions";
 import { PRDescriptionPreview } from "./PRDescriptionPreview";
 import { PRPills, prFocusKey, prStateIcon, sortSessionPRs } from "./PRPills";
 import { PRChecksGroups, PRLabelsAndReviewers } from "./PRCardDetails";
@@ -180,7 +180,7 @@ export const SessionInspector = memo(function SessionInspector({
 	/** An orchestrator's rail has Summary, Browser, and contextual Artifacts. */
 	orchestrator?: boolean;
 	session?: WorkspaceSession;
-	/** The session is a Cloud standalone agent's, alone in its own project. */
+	/** The session is a standalone agent, alone in its own project. */
 	standaloneAgent?: boolean;
 	hostId?: string;
 	onOpenReviewerTerminal?: OpenReviewerTerminal;
@@ -408,7 +408,7 @@ const SummaryView = memo(function SummaryView({
 	standaloneAgent?: boolean;
 }) {
 	const { t } = useTranslation();
-	const query = useSessionScmSummary(session.id, true, session.cloud?.orgId, session.cloud ? session.autoInjectCI === true : false, hostId);
+	const query = useSessionScmSummary(session.id, true, hostId);
 	const linkedPRs = query.data?.linkedPrs ?? [];
 	const projectQuery = useQuery({
 		queryKey: hostId ? ["project", hostId, session.workspaceId] : ["project", session.workspaceId],
@@ -449,21 +449,12 @@ const SummaryView = memo(function SummaryView({
 	};
 	const focusedIsBranchPR = Boolean(branchPR && focusedPR && prFocusKey(focusedPR) === prFocusKey(branchPR));
 	// Another PR of the session that conflicts: its card hands that to the agent.
-	// A Cloud session has no local branch rows to plan from, so its focused PR,
-	// the branch's own included, takes the same step; a guest leaves it to the owner.
-	const conflictStepPR = session.cloud ? (session.cloud.shared ? undefined : focusedPR) : focusedIsBranchPR ? undefined : focusedPR;
+	const conflictStepPR = focusedIsBranchPR ? undefined : focusedPR;
 	const otherPRConflict = useOtherPRConflictStep(session, hostId, conflictStepPR);
-	// CI, review, and merge policies act on a PR. Standalone sessions, local or
-	// a Cloud standalone agent, keep the row for Archive.
+	// CI, review, and merge policies act on a PR. Standalone sessions keep Archive.
 	const scratchpadSession = session.workspaceId === STANDALONE_WORKSPACE_ID || standaloneAgent;
 	const showSessionControls = hasPRs || scratchpadSession;
-	// Cloud orchestrators list the workers they spawned; local orchestrators
-	// have no parent/child model and every other session has no children.
-	const showWorkers =
-		session.kind === "orchestrator" && (session.cloud !== undefined || usePreviewData);
-	// Reached through a share: this person sees the session's pull requests but
-	// leaves managing them, and the session's policies, to its owner.
-	const guest = session.cloud?.shared === true;
+	const showWorkers = session.kind === "orchestrator" && usePreviewData;
 	const prView = usePRViewEnabled();
 	const stackNavigation = prGroups.stacks.length > 0 ? <TaskPRStacks groups={prGroups} focused={focusedPR} onFocus={prView ? focusPR : undefined} /> : null;
 	const orderedSummaries = prGroups.stacks.length > 0 ? prGroups.ordered.filter((pr): pr is SessionPRSummary => "state" in pr) : prSummaries;
@@ -515,11 +506,9 @@ const SummaryView = memo(function SummaryView({
 									{prGroups.unavailable ? <p className="py-1 text-[11px] text-passive">{t("pr.stack.unavailable")}</p> : null}
 									<PRSummaryCard
 										canOpenReviews={canOpenReviews}
-										cloudOrgId={session.cloud?.orgId}
 										elsewhere={branchPR && prFocusKey(focusedPR) !== prFocusKey(branchPR) ? (
 											<BranchWorkElsewhere branchPR={branchPR} />
 										) : undefined}
-										guest={guest}
 										hostId={hostId}
 										key={prFocusKey(focusedPR)}
 										layout="focus"
@@ -527,7 +516,7 @@ const SummaryView = memo(function SummaryView({
 										pr={focusedPR}
 										sessionId={session.id}
 										showRepository={prsSpanRepositories(prSummaries)}
-										work={focusedIsBranchPR && !session.cloud ? work : otherPRConflict ? { content: null, hasRows: false, git: otherPRConflict } : undefined}
+										work={focusedIsBranchPR ? work : otherPRConflict ? { content: null, hasRows: false, git: otherPRConflict } : undefined}
 									/>
 								</div>
 							) : null}
@@ -556,8 +545,6 @@ const SummaryView = memo(function SummaryView({
 									pr={pr}
 									hostId={hostId}
 									sessionId={session.id}
-									cloudOrgId={session.cloud?.orgId}
-									guest={guest}
 								/>
 							))}
 							{linkedPRs.map((pr) => <LinkedPRCard external={isExternalRepository(pr, projectRepositories)} key={pr.url} pr={pr} />)}
@@ -567,7 +554,7 @@ const SummaryView = memo(function SummaryView({
 					title={prSectionTitle}
 				/>
 			)}
-			completion={showSessionControls && !guest ? <SessionControls hostId={hostId} scratchpad={scratchpadSession} session={session} /> : undefined}
+			completion={showSessionControls ? <SessionControls hostId={hostId} scratchpad={scratchpadSession} session={session} /> : undefined}
 			workers={showWorkers ? <OrchestratorChildrenSection session={session} /> : <SessionForksSection session={session} />}
 		/>
 	);
@@ -981,8 +968,6 @@ function PRViewSummaryCard({
 	canOpenReviews,
 	elsewhere,
 	hostId,
-	cloudOrgId,
-	guest = false,
 	onOpenReviews,
 	pr,
 	sessionId,
@@ -994,9 +979,6 @@ function PRViewSummaryCard({
 	/** In focus without the branch's work: where that work is instead. */
 	elsewhere?: ReactNode;
 	hostId?: string;
-	cloudOrgId?: string;
-	/** Reached through a share: this person asks the project's owner to merge. */
-	guest?: boolean;
 	onOpenReviews: () => void;
 	pr: SessionPRSummary;
 	sessionId: string;
@@ -1010,7 +992,7 @@ function PRViewSummaryCard({
 	const { t } = useTranslation();
 	usePRNoChecksClock([pr]);
 	const noChecks = prHasNoChecks(pr);
-	const detailsFailed = usePRDetailsLoad(pr, sessionId, hostId, !cloudOrgId);
+	const detailsFailed = usePRDetailsLoad(pr, sessionId, hostId);
 	const presentation = prCardPresentation(pr, { noChecks });
 	const canMerge = prCanMerge(pr, { noChecks }) && Boolean(pr.url && pr.headSha);
 	const viewModel: InspectorPullRequest = {
@@ -1031,7 +1013,7 @@ function PRViewSummaryCard({
 			compact
 			countNounLabel={(count, noun) => `${count} ${t(prNounKeys[noun], { count })}`}
 			headerless={layout === "focus"}
-			description={<PRDescriptionPreview cloud={Boolean(cloudOrgId)} detailsFailed={detailsFailed} pr={pr} sessionKey={sessionUiKey(sessionId, hostId)} />}
+			description={<PRDescriptionPreview detailsFailed={detailsFailed} pr={pr} sessionKey={sessionUiKey(sessionId, hostId)} />}
 			externalIcon={<ArrowUpRight aria-hidden="true" className="size-icon-2xs shrink-0" strokeWidth={2} />}
 			externalLink={ProductExternalLink}
 			openLabel={t("inspector.openPR", { number: pr.number })}
@@ -1045,7 +1027,7 @@ function PRViewSummaryCard({
 	if (layout === "card") return cardView;
 	const state = prStateIcon[pr.state];
 	// A local PR opens in its own tab, where its description, conversation and changes live.
-	const opensTab = !cloudOrgId && !guest && Boolean(pr.url);
+	const opensTab = Boolean(pr.url);
 	const tabShowing = activeTabUrl === pr.url;
 	const openTab = (section?: PRTabSection) => openPRTab(sessionUiKey(sessionId, hostId), pr.url, section);
 	const titleLabel = (
@@ -1097,13 +1079,9 @@ function PRViewSummaryCard({
 				<div className="flex min-w-0 flex-col border-t border-(--color-border-settings-input) pt-2 pb-1">{work.content}</div>
 			) : elsewhere}
 			{/* One button for everything on this PR, at the foot of its card: the branch's next git step, then the PR's own. */}
-			{!cloudOrgId && !guest && pr.state !== "merged" ? (
+			{pr.state !== "merged" ? (
 				<div className={cn("pt-2 pb-2", !work?.hasRows && !elsewhere && "border-t border-(--color-border-settings-input)")}>
 					<PRActionButton canMerge={canMerge} git={work?.git} hostId={hostId} pr={pr} sessionId={sessionId} />
-				</div>
-			) : cloudOrgId && !guest && pr.state !== "merged" && work?.git ? (
-				<div className={cn("pt-2 pb-2", !work.hasRows && !elsewhere && "border-t border-(--color-border-settings-input)")}>
-					<CloudPRGitStepButton git={work.git} />
 				</div>
 			) : null}
 		</section>
@@ -1302,7 +1280,7 @@ function ArtifactPreviewTile({
 	previewLive: boolean;
 	session: WorkspaceSession;
 }) {
-	const row: ArtifactRow = { ...artifact, sessionId: session.id, sessionTitle: session.title ?? "", cloud: session.cloud };
+	const row: ArtifactRow = { ...artifact, sessionId: session.id, sessionTitle: session.title ?? "" };
 	return (
 		<Pressable
 			className="group flex min-w-0 flex-col gap-1.5 rounded-md focus-visible:ring-1 focus-visible:ring-ring"
@@ -1459,7 +1437,7 @@ function ActivityTimeline({ hostId, prs, session }: { hostId?: string; prs: Sess
 	// An account move stops the old agent before the new one starts. That stop
 	// is not the session ending, so the move stands in for "Exited" meanwhile.
 	// The session's own host: a remote session's id means nothing to the local daemon.
-	const { transition } = useSessionInterfaceTransitionStatus(session.cloud ? undefined : session.id, hostId);
+	const { transition } = useSessionInterfaceTransitionStatus(session.id, hostId);
 	const accountMoving = Boolean(transition?.targetAccountId) && interfaceTransitionIsActive(transition);
 	const activityView = accountMoving
 		? { ...getAgentActivityView({ state: "active", lastActivityAt: transition?.updatedAt ?? "" }), label: appI18n.t("settings.agentAccounts.switchingAccount") }
@@ -1799,7 +1777,7 @@ function ReviewsSection({
 	});
 	const reviewStates = reviewsQuery.data?.reviews ?? [];
 	const autoReviewEnabled = session.autoReviewEnabled === true;
-	const scmSummary = useSessionScmSummary(session.id, true, session.cloud?.orgId, session.cloud ? session.autoInjectCI === true : false, hostId);
+	const scmSummary = useSessionScmSummary(session.id, true, hostId);
 	const prSummaries = sessionPRDisplaySummaries(session, scmSummary.data?.prs);
 	const githubReviews = prSummaries.filter(
 		(pr) =>
