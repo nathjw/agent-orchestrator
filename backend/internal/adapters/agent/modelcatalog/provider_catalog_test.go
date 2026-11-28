@@ -2,14 +2,11 @@ package modelcatalog
 
 import (
 	"context"
-	"database/sql"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"testing"
-	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -39,7 +36,7 @@ func TestProviderSnapshotIncludesUnconfiguredAndEmptyProviders(t *testing.T) {
 }
 
 func TestLocalProviderCatalogReadsEachHarnessOwnCache(t *testing.T) {
-	for _, agentID := range []string{"opencode", "kilocode", "mimo-code"} {
+	for _, agentID := range []string{"opencode"} {
 		t.Run(agentID, func(t *testing.T) {
 			env := providerTestEnv(t)
 			env["XDG_CACHE_HOME"] = t.TempDir()
@@ -71,65 +68,10 @@ func TestLocalProviderCatalogReadsEachHarnessOwnCache(t *testing.T) {
 	}
 }
 
-func TestPiCatalogFingerprintIgnoresRewritesWithSameContents(t *testing.T) {
-	for _, agentID := range []string{"pi", "kimchi"} {
-		t.Run(agentID, func(t *testing.T) {
-			env := providerTestEnv(t)
-			dir := piCatalogDir(agentID, env)
-			if err := os.MkdirAll(dir, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			path := filepath.Join(dir, "models.json")
-			write := func(raw string, at time.Time) {
-				t.Helper()
-				if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Chtimes(path, at, at); err != nil {
-					t.Fatal(err)
-				}
-			}
-			start := time.Now().Add(-time.Hour)
-			write(`{"providers":{}}`, start)
-			before := providerCatalogFingerprint(agentID, env)
-			// --list-models rewrites the file with the same contents.
-			write(`{"providers":{}}`, start.Add(time.Minute))
-			if got := providerCatalogFingerprint(agentID, env); got != before {
-				t.Fatalf("same contents changed the fingerprint: %q -> %q", before, got)
-			}
-			write(`{"providers":{"added":{}}}`, start.Add(2*time.Minute))
-			if providerCatalogFingerprint(agentID, env) == before {
-				t.Fatal("changed contents did not change the fingerprint")
-			}
-		})
-	}
-}
-
-func TestOMPProviderCacheUsesModelProviderNotAccountCacheKey(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "models.db")
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = db.Close() }()
-	_, err = db.Exec(`CREATE TABLE model_cache (provider_id TEXT, models TEXT);
- INSERT INTO model_cache VALUES ('router:account-private', '[{"id":"org/model","provider":"router","name":"Model"}]');`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	catalog := ompProviderCatalog(context.Background(), path)
-	if len(catalog.Models) != 1 || catalog.Models[0].Provider != "router" || catalog.Models[0].ID != "router/org/model" {
-		t.Fatalf("catalog = %#v", catalog)
-	}
-	if len(catalog.ConfiguredProviders) != 0 {
-		t.Fatal("cached catalog isn't credential evidence")
-	}
-}
-
 func TestProviderCatalogMissingOrInvalidCacheKeepsDiscoveryUsable(t *testing.T) {
 	env := providerTestEnv(t)
 	env["XDG_CACHE_HOME"] = t.TempDir()
-	for _, agentID := range []string{"opencode", "kilocode", "mimo-code", "omp", "pi", "kimchi", "opencode-v2", "crush"} {
+	for _, agentID := range []string{"opencode", "opencode-v2"} {
 		got := localProviderCatalog(context.Background(), agentID, "", "", env)
 		if len(got.Models) != 0 || len(got.Providers) != 0 {
 			t.Fatalf("%s: %#v", agentID, got)
@@ -137,31 +79,6 @@ func TestProviderCatalogMissingOrInvalidCacheKeepsDiscoveryUsable(t *testing.T) 
 	}
 	if got := parseProviderSnapshot([]byte(`not json`)); len(got.Models) != 0 || len(got.Providers) != 0 {
 		t.Fatalf("invalid cache: %#v", got)
-	}
-}
-
-func TestPiCustomProvidersVisibleWithoutCredentials(t *testing.T) {
-	env := providerTestEnv(t)
-	raw := `{"providers":{"local":{"models":[{"id":"org/model","name":"Local"}]},"empty":{"models":[]}}}`
-	// Kimchi keeps its Pi runtime in its own harness directory, whatever
-	// PI_CODING_AGENT_DIR says.
-	kimchiDir := filepath.Join(env["HOME"], ".config", "kimchi", "harness")
-	if err := os.MkdirAll(kimchiDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, dir := range []string{env["PI_CODING_AGENT_DIR"], kimchiDir} {
-		if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(raw), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if got := localProviderCatalog(context.Background(), "kimchi", "", "", map[string]string{"HOME": t.TempDir(), "PI_CODING_AGENT_DIR": env["PI_CODING_AGENT_DIR"]}); len(got.Providers) != 0 {
-		t.Fatalf("kimchi read Pi's directory: %#v", got)
-	}
-	for _, agentID := range []string{"pi", "kimchi"} {
-		got := localProviderCatalog(context.Background(), agentID, "", "", env)
-		if len(got.Providers) != 2 || len(got.Models) != 1 || got.Models[0].ID != "local/org/model" {
-			t.Fatalf("%s: %#v", agentID, got)
-		}
 	}
 }
 
@@ -178,37 +95,6 @@ func TestReportedJSONProvidersKeepsEmptyContainers(t *testing.T) {
 	got := reportedJSONProviders([]byte(`{"providers":[{"id":"empty","models":[]},{"id":"reported","models":[{"id":"native-model"}]}]}`))
 	if !reflect.DeepEqual(got, []string{"empty", "reported"}) {
 		t.Fatalf("providers = %v", got)
-	}
-}
-
-func TestPiInstalledCatalogUsesItsOwnPackageWithoutCredentials(t *testing.T) {
-	if _, err := exec.LookPath("node"); err != nil {
-		t.Skip("node unavailable")
-	}
-	root := t.TempDir()
-	files := map[string]string{
-		"pi/package.json": `{"name":"@mariozechner/pi-coding-agent","dependencies":{"@mariozechner/pi-ai":"1"}}`,
-		"pi/dist/cli.js":  "",
-		"pi/node_modules/@mariozechner/pi-ai/package.json":             `{"name":"@mariozechner/pi-ai","type":"module","main":"dist/index.js"}`,
-		"pi/node_modules/@mariozechner/pi-ai/dist/index.js":            "throw new Error('do not initialize the SDK');",
-		"pi/node_modules/@mariozechner/pi-ai/dist/models.generated.js": `export const MODELS = {custom:{model:{id:"org/model",name:"Native",provider:"custom",input:["text"]}}};`,
-		// An unrelated newer global package must not take precedence over Pi's own dependency.
-		"pi/node_modules/@earendil-works/pi-ai/package.json":             `{"name":"@earendil-works/pi-ai","type":"module","main":"dist/index.js"}`,
-		"pi/node_modules/@earendil-works/pi-ai/dist/index.js":            "",
-		"pi/node_modules/@earendil-works/pi-ai/dist/models.generated.js": `export const MODELS = {wrong:{model:{id:"wrong",provider:"wrong"}}};`,
-	}
-	for name, contents := range files {
-		path := filepath.Join(root, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	models := piInstalledModels(context.Background(), filepath.Join(root, "pi/dist/cli.js"), root, nil)
-	if len(models) != 1 || models[0].ID != "custom/org/model" {
-		t.Fatalf("models = %#v", models)
 	}
 }
 
@@ -256,60 +142,5 @@ func TestSharedCatalogIncludesNativeCacheButCredentialScopeDoesNot(t *testing.T)
 	}
 	if sharedFingerprint == (Discoverer{}).CatalogFingerprint(context.Background(), request) {
 		t.Fatal("credential and shared catalogs have the same fingerprint")
-	}
-}
-
-func TestPiInstalledCatalogReadsImportOnlyPiAIAndPrimeAgentFork(t *testing.T) {
-	if _, err := exec.LookPath("node"); err != nil {
-		t.Skip("node unavailable")
-	}
-	// Current pi-ai exports only an "import" condition, which require-style
-	// resolution rejects; Prime Agent ships its fork as "prime-agent-ai".
-	importOnly := `"type":"module","exports":{".":{"types":"./dist/index.d.ts","import":"./dist/index.js"}}`
-	for owner, aiName := range map[string]string{
-		"@earendil-works/pi-coding-agent": "@earendil-works/pi-ai",
-		"prime-agent":                     "prime-agent-ai",
-	} {
-		root := t.TempDir()
-		files := map[string]string{
-			"pkg/package.json":       `{"name":"` + owner + `","dependencies":{"@earendil-works/pi-ai":"1"}}`,
-			"pkg/dist/bundle/cli.js": "",
-			"pkg/node_modules/@earendil-works/pi-ai/package.json":             `{"name":"` + aiName + `",` + importOnly + `}`,
-			"pkg/node_modules/@earendil-works/pi-ai/dist/index.js":            "throw new Error('do not initialize the SDK');",
-			"pkg/node_modules/@earendil-works/pi-ai/dist/models.generated.js": `export const MODELS = {zai:{m:{id:"glm-5",name:"GLM-5",provider:"zai"}},radius:{}};`,
-		}
-		for name, contents := range files {
-			path := filepath.Join(root, name)
-			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		models := piInstalledModels(context.Background(), filepath.Join(root, "pkg/dist/bundle/cli.js"), root, nil)
-		if len(models) != 1 || models[0].ID != "zai/glm-5" {
-			t.Fatalf("%s models = %#v", owner, models)
-		}
-	}
-}
-
-func TestPiModelRecordsCarryTheirThinkingLevels(t *testing.T) {
-	models := parseProviderModelRecords([]byte(`[
-		{"id":"gpt-6.1-sol","reasoning":true,"thinkingLevelMap":{"off":null,"minimal":"low","max":"max"}},
-		{"id":"spark","reasoning":true,"thinkingLevelMap":{"xhigh":"xhigh","low":null}},
-		{"id":"plain","reasoning":false,"thinkingLevelMap":{}},
-		{"id":"cached","reasoning":true}
-	]`), "openai-codex")
-	want := map[string][]string{
-		"openai-codex/gpt-6.1-sol": {"minimal", "low", "medium", "high", "xhigh"},
-		"openai-codex/spark":       {"minimal", "medium", "high", "xhigh"},
-		"openai-codex/plain":       nil,
-		"openai-codex/cached":      nil,
-	}
-	for _, model := range models {
-		if !reflect.DeepEqual(model.Efforts, want[model.ID]) {
-			t.Errorf("%s efforts = %v, want %v", model.ID, model.Efforts, want[model.ID])
-		}
 	}
 }

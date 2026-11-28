@@ -30,42 +30,6 @@ func TestParseQwenModelsUsesConfiguredProviderSelectors(t *testing.T) {
 	}
 }
 
-func TestParseAutoHandModelsUsesConfiguredProviderModel(t *testing.T) {
-	models, err := parseAutoHandModels([]byte(`{
-		"provider": "zai",
-		"zai": {"model": "glm-5.1"}
-	}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []ports.AgentModelInfo{{
-		ID: "zai/glm-5.1", Label: "glm-5.1", Provider: "zai", IsDefault: true,
-	}}
-	if !reflect.DeepEqual(models, want) {
-		t.Fatalf("models = %#v, want %#v", models, want)
-	}
-}
-
-func TestAutoHandDiscoveryReadsConfigurationWithoutRunningBinary(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	path := filepath.Join(home, ".autohand", "config.json")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(`{"provider":"zai","zai":{"model":"glm-5.1"}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	got, err := (Discoverer{}).Discover(context.Background(), ports.AgentModelDiscoveryRequest{AgentID: "autohand"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Models) != 1 || got.Models[0].ID != "zai/glm-5.1" || got.Source != "config" {
-		t.Fatalf("catalog = %#v", got)
-	}
-}
-
 func TestQwenConfigDiscoveryUsesQwenHome(t *testing.T) {
 	home := t.TempDir()
 	qwenHome := filepath.Join(home, "custom-qwen")
@@ -141,172 +105,30 @@ func TestQwenSharedCatalogMarksConfiguredProviders(t *testing.T) {
 	}
 }
 
-func TestParseContinueModels(t *testing.T) {
-	models, err := parseContinueModels([]byte(`
-models:
-  - name: Claude Sonnet 4.6
-    provider: anthropic
-    model: claude-sonnet-4-6
-  - name: GLM 5.2
-    provider: openai
-    model: glm-5.2
-defaults:
-  chat: Claude Sonnet 4.6
-`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []ports.AgentModelInfo{
-		{ID: "claude-sonnet-4-6", Label: "Claude Sonnet 4.6", Provider: "anthropic", IsDefault: true},
-		{ID: "glm-5.2", Label: "GLM 5.2", Provider: "openai"},
-	}
-	if !reflect.DeepEqual(models, want) {
-		t.Fatalf("models = %#v, want %#v", models, want)
-	}
-}
-
-func TestParseGooseModelsReturnsOnlyActiveProviderModels(t *testing.T) {
-	models, err := parseGooseModels([]byte(`
-active_provider: anthropic
-providers:
-  anthropic:
-    enabled: true
-    model: claude-sonnet-4-6
-    models: [claude-haiku-4-5]
-  openrouter:
-    enabled: true
-    model: openai/gpt-5.6-sol
-`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []ports.AgentModelInfo{
-		{ID: "claude-sonnet-4-6", Label: "claude-sonnet-4-6", Provider: "anthropic", IsDefault: true},
-		{ID: "claude-haiku-4-5", Label: "claude-haiku-4-5", Provider: "anthropic"},
-	}
-	if !reflect.DeepEqual(models, want) {
-		t.Fatalf("models = %#v, want %#v", models, want)
-	}
-}
-
-func TestParseVibeModelsUsesAliasesAndActiveModel(t *testing.T) {
-	models, err := parseVibeModels([]byte(`
-active_model = "zai-glm"
-[[models]]
-name = "glm-4.7"
-provider = "zai"
-alias = "zai-glm"
-[[models]]
-name = "mistral-vibe-cli-latest"
-provider = "mistral"
-alias = "mistral-medium-3.5"
-`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []ports.AgentModelInfo{
-		{ID: "zai-glm", Label: "glm-4.7", Provider: "zai", IsDefault: true},
-		{ID: "mistral-medium-3.5", Label: "mistral-vibe-cli-latest", Provider: "mistral"},
-	}
-	if !reflect.DeepEqual(models, want) {
-		t.Fatalf("models = %#v, want %#v", models, want)
-	}
-}
-
-func TestParseClineModelsUsesConfiguredProviderSelections(t *testing.T) {
-	models, err := parseClineModels([]byte(`{
-		"lastUsedProvider":"zai-coding-plan",
-		"providers": {
-			"cline": {"settings":{"apiModelId":"claude-sonnet-4-6"}},
-			"zai-coding-plan": {"settings":{"apiModelId":"glm-5.2"}}
-		}
-	}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []ports.AgentModelInfo{
-		{ID: "glm-5.2", Label: "glm-5.2", Provider: "zai-coding-plan", IsDefault: true},
-		{ID: "claude-sonnet-4-6", Label: "claude-sonnet-4-6", Provider: "cline"},
-	}
-	if !reflect.DeepEqual(models, want) {
-		t.Fatalf("models = %#v, want %#v", models, want)
-	}
-}
-
 func TestConfigCatalogDiscoveryAndFingerprint(t *testing.T) {
+	t.Setenv("QWEN_HOME", "")
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	path := filepath.Join(home, ".continue", "config.yaml")
+	path := filepath.Join(home, ".qwen", "settings.json")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("models:\n  - name: Sonnet\n    provider: anthropic\n    model: claude-sonnet-4-6\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"modelProviders":{"anthropic":[{"id":"claude-sonnet-4-6"}]}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	before := CatalogFingerprint(context.Background(), "continue", "", "", nil)
-	got, err := (Discoverer{}).Discover(context.Background(), ports.AgentModelDiscoveryRequest{AgentID: "continue"})
+	before := CatalogFingerprint(context.Background(), "qwen", "", "", nil)
+	got, err := (Discoverer{}).Discover(context.Background(), ports.AgentModelDiscoveryRequest{AgentID: "qwen"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got.Models) != 1 || got.Models[0].ID != "claude-sonnet-4-6" || got.SelectionMode != ports.ModelSelectionCatalog {
 		t.Fatalf("catalog = %#v", got)
 	}
-	if err := os.WriteFile(path, []byte("models:\n  - name: Opus\n    provider: anthropic\n    model: claude-opus-5\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"modelProviders":{"anthropic":[{"id":"claude-opus-5"}]}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	after := CatalogFingerprint(context.Background(), "continue", "", "", nil)
+	after := CatalogFingerprint(context.Background(), "qwen", "", "", nil)
 	if before == after {
 		t.Fatalf("fingerprint did not change after config edit: %q", before)
-	}
-}
-
-func TestDiscoverStakpakCatalogOffersTheActiveProfileModel(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("STAKPAK_PROFILE", "")
-	dir := filepath.Join(home, ".stakpak")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	config := "[profiles.all]\nmodel = \"anthropic/claude-haiku-4-5\"\n\n[profiles.default]\nprovider = \"local\"\nmodel = \"zai/glm-5.1\"\n\n[profiles.default.providers.zai]\ntype = \"custom\"\napi_key = \"secret\"\n\n[profiles.other]\nmodel = \"openai/gpt-5.5\"\n"
-	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(config), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	catalog, err := discoverConfigCatalog("stakpak", "", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(catalog.Models) != 1 || catalog.Models[0].ID != "zai/glm-5.1" || catalog.Models[0].Provider != "zai" || !catalog.Models[0].IsDefault {
-		t.Fatalf("models = %+v, want the default profile's zai/glm-5.1", catalog.Models)
-	}
-	if catalog.SelectionMode != ports.ModelSelectionCatalog || catalog.CustomModelEntry != ports.CustomModelEntryDirect {
-		t.Fatalf("catalog = %+v, want a catalog that keeps free-form entry", catalog)
-	}
-
-	t.Setenv("STAKPAK_PROFILE", "other")
-	catalog, err = discoverConfigCatalog("stakpak", "", nil)
-	if err != nil || len(catalog.Models) != 1 || catalog.Models[0].ID != "openai/gpt-5.5" {
-		t.Fatalf("other profile catalog = %+v, %v", catalog.Models, err)
-	}
-
-	// The launch environment decides the profile; the daemon's is the fallback.
-	t.Setenv("STAKPAK_PROFILE", "")
-	catalog, err = discoverConfigCatalog("stakpak", "", map[string]string{"STAKPAK_PROFILE": "other"})
-	if err != nil || len(catalog.Models) != 1 || catalog.Models[0].ID != "openai/gpt-5.5" {
-		t.Fatalf("launch environment profile catalog = %+v, %v; want other's openai/gpt-5.5", catalog.Models, err)
-	}
-	t.Setenv("STAKPAK_PROFILE", "other")
-	catalog, err = discoverConfigCatalog("stakpak", "", map[string]string{"STAKPAK_PROFILE": ""})
-	if err != nil || len(catalog.Models) != 1 || catalog.Models[0].ID != "zai/glm-5.1" {
-		t.Fatalf("launch environment without a profile = %+v, %v; want default's zai/glm-5.1", catalog.Models, err)
-	}
-
-	// A cached catalog must not outlive a profile change.
-	ctx := context.Background()
-	unset := discoveryConfigInputs(ctx, "stakpak", "", map[string]string{"STAKPAK_PROFILE": ""})
-	other := discoveryConfigInputs(ctx, "stakpak", "", map[string]string{"STAKPAK_PROFILE": "other"})
-	if unset == other {
-		t.Fatalf("discovery inputs %q did not change with the profile", unset)
 	}
 }
