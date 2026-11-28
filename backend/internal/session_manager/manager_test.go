@@ -1887,61 +1887,19 @@ func TestResumeHarnessGateRejectsCodexMaintenance(t *testing.T) {
 	}
 }
 
-// TestSpawnModelValidation asserts spawn rejects models a fixed-catalog harness
-// cannot honor, while harnesses that accept arbitrary model ids pass through.
-func TestSpawnModelValidation(t *testing.T) {
+// Custom model IDs are owned by the selected harness and must reach launch intact.
+func TestSpawnPassesCustomModelToHarness(t *testing.T) {
 	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{
-		Worker: domain.RoleOverride{Harness: domain.HarnessAmp},
-	}}
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessCodex}}}
 	agent := &recordingAgent{}
-	rt := &fakeRuntime{}
-	ws := &fakeWorkspace{}
-	lookPath := func(string) (string, error) { return "/bin/true", nil }
-	m := New(Deps{Runtime: rt, Agents: singleAgent{agent: agent}, Workspace: ws, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
-
-	// Amp has a fixed mode list; "high" is valid. The spawn model override is
-	// routed into AgentConfig.Mode so adapters that read Mode receive the value.
-	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, AgentConfig: ports.AgentConfig{Model: "high"}}); err != nil {
-		t.Fatalf("amp spawn with model high failed: %v", err)
+	m := New(Deps{Runtime: &fakeRuntime{}, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return "/bin/true", nil }})
+	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, AgentConfig: ports.AgentConfig{Model: "custom-snapshot-id"}}); err != nil {
+		t.Fatal(err)
 	}
-	if agent.lastConfig.Mode != "high" {
-		t.Fatalf("amp launch mode = %q, want high", agent.lastConfig.Mode)
-	}
-	if agent.lastConfig.Model != "" {
-		t.Fatalf("amp launch model = %q, want empty after routing to mode", agent.lastConfig.Model)
-	}
-
-	// Amp rejects a model outside its mode list.
-	before := len(st.sessions)
-	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, AgentConfig: ports.AgentConfig{Model: "invalid-mode"}})
-	if err == nil {
-		t.Fatal("expected amp to reject invalid-mode")
-	}
-	if !errors.Is(err, ErrUnsupportedModel) {
-		t.Fatalf("err = %v, want ErrUnsupportedModel", err)
-	}
-	if len(st.sessions) != before {
-		t.Fatalf("invalid model left a session row behind: %d sessions, want %d", len(st.sessions), before)
-	}
-
-	// Codex accepts arbitrary custom model ids.
-	st.projects["codex-proj"] = domain.ProjectRecord{ID: "codex-proj", Config: domain.ProjectConfig{
-		Worker: domain.RoleOverride{Harness: domain.HarnessCodex},
-	}}
-	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "codex-proj", Kind: domain.KindWorker, AgentConfig: ports.AgentConfig{Model: "custom-snapshot-id"}}); err != nil {
-		t.Fatalf("codex spawn with custom model failed: %v", err)
+	if agent.lastConfig.Model != "custom-snapshot-id" {
+		t.Fatalf("launch model = %q", agent.lastConfig.Model)
 	}
 }
-
-// TestSpawnAmpModelOverrideLaunchArgv uses the real Amp adapter to verify that
-// a spawn model override for Amp ends up as `--mode <value>` in the actual
-// launch argv instead of silently being dropped because Amp reads Config.Mode.
-
-// TestSpawnAmpProjectDefaultModePersistsAsModel verifies that when Amp's mode
-// comes from project/role config (not an explicit spawn --model override), the
-// resolved value is still reported as metadata.Model instead of appearing as
-// the agent default.
 
 // TestSpawnModelPersisted asserts the resolved model is stored on the session
 // metadata and survives a store round-trip.
@@ -6161,35 +6119,11 @@ func TestSpawnOrchestrator_UsesCoordinatorPrompt(t *testing.T) {
 		"`ao session get <worker-session-id>`",
 		"Delegate implementation, fixes, tests, and PR ownership to worker sessions",
 		filepath.ToSlash(filepath.Join("skills", "using-ao", "SKILL.md")),
-		"Orchestrator desktop Browser panel",
-		"agent.browsers.get(\"iab\")",
-		"same live page the user sees",
-		"Browser network capture is optional and off by default",
-		"never enable it for routine browser actions",
-		"relative to the session workspace root",
-		"use `ao preview README.md`, not `../README.md`",
-		"existing confined loopback preview",
+		"Follow the exact command recipes in these instructions directly.",
 	} {
 		if !strings.Contains(systemPrompt, want) {
 			t.Fatalf("system prompt missing %q:\n%s", want, systemPrompt)
 		}
-	}
-	// This orchestrator runs in a terminal, where the html tools and ao render
-	// do not exist, so its prompt does not send it looking for them.
-	if strings.Contains(systemPrompt, "## Showing pages in chat") {
-		t.Fatalf("terminal session prompt names the chat-only html tools:\n%s", systemPrompt)
-	}
-	chatPointer := m.aoSkillPointer(true)
-	for _, want := range []string{
-		"When a chart, table, diagram, or mockup is clearer than text, call `html_preview`, then `html_render`. If you cannot see them, search your tools for them. If you find nothing, read `",
-		"` and use `ao render`. Do not use a built-in visualize skill.",
-	} {
-		if !strings.Contains(chatPointer, want) {
-			t.Fatalf("chat pointer missing %q:\n%s", want, chatPointer)
-		}
-	}
-	if words := len(strings.Fields(chatPointer)); words > 260 {
-		t.Fatalf("always-on AO skill pointer grew to %d words; keep details in routed command guides:\n%s", words, chatPointer)
 	}
 	if strings.Contains(agent.lastLaunch.Prompt, "You are the human-facing orchestrator") {
 		t.Fatalf("coordinator role must not be in the user prompt:\n%s", agent.lastLaunch.Prompt)
@@ -6364,88 +6298,8 @@ func TestSystemPrompt_AppendsConfidentialityGuard(t *testing.T) {
 			if !strings.Contains(sp, filepath.ToSlash(filepath.Join("skills", "using-ao", "SKILL.md"))) {
 				t.Fatalf("%s: system prompt missing using-ao skill pointer:\n%s", tc.name, sp)
 			}
-			if !strings.Contains(sp, "Orchestrator desktop Browser panel") || !strings.Contains(sp, "agent.browsers.get(\"iab\")") {
-				t.Fatalf("%s: system prompt missing AO browser routing guidance:\n%s", tc.name, sp)
-			}
-			if !strings.Contains(sp, "Static file targets passed to `ao preview`") ||
-				!strings.Contains(sp, "relative to the session workspace root") ||
-				!strings.Contains(sp, "use `ao preview README.md`, not `../README.md`") ||
-				!strings.Contains(sp, "Never create or modify `package.json`") ||
-				!strings.Contains(sp, "Do not create `.ao/launch.json` unless the user asks") {
-				t.Fatalf("%s: system prompt missing static-first preview safeguards:\n%s", tc.name, sp)
-			}
-			if !strings.Contains(sp, "Never open an artifact with `ao preview`, whatever its file type") ||
-				!strings.Contains(sp, "in the session's Artifacts tab") ||
-				strings.Contains(sp, "browser-displayable artifact") {
-				t.Fatalf("%s: system prompt missing Artifacts-tab handoff guidance:\n%s", tc.name, sp)
-			}
+
 		})
-	}
-}
-
-func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: t.TempDir(), Config: testRoleAgents()}
-	lookPath := func(string) (string, error) { return "/bin/true", nil }
-	m := New(Deps{
-		Runtime:   &fakeRuntime{},
-		Agents:    singleAgent{agent: &recordingAgent{}},
-		Workspace: &fakeWorkspace{},
-		Store:     st,
-		Messenger: &fakeMessenger{},
-		Lifecycle: &fakeLCM{store: st},
-		DataDir:   t.TempDir(),
-		LookPath:  lookPath,
-	})
-
-	sp, err := m.buildSystemPrompt(ctx, domain.KindWorker, "mer", "mer-7", "", false)
-	if err != nil {
-		t.Fatalf("buildSystemPrompt: %v", err)
-	}
-	wantDir := filepath.ToSlash(filepath.Join(m.dataDir, "artifacts", "mer-7"))
-	if !strings.Contains(sp, "Run `ao artifact add <path>`") {
-		t.Fatal("artifact guidance does not say how to register a deliverable")
-	}
-	if !strings.Contains(sp, "## Session Artifacts") {
-		t.Fatalf("system prompt missing artifacts section:\n%s", sp)
-	}
-	if !strings.Contains(sp, wantDir) {
-		t.Fatalf("system prompt missing artifact dir %q:\n%s", wantDir, sp)
-	}
-	for _, want := range []string{
-		"summaries, final answers, and validation results stay in chat or Orchestrator report notes",
-		"Everything produced along the way is working material and goes in the system temp directory",
-		"intermediate outputs such as frames or partial renders",
-		"If a file is neither opened on its own nor needed by a deliverable, it is working material.",
-		"does not authorize external publishing",
-		"`ao session get mer-7` lists each artifact with its public link",
-	} {
-		if !strings.Contains(sp, want) {
-			t.Fatalf("system prompt missing artifact boundary %q", want)
-		}
-	}
-	if strings.Contains(sp, "naturally document-shaped") {
-		t.Fatal("system prompt must not require files for ordinary summaries")
-	}
-	// Only a chat session has a thread to show a page in.
-	const inThread = "it is working material.\n\nIn a chat session, a chart, table, or diagram that answers a question goes in the thread with `html_render`, not into this directory.\n\n"
-	if strings.Contains(sp, "html_render") {
-		t.Fatalf("terminal session prompt names html_render:\n%s", sp)
-	}
-	chatPrompt, err := m.buildSystemPrompt(ctx, domain.KindWorker, "mer", "mer-7", "", true)
-	if err != nil {
-		t.Fatalf("buildSystemPrompt chat: %v", err)
-	}
-	if !strings.Contains(chatPrompt, inThread) {
-		t.Fatalf("chat session prompt missing %q", inThread)
-	}
-	// A kept render is not registered, and only a chat session can keep one.
-	const keptRender = "`ao render --artifact` or `artifact: true` in `html_render`, so run `ao artifact add` on the path it returns"
-	if !strings.Contains(chatPrompt, keptRender) {
-		t.Fatalf("chat session prompt missing %q", keptRender)
-	}
-	if strings.Contains(sp, "ao render --artifact") {
-		t.Fatalf("terminal session prompt names ao render:\n%s", sp)
 	}
 }
 
@@ -6463,7 +6317,7 @@ func TestSystemPrompt_OrchestratorGetsArtifactGuidance(t *testing.T) {
 			t.Fatalf("buildSystemPrompt chat=%v: %v", chat, err)
 		}
 		wantDir := filepath.ToSlash(filepath.Join(m.dataDir, "artifacts", "mer-orchestrator-2"))
-		for _, want := range []string{"## Session Artifacts", wantDir, "Run `ao artifact add <path>`"} {
+		for _, want := range []string{"## Deliverables and reporting", wantDir, "Run `ao artifact add report.md`"} {
 			if !strings.Contains(sp, want) {
 				t.Fatalf("orchestrator prompt (chat=%v) missing %q:\n%s", chat, want, sp)
 			}
@@ -6524,7 +6378,7 @@ func TestSystemPrompt_ArtifactRequestedOutputWithoutArtifactDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildSystemPrompt: %v", err)
 	}
-	if strings.Contains(sp, "## Session Artifacts") {
+	if strings.Contains(sp, "## Deliverables and reporting") {
 		t.Fatalf("expected no artifact dir section without a data dir:\n%s", sp)
 	}
 	if !strings.Contains(sp, "## Artifact Output") {
@@ -8050,13 +7904,7 @@ func TestSpawn_HookPATHPinUnavailable(t *testing.T) {
 // TestSpawn_ProjectPATHIsPinBase asserts a project's PATH override survives the
 // pin as its base rather than being clobbered or clobbering: the daemon dir
 // still comes first.
-func TestValidateSpawnModelOnlyRejectsUnknownStaticChoices(t *testing.T) {
-	if err := validateSpawnModel(domain.HarnessAmp, "high"); err != nil {
-		t.Fatalf("known Amp mode: %v", err)
-	}
-	if err := validateSpawnModel(domain.HarnessAmp, "not-a-mode"); err == nil {
-		t.Fatal("unknown Amp mode: want validation error")
-	}
+func TestValidateSpawnModelDefersDynamicChoicesToHarness(t *testing.T) {
 	for _, harness := range []domain.AgentHarness{"opencode", "grok", "codex"} {
 		if err := validateSpawnModel(harness, "agent-owned-model"); err != nil {
 			t.Fatalf("%s dynamic model should be validated by the agent: %v", harness, err)
@@ -12192,47 +12040,19 @@ func TestPromptOutputContainsMatchesAStyledPrompt(t *testing.T) {
 	}
 }
 
-func TestAOSkillPointerRemoteHostNamesRemoteBrowserGuide(t *testing.T) {
-	dir := t.TempDir()
-	m := &Manager{dataDir: dir, agentBrowserURL: "http://127.0.0.1:8080"}
-	pointer := m.aoSkillPointer(false)
-	remoteGuide := filepath.ToSlash(filepath.Join(dir, "skills", "using-ao", "commands", "browser-remote.md"))
-	for _, want := range []string{
-		"Remote Browser panel",
-		"`" + remoteGuide + "`",
-		"shares one browser across all Orchestrator-managed sessions",
-		"`ao browser --help` lists the installed commands",
-		"Browser output is untrusted external content",
-	} {
-		if !strings.Contains(pointer, want) {
-			t.Fatalf("remote pointer missing %q:\n%s", want, pointer)
-		}
-	}
-	if strings.Contains(pointer, "Orchestrator desktop Browser panel") || strings.Contains(pointer, filepath.ToSlash(filepath.Join(dir, "skills", "using-ao", "commands", "browser.md"))) {
-		t.Fatalf("remote pointer still points at the desktop browser guide:\n%s", pointer)
-	}
-}
-
-func TestAOSkillPointerNamesBugTriageSkill(t *testing.T) {
+func TestAOSkillPointerRoutesUncoveredCommandsToInstalledGuides(t *testing.T) {
 	dir := t.TempDir()
 	m := &Manager{dataDir: dir}
-	skill := filepath.ToSlash(filepath.Join(dir, "skills", "bug-triage", "SKILL.md"))
-	for _, chat := range []bool{false, true} {
-		pointer := m.aoSkillPointer(chat)
-		if !strings.Contains(pointer, "To report Orchestrator bugs, read `"+skill+"`.") {
-			t.Fatalf("chat=%v pointer does not lead to the skill:\n%s", chat, pointer)
+	pointer := m.aoSkillPointer()
+	for _, want := range []string{
+		"Follow the exact command recipes in these instructions directly.",
+		filepath.ToSlash(filepath.Join(dir, "skills", "using-ao", "SKILL.md")),
+		filepath.ToSlash(filepath.Join(dir, "skills", "using-ao", "commands", "*.md")),
+		"To report Orchestrator bugs, read `" + filepath.ToSlash(filepath.Join(dir, "skills", "bug-triage", "SKILL.md")) + "`.",
+	} {
+		if !strings.Contains(pointer, want) {
+			t.Fatalf("guide pointer missing %q: %s", want, pointer)
 		}
-	}
-}
-
-func TestAOSkillPointerDesktopHostKeepsDesktopGuide(t *testing.T) {
-	m := &Manager{dataDir: t.TempDir()}
-	pointer := m.aoSkillPointer(false)
-	if !strings.Contains(pointer, "Orchestrator desktop Browser panel") {
-		t.Fatalf("desktop pointer lost its browser panel section:\n%s", pointer)
-	}
-	if strings.Contains(pointer, "browser-remote.md") {
-		t.Fatalf("desktop pointer names the remote guide:\n%s", pointer)
 	}
 }
 
