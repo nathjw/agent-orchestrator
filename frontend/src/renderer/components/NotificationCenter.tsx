@@ -1049,23 +1049,11 @@ function notificationCopy(notification: NotificationDTO, sessionName?: string): 
 		return { title: notification.title, body: notification.body };
 	}
 
-	const legacySessionTitle = `${session} is ready to merge`;
-	const title =
-		notification.title.trim().toLocaleLowerCase() === legacySessionTitle.toLocaleLowerCase()
-			? readyNotificationFallbackTitle(notification)
-			: notification.title;
 
 	return {
-		title,
+		title: notification.title,
 		body: `PR from session ${session} is ready to merge. CI passed with no blocking review feedback.`,
 	};
-}
-
-function readyNotificationFallbackTitle(notification: NotificationDTO): string {
-	const titleNumber = notification.title.match(/\bPR\s*#(\d+)\b/i)?.[1];
-	const urlNumber = notification.prUrl.match(/\/pull\/(\d+)(?:\/|$)/)?.[1];
-	const number = titleNumber ?? urlNumber;
-	return number ? `PR #${number} is ready to merge` : "Pull request is ready to merge";
 }
 
 function notificationMentions(notification: NotificationCopy, value: string): boolean {

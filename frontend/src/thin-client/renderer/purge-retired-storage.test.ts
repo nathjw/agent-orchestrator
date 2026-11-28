@@ -31,6 +31,24 @@ describe("retired browser data purge", () => {
 		expect(storage.length).toBe(retained.length);
 	});
 
+	it("purges unopened retired drafts while retaining current drafts and ownership leases", () => {
+		const saved = new Map([
+			["ao.chat.draft:old-1", JSON.stringify({ schemaVersion: 1 })],
+			["ao.chat.draft:old-2", JSON.stringify({ schemaVersion: 2, composer: { delivery: { clientMessageId: "old-send" } } })],
+			["ao.chat.draft:current", JSON.stringify({ schemaVersion: 3 })],
+			["ao.chat.draft:future", JSON.stringify({ schemaVersion: 4 })],
+			["ao.chat.draft.active:old-2", JSON.stringify({ schemaVersion: 1, incarnation: "current" })],
+		]);
+		for (const [key, value] of saved) localStorage.setItem(key, value);
+		purgeRetiredStorage(localStorage);
+		purgeRetiredStorage(localStorage);
+		expect(localStorage.getItem("ao.chat.draft:old-1")).toBeNull();
+		expect(localStorage.getItem("ao.chat.draft:old-2")).toBeNull();
+		for (const key of ["ao.chat.draft:current", "ao.chat.draft:future", "ao.chat.draft.active:old-2"]) {
+			expect(localStorage.getItem(key)).toBe(saved.get(key));
+		}
+	});
+
 	it("purges both stores when the renderer startup module loads", async () => {
 		localStorage.setItem(retired[0], "old");
 		sessionStorage.setItem(retired[1], "old");

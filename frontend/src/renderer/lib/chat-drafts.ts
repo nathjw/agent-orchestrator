@@ -518,8 +518,8 @@ function invalidateAcceptedDraftMutation(scope: ChatDraftScopeInput, kind: Draft
 }
 
 function storageKey(sessionId: string): string {
-	// The key remains stable across schema versions so a future decoder can find
-	// and migrate the prior record rather than orphaning it under a v1-only key.
+	// A stable key lets startup and reads purge retired formats rather than
+	// orphaning their pending messages under an old versioned key.
 	return `ao.chat.draft:${encodeURIComponent(sessionId)}`;
 }
 
@@ -914,7 +914,19 @@ export function loadChatSessionDraft(
 		"incarnation" in parsed &&
 		(parsed as { incarnation?: unknown }).incarnation !== scope.incarnation
 	) return { ok: false, draft: empty };
- if (parsed && typeof parsed === "object" && "schemaVersion" in parsed && parsed.schemaVersion === 2) parsed = { ...parsed, schemaVersion: CHAT_DRAFT_SCHEMA_VERSION };
+	if (parsed && typeof parsed === "object" && "schemaVersion" in parsed &&
+		typeof parsed.schemaVersion === "number" && parsed.schemaVersion < CHAT_DRAFT_SCHEMA_VERSION) {
+		// Retired draft formats are deleted, never upgraded into a retryable send.
+		const key = storageKey(scope.sessionId);
+		try {
+			storage.removeItem(key);
+			if (storage.getItem(key) !== null) return { ok: false, draft: empty };
+		} catch {
+			return { ok: false, draft: empty };
+		}
+		purgeDraftRuntimes(scope.sessionId);
+		return { ok: true, draft: empty };
+	}
  return {
   ok: true,
   draft: isChatSessionDraft(parsed, scope) ? parsed : empty,

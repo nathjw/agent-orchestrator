@@ -721,37 +721,6 @@ describe("NotificationCenter", () => {
 		expect(row?.textContent?.match(/Checkout flow/g)).toHaveLength(1);
 	});
 
-	it("normalizes legacy ready notifications without rewriting stored history", async () => {
-		const legacyReady = {
-			...allNotifications[0],
-			title: "Checkout flow is ready to merge",
-			body: "CI passed with no blocking review feedback.",
-		};
-		notificationQueryMock.mockImplementation((status: NotificationListStatus) => ({
-			...notificationQueryResult(status),
-			data: {
-				pageParams: [""],
-				pages: [
-					{
-						notifications: [legacyReady],
-						unreadCount: 1,
-						unresolvedCount: 1,
-					},
-				],
-			},
-		}));
-		renderNotificationCenter();
-		await clickOpen();
-
-		expect(screen.getByLabelText("PR #67 is ready to merge")).toBeInTheDocument();
-		expect(
-			screen.getByText(
-				"PR from session Checkout flow is ready to merge. CI passed with no blocking review feedback.",
-			),
-		).toBeInTheDocument();
-		expect(screen.queryByText("Checkout flow is ready to merge")).not.toBeInTheDocument();
-	});
-
 	it("opens the session with the keyboard from a focused row", async () => {
 		renderNotificationCenter();
 		await clickOpen();
