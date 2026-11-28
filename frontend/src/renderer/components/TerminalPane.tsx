@@ -1480,7 +1480,6 @@ function AttachedTerminal({
 					// onboarding terminals have other sizes and must not set the hint.
 					onGridChange={session ? rememberPaneTerminalGrid : undefined}
 					paneScrollsByKeyboard={providerScrollsByKeyboard(provider)}
-					supportsCursorColorScheme={provider === "cursor"}
 					theme={theme}
 				/>
 				</Suspense>

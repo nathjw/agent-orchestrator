@@ -130,7 +130,6 @@ function createFakeTerminal(): FakeTerminal {
 		hasMeasuredGrid: true,
 		prepareForActivation: async () => undefined,
 		requestActivationFocus: () => undefined,
-		notifyCursorColorScheme: () => undefined,
 		sendUserInput: (data, source = "shortcut") => {
 			let accepted = false;
 			for (const listener of inputListeners) {

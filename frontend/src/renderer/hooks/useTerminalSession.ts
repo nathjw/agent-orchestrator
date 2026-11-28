@@ -61,8 +61,6 @@ export type AttachableTerminal = {
 	 * dialogs or other controls that legitimately hold it.
 	 */
 	requestActivationFocus: () => void;
-	/** Tell Cursor Agent the live light/dark scheme (private 997 notification). */
-	notifyCursorColorScheme: () => void;
 	/** Send an explicit UI action through the same guarded path as user input. */
 	sendUserInput: (data: string, source?: TerminalUserInputSource) => boolean;
 	onUserInput: (listener: (data: string, source: TerminalUserInputSource) => boolean | void) => { dispose: () => void };
@@ -728,7 +726,6 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				setError(undefined);
 				setHasAttached(true);
 				transition("attached");
-				terminal.notifyCursorColorScheme();
 				flushQueuedProtocolInputs();
 				// Bound the gate from here: the daemon fires onOpen from setPTY and
 				// starts copyOut immediately after, so the replay is imminent and
@@ -1104,11 +1101,6 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		},
 		[teardownMux],
 	);
-
-	useEffect(() => {
-		if (!replaySettled) return;
-		runtime.current.terminal?.notifyCursorColorScheme();
-	}, [replaySettled]);
 
 	return { attach, state, error, replaySettled, hasAttached, syncVisibleSize };
 }

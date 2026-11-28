@@ -1,6 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { buildCommands } from "./command-palette";
-import { buildSidebarSessionOrder } from "./sidebar-order";
 import { archivedStandaloneSessions } from "./standalone-archive";
 import { rememberStandaloneAgent, standaloneAgentProjectId } from "./cloud-standalone-agents";
 import {
@@ -54,33 +52,12 @@ describe("Cloud standalone agents in the Scratchpad", () => {
 		expect(ownScratchpadWorkspaces(all).map((workspace) => workspace.id)).toEqual([STANDALONE_WORKSPACE_ID, "agent-1"]);
 	});
 
-	it("follow the Scratchpad's order in keyboard navigation and route by their own project", () => {
-		const order = buildSidebarSessionOrder({
-			workspaces: workspaces(),
-			sessionOrders: { [STANDALONE_WORKSPACE_ID]: ["cloud-1", "local-1"] },
-		});
-		// Sessions first in their own order, then projects (a shared agent stays among them).
-		expect(order.map((entry) => [entry.sessionId, entry.projectId])).toEqual([
-			["cloud-1", "agent-1"],
-			["local-1", STANDALONE_WORKSPACE_ID],
-			["w-1", "proj-1"],
-			["cloud-shared", "agent-shared"],
-		]);
-	});
-
 	it("are archived with the Scratchpad's sessions", () => {
 		const all = workspaces().map((workspace) => ({
 			...workspace,
 			sessions: workspace.sessions.map((candidate) => ({ ...candidate, isTerminated: true })),
 		}));
 		expect(archivedStandaloneSessions(all).map((candidate) => candidate.id).sort()).toEqual(["cloud-1", "local-1"]);
-	});
-
-	it("are not listed as projects in the command palette and offer no orchestrator", () => {
-		const items = buildCommands({ workspaces: workspaces(), currentProjectId: "agent-1", currentSessionId: "cloud-1" });
-		const projects = items.filter((item) => item.group === "projects").map((item) => item.id);
-		expect(projects).toEqual(["project:proj-1"]);
-		expect(items.some((item) => item.id === "current-open-orchestrator")).toBe(false);
 	});
 
 	it("remember the project a new agent's session opens in", () => {

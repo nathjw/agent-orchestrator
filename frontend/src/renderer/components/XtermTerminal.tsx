@@ -50,14 +50,8 @@ import { LoaderCircle, TriangleAlert } from "@/components/app-icons";
 import { isMacPlatform } from "../lib/platform";
 import { applyDocumentTheme, applyDocumentThemeStyle } from "../lib/theme";
 import {
-	buildCursorColorSchemeNotification,
-	cursorColorSchemeReplyForOutput,
-} from "../lib/cursor-color-scheme";
-import {
-	buildOscColorReports,
 	createCursorPositionReportForwarder,
 	createOscColorReportForwarder,
-	type OscTerminalColors,
 } from "../lib/osc-color-report";
 import { buildTerminalThemes } from "../lib/terminal-themes";
 import { leaseWebglRenderer, type WebglLease } from "../lib/terminal-webgl-pool";
@@ -124,8 +118,6 @@ export type XtermTerminalProps = {
 	onGridChange?: (cols: number, rows: number) => void;
 	/** Hidden retained terminals keep parsing output but expose no UI overlays. */
 	isVisible?: boolean;
-	/** Cursor Agent understands AO's terminal color protocol; generic terminals do not. */
-	supportsCursorColorScheme?: boolean;
 	/** Move keyboard focus into xterm when a controller needs human input. */
 	focusRequested?: boolean;
 	/**
@@ -566,8 +558,6 @@ export function XtermTerminal(props: XtermTerminalProps) {
 	const webglLeaseRef = useRef<WebglLease | null>(null);
 	// Whether the live terminal's grid has been measured from its laid-out slot.
 	const gridMeasuredRef = useRef(false);
-	const notifyCursorSchemeRef = useRef<(scheme: Theme, force?: boolean, retry?: boolean) => void>(() => {});
-	const announcedCursorSchemeRef = useRef<Theme | null>(null);
 	const searchAddonRef = useRef<SearchAddon | null>(null);
 	const fitRef = useRef<(() => void) | null>(null);
 	const colorSchemeReporterRef = useRef<
@@ -779,12 +769,6 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		webglLeaseRef.current?.setEnabled(!translucent);
 		colorSchemeReporterRef.current?.(props.theme, themeStyle);
 	}, [props.theme, themeStyle, translucent]);
-
-	useEffect(() => {
-		if (!termRef.current || !props.supportsCursorColorScheme) return;
-		announcedCursorSchemeRef.current = null;
-		notifyCursorSchemeRef.current(props.theme, true, true);
-	}, [props.theme, props.supportsCursorColorScheme]);
 
 	useEffect(() => {
 		const term = termRef.current;
@@ -1168,28 +1152,6 @@ export function XtermTerminal(props: XtermTerminalProps) {
 				return params.length === 1;
 			},
 		);
-		const terminalColorsForScheme = (scheme: Theme): OscTerminalColors => {
-			const palette = buildTerminalThemes()[scheme];
-			return {
-				foreground: palette.foreground ?? "",
-				background: palette.background ?? "",
-				cursor: palette.cursor ?? palette.foreground ?? "",
-			};
-		};
-		const notifyCursorScheme = (scheme: Theme, force = false, retry = false) => {
-			if (!force && announcedCursorSchemeRef.current === scheme) return;
-			announcedCursorSchemeRef.current = scheme;
-			const bytes =
-				buildOscColorReports(terminalColorsForScheme(scheme)) +
-				buildCursorColorSchemeNotification(scheme);
-			const send = () => emitUserInput(bytes, "protocol");
-			send();
-			if (!retry) return;
-			for (const timer of schemeRetryTimers) window.clearTimeout(timer);
-			schemeRetryTimers = [50, 200].map((delayMs) => window.setTimeout(send, delayMs));
-		};
-		let schemeRetryTimers: number[] = [];
-		notifyCursorSchemeRef.current = notifyCursorScheme;
 		const pasteText = (text: string) => {
 			const prepared = preparePastedText(text);
 			const bracketed = term.modes.bracketedPasteMode && term.options.ignoreBracketedPasteMode !== true;
@@ -2013,15 +1975,6 @@ export function XtermTerminal(props: XtermTerminalProps) {
 					// only while a request prefix from the preceding chunk is incomplete.
 					const chunk = new TextDecoder().decode(data);
 					if (source === "live") cursorPositionForwarder.observeOutput(chunk);
-					if (hasEsc) {
-						const reply = callbacksRef.current.supportsCursorColorScheme
-							? cursorColorSchemeReplyForOutput(chunk, callbacksRef.current.theme)
-							: null;
-						if (reply) {
-							announcedCursorSchemeRef.current = null;
-							notifyCursorScheme(callbacksRef.current.theme, true, true);
-						}
-					}
 				}
 				const outputResizeGeneration = resizeGeneration;
 				if (source === "replay") pendingReplayWrites++;
@@ -2057,11 +2010,6 @@ export function XtermTerminal(props: XtermTerminalProps) {
 					) return;
 					focusTerminal();
 				}, 0);
-			},
-			notifyCursorColorScheme: () => {
-				if (callbacksRef.current.supportsCursorColorScheme) {
-					notifyCursorScheme(callbacksRef.current.theme, false, true);
-				}
 			},
 			sendUserInput: (data, source = "shortcut") => emitUserInput(data, source),
 			onUserInput: (listener) => {
@@ -2131,8 +2079,6 @@ export function XtermTerminal(props: XtermTerminalProps) {
 			resetColorSchemeUpdates.dispose();
 			queryColorSchemeCapability.dispose();
 			queryColorScheme.dispose();
-			for (const timer of schemeRetryTimers) window.clearTimeout(timer);
-			schemeRetryTimers = [];
 			oscColorForwarder.dispose();
 			cursorPositionForwarder.dispose();
 			protocolInput.dispose();
@@ -2143,8 +2089,6 @@ export function XtermTerminal(props: XtermTerminalProps) {
 			}
 			clickModeSubscription();
 			keyInput.dispose();
-			notifyCursorSchemeRef.current = () => {};
-			announcedCursorSchemeRef.current = null;
 			userInputListeners.clear();
 			// xterm's Viewport queues an untracked zero-delay scroll-area sync during
 			// open(). React StrictMode immediately runs this cleanup once after mount;

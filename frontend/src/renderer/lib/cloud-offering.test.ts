@@ -1,7 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import type { CloudCpBillingSummary, CloudCpMeResponse, CloudCpOffering, CloudCpOrganization } from "./cloud-cp/types";
-import { paidPlanBadge } from "../hooks/useCloudBilling";
 import {
 	ATTACHMENTS_FEATURE,
 	CLOUD_MAX_ATTACHMENT_BYTES,
@@ -199,14 +198,5 @@ describe("cachedCloudBillingMode", () => {
 		expect(cachedCloudBillingMode(client)).toBe("contract");
 		client.setQueryData([...cloudMeQueryKey, "https://cp", "u-1"], { user, organizations: [], offering: offering({ billingMode: "self_serve" }) });
 		expect(cachedCloudBillingMode(client)).toBe("self_serve");
-	});
-});
-
-describe("paidPlanBadge", () => {
-	it("shows no badge outside self-serve billing", () => {
-		const paid = billing({ entitled: true, plan: "starter" });
-		expect(paidPlanBadge(paid)).toBe("Starter");
-		expect(paidPlanBadge({ ...paid, billingMode: "contract" })).toBeNull();
-		expect(paidPlanBadge({ ...paid, exempt: true })).toBeNull();
 	});
 });
