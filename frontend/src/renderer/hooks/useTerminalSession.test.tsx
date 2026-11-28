@@ -162,7 +162,6 @@ function createFakeTerminal(): FakeTerminal {
 
 type SetupOptions = {
 	coverInitialReplay?: boolean;
-	waitForInitialOutput?: boolean;
 	exitNotice?: string;
 	daemonReady?: boolean;
 	attachedSession?: WorkspaceSession;
@@ -174,7 +173,6 @@ type SetupOptions = {
 
 function setup({
 	coverInitialReplay = true,
-	waitForInitialOutput = false,
 	exitNotice,
 	daemonReady = true,
 	attachedSession = session as WorkspaceSession | undefined,
@@ -203,7 +201,6 @@ function setup({
 		({ daemonReady: ready, isVisible: visible = true, inputDisabled: blocked = false }: { daemonReady: boolean; isVisible?: boolean; inputDisabled?: boolean }) =>
 			useTerminalSession(attachedSession, {
 				coverInitialReplay,
-				waitForInitialOutput,
 				exitNotice,
 				daemonReady: ready,
 				createMux,
@@ -554,16 +551,6 @@ describe("useTerminalSession", () => {
 			act(() => muxes[0].emitOpened("handle-1"));
 			act(() => muxes[0].emitData("handle-1", "user@host ~ % "));
 			expect(terminal.lines).toEqual(["user@host ~ % "]);
-			expect(view.result.current.replaySettled).toBe(true);
-		});
-
-		it("keeps a cloud-style startup covered until terminal output arrives", () => {
-			const { view, muxes } = setup({ waitForInitialOutput: true });
-			act(() => muxes[0].emitOpened("handle-1"));
-			act(() => void vi.advanceTimersByTime(1_000));
-			expect(view.result.current.replaySettled).toBe(false);
-			act(() => muxes[0].emitData("handle-1", "Codex is ready\\r\\n"));
-			act(() => void vi.advanceTimersByTime(60 + 180));
 			expect(view.result.current.replaySettled).toBe(true);
 		});
 
