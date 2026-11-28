@@ -890,8 +890,6 @@ func Run() (retErr error) {
 	}
 	computerUse.SetEnabled(computerUseEnabled)
 	settingsSvc.SetCuaDriverInstalled(computerUse.Installed)
-	systemInstall.SetTelemetry(telemetrySink)
-	sessMgr.SetVersionTelemetry(telemetrySink)
 	// "Let agents use this computer" gives new chat sessions the computer-use tools.
 	sessMgr.SetComputerUseEnabled(computerUseEnabled)
 	sessMgr.SetVersionRefreshPolicy(func() sessionmanager.VersionRefreshPolicy {

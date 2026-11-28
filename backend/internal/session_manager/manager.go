@@ -588,9 +588,6 @@ type Manager struct {
 	// computerUse reports the "Let agents use this computer" setting; nil is off.
 	computerUseMu sync.Mutex
 	computerUse   func(context.Context) bool
-	// versionTelemetry receives version-move events; nil drops them.
-	versionTelemetryMu sync.Mutex
-	versionTelemetry   ports.EventSink
 
 	reviewersMu sync.Mutex
 	reviewers   ReviewerTerminator

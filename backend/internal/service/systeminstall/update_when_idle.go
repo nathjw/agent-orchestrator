@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sync"
 	"time"
@@ -43,10 +44,6 @@ const (
 	// API request timeout, so a spawn request answers either way.
 	harnessUseWait = 45 * time.Second
 )
-
-// EventHarnessResumeFailed records sessions an update stopped but could not
-// start again right away.
-const EventHarnessResumeFailed = "ao.harness.update_resume_failed"
 
 type idleUpdateRun struct {
 	cancelled chan struct{}
@@ -212,13 +209,7 @@ func (s *Service) runIdleBatch(ctx context.Context, coordinator IdleUpdateCoordi
 	}
 	s.mu.Lock()
 	job.WaitingOn = nil
-	if s.updateLevels == nil {
-		s.updateLevels = make(map[Target]UpdateWhileRunning)
-	}
-	s.updateLevels[target] = UpdateWhileRunningIdle
-	waited := time.Since(*job.StartedAt)
 	s.mu.Unlock()
-	s.emit(EventHarnessIdleWait, map[string]any{"harness": string(target), "wait_ms": waited.Milliseconds(), "sessions": len(stopped)})
 	// The update finishes the job itself, succeeded or failed. Either way the
 	// sessions resume: on the new release, or on the old one it left in place.
 	s.runAgentOperation(ctx, plan, AgentOperationUpdate, job, baseline)
@@ -240,7 +231,7 @@ func (s *Service) resumeAfterIdleBatch(target Target, coordinator IdleUpdateCoor
 	// The coordinator retries a session it could not start again; report the
 	// failure rather than letting it pass unseen.
 	if err := coordinator.ResumeHarnessSessions(ctx, stopped); err != nil {
-		s.emit(EventHarnessResumeFailed, map[string]any{"harness": string(target), "sessions": len(stopped), "error": err.Error()})
+		slog.Error("failed to resume sessions after harness update", "harness", target, "sessions", len(stopped), "error", err)
 	}
 }
 

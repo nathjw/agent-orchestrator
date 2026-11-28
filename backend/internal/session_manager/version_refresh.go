@@ -300,3 +300,10 @@ func versionMoveStopped(rec domain.SessionRecord, chat ChatLauncher) bool {
 	}
 	return chat != nil && !chat.HasLiveChatController(rec.ID)
 }
+
+// ObserveChatVersionSwitch retains failed moves for retry after the wake settles.
+func (m *Manager) ObserveChatVersionSwitch(id domain.SessionID, _, result string) {
+	if result == "failed" {
+		m.versionRetries.note(id)
+	}
+}

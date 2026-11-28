@@ -180,3 +180,13 @@ func TestRetryVersionMoveHoldsPermitThroughStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestObserveChatVersionSwitchRetainsOnlyFailuresForRetry(t *testing.T) {
+	m := &Manager{}
+	m.ObserveChatVersionSwitch("failed-session", "2.0", "failed")
+	m.ObserveChatVersionSwitch("successful-session", "2.0", "succeeded")
+	pending := m.versionRetries.pending()
+	if len(pending) != 1 || pending[0] != "failed-session" {
+		t.Fatalf("pending retries = %v, want only failed-session", pending)
+	}
+}
