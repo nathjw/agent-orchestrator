@@ -2,7 +2,7 @@ import createClient from "openapi-fetch";
 import type { paths } from "../../api/schema";
 import type { DaemonStatus } from "../../shared/daemon-status";
 import { daemonFailureMessage } from "./daemon-failure";
-import { markApiError, withApiErrorOwnership } from "./reported-errors";
+import { withNormalizedApiErrors } from "./api-client-errors";
 
 function devApiBaseUrl(): string {
 	return typeof window === "undefined" ? "http://127.0.0.1:3001" : window.location.origin;
@@ -102,14 +102,7 @@ export function tagClientTimeZone(input: Request): void {
 // Fetch from a connected daemon while preserving request errors and responses.
 export async function daemonFetch(input: Request): Promise<Response> {
 	tagClientTimeZone(input);
-	let response: Response;
-	try {
-		response = await fetch(input);
-	} catch (error) {
-		markApiError(error);
-		throw error;
-	}
-	return response;
+	return fetch(input);
 }
 
 async function runtimeFetch(input: Request): Promise<Response> {
@@ -157,17 +150,10 @@ async function runtimeFetch(input: Request): Promise<Response> {
 		});
 	};
 
-	let response: Response;
-	try {
-		response = await send();
-	} catch (error) {
-		markApiError(error);
-		throw error;
-	}
-	return response;
+	return send();
 }
 
-export const apiClient = withApiErrorOwnership(createClient<paths>({
+export const apiClient = withNormalizedApiErrors(createClient<paths>({
 	baseUrl: initialApiBaseUrl,
 	fetch: runtimeFetch,
 }));
