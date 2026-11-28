@@ -6,6 +6,11 @@ documentation commit. See [the plan](PLAN.md) for the intended milestones.
 
 ## Task pull request stacks (2026-11-28)
 
+- `ea99bd5d33` stabilizes the settings recovery integration fixture by waiting
+  for the focused Account tab. The initial list's search toolbar disappears
+  when that page opens; settled-view, shuffled and cleanup controls identify
+  the fixture race on head and base. Behavior assertions and budgets are
+  unchanged; no production settings or stack behavior changes.
 - `4d11971b1f` selects the freshest compatible member observation before
   covering a stack. Cache sharing preserves entries that are equally fresh or
   newer, and newer incompatible observations remain eligible for processing.
