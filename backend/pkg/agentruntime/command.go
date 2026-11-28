@@ -19,7 +19,6 @@ type Harness string
 const (
 	HarnessClaudeCode Harness = "claude-code"
 	HarnessCodex      Harness = "codex"
-	HarnessCursor     Harness = "cursor"
 	HarnessOpenCode   Harness = "opencode"
 )
 
@@ -101,8 +100,6 @@ func BuildLaunchCommand(cfg LaunchConfig) ([]string, error) {
 		return buildClaudeLaunch(cfg)
 	case HarnessCodex:
 		return buildCodexLaunch(cfg), nil
-	case HarnessCursor:
-		return buildCursorLaunch(cfg), nil
 	case HarnessOpenCode:
 		return buildOpencodeLaunch(cfg), nil
 	default:
@@ -126,8 +123,6 @@ func BuildRestoreCommand(cfg RestoreConfig) ([]string, bool, error) {
 		return cmd, err == nil, err
 	case HarnessCodex:
 		return buildCodexRestore(cfg, identity), true, nil
-	case HarnessCursor:
-		return buildCursorRestore(cfg, identity), true, nil
 	case HarnessOpenCode:
 		return buildOpencodeRestore(cfg, identity), true, nil
 	default:
@@ -137,7 +132,7 @@ func BuildRestoreCommand(cfg RestoreConfig) ([]string, bool, error) {
 
 // RestoreIdentity resolves the native provider identity used by a restore.
 // Claude Code can deterministically recover pre-hook sessions from the AO
-// session id; Codex, Cursor, and opencode require their hook-captured identity
+// session id; Codex and opencode require their hook-captured identity
 // (opencode's is reported by its activity plugin and lands in metadata under
 // MetadataKeyAgentSessionID, so it resolves through the shared first branch).
 func RestoreIdentity(harness Harness, sessionID string, metadata map[string]string) (string, bool) {
@@ -204,18 +199,6 @@ func CodexPermissionArgs(policy PermissionPolicy) []string {
 		return []string{"--ask-for-approval", "on-request", "-c", `approvals_reviewer="auto_review"`}
 	default:
 		return []string{"--dangerously-bypass-approvals-and-sandbox"}
-	}
-}
-
-// CursorPermissionArgs maps AO policy onto Cursor agent flags.
-func CursorPermissionArgs(policy PermissionPolicy) []string {
-	switch NormalizePermissionPolicy(policy) {
-	case PermissionAuto:
-		return []string{"--force"}
-	case PermissionBypassPermissions:
-		return []string{"--yolo"}
-	default:
-		return nil
 	}
 }
 
@@ -404,29 +387,6 @@ func containsTOMLControl(value string) bool {
 		}
 	}
 	return false
-}
-
-func buildCursorLaunch(cfg LaunchConfig) []string {
-	cmd := []string{cfg.Binary}
-	cmd = append(cmd, CursorPermissionArgs(cfg.Permission)...)
-	cmd = append(cmd, cfg.ProviderArgs...)
-	if model := strings.TrimSpace(cfg.Model); model != "" {
-		cmd = append(cmd, "--model", model)
-	}
-	if cfg.Prompt != "" {
-		cmd = append(cmd, "--", cfg.Prompt)
-	}
-	return cmd
-}
-
-func buildCursorRestore(cfg RestoreConfig, identity string) []string {
-	cmd := []string{cfg.Binary}
-	cmd = append(cmd, CursorPermissionArgs(cfg.Permission)...)
-	cmd = append(cmd, cfg.ProviderArgs...)
-	if model := strings.TrimSpace(cfg.Model); model != "" {
-		cmd = append(cmd, "--model", model)
-	}
-	return append(cmd, "--resume", identity)
 }
 
 // OpenCodePermissionArgs maps AO policy onto opencode's own interactive flags.
