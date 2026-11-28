@@ -1,5 +1,5 @@
 import { motion, useReducedMotion } from "motion/react";
-import { useCanGoBack, useRouter } from "@tanstack/react-router";
+import { useCanGoBack, useRouter, type RouterHistory } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, PanelLeft } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -33,16 +33,16 @@ const noDragStyle = isMac
 // within it. After a mid-stack reload the tip resets to the current entry —
 // forward greys out rather than dangle on entries we can no longer see.
 export function useCanGoForward(): boolean {
-  const router = useRouter();
+  const { history }: { history: RouterHistory } = useRouter();
   const [canGoForward, setCanGoForward] = useState(false);
   useEffect(() => {
-    let tip = router.history.location.state.__TSR_index;
-    return router.history.subscribe(({ location, action }) => {
+    let tip = history.location.state.__TSR_index;
+    return history.subscribe(({ location, action }) => {
       const index = location.state.__TSR_index;
       tip = action.type === "PUSH" ? index : Math.max(tip, index);
       setCanGoForward(index < tip);
     });
-  }, [router]);
+  }, [history]);
   return canGoForward;
 }
 

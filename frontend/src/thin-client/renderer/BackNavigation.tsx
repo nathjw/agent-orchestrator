@@ -1,12 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { useRouter } from "@tanstack/react-router";
+import { useRouter, type RouterHistory } from "@tanstack/react-router";
 import { BackNavigationContext, type BackNavigation } from "../../renderer/lib/back-navigation";
 import { isMacPlatform } from "../../renderer/lib/platform";
 import { matchesAppShortcut } from "../../shared/shortcuts";
 
 /** Dismiss temporary screens before traversing route history, without ghost entries. */
 export function ThinBackNavigation({ children }: { children: ReactNode }) {
-	const { history } = useRouter();
+	const { history }: { history: RouterHistory } = useRouter();
 	const [navigation] = useState<BackNavigation>(() => {
 		const layers: { dismiss: () => void; priority: number }[] = [];
 		const listeners = new Set<() => void>();
