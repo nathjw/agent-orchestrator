@@ -54,7 +54,7 @@ export function connectedCredentialType(
 /** Whether a cloud harness is connected: its *default* connection is valid.
  * A provider can have more than one connection, so this never takes whichever
  * comes last; it is the same rule the cloud orchestrator launcher uses to pick
- * a harness (cloud-orchestrator.ts connectedProviders). */
+ * a harness. */
 export function isCloudHarnessConnected(connections: CloudCpProviderConnection[] | undefined, provider: string): boolean {
 	return (connections ?? []).some(
 		(connection) => connection.provider === provider && connection.label === "default" && connection.validationState === "valid",

@@ -9,7 +9,7 @@
  * orgs with no WorkOS link (a personal org), oldest first, and gives each its
  * own offering. selectActiveOrganization prefers the org whose offering
  * includes coder (the WorkOS team org) over a personal org, else the first.
- * lib/cloud-orchestrator.ts applies the same rule. If /me gains an active-org
+ * If /me gains an active-org
  * id, prefer it here.
  */
 
