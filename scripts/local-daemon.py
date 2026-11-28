@@ -98,8 +98,8 @@ def preflight(root, service):
     config = root / "data/mobile/config.json"
     if config.exists():
         paired = read_json(config)
-        if paired.get("enabled") and (not paired.get("loopbackOnly") or not paired.get("noPublicTunnel")):
-            raise ValueError("The existing paired-host endpoint must be loopback-only with no public tunnel")
+        if paired.get("enabled") and not paired.get("loopbackOnly"):
+            raise ValueError("The existing paired-host endpoint must be loopback-only")
     return previous, metadata, unit.get("ActiveState") == "active"
 
 
@@ -233,7 +233,7 @@ def probe_paired_host(root):
     config = read_json(path)
     if not config.get("enabled"):
         return None
-    if not config.get("loopbackOnly") or not config.get("noPublicTunnel"):
+    if not config.get("loopbackOnly"):
         raise ValueError("Paired-host endpoint is no longer strictly loopback-only")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     base = "http://127.0.0.1:" + str(config["lastPort"])
@@ -274,7 +274,9 @@ def wait_ready(root, service, release, timeout):
         except (ValueError, KeyError, OSError, subprocess.SubprocessError):
             pass
         if time.monotonic() >= deadline:
-            raise ValueError("Local daemon readiness/authentication check timed out; inspect " + str(root / "data/daemon.log"))
+            raise ValueError("Local daemon readiness/authentication check timed out; inspect "
+                             + str(root / "daemon.log") + " and " + str(root / "data/daemon.log")
+                             + "; service diagnostics: journalctl --user -u " + service)
         time.sleep(0.25)
 
 
@@ -296,7 +298,14 @@ def deploy(root, service, bundle, previous, old_metadata, was_active, timeout):
             service_action(service, "start")
             result = wait_ready(root, service, release, timeout)
             if (saved / "mobile/config.json").exists():
-                if read_json(saved / "mobile/config.json") != read_json(root / "data/mobile/config.json"):
+                before = read_json(saved / "mobile/config.json")
+                after = read_json(root / "data/mobile/config.json")
+                # The fork removed tunnel support and drops this obsolete field
+                # when saving the config. Credentials and listener settings must
+                # still match exactly.
+                before.pop("noPublicTunnel", None)
+                after.pop("noPublicTunnel", None)
+                if before != after:
                     raise ValueError("Paired-host configuration changed during deployment")
             result["backup"] = str(saved)
             write_json(root / "verification.json", result)
@@ -314,7 +323,8 @@ def deploy(root, service, bundle, previous, old_metadata, was_active, timeout):
                     wait_ready(root, service, previous, timeout)
                 raise ValueError("Deployment failed; previous release retained/restored: " + str(error)) from error
             raise ValueError("Deployment failed after a schema compatibility change; service left stopped. "
-                             "Do not downgrade the binary without restoring its matching database backup: " + str(saved)) from error
+                             "Do not downgrade the binary without restoring its matching database backup: " + str(saved)
+                             + ". Cause: " + str(error)) from error
 
 
 def main(argv=None):

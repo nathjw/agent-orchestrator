@@ -46,7 +46,7 @@ class DeploymentTests(unittest.TestCase):
         (data / "artifacts").mkdir()
         (data / "artifacts/report.md").write_text("keep this report")
         (data / "mobile").mkdir()
-        local.write_json(data / "mobile/config.json", {"enabled": True, "loopbackOnly": True, "noPublicTunnel": True,
+        local.write_json(data / "mobile/config.json", {"enabled": True, "loopbackOnly": True,
                          "password": "private-test-password", "lastPort": 3011})
         (data / "settings.json").write_text('{"approval":"bypass"}')
         self.unit = {"FragmentPath": str(self.root / "ao-host.service"), "KillMode": "process", "ActiveState": "active", "MainPID": "123"}
@@ -94,6 +94,20 @@ class DeploymentTests(unittest.TestCase):
             self.deploy(bundle)
         self.assertEqual(self.actions, [])
         self.assertEqual((self.root / "current").resolve(), self.old)
+
+    def test_removed_tunnel_field_does_not_reject_healthy_upgrade(self):
+        path = self.root / "data/mobile/config.json"
+        config = local.read_json(path)
+        local.write_json(path, {**config, "noPublicTunnel": True})
+
+        def ready(*_):
+            local.write_json(path, config)
+            return {"ready": True, "pairedHost": "http://127.0.0.1:3011"}
+
+        self.wait.side_effect = ready
+        self.deploy(self.bundle())
+        self.assertEqual(self.actions, ["stop", "start"])
+        self.assertNotEqual((self.root / "current").resolve(), self.old)
 
     def test_missing_checksum_and_wrong_version_do_not_stop_service(self):
         bundle = self.bundle()
@@ -162,7 +176,7 @@ class DeploymentTests(unittest.TestCase):
                 db.execute("alter table saved_history add column migrated text")
             raise ValueError("startup failed after migration")
         self.wait.side_effect = migrated_then_failed
-        with self.assertRaisesRegex(ValueError, "schema compatibility change; service left stopped"):
+        with self.assertRaisesRegex(ValueError, "schema compatibility change; service left stopped.*Cause: startup failed after migration"):
             self.deploy(self.bundle("ao-sqlite-" + "d" * 40))
         self.assertEqual(self.actions, ["stop", "start", "stop"])
         self.assertNotEqual((self.root / "current").resolve(), self.old)
