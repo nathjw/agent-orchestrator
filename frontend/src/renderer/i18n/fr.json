@@ -2024,7 +2024,6 @@
 	"artifacts.delete": "Supprimer l'artefact",
 	"artifacts.deleteTitle": "Supprimer l'artefact ?",
 	"artifacts.deleteDescription": "Cette action supprime définitivement {{name}} du dossier d'artefacts de cette session.",
-	"artifacts.deleteCloudDescription": "Cette action supprime définitivement {{name}} du stockage cloud de la session et de son bac à sable.",
 	"artifacts.viewOnly": "Lecture seule. Seule la personne qui a lancé cette session peut modifier, télécharger ou copier ses fichiers.",
 	"artifacts.bundleNotDeletable": "Un bundle ne peut pas être supprimé ici.",
 	"artifacts.fullscreen": "Plein écran",

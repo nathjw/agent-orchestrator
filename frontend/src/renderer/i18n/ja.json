@@ -1991,7 +1991,6 @@
 	"artifacts.delete": "アーティファクトを削除",
 	"artifacts.deleteTitle": "アーティファクトを削除しますか？",
 	"artifacts.deleteDescription": "{{name}} をこのセッションのアーティファクトフォルダから完全に削除します。",
-	"artifacts.deleteCloudDescription": "{{name}} をセッションのクラウドストレージとサンドボックスから完全に削除します。",
 	"artifacts.viewOnly": "閲覧のみ。このセッションのファイルを変更、ダウンロード、コピーできるのは、セッションを開始した人だけです。",
 	"artifacts.bundleNotDeletable": "バンドルはここでは削除できません。",
 	"artifacts.fullscreen": "全画面表示",

@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useBackNavigation } from "../lib/back-navigation";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ChevronLeft, Code2, Eye, FolderOpen, Maximize2, MessageSquarePlus, Minimize2, SquareTerminal, ZoomIn, ZoomOut } from "@/components/app-icons";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
@@ -25,7 +25,7 @@ import { sessionUiKey } from "../lib/hosts";
 import { cn } from "../lib/utils";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
 import { AppBrowserLinkContext } from "./AppLink";
-import { ArtifactActionsMenu, openCloudArtifactsFolder } from "./ArtifactActionsMenu";
+import { ArtifactActionsMenu } from "./ArtifactActionsMenu";
 import { artifactAtPath, deliverableArtifacts } from "../../../../packages/shared/artifacts/deliverables";
 import { ArtifactGalleryCard } from "./ArtifactGalleryCard";
 import { ArtifactFileView } from "./ArtifactFileView";
@@ -101,36 +101,7 @@ function OpenArtifactsFolderButtons({ sessionId }: { sessionId: string }) {
 	);
 }
 
-/** A cloud session's artifacts copied to its folder under ~/.ao and opened there. */
-function OpenCloudArtifactsFolderButton({ orgId, sessionId }: { orgId: string; sessionId: string }) {
-	const { t } = useTranslation();
-	const { client, baseUrl } = useCloudCp();
-	const open = useMutation({ mutationFn: () => openCloudArtifactsFolder(client, baseUrl, orgId, sessionId) });
-	const resetOpen = open.reset;
-	useEffect(() => {
-		if (!open.error) return;
-		const timer = setTimeout(resetOpen, ERROR_CLEAR_MS);
-		return () => clearTimeout(timer);
-	}, [open.error, resetOpen]);
-	const label = t("editor.openInTarget", { name: fileManagerName() });
-	return (
-		<>
-			{open.error ? (
-				<span className="min-w-0 truncate text-caption text-destructive" role="alert" title={open.error.message}>
-					{open.error.message}
-				</span>
-			) : null}
-			<Tooltip>
-				<TooltipTrigger asChild>
-					<Button aria-label={label} disabled={open.isPending} onClick={() => open.mutate()} size="icon-sm" type="button" variant="ghost">
-						<FolderOpen aria-hidden="true" className="size-icon-sm" />
-					</Button>
-				</TooltipTrigger>
-				<TooltipContent side="bottom">{label}</TooltipContent>
-			</Tooltip>
-		</>
-	);
-}
+
 
 // The zoom toolbar fades out this long after the last zoom or pointer visit.
 const ZOOM_CONTROLS_IDLE_MS = 1_500;
@@ -510,7 +481,6 @@ function ArtifactViewerBody({
 				{previewing ? (
 					<ArtifactVersionPreview
 						artifactOrigin={artifactOrigin}
-						cloud={cloudVersions}
 						hostId={hostId}
 						onBack={() => onPreviewVersion(null)}
 						onRestore={readOnly ? undefined : () => {
@@ -833,7 +803,7 @@ export function SessionArtifactsView({
 		// `ao preview` on its path; full screen is left first since it covers it.
 		const browserUrl = openInBrowser && !cloud && previewVersion === null ? selected.previewUrl : undefined;
 		const artifactNameMenu = (
-			<ArtifactActionsMenu artifact={selected} downloadUrl={listed?.rawUrl} className="w-fit min-w-0 max-w-full shrink justify-start" hostId={hostId} key={selected.path} session={session}>
+			<ArtifactActionsMenu artifact={selected} className="w-fit min-w-0 max-w-full shrink justify-start" hostId={hostId} key={selected.path} session={session}>
 				<ArtifactViewMenuItems
 					fileActions={fileMenuActions}
 					history={(fileMediaKind(selected.path) ? session.cloud || (hostId && !hostServesMediaVersions) : selectedFile.data?.binary) ? null : (
@@ -936,7 +906,6 @@ export function SessionArtifactsView({
 				{renderBreadcrumb ? renderBreadcrumb() : <span className="min-w-0 flex-1 truncate">{t("artifacts.title")}</span>}
 				{/* The artifact directory is on this machine only for a local session. */}
 				{!hostId && !session.cloud && artifacts.length > 0 ? <OpenArtifactsFolderButtons sessionId={session.id} /> : null}
-				{session.cloud && owner && artifacts.length > 0 ? <OpenCloudArtifactsFolderButton orgId={session.cloud.orgId} sessionId={session.id} /> : null}
 			</div>
 			{/* A file opened by its path (a chat link to one the agent just wrote)
 			    shows once the session lists it; until then, say so rather than

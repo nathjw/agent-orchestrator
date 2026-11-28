@@ -2371,7 +2371,6 @@
 	"artifacts.delete": "Delete artifact",
 	"artifacts.deleteTitle": "Delete artifact?",
 	"artifacts.deleteDescription": "This permanently deletes {{name}} from this session's artifacts folder.",
-	"artifacts.deleteCloudDescription": "This permanently deletes {{name}} from the session's cloud storage and from its sandbox.",
 	"artifacts.viewOnly": "View only. Only the person who started this session can change, download or copy its files.",
 	"artifacts.bundleNotDeletable": "A bundle can't be deleted here.",
 	"artifacts.fullscreen": "Full screen",
