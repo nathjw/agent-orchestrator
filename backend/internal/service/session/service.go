@@ -21,7 +21,6 @@ import (
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
-	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
 const maxDisplayNameLen = 100
@@ -218,7 +217,6 @@ type Service struct {
 	tracker             ports.Tracker
 	clock               func() time.Time
 	dataDir             string
-	telemetry           ports.EventSink
 	asyncSpawns         asyncSpawnAttempts
 	autoSpawns          autoSpawnBreaker
 	logger              *slog.Logger
@@ -317,7 +315,6 @@ type Deps struct {
 	Tracker   ports.Tracker
 	Clock     func() time.Time
 	DataDir   string
-	Telemetry ports.EventSink
 	Logger    *slog.Logger
 	// AgentReadiness coordinates advisory native harness checks before launch.
 	AgentReadiness ports.AgentReadinessProvider
@@ -349,7 +346,7 @@ func NewWithDeps(d Deps) *Service {
 	if backgroundContext == nil {
 		backgroundContext = context.Background()
 	}
-	s := &Service{manager: d.Manager, store: d.Store, prClaimer: d.PRClaimer, scm: d.SCM, tracker: d.Tracker, clock: d.Clock, dataDir: d.DataDir, signalCapable: d.SignalCapable, telemetry: d.Telemetry, logger: d.Logger, backgroundContext: backgroundContext, agentReadiness: d.AgentReadiness, titleRefinementSlots: make(chan struct{}, delegatedTaskTitleConcurrency), titleRefinementCancels: map[domain.SessionID]context.CancelFunc{}, outputTypeReconciler: d.OutputTypeReconciler, artifactDeleter: d.ArtifactDeleter, artifactTracker: d.ArtifactTracker, shareLinks: d.ShareLinks}
+	s := &Service{manager: d.Manager, store: d.Store, prClaimer: d.PRClaimer, scm: d.SCM, tracker: d.Tracker, clock: d.Clock, dataDir: d.DataDir, signalCapable: d.SignalCapable, logger: d.Logger, backgroundContext: backgroundContext, agentReadiness: d.AgentReadiness, titleRefinementSlots: make(chan struct{}, delegatedTaskTitleConcurrency), titleRefinementCancels: map[domain.SessionID]context.CancelFunc{}, outputTypeReconciler: d.OutputTypeReconciler, artifactDeleter: d.ArtifactDeleter, artifactTracker: d.ArtifactTracker, shareLinks: d.ShareLinks}
 	s.terminalTitles, _ = d.Store.(terminalTitleSource)
 	if s.prClaimer == nil {
 		if w, ok := d.Store.(ports.PRClaimer); ok {
@@ -462,7 +459,7 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		}
 	}
 	cfg = s.withIssueContext(ctx, cfg, project)
-	rec, promptBytes, systemPromptBytes, err := s.spawnWithTelemetry(ctx, cfg, project)
+	rec, promptBytes, systemPromptBytes, err := s.spawnWithPolicy(ctx, cfg, project)
 	if err != nil {
 		s.invalidateAgentReadinessAfterLaunchFailure(cfg.Harness, err)
 		apiErr := withSpawnClassification(toSpawnAPIError(err), err)
@@ -477,48 +474,24 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 	return sess, promptBytes, systemPromptBytes, nil
 }
 
-// spawnWithTelemetry is the only path from the service into manager.Spawn, so
-// every created session emits ao.sessions.spawned or ao.sessions.spawn_failed
-// exactly once. Client-request replays return before reaching it.
-func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectRecord) (domain.SessionRecord, int, int, error) {
+// spawnWithPolicy applies naming policy and tracks asynchronous limiter outcomes.
+func (s *Service) spawnWithPolicy(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectRecord) (domain.SessionRecord, int, int, error) {
 	// CLI and orchestrator workers use this same naming policy as desktop tasks.
 	if !cfg.NameFromPrompt && cfg.Kind == domain.KindWorker && project.ID != "" &&
 		project.Kind.WithDefault() != domain.ProjectKindScratch && strings.TrimSpace(cfg.Branch) == "" && strings.TrimSpace(cfg.Prompt) != "" {
 		cfg.NameFromPrompt = true
 		cfg.KeepDisplayName = cfg.DisplayName != ""
 	}
-	start := s.monoNow()
-	// The manager records step timings and the launch it chose here; the
-	// outcome event reads them, from the background for an async Chat start.
 	ctx, _ = sessionmanager.WithSpawnTrace(ctx)
-	createdBy := s.spawnCreatedBy(ctx, cfg)
-	// An asynchronous Chat start answers before it is usable; the provision
-	// observer then owns the outcome (spawn_outcome.go) and reads these facts.
-	acc := &spawnAcceptance{start: start, createdBy: createdBy, autoSpawn: autoSpawnAttemptFrom(ctx)}
+	acc := &spawnAcceptance{autoSpawn: autoSpawnAttemptFrom(ctx)}
 	rec, promptBytes, systemPromptBytes, err := s.manager.Spawn(context.WithValue(ctx, spawnAcceptanceKey{}, acc), cfg)
 	err = sessionmanager.ClassifySpawnError(ctx, sessionmanager.RelabelSpawnTimeout(err, ctx))
-	answeredMs := s.monoNow().Sub(start).Milliseconds()
 	if err != nil {
 		if acc.deferred {
-			abandoned := s.abandonAsyncSpawn(acc)
-			// Releases the outcome of a background start that already settled.
-			acc.answer(answeredMs)
-			if !abandoned {
-				return domain.SessionRecord{}, 0, 0, err
-			}
+			s.abandonAsyncSpawn(acc)
 		}
-		elapsed := answeredMs
-		s.emitSpawnFailed(spawnFailure{kind: cfg.Kind, harness: cfg.Harness, projectID: cfg.ProjectID, mode: cfg.RequestedMode, facts: s.spawnFactsFromRequest(ctx, createdBy)}, err, elapsed, elapsed)
 		return domain.SessionRecord{}, 0, 0, err
 	}
-	s.recordCreatedBy(ctx, rec.ID, createdBy)
-	if acc.deferred {
-		acc.answer(answeredMs)
-		return rec, promptBytes, systemPromptBytes, nil
-	}
-	elapsed := answeredMs
-	facts := s.spawnFactsFromRequest(ctx, createdBy)
-	s.emitSpawned(rec, elapsed, elapsed, facts)
 	return rec, promptBytes, systemPromptBytes, nil
 }
 
@@ -559,105 +532,6 @@ func (s *Service) requireProject(ctx context.Context, id domain.ProjectID) (doma
 		return domain.ProjectRecord{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project. Register it with `ao project add`")
 	}
 	return rec, nil
-}
-
-// emitSpawned reports a session that became usable. durationMs keeps its
-// original meaning, the time until the spawn request was answered (negative
-// omits it); spawnDurationMs runs from acceptance to the usable harness.
-func (s *Service) emitSpawned(rec domain.SessionRecord, durationMs, spawnDurationMs int64, facts spawnFacts) {
-	if s.telemetry == nil {
-		return
-	}
-	projectID := rec.ProjectID
-	sessionID := rec.ID
-	payload := map[string]any{
-		"kind":              telemetrymeta.SessionKind(rec.Kind, rec.ProjectID),
-		"harness":           string(rec.Harness),
-		"spawn_duration_ms": nonNegativeMs(spawnDurationMs),
-	}
-	if durationMs >= 0 {
-		payload["duration_ms"] = durationMs
-	}
-	if facts.createdBy.Valid() {
-		payload["created_by"] = string(facts.createdBy)
-	}
-	// Absent for spawns that no client request started (schedules, intake).
-	if facts.surface != "" {
-		payload["surface"] = string(facts.surface)
-	}
-	addSpawnLaunchProps(payload, facts.trace.Facts(), rec.Mode)
-	s.telemetry.Emit(context.Background(), ports.TelemetryEvent{
-		Name:       "ao.sessions.spawned",
-		Source:     "session_service",
-		OccurredAt: s.now(),
-		Level:      ports.TelemetryLevelInfo,
-		ProjectID:  &projectID,
-		SessionID:  &sessionID,
-		RequestID:  facts.requestID,
-		Payload:    payload,
-	})
-}
-
-type spawnFailure struct {
-	kind      domain.SessionKind
-	harness   domain.AgentHarness
-	projectID domain.ProjectID
-	// mode is the requested mode, used when the start failed before the
-	// manager chose one.
-	mode  domain.SessionMode
-	facts spawnFacts
-}
-
-// emitSpawnFailed reports one failed start attempt. durationMs keeps its
-// original meaning (negative omits it); spawnDurationMs runs from acceptance
-// to the failure, measured on the same boundary as a success.
-func (s *Service) emitSpawnFailed(f spawnFailure, err error, durationMs, spawnDurationMs int64) {
-	if s.telemetry == nil {
-		return
-	}
-	projectID := f.projectID
-	apiErr := toSpawnAPIError(err)
-	errorKind, errorCode := telemetrymeta.ErrorKindAndCode(apiErr)
-	payload := map[string]any{
-		"component":         "session_service",
-		"operation":         "spawn_session",
-		"kind":              telemetrymeta.SessionKind(f.kind, f.projectID),
-		"harness":           string(f.harness),
-		"spawn_duration_ms": nonNegativeMs(spawnDurationMs),
-		"error_kind":        errorKind,
-		"fingerprint":       telemetrymeta.Fingerprint("session_service", "spawn_session", string(f.kind), string(f.harness), errorKind, errorCode),
-	}
-	if durationMs >= 0 {
-		payload["duration_ms"] = durationMs
-	}
-	if errorCode != "" {
-		payload["error_code"] = errorCode
-	}
-	if f.facts.createdBy.Valid() {
-		payload["created_by"] = string(f.facts.createdBy)
-	}
-	if f.facts.surface != "" {
-		payload["surface"] = string(f.facts.surface)
-	}
-	trace := f.facts.trace.Facts()
-	addSpawnLaunchProps(payload, trace, f.mode)
-	payload["failed_step"], payload["cause"] = sessionmanager.ClassifySpawnFailure(err, trace)
-	// A start cancelled on purpose (the client left, the session was killed
-	// mid-start, the daemon shut down) is not a launch failure: it reports
-	// separately so it cannot inflate a harness's failure rate.
-	name, level := "ao.sessions.spawn_failed", ports.TelemetryLevelError
-	if errorCode == "SPAWN_CANCELLED" {
-		name, level = "ao.sessions.spawn_cancelled", ports.TelemetryLevelInfo
-	}
-	s.telemetry.Emit(context.Background(), ports.TelemetryEvent{
-		Name:       name,
-		Source:     "session_service",
-		OccurredAt: s.now(),
-		Level:      level,
-		ProjectID:  &projectID,
-		RequestID:  f.facts.requestID,
-		Payload:    payload,
-	})
 }
 
 // SpawnOrchestrator spawns an orchestrator session for a project. When clean is
@@ -779,7 +653,7 @@ func (s *Service) verifyOrchestratorReplacement(project domain.ProjectRecord, se
 }
 
 // orchestratorReplacementUnverified carries a code so a failed check is not
-// reported as a bare INTERNAL_ERROR, which telemetry cannot tell apart.
+// reported as a bare INTERNAL_ERROR, which hides the cause from callers.
 func orchestratorReplacementUnverified(format string, args ...any) error {
 	return apierr.Internal("ORCHESTRATOR_REPLACEMENT_UNVERIFIED",
 		"orchestrator replacement verification failed: "+fmt.Sprintf(format, args...))
@@ -1935,11 +1809,11 @@ func mapSessionError(err error) error {
 	}
 }
 
-// toSpawnAPIError maps spawn failures to structured API errors so telemetry and
+// toSpawnAPIError maps spawn failures to structured API errors so
 // clients never land in the unclassified internal bucket when a stage sentinel
 // is present. Known inner sentinels (branch state, agent binary, chat
 // preflight) still win via toAPIError. Already-mapped *apierr.Error values are
-// returned as-is so emitSpawnFailed can classify raw or pre-mapped errors.
+// returned as-is so callers can map raw or pre-mapped errors.
 func toSpawnAPIError(err error) error {
 	if err == nil {
 		return nil
