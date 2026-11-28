@@ -4121,31 +4121,12 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		return RestoreResult{}, relaunchFailed("runtime", fmt.Errorf("%s %s: runtime: %w", operation, rec.ID, agentlaunch.RedactError(err, project.Config.Env)))
 	}
 	// A runtime accepting Restart only proves that its supervisor was created.
-	// Keep the previous launch (and stale/release references) until the exact
+	// Keep the previous launch and release references until the exact
 	// resumed child is observable. A failed native resume remains recoverable.
 	if requireNativeHistory && !forceFresh {
-		var startErr error
-		if rec.StaleBinary != nil {
-			startErr = m.verifyRefreshedTerminal(ctx, handle, rec.ID, launchID)
-		} else {
-			alive, err := m.waitForExactLaunch(ctx, handle, rec.ID, launchID)
-			if err != nil || !alive {
-				startErr = errors.Join(ErrNotResumable, err)
-			}
-		}
-		if startErr != nil {
-			if rec.StaleBinary != nil && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI {
-				// This replacement has not committed its launch ID, so its exit
-				// hook is correctly fenced from the old row. Reconcile a proven
-				// dead child explicitly: otherwise that row stays idle and Resume
-				// (including the automatic retry) cannot recover it. Unknown
-				// probes retain state without claiming that a process has died.
-				probe := m.runtime.ProbeFencedRuntime(ctx, ports.FencedRuntimeRef{Handle: handle, SessionID: rec.ID, Generation: launchID})
-				if probe.Liveness == ports.FencedDead {
-					_, preserveErr := m.preserveFailedReconcileRelaunch(ctx, rec)
-					startErr = errors.Join(startErr, preserveErr)
-				}
-			}
+		alive, probeErr := m.waitForExactLaunch(ctx, handle, rec.ID, launchID)
+		if probeErr != nil || !alive {
+			startErr := errors.Join(ErrNotResumable, probeErr)
 			return RestoreResult{}, relaunchFailed("agent start check", fmt.Errorf("%s %s: resumed agent did not start: %w", operation, rec.ID, startErr))
 		}
 	}

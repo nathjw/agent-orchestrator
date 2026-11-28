@@ -154,43 +154,6 @@ func (q *Queries) CommitSessionControllerEpoch(ctx context.Context, arg CommitSe
 	return result.RowsAffected()
 }
 
-const countStaleBinarySessions = `-- name: CountStaleBinarySessions :many
-SELECT harness, COUNT(*) AS sessions FROM sessions
-WHERE is_terminated = 0 AND hibernated_at IS NULL AND activity_state <> 'exited'
-    AND stale_binary_since IS NOT NULL
-    AND stale_binary_launch = (CASE WHEN session_mode = 'chat' THEN controller_generation ELSE runtime_launch_id END)
-GROUP BY harness
-`
-
-type CountStaleBinarySessionsRow struct {
-	Harness  domain.AgentHarness
-	Sessions int64
-}
-
-// Live launches still on a replaced release, per harness.
-func (q *Queries) CountStaleBinarySessions(ctx context.Context) ([]CountStaleBinarySessionsRow, error) {
-	rows, err := q.db.QueryContext(ctx, countStaleBinarySessions)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []CountStaleBinarySessionsRow{}
-	for rows.Next() {
-		var i CountStaleBinarySessionsRow
-		if err := rows.Scan(&i.Harness, &i.Sessions); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const getClientRequestSession = `-- name: GetClientRequestSession :one
 SELECT id, client_request_hash, client_request_committed FROM sessions WHERE client_request_id = ?
 `
@@ -225,7 +188,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     requested_output,
     provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
     claude_activity_facts, codex_activity_facts,
-    hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch,
+    hibernated_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, task_parent_id, task_agent_locked, task_agent_archived, task_agent_stop_pending, task_agent_terminal_output, task_agent_terminal_generation
 FROM sessions WHERE id = ?
@@ -303,9 +266,6 @@ type GetSessionRow struct {
 	ClaudeActivityFacts              string
 	CodexActivityFacts               string
 	HibernatedAt                     sql.NullTime
-	StaleBinarySince                 sql.NullTime
-	StaleBinaryVersion               string
-	StaleBinaryLaunch                string
 	ClientRequestID                  string
 	ClientRequestHash                string
 	ClientRequestCommitted           bool
@@ -394,9 +354,6 @@ func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessi
 		&i.ClaudeActivityFacts,
 		&i.CodexActivityFacts,
 		&i.HibernatedAt,
-		&i.StaleBinarySince,
-		&i.StaleBinaryVersion,
-		&i.StaleBinaryLaunch,
 		&i.ClientRequestID,
 		&i.ClientRequestHash,
 		&i.ClientRequestCommitted,
@@ -429,7 +386,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     requested_output,
     provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
     claude_activity_facts, codex_activity_facts,
-    hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch,
+    hibernated_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, task_parent_id, task_agent_locked, task_agent_archived, task_agent_stop_pending, task_agent_terminal_output, task_agent_terminal_generation
 FROM sessions WHERE automation_run_id = ?
@@ -507,9 +464,6 @@ type GetSessionByAutomationRunIDRow struct {
 	ClaudeActivityFacts              string
 	CodexActivityFacts               string
 	HibernatedAt                     sql.NullTime
-	StaleBinarySince                 sql.NullTime
-	StaleBinaryVersion               string
-	StaleBinaryLaunch                string
 	ClientRequestID                  string
 	ClientRequestHash                string
 	ClientRequestCommitted           bool
@@ -598,9 +552,6 @@ func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRun
 		&i.ClaudeActivityFacts,
 		&i.CodexActivityFacts,
 		&i.HibernatedAt,
-		&i.StaleBinarySince,
-		&i.StaleBinaryVersion,
-		&i.StaleBinaryLaunch,
 		&i.ClientRequestID,
 		&i.ClientRequestHash,
 		&i.ClientRequestCommitted,
@@ -813,7 +764,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     requested_output,
     provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
     claude_activity_facts, codex_activity_facts,
-    hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch,
+    hibernated_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, task_parent_id, task_agent_locked, task_agent_archived, task_agent_stop_pending, task_agent_terminal_output, task_agent_terminal_generation
 FROM sessions ORDER BY project_id, num
@@ -891,9 +842,6 @@ type ListAllSessionsRow struct {
 	ClaudeActivityFacts              string
 	CodexActivityFacts               string
 	HibernatedAt                     sql.NullTime
-	StaleBinarySince                 sql.NullTime
-	StaleBinaryVersion               string
-	StaleBinaryLaunch                string
 	ClientRequestID                  string
 	ClientRequestHash                string
 	ClientRequestCommitted           bool
@@ -988,9 +936,6 @@ func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, er
 			&i.ClaudeActivityFacts,
 			&i.CodexActivityFacts,
 			&i.HibernatedAt,
-			&i.StaleBinarySince,
-			&i.StaleBinaryVersion,
-			&i.StaleBinaryLaunch,
 			&i.ClientRequestID,
 			&i.ClientRequestHash,
 			&i.ClientRequestCommitted,
@@ -1122,7 +1067,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     requested_output,
     provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
     claude_activity_facts, codex_activity_facts,
-    hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch,
+    hibernated_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, task_parent_id, task_agent_locked, task_agent_archived, task_agent_stop_pending, task_agent_terminal_output, task_agent_terminal_generation
 FROM sessions WHERE project_id IS ? ORDER BY num
@@ -1200,9 +1145,6 @@ type ListSessionsByProjectRow struct {
 	ClaudeActivityFacts              string
 	CodexActivityFacts               string
 	HibernatedAt                     sql.NullTime
-	StaleBinarySince                 sql.NullTime
-	StaleBinaryVersion               string
-	StaleBinaryLaunch                string
 	ClientRequestID                  string
 	ClientRequestHash                string
 	ClientRequestCommitted           bool
@@ -1297,9 +1239,6 @@ func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.P
 			&i.ClaudeActivityFacts,
 			&i.CodexActivityFacts,
 			&i.HibernatedAt,
-			&i.StaleBinarySince,
-			&i.StaleBinaryVersion,
-			&i.StaleBinaryLaunch,
 			&i.ClientRequestID,
 			&i.ClientRequestHash,
 			&i.ClientRequestCommitted,
@@ -1378,34 +1317,6 @@ func (q *Queries) ListTurnFailureCandidates(ctx context.Context, harness domain.
 		return nil, err
 	}
 	return items, nil
-}
-
-const markHarnessSessionsStale = `-- name: MarkHarnessSessionsStale :execrows
-UPDATE sessions
-SET stale_binary_since = CASE
-        WHEN stale_binary_since IS NOT NULL AND stale_binary_launch =
-            (CASE WHEN session_mode = 'chat' THEN controller_generation ELSE runtime_launch_id END)
-        THEN stale_binary_since ELSE ?1 END,
-    stale_binary_version = ?2,
-    stale_binary_launch = CASE WHEN session_mode = 'chat' THEN controller_generation ELSE runtime_launch_id END
-WHERE harness = ?3 AND is_terminated = 0 AND is_task_preparation = 0
-    AND hibernated_at IS NULL AND activity_state <> 'exited'
-`
-
-type MarkHarnessSessionsStaleParams struct {
-	Since   sql.NullTime
-	Version string
-	Harness domain.AgentHarness
-}
-
-// Marks the live launches of a harness an update just replaced. A launch that
-// was already marked keeps when it first went stale; the version moves on.
-func (q *Queries) MarkHarnessSessionsStale(ctx context.Context, arg MarkHarnessSessionsStaleParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, markHarnessSessionsStale, arg.Since, arg.Version, arg.Harness)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
 }
 
 const nextSessionNum = `-- name: NextSessionNum :one

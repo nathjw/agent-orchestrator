@@ -1,6 +1,10 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// Load the UI dependency graph during collection, outside the per-case hook.
+// Each case still resets the component module to isolate its repository cache.
+import "./GitHubRepoPicker";
+
 let GitHubRepoPicker: typeof import("./GitHubRepoPicker").GitHubRepoPicker;
 
 type Repo = { fullName: string; description: string; isPrivate: boolean; url: string; avatarUrl: string };

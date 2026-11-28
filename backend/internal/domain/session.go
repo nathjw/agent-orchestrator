@@ -471,11 +471,6 @@ type SessionRecord struct {
 	// HibernatedAt records that the idle Chat controller was stopped while the
 	// session and conversation remain resumable. Nil means no recorded hibernation.
 	HibernatedAt *time.Time `json:"hibernatedAt,omitempty"`
-	// StaleBinary is set while the session's current launch still runs a
-	// harness release an update has since replaced. It is derived when the row
-	// is read: any later launch starts on the installed release and reads as
-	// current without a write.
-	StaleBinary *SessionStaleBinary `json:"staleBinary,omitempty"`
 	// TerminateOnPRMerge is a user-controlled lifecycle policy. When enabled,
 	// completing the session's PR set through a merge tears down the session.
 	TerminateOnPRMerge bool              `json:"terminateOnPrMerge"`
@@ -530,14 +525,6 @@ type SessionRecord struct {
 	// replaced it. The session keeps owning refs under it, and full-row writes
 	// never put it back. Written only by the rename.
 	TemporaryBranch string `json:"-"`
-}
-
-// SessionStaleBinary describes a launch left on a replaced harness release.
-type SessionStaleBinary struct {
-	// Version is the release now installed, which the session moves to.
-	Version string `json:"version" description:"Harness release now installed; the session moves to it on its next launch."`
-	// Since is when an update first left this launch on an older release.
-	Since time.Time `json:"since"`
 }
 
 // SessionBranchState is the session branch's commit and push facts.

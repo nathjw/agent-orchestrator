@@ -109,9 +109,6 @@ func TestLiveClaimKeepsTheOldReleaseThroughAPrune(t *testing.T) {
 	if err := s.SetManagedHarnessRelease(ctx, domain.HarnessCodex, "v2", now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.MarkHarnessSessionsStale(ctx, domain.HarnessCodex, "2.0.0", now); err != nil {
-		t.Fatal(err)
-	}
 
 	if err := s.ClaimLiveChatControllerGeneration(ctx, chat.ID, "gen-2"); err != nil {
 		t.Fatal(err)
@@ -130,9 +127,6 @@ func TestLiveClaimKeepsTheOldReleaseThroughAPrune(t *testing.T) {
 	current, _, _ := s.GetSession(ctx, chat.ID)
 	if current.Metadata.ControllerGeneration != "gen-2" {
 		t.Fatalf("generation = %q, want gen-2", current.Metadata.ControllerGeneration)
-	}
-	if current.StaleBinary == nil || current.StaleBinary.Version != "2.0.0" {
-		t.Fatalf("stale mark after a live claim = %+v, want it kept on gen-2", current.StaleBinary)
 	}
 }
 
@@ -161,9 +155,6 @@ func TestTerminalRetainsReleaseUntilNextLaunch(t *testing.T) {
 			if err := s.SetManagedHarnessRelease(ctx, harness, "v2", now); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.MarkHarnessSessionsStale(ctx, harness, "new", now); err != nil {
-				t.Fatal(err)
-			}
 			if err := s.PruneSessionHarnessReleases(ctx); err != nil {
 				t.Fatal(err)
 			}
@@ -172,8 +163,8 @@ func TestTerminalRetainsReleaseUntilNextLaunch(t *testing.T) {
 				t.Fatalf("live launch released old binary: %v, %v", releases, err)
 			}
 			current, _, err := s.GetSession(ctx, terminal.ID)
-			if err != nil || current.StaleBinary == nil {
-				t.Fatalf("stale release mark missing: %+v, %v", current.StaleBinary, err)
+			if err != nil {
+				t.Fatal(err)
 			}
 			current.Metadata.RuntimeLaunchID = "launch-success"
 			if err := s.UpdateSession(ctx, current); err != nil {
@@ -187,8 +178,8 @@ func TestTerminalRetainsReleaseUntilNextLaunch(t *testing.T) {
 				t.Fatalf("new launch did not release v1: %v, %v", releases, err)
 			}
 			current, _, err = s.GetSession(ctx, terminal.ID)
-			if err != nil || current.StaleBinary != nil {
-				t.Fatalf("success still marked stale: %+v, %v", current.StaleBinary, err)
+			if err != nil || current.Metadata.RuntimeLaunchID != "launch-success" {
+				t.Fatalf("new launch identity was not retained: %+v, %v", current.Metadata, err)
 			}
 		})
 	}

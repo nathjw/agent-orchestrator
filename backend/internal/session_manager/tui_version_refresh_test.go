@@ -10,21 +10,20 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-func TestVersionRefreshDoesNotCommitFailedStartup(t *testing.T) {
+func TestNativeResumeDoesNotCommitFailedStartup(t *testing.T) {
 	rt := &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}, fencedResult: ports.FencedProbeResult{Liveness: ports.FencedDead}}}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 	mgr, store, _ := newExitedResumeManager(t, rt, agent)
 	mgr.launchStartWait = time.Millisecond
 	rec := store.sessions["mer-1"]
-	rec.StaleBinary = &domain.SessionStaleBinary{Version: "new", Since: time.Now()}
 	store.sessions[rec.ID] = rec
-	_, err := mgr.resumeAgentRecordWithPolicy(context.Background(), "version refresh", rec, true)
+	_, err := mgr.resumeAgentRecordWithPolicy(context.Background(), "native resume", rec, true)
 	if err == nil {
 		t.Fatal("failed startup reported as migrated")
 	}
 	got := store.sessions[rec.ID]
-	if got.Metadata.RuntimeLaunchID != "launch-old" || got.Metadata.AgentSessionID != "agent-x" || got.StaleBinary == nil || got.IsTerminated {
-		t.Fatalf("failed migration lost recoverable state: %+v", got)
+	if got.Metadata.RuntimeLaunchID != "launch-old" || got.Metadata.AgentSessionID != "agent-x" || got.IsTerminated {
+		t.Fatalf("failed native resume lost recoverable state: %+v", got)
 	}
 }
 

@@ -823,9 +823,6 @@ type Session struct {
 	BranchState                      string
 	RequestedOutput                  string
 	RuntimeReleasedLaunchID          string
-	StaleBinarySince                 sql.NullTime
-	StaleBinaryVersion               string
-	StaleBinaryLaunch                string
 	LaunchOptions                    string
 	BranchNaming                     bool
 	TemporaryBranch                  string

@@ -19762,8 +19762,6 @@ components:
           - mergeable
           - merged
           type: string
-        staleBinary:
-          $ref: '#/components/schemas/SessionStaleBinary'
         status:
           enum:
           - working
@@ -25439,19 +25437,6 @@ components:
       - snippet
       - rank
       - createdAt
-      type: object
-    SessionStaleBinary:
-      properties:
-        since:
-          format: date-time
-          type: string
-        version:
-          description: Harness release now installed; the session moves to it on its
-            next launch.
-          type: string
-      required:
-      - version
-      - since
       type: object
     SessionStepResponse:
       properties:
