@@ -1,6 +1,5 @@
 # Node / Electron
 node_modules/
-.pnpm/
 dist/
 out/
 build/
@@ -36,7 +35,6 @@ session-events.jsonl.*
 
 # Local scratch workspace (icon generation, throwaway scripts)
 .cache/
-frontend/.tanstack/
 
 # AO reviewer scratch output. The reviewer agent runs inside the worker's
 # worktree; its review writeup must never be committed onto the worker branch.
@@ -76,15 +74,8 @@ builder-debug.yml
 frontend/test-results/
 /output/
 
-# built daemon binary copied into the frontend bundle dir
-frontend/daemon/
-# built AO Browser Bridge extension (scripts/build-browser-extension.mjs)
-frontend/browser-extension/
+# Independently packaged daemon runtime resources
 /resources/
-
-# pinned native binaries (browser automation, cloudflared) copied during package preparation
-frontend/agent-browser/
-frontend/cloudflared/
 
 # Locally-added agent skills (not for the team), except curated project skills
 .agents/
@@ -100,14 +91,5 @@ frontend/cloudflared/
 !.agents/skills/pr-description/**
 skills-lock.json
 
-# e2e pod gate: downloaded pod logs/traces (uploaded as CI artifacts, not committed)
-e2e-artifacts/
-
-# Local pnpm artifacts
-pnpm-lock.yaml
-
 # Serena MCP local project config
 .serena/
-
-/frontend/wake-helper/
-/frontend/dictation-helper/
