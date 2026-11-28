@@ -24,7 +24,6 @@ import {
 	HISTORY_PUSH_TAG,
 	KEY_BACKSPACE_COMMAND,
 	KEY_ENTER_COMMAND,
-	KEY_ESCAPE_COMMAND,
 	KEY_TAB_COMMAND,
 	SKIP_DOM_SELECTION_TAG,
 	TextNode,
@@ -43,7 +42,6 @@ import {
 	useContext,
 	useEffect,
 	useImperativeHandle,
-	useId,
 	useLayoutEffect,
 	useRef,
 	useState,
@@ -77,8 +75,6 @@ export type ComposerEditorSnapshot = {
 	/** The caret's offset into text; undefined without a selection in the editor. */
 	caret?: number;
 };
-
-export type ComposerPromptSuggestion = { id: string; text: string; onDismiss?: () => void };
 
 export type ComposerEditorHandle = {
 	focus(): void;
@@ -565,16 +561,13 @@ const EditorBridge = forwardRef<
 	{
 		disabled?: boolean;
 		enterSends: boolean;
-		promptSuggestion?: ComposerPromptSuggestion;
-		onDismissSuggestion: () => void;
-		onEmptyChange: (empty: boolean) => void;
 		/** Staged paths of the images attached right now. */
 		attachedImages: () => string[];
 		onChange: (snapshot: ComposerEditorSnapshot) => void;
 		onComplete: (snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab") => string | undefined;
 		onEnter: (snapshot: ComposerEditorSnapshot, event: globalThis.KeyboardEvent) => boolean;
 	}
->(function EditorBridge({ disabled, enterSends, promptSuggestion, onDismissSuggestion, onEmptyChange, attachedImages, onChange, onComplete, onEnter }, ref) {
+>(function EditorBridge({ disabled, enterSends, attachedImages, onChange, onComplete, onEnter }, ref) {
 	const [editor] = useLexicalComposerContext();
 
 	useEffect(() => editor.setEditable(!disabled), [disabled, editor]);
@@ -647,15 +640,11 @@ const EditorBridge = forwardRef<
 	);
 
 	useLayoutEffect(() => {
-		// Draft edits and Tab acceptance only hide the hint; Escape dismisses it.
-		const updateEmpty = () => onEmptyChange($serializeComposer().length === 0);
-		editor.getEditorState().read(updateEmpty);
 		return editor.registerUpdateListener(({ editorState, tags }) => {
-			editorState.read(updateEmpty);
 			if (tags.has(PROGRAMMATIC_TEXT_UPDATE_TAG)) return;
 			editorState.read(() => onChange(editorSnapshot()));
 		});
-	}, [editor, onChange, onEmptyChange]);
+	}, [editor, onChange]);
 
 	useEffect(() => {
 		const complete = (event: globalThis.KeyboardEvent | null, key: "Enter" | "Tab") => {
@@ -666,23 +655,6 @@ const EditorBridge = forwardRef<
 			if (event?.isComposing || event?.keyCode === 229 || event?.shiftKey || editor.isComposing()) return false;
 			if (key === "Enter" && !enterSends && !event?.metaKey && !event?.ctrlKey) return false;
 			const snapshot = editorSnapshot();
-			if (
-				key === "Tab" && promptSuggestion && !snapshot.text &&
-				!event?.altKey && !event?.ctrlKey && !event?.metaKey
-			) {
-				const selection = $getSelection();
-				if (!$isRangeSelection(selection) || !selection.isCollapsed()) return false;
-				$addUpdateTag(HISTORY_PUSH_TAG);
-				// End a generated @path or /skill with a boundary, including after draft
-				// restore. Outgoing text is trimmed; ordinary prose stays unchanged.
-				const trailingTrigger = findActiveTrigger(promptSuggestion.text, promptSuggestion.text.length);
-				selection.insertText(promptSuggestion.text + (trailingTrigger ? " " : ""));
-				if (event) {
-					completionHandledEvents.add(event);
-					event.preventDefault();
-				}
-				return true;
-			}
 			const value = onComplete(snapshot, key);
 			if (snapshot.trigger && value) {
 				if (!$insertComposerToken(snapshot.trigger, value)) return false;
@@ -716,20 +688,11 @@ const EditorBridge = forwardRef<
 			(event) => complete(event, "Tab"),
 			COMMAND_PRIORITY_HIGH,
 		);
-		const removeEscape = editor.registerCommand(KEY_ESCAPE_COMMAND, (event) => {
-			if (!promptSuggestion || $serializeComposer() || event.isComposing || editor.isComposing()) return false;
-			onDismissSuggestion();
-			completionHandledEvents.add(event);
-			event.preventDefault();
-			event.stopPropagation();
-			return true;
-		}, COMMAND_PRIORITY_HIGH);
 		return () => {
 			removeEnter();
 			removeTab();
-			removeEscape();
 		};
-	}, [editor, enterSends, onComplete, onDismissSuggestion, onEnter, promptSuggestion]);
+	}, [editor, enterSends, onComplete, onEnter]);
 
 	// Markdown list keys. They run after send and completion above decline the
 	// key, so they only ever replace a plain newline, Tab focus move or Backspace.
@@ -811,7 +774,6 @@ export const ComposerEditor = forwardRef<
 		concealed?: boolean;
 		label: string;
 		placeholder: string;
-		promptSuggestion?: ComposerPromptSuggestion;
 		menuOpen: boolean;
 		menuId: string;
 		activeIndex: number;
@@ -831,7 +793,6 @@ export const ComposerEditor = forwardRef<
 		concealed,
 		label,
 		placeholder,
-		promptSuggestion,
 		menuOpen,
 		menuId,
 		activeIndex,
@@ -845,20 +806,7 @@ export const ComposerEditor = forwardRef<
 	},
 	ref,
 ) {
-	const { t } = useTranslation();
-	const suggestionDescriptionId = useId();
-	const [dismissedSuggestionId, setDismissedSuggestionId] = useState<string>();
-	const [empty, setEmpty] = useState(true);
 	const locked = Boolean(disabled) || readOnly;
-	const suggestion = empty && !locked && !concealed && promptSuggestion?.id !== dismissedSuggestionId
-		? promptSuggestion
-		: undefined;
-	const dismissSuggestion = useCallback(() => {
-		if (promptSuggestion) {
-			setDismissedSuggestionId(promptSuggestion.id);
-			promptSuggestion.onDismiss?.();
-		}
-	}, [promptSuggestion]);
 	const initialConfig = {
 		namespace: "AOChatComposer",
 		nodes: [ComposerTokenNode],
@@ -880,29 +828,24 @@ export const ComposerEditor = forwardRef<
 			<div className={cn(
 				"py-1 text-base! leading-relaxed text-muted-foreground",
 				COMPOSER_TEXT_INSET,
-				suggestion
-					? "min-h-[4.5rem] whitespace-pre-wrap break-words"
-					// Same gutter as the field below, so the first typed character lands where the placeholder began.
-					: cn("pointer-events-none absolute inset-x-0 top-0 overflow-hidden", COMPOSER_SCROLL_GUTTER),
+				"pointer-events-none absolute inset-x-0 top-0 overflow-hidden",
+				COMPOSER_SCROLL_GUTTER,
 			)}>
-				{suggestion ? <span data-testid="prompt-suggestion">{suggestion.text}</span> : (
-					<FadingPlaceholder text={placeholder} />
-				)}
+				<FadingPlaceholder text={placeholder} />
 			</div>
 		),
-		[placeholder, suggestion],
+		[placeholder],
 	);
 
 	return (
 		<LexicalComposer initialConfig={initialConfig}>
 			<ComposerImages.Provider value={images}>
-			<div data-composer-editor="" className={cn("relative", suggestion && cn("max-h-[var(--ao-composer-max-height,10rem)] overflow-y-auto overscroll-contain", COMPOSER_SCROLL_GUTTER))}>
+			<div data-composer-editor="" className="relative">
 				<PlainTextPlugin
 					contentEditable={
 						<ContentEditable
 							aria-label={label}
 							aria-placeholder={placeholder}
-							aria-describedby={suggestion ? suggestionDescriptionId : undefined}
 							placeholder={placeholderNode}
 							aria-disabled={disabled || undefined}
 							role="combobox"
@@ -911,7 +854,7 @@ export const ComposerEditor = forwardRef<
 							aria-activedescendant={
 								menuOpen ? `${menuId}-option-${activeIndex}` : undefined
 							}
-							aria-autocomplete={suggestion ? "both" : "list"}
+							aria-autocomplete="list"
 							onCompositionStart={() => onCompositionChange(true)}
 							onCompositionEnd={() => onCompositionChange(false)}
 							onKeyDown={(event) => {
@@ -925,7 +868,6 @@ export const ComposerEditor = forwardRef<
 								"max-h-[var(--ao-composer-max-height,10rem)] min-h-[4.5rem] w-full overflow-y-auto overscroll-contain bg-transparent py-1 text-base! leading-relaxed text-foreground caret-foreground outline-none selection:bg-foreground selection:text-on-foreground",
 								COMPOSER_TEXT_INSET,
 								COMPOSER_SCROLL_GUTTER,
-								suggestion && "absolute inset-0 overflow-visible overscroll-auto",
 								concealed ? "invisible" : disabled && "opacity-50",
 							)}
 						/>
@@ -933,19 +875,11 @@ export const ComposerEditor = forwardRef<
 					ErrorBoundary={LexicalErrorBoundary}
 				/>
 				{concealed ? <div aria-hidden="true">{placeholderNode()}</div> : null}
-				{suggestion ? (
-					<span id={suggestionDescriptionId} className="sr-only">
-						{t("chat.promptSuggestion.description", { prompt: suggestion.text })}
-					</span>
-				) : null}
 				<HistoryPlugin />
 				<EditorBridge
 					ref={ref}
 					disabled={locked}
 					enterSends={enterSends}
-					promptSuggestion={suggestion}
-					onDismissSuggestion={dismissSuggestion}
-					onEmptyChange={setEmpty}
 					attachedImages={attachedImages}
 					onChange={onChange}
 					onComplete={onComplete}

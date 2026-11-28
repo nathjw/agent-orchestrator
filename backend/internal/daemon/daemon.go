@@ -364,7 +364,6 @@ func Run() (retErr error) {
 	// observer they ask for early refreshes, so they hold a late-bound handle.
 	reviewRefresher := &scmReviewRefresher{}
 	chatSvc := chatsvc.New(chatsvc.Options{
-		PromptSuggestionsDisabled: true,
 
 		PRChanged:           reviewRefresher.RequestSessionRefresh,
 		Store:               store,

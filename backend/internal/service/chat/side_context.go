@@ -168,7 +168,7 @@ func (s *Service) lockCurrentSide(ctx context.Context, side domain.SideConversat
 		return nil, nil, err
 	}
 	var rows ConversationRows
-	if reader, ok := s.store.(promptSuggestionTurnReader); ok {
+	if reader, ok := s.store.(latestConversationTurnReader); ok {
 		var latest domain.ConversationTurn
 		latest, err = reader.LatestConversationTurn(ctx, source.conversation.ID)
 		rows.Turns = []domain.ConversationTurn{latest}

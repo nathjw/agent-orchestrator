@@ -175,7 +175,6 @@ vi.mock("./ChatWorkspace", async () => {
 			configOptionError,
 			configOptions,
 			models,
-			promptSuggestion,
 			snapshot,
 			shellTarget,
 			onAddToSideChat,
@@ -204,7 +203,6 @@ vi.mock("./ChatWorkspace", async () => {
 			configOptionError?: string;
 			configOptions?: ChatConfigOption[];
 			models: ChatModel[];
-			promptSuggestion?: { id: string; text: string };
 			snapshot: Pick<ConversationSnapshot, "conversationId" | "sessionId" | "harness" | "settings">;
 			shellTarget?: { handleId: string };
 		}) => {
@@ -235,7 +233,6 @@ vi.mock("./ChatWorkspace", async () => {
 						</div>
 					))}
 					{snapshot.harness === "claude-code" && <TurnSettingsBar models={models} settings={snapshot.settings} harness={snapshot.harness} configOptions={configOptions} onChangeConfigOption={() => {}} />}
-					<div data-testid="prompt-suggestion">{promptSuggestion?.text}</div>
 					<div data-testid="conversation-id">{snapshot.conversationId}</div>
 					<div data-testid="find-request" data-request-id={findRequest?.id ?? ""}>{findRequest ? `${findRequest.query}@${findRequest.messageId ?? ""}` : ""}</div>
 					<button type="button" onClick={() => { if (findRequest) onFindRequestHandled?.(findRequest.id); }}>Apply find request</button>
@@ -614,78 +611,6 @@ describe("SessionChatSurface search reveal", () => {
 		);
 		await waitFor(() => expect(screen.getByTestId("annotation-request")).toHaveTextContent("msg-1"));
 		expect(screen.getByTestId("find-request")).toBeEmptyDOMElement();
-	});
-});
-
-describe("SessionChatSurface prompt suggestions", () => {
-	function settleConversation() {
-		conversationState.snapshot = {
-			...snapshotFor(session.id),
-			turns: [{ id: "turn-1", state: "completed", requestedAt: "2026-10-12T00:00:00Z" }],
-		};
-		postMock.mockResolvedValue({ data: { turnId: "turn-1", prompt: "Explain the fix." } });
-	}
-
-	it("forwards a settled conversation suggestion and hides it while new work is fenced", async () => {
-		settleConversation();
-		const client = new QueryClient();
-		const tree = (newWorkDisabled = false) =>
-			<Wrapper client={client}><SessionChatSurface session={session} newWorkDisabled={newWorkDisabled} /></Wrapper>;
-		const view = render(tree());
-		await waitFor(() => expect(screen.getByTestId("prompt-suggestion")).toHaveTextContent("Explain the fix."));
-		view.rerender(tree(true));
-		expect(screen.getByTestId("prompt-suggestion")).toBeEmptyDOMElement();
-		view.rerender(tree());
-		expect(screen.getByTestId("prompt-suggestion")).toHaveTextContent("Explain the fix.");
-		expect(postMock).toHaveBeenCalledOnce();
-	});
-
-	it("waits for the target controller to become ready even when its last turn is completed", async () => {
-		settleConversation();
-		conversationState.snapshot = { ...conversationState.snapshot, capabilities: [], controller: { state: "connecting" } };
-		const client = new QueryClient();
-		const tree = () => <Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>;
-		const view = render(tree());
-		expect(postMock).not.toHaveBeenCalled();
-		conversationState.snapshot = { ...conversationState.snapshot, capabilities: [], controller: { state: "ready" } };
-		view.rerender(tree());
-		await waitFor(() => expect(postMock).toHaveBeenCalledOnce());
-	});
-
-	it("keeps an in-flight suggestion while a file pane temporarily hides the composer", async () => {
-		settleConversation();
-		let signal: AbortSignal | undefined;
-		let resolve!: (value: unknown) => void;
-		postMock.mockImplementation((_path, options: { signal: AbortSignal }) => {
-			signal = options.signal;
-			return new Promise((complete) => { resolve = complete; });
-		});
-		const client = new QueryClient();
-		const tree = (workspaceFileActive = false) => <Wrapper client={client}><SessionChatSurface session={session} workspaceFileActive={workspaceFileActive} /></Wrapper>;
-		const view = render(tree());
-		await waitFor(() => expect(postMock).toHaveBeenCalledOnce());
-		view.rerender(tree(true));
-		expect(signal?.aborted).toBe(false);
-		expect(screen.getByTestId("prompt-suggestion")).toBeEmptyDOMElement();
-		await act(async () => resolve({ data: { turnId: "turn-1", prompt: "Explain the fix." } }));
-		view.rerender(tree());
-		await waitFor(() => expect(screen.getByTestId("prompt-suggestion")).toHaveTextContent("Explain the fix."));
-		expect(postMock).toHaveBeenCalledOnce();
-	});
-
-	it.each([
-		{ workspaceFileActive: true },
-		{ workspaceActiveTabKey: "file:README.md" },
-		{ reviewerChatSelected: true },
-		{ reviewerTarget: { kind: "reviewer" as const, handleId: "review-1", harness: "codex", sessionId: session.id } },
-		{ shellTarget: { kind: "shell" as const, handleId: "shell-1", generation: "generation-1", title: "Shell" } },
-		{ controllerTransitioning: true },
-		{ agentResuming: true },
-	])("does not generate while the primary chat is inactive or blocked %#", (props) => {
-		settleConversation();
-		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} {...props} /></Wrapper>);
-		expect(postMock).not.toHaveBeenCalled();
-		expect(screen.getByTestId("prompt-suggestion")).toBeEmptyDOMElement();
 	});
 });
 

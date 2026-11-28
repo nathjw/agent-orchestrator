@@ -164,7 +164,7 @@ func lastAssistantAPIMessageID(rows ConversationRows, turnID string) string {
 // settled. A latest turn the agent never accepted carries no provider id for
 // Codex to anchor on, so the last finished one is used instead.
 func (s *Service) latestForkTurn(ctx context.Context, conversationID string, mode sessionForkMode) (domain.ConversationTurn, bool, error) {
-	if reader, ok := s.store.(promptSuggestionTurnReader); ok {
+	if reader, ok := s.store.(latestConversationTurnReader); ok {
 		latest, err := reader.LatestConversationTurn(ctx, conversationID)
 		if errors.Is(err, domain.ErrNoConversationTurn) {
 			return domain.ConversationTurn{}, false, nil

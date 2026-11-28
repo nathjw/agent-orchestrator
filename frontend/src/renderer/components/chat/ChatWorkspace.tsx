@@ -196,7 +196,6 @@ import { pageHidden } from "../../lib/page-hidden";
 import { ChatImageSourceProvider } from "./chat-image-source";
 import { ChatImageViewerScope } from "./ChatImage";
 import type { AgentSwitchProps } from "./AgentSwitchPicker";
-import type { ComposerPromptSuggestion } from "./ComposerEditor";
 import { ChatTokenSkills } from "./sentComposerTokens";
 import { ChatComposer, type ChatComposerHandle, type StoredComposerAttachment } from "./ChatComposer";
 import { ContextMeter } from "./ContextMeter";
@@ -423,7 +422,6 @@ export interface ChatWorkspaceProps {
 	/** Called once the chat applied findRequest, so its owner drops it rather than have a later mount open find again. */
 	onFindRequestHandled?: (id: string) => void;
 	snapshot: ConversationSnapshot;
-	promptSuggestion?: ComposerPromptSuggestion;
 	/** Renderer-owned state identity; the snapshot's sessionId remains the daemon wire ID. */
 	uiSessionId?: string;
 	/** Durable draft owner for a conversation that is not a worker session. */
@@ -814,7 +812,6 @@ function ChatWorkspaceContent({
 	snapshot,
  inspectionSessionId=snapshot.sessionId,
  inspectionReviewId,
-	promptSuggestion,
 	sessionTitle,
 	sessionRole = "worker",
 	assetBaseUrl,
@@ -2401,11 +2398,7 @@ function ChatWorkspaceContent({
 										sentMessages={sentMessages}
 										sentMessagesScope={`${snapshot.conversationId}:${snapshot.activeBranchId ?? ""}`}
 										draftSeed={composerDraftSeed}
-										promptSuggestion={!queueEdit && !composerApproval && !composerElicitation && !turn &&
-											!busy && !sendPending && !steerPending && !agentInputDisabled && !newWorkDisabled &&
-											!controllerTransitioning && !loadingQuietly && !agentResuming &&
-											!workspaceActiveTabKey && !reviewerActive && !shellActive && snapshot.controller.state === "ready"
-											? promptSuggestion : undefined}
+
 										editingQueuedTurnId={queueEdit?.turnId}
 										queuedEditRecovery={Boolean(queueEdit?.clientMessageId)}
 										savingQueuedEditPending={Boolean(

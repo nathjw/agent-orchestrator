@@ -115,11 +115,6 @@ type Service struct {
 	// executable; the update starts them again, so their queue is kept.
 	updateStops map[domain.SessionID]bool
 
-	runPromptSuggestion   func(context.Context, domain.SessionID, string, string, string) (string, error)
-	promptSuggestionSlots chan struct{}
-
-	promptSuggestionsDisabled bool
-
 	mu               sync.RWMutex
 	controllers      map[domain.SessionID]*Controller
 	ownerControllers map[domain.ConversationOwner]*Controller
@@ -170,9 +165,6 @@ func (g controllerGate) unlock() { <-g }
 // Options configures a Service. The id factory and clock are injected so tests
 // are deterministic.
 type Options struct {
-	// PromptSuggestionsDisabled forbids optional next-message model calls.
-	PromptSuggestionsDisabled bool
-
 	AppRunID   string
 	Store      Store
 	Reader     SnapshotReader
@@ -236,8 +228,6 @@ func New(opts Options) *Service {
 		now = func() time.Time { return time.Now().UTC() }
 	}
 	svc := &Service{
-		promptSuggestionsDisabled: opts.PromptSuggestionsDisabled,
-
 		store:                  opts.Store,
 		reader:                 opts.Reader,
 		pageReader:             opts.PageReader,
@@ -269,7 +259,6 @@ func New(opts Options) *Service {
 		waking:                 make(map[domain.SessionID]int),
 		wakeRuns:               make(map[domain.SessionID]*wakeRun),
 		backgroundWakes:        make(map[domain.SessionID]bool),
-		promptSuggestionSlots:  make(chan struct{}, 2),
 	}
 	svc.sides = newSideManager(svc, newMemorySideStore(), opts.AppRunID)
 	return svc

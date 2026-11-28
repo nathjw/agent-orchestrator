@@ -3501,7 +3501,6 @@
 	"chat.draftDiscard.nativeMessage": "Этот черновик Chat ещё не сохранён надёжно.",
 	"chat.draftDiscard.stay": "Остаться",
 	"chat.draftDiscard.leaveAnyway": "Всё равно выйти",
-	"chat.promptSuggestion.description": "Предлагаемое следующее сообщение: {{prompt}}. Нажмите Tab, чтобы использовать его, или Escape, чтобы отклонить.",
 	"chat.edit.abandonRecovery": "Отказаться от восстановления изменения",
 	"chat.welcome.heading": "Над чем вы хотите поработать?",
 	"chat.welcome.artifactHeading": "Что вы хотите создать?",
