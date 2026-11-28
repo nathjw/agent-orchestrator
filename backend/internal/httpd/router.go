@@ -41,12 +41,11 @@ type ControlDeps struct {
 // Middleware order (outermost first):
 //
 //	RequestID     → attach a request id for correlation
-//	requestLogger → slog-backed access log + 5xx telemetry, carries the request id
+//	requestLogger → slog-backed access log and 5xx errors, carries the request id
 //	recoverer     → turn a handler panic into 500 instead of crashing the daemon
 //	rendererOrigin → exact renderer-origin boundary for Codex account management
 //	                 and computer use
 //	cors          → CORS allowlist for the Electron renderer / dev origins
-//	surface       → tag the request desktop/mobile/cli for product telemetry
 //
 // The per-request timeout is deliberately not global: it wraps only bounded
 // REST routes, never long-lived terminal streams or health probes.
@@ -67,7 +66,6 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	r.Use(rendererOriginMiddleware(cfg.AllowedOrigins))
 	r.Use(mobileControlOriginMiddleware(cfg.AllowedOrigins))
 	r.Use(corsMiddleware(cfg.AllowedOrigins))
-	r.Use(requestSurfaceMiddleware(cfg.AllowedOrigins))
 	r.Use(previewOriginMiddleware(api.sessions))
 	r.Use(api.sessions.TaskAgentMutationGuard)
 

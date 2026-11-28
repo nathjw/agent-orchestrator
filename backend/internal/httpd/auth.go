@@ -306,11 +306,6 @@ func maybeSetPreviewAuthCookie(w http.ResponseWriter, r *http.Request, tok strin
 	})
 }
 
-// authMiddleware authenticates LAN requests against the current connection
-// password. connected, which may be nil, is notified of the source address of
-// every request that authenticates; it exists so telemetry can observe that a
-// phone actually reached this desktop, and it must not block the request, since
-// it runs inline on every authenticated call.
 // identityProbePath is the one route the LAN listener serves without the
 // connection password. The phone races several endpoints, and a private
 // address is not an identity: 192.168.1.42 exists on most networks. Verifying

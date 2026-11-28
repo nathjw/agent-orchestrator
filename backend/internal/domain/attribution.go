@@ -2,9 +2,7 @@ package domain
 
 import "time"
 
-// SessionCreator records who caused a session to exist. It is a closed
-// vocabulary so product telemetry can tell human-started work from work an
-// agent or a schedule started on the user's behalf.
+// SessionCreator identifies unattended starts for automatic-spawn admission.
 type SessionCreator string
 
 // Session creators.
@@ -29,26 +27,6 @@ func (c SessionCreator) Valid() bool {
 		return true
 	}
 	return false
-}
-
-// RequestSurface is the client a daemon request came from. It is derived by
-// the HTTP layer from transport facts, never supplied by the caller.
-type RequestSurface string
-
-// Request surfaces.
-const (
-	RequestSurfaceDesktop RequestSurface = "desktop"
-	RequestSurfaceMobile  RequestSurface = "mobile"
-	// RequestSurfaceCLI is a native client with no browser origin on the
-	// loopback listener: the `ao` CLI, or a local script calling the API.
-	RequestSurfaceCLI RequestSurface = "cli"
-)
-
-// SessionTelemetryFacts are analytics facts kept beside a session row. Zero
-// values mean unknown: sessions created before they were recorded have none.
-type SessionTelemetryFacts struct {
-	CreatedBy         SessionCreator
-	WaitingInputCount int64
 }
 
 // AutoSpawnPause reports that automatic starts (tracker intake, schedules)

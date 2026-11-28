@@ -503,6 +503,3 @@ func agentBrowserURL(raw string) *url.URL {
 	}
 	return u
 }
-
-// userMessageRecorder reuses the session service, which owns session telemetry,
-// to report human chat sends. Nil when the service cannot record.

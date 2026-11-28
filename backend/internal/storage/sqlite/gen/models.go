@@ -1034,13 +1034,6 @@ type SessionSearchOwner struct {
 	Token string
 }
 
-type SessionTelemetry struct {
-	SessionID         string
-	CreatedBy         string
-	WaitingInputCount int64
-	EndClaimed        int64
-}
-
 type SessionTerminalTitle struct {
 	SessionID string
 	Title     string
