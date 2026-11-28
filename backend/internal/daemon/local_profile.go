@@ -5,13 +5,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 )
 
-// Applied after config loading: neither a legacy config nor inherited telemetry
-// credentials may restore capabilities excluded from the private artifact.
+// Applied after config loading to disable capabilities excluded from the private artifact.
 func applyLocalProfile(cfg *config.Config) {
 	if !localprofile.Enabled {
 		return
 	}
-	cfg.Telemetry = config.TelemetryConfig{Remote: config.TelemetryRemoteOff}
 	cfg.CloudOffering = false
 	cfg.CloudControlPlaneURL = ""
 	cfg.HarnessUpdateChecks = false

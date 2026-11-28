@@ -144,8 +144,6 @@ func Run() (retErr error) {
 	if err := prepareLocalStateDirectory(cfg.StateDir); err != nil {
 		return fmt.Errorf("prepare private daemon state: %w", err)
 	}
-	// Do not pass inherited telemetry credentials to agent processes.
-	config.ScrubTelemetryEnv()
 	// A daemon started from an AO shell tab must not pass that tab's marker to
 	// the agents it launches, or none of them would name itself to the daemon.
 	// Shell tabs set it again explicitly.
@@ -166,7 +164,7 @@ func Run() (retErr error) {
 	if cfg.RunFilePath != "" {
 		logRoot = filepath.Dir(cfg.RunFilePath)
 	}
-	lifecycle := lifecyclelog.Open(logRoot, cfg.Telemetry.AppVersion)
+	lifecycle := lifecyclelog.Open(logRoot, "")
 	startedAt := time.Now()
 	startFields := lifecyclelog.ProcessContext()
 	startFields["owner"] = os.Getenv("AO_OWNER")

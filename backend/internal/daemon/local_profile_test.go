@@ -7,15 +7,12 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 )
 
-func TestLocalProfileOverridesLegacyConfigurationAndTelemetryCredentials(t *testing.T) {
+func TestLocalProfileOverridesLegacyConfiguration(t *testing.T) {
 	cfg := config.Config{DataDir: t.TempDir(), Port: 3001, CloudOffering: true, CloudControlPlaneURL: "https://cloud.example",
 		HarnessUpdateChecks: true, UpdateWhenIdle: true, UpdateWhileRunning: true, VersionRefresh: true, TUIVersionRefresh: true,
-		AgentBrowserURL: "http://127.0.0.1:9222", AgentBrowserToken: "legacy",
-		Telemetry: config.TelemetryConfig{Events: true, Metrics: true, Remote: config.TelemetryRemotePostHog, PostHogKey: "legacy", SentryDSN: "https://key@example.com/1"}}
+		AgentBrowserURL: "http://127.0.0.1:9222", AgentBrowserToken: "legacy"}
+
 	applyLocalProfile(&cfg)
-	if cfg.Telemetry.Events || cfg.Telemetry.Metrics || cfg.Telemetry.PostHogKey != "" || cfg.Telemetry.SentryDSN != "" || cfg.Telemetry.Remote != config.TelemetryRemoteOff {
-		t.Fatal("legacy telemetry settings survived")
-	}
 	if cfg.CloudOffering || cfg.CloudControlPlaneURL != "" || cfg.HarnessUpdateChecks || cfg.UpdateWhenIdle || cfg.UpdateWhileRunning || cfg.VersionRefresh || cfg.TUIVersionRefresh || cfg.AgentBrowserURL != "" || cfg.AgentBrowserToken != "" {
 		t.Fatal("excluded capability survived")
 	}
@@ -24,6 +21,6 @@ func TestLocalProfileOverridesLegacyConfigurationAndTelemetryCredentials(t *test
 	}
 	entries, err := os.ReadDir(cfg.DataDir)
 	if err != nil || len(entries) != 0 {
-		t.Fatalf("telemetry created local identity/state: %v, %v", entries, err)
+		t.Fatalf("configuration created local state: %v, %v", entries, err)
 	}
 }
