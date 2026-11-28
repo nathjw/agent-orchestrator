@@ -32,12 +32,6 @@ const (
 	// DefaultShutdownTimeout is the hard cap on graceful shutdown. After this
 	// the process exits even if connections are still draining.
 	DefaultShutdownTimeout = 10 * time.Second
-	// DefaultHarnessUpdateInterval is how often the daemon re-checks installed
-	// harnesses for updates after its startup check. A full pass probes each
-	// harness CLI, so it runs a few times a day rather than continuously.
-	DefaultHarnessUpdateInterval = 6 * time.Hour
-	// MinHarnessUpdateInterval is the shortest AO_HARNESS_UPDATE_INTERVAL accepted.
-	MinHarnessUpdateInterval = time.Hour
 	// DefaultAgent is the compatibility value used when AO_AGENT is unset. The
 	// daemon validates it at startup, but worker/orchestrator spawns resolve from
 	// explicit requests or project role config instead of falling back to it.
@@ -104,14 +98,6 @@ type Config struct {
 	// AllowedOrigins are the browser origins granted CORS read access (see
 	// DefaultAllowedOrigins). Overridden by AO_ALLOWED_ORIGINS.
 	AllowedOrigins []string
-	// HarnessUpdateChecks lets the daemon compare installed harnesses with their
-	// release sources over the network. AO_HARNESS_UPDATE_CHECKS=off disables
-	// it for offline or policy-restricted machines.
-	HarnessUpdateChecks bool
-	// HarnessUpdateInterval is how often the daemon re-checks installed
-	// harnesses after its startup check. AO_HARNESS_UPDATE_INTERVAL overrides
-	// it; values below MinHarnessUpdateInterval are rejected.
-	HarnessUpdateInterval time.Duration
 	// UpdateWhileRunning lets a harness update run while the harness's
 	// sessions stay open, when its installer keeps the running release usable
 	// and the user confirms. AO_UPDATE_WHILE_RUNNING=off makes every update
@@ -194,8 +180,6 @@ func Load() (Config, error) {
 		Agent:                  DefaultAgent,
 		AllowedOrigins:         DefaultAllowedOrigins,
 		LocalOffering:          true,
-		HarnessUpdateChecks:    true,
-		HarnessUpdateInterval:  DefaultHarnessUpdateInterval,
 		UpdateWhileRunning:     true,
 		UpdateWhenIdle:         true,
 		ManagedHarnessInstalls: true,
@@ -268,13 +252,6 @@ func Load() (Config, error) {
 		cfg.AllowedOrigins = origins
 	}
 
-	if raw, present := os.LookupEnv("AO_HARNESS_UPDATE_CHECKS"); present && strings.TrimSpace(raw) != "" {
-		v, err := parseToggleEnv("AO_HARNESS_UPDATE_CHECKS", raw)
-		if err != nil {
-			return Config{}, err
-		}
-		cfg.HarnessUpdateChecks = v
-	}
 	if raw, present := os.LookupEnv("AO_UPDATE_WHILE_RUNNING"); present && strings.TrimSpace(raw) != "" {
 		v, err := parseToggleEnv("AO_UPDATE_WHILE_RUNNING", raw)
 		if err != nil {
@@ -297,16 +274,6 @@ func Load() (Config, error) {
 			return Config{}, err
 		}
 		cfg.ManagedHarnessInstalls = v
-	}
-	if raw, present := os.LookupEnv("AO_HARNESS_UPDATE_INTERVAL"); present && strings.TrimSpace(raw) != "" {
-		d, err := parsePositiveDuration("AO_HARNESS_UPDATE_INTERVAL", strings.TrimSpace(raw))
-		if err != nil {
-			return Config{}, err
-		}
-		if d < MinHarnessUpdateInterval {
-			return Config{}, fmt.Errorf("invalid AO_HARNESS_UPDATE_INTERVAL %q: must be at least %s", raw, MinHarnessUpdateInterval)
-		}
-		cfg.HarnessUpdateInterval = d
 	}
 	if raw, ok := os.LookupEnv("AO_GITLAB_ALLOWED_HOSTS"); ok && raw != "" {
 		hosts := make([]string, 0, 4)

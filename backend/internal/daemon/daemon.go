@@ -805,7 +805,7 @@ func Run() (retErr error) {
 		Verifier:                  systeminstall.NewVerifier(agents, hostCommands),
 		Sessions:                  store,
 		Reviewers:                 store,
-		DisableUpdateChecks:       !cfg.HarnessUpdateChecks,
+		DisableUpdateChecks:       true,
 		DisableUpdateWhileRunning: !cfg.UpdateWhileRunning,
 		UpdateWhenIdle:            cfg.UpdateWhenIdle,
 		ManagedRoot:               managedHarnessRoot(cfg),
@@ -1156,14 +1156,7 @@ func Run() (retErr error) {
 		// lazily Ensure on demand. Kick it here, after the listener is live, so its
 		// bounded subprocess probes no longer contend with the synchronous
 		// migration and fencing reconcile that gate the port bind.
-		readinessDone := agentSvc.WarmReadiness()
-		if cfg.HarnessUpdateChecks {
-			go func() {
-				watchInstalledHarnessUpdates(ctx, readinessDone, cfg.HarnessUpdateInterval, agentSvc.EnsureInstallationReadiness, func(ctx context.Context, target systeminstall.Target, refresh bool) (systeminstall.UpdateAdvisory, error) {
-					return systemInstall.UpdateAdvisory(ctx, target, refresh)
-				}, log)
-			}()
-		}
+		agentSvc.WarmReadiness()
 		done := make(chan struct{})
 		startupReconcileDone = done
 		go func() {

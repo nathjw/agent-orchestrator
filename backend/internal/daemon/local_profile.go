@@ -6,7 +6,6 @@ import (
 
 // Applied after config loading to disable capabilities excluded from the private artifact.
 func applyLocalProfile(cfg *config.Config) {
-	cfg.HarnessUpdateChecks = false
 	cfg.UpdateWhileRunning = false
 	cfg.UpdateWhenIdle = false
 	cfg.AgentBrowserURL = ""
