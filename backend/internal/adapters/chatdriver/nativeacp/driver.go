@@ -62,14 +62,9 @@ type Config struct {
 	SessionMeta func(acpdriver.LaunchConfig) map[string]any
 	// SessionPreamble delivers standing context on the first prompt. See
 	// acpdriver.Config.SessionPreamble for when a binding needs it.
-	SessionPreamble func(acpdriver.LaunchConfig) []acpsdk.ContentBlock
-	// ImplicitWorkspaceDirectories: see acpdriver.Config.
-	ImplicitWorkspaceDirectories bool
-	// PromptErrorFailure restates a session/prompt error. See
-	// acpdriver.Config.PromptErrorFailure.
-	PromptErrorFailure func(error, bool) error
-	NativeHistory      func(context.Context, acpdriver.LaunchConfig, string) ([]ports.ChatEvent, error)
-	PermissionPolicy   acpdriver.PermissionPolicy
+	SessionPreamble  func(acpdriver.LaunchConfig) []acpsdk.ContentBlock
+	NativeHistory    func(context.Context, acpdriver.LaunchConfig, string) ([]ports.ChatEvent, error)
+	PermissionPolicy acpdriver.PermissionPolicy
 	// ReadOnly opts a native binding into the shared ACP read-only admission gate.
 	ReadOnly               func(acpdriver.LaunchConfig) acpdriver.ReadOnlySession
 	ClientExtension        acpdriver.ClientExtensionHandler
@@ -187,8 +182,6 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		ValidateInitialize:           cfg.ValidateInitialize,
 		SessionMeta:                  cfg.SessionMeta,
 		SessionPreamble:              cfg.SessionPreamble,
-		ImplicitWorkspaceDirectories: cfg.ImplicitWorkspaceDirectories,
-		PromptErrorFailure:           cfg.PromptErrorFailure,
 		PermissionPolicy:             cfg.PermissionPolicy,
 		ReadOnly:                     cfg.ReadOnly,
 		ClientExtension:              cfg.ClientExtension,

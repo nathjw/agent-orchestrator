@@ -63,9 +63,7 @@ type Config struct {
 	// InstallCheck optionally reports a missing chat adapter without starting
 	// anything. See ports.ChatInstallChecker.
 	InstallCheck func(context.Context) error
-	// RetryStartupExit starts the agent once more if it exits during its first handshake.
-	RetryStartupExit bool
-	Launch           func(context.Context, LaunchConfig) (Launch, error)
+	Launch       func(context.Context, LaunchConfig) (Launch, error)
 	// ValidateEnvironment checks required native configuration before session allocation.
 	ValidateEnvironment func(context.Context, map[string]string) error
 	// ValidateInitialize optionally admits only the tested ACP distribution and
@@ -73,12 +71,6 @@ type Config struct {
 	// invoking an adapter-specific version flag, which many stdio agents do not
 	// implement and which can emit protocol bytes instead of a version string.
 	ValidateInitialize func(acpsdk.InitializeResponse) error
-	// AfterInitialize runs once on a freshly initialized provider connection,
-	// before any session is created. It is for bindings whose agent needs a
-	// one-time ACP call on the connection, such as authenticating with a method
-	// the user has already completed elsewhere. It does not run when AO
-	// reattaches to a persistent host, whose provider is already set up.
-	AfterInitialize func(context.Context, *acpsdk.ClientSideConnection, acpsdk.InitializeResponse, LaunchConfig) error
 	// SessionMeta carries adapter-defined ACP extensions whenever AO creates the
 	// provider-side session object: session/new, session/load, or
 	// session/resume. Standing context such as a system prompt is process input,
@@ -102,14 +94,6 @@ type Config struct {
 	// harness whose ACP servers name their modes differently. It overrides
 	// SessionMode when it returns a mapping.
 	SessionModeForAgent func(acpsdk.InitializeResponse) func(ports.PermissionMode) string
-	// ImplicitWorkspaceDirectories declares that this agent's filesystem reach
-	// is the whole workspace root through its own process (a shell-executing
-	// agent bound to the session cwd), so multi-repo workspaces' child
-	// directories need no ACP additional-directories support: they are
-	// reachable from the agent's cwd and are simply not sent on the wire. An
-	// agent that sandboxes file access to its declared roots must NOT set
-	// this.
-	ImplicitWorkspaceDirectories bool
 	// SessionOptions maps AO's per-turn choices onto ACP config option ids.
 	SessionOptions func(ports.ChatTurnSettings) []SessionOption
 	// LaunchSessionOptions returns config options whose value is fixed for the
@@ -174,11 +158,6 @@ type Config struct {
 	// session, for a binding that reads the failure from the agent's own record,
 	// and whether the turn brought any reply text or tool call.
 	SessionPromptResponseFailure func(sessionID string, response acpsdk.PromptResponse, answered bool) error
-	// PromptErrorFailure lets a provider binding restate a session/prompt the
-	// agent answered with a JSON-RPC error, given whether the turn brought any
-	// reply text or tool call. A nil result keeps the generic error, and an
-	// authentication refusal never reaches it.
-	PromptErrorFailure func(err error, answered bool) error
 	// HistoryNotice reports a replayed user message chunk that the agent wrote
 	// into its own transcript. Replay starts no turn for it, so the agent's
 	// output after it stays in the turn before, as it did live.
@@ -443,8 +422,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	// capability is downgraded in conversationCapabilities, and Resume()
 	// returns ErrChatResumeFailed if called.
 	additional, err := normalizeAdditionalDirectories(cfg.WorkspacePath, cfg.AdditionalDirectories,
-		init.AgentCapabilities.SessionCapabilities.AdditionalDirectories != nil,
-		d.cfg.ImplicitWorkspaceDirectories)
+		init.AgentCapabilities.SessionCapabilities.AdditionalDirectories != nil)
 	if err != nil {
 		conv.discard()
 		return nil, err
@@ -682,8 +660,7 @@ func (d *Driver) resumeSession(
 		return nil, fmt.Errorf("%w: ACP agent supports neither session/load nor session/resume", ports.ErrChatResumeFailed)
 	}
 	additional, err := normalizeAdditionalDirectories(cfg.WorkspacePath, cfg.AdditionalDirectories,
-		init.AgentCapabilities.SessionCapabilities.AdditionalDirectories != nil,
-		d.cfg.ImplicitWorkspaceDirectories)
+		init.AgentCapabilities.SessionCapabilities.AdditionalDirectories != nil)
 	if err != nil {
 		conv.discard()
 		if isACPAuthRequired(err) {
@@ -841,45 +818,11 @@ func (d *Driver) connect(
 		}
 		return reopen("initialize_replaced")
 	}
-	if err == nil || !d.cfg.RetryStartupExit || proc.reconnected || !isACPPeerDisconnected(err) {
-		return conv, init, state, err
-	}
-	// Some agents exit during a cold first handshake (pi-acp while its
-	// background daemon comes up); a second start finds it running.
-	d.log.Info("chat: ACP agent exited during its first handshake; starting it once more",
-		"sessionID", cfg.SessionID, "harness", d.cfg.Harness, "error", err)
-	select {
-	case <-time.After(startupRetryDelay):
-	case <-ctx.Done():
-		// The caller classifies by its context: a retry wait cut short by the
-		// spawn's deadline is a timeout, not the agent's exit.
-		return nil, acpsdk.InitializeResponse{}, nil, errors.Join(ctx.Err(), err)
-	}
-	return reopen("initialize_retry")
+	return conv, init, state, err
 }
 
 // errHostNeverStarted is a reattached persistent host that holds no session.
 var errHostNeverStarted = errors.New("persistent ACP host never finished starting")
-
-// startupRetryDelay lets an exited agent release its host before the retry.
-const startupRetryDelay = 500 * time.Millisecond
-
-// isACPPeerDisconnected reports a request unanswered because the agent exited.
-func isACPPeerDisconnected(err error) bool {
-	var requestErr *acpsdk.RequestError
-	if !errors.As(err, &requestErr) {
-		return false
-	}
-	data, _ := requestErr.Data.(map[string]any)
-	reason, _ := data["error"].(string)
-	// The handshake can also fail writing to the gone process's input.
-	for _, gone := range []string{"peer disconnected", "io: read/write on closed pipe", "broken pipe", "file already closed"} {
-		if strings.Contains(reason, gone) {
-			return true
-		}
-	}
-	return false
-}
 
 func (d *Driver) initialize(
 	ctx context.Context,
@@ -895,7 +838,6 @@ func (d *Driver) initialize(
 	conv.promptResponseFailure = d.cfg.PromptResponseFailure
 	conv.promptFailureCode = d.cfg.PromptFailureCode
 	conv.sessionPromptResponseFailure = d.cfg.SessionPromptResponseFailure
-	conv.promptErrorFailure = d.cfg.PromptErrorFailure
 	conv.hibernationCheck = d.cfg.CanHibernate
 	conv.decodeConversationID = d.cfg.DecodeProviderConversationID
 	conv.historyNotice = d.cfg.HistoryNotice
@@ -995,12 +937,6 @@ func (d *Driver) initialize(
 	}
 	conv.canDeleteFork = init.AgentCapabilities.SessionCapabilities.Delete != nil
 	conv.handshake = init
-	if d.cfg.AfterInitialize != nil {
-		if err := d.cfg.AfterInitialize(ctx, conv.conn, init, cfg); err != nil {
-			conv.discard()
-			return nil, acpsdk.InitializeResponse{}, nil, normalizeACPError("ACP after initialize", err)
-		}
-	}
 	return conv, init, nil, nil
 }
 

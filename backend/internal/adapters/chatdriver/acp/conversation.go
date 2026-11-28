@@ -211,8 +211,6 @@ type conversation struct {
 	sessionPromptResponseFailure func(string, acpsdk.PromptResponse, bool) error
 	hibernationCheck             func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) (bool, error)
 	historyNotice                func(string) bool
-	// promptErrorFailure: see Config.PromptErrorFailure.
-	promptErrorFailure func(error, bool) error
 	// plansSpanTurns: see Config.PlansSpanTurns.
 	plansSpanTurns bool
 	// preamble is standing context attached to the first prompt that actually
@@ -980,11 +978,6 @@ func (c *conversation) finishPrompt(
 		} else {
 			state = domain.TurnStateFailed
 			turnErr = normalizeACPError("ACP session/prompt", err)
-			if c.promptErrorFailure != nil && !errors.Is(turnErr, ports.ErrChatAuthRequired) && !errors.Is(turnErr, ports.ErrChatPromptStalled) {
-				if failure := c.promptErrorFailure(err, answered); failure != nil {
-					turnErr = failure
-				}
-			}
 			if c.promptFailureCode != nil {
 				failureCode = c.promptFailureCode(err)
 			}

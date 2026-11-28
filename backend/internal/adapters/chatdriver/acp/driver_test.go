@@ -1538,70 +1538,6 @@ func TestACPDriverValidatesHandshakeIdentityBeforeOpeningSession(t *testing.T) {
 	}
 }
 
-func TestACPDriverRunsAfterInitializeBeforeOpeningSession(t *testing.T) {
-	agent := &fakeAgent{}
-	driver := New(Config{
-		Harness:      domain.HarnessAgy,
-		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
-		Probe:        func(context.Context) error { return nil },
-		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-		AfterInitialize: func(ctx context.Context, conn *acpsdk.ClientSideConnection, _ acpsdk.InitializeResponse, launchCfg LaunchConfig) error {
-			if launchCfg.Env["GEMINI_HOME"] != "/session/gemini" {
-				t.Errorf("AfterInitialize environment = %v", launchCfg.Env)
-			}
-			agent.mu.Lock()
-			opened := agent.newParams.Cwd != ""
-			agent.mu.Unlock()
-			if opened {
-				t.Error("session/new ran before AfterInitialize")
-			}
-			_, err := conn.Authenticate(ctx, acpsdk.AuthenticateRequest{MethodId: "oauth-personal"})
-			return err
-		},
-	}, nil)
-	driver.useTestProcess(fakeSpawn(agent))
-
-	conversation, err := driver.Start(context.Background(), ports.ChatStartConfig{
-		WorkspacePath: t.TempDir(), Env: map[string]string{"GEMINI_HOME": "/session/gemini"},
-	})
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	defer func() { _ = conversation.Close() }()
-	agent.mu.Lock()
-	defer agent.mu.Unlock()
-	if len(agent.authMethods) != 1 || agent.authMethods[0] != "oauth-personal" {
-		t.Fatalf("authenticate calls = %v, want [oauth-personal]", agent.authMethods)
-	}
-	if agent.newParams.Cwd == "" {
-		t.Fatal("session/new did not run after AfterInitialize succeeded")
-	}
-}
-
-func TestACPDriverAfterInitializeFailureStopsStart(t *testing.T) {
-	agent := &fakeAgent{}
-	driver := New(Config{
-		Harness:      domain.HarnessAgy,
-		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
-		Probe:        func(context.Context) error { return nil },
-		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-		AfterInitialize: func(context.Context, *acpsdk.ClientSideConnection, acpsdk.InitializeResponse, LaunchConfig) error {
-			return &acpsdk.RequestError{Code: -32000, Message: "Authentication required"}
-		},
-	}, nil)
-	driver.useTestProcess(fakeSpawn(agent))
-
-	_, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
-	if !errors.Is(err, ports.ErrChatAuthRequired) {
-		t.Fatalf("Start error = %v, want ErrChatAuthRequired", err)
-	}
-	agent.mu.Lock()
-	defer agent.mu.Unlock()
-	if agent.newParams.Cwd != "" {
-		t.Fatal("session/new ran after AfterInitialize failed")
-	}
-}
-
 func TestACPInterruptWaitsForProviderPromptCompletion(t *testing.T) {
 	cancelReceived := make(chan struct{}, 1)
 	promptReceived := make(chan struct{}, 1)
@@ -3634,74 +3570,6 @@ func TestACPDriverMapsCostRateLimitsAndAuthRecovery(t *testing.T) {
 	}
 }
 
-// A binding may restate a session/prompt error in the user's terms, but an
-// authentication refusal keeps its sentinel so reauthentication still works.
-func TestACPDriverRestatesPromptErrorThroughBinding(t *testing.T) {
-	agent := &fakeAgent{promptNoPermission: true}
-	var calls int
-	driver := New(Config{
-		Harness:      domain.HarnessHermes,
-		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
-		Probe:        func(context.Context) error { return nil },
-		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-		PromptErrorFailure: func(err error, _ bool) error {
-			calls++
-			return ports.NewChatProviderFailure("The agent could not finish this turn", "", err)
-		},
-	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	driver.useTestProcess(fakeSpawn(agent))
-	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	defer opened.Close()
-	_ = nextEvent(t, opened.Events())
-
-	completion := func(promptErr error) ports.ChatEvent {
-		t.Helper()
-		agent.mu.Lock()
-		agent.promptErr = promptErr
-		agent.mu.Unlock()
-		ref, err := opened.SendTurn(context.Background(), ports.ChatUserMessage{Text: "continue"})
-		if err != nil {
-			t.Fatalf("SendTurn: %v", err)
-		}
-		if err := opened.(ports.ChatDeferredTurnStarter).StartDeferredTurn(ref.ProviderTurnID); err != nil {
-			t.Fatalf("StartDeferredTurn: %v", err)
-		}
-		// The turn is released only after TurnCompleted, just before the
-		// controller announces it is ready; wait for that, as a caller sending
-		// the next turn must, or the next SendTurn can find the turn in flight.
-		var completed *ports.ChatEvent
-		for {
-			event := nextEvent(t, opened.Events())
-			if event.Kind == ports.ChatEventTurnCompleted {
-				completed = &event
-				continue
-			}
-			if completed != nil && event.Kind == ports.ChatEventControllerState && event.ControllerState == ports.ChatControllerReady {
-				return *completed
-			}
-		}
-	}
-
-	failed := completion(acpsdk.NewInternalError(map[string]any{"details": "admitted_turn_failed"}))
-	if failed.TurnState != domain.TurnStateFailed || failed.Err == nil || failed.Err.Error() != "The agent could not finish this turn" {
-		t.Fatalf("completion = (%q, %v), want the binding's failure", failed.TurnState, failed.Err)
-	}
-	if calls != 1 {
-		t.Fatalf("PromptErrorFailure calls = %d, want 1", calls)
-	}
-
-	refused := completion(acpsdk.NewAuthRequired(nil))
-	if !errors.Is(refused.Err, ports.ErrChatAuthRequired) {
-		t.Fatalf("auth refusal completion error = %v, want ErrChatAuthRequired", refused.Err)
-	}
-	if calls != 1 {
-		t.Fatalf("PromptErrorFailure ran for an authentication refusal")
-	}
-}
-
 func TestACPDriverNormalizesClaudeRetryStatus(t *testing.T) {
 	agent := &fakeAgent{
 		promptBlock:   true,
@@ -5614,40 +5482,6 @@ func TestACPHistoryReplaySplitsIDLessPromptsAfterAnswers(t *testing.T) {
 	want := []turn{{"Hi how are you", "Doing well."}, {"What did I ask?", "You asked how I am."}}
 	if !reflect.DeepEqual(turns, want) {
 		t.Fatalf("replayed turns = %+v, want %+v", turns, want)
-	}
-}
-
-// A shell-executing agent bound to the session workspace (hermes) reaches every
-// child directory from its cwd, so a multi-repo workspace's additional
-// directories need no ACP capability: they are dropped, not sent, and the
-// session starts instead of failing.
-func TestACPDriverImplicitWorkspaceDirectoriesStartsWithoutProviderSupport(t *testing.T) {
-	agent := &fakeAgent{promptNoPermission: true}
-	driver := New(Config{
-		Harness:                      domain.HarnessHermes,
-		Capabilities:                 ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
-		Probe:                        func(context.Context) error { return nil },
-		Launch:                       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-		ImplicitWorkspaceDirectories: true,
-	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	driver.useTestProcess(fakeSpawn(agent))
-
-	root := t.TempDir()
-	extra := t.TempDir()
-	conv, err := driver.Start(context.Background(), ports.ChatStartConfig{
-		WorkspacePath:         root,
-		AdditionalDirectories: []string{extra},
-	})
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	defer conv.Close()
-
-	agent.mu.Lock()
-	newParams := agent.newParams
-	agent.mu.Unlock()
-	if len(newParams.AdditionalDirectories) != 0 {
-		t.Fatalf("additional directories = %#v, want none sent", newParams.AdditionalDirectories)
 	}
 }
 
