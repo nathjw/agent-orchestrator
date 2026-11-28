@@ -3332,19 +3332,6 @@ func permissionConfigOptions(harness domain.AgentHarness, options []ports.ChatCo
 	out := append([]ports.ChatConfigOption(nil), options...)
 	for i := range out {
 		out[i].Choices = append([]ports.ChatConfigOptionChoice(nil), out[i].Choices...)
-		if harness == domain.HarnessCommandCode && out[i].ID == "mode" {
-			choices := out[i].Choices[:0]
-			for _, choice := range out[i].Choices {
-				mode, ok := commandCodeApprovalMode(choice.Value)
-				if !ok {
-					continue
-				}
-				choice.PermissionMode = mode
-				choices = append(choices, choice)
-			}
-			out[i].Choices = choices
-			continue
-		}
 		for j := range out[i].Choices {
 			choice := &out[i].Choices[j]
 			choice.PermissionMode = ""
@@ -3369,13 +3356,6 @@ func permissionConfigOptions(harness domain.AgentHarness, options []ports.ChatCo
 				// here into the vocabulary the rest of AO uses. Its native build and
 				// plan agents are execution modes and stay unannotated.
 				if mode, label, ok := openCodeApprovalTier(choice.Value); ok {
-					choice.PermissionMode = mode
-					choice.Name = label
-				}
-			case domain.HarnessAgy:
-				// Antigravity's modes are approval tiers, relabelled into AO's
-				// vocabulary so the composer reads as the usual approval control.
-				if mode, label, ok := agyApprovalTier(choice.Value); ok {
 					choice.PermissionMode = mode
 					choice.Name = label
 				}
@@ -3492,35 +3472,6 @@ const copilotAllowAllOption = "allow_all"
 func isCopilotAutopilot(value string) bool {
 	value = strings.TrimSpace(value)
 	return value == "autopilot" || strings.HasSuffix(value, "#autopilot")
-}
-
-func commandCodeApprovalMode(value string) (domain.PermissionMode, bool) {
-	switch value {
-	case "default":
-		return domain.PermissionModeDefault, true
-	case "auto-accept":
-		return domain.PermissionModeAuto, true
-	case "bypass":
-		return domain.PermissionModeBypassPermissions, true
-	default:
-		return "", false
-	}
-}
-
-// agyApprovalTier maps Antigravity's ACP modes onto AO's approval tiers. AO's
-// auto and bypass both select yolo, Antigravity's only run-without-asking mode,
-// which the menu presents as AO's auto.
-func agyApprovalTier(value string) (domain.PermissionMode, string, bool) {
-	switch value {
-	case "default":
-		return domain.PermissionModeDefault, "Use agent permissions", true
-	case "auto_edit":
-		return domain.PermissionModeAcceptEdits, "Accept edits", true
-	case "yolo":
-		return domain.PermissionModeAuto, "Auto-approve", true
-	default:
-		return "", "", false
-	}
 }
 
 func openCodeApprovalTier(value string) (domain.PermissionMode, string, bool) {
