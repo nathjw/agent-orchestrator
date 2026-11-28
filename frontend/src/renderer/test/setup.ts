@@ -288,8 +288,6 @@ if (typeof window !== "undefined") {
 		},
 		remotes: {
 			list: async () => [],
-			syncAccountHosts: async () => undefined,
-			linkAccountHost: async () => undefined,
 			add: async () => "offline" as const,
 			update: async () => "offline" as const,
 			remove: async () => undefined,
@@ -300,33 +298,6 @@ if (typeof window !== "undefined") {
 			resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 		agentBrowserUrl: async () => "",
 			externalUrl: async (_hostId: string, url: string) => url,
-		},
-		cloud: {
-			getSession: async () => null,
-			signIn: async () => undefined,
-			signOut: async () => undefined,
-			cancelProviderAuth: async () => undefined,
-			connectProviderAuth: async () => undefined,
-			localAuthAvailable: async () => false,
-			localRegister: async () => {
-				throw new Error("not available in tests");
-			},
-			localLogin: async () => {
-				throw new Error("not available in tests");
-			},
-			onSessionChanged: () => () => undefined,
-			onOpenShareLink: () => () => undefined,
-			takePendingShareLink: async () => null,
-			takePendingSignIn: async () => null,
-		},
-		cloudCp: {
-			request: async () => ({ status: 401, headers: {}, body: "" }),
-			requestBinary: async () => ({ status: 401, headers: {}, body: new Uint8Array() }),
-			cancelBinary: () => undefined,
-			openStream: async () => ({ streamId: "stream_test" }),
-			closeStream: () => undefined,
-			onStreamEvent: () => () => undefined,
-			agentBrowserUrl: async () => "",
 		},
 	};
 } // end if (typeof window !== "undefined")

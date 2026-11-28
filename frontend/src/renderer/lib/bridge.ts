@@ -184,8 +184,6 @@ const fallbackBridge = ({
 		// which is the truth there.
 		remotes: {
 			list: async () => [],
-			syncAccountHosts: async () => undefined,
-			linkAccountHost: async () => { throw new Error("remote hosts need the desktop app"); },
 			add: async () => "offline" as const,
 			update: async () => "offline" as const,
 			remove: async () => undefined,
@@ -196,41 +194,6 @@ const fallbackBridge = ({
 			resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 			agentBrowserUrl: async () => "",
 			externalUrl: async (_hostId: string, url: string) => url,
-		},
-		cloud: {
-			getSession: async () => null,
-			signIn: async () => undefined,
-			signOut: async () => undefined,
-			cancelProviderAuth: async () => undefined,
-			connectProviderAuth: async () => {
-				throw new Error("Cloud provider sign-in requires the desktop app.");
-			},
-			localAuthAvailable: async () => false,
-			localRegister: async () => {
-				throw new Error("Orchestrator Cloud sign-in requires the desktop app.");
-			},
-			localLogin: async () => {
-				throw new Error("Orchestrator Cloud sign-in requires the desktop app.");
-			},
-			onSessionChanged: () => () => undefined,
-			onOpenShareLink: () => () => undefined,
-			takePendingShareLink: async () => null,
-			takePendingSignIn: async () => null,
-		},
-		cloudCp: {
-			request: async () => {
-				throw new Error("Orchestrator Cloud requests require the desktop app.");
-			},
-			requestBinary: async () => {
-				throw new Error("Orchestrator Cloud requests require the desktop app.");
-			},
-			cancelBinary: () => undefined,
-			openStream: async () => {
-				throw new Error("Orchestrator Cloud event streams require the desktop app.");
-			},
-			closeStream: () => undefined,
-			onStreamEvent: () => () => undefined,
-			agentBrowserUrl: async () => "",
 		},
 	} satisfies AoBridge);
 

@@ -33,15 +33,6 @@ import type {
 	OpenSessionTargetResult,
 } from "./shared/editor-handoff";
 import type { PrivacyGuideRequest, PrivacyGuideTarget, PrivacyPane } from "./main/privacy-guide";
-import type { CloudAccount, CloudPendingSignIn } from "./shared/cloud-account";
-import type { LocalLoginInput, LocalRegisterInput } from "./shared/cloud-desktop-contract";
-import type {
-	CloudCpProxyRequestInit,
-	CloudCpProxyResponse,
-	CloudCpProxyBinaryRequestInit,
-	CloudCpProxyBinaryResponse,
-	CloudCpStreamEvent,
-} from "./shared/cloud-desktop-contract";
 import type { UiSettings } from "./main/ui-settings";
 
 if (typeof document !== "undefined") {
@@ -138,7 +129,6 @@ ipcRenderer.on(OPEN_SETTINGS_SHORTCUT_CHANNEL, (_event, section?: unknown) => {
 });
 
 // Binary control-plane requests this page has running, by requestId.
-const binaryRequestsInFlight = new Set<string>();
 
 const api = {
 	triage: {
@@ -497,10 +487,6 @@ const api = {
 	// renderer -> main on add or credential edit. Account host tokens stay in main.
 	remotes: {
 		list: () => ipcRenderer.invoke("remotes:list") as Promise<RemoteHostView[]>,
-		// Saves the account's machines from AO Cloud and forgets the ones it no longer lists.
-		syncAccountHosts: (accountId: string) => ipcRenderer.invoke("remotes:syncAccountHosts", accountId) as Promise<void>,
-		// Lists a paired host under the signed-in account.
-		linkAccountHost: (url: string) => ipcRenderer.invoke("remotes:linkAccountHost", url) as Promise<void>,
 		add: (input: { label: string; url: string; password: string }) =>
 			ipcRenderer.invoke("remotes:add", input) as Promise<RemoteHealth>,
 		// An edit carries only what changed: an omitted password keeps the saved
@@ -524,92 +510,7 @@ const api = {
 		externalUrl: (hostId: string, url: string) =>
 			ipcRenderer.invoke("remotes:externalUrl", hostId, url) as Promise<string>,
 	},
-	cloud: {
-		getSession: () => ipcRenderer.invoke("cloud:getSession") as Promise<CloudAccount | null>,
-		signIn: () => ipcRenderer.invoke("cloud:signIn") as Promise<void>,
-		signOut: () => ipcRenderer.invoke("cloud:signOut") as Promise<void>,
-		cancelProviderAuth: () => ipcRenderer.invoke("cloud:cancelProviderAuth") as Promise<void>,
-		connectProviderAuth: (input: { baseUrl: string; provider: string; persistLocalClaudeToken?: boolean; account?: "new" | string }) =>
-			ipcRenderer.invoke("cloud:connectProviderAuth", input) as Promise<
-				| string
-				| { secret: string; refreshToken?: string; expiresIn?: number; refreshTokenExpiresIn?: number }
-				| void
-			>,
-		// Dev-only local (email/password) sign-in against a loopback Docker CP.
-		// Whether the surface is offered is decided in main (unpackaged/dev +
-		// loopback); the renderer only mirrors it for UI visibility.
-		localAuthAvailable: (cpUrl: string) =>
-			ipcRenderer.invoke("cloud:localAuthAvailable", cpUrl) as Promise<boolean>,
-		localRegister: (input: LocalRegisterInput) =>
-			ipcRenderer.invoke("cloud:localRegister", input) as Promise<CloudAccount>,
-		localLogin: (input: LocalLoginInput) =>
-			ipcRenderer.invoke("cloud:localLogin", input) as Promise<CloudAccount>,
-		onSessionChanged: (listener: (account: CloudAccount | null) => void) => {
-			const wrapped = (_event: Electron.IpcRendererEvent, account: CloudAccount | null) => listener(account);
-			ipcRenderer.on("cloud:sessionChanged", wrapped);
-			return () => {
-				ipcRenderer.off("cloud:sessionChanged", wrapped);
-			};
-		},
-		// A shared session's link opened while the app runs (ao-app://share/...).
-		onOpenShareLink: (listener: (url: string) => void) => {
-			const wrapped = (_event: Electron.IpcRendererEvent, url: string) => listener(url);
-			ipcRenderer.on("cloud:openShareLink", wrapped);
-			return () => {
-				ipcRenderer.off("cloud:openShareLink", wrapped);
-			};
-		},
-		// One that arrived before the window was ready, taken once.
-		takePendingShareLink: () => ipcRenderer.invoke("cloud:takePendingShareLink") as Promise<string | null>,
-		// The context a sign-in that just completed added (CloudSignInContext),
-		// with its account, taken once; null when there is none.
-		takePendingSignIn: () => ipcRenderer.invoke("cloud:takePendingSignIn") as Promise<CloudPendingSignIn | null>,
-	},
-	cloudCp: {
-		request: (init: CloudCpProxyRequestInit) =>
-			ipcRenderer.invoke("cloudCp:request", init) as Promise<CloudCpProxyResponse>,
-		/**
-		 * A request with a bytes body or response (session attachments). Name it
-		 * with requestId to cancel it; main ends it after timeoutMs, and on a
-		 * reload (pagehide) every one still running is cancelled.
-		 */
-		requestBinary: (init: CloudCpProxyBinaryRequestInit) => {
-			const { requestId } = init;
-			if (requestId) binaryRequestsInFlight.add(requestId);
-			return (ipcRenderer.invoke("cloudCp:requestBinary", init) as Promise<CloudCpProxyBinaryResponse>).finally(() => {
-				if (requestId) binaryRequestsInFlight.delete(requestId);
-			});
-		},
-		/** Abort a binary request by its requestId. */
-		cancelBinary: (requestId: string) => {
-			binaryRequestsInFlight.delete(requestId);
-			ipcRenderer.send("cloudCp:cancelBinary", requestId);
-		},
-		openStream: (init: CloudCpProxyRequestInit) =>
-			ipcRenderer.invoke("cloudCp:openStream", init) as Promise<{ streamId: string }>,
-		closeStream: (streamId: string) => {
-			ipcRenderer.send("cloudCp:closeStream", streamId);
-		},
-		/** A cloud session's agent browser for its agent tab; "" when its sandbox has none. */
-		agentBrowserUrl: (baseUrl: string, orgId: string, sessionId: string) =>
-			ipcRenderer.invoke("cloudCp:agentBrowserUrl", baseUrl, orgId, sessionId) as Promise<string>,
-		onStreamEvent: (streamId: string, listener: (event: CloudCpStreamEvent) => void) => {
-			const channel = `cloudCp:stream:${streamId}`;
-			const wrapped = (_event: Electron.IpcRendererEvent, event: CloudCpStreamEvent) => listener(event);
-			ipcRenderer.on(channel, wrapped);
-			return () => {
-				ipcRenderer.off(channel, wrapped);
-			};
-		},
-	},
 };
-
-// A reload or navigation abandons the page that asked: its uploads and
-// downloads are cancelled rather than left running in main for no one.
-window.addEventListener("pagehide", () => {
-	for (const requestId of binaryRequestsInFlight) ipcRenderer.send("cloudCp:cancelBinary", requestId);
-	binaryRequestsInFlight.clear();
-});
 
 contextBridge.exposeInMainWorld("ao", api);
 export type AoBridge = Omit<typeof api, "clipboard"> & {
