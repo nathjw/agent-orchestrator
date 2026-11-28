@@ -6,18 +6,6 @@ export interface GitHubStatusResponse {
 	login?: string;
 }
 
-export interface GitHubRepo {
-	name: string;
-	full_name: string;
-	private: boolean;
-	default_branch: string;
-	clone_url: string;
-}
-
-export interface GitHubReposResponse {
-	repos: GitHubRepo[];
-}
-
 export class GitHubDaemonError extends Error {
 	constructor(
 		message: string,
@@ -29,15 +17,11 @@ export class GitHubDaemonError extends Error {
 	}
 }
 
-export function isGitHubAuthInvalidError(error: unknown): boolean {
-	return error instanceof GitHubDaemonError && error.status === 401 && error.code === "GITHUB_AUTH_INVALID";
-}
-
-async function daemonFetch<T>(path: string, init?: RequestInit): Promise<T> {
+async function daemonFetch<T>(path: string): Promise<T> {
 	const baseUrl = getApiBaseUrl();
 	if (!baseUrl) throw new Error("Daemon is not running.");
 	// Use the shared transport without consuming the error response.
-	const res = await fetchDaemonResponse(new Request(`${baseUrl}${path}`, init));
+	const res = await fetchDaemonResponse(new Request(`${baseUrl}${path}`));
 	if (!res.ok) {
 		const body = await res.json().catch(() => ({}));
 		const message = typeof body?.message === "string" ? body.message : typeof body?.error === "string" ? body.error : `Request failed (${res.status})`;
@@ -49,30 +33,4 @@ async function daemonFetch<T>(path: string, init?: RequestInit): Promise<T> {
 
 export async function getGitHubStatus(): Promise<GitHubStatusResponse> {
 	return daemonFetch<GitHubStatusResponse>("/api/v1/github/status");
-}
-
-export async function listGitHubRepos(): Promise<GitHubReposResponse> {
-	return daemonFetch<GitHubReposResponse>("/api/v1/github/repos");
-}
-
-export interface GitHubOAuthRefresh {
-	refreshToken?: string;
-	expiresIn?: number;
-	refreshTokenExpiresIn?: number;
-}
-
-// saveGitHubPAT stores a token on the daemon. For an expiring GitHub App OAuth
-// token, pass the refresh material so the daemon can renew it transparently
-// instead of forcing a reconnect; a plain PAT passes only the token.
-export async function saveGitHubPAT(pat: string, oauth?: GitHubOAuthRefresh): Promise<void> {
-	await daemonFetch<{ status: string }>("/api/v1/github/pat", {
-		method: "PUT",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({
-			pat,
-			...(oauth?.refreshToken ? { refreshToken: oauth.refreshToken } : {}),
-			...(oauth?.expiresIn ? { expiresIn: oauth.expiresIn } : {}),
-			...(oauth?.refreshTokenExpiresIn ? { refreshTokenExpiresIn: oauth.refreshTokenExpiresIn } : {}),
-		}),
-	});
 }
