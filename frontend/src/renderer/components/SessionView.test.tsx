@@ -286,13 +286,6 @@ const { workspaces, workspaceQueryState, shellTerminalsState } = vi.hoisted(() =
 
 // The terminal and inspector body pull in xterm/SSE machinery irrelevant to
 // the split under test.
-// The shared project control stands in as a marker: these tests check where it
-// renders, and SharedProjectPanel.test covers what it shows.
-vi.mock("./SharedProjectPanel", () => ({
-	SharedProjectPanel: ({ orchestrator }: { orchestrator: { id: string } }) => (
-		<button type="button" data-testid="shared-project-control">{orchestrator.id}</button>
-	),
-}));
 vi.mock("./SessionTopbarActions", () => ({
 	SessionTopbarActions: ({
 		sessionAction,
@@ -1418,78 +1411,8 @@ describe("SessionView", () => {
 		expect(cloudSessionPoll).toHaveBeenLastCalledWith(false);
 	});
 
-	it.each(["chat", "terminal"] as const)(
-		"puts a Cloud orchestrator's shared project control in the header, not over the %s",
-		(mode) => {
-			const cloudOrchestrator: WorkspaceSession = {
-				...workerSession("sess-orch"),
-				workspaceId: "cloud-project",
-				workspaceName: "Cloud project",
-				mode: mode === "chat" ? "chat" : undefined,
-				cloud: { orgId: "cloud-org" },
-			};
-			workspaceQueryState.data = [
-				...workspaces,
-				{ id: "cloud-project", name: "Cloud project", kind: "cloud", path: "", sessions: [cloudOrchestrator] },
-			];
-			render(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-orch" />);
-			const controls = screen.getAllByTestId("shared-project-control");
-			expect(controls).toHaveLength(1);
-			expect(controls[0].closest(".session-topbar-session-chrome")).not.toBeNull();
-		},
-	);
 
-	it("shows no shared project control on a Cloud worker or a local orchestrator", () => {
-		const cloudWorker: WorkspaceSession = { ...workerSession("sess-1"), workspaceId: "cloud-project", cloud: { orgId: "cloud-org" } };
-		workspaceQueryState.data = [
-			...workspaces,
-			{ id: "cloud-project", name: "Cloud project", kind: "cloud", path: "", sessions: [cloudWorker] },
-		];
-		const view = render(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" />);
-		expect(screen.queryByTestId("shared-project-control")).toBeNull();
-		view.unmount();
-		workspaceQueryState.data = workspaces;
-		render(<SessionView projectId="proj-1" sessionId="sess-orch" />);
-		expect(screen.queryByTestId("shared-project-control")).toBeNull();
-	});
 
-	it("offers Share only where the session's organization may share", async () => {
-		const cloudSession: WorkspaceSession = {
-			...workerSession("sess-1"),
-			workspaceId: "cloud-project",
-			workspaceName: "Cloud project",
-			mode: "chat",
-			cloud: { orgId: "cloud-org" },
-		};
-		workspaceQueryState.data = [
-			...workspaces,
-			{ id: "cloud-project", name: "Cloud project", kind: "cloud", path: "", sessions: [cloudSession] },
-		];
-		try {
-			sessionOfferingFeatures.current = ["share"];
-			const shared = render(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" />);
-			expect(within(await screen.findByTestId("cloud-chat-header-actions")).getByRole("button", { name: "Share" })).toBeInTheDocument();
-			shared.unmount();
-
-			// WorkOS has not enabled sharing for the organization.
-			sessionOfferingFeatures.current = ["attachments"];
-			const notShared = render(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" />);
-			expect(screen.getByTestId("cloud-chat-surface")).toBeInTheDocument();
-			expect(screen.queryByRole("button", { name: "Share" })).not.toBeInTheDocument();
-			notShared.unmount();
-
-			// A deleted session is not shared, whatever the organization may do.
-			sessionOfferingFeatures.current = ["share"];
-			workspaceQueryState.data = [
-				...workspaces,
-				{ id: "cloud-project", name: "Cloud project", kind: "cloud", path: "", sessions: [{ ...cloudSession, isTerminated: true }] },
-			];
-			render(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" />);
-			expect(screen.queryByRole("button", { name: "Share" })).not.toBeInTheDocument();
-		} finally {
-			sessionOfferingFeatures.current = undefined;
-		}
-	});
 
 	it("keeps a Cloud Chat session's shell on the Cloud surface", () => {
 		const cloudSession: WorkspaceSession = {

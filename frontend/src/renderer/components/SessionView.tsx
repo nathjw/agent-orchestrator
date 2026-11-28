@@ -132,7 +132,7 @@ import {
 } from "../hooks/useWorkspaceQuery";
 import { subscribeChatReveal } from "../lib/chat-context-bus";
 import { cloudChatStartingInPlace, cloudLifecycleStage, cloudStartupProblem, isCloudPausedStage, isWorkspaceStartupError, resumeCloudSession } from "../lib/cloud-lifecycle";
-import { FREESTYLE_PROVIDER, SHARE_FEATURE } from "../lib/cloud-offering";
+import { FREESTYLE_PROVIDER } from "../lib/cloud-offering";
 import { useCloudSessionEventStream } from "../hooks/useCloudSessionEvents";
 import { latestScriptRun } from "../lib/cloud-script-runs";
 import { cloudChatEventsQueryKey, recordCloudScriptStepEvents, useCachedQueryData, useCloudScriptRuns } from "../hooks/useCloudScriptRuns";
@@ -166,9 +166,6 @@ import { usesPreviewWorkspaceData } from "../lib/preview-mode";
 import { canArchiveWorkerSession, isOrchestratorSession, sessionAgentExited, sessionIsActive, type SessionArtifact, type WorkspaceSummary } from "../types/workspace";
 import { terminalTargetBelongsToSession, type TerminalTarget } from "../types/terminal";
 import { useCloudSessionPresence } from "../hooks/useCloudSessionPresence";
-import { SessionPeopleControl } from "./SessionPeople";
-import { SessionAccessTag } from "./teams/SessionAccessTag";
-import { SharedProjectPanel } from "./SharedProjectPanel";
 import { useSessionMenuAvailable } from "../hooks/useAppMenuCommand";
 import { focusAfterPaint, useSessionShortcut } from "../hooks/useAppShortcut";
 import { openComposerModelPicker, toggleComposerDictation } from "../lib/composer-shortcuts";
@@ -2408,28 +2405,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 			data-compact-session-chrome="false"
 		>
 			{hostLabel ? <span className="max-w-40 truncate px-3 text-xs text-muted-foreground" title={hostId}>{hostLabel}</span> : null}
-			{/* On a session shared with this person: what they can do in it, and through which team. */}
-			{session ? <SessionAccessTag session={session} /> : null}
-			{/* A shared project's pull requests and merge requests, on its orchestrator. */}
-			{isOrchestrator && session?.cloud && routedWorkspace ? (
-				<SharedProjectPanel hostId={hostId} orchestrator={session} sessions={routedWorkspace.sessions} />
-			) : null}
-			{/* Who else is here, or Share; only the session's own organization can share it, and only once WorkOS enables sharing for it. */}
-			{session?.cloud && session.isTerminated !== true ? (
-				<SessionPeopleControl
-					orgId={session.cloud.orgId}
-					projectId={session.workspaceId}
-					sessionId={session.id}
-					// A standalone agent shared with this person is its owner's to share.
-					canShare={session.cloud.orgId === cloudOrgId && sessionOffering.features.includes(SHARE_FEATURE) &&
-						!(sessionWorkspace?.standaloneAgent && sessionWorkspace.shared)}
-					sessionName={session.title}
-					projectName={sessionWorkspace?.name}
-					standaloneAgent={sessionWorkspace?.standaloneAgent}
-					// The orchestrator is the project's: sharing it shares the whole project.
-					shareProject={isOrchestrator && !sessionWorkspace?.standaloneAgent}
-				/>
-			) : null}
 			<SessionTopbarActions route={sessionTopbarRoute} />
 		</div>
 	);

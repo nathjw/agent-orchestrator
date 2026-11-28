@@ -30,8 +30,7 @@ vi.mock("../hooks/useSettings", async (importOriginal) => {
 	};
 });
 
-const { artifactFileChangesMock, capturedSave, cloudAccessMock, createArtifactAccessMock, deleteArtifactMock, deleteCloudArtifactMock, listArtifactsMock, openPreviewMock, saveCloudArtifactMock, sendSessionMessageMock } = vi.hoisted(() => ({
-	artifactFileChangesMock: vi.fn(),
+const { capturedSave, cloudAccessMock, createArtifactAccessMock, deleteArtifactMock, deleteCloudArtifactMock, listArtifactsMock, openPreviewMock, saveCloudArtifactMock, sendSessionMessageMock } = vi.hoisted(() => ({
 	capturedSave: { current: undefined as ((input: { content: string; expectedFileFingerprint: string; path: string }) => Promise<unknown>) | undefined },
 	saveCloudArtifactMock: vi.fn(),
 	cloudAccessMock: vi.fn(),
@@ -52,7 +51,6 @@ vi.mock("../hooks/useSessionWorkspaceFiles", () => ({
 		queryFn: async () => (/\.(png|zip)$/.test(path) ? { binary: true, content: "" } : { content: `contents of ${path}`, editable: true, fileFingerprint: "fingerprint" }),
 	}),
 }));
-vi.mock("../hooks/useArtifactFileChanges", () => ({ useArtifactFileChanges: artifactFileChangesMock }));
 const { hostServesMediaVersionsMock } = vi.hoisted(() => ({ hostServesMediaVersionsMock: vi.fn(() => false) }));
 vi.mock("../hooks/useArtifactVersions", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../hooks/useArtifactVersions")>()),
@@ -379,7 +377,6 @@ describe("SessionArtifactsView", () => {
 		cloudAccessMock.mockReset().mockReturnValue({ data: undefined, isError: false, refetch: vi.fn() });
 		openPreviewMock.mockReset();
 		deleteArtifactMock.mockReset().mockResolvedValue(undefined);
-		artifactFileChangesMock.mockReset();
 	});
 
 	it("uses one supplied breadcrumb for both the overview and a file, keeping the file menu", async () => {
@@ -415,27 +412,9 @@ describe("SessionArtifactsView", () => {
 		expect(mark.querySelector("svg")).toHaveClass("icon-globe");
 	});
 
-	it("follows an open local file's changes on disk only while it is open", async () => {
-		renderView(<SessionArtifactsView session={session()} />);
-		expect(artifactFileChangesMock).toHaveBeenLastCalledWith(expect.objectContaining({ id: "sess-1" }), false);
 
-		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
-		expect(screen.getByTestId("artifact-view")).toHaveTextContent("viewer:notes.md");
-		expect(artifactFileChangesMock).toHaveBeenLastCalledWith(expect.objectContaining({ id: "sess-1" }), true);
 
-		await userEvent.click(screen.getByRole("button", { name: "Back to artifacts" }));
-		expect(artifactFileChangesMock).toHaveBeenLastCalledWith(expect.objectContaining({ id: "sess-1" }), false);
-	});
 
-	it("follows an open cloud file through its session, and a remote host's files not at all", async () => {
-		const { rerender } = renderView(<SessionArtifactsView hostId="host-1" session={session()} />);
-		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
-		expect(artifactFileChangesMock).toHaveBeenLastCalledWith(expect.objectContaining({ id: "sess-1" }), false);
-
-		rerender(<SessionArtifactsView session={cloudSession()} />);
-		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
-		expect(artifactFileChangesMock).toHaveBeenLastCalledWith(expect.objectContaining({ id: "cloud-1", cloud: { orgId: "org-1" } }), true);
-	});
 
 	it("lists only the registered files, and still opens another file by its link", () => {
 		const files: SessionArtifact[] = [
