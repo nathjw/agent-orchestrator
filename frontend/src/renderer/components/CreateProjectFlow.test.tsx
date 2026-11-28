@@ -303,7 +303,7 @@ beforeEach(() => {
 	githubDaemonMocks.listGitHubRepos.mockReset().mockResolvedValue({ repos: [] });
 	githubDaemonMocks.saveGitHubPAT.mockReset().mockResolvedValue(undefined);
 	window.localStorage.clear();
-	useUiStore.setState({ globalToast: null, globalToasts: [], projectCreationPending: false, autoStartOrchestratorProjectIds: new Set() });
+	useUiStore.setState({ globalToast: null, globalToasts: [], projectCreationPending: false });
 });
 
 describe("first run project actions", () => {

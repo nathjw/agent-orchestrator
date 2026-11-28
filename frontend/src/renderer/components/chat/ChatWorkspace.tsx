@@ -655,8 +655,6 @@ export interface ChatWorkspaceProps {
 	filePaths?: string[];
 	/** Told what follows "@" in the composer, for files that are searched rather than listed (see ChatComposer). */
 	onFileQuery?: (query: string) => void;
-	/** Something the chat will run in is still starting (a Cloud sandbox started ahead of the brief): the composer shows it. */
-	composerStarting?: boolean;
 	/** The path list was capped by the daemon rather than being all of them. */
 	filePathsTruncated?: boolean;
 	/** Renderer-only human messages awaiting their exact durable counterpart. */
@@ -692,18 +690,6 @@ export interface ChatWorkspaceProps {
 	 * message as steered while it stayed queued.
 	 */
 	onPromoteQueuedTurn?: (turnId: string) => Promise<unknown>;
-	/**
-	 * Why the last steer of a queued message failed, by its turn, from the host's durable
-	 * record (a Cloud chat's events), so the row says so after a remount too.
-	 */
-	queuedSteerErrors?: Readonly<Record<string, string>>;
-	/**
-	 * Queued messages the host's durable record shows being steered (a Cloud chat's events).
-	 * With it, a message being steered stays in the queue, in its place, marked steering and
-	 * still deletable, until the agent takes it; without it (a local chat) it leaves the queue
-	 * for the running turn at once.
-	 */
-	steeringQueuedTurnIds?: ReadonlySet<string>;
 	onEditQueuedTurn?: (turnId: string, text: string, options?: QueuedMessageEditOptions) => Promise<unknown>;
 	/** Which queued human messages onEditQueuedTurn can edit; every one when absent. */
 	canEditQueuedMessage?: (message: ConversationMessage) => boolean;
@@ -942,7 +928,6 @@ function ChatWorkspaceContent({
 	filePaths,
 	filePathsTruncated,
 	onFileQuery,
-	composerStarting = false,
 	localEchos,
 	onStageAttachments,
 	nativeImages,
@@ -952,8 +937,6 @@ function ChatWorkspaceContent({
 	steerPending,
 	steerRefusal,
 	onPromoteQueuedTurn,
-	queuedSteerErrors,
-	steeringQueuedTurnIds,
 	onEditQueuedTurn,
 	canEditQueuedMessage,
 	onCancelQueuedTurn,
@@ -1232,8 +1215,7 @@ function ChatWorkspaceContent({
 	const [steerEchoes, setSteerEchoes] = useState<readonly SteerEcho[]>([]);
 	// Counts the reader's sends from this chat's composer that the main
 	// transcript took (a message, one that queues, a steer), so the transcript
-	// brings them to it wherever they had scrolled. A Cloud chat shows no local
-	// echo of a send to key that off. A send that was refused, or that went to a
+	// brings them to it wherever they had scrolled. A send that was refused, or that went to a
 	// side chat (SENT_OUTSIDE_TRANSCRIPT), leaves the reader where they were.
 	const [composerSends, setComposerSends] = useState(0);
 	const backgroundWakeQueuedTurnIds = useMemo(
@@ -1272,20 +1254,14 @@ function ChatWorkspaceContent({
 			})),
 		[backgroundWakeQueuedTurnIds, localEchos, snapshot.items, snapshot.latestSequence],
 	);
-	// A host that records steers keeps a message being steered in the queue (see steeringQueuedTurnIds).
-	const steerInQueue = steeringQueuedTurnIds !== undefined;
 	const visibleQueuedMessages = useMemo(
 		() => [
 			...queuedMessages.filter(
-				(message) => !backgroundWakeQueuedTurnIds.has(message.turnId) && (steerInQueue || !steerStartedAt.has(message.turnId)),
+				(message) => !backgroundWakeQueuedTurnIds.has(message.turnId) && !steerStartedAt.has(message.turnId),
 			),
 			...pendingQueuedMessages,
 		],
-		[backgroundWakeQueuedTurnIds, pendingQueuedMessages, queuedMessages, steerInQueue, steerStartedAt],
-	);
-	const steeringTurnIds = useMemo(
-		() => (steerInQueue ? new Set([...steeringQueuedTurnIds, ...steerStartedAt.keys()]) : undefined),
-		[steerInQueue, steeringQueuedTurnIds, steerStartedAt],
+		[backgroundWakeQueuedTurnIds, pendingQueuedMessages, queuedMessages, steerStartedAt],
 	);
 	// A steer sent from the composer shows in its turn at once, as a send's echo does.
 	// The daemon places its row when the agent accepts the steer, so until then the echo
@@ -1304,7 +1280,7 @@ function ChatWorkspaceContent({
 		});
 	}, [pendingSteerEchoes]);
 	const timelineSnapshot = useMemo(() => {
-		const steering = steerInQueue ? [] : queuedMessages.filter(({ turnId }) => steerStartedAt.has(turnId));
+		const steering = queuedMessages.filter(({ turnId }) => steerStartedAt.has(turnId));
 		if (turn?.state !== "running" || (steering.length === 0 && pendingSteerEchoes.length === 0)) return snapshot;
 		const items = [...snapshot.items];
 		pendingSteerEchoes.forEach((echo, index) => {
@@ -1341,7 +1317,7 @@ function ChatWorkspaceContent({
 				})),
 			],
 		};
-	}, [pendingSteerEchoes, queuedMessages, snapshot, steerInQueue, steerStartedAt, turn]);
+	}, [pendingSteerEchoes, queuedMessages, snapshot, steerStartedAt, turn]);
 	// The dock omits queued turns that are not the user's own; the daemon needs
 	// the whole queue, with those turns left where they were.
 	const reorderQueuedTurns = useCallback(
@@ -1448,8 +1424,7 @@ function ChatWorkspaceContent({
 					});
 				} catch (error) {
 					// These outcomes follow the daemon's atomic receipt lookup, so even
-					// a recovered retry proves this exact edit was never accepted. A
-					// Cloud control plane's refusal of the edit proves it too.
+					// a recovered retry proves this exact edit was never accepted.
 					if ([
 						"CHAT_TURN_NOT_QUEUED",
 						"CHAT_QUEUED_EDIT_CONFLICT",
@@ -1910,12 +1885,6 @@ function ChatWorkspaceContent({
 	);
 	const canSteerQueuedMessage =
 		Boolean(onSteer) && Boolean(onPromoteQueuedTurn) && can(snapshot, "steer") && turn?.state === "running";
-	// A failure the host recorded shows until the person retries; one this view saw first
-	// (a refused request) shows over it.
-	const queuedSteerFailures = useMemo(
-		() => (queuedSteerErrors && Object.keys(queuedSteerErrors).length > 0 ? { ...queuedSteerErrors, ...steerErrors } : steerErrors),
-		[queuedSteerErrors, steerErrors],
-	);
 	const composerQueuedDock = useMemo(
 		() =>
 			visibleQueuedMessages.length > 0 ? (
@@ -1936,8 +1905,7 @@ function ChatWorkspaceContent({
 					onReorderQueuedTurns={newWorkDisabled || !onReorderQueuedTurns ? undefined : reorderQueuedTurns}
 					promotePendingTurnId={promoteQueuedTurnPendingTurnId}
 					cancelPendingTurnId={cancelQueuedTurnPendingTurnId}
-					steerErrors={queuedSteerFailures}
-					steeringTurnIds={steeringTurnIds}
+					steerErrors={steerErrors}
 				/>
 			) : null,
 		[
@@ -1958,8 +1926,7 @@ function ChatWorkspaceContent({
 			promoteQueuedTurnPendingTurnId,
 			queueEdit?.clientMessageId,
 			queueEdit?.turnId,
-			queuedSteerFailures,
-			steeringTurnIds,
+			steerErrors,
 			visibleQueuedMessages,
 		],
 	);
@@ -2477,7 +2444,7 @@ function ChatWorkspaceContent({
 												? t("chat.startup.queuePlaceholder", { agent: agentLabel(snapshot.harness) })
 												: undefined
 										}
-										starting={orchestratorStarting || arrivingInChat || composerStarting}
+										starting={orchestratorStarting || arrivingInChat}
 										disabled={(orchestratorBlocksComposer || (openingStarting && !session) || loadingQuietly || (snapshot.controller.state === "stopped" && !suppressStopped && !accountMoveQueues && (!resumingAgent || session?.provisionState === "failed" || terminated)) || (controllerTransitioning && !accountMoveQueues) || (newWorkDisabled && sendBlockedReason === undefined) || composerLockedPlaceholder !== undefined) && !queueEdit?.clientMessageId}
 										sendBlockedReason={sendBlockedReason}
 										// Signed out: nothing typed could be sent until the login takes. The box
@@ -4461,7 +4428,7 @@ export function Timeline({
 	const previousComposerSends = useRef(composerSends);
 	useLayoutEffect(() => {
 		const ids = new Set(localEchos.map((echo) => echo.clientMessageId));
-		// A send shows as a new local echo or as a send the main transcript took; a Cloud chat's has no echo.
+		// A send shows as a new local echo or as a send the main transcript took.
 		const sent = [...ids].some((id) => !previousEchoIds.current.has(id)) || composerSends !== previousComposerSends.current;
 		previousEchoIds.current = ids;
 		previousComposerSends.current = composerSends;
@@ -6903,7 +6870,7 @@ type TimelineGroup = {
 	/** The turn is still running, so its diff and plan can still change. */
 	live?: boolean;
 	liveStartedAt?: string;
-	/** Names the start in place of the timer, such as a Cloud sandbox still coming up. */
+	/** Names the startup stage in place of the timer. */
 	liveStartupLabel?: string;
 	blocked?: boolean;
 	/** A live provider failure replaces the generic Working label until the turn settles. */

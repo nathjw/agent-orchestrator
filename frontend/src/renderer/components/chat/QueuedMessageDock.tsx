@@ -296,7 +296,7 @@ function SortableQueuedMessageRow({
 	busy?: boolean;
 	steady?: boolean;
 	error?: string;
-	/** What is happening to the row now (steering, deleting), shown under it. */
+	/** What is happening to the row now (deleting), shown under it. */
 	status?: string;
 	onRunAction: (turnId: string, action: () => Promise<unknown>) => void;
 	showGrip?: boolean;
@@ -388,7 +388,6 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 	onReorderQueuedTurns,
 	promotePendingTurnId,
 	cancelPendingTurnId,
-	steeringTurnIds,
 	steerErrors,
 }: {
 	messages: QueuedMessage[];
@@ -413,7 +412,6 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 	 * Queued messages being steered into the running turn. They stay in the queue, in their
 	 * place, until the agent takes them, with their Delete still offered and no second Steer.
 	 */
-	steeringTurnIds?: ReadonlySet<string>;
 	steerErrors?: Readonly<Record<string, string>>;
 }) {
 	const [expanded, setExpanded] = useState(true);
@@ -694,11 +692,9 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 								)}
 							>
 								{displayMessages.map(({ turnId, message, pending }, index) => {
-									const steering = steeringTurnIds?.has(turnId) ?? false;
 									const deleting = cancelPendingTurnId === turnId;
-									// A steering row keeps its Delete: deleting it withdraws the steer.
 									const rowBusy =
-										disabled || (promotePendingTurnId === turnId && !steering) || deleting;
+										disabled || promotePendingTurnId === turnId || deleting;
 									const busy = rowBusy || Boolean(sending);
 									const isNextQueuedTurn = turnId === nextQueuedTurnId;
 									return (
@@ -718,13 +714,12 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 											steady={busy && !rowBusy}
 											dragSnapshot={dragSnapshot}
 											error={errors[turnId] ?? steerErrors?.[turnId]}
-											status={deleting ? "Deleting…" : steering ? "Steering into the running turn…" : undefined}
+											status={deleting ? "Deleting…" : undefined}
 											isReordering={isReordering}
 											onRowHoverChange={setHoveredTurnId}
 											showGrip={showGrip}
 											reorderEnabled={reorderEnabled && !busy && !pending}
 											{...rowProps}
-											{...(steering ? { onPromoteQueuedTurn: undefined, showPersistentSteer: false, enterSteers: false } : null)}
 											// A send the daemon has not confirmed yet shows the same actions,
 											// held until it has a turn, so confirming it shifts nothing.
 											{...(pending ? { busy: true, steady: true } : null)}
