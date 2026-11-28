@@ -1,7 +1,6 @@
-//go:build ao_local
-
-// Package localprofile defines the private daemon's compile-time capability
-// boundary. Environment variables and persisted settings cannot enable it away.
+// Package localprofile temporarily names the sole daemon capability policy.
+// The private remote-daemon behavior is unconditional in every build.
+// Call sites are removed as the retired feature implementations are deleted.
 package localprofile
 
 const Enabled = true

@@ -275,9 +275,6 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newHooksCommand(ctx))
 	root.AddCommand(newAgentProcessCommand(ctx))
 	root.AddCommand(newChatHostCommand())
-	if embedded := newUnrealProviderCommand(); embedded != nil {
-		root.AddCommand(embedded)
-	}
 	root.AddCommand(newLaunchCommand(ctx))
 	root.AddCommand(newPtyHostCommand())
 	root.AddCommand(newCodexLoginCommand(ctx))

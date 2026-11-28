@@ -119,7 +119,6 @@ func Build(log *slog.Logger, onClaudeAuthRejected func()) *Registry {
 	add(ompacp.New(ompPlugin, log), ompPlugin)
 	qwenPlugin := qwen.New()
 	add(qwenacp.New(qwenPlugin, log), qwenPlugin)
-	addEmbedded(add, log)
 	deepseekPlugin := deepseekharness.New()
 	add(deepseekharnessacp.New(deepseekPlugin, log), deepseekPlugin)
 	commandCodePlugin := commandcodeagent.New()

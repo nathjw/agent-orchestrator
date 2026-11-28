@@ -92,7 +92,6 @@ func Constructors() []adapters.Adapter {
 		commandcode.New(),
 		hermes.New(),
 	}
-	agents = append(agents, embeddedAgents()...)
 	return append(agents,
 		mimocode.New(),
 		minimaxcode.New(),
