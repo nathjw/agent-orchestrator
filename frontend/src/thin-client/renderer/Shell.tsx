@@ -407,7 +407,6 @@ export function ThinShell() {
 				</main>
 				{creationHost && <CreateProjectFlow
 					key={creationHost.hostId}
-					mode="choose"
 					initialOpen
 					openSignal={projectCreation?.signal}
 					agentDefaults={creationDefaults ? {

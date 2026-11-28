@@ -1,7 +1,7 @@
 import { act, fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
-import { type ReactNode, type ComponentProps } from "react";
+import { useState, type ReactNode, type ComponentProps } from "react";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { CreateProjectFlow, type CreateProjectInput } from "./CreateProjectFlow";
 import { useUiStore } from "../stores/ui-store";
@@ -165,11 +165,14 @@ const noop = {
 	onInitializeProject: async (_path: string) => undefined,
 };
 
+function TestCreateProjectFlow(props: ComponentProps<typeof CreateProjectFlow>) {
+	const [openSignal, setOpenSignal] = useState(0);
+	return <><button onClick={() => setOpenSignal((value) => value + 1)}>New project</button><CreateProjectFlow {...props} openSignal={openSignal} /></>;
+}
+
 function renderChooseFlow(overrides: Partial<ComponentProps<typeof CreateProjectFlow>> = {}) {
 	return render(
-		<CreateProjectFlow mode="choose" {...noop} {...overrides}>
-			{({ choosePath }) => <button onClick={choosePath}>New project</button>}
-		</CreateProjectFlow>,
+		<TestCreateProjectFlow {...noop} {...overrides} />,
 	);
 }
 
@@ -282,13 +285,12 @@ describe("CreateProjectFlow remote host", () => {
 
 	it("uses the shared source picker, host folder picker, and agent sheet without dismissing between steps", async () => {
 		const user = userEvent.setup();
-		const onDismiss = vi.fn();
 		const onCreateProject = vi.fn().mockResolvedValue(undefined);
 		hostMocks.aGet.mockResolvedValue({ data: { path: "/srv/todo-app", parent: "/srv", entries: [], truncated: false } });
 		hostMocks.aPost.mockResolvedValue({ data: projectValidation("/srv/todo-app") });
 		render(<QueryClientProvider client={new QueryClient()}><CreateProjectFlow
-			mode="choose" initialOpen hostId="host-a" hostLabel="Host A" connected
-			onCreateProject={onCreateProject} onInitializeProject={noop.onInitializeProject} onDismiss={onDismiss}
+			initialOpen hostId="host-a" hostLabel="Host A" connected
+			onCreateProject={onCreateProject} onInitializeProject={noop.onInitializeProject}
 		/></QueryClientProvider>);
 		await user.click(screen.getByRole("button", { name: "Open a local folder" }));
 		expect(await screen.findByRole("dialog", { name: "Choose a folder on Host A" })).toBeInTheDocument();
@@ -297,7 +299,6 @@ describe("CreateProjectFlow remote host", () => {
 			body: { importKind: "project", path: "/srv/todo-app" },
 		}));
 		expect(await screen.findByTestId("agent-sheet")).toHaveAttribute("data-path", "/srv/todo-app");
-		expect(onDismiss).not.toHaveBeenCalled();
 		await user.click(screen.getByRole("button", { name: "Submit agents" }));
 		await waitFor(() => expect(onCreateProject).toHaveBeenCalledWith({
 			path: "/srv/todo-app", asWorkspace: false, workerAgent: "codex", orchestratorAgent: "codex",
@@ -313,7 +314,7 @@ describe("CreateProjectFlow remote host", () => {
 			? cloneStream({ result: { path: "/repo/empty-repository", preparationId: "prepared-b" } })
 			: { data: projectValidation("/repo/empty-repository") });
 		render(<QueryClientProvider client={new QueryClient()}><CreateProjectFlow
-			mode="choose" initialOpen hostId="host-b" hostLabel="Host B" connected
+			initialOpen hostId="host-b" hostLabel="Host B" connected
 			onCreateProject={onCreateProject} onInitializeProject={noop.onInitializeProject}
 		/></QueryClientProvider>);
 		expect(screen.getByText("Pick up a project you already have on Host B")).toBeInTheDocument();
@@ -335,7 +336,7 @@ describe("CreateProjectFlow remote host", () => {
 
 describe("CreateProjectFlow opening and cloning", () => {
 	it("does not open on mount", () => {
-		render(<CreateProjectFlow mode="choose" {...noop} />);
+		render(<CreateProjectFlow {...noop} />);
 		expect(screen.queryByRole("button", { name: "Open a workspace" })).not.toBeInTheDocument();
 	});
 
@@ -345,7 +346,7 @@ describe("CreateProjectFlow opening and cloning", () => {
 		hostMocks.aGet.mockResolvedValue({ data: { path: "/srv/project", parent: "/srv", entries: [], truncated: false } });
 		hostMocks.aPost.mockResolvedValue({ data: projectValidation("/srv/project") });
 		render(<QueryClientProvider client={new QueryClient()}><CreateProjectFlow
-			mode="choose" initialOpen hostId="host-a" hostLabel="Host A" connected
+			initialOpen hostId="host-a" hostLabel="Host A" connected
 			onCreateProject={onCreateProject} onInitializeProject={noop.onInitializeProject}
 		/></QueryClientProvider>);
 		await user.click(screen.getByRole("button", { name: "Open a local folder" }));
@@ -363,8 +364,8 @@ describe("CreateProjectFlow opening and cloning", () => {
 		window.localStorage.removeItem("ao.clone.lastDestinationParent");
 		if (saved) window.localStorage.setItem("ao.clone.lastDestinationParent", saved);
 		const user = userEvent.setup();
-		const { rerender } = render(<CreateProjectFlow mode="choose" {...noop} openSignal={0} />);
-		rerender(<CreateProjectFlow mode="choose" {...noop} openSignal={1} />);
+		const { rerender } = render(<CreateProjectFlow {...noop} openSignal={0} />);
+		rerender(<CreateProjectFlow {...noop} openSignal={1} />);
 		await user.click(await screen.findByRole("button", { name: "Clone a repo" }));
 			expect(await screen.findByTestId("clone-dialog")).toHaveAttribute("data-destination", "");
 		window.localStorage.removeItem("ao.clone.lastDestinationParent");
@@ -632,33 +633,6 @@ describe("CreateProjectFlow opening and cloning", () => {
 });
 
 describe("CreateProjectFlow project import validation", () => {
-	it("opens a registered project before validation or agent selection", async () => {
-		const user = userEvent.setup();
-		const onOpenExistingProject = vi.fn();
-		directoryState.path = "/repo/existing/";
-
-		render(
-			<CreateProjectFlow
-				mode="choose"
-				{...noop}
-				existingProjectPaths={["/repo/existing"]}
-				onOpenExistingProject={onOpenExistingProject}
-			>
-				{({ choosePath }) => <button onClick={choosePath}>New project</button>}
-			</CreateProjectFlow>,
-		);
-
-		await openSource(user, "Open a local folder");
-
-		await waitFor(() => expect(onOpenExistingProject).toHaveBeenCalledWith("/repo/existing"));
-		expect(apiMocks.POST).not.toHaveBeenCalled();
-		expect(screen.queryByTestId("agent-sheet")).not.toBeInTheDocument();
-		expect(useUiStore.getState().globalToasts).toHaveLength(1);
-		expect(useUiStore.getState().globalToast).toMatchObject({
-			title: "Project already added",
-			body: "Opened the registered project for this folder.",
-		});
-	});
 
 	it("offers to import a repository selected as a workspace as a project", async () => {
 		const user = userEvent.setup();
@@ -1217,9 +1191,7 @@ describe("CreateProjectFlow project import validation", () => {
 		const onCreateProject = vi.fn().mockRejectedValue(new Error("rpc failed: request_id=secret INTERNAL_FAILURE"));
 
 		render(
-			<CreateProjectFlow mode="choose" {...noop} onCreateProject={onCreateProject}>
-				{({ choosePath }) => <button onClick={choosePath}>New project</button>}
-			</CreateProjectFlow>,
+			<TestCreateProjectFlow {...noop} onCreateProject={onCreateProject} />,
 		);
 
 		await openSource(user, "Open a local folder");
@@ -1308,9 +1280,7 @@ describe("CreateProjectFlow project import validation", () => {
 
 			settingsMocks.isLoading = false;
 			view.rerender(
-				<CreateProjectFlow mode="choose" {...noop} onCreateProject={onCreateProject}>
-					{({ choosePath }) => <button onClick={choosePath}>New project</button>}
-				</CreateProjectFlow>,
+				<TestCreateProjectFlow {...noop} onCreateProject={onCreateProject} />,
 			);
 
 			await waitFor(() => expect(onCreateProject).toHaveBeenCalledWith({ path: "/repo/project", asWorkspace: false, ...PROJECT_AGENTS }));
@@ -1395,9 +1365,7 @@ describe("CreateProjectFlow project import validation", () => {
 			}));
 
 		render(
-			<CreateProjectFlow mode="choose" {...noop}>
-				{({ choosePath }) => <button onClick={choosePath}>New project</button>}
-			</CreateProjectFlow>,
+			<TestCreateProjectFlow {...noop} />,
 		);
 
 		await openSource(user, "Open a local folder");

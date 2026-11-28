@@ -71,7 +71,6 @@ type CreateProjectViewAction =
 type DisplayImportRepo = ReturnType<typeof workspaceImportRepos>[number];
 type ProjectGitHubRepository = { owner: string; name: string; private: boolean };
 
-type CreateProjectFlowMode = ProjectKind | "choose";
 type ProjectSource = "clone" | "local" | "workspace";
 
 type RemoteBrowseRequest = { kind: ProjectKind; preserveCurrentDialog: boolean } | { kind: "clone_destination" };
@@ -90,35 +89,21 @@ function createProjectViewReducer(state: CreateProjectView, action: CreateProjec
 // Git preparation, and agent catalog; the screens stay the same.
 export function CreateProjectFlow({
 	agentDefaults,
-	children,
 	connected = true,
-	existingProjectNames = [],
-	existingProjectPaths = [],
-	idleLabel,
 	hostId,
 	hostLabel,
 	initialOpen = false,
-	mode = "single_repo",
 	onCreateProject,
 	onInitializeProject,
-	onDismiss,
-	onOpenExistingProject,
 	openSignal,
 }: {
 	agentDefaults?: { workerAgent: string; orchestratorAgent: string; reviewerAgent?: string };
-	children?: (state: { choosePath: () => void; disabled: boolean; error: string | null; label: string }) => ReactNode;
 	connected?: boolean;
-	existingProjectNames?: readonly string[];
-	existingProjectPaths?: readonly string[];
-	idleLabel?: string;
 	hostId: string;
 	hostLabel?: string;
 	initialOpen?: boolean;
-	mode?: CreateProjectFlowMode;
 	onCreateProject: (input: CreateProjectInput) => Promise<void>;
 	onInitializeProject: (path: string) => Promise<void>;
-	onDismiss?: () => void;
-	onOpenExistingProject?: (path: string) => void | Promise<void>;
 	// Monotonic counter: each new value opens the flow programmatically (the ⌘N
 	// "no project in scope" fallback). Lets the shortcut reuse the sidebar's own
 	// create-project flow instead of a separate delegating component.
@@ -126,7 +111,6 @@ export function CreateProjectFlow({
 
 }) {
 	const { t } = useTranslation();
-	const resolvedIdleLabel = idleLabel ?? t("createProject.newProject");
 	const [error, setError] = useState<string | null>(null);
 	const [activeView, dispatchView] = useReducer(createProjectViewReducer, initialOpen ? "source" : null);
 	const modePickerOpen = activeView === "source";
@@ -140,7 +124,7 @@ export function CreateProjectFlow({
 	const [remoteBrowse, setRemoteBrowse] = useState<RemoteBrowseRequest | null>(null);
 	const folderPickerOpen = activeView === "folder";
 	const [childTransitioning, setChildTransitioning] = useState(false);
-	const [selectedKind, setSelectedKind] = useState<ProjectKind>(mode === "workspace" ? "workspace" : "single_repo");
+	const [selectedKind, setSelectedKind] = useState<ProjectKind>("single_repo");
 	const [selectedPath, setSelectedPath] = useState<string | null>(null);
 	const [validationScan, setValidationScan] = useState<{ path: string } | null>(null);
 	const [projectValidation, setProjectValidation] = useState<ImportValidationResult | null>(null);
@@ -156,7 +140,6 @@ export function CreateProjectFlow({
 	const [isPreparingGit, setIsPreparingGit] = useState(false);
 	const [repositorySetup, setRepositorySetup] = useState<"NOT_A_GIT_REPO" | "PROJECT_UNBORN" | null>(null);
 	const [repositorySetupWarning, setRepositorySetupWarning] = useState<string | null>(null);
-	const hasModePicker = mode === "choose";
 	const projectImportOpen = projectImportStep !== null && projectValidation !== null;
 	const folderDialogOpen = folderPickerOpen && validationScan !== null;
 	const isBusy = isChoosingPath || isCreating || isInitializing || isPreparingGit || preparedClone.isCleaning;
@@ -267,17 +250,6 @@ export function CreateProjectFlow({
 			if (!connected) throw new Error(t("remote.connectBeforeStart"));
 			const path = presetPath;
 			if (path && kind === "single_repo") {
-				const registeredPath = existingProjectPaths.find((candidate) => sameProjectPath(candidate, path));
-				if (registeredPath && onOpenExistingProject) {
-					setModePickerOpen(false);
-					setFolderPickerOpen(false);
-					showGlobalToast("Project already added", "Opened the registered project for this folder.");
-					await onOpenExistingProject(registeredPath);
-					if (cloneDialogOpen) {
-						setCloneDialogOpen(false);
-					}
-					return;
-				}
 				const validation = await validateImportFolder(path, "project", hostId);
 				const applyProjectValidation = () => {
 					setError(null);
@@ -367,13 +339,9 @@ export function CreateProjectFlow({
 	const startFlow = () => {
 		resetProjectImportState();
 		setCloneDetails(initialCloneDetails());
-		if (hasModePicker) {
-			setError(null);
-			setCloneSelection(null);
-			setModePickerOpen(true);
-			return;
-		}
-		void chooseDirectory(mode);
+		setError(null);
+		setCloneSelection(null);
+		setModePickerOpen(true);
 	};
 
 	// Seed with the current value so we never open on mount; open when it changes.
@@ -446,7 +414,7 @@ export function CreateProjectFlow({
 				code,
 			));
 			else reportProjectError(message);
-			if (hasModePicker && !cloneSelection && selectedKind !== "single_repo") {
+			if (!cloneSelection && selectedKind !== "single_repo") {
 				setValidationScan(null);
 				setFolderPickerOpen(false);
 				setModePickerOpen(true);
@@ -528,11 +496,7 @@ export function CreateProjectFlow({
 		if (!(await abandonPreparedClone())) return;
 		setCloneSelection(null);
 		resetProjectImportState();
-		if (hasModePicker) {
-			setModePickerOpen(true);
-			return;
-		}
-		setError(null);
+		setModePickerOpen(true);
 	};
 
 	const leaveCloneDialog = async (back: boolean) => {
@@ -542,7 +506,6 @@ export function CreateProjectFlow({
 		setCloneSelection(null);
 		setCloneDetails(initialCloneDetails());
 		if (back) setModePickerOpen(true);
-		else onDismiss?.();
 	};
 
 	const tryProjectAsWorkspace = () => {
@@ -622,121 +585,93 @@ export function CreateProjectFlow({
 			setIsPreparingGit(false);
 		}
 	};
-
-	const label = isInitializing
-		? hasModePicker
-			? t("createProject.initializing")
-			: t("createProject.settingUp")
-		: isPreparingGit
-			? t("createProject.settingUp")
-		: isCreating
-			? t("createProject.creating")
-			: resolvedIdleLabel;
-
 	return (
 		<>
-			{children?.({
-					choosePath: () => startFlow(),
-					disabled: isBusy,
-					error,
-					label,
-				})}
 			{!isCreating && !isInitializing ? <CreateProjectFlowBackdrop open={!settingsOpen && (modePickerOpen || cloneDialogOpen || folderDialogOpen || selectedPath !== null || childTransitioning || projectImportOpen || remoteBrowse !== null)} /> : null}
-			{hasModePicker && (
-				<>
-					<CreateProjectSourceDialog
-						childOpen={childTransitioning || cloneDialogOpen || folderDialogOpen || projectImportOpen || selectedPath !== null || remoteBrowse !== null}
-						closeDisabled={isBusy}
-						disabled={isBusy || !connected}
-						hostLabel={hostLabel}
-						open={modePickerOpen && !settingsOpen}
-						onOpenChange={(open) => {
-							if (isBusy) return;
-							setModePickerOpen(open);
-							if (!open) {
-								onDismiss?.();
-							}
-						}}
-						onSelect={selectSource}
-					/>
-					{cloneDialogOpen ? (
-						<CloneRepositoryDialog
-							onChooseRemoteDestination={() => setRemoteBrowse({ kind: "clone_destination" })}
-							disabled={isBusy}
-							cloning={cloneActivity === "cloning"}
-							error={error}
-							existingProjectNames={existingProjectNames}
-							existingProjectPaths={existingProjectPaths}
-							onBack={() => {
-								void leaveCloneDialog(true);
-							}}
-							onChange={(next) => {
-								setCloneDetails(next);
-								setError(null);
-							}}
-							onClose={() => {
-								void leaveCloneDialog(false);
-							}}
-							onCheckDestination={preparedClone.checkDestination}
-							onUseExisting={(path) => {
-								setError(null);
-								setCloneSelection(null);
-								void chooseDirectory("single_repo", path, true);
-							}}
-							onCancel={preparedClone.cancel}
-							activity={cloneActivity}
-							progress={cloneProgress}
-							onContinue={(next) => void prepareClone(next)}
-							onError={reportProjectError}
-							open={cloneDialogOpen && !settingsOpen}
-							shake={projectImportShake}
-							value={cloneDetails}
-						/>
-					) : null}
-					<CreateProjectFolderDialog
-						disabled={isBusy}
-						error={error}
-						kind={selectedKind}
-						open={folderDialogOpen && !settingsOpen}
-						scan={validationScan}
-						validation={projectValidation}
-						isPreparingGit={isPreparingGit}
-						shake={projectImportShake}
-						onContinueAsProject={() => {
-							if (projectValidation) void chooseDirectory("single_repo", projectValidation.root.repoPath, true);
-						}}
-						onContinue={() => {
-							if (!validationScan) return;
-							if (selectedKind === "workspace") {
-								setFolderPickerOpen(false);
-								setModePickerOpen(false);
-								setSelectedPath(validationScan.path);
-								return;
-							}
-							setFolderPickerOpen(false);
-							setSelectedPath(validationScan.path);
-							setModePickerOpen(false);
-						}}
-						onBack={() => {
+			<CreateProjectSourceDialog
+				childOpen={childTransitioning || cloneDialogOpen || folderDialogOpen || projectImportOpen || selectedPath !== null || remoteBrowse !== null}
+				closeDisabled={isBusy}
+				disabled={isBusy || !connected}
+				hostLabel={hostLabel}
+				open={modePickerOpen && !settingsOpen}
+				onOpenChange={(open) => {
+					if (isBusy) return;
+					setModePickerOpen(open);
+				}}
+				onSelect={selectSource}
+			/>
+			{cloneDialogOpen ? (
+				<CloneRepositoryDialog
+					onChooseRemoteDestination={() => setRemoteBrowse({ kind: "clone_destination" })}
+					disabled={isBusy}
+					cloning={cloneActivity === "cloning"}
+					error={error}
+					onBack={() => {
+						void leaveCloneDialog(true);
+					}}
+					onChange={(next) => {
+						setCloneDetails(next);
+						setError(null);
+					}}
+					onClose={() => {
+						void leaveCloneDialog(false);
+					}}
+					onCheckDestination={preparedClone.checkDestination}
+					onUseExisting={(path) => {
+						setError(null);
+						setCloneSelection(null);
+						void chooseDirectory("single_repo", path, true);
+					}}
+					onCancel={preparedClone.cancel}
+					activity={cloneActivity}
+					progress={cloneProgress}
+					onContinue={(next) => void prepareClone(next)}
+					onError={reportProjectError}
+					open={cloneDialogOpen && !settingsOpen}
+					shake={projectImportShake}
+					value={cloneDetails}
+				/>
+			) : null}
+			<CreateProjectFolderDialog
+				disabled={isBusy}
+				error={error}
+				kind={selectedKind}
+				open={folderDialogOpen && !settingsOpen}
+				scan={validationScan}
+				validation={projectValidation}
+				isPreparingGit={isPreparingGit}
+				shake={projectImportShake}
+				onContinueAsProject={() => {
+					if (projectValidation) void chooseDirectory("single_repo", projectValidation.root.repoPath, true);
+				}}
+				onContinue={() => {
+					if (!validationScan) return;
+					if (selectedKind === "workspace") {
+						setFolderPickerOpen(false);
+						setModePickerOpen(false);
+						setSelectedPath(validationScan.path);
+						return;
+					}
+					setFolderPickerOpen(false);
+					setSelectedPath(validationScan.path);
+					setModePickerOpen(false);
+				}}
+				onBack={() => {
+					setError(null);
+					setValidationScan(null);
+					setModePickerOpen(true);
+				}}
+				onChooseFolder={() => void chooseDirectory(selectedKind)}
+				onOpenChange={(open) => {
+					if (!isBusy) {
+						setFolderPickerOpen(open);
+						if (!open) {
 							setError(null);
 							setValidationScan(null);
-							if (hasModePicker) setModePickerOpen(true);
-							else setFolderPickerOpen(false);
-						}}
-						onChooseFolder={() => void chooseDirectory(selectedKind)}
-						onOpenChange={(open) => {
-							if (!isBusy) {
-								setFolderPickerOpen(open);
-								if (!open) {
-									setError(null);
-									setValidationScan(null);
-									onDismiss?.();
-								}
-							}
-						}}
-					/>
-				</>
-			)}
+						}
+					}
+				}}
+			/>
 			<ProjectImportDialog
 				disabled={isBusy}
 				approvedActions={projectApprovedActions}
@@ -764,7 +699,6 @@ export function CreateProjectFlow({
 							setCloneSelection(null);
 							resetProjectImportState();
 							setError(null);
-							onDismiss?.();
 						})();
 					}
 				}}
@@ -785,7 +719,6 @@ export function CreateProjectFlow({
 					setCloneSelection(null);
 					setCloneRegistrationFailed(false);
 					setError(null);
-					onDismiss?.();
 				} : undefined}
 				chooseAgents={!automaticAgents}
 				connected={connected}
@@ -805,7 +738,6 @@ export function CreateProjectFlow({
 							setCloneSelection(null);
 							resetProjectImportState();
 							if (!folderPickerOpen) setError(null);
-							onDismiss?.();
 						})();
 					}
 				}}
@@ -841,23 +773,12 @@ export function CreateProjectFlow({
 					else void chooseDirectory(remoteBrowse.kind, path, remoteBrowse.preserveCurrentDialog);
 				}}
 			/> : null}
-
-			{error && !hasModePicker && (
-				<span className="sr-only" role="status">
-					{error}
-				</span>
-			)}
 		</>
 	);
 }
 
 function isRepositorySetupRecoveryCode(code: string | undefined): code is "NOT_A_GIT_REPO" | "PROJECT_UNBORN" {
 	return code === "NOT_A_GIT_REPO" || code === "PROJECT_UNBORN";
-}
-
-function sameProjectPath(left: string, right: string): boolean {
-	const normalize = (path: string) => path.trim().replace(/[\\/]+$/, "").replaceAll("\\", "/");
-	return normalize(left) === normalize(right);
 }
 
 function safeProjectCreationError(message: string, fallback: string, code?: string): string {

@@ -1,7 +1,7 @@
 import React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import CloneRepositoryDialog, { joinCloneDestination, repositoryNameFromGitUrl, sameProjectPath } from "./CloneRepositoryDialog";
+import CloneRepositoryDialog, { joinCloneDestination, repositoryNameFromGitUrl } from "./CloneRepositoryDialog";
 
 function cloneDialogProps(
 	overrides: Partial<React.ComponentProps<typeof CloneRepositoryDialog>> = {},
@@ -104,47 +104,6 @@ describe("clone repository input", () => {
 	it("joins POSIX and Windows destinations", () => {
 		expect(joinCloneDestination("/Users/me/Code/", "web-app")).toBe("/Users/me/Code/web-app");
 		expect(joinCloneDestination("C:\\Code\\", "web-app")).toBe("C:\\Code\\web-app");
-	});
-
-	it("compares paths with the platform's case rules", () => {
-		expect(sameProjectPath("/code/Web-App", "/code/web-app", false)).toBe(false);
-		expect(sameProjectPath("C:\\Code\\Web-App", "C:\\Code\\web-app\\", true)).toBe(true);
-	});
-
-	it("compares paths case-insensitively by default on macOS", () => {
-		vi.spyOn(window.navigator, "platform", "get").mockReturnValue("MacIntel");
-		expect(sameProjectPath("/Users/me/Code/Web-App", "/Users/me/Code/web-app")).toBe(true);
-	});
-
-	it("allows the same project name at a different target path", async () => {
-		renderCloneDialog({
-			existingProjectNames: ["web-app"],
-			existingProjectPaths: ["/other/web-app"],
-		});
-
-		await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
-		expect(screen.queryByText("A project with this name already exists.")).not.toBeInTheDocument();
-	});
-
-	it("reports a duplicate target once and does not repeat it as a parent alert", async () => {
-		const onError = vi.fn();
-		const { props, view } = renderCloneDialog({
-			existingProjectPaths: ["/code/web-app/"],
-			onError,
-		});
-
-		const duplicateMessage = "A repository already exists at this location";
-		expect(onError).not.toHaveBeenCalled();
-		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-		fireEvent.blur(screen.getByRole("textbox", { name: "Repository URL" }));
-		await waitFor(() => expect(onError).toHaveBeenCalledWith(duplicateMessage));
-		expect(onError).toHaveBeenCalledTimes(1);
-		expect(screen.getAllByRole("alert")).toHaveLength(1);
-		await waitFor(() => expect(screen.getByRole("dialog", { name: "Clone a Git repository" })).toHaveClass("modal-shake"));
-
-		view.rerender(React.createElement(CloneRepositoryDialog, { ...props, error: duplicateMessage }));
-		expect(screen.getAllByRole("alert")).toHaveLength(1);
-		expect(onError).toHaveBeenCalledTimes(1);
 	});
 
 	it("waits until blur to report a malformed URL, then reports it once", async () => {

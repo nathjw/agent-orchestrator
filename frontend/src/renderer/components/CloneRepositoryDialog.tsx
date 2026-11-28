@@ -8,7 +8,6 @@ import type { components } from "../../api/schema";
 import type { CloneProgress } from "../hooks/usePreparedClone";
 import type { MessageKey } from "../i18n/messages";
 import { apiErrorMessage } from "../lib/api-client";
-import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
 import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
 import { Input } from "./ui/input";
@@ -48,7 +47,6 @@ export default function CloneRepositoryDialog({
 	onChooseRemoteDestination,
 	open,
 	shake: externalShake = false,
-	existingProjectPaths = [],
 	value,
 }: {
 	cloning?: boolean;
@@ -68,8 +66,6 @@ export default function CloneRepositoryDialog({
 	onChooseRemoteDestination: () => void;
 	open: boolean;
 	shake?: boolean;
-	existingProjectPaths?: readonly string[];
-	existingProjectNames?: readonly string[];
 	value: CloneRepositoryDetails;
 }) {
 	const { t } = useTranslation();
@@ -90,17 +86,12 @@ export default function CloneRepositoryDialog({
 	const targetPath = repositoryName && hasDestination
 		? joinCloneDestination(value.destinationParent.trim(), repositoryName)
 		: "";
-	const projectExists = Boolean(
-		targetPath && existingProjectPaths.some((path) => sameProjectPath(path, targetPath)),
-	);
 	const urlError = hasRemoteUrl && !repositoryName ? t("createProject.cloneInvalidUrl") : null;
 	const checkKey = JSON.stringify([value.remoteUrl.trim(), value.destinationParent.trim()]);
 	const currentCheck = "key" in destinationCheck && destinationCheck.key === checkKey ? destinationCheck : null;
 	const destination = currentCheck?.kind === "ready" ? currentCheck.destination : null;
-	const duplicateError = repositoryName && projectExists ? t("createProject.cloneProjectExists") : null;
-	const deferredRepositoryError = urlError ?? duplicateError;
 	const inlineRepositoryError = (
-		repositoryFieldTouched || submitted ? deferredRepositoryError : null
+		repositoryFieldTouched || submitted ? urlError : null
 	);
 	const parentError = error === inlineRepositoryError ? null : error;
 	const destinationError = submitted && !hasDestination ? t("createProject.cloneDestinationRequired") : null;
@@ -108,7 +99,6 @@ export default function CloneRepositoryDialog({
 		repositoryName &&
 		destination && !destination.exists &&
 		hasDestination &&
-		!projectExists &&
 		!disabled,
 	);
 
@@ -274,7 +264,7 @@ export default function CloneRepositoryDialog({
 										autoCapitalize="none"
 										autoComplete="off"
 										aria-describedby={`cloneRepositoryUrlHelp${inlineRepositoryError ? " cloneRepositoryUrlError" : ""}`}
-										aria-invalid={urlError || duplicateError ? true : undefined}
+										aria-invalid={urlError ? true : undefined}
 										className="bg-[var(--color-bg-import-card)] pl-10 pr-10 text-[13px] font-mono"
 										disabled={disabled}
 										placeholder={t("createProject.cloneRepositoryUrlPlaceholder")}
@@ -579,17 +569,4 @@ function isProviderSubpage(host: string, segments: string[]): boolean {
 export function joinCloneDestination(parent: string, repositoryName: string): string {
 	const separator = parent.includes("\\") && !parent.includes("/") ? "\\" : "/";
 	return `${parent.replace(/[\\/]+$/, "")}${separator}${repositoryName}`;
-}
-
-export function sameProjectPath(
-	left: string,
-	right: string,
-	caseInsensitive = isMacPlatform() || isWindowsPlatform(),
-): boolean {
-	const normalize = (path: string) => path.replace(/[\\/]+$/, "").replaceAll("\\", "/");
-	const normalizedLeft = normalize(left);
-	const normalizedRight = normalize(right);
-	return caseInsensitive
-		? normalizedLeft.toLowerCase() === normalizedRight.toLowerCase()
-		: normalizedLeft === normalizedRight;
 }
