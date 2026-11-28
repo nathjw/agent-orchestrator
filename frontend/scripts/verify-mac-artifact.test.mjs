@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 // artifacts: the public mac-update-e2e workflow runs this script against the
 // published baseline and the installed app, developers run it as the local
 // diagnostic, and the release conductor's pre-publication gate applies the
-// same nested-Node rules (frontend/docs/desktop-release.md).
+// same nested-Node rules (verify-mac-artifact.sh).
 //
 // What IS covered here, on any platform with no signing material at all:
 // the script parses, every usage/precondition path exits 2 with a clear

@@ -24,4 +24,4 @@ done
 # Chromium enforce that boundary: a per-app AppArmor policy cannot be inferred
 # from a probe launched under this shell's policy.
 printf '%s\n' 'No configured system Chromium helper found; Electron will require permitted user namespaces.' \
-	'If launch fails, see docs/thin-client/README.md (Linux sandbox). Sandboxing stays enabled.' >&2
+	'If launch fails, see docs/development.md (Linux sandbox). Sandboxing stays enabled.' >&2

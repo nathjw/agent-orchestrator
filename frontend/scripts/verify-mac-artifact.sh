@@ -48,7 +48,7 @@
 #      Scope: this script is the local diagnostic and the public
 #      mac-update-e2e baseline check; the pre-publication gate for canonical
 #      releases is the release conductor's own verifier
-#      (frontend/docs/desktop-release.md).
+#      (see the verification steps below).
 #
 # Exit codes: 0 all checks passed, 1 a check failed, 2 usage error.
 

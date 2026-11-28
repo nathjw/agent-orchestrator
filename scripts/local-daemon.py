@@ -73,7 +73,7 @@ def preflight(root, service):
     if not re.fullmatch(r"ao-[A-Za-z0-9_.-]+\.service", service):
         raise ValueError("Expected an ao-*.service user service")
     if not (root / "ao").is_file() or not (root / "data/ao.db").is_file():
-        raise ValueError("An existing local-host installation is required; see docs/thin-client/DAEMON.md")
+        raise ValueError("An existing local-host installation is required; see docs/operations.md")
     state_path(root / "data")
     if not (root / "current").is_symlink():
         raise ValueError("The local installation must use a current release symlink")
@@ -339,7 +339,7 @@ def main(argv=None):
     os.umask(0o077)
     root = state_path(args.root)
     if not root.is_dir():
-        parser.error("An existing local-host installation is required; see docs/thin-client/DAEMON.md")
+        parser.error("An existing local-host installation is required; see docs/operations.md")
     with (root / ".deploy.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

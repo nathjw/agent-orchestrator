@@ -18,7 +18,7 @@ on:
       - '*asb-daemon*'
       - '*local-daemon*'
       - '*thin-client*'
-      - 'docs/thin-client/TEST-BUILDS.md'
+      - 'docs/operations.md'
   workflow_dispatch:
     inputs:
       desktop:
@@ -96,7 +96,7 @@ jobs:
           fi
           cp run-thin-client.sh run-thin-client.ps1 "$bundle/"
           cp scripts/prepare-thin-sandbox.sh "$bundle/scripts/"
-          cp docs/thin-client/TEST-BUILDS.md "$bundle/README.md"
+          cp docs/operations.md "$bundle/README.md"
           node --input-type=module <<'NODE'
           import { readFileSync, writeFileSync } from 'node:fs';
           const { version } = JSON.parse(readFileSync('frontend/package.json', 'utf8'));

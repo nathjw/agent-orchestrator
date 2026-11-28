@@ -202,7 +202,7 @@ function ComposerBand({ band }: { band?: ReactNode }) {
 					<motion.div
 						className="chat-composer-band-tray"
 						initial={{ y: "100%" }}
-						// --duration-normal (150ms), DESIGN.md's small panel movement.
+						// --duration-normal (150ms), small panel movement.
 						animate={{ y: 0, transition: { duration: reducedMotion ? 0 : 0.15, ease: "easeOut" } }}
 						exit={{ y: "100%", transition: { duration: reducedMotion ? 0 : 0.15, ease: "easeIn" } }}
 					>

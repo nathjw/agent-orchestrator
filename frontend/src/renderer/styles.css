@@ -1355,7 +1355,7 @@ button.settings-row-bar {
 	max-width: var(--size-settings-inline-input-max);
 }
 
-/* Eyebrow label — mono, uppercase, passive (DESIGN.md → Typography). Section
+/* Eyebrow label — mono, uppercase, passive (shared typography). Section
    titles and dialog titles use this instead of a heading + subtitle pair. */
 @utility eyebrow-label {
 	font-family: var(--font-mono);
