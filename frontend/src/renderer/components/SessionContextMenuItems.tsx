@@ -61,13 +61,12 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	// A local worker whose agent exited and that is not switching interfaces;
 	// orchestrators and remote sessions resume elsewhere, so they skip the check.
 	const canResume = useCanResumeAgent(!session || session.hostId || isOrchestratorSession(session) ? undefined : session);
-	// Remote and Cloud sessions have no local workspace for Electron to hand off.
-	const hasLocalWorkspace = Boolean(session && !session.hostId && !session.cloud);
+	// Remote sessions have no local workspace for Electron to hand off.
+	const hasLocalWorkspace = Boolean(session && !session.hostId);
 	const workspaceEntries = useSessionWorkspaceEntries(hasLocalWorkspace ? session : undefined);
 	const forkSession = useForkSessionFromMenu();
-	// Cloud sessions can't be forked here; for the rest the daemon says
-	// whether this one can, and why not.
-	const forkable = Boolean(session && !session.cloud);
+	// The daemon determines whether this session can be forked.
+	const forkable = Boolean(session);
 	const forkOptions = useSessionForkOptions(session, forkable);
 	const orchestratorEntries = useOrchestratorContextEntries(import.meta.env.VITE_AO_THIN_CLIENT === "1" ? session : undefined);
 	if (!session) return [];
@@ -75,10 +74,6 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	const branch = sessionBranchPresentation(session).branch;
 	const showBranch = Boolean(branch) && !isOrchestratorSession(session) && branch !== `session/${session.id}`;
 	const pr = primaryPR(session);
-	// Rename and pin go to whoever owns the session: its daemon, or the control
-	// plane for a Cloud session. A session shared from another organization is
-	// the sharer's to name and lists outside this sidebar's pins.
-	const canRenameAndPin = !session.cloud?.shared;
 	const resume = () => {
 		void resumeAgentOnOpen(session.id)
 			.catch((error: unknown) => {
@@ -105,34 +100,32 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 			onSelect: () => copyToClipboard(`${session.title}\n${session.id}`),
 		});
 	}
-	if (canRenameAndPin) {
-		entries.push(
-			{
-				kind: "item",
-				id: "session-rename",
-				ariaLabel: t("shell.renameSession", { title: session.title }),
-				disabled: !onRename,
-				icon: <Pencil aria-hidden="true" />,
-				label: t("shell.rename"),
-				onSelect: onRename,
-				shortcut: renameShortcut,
-			},
-			{
-				kind: "item",
-				id: "session-pin",
-				icon: session.isPinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />,
-				label: session.isPinned ? t("shell.unpinSession") : t("shell.pinSession"),
-				onSelect: () => (session.isPinned ? unpinSession(session) : pinSession(session)),
-			},
-		);
-	}
- if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && session.hostId && !session.cloud) {
+	entries.push(
+		{
+			kind: "item",
+			id: "session-rename",
+			ariaLabel: t("shell.renameSession", { title: session.title }),
+			disabled: !onRename,
+			icon: <Pencil aria-hidden="true" />,
+			label: t("shell.rename"),
+			onSelect: onRename,
+			shortcut: renameShortcut,
+		},
+		{
+			kind: "item",
+			id: "session-pin",
+			icon: session.isPinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />,
+			label: session.isPinned ? t("shell.unpinSession") : t("shell.pinSession"),
+			onSelect: () => (session.isPinned ? unpinSession(session) : pinSession(session)),
+		},
+	);
+ if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && session.hostId) {
   for (const view of ["context", "timeline"] as const) entries.push({kind:"item", id:`session-${view}`,label:`Session ${view}`,icon:view === "context" ? <Brain aria-hidden="true" /> : <Clock3 aria-hidden="true" />,onSelect:()=>useSessionInsightsStore.getState().open({hostId:session.hostId!,sessionId:session.id,title:session.title,view})});
  }
 	if (canResume) {
 		entries.push({ kind: "item", id: "session-resume", icon: <Play aria-hidden="true" />, label: t("command.resumeAgent"), onSelect: resume });
 	}
-	if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && session.hostId && !session.cloud && !session.isTerminated) {
+	if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && session.hostId && !session.isTerminated) {
 		if (session.activity?.state === "exited") entries.push({
 			kind: "item", id: "session-resume-remote", icon: <Play aria-hidden="true" />, label: "Resume agent",
 			onSelect: () => { void clientForSessionHost(session.hostId).POST("/api/v1/sessions/{sessionId}/resume-agent", { params: { path: { sessionId: session.id } } }).then(({ error }) => { if (error) throw apiErrorException(error); }).catch((error: unknown) => showGlobalToast("Could not resume agent", error instanceof Error ? error.message : undefined, "error")).finally(() => { void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) }); void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id, session.hostId) }); }); },

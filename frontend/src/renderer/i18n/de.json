@@ -2251,7 +2251,6 @@
 	"status.working": "In Arbeit",
 	"archive.body": "Du kannst sie später jederzeit im Archiv wiederherstellen.",
 	"archive.bodyNamed": "Du kannst {{title}} später jederzeit im Archiv wiederherstellen.",
-	"archive.bodyCloud": "Du kannst sie später jederzeit im Archiv wiederherstellen – Konversation und Arbeit bleiben erhalten.",
 	"archive.bodyCloudNamed": "Du kannst {{title}} später jederzeit im Archiv wiederherstellen – Konversation und Arbeit bleiben erhalten.",
 	"archive.confirmAria": "Bestätigen, Sitzung archivieren",
 	"archive.deleteArtifacts_one": "{{count}} Artefakt löschen",

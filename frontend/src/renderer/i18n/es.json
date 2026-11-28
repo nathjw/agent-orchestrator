@@ -2287,7 +2287,6 @@
 	"status.working": "Trabajando",
 	"archive.body": "Siempre puedes restaurarla más tarde desde la sección Archivo.",
 	"archive.bodyNamed": "Siempre puedes restaurar {{title}} más tarde desde la sección Archivo.",
-	"archive.bodyCloud": "Siempre puedes restaurarla más tarde desde la sección Archivo: se conservan la conversación y el trabajo.",
 	"archive.bodyCloudNamed": "Siempre puedes restaurar {{title}} más tarde desde la sección Archivo: se conservan la conversación y el trabajo.",
 	"archive.confirmAria": "Confirmar, archivar sesión",
 	"archive.deleteArtifacts_one": "Eliminar {{count}} artefacto",

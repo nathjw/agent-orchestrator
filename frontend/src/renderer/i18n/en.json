@@ -2708,7 +2708,6 @@
 	"status.working": "Working",
 	"archive.body": "You can always restore it from the Archive section later.",
 	"archive.bodyNamed": "You can always restore {{title}} from the Archive section later.",
-	"archive.bodyCloud": "You can always restore it from the Archive section later — its conversation and work are kept.",
 	"archive.bodyCloudNamed": "You can always restore {{title}} from the Archive section later — its conversation and work are kept.",
 	"archive.confirmAria": "Confirm, archive session",
 	"archive.deleteArtifacts_one": "Delete {{count}} artifact",

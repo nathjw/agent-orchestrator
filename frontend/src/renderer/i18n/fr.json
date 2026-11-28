@@ -2287,7 +2287,6 @@
 	"status.working": "En cours",
 	"archive.body": "Vous pourrez toujours la restaurer plus tard depuis la section Archives.",
 	"archive.bodyNamed": "Vous pourrez toujours restaurer {{title}} plus tard depuis la section Archives.",
-	"archive.bodyCloud": "Vous pourrez toujours la restaurer plus tard depuis la section Archives : la conversation et le travail sont conservés.",
 	"archive.bodyCloudNamed": "Vous pourrez toujours restaurer {{title}} plus tard depuis la section Archives : la conversation et le travail sont conservés.",
 	"archive.confirmAria": "Confirmer, archiver la session",
 	"archive.deleteArtifacts_one": "Supprimer {{count}} artefact",

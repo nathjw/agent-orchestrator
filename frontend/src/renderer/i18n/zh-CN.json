@@ -2310,7 +2310,6 @@
 	"status.working": "工作中",
 	"archive.body": "你随时可以在归档区中恢复它。",
 	"archive.bodyNamed": "你随时可以在归档区中恢复 {{title}}。",
-	"archive.bodyCloud": "你随时可以在归档区中恢复它——其对话和工作都会保留。",
 	"archive.bodyCloudNamed": "你随时可以在归档区中恢复 {{title}}——其对话和工作都会保留。",
 	"archive.confirmAria": "确认，归档会话",
 	"archive.deleteArtifacts_one": "删除 {{count}} 个产物",

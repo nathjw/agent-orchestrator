@@ -133,16 +133,14 @@ describe("sessionIsActive", () => {
 });
 
 describe("canArchiveWorkerSession", () => {
-	it("lets a live local, remote, or Cloud worker be archived from its own session", () => {
+	it("lets a live daemon worker be archived from its own session", () => {
 		expect(canArchiveWorkerSession(sessionWith({ status: "working" }))).toBe(true);
 		expect(canArchiveWorkerSession(sessionWith({ status: "working", hostId: "host-1" }))).toBe(true);
-		expect(canArchiveWorkerSession(sessionWith({ status: "working", cloud: { orgId: "org-1" } }))).toBe(true);
 	});
 
-	it("leaves orchestrators, ended sessions, and sessions shared from another organization alone", () => {
+	it("leaves orchestrators and ended sessions alone", () => {
 		expect(canArchiveWorkerSession(sessionWith({ kind: "orchestrator" }))).toBe(false);
 		expect(canArchiveWorkerSession(sessionWith({ isTerminated: true }))).toBe(false);
-		expect(canArchiveWorkerSession(sessionWith({ status: "working", cloud: { orgId: "org-1", shared: true } }))).toBe(false);
 	});
 });
 

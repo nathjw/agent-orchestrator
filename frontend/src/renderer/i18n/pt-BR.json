@@ -2287,7 +2287,6 @@
 	"status.working": "Em andamento",
 	"archive.body": "Você sempre pode restaurá-la depois na seção Arquivo.",
 	"archive.bodyNamed": "Você sempre pode restaurar {{title}} depois na seção Arquivo.",
-	"archive.bodyCloud": "Você sempre pode restaurá-la depois na seção Arquivo — a conversa e o trabalho são preservados.",
 	"archive.bodyCloudNamed": "Você sempre pode restaurar {{title}} depois na seção Arquivo — a conversa e o trabalho são preservados.",
 	"archive.confirmAria": "Confirmar, arquivar sessão",
 	"archive.deleteArtifacts_one": "Excluir {{count}} artefato",
