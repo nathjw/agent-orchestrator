@@ -103,8 +103,8 @@ import {
 	STANDALONE_WORKSPACE_ID,
 } from "../types/workspace";
 import { getAgentActivityView, getSessionTimelinePillView } from "../lib/session-presentation";
-import { BrowserPanelView, type BrowserAnnotationQueueModel } from "./BrowserPanel";
-import type { BrowserViewModel } from "../hooks/useBrowserView";
+import { BrowserPanelView } from "../../thin-client/renderer/RemoteBrowser";
+import type { RemoteBrowserModel } from "../../thin-client/renderer/useRemoteBrowser";
 import { FilesActionsHostContext, FilesTopbarHostContext } from "./files-topbar-host";
 import { useUiStore } from "../stores/ui-store";
 import { Button } from "./ui/button";
@@ -170,7 +170,6 @@ export const SessionInspector = memo(function SessionInspector({
 	hostId: hostIdProp,
 	onOpenReviewerTerminal,
 	browserPoppedOut = false,
-	browserAnnotationQueue,
 	isInspectorVisible = true,
 	onToggleBrowserPopOut,
 	artifactRequest,
@@ -196,7 +195,6 @@ export const SessionInspector = memo(function SessionInspector({
 	hostId?: string;
 	onOpenReviewerTerminal?: OpenReviewerTerminal;
 	browserPoppedOut?: boolean;
-	browserAnnotationQueue?: BrowserAnnotationQueueModel;
 	isInspectorVisible?: boolean;
 	onToggleBrowserPopOut?: (next: boolean) => void;
 	/** The artifact the Artifacts view should show, e.g. one clicked in the Summary. */
@@ -208,7 +206,7 @@ export const SessionInspector = memo(function SessionInspector({
 	onOpenReviewerChat?: (reviewId: string) => void;
 	onWorkerMessageSent?: () => void;
 	filesView?: ReactNode;
-	browserView?: BrowserViewModel;
+	browserView?: RemoteBrowserModel;
 	sideChatView?: ReactNode;
 	/** The chat's Subagents panel; the tab shows only while the chat has subagents to list. */
 	subagentsView?: ReactNode;
@@ -333,7 +331,6 @@ export const SessionInspector = memo(function SessionInspector({
 					session && (!hostId || browserView) ? (
 						<BrowserView
 							browserPoppedOut={browserPoppedOut}
-							browserAnnotationQueue={browserAnnotationQueue}
 							browserView={browserView}
 							isActive={isInspectorVisible && !browserPoppedOut}
 							onTogglePopOut={onToggleBrowserPopOut}
@@ -3290,7 +3287,6 @@ function BrowserView({
 	session,
 	isActive,
 	browserPoppedOut,
-	browserAnnotationQueue,
 	onTogglePopOut,
 	browserView,
 	topbarHost,
@@ -3298,9 +3294,8 @@ function BrowserView({
 	session: WorkspaceSession;
 	isActive: boolean;
 	browserPoppedOut: boolean;
-	browserAnnotationQueue?: BrowserAnnotationQueueModel;
 	onTogglePopOut?: (next: boolean) => void;
-	browserView?: BrowserViewModel;
+	browserView?: RemoteBrowserModel;
 	topbarHost?: HTMLElement | null;
 }) {
 	// While maximized, the browser is a full-window overlay that covers the rail,
@@ -3323,14 +3318,13 @@ function BrowserView({
 		);
 	}
 
-	if (!browserView || !browserAnnotationQueue) {
+	if (!browserView) {
 		return null;
 	}
 
 	return (
 		<BrowserPanelView
 			active={isActive}
-			annotationQueue={browserAnnotationQueue}
 			browserView={browserView}
 			onTogglePopOut={togglePopOut}
 			poppedOut={false}

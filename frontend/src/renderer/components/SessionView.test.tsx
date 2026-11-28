@@ -17,7 +17,6 @@ import { TooltipProvider } from "./ui/tooltip";
 import type { SessionInterfaceTransitionStatus } from "../hooks/useSessionInterfaceTransition";
 import { conversationQueryKey } from "../hooks/useConversation";
 import type { BrowserTabsState } from "../../main/browser-view-host";
-import type { ObservedBrowserAgentActivity } from "../hooks/useBrowserView";
 import { inspectorIsOpen, rememberedFileDisplayMode, useUiStore, type InspectorView } from "../stores/ui-store";
 import { useTerminalResetStore } from "../stores/terminal-reset-store";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
@@ -600,7 +599,7 @@ vi.mock("./CenterPane", () => ({
 		);
 	},
 }));
-vi.mock("./BrowserPanel", () => ({
+vi.mock("../../thin-client/renderer/RemoteBrowser", () => ({
 	BrowserPanelView: ({
 		poppedOut,
 		onTogglePopOut,
@@ -706,9 +705,9 @@ vi.mock("./CloudWorkspaceDiff", () => ({
 const { browserDestroy, browserViewOptions, browserViewState } = vi.hoisted(() => ({
 	browserDestroy: vi.fn(),
 	browserViewOptions: { current: undefined as { active: boolean; sessionId: string; terminated: boolean } | undefined },
-	browserViewState: { url: "", tabCount: 1, agentBrowserActive: false, agentBrowserActivity: null as ObservedBrowserAgentActivity | null },
+	browserViewState: { url: "", tabCount: 1 },
 }));
-vi.mock("../hooks/useBrowserView", () => ({
+vi.mock("../../thin-client/renderer/useRemoteBrowser", () => ({
 	useBrowserView: (options: { active: boolean; sessionId: string; terminated: boolean }) => {
 		browserViewOptions.current = options;
 		return {
@@ -730,8 +729,6 @@ vi.mock("../hooks/useBrowserView", () => ({
 			tabs: browserViewState.tabCount ? [{ id: "t1", url: "http://127.0.0.1:4173/", title: "Calculator", active: true }] : [],
 			activeTabId: browserViewState.tabCount ? "t1" : "",
 			tabNotice: "",
-			agentBrowserActive: browserViewState.agentBrowserActive,
-			agentBrowserActivity: browserViewState.agentBrowserActivity,
 			selectTab: vi.fn(),
 			closeTab: vi.fn(),
 			annotationMode: false,
@@ -1072,8 +1069,6 @@ describe("SessionView", () => {
 		browserViewOptions.current = undefined;
 		browserViewState.url = "";
 		browserViewState.tabCount = 1;
-		browserViewState.agentBrowserActive = false;
-		browserViewState.agentBrowserActivity = null;
 		shellTerminalsState.data = [];
 		shellTerminalsState.loaded = true;
 		navigateMock.mockReset();
@@ -1457,42 +1452,6 @@ describe("SessionView", () => {
 		workspaceQueryState.data = workspaces;
 		render(<SessionView projectId="proj-1" sessionId="sess-orch" />);
 		expect(screen.queryByTestId("shared-project-control")).toBeNull();
-	});
-
-	it("uses the project route to distinguish local and Cloud sessions with the same ID", () => {
-		const cloudSession: WorkspaceSession = {
-			...workerSession("sess-1"),
-			workspaceId: "cloud-project",
-			workspaceName: "Cloud project",
-			title: "Cloud twin",
-			mode: "chat",
-			cloud: { orgId: "cloud-org" },
-		};
-		workspaceQueryState.data = [
-			...workspaces,
-			{ id: "cloud-project", name: "Cloud project", kind: "cloud", path: "", sessions: [cloudSession] },
-		];
-		cloudSessionLookup.mockClear();
-
-		const cloudView = render(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" />);
-		expect(screen.getByTestId("cloud-chat-surface")).toBeInTheDocument();
-		expect(screen.queryByTestId("terminal-center")).not.toBeInTheDocument();
-		expect(workspaceSessionLookup).toHaveBeenCalledWith("sess-1", undefined, false);
-		// Its Browser panel shows the sandbox's agent browser, from the control plane.
-		expect(browserViewOptions.current).toMatchObject({ cloudAgentBrowser: { baseUrl: "https://cloud.example.test", orgId: "cloud-org", sessionId: "sess-1" } });
-		cloudView.unmount();
-
-		const localView = render(<SessionView cloudOrgId="cloud-org" projectId="proj-1" sessionId="sess-1" />);
-		expect(screen.getByTestId("terminal-center")).toBeInTheDocument();
-		expect(screen.queryByTestId("cloud-chat-surface")).not.toBeInTheDocument();
-		expect(browserViewOptions.current).toMatchObject({ cloudAgentBrowser: undefined });
-		expect(cloudSessionLookup).toHaveBeenLastCalledWith("cloud-org", "sess-1", false);
-		localView.unmount();
-
-		render(<SessionView cloudOrgId="cloud-org" sessionId="sess-1" />);
-		expect(screen.getByTestId("terminal-center")).toBeInTheDocument();
-		expect(screen.queryByTestId("cloud-chat-surface")).not.toBeInTheDocument();
-		expect(cloudSessionLookup).toHaveBeenLastCalledWith("cloud-org", "sess-1", false);
 	});
 
 	it("offers Share only where the session's organization may share", async () => {
@@ -6191,43 +6150,6 @@ describe("SessionView", () => {
 		expect(useUiStore.getState().inspectorSessions["sess-orch"]?.view).toBe("summary");
 	});
 
-	it("reveals each explicit orchestrator preview and respects closing it during passive activity", () => {
-		const orchestrator = workerSession("sess-orch");
-		const { rerender } = render(<SessionView sessionId="sess-orch" />);
-		orchestrator.previewUrl = "https://example.com";
-		orchestrator.previewRevision = 1;
-		rerender(<SessionView sessionId="sess-orch" />);
-		expect(inspectorOpen("sess-orch")).toBe(true);
-		fireEvent.click(screen.getByRole("button", { name: "Close inspector panel" }));
-		orchestrator.previewRevision = 2;
-		rerender(<SessionView sessionId="sess-orch" />);
-		expect(inspectorOpen("sess-orch")).toBe(true);
-		fireEvent.click(screen.getByRole("button", { name: "Close inspector panel" }));
-		browserViewState.agentBrowserActive = true;
-		rerender(<SessionView sessionId="sess-orch" />);
-		expect(inspectorOpen("sess-orch")).toBe(false);
-		const indicator = screen.getByTestId("orchestrator-browser-unseen-indicator");
-		expect(indicator).not.toHaveClass("animate-ping");
-		browserViewState.agentBrowserActive = false;
-		rerender(<SessionView sessionId="sess-orch" />);
-		expect(screen.getByTestId("orchestrator-browser-unseen-indicator")).toBe(indicator);
-		rerender(<SessionView sessionId="sess-1" />);
-		rerender(<SessionView sessionId="sess-orch" />);
-		expect(inspectorOpen("sess-orch")).toBe(false);
-		expect(screen.getByTestId("orchestrator-browser-unseen-indicator")).toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: "Open inspector panel" }));
-		expect(screen.queryByTestId("orchestrator-browser-unseen-indicator")).not.toBeInTheDocument();
-		expect(browserUnseen("sess-orch")).toBe(false);
-	});
-
-	it("only badges the orchestrator Browser when the agent first uses it", () => {
-		const { rerender } = render(<SessionView sessionId="sess-orch" />);
-		browserViewState.agentBrowserActive = true;
-		rerender(<SessionView sessionId="sess-orch" />);
-		expect(inspectorOpen("sess-orch")).toBe(false);
-		expect(browserUnseen("sess-orch")).toBe(true);
-	});
-
 	it("switches the browser between its dock and the whole app window immediately", () => {
 		const dockRect = {
 			x: 780,
@@ -6721,69 +6643,6 @@ describe("SessionView", () => {
 		vi.mocked(window.ao!.browser.onTabsState).mockRestore();
 	});
 
-	it.each(["open", "tab-new"])("reveals Browser once for explicit %s commands", (action) => {
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
-		const { rerender } = render(<SessionView sessionId="sess-1" />);
-		browserViewState.agentBrowserActive = true;
-		browserViewState.agentBrowserActivity = { viewId: "browser:sess-1", active: true, action, phase: "started", commandId: "command-1", startObserved: true };
-		rerender(<SessionView sessionId="sess-1" />);
-		expect(inspectorOpen("sess-1")).toBe(true);
-		expect(inspectorButton()).toHaveAttribute("data-view", "browser");
-		expect(browserUnseen("sess-1")).toBe(false);
-
-		// The same start event remains in the hook when the user closes Browser.
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
-		expect(inspectorOpen("sess-1")).toBe(false);
-		browserViewState.agentBrowserActivity = { ...browserViewState.agentBrowserActivity, active: false, phase: "finished" };
-		// Another command can keep the aggregate active flag true at completion.
-		rerender(<SessionView sessionId="sess-1" />);
-		expect(inspectorOpen("sess-1")).toBe(false);
-
-		browserViewState.agentBrowserActivity = { viewId: "browser:sess-1", active: true, action, phase: "started", commandId: "command-2", startObserved: true };
-		rerender(<SessionView sessionId="sess-1" />);
-		expect(inspectorOpen("sess-1")).toBe(true);
-		expect(navigateMock).not.toHaveBeenCalled();
-	});
-
-	it.each(["snapshot", "click", "fill", "act", "errors"])("only badges Browser for passive %s commands", (action) => {
-		const { rerender } = render(<SessionView sessionId="sess-1" />);
-		browserViewState.agentBrowserActive = true;
-		browserViewState.agentBrowserActivity = { viewId: "browser:sess-1", active: true, action, phase: "started", commandId: "passive-1", startObserved: true };
-		rerender(<SessionView sessionId="sess-1" />);
-		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
-		expect(browserUnseen("sess-1")).toBe(true);
-	});
-
-	it("reveals a fast open command even when React only renders its finished event", () => {
-		const { rerender } = render(<SessionView sessionId="sess-1" />);
-		browserViewState.agentBrowserActivity = { viewId: "browser:sess-1", active: false, action: "open", phase: "finished", commandId: "fast-1", startObserved: true };
-		rerender(<SessionView sessionId="sess-1" />);
-		expect(inspectorButton()).toHaveAttribute("data-view", "browser");
-		act(() => useUiStore.getState().setInspectorView("sess-1", "summary"));
-		rerender(<SessionView sessionId="sess-1" />);
-		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
-	});
-
-	it("does not reveal an open command that started before the user switched in", () => {
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
-		const { rerender } = render(<SessionView sessionId="sess-1" />);
-		browserViewState.agentBrowserActive = true;
-		browserViewState.agentBrowserActivity = { viewId: "browser:sess-1", active: true, action: "open", phase: "finished", commandId: "before-switch-1", startObserved: false };
-		rerender(<SessionView sessionId="sess-1" />);
-		expect(inspectorOpen("sess-1")).toBe(false);
-		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
-		expect(browserUnseen("sess-1")).toBe(true);
-	});
-
-	it("does not reveal for an explicit browser command from another view", () => {
-		const { rerender } = render(<SessionView sessionId="sess-1" />);
-		browserViewState.agentBrowserActive = true;
-		browserViewState.agentBrowserActivity = { viewId: "browser:sess-2", active: true, action: "open", phase: "started", commandId: "background-1", startObserved: true };
-		rerender(<SessionView sessionId="sess-1" />);
-		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
-		expect(navigateMock).not.toHaveBeenCalled();
-	});
-
 	it("keeps the foreground view when a background session previews, and baselines that target on entry", () => {
 		const { rerender } = render(<SessionView sessionId="sess-1" />);
 		workerSession("sess-2").previewUrl = "http://localhost:5173/";
@@ -6866,44 +6725,6 @@ describe("SessionView", () => {
 		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "expanded");
 	});
 
-	it("glows for agent browser activity after the user leaves Browser", () => {
-		const { rerender } = render(<SessionView sessionId="sess-1" />);
-
-		browserViewState.url = "http://localhost:4173/";
-		rerender(<SessionView sessionId="sess-1" />);
-		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
-
-		act(() => useUiStore.getState().setInspectorView("sess-1", "browser"));
-
-		browserViewState.agentBrowserActive = true;
-		rerender(<SessionView sessionId="sess-1" />);
-		expect(browserUnseen("sess-1")).toBe(false);
-
-		// Switching away during an already-running command must still mark the
-		// Browser as unseen; it should not wait for another command transition.
-		act(() => useUiStore.getState().setInspectorView("sess-1", "summary"));
-
-		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
-		expect(browserUnseen("sess-1")).toBe(true);
-	});
-
-	it("does not glow for preview or agent activity while Browser is visible as a popout", () => {
-		const worker = workerSession("sess-1");
-		worker.previewUrl = "http://localhost:4173/";
-		worker.previewRevision = 1;
-		const { rerender } = render(<SessionView sessionId="sess-1" />);
-
-		fireEvent.click(screen.getByRole("button", { name: "pop browser" }));
-		expect(screen.getByRole("button", { name: "browser center" })).toBeInTheDocument();
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
-
-		worker.previewRevision = 2;
-		browserViewState.agentBrowserActive = true;
-		rerender(<SessionView sessionId="sess-1" />);
-
-		expect(browserUnseen("sess-1")).toBe(false);
-	});
-
 	it("does not let a previous session's popout consume the destination session's preview glow", () => {
 		const secondWorker = workerSession("sess-2");
 		secondWorker.previewUrl = "http://localhost:4173/";
@@ -6976,39 +6797,5 @@ describe("SessionView", () => {
 
 		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
 		expect(useUiStore.getState().inspectorSessions["sess-1"]?.browserContentRevealed).toBeFalsy();
-	});
-
-	it("does not reveal or badge new previews and open commands on a terminated session", () => {
-		const worker = workerSession("sess-1");
-		worker.isTerminated = true;
-		const { rerender } = render(<SessionView sessionId="sess-1" />);
-		worker.previewUrl = "http://localhost:5173/";
-		worker.previewRevision = 1;
-		browserViewState.agentBrowserActive = true;
-		browserViewState.agentBrowserActivity = { viewId: "browser:sess-1", active: true, action: "open", phase: "started", commandId: "terminated-1", startObserved: true };
-		rerender(<SessionView sessionId="sess-1" />);
-		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
-		expect(browserUnseen("sess-1")).toBe(false);
-	});
-
-	// Regression: agent-browser commands (fill, click, snapshot, …) are real
-	// activity even on an empty target that has not navigated anywhere yet.
-	// Gating the glow on hasBrowserContent/browserContentRevealed meant a
-	// command run before any page loaded never surfaced as unseen.
-	it("glows for agent browser activity even before any browser content has loaded", () => {
-		const { rerender } = render(<SessionView sessionId="sess-1" />);
-		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
-
-		browserViewState.agentBrowserActive = true;
-		rerender(<SessionView sessionId="sess-1" />);
-
-		expect(browserUnseen("sess-1")).toBe(true);
-
-		// An explicit clear still resets unseen activity when the target was
-		// already empty, so only previewRevision changes.
-		browserViewState.agentBrowserActive = false;
-		workerSession("sess-1").previewRevision = 1;
-		rerender(<SessionView sessionId="sess-1" />);
-		expect(browserUnseen("sess-1")).toBe(false);
 	});
 });

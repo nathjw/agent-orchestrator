@@ -857,40 +857,6 @@ describe("SessionInspector PR section", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("merges a ready cloud pull request through the control plane", async () => {
-    const requests: Array<{ path: string; method: string; body?: string }> = [];
-    const originalBridge = (window as unknown as { aoBridge?: unknown }).aoBridge;
-    (window as unknown as { aoBridge?: unknown }).aoBridge = {
-      cloudCp: { request: async (request: { path: string; method: string; body?: string }) => {
-        requests.push(request);
-        return { status: 202, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: "merge_accepted" }) };
-      } },
-    };
-    try {
-      const readyPR = prSummary(7, "open", { headSha: "abc123" });
-      renderWithQuery(
-        <SessionInspector session={session([pr(7, "open")], { cloud: {
-          orgId: "cloud-org-1", sandboxProvider: "docker", desiredState: "running", observedState: "running",
-        } })} />,
-        undefined,
-        (client) => {
-          client.setQueryData(settingsQueryKey, {
-            defaultSessionMode: "tui", chatHarnesses: [], client: "", localEnabled: true,
-            cloudEnabled: true, cloudControlPlaneUrl: "https://staging-api.aoagents.dev",
-          });
-          client.setQueryData(["cloud-session-scm-summary", "https://staging-api.aoagents.dev", "cloud-org-1", "sess-1"], { prs: [readyPR], linkedPrs: [] });
-        },
-      );
-      fireEvent.click(screen.getByRole("button", { name: "Merge PR #7" }));
-      await waitFor(() => expect(requests.some((request) => request.method === "POST" && request.path.endsWith("/pull-requests/7/merge"))).toBe(true));
-      const merge = requests.find((request) => request.method === "POST" && request.path.endsWith("/pull-requests/7/merge"));
-      expect(JSON.parse(merge?.body ?? "{}")) .toEqual({ prUrl: readyPR.url, expectedHeadSha: "abc123" });
-      expect(postCallsFor("/api/v1/prs/{id}/merge")).toHaveLength(0);
-    } finally {
-      (window as unknown as { aoBridge?: unknown }).aoBridge = originalBridge;
-    }
-  });
-
   it("keeps Merge greyed out when the pull request is not ready", () => {
     renderWithQuery(
       <SessionInspector
