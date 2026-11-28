@@ -47,6 +47,77 @@ func TestCooperativePauseInspectionDoesNotExposeCollidingWork(t *testing.T) {
 	}
 }
 
+func TestCooperativePauseConflictDoesNotStarveOtherPausesOrWork(t *testing.T) {
+	s, st, messenger, in, _ := pauseFixture(t)
+	ctx := t.Context()
+	collision := sendRequest(in.CallerSessionID, in.TargetSessionID)
+	collision.RequestID = domain.PauseDeliveryID(in.ID, "request")
+	if _, err := s.Submit(ctx, collision); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RequestPause(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertProject(ctx, domain.ProjectRecord{ID: "unrelated", Path: t.TempDir(), RegisteredAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	createSession := func() domain.SessionID {
+		t.Helper()
+		rec, err := st.CreateSession(ctx, domain.SessionRecord{ProjectID: "unrelated", Kind: domain.KindWorker, Harness: domain.HarnessFake, Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec.ID
+	}
+	caller, target := createSession(), createSession()
+	healthy := PauseInput{ID: "later-pause", CallerSessionID: caller, TargetSessionID: target, Checkpoint: "Before publication", Reason: "Explicit decision"}
+	if _, err := s.RequestPause(ctx, healthy); err != nil {
+		t.Fatal(err)
+	}
+	deferWork := true
+	s.d.HoldWork = func(_ context.Context, w domain.CoordinationWork) (bool, error) {
+		return deferWork && w.ID == "unrelated-work", nil
+	}
+	input := sendRequest(caller, target)
+	input.RequestID = "unrelated-work"
+	work, err := s.Submit(ctx, input)
+	if err != nil || work.Phase != "pending" {
+		t.Fatal("ordinary work was not queued", work, err)
+	}
+	deferWork = false
+	for _, phase := range []string{"running", "finished", "finished", "finished"} {
+		if err := s.RunOnce(ctx); !errors.Is(err, domain.ErrCoordinationRequestConflict) {
+			t.Fatal("persistent pause conflict was hidden", err)
+		}
+		p, found, err := st.GetCooperativePause(ctx, healthy.ID)
+		if err != nil || !found || p.PublishedState != "requested" {
+			t.Fatal("one bad pause starved a later pause", p, err)
+		}
+		work, found, err = st.GetCoordinationWork(ctx, input.RequestID)
+		if err != nil || !found || work.Phase != phase {
+			t.Fatal("pause conflict starved ordinary dispatch or observation", work, err)
+		}
+		if phase == "running" {
+			messenger.st.mu.Lock()
+			key := string(target) + ":" + domain.CoordinationWorkDeliveryID(work.ID)
+			turn := messenger.st.turns[key]
+			turn.State = domain.TurnStateCompleted
+			messenger.st.turns[key] = turn
+			messenger.st.mu.Unlock()
+		}
+	}
+	if work.WakeState != "accepted" {
+		t.Fatal("pause conflict starved ordinary completion wakeup", work)
+	}
+	deliveries := map[string]int{}
+	for _, delivery := range messenger.deliveries {
+		deliveries[delivery.key]++
+	}
+	if deliveries[domain.CoordinationWorkDeliveryID(domain.PauseDeliveryID(healthy.ID, "request"))] != 1 || deliveries[domain.CoordinationWorkDeliveryID(work.ID)] != 1 || len(messenger.deliveries) != 4 {
+		t.Fatal("repeated conflicted sweeps duplicated healthy delivery or completion", messenger.deliveries)
+	}
+}
+
 func TestCooperativePauseQueuedResumeDoesNotReleaseAutomation(t *testing.T) {
 	s, st, _, in, turn := pauseFixture(t)
 	ctx := t.Context()

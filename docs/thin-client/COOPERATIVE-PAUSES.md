@@ -43,6 +43,9 @@ No failed or interrupted unacknowledged turn can establish a cooperative pause.
 Readiness notification ownership stays with the requester while its visible
 sender is the lead, so task Stop cannot capture the shared orchestrator through
 this protocol. Queue completion waits for the final transition's publication.
+Errors from one pause are collected without stopping later pauses or the ordinary
+coordination sweep. A conflicting delivery ID remains visible as an error while
+unrelated dispatch, turn observation and completion notifications keep advancing.
 
 Pause acknowledgement serializes with Chat dispatch. Queue preview and claim
 filter held automation using the same durable pause facts, so restart/drain and

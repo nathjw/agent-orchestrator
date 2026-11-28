@@ -3878,6 +3878,11 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 Implementation: `849269bbf6`; origin-main integration: `f190ec6203`.
 Follow-up safeguards: `af1bdcf601`; translations: `5750d1b53c`.
 
+PR #60 review follow-up isolates each pause's reconciliation errors from later
+pauses and ordinary coordination work, retaining all errors in the sweep result.
+A persistent delivery-ID collision regression covers cross-project dispatch,
+completion observation and notification without duplicate healthy delivery.
+
 - Adds durable checkpoint request/acknowledgement/pause/resume/cancel facts and
   the thin `ao work pause` CLI over authenticated daemon app routes. Stable IDs,
   original requester ownership, actual turn settlement and durable delivery

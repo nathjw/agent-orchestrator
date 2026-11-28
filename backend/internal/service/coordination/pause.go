@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -229,18 +230,21 @@ func (s *Service) processPauses(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var failures []error
 	for _, p := range rows {
 		if p.State == "acknowledged" {
 			ended, err := store.CooperativePauseTurnEnded(ctx, p.AcknowledgedTurnID)
 			if err != nil {
-				return err
+				failures = append(failures, fmt.Errorf("pause %s: %w", p.ID, err))
+				continue
 			}
 			if !ended {
 				continue
 			}
 			turn, err := store.CooperativePauseTurn(ctx, p.TargetSessionID)
 			if err != nil {
-				return err
+				failures = append(failures, fmt.Errorf("pause %s: %w", p.ID, err))
+				continue
 			}
 			if turn != "" {
 				continue
@@ -248,19 +252,22 @@ func (s *Service) processPauses(ctx context.Context) error {
 			p.State = "paused"
 			p.UpdatedAt = s.d.Now().UTC()
 			if err := store.TransitionCooperativePause(ctx, p, "acknowledged"); err != nil {
-				return err
+				failures = append(failures, fmt.Errorf("pause %s: %w", p.ID, err))
+				continue
 			}
 		}
 		if p.State == "resuming" {
 			w, found, err := s.d.Store.GetCoordinationWork(ctx, domain.PauseDeliveryID(p.ID, "resume"))
 			if err != nil {
-				return err
+				failures = append(failures, fmt.Errorf("pause %s: %w", p.ID, err))
+				continue
 			}
 			resumeStarted := false
 			if found && w.TargetTurnID != "" {
 				turn, _, exists, err := s.d.Store.CoordinationChatTurnByID(ctx, p.TargetSessionID, w.TargetTurnID)
 				if err != nil {
-					return err
+					failures = append(failures, fmt.Errorf("pause %s: %w", p.ID, err))
+					continue
 				}
 				resumeStarted = exists && (turn.State == domain.TurnStateRunning || turn.State == domain.TurnStateCompleted || turn.StartedAt != nil)
 			}
@@ -268,7 +275,8 @@ func (s *Service) processPauses(ctx context.Context) error {
 				p.State = "resumed"
 				p.UpdatedAt = s.d.Now().UTC()
 				if err := store.TransitionCooperativePause(ctx, p, "resuming"); err != nil {
-					return err
+					failures = append(failures, fmt.Errorf("pause %s: %w", p.ID, err))
+					continue
 				}
 			}
 		}
@@ -298,19 +306,21 @@ func (s *Service) processPauses(ctx context.Context) error {
 		}
 		if stage != "" {
 			if err := s.reservePauseDelivery(ctx, p, stage, operation, target, caller, message); err != nil {
-				return err
+				failures = append(failures, fmt.Errorf("pause %s: %w", p.ID, err))
+				continue
 			}
 		}
 		if s.d.PauseNotice != nil {
 			if err := s.d.PauseNotice(ctx, p); err != nil {
-				return err
+				failures = append(failures, fmt.Errorf("pause %s: %w", p.ID, err))
+				continue
 			}
 		}
 		if err := store.PublishCooperativePause(ctx, p.ID, p.State); err != nil {
-			return err
+			failures = append(failures, fmt.Errorf("pause %s: %w", p.ID, err))
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 func (s *Service) reservePauseDelivery(ctx context.Context, p domain.CooperativePause, stage, operation string, target, caller domain.SessionID, message string) error {

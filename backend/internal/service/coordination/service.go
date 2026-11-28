@@ -387,23 +387,23 @@ func (s *Service) RunOnce(ctx context.Context) error {
 			return err
 		}
 	}
+	var failures []error
 	if err := s.processPauses(ctx); err != nil {
-		return err
+		failures = append(failures, err)
 	}
 	rows, err := s.d.Store.ListOutstandingCoordinationWork(ctx, 100)
 	if err != nil {
-		return err
+		return errors.Join(append(failures, err)...)
 	}
-	var first error
 	for _, w := range rows {
-		if err := s.Process(ctx, w.ID); err != nil && first == nil {
-			first = err
+		if err := s.Process(ctx, w.ID); err != nil {
+			failures = append(failures, err)
 		}
-		if err := s.d.Store.TouchCoordinationWork(ctx, w.ID, s.d.Now().UTC()); err != nil && first == nil {
-			first = err
+		if err := s.d.Store.TouchCoordinationWork(ctx, w.ID, s.d.Now().UTC()); err != nil {
+			failures = append(failures, err)
 		}
 	}
-	return first
+	return errors.Join(failures...)
 }
 
 // Process advances one request through existing session and delivery boundaries.
