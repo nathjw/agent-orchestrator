@@ -16,7 +16,6 @@ import {
 	Globe,
 	LoaderCircle,
 	Lock,
-	MessageSquarePlus,
 	XCircle,
 } from "@/components/app-icons";
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
@@ -25,7 +24,6 @@ import type { components } from "../../api/schema";
 import type { ImportFolderScan } from "../../shared/renderer-bridge";
 import { useProjectAgentDefaults } from "../hooks/useAgentReadinessQuery";
 import { useSettings } from "../hooks/useSettings";
-import type { RemoteHost } from "../lib/remote-hosts";
 import { type CloneProgress, usePreparedClone } from "../hooks/usePreparedClone";
 import { clientForSessionHost } from "../lib/host-clients";
 import { apiClient, apiErrorCode, apiErrorMessage } from "../lib/api-client";
@@ -66,7 +64,6 @@ export type CreateProjectInput = {
 	defaultBranch?: string;
 	clonePreparationId?: string;
 } & ProjectAgents;
-export type CloneProjectInput = Pick<CloneRepositorySelection, "remoteUrl" | "destinationParent"> & ProjectAgents;
 
 const LAST_CLONE_DESTINATION_KEY = "ao.clone.lastDestinationParent";
 const LAST_IMPORT_REMOTE_URL_KEY = "ao.import.lastRemoteUrl";
@@ -119,21 +116,17 @@ export function CreateProjectFlow({
 	children,
 	connected = true,
 	droppedPath,
-	embedded = false,
 	existingProjectNames = [],
 	existingProjectPaths = [],
 	idleLabel,
 	hostId,
 	hostLabel,
-	remoteHosts = [],
 	initialOpen = false,
 	mode = "single_repo",
 	onCreateProject,
 	onInitializeProject,
-	onCreateStandaloneAgent,
 	onDismiss,
 	onOpenExistingProject,
-	onSelectHost,
 	openSignal,
 	sourceSignal,
 }: {
@@ -146,22 +139,15 @@ export function CreateProjectFlow({
 	// listener). Mirrors openSignal but carries a path: skips straight to the
 	// mode picker with the native OS dialog step skipped.
 	droppedPath?: { path: string; nonce: number } | null;
-	// When true, render the Workspace/Project chooser inline (start page) instead
-	// of behind a trigger + dialog. Folder validation + agent sheet stay modal.
-	embedded?: boolean;
 	idleLabel?: string;
 	hostId?: string;
 	hostLabel?: string;
-	remoteHosts?: readonly RemoteHost[];
 	initialOpen?: boolean;
 	mode?: CreateProjectFlowMode;
-	onCloneProject?: (input: CloneProjectInput) => Promise<void>;
 	onCreateProject: (input: CreateProjectInput) => Promise<void>;
 	onInitializeProject: (path: string) => Promise<void>;
-	onCreateStandaloneAgent?: () => void;
 	onDismiss?: () => void;
 	onOpenExistingProject?: (path: string) => void | Promise<void>;
-	onSelectHost?: (hostId?: string) => void;
 	// Monotonic counter: each new value opens the flow programmatically (the ⌘N
 	// "no project in scope" fallback). Lets the shortcut reuse the sidebar's own
 	// create-project flow instead of a separate delegating component.
@@ -217,7 +203,7 @@ export function CreateProjectFlow({
 	// Refresh agent checks while the flow is open so the project starts on the
 	// best agent this machine (or host) has right now, not a stale snapshot.
 	const loadAgentDefaults = useProjectAgentDefaults(
-		automaticAgents && (embedded || activeView !== null || selectedPath !== null) && connected,
+		automaticAgents && (activeView !== null || selectedPath !== null) && connected,
 		hostId,
 	);
 	const { settings: flowSettings, isLoading: settingsLoading } = useSettings(hostId);
@@ -760,8 +746,7 @@ export function CreateProjectFlow({
 
 	return (
 		<>
-			{!embedded &&
-				children?.({
+			{children?.({
 					// Zero-arg wrapper: callers wire this directly to onClick, whose
 					// SyntheticEvent would otherwise be forwarded as startFlow's
 					// presetPath and get treated as a dropped path.
@@ -771,16 +756,6 @@ export function CreateProjectFlow({
 					label,
 				})}
 			{!isCreating && !isInitializing ? <CreateProjectFlowBackdrop open={!settingsOpen && (modePickerOpen || cloneDialogOpen || folderDialogOpen || selectedPath !== null || childTransitioning || projectImportOpen || remoteBrowse !== null)} /> : null}
-			{hasModePicker && embedded && !modePickerOpen && !cloneDialogOpen && selectedPath === null && (
-				<div className="flex w-full flex-col items-center gap-3">
-					<ImportSourcePicker disabled={isBusy || !connected} onSelect={selectSource} onCreateStandaloneAgent={onCreateStandaloneAgent} hostId={hostId} hostLabel={hostLabel} remoteHosts={remoteHosts} onSelectHost={onSelectHost} />
-					{error && !folderPickerOpen && selectedPath === null && (
-						<p className="text-caption leading-body text-error" role="status">
-							{error}
-						</p>
-					)}
-				</div>
-			)}
 			{hasModePicker && (
 				<>
 					<CreateProjectSourceDialog
@@ -788,9 +763,6 @@ export function CreateProjectFlow({
 						closeDisabled={isBusy}
 						disabled={isBusy || !connected}
 						hostLabel={hostLabel}
-						hostId={hostId}
-						remoteHosts={remoteHosts}
-						onCreateStandaloneAgent={onCreateStandaloneAgent}
 						open={modePickerOpen && !settingsOpen}
 						onOpenChange={(open) => {
 							if (isBusy) return;
@@ -803,9 +775,6 @@ export function CreateProjectFlow({
 							}
 						}}
 						onSelect={selectSource}
-						onSelectHost={(nextHostId) => {
-							onSelectHost?.(nextHostId);
-						}}
 					/>
 					{cloneDialogOpen ? (
 						<CloneRepositoryDialog
@@ -1167,24 +1136,16 @@ function CreateProjectSourceDialog({
 	closeDisabled,
 	disabled,
 	hostLabel,
-	hostId,
-	remoteHosts,
 	onOpenChange,
-	onCreateStandaloneAgent,
 	onSelect,
-	onSelectHost,
 	open,
 }: {
 	childOpen: boolean;
 	closeDisabled: boolean;
 	disabled: boolean;
 	hostLabel?: string;
-	hostId?: string;
-	remoteHosts: readonly RemoteHost[];
 	onOpenChange: (open: boolean) => void;
-	onCreateStandaloneAgent?: () => void;
 	onSelect: (source: ProjectSource) => void;
-	onSelectHost?: (hostId?: string) => void;
 	open: boolean;
 }) {
 	const { t } = useTranslation();
@@ -1203,9 +1164,7 @@ function CreateProjectSourceDialog({
 					<Dialog.Title className="sr-only">{hostLabel ? t("remote.addProjectOn", { label: hostLabel, defaultValue: "New project on {{label}}" }) : t("createProject.addCodeTitle")}</Dialog.Title>
 					<Dialog.Description className="sr-only">{t("createProject.addCodeDescription")}</Dialog.Description>
 					<div className="flex w-full flex-col items-center gap-3">
-						{ (
-							<ImportSourcePicker closeDisabled={closeDisabled} disabled={disabled} hostId={hostId} hostLabel={hostLabel} remoteHosts={remoteHosts} onSelectHost={onSelectHost} onClose={() => onOpenChange(false)} onSelect={onSelect} onCreateStandaloneAgent={onCreateStandaloneAgent} dialog />
-						)}
+						<ImportSourcePicker closeDisabled={closeDisabled} disabled={disabled} hostLabel={hostLabel} onClose={() => onOpenChange(false)} onSelect={onSelect} />
 					</div>
 				</Dialog.Content>
 			</Dialog.Portal>
@@ -1213,36 +1172,21 @@ function CreateProjectSourceDialog({
 	);
 }
 
-/** Shared source chooser for first-run and subsequent project creation. */
+/** Source chooser for project creation on the selected host. */
 function ImportSourcePicker({
 	closeDisabled,
-	dialog = false,
 	disabled,
 	hostLabel,
-	hostId,
-	remoteHosts = [],
 	onClose,
-	onCreateStandaloneAgent,
 	onSelect,
-	onSelectHost,
 }: {
 	closeDisabled?: boolean;
-	dialog?: boolean;
 	disabled: boolean;
 	hostLabel?: string;
-	hostId?: string;
-	remoteHosts?: readonly RemoteHost[];
 	onClose?: () => void;
-	onCreateStandaloneAgent?: () => void;
 	onSelect: (source: ProjectSource) => void;
-	onSelectHost?: (hostId?: string) => void;
 }) {
 	const { t } = useTranslation();
-	const hasRemoteHosts = remoteHosts.length > 0 && Boolean(onSelectHost);
-	const createStandaloneAgent = () => {
-		onClose?.();
-		onCreateStandaloneAgent?.();
-	};
 	const tile = (key: string, icon: ReactNode, label: string, hint: string, onClick?: () => void) => (
 		<Pressable
 			key={key}
@@ -1284,33 +1228,12 @@ function ImportSourcePicker({
 		: t("createProject.addCodeDescription");
 	return (
 		<div className={onboardingPanelClass}>
-			{dialog ? (
-				<Dialog.Title className={onboardingPanelTitleClass}>{title}</Dialog.Title>
-			) : (
-				<h2 className={onboardingPanelTitleClass}>{title}</h2>
-			)}
-			{dialog ? (
-				<Dialog.Description className={onboardingPanelDescriptionClass}>{description}</Dialog.Description>
-			) : (
-				<p className={onboardingPanelDescriptionClass}>{description}</p>
-			)}
-			{hasRemoteHosts && onSelectHost && <div className="mx-4 mb-4 flex items-center justify-between gap-3">
-				<Label htmlFor="create-project-machine">{t("createProject.machine")}</Label>
-				<Select value={hostId ?? "__local__"} onValueChange={(value) => onSelectHost(value === "__local__" ? undefined : value)}>
-					<SelectTrigger id="create-project-machine" className="max-w-[65%]"><SelectValue /></SelectTrigger>
-					<SelectContent position="popper" side="bottom" align="end" sideOffset={4}>
-						<SelectItem value="__local__">{t("settings.harness.thisComputer")}</SelectItem>
-						{remoteHosts.map((host) => <SelectItem key={host.hostId} value={host.hostId} disabled={host.status !== "connected"}>{host.label}</SelectItem>)}
-					</SelectContent>
-				</Select>
-			</div>}
+			<Dialog.Title className={onboardingPanelTitleClass}>{title}</Dialog.Title>
+			<Dialog.Description className={onboardingPanelDescriptionClass}>{description}</Dialog.Description>
 			<div className="grid grid-cols-2 gap-3 px-4 pb-4">
 				{localSources.map(({ source, icon, label, description }) => tile(source, icon, label, description, () => onSelect(source)))}
-				{onCreateStandaloneAgent
-					? tile("standalone", <MessageSquarePlus className="size-6" aria-hidden="true" />, t("home.newStandaloneAgent"), t("createProject.standaloneDesc"), createStandaloneAgent)
-					: null}
 			</div>
-			{dialog && onClose ? (
+			{onClose ? (
 				<CloseButton
 					className="absolute right-3 top-3"
 					aria-label={t("createProject.closeDialog")}

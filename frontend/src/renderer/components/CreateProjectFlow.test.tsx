@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { type ComponentProps } from "react";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { CreateProjectFlow, type CloneProjectInput, type CreateProjectInput } from "./CreateProjectFlow";
+import { CreateProjectFlow, type CreateProjectInput } from "./CreateProjectFlow";
 import { useUiStore } from "../stores/ui-store";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 
@@ -206,7 +206,6 @@ function okScan(path: string) {
 }
 
 const noop = {
-	onCloneProject: async (_input: CloneProjectInput) => undefined,
 	onCreateProject: async (_input: CreateProjectInput) => undefined,
 	onInitializeProject: async (_path: string) => undefined,
 };
@@ -300,21 +299,6 @@ beforeEach(() => {
 });
 
 describe("CreateProjectFlow remote host", () => {
-	it("switches the shared picker back to this computer", async () => {
-		const user = userEvent.setup();
-		const onSelectHost = vi.fn();
-		renderChooseFlow({
-			initialOpen: true,
-			hostId: "host-a",
-			hostLabel: "Host A",
-			remoteHosts: [{ hostId: "host-a", label: "Host A", url: "https://a.test", status: "connected" }],
-			onSelectHost,
-		});
-		await user.click(screen.getByRole("combobox", { name: "Machine" }));
-		await user.click(screen.getByRole("option", { name: "This computer" }));
-		expect(onSelectHost).toHaveBeenCalledWith(undefined);
-	});
-
 	it("shows safe Git clone guidance from a failed host clone", async () => {
 		const user = userEvent.setup();
 		hostMocks.aPost.mockResolvedValueOnce(cloneStream({
@@ -402,18 +386,6 @@ describe("CreateProjectFlow remote host", () => {
 });
 
 describe("CreateProjectFlow droppedPath", () => {
-	it("shows the standalone agent action when the host provides one", async () => {
-		const onCreateStandaloneAgent = vi.fn();
-		const user = userEvent.setup();
-		renderChooseFlow({ onCreateStandaloneAgent });
-
-		await user.click(screen.getByRole("button", { name: "New project" }));
-		await user.click(await screen.findByRole("button", { name: "Start a standalone agent" }));
-
-		expect(onCreateStandaloneAgent).toHaveBeenCalledOnce();
-		await waitFor(() => expect(screen.queryByRole("button", { name: "Start a standalone agent" })).not.toBeInTheDocument());
-	});
-
 	it("does not open on mount", () => {
 		render(<CreateProjectFlow mode="choose" {...noop} droppedPath={null} />);
 		expect(screen.queryByRole("button", { name: "Open a workspace" })).not.toBeInTheDocument();
