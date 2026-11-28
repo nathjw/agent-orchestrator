@@ -28,7 +28,7 @@ import {
 	patchClaudeSteerSettlement,
 	pruneNodeDistribution,
 	runtimeSourceFiles,
-} from "./build-acp-runtime-helpers.mjs";
+} from "../../scripts/runtime/build-acp-runtime-helpers.mjs";
 
 const temporaryDirectories = [];
 

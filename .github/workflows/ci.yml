@@ -72,6 +72,9 @@ jobs:
       - name: Test CI scripts
         run: node --test scripts/ci-lanes.test.mjs scripts/ci-sharding.test.mjs scripts/create-migration.test.mjs
 
+      - name: Test daemon packaging boundaries
+        run: python3 -m unittest discover -s scripts -p 'test_*daemon.py'
+
   ci-ok:
     if: always()
     needs: [changes, go, cli-e2e, frontend, config]

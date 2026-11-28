@@ -6,16 +6,16 @@ const FRONTEND = /^(frontend\/|packages\/(product-ui|shared)\/)/;
 export const LANES = {
   go: [/^backend\//, /^go\.work(\.sum)?$/, /^contracts\/session-start-interface\.json$/, /^frontend\/src\/api\/schema\.ts$/, /^package(-lock)?\.json$/, /^\.github\/scripts\/go-test-parallel\.sh$/],
   'cli-e2e': [/^backend\//, /^test\/cli\//],
-  frontend: [FRONTEND],
+  frontend: [FRONTEND, /^scripts\/runtime\//, /^runtime\/acp\//],
   boundary: [FRONTEND, /^backend\/internal\/httpd\//],
   'product-ui': [/^packages\/product-ui\//],
-  config: [/^\.github\//, /^scripts\//],
+  config: [/^\.github\//, /^scripts\//, /^runtime\//],
 };
 
 export const FRONTEND_WORKFLOW_LANES = ['frontend', 'boundary', 'product-ui'];
 
 const EVERY_LANE = /^(\.github\/(workflows|actions)\/|scripts\/ci-lanes\.mjs$)/;
-const ALL_VITEST = /^(frontend\/(package(-lock)?\.json|vite[^/]*\.ts|vitest[^/]*\.ts|tsconfig[^/]*\.json|src\/renderer\/test\/|scripts\/)|packages\/(product-ui|shared)\/)/;
+const ALL_VITEST = /^(scripts\/runtime\/|runtime\/acp\/|frontend\/(package(-lock)?\.json|vite[^/]*\.ts|vitest[^/]*\.ts|tsconfig[^/]*\.json|src\/renderer\/test\/|scripts\/)|packages\/(product-ui|shared)\/)/;
 const FILE_LIMIT = 3000;
 
 export function pickLanes({ event, draft = false, base = 'main', fork = false, labels = [], files = [] }) {

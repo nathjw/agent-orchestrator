@@ -241,7 +241,7 @@ class DeploymentTests(unittest.TestCase):
     def test_changed_runtime_or_missing_go_selects_complete_docker_build(self):
         builder = local.builder_module()
         options = argparse.Namespace(ref="HEAD", builder="auto", docker="docker")
-        for changed, go in (("frontend/acp-runtime/package-lock.json", "go"), ("", None)):
+        for changed, go in (("runtime/acp/package-lock.json", "go"), ("", None)):
             with self.subTest(changed=changed, go=go), patch.object(local, "builder_module", return_value=builder), \
                     patch.object(builder, "source_snapshot", return_value=NEW), \
                     patch.object(builder, "git", side_effect=lambda *args: OLD if args[0] == "rev-parse" else changed), \

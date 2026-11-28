@@ -16,7 +16,7 @@ import tempfile
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNTIME_INPUTS = ["frontend/acp-runtime", "frontend/scripts/build-acp-runtime.mjs", "frontend/scripts/build-acp-runtime-helpers.mjs", "frontend/scripts/build-tmux.mjs", "frontend/scripts/tmux-version.mjs"]
+RUNTIME_INPUTS = ["runtime/acp", "scripts/runtime/build-acp-runtime.mjs", "scripts/runtime/build-acp-runtime-helpers.mjs", "scripts/runtime/build-tmux.mjs", "scripts/runtime/tmux-version.mjs"]
 RUNTIME_DIRS = ("resources/acp-runtime", "resources/tmux")
 RELEASE_REPO = "Untrivial-ai/agent-orchestrator"  # forge.config.ts DEFAULT_RELEASE_REPO
 RELEASE_DEB = "agent-orchestrator-linux-x64.deb"

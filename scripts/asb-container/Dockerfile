@@ -12,14 +12,14 @@ WORKDIR /work
 
 # Independent stages let backend-only edits reuse the complete native runtime.
 FROM tools AS tmux
-COPY frontend/scripts/build-tmux.mjs frontend/scripts/tmux-version.mjs frontend/scripts/
+COPY scripts/runtime/build-tmux.mjs scripts/runtime/tmux-version.mjs scripts/runtime/
 RUN --mount=type=cache,target=/work/.cache/bundled-tmux \
-    node frontend/scripts/build-tmux.mjs
+    node scripts/runtime/build-tmux.mjs
 
 FROM tools AS acp
-COPY frontend/acp-runtime/ frontend/acp-runtime/
-COPY frontend/scripts/build-acp-runtime.mjs frontend/scripts/build-acp-runtime-helpers.mjs frontend/scripts/
-RUN --mount=type=cache,target=/root/.npm node frontend/scripts/build-acp-runtime.mjs
+COPY runtime/acp/ runtime/acp/
+COPY scripts/runtime/build-acp-runtime.mjs scripts/runtime/build-acp-runtime-helpers.mjs scripts/runtime/
+RUN --mount=type=cache,target=/root/.npm node scripts/runtime/build-acp-runtime.mjs
 
 FROM tools AS daemon
 COPY backend/go.mod backend/go.sum backend/
@@ -39,8 +39,8 @@ RUN --mount=type=cache,target=/work/.cache/browser \
 
 FROM tools AS package
 COPY --from=daemon /work/resources/daemon/ resources/daemon/
-COPY --from=acp /work/frontend/resources/acp-runtime/ resources/acp-runtime/
-COPY --from=tmux /work/frontend/tmux/ resources/tmux/
+COPY --from=acp /work/resources/acp-runtime/ resources/acp-runtime/
+COPY --from=tmux /work/resources/tmux/ resources/tmux/
 COPY --from=browser /work/resources/browser/ resources/browser/
 COPY scripts/asb-container/package.py scripts/asb-container/package.py
 ARG SOURCE_COMMIT

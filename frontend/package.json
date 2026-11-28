@@ -18,8 +18,6 @@
 		"thin:test": "vitest run --config vite.thin.test.config.ts src/thin-client",
 		"thin:audit": "node scripts/audit-thin.mjs",
 		"thin:smoke": "node scripts/smoke-thin-desktop.mjs",
-		"build:acp-runtime": "node ./scripts/build-acp-runtime.mjs",
-		"build:tmux": "node ./scripts/build-tmux.mjs",
 		"browser-runtime:prepare": "node ./scripts/prepare-agent-browser.mjs",
 		"dev": "npm run thin:dev",
 		"build": "npm run package",

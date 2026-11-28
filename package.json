@@ -9,6 +9,8 @@
 		"sqlc": "cd backend && go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 generate",
 		"api:spec": "cd backend && go generate ./internal/httpd/apispec/...",
 		"api:ts": "npm --prefix frontend run api:ts",
-		"api": "npm run api:spec && npm run api:ts"
+		"api": "npm run api:spec && npm run api:ts",
+		"runtime:acp": "node scripts/runtime/build-acp-runtime.mjs",
+		"runtime:tmux": "node scripts/runtime/build-tmux.mjs"
 	}
 }

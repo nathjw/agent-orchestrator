@@ -95,3 +95,11 @@ test('every always-run vitest file exists', () => {
     assert.doesNotThrow(() => readFileSync(new URL(`../frontend/${path}`, import.meta.url)), `missing ${path}`);
   }
 });
+
+ test('daemon runtime inputs keep their patch and packaging checks', () => {
+  for (const filename of ['scripts/runtime/build-acp-runtime.mjs', 'runtime/acp/package-lock.json']) {
+    const pick = pickLanes(pr([filename]));
+    assert.deepEqual(pick.lanes, ['frontend', 'config']);
+    assert.equal(pick.vitest, 'all');
+  }
+ });

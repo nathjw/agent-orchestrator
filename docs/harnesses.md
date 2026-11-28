@@ -16,7 +16,7 @@ The supported set is defined by `backend/internal/domain/harness.go` and the ada
 | DeepSeek / DSH | `deepseek-harness` |
 | Docker Agent | `docker-agent` |
 
-Install and authenticate harnesses on the daemon host. The desktop shows host readiness and models; it does not install or authenticate local executables. Runtime pins and adapter patches live in `frontend/acp-runtime` and its build scripts.
+Install and authenticate harnesses on the daemon host. The desktop shows host readiness and models; it does not install or authenticate local executables. Runtime pins and adapter patches live in `runtime/acp` and its build scripts.
 
 Support for spawning a harness does not imply every interface transition, reviewer role, model option, or native handoff is supported. Use registry capabilities and daemon-returned model/effort metadata. Do not add guessed transitions or preserve retired harness IDs for historical display.
 

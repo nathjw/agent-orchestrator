@@ -80,8 +80,7 @@ frontend/test-results/
 frontend/daemon/
 # built AO Browser Bridge extension (scripts/build-browser-extension.mjs)
 frontend/browser-extension/
-frontend/tmux/
-frontend/resources/acp-runtime/
+/resources/
 
 # pinned native binaries (browser automation, cloudflared) copied during package preparation
 frontend/agent-browser/

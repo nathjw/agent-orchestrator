@@ -54,9 +54,8 @@ const SOURCES = [TMUX, LIBEVENT, NCURSES, UTF8PROC];
 const BUILD_REVISION = 6;
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
-const frontendRoot = resolve(scriptsDir, "..");
-const repoRoot = resolve(frontendRoot, "..");
-const outputRoot = join(frontendRoot, "tmux");
+const repoRoot = resolve(scriptsDir, "../..");
+const outputRoot = join(repoRoot, "resources", "tmux");
 const outputBinary = join(outputRoot, "bin", "tmux");
 
 if (process.platform !== "darwin" && process.platform !== "linux") {

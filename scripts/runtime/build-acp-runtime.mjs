@@ -31,9 +31,9 @@ import {
 const NODE_VERSION = "22.23.5";
 const DOWNLOAD_ATTEMPTS = 3;
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
-const frontendRoot = resolve(scriptsDir, "..");
-const sourceDir = join(frontendRoot, "acp-runtime");
-const outDir = join(frontendRoot, "resources", "acp-runtime");
+const repoRoot = resolve(scriptsDir, "../..");
+const sourceDir = join(repoRoot, "runtime", "acp");
+const outDir = join(repoRoot, "resources", "acp-runtime");
 
 const platform = { darwin: "darwin", linux: "linux", win32: "win" }[process.platform];
 const arch = { x64: "x64", arm64: "arm64" }[process.arch];

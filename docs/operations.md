@@ -17,7 +17,7 @@ The bundle includes the daemon and its ACP/Node/tmux runtime, plus the pinned re
 ./build-asb-daemon.sh --ref HEAD
 ```
 
-The default snapshots eligible working-directory source; `--ref HEAD` builds committed source. PowerShell entry points use the same basename with `.ps1`. Version pins and packaging inputs live in `scripts/asb-container`, `frontend/acp-runtime`, and `frontend/scripts/build-acp-runtime*`; do not duplicate them in documentation.
+The default snapshots eligible working-directory source; `--ref HEAD` builds committed source. PowerShell entry points use the same basename with `.ps1`. Version pins and packaging inputs live in `scripts/asb-container`, `runtime/acp`, and `scripts/runtime/build-acp-runtime*`; do not duplicate them in documentation.
 
 ## Deploy explicitly
 
