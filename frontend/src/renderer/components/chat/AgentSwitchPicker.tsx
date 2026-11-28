@@ -241,7 +241,6 @@ export function AgentModelPicker({
 		...(terminal ? [] : [{ id: currentHarness, label: agentLabel(currentHarness) }]),
 		...(terminal ? TERMINAL_SWITCH_TARGETS : CHAT_SWITCH_TARGETS).flatMap((id) => {
 			if (id === currentHarness) return [];
-			if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && id === "unreal-agent") return [];
 			const agent = readiness?.find((candidate) => candidate.id === id);
 			const label = agentLabel(id) !== id ? agentLabel(id) : agent?.label ?? id;
 			if (!terminal && chatUnavailable?.has(id)) return [];

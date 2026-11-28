@@ -488,7 +488,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	const methodGroups = (nativeOnlySignIn ? [keysGroup, signInGroup] : [signInGroup, keysGroup]).filter((group) => group.items.length > 0);
 	// Beside other methods, native sign-in takes a lighter, compact row.
 	const secondaryMethod = (id: string) => id === "native" && availableMethods.length > 1;
-	const methodKey = (id: string) => id !== "browser" || agentId === "codex" ? id : agentId === "claude-code" ? "claude" : agentId === "cline" ? "cline" : `${agentId}_browser`;
+	const methodKey = (id: string) => id !== "browser" || agentId === "codex" ? id : agentId === "claude-code" ? "claude" : `${agentId}_browser`;
 	const selectedMethodKey = methodKey(selectedMethodId);
 	const methodLabel = t(`settings.harness.loginUi.methods.${selectedMethodKey}`, { defaultValue: method?.label ?? selectedMethodId });
 	const nativeOptions = operation?.nativeOptions ?? [];

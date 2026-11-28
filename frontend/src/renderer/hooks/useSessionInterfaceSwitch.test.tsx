@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("./useCloudCp", () => ({ useCloudCp: () => ({ client: { getSession: mocks.getSession } }) }));
 vi.mock("./useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: true }) }));
 vi.mock("./useCloudMeUserId", () => ({ useCloudMeUserId: () => mocks.meUserId }));
-vi.mock("./useSettings", () => ({ useSettings: () => ({ settings: { chatHarnesses: ["claude-code", "codex", "gemini", "cursor", "hermes"] } }) }));
+vi.mock("./useSettings", () => ({ useSettings: () => ({ settings: { chatHarnesses: ["claude-code", "codex", "gemini"] } }) }));
 vi.mock("./useSessionInterfaceTransition", async (importOriginal) => ({
 	...await importOriginal<typeof import("./useSessionInterfaceTransition")>(),
 	useSessionInterfaceTransition: (sessionId: string, context: unknown) => {
@@ -82,17 +82,7 @@ describe("useSessionInterfaceSwitch Cloud handoff", () => {
 		mocks.meUserId = "user-1";
 	});
 
-	it.each(["chat", "tui"] as const)("asks before an idle Hermes %s switch can reset context", (mode) => {
-		mocks.status = { supported: true, targetMode: mode === "chat" ? "tui" : "chat" };
-		const { cloud: _cloud, ...localSession } = cloudSession;
-		const { result } = renderHook(() => useSessionInterfaceSwitch("session-1", { ...localSession, provider: "hermes", mode }));
-		requestSwitch(result.current.switchControl as SwitchControl);
-		expect(mocks.start).not.toHaveBeenCalled();
-		const dialogs = result.current.dialogs as ReactElement<{ children: SwitchDialogElement[] }>;
-		expect(dialogs.props.children[0].props.open).toBe(true);
-	});
-
-	it.each(["codex", "claude-code", "cursor"] as const)("preserves %s model and effort when leaving Cloud Chat", async (provider) => {
+	it.each(["codex", "claude-code"] as const)("preserves %s model and effort when leaving Cloud Chat", async (provider) => {
 		mocks.status = { supported: true, targetMode: "tui" };
 		localStorage.setItem(`cloud-chat-settings:org-1:session-1:${provider}`, JSON.stringify({
 			model: "selected-model", reasoningEffort: "high",
@@ -133,7 +123,7 @@ describe("useSessionInterfaceSwitch Cloud handoff", () => {
 		expect(result.current.controllerTransitioning).toBe(false);
 	});
 
-	it.each(["claude-code", "codex", "gemini", "cursor"] as const)("shows the terminal again when the daemon refuses a %s switch to Chat", async (provider) => {
+	it.each(["claude-code", "codex", "gemini"] as const)("shows the terminal again when the daemon refuses a %s switch to Chat", async (provider) => {
 		mocks.status = { supported: true, targetMode: "chat" };
 		mocks.start.mockRejectedValueOnce(new Error("handoff refused"));
 		const { cloud: _cloud, ...localSession } = cloudSession;

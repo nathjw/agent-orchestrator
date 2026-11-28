@@ -89,14 +89,14 @@ describe("HarnessLoginPanel", () => {
 		const user = userEvent.setup();
 		vi.mocked(startAgentUILogin).mockResolvedValue({ ...snapshot, agentId, method: "env_OPENAI_API_KEY", status: "succeeded" });
 		// Where the daemon can't share keys outside AO, no device setting is sent.
-		render(<HarnessLoginPanel agentId={agentId} methods={[{ id: agentId === "openhands" ? "env_LLM_API_KEY" : "env_OPENAI_API_KEY", label: "Provider API key", secret: true }]} providerKeys={[{ ...unsavedKey(agentId === "openhands" ? "LLM_API_KEY" : "OPENAI_API_KEY"), deviceAvailable: false }]} onVerify={vi.fn().mockResolvedValue("configured")} onClose={vi.fn()} onTerminal={vi.fn()} />);
+		render(<HarnessLoginPanel agentId={agentId} methods={[{ id: "env_OPENAI_API_KEY", label: "Provider API key", secret: true }]} providerKeys={[{ ...unsavedKey("OPENAI_API_KEY"), deviceAvailable: false }]} onVerify={vi.fn().mockResolvedValue("configured")} onClose={vi.fn()} onTerminal={vi.fn()} />);
 		expect(screen.queryByRole("checkbox", { name: "Share with other apps" })).toBeNull();
 		await user.type(screen.getByLabelText("API key"), "test-secret");
 		const save = screen.getByRole("button", { name: "Save and verify" });
 		expect(save).toBeDisabled();
 		await user.type(screen.getByLabelText("Model"), "provider/model-1");
 		await user.click(save);
-		expect(startAgentUILogin).toHaveBeenCalledWith(agentId, agentId === "openhands" ? "env_LLM_API_KEY" : "env_OPENAI_API_KEY", "test-secret", undefined, "provider/model-1");
+		expect(startAgentUILogin).toHaveBeenCalledWith(agentId, "env_OPENAI_API_KEY", "test-secret", undefined, "provider/model-1");
 	});
 	it("reuses a saved provider key and keeps it in the device environment", async () => {
 		const user = userEvent.setup();
@@ -251,15 +251,15 @@ describe("HarnessLoginPanel", () => {
 		expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
 	});
 
-	// Gemini, Hermes and MiMo Code can only report their own credentials as
+	// Gemini can only report its own credentials as
 	// present: the sign-in finishes as configured, never as verified.
 	it("finishes a native sign-in the harness can only report as configured", async () => {
 		const user = userEvent.setup();
-		const native: AgentLoginSnapshot = { ...snapshot, agentId: "hermes", method: "native", nativePrompt: "waiting", loginUrl: undefined, deviceCode: undefined };
+		const native: AgentLoginSnapshot = { ...snapshot, agentId: "gemini", method: "native", nativePrompt: "waiting", loginUrl: undefined, deviceCode: undefined };
 		vi.mocked(startAgentUILogin).mockResolvedValue(native);
-		render(<HarnessLoginPanel agentId="hermes" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={vi.fn().mockResolvedValue("configured")} onClose={vi.fn()} onTerminal={vi.fn()} />);
+		render(<HarnessLoginPanel agentId="gemini" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={vi.fn().mockResolvedValue("configured")} onClose={vi.fn()} onTerminal={vi.fn()} />);
 		await user.click(await screen.findByRole("button", { name: "Check sign-in" }));
-		await waitFor(() => expect(cancelAgentUILogin).toHaveBeenCalledWith("hermes", "login-1", undefined));
+		await waitFor(() => expect(cancelAgentUILogin).toHaveBeenCalledWith("gemini", "login-1", undefined));
 		expect(await screen.findByText("Configured")).toBeVisible();
 		expect(screen.queryByText("Connected")).toBeNull();
 		expect(screen.queryByRole("alert")).toBeNull();
@@ -318,33 +318,6 @@ describe("HarnessLoginPanel", () => {
 		await user.type(input, "test-secret");
 		await user.click(screen.getByRole("button", { name: "Save and verify" }));
 		expect(startAgentUILogin).toHaveBeenCalledWith(agentId, "anthropic_key", "test-secret", undefined);
-	});
-	it("labels Codewhale's masked provider method with its own credential store", () => {
-		render(<HarnessLoginPanel agentId="codewhale" methods={[{ id: "codewhale_deepseek_key", label: "DeepSeek API key", secret: true }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={vi.fn()} />);
-		expect(screen.getByRole("button", { name: "DeepSeek API key" })).toHaveAccessibleDescription("Saved in CodeWhale's own credential store.");
-		expect(screen.getByLabelText("API key")).toHaveAttribute("type", "password");
-	});
-	it("saves an Aider provider key directly without opening a terminal", async () => {
-		const user = userEvent.setup();
-		const methods = [
-			{ id: "aider_openai_key", label: "OpenAI API key", secret: true },
-			{ id: "aider_anthropic_key", label: "Anthropic API key", secret: true },
-			{ id: "aider_openrouter_key", label: "OpenRouter API key", secret: true },
-			{ id: "aider_deepseek_key", label: "DeepSeek API key", secret: true },
-			{ id: "aider_gemini_key", label: "Gemini API key", secret: true },
-		];
-		const saved: AgentLoginSnapshot = { ...snapshot, agentId: "aider", method: "aider_openrouter_key", status: "succeeded", loginUrl: undefined, deviceCode: undefined };
-		vi.mocked(startAgentUILogin).mockResolvedValue(saved);
-		render(<HarnessLoginPanel agentId="aider" methods={methods} onVerify={vi.fn().mockResolvedValue("configured")} onClose={vi.fn()} onTerminal={vi.fn()} />);
-		expect(screen.getByRole("button", { name: "OpenRouter API key" })).toHaveAccessibleDescription("Saved in Aider's configuration file.");
-		await user.click(screen.getByRole("button", { name: "OpenRouter API key" }));
-		expect(startAgentUILogin).not.toHaveBeenCalled();
-		const input = screen.getByLabelText("API key");
-		expect(input).toHaveAttribute("type", "password");
-		await user.type(input, "sk-or");
-		await user.click(screen.getByRole("button", { name: "Save and verify" }));
-		expect(startAgentUILogin).toHaveBeenCalledWith("aider", "aider_openrouter_key", "sk-or", undefined);
-		expect(await screen.findByText("Configured", {}, { timeout: 3_000 })).toBeVisible();
 	});
 	// Keys are set here, so this is where the user hears that turning sharing
 	// off left AO's copy in the user environment.

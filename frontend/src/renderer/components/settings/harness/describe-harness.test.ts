@@ -6,13 +6,9 @@ import { describeHarness } from "./describe-harness";
 
 describe("configured harness authentication summary", () => {
 	it.each([
-		["mimo-code", undefined, undefined], // MiMo Auto needs no credentials.
 		["claude-code", undefined, undefined],
-		["codewhale", undefined, undefined],
-		["memcode", undefined, undefined],
-		["unreal-agent", undefined, undefined],
-		["mimo-code", "credential_detection", "probe_timeout"],
-		["hermes", "provider_validation", "provider_accepted"],
+		["qwen", "credential_detection", "probe_timeout"],
+		["gemini", "provider_validation", "provider_accepted"],
 	])("uses a neutral label for %s with %s/%s", (agentId, method, code) => {
 		expect(summary(agentId as AgentId, method, code)).toBe("settings.harness.installed");
 	});
@@ -22,10 +18,10 @@ describe("configured harness authentication summary", () => {
 	});
 
 	it("identifies unresolved native model selections as unverified", () => {
-		expect(summary("mimo-code", "model_selection", "model_selection_unresolved")).toBe("settings.harness.health.authUnverified");
+		expect(summary("qwen", "model_selection", "model_selection_unresolved")).toBe("settings.harness.health.authUnverified");
 	});
 
-	it.each(["mimo-code", "hermes"] as const)("identifies inconclusive provider checks for %s", (agentId) => {
+	it.each(["qwen", "gemini"] as const)("identifies inconclusive provider checks for %s", (agentId) => {
 		for (const code of ["provider_unsupported", "provider_inconclusive", "provider_unreachable", "probe_timeout", "probe_cancelled"]) {
 			expect(summary(agentId, "provider_validation", code)).toBe("settings.harness.health.authUnverified");
 		}
@@ -54,21 +50,21 @@ function tone(options: Parameters<typeof agentReadiness>[2], authCheckFailed = f
 
 describe("authorized harness whose login the CLI could not confirm", () => {
 	it("says the login is not confirmed instead of Connected", () => {
-		const details = describe_("cursor", "cursor-agent status", "account_unconfirmed", "authorized");
+		const details = describe_("codex", "provider_validation", "account_unconfirmed", "authorized");
 		expect(details.authSummary).toBe("settings.harness.loginUnconfirmed");
 		expect(details.loginUnconfirmed).toBe(true);
 		expect(details.authTone).toBe("off");
 	});
 
 	it("keeps a confirmed login Connected", () => {
-		const details = describe_("cursor", "cursor-agent status", "cli_signed_in", "authorized");
+		const details = describe_("codex", "provider_validation", "cli_signed_in", "authorized");
 		expect(details.authSummary).toBe("settings.harness.loggedIn");
 		expect(details.loginUnconfirmed).toBe(false);
 		expect(details.authTone).toBe("ok");
 	});
 
 	it("ignores the caveat when the harness is not signed in", () => {
-		expect(describe_("cursor", "cursor-agent status", "account_unconfirmed", "configured").loginUnconfirmed).toBe(false);
+		expect(describe_("codex", "provider_validation", "account_unconfirmed", "configured").loginUnconfirmed).toBe(false);
 	});
 });
 
