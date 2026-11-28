@@ -119,8 +119,7 @@ export type SessionRowMarker = "attention" | "ready" | "review" | "merged";
 
 /**
  * What a sidebar row says about its session, if anything, from the daemon's
- * display status (with a fallback to the status for an older daemon). Idle,
- * exited, draft, AO's active review and closed sessions get no marker: they need
+ * display status. Idle, exited, draft, AO's active review and closed sessions get no marker: they need
  * nothing from the user, and the hover card has the detail.
  */
 export function getSessionRowMarker(session: {
@@ -136,21 +135,18 @@ export function getSessionRowMarker(session: {
 
 	if (sessionNeedsInput(session)) return "attention";
 	if (display === "CI failing" || display === "Merge conflicts" || display === "Changes requested") return "attention";
-	if (!display && (session.status === "ci_failed" || session.status === "changes_requested")) {
-		return "attention";
-	}
 
 	switch (toKanbanColumn(session.kanbanColumn, sectionStatus)) {
 		case "needs_review":
 			// The review lane is the person's turn, short of the red states above.
 			// A draft is still the author's, so it stays quiet.
-			return (display ? display === "Draft" : sectionStatus === "draft") ? null : "review";
+			return display === "Draft" ? null : "review";
 		case "validating":
 			// AO's own review loop needs nothing from the user unless it failed.
 			return display === "Review failed" ? "review" : null;
 		case "ready":
-			if (display ? display === "Merged" : sectionStatus === "merged") return "merged";
-			return (display ? display === "Mergeable" || display === "Approved" : sectionStatus === "mergeable" || sectionStatus === "approved")
+			if (display === "Merged") return "merged";
+			return (display === "Mergeable" || display === "Approved")
 				? "ready"
 				: null;
 		default:
