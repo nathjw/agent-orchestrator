@@ -1374,16 +1374,9 @@ func Run(buildVersion string) (retErr error) {
 		SessionMemory:      memoryReader,
 		SessionSteps:       lcStack.LCM,
 		Telemetry:          telemetrySink,
-		TelemetryIdentity:  telemetryIdentity,
-		LifetimeSessions:   store.LifetimeSessions,
-		UsageFlush: func(ctx context.Context) {
-			if usage != nil {
-				usage.flush(ctx, false)
-			}
-		},
-		Mobile:        mc,
-		BrowserLive:   browserLive,
-		RemoteBrowser: remoteBrowser,
+		Mobile:             mc,
+		BrowserLive:        browserLive,
+		RemoteBrowser:      remoteBrowser,
 		DevImport: devimportsvc.New(devimportsvc.Deps{
 			Store:         store,
 			TargetDataDir: cfg.DataDir,

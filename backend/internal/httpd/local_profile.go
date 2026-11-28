@@ -26,9 +26,6 @@ func localProfileRouteDisabled(path string) bool {
 	case "/api/v1/remote-host/account-token", "/api/v1/mobile/remote-access", "/api/v1/mobile/enable-tunnel-only", "/api/v1/mobile/secure-pairing":
 		return true
 	}
-	if strings.HasPrefix(path, "/internal/telemetry/") {
-		return true
-	}
 	if !strings.HasPrefix(path, "/api/v1/") {
 		return false
 	}
