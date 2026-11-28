@@ -115,7 +115,6 @@ export function CreateProjectFlow({
 	agentDefaults,
 	children,
 	connected = true,
-	droppedPath,
 	existingProjectNames = [],
 	existingProjectPaths = [],
 	idleLabel,
@@ -128,17 +127,12 @@ export function CreateProjectFlow({
 	onDismiss,
 	onOpenExistingProject,
 	openSignal,
-	sourceSignal,
 }: {
 	agentDefaults?: { workerAgent: string; orchestratorAgent: string; reviewerAgent?: string };
 	children?: (state: { choosePath: () => void; disabled: boolean; error: string | null; label: string }) => ReactNode;
 	connected?: boolean;
 	existingProjectNames?: readonly string[];
 	existingProjectPaths?: readonly string[];
-	// A folder was dropped on the app window (ShellLayout owns the global
-	// listener). Mirrors openSignal but carries a path: skips straight to the
-	// mode picker with the native OS dialog step skipped.
-	droppedPath?: { path: string; nonce: number } | null;
 	idleLabel?: string;
 	hostId?: string;
 	hostLabel?: string;
@@ -152,8 +146,7 @@ export function CreateProjectFlow({
 	// "no project in scope" fallback). Lets the shortcut reuse the sidebar's own
 	// create-project flow instead of a separate delegating component.
 	openSignal?: number;
-	// Home-page action cards: each new nonce jumps straight to its source.
-	sourceSignal?: { source: ProjectSource; nonce: number } | null;
+
 }) {
 	const { t } = useTranslation();
 	const resolvedIdleLabel = idleLabel ?? t("createProject.newProject");
@@ -186,12 +179,6 @@ export function CreateProjectFlow({
 	const [isPreparingGit, setIsPreparingGit] = useState(false);
 	const [repositorySetup, setRepositorySetup] = useState<"NOT_A_GIT_REPO" | "PROJECT_UNBORN" | null>(null);
 	const [repositorySetupWarning, setRepositorySetupWarning] = useState<string | null>(null);
-	// A path that arrived via droppedPath, staged until the user confirms
-	// Workspace vs Project. Consumed exactly once by openFolderStep.
-	const [pendingDropPath, setPendingDropPath] = useState<string | null>(null);
-
-
-
 	const hasModePicker = mode === "choose";
 	const projectImportOpen = projectImportStep !== null && projectValidation !== null;
 	const folderDialogOpen = folderPickerOpen && validationScan !== null;
@@ -271,8 +258,6 @@ export function CreateProjectFlow({
 
 	const selectSource = async (source: ProjectSource) => {
 		if (preparedClone.current() && !(await abandonPreparedClone())) return;
-		const presetPath = pendingDropPath;
-		setPendingDropPath(null);
 		setError(null);
 		setValidationScan(null);
 		resetProjectImportState();
@@ -286,7 +271,7 @@ export function CreateProjectFlow({
 		preparedClone.complete();
 		// Keep the selector mounted behind the native picker. Closing it first
 		// exposes a blank compositor frame on Windows before Explorer takes focus.
-		void chooseDirectory(source === "workspace" ? "workspace" : "single_repo", presetPath ?? undefined);
+		void chooseDirectory(source === "workspace" ? "workspace" : "single_repo");
 	};
 
 	const chooseDirectory = async (kind: ProjectKind, presetPath?: string, preserveCurrentDialog = false) => {
@@ -415,8 +400,7 @@ export function CreateProjectFlow({
 		}
 	};
 
-	const startFlow = (presetPath?: string) => {
-		setPendingDropPath(presetPath ?? null);
+	const startFlow = () => {
 		resetProjectImportState();
 		setCloneDetails(initialCloneDetails(hostId));
 		if (hasModePicker) {
@@ -425,7 +409,7 @@ export function CreateProjectFlow({
 			setModePickerOpen(true);
 			return;
 		}
-		void chooseDirectory(mode, presetPath);
+		void chooseDirectory(mode);
 	};
 
 	// Seed with the current value so we never open on mount; open when it changes.
@@ -435,24 +419,6 @@ export function CreateProjectFlow({
 		lastOpenSignal.current = openSignal;
 		startFlow();
 	}, [openSignal]);
-
-	// A folder was dropped on the app window. Ignored while the flow already has
-	// UI on screen so an in-progress manual selection is never silently discarded.
-	const lastDropNonce = useRef(droppedPath?.nonce);
-	useEffect(() => {
-		if (!droppedPath || droppedPath.nonce === lastDropNonce.current) return;
-		lastDropNonce.current = droppedPath.nonce;
-		if (isBusy || modePickerOpen || cloneDialogOpen || folderPickerOpen || selectedPath !== null) return;
-		startFlow(droppedPath.path);
-	}, [droppedPath]);
-
-	const lastSourceNonce = useRef(sourceSignal?.nonce);
-	useEffect(() => {
-		if (!sourceSignal || sourceSignal.nonce === lastSourceNonce.current) return;
-		lastSourceNonce.current = sourceSignal.nonce;
-		if (isBusy || modePickerOpen || cloneDialogOpen || folderPickerOpen || selectedPath !== null) return;
-		void selectSource(sourceSignal.source);
-	}, [sourceSignal]);
 
 	const createProject = async (setup: CreateProjectSetup) => {
 		if (!selectedPath || isCreating || isInitializing) return;
@@ -638,7 +604,6 @@ export function CreateProjectFlow({
 
 	const tryProjectAsWorkspace = () => {
 		if (!projectValidation) return;
-		setPendingDropPath(null);
 		void chooseDirectory("workspace", projectValidation.root.repoPath);
 	};
 
@@ -747,9 +712,6 @@ export function CreateProjectFlow({
 	return (
 		<>
 			{children?.({
-					// Zero-arg wrapper: callers wire this directly to onClick, whose
-					// SyntheticEvent would otherwise be forwarded as startFlow's
-					// presetPath and get treated as a dropped path.
 					choosePath: () => startFlow(),
 					disabled: isBusy,
 					error,
@@ -767,10 +729,7 @@ export function CreateProjectFlow({
 						onOpenChange={(open) => {
 							if (isBusy) return;
 							setModePickerOpen(open);
-							// Dismissed without picking a kind — don't let a stale dropped
-							// path hijack the next manual "New Project" click.
 							if (!open) {
-								setPendingDropPath(null);
 								onDismiss?.();
 							}
 						}}

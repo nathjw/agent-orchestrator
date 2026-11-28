@@ -150,7 +150,7 @@ vi.mock("./CreateProjectAgentSheet", async (importOriginal) => ({
 
 // Probe stand-in: the real dialog needs its own form state and validation.
 // These tests only care whether the clone flow is on screen and that the
-// droppedPath guard leaves it alone, so a thin stub keeps the suite focused.
+// progress and registration callbacks remain observable through this stub.
 vi.mock("./CloneRepositoryDialog", () => ({
 	default: ({ disabled, error, open, onBack, onChange, onClose, onContinue, onUseExisting, progress, value }: {
 		disabled?: boolean;
@@ -385,98 +385,30 @@ describe("CreateProjectFlow remote host", () => {
 	});
 });
 
-describe("CreateProjectFlow droppedPath", () => {
+describe("CreateProjectFlow opening and cloning", () => {
 	it("does not open on mount", () => {
-		render(<CreateProjectFlow mode="choose" {...noop} droppedPath={null} />);
+		render(<CreateProjectFlow mode="choose" {...noop} />);
 		expect(screen.queryByRole("button", { name: "Open a workspace" })).not.toBeInTheDocument();
-	});
-
-	it("opens the mode picker without invoking the native folder chooser", async () => {
-		const { rerender } = render(<CreateProjectFlow mode="choose" {...noop} droppedPath={null} />);
-
-		rerender(<CreateProjectFlow mode="choose" {...noop} droppedPath={{ nonce: 1, path: "/dropped/proj" }} />);
-
-		expect(await screen.findByRole("button", { name: "Open a local folder" })).toBeInTheDocument();
-		expect(bridgeMocks.chooseDirectory).not.toHaveBeenCalled();
-	});
-
-	it("uses the dropped path for preflight and opens the agent sheet, skipping the native dialog", async () => {
-		const user = userEvent.setup();
-		apiMocks.POST.mockResolvedValueOnce({ data: projectValidation("/dropped/proj") });
-		const { rerender } = render(<CreateProjectFlow mode="choose" {...noop} droppedPath={null} />);
-		rerender(<CreateProjectFlow mode="choose" {...noop} droppedPath={{ nonce: 1, path: "/dropped/proj" }} />);
-
-		await user.click(await screen.findByRole("button", { name: "Open a local folder" }));
-
-		await waitFor(() =>
-			expect(apiMocks.POST).toHaveBeenCalledWith("/api/v1/imports/validate", {
-				body: { importKind: "project", path: "/dropped/proj" },
-			}),
-		);
-		expect(bridgeMocks.chooseDirectory).not.toHaveBeenCalled();
-		const sheet = await screen.findByTestId("agent-sheet");
-		expect(sheet).toHaveAttribute("data-path", "/dropped/proj");
-		expect(sheet).toHaveAttribute("data-kind", "single_repo");
-	});
-
-	it("does not let a stale dropped path leak into the next manual New Project click", async () => {
-		const user = userEvent.setup();
-		bridgeMocks.chooseDirectory.mockResolvedValue("/manually/chosen");
-		apiMocks.POST.mockResolvedValueOnce({ data: projectValidation("/manually/chosen") });
-		const { rerender } = render(
-			<CreateProjectFlow mode="choose" {...noop} droppedPath={null} openSignal={0} />,
-		);
-
-		// Drop a folder, then dismiss the mode picker without picking a kind.
-		rerender(<CreateProjectFlow mode="choose" {...noop} droppedPath={{ nonce: 1, path: "/dropped/proj" }} openSignal={0} />);
-		await user.click(await screen.findByRole("button", { name: "Close new project dialog" }));
-		await waitFor(() => expect(screen.queryByRole("button", { name: "Open a local folder" })).not.toBeInTheDocument());
-
-		// A manual "New Project" (⌘N-style openSignal bump) must fall back to the
-		// native dialog, not silently reuse the dismissed drop's path.
-		rerender(<CreateProjectFlow mode="choose" {...noop} droppedPath={{ nonce: 1, path: "/dropped/proj" }} openSignal={1} />);
-		await user.click(await screen.findByRole("button", { name: "Open a local folder" }));
-
-		await waitFor(() => expect(bridgeMocks.chooseDirectory).toHaveBeenCalledTimes(1));
-		await waitFor(() =>
-			expect(apiMocks.POST).toHaveBeenCalledWith("/api/v1/imports/validate", {
-				body: { importKind: "project", path: "/manually/chosen" },
-			}),
-		);
 	});
 
 	it("retains the selected folder and agent sheet after an unrelated create failure", async () => {
 		const user = userEvent.setup();
 		const onCreateProject = vi.fn().mockRejectedValueOnce(new Error("Orchestrator daemon is not ready.")).mockResolvedValueOnce(undefined);
-		apiMocks.POST.mockResolvedValueOnce({ data: projectValidation("/dropped/project") });
-		const { rerender } = render(
-			<CreateProjectFlow mode="choose" {...noop} onCreateProject={onCreateProject} droppedPath={null} />,
-		);
-		rerender(<CreateProjectFlow mode="choose" {...noop} onCreateProject={onCreateProject} droppedPath={{ nonce: 1, path: "/dropped/project" }} />);
-		await user.click(await screen.findByRole("button", { name: "Open a local folder" }));
+		hostMocks.aGet.mockResolvedValue({ data: { path: "/srv/project", parent: "/srv", entries: [], truncated: false } });
+		hostMocks.aPost.mockResolvedValue({ data: projectValidation("/srv/project") });
+		render(<QueryClientProvider client={new QueryClient()}><CreateProjectFlow
+			mode="choose" initialOpen hostId="host-a" hostLabel="Host A" connected
+			onCreateProject={onCreateProject} onInitializeProject={noop.onInitializeProject}
+		/></QueryClientProvider>);
+		await user.click(screen.getByRole("button", { name: "Open a local folder" }));
+		await user.click(await screen.findByRole("button", { name: "Use this folder" }));
 		await user.click(await screen.findByRole("button", { name: "Submit agents" }));
 		await waitFor(() => expect(onCreateProject).toHaveBeenCalledTimes(1));
-		expect(screen.getByTestId("agent-sheet")).toHaveAttribute("data-path", "/dropped/project");
+		expect(screen.getByTestId("agent-sheet")).toHaveAttribute("data-path", "/srv/project");
 		await user.click(screen.getByRole("button", { name: "Submit agents" }));
 		await waitFor(() => expect(onCreateProject).toHaveBeenCalledTimes(2));
 		await waitFor(() => expect(screen.queryByTestId("agent-sheet")).not.toBeInTheDocument());
 		expect(bridgeMocks.chooseDirectory).not.toHaveBeenCalled();
-	});
-
-	it("ignores a drop while the agent sheet is already open", async () => {
-		const user = userEvent.setup();
-		apiMocks.POST.mockResolvedValueOnce({ data: projectValidation("/dropped/first") });
-		const { rerender } = render(<CreateProjectFlow mode="choose" {...noop} droppedPath={null} />);
-		rerender(<CreateProjectFlow mode="choose" {...noop} droppedPath={{ nonce: 1, path: "/dropped/first" }} />);
-		await user.click(await screen.findByRole("button", { name: "Open a local folder" }));
-		const sheet = await screen.findByTestId("agent-sheet");
-		expect(sheet).toHaveAttribute("data-path", "/dropped/first");
-
-		// A second, different folder is dropped while the agent sheet is open.
-		rerender(<CreateProjectFlow mode="choose" {...noop} droppedPath={{ nonce: 2, path: "/dropped/second" }} />);
-
-		expect(screen.getByTestId("agent-sheet")).toHaveAttribute("data-path", "/dropped/first");
-		expect(screen.queryByRole("button", { name: "Open a local folder" })).not.toBeInTheDocument();
 	});
 
 	it.each([null, "/chosen/projects"])("uses a sensible clone destination with saved folder %s", async (saved) => {
@@ -488,27 +420,6 @@ describe("CreateProjectFlow droppedPath", () => {
 		await user.click(await screen.findByRole("button", { name: "Clone a repo" }));
 			expect(await screen.findByTestId("clone-dialog")).toHaveAttribute("data-destination", saved ?? "~/ao/projects");
 		window.localStorage.removeItem("ao.clone.lastDestinationParent");
-	});
-
-	it("ignores a drop while the clone-from-Git dialog is open", async () => {
-		const user = userEvent.setup();
-		const { rerender } = render(
-			<CreateProjectFlow mode="choose" {...noop} droppedPath={null} openSignal={0} />,
-		);
-
-		// Open the mode picker manually and switch to the clone flow.
-		rerender(<CreateProjectFlow mode="choose" {...noop} droppedPath={null} openSignal={1} />);
-		await user.click(await screen.findByRole("button", { name: "Clone a repo" }));
-		expect(await screen.findByTestId("clone-dialog")).toBeInTheDocument();
-
-		// A folder is dropped while the clone dialog is on screen.
-		rerender(
-			<CreateProjectFlow mode="choose" {...noop} droppedPath={{ nonce: 1, path: "/dropped/proj" }} openSignal={1} />,
-		);
-
-		expect(screen.getByTestId("clone-dialog")).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Open a local folder" })).not.toBeInTheDocument();
-		expect(bridgeMocks.chooseDirectory).not.toHaveBeenCalled();
 	});
 
 	it("routes an empty clone through Prepare project", async () => {
