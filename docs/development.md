@@ -42,3 +42,7 @@ Edit SQLite queries or add a migration, then run `npm run sqlc`; never hand-edit
 Use feature branches, conventional commits, and the repository PR template. Never deploy or publish release artifacts as a test.
 
 Draft PRs targeting `main` run the same selected CI lanes as ready PRs. Stacked PRs targeting another branch wait until they target `main`; the `ci:full` label runs every lane on a PR to `main`.
+
+## Desktop artwork
+
+`assets/brand/ruto.svg` and `assets/brand/AO.icon` are the source artwork for the desktop icons and mascot. On macOS with Xcode/Icon Composer, `swift scripts/generate-brand-assets.swift` regenerates the artwork, icon catalog and raster formats. Keep generated `frontend/assets/icon.*` and `Assets.car` with their sources when changing the brand.

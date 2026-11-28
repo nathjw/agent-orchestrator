@@ -6,7 +6,7 @@ The Electron client is a remote supervisor. The Go daemon owns execution, storag
 | --- | --- |
 | `frontend/src/thin-client` | Electron entry/preload, remote transport integration, thin shell and routes |
 | `frontend/src/renderer` | Shared UI components and host-qualified API consumers |
-| `packages/product-ui` | Shared presentation primitives |
+| `packages/product-ui` | Shared presentation models, formatters and React components; callers own API, routing, persistence and platform policy |
 | `backend/internal/cli` | Thin CLI over daemon HTTP; no direct storage/runtime access |
 | `backend/internal/httpd` | Authentication boundaries, controllers, DTOs, generated OpenAPI |
 | `backend/internal/service` | Session, work, queue, review and lifecycle policy |

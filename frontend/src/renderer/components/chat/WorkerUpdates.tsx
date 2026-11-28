@@ -45,7 +45,7 @@ const ARTIFACT_LINE = /^artifact: (\S+)$/;
 // stored the sender alongside carry only this.
 const SENDER_PREFIX = /^\[from (?:worker\s+)?([\w.-]+)(?:\s+"([^"]*)")?\]/;
 // The `[via <tool>]` or `[via <tool> #<tag>]` prefix an outside tool puts on what it sends through AO's API,
-// as integrations/grok-bot does. The tag only lets the tool find its reply.
+// The tag lets the tool correlate its reply.
 const VIA_PREFIX = /^\[via ([^\]#\n]{1,60}?)(?: #[^\]\n]*)?\]\s*/;
 // The prompt AO used to send the orchestrator to name a new task, and the command it answered with.
 const TITLE_UPDATE = "AO TASK TITLE UPDATE";

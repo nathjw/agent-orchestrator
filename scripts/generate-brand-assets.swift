@@ -1,5 +1,5 @@
 // Regenerates every Orchestrator icon, logo and mascot file from two sources
-// (see assets/brand/README.md):
+// (see docs/development.md):
 //   the Ruto section below      the mark's geometry and shading; written out
 //                               as assets/brand/ruto.svg
 //   assets/brand/AO.icon/icon.json  the Liquid Glass settings, an Icon Composer document
@@ -521,8 +521,6 @@ do {
     writePNG(context.makeImage()!, "frontend/assets/icon-dev.png")
 }
 
-// The flat logo: docs OG images and the site's copy (assets/ao-logo.svg,
-// mirrored to orchestrator.inc by hand). The app UI uses ao-mascot.svg.
+// Retained frontend logo and mascot.
 write(Data(flatLogo.utf8), to: "frontend/assets/ao-logo.svg")
-write(Data(flatLogo.utf8), to: "assets/ao-logo.svg")
 write(Data(appMascot.utf8), to: "frontend/assets/ao-mascot.svg")
