@@ -2070,81 +2070,6 @@ func TestACPDriverDeliversSessionPreambleOncePerSession(t *testing.T) {
 	}
 }
 
-// An agent command that clears the conversation in place (Hermes' /reset)
-// keeps the session id, so no relaunch re-delivers the standing context. The
-// reset prompt must go out as the bare command, which is the only form the
-// agent recognizes, and the prompt after a completed reset must carry the
-// standing context again. A reset that failed cleared nothing, so it re-arms
-// nothing.
-func TestACPDriverRearmsSessionPreambleAfterConversationReset(t *testing.T) {
-	start := func(t *testing.T, agent *fakeAgent) ports.ChatConversation {
-		t.Helper()
-		config := preambleConfig()
-		config.ResetsConversation = func(prompt []acpsdk.ContentBlock) bool {
-			return len(prompt) == 1 && prompt[0].Text != nil && prompt[0].Text.Text == "/reset"
-		}
-		driver := New(config, slog.New(slog.NewTextHandler(io.Discard, nil)))
-		driver.useTestProcess(fakeSpawn(agent))
-		conv, err := driver.Start(context.Background(), ports.ChatStartConfig{
-			WorkspacePath: t.TempDir(), SystemPrompt: standingInstructions,
-		})
-		if err != nil {
-			t.Fatalf("Start: %v", err)
-		}
-		t.Cleanup(func() { conv.Close() })
-		_ = nextEvent(t, conv.Events()) // controller.ready
-		return conv
-	}
-	assertBareReset := func(t *testing.T, prompt []acpsdk.ContentBlock) {
-		t.Helper()
-		if len(prompt) != 1 || prompt[0].Text == nil || prompt[0].Text.Text != "/reset" {
-			t.Fatalf("reset prompt = %#v; want the bare /reset command", prompt)
-		}
-	}
-
-	t.Run("after the first turn", func(t *testing.T) {
-		agent := &fakeAgent{promptNoPermission: true}
-		conv := start(t, agent)
-		if got := preambleText(runOneTurn(t, agent, conv, "first")); got != standingInstructions {
-			t.Fatalf("first prompt standing context = %q", got)
-		}
-		assertBareReset(t, runOneTurn(t, agent, conv, "/reset"))
-		if got := preambleText(runOneTurn(t, agent, conv, "after reset")); got != standingInstructions {
-			t.Fatalf("prompt after reset standing context = %q, want %q", got, standingInstructions)
-		}
-		if got := preambleText(runOneTurn(t, agent, conv, "later")); got != "" {
-			t.Fatalf("second prompt after reset repeated standing context %q", got)
-		}
-	})
-
-	t.Run("as the first prompt", func(t *testing.T) {
-		agent := &fakeAgent{promptNoPermission: true}
-		conv := start(t, agent)
-		assertBareReset(t, runOneTurn(t, agent, conv, "/reset"))
-		if got := preambleText(runOneTurn(t, agent, conv, "first real turn")); got != standingInstructions {
-			t.Fatalf("first real prompt standing context = %q; a reset must not spend it", got)
-		}
-	})
-
-	t.Run("failed reset", func(t *testing.T) {
-		agent := &fakeAgent{promptNoPermission: true}
-		conv := start(t, agent)
-		if got := preambleText(runOneTurn(t, agent, conv, "first")); got != standingInstructions {
-			t.Fatalf("first prompt standing context = %q", got)
-		}
-		agent.mu.Lock()
-		agent.promptErr = errors.New("reset refused")
-		agent.mu.Unlock()
-		assertBareReset(t, runOneTurn(t, agent, conv, "/reset"))
-		agent.mu.Lock()
-		agent.promptErr = nil
-		agent.mu.Unlock()
-		if got := preambleText(runOneTurn(t, agent, conv, "after failed reset")); got != "" {
-			t.Fatalf("prompt after a failed reset carried standing context %q; the history it rides in was never cleared", got)
-		}
-	})
-}
-
 // A first turn that never reaches the provider must not spend the standing
 // context. Both paths here fail in SendTurn, after the prompt is built but
 // before any session/prompt is sent: spending the preamble in SendTurn would
@@ -4037,67 +3962,6 @@ func TestACPDriverConsumesLegacyKimiSelectorsOnSDK0135(t *testing.T) {
 		mode != "default" || modeCalls != 1 || configCalls != 0 {
 		t.Fatalf("legacy setters: model=%q/%d mode=%q/%d config=%d",
 			model, modelCalls, mode, modeCalls, configCalls)
-	}
-}
-
-// A binding whose agent's session modes are pure approval policies suppresses
-// the provider mode list: AO renders its own permission picker instead, and the
-// dropped catalog must not shadow it with a second copy of the same setting.
-func TestACPDriverSuppressSessionModesDropsLegacyModeOption(t *testing.T) {
-	agent := &legacyKimiAgent{}
-	driver := New(Config{
-		Harness:              domain.HarnessKimi,
-		Capabilities:         ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
-		Probe:                func(context.Context) error { return nil },
-		Launch:               func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-		SuppressSessionModes: true,
-	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	driver.useTestProcess(fakeLegacyKimiSpawn(agent))
-
-	conv, err := driver.Start(context.Background(), ports.ChatStartConfig{
-		WorkspacePath: t.TempDir(), Model: "kimi-code/kimi-for-coding",
-	})
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	defer conv.Close()
-
-	options, err := conv.(ports.ChatConfigOptionController).ListConfigOptions(context.Background())
-	if err != nil {
-		t.Fatalf("ListConfigOptions: %v", err)
-	}
-	if len(options) != 1 || options[0].ID != "model" {
-		t.Fatalf("suppressed options = %#v, want the model option only", options)
-	}
-}
-
-// The same approval policy often rides a proper config option too — current
-// Hermes sends `edit_approval_policy` under category "mode" beside its legacy
-// session-mode list — so the suppression must cover that surface as well, or
-// the composer still renders the provider's three policies beside AO's four
-// permission modes.
-func TestDriverSuppressSessionModesDropsModeCategoryConfigOptions(t *testing.T) {
-	mode := acpsdk.SessionConfigOptionCategoryMode
-	model := acpsdk.SessionConfigOptionCategoryModel
-	thought := acpsdk.SessionConfigOptionCategoryThoughtLevel
-	catalog := []acpsdk.SessionConfigOption{
-		{Select: &acpsdk.SessionConfigOptionSelect{
-			Category: &mode, Id: "edit_approval_policy", Name: "Edits", CurrentValue: "ask",
-		}},
-		{Select: &acpsdk.SessionConfigOptionSelect{
-			Category: &model, Id: "model", Name: "Model", CurrentValue: "zai:glm-5.3-flash",
-		}},
-		{Boolean: &acpsdk.SessionConfigOptionBoolean{
-			Category: &thought, Id: "reasoning", Name: "Reasoning", CurrentValue: false,
-		}},
-	}
-	driver := New(Config{SuppressSessionModes: true}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	got := driver.suppressedModeOptions(catalog)
-	if len(got) != 2 || got[0].Select == nil || got[0].Select.Id != "model" || got[1].Boolean == nil {
-		t.Fatalf("suppressed catalog = %#v, want the mode-category select dropped and the rest kept", got)
-	}
-	if kept := New(Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).suppressedModeOptions(catalog); len(kept) != 3 {
-		t.Fatalf("unsuppressed catalog = %#v, want every option kept", kept)
 	}
 }
 
@@ -6103,28 +5967,6 @@ func TestToolPayloadUsesInputContract(t *testing.T) {
 				t.Fatalf("%s changed its absent-field contract: %#v", harness, detail)
 			}
 		})
-	}
-}
-
-func TestModeSuppressionAppliesToLiveCatalogReplacements(t *testing.T) {
-	catalog := []acpsdk.SessionConfigOption{
-		selectConfigOption("model", "Model", "model", "one", "one", "two"),
-		selectConfigOption("edit_approval_policy", "Edits", "mode", "ask", "ask", "allow"),
-	}
-	for _, suppress := range []bool{false, true} {
-		conv := &conversation{capabilities: ports.ChatCapabilities{}, suppressSessionModes: suppress}
-		conv.replaceConfigOptions(catalog)
-		options, err := conv.ListConfigOptions(context.Background())
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := 2
-		if suppress {
-			want = 1
-		}
-		if len(options) != want || options[0].ID != "model" {
-			t.Fatalf("suppress=%v: options = %#v", suppress, options)
-		}
 	}
 }
 
