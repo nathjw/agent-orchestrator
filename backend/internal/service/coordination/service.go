@@ -554,6 +554,7 @@ func (s *Service) Process(ctx context.Context, id string) error {
 }
 
 func (s *Service) dispatch(ctx context.Context, w domain.CoordinationWork, input Input) error {
+	sender := w.CallerSessionID
 	if input.PauseID != "" && w.Phase == "pending" {
 		p, err := s.GetPause(ctx, input.PauseID)
 		if err != nil {
@@ -563,6 +564,13 @@ func (s *Service) dispatch(ctx context.Context, w domain.CoordinationWork, input
 		if !valid {
 			return s.finish(ctx, w, "cancelled", "", "Pause transition superseded before delivery")
 		}
+	}
+	if input.PauseStage == "ready" && input.PauseID != "" {
+		p, err := s.GetPause(ctx, input.PauseID)
+		if err != nil {
+			return err
+		}
+		sender = p.TargetSessionID
 	}
 	if store, ok := s.d.Store.(interface {
 		CooperativePauseInputHeld(context.Context, domain.SessionID, string) (bool, error)
@@ -627,13 +635,13 @@ func (s *Service) dispatch(ctx context.Context, w domain.CoordinationWork, input
 	}
 	key := domain.CoordinationWorkDeliveryID(w.ID)
 	if w.Operation == "steer" {
-		turnID, err := s.d.Messenger.Steer(ctx, target.ID, input.Message, key, w.CallerSessionID, recovering)
+		turnID, err := s.d.Messenger.Steer(ctx, target.ID, input.Message, key, sender, recovering)
 		if err != nil {
 			return s.dispatchError(ctx, w, mode, err)
 		}
 		return s.d.Store.AcceptCoordinationChatTurn(ctx, w.ID, turnID, s.d.Now().UTC())
 	}
-	err = s.d.Messenger.Submit(ctx, target.ID, input.Message, key, w.CallerSessionID)
+	err = s.d.Messenger.Submit(ctx, target.ID, input.Message, key, sender)
 	if err != nil {
 		return s.dispatchError(ctx, w, mode, err)
 	}

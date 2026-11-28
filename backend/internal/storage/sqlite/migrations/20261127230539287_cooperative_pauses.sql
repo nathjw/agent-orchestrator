@@ -15,6 +15,8 @@ CREATE TABLE cooperative_pauses (
 );
 CREATE UNIQUE INDEX cooperative_pause_active_target ON cooperative_pauses(target_session_id)
 WHERE state NOT IN ('resumed', 'cancelled');
+CREATE INDEX cooperative_pause_recovery ON cooperative_pauses(updated_at, id)
+WHERE state NOT IN ('resumed', 'cancelled') OR published_state <> state;
 -- +goose StatementBegin
 CREATE TRIGGER cooperative_pauses_insert AFTER INSERT ON cooperative_pauses BEGIN
     INSERT INTO change_log (project_id, session_id, event_type, payload)

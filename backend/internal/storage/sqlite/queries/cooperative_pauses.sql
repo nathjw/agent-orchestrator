@@ -33,4 +33,4 @@ SELECT EXISTS(SELECT 1 FROM cooperative_pauses WHERE target_session_id = ? AND a
 UPDATE cooperative_pauses SET published_state = ? WHERE id = ? AND state = ?;
 
 -- name: CooperativePauseActive :one
-SELECT EXISTS(SELECT 1 FROM cooperative_pauses WHERE target_session_id = ? AND state NOT IN ('resumed', 'cancelled'));
+SELECT EXISTS(SELECT 1 FROM cooperative_pauses WHERE target_session_id = ? AND (state NOT IN ('resumed', 'cancelled') OR published_state <> state));

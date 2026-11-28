@@ -13,7 +13,7 @@ import (
 )
 
 const cooperativePauseActive = `-- name: CooperativePauseActive :one
-SELECT EXISTS(SELECT 1 FROM cooperative_pauses WHERE target_session_id = ? AND state NOT IN ('resumed', 'cancelled'))
+SELECT EXISTS(SELECT 1 FROM cooperative_pauses WHERE target_session_id = ? AND (state NOT IN ('resumed', 'cancelled') OR published_state <> state))
 `
 
 func (q *Queries) CooperativePauseActive(ctx context.Context, targetSessionID string) (bool, error) {

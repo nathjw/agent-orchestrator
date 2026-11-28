@@ -31,6 +31,7 @@ export function CoordinationPost(props: CoordinationPostProps) {
 	const [expanded, setExpanded] = useState(false);
 	const displayText = props.text.replace(/^(?::robot:|🤖)\s+/, "");
 	const pause = !props.state && !props.progress ? readCheckpointPause(displayText) : undefined;
+	if (pause?.state === "resumed" && props.queued) pause.state = "resuming";
 	const completion = !props.state && !props.progress ? readCompletionPost(displayText) : undefined;
 	const notice = !props.state && !props.progress ? readQueuePost(displayText) : undefined;
 	const sessionId = pause?.leadSessionId ?? props.sessionId ?? completion?.sessionId;

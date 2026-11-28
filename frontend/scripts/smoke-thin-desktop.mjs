@@ -125,13 +125,13 @@ function pauseConversation() {
  const at = "2026-11-28T00:00:00Z";
  const checkpoint = "After focused checks, before publication";
  const reason = "Wait for the orchestrator’s requested decision";
- const states = ["requested", "requested", "paused", "paused", "resumed", "resumed", "cancelled", "cancelled"];
+ const states = ["requested", "requested", "paused", "paused", "resumed", "resumed", "cancelled", "cancelled", "resumed"];
  const state = states[pausePhase];
  const markers = {requested:"pause requested", paused:"paused", resumed:"resume", cancelled:"pause cancelled"};
  const text = `[AO ${markers[state]}: publication-checkpoint]\nCheckpoint: ${checkpoint}\nReason: ${reason}\nLead: smoke-child\n` + (state === "requested" ? "At this checkpoint run `ao work pause ack publication-checkpoint`, then end the turn. Wait for the correlated resume; do not poll." : state === "paused" ? "The lead acknowledged this checkpoint and its turn ended. Resume with `ao work pause resume publication-checkpoint` when it can continue. No acknowledgement is needed." : state === "resumed" ? "Continue from this checkpoint. Publish the validated change." : "This pause request was withdrawn. Continue the existing task subject to human Stop and queue controls.");
  const passive = pausePhase % 2 === 1;
- return {conversationId:"pause-conversation", sessionId:"smoke-session", harness:"codex", mode:"chat", controller:"ready", latestSequence:3, activeBranchId:"root", turns:[{id:"pause-turn",state:"completed",requestedAt:at,completedAt:at}],
- messages:passive?[]:[{id:"pause-message",turnId:"pause-turn",role:"user",origin:"automation",sequence:2,text,senderSessionId:"smoke-child",senderProjectId:"smoke-project",senderDisplayName:pausePhase===2?"Task lead":"Orchestrator",createdAt:at}],
+ return {conversationId:"pause-conversation", sessionId:"smoke-session", harness:"codex", mode:"chat", controller:"ready", latestSequence:3, activeBranchId:"root", turns:[...(pausePhase===8?[{id:"prior-turn",state:"completed",requestedAt:at,completedAt:at}]:[]),{id:"pause-turn",state:pausePhase===8?"queued":"completed",requestedAt:at,...(pausePhase===8?{}:{completedAt:at})}],
+ messages:passive?[]:[...(pausePhase===8?[{id:"prior-user",turnId:"prior-turn",role:"user",origin:"human",sequence:1,text:"Run the focused checks before publication.",createdAt:at},{id:"prior-response",turnId:"prior-turn",role:"assistant",sequence:2,text:"Focused checks passed. Paused at the requested checkpoint.",createdAt:at}]:[]),{id:"pause-message",turnId:"pause-turn",role:"user",origin:"automation",sequence:pausePhase===8?3:2,text,senderSessionId:"smoke-child",senderProjectId:"smoke-project",senderDisplayName:pausePhase===2?"Task lead":"Orchestrator",createdAt:at}],
  activities:passive?[{id:"pause-notice",activityKind:"system",status:"completed",sequence:3,revision:0,summary:`Checkpoint pause: ${state}`,detail:{event:"agent.pause",pauseId:"publication-checkpoint",pauseState:state,checkpoint,pauseReason:reason,pauseLeadSessionId:"smoke-child",pauseLeadProjectId:"smoke-project",senderDisplayName:"Checkpoint task"},createdAt:at}]:[],settings:{model:"fixture-model",approvalMode:"bypass-permissions",reasoningEffort:"low"}};
 }
 const coordinationFocus = process.env.AO_THIN_SMOKE_COORDINATION_ONLY === "1";
@@ -1509,7 +1509,7 @@ try {
 	}
  if (pauseFocus) {
   await page.evaluate(() => { window.location.hash = "/host/smoke-asb/session/smoke-session"; });
-  const labels = ["Pause requested", "Pause requested", "Paused at checkpoint", "Paused at checkpoint", "Resumed", "Resumed", "Pause cancelled", "Pause cancelled"];
+  const labels = ["Pause requested", "Pause requested", "Paused at checkpoint", "Paused at checkpoint", "Resumed", "Resumed", "Pause cancelled", "Pause cancelled", "Resume queued"];
   for (let phase=0;phase<labels.length;phase++) {
    pausePhase=phase;await page.reload();
    if (pauseBaseline) {await expect(page.getByTestId("checkpoint-pause")).toHaveCount(0);await expect(page.getByText(phase%2===1?/^Checkpoint pause:/:/After focused checks/).first()).toBeVisible();}

@@ -29,6 +29,24 @@ func TestCooperativePauseDeliveryFailureNotifiesRequesterOnce(t *testing.T) {
 	}
 }
 
+func TestCooperativePauseInspectionDoesNotExposeCollidingWork(t *testing.T) {
+	s, st, _, in, _ := pauseFixture(t)
+	if _, err := s.RequestPause(t.Context(), in); err != nil {
+		t.Fatal(err)
+	}
+	foreign := domain.CoordinationWork{ID: domain.PauseDeliveryID(in.ID, "request"), CallerSessionID: "foreign", TargetSessionID: "foreign-target", Operation: "send", PayloadJSON: `{}`, RequestHash: "other-work", CreatedAt: time.Now()}
+	if _, _, err := st.ReserveCoordinationWork(t.Context(), foreign); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FinishCoordinationWork(t.Context(), foreign.ID, "failed", "private result", "private error", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.GetPause(t.Context(), in.ID)
+	if err != nil || p.DeliveryPhase != "conflict" || p.DeliveryOutcome != "" || p.DeliveryError == "private error" {
+		t.Fatal("pause inspection exposed unrelated work", p, err)
+	}
+}
+
 func TestCooperativePauseQueuedResumeDoesNotReleaseAutomation(t *testing.T) {
 	s, st, _, in, turn := pauseFixture(t)
 	ctx := t.Context()
@@ -207,8 +225,12 @@ func TestCooperativePauseRequiresAcknowledgementAndEndedTurn(t *testing.T) {
 	if err != nil || p.State != "paused" || len(m.deliveries) != 2 {
 		t.Fatal(p, err, m.deliveries)
 	}
-	if m.deliveries[1].target != in.CallerSessionID {
+	if m.deliveries[1].target != in.CallerSessionID || m.deliveries[1].sender != in.TargetSessionID {
 		t.Fatal("paused notice sent to wrong participant", m.deliveries)
+	}
+	ready, found, err := st.GetCoordinationWork(ctx, domain.PauseDeliveryID(in.ID, "ready"))
+	if err != nil || !found || ready.CallerSessionID != in.CallerSessionID || ready.TargetSessionID != in.CallerSessionID {
+		t.Fatal("ready notification became lead-owned delegation", ready, err)
 	}
 	if _, err := s.ActOnPause(ctx, in.ID, "resume", PauseAction{CallerSessionID: in.TargetSessionID}); err == nil {
 		t.Fatal("lead released its own pause")

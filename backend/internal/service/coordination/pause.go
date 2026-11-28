@@ -59,6 +59,17 @@ func (s *Service) GetPause(ctx context.Context, id string) (domain.CooperativePa
 		}
 		p.DeliveryPhase = "pending"
 		if found {
+			var input Input
+			caller, target := p.CallerSessionID, p.TargetSessionID
+			if stage == "ready" {
+				target = caller
+			}
+			matchingDelivery := json.Unmarshal([]byte(w.PayloadJSON), &input) == nil && input.PauseID == p.ID && input.PauseStage == stage && w.CallerSessionID == caller && w.TargetSessionID == target
+			if !matchingDelivery {
+				p.DeliveryPhase = "conflict"
+				p.DeliveryError = "Pause delivery identity conflicts with other work; cancel this pause and use a new ID"
+				return p, nil
+			}
 			p.DeliveryPhase = w.Phase
 			p.DeliveryOutcome = w.Outcome
 			p.DeliveryError = w.ErrorMessage
@@ -273,7 +284,9 @@ func (s *Service) processPauses(ctx context.Context) error {
 			message = fmt.Sprintf("[AO pause requested: %s]\nCheckpoint: %s\nReason: %s\nLead: %s\nAt this checkpoint run `ao work pause ack %s`, then end your turn with one brief paused response. Do not report completion or send an acknowledgement message. Wait for the correlated resume; do not poll.", p.ID, p.Checkpoint, p.Reason, p.TargetSessionID, p.ID)
 		case "paused":
 			stage = "ready"
-			target, caller = p.CallerSessionID, p.TargetSessionID
+			// This is the requester's notification, not work delegated by the
+			// lead. Keep it outside the lead's queue ownership and Stop scope.
+			target = p.CallerSessionID
 			message = fmt.Sprintf("[AO paused: %s]\nCheckpoint: %s\nReason: %s\nLead: %s\nThe lead acknowledged this checkpoint and its turn has ended. Resume once with `ao work pause resume %s` when it can continue. No acknowledgement is needed.", p.ID, p.Checkpoint, p.Reason, p.TargetSessionID, p.ID)
 		case "resuming":
 			stage = "resume"

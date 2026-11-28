@@ -68,7 +68,7 @@ forcibly interrupts the provider at a guessed checkpoint nor infers a pause from
 prose. New host/CLI code is required to invoke the protocol.
 
 Native visual verification uses isolated Electron builds and disposable,
-authenticated HTTP fixtures. The same eight states are captured against base
+authenticated HTTP fixtures. The same nine views are captured against base
 and changed renderers, including both sender receipts and recipient messages.
 Actual host transitions and dispatch boundaries are covered separately by
 SQLite-backed service/controller tests.
