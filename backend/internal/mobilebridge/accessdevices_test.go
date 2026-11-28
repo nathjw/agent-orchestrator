@@ -98,15 +98,12 @@ func TestAccessDevicesTouchAndLink(t *testing.T) {
 	later := now.Add(touchInterval + time.Second)
 	devices.Touch(phone.ID, later)
 	devices.TouchShared(SharedPassword, later)
-	if err := devices.LinkInstall(phone.ID, "install-1"); err != nil {
-		t.Fatal(err)
-	}
 	reloaded, err := LoadAccessDevices(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := reloaded.List()[0]
-	if !got.LastSeenAt.Equal(later) || got.InstallID != "install-1" {
+	if !got.LastSeenAt.Equal(later) {
 		t.Fatalf("reloaded device = %+v", got)
 	}
 	if !reloaded.SharedLastUsed(SharedPassword).Equal(later) {
@@ -251,6 +248,7 @@ func TestAccessDevicesPurgesRetiredSharedCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	raw = []byte(strings.Replace(string(raw), `"name":"kept"`, `"name":"kept","installId":"retired-push"`, 1))
 	if err := os.WriteFile(path, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +266,7 @@ func TestAccessDevicesPurgesRetiredSharedCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(raw), `"account"`) {
+	if strings.Contains(string(raw), `"account"`) || strings.Contains(string(raw), "retired-push") {
 		t.Fatal("retired account record survived on disk")
 	}
 }

@@ -16,9 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
-	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/internal/presence"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	reviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
@@ -55,7 +53,6 @@ type APIDeps struct {
 	WorkQueue          controllers.WorkQueueService
 	Coordination       controllers.CoordinationService
 	NotificationStream controllers.NotificationStream
-	Push               controllers.PushRegistry
 	Import             controllers.ImportService
 	SessionImport      controllers.SessionImportService
 	Directories        controllers.DirectoryBrowserService
@@ -100,47 +97,12 @@ type APIDeps struct {
 	// the route answering 501; the index itself is built by the daemon.
 	SessionSearch controllers.SessionSearchService
 
-	// Presence tracks which mobile devices are currently running the app.
-	// Nil disables presence tracking (the roster then reports every device offline).
-	Presence *presence.Tracker
 	// ClientTimeZone records the time zone the desktop app reports, which
 	// agent prompts prefer over this daemon's own. Nil disables recording.
 	ClientTimeZone *clienttz.Recorder
 
-	// DeviceRoster and DeviceLive back the desktop-only mobile device roster.
-	DeviceRoster controllers.DeviceRoster
-	DeviceLive   controllers.LiveSet
-	// DeviceAccess adds device tokens and the account to the device list. Nil skips them.
+	// DeviceAccess manages paired credentials.
 	DeviceAccess controllers.DeviceAccess
-	// AccessDevices links push registrations to device tokens.
-	AccessDevices *mobilebridge.AccessDevices
-}
-
-// normalizeAPIDeps closes the Presence/DeviceLive duplication trap structurally.
-// Liveness enters APIDeps twice — Presence drives the heartbeat middleware that
-// touches it, DeviceLive is what the device roster reads — and nothing enforces
-// they stay the same tracker. If a future edit set Presence but left DeviceLive
-// nil (or re-split them), the roster would silently and permanently report
-// every device offline: no error, no log, no test failure short of a live
-// phone. Defaulting DeviceLive to Presence here, at the one place APIDeps is
-// consumed to build the API, makes that trap unreachable rather than merely
-// currently avoided by careful call-site wiring.
-//
-// A nil Presence on its own is not an error: the roster must keep listing and
-// managing devices with every device simply reporting offline (see
-// MobileDevicesController.List's own nil-Presence fallback) — that decision
-// stands. What IS a real mis-wiring is a live DeviceRoster with no liveness
-// source at all after the fallback above; that gets exactly one startup
-// warning, because a silent-forever-offline roster is precisely what a
-// startup log is for.
-func normalizeAPIDeps(deps APIDeps, log *slog.Logger) APIDeps {
-	if deps.DeviceLive == nil && deps.Presence != nil {
-		deps.DeviceLive = deps.Presence
-	}
-	if deps.DeviceRoster != nil && deps.DeviceLive == nil {
-		log.Warn("mobile device roster has no liveness tracker wired; every device will report offline")
-	}
-	return deps
 }
 
 // API owns one controller per resource and is the single Register call the
@@ -163,7 +125,6 @@ type API struct {
 	reports       *controllers.ReportsController
 	workQueue     *controllers.WorkQueueController
 	coordination  *controllers.CoordinationController
-	push          *controllers.PushController
 	imports       *controllers.ImportController
 	sessionImport *controllers.SessionImportController
 	fs            *controllers.FSController
@@ -231,7 +192,6 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		reports:       &controllers.ReportsController{Svc: deps.Reports},
 		coordination:  &controllers.CoordinationController{Svc: deps.Coordination},
 		workQueue:     &controllers.WorkQueueController{Svc: deps.WorkQueue},
-		push:          &controllers.PushController{Registry: deps.Push, Devices: deps.AccessDevices},
 		imports:       &controllers.ImportController{Svc: deps.Import},
 		sessionImport: &controllers.SessionImportController{Svc: deps.SessionImport},
 		fs:            &controllers.FSController{Svc: deps.Directories},
@@ -358,7 +318,6 @@ func (a *API) Register(root chi.Router) {
 					ordinary.ServeHTTP(w, req)
 				})
 			})
-			r.Use(presenceMiddleware(a.deps.Presence))
 			r.Use(clientTimeZoneMiddleware(a.deps.ClientTimeZone))
 			a.agents.Register(r)
 			a.codexAccounts.Register(r)
@@ -375,7 +334,6 @@ func (a *API) Register(root chi.Router) {
 			a.reports.Register(r)
 			a.coordination.Register(r)
 			a.workQueue.Register(r)
-			a.push.Register(r)
 			a.imports.Register(r)
 			a.sessionImport.Register(r)
 			a.fs.Register(r)

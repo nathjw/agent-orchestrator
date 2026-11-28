@@ -146,6 +146,9 @@ func TestRestoreUsesAvailableListenerPort(t *testing.T) {
 
 func TestRestorePurgesRetiredCredentialsWhileDisabled(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "push-devices.json"), []byte(`{"devices":[]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	raw := `{"enabled":false,"password":"keep-password","accountToken":"old-secret","accountTokenHash":"old-hash","accountTokenOwner":"old-owner","securePairing":true,"noPublicTunnel":true}`
 	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
@@ -153,6 +156,9 @@ func TestRestorePurgesRetiredCredentialsWhileDisabled(t *testing.T) {
 	lan := &fakeLAN{}
 	if err := restoreMobileOnBoot(path, &controllers.BridgeService{LAN: lan}); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(path), "push-devices.json")); !os.IsNotExist(err) {
+		t.Fatalf("retired push registry remains: %v", err)
 	}
 	cleaned, err := os.ReadFile(path)
 	if err != nil {

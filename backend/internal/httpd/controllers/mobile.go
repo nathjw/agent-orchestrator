@@ -278,8 +278,6 @@ type BridgeService struct {
 	// Shared with the LAN listener. Nil disables device pairing.
 	Devices *mobilebridge.AccessDevices
 	Codes   *mobilebridge.PairingCodes
-	// PushDevices lets revoking every device also remove its push registration.
-	PushDevices DeviceRoster
 
 	// OnBrowserRemoteAccessDisabled synchronously revokes live streams when the
 	// desktop turns the additional browser-access gate off. It is nil until the
@@ -607,12 +605,6 @@ func (b *BridgeService) revokeAllDevices() error {
 			}
 		}
 	}
-	// Best effort: access is already revoked.
-	if b.PushDevices != nil {
-		for _, device := range b.PushDevices.List() {
-			_ = b.PushDevices.Delete(device.InstallID)
-		}
-	}
 	return nil
 }
 
@@ -688,19 +680,19 @@ func (b *BridgeService) ConnectedCredentials() map[string]bool {
 	return map[string]bool{}
 }
 
-// RevokeDevice revokes a device and returns its push install ID.
-func (b *BridgeService) RevokeDevice(id string) (installID string, found bool, err error) {
+// RevokeDevice revokes a device and disconnects its active connections.
+func (b *BridgeService) RevokeDevice(id string) (found bool, err error) {
 	if b.Devices == nil {
-		return "", false, nil
+		return false, nil
 	}
 	device, found, err := b.Devices.Revoke(id)
 	if err != nil || !found {
-		return "", found, err
+		return found, err
 	}
 	if lan, ok := b.LAN.(interface{ DisconnectCredential(string) }); ok {
 		lan.DisconnectCredential(device.TokenHash)
 	}
-	return device.InstallID, true, nil
+	return true, nil
 }
 
 // Enable generates a fresh password and starts the LAN listener. If it is

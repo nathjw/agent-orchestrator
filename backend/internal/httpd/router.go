@@ -50,7 +50,6 @@ type ControlDeps struct {
 // REST routes, never long-lived terminal streams or health probes.
 func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal.Manager, deps APIDeps, control ControlDeps) chi.Router {
 	log = loggerOrDefault(log)
-	deps = normalizeAPIDeps(deps, log)
 	r := chi.NewRouter()
 	api := newAPIWithLogger(cfg, deps, log)
 
@@ -81,7 +80,7 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	mountBrowserLive(r, deps.BrowserLive)
 	mountRemoteBrowser(r, deps.RemoteBrowser, cfg.AllowedOrigins)
 	mountAwake(r, &controllers.AwakeController{Svc: deps.Awake})
-	mountMobileDevices(r, &controllers.MobileDevicesController{Registry: deps.DeviceRoster, Presence: deps.DeviceLive, Access: deps.DeviceAccess})
+	mountMobileDevices(r, &controllers.MobileDevicesController{Access: deps.DeviceAccess})
 	api.Register(r)
 
 	return r

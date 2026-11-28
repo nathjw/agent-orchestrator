@@ -84,8 +84,6 @@ func Build() ([]byte, error) {
 			"Explicitly requested turn completion and durable caller wakeups"),
 		*(&openapi31.Tag{Name: "usage"}).WithDescription(
 			"Token usage telemetry for AO sessions"),
-		*(&openapi31.Tag{Name: "push"}).WithDescription(
-			"Mobile push-device registration for OS push notifications"),
 		*(&openapi31.Tag{Name: "events"}).WithDescription(
 			"Server-sent CDC event stream with durable replay"),
 		*(&openapi31.Tag{Name: "import"}).WithDescription(
@@ -746,15 +744,9 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersMobileDeviceResponse":             "MobileDeviceResponse",
 	"ControllersMobileDevicesResponse":            "MobileDevicesResponse",
 	"ControllersMobileDeviceIDParam":              "MobileDeviceIDParam",
-	"ControllersPushPairingIDParam":               "PushPairingIDParam",
 	// devimport report
 	"DevimportReport":   "DevImportProjectsReport",
 	"DevimportConflict": "DevImportProjectsConflict",
-	// httpd/controllers: push-device wire envelopes
-	"ControllersRegisterPushDeviceRequest":    "RegisterPushDeviceRequest",
-	"ControllersPushDeviceEnvelope":           "PushDeviceEnvelope",
-	"ControllersPushDeviceResponse":           "PushDeviceResponse",
-	"ControllersUnregisterPushDeviceResponse": "UnregisterPushDeviceResponse",
 	// legacyimport report
 	"LegacyimportReport": "ImportReport",
 	// service/project entities + DTOs
@@ -880,7 +872,6 @@ func operations() []operation {
 	ops = append(ops, coordinationOperations()...)
 	ops = append(ops, workQueueOperations()...)
 	ops = append(ops, usageOperations()...)
-	ops = append(ops, pushOperations()...)
 	ops = append(ops, importOperations()...)
 	ops = append(ops, fsOperations()...)
 	ops = append(ops, devOperations()...)
@@ -2885,47 +2876,6 @@ func notificationOperations() []operation {
 			summary: "Clear all notifications",
 			resps: []respUnit{
 				{http.StatusOK, controllers.ClearNotificationsResponse{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-	}
-}
-
-// reviewOperations declares the session-scoped /reviews operations. Must stay
-// 1:1 with the routes ReviewsController.Register mounts (enforced by the parity
-// test).
-// pushOperations declares the /push/devices operations. Must stay 1:1 with the
-// routes PushController.Register mounts (enforced by the parity test).
-func pushOperations() []operation {
-	return []operation{
-		{
-			method: http.MethodPost, path: "/api/v1/push/devices", id: "registerPushDevice", tag: "push",
-			summary: "Register (upsert) a phone's Expo push token",
-			reqBody: controllers.RegisterPushDeviceRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.PushDeviceEnvelope{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodDelete, path: "/api/v1/push/devices/{token}", id: "unregisterPushDevice", tag: "push",
-			summary:    "Unregister a phone's Expo push token, leaving it paired",
-			pathParams: []any{controllers.PushDeviceTokenParam{}},
-			resps: []respUnit{
-				{http.StatusOK, controllers.UnregisterPushDeviceResponse{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodDelete, path: "/api/v1/push/pairings/{id}", id: "unpairPushDevice", tag: "push",
-			summary:    "Unpair this phone from the daemon, removing it from the roster",
-			pathParams: []any{controllers.PushPairingIDParam{}},
-			resps: []respUnit{
-				{http.StatusNoContent, nil},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},

@@ -46,7 +46,6 @@ vi.mock("./chat/AgentSwitchPicker", async (original) => ({
 		return null;
 	},
 }));
-vi.mock("./settings/MobileDevicesSection", () => ({ mobileDevicesQueryKey: ["mobile-devices"], fetchDevices: async () => [] }));
 vi.mock("./chat/ChatWorkspace", () => ({
 	ChatWorkspace: (props: ChatWorkspaceProps) => {
 		h.workspace = props;

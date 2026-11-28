@@ -59,7 +59,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/notify"
 	usagepipeline "github.com/aoagents/agent-orchestrator/backend/internal/observe/usage"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/internal/presence"
 	"github.com/aoagents/agent-orchestrator/backend/internal/preview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/previewserver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
@@ -1070,36 +1069,6 @@ func Run() (retErr error) {
 	lcStack.automationDone = automationDone
 	autoReview := autoreview.New(store, reviewSvc, autoreview.Config{Logger: log})
 	lcStack.autoReviewDone = autoReview.Start(ctx)
-	// Push-device registry: persisted phones that receive OS push notifications.
-	// A load failure must not block boot — degrade to no push rather than refusing
-	// to start the daemon. pushRegistry (interface) is assigned only when load
-	// succeeds so a failure leaves a true nil interface (not a non-nil interface
-	// wrapping a nil pointer), which the controller's nil guard relies on to
-	// return 501.
-	// deviceRoster (interface) mirrors the same nil-guard as pushRegistry: it is
-	// assigned only when load succeeds, so a failed load leaves a true nil
-	// interface rather than a non-nil interface wrapping a nil *DeviceRegistry
-	// (which would panic on first method call). The roster controller answers
-	// 503 DEVICE_REGISTRY_UNAVAILABLE in that state instead of crashing or
-	// silently no-oping.
-	var (
-		pushRegistry controllers.PushRegistry
-		deviceRoster controllers.DeviceRoster
-	)
-	if reg, regErr := mobilebridge.LoadRegistry(mobilebridge.PushDevicesPath(cfg.DataDir)); regErr != nil {
-		log.Warn("load push device registry failed; push notifications disabled", "err", regErr)
-	} else {
-		pushRegistry = reg
-		deviceRoster = reg
-		bs.PushDevices = reg
-	}
-
-	// One presence tracker instance shared by APIDeps.Presence (the
-	// heartbeat middleware that touches it) and APIDeps.DeviceLive (the roster
-	// controller that reads it) — must be the same instance or every device
-	// would silently report offline.
-	presenceTracker := presence.NewTracker()
-
 	// Stable, machine-bound host identity, served by the unauthenticated
 	// GET /api/v1/identity probe. A failure here is not fatal: the probe then
 	// answers 501 and the phone falls back to pairing without identity
@@ -1153,13 +1122,8 @@ func Run() (retErr error) {
 		Coordination:       coordinationSvc,
 		WorkQueue:          workQueueSvc,
 		NotificationStream: notificationHub,
-		Push:               pushRegistry,
-		Presence:           presenceTracker,
 		ClientTimeZone:     clienttz.NewRecorder(ctx, cfg.DataDir),
-		DeviceRoster:       deviceRoster,
-		DeviceLive:         presenceTracker,
 		DeviceAccess:       bs,
-		AccessDevices:      accessDevices,
 		Import:             importsvc.New(importsvc.Deps{Store: store}),
 		SessionImport:      sessionImportSvc,
 		Directories:        fsbrowsersvc.New(),

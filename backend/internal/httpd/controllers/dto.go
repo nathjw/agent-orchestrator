@@ -3225,58 +3225,6 @@ type SetBrowserRemoteAccessRequest struct {
 	Enabled bool `json:"enabled"`
 }
 
-// PushPairingIDParam is the {id} path parameter for the unpair route. It accepts
-// either the phone's install ID or, from builds that predate install IDs, its
-// push token.
-type PushPairingIDParam struct {
-	ID string `path:"id" description:"The phone's install id, or its push token for older builds."`
-}
-
-// PushDeviceTokenParam is the {token} path parameter for push-device routes.
-type PushDeviceTokenParam struct {
-	Token string `path:"token" description:"Expo push token (URL-encoded) identifying the device."`
-}
-
-// RegisterPushDeviceRequest is the body of POST /api/v1/push/devices. The phone
-// sends its Expo push token plus a bit of descriptive metadata; the daemon keys
-// the registry on the install ID (the token is an attribute and is now optional)
-// and re-registering is an idempotent upsert.
-type RegisterPushDeviceRequest struct {
-	// Optional so the published contract matches what the daemon actually
-	// accepts: app builds predating install IDs send none, and the handler
-	// synthesizes a legacy one rather than rejecting them. Marking it required
-	// would generate clients unable to express a request the server handles.
-	InstallID string `json:"installId,omitempty" description:"Stable per-install device id, keying the registry so a rotated push token updates the same row. Optional: older app builds omit it and the daemon synthesizes one."`
-	// Optional: a row represents a paired phone, not a push registration. Omitted
-	// (or empty) when the phone is only announcing its identity — permission not
-	// yet granted, or a build that can't mint a token. When present it must still
-	// be a well-formed Expo push token.
-	Token      string `json:"token,omitempty" description:"Expo push token, e.g. ExponentPushToken[...]. Optional: omitted when the phone has no push token yet."`
-	Platform   string `json:"platform,omitempty" enum:"ios,android" description:"Device platform."`
-	DeviceName string `json:"deviceName,omitempty" description:"Human-friendly device label."`
-	HostName   string `json:"hostName,omitempty" description:"This phone's label for the host; used in OS push notification titles."`
-}
-
-// PushDeviceResponse is the stored view of a registered push device.
-type PushDeviceResponse struct {
-	Token      string    `json:"token,omitempty"`
-	Platform   string    `json:"platform,omitempty"`
-	DeviceName string    `json:"deviceName,omitempty"`
-	CreatedAt  time.Time `json:"createdAt"`
-	LastSeenAt time.Time `json:"lastSeenAt"`
-}
-
-// PushDeviceEnvelope is the { device } response body for a registered push device.
-type PushDeviceEnvelope struct {
-	Device PushDeviceResponse `json:"device"`
-}
-
-// UnregisterPushDeviceResponse is the body of DELETE /api/v1/push/devices/{token} (200).
-type UnregisterPushDeviceResponse struct {
-	Token   string `json:"token"`
-	Deleted bool   `json:"deleted"`
-}
-
 /* ---- chat conversations ------------------------------------------------ */
 
 // ConversationPromptSuggestionRequest identifies the latest completed turn.
@@ -4344,19 +4292,14 @@ type RequestRereviewResponse struct {
 	OK bool `json:"ok"`
 }
 
-// MobileDeviceResponse is one row of the device list: a device with its own token,
-// a phone on the pairing password, or the account's devices.
+// MobileDeviceResponse describes a paired device with its own access token.
 type MobileDeviceResponse struct {
-	ID                   string    `json:"id" description:"What DELETE /api/v1/mobile/devices/{id} takes."`
-	Kind                 string    `json:"kind" enum:"device,password" description:"device: holds its own token. password: a phone that still uses the pairing password, so removing it only stops its notifications."`
-	InstallID            string    `json:"installId" description:"The phone's install id, or empty for a device that never registered for notifications."`
-	Token                string    `json:"token,omitempty"`
-	Platform             string    `json:"platform,omitempty"`
-	DeviceName           string    `json:"deviceName,omitempty"`
-	Live                 bool      `json:"live" description:"True when the device is connected, or the phone's app is open and polling."`
-	NotificationsEnabled bool      `json:"notificationsEnabled" description:"True when this device has a push token registered."`
-	CreatedAt            time.Time `json:"createdAt"`
-	LastSeenAt           time.Time `json:"lastSeenAt"`
+	ID         string    `json:"id" description:"What DELETE /api/v1/mobile/devices/{id} takes."`
+	Platform   string    `json:"platform,omitempty"`
+	DeviceName string    `json:"deviceName,omitempty"`
+	Live       bool      `json:"live" description:"True when this credential has an open connection."`
+	CreatedAt  time.Time `json:"createdAt"`
+	LastSeenAt time.Time `json:"lastSeenAt"`
 }
 
 // MobileDevicesResponse is the { devices } envelope for the roster.

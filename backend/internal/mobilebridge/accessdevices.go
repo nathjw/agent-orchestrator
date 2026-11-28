@@ -18,12 +18,10 @@ import (
 
 // AccessDevice is a paired device. Only its token's SHA-256 is stored.
 type AccessDevice struct {
-	ID        string `json:"id"`
-	Name      string `json:"name,omitempty"`
-	Platform  string `json:"platform,omitempty"`
-	TokenHash string `json:"tokenHash"`
-	// InstallID links the device to its push registration.
-	InstallID  string    `json:"installId,omitempty"`
+	ID         string    `json:"id"`
+	Name       string    `json:"name,omitempty"`
+	Platform   string    `json:"platform,omitempty"`
+	TokenHash  string    `json:"tokenHash"`
 	CreatedAt  time.Time `json:"createdAt"`
 	LastSeenAt time.Time `json:"lastSeenAt"`
 }
@@ -90,18 +88,15 @@ func LoadAccessDevices(path string) (*AccessDevices, error) {
 		r.devices[device.ID] = device
 		r.byHash[device.TokenHash] = device.ID
 	}
-	pruned := false
 	for kind, at := range file.SharedLastUsed {
 		if kind != SharedPassword {
-			pruned = true
 			continue
 		}
 		r.shared[kind] = at
 	}
-	if pruned {
-		if err := r.persistLocked(); err != nil {
-			return r, fmt.Errorf("purge retired shared credentials: %w", err)
-		}
+	// Rewrite at startup to discard retired registration fields and shared credentials.
+	if err := r.persistLocked(); err != nil {
+		return r, fmt.Errorf("purge retired device state: %w", err)
 	}
 	return r, nil
 }
@@ -197,25 +192,6 @@ func (r *AccessDevices) SharedLastUsed(kind string) time.Time {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.shared[kind]
-}
-
-// LinkInstall records the push-registry row of the phone holding this token.
-func (r *AccessDevices) LinkInstall(id, installID string) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	device, ok := r.devices[id]
-	if !ok || device.InstallID == installID {
-		return nil
-	}
-	previous := device.InstallID
-	device.InstallID = installID
-	r.devices[id] = device
-	if err := r.persistLocked(); err != nil {
-		device.InstallID = previous
-		r.devices[id] = device
-		return err
-	}
-	return nil
 }
 
 // Revoke removes a device and reports whether it existed.

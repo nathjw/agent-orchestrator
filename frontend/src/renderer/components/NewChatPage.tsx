@@ -1,7 +1,7 @@
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { Folder, Plus, Smartphone, StickyNote } from "@/components/app-icons";
+import { Folder, Plus, StickyNote } from "@/components/app-icons";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
@@ -23,7 +23,6 @@ import { startingConversationSnapshot } from "./chat/OrchestratorStartingChat";
 import { LaunchSettingsBar, rememberLaunchSettings, rememberOpeningStart, type LaunchSettings } from "./chat/LaunchSettingsBar";
 import { hasProviderPermissionMode, partitionConfigOptions, TRIGGER_CLASS, TurnSettingsBar } from "./chat/TurnSettingsBar";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
-import { fetchDevices, isPhone, mobileDevicesQueryKey } from "./settings/MobileDevicesSection";
 import { useUiStore } from "../stores/ui-store";
 import { BareTopbarDragStrip } from "./BareTopbarDragStrip";
 import { SessionTabsTopbar } from "./PageTopbar";
@@ -437,7 +436,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent }: {
 					<>
 						{taskAgent ? <Button type="button" size="sm" variant="quiet" disabled={frozen} onClick={taskAgent.onCancel}>{t("confirm.cancel")}</Button> : <NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />}
 						{task.interfaceControl ? <SessionInterfacePicker {...task.interfaceControl} disabled={frozen || task.interfaceControl.disabled} /> : null}
-						{taskAgent ? <Button type="button" size="sm" variant="quiet" disabled={frozen || task.isSubmitting || !task.canSubmit || !agentName.trim()} onClick={() => { void send("").catch(() => setFallbackFailed(true)); }}>{t("newChat.startEmpty")}</Button> : hostId ? null : <MobileConnected />}
+						{taskAgent ? <Button type="button" size="sm" variant="quiet" disabled={frozen || task.isSubmitting || !task.canSubmit || !agentName.trim()} onClick={() => { void send("").catch(() => setFallbackFailed(true)); }}>{t("newChat.startEmpty")}</Button> : null}
 					</>
 				}
 				onSend={send}
@@ -665,26 +664,4 @@ function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { proje
 function ProjectIcon({ projectId, className }: { projectId: string; className: string }) {
 	const Icon = projectId === STANDALONE_WORKSPACE_ID ? StickyNote : Folder;
 	return <Icon aria-hidden="true" className={cn("shrink-0", className)} />;
-}
-
-/** Shown while a paired phone has the app open, so a task started here can be followed there. */
-function MobileConnected() {
-	const { t } = useTranslation();
-	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
-	const { data } = useQuery({ queryKey: mobileDevicesQueryKey, queryFn: fetchDevices, refetchInterval: 10_000, retry: false });
-	const live = data?.filter((device) => device.live && isPhone(device)) ?? [];
-	if (live.length === 0) return null;
-	return (
-		<Button
-			type="button"
-			variant="quiet"
-			size="sm"
-			className="ml-auto w-fit"
-			title={live.map((device) => device.deviceName).filter(Boolean).join(", ") || undefined}
-			onClick={() => openGlobalSettings("mobile")}
-		>
-			<Smartphone aria-hidden="true" className="size-3.5 shrink-0" />
-			{t("newTask.phoneConnected", { count: live.length })}
-		</Button>
-	);
 }
