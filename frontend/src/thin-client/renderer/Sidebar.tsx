@@ -40,7 +40,7 @@ import {
 	SidebarMenuSubItem,
 	SidebarTrigger,
 } from "../../renderer/components/ui/sidebar";
-import type { RemoteHost } from "../../renderer/hooks/useRemoteHosts";
+import type { RemoteHost } from "../../renderer/lib/remote-hosts";
 import { useResizable } from "../../renderer/hooks/useResizable";
 import { isLinuxPlatform, isMacPlatform } from "../../renderer/lib/platform";
 import { getSessionRowIndicator, getSessionStatusDotView, getSessionStatusView } from "../../renderer/lib/session-presentation";

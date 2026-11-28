@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { aoBridge } from "../../renderer/lib/bridge";
 import { connectedHosts, connectHost, disconnectHost } from "../../renderer/lib/host-clients";
-import type { RemoteHost } from "../../renderer/hooks/useRemoteHosts";
+import { HOST_CHECK_EVENT, type RemoteHost } from "../../renderer/lib/remote-hosts";
 
 export const HOSTS_CHANGED = "ao:remote-hosts-changed";
 export function requestRemoteHostsRefresh() {
@@ -84,13 +84,13 @@ export function useHosts() {
 		const timer = window.setInterval(update, 15_000);
 		window.addEventListener(HOSTS_CHANGED, update);
 		window.addEventListener("online", update);
-		window.addEventListener("ao:remote-host-check", update);
+		window.addEventListener(HOST_CHECK_EVENT, update);
 		return () => {
 			generation.current++;
 			clearInterval(timer);
 			window.removeEventListener(HOSTS_CHANGED, update);
 			window.removeEventListener("online", update);
-			window.removeEventListener("ao:remote-host-check", update);
+			window.removeEventListener(HOST_CHECK_EVENT, update);
 		};
 	}, [refresh]);
 	return { hosts, listed, error, refresh };

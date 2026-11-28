@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { aoBridge } from "../../renderer/lib/bridge";
-import type { RemoteHost } from "../../renderer/hooks/useRemoteHosts";
+import type { RemoteHost } from "../../renderer/lib/remote-hosts";
 import { requestRemoteHostsRefresh } from "./useHosts";
 import { Button } from "../../renderer/components/ui/button";
 import { Input } from "../../renderer/components/ui/input";

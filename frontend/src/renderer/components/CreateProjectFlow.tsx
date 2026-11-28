@@ -49,7 +49,7 @@ import { useCloudGate } from "../hooks/useCloudGate";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useProjectAgentDefaults } from "../hooks/useAgentReadinessQuery";
 import { useSettings } from "../hooks/useSettings";
-import type { RemoteHost } from "../hooks/useRemoteHosts";
+import type { RemoteHost } from "../lib/remote-hosts";
 import { type CloneProgress, usePreparedClone } from "../hooks/usePreparedClone";
 import { clientForSessionHost } from "../lib/host-clients";
 import { cloudProjectsQueryKey } from "../hooks/useWorkspaceQuery";

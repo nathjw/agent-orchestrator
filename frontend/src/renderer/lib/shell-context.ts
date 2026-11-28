@@ -1,7 +1,7 @@
 import { createContext, useContext } from "react";
 import type { components } from "../../api/schema";
 import type { useDaemonStatus } from "../hooks/useDaemonStatus";
-import type { RemoteHost } from "../hooks/useRemoteHosts";
+import type { RemoteHost } from "./remote-hosts";
 
 // Shared state the persistent _shell layout owns and route content reads. The
 // daemon status effect (IPC poll + event transport) must run exactly once, so
