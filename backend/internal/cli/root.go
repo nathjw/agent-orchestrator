@@ -33,18 +33,6 @@ func Execute() error {
 
 func executeWithDeps(deps Deps, args []string) error {
 	deps = deps.withDefaults()
-	// A configured self-hosted agent browser has its own command interface, so
-	// `ao browser` must reach it before Cobra parses desktop-only commands
-	// (AO also pins its own executable first on session PATHs, so a shell
-	// alias or wrapper cannot intercept it there).
-	if !localprofile.Enabled {
-		if remote, rest, err := remoteBrowserForward(os.Getenv, args); remote != nil || err != nil {
-			if err != nil {
-				return err
-			}
-			return runRemoteBrowserCommand(context.Background(), deps, *remote, rest)
-		}
-	}
 	cmd := NewRootCommand(deps)
 	cmd.SetArgs(args)
 	err := cmd.Execute()
@@ -268,10 +256,6 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newPaneCommand(ctx))
 	root.AddCommand(newRenderCommand(ctx))
 	root.AddCommand(newMCPCommand(ctx))
-	if !localprofile.Enabled {
-		root.AddCommand(newBrowserCommand(ctx))
-		root.AddCommand(newBrowserHostCommand())
-	}
 	root.AddCommand(newHooksCommand(ctx))
 	root.AddCommand(newAgentProcessCommand(ctx))
 	root.AddCommand(newChatHostCommand())
@@ -413,5 +397,23 @@ func newDaemonCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return daemon.Run(Version)
 		},
+	}
+}
+
+func exactArgs(n int) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		if err := cobra.ExactArgs(n)(cmd, args); err != nil {
+			return usageError{err}
+		}
+		return nil
+	}
+}
+
+func rangeArgs(minimum, maximum int) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		if err := cobra.RangeArgs(minimum, maximum)(cmd, args); err != nil {
+			return usageError{err}
+		}
+		return nil
 	}
 }

@@ -301,3 +301,17 @@ func writeRenderCheckScreenshot(encoded, target string) (string, error) {
 	}
 	return abs, nil
 }
+
+const (
+	browserUntrustedBegin = "<<<BEGIN UNTRUSTED EXTERNAL CONTENT>>>"
+	browserUntrustedEnd   = "<<<END UNTRUSTED EXTERNAL CONTENT>>>"
+)
+
+func browserUntrustedText(value string) string {
+	// Page-controlled text must not be able to inject a delimiter that looks
+	// like the end of AO's trust boundary. Escape only exact marker collisions;
+	// the surrounding fixed markers remain easy for humans and agents to parse.
+	value = strings.ReplaceAll(value, browserUntrustedBegin, `\u003c`+browserUntrustedBegin[1:])
+	value = strings.ReplaceAll(value, browserUntrustedEnd, `\u003c`+browserUntrustedEnd[1:])
+	return browserUntrustedBegin + "\n" + value + "\n" + browserUntrustedEnd
+}

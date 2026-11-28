@@ -40,6 +40,9 @@ type previewServerStatusDTO struct {
 	Logs          []string  `json:"logs"`
 }
 
+// Shared capability for authenticated preview and pane requests.
+const browserCapabilityHeader = "X-AO-Browser-Capability"
+
 func newPreviewCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "preview [url]",
