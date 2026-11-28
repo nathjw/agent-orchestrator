@@ -12,7 +12,6 @@ type Store interface {
 	ListProjects(ctx context.Context) ([]domain.ProjectRecord, error)
 	ListArchivedProjects(ctx context.Context) ([]domain.ProjectRecord, error)
 	RestoreProject(ctx context.Context, id string) (bool, error)
-	CountProjectsIncludingArchived(ctx context.Context) (int, error)
 	GetProject(ctx context.Context, id string) (domain.ProjectRecord, bool, error)
 	FindProjectByPath(ctx context.Context, path string) (domain.ProjectRecord, bool, error)
 	UpsertProject(ctx context.Context, row domain.ProjectRecord) error

@@ -24,7 +24,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
-	"github.com/aoagents/agent-orchestrator/backend/internal/reqid"
 )
 
 // Manager is the controller-facing contract for the /api/v1/projects surface.
@@ -87,8 +86,6 @@ type Service struct {
 	store          Store
 	sessions       SessionTeardowner
 	clock          func() time.Time
-	telemetry      ports.EventSink
-	milestones     ports.InstallMilestones
 	defaultHarness domain.AgentHarness
 	logger         *slog.Logger
 	githubRepos    ports.GitHubRepositoryResolver
@@ -111,10 +108,6 @@ type Deps struct {
 	Store          Store
 	Sessions       SessionTeardowner
 	Clock          func() time.Time
-	Telemetry      ports.EventSink
-	// Milestones durably records the install's first added project, so
-	// ao.projects.created carries first_for_install. Left nil, it is omitted.
-	Milestones ports.InstallMilestones
 	// Logger receives structured logs. Left nil, the service falls back to
 	// slog.Default, keeping service-focused tests logger-free.
 	Logger *slog.Logger
@@ -138,8 +131,6 @@ func NewWithDeps(d Deps) *Service {
 		store:          d.Store,
 		sessions:       d.Sessions,
 		clock:          d.Clock,
-		telemetry:      d.Telemetry,
-		milestones:     d.Milestones,
 		defaultHarness: defaultHarness,
 		logger:         d.Logger,
 		githubRepos:    d.GitHubRepos,
@@ -283,13 +274,6 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
 	}
 
-	projectCountBefore := len(activeProjects)
-	// first_for_install must also see archived rows: Remove archives, so an
-	// install upgraded after removing its projects is not on its first project.
-	// A failed count only omits the durable flag; it never fails the add.
-	allProjectsBefore, countErr := m.store.CountProjectsIncludingArchived(ctx)
-	prior := priorProjects{none: countErr == nil && allProjectsBefore == 0, known: countErr == nil}
-
 	name := string(id)
 	if in.Name != nil {
 		name = strings.TrimSpace(*in.Name)
@@ -388,7 +372,6 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 		if in.ClonePreparationID != "" {
 			removeClonePreparationMarker(path)
 		}
-		m.emitProjectAdded(ctx, row, projectCountBefore == 0, prior)
 		p := m.projectFromRow(ctx, row)
 		p.WorkspaceRepos = workspaceReposFromRecords(row.Path, repos)
 		return p, nil
@@ -436,7 +419,6 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 	if in.ClonePreparationID != "" {
 		removeClonePreparationMarker(path)
 	}
-	m.emitProjectAdded(ctx, row, projectCountBefore == 0, prior)
 	return m.projectFromRow(ctx, row), nil
 }
 
@@ -677,154 +659,6 @@ func nestedGitRepositoryPaths(root string) ([]string, error) {
 		return nil, err
 	}
 	return nested, nil
-}
-
-// priorProjects is whether any project row, archived included, existed before
-// an add; known is false when that could not be read.
-type priorProjects struct{ none, known bool }
-
-// emitProjectAdded reports an add. firstProject (no active projects before)
-// drives the deprecated first_project_added event; prior drives the durable
-// first_for_install flag.
-func (m *Service) emitProjectAdded(ctx context.Context, row domain.ProjectRecord, firstProject bool, prior priorProjects) {
-	// Claimed even when telemetry is off: the marker describes the install. An
-	// unreadable prior count leaves the marker unclaimed and the flag omitted.
-	var firstForInstall, firstKnown bool
-	if prior.known {
-		firstForInstall, firstKnown = ports.FirstForInstall(m.milestones, "project_added", prior.none)
-	}
-	if m.telemetry == nil {
-		return
-	}
-	projectID := domain.ProjectID(row.ID)
-	at := m.clock().UTC()
-	payload := map[string]any{
-		"kind":           string(row.Kind.WithDefault()),
-		"has_git_remote": row.RepoOriginURL != "",
-	}
-	// Classify the SCM provider (github / gitlab / bitbucket / other) so usage
-	// can be counted per provider. Only the closed-vocabulary category is
-	// derived, never the host, owner, or repo. Self-hosted instances resolve to
-	// "other" because the host is not published.
-	if provider := scmProvider(row.RepoOriginURL); provider != "" {
-		payload["scm_provider"] = provider
-	}
-	// Tag the GitHub org so usage can be attributed/ranked by organisation. Only
-	// the owner is derived — never the repo name or full URL.
-	if owner := githubOwner(row.RepoOriginURL); owner != "" {
-		payload["github_org"] = owner
-	}
-	// Only ao.projects.created allowlists first_for_install; the deprecated
-	// first_project_added event below drops it at export.
-	if firstKnown {
-		payload["first_for_install"] = firstForInstall
-	}
-	m.telemetry.Emit(context.Background(), ports.TelemetryEvent{
-		Name:       "ao.projects.created",
-		Source:     "project_service",
-		OccurredAt: at,
-		Level:      ports.TelemetryLevelInfo,
-		ProjectID:  &projectID,
-		RequestID:  reqid.FromContext(ctx),
-		Payload:    payload,
-	})
-	// Deprecated: first_project_added fires whenever the projects table is
-	// empty. Use ao.projects.created with first_for_install=true. Kept for
-	// dashboard continuity.
-	if !firstProject {
-		return
-	}
-	m.telemetry.Emit(context.Background(), ports.TelemetryEvent{
-		Name:       "ao.projects.first_added",
-		Source:     "project_service",
-		OccurredAt: at,
-		Level:      ports.TelemetryLevelInfo,
-		ProjectID:  &projectID,
-		RequestID:  reqid.FromContext(ctx),
-		Payload:    payload,
-	})
-}
-
-// githubOwner extracts the owner/org from a GitHub remote URL, or "" if the
-// remote is empty or not a github.com remote. It returns only the org segment,
-// never the repo name or full path, so telemetry can rank by organisation
-// without shipping the repository identity.
-func githubOwner(remote string) string {
-	r := strings.TrimSpace(remote)
-	if r == "" {
-		return "" //nolint:nlreturn // guard clause; a leading blank line adds no clarity
-	}
-	if rest, ok := strings.CutPrefix(r, "git@github.com:"); ok {
-		return firstSegment(rest)
-	}
-	for _, p := range []string{"https://github.com/", "http://github.com/", "ssh://git@github.com/", "git://github.com/"} {
-		if rest, ok := strings.CutPrefix(r, p); ok {
-			return firstSegment(rest)
-		}
-	}
-	return ""
-}
-
-func firstSegment(s string) string {
-	if i := strings.IndexByte(s, '/'); i > 0 {
-		return s[:i]
-	}
-	return ""
-}
-
-// scmProvider classifies the SCM provider from a git remote URL into a closed
-// vocabulary (github / gitlab / bitbucket / other), or "" when the remote is
-// empty. Only the provider category is derived, never the host, owner, or repo,
-// so telemetry can count provider usage without shipping repository identity. A
-// remote whose host is not a known public provider — including any self-hosted
-// instance — resolves to "other" rather than leaking its host.
-func scmProvider(remote string) string {
-	if strings.TrimSpace(remote) == "" {
-		return "" //nolint:nlreturn // guard clause; a leading blank line adds no clarity
-	}
-	switch remoteHost(remote) {
-	case "github.com":
-		return "github"
-	case "gitlab.com":
-		return "gitlab"
-	case "bitbucket.org":
-		return "bitbucket"
-	default:
-		return "other"
-	}
-}
-
-// remoteHost extracts the lower-cased host from a git remote URL, supporting the
-// scp-like syntax (git@host:owner/repo) alongside https/http/ssh/git schemes,
-// stripping any userinfo and port. It returns "" when no host can be identified.
-// The host is used only to classify the provider; it is never emitted.
-func remoteHost(remote string) string {
-	r := strings.TrimSpace(remote)
-	if r == "" {
-		return "" //nolint:nlreturn // guard clause; a leading blank line adds no clarity
-	}
-	if idx := strings.Index(r, "://"); idx >= 0 {
-		// scheme://[user@]host[:port]/path
-		rest := r[idx+3:]
-		if at := strings.IndexByte(rest, '@'); at >= 0 {
-			rest = rest[at+1:]
-		}
-		if i := strings.IndexByte(rest, '/'); i >= 0 {
-			rest = rest[:i]
-		}
-		if i := strings.IndexByte(rest, ':'); i >= 0 {
-			rest = rest[:i]
-		}
-		return strings.ToLower(rest)
-	}
-	// scp-like: [user@]host:path
-	if at := strings.IndexByte(r, '@'); at >= 0 {
-		r = r[at+1:]
-	}
-	if i := strings.IndexAny(r, ":/"); i >= 0 {
-		r = r[:i]
-	}
-	return strings.ToLower(r)
 }
 
 // UpdateSettings atomically replaces the project's stored display name and

@@ -3,14 +3,12 @@ package automation
 import (
 	"context"
 	"errors"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func TestCreatePersistsWeeklyNextRunOnChosenWeekday(t *testing.T) {
@@ -389,9 +387,7 @@ func isAPIError(err error, kind apierr.Kind) bool {
 	return errors.As(err, &apiError) && apiError.Kind == kind
 }
 
-// Creation intent is emitted only after persistence; updates and invalid/failed
-// creations must not inflate the canonical creation count.
-func TestCreationIntentTelemetry(t *testing.T) {
+func TestCreationIntentMetadata(t *testing.T) {
 	for _, tc := range []struct{ template, useCase, wantTemplate, wantUseCase string }{
 		{"", "", "custom", "unknown"},
 		{"daily_pr_review_v1", "pr_review", "daily_pr_review_v1", "pr_review"},
@@ -401,8 +397,7 @@ func TestCreationIntentTelemetry(t *testing.T) {
 	} {
 		t.Run(tc.wantTemplate+"/"+tc.wantUseCase, func(t *testing.T) {
 			store := newFakeStore()
-			sink := &intentSink{store: store, t: t}
-			svc := New(Deps{Store: store, Telemetry: sink})
+			svc := New(Deps{Store: store})
 			input := intentInput()
 			input.TemplateID, input.UseCase = tc.template, tc.useCase
 			created, err := svc.Create(context.Background(), input)
@@ -412,21 +407,10 @@ func TestCreationIntentTelemetry(t *testing.T) {
 			if created.TemplateID != tc.wantTemplate || created.UseCase != tc.wantUseCase {
 				t.Fatalf("metadata = %+v", created)
 			}
-			if len(sink.events) != 1 {
-				t.Fatalf("events = %+v", sink.events)
-			}
-			event := sink.events[0]
-			want := map[string]any{"template_id": tc.wantTemplate, "use_case": tc.wantUseCase}
-			if event.Name != "ao.automation.created" || !reflect.DeepEqual(event.Payload, want) || event.ProjectID != nil || event.SessionID != nil || event.RequestID != "" {
-				t.Fatalf("unsafe or incorrect event: %+v", event)
-			}
 			useCase := "ci_triage"
 			updated, err := svc.Update(context.Background(), created.ID, UpdateInput{UseCase: &useCase})
 			if err != nil || updated.UseCase != useCase || updated.TemplateID != created.TemplateID {
 				t.Fatalf("update=%+v error=%v", updated, err)
-			}
-			if len(sink.events) != 1 {
-				t.Fatal("update emitted creation event")
 			}
 		})
 	}
@@ -436,7 +420,6 @@ func TestCreationIntentRejectsInvalidMetadataAndStoreFailures(t *testing.T) {
 	for _, field := range []string{"template", "useCase", "store"} {
 		t.Run(field, func(t *testing.T) {
 			store := newFakeStore()
-			sink := &intentSink{store: store, t: t}
 			var persistence Store = store
 			input := intentInput()
 			switch field {
@@ -447,12 +430,12 @@ func TestCreationIntentRejectsInvalidMetadataAndStoreFailures(t *testing.T) {
 			case "store":
 				persistence = failingIntentStore{store}
 			}
-			svc := New(Deps{Store: persistence, Telemetry: sink})
+			svc := New(Deps{Store: persistence})
 			if _, err := svc.Create(context.Background(), input); err == nil {
 				t.Fatal("expected error")
 			}
-			if len(sink.events) != 0 || len(store.automations) != 0 {
-				t.Fatal("failed creation persisted or emitted")
+			if len(store.automations) != 0 {
+				t.Fatal("failed creation persisted")
 			}
 		})
 	}
@@ -481,21 +464,6 @@ type failingIntentStore struct{ *fakeStore }
 func (f failingIntentStore) CreateAutomation(context.Context, domain.Automation) (domain.Automation, error) {
 	return domain.Automation{}, errors.New("disk full")
 }
-
-type intentSink struct {
-	t      *testing.T
-	store  *fakeStore
-	events []ports.TelemetryEvent
-}
-
-func (s *intentSink) Emit(_ context.Context, event ports.TelemetryEvent) {
-	s.t.Helper()
-	if len(s.store.automations) == 0 {
-		s.t.Fatal("event emitted before persistence")
-	}
-	s.events = append(s.events, event)
-}
-func (s *intentSink) Close(context.Context) error { return nil }
 
 func TestAutomationModelSettingsUpdateAndClear(t *testing.T) {
 	ctx := context.Background()
@@ -526,21 +494,21 @@ func TestAutomationModelSettingsUpdateAndClear(t *testing.T) {
 }
 
 func TestUpdateHarnessResetsOnlyOmittedTuning(t *testing.T) {
-	amp, claude, codex, projectDefault := domain.HarnessAmp, domain.HarnessClaudeCode, domain.HarnessCodex, domain.AgentHarness("")
-	model, mode, effort := "claude-sonnet-4-5", "smart", "low"
+	opencode, claude, codex, projectDefault := domain.HarnessOpenCode, domain.HarnessClaudeCode, domain.HarnessCodex, domain.AgentHarness("")
+	model, mode, effort := "claude-sonnet-4-5", "build", "low"
 	tests := []struct {
 		name                            string
 		input                           UpdateInput
 		wantHarness                     domain.AgentHarness
 		wantModel, wantMode, wantEffort string
 	}{
-		{name: "switch to Amp", input: UpdateInput{Harness: &amp}, wantHarness: amp},
+		{name: "switch to OpenCode", input: UpdateInput{Harness: &opencode}, wantHarness: opencode},
 		{name: "switch to Claude", input: UpdateInput{Harness: &claude}, wantHarness: claude},
 		{name: "switch to project default", input: UpdateInput{Harness: &projectDefault}},
 		{name: "same harness preserves tuning", input: UpdateInput{Harness: &codex}, wantHarness: codex, wantModel: "gpt-5", wantMode: "old-mode", wantEffort: "high"},
 		{name: "omitted harness preserves tuning", input: UpdateInput{}, wantHarness: codex, wantModel: "gpt-5", wantMode: "old-mode", wantEffort: "high"},
 		{name: "explicit model replaces old model", input: UpdateInput{Harness: &claude, Model: &model}, wantHarness: claude, wantModel: model},
-		{name: "explicit mode replaces old mode", input: UpdateInput{Harness: &amp, Mode: &mode}, wantHarness: amp, wantMode: mode},
+		{name: "explicit mode replaces old mode", input: UpdateInput{Harness: &opencode, Mode: &mode}, wantHarness: opencode, wantMode: mode},
 		{name: "explicit effort replaces old effort", input: UpdateInput{Harness: &claude, Effort: &effort}, wantHarness: claude, wantEffort: effort},
 		{name: "explicit model and effort preserved", input: UpdateInput{Harness: &claude, Model: &model, Effort: &effort}, wantHarness: claude, wantModel: model, wantEffort: effort},
 	}
