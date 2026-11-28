@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CloudCpStreamEvent } from "../../../main/cloud-cp-proxy";
+import type { CloudCpStreamEvent } from "../../../shared/cloud-desktop-contract";
 import { useCloudScriptRuns } from "../../hooks/useCloudScriptRuns";
 import { useCloudSessionLive } from "../../hooks/useCloudSessionLive";
 import { useSessionScmSummary } from "../../hooks/useSessionScmSummary";

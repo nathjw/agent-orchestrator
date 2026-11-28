@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { CloudCpStreamEvent } from "../../main/cloud-cp-proxy";
+import type { CloudCpStreamEvent } from "../../shared/cloud-desktop-contract";
 import type { CloudCpSession, CloudCpSessionLive } from "../lib/cloud-cp";
 import { subscribeCloudSessionEvents } from "../lib/cloud-cp/session-events-hub";
 import type { CloudCpStreamBridge } from "../lib/cloud-cp/stream-bridge";

@@ -6,7 +6,7 @@
 // payloads — and the same resolve/onError contract — as the typed client's
 // subscribeSessionEvents.
 
-import type { CloudCpProxyRequestInit, CloudCpStreamEvent } from "../../../main/cloud-cp-proxy";
+import type { CloudCpProxyRequestInit, CloudCpStreamEvent } from "../../../shared/cloud-desktop-contract";
 import { aoBridge } from "../bridge";
 import { CloudCpAuthError, CloudCpError } from "./errors";
 import { createSseFrameParser, type CloudCpSseFrame } from "./sse";
@@ -58,7 +58,7 @@ export interface SubscribeSessionEventsBridgedOptions {
 }
 
 // openStream failures cross IPC as flattened message strings; main tags them
-// with this marker (see main/cloud-cp-proxy.ts) so the status survives.
+// with this marker so the status survives.
 const STREAM_ERROR_MARKER = /CLOUD_CP_STREAM_ERROR (\d+) ([\s\S]*)/;
 
 // Through a helper so TS does not narrow `signal.aborted` to `false` after an

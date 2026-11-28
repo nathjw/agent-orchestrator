@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { CloudCpStreamEvent } from "../../../main/cloud-cp-proxy";
+import type { CloudCpStreamEvent } from "../../../shared/cloud-desktop-contract";
 import { subscribeSessionLiveBridged, type CloudCpStreamBridge } from "./stream-bridge";
 import type { CloudCpSessionLive } from "./types";
 

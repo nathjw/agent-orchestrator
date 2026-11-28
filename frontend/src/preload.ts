@@ -47,8 +47,8 @@ import {
 	type CloudShareProgress,
 	type CloudSharePublishResult,
 } from "./shared/cloud-share";
-import type { LocalLoginInput, LocalRegisterInput } from "./main/cloud-auth-local";
-import type { PushFolderInput, PushFolderPreview, PushFolderResult } from "./main/cloud-folder-push";
+import type { LocalLoginInput, LocalRegisterInput } from "./shared/cloud-desktop-contract";
+import type { PushFolderInput, PushFolderPreview, PushFolderResult } from "./shared/cloud-desktop-contract";
 export type { PushFolderInput, PushFolderPreview, PushFolderResult };
 import type {
 	CloudCpProxyRequestInit,
@@ -56,7 +56,7 @@ import type {
 	CloudCpProxyBinaryRequestInit,
 	CloudCpProxyBinaryResponse,
 	CloudCpStreamEvent,
-} from "./main/cloud-cp-proxy";
+} from "./shared/cloud-desktop-contract";
 import type { UiSettings } from "./main/ui-settings";
 
 if (typeof document !== "undefined") {
@@ -629,7 +629,6 @@ const api = {
 		// One that arrived before the window was ready, taken once.
 		takePendingShareLink: () => ipcRenderer.invoke("cloud:takePendingShareLink") as Promise<string | null>,
 		// Uploads a local folder into the empty repository AO Cloud made for it
-		// (main/cloud-folder-push.ts); the token stays in main.
 		pushFolderToRepository: (input: PushFolderInput) =>
 			ipcRenderer.invoke("cloud:pushFolderToRepository", input) as Promise<PushFolderResult>,
 		// What uploading a picked folder would do, before anything is uploaded:
@@ -640,10 +639,6 @@ const api = {
 		// with its account, taken once; null when there is none.
 		takePendingSignIn: () => ipcRenderer.invoke("cloud:takePendingSignIn") as Promise<CloudPendingSignIn | null>,
 	},
-	// Cloud control-plane transport. The CP has no CORS and the WorkOS bearer
-	// token lives only in the main process, so every CP call is proxied through
-	// main (main/cloud-cp-proxy.ts), which attaches the token; the token itself
-	// never crosses this bridge.
 	cloudCp: {
 		request: (init: CloudCpProxyRequestInit) =>
 			ipcRenderer.invoke("cloudCp:request", init) as Promise<CloudCpProxyResponse>,

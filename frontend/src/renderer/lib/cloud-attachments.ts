@@ -6,7 +6,7 @@
 
 import { formatCapturedFileReferences, type ChatFileReference } from "../../shared/chat-file-reference";
 import { DEFAULT_CLOUD_CP_BINARY_TIMEOUT_MS, MAX_CLOUD_CP_BINARY_TIMEOUT_MS } from "../../shared/cloud-binary";
-import type { CloudCpProxyBinaryRequestInit, CloudCpProxyBinaryResponse } from "../../main/cloud-cp-proxy";
+import type { CloudCpProxyBinaryRequestInit, CloudCpProxyBinaryResponse } from "../../shared/cloud-desktop-contract";
 import { aoBridge } from "./bridge";
 import { CLOUD_ATTACHMENT_REFERENCE_PREFIX } from "./cloud-attachment-reference";
 import { raceAbort } from "./cloud-cp/transport";

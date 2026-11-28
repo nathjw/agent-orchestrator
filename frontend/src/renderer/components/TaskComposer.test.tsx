@@ -150,7 +150,7 @@ import { useUiStore } from "../stores/ui-store";
 import { subscribeCloudSessionEvents } from "../lib/cloud-cp/session-events-hub";
 import { standaloneAgentProjectId } from "../lib/cloud-standalone-agents";
 import { CLOUD_STANDALONE_WORKSPACE_ID } from "../types/workspace";
-import type { CloudCpStreamEvent } from "../../main/cloud-cp-proxy";
+import type { CloudCpStreamEvent } from "../../shared/cloud-desktop-contract";
 
 function Wrap({ children, queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }) }: {
 	children: ReactNode;

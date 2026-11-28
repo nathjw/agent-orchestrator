@@ -9,7 +9,7 @@
 // Plug it into the typed client:
 //   createCloudCpClient({ baseUrl, getToken, fetchImpl: createBridgedFetch() })
 
-import type { CloudCpProxyRequestInit, CloudCpProxyResponse } from "../../../main/cloud-cp-proxy";
+import type { CloudCpProxyRequestInit, CloudCpProxyResponse } from "../../../shared/cloud-desktop-contract";
 import { aoBridge } from "../bridge";
 
 /** The slice of the preload cloudCp bridge this adapter needs. */

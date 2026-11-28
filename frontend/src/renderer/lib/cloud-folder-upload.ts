@@ -43,8 +43,7 @@ export function folderLabel(path: string): string {
 
 /**
  * What uploading a folder will send, as the main process decides it before
- * anything is made (main/cloud-folder-push.ts previewFolderUpload, the same
- * checks the upload makes): the folder's origin, and, when the main process
+ * anything is made: the folder's origin, and, when the main process
  * will upload the folder's checked-out commit (and history) rather than its
  * files, committed, with the checked-out branch (absent when HEAD is
  * detached).
@@ -52,7 +51,7 @@ export function folderLabel(path: string): string {
 export type LocalFolderInfo = {
 	remote: string;
 	committed?: { branch?: string };
-	/** The files with credentials the upload leaves out (main/cloud-folder-push.ts secretPathKind). */
+	/** The files with credentials the upload leaves out. */
 	leftOut?: string[];
 	/** Why the folder cannot be uploaded at all, as the main process found before uploading. */
 	refusal?: FolderPushError;
