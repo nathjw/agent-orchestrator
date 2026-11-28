@@ -42,7 +42,6 @@ export function ReviewerPicker({
 	mode,
 	effort,
 	inherited = {},
-	projectId,
 	hostId,
 	disabled = false,
 	ariaLabel,
@@ -86,7 +85,7 @@ export function ReviewerPicker({
 	const needsSetup = agents !== undefined && !ranked.some((agent) => agent.id === harness && selectable(agent));
 	const management = useAgentManagementMenu(needsSetup ? harness : undefined, hostId);
 
-	const catalogQuery = useQuery(agentModelsQueryOptions(harness, projectId, hostId));
+	const catalogQuery = useQuery(agentModelsQueryOptions(harness, hostId));
 	const catalog = catalogQuery.data;
 	const { models: offered } = useOfferedModels(harness, catalog?.models, { hostId, keep: [model, mode] });
 	const isMode = catalog?.selectionMode === "mode";

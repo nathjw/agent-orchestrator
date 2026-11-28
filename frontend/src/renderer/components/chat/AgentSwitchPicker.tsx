@@ -202,7 +202,7 @@ export function AgentModelPicker({
 }) {
 	const { t } = useTranslation();
 	const { pending, onPendingChange, projectId, hostId } = agentSwitch;
-	const catalogOptions = (harness: string) => agentModelsQueryOptions(harness, projectId, hostId);
+	const catalogOptions = (harness: string) => agentModelsQueryOptions(harness, hostId);
 	// The agents to offer before a session exists, in place of the chat switch targets.
 	const choices = agentSwitch.agents;
 	const readiness = useAgentReadinessQuery(true, hostId).data?.agents;

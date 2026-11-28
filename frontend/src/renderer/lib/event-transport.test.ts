@@ -660,11 +660,10 @@ describe("createEventTransport", () => {
 		let disconnect: (() => void) | undefined;
 		try {
 			const keys = [
-				["agent-models", "codex", ""],
-				["agent-models", "codex", "", "catalog"],
-				["agent-models", "codex", "proj-1"],
-				["agent-models", "claude-code", ""],
-				["agent-models", "remote-box", "codex", ""],
+				["agent-models", "codex"],
+				["agent-models", "codex", "catalog"],
+				["agent-models", "claude-code"],
+				["agent-models", "remote-box", "codex"],
 			];
 			for (const key of keys) queryClient.setQueryData(key, { models: [] });
 			disconnect = createEventTransport(queryClient).connect();
@@ -674,8 +673,8 @@ describe("createEventTransport", () => {
 				createdAt: "2026-09-07T08:00:00Z",
 			}));
 			vi.advanceTimersByTime(200);
-			for (const key of keys.slice(0, 3)) expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
-			for (const key of keys.slice(3)) expect(queryClient.getQueryState(key)?.isInvalidated).toBe(false);
+			for (const key of keys.slice(0, 2)) expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+			for (const key of keys.slice(2)) expect(queryClient.getQueryState(key)?.isInvalidated).toBe(false);
 		} finally {
 			disconnect?.();
 			queryClient.clear();

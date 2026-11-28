@@ -515,7 +515,7 @@ function HandoffSide({ harness, model, effort, compactWindow, bright }: { harnes
 	const { t } = useTranslation();
 	// The marker stores the model id. Its name comes from the agent's catalog on the session's host.
 	const hostId = useContext(ChatHostId);
-	const catalog = useQuery({ ...agentModelsQueryOptions(harness, "", hostId), enabled: Boolean(model) }).data;
+	const catalog = useQuery({ ...agentModelsQueryOptions(harness, hostId), enabled: Boolean(model) }).data;
 	const name = model ? recordedModelName(harness, model, catalog?.models ?? []) : agentLabel(harness);
 	return (
 		<span className={cn("flex min-w-0 items-center gap-1.5", bright ? "text-foreground" : undefined)}>

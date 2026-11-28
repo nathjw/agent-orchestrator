@@ -28,14 +28,14 @@ describe("cached model loading", () => {
 		let finish!: (value: { data: AgentModelCatalog }) => void;
 		const taskResponse = new Promise<{ data: AgentModelCatalog }>((resolve) => { finish = resolve; });
 		vi.mocked(apiClient.GET).mockResolvedValueOnce({ data: catalog } as never).mockReturnValueOnce(taskResponse as never);
-		const observer = new QueryObserver(client, agentModelsQueryOptions("codex", ""));
+		const observer = new QueryObserver(client, agentModelsQueryOptions("codex"));
 		const unsubscribe = observer.subscribe(() => {});
 		try {
 			await vi.waitFor(() => expect(observer.getCurrentResult().data).toEqual(catalog));
 			expect(observer.getCurrentResult().isFetching).toBe(true);
 			expect(observer.getCurrentResult().isPending).toBe(false);
 			expect(apiClient.GET).toHaveBeenNthCalledWith(1, "/api/v1/agents/{agent}/models", {
-				params: { path: { agent: "codex" }, query: { projectId: undefined, catalogOnly: true } },
+				params: { path: { agent: "codex" }, query: { catalogOnly: true } },
 			});
 			const enriched = { ...catalog, models: [{ ...catalog.models[0], lastUsedAt: "2026-10-18T01:00:00Z" }] };
 			finish({ data: enriched });
@@ -49,9 +49,9 @@ describe("cached model loading", () => {
 
 	it("shows Settings' catalog for the same scope while the DB read fails", async () => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		client.setQueryData(agentModelsQueryOptions("codex", "", undefined, true).queryKey, catalog);
+		client.setQueryData(agentModelsQueryOptions("codex", undefined, true).queryKey, catalog);
 		vi.mocked(apiClient.GET).mockRejectedValueOnce(new Error("daemon unavailable"));
-		const options = agentModelsQueryOptions("codex", "");
+		const options = agentModelsQueryOptions("codex");
 		await expect(client.fetchQuery({ ...options, retry: false })).rejects.toThrow("daemon unavailable");
 		expect(client.getQueryData(options.queryKey)).toEqual(catalog);
 		expect(apiClient.GET).toHaveBeenCalledTimes(1);
@@ -59,14 +59,14 @@ describe("cached model loading", () => {
 	});
 
 	it("restores models synchronously after a frontend restart, then applies the DB update before recency", async () => {
-		cacheAgentModels({ ...catalog, refreshRecommended: true, refreshState: "refreshing" }, "codex", "");
+		cacheAgentModels({ ...catalog, refreshRecommended: true, refreshState: "refreshing" }, "codex");
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		let finishDB!: (value: { data: AgentModelCatalog }) => void;
 		let finishRecency!: (value: { data: AgentModelCatalog }) => void;
 		const dbResponse = new Promise<{ data: AgentModelCatalog }>((resolve) => { finishDB = resolve; });
 		const recencyResponse = new Promise<{ data: AgentModelCatalog }>((resolve) => { finishRecency = resolve; });
 		vi.mocked(apiClient.GET).mockReturnValueOnce(dbResponse as never).mockReturnValueOnce(recencyResponse as never);
-		const observer = new QueryObserver(client, agentModelsQueryOptions("codex", ""));
+		const observer = new QueryObserver(client, agentModelsQueryOptions("codex"));
 		expect(observer.getCurrentResult().data?.models).toEqual(catalog.models);
 		expect(observer.getCurrentResult().data?.refreshRecommended).toBe(false);
 		const unsubscribe = observer.subscribe(() => {});
@@ -76,7 +76,7 @@ describe("cached model loading", () => {
 			finishDB({ data: updated });
 			await vi.waitFor(() => expect(observer.getCurrentResult().data?.models).toEqual(updated.models));
 			expect(observer.getCurrentResult().isFetching).toBe(true);
-			expect(readCachedAgentModels("codex", "")?.models).toEqual(updated.models);
+			expect(readCachedAgentModels("codex")?.models).toEqual(updated.models);
 			finishRecency({ data: updated });
 			await vi.waitFor(() => expect(observer.getCurrentResult().isFetching).toBe(false));
 		} finally {
@@ -88,10 +88,10 @@ describe("cached model loading", () => {
 	});
 
 	it("keeps the saved frontend catalog when its background DB read fails", async () => {
-		cacheAgentModels(catalog, "codex", "");
+		cacheAgentModels(catalog, "codex");
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		vi.mocked(apiClient.GET).mockRejectedValueOnce(new Error("DB unavailable"));
-		const options = agentModelsQueryOptions("codex", "");
+		const options = agentModelsQueryOptions("codex");
 		await expect(client.fetchQuery(options)).rejects.toThrow("DB unavailable");
 		expect(client.getQueryData<AgentModelCatalog>(options.queryKey)?.models).toEqual(catalog.models);
 		client.clear();
@@ -100,7 +100,7 @@ describe("cached model loading", () => {
 	it("reuses fresh in-memory models on remount and revalidates after ten minutes", async () => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		vi.mocked(apiClient.GET).mockResolvedValue({ data: catalog } as never);
-		const options = agentModelsQueryOptions("codex", "");
+		const options = agentModelsQueryOptions("codex");
 		await client.fetchQuery(options);
 		expect(apiClient.GET).toHaveBeenCalledTimes(2);
 		const freshObserver = new QueryObserver(client, options);
@@ -130,16 +130,16 @@ describe("cached model loading", () => {
 		let finishDB!: (value: { data: AgentModelCatalog }) => void;
 		const dbResponse = new Promise<{ data: AgentModelCatalog }>((resolve) => { finishDB = resolve; });
 		vi.mocked(apiClient.GET).mockReturnValueOnce(dbResponse as never);
-		const options = agentModelsQueryOptions("codex", "");
+		const options = agentModelsQueryOptions("codex");
 		const pending = client.fetchQuery(options);
 		await vi.waitFor(() => expect(apiClient.GET).toHaveBeenCalledTimes(1));
 		const fresh = { ...catalog, models: [{ id: "new-model", label: "New model" }] };
 		client.setQueryData(options.queryKey, fresh);
-		cacheAgentModels(fresh, "codex", "");
+		cacheAgentModels(fresh, "codex");
 		finishDB({ data: catalog });
 		expect(await pending).toEqual(fresh);
 		expect(client.getQueryData(options.queryKey)).toEqual(fresh);
-		expect(readCachedAgentModels("codex", "")?.models).toEqual(fresh.models);
+		expect(readCachedAgentModels("codex")?.models).toEqual(fresh.models);
 		expect(apiClient.GET).toHaveBeenCalledTimes(1);
 		client.clear();
 	});
@@ -149,20 +149,20 @@ describe("cached model loading", () => {
 		let finish!: (value: { data: AgentModelCatalog }) => void;
 		const recency = new Promise<{ data: AgentModelCatalog }>((resolve) => { finish = resolve; });
 		vi.mocked(apiClient.GET).mockResolvedValueOnce({ data: catalog } as never).mockReturnValueOnce(recency as never);
-		const options = agentModelsQueryOptions("codex", "");
+		const options = agentModelsQueryOptions("codex");
 		const pending = client.fetchQuery(options);
 		await vi.waitFor(() => expect(apiClient.GET).toHaveBeenCalledTimes(2));
 		const fresh = { ...catalog, models: [{ id: "new-model", label: "New model" }] };
 		client.setQueryData(options.queryKey, fresh);
 		finish({ data: catalog });
 		expect(await pending).toEqual(fresh);
-		expect(readCachedAgentModels("codex", "")?.models).toEqual(fresh.models);
+		expect(readCachedAgentModels("codex")?.models).toEqual(fresh.models);
 		client.clear();
 	});
 
 	it("preserves recency for surviving models while refreshing DB facts, even if the history read fails", async () => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		const options = agentModelsQueryOptions("codex", "");
+		const options = agentModelsQueryOptions("codex");
 		const lastUsedAt = "2026-10-18T01:00:00Z";
 		client.setQueryData(options.queryKey, { ...catalog, models: [
 			{ ...catalog.models[0], lastUsedAt }, { id: "removed-model", label: "Removed model", lastUsedAt },
@@ -180,7 +180,7 @@ describe("cached model loading", () => {
 			await vi.waitFor(() => expect(apiClient.GET).toHaveBeenCalledTimes(2));
 			const expectedModels = [{ ...dbCatalog.models[0], lastUsedAt }, dbCatalog.models[1]];
 			expect(observer.getCurrentResult().data?.models).toEqual(expectedModels);
-			expect(readCachedAgentModels("codex", "")?.models).toEqual(expectedModels);
+			expect(readCachedAgentModels("codex")?.models).toEqual(expectedModels);
 			failHistory(new Error("history unavailable"));
 			await vi.waitFor(() => expect(observer.getCurrentResult().isError).toBe(true));
 			expect(observer.getCurrentResult().data?.models).toEqual(expectedModels);
@@ -193,21 +193,21 @@ describe("cached model loading", () => {
 
 	it("keeps saved recency when Settings refreshes the same DB catalog", async () => {
 		const lastUsedAt = "2026-10-18T01:00:00Z";
-		cacheAgentModels({ ...catalog, models: [{ ...catalog.models[0], lastUsedAt }] }, "codex", "");
+		cacheAgentModels({ ...catalog, models: [{ ...catalog.models[0], lastUsedAt }] }, "codex");
 		vi.mocked(apiClient.GET).mockResolvedValueOnce({ data: catalog } as never);
 		const client = new QueryClient();
-		await client.fetchQuery(agentModelsQueryOptions("codex", "", undefined, true));
-		expect(readCachedAgentModels("codex", "")?.models[0].lastUsedAt).toBe(lastUsedAt);
+		await client.fetchQuery(agentModelsQueryOptions("codex", undefined, true));
+		expect(readCachedAgentModels("codex")?.models[0].lastUsedAt).toBe(lastUsedAt);
 		client.clear();
 	});
 
 	it("ignores corrupt saved data and still reads models from the DB", async () => {
-		cacheAgentModels(catalog, "codex", "");
+		cacheAgentModels(catalog, "codex");
 		window.localStorage.setItem(window.localStorage.key(0)!, "not JSON");
-		expect(readCachedAgentModels("codex", "")).toBeUndefined();
+		expect(readCachedAgentModels("codex")).toBeUndefined();
 		vi.mocked(apiClient.GET).mockResolvedValue({ data: catalog } as never);
 		const client = new QueryClient();
-		expect((await client.fetchQuery(agentModelsQueryOptions("codex", ""))).models).toEqual(catalog.models);
+		expect((await client.fetchQuery(agentModelsQueryOptions("codex"))).models).toEqual(catalog.models);
 		client.clear();
 	});
 
@@ -215,21 +215,21 @@ describe("cached model loading", () => {
 		vi.spyOn(window.localStorage, "setItem").mockImplementation(() => { throw new Error("quota"); });
 		vi.mocked(apiClient.GET).mockResolvedValue({ data: catalog } as never);
 		const client = new QueryClient();
-		expect((await client.fetchQuery(agentModelsQueryOptions("codex", ""))).models).toEqual(catalog.models);
+		expect((await client.fetchQuery(agentModelsQueryOptions("codex"))).models).toEqual(catalog.models);
 		client.clear();
 	});
 
 	it("bounds saved snapshots by write recency without removing other renderer state", () => {
 		window.localStorage.setItem("another-feature", "keep");
-		for (let project = 0; project < 10; project++) cacheAgentModels(catalog, "codex", `project-${project}`);
-		cacheAgentModels(catalog, "codex", "project-0");
-		cacheAgentModels(catalog, "codex", "project-10");
-		cacheAgentModels(catalog, "codex", "project-11");
+		for (let project = 0; project < 10; project++) cacheAgentModels(catalog, "codex", `host-${project}`);
+		cacheAgentModels(catalog, "codex", "host-0");
+		cacheAgentModels(catalog, "codex", "host-10");
+		cacheAgentModels(catalog, "codex", "host-11");
 		expect(window.localStorage.length).toBe(11);
-		expect(readCachedAgentModels("codex", "project-0")?.models).toEqual(catalog.models);
-		expect(readCachedAgentModels("codex", "project-1")).toBeUndefined();
-		expect(readCachedAgentModels("codex", "project-2")).toBeUndefined();
-		expect(readCachedAgentModels("codex", "project-11")?.models).toEqual(catalog.models);
+		expect(readCachedAgentModels("codex", "host-0")?.models).toEqual(catalog.models);
+		expect(readCachedAgentModels("codex", "host-1")).toBeUndefined();
+		expect(readCachedAgentModels("codex", "host-2")).toBeUndefined();
+		expect(readCachedAgentModels("codex", "host-11")?.models).toEqual(catalog.models);
 		expect(window.localStorage.getItem("another-feature")).toBe("keep");
 	});
 
@@ -247,12 +247,12 @@ describe("cached model loading", () => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const beforeLogin = { ...catalog, warning: "Not signed in", warningCode: "auth_required" as const };
 		const afterLogin = { ...catalog, models: [{ id: "signed-in-model", label: "Signed in model" }] };
-		cacheAgentModels(beforeLogin, "codex", "");
+		cacheAgentModels(beforeLogin, "codex");
 		let finishOld!: (value: { data: AgentModelCatalog }) => void;
 		const oldResponse = new Promise<{ data: AgentModelCatalog }>((resolve) => { finishOld = resolve; });
 		if (phase === "history") vi.mocked(apiClient.GET).mockResolvedValueOnce({ data: beforeLogin } as never);
 		vi.mocked(apiClient.GET).mockReturnValueOnce(oldResponse as never).mockResolvedValue({ data: afterLogin } as never);
-		const options = agentModelsQueryOptions("codex", "");
+		const options = agentModelsQueryOptions("codex");
 		const observer = new QueryObserver(client, options);
 		const unsubscribe = observer.subscribe(() => {});
 		try {
@@ -262,8 +262,8 @@ describe("cached model loading", () => {
 			finishOld({ data: beforeLogin });
 			await new Promise((resolve) => setTimeout(resolve, 0));
 			expect(observer.getCurrentResult().data).toEqual(afterLogin);
-			expect(readCachedAgentModels("codex", "")?.models).toEqual(afterLogin.models);
-			expect(readCachedAgentModels("codex", "")?.warning).toBeUndefined();
+			expect(readCachedAgentModels("codex")?.models).toEqual(afterLogin.models);
+			expect(readCachedAgentModels("codex")?.warning).toBeUndefined();
 			expect(apiClient.GET).toHaveBeenCalledTimes(phase === "catalog" ? 3 : 4);
 		} finally {
 			finishOld({ data: beforeLogin });
@@ -272,39 +272,39 @@ describe("cached model loading", () => {
 		}
 	});
 
-	it("clears all saved project catalogs for the changed login without touching another host", async () => {
-		cacheAgentModels(catalog, "codex", "");
-		cacheAgentModels(catalog, "codex", "project-two");
-		cacheAgentModels(catalog, "codex", "", "box-a");
+	it("clears the changed login catalog without touching another host", async () => {
+		cacheAgentModels(catalog, "codex");
+		cacheAgentModels(catalog, "codex", "box-b");
+		cacheAgentModels(catalog, "codex", "box-a");
 		const client = new QueryClient();
 		await invalidateAgentModelCatalogs(client, "codex");
-		expect(readCachedAgentModels("codex", "")).toBeUndefined();
-		expect(readCachedAgentModels("codex", "project-two")).toBeUndefined();
-		expect(readCachedAgentModels("codex", "", "box-a")?.models).toEqual(catalog.models);
+		expect(readCachedAgentModels("codex")).toBeUndefined();
+		expect(readCachedAgentModels("codex", "box-b")?.models).toEqual(catalog.models);
+		expect(readCachedAgentModels("codex", "box-a")?.models).toEqual(catalog.models);
 		client.clear();
 	});
 
 	it("keeps a stale Settings catalog visible when its background read fails", async () => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		const settingsOptions = agentModelsQueryOptions("codex", "", undefined, true);
+		const settingsOptions = agentModelsQueryOptions("codex", undefined, true);
 		client.setQueryData(settingsOptions.queryKey, catalog);
 		await client.invalidateQueries({ queryKey: settingsOptions.queryKey });
 		vi.mocked(apiClient.GET).mockRejectedValueOnce(new Error("daemon unavailable"));
-		const options = agentModelsQueryOptions("codex", "");
+		const options = agentModelsQueryOptions("codex");
 		await expect(client.fetchQuery(options)).rejects.toThrow("daemon unavailable");
 		expect(client.getQueryData(options.queryKey)).toEqual(catalog);
 		client.clear();
 	});
 
 	it.each([
-		{ agent: "codex", project: "", host: "box-a" },
-		{ agent: "claude-code", project: "", host: undefined },
-	])("does not borrow a catalog from a different scope: %j", async ({ agent, project, host }) => {
+		{ agent: "codex", host: "box-a" },
+		{ agent: "claude-code", host: undefined },
+	])("does not borrow a catalog from a different host or harness: %j", async ({ agent, host }) => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		cacheAgentModels({ ...catalog, agentId: agent }, agent, project, host);
-		client.setQueryData(agentModelsQueryOptions(agent, project, host, true).queryKey, catalog);
+		cacheAgentModels({ ...catalog, agentId: agent }, agent, host);
+		client.setQueryData(agentModelsQueryOptions(agent, host, true).queryKey, catalog);
 		vi.mocked(apiClient.GET).mockRejectedValueOnce(new Error("DB read failed"));
-		const options = agentModelsQueryOptions("codex", "");
+		const options = agentModelsQueryOptions("codex");
 		await expect(client.fetchQuery({ ...options, retry: false })).rejects.toThrow("DB read failed");
 		expect(client.getQueryData(options.queryKey)).toBeUndefined();
 		client.clear();
@@ -333,15 +333,15 @@ describe("invalidateAgentModelCatalogs", () => {
 	function seeded() {
 		const client = new QueryClient();
 		const keys = {
-			local: ["agent-models", "claude-code", ""],
-			localProject: ["agent-models", "claude-code", "proj-1"],
-			otherAgent: ["agent-models", "codex", ""],
-			remote: ["agent-models", "box-a", "claude-code", ""],
-			pickerRevalidation: ["agent-model-revalidation", "claude-code", "", "t1"],
-			composerRevalidation: ["agent-model-revalidation", "", "claude-code", "", "t1"],
-			settingsRevalidation: ["agent-model-revalidation", "local", "claude-code", "", "t1"],
-			remoteRevalidation: ["agent-model-revalidation", "box-a", "claude-code", "", "t1"],
-			otherRevalidation: ["agent-model-revalidation", "", "codex", "", "t1"],
+			local: ["agent-models", "claude-code"],
+			localCatalog: ["agent-models", "claude-code", "catalog"],
+			otherAgent: ["agent-models", "codex"],
+			remote: ["agent-models", "box-a", "claude-code"],
+			pickerRevalidation: ["agent-model-revalidation", "claude-code", "t1"],
+			composerRevalidation: ["agent-model-revalidation", "", "claude-code", "t1"],
+			settingsRevalidation: ["agent-model-revalidation", "local", "claude-code", "t1"],
+			remoteRevalidation: ["agent-model-revalidation", "box-a", "claude-code", "t1"],
+			otherRevalidation: ["agent-model-revalidation", "", "codex", "t1"],
 		} as const;
 		for (const key of Object.values(keys)) client.setQueryData(key, { models: [] });
 		const invalidated = (key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated === true;
@@ -351,7 +351,7 @@ describe("invalidateAgentModelCatalogs", () => {
 	it("drops one agent's local catalogs and revalidations only", async () => {
 		const { client, keys, invalidated } = seeded();
 		await invalidateAgentModelCatalogs(client, "claude-code");
-		expect([keys.local, keys.localProject, keys.pickerRevalidation, keys.composerRevalidation, keys.settingsRevalidation].every(invalidated)).toBe(true);
+		expect([keys.local, keys.localCatalog, keys.pickerRevalidation, keys.composerRevalidation, keys.settingsRevalidation].every(invalidated)).toBe(true);
 		expect([keys.otherAgent, keys.remote, keys.remoteRevalidation, keys.otherRevalidation].some(invalidated)).toBe(false);
 	});
 

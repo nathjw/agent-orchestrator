@@ -829,8 +829,8 @@ describe("HumanMessage", () => {
 describe("ProviderSwitchMarker", () => {
 	it("names a remote session's models from its host's catalog", () => {
 		const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
-		client.setQueryData(agentModelsQueryKey("codex", "", "host-1"), { models: [{ id: "gpt-6", label: "GPT Six" }] });
-		client.setQueryData(agentModelsQueryKey("codex", ""), { models: [{ id: "gpt-6", label: "Local name" }] });
+		client.setQueryData(agentModelsQueryKey("codex", "host-1"), { models: [{ id: "gpt-6", label: "GPT Six" }] });
+		client.setQueryData(agentModelsQueryKey("codex"), { models: [{ id: "gpt-6", label: "Local name" }] });
 		render(
 			<QueryClientProvider client={client}>
 				<ChatHostId.Provider value="host-1">
@@ -848,7 +848,7 @@ describe("ProviderSwitchMarker", () => {
 	const switched = (sourceHarness: string, targetHarness: string, extra: Record<string, string> = {}) => {
 		// A seeded catalog keeps the recorded-model case off the network.
 		const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
-		client.setQueryData(agentModelsQueryKey("codex", ""), { models: [{ id: "gpt-6", label: "GPT Six" }] });
+		client.setQueryData(agentModelsQueryKey("codex"), { models: [{ id: "gpt-6", label: "GPT Six" }] });
 		return (
 			<QueryClientProvider client={client}>
 				<ProviderSwitchMarker activity={{

@@ -113,7 +113,7 @@ export function ReviewerSelect({
 	const needsSetup = agents !== undefined && Boolean(effectiveHarness && !options.some((agent) => agent.id === effectiveHarness && isSelectable(agent)));
 	const management = useAgentManagementMenu(needsSetup ? effectiveHarness : undefined, hostId);
 	const menuProjectID = projectId ?? "";
-	const triggerCatalog = useQuery(agentModelsQueryOptions(effectiveHarness, menuProjectID, hostId));
+	const triggerCatalog = useQuery(agentModelsQueryOptions(effectiveHarness, hostId));
 
 	useEffect(() => {
 		if (!menuOpen) return;
@@ -124,7 +124,7 @@ export function ReviewerSelect({
 		}
 		for (const harness of harnesses) {
 			if (!harness) continue;
-			void queryClient.prefetchQuery(agentModelsQueryOptions(harness, menuProjectID, hostId));
+			void queryClient.prefetchQuery(agentModelsQueryOptions(harness, hostId));
 		}
 	}, [defaultHarness, hostId, menuOpen, menuProjectID, queryClient, selectableOptions]);
 	// An unidentified model is left off the trigger rather than labelled.
@@ -201,7 +201,6 @@ function ReviewerHarnessOption({
 	currentModel,
 	currentMode,
 	onSelect,
-	projectId,
 	hostId,
 	harnessOnly,
 	resolvedHarness,
@@ -223,7 +222,7 @@ function ReviewerHarnessOption({
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const catalogQuery = useQuery({
-		...agentModelsQueryOptions(resolvedHarness, projectId, hostId),
+		...agentModelsQueryOptions(resolvedHarness, hostId),
 		enabled: false,
 	});
 	const catalog = catalogQuery.data;

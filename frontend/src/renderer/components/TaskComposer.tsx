@@ -385,7 +385,6 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 	const selectedAgent = agent || defaultWorkerAgent;
 	const accountProvider = agentAccountProviderFor(selectedAgent);
 	const accountId = accountProvider ? accountPicks[accountProvider] : undefined;
-	const modelScope = "";
 	const defaultWorkerModel =
 		projectConfig?.worker?.agentConfig?.model ?? projectConfig?.agentConfig?.model ?? "";
 	const defaultWorkerMode = projectConfig?.worker?.agentConfig?.mode ?? projectConfig?.agentConfig?.mode ?? "";
@@ -404,7 +403,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 	const rememberedMode = rememberedConfigForSelectedAgent?.mode ?? "";
 	// Shares the picker's query key, so this is the same fetch, not a second one.
 	const localModelCatalogQuery = useQuery({
-		...agentModelsQueryOptions(selectedAgent, modelScope, hostId),
+		...agentModelsQueryOptions(selectedAgent, hostId),
 		enabled: selectedAgent !== "",
 	});
 	const localCatalog = localModelCatalogQuery.data;
@@ -413,10 +412,9 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 			"agent-model-revalidation",
 			hostId ?? "",
 			selectedAgent,
-			modelScope,
 			localCatalog?.validatedAt ?? "",
 		],
-		queryFn: () => revalidateAgentModels(selectedAgent, modelScope, hostId),
+		queryFn: () => revalidateAgentModels(selectedAgent, hostId),
 		enabled: selectedAgent !== "" && localCatalog?.refreshRecommended === true,
 		staleTime: Number.POSITIVE_INFINITY,
 		retry: false,
@@ -424,11 +422,11 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 	useEffect(() => {
 		if (revalidationQuery.data) {
 			queryClient.setQueryData(
-				agentModelsQueryKey(selectedAgent, modelScope, hostId),
+				agentModelsQueryKey(selectedAgent, hostId),
 				revalidationQuery.data,
 			);
 		}
-	}, [hostId, modelScope, queryClient, revalidationQuery.data, selectedAgent]);
+	}, [hostId, queryClient, revalidationQuery.data, selectedAgent]);
 	const revalidationWarning = revalidationQuery.isError
 		? revalidationQuery.error instanceof Error
 			? revalidationQuery.error.message
@@ -608,9 +606,9 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 			(agentsQuery.isSuccess && !agentCatalog?.agents.some(isLaunchableAgent) ? t("remote.noReadyAgent") : standaloneAgentError);
 	const refreshSelectedModels = useCallback(async () => {
 
-		const refreshed = await refreshAgentModels(selectedAgent, modelScope, hostId);
-		queryClient.setQueryData(agentModelsQueryKey(selectedAgent, modelScope, hostId), refreshed);
-	}, [hostId, modelScope, queryClient, selectedAgent]);
+		const refreshed = await refreshAgentModels(selectedAgent, hostId);
+		queryClient.setQueryData(agentModelsQueryKey(selectedAgent, hostId), refreshed);
+	}, [hostId, queryClient, selectedAgent]);
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 	const startAgentLogin = useCallback(() => {
 		openGlobalSettings("harness", {
@@ -845,13 +843,12 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 		});
 		return (agents ? ranked.filter(hostId ? isLaunchableAgent : startsLocally) : ranked).map(({ id, label }) => ({ id, label }));
 	}, [agentCatalog?.agents, hostId]);
-	const catalogProjectId = isStandalone ? "" : projectId ?? "";
 	// A pick from the picker's other agents: that agent, with the model and effort chosen
 	// alongside it, if any. Its catalog is cached, since the picker lists its models.
 	const switchAgent = (harness: string, pick: { model?: string; effort?: string } = {}) => {
 		if (harness !== selectedAgent) changeAgent(harness);
 		if (pick.model) {
-			const catalog = queryClient.getQueryData(agentModelsQueryOptions(harness, catalogProjectId, hostId).queryKey);
+			const catalog = queryClient.getQueryData(agentModelsQueryOptions(harness, hostId).queryKey);
 			if (catalog?.selectionMode === "mode") {
 				setMode(pick.model);
 				setModel("");
@@ -1020,7 +1017,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 		turnSettings,
 		chooseTurnSettings,
 		agentChoices,
-		catalogProjectId,
+		catalogProjectId: isStandalone ? "" : projectId ?? "",
 		switchAgent,
 		renderAgentControl: (control: TaskComposerAgentControl) => <DesktopAgentControl {...control} hostId={hostId} />,
 		renderEffortControl: (control: TaskComposerEffortControl) => <TaskEffortPicker {...control} value={control.value} defaultEffort={inheritedEffort || effortModel?.defaultEffort} availability={effortAvailability} />,

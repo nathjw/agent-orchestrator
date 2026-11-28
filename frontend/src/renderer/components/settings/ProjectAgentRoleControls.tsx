@@ -51,22 +51,22 @@ export function AgentModelField({
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
-	const query = useQuery(agentModelsQueryOptions(agentId, projectId, hostId));
+	const query = useQuery(agentModelsQueryOptions(agentId, hostId));
 	const catalog: AgentModelCatalog | undefined = query.data;
 	const catalogFetching = query.isFetching && !catalog;
 	const { models: offeredModels } = useOfferedModels(agentId, catalog?.models, { hostId, keep: [model, mode] });
 	const revalidationQuery = useQuery({
-		queryKey: ["agent-model-revalidation", hostId ?? LOCAL_HOST, agentId, projectId, catalog?.validatedAt ?? ""],
-		queryFn: () => revalidateAgentModels(agentId, projectId, hostId),
+		queryKey: ["agent-model-revalidation", hostId ?? LOCAL_HOST, agentId, catalog?.validatedAt ?? ""],
+		queryFn: () => revalidateAgentModels(agentId, hostId),
 		enabled: agentId !== "" && catalog?.refreshRecommended === true,
 		staleTime: Number.POSITIVE_INFINITY,
 		retry: false,
 	});
 	useEffect(() => {
 		if (revalidationQuery.data) {
-			queryClient.setQueryData(agentModelsQueryKey(agentId, projectId, hostId), revalidationQuery.data);
+			queryClient.setQueryData(agentModelsQueryKey(agentId, hostId), revalidationQuery.data);
 		}
-	}, [agentId, hostId, projectId, queryClient, revalidationQuery.data]);
+	}, [agentId, hostId, queryClient, revalidationQuery.data]);
 	const isMode = catalog?.selectionMode === "mode";
 	// A preset must persist the same concrete default the picker already displays.
 	// Otherwise an untouched default looks selected but still submits an empty id.
@@ -92,7 +92,7 @@ export function AgentModelField({
 				disabled={agentId === "" || (query.isFetching && !catalog)}
 				onModelChange={onModelChange} onModeChange={onModeChange} onEffortChange={onEffortChange}
 				onValidityChange={onValidityChange}
-				onRefresh={async () => { const refreshed = await refreshAgentModels(agentId, projectId, hostId); queryClient.setQueryData(agentModelsQueryKey(agentId, projectId, hostId), refreshed); }}
+				onRefresh={async () => { const refreshed = await refreshAgentModels(agentId, hostId); queryClient.setQueryData(agentModelsQueryKey(agentId, hostId), refreshed); }}
 			/>
 			{warning ? <FieldWarning className={cn("text-xs", warningClassName)} warning={warning} /> : null}
 		</>;
@@ -158,8 +158,8 @@ export function AgentModelField({
 	}));
 	const customModelEntry = catalog?.customModelEntry ?? (catalog?.allowCustom ? "direct" : "none");
 	const refreshCatalog = async () => {
-		const refreshed = await refreshAgentModels(agentId, projectId, hostId);
-		queryClient.setQueryData(agentModelsQueryKey(agentId, projectId, hostId), refreshed);
+		const refreshed = await refreshAgentModels(agentId, hostId);
+		queryClient.setQueryData(agentModelsQueryKey(agentId, hostId), refreshed);
 	};
 	const selectCatalogModel = (value: string) => {
 		onModelChange(value);

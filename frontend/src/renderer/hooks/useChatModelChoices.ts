@@ -36,7 +36,7 @@ export function useChatModelChoices(
 	// Other agents show their saved catalog until the live list arrives, then the
 	// live list, which reflects this account's entitlements, replaces it.
 	const showSavedCatalog = (isClaude && !ownList) || (!liveModelsLoaded && !providerModelOption);
-	const savedCatalog = useQuery({ ...agentModelsQueryOptions(harness ?? "", "", hostId), enabled: Boolean(harness) && showSavedCatalog }).data;
+	const savedCatalog = useQuery({ ...agentModelsQueryOptions(harness ?? "", hostId), enabled: Boolean(harness) && showSavedCatalog }).data;
 	const catalogModels = useMemo(() => {
 		// A catalog response may omit models (an older daemon or a mock); treat that
 		// like an empty catalog rather than reading through it.

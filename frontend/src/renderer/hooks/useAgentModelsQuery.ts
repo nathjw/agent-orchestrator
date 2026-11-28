@@ -22,14 +22,12 @@ export const agentModelsQueryPrefix = (agentId: string) =>
 
 // Model catalogs are device-wide, so every project shares one query per host and
 // agent. Project IDs do not create separate catalogs.
-export const agentModelsQueryKey = (agentId: string, _scope: string, hostId?: string) => {
-	const catalogScope = "";
-	return hostId ? ["agent-models", hostId, agentId, catalogScope] as const : [...agentModelsQueryPrefix(agentId), catalogScope] as const;
+export const agentModelsQueryKey = (agentId: string, hostId?: string) => {
+	return hostId ? ["agent-models", hostId, agentId] as const : agentModelsQueryPrefix(agentId);
 };
 
 async function requestAgentModels(
 	agentId: string,
-	_scope: string,
 	mode: "cached" | "refresh" | "revalidate",
 	hostId?: string,
 	catalogOnly = false,
@@ -37,16 +35,15 @@ async function requestAgentModels(
 ): Promise<AgentModelCatalog> {
 	const client = hostId ? clientForHost(hostId) : apiClient;
 	const path = { agent: agentId };
-	const catalogScope = "";
 	const result =
 		mode === "cached"
 			? await client.GET("/api/v1/agents/{agent}/models", {
-					params: { path, query: { projectId: catalogScope || undefined, ...(catalogOnly ? { catalogOnly: true } : {}) } },
+					params: { path, query: { ...(catalogOnly ? { catalogOnly: true } : {}) } },
 				})
 			: await client.POST("/api/v1/agents/{agent}/models/refresh", {
 					params: {
 						path,
-						query: { projectId: catalogScope || undefined, revalidate: mode === "revalidate" || undefined, ...(catalogOnly ? { catalogOnly: true } : {}) },
+						query: { revalidate: mode === "revalidate" || undefined, ...(catalogOnly ? { catalogOnly: true } : {}) },
 					},
 				});
 	signal?.throwIfAborted();
@@ -54,26 +51,25 @@ async function requestAgentModels(
 	const catalog = result.data as AgentModelCatalog;
 	const normalized = agentId === "claude-code" ? { ...catalog, models: foldClaudeAliasDefault(catalog.models) } : catalog;
 	if (mode !== "cached" || catalogOnly) {
-		const snapshot = catalogOnly ? withCachedModelUsage(normalized, readCachedAgentModels(agentId, catalogScope, hostId)) : normalized;
-		cacheAgentModels(snapshot, agentId, catalogScope, hostId);
+		const snapshot = catalogOnly ? withCachedModelUsage(normalized, readCachedAgentModels(agentId, hostId)) : normalized;
+		cacheAgentModels(snapshot, agentId, hostId);
 	}
 	return normalized;
 }
 
-export function agentModelsQueryOptions(agentId: string, _scope: string, hostId?: string, catalogOnly = false) {
-	const catalogScope = "";
-	const key = agentModelsQueryKey(agentId, catalogScope, hostId);
+export function agentModelsQueryOptions(agentId: string, hostId?: string, catalogOnly = false) {
+	const key = agentModelsQueryKey(agentId, hostId);
 	return queryOptions<AgentModelCatalog>({
 		// Both read the shared daemon catalog; only task responses add recency.
 		queryKey: catalogOnly ? [...key, "catalog"] as const : key,
-		initialData: () => readCachedAgentModels(agentId, catalogScope, hostId),
+		initialData: () => readCachedAgentModels(agentId, hostId),
 		initialDataUpdatedAt: 0,
 		queryFn: async ({ client, signal }): Promise<AgentModelCatalog> => {
-			if (catalogOnly) return requestAgentModels(agentId, catalogScope, "cached", hostId, true, signal);
+			if (catalogOnly) return requestAgentModels(agentId, "cached", hostId, true, signal);
 			const catalogKey = [...key, "catalog"] as const;
 			if (!client.getQueryData<AgentModelCatalog>(key)) {
 				// Publish the DB catalog before the task response scans session history
-				// for recency. Reuse Settings' read only for this exact host and scope.
+				// for recency. Reuse Settings' read only for this exact host and agent.
 				const cached = client.getQueryData<AgentModelCatalog>(catalogKey);
 				if (cached) client.setQueryData(key, cached);
 			}
@@ -82,7 +78,7 @@ export function agentModelsQueryOptions(agentId: string, _scope: string, hostId?
 			const beforeDBRead = client.getQueryData<AgentModelCatalog>(key);
 			const catalog = await client.fetchQuery({
 				queryKey: catalogKey,
-				queryFn: ({ signal: catalogSignal }) => requestAgentModels(agentId, catalogScope, "cached", hostId, true, catalogSignal),
+				queryFn: ({ signal: catalogSignal }) => requestAgentModels(agentId, "cached", hostId, true, catalogSignal),
 				staleTime: 0,
 			});
 			signal.throwIfAborted();
@@ -90,18 +86,18 @@ export function agentModelsQueryOptions(agentId: string, _scope: string, hostId?
 			// Preserve that update in both memory and the saved snapshot.
 			const afterDBRead = client.getQueryData<AgentModelCatalog>(key);
 			if (afterDBRead && afterDBRead !== beforeDBRead) {
-				cacheAgentModels(afterDBRead, agentId, catalogScope, hostId);
+				cacheAgentModels(afterDBRead, agentId, hostId);
 				return afterDBRead;
 			}
 			const withUsage = withCachedModelUsage(catalog, client.getQueryData<AgentModelCatalog>(key));
-			cacheAgentModels(withUsage, agentId, catalogScope, hostId);
+			cacheAgentModels(withUsage, agentId, hostId);
 			const published = client.setQueryData(key, withUsage);
-			const enriched = await requestAgentModels(agentId, catalogScope, "cached", hostId, false, signal);
+			const enriched = await requestAgentModels(agentId, "cached", hostId, false, signal);
 			// A background refresh may have published newer models while recency
 			// was being read. Keep that catalog rather than restoring the old list.
 			const current = client.getQueryData<AgentModelCatalog>(key);
 			const latest = current && current !== published ? current : enriched;
-			cacheAgentModels(latest, agentId, catalogScope, hostId);
+			cacheAgentModels(latest, agentId, hostId);
 			return latest;
 		},
 		enabled: agentId !== "",
@@ -153,10 +149,10 @@ export async function invalidateAgentModelCatalogs(queryClient: QueryClient, age
 	]);
 }
 
-export function refreshAgentModels(agentId: string, scope: string, hostId?: string, catalogOnly = false) {
-	return requestAgentModels(agentId, scope, "refresh", hostId, catalogOnly);
+export function refreshAgentModels(agentId: string, hostId?: string, catalogOnly = false) {
+	return requestAgentModels(agentId, "refresh", hostId, catalogOnly);
 }
 
-export function revalidateAgentModels(agentId: string, scope: string, hostId?: string) {
-	return requestAgentModels(agentId, scope, "revalidate", hostId);
+export function revalidateAgentModels(agentId: string, hostId?: string) {
+	return requestAgentModels(agentId, "revalidate", hostId);
 }
