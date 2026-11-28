@@ -13,7 +13,7 @@ if (command === "start" && process.platform === "linux") {
 		{ stdio: "inherit" },
 	);
 }
-const env = { ...process.env, AO_THIN_CLIENT: "1" };
+const env = { ...process.env };
 delete env.CHROME_DEVEL_SANDBOX;
 const child = spawn(
 	process.execPath,
