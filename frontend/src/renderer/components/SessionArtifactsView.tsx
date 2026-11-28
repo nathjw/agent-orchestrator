@@ -27,7 +27,6 @@ import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
 import { AppBrowserLinkContext } from "./AppLink";
 import { ArtifactActionsMenu, openCloudArtifactsFolder } from "./ArtifactActionsMenu";
 import { artifactAtPath, deliverableArtifacts } from "../../../../packages/shared/artifacts/deliverables";
-import { ShareArtifactButton, useReconciledShareLinks } from "./ShareArtifactPopover";
 import { ArtifactGalleryCard } from "./ArtifactGalleryCard";
 import { ArtifactFileView } from "./ArtifactFileView";
 import { CloudArtifactFrame } from "./CloudArtifactFrame";
@@ -687,12 +686,8 @@ export function SessionArtifactsView({
 	const fileMenuActions = useRef<ArtifactMenuAction[]>([]);
 	const contentRef = useRef<HTMLDivElement>(null);
 	const uiKey = sessionUiKey(session.id, hostId);
-	// Who each published card's link opens for, so it is marked as on the Artifacts page.
-	const shareAccess = useReconciledShareLinks();
 	const { client: cloudClient } = useCloudCp(cloud);
-	// Only the person who started a cloud session shares its files.
 	const cloudUserId = useCloudMeUserId(cloud);
-	const cloudOwner = Boolean(cloudUserId) && session.cloud?.createdByUserId === cloudUserId;
 	const cloudOrgId = session.cloud?.orgId;
 	// Another member's cloud session files open view only: no edit, restore,
 	// delete or copy of them (the control plane refuses the changes too).
@@ -783,7 +778,6 @@ export function SessionArtifactsView({
 		sessionTitle: session.title ?? "",
 		cloud: session.cloud,
 		hostId,
-		...(artifact.shareUrl && shareAccess.has(artifact.shareUrl) ? { shareAccess: shareAccess.get(artifact.shareUrl) } : {}),
 	});
 	const openArtifact = (artifact: Pick<SessionArtifact, "path">) => {
 		setEditingPath(null);
@@ -880,23 +874,6 @@ export function SessionArtifactsView({
 					{!renderBreadcrumb && <div aria-hidden="true" className="min-w-0 flex-1" />}
 					<div className="flex shrink-0 items-center gap-0.5">
 						<div className="flex shrink-0 items-center" ref={setToolbarHost} />
-						{/* The artifact's public link. Only the person who started a cloud
-						    session publishes its files. */}
-						{editingFile || session.cloud?.shared ? null : session.cloud ? (!cloudOwner ? null : (
-							<ShareArtifactButton
-								file={{ source: "cloud", orgId: session.cloud.orgId, sessionId: session.id, path: selected.path, projectId: "", ...(selected.id ? { artifactId: selected.id } : {}), ...(selected.sha256 ? { fingerprint: selected.sha256 } : {}) }}
-								name={selected.name}
-								published={Boolean(selected.shareUrl)}
-								revision={listed?.updatedAt}
-							/>
-						)) : !hostId ? (
-							<ShareArtifactButton
-								file={{ sessionId: session.id, path: selected.path, projectId: session.workspaceId, ...(selected.id ? { artifactId: selected.id } : {}) }}
-								name={selected.name}
-								published={Boolean(selected.shareUrl)}
-								revision={listed?.updatedAt}
-							/>
-						) : null}
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Button

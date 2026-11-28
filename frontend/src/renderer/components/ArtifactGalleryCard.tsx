@@ -3,7 +3,6 @@ import { useId, type ReactNode } from "react";
 import type { ArtifactRow } from "../lib/artifacts";
 import { formatTimeCompact } from "../lib/format-time";
 import { cn } from "../lib/utils";
-import { ArtifactShareMark } from "./ArtifactShareMark";
 import { ArtifactSnapshotThumbnail } from "./ArtifactSnapshotThumbnail";
 import { Checkbox } from "./ui/checkbox";
 import { Pressable } from "./ui/pressable";
@@ -57,7 +56,6 @@ export function ArtifactGalleryCard({ row, context, onPreview, actions, previewL
 					</span>
 					<span className="flex min-w-0 items-center gap-1.5 text-caption leading-4 text-muted-foreground">
 						{context ? <><span className="truncate">{context}</span><span aria-hidden="true">·</span></> : null}
-						<ArtifactShareMark row={row} className="relative z-[2]" iconClassName="size-3" />
 						<time dateTime={row.updatedAt} className="shrink-0 tabular-nums">{formatTimeCompact(row.updatedAt)}</time>
 					</span>
 				</span>

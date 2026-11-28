@@ -100,11 +100,7 @@ vi.mock("../hooks/useCloudArtifacts", async (importOriginal) => ({
 	useCloudArtifactAccess: cloudAccessMock,
 }));
 
-const shareAccessMock = vi.hoisted(() => ({ current: new Map<string, "restricted" | "anyone">() }));
-vi.mock("./ShareArtifactPopover", async (importOriginal) => ({
-	...(await importOriginal<typeof import("./ShareArtifactPopover")>()),
-	useReconciledShareLinks: () => shareAccessMock.current,
-}));
+
 
 const artifacts: SessionArtifact[] = [
 	{ kind: "markdown", name: "notes.md", path: "notes.md", size: 12, updatedAt: "2026-09-22T00:00:00Z", registered: true },
@@ -387,32 +383,6 @@ describe("SessionArtifactsView", () => {
 		expect(within(breadcrumb).getByRole("button", { name: "notes.md" })).toBeInTheDocument();
 		expect(screen.getAllByRole("navigation", { name: "Artifact breadcrumbs" })).toHaveLength(1);
 	});
-
-	it("marks each published card by who its link opens for, as on the Artifacts page", () => {
-		shareAccessMock.current = new Map([["https://viewer.test/artifact/notes", "restricted"], ["https://viewer.test/artifact/report", "anyone"]]);
-		const files = artifacts.map((file, index) => index === 0 ? { ...file, shareUrl: "https://viewer.test/artifact/notes" }
-			: index === 1 ? { ...file, shareUrl: "https://viewer.test/artifact/report" } : file);
-		renderView(<SessionArtifactsView session={session(files)} />);
-		const card = (name: RegExp) => screen.getByRole("button", { name }).closest("li")!;
-		const privateMark = within(card(/^notes\.md/)).getByRole("img", { name: "Shared privately" });
-		expect(privateMark).toHaveClass("text-status-in-review");
-		expect(privateMark.querySelector("svg")).toHaveClass("icon-link");
-		const publicMark = within(card(/^report\.html/)).getByRole("img", { name: "Published" });
-		expect(publicMark).toHaveClass("text-success");
-		expect(publicMark.querySelector("svg")).toHaveClass("icon-globe");
-		expect(within(card(/^plan\.md/)).queryByRole("img")).toBeNull();
-		shareAccessMock.current = new Map();
-	});
-
-	it("marks a card by the access recorded with its link before the link list is read", () => {
-		const files = artifacts.map((file, index) => index === 0 ? { ...file, shareUrl: "https://viewer.test/artifact/notes", shareAccess: "anyone" as const } : file);
-		renderView(<SessionArtifactsView session={session(files)} />);
-		const mark = within(screen.getByRole("button", { name: /^notes\.md/ }).closest("li")!).getByRole("img", { name: "Published" });
-		expect(mark).toHaveClass("text-success");
-		expect(mark.querySelector("svg")).toHaveClass("icon-globe");
-	});
-
-
 
 
 
@@ -949,48 +919,6 @@ describe("SessionArtifactsView", () => {
 		expect(openArtifacts).toHaveBeenNthCalledWith(1, { sessionId: "sess-1", targetId: "file-manager", path: "reports/plan.md" });
 		expect(openArtifacts).toHaveBeenNthCalledWith(2, { sessionId: "sess-1", targetId: "terminal", path: "reports/plan.md" });
 		openArtifacts.mockRestore();
-	});
-
-	it.each([
-		{ location: "local", hostId: undefined, cloud: undefined, shown: true },
-		{ location: "remote", hostId: "remote-1", cloud: undefined, shown: false },
-		{ location: "cloud", hostId: undefined, cloud: { orgId: "org-1", createdByUserId: "me-1" }, shown: true },
-		{ location: "another member's cloud", hostId: undefined, cloud: { orgId: "org-1", createdByUserId: "someone-else" }, shown: false },
-		{ location: "creatorless cloud", hostId: undefined, cloud: { orgId: "org-1" }, shown: false },
-		{ location: "shared project's", hostId: undefined, cloud: { orgId: "org-1", shared: true }, shown: false },
-	])("puts Share beside Edit for a $location artifact: $shown", async ({ hostId, cloud, shown }) => {
-		const currentSession = { ...session(), ...(cloud ? { cloud } : {}) } as WorkspaceSession;
-		renderView(<SessionArtifactsView hostId={hostId} request={{ key: 1, path: "notes.md" }} session={currentSession} />);
-
-		await screen.findByRole("button", { name: "notes.md" });
-		const share = screen.queryByRole("button", { name: "Publish: notes.md" });
-		if (!shown) {
-			expect(share).not.toBeInTheDocument();
-			return;
-		}
-		expect(share).toHaveTextContent("Publish");
-		// After the file's menu and the viewer's own buttons (Edit), before full screen.
-		const after = (first: Element, second: Element) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
-		expect(after(screen.getByRole("button", { name: "notes.md" }), share!)).toBe(true);
-		expect(after(share!, screen.getByRole("button", { name: "Maximize" }))).toBe(true);
-		await userEvent.click(share!);
-		expect(await screen.findByRole("dialog")).toBeInTheDocument();
-	});
-
-	it("hides Publish while the open file is being edited", async () => {
-		renderView(<SessionArtifactsView request={{ key: 1, path: "notes.md" }} session={session()} />);
-		expect(await screen.findByRole("button", { name: "Publish: notes.md" })).toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button", { name: "start editing" }));
-		expect(screen.queryByRole("button", { name: "Publish: notes.md" })).not.toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button", { name: "stop editing" }));
-		expect(screen.getByRole("button", { name: "Publish: notes.md" })).toBeInTheDocument();
-	});
-
-	it("disables Publish for a video and says why", async () => {
-		const video: SessionArtifact = { kind: "file", name: "clip.mp4", path: "clip.mp4", size: 2, updatedAt: "2026-09-24T00:00:00Z" };
-		renderView(<SessionArtifactsView request={{ key: 1, path: "clip.mp4" }} session={session([video])} />);
-
-		expect(await screen.findByRole("button", { name: "Publish: clip.mp4" })).toBeDisabled();
 	});
 
 	it("copies a markdown artifact as Markdown", async () => {
