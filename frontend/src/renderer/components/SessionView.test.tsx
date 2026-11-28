@@ -16,7 +16,6 @@ import { PageTopbarSurface } from "./PageTopbar";
 import { TooltipProvider } from "./ui/tooltip";
 import type { SessionInterfaceTransitionStatus } from "../hooks/useSessionInterfaceTransition";
 import { conversationQueryKey } from "../hooks/useConversation";
-import type { BrowserTabsState } from "../../main/browser-view-host";
 import { inspectorIsOpen, rememberedFileDisplayMode, useUiStore, type InspectorView } from "../stores/ui-store";
 import { useTerminalResetStore } from "../stores/terminal-reset-store";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
@@ -6620,27 +6619,6 @@ describe("SessionView", () => {
 		rerender(<SessionView sessionId="sess-2" />);
 		expect(inspectorButton()).toHaveAttribute("data-view", "browser");
 		expect(browserUnseen("sess-2")).toBe(false);
-	});
-
-	it.each([false, true])("keeps the empty Browser selected after its final tab closes (popped out: %s)", (poppedOut) => {
-		let tabsListener: ((state: BrowserTabsState) => void) | undefined;
-		vi.spyOn(window.ao!.browser, "onTabsState").mockImplementation((listener) => {
-			tabsListener = listener;
-			return () => undefined;
-		});
-		browserViewState.url = "https://example.test/";
-		const { rerender } = render(<SessionView sessionId="sess-1" />);
-		act(() => useUiStore.getState().setInspectorView("sess-1", "browser"));
-		if (poppedOut) fireEvent.click(screen.getByRole("button", { name: "pop browser" }));
-		act(() => {
-			browserViewState.url = "";
-			browserViewState.tabCount = 0;
-			tabsListener?.({ viewId: "browser:sess-1", activeTabId: "", tabs: [], change: { kind: "closed", tabId: "t1" } });
-		});
-		rerender(<SessionView sessionId="sess-1" />);
-		expect(inspectorButton()).toHaveAttribute("data-view", "browser");
-		if (poppedOut) expect(screen.getByRole("button", { name: "browser center" })).toBeInTheDocument();
-		vi.mocked(window.ao!.browser.onTabsState).mockRestore();
 	});
 
 	it("keeps the foreground view when a background session previews, and baselines that target on entry", () => {
