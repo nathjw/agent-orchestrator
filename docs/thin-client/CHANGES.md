@@ -3876,6 +3876,7 @@ behavior, reused upstream boundaries, tests, known limitations, and merge notes.
 ## Explicit cooperative checkpoint pauses (2026-11-28)
 
 Implementation: `849269bbf6`; origin-main integration: `f190ec6203`.
+Follow-up safeguards: `af1bdcf601`; translations: `5750d1b53c`.
 
 - Adds durable checkpoint request/acknowledgement/pause/resume/cancel facts and
   the thin `ao work pause` CLI over authenticated daemon app routes. Stable IDs,
@@ -3887,6 +3888,9 @@ Implementation: `849269bbf6`; origin-main integration: `f190ec6203`.
 - Reuses shared Chat presentation for compact lifecycle cards and details on
   demand. The remote-only entry points and all excluded upstream source/tests
   remain intact. No network listener, local execution or telemetry is enabled.
+- Ready notices belong to the requester while displaying the lead's identity;
+  they cannot add the shared orchestrator to lead-owned queue work. Queued resume
+  cards retain their pending state through the ordinary worker-report renderer.
 - Adds a new migration and regenerates sqlc/OpenAPI/TypeScript; never modifies
   shipped migrations. Preserve the new host/service/queue seams and shared
   presentation when merging upstream. See [the protocol](COOPERATIVE-PAUSES.md)

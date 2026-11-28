@@ -40,6 +40,9 @@ the acknowledged turn is replaced by the pause notice. Failed or uncertain
 request/resume delivery produces one ordinary failure receipt, committed with
 the failed work outcome. `pause get` exposes the exact delivery phase and error.
 No failed or interrupted unacknowledged turn can establish a cooperative pause.
+Readiness notification ownership stays with the requester while its visible
+sender is the lead, so task Stop cannot capture the shared orchestrator through
+this protocol. Queue completion waits for the final transition's publication.
 
 Pause acknowledgement serializes with Chat dispatch. Queue preview and claim
 filter held automation using the same durable pause facts, so restart/drain and
