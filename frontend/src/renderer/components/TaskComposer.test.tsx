@@ -102,7 +102,6 @@ vi.mock("../lib/host-clients", () => ({
 }));
 
 vi.mock("../hooks/useWorkspaceQuery", () => ({
-	cloudProjectsQueryKey: ["cloud-projects"] as const,
 	cloudSessionsQueryKey: ["cloud-sessions"] as const,
 }));
 

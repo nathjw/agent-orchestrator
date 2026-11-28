@@ -35,8 +35,6 @@ import type {
 import type { PrivacyGuideRequest, PrivacyGuideTarget, PrivacyPane } from "./main/privacy-guide";
 import type { CloudAccount, CloudPendingSignIn } from "./shared/cloud-account";
 import type { LocalLoginInput, LocalRegisterInput } from "./shared/cloud-desktop-contract";
-import type { PushFolderInput, PushFolderPreview, PushFolderResult } from "./shared/cloud-desktop-contract";
-export type { PushFolderInput, PushFolderPreview, PushFolderResult };
 import type {
 	CloudCpProxyRequestInit,
 	CloudCpProxyResponse,
@@ -563,13 +561,6 @@ const api = {
 		},
 		// One that arrived before the window was ready, taken once.
 		takePendingShareLink: () => ipcRenderer.invoke("cloud:takePendingShareLink") as Promise<string | null>,
-		// Uploads a local folder into the empty repository AO Cloud made for it
-		pushFolderToRepository: (input: PushFolderInput) =>
-			ipcRenderer.invoke("cloud:pushFolderToRepository", input) as Promise<PushFolderResult>,
-		// What uploading a picked folder would do, before anything is uploaded:
-		// the secret-looking files it leaves out, or why it cannot go.
-		previewFolderUpload: (input: { folder: string }) =>
-			ipcRenderer.invoke("cloud:previewFolderUpload", input) as Promise<PushFolderPreview>,
 		// The context a sign-in that just completed added (CloudSignInContext),
 		// with its account, taken once; null when there is none.
 		takePendingSignIn: () => ipcRenderer.invoke("cloud:takePendingSignIn") as Promise<CloudPendingSignIn | null>,
