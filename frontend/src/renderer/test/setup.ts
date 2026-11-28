@@ -190,7 +190,6 @@ if (typeof window !== "undefined") {
 			onScrollPhase: () => () => undefined,
 		},
 		terminal: {
-			saveDroppedFile: async () => "",
 			setFocused: () => undefined,
 			onFontSizeShortcut: () => () => undefined,
 		},

@@ -168,8 +168,6 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 	// False only while the initial replay is being buffered — the pane keeps a
 	// cover over xterm until the burst has been written and parsed.
 	const [replaySettled, setReplaySettled] = useState(true);
-	// Distinguish initial connection from a mid-session drop.
-	const [hasAttached, setHasAttached] = useState(false);
 
 	const sessionRef = useRef(session);
 	sessionRef.current = session;
@@ -634,7 +632,6 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				r.inputReady = true;
 				r.attempts = 0;
 				setError(undefined);
-				setHasAttached(true);
 				transition("attached");
 				flushQueuedProtocolInputs();
 				// Bound the gate from here: the daemon fires onOpen from setPTY and
@@ -837,7 +834,6 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			r.detached = false;
 			r.attempts = 0;
 			setError(undefined);
-			setHasAttached(false);
 			if (handle) {
 				if (optionsRef.current.daemonReady) {
 					transition("connecting");
@@ -986,5 +982,5 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		[teardownMux],
 	);
 
-	return { attach, state, error, replaySettled, hasAttached, syncVisibleSize };
+	return { attach, state, error, replaySettled, syncVisibleSize };
 }

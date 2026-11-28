@@ -58,7 +58,6 @@ const fallbackBridge = ({
 			onScrollPhase: () => () => undefined,
 		},
 		terminal: {
-			saveDroppedFile: async () => "",
 			setFocused: () => undefined,
 			onFontSizeShortcut: () => () => undefined,
 		},

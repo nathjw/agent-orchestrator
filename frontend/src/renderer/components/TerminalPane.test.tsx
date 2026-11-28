@@ -27,7 +27,6 @@ const {
 	terminalError,
 	terminalState,
 	replaySettled,
-	hasAttached,
 	terminalSessionOptions,
 	xtermMounts,
 	xtermUnmounts,
@@ -44,7 +43,6 @@ const {
 		terminalError: { value: undefined as string | undefined },
 		terminalState: { value: "idle" },
 		replaySettled: { value: true },
-		hasAttached: { value: false },
 		terminalSessionOptions: [] as Array<{
 			coverInitialReplay?: boolean;
 			createMux?: () => unknown;
@@ -58,13 +56,6 @@ const {
 	}),
 );
 let terminalLinkHandler: ((uri: string) => void) | undefined;
-// What the pane hands the terminal for dropped files, and the session organization's attachment limit.
-const dropSetup = vi.hoisted(() => ({
-	props: undefined as { saveDroppedFile?: unknown; droppedFileMaxBytes?: number } | undefined,
-}));
-// Read through a function: an assignment in a test would otherwise narrow it for the checks that follow.
-const droppedFileProps = () => dropSetup.props;
-
 vi.mock("../lib/api-client", () => ({
 	apiClient: {
 		GET: (
@@ -84,11 +75,8 @@ vi.mock("./XtermTerminal", () => ({
 		onVisibleContent?: () => void;
 		onLinkOpen?: (uri: string) => void;
 		onReady?: (terminal: AttachableTerminal) => void;
-		saveDroppedFile?: unknown;
-		droppedFileMaxBytes?: number;
 	}) => {
 		terminalLinkHandler = props.onLinkOpen;
-		dropSetup.props = { saveDroppedFile: props.saveDroppedFile, droppedFileMaxBytes: props.droppedFileMaxBytes };
 		visibleContentCallback.value = props.onVisibleContent;
 		const instance = useRef(0);
 		if (instance.current === 0) {
@@ -138,7 +126,6 @@ vi.mock("../hooks/useTerminalSession", () => ({
 			state: terminalState.value,
 			error: terminalError.value,
 			replaySettled: replaySettled.value,
-			hasAttached: hasAttached.value,
 		};
 	},
 }));
@@ -170,7 +157,6 @@ beforeEach(() => {
 	terminalError.value = undefined;
 	terminalState.value = "idle";
 	replaySettled.value = true;
-	hasAttached.value = false;
 	terminalLinkHandler = undefined;
 	terminalSessionOptions.length = 0;
 	attachMock.mockClear();
@@ -184,21 +170,6 @@ beforeEach(() => {
 	xtermFocusRequests.value = 0;
 	visibleContentCallback.value = undefined;
 	useUiStore.setState({ inspectorSessions: {} });
-});
-
-describe("TerminalPane dropped files", () => {
-
-	it("leaves a local terminal's drops to this machine", async () => {
-		dropSetup.props = undefined;
-		const view = renderPane(worker);
-		try {
-			await waitFor(() => expect(droppedFileProps()).toBeDefined());
-			expect(droppedFileProps()?.saveDroppedFile).toBeUndefined();
-			expect(droppedFileProps()?.droppedFileMaxBytes).toBeUndefined();
-		} finally {
-			view.restore();
-		}
-	});
 });
 
 describe("TerminalPane reviewer connections", () => {
@@ -626,7 +597,6 @@ describe("TerminalPane replay cover", () => {
 	it("stays out of the way while the pane is visibly reattaching", () => {
 		replaySettled.value = false;
 		terminalState.value = "reattaching";
-		hasAttached.value = true;
 		const view = renderPane({ ...worker, terminalHandleId: "term-1" });
 		try {
 			// An open timeout lifts the cover and the backoff reconnect would pull

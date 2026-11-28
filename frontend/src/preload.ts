@@ -328,8 +328,6 @@ const api = {
 		},
 	},
 	terminal: {
-		saveDroppedFile: (input: { name: string; bytes: Uint8Array }) =>
-			ipcRenderer.invoke("terminal:saveDroppedFile", input) as Promise<string>,
 		setFocused: (focused: boolean, handlesFontSize = false) =>
 			ipcRenderer.send(SET_TERMINAL_FOCUSED_CHANNEL, focused, handlesFontSize),
 		onFontSizeShortcut: (listener: (delta: -1 | 1) => void) => {
