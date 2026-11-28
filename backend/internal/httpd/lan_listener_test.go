@@ -265,7 +265,7 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 		"/api/v1/mobile/keep-awake",
 		"/api/v1/mobile/devices",
 		"/api/v1/mobile/devices/i1",
-		"/api/v1/dev/import-projects",
+		"/api/v1/dev/unknown-control",
 		"/api/v1/browser/status",
 		"/api/v1/desktop/sessions/ao-1/workspace",
 		"/api/v1/desktop/sessions/ao-1/artifacts",

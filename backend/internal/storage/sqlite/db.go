@@ -4,7 +4,6 @@
 package sqlite
 
 import (
-	"context"
 	"database/sql"
 	"embed"
 	"errors"
@@ -44,15 +43,11 @@ const pragmas = "?_pragma=journal_mode(WAL)" +
 	"&_pragma=synchronous(NORMAL)" +
 	"&_pragma=journal_size_limit(33554432)"
 
-const readOnlyPragmas = "?mode=ro" +
-	"&_pragma=busy_timeout(5000)" +
-	"&_pragma=foreign_keys(ON)"
-
 // maxReaders caps the reader pool. WAL allows many concurrent readers.
 const maxReaders = 8
 
 // databaseURI preserves filesystem characters instead of interpreting them as
-// SQLite URI parameters/fragments. Both pools and read-only opens must address
+// SQLite URI parameters/fragments. Both pools must address
 // the same literal file, including percent signs and Windows drive paths.
 func databaseURI(dataDir string) string {
 	file := url.URL{Path: filepath.Join(dataDir, "ao.db")}
@@ -186,38 +181,6 @@ func withSearchIndex(dataDir, dsn string, writeDB *sql.DB) (*Store, error) {
 	}
 	store.SetSearchIndex(searchDB, searchReaders, reset)
 	return store, nil
-}
-
-// OpenReadOnly opens an existing SQLite database under dataDir without creating
-// the directory, opening a writable connection, or running migrations.
-func OpenReadOnly(ctx context.Context, dataDir string) (*Store, error) {
-	dsn := databaseURI(dataDir) + readOnlyPragmas
-
-	writeDB, err := sql.Open("sqlite", dsn)
-	if err != nil {
-		return nil, fmt.Errorf("open sqlite read-only writer: %w", err)
-	}
-	writeDB.SetMaxOpenConns(1)
-	writeDB.SetMaxIdleConns(1)
-	if err := writeDB.PingContext(ctx); err != nil {
-		_ = writeDB.Close()
-		return nil, fmt.Errorf("open sqlite read-only writer: %w", err)
-	}
-
-	readDB, err := sql.Open("sqlite", dsn)
-	if err != nil {
-		_ = writeDB.Close()
-		return nil, fmt.Errorf("open sqlite read-only reader: %w", err)
-	}
-	readDB.SetMaxOpenConns(maxReaders)
-	readDB.SetMaxIdleConns(maxReaders)
-	if err := readDB.PingContext(ctx); err != nil {
-		_ = readDB.Close()
-		_ = writeDB.Close()
-		return nil, fmt.Errorf("open sqlite read-only reader: %w", err)
-	}
-
-	return sqlitestore.NewStore(writeDB, readDB), nil
 }
 
 // gooseMu serialises calls into goose. goose v3 keeps its baseFS / logger /

@@ -63,7 +63,6 @@ type APIDeps struct {
 	ConversationSearch controllers.ConversationSearch
 	// Settings is the daemon-owned preference surface.
 	Settings      controllers.SettingsService
-	DevImport     controllers.DevImportService
 	CDC           cdc.Source
 	Events        cdcSubscriber
 	Mobile        *controllers.MobileController
@@ -129,7 +128,6 @@ type API struct {
 	cues          *controllers.CuesController
 	conversations *controllers.ConversationsController
 	settings      *controllers.SettingsController
-	dev           *controllers.DevController
 	panes         *controllers.PanesController
 	system        *controllers.SystemController
 	identity      *controllers.IdentityController
@@ -194,7 +192,6 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		cues:          &controllers.CuesController{Svc: deps.Cues},
 		conversations: &controllers.ConversationsController{Svc: deps.Conversations, Renders: attachmentstore.New(cfg.DataDir), Search: deps.ConversationSearch},
 		settings:      &controllers.SettingsController{Svc: deps.Settings},
-		dev:           &controllers.DevController{Import: deps.DevImport},
 		panes:         &controllers.PanesController{Svc: deps.Panes, Terminals: deps.PaneTerminals, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
 		system:        &controllers.SystemController{Checks: deps.SystemChecks},
 		identity:      &controllers.IdentityController{HostID: deps.HostID},
@@ -334,7 +331,6 @@ func (a *API) Register(root chi.Router) {
 			a.cues.Register(r)
 			a.conversations.Register(r)
 			a.settings.Register(r)
-			a.dev.Register(r)
 			a.panes.Register(r)
 			a.system.Register(r)
 			a.identity.Register(r)

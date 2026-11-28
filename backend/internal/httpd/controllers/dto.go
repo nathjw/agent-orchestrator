@@ -6,10 +6,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/devimport"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
-	"github.com/aoagents/agent-orchestrator/backend/internal/legacyimport"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	agentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/agent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentaccounts"
@@ -2843,19 +2841,6 @@ type ClearNotificationsResponse struct {
 	ClearSequence int64  `json:"clearSequence" description:"Monotonic notification-clear sequence within clearEpoch."`
 }
 
-// ImportStatusResponse is the body of GET /api/v1/import: whether a legacy AO
-// install is available to import, and the root the daemon would read from.
-type ImportStatusResponse struct {
-	Available  bool   `json:"available"`
-	LegacyRoot string `json:"legacyRoot"`
-}
-
-// ImportRunResponse is the body of POST /api/v1/import: the structured outcome
-// of the import run (counts + notes), reused verbatim from the import engine.
-type ImportRunResponse struct {
-	Report legacyimport.Report `json:"report"`
-}
-
 // ListDirsQuery is the query string accepted by GET /api/v1/fs/dirs.
 type ListDirsQuery struct {
 	Path string `query:"path,omitempty" description:"Absolute directory on the daemon host to list. When omitted, the daemon user's home directory."`
@@ -2874,17 +2859,6 @@ type ListDirsResponse struct {
 	Parent    string    `json:"parent" description:"Absolute path of the listed directory's parent; equals path at the filesystem root."`
 	Entries   []FSEntry `json:"entries" description:"Subdirectories, excluding dotted names."`
 	Truncated bool      `json:"truncated,omitempty" description:"True when the listing hit the entry cap and more subdirectories exist."`
-}
-
-// DevImportProjectsRequest is the body of POST /api/v1/dev/import-projects.
-type DevImportProjectsRequest struct {
-	SourceDataDir string `json:"sourceDataDir" minLength:"1"`
-	DryRun        bool   `json:"dryRun"`
-}
-
-// DevImportProjectsResponse is the body of POST /api/v1/dev/import-projects.
-type DevImportProjectsResponse struct {
-	Report devimport.Report `json:"report"`
 }
 
 // PRIDParam is the {id} path parameter shared by the /prs/{id} routes.

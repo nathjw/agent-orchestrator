@@ -85,9 +85,7 @@ func Build() ([]byte, error) {
 		*(&openapi31.Tag{Name: "events"}).WithDescription(
 			"Server-sent CDC event stream with durable replay"),
 		*(&openapi31.Tag{Name: "import"}).WithDescription(
-			"Legacy AO project import (availability probe and run)"),
-		*(&openapi31.Tag{Name: "dev"}).WithDescription(
-			"Developer-only maintenance operations"),
+			"Project folder validation, Git preparation and agent history import"),
 		*(&openapi31.Tag{Name: "mobile"}).WithDescription(
 			"Connect Mobile LAN bridge control (loopback/desktop only)"),
 		*(&openapi31.Tag{Name: "browser"}).WithDescription(
@@ -695,9 +693,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"SessionimportResult":              "SessionImportResult",
 	"ControllersSessionImportRequest":  "SessionImportRequest",
 	"ControllersSessionImportResponse": "SessionImportResponse",
-	// httpd/controllers: import wire envelopes
-	"ControllersImportStatusResponse": "ImportStatusResponse",
-	"ControllersImportRunResponse":    "ImportRunResponse",
 	// service/importer: project import onboarding DTOs
 	"ImporterImportValidationInput":         "ImportValidationInput",
 	"ImporterImportValidationResult":        "ImportValidationResult",
@@ -707,9 +702,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ImporterGitPreparationEvent":           "GitPreparationEvent",
 	"ImporterGitHubRepositoryPreparation":   "GitHubRepositoryPreparation",
 	"ImporterGitRepositoryPreparationInput": "GitRepositoryPreparationInput",
-	// httpd/controllers: dev wire envelopes
-	"ControllersDevImportProjectsRequest":  "DevImportProjectsRequest",
-	"ControllersDevImportProjectsResponse": "DevImportProjectsResponse",
 	// httpd/controllers: mobile wire envelopes
 	"ControllersMobileStatusResponse":             "MobileStatusResponse",
 	"MobilebridgeEndpoint":                        "MobileEndpoint",
@@ -726,11 +718,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersMobileDeviceResponse":             "MobileDeviceResponse",
 	"ControllersMobileDevicesResponse":            "MobileDevicesResponse",
 	"ControllersMobileDeviceIDParam":              "MobileDeviceIDParam",
-	// devimport report
-	"DevimportReport":   "DevImportProjectsReport",
-	"DevimportConflict": "DevImportProjectsConflict",
-	// legacyimport report
-	"LegacyimportReport": "ImportReport",
 	// service/project entities + DTOs
 	"ProjectProject":                    "Project",
 	"ProjectSummary":                    "ProjectSummary",
@@ -853,7 +840,6 @@ func operations() []operation {
 	ops = append(ops, usageOperations()...)
 	ops = append(ops, importOperations()...)
 	ops = append(ops, fsOperations()...)
-	ops = append(ops, devOperations()...)
 	ops = append(ops, mobileOperations()...)
 	ops = append(ops, awakeOperations()...)
 	ops = append(ops, mobileDeviceOperations()...)
@@ -2582,24 +2568,6 @@ func importOperations() []operation {
 		{method: http.MethodPost, path: "/api/v1/session-import", id: "importSelectedSessions", tag: "import", summary: "Import selected histories as idle AO sessions without starting providers", reqBody: controllers.SessionImportRequest{}, resps: []respUnit{{http.StatusOK, controllers.SessionImportResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}}},
 
 		{
-			method: http.MethodGet, path: "/api/v1/import", id: "getImportStatus", tag: "import",
-			summary: "Check whether a legacy AO install is available to import",
-			resps: []respUnit{
-				{http.StatusOK, controllers.ImportStatusResponse{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/import", id: "runImport", tag: "import",
-			summary: "Run the legacy AO project import through the daemon store",
-			resps: []respUnit{
-				{http.StatusOK, controllers.ImportRunResponse{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
 			method: http.MethodPost, path: "/api/v1/imports/validate", id: "validateImport", tag: "import",
 			summary: "Validate a selected folder for project import onboarding",
 			reqBody: importsvc.ImportValidationInput{},
@@ -2616,23 +2584,6 @@ func importOperations() []operation {
 			resps: []respUnit{
 				{http.StatusOK, importsvc.GitPreparationResult{}},
 				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodGet, path: "/api/v1/imports/github-owners", id: "listImportGitHubOwners", tag: "import",
-			summary: "List the GitHub accounts gh on this machine can create a project's repository under",
-			resps: []respUnit{
-				{http.StatusOK, importsvc.GitHubOwnersResult{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodGet, path: "/api/v1/imports/github-availability", id: "checkImportGitHubAvailability", tag: "import",
-			summary:    "Check whether a GitHub repository name is free to create for a project import",
-			pathParams: []any{importsvc.GitHubAvailabilityQuery{}},
-			resps: []respUnit{
-				{http.StatusOK, importsvc.GitHubAvailabilityResult{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
@@ -2653,24 +2604,6 @@ func fsOperations() []operation {
 				{http.StatusForbidden, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
-			},
-		},
-	}
-}
-
-// devOperations declares developer-only API operations. Must stay 1:1 with
-// the routes DevController.Register mounts (enforced by the parity test).
-func devOperations() []operation {
-	return []operation{
-		{
-			method: http.MethodPost, path: "/api/v1/dev/import-projects", id: "runDevImportProjects", tag: "dev",
-			summary: "Run the developer project-registry import through the daemon store",
-			reqBody: controllers.DevImportProjectsRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.DevImportProjectsResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
 	}
