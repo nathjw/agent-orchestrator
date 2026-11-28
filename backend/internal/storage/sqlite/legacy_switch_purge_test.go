@@ -1,9 +1,10 @@
 package sqlite
 
 import (
-	"github.com/pressly/goose/v3"
 	"strings"
 	"testing"
+
+	"github.com/pressly/goose/v3"
 )
 
 func TestLegacySwitchPurgeRetainsCurrentSessionState(t *testing.T) {
