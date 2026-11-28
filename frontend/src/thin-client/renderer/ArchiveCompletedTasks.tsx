@@ -16,7 +16,10 @@ export function ArchiveCompletedTasks({ workspace, hostId, hostLabel, connected,
 	const running = useRef(false);
 	const [progress, setProgress] = useState<{ done: number; total: number }>();
 	const [error, setError] = useState("");
-	const completed = workspace?.hostId === hostId ? projectSessionGroups(workspace.sessions).completed : [];
+	const tasks = workspace?.hostId === hostId ? projectSessionGroups(workspace.sessions).completed : [];
+	// SCM completion and sidebar placement cannot establish runtime inactivity.
+	const completed = tasks.filter((session) => session.statusReadiness === "ready"
+		&& (session.activity?.state === "idle" || session.activity?.state === "exited"));
 	const confirm = async () => {
 		if (running.current || !connected || completed.length === 0) return;
 		running.current = true;
@@ -53,6 +56,7 @@ export function ArchiveCompletedTasks({ workspace, hostId, hostLabel, connected,
 		error={error || (!connected ? "Connect to this host before archiving tasks." : undefined)}
 		description={<>
 			<p>Archive {progress?.total ?? completed.length} completed {(progress?.total ?? completed.length) === 1 ? "task" : "tasks"} in <strong>{workspace?.name ?? "this project"}</strong> on <strong>{hostLabel}</strong>?</p>
+			{tasks.length > completed.length && <p className="mt-2">Tasks whose activity cannot be verified are kept.</p>}
 			<p className="mt-2">Task history and artifacts are kept. You can restore tasks from Archived sessions in the project menu. Dirty worktrees are protected.</p>
 		</>}
 		onOpenChange={(open) => { if (!open && !running.current) onClose(); }}

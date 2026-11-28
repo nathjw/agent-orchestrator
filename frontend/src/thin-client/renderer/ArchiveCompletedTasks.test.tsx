@@ -14,15 +14,19 @@ vi.mock("../../renderer/lib/host-clients", () => ({
 
 const task = (id: string, extra: Partial<WorkspaceSession> = {}): WorkspaceSession => ({
 	id, title: id, workspaceId: "project", workspaceName: "Project", hostId: "host-b",
-	provider: "codex", status: "merged", updatedAt: "2026-11-29T00:00:00Z", prs: [], ...extra,
+	provider: "codex", status: "merged", statusReadiness: "ready", activity: { state: "idle", lastActivityAt: "" },
+	updatedAt: "2026-11-29T00:00:00Z", prs: [], ...extra,
 });
 const workspace: WorkspaceSummary = {
 	id: "project", name: "Project", hostId: "host-b", path: "/project", sessions: [
-		task("a-completed"), task("b-completed", { status: "exited", scmStatus: "merged" }),
+		task("a-completed"), task("b-completed", { status: "exited", scmStatus: "merged", activity: { state: "exited", lastActivityAt: "" } }),
 		task("c-completed"), task("active", { status: "working" }),
 		task("merged-but-working", { activity: { state: "active", lastActivityAt: "" } }),
 		task("merged-needs-input", { activity: { state: "waiting_input", lastActivityAt: "" } }),
 		task("merged-blocked", { activity: { state: "blocked", lastActivityAt: "" } }),
+		task("merged-unknown", { status: "unknown", scmStatus: "merged", activity: { state: "unknown", lastActivityAt: "" } }),
+		task("merged-checking", { status: "unknown", scmStatus: "merged", statusReadiness: "checking", activity: undefined }),
+		task("merged-unavailable", { status: "unknown", scmStatus: "merged", statusReadiness: "unavailable", activity: undefined }),
 		task("orchestrator", { kind: "orchestrator" }), task("archived", { isTerminated: true }),
 	],
 };
@@ -30,11 +34,11 @@ const workspace: WorkspaceSummary = {
 beforeEach(() => mocks.post.mockReset().mockResolvedValue({ data: { ok: true } }));
 afterEach(() => { cleanup(); useUiStore.getState().clearGlobalToast(); });
 
-function setup(connected = true) {
+function setup(connected = true, sessions = workspace.sessions) {
 	const cache = new QueryClient({ defaultOptions: { mutations: { retry: false }, queries: { retry: false } } });
 	const key = remoteWorkspaceQueryKey("host-b");
 	const otherProject = { ...workspace, id: "other-project", sessions: [task("other-project-task", { workspaceId: "other-project" })] };
-	cache.setQueryData(key, [workspace, otherProject]);
+	cache.setQueryData(key, [{ ...workspace, sessions }, otherProject]);
 	cache.setQueryData(remoteWorkspaceQueryKey("host-a"), [{ ...workspace, hostId: "host-a", sessions: workspace.sessions.map((session) => ({ ...session, hostId: "host-a" })) }]);
 	const close = vi.fn();
 	function Harness({ connected }: { connected: boolean }) {
@@ -46,10 +50,11 @@ function setup(connected = true) {
 	return { cache, key, close, rerender: (connected: boolean) => view.rerender(<QueryClientProvider client={cache}><Harness connected={connected} /></QueryClientProvider>) };
 }
 
-it("confirms the full project count and allows cancellation without archiving", async () => {
+it("confirms the eligible project count and allows cancellation without archiving", async () => {
 	const { close } = setup();
 	expect(screen.getByText(/Archive 3 completed tasks in/)).toHaveTextContent("Project on Host B");
 	expect(screen.getByText(/Task history and artifacts are kept/)).toBeVisible();
+	expect(screen.getByText("Tasks whose activity cannot be verified are kept.")).toBeVisible();
 	await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 	expect(close).toHaveBeenCalledOnce();
 	expect(mocks.post).not.toHaveBeenCalled();
@@ -111,5 +116,23 @@ it("requires a connected owning host and completed tasks at confirmation time", 
 	expect(screen.getByRole("button", { name: "Archive all completed tasks" })).toBeEnabled();
 	act(() => cache.setQueryData(key, [{ ...workspace, sessions: [task("working", { status: "working" })] }]));
 	await waitFor(() => expect(screen.getByRole("button", { name: "Archive all completed tasks" })).toBeDisabled());
+	expect(mocks.post).not.toHaveBeenCalled();
+});
+
+it.each([
+	["checking", { statusReadiness: "checking", activity: undefined }],
+	["unavailable", { statusReadiness: "unavailable", activity: undefined }],
+	["unknown activity", { activity: { state: "unknown", lastActivityAt: "" } }],
+	["missing activity", { activity: undefined }],
+	["checking with stale idle activity", { statusReadiness: "checking" }],
+	["unavailable with stale exited activity", { statusReadiness: "unavailable", activity: { state: "exited", lastActivityAt: "" } }],
+	["missing readiness", { statusReadiness: undefined }],
+] satisfies [string, Partial<WorkspaceSession>][])("keeps merged tasks with %s out of bulk archive", async (_label, extra) => {
+	setup(true, [task("uncertain", { status: "unknown", scmStatus: "merged", ...extra })]);
+	expect(screen.getByText(/Archive 0 completed tasks in/)).toBeVisible();
+	expect(screen.getByText("Tasks whose activity cannot be verified are kept.")).toBeVisible();
+	const confirm = screen.getByRole("button", { name: "Archive all completed tasks" });
+	expect(confirm).toBeDisabled();
+	await userEvent.click(confirm);
 	expect(mocks.post).not.toHaveBeenCalled();
 });
