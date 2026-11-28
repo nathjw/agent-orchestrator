@@ -6,21 +6,9 @@ import tailwindcss from "@tailwindcss/vite";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 
-// The complete build-time replacement manifest. Failures after an upstream
-// export change are build errors, making new cloud dependencies reviewable.
-export const THIN_REPLACEMENTS = {
-	"src/renderer/lib/cloud-session": "src/thin-client/renderer/no-cloud-session.ts",
-};
-const replacements = new Map(
-	Object.entries(THIN_REPLACEMENTS).map(([source, target]) => [path.join(root, source), path.join(root, target)]),
-);
 const thinModules: Plugin = {
 	name: "ao-thin-capabilities",
 	enforce: "pre",
-	resolveId(source, importer) {
-		if (!importer || !source.startsWith(".")) return null;
-		return replacements.get(path.resolve(path.dirname(importer.split("?")[0]), source).replace(/\.tsx?$/, "")) ?? null;
-	},
 	generateBundle() {
 		const modules = [...this.getModuleIds()]
 			.filter((id) => !id.startsWith("\0"))

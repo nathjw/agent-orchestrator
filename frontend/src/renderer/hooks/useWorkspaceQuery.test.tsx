@@ -20,7 +20,7 @@ vi.mock("../lib/api-client", () => ({
 }));
 vi.mock("../lib/host-clients", () => ({ clientForHost: () => ({ GET: remoteGetMock }), connectedHosts: () => [], subscribeConnectedHosts: () => () => undefined }));
 
-import { cloudSessionsQueryKey, refreshCloudSessionLifecycle, sharedCloudWorkspacesQueryKey, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, useWorkspaceSession, useWorkspaceTraySessions, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+import { useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, useWorkspaceSession, useWorkspaceTraySessions, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
 it("preserves the existing local and remote workspace cache keys", () => {
 	expect(workspaceQueryKeyForHost()).toBe(workspaceQueryKey);
@@ -656,17 +656,5 @@ describe("useWorkspacePolling", () => {
 		} finally {
 			vi.useRealTimers();
 		}
-	});
-});
-
-describe("refreshCloudSessionLifecycle", () => {
-	it("refreshes the sessions shared from other organizations with the cloud sessions", async () => {
-		const queryClient = new QueryClient();
-		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
-		await refreshCloudSessionLifecycle(queryClient);
-		expect(invalidate).toHaveBeenCalledWith({ queryKey: cloudSessionsQueryKey });
-		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-session"] });
-		// A shared session reads as connected from its own list, polled every 15 s.
-		expect(invalidate).toHaveBeenCalledWith({ queryKey: sharedCloudWorkspacesQueryKey });
 	});
 });

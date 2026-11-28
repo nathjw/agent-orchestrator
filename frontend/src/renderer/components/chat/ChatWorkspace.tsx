@@ -14,7 +14,6 @@ import type { ChatFileReference, OpenFileAnnotation } from "../../../shared/chat
 import { TurnWorkSummary } from "./TurnWorkSummary";
 import { TurnSettleSnapshot } from "./TurnSettleSnapshot";
 import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
-import { cloudChatStartingInPlace } from "../../lib/cloud-lifecycle";
 import { isSettingsPageOpen, onDedicatedShortcut } from "../../hooks/useAppShortcut";
 import { agentAccountProviderFor, fetchSessionAgentAccounts } from "../../hooks/useAgentAccounts";
 import { useLatestCallback, useStableSet } from "../../hooks/useStable";
@@ -1989,12 +1988,7 @@ function ChatWorkspaceContent({
 		startupState === "provisioning" || agentResuming ||
 		(!loadingQuietly && (snapshot.controller.state === "connecting" || snapshot.controller.state === "recovering"))
 	);
-	// A Freestyle Chat session starting or waking stays on its conversation:
-	// the composer shimmers and its messages wait in the control plane's turn
-	// queue until the worker connects (cloudChatStartingInPlace).
-	const cloudStarting = cloudChatStartingInPlace(session);
-	// A local or other-provider orchestrator opens its composer once it is up.
-	const startupQueues = cloudStarting || (session?.provisionState === "provisioning" && sessionRole !== "orchestrator");
+	const startupQueues = session?.provisionState === "provisioning" && sessionRole !== "orchestrator";
 	const orchestratorBlocksComposer = orchestratorStarting && !startupQueues;
 	// One steady line for the whole start. A local start runs its steps in a
 	// second or two, and naming each one flickered through the placeholder.
@@ -2366,7 +2360,6 @@ function ChatWorkspaceContent({
 									openingStartedAt={openingStartedAt}
 									// A Freestyle Chat session started from this device: the row under its
 									// brief says the sandbox is still coming up until its worker connects.
-									openingStartupLabel={cloudStarting && openingStartedAt ? t("chat.startup.sandbox") : undefined}
 									arriving={arrivingInChat}
 								/>
 							</ChatTokenSkills.Provider>
@@ -2490,11 +2483,11 @@ function ChatWorkspaceContent({
 										busy={busy}
 										willQueue={Boolean(turn) || startupQueues || accountMoveQueues}
 										queuePlaceholder={
-											session?.provisionState === "provisioning" || cloudStarting || accountMoveQueues
+											session?.provisionState === "provisioning" || accountMoveQueues
 												? t("chat.startup.queuePlaceholder", { agent: agentLabel(snapshot.harness) })
 												: undefined
 										}
-										starting={orchestratorStarting || arrivingInChat || cloudStarting || composerStarting}
+										starting={orchestratorStarting || arrivingInChat || composerStarting}
 										disabled={(orchestratorBlocksComposer || (openingStarting && !session) || loadingQuietly || (snapshot.controller.state === "stopped" && !suppressStopped && !accountMoveQueues && (!resumingAgent || session?.provisionState === "failed" || terminated)) || (controllerTransitioning && !accountMoveQueues) || (newWorkDisabled && sendBlockedReason === undefined) || composerLockedPlaceholder !== undefined) && !queueEdit?.clientMessageId}
 										sendBlockedReason={sendBlockedReason}
 										// Signed out: nothing typed could be sent until the login takes. The box
@@ -3398,7 +3391,6 @@ export function Timeline({
 	arriving = false,
 	workerUpdates = false,
 	openingStartedAt,
-	openingStartupLabel,
 	loginLines,
 	retryableTurns: chatRetryableTurns,
 	controllerStopped = false,
@@ -3462,7 +3454,6 @@ export function Timeline({
 	/** When the brief that started this chat was sent; see ChatWorkspaceProps. */
 	openingStartedAt?: string;
 	/** Names the opening start in place of its timer while the sandbox comes up. */
-	openingStartupLabel?: string;
 	/** The line under each message the agent refused for its login. */
 	loginLines?: ReadonlyMap<string, TurnOutcomeLogin>;
 	/** The failed turns a retry can pick up, as the chat already worked them out for this snapshot's turns. */
@@ -4507,7 +4498,7 @@ export function Timeline({
 		const groups = groupByTurn({ ...snapshot, items }, { controllerStopped })
 			.filter((group) => !group.turnId || !hiddenTurns.has(group.turnId))
 			.map((group, index) => openingPending && (firstTurn ? group.turnId === firstTurn.id : index === 0 && group.turnId?.startsWith("local:"))
-				? { ...group, live: true, liveStartedAt: openingStartedAt, liveStartupLabel: openingStartupLabel }
+				? { ...group, live: true, liveStartedAt: openingStartedAt }
 				: group);
 		if (!workerUpdates) return groups;
 		const placed = batchedReports.moved.size > 0 ? groups.filter((group) => !group.turnId || !batchedReports.moved.has(group.turnId)) : groups;
@@ -4516,7 +4507,7 @@ export function Timeline({
 		return placed
 			.map((group) => ({ ...group, items: group.items.filter((item) => !isDuplicateSpawnAction(item, spawnedIds)) }))
 			.filter((group) => group.items.length > 0);
-	}, [batchedReports, controllerStopped, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, snapshot, timelineItems, workerUpdates]);
+	}, [batchedReports, controllerStopped, openingPending, openingStartedAt, openingTurnId, snapshot, timelineItems, workerUpdates]);
 	const groups = useStableList(grouped, groupKey, sameGroup);
 	// Read from every group, not the mounted ones: the timeline is virtualized, and the
 	// panel lists a child whose turn has scrolled far out of view.
@@ -4555,7 +4546,7 @@ export function Timeline({
 	// its session reports any steps, so the row keeps its label through the handoff
 	// and the steps fill in under it.
 	const openingSetup = !startup && openingPending && turn?.state !== "running"
-		? { failed: false, steps: [], agentName: agentLabel(snapshot.harness), label: openingStartupLabel }
+		? { failed: false, steps: [], agentName: agentLabel(snapshot.harness), label: undefined }
 		: undefined;
 	const rowStartup = startup ?? openingSetup;
 	const startupGroupKey = rowStartup && (openingSetup || showStartup)
@@ -5763,7 +5754,7 @@ export function Timeline({
 						<LiveResponseStatus startedAt={turn.startedAt ?? turn.requestedAt} task="Thinking" />
 					) : openingPending && !groups.some((group) => group.live) ? (
 						// Before the brief has a turn of its own (still being created).
-						<LiveResponseStatus startedAt={openingStartedAt} startupLabel={openingStartupLabel} />
+						<LiveResponseStatus startedAt={openingStartedAt} />
 					) : null}
 					{messageEdit && !editedMessageVisible ? (
 						// No bubble to stand in for here, so the editor draws one, with Cancel

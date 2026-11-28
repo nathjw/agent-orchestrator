@@ -102,7 +102,6 @@ vi.mock("../lib/host-clients", () => ({
 }));
 
 vi.mock("../hooks/useWorkspaceQuery", () => ({
-	cloudSessionsQueryKey: ["cloud-sessions"] as const,
 }));
 
 vi.mock("../hooks/useCloudOrg", () => ({
@@ -126,7 +125,6 @@ vi.mock("../hooks/useCloudOffering", () => ({
 }));
 
 import { TaskComposer, useTaskLaunch } from "./TaskComposer";
-import { CloudCpError } from "../lib/cloud-cp";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
 import { agentReadinessQueryKey } from "../hooks/useAgentReadinessQuery";
@@ -158,8 +156,6 @@ beforeEach(() => {
 	useUiStore.setState({ developerMode: true, remoteHosts: true });
 	h.agentCatalog = { agents: AGENT_OPTIONS.map((id) => agentReadiness(id, agentLabel(id))) };
 	// An older control plane, unless a test says otherwise.
-	h.cloudListUserAgentModels.mockRejectedValue(new CloudCpError("404 page not found", { status: 404 }));
-	h.cloudListProviderConnections.mockRejectedValue(new CloudCpError("Signed out", { status: 401 }));
 	h.get.mockImplementation(async (path: string) => {
 		if (path.includes("/models")) {
 			return {

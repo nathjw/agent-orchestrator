@@ -1,4 +1,4 @@
-import { type QueryClient, useQueries, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
 import { useRemoteUnpinStore, withRemoteUnpins } from "../stores/remote-unpin-store";
 import type { TraySessionEntry } from "../../shared/tray";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
@@ -396,23 +396,6 @@ export const workspaceRefetchInterval = (query: Query<WorkspaceSummary[]>) =>
  */
 export function useWorkspacePolling(enabled = true) {
 	useQuery({ ...workspaceQueryOptions, refetchInterval: workspaceRefetchInterval, notifyOnChangeProps: [], enabled });
-}
-
-export const cloudSessionsQueryKey = ["cloud-sessions"] as const;
-export const sharedCloudWorkspacesQueryKey = ["cloud-shared-workspaces"] as const;
-
-/**
- * Refreshes the cloud sessions list, the sessions shared from other
- * organizations and the direct session lookups. A view that learns a session's
- * worker connected calls it, so the session reads as connected at once instead
- * of after its list's next poll.
- */
-export function refreshCloudSessionLifecycle(queryClient: QueryClient): Promise<void> {
-	return Promise.all([
-		queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey }),
-		queryClient.invalidateQueries({ queryKey: sharedCloudWorkspacesQueryKey }),
-		queryClient.invalidateQueries({ queryKey: ["cloud-session"] }),
-	]).then(() => undefined);
 }
 
 type WorkspaceSubscriptionOptions = {
