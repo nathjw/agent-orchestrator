@@ -206,7 +206,7 @@ func (s *Service) confirmInstalledOwner(ctx context.Context, target Target, plan
 			!s.methodOwnsBinary(ctx, plan, verified.ResolvedPath) {
 			return nil, fmt.Errorf("%w: Orchestrator could not confirm which %s installation is in use (%w); update it manually", ErrInstallOwner, target, err)
 		}
-		version, _ := scheme.find(installedVersionText(target, verified.ResolvedPath, job.Output))
+		version, _ := scheme.find(job.Output)
 		baseline = &installedBaseline{target: target, path: verified.ResolvedPath, version: version.display, scheme: scheme}
 	case err != nil:
 		return nil, fmt.Errorf("%w: Orchestrator could not confirm which %s installation is in use (%w); update it manually", ErrInstallOwner, target, err)
@@ -216,7 +216,7 @@ func (s *Service) confirmInstalledOwner(ctx context.Context, target Target, plan
 		if !s.methodOwnsBinary(ctx, plan, verified.ResolvedPath) {
 			return nil, fmt.Errorf("%w: the %s that Orchestrator runs (%s) was not installed with %s; update it manually with the tool that installed it", ErrInstallOwner, target, verified.ResolvedPath, installMethodLabel(plan.ownershipMethod()))
 		}
-		version, _ := scheme.find(installedVersionText(target, verified.ResolvedPath, verified.Output))
+		version, _ := scheme.find(verified.Output)
 		baseline = &installedBaseline{target: target, path: verified.ResolvedPath, version: version.display, scheme: scheme}
 	}
 	s.mu.Lock()
@@ -260,7 +260,7 @@ func updateOutcome(baseline *installedBaseline, result VerifyResult) (failure, n
 	if baseline.path != "" && result.ResolvedPath != "" && baseline.path != result.ResolvedPath {
 		note = fmt.Sprintf("Orchestrator now runs %s (was %s).", result.ResolvedPath, baseline.path)
 	}
-	after, afterOK := baseline.scheme.find(installedVersionText(baseline.target, result.ResolvedPath, result.Output))
+	after, afterOK := baseline.scheme.find(result.Output)
 	before, beforeOK := baseline.scheme.parse(baseline.version)
 	if !afterOK {
 		return "The update finished, but Orchestrator could not read the new version.", note

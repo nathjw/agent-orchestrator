@@ -15,7 +15,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/continueagent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/crush"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/droid"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hermes"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kiro"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/minimaxcode"
@@ -534,10 +533,10 @@ func (r *renderedRuntime) GetStyledOutput(context.Context, ports.RuntimeHandle, 
 }
 func TestRenderedAdapterNeverUsesOldRingComposer(t *testing.T) {
 	now := time.Unix(500, 0).UTC()
-	rec := activeSession(now, domain.HarnessHermes)
+	rec := activeSession(now, domain.HarnessFake)
 	sink := &fakeSink{}
 	runtime := &renderedRuntime{fakeRuntime: fakeRuntime{output: "❯ \n"}, renderedErr: errors.New("surface unavailable")}
-	observer := New(fakeSessions{rows: []domain.SessionRecord{rec}}, sink, runtime, fakeAgents{domain.HarnessHermes: hermes.New()}, Config{Clock: func() time.Time { return now }, Logger: testLogger()})
+	observer := New(fakeSessions{rows: []domain.SessionRecord{rec}}, sink, runtime, fakeAgents{domain.HarnessFake: renderedWaitingAgent{}}, Config{Clock: func() time.Time { return now }, Logger: testLogger()})
 	if err := observer.Poll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -545,29 +544,11 @@ func TestRenderedAdapterNeverUsesOldRingComposer(t *testing.T) {
 		t.Fatal("fell back to stale output ring")
 	}
 	runtime.renderedErr = nil
-	runtime.rendered = "Confirm: Allow this command?\n[1] Allow once"
 	if err := observer.Poll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(sink.signals) != 0 {
-		t.Fatalf("quoted modal text emitted activity: %+v", sink.signals)
-	}
-	runtime.rendered += "\n⚠ ❯"
-	if err := observer.Poll(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if len(sink.signals) != 1 || sink.signals[0].State != domain.ActivityBlocked {
-		t.Fatalf("signals=%+v", sink.signals)
-	}
-	rec.Activity.State = domain.ActivityBlocked
-	observer.sessions = fakeSessions{rows: []domain.SessionRecord{rec}}
-	runtime.rendered = "────────────────────────────────────────\n❯ \n────────────────────────────────────────"
-	sink.signals = nil
-	if err := observer.Poll(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if len(sink.signals) != 1 || sink.signals[0].State != domain.ActivityIdle || sink.signals[0].Event != "permission-resolved" {
-		t.Fatalf("blocked recovery=%+v", sink.signals)
+	if len(sink.signals) != 1 || sink.signals[0].State != domain.ActivityWaitingInput {
+		t.Fatalf("rendered activity was not observed: %+v", sink.signals)
 	}
 }
 
