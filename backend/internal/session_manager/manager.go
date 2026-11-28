@@ -4154,7 +4154,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 	// and transfers the required native history. Fresh and fallback launches
 	// still require current-generation identity proof from their hooks.
 	bindNativeIdentity := mode == RestoreModeNative &&
-		(rec.Harness == domain.HarnessCodex || rec.Harness == domain.HarnessClaudeCode || m.terminalVersionRefreshSupported(rec.Harness))
+		(rec.Harness == domain.HarnessCodex || rec.Harness == domain.HarnessClaudeCode || m.exactTerminalResumeSupported(rec.Harness))
 	if initialization == nil && (bindNativeIdentity || (requireNativeHistory && !forceFresh)) && strings.TrimSpace(metadata.AgentSessionID) != "" {
 		metadata.AgentSessionIDLaunchID = launchID
 	}
@@ -7930,12 +7930,12 @@ func (m *Manager) validateRuntimePrerequisites() error {
 }
 
 func (m *Manager) superviseAgentProcess(agent ports.Agent, id domain.SessionID, env map[string]string, argv []string) ([]string, string, error) {
-	// Refresh-capable providers need the exact-generation supervisor's
+	// Exact terminal resume providers need the exact-generation supervisor's
 	// foreground-process proof for command protection and startup checks.
 	// An exit races into the non-interpreting tmux sink rather than a shell.
-	refreshCapability, refreshCapable := agent.(ports.AgentTerminalVersionRefresher)
-	refreshCapable = refreshCapable && refreshCapability.SupportsTerminalVersionRefresh()
-	return m.superviseAgentProcessMode(agent, id, env, argv, refreshCapable)
+	resumeCapability, exactResume := agent.(ports.AgentExactTerminalResumer)
+	exactResume = exactResume && resumeCapability.SupportsExactTerminalResume()
+	return m.superviseAgentProcessMode(agent, id, env, argv, exactResume)
 }
 
 func (m *Manager) superviseAgentProcessMode(agent ports.Agent, id domain.SessionID, env map[string]string, argv []string, force bool) ([]string, string, error) {

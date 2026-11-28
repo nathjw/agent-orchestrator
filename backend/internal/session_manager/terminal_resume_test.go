@@ -27,11 +27,11 @@ func TestNativeResumeDoesNotCommitFailedStartup(t *testing.T) {
 	}
 }
 
-func TestRefreshCapableHarnessLaunchesAreSupervised(t *testing.T) {
+func TestExactTerminalResumeHarnessLaunchesAreSupervised(t *testing.T) {
 	for _, harness := range agentregistry.Harnessed() {
 		agent := harness.Agent
-		capability, ok := agent.(ports.AgentTerminalVersionRefresher)
-		if !ok || !capability.SupportsTerminalVersionRefresh() {
+		capability, ok := agent.(ports.AgentExactTerminalResumer)
+		if !ok || !capability.SupportsExactTerminalResume() {
 			continue
 		}
 		name := string(harness.Harness)
@@ -43,13 +43,13 @@ func TestRefreshCapableHarnessLaunchesAreSupervised(t *testing.T) {
 				t.Fatal(err)
 			}
 			if len(argv) < 3 || argv[1] != "agent-process" || env[EnvSupervisedProcess] != "1" || launchID == "" {
-				t.Fatalf("refresh-capable launch has no exact workload/liveness proof: argv=%q env=%v", argv, env)
+				t.Fatalf("exact terminal resume launch has no exact workload/liveness proof: argv=%q env=%v", argv, env)
 			}
 		})
 	}
 }
 
-func TestTerminalRefreshSupportMatrix(t *testing.T) {
+func TestExactTerminalResumeSupportMatrix(t *testing.T) {
 	supported := map[string]bool{}
 	for _, harness := range domain.AllHarnesses {
 		supported[string(harness)] = true
@@ -59,10 +59,10 @@ func TestTerminalRefreshSupportMatrix(t *testing.T) {
 	}
 	for _, adapter := range agentregistry.Constructors() {
 		name := adapter.Manifest().ID
-		capability, ok := adapter.(ports.AgentTerminalVersionRefresher)
-		got := ok && capability.SupportsTerminalVersionRefresh()
+		capability, ok := adapter.(ports.AgentExactTerminalResumer)
+		got := ok && capability.SupportsExactTerminalResume()
 		if got != supported[name] {
-			t.Errorf("%s refresh capability = %t, want %t", name, got, supported[name])
+			t.Errorf("%s exact terminal resume capability = %t, want %t", name, got, supported[name])
 		}
 		delete(supported, name)
 	}

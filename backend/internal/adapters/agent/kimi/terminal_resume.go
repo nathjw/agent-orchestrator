@@ -7,12 +7,12 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// SupportsTerminalVersionRefresh declares unattended exact-conversation resume.
+// SupportsExactTerminalResume declares exact-conversation terminal restore.
 // Restore selects the captured native conversation and preserves session options.
-func (*Plugin) SupportsTerminalVersionRefresh() bool { return true }
+func (*Plugin) SupportsExactTerminalResume() bool { return true }
 
 // NativeConversationExists requires readable, exact local history before an
-// unattended restart. An unknown ID must never become a fresh conversation.
+// native restore. An unknown ID must never become a fresh conversation.
 func (p *Plugin) NativeConversationExists(ctx context.Context, ref ports.SessionRef, nativeID string, env map[string]string) (bool, error) {
 	binary, err := p.kimiBinary(ctx)
 	if err != nil {

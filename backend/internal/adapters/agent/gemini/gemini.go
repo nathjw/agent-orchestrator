@@ -331,8 +331,8 @@ func (p *Plugin) InvalidateBinaryResolution() {
 	p.binaryMu.Unlock()
 }
 
-// SupportsTerminalVersionRefresh opts into idle restarts using the captured
+// SupportsExactTerminalResume restores the captured
 // native session ID. Restore preserves session model and permission options.
-func (*Plugin) SupportsTerminalVersionRefresh() bool { return true }
+func (*Plugin) SupportsExactTerminalResume() bool { return true }
 
-var _ ports.AgentTerminalVersionRefresher = (*Plugin)(nil)
+var _ ports.AgentExactTerminalResumer = (*Plugin)(nil)
