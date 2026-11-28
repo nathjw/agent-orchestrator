@@ -9,25 +9,6 @@ import type { ConnectedHostView } from "../main/remote-registry";
 import type { RemoteHealth } from "../main/remote-request";
 import type { EditorHandoffState, EditorHandoffStateOptions, EditorId, EditorPreferenceState, OpenArtifactInBrowserInput, OpenSessionArtifactsInput, ChatPathActionInput, OpenSessionTargetInput, OpenSessionTargetResult } from "./editor-handoff";
 import type { UiSettings } from "../main/ui-settings";
-export type ImportFolderMode = "project" | "workspace";
-export type ImportRepoScan = {
-	name: string;
-	path: string;
-	relativePath: string;
-	branch: string;
-	remote: string;
-	hasRemote: boolean;
-	isRepo: boolean;
-	hasCommit: boolean;
-	status?: "ok" | "error";
-	reason?: string;
-	needsGitInit?: boolean;
-};
-export type ImportFolderScan = {
-	path: string;
-	repos: ImportRepoScan[];
-	setupWarning?: string;
-};
 export type AoBridge = {
 	triage: {
 		launch: () => Promise<TriageResult>;
@@ -40,12 +21,6 @@ export type AoBridge = {
 		}) => Promise<string | null>;
 		checkGitRepository: (remoteUrl: string) => Promise<boolean>;
 		openExternal: (url: string) => Promise<void>;
-		scanImportFolder: (input: {
-			path: string;
-			mode: ImportFolderMode;
-		}) => Promise<ImportFolderScan>;
-		checkAncestorRepo: (path: string) => Promise<string | undefined>;
-		getRepositoryBranch: (path: string) => Promise<string | undefined>;
 		onCloseShellTerminalShortcut: (listener: () => void) => () => void;
 		setCloseShellTerminalShortcutEnabled: (enabled: boolean) => void;
 		setChatDraftRisk: (risks: readonly ChatDraftBoundaryKind[], copy?: ChatDraftDialogCopy) => void;

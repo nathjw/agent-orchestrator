@@ -1,5 +1,4 @@
 import { apiErrorException } from "../lib/api-error-exception";
-import { AppLink } from "./AppLink";
 import { Dialog } from "radix-ui";
 import { Dialog as NavigationDialog } from "./ui/dialog";
 import { AnimatePresence, motion } from "motion/react";
@@ -11,7 +10,6 @@ import {
 	Folder,
 	FolderClosed,
 	Folders,
-	GitBranch,
 	GitFork,
 	Globe,
 	Lock,
@@ -20,7 +18,6 @@ import {
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { components } from "../../api/schema";
-import type { ImportFolderScan } from "../../shared/renderer-bridge";
 import { useProjectAgentDefaults } from "../hooks/useAgentReadinessQuery";
 import { useSettings } from "../hooks/useSettings";
 import { type CloneProgress, usePreparedClone } from "../hooks/usePreparedClone";
@@ -57,7 +54,6 @@ type ProjectAgents = CreateProjectSetup & {
 export type CreateProjectInput = {
 	path: string;
 	asWorkspace?: boolean;
-	defaultBranch?: string;
 	clonePreparationId?: string;
 } & ProjectAgents;
 
@@ -75,13 +71,7 @@ type CreateProjectViewAction =
 	| { type: "open"; view: Exclude<CreateProjectView, null> }
 	| { type: "close"; view: Exclude<CreateProjectView, null> }
 	| { type: "closeProjectImport" };
-type DisplayImportRepo = ImportFolderScan["repos"][number] & {
-	requiredActions: string[];
-	blockingErrors: string[];
-	isRepo?: boolean;
-	hasCommit?: boolean;
-	hasOrigin?: boolean;
-};
+type DisplayImportRepo = ReturnType<typeof workspaceImportRepos>[number];
 type ProjectGitHubRepository = { owner: string; name: string; private: boolean };
 
 type CreateProjectFlowMode = ProjectKind | "choose";
@@ -159,7 +149,7 @@ export function CreateProjectFlow({
 	const [childTransitioning, setChildTransitioning] = useState(false);
 	const [selectedKind, setSelectedKind] = useState<ProjectKind>(mode === "workspace" ? "workspace" : "single_repo");
 	const [selectedPath, setSelectedPath] = useState<string | null>(null);
-	const [validationScan, setValidationScan] = useState<ImportFolderScan | null>(null);
+	const [validationScan, setValidationScan] = useState<{ path: string } | null>(null);
 	const [projectValidation, setProjectValidation] = useState<ImportValidationResult | null>(null);
 	const projectImportStep = activeView === "blocked" || activeView === "prepare_git" ? activeView : null;
 	const [projectPrepEvents, setProjectPrepEvents] = useState<GitPreparationEvent[]>([]);
@@ -353,15 +343,8 @@ export function CreateProjectFlow({
 			}
 			if (path && kind === "workspace") {
 				try {
-					const [validation, scan, ancestorWarning] = await Promise.all([
-						validateImportFolder(path, "workspace", hostId),
-						hostId ? Promise.resolve(null) : aoBridge.app.scanImportFolder({ path, mode: "workspace" }),
-						hostId ? Promise.resolve(undefined) : aoBridge.app.checkAncestorRepo(path).catch(() => undefined),
-					]);
-					const resolvedScan: ImportFolderScan = scan ?? { path: validation.root.repoPath, repos: [] };
-					setValidationScan(resolvedScan);
-					setRepositorySetupWarning(ancestorWarning ?? resolvedScan.setupWarning ?? null);
-					if (ancestorWarning ?? resolvedScan.setupWarning) setRepositorySetup("NOT_A_GIT_REPO");
+					const validation = await validateImportFolder(path, "workspace", hostId);
+					setValidationScan({ path: validation.root.repoPath });
 					setProjectValidation(validation);
 					setProjectPrepEvents([]);
 					setProjectApprovedActions(validation.root.requiredActions);
@@ -373,7 +356,7 @@ export function CreateProjectFlow({
 					setFolderPickerOpen(true);
 					return;
 				} catch (err) {
-					setValidationScan({ path, repos: [] });
+					setValidationScan({ path });
 					setError(err instanceof Error ? err.message : t("createProject.couldNotAdd"));
 					setFolderPickerOpen(true);
 					return;
@@ -449,17 +432,9 @@ export function CreateProjectFlow({
 				setIsInitializing(false);
 				setIsCreating(true);
 			}
-		// Workspace imports can adopt an existing local Git root. Preserve its
-		// checked-out branch as the workspace default (child defaults stay
-		// separate); the daemon resolves it at spawn time. Single-repo imports
-		// skip this lookup entirely — the daemon resolves their base branch
-		// itself, saving a blocking IPC round-trip on the critical path.
-		const defaultBranch =
-			selectedKind === "workspace" && !hostId ? await aoBridge.app.getRepositoryBranch(selectedPath) : undefined;
 		await onCreateProject({
 			path: selectedPath,
 			asWorkspace: selectedKind === "workspace",
-			...(defaultBranch ? { defaultBranch } : {}),
 			...selection,
 		});
 			setSelectedPath(null);
@@ -485,22 +460,9 @@ export function CreateProjectFlow({
 			));
 			else reportProjectError(message);
 			if (hasModePicker && !cloneSelection && selectedKind !== "single_repo") {
-				if (shouldScanCreateFailure(message) && !hostId) {
-					try {
-						const scan = await aoBridge.app.scanImportFolder({
-							path: selectedPath,
-							mode: selectedKind === "workspace" ? "workspace" : "project",
-						});
-						setValidationScan(scan);
-					} catch {
-						setValidationScan({ path: selectedPath, repos: [] });
-					}
-					setFolderPickerOpen(true);
-				} else {
-					setValidationScan(null);
-					setFolderPickerOpen(false);
-					setModePickerOpen(true);
-				}
+				setValidationScan(null);
+				setFolderPickerOpen(false);
+				setModePickerOpen(true);
 				setSelectedPath(null);
 			}
 		} finally {
@@ -1057,13 +1019,6 @@ function projectPreparationFailureMessage(event: GitPreparationEvent): string {
 	return `${displayImportPath(event.repoPath)} failed while running ${gitActionLabel(event.action)}. Review the step below, then retry or go back.`;
 }
 
-function shouldScanCreateFailure(message: string): boolean {
-	if (/daemon|server|conflict|already exists|not ready|start|orchestrator|permission denied/i.test(message))
-		return false;
-	if (/\b(?:PATH|ID)_ALREADY_REGISTERED\b/i.test(message) || /already registered/i.test(message)) return false;
-	return /workspace|repo|repository|git|path|folder|worktree|bare|branch|commit|remote/i.test(message);
-}
-
 function CreateProjectFlowBackdrop({ open }: { open: boolean }) {
 	return createPortal(
 		<AnimatePresence>
@@ -1494,14 +1449,14 @@ function CreateProjectFolderDialog({
 	onContinueAsProject: () => void;
 	onOpenChange: (open: boolean) => void;
 	open: boolean;
-	scan: ImportFolderScan | null;
+	scan: { path: string } | null;
 	validation: ImportValidationResult | null;
 	isPreparingGit: boolean;
 	shake: boolean;
 }) {
 	const { t } = useTranslation();
 	const isWorkspace = kind === "workspace";
-	const displayRepos = isWorkspace ? mergeWorkspaceImportRepos(scan, validation) : normalizeImportRepos(scan?.repos ?? []);
+	const displayRepos = isWorkspace ? workspaceImportRepos(validation) : [];
 	const workspaceHasNoChildGitRepos = isWorkspace && validation?.blockingErrors.includes("WORKSPACE_CHILD_REPO_REQUIRED");
 	const workspaceRootIsProject = isWorkspace && validation?.root.isRepo === true && validation.root.hasOrigin === true;
 	const workspaceValidationBlocked = isWorkspace && validation !== null && (!validation.isValid || validation.nextStep === "error") && !workspaceHasNoChildGitRepos;
@@ -1628,20 +1583,17 @@ function CreateProjectFolderDialog({
 	);
 }
 
-function ImportRepoRow({ excluded = false, failed = false, onSetup, repo, setupExpanded = false }: { excluded?: boolean; failed?: boolean; onSetup?: () => void; repo: DisplayImportRepo; setupExpanded?: boolean }) {
+function ImportRepoRow({ excluded = false, failed = false, repo }: { excluded?: boolean; failed?: boolean; repo: DisplayImportRepo }) {
 	const { t } = useTranslation();
-	const repositoryAvatar = repo.hasRemote ? repositoryAvatarFromGitUrl(repo.remote) : null;
 	const needsSetup = repo.requiredActions.length > 0;
-	const isPlainFolder = repo.needsGitInit && !repo.isRepo && !needsSetup;
-	const repositoryUrl = !failed && !needsSetup && !isPlainFolder ? repositoryWebUrl(repo.remote) : null;
 	return (
-		<div className={cn("flex shrink-0 items-center gap-2.5 py-1.5 pl-3", isPlainFolder ? "pr-1.5" : "pr-3")}>
+		<div className="flex shrink-0 items-center gap-2.5 py-1.5 px-3">
 			<div className="flex size-4 shrink-0 items-center justify-center">
-				{failed ? <XCircle className="size-4 text-destructive" aria-hidden="true" /> : isPlainFolder ? <Folder className="size-4 text-[var(--color-text-import-muted)]" aria-hidden="true" /> : repositoryAvatar ? <ImportRepositoryAvatar owner={repositoryAvatar.owner} url={repositoryAvatar.url} /> : <Folder className="size-4 text-[var(--color-text-import-muted)]" aria-hidden="true" />}
+				{failed ? <XCircle className="size-4 text-destructive" aria-hidden="true" /> : <Folder className="size-4 text-[var(--color-text-import-muted)]" aria-hidden="true" />}
 			</div>
 			<div className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[var(--color-text-import-title)]">{repo.name}</div>
 			<div className="flex max-w-[220px] shrink-0 items-center gap-1 truncate text-right text-[11px] text-[var(--color-text-import-muted)]">
-				{needsSetup ? onSetup ? <Pressable aria-expanded={setupExpanded} className="rounded-sm border border-orange-400/40 bg-orange-500/15 px-2 py-0.5 text-orange-300 hover:bg-orange-500/25" onClick={onSetup}>{setupExpanded ? "Hide setup" : `${workspaceSetupLabel(repo)} · Set up`}</Pressable> : <span className="rounded-sm border border-orange-400/40 bg-orange-500/15 px-2 py-0.5 text-orange-300">{excluded ? t("createProject.repoNotIncluded", { reason: workspaceSetupLabel(repo) }) : t("createProject.setupRequired")}</span> : repositoryUrl ? <><GitBranch className="size-3.5 shrink-0" aria-hidden="true" /><AppLink className="truncate underline decoration-border underline-offset-2 hover:text-foreground" href={repositoryUrl} rel="noreferrer" target="_blank">{repo.branch}</AppLink></> : <><span className={cn("truncate", isPlainFolder && "rounded-sm bg-orange-500/15 px-2 py-0.5 text-orange-300")}>{isPlainFolder ? "Needs git init" : failed ? (repo.reason ?? t("createProject.repoCannotImport")) : repo.branch}</span></>}
+				{needsSetup ? <span className="rounded-sm border border-orange-400/40 bg-orange-500/15 px-2 py-0.5 text-orange-300">{excluded ? t("createProject.repoNotIncluded", { reason: workspaceSetupLabel(repo) }) : t("createProject.setupRequired")}</span> : failed ? <span className="truncate">{repo.reason ?? t("createProject.repoCannotImport")}</span> : null}
 			</div>
 		</div>
 	);
@@ -1653,10 +1605,6 @@ function workspaceSetupLabel(repo: DisplayImportRepo): string {
 	if (actions.size === 1 && actions.has("git_commit")) return "No commits";
 	if (actions.has("git_init")) return "Not a Git repo";
 	return "Git setup needed";
-}
-
-function normalizeImportRepos(repos: ImportFolderScan["repos"]): DisplayImportRepo[] {
-	return repos.map((repo) => ({ ...repo, requiredActions: [], blockingErrors: [] }));
 }
 
 function WorkspaceImportRepoList({ excludeUnready, repos }: { excludeUnready: boolean; repos: DisplayImportRepo[] }) {
@@ -1687,69 +1635,18 @@ function GitSetupFields({ actions, approved, disabled, onApprovalChange, onRemot
 	</div>;
 }
 
-function mergeWorkspaceImportRepos(scan: ImportFolderScan | null, validation: ImportValidationResult | null): DisplayImportRepo[] {
-	const metadata = new Map((scan?.repos ?? []).map((repo) => [repo.path, repo]));
-	const statuses = new Map((validation?.childRepos ?? []).map((repo) => [repo.repoPath, repo]));
-	const paths = new Set([...metadata.keys(), ...statuses.keys()]);
-	return [...paths].map((path) => {
-		const repo = metadata.get(path);
-		const status = statuses.get(path);
-		return {
-			name: repo?.name ?? path.split(/[\\/]/).pop() ?? path,
-			path,
-			relativePath: repo?.relativePath ?? ".",
-			branch: repo?.branch ?? "",
-			remote: repo?.remote ?? "",
-			hasRemote: status?.hasOrigin ?? repo?.hasRemote ?? false,
-			status: repo?.status ?? (status?.blockingErrors.length ? "error" : "ok"),
-			reason: repo?.reason ?? status?.blockingErrors[0],
-			needsGitInit: status?.needsGitInit ?? repo?.needsGitInit,
-			requiredActions: repo?.isRepo !== undefined ? scanRequiredActions(repo) : status?.requiredActions ?? [],
-			blockingErrors: status?.blockingErrors ?? [],
-			isRepo: status?.isRepo ?? repo?.isRepo ?? false,
-			hasCommit: status?.hasCommit ?? repo?.hasCommit ?? false,
-			hasOrigin: status?.hasOrigin ?? repo?.hasRemote,
-		};
-	}).filter((repo) => repo.isRepo).sort((left, right) => left.name.localeCompare(right.name));
-}
-
-function scanRequiredActions(repo: ImportFolderScan["repos"][number] | undefined): string[] {
-	if (!repo || repo.status === "error") return [];
-	if (!repo.isRepo) return [...GIT_PREPARATION_ACTIONS];
-	return [...(!repo.hasCommit ? ["git_commit"] : []), ...(!repo.hasRemote ? ["set_remote"] : [])];
-}
-
-function repositoryAvatarFromGitUrl(remote: string): { owner: string; url: string } | null {
-	const webUrl = repositoryWebUrl(remote);
-	if (!webUrl) return null;
-	try {
-		const parsed = new URL(webUrl);
-		const [owner] = parsed.pathname.split("/").filter(Boolean);
-		if (!owner) return null;
-		if (parsed.hostname === "github.com") return { owner, url: `https://github.com/${owner}.png?size=64` };
-		if (parsed.hostname === "gitlab.com") return { owner, url: `https://gitlab.com/${owner}/-/avatar` };
-		return null;
-	} catch {
-		return null;
-	}
-}
-
-function repositoryWebUrl(remote: string): string | null {
-	const value = remote.trim();
-	const scp = value.match(/^[^/@:\s]+@([^/:\s]+):(.+)$/);
-	if (scp?.[1] && scp[2]) return `https://${scp[1]}/${scp[2].replace(/^\/+|\/+$/g, "").replace(/\.git$/, "")}`;
-	try {
-		const parsed = new URL(value);
-		const path = parsed.pathname.replace(/^\/+|\/+$/g, "").replace(/\.git$/, "");
-		return parsed.hostname && path ? `https://${parsed.hostname}/${path}` : null;
-	} catch {
-		return null;
-	}
-}
-
-function ImportRepositoryAvatar({ owner, url }: { owner: string; url: string }) {
-	const [state, setState] = useState<"loading" | "loaded" | "failed">("loading");
-	return <span className="relative block size-4" aria-hidden="true"><img alt="" className={cn("absolute inset-0 size-4 rounded-full object-cover", state === "loaded" ? "opacity-100" : "opacity-0")} onError={() => setState("failed")} onLoad={() => setState("loaded")} referrerPolicy="no-referrer" src={url} />{state === "loading" ? <span className="absolute inset-0 size-4 animate-pulse rounded-full bg-muted-foreground/40" /> : null}{state === "failed" ? <span className="absolute inset-0 size-4 rounded-full bg-muted text-center text-[7px] font-semibold leading-4 text-muted-foreground">{owner.slice(0, 2).toUpperCase()}</span> : null}</span>;
+function workspaceImportRepos(validation: ImportValidationResult | null) {
+	return (validation?.childRepos ?? []).filter((repo) => repo.isRepo).map((repo) => ({
+		name: repo.repoPath.split(/[\\/]/).pop() ?? repo.repoPath,
+		path: repo.repoPath,
+		status: repo.blockingErrors.length ? "error" : "ok",
+		reason: repo.blockingErrors[0],
+		hasRemote: repo.hasOrigin,
+		needsGitInit: repo.needsGitInit,
+		requiredActions: repo.requiredActions,
+		blockingErrors: repo.blockingErrors,
+		isRepo: repo.isRepo,
+	})).sort((left, right) => left.name.localeCompare(right.name));
 }
 
 function displayImportPath(value: string) {

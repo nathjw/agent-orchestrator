@@ -8,11 +8,8 @@ import { useUiStore } from "../stores/ui-store";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 
 const bridgeMocks = vi.hoisted(() => ({
-	checkAncestorRepo: vi.fn(),
 	checkGitRepository: vi.fn(),
 	chooseDirectory: vi.fn(),
-	getRepositoryBranch: vi.fn(),
-	scanImportFolder: vi.fn(),
 	openExternal: vi.fn(),
 }));
 
@@ -26,11 +23,8 @@ const apiMocks = vi.hoisted(() => ({
 vi.mock("../lib/bridge", () => ({
 	aoBridge: {
 		app: {
-			checkAncestorRepo: bridgeMocks.checkAncestorRepo,
 			checkGitRepository: bridgeMocks.checkGitRepository,
 		chooseDirectory: bridgeMocks.chooseDirectory,
-		getRepositoryBranch: bridgeMocks.getRepositoryBranch,
-			scanImportFolder: bridgeMocks.scanImportFolder,
 			openExternal: bridgeMocks.openExternal,
 		},
 	},
@@ -155,23 +149,6 @@ function cloneStream(...events: Record<string, unknown>[]) {
 	return { data: new Response(body).body, response: new Response(null, { status: 200 }) };
 }
 
-function okScan(path: string) {
-	return {
-		path,
-		repos: [
-			{
-				branch: "main",
-				hasRemote: true,
-				name: "proj",
-				path,
-				relativePath: ".",
-				remote: "git@github.com:example/proj.git",
-				status: "ok" as const,
-			},
-		],
-	};
-}
-
 const noop = {
 	onCreateProject: async (_input: CreateProjectInput) => undefined,
 	onInitializeProject: async (_path: string) => undefined,
@@ -244,11 +221,8 @@ beforeEach(() => {
 	settingsMocks.isLoading = false;
 	useUiStore.setState({ developerMode: false });
 	useSidebarOrderStore.setState({ projectOrder: [], pendingCreatedProjectIds: [], sessionOrders: {} });
-	bridgeMocks.checkAncestorRepo.mockReset().mockResolvedValue(undefined);
 	bridgeMocks.checkGitRepository.mockReset().mockResolvedValue(true);
 	bridgeMocks.chooseDirectory.mockReset();
-	bridgeMocks.getRepositoryBranch.mockReset().mockResolvedValue(undefined);
-	bridgeMocks.scanImportFolder.mockReset().mockImplementation(async ({ path }: { path: string }) => okScan(path));
 	bridgeMocks.openExternal.mockReset().mockResolvedValue(undefined);
 	apiMocks.POST.mockReset();
 	hostMocks.aGet.mockReset(); hostMocks.aPost.mockReset();
@@ -713,21 +687,6 @@ describe("CreateProjectFlow project import validation", () => {
 	it("keeps workspace import available when the parent repository has no remote", async () => {
 		const user = userEvent.setup();
 		bridgeMocks.chooseDirectory.mockResolvedValue("/repo/workspace");
-		bridgeMocks.scanImportFolder.mockResolvedValue({
-			path: "/repo/workspace",
-			repos: [{
-				name: "app",
-				path: "/repo/workspace/app",
-				relativePath: "app",
-				branch: "main",
-				remote: "https://github.com/acme/app.git",
-				hasRemote: true,
-				isRepo: true,
-				hasCommit: true,
-				status: "ok",
-				needsGitInit: false,
-			}],
-		});
 		apiMocks.POST.mockResolvedValueOnce({
 			data: {
 				...projectValidation("/repo/workspace", {
@@ -763,21 +722,6 @@ describe("CreateProjectFlow project import validation", () => {
 	it("blocks workspace import when a child repository has no remote", async () => {
 		const user = userEvent.setup();
 		bridgeMocks.chooseDirectory.mockResolvedValue("/repo/workspace");
-		bridgeMocks.scanImportFolder.mockResolvedValue({
-			path: "/repo/workspace",
-			repos: [{
-				name: "app",
-				path: "/repo/workspace/app",
-				relativePath: "app",
-				branch: "main",
-				remote: "",
-				hasRemote: false,
-				isRepo: true,
-				hasCommit: true,
-				status: "ok",
-				needsGitInit: false,
-			}],
-		});
 		apiMocks.POST.mockResolvedValueOnce({
 				data: {
 					...projectValidation("/repo/workspace", {
@@ -812,13 +756,6 @@ describe("CreateProjectFlow project import validation", () => {
 	it("imports a workspace without child repositories that have no remote when another child is ready", async () => {
 		const user = userEvent.setup();
 		bridgeMocks.chooseDirectory.mockResolvedValue("/repo/workspace");
-		bridgeMocks.scanImportFolder.mockResolvedValue({
-			path: "/repo/workspace",
-			repos: [
-				{ name: "api", path: "/repo/workspace/api", relativePath: "api", branch: "main", remote: "git@github.com:acme/api.git", hasRemote: true, isRepo: true, hasCommit: true, status: "ok", needsGitInit: false },
-				{ name: "warehouse", path: "/repo/workspace/warehouse", relativePath: "warehouse", branch: "main", remote: "", hasRemote: false, isRepo: true, hasCommit: true, status: "ok", needsGitInit: false },
-			],
-		});
 		apiMocks.POST.mockResolvedValueOnce({
 			data: {
 				...projectValidation("/repo/workspace", {
@@ -848,7 +785,6 @@ describe("CreateProjectFlow project import validation", () => {
 	it("disables workspace import when no child Git repositories exist", async () => {
 		const user = userEvent.setup();
 		bridgeMocks.chooseDirectory.mockResolvedValue("/repo/workspace");
-		bridgeMocks.scanImportFolder.mockResolvedValue({ path: "/repo/workspace", repos: [] });
 		apiMocks.POST.mockResolvedValueOnce({
 			data: {
 				...projectValidation("/repo/workspace", {
@@ -875,10 +811,6 @@ describe("CreateProjectFlow project import validation", () => {
 	it("keeps workspace import disabled when only non-Git child folders exist", async () => {
 		const user = userEvent.setup();
 		bridgeMocks.chooseDirectory.mockResolvedValue("/repo/workspace");
-		bridgeMocks.scanImportFolder.mockResolvedValue({
-			path: "/repo/workspace",
-			repos: [{ name: "empty", path: "/repo/workspace/empty", relativePath: "empty", branch: "", remote: "", hasRemote: false, isRepo: false, hasCommit: false, status: "ok", needsGitInit: true }],
-		});
 		apiMocks.POST.mockResolvedValueOnce({
 			data: {
 				...projectValidation("/repo/workspace", {
@@ -904,7 +836,6 @@ describe("CreateProjectFlow project import validation", () => {
 	it("blocks invalid workspace validation with a toast and modal shake", async () => {
 		const user = userEvent.setup();
 		bridgeMocks.chooseDirectory.mockResolvedValue("/repo/workspace");
-		bridgeMocks.scanImportFolder.mockResolvedValue({ path: "/repo/workspace", repos: [] });
 		const validation = {
 			data: {
 				...projectValidation("/repo/workspace", {
@@ -966,10 +897,6 @@ describe("CreateProjectFlow project import validation", () => {
 	it("requires plain roots with child repositories to be imported as workspaces", async () => {
 		const user = userEvent.setup();
 		bridgeMocks.chooseDirectory.mockResolvedValue("/repo/parent");
-		bridgeMocks.scanImportFolder.mockResolvedValue({
-			path: "/repo/parent",
-			repos: [{ name: "web", path: "/repo/parent/web", relativePath: "web", branch: "main", remote: "https://example.com/web.git", hasRemote: true, isRepo: true, hasCommit: true, status: "ok", needsGitInit: false }],
-		});
 		apiMocks.POST.mockResolvedValueOnce({
 			data: projectValidation("/repo/parent", {
 				nextStep: "choose_import_kind",
@@ -1311,7 +1238,6 @@ describe("CreateProjectFlow project import validation", () => {
 		);
 		// The daemon resolves the base branch itself; the import must not
 		// block on a branch lookup before submitting.
-		expect(bridgeMocks.getRepositoryBranch).not.toHaveBeenCalled();
 	});
 
 	// Developer Mode previews the automatic flow: no agent pickers, the project
@@ -1391,15 +1317,10 @@ describe("CreateProjectFlow project import validation", () => {
 		});
 	});
 
-	it("preserves the checked-out root branch when importing a workspace", async () => {
+	it("registers a validated workspace without a client-side branch override", async () => {
 		const user = userEvent.setup();
 		const onCreateProject = vi.fn(async () => undefined);
 		bridgeMocks.chooseDirectory.mockResolvedValue("/repo/project");
-		bridgeMocks.getRepositoryBranch.mockResolvedValue("main");
-		bridgeMocks.scanImportFolder.mockResolvedValue({
-			path: "/repo/project",
-			repos: [{ ...okScan("/repo/project/app").repos[0], name: "app", relativePath: "app" }],
-		});
 		apiMocks.POST.mockResolvedValueOnce({
 			data: {
 				...projectValidation("/repo/project", {
@@ -1422,12 +1343,10 @@ describe("CreateProjectFlow project import validation", () => {
 			expect(onCreateProject).toHaveBeenCalledWith({
 				path: "/repo/project",
 				asWorkspace: true,
-				defaultBranch: "main",
 				workerAgent: "codex",
 				orchestratorAgent: "codex",
 			}),
 		);
-		expect(bridgeMocks.getRepositoryBranch).toHaveBeenCalledWith("/repo/project");
 	});
 
 	it("shows queued and running setup progress after continue is clicked", async () => {

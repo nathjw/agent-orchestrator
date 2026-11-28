@@ -193,7 +193,6 @@ export function ThinShell() {
 		const preset = defaults ? defaultsConfig(defaults) : undefined;
 		const reviewer = input.reviewerAgent ?? defaults?.reviewerHarness;
 		const config = await resolveRemoteModels(hostId, {
-			defaultBranch: input.defaultBranch,
 			worker: {
 				agent: input.workerAgent,
 				...(defaults?.workerAgent === input.workerAgent ? { agentConfig: preset?.worker?.agentConfig } : {}),

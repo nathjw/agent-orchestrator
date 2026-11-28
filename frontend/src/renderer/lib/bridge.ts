@@ -15,9 +15,6 @@ const fallbackBridge = ({
 			openExternal: async (url: string) => {
 				window.open(url, "_blank", "noopener,noreferrer");
 			},
-			scanImportFolder: async ({ path }) => ({ path, repos: [] }),
-			checkAncestorRepo: async () => undefined,
-		getRepositoryBranch: async () => undefined,
 			onCloseShellTerminalShortcut: () => () => undefined,
 			setCloseShellTerminalShortcutEnabled: () => undefined,
 			setChatDraftRisk: () => undefined,
