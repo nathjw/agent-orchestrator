@@ -128,7 +128,7 @@ import { cloudChatStartingInPlace, cloudLifecycleStage, cloudStartupProblem, isC
 import { FREESTYLE_PROVIDER } from "../lib/cloud-offering";
 import { useCloudSessionEventStream } from "../hooks/useCloudSessionEvents";
 import { latestScriptRun } from "../lib/cloud-script-runs";
-import { cloudChatEventsQueryKey, recordCloudScriptStepEvents, useCachedQueryData, useCloudScriptRuns } from "../hooks/useCloudScriptRuns";
+import { recordCloudScriptStepEvents, useCloudScriptRuns } from "../hooks/useCloudScriptRuns";
 import { useTerminalResetStore } from "../stores/terminal-reset-store";
 import { useSessionSwitchStore } from "../stores/session-switch-store";
 import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
@@ -308,20 +308,13 @@ function startupEventProgress(events: readonly CloudCpClientEvent[], cutoff: num
 	return latest;
 }
 
-function CloudSessionLifecycleLoader({ sessionId, orgId, createdAt, observedState, workerConnected, terminalOnly, completed = false, startupNote, coderWorkspaceUrl, eventsFromChat = false, queuedMessage }: {
+function CloudSessionLifecycleLoader({ sessionId, orgId, createdAt, observedState, workerConnected, terminalOnly, completed = false, startupNote, coderWorkspaceUrl, queuedMessage }: {
 	sessionId: string; orgId: string; createdAt?: string; observedState?: string; workerConnected: boolean; terminalOnly: boolean; completed?: boolean; startupNote?: string; coderWorkspaceUrl?: string; queuedMessage?: string;
-	/**
-	 * The session's events are the chat's to read: its Chat surface is mounted
-	 * under this screen (it reads them as it opens, then polls only as a safety
-	 * net while the stream is up), or the session has not resolved yet and may
-	 * be one. The steps then follow the chat's list rather than a poll here.
-	 */
-	eventsFromChat?: boolean;
+
 }) {
 	const { baseUrl, client } = useCloudCp();
 	const queryClient = useQueryClient();
-	// The project's Setup log, fed by this loader's own stream and poll below,
-	// or read from the chat's own list under a Chat session.
+	// The project's Setup log, fed by this loader's stream and poll below.
 	const scriptRuns = useCloudScriptRuns(orgId || undefined, sessionId, { fetch: false });
 	const latestSetup = terminalOnly ? undefined : latestScriptRun(scriptRuns, "setup");
 	const setupRun = latestSetup?.status === "running" || latestSetup?.status === "failed" ? latestSetup : undefined;
@@ -390,18 +383,9 @@ function CloudSessionLifecycleLoader({ sessionId, orgId, createdAt, observedStat
 			if (timer !== undefined) window.clearTimeout(timer);
 		};
 	}, [baseUrl, client, orgId, queryClient, sessionId, terminalOnly]);
-	// Under a Chat session the steps follow the chat's own list of the events.
-	const chatEvents = useCachedQueryData<CloudCpClientEvent[]>(cloudChatEventsQueryKey(orgId, sessionId), Boolean(orgId) && !terminalOnly && eventsFromChat);
-	useEffect(() => {
-		const latest = chatEvents && startupEventProgress(chatEvents, replayCutoff.current);
-		if (latest) setProgress((current) => latest.index > current.index ? latest : current);
-	}, [chatEvents]);
-	// Otherwise this screen reads them: once as it opens, then, while the stream
-	// carries them, only as the chat's safety net does, and every two seconds
-	// only while the stream is down. A boot takes minutes.
 	const streamOpenRef = useRef(streamOpen);
 	streamOpenRef.current = streamOpen;
-	const pollEvents = Boolean(orgId) && !terminalOnly && !eventsFromChat;
+	const pollEvents = Boolean(orgId) && !terminalOnly;
 	useEffect(() => {
 		if (!pollEvents) return;
 		const controller = new AbortController();
@@ -3225,7 +3209,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 						completed={showCompletedLoader}
 						startupNote={startupProblem?.phase === "retrying" ? startupProblem.message : undefined}
 						coderWorkspaceUrl={session?.cloud?.coderWorkspaceUrl}
-						eventsFromChat={!session || Boolean(showChatSurface && session.cloud)}
 						queuedMessage={startupQueuedMessage}
 					/>
 					: null}
