@@ -89,7 +89,7 @@ export type SessionArtifact = {
 	registered?: boolean;
 	/** The paths the artifact had before it was renamed, latest last. */
 	previousPaths?: string[];
-	/** A cloud file's SHA-256 from its listing. */
+	/** A file's SHA-256 from its listing. */
 	sha256?: string;
 };
 
@@ -135,7 +135,7 @@ export type WorkspaceSession = {
 	/** The cleanup was started by a sweep, not an archive: its state raises no app feedback. */
 	workspaceCleanupReportOnly?: boolean;
 	id: string;
-	/** Installation ID of the daemon that owns this session; absent for local and Cloud. */
+	/** Installation ID of the daemon that owns this session; absent when no host is selected. */
 	hostId?: string;
 	terminalHandleId?: string;
 	/** Opaque controller generation; changes even when a restarted PTY reuses its handle. */
@@ -216,8 +216,6 @@ export type WorkspaceSession = {
 	staleBinary?: SessionStaleBinary;
 	/** Durable runtime fact from the daemon; independent of the derived SCM-aware status. */
 	isTerminated?: boolean;
-	/** Whether the cloud worker has a current control-plane connection. */
-	runtimeConnected?: boolean;
 	chatProviderPreserved?: boolean;
 	/** An imported chat not opened yet: it has no AO workspace until it resumes. */
 	needsResume?: boolean;
@@ -269,36 +267,6 @@ export type WorkspaceSession = {
 	 * is `"artifact"`. Empty/absent for sessions whose output is a PR or nothing.
 	 */
 	artifactFiles?: SessionArtifact[];
-	/** A cloud session counts artifacts whose list has not loaded yet. */
-	artifactFilesPending?: boolean;
-	/**
-	 * Present only for sessions that run in a control-plane sandbox. Carries the
-	 * org the session is scoped to so its terminal can be opened against the CP;
-	 * absent for local sessions, which route through the local daemon.
-	 */
-	cloud?: {
-		orgId: string;
-		/** Reached through a share link: what this person may do comes from its grant. */
-		shared?: boolean;
-		/** The team a shared session reaches this person through, when it isn't shared with them directly. */
-		sharedVia?: string;
-		/** The guest the session was started for, when someone the project was shared with asked for it. */
-		requestedBy?: { userId: string; name: string };
-		/** The control-plane user who started the session; only they share its files as public links. */
-		createdByUserId?: string;
-		/** Maximum permission mode for Cloud turns in this session. */
-		permissionMode?: "read-only" | "standard" | "trusted";
-		sandboxProvider?: string;
-		desiredState?: string;
-		observedState?: string;
-		/** Sandbox runtime state; "terminated" means AO stopped retrying startup. */
-		runtimeState?: string;
-		runtimeError?: string;
-		/** Why the worker has not started; cleared once it connects. */
-		startupError?: { code: string; message: string; at: string; detail?: string };
-		/** Bring-your-own Coder workspace page; absent for managed compute. */
-		coderWorkspaceUrl?: string;
-	};
 };
 
 // Tracker providers whose ids the intake daemon stamps sessions with, in
@@ -322,15 +290,6 @@ export type ProjectKind = "single_repo" | "workspace" | "scratch";
 /** UI-only grouping for sessions that have no daemon project row. */
 export const STANDALONE_WORKSPACE_ID = "__standalone__" as const;
 export const STANDALONE_PROJECT_KIND = "standalone" as const;
-/**
- * The new-chat target that starts a Cloud standalone agent: one worker session
- * with no repository, its own (POST /orgs/{orgId}/standalone-agents). It names
- * no project; the agent gets its own once created.
- */
-export const CLOUD_STANDALONE_WORKSPACE_ID = "__cloud_standalone__" as const;
-
-/** Sentinel `kind` value for projects hosted by the AO cloud control plane. */
-export const CLOUD_PROJECT_KIND = "cloud" as const;
 
 const projectKinds = new Set<ProjectKind>(["single_repo", "workspace", "scratch"]);
 
@@ -505,56 +464,14 @@ export function sessionNeedsAttention(session: WorkspaceSession): boolean {
 export { attentionZone, attentionZoneLabel, attentionZoneOrder } from "../lib/session-presentation";
 export type { AttentionZone } from "../lib/session-presentation";
 
-/**
- * How one thing reached the person: who shared it and, for a team share,
- * which team. `source` is how: a link they opened themselves, a direct
- * share, or a team (absent from a control plane from before teams, which
- * had only links).
- */
-export type WorkspaceShareSource = { byName?: string; viaTeamName?: string; grantId?: string; source?: "link" | "direct" | "team" };
-
-/**
- * A cloud project someone in another organization shared with this person:
- * who shared the project itself (when they did), and each session shared on
- * its own. Roles come from each session's live state.
- */
-export type WorkspaceShare = WorkspaceShareSource & {
-	/** Set when the whole project is shared, not only some of its sessions. */
-	wholeProject?: WorkspaceShareSource;
-	sessions?: Record<string, WorkspaceShareSource>;
-};
-
 export type WorkspaceSummary = {
 	id: string;
-	cloudOrgId?: string;
-	/**
-	 * Set on a cloud project someone in another organization shared with this
-	 * person. It carries no role: each shared session has its own grant, which
-	 * the session's live state reports.
-	 */
-	shared?: WorkspaceShare;
-	/** Installation ID of the daemon that owns this project; absent for local and Cloud. */
+	/** Installation ID of the daemon that owns this project; absent when no host is selected. */
 	hostId?: string;
 	name: string;
-	/**
-	 * Discriminator for where the project lives. Local projects carry the
-	 * daemon's ProjectKind (or undefined for older daemons); projects hosted by
-	 * the AO cloud control plane carry CLOUD_PROJECT_KIND — branch on
-	 * `kind === CLOUD_PROJECT_KIND`.
-	 */
-	kind?: ProjectKind | typeof CLOUD_PROJECT_KIND | typeof STANDALONE_PROJECT_KIND;
-	/**
-	 * "workspace" on a cloud project laid out like a local workspace: every
-	 * repository (workspaceRepos) side by side in one folder.
-	 */
-	cloudLayout?: "workspace";
-	/**
-	 * Set on a Cloud standalone agent's project: it holds that one agent, which
-	 * the Scratchpad lists beside local standalone sessions, and is not shown
-	 * as a project.
-	 */
-	standaloneAgent?: boolean;
-	/** Local checkout path; empty string for cloud projects (no local folder). */
+	/** Project kind reported by the daemon, or the UI Scratchpad grouping. */
+	kind?: ProjectKind | typeof STANDALONE_PROJECT_KIND;
+	/** Checkout path on the owning daemon. */
 	path: string;
 	folderMissing?: boolean;
 	/** Automatic starts (tracker intake, schedules) the daemon paused after repeated identical failures. */
@@ -570,23 +487,15 @@ export type WorkspaceSummary = {
 	sessions: WorkspaceSession[];
 };
 
-/**
- * Whether the workspace is the Scratchpad's rather than a project: the local
- * group of standalone sessions, or a Cloud standalone agent's project. Neither
- * has an orchestrator, a board, or project settings.
- */
-export function isScratchpadWorkspace(workspace: Pick<WorkspaceSummary, "kind" | "standaloneAgent"> | undefined): boolean {
-	return workspace?.kind === STANDALONE_PROJECT_KIND || workspace?.standaloneAgent === true;
+/** Whether this workspace groups sessions without a project. */
+export function isScratchpadWorkspace(workspace: Pick<WorkspaceSummary, "kind"> | undefined): boolean {
+	return workspace?.kind === STANDALONE_PROJECT_KIND;
 }
 
-/**
- * The workspaces the Scratchpad lists: the local standalone sessions and the
- * person's own Cloud standalone agents. A standalone agent someone shared with
- * them stays with the other shared projects.
- */
+/** Daemon standalone-session groups shown in the Scratchpad. */
 export function ownScratchpadWorkspaces(workspaces: readonly WorkspaceSummary[]): WorkspaceSummary[] {
 	return workspaces.filter((workspace) =>
-		workspace.kind === STANDALONE_PROJECT_KIND || (workspace.standaloneAgent === true && !workspace.shared));
+		workspace.kind === STANDALONE_PROJECT_KIND);
 }
 
 export function hasConfiguredOrchestratorAgent(

@@ -883,17 +883,6 @@ describe("CenterPane tab context menu", () => {
 		expect(await screen.findByRole("menuitem", { name: /Archive session/ })).toBeInTheDocument();
 		unmount();
 
-		// A Cloud worker archives like a local one.
-		const cloud = renderCenterPane({ session: { ...worker, cloud: { orgId: "org-1" } } as WorkspaceSession });
-		fireEvent.contextMenu(screen.getByRole("tab", { name: /^do the thing/ }));
-		expect(await screen.findByRole("menuitem", { name: /Archive session/ })).toBeInTheDocument();
-		cloud.unmount();
-
-		// A Cloud session shared from another organization is the sharer's to archive.
-		renderCenterPane({ session: { ...worker, cloud: { orgId: "org-1", shared: true } } as WorkspaceSession });
-		fireEvent.contextMenu(screen.getByRole("tab", { name: /^do the thing/ }));
-		await screen.findByRole("menu");
-		expect(screen.queryByRole("menuitem", { name: /Archive session/ })).not.toBeInTheDocument();
 	});
 
 	it.each([{ locale: "en", label: "Working" }, { locale: "zh-CN", label: "工作中" }])("localizes the working spinner in $locale", async ({ locale, label }) => {

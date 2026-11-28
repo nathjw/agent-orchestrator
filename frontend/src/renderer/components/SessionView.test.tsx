@@ -922,17 +922,13 @@ describe("SessionView", () => {
 		window.localStorage.clear();
 		for (const session of workspaces.flatMap((workspace) => workspace.sessions)) {
 			delete session.activity;
-			delete session.cloud;
 			delete session.previewUrl;
 			delete session.previewRevision;
 			delete session.isTerminated;
-			delete session.runtimeConnected;
 			delete session.needsResume;
-			delete session.cloud;
 			session.status = "working";
 			session.provider = "claude-code";
 			delete session.mode;
-			delete session.cloud;
 			session.prs = [];
 		}
 		workspaceQueryState.data = workspaces;
@@ -4559,29 +4555,6 @@ describe("SessionView", () => {
 			view.rerender(<SessionView sessionId="sess-2" />);
 			expect(toastFor("artifact-registered:sess-1")).toBeUndefined();
 		} finally {
-			delete worker.artifactFiles;
-		}
-	});
-
-	it("takes the baseline from a delayed artifact list once it loads", () => {
-		const worker = workerSession("sess-1");
-		// The session arrives before its artifact list.
-		worker.artifactFilesPending = true;
-		try {
-			const view = render(<SessionView sessionId="sess-1" />);
-			delete worker.artifactFilesPending;
-			worker.artifactFiles = [{ id: "a1", kind: "markdown", name: "old.md", path: "old.md", size: 10, updatedAt: "2026-06-10T00:00:00Z", registered: true }];
-			view.rerender(<SessionView sessionId="sess-1" />);
-			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).not.toBe("artifacts");
-
-			worker.artifactFiles = [
-				...worker.artifactFiles,
-				{ id: "a2", kind: "file", name: "new.csv", path: "new.csv", size: 10, updatedAt: "2026-06-11T00:00:00Z", registered: true },
-			];
-			view.rerender(<SessionView sessionId="sess-1" />);
-			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("artifacts");
-		} finally {
-			delete worker.artifactFilesPending;
 			delete worker.artifactFiles;
 		}
 	});

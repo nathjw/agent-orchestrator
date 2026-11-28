@@ -174,13 +174,11 @@ export const SessionInspector = memo(function SessionInspector({
 	subagentsView,
 	view: viewProp,
 	onViewChange,
-	standaloneAgent = false,
 }: {
 	/** An orchestrator's rail has Summary, Browser, and contextual Artifacts. */
 	orchestrator?: boolean;
 	session?: WorkspaceSession;
 	/** The session is a standalone agent, alone in its own project. */
-	standaloneAgent?: boolean;
 	hostId?: string;
 	onOpenReviewerTerminal?: OpenReviewerTerminal;
 	browserPoppedOut?: boolean;
@@ -356,7 +354,6 @@ export const SessionInspector = memo(function SessionInspector({
 							onOpenReviewFile={onOpenReviewFile}
 							orchestrator={orchestrator}
 							session={session}
-							standaloneAgent={standaloneAgent}
 						/>
 					) : undefined
 				}
@@ -391,7 +388,6 @@ const SummaryView = memo(function SummaryView({
 	onOpenReviews,
 	orchestrator,
 	session,
-	standaloneAgent = false,
 }: {
 	canOpenReviews: boolean;
 	onOpenArtifact?: (target: { feedback?: boolean; path: string }) => void;
@@ -404,7 +400,6 @@ const SummaryView = memo(function SummaryView({
 	onOpenReviews: () => void;
 	orchestrator: boolean;
 	session: WorkspaceSession;
-	standaloneAgent?: boolean;
 }) {
 	const { t } = useTranslation();
 	const query = useSessionScmSummary(session.id, true, hostId);
@@ -451,7 +446,7 @@ const SummaryView = memo(function SummaryView({
 	const conflictStepPR = focusedIsBranchPR ? undefined : focusedPR;
 	const otherPRConflict = useOtherPRConflictStep(session, hostId, conflictStepPR);
 	// CI, review, and merge policies act on a PR. Standalone sessions keep Archive.
-	const scratchpadSession = session.workspaceId === STANDALONE_WORKSPACE_ID || standaloneAgent;
+	const scratchpadSession = session.workspaceId === STANDALONE_WORKSPACE_ID;
 	const showSessionControls = hasPRs || scratchpadSession;
 	const prView = usePRViewEnabled();
 	const stackNavigation = prGroups.stacks.length > 0 ? <TaskPRStacks groups={prGroups} focused={focusedPR} onFocus={prView ? focusPR : undefined} /> : null;

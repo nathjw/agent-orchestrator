@@ -1,4 +1,4 @@
-import { CLOUD_PROJECT_KIND, type WorkspaceSummary } from "../types/workspace";
+import { type WorkspaceSummary } from "../types/workspace";
 import { LOCAL_HOST, refKey } from "../lib/hosts";
 
 /**
@@ -9,7 +9,7 @@ import { LOCAL_HOST, refKey } from "../lib/hosts";
  */
 const removedProjectIds = new Set<string>();
 // Bumped on every change, so memoized lists that apply the removals (the merged
-// cloud list, the sidebar's remote hosts) rebuild when one starts or ends.
+// workspace list, the sidebar's remote hosts) rebuild when one starts or ends.
 let removalVersion = 0;
 const removalListeners = new Set<() => void>();
 
@@ -28,32 +28,27 @@ export function optimisticProjectRemovalsVersion(): number {
 	return removalVersion;
 }
 
-/**
- * Local and cloud projects both have no host, so a cloud project gets its own
- * scope: removing one never hides a local project with the same id. A host id
- * is URI-encoded and cannot contain "@".
- */
-function projectKey(projectId: string, hostId?: string, cloud = false): string {
-	return cloud && !hostId ? `@cloud:${encodeURIComponent(projectId)}` : refKey({ host: hostId ?? LOCAL_HOST, id: projectId });
+function projectKey(projectId: string, hostId?: string): string {
+	return refKey({ host: hostId ?? LOCAL_HOST, id: projectId });
 }
 
 function workspaceKey(workspace: WorkspaceSummary): string {
-	return projectKey(workspace.id, workspace.hostId, workspace.kind === CLOUD_PROJECT_KIND);
+	return projectKey(workspace.id, workspace.hostId);
 }
 
-export function trackOptimisticProjectRemoval(projectId: string, hostId?: string, cloud = false): void {
-	const key = projectKey(projectId, hostId, cloud);
+export function trackOptimisticProjectRemoval(projectId: string, hostId?: string): void {
+	const key = projectKey(projectId, hostId);
 	if (removedProjectIds.has(key)) return;
 	removedProjectIds.add(key);
 	notifyRemovalChange();
 }
 
-export function clearOptimisticProjectRemoval(projectId: string, hostId?: string, cloud = false): void {
-	if (removedProjectIds.delete(projectKey(projectId, hostId, cloud))) notifyRemovalChange();
+export function clearOptimisticProjectRemoval(projectId: string, hostId?: string): void {
+	if (removedProjectIds.delete(projectKey(projectId, hostId))) notifyRemovalChange();
 }
 
-export function isOptimisticallyRemovedProject(projectId: string, hostId?: string, cloud = false): boolean {
-	return removedProjectIds.has(projectKey(projectId, hostId, cloud));
+export function isOptimisticallyRemovedProject(projectId: string, hostId?: string): boolean {
+	return removedProjectIds.has(projectKey(projectId, hostId));
 }
 
 /** Drop pending removals. Returns the same array when nothing is dropped, so memoized readers keep their identity. */

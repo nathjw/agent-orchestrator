@@ -47,7 +47,7 @@ export function useOrchestratorContextEntries(session?: WorkspaceSession): MenuE
 		},
 		onError: (error) => useUiStore.getState().showGlobalToast("Could not remind orchestrator", error.message, "error"),
 	});
-	if (!session?.hostId || session.cloud || session.kind !== "orchestrator" || session.isTerminated) return [];
+	if (!session?.hostId || session.kind !== "orchestrator" || session.isTerminated) return [];
 	const target: ResetTarget = { hostId: session.hostId, projectId: session.workspaceId, sessionId: session.id };
 	return [
 		{

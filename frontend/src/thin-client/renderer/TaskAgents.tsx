@@ -105,7 +105,6 @@ export function useTaskAgents(
 			hostId &&
 				hostId !== LOCAL_HOST &&
 				session &&
-				!session.cloud &&
 				!session.taskParentId &&
 				session.kind === "worker",
 		);
