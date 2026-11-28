@@ -296,7 +296,6 @@ export interface CloudCpSessionResponse {
 // Provider-neutral workspace review (`workspace_review_handlers.go`)
 // ---------------------------------------------------------------------------
 
-export type CloudCpWorkspaceReviewScope = "combined" | "committed" | "staged" | "unstaged" | "untracked";
 
 /** One pull request on a children listing (GET .../sessions/{id}/children). */
 export interface CloudCpSessionPullRequest {

@@ -53,16 +53,6 @@ export interface CloudCpRequestOptions {
 }
 
 /**
- * Options for a session workspace call (/sessions/{id}/workspace/*). In a
- * multi-repository session, `repository` is the folder name of one of the
- * session's additional repositories (from the review summary's
- * `repositories`); absent means the main repository.
- */
-export interface CloudCpWorkspaceRequestOptions extends CloudCpRequestOptions {
-	repository?: string;
-}
-
-/**
  * Options for calls the control plane requires an `Idempotency-Key` header on
  * (create project, create session, send message). A random UUID is generated
  * when the caller does not pin one; pin it to make client-side retries safe.

@@ -7,7 +7,6 @@ export type {
 	CloudCpClientOptions,
 	CloudCpMutationOptions,
 	CloudCpRequestOptions,
-	CloudCpWorkspaceRequestOptions,
 	CloudCpSessionEventsOptions,
 } from "./client";
 export { CloudCpAuthError, CloudCpError } from "./errors";
