@@ -805,7 +805,6 @@ func Run() (retErr error) {
 		Verifier:                  systeminstall.NewVerifier(agents, hostCommands),
 		Sessions:                  store,
 		Reviewers:                 store,
-		DisableUpdateChecks:       true,
 		DisableUpdateWhileRunning: !cfg.UpdateWhileRunning,
 		UpdateWhenIdle:            cfg.UpdateWhenIdle,
 		ManagedRoot:               managedHarnessRoot(cfg),

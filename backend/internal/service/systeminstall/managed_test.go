@@ -138,13 +138,7 @@ func readFile(path string) string {
 
 func (f *managedCodexFixture) update(t *testing.T, latest string) Job {
 	t.Helper()
-	f.s.mu.Lock()
-	f.s.updateAdvisories = map[Target]UpdateAdvisory{TargetCodex: {
-		AgentID: string(TargetCodex), Status: UpdateStatusBehindLatest, LatestVersion: latest,
-		MaintenanceMethod: "npm", CheckedAt: time.Now(),
-	}}
-	f.s.mu.Unlock()
-	if _, err := f.s.StartAgentOperation(context.Background(), TargetCodex, "npm", AgentOperationUpdate, ""); err != nil {
+	if _, err := f.s.StartAgentOperation(context.Background(), TargetCodex, "npm", AgentOperationUpdate, latest); err != nil {
 		t.Fatal(err)
 	}
 	f.s.workers.Wait()
@@ -211,24 +205,6 @@ func TestManagedUpdateRunsAlongsideSessionsOnEveryPlatform(t *testing.T) {
 				t.Fatalf("%s npm update: managed=%t level=%s; want a safe managed update", goos, plan.managed, plan.UpdateWhileRunning)
 			}
 		}
-	}
-}
-
-func TestManagedAdvisoryAgreesWithAcceptedUpdate(t *testing.T) {
-	f := newManagedCodexFixture(t, []domain.SessionRecord{{ID: "codex-1", Harness: domain.HarnessCodex}})
-	f.s.updateChecksDisabled = false
-	f.s.managedVersion = func(context.Context, Plan) (string, error) { return "1.1.0", nil }
-	advisory, err := f.s.UpdateAdvisory(context.Background(), TargetCodex, true)
-	if err != nil || advisory.Status != UpdateStatusBehindLatest || advisory.MaintenanceMethod != "npm" ||
-		advisory.InUse == nil || advisory.InUse.Level != UpdateWhileRunningSafe {
-		t.Fatalf("ownership-checked advisory = %+v, %v", advisory, err)
-	}
-	if _, err := f.s.StartAgentOperation(context.Background(), TargetCodex, advisory.MaintenanceMethod, AgentOperationUpdate, ""); err != nil {
-		t.Fatalf("advertised safe update was refused: %v", err)
-	}
-	f.s.workers.Wait()
-	if job, _ := f.s.Status(context.Background(), TargetCodex); job.Status != StatusSucceeded {
-		t.Fatalf("managed update = %+v", job)
 	}
 }
 

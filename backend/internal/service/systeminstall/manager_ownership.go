@@ -76,7 +76,7 @@ func managerOwnsBinary(commands ports.CommandRunner) func(context.Context, strin
 			if packageLayout(binaryPath) != layoutUV {
 				return false, nil
 			}
-			output, err := runProbe(ctx, commands, localProbeTimeout, true, []string{"uv", "tool", "list", "--show-paths", "--color", "never"})
+			output, err := runProbe(ctx, commands, true, []string{"uv", "tool", "list", "--show-paths", "--color", "never"})
 			if err != nil {
 				return false, err
 			}
@@ -85,7 +85,7 @@ func managerOwnsBinary(commands ports.CommandRunner) func(context.Context, strin
 			if packageLayout(binaryPath) != layoutPipx {
 				return false, nil
 			}
-			output, err := runProbe(ctx, commands, localProbeTimeout, false, []string{"pipx", "list", "--json"})
+			output, err := runProbe(ctx, commands, false, []string{"pipx", "list", "--json"})
 			if err != nil {
 				return false, err
 			}
@@ -131,7 +131,7 @@ func managerOwnsBinary(commands ports.CommandRunner) func(context.Context, strin
 				return false, nil
 			}
 			argv := []string{"winget", "list", "--id", pkg, "--exact", "--source", "winget", "--accept-source-agreements", "--disable-interactivity"}
-			output, err := runProbe(ctx, commands, localProbeTimeout, true, argv)
+			output, err := runProbe(ctx, commands, true, argv)
 			if err != nil {
 				return false, err
 			}
@@ -143,7 +143,7 @@ func managerOwnsBinary(commands ports.CommandRunner) func(context.Context, strin
 }
 
 func managerPath(ctx context.Context, commands ports.CommandRunner, argv []string) (string, error) {
-	output, err := runProbe(ctx, commands, localProbeTimeout, false, argv)
+	output, err := runProbe(ctx, commands, false, argv)
 	if err != nil {
 		return "", err
 	}
@@ -163,11 +163,11 @@ const (
 
 // runProbe runs a bounded read-only command and returns its output. Stderr is
 // kept only when keepStderr is set: manager warnings would corrupt JSON output.
-func runProbe(ctx context.Context, commands ports.CommandRunner, timeout time.Duration, keepStderr bool, argv []string) (string, error) {
+func runProbe(ctx context.Context, commands ports.CommandRunner, keepStderr bool, argv []string) (string, error) {
 	if commands == nil {
 		return "", fmt.Errorf("command runner unavailable")
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, timeout)
+	probeCtx, cancel := context.WithTimeout(ctx, localProbeTimeout)
 	defer cancel()
 	output := &capturedOutput{max: maxOutputBytes}
 	stderr := io.Discard

@@ -36,43 +36,6 @@ func TestLayoutOfRecognisesPackageToolDirectories(t *testing.T) {
 	}
 }
 
-func TestOfficialChannelFitsOnlyMatchingLayouts(t *testing.T) {
-	for _, tt := range []struct {
-		kind   officialSourceKind
-		layout string
-		want   bool
-	}{
-		{officialText, "", true},
-		{officialText, layoutNPM, false},
-		{officialNPM, layoutNPM, true},
-		{officialJSON, layoutVersionManager, false},
-	} {
-		if got := officialChannelFits(tt.kind, tt.layout); got != tt.want {
-			t.Errorf("officialChannelFits(%d, %q) = %t, want %t", tt.kind, tt.layout, got, tt.want)
-		}
-	}
-}
-
-func TestUpdateAdvisoryIgnoresOfficialChannelForUnownedPackageLayout(t *testing.T) {
-	s := newTestService("darwin", "npm")
-	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
-		return VerifyResult{ResolvedPath: "/Users/me/.nvm/versions/node/v22.1.0/lib/node_modules/@openai/codex/bin/codex.js", Output: "codex-cli 0.150.0"}, nil
-	})
-	s.ownsInstallation = func(context.Context, string, string, string, bool) (bool, error) { return false, nil }
-	s.managedVersion = fixedManagedVersion("0.160.1", nil)
-	s.officialVersion = func(context.Context, Target) (string, error) {
-		t.Fatal("official channel queried for a binary inside another npm installation")
-		return "", nil
-	}
-	advisory, err := s.UpdateAdvisory(context.Background(), TargetCodex, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if advisory.Status != UpdateStatusUnknown || advisory.Reason != "ownership_unconfirmed" {
-		t.Fatalf("advisory = %+v", advisory)
-	}
-}
-
 func TestConfirmInstalledOwnerRefusesMethodThatDidNotInstallBinary(t *testing.T) {
 	s := newTestService("darwin", "npm")
 	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
@@ -97,12 +60,12 @@ func TestConfirmInstalledOwnerRecordsBaselineForOwnedBinary(t *testing.T) {
 		gotPackage = pkg
 		return true, nil
 	}
-	s.updateAdvisories = map[Target]UpdateAdvisory{TargetCodex: {Status: UpdateStatusBehindLatest, LatestVersion: "0.160.1", CheckedAt: time.Now()}}
+
 	baseline, err := s.confirmInstalledOwner(context.Background(), TargetCodex, Plan{Method: "npm", Package: "@openai/codex@latest"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gotPackage != "@openai/codex" || baseline == nil || baseline.path != "/usr/local/bin/codex" || baseline.version != "0.150.0" || baseline.latest != "0.160.1" {
+	if gotPackage != "@openai/codex" || baseline == nil || baseline.path != "/usr/local/bin/codex" || baseline.version != "0.150.0" {
 		t.Fatalf("package = %q baseline = %+v", gotPackage, baseline)
 	}
 }
@@ -114,14 +77,15 @@ func TestConfirmInstalledOwnerTrustsAOInstallWhenBinaryCannotRun(t *testing.T) {
 		return VerifyResult{ResolvedPath: "/Users/test/.npm/bin/codex"}, errors.New("exec format error")
 	})
 	s.ownsInstallation = func(_ context.Context, _ string, method, _ string, _ bool) (bool, error) { return method == "npm", nil }
-	s.updateAdvisories = map[Target]UpdateAdvisory{TargetCodex: {Status: UpdateStatusBehindLatest, LatestVersion: "1.3.0"}}
+
 	baseline, err := s.confirmInstalledOwner(context.Background(), TargetCodex, Plan{Method: "npm", Package: "@openai/codex"})
 	if err != nil {
 		t.Fatalf("recorded AO npm install should allow repair, got %v", err)
 	}
-	if baseline == nil || baseline.latest != "1.3.0" || baseline.path != "/Users/test/.npm/bin/codex" {
+	if baseline == nil || baseline.path != "/Users/test/.npm/bin/codex" {
 		t.Fatalf("recovery baseline = %+v", baseline)
 	}
+	baseline.expected = "1.3.0"
 	for _, output := range []string{"development", "codex 1.2.3"} {
 		if failure, _ := updateOutcome(baseline, VerifyResult{Output: output}); failure == "" {
 			t.Fatalf("recovery accepted %q", output)
@@ -133,7 +97,7 @@ func TestConfirmInstalledOwnerTrustsAOInstallWhenBinaryCannotRun(t *testing.T) {
 }
 
 func TestUpdateOutcomeRequiresKnownNewerReleaseToReachRunningBinary(t *testing.T) {
-	baseline := &installedBaseline{path: "/usr/local/bin/codex", version: "0.150.0", latest: "0.160.1"}
+	baseline := &installedBaseline{path: "/usr/local/bin/codex", version: "0.150.0", expected: "0.160.1"}
 
 	failure, note := updateOutcome(baseline, VerifyResult{ResolvedPath: "/usr/local/bin/codex", Output: "codex-cli 0.160.1"})
 	if failure != "" || !strings.Contains(note, "Updated 0.150.0 to 0.160.1") {
@@ -141,8 +105,8 @@ func TestUpdateOutcomeRequiresKnownNewerReleaseToReachRunningBinary(t *testing.T
 	}
 
 	failure, _ = updateOutcome(baseline, VerifyResult{ResolvedPath: "/usr/local/bin/codex", Output: "codex-cli 0.150.0"})
-	if !strings.Contains(failure, "still reports 0.150.0") {
-		t.Fatalf("unchanged behind latest: failure=%q", failure)
+	if !strings.Contains(failure, "reports 0.150.0") {
+		t.Fatalf("unchanged behind expected: failure=%q", failure)
 	}
 
 	failure, note = updateOutcome(&installedBaseline{path: "/usr/local/bin/codex", version: "0.160.1"}, VerifyResult{ResolvedPath: "/usr/local/bin/codex", Output: "codex-cli 0.160.1"})
@@ -162,25 +126,13 @@ func TestUpdateOutcomeRequiresKnownNewerReleaseToReachRunningBinary(t *testing.T
 
 func TestUpdateOutcomeRejectsUnverifiedOrPartialUpdates(t *testing.T) {
 	for _, output := range []string{"codex 0.155.0", "codex development", "codex 0.149.0"} {
-		failure, _ := updateOutcome(&installedBaseline{version: "0.150.0", latest: "0.160.1"}, VerifyResult{Output: output})
+		failure, _ := updateOutcome(&installedBaseline{version: "0.150.0", expected: "0.160.1"}, VerifyResult{Output: output})
 		if failure == "" {
 			t.Errorf("output %q incorrectly accepted below known target or without a version", output)
 		}
 	}
-	if failure, _ := updateOutcome(&installedBaseline{version: "unparseable", latest: "0.160.1"}, VerifyResult{Output: "codex 0.155.0"}); failure == "" {
+	if failure, _ := updateOutcome(&installedBaseline{version: "unparseable", expected: "0.160.1"}, VerifyResult{Output: "codex 0.155.0"}); failure == "" {
 		t.Fatal("unparseable baseline bypassed known latest")
-	}
-}
-
-func TestUpdateOutcomeReadsBuildSuffixedVersions(t *testing.T) {
-	baseline := &installedBaseline{path: "/Users/test/.amp/bin/amp", version: "0.0.1791033893-g28ae98", latest: "0.0.1791388870-g4d32fb", scheme: versionSchemeFor(TargetGrok)}
-	failure, note := updateOutcome(baseline, VerifyResult{ResolvedPath: baseline.path, Output: "0.0.1791388870-g4d32fb (released 2026-10-07T10:00:00.000Z, 0d ago)"})
-	if failure != "" || !strings.Contains(note, "Updated 0.0.1791033893-g28ae98 to 0.0.1791388870-g4d32fb") {
-		t.Fatalf("failure=%q note=%q", failure, note)
-	}
-	failure, _ = updateOutcome(baseline, VerifyResult{ResolvedPath: baseline.path, Output: "0.0.1791033893-g28ae98"})
-	if failure == "" {
-		t.Fatal("an Amp update that left the old build running did not fail")
 	}
 }
 
@@ -217,41 +169,31 @@ func TestConfirmInstalledOwnerRefusesVendorUpdateOfSystemPackage(t *testing.T) {
 }
 
 func TestUpdateWithoutMethodUsesTheMethodThatOwnsTheBinary(t *testing.T) {
-	for name, advisory := range map[string]*UpdateAdvisory{
-		"from the update advisory": {AgentID: string(TargetCodex), Status: UpdateStatusBehindLatest, CurrentVersion: "1.2.0", LatestVersion: "1.3.0", MaintenanceMethod: "npm", CheckedAt: time.Now()},
-		"from the binary":          nil,
-	} {
-		t.Run(name, func(t *testing.T) {
-			s := newTestService("darwin", "npm", "sh")
-			if advisory != nil {
-				s.updateAdvisories = map[Target]UpdateAdvisory{TargetCodex: *advisory}
-			}
-			version := "1.2.0"
-			s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
-				return VerifyResult{ResolvedPath: "/Users/test/.npm/lib/node_modules/@openai/codex/bin/codex.js", Output: "codex-cli " + version}, nil
-			})
-			s.ownsInstallation = func(_ context.Context, _ string, method, _ string, _ bool) (bool, error) {
-				return method == "npm", nil
-			}
-			var ran []string
-			s.commands = commandRunnerFunc(func(_ context.Context, argv []string, _, _ io.Writer) error {
-				ran = argv
-				version = "1.3.0"
-				return nil
-			})
-			job, err := s.StartAgentOperation(context.Background(), TargetCodex, "", AgentOperationUpdate, "")
-			if err != nil {
-				t.Fatalf("method-less update refused: %v", err)
-			}
-			if job.Method != "npm" {
-				t.Fatalf("method = %q, want npm", job.Method)
-			}
-			s.workers.Wait()
-			waitForStatus(t, s, TargetCodex, StatusSucceeded)
-			if len(ran) == 0 || ran[0] != "npm" {
-				t.Fatalf("ran %v, want the npm update", ran)
-			}
-		})
+	s := newTestService("darwin", "npm", "sh")
+	version := "1.2.0"
+	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+		return VerifyResult{ResolvedPath: "/Users/test/.npm/lib/node_modules/@openai/codex/bin/codex.js", Output: "codex-cli " + version}, nil
+	})
+	s.ownsInstallation = func(_ context.Context, _ string, method, _ string, _ bool) (bool, error) {
+		return method == "npm", nil
+	}
+	var ran []string
+	s.commands = commandRunnerFunc(func(_ context.Context, argv []string, _, _ io.Writer) error {
+		ran = argv
+		version = "1.3.0"
+		return nil
+	})
+	job, err := s.StartAgentOperation(context.Background(), TargetCodex, "", AgentOperationUpdate, "")
+	if err != nil {
+		t.Fatalf("method-less update refused: %v", err)
+	}
+	if job.Method != "npm" {
+		t.Fatalf("method = %q, want npm", job.Method)
+	}
+	s.workers.Wait()
+	waitForStatus(t, s, TargetCodex, StatusSucceeded)
+	if len(ran) == 0 || ran[0] != "npm" {
+		t.Fatalf("ran %v, want the npm update", ran)
 	}
 }
 

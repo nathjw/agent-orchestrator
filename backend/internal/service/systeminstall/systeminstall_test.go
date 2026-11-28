@@ -1375,45 +1375,6 @@ func TestWindowsGrokUpdateTargetsConfirmedDirectory(t *testing.T) {
 	}
 }
 
-func TestKimiUpdateReinstallsAdvisoryReleaseIntoConfirmedDirectory(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("PATH", "/usr/bin:"+home+"/.kimi-code/bin:/bin")
-	binary := home + "/.kimi-code/bin/kimi"
-	s := newTestService("darwin", "bash")
-	t.Cleanup(s.stop)
-	s.updateAdvisories = map[Target]UpdateAdvisory{TargetKimi: {AgentID: string(TargetKimi), Status: UpdateStatusBehindLatest, CurrentVersion: "2.0.2", LatestVersion: "2.2.0", CheckedAt: time.Now()}}
-	var version atomic.Value
-	version.Store("2.0.2")
-	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
-		return VerifyResult{ResolvedPath: binary, Output: version.Load().(string)}, nil
-	})
-	captured := make(chan ports.InstallScriptCommand, 1)
-	s.installScripts = installScriptRunnerFunc(func(_ context.Context, command ports.InstallScriptCommand, _, _ io.Writer) (ports.InstallScriptResult, error) {
-		captured <- command
-		version.Store("2.2.0")
-		return ports.InstallScriptResult{}, nil
-	})
-	s.commands = commandRunnerFunc(func(_ context.Context, argv []string, _, _ io.Writer) error {
-		t.Errorf("update ran %v; Kimi updates must re-run the installer", argv)
-		return nil
-	})
-	if _, err := s.StartAgentOperation(t.Context(), TargetKimi, "official-installer", AgentOperationUpdate, ""); err != nil {
-		t.Fatal(err)
-	}
-	waitForStatus(t, s, TargetKimi, StatusSucceeded)
-	command := <-captured
-	if command.URL != "https://code.kimi.com/kimi-code/install.sh" {
-		t.Fatalf("installer = %s", command.URL)
-	}
-	for _, want := range []string{"KIMI_INSTALL_DIR=" + home + "/.kimi-code", "KIMI_NO_MODIFY_PATH=1", "KIMI_VERSION=2.2.0", "PATH=/usr/bin:/bin"} {
-		if !slices.Contains(command.Env, want) {
-			t.Fatalf("installer environment = %v, want %q", command.Env, want)
-		}
-	}
-}
-
 func TestKimiUpdateBindsOnlyKimiCodeDefaultInstall(t *testing.T) {
 	for _, test := range []struct {
 		goos, binary, home, root string
@@ -1452,31 +1413,6 @@ func TestKimiUpdateBindsOnlyKimiCodeDefaultInstall(t *testing.T) {
 	brew := Plan{Target: TargetKimi, Method: "homebrew", Command: []string{"brew", "upgrade", "kimi-code"}}
 	if got := bindKimiInstallerUpdate("darwin", brew, "/opt/homebrew/bin/kimi", "/Users/test", "/usr/bin"); !reflect.DeepEqual(got, brew) {
 		t.Fatalf("Homebrew plan changed: %+v", got)
-	}
-}
-
-func TestKimiUpdateAdvisoryOffersUpdateOnlyForDefaultInstall(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	for binary, want := range map[string]string{
-		home + "/.kimi-code/bin/kimi": "official-installer",
-		// The legacy Python kimi-cli and a cargo build are not Kimi Code's install.
-		home + "/.local/bin/kimi": "",
-		home + "/.cargo/bin/kimi": "",
-	} {
-		s := newTestService("darwin", "bash")
-		s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
-			return VerifyResult{ResolvedPath: binary, Output: "2.0.2"}, nil
-		})
-		s.officialVersion = func(context.Context, Target) (string, error) { return "2.2.0", nil }
-		advisory, err := s.UpdateAdvisory(t.Context(), TargetKimi, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if advisory.MaintenanceMethod != want {
-			t.Errorf("%s: maintenance method = %q, want %q (advisory %+v)", binary, advisory.MaintenanceMethod, want, advisory)
-		}
 	}
 }
 
@@ -1533,29 +1469,6 @@ func TestFailedUpdateQuotesWhatTheUpdaterReported(t *testing.T) {
 	}
 }
 
-func TestOpenCodeVendorUpdatePinsAdvisoryRelease(t *testing.T) {
-	s := newTestService("darwin", "bash")
-	s.updateAdvisories = map[Target]UpdateAdvisory{TargetOpencode: {AgentID: string(TargetOpencode), Status: UpdateStatusBehindLatest, CurrentVersion: "1.18.34", LatestVersion: "1.18.35", CheckedAt: time.Now()}}
-	version := "1.18.34"
-	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
-		return VerifyResult{ResolvedPath: "/Users/test/.opencode/bin/opencode", Output: version}, nil
-	})
-	var ran []string
-	s.commands = commandRunnerFunc(func(_ context.Context, argv []string, _, _ io.Writer) error {
-		ran = argv
-		version = "1.18.35"
-		return nil
-	})
-	if _, err := s.StartAgentOperation(context.Background(), TargetOpencode, "official-installer", AgentOperationUpdate, ""); err != nil {
-		t.Fatal(err)
-	}
-	s.workers.Wait()
-	waitForStatus(t, s, TargetOpencode, StatusSucceeded)
-	if want := []string{"/Users/test/.opencode/bin/opencode", "upgrade", "1.18.35", "--method", "curl"}; !slices.Equal(ran, want) {
-		t.Fatalf("ran %v, want %v", ran, want)
-	}
-}
-
 func TestKimiListsHomebrewFormulaOnMacOS(t *testing.T) {
 	s := newTestService("darwin", "bash", "brew")
 	planner, err := s.newRequestPlanner(context.Background())
@@ -1575,34 +1488,10 @@ func TestKimiListsHomebrewFormulaOnMacOS(t *testing.T) {
 	}
 }
 
-func TestOpenCodeVendorUpdatePinsApprovedReleaseOverAdvisory(t *testing.T) {
+func TestOpenCodeVendorUpdateWithoutVersionUsesVendorDefault(t *testing.T) {
 	s := newTestService("darwin", "bash")
-	s.updateAdvisories = map[Target]UpdateAdvisory{TargetOpencode: {AgentID: string(TargetOpencode), Status: UpdateStatusBehindLatest, CurrentVersion: "1.18.34", LatestVersion: "1.18.36", CheckedAt: time.Now()}}
-	version := "1.18.34"
-	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
-		return VerifyResult{ResolvedPath: "/Users/test/.opencode/bin/opencode", Output: version}, nil
-	})
-	var ran []string
-	s.commands = commandRunnerFunc(func(_ context.Context, argv []string, _, _ io.Writer) error {
-		ran = argv
-		version = "1.18.35"
-		return nil
-	})
-	if _, err := s.StartAgentOperation(context.Background(), TargetOpencode, "official-installer", AgentOperationUpdate, "1.18.35"); err != nil {
-		t.Fatal(err)
-	}
-	s.workers.Wait()
-	if want := []string{"/Users/test/.opencode/bin/opencode", "upgrade", "1.18.35", "--method", "curl"}; !slices.Equal(ran, want) {
-		t.Fatalf("ran %v, want the approved release %v", ran, want)
-	}
-	// Reaching the approved release is success, though 1.18.36 was announced.
-	waitForStatus(t, s, TargetOpencode, StatusSucceeded)
-}
+	// An update without a requested version lets the vendor choose its release.
 
-func TestOpenCodeVendorUpdateNeverPinsAStaleCachedRelease(t *testing.T) {
-	s := newTestService("darwin", "bash")
-	// The cache still announces 1.18.35, but 1.18.36 was installed since.
-	s.updateAdvisories = map[Target]UpdateAdvisory{TargetOpencode: {AgentID: string(TargetOpencode), Status: UpdateStatusBehindLatest, CurrentVersion: "1.18.34", LatestVersion: "1.18.35", CheckedAt: time.Now()}}
 	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
 		return VerifyResult{ResolvedPath: "/Users/test/.opencode/bin/opencode", Output: "1.18.36"}, nil
 	})
@@ -1623,7 +1512,7 @@ func TestOpenCodeVendorUpdateNeverPinsAStaleCachedRelease(t *testing.T) {
 func TestOpenCodeVendorUpdateNeverPinsUnvettedApprovedRelease(t *testing.T) {
 	newService := func(ran *[]string) *Service {
 		s := newTestService("darwin", "bash")
-		s.updateAdvisories = map[Target]UpdateAdvisory{TargetOpencode: {AgentID: string(TargetOpencode), Status: UpdateStatusBehindLatest, CurrentVersion: "1.18.34", LatestVersion: "1.18.36", CheckedAt: time.Now()}}
+
 		s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
 			return VerifyResult{ResolvedPath: "/Users/test/.opencode/bin/opencode", Output: "1.18.34"}, nil
 		})
@@ -1644,15 +1533,15 @@ func TestOpenCodeVendorUpdateNeverPinsUnvettedApprovedRelease(t *testing.T) {
 			t.Fatalf("expectedVersion %s ran %v", downgrade, ran)
 		}
 	}
-	// A release the advisory has not seen is a verification floor only.
+	// For vendor updates, the requested release remains a verification floor.
 	var ran []string
 	s := newService(&ran)
 	if _, err := s.StartAgentOperation(context.Background(), TargetOpencode, "official-installer", AgentOperationUpdate, "9.9.9"); err != nil {
 		t.Fatal(err)
 	}
 	s.workers.Wait()
-	if want := []string{"/Users/test/.opencode/bin/opencode", "upgrade", "1.18.36", "--method", "curl"}; !slices.Equal(ran, want) {
-		t.Fatalf("ran %v, want the advisory release %v", ran, want)
+	if want := []string{"/Users/test/.opencode/bin/opencode", "upgrade", "--method", "curl"}; !slices.Equal(ran, want) {
+		t.Fatalf("ran %v, want the vendor default %v", ran, want)
 	}
 }
 
@@ -1701,7 +1590,7 @@ func TestHarnessUpdateIsBlockedWhileItsReviewerRuns(t *testing.T) {
 
 func TestHomebrewUpdateRefreshesMetadataBeforeUpgrading(t *testing.T) {
 	s := newTestService("darwin", "bash", "brew")
-	s.updateAdvisories = map[Target]UpdateAdvisory{TargetKimi: {AgentID: string(TargetKimi), Status: UpdateStatusBehindLatest, CurrentVersion: "1.2.0", LatestVersion: "1.3.0", CheckedAt: time.Now()}}
+
 	version := "1.2.0"
 	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
 		return VerifyResult{ResolvedPath: "/opt/homebrew/Cellar/kimi-code/1.2.0/bin/kimi", Output: version}, nil

@@ -79,10 +79,6 @@ func versionAtMost(scheme versionScheme, left, right string) bool {
 	return canCompare && comparison <= 0
 }
 
-func unorderedBuilds(installed, latest updateVersion) bool {
-	return installed.build != "" && latest.build != "" && installed.build != latest.build
-}
-
 func sameRelease(a, b updateVersion) bool {
 	return a.core == b.core && slices.Equal(a.prerelease, b.prerelease)
 }

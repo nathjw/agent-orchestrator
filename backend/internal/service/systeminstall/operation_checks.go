@@ -156,28 +156,12 @@ func nodePackageAt(segments []string, index int) string {
 	return pkg
 }
 
-// officialChannelFits reports whether an official release channel describes
-// a binary in this layout. A binary inside another tool's layout follows that
-// tool's channel, which can lag or lead the vendor's, so comparing it with
-// the vendor channel could raise a permanent false update warning.
-func officialChannelFits(kind officialSourceKind, layout string) bool {
-	switch layout {
-	case "":
-		return true
-	case layoutNPM:
-		return kind == officialNPM
-	default:
-		return false
-	}
-}
-
 // installedBaseline is the harness binary as it was before an update, used to
 // confirm the update changed the copy sessions actually run.
 type installedBaseline struct {
 	target   Target
 	path     string
 	version  string
-	latest   string
 	expected string
 	scheme   versionScheme
 }
@@ -217,11 +201,6 @@ func (s *Service) confirmInstalledOwner(ctx context.Context, target Target, plan
 		version, _ := scheme.find(verified.Output)
 		baseline = &installedBaseline{target: target, path: verified.ResolvedPath, version: version.display, scheme: scheme}
 	}
-	s.mu.Lock()
-	if advisory, ok := s.updateAdvisories[target]; ok && advisory.Status == UpdateStatusBehindLatest {
-		baseline.latest = advisory.LatestVersion
-	}
-	s.mu.Unlock()
 	return baseline, nil
 }
 
@@ -244,7 +223,7 @@ func (s *Service) methodOwnsBinary(ctx context.Context, plan Plan, path string) 
 	default:
 		// Vendor installers write their own locations; any package tool's
 		// layout means another installer owns this binary.
-		return vendorLayout(plan.Target, packageLayout(path))
+		return packageLayout(path) == ""
 	}
 }
 
@@ -270,30 +249,10 @@ func updateOutcome(baseline *installedBaseline, result VerifyResult) (failure, n
 			return fmt.Sprintf("The update finished, but it reports %s, not the requested version %s.", after.display, baseline.expected), note
 		}
 	}
-	latest, latestOK := baseline.scheme.parse(baseline.latest)
-	if baseline.latest != "" && !latestOK {
-		return "The update finished, but Orchestrator could not read the target version.", note
-	}
-	if comparison, versionsComparable := baseline.scheme.compare(after, latest); latestOK && versionsComparable && comparison < 0 {
-		// The path stays in diagnostics; the notice only needs the versions.
-		hint := "The update may have changed a different installation."
-		if result.ResolvedPath != "" {
-			hint = fmt.Sprintf("The update may have changed a different installation than %s.", result.ResolvedPath)
-		}
-		return fmt.Sprintf("The update finished, but it still reports %s (latest is %s).", after.display, latest.display), strings.TrimSpace(note + " " + hint)
-	}
-	if _, canCompare := baseline.scheme.compare(after, latest); latestOK && !canCompare {
-		return "The update finished, but on a different release channel.", note
-	}
 	if !beforeOK {
 		return "", strings.TrimSpace(fmt.Sprintf("Verified version %s. %s", after.display, note))
 	}
 	comparison, canCompare := baseline.scheme.compare(after, before)
-	if !canCompare && latestOK && after.display == latest.display {
-		// A same-version rebuild (e.g. Cursor's same-day build) has no order
-		// against the old build, but reaching the announced build is an update.
-		return "", strings.TrimSpace(fmt.Sprintf("Updated %s to %s. %s", before.display, after.display, note))
-	}
 	if !canCompare || comparison < 0 {
 		return "The update finished, but the version went back or changed release channel.", note
 	}

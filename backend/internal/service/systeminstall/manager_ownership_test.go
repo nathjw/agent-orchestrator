@@ -61,9 +61,6 @@ func TestNodeShimTargetsPackageReadsNPMCmdShim(t *testing.T) {
 	if owned, err := nodeShimTargetsPackage(shim, packageRoot); err != nil || !owned {
 		t.Fatalf("npm cmd shim owned=%t err=%v", owned, err)
 	}
-	if got, want := nodeShimTarget(shim), filepath.Join(packageRoot, "bin", "codex.js"); got != want {
-		t.Fatalf("nodeShimTarget = %q, want %q", got, want)
-	}
 }
 
 func TestManagerOwnsBinaryAcceptsWindowsNPMShimForExpectedPackageOnly(t *testing.T) {

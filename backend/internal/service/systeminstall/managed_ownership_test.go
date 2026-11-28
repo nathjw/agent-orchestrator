@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
-	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -87,10 +86,7 @@ func TestManagedUpdateAdoptsExternalLauncher(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, version := range []string{"1.1.0", "1.2.0"} {
-				f.s.updateAdvisories = map[Target]UpdateAdvisory{TargetCodex: {
-					AgentID: string(TargetCodex), Status: UpdateStatusBehindLatest, LatestVersion: version,
-					MaintenanceMethod: method, CheckedAt: time.Now(),
-				}}
+
 				if _, err := f.s.StartAgentOperation(context.Background(), TargetCodex, method, AgentOperationUpdate, version); err != nil {
 					t.Fatalf("update to %s: %v", version, err)
 				}

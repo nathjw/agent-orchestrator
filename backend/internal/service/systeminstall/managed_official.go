@@ -172,25 +172,6 @@ func (s requestPlanner) officialManagedScript(plan Plan, installScript *ports.In
 	return script, true
 }
 
-// officialManagedUpdate reports whether one of plans, a target's install
-// plans, is an official installer AO runs into a release of its own. Such an
-// update maintains the copy sessions run wherever the vendor's installer put
-// the user's copy, since it never writes there.
-func (s *Service) officialManagedUpdate(plans []Plan) bool {
-	if s.managedRoot == "" {
-		return false
-	}
-	for _, plan := range plans {
-		if plan.Method != "official-installer" || plan.Unsupported {
-			continue
-		}
-		if _, ok := s.officialManagedRecipeFor(plan); ok {
-			return true
-		}
-	}
-	return false
-}
-
 // runOfficialManagedInstall installs one release into dir: the vendor's
 // installer script, or the recipe's own download.
 func (s *Service) runOfficialManagedInstall(ctx context.Context, plan Plan, recipe officialManagedRecipe, pin, dir string, env []string, out io.Writer) error {

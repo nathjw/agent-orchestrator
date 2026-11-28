@@ -120,11 +120,6 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 	default:
 		plans = []Plan{{Target: target, Unsupported: true, Method: "manual", Reason: "unknown install target"}}
 	}
-	if owner, ok := s.derivedOwnerFor(target); ok {
-		if derived, ok := s.derivedOwnerPlan(target, owner); ok {
-			plans = withDerivedOwner(plans, derived)
-		}
-	}
 	for index := range plans {
 		plans[index].DocsURL = agentDocumentationURLs[target]
 		plans[index] = s.planForOperation(plans[index], operation)
@@ -376,40 +371,8 @@ func (s *Service) planPowerShellInstaller(target Target, url string) Plan {
 	return Plan{Target: target, Unsupported: true, Method: "official-installer", Reason: "PowerShell was not found on PATH."}
 }
 
-func (s *Service) planUV(target Target, pkg string) Plan {
-	if _, err := s.executables.LookPath("uv"); err != nil {
-		return Plan{Target: target, Unsupported: true, Method: "uv", Reason: "uv was not found on PATH. Install uv, then retry."}
-	}
-	return Plan{Target: target, Method: "uv", Command: []string{"uv", "tool", "install", pkg}, Package: pkg}
-}
-
-func (s *Service) planPipx(target Target, pkg string) Plan {
-	if _, err := s.executables.LookPath("pipx"); err != nil {
-		return Plan{Target: target, Unsupported: true, Method: "pipx", Reason: "pipx was not found on PATH. Install pipx, then retry."}
-	}
-	return Plan{Target: target, Method: "pipx", Command: []string{"pipx", "install", pkg}, Package: pkg}
-}
-
 func manualPlan(target Target, reason, docsURL string) Plan {
 	return Plan{Target: target, Unsupported: true, Method: "manual", Reason: reason, DocsURL: docsURL}
-}
-
-// pinVendorUpdate asks OpenCode and Kimi's installer for the exact release
-// the update advisory reported, so the version installed is the one the
-// update badge announced.
-func pinVendorUpdate(plan Plan, latest string) Plan {
-	if plan.Method != "official-installer" || latest == "" {
-		return plan
-	}
-	if plan.Target == TargetKimi && plan.Script != nil {
-		plan.Script = withInstallerEnv(plan.Script, "KIMI_VERSION="+latest)
-		return plan
-	}
-	if plan.Target != TargetOpencode || len(plan.Command) < 2 {
-		return plan
-	}
-	plan.Command = append([]string{plan.Command[0], plan.Command[1], latest}, plan.Command[2:]...)
-	return plan
 }
 
 // openCodeV2HomebrewKeg is the opencode-v2 formula's keg name, and
@@ -668,7 +631,7 @@ func (s *Service) validateNPMUpdateTarget(ctx context.Context, plan Plan, planne
 
 // toolVersion runs a version probe and parses its first line.
 func (s *Service) toolVersion(ctx context.Context, argv ...string) ([3]int, bool) {
-	output, err := runProbe(ctx, s.commands, localProbeTimeout, false, argv)
+	output, err := runProbe(ctx, s.commands, false, argv)
 	if err != nil {
 		return [3]int{}, false
 	}

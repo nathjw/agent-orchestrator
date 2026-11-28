@@ -265,9 +265,6 @@ func (s *Service) runManagedInstall(ctx context.Context, plan Plan, baseline *in
 	pin := plan.managedPin
 	if pin == "" && baseline != nil {
 		pin = baseline.expected
-		if pin == "" {
-			pin = baseline.latest
-		}
 	}
 	binRel := managedBinRel(s.goos, plan.Method, cli)
 	if recipe, ok := s.officialManagedRecipeFor(plan); ok {

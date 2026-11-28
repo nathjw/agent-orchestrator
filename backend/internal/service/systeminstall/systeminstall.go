@@ -348,9 +348,6 @@ type Deps struct {
 	Sessions SessionLister
 	// Reviewers, when set, keeps maintenance away from live reviewers too.
 	Reviewers ReviewerLister
-	// DisableUpdateChecks stops update advisories from reaching the network
-	// (AO_HARNESS_UPDATE_CHECKS=off).
-	DisableUpdateChecks bool
 	// DisableUpdateWhileRunning makes every update wait for the harness's
 	// sessions to end, as before update-while-running existed
 	// (AO_UPDATE_WHILE_RUNNING=off).
@@ -407,12 +404,9 @@ type Service struct {
 	// Tests shorten it.
 	cleanupStepLimit time.Duration
 	// persistenceTimeout bounds worker-owned transition and terminal writes.
-	persistenceTimeout   time.Duration
-	onSucceeded          func(Target)
-	managedVersion       managedVersionChecker
-	ownsInstallation     func(context.Context, string, string, string, bool) (bool, error)
-	updateAdvisories     map[Target]UpdateAdvisory
-	updateChecksDisabled bool
+	persistenceTimeout time.Duration
+	onSucceeded        func(Target)
+	ownsInstallation   func(context.Context, string, string, string, bool) (bool, error)
 	// updateWhileRunningDisabled forces every update to wait for sessions.
 	updateWhileRunningDisabled bool
 	// managedRoot holds AO's versioned harness installs; "" turns them off.
@@ -435,15 +429,7 @@ type Service struct {
 	updateObserver HarnessUpdateObserver
 	// deferredCleanups are Homebrew formulas whose old keg is kept until the
 	// sessions that run it have moved to the new release.
-	deferredCleanups    map[Target]string
-	derivedOwners       map[Target]derivedOwner
-	updateAdvisoryCalls map[Target]*updateAdvisoryCall
-	// updateCheckSlots bounds concurrent update checks to
-	// maxConcurrentUpdateChecks; created on first use.
-	updateCheckSlots chan struct{}
-	// officialVersion reads a vendor release channel when no package manager
-	// owns the harness binary.
-	officialVersion func(context.Context, Target) (string, error)
+	deferredCleanups map[Target]string
 }
 
 // requestPlanner carries one immutable capability snapshot through all recipe
@@ -501,7 +487,6 @@ func NewWithDeps(executables ports.ExecutableFinder, commands ports.CommandRunne
 		verifier:                   deps.Verifier,
 		sessions:                   deps.Sessions,
 		reviewers:                  deps.Reviewers,
-		updateChecksDisabled:       deps.DisableUpdateChecks,
 		updateWhileRunningDisabled: deps.DisableUpdateWhileRunning,
 		updateWhenIdle:             deps.UpdateWhenIdle,
 		managedRoot:                deps.ManagedRoot,
@@ -511,11 +496,7 @@ func NewWithDeps(executables ports.ExecutableFinder, commands ports.CommandRunne
 		persistenceTimeout:         defaultPersistenceTimeout,
 		stop:                       stop,
 		backgroundContext:          backgroundContext,
-		managedVersion:             newManagedVersionChecker(commands, nil),
-		officialVersion:            officialReleaseVersion(),
 		ownsInstallation:           managerOwnsBinary(commands),
-		updateAdvisories:           make(map[Target]UpdateAdvisory),
-		updateAdvisoryCalls:        make(map[Target]*updateAdvisoryCall),
 		pathWritable:               pathWritable,
 		privateNPMPrefixes:         deps.PrivateNPMPrefixes,
 		privateInstallerHomes:      deps.PrivateInstallerHomes,
@@ -805,28 +786,7 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 			return Job{}, ErrUpdateVersion
 		}
 		// Pin the version the user approved into this job's immutable baseline.
-		// Concurrent advisory refreshes cannot erase this verification floor.
 		baseline.expected = expected
-	}
-	if operation == AgentOperationUpdate && baseline != nil {
-		// A cached latest at or below the version just probed is stale (the
-		// harness was updated elsewhere); pinning it would move it backwards.
-		if baseline.latest != "" && versionAtMost(baseline.scheme, baseline.latest, baseline.version) {
-			baseline.latest = ""
-		}
-		// Install the release the user approved when it is one the advisory
-		// knows exists, else the one the advisory announced. The client value
-		// never reaches the command unless it lies between installed and latest.
-		pin := baseline.latest
-		if baseline.expected != "" && baseline.version != "" && versionAtMost(baseline.scheme, baseline.expected, baseline.latest) {
-			pin = baseline.expected
-		}
-		if pin != "" {
-			// The job succeeds once it reaches the release it installs, even
-			// if a newer one was announced meanwhile.
-			baseline.latest = pin
-		}
-		plan = pinVendorUpdate(plan, pin)
 	}
 	if operation == AgentOperationUpdate {
 		// Sessions are checked once the plan is final: whether an update may run
@@ -914,21 +874,10 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 }
 
 // owningUpdatePlan picks the update plan whose method owns the binary
-// sessions run, for an update request that names no method. The latest
-// advisory's maintenance method is preferred; otherwise each available
+// sessions run, for an update request that names no method. Each available
 // method is checked against the resolved binary. ok is false when no method
 // is confirmed, and the caller's plan is then refused by confirmInstalledOwner.
 func (s *Service) owningUpdatePlan(ctx context.Context, target Target, plans []Plan) (Plan, bool) {
-	s.mu.Lock()
-	advisory, hasAdvisory := s.updateAdvisories[target]
-	s.mu.Unlock()
-	if hasAdvisory && advisory.MaintenanceMethod != "" {
-		for _, plan := range plans {
-			if plan.ownershipMethod() == advisory.MaintenanceMethod && !plan.Unsupported {
-				return plan, true
-			}
-		}
-	}
 	if s.verifier == nil {
 		return Plan{}, false
 	}
@@ -960,15 +909,10 @@ func (s *Service) harnessGate(harness domain.AgentHarness) *sync.RWMutex {
 
 // TryBeginHarnessUse prevents session launches from racing replacement of the
 // selected harness executable. The returned release must be called after launch.
-// A launch also notices a binary replaced outside AO and drops its stale
-// update advisory.
 func (s *Service) TryBeginHarnessUse(harness domain.AgentHarness) (func(), bool) {
 	gate := s.harnessGate(harness)
 	if !gate.TryRLock() && !s.waitForHarnessChange(Target(harness), gate) {
 		return nil, false
-	}
-	if IsAgentTarget(Target(harness)) {
-		s.forgetReplacedBinary(Target(harness))
 	}
 	return gate.RUnlock, true
 }
@@ -1489,10 +1433,6 @@ func (s *Service) finishAgentJob(job *Job, status Status, output, errorMessage, 
 	}
 	job.FinishedAt = &now
 	job.UpdatedAt = &now
-	delete(s.updateAdvisories, job.Target)
-	delete(s.updateAdvisoryCalls, job.Target)
-	// The next advisory re-derives the owner of whatever binary now runs.
-	delete(s.derivedOwners, job.Target)
 	snapshot := *job
 	callback := s.onSucceeded
 	target := job.Target
