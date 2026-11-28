@@ -10,7 +10,6 @@ import type { TerminalMux } from "../lib/terminal-mux";
 import type { TerminalTarget } from "../types/terminal";
 import type { WorkspaceSession } from "../types/workspace";
 import { useUiStore } from "../stores/ui-store";
-import { useTerminalResetStore } from "../stores/terminal-reset-store";
 import {
 	TerminalCacheProvider,
 	TerminalPane,
@@ -65,16 +64,6 @@ const dropSetup = vi.hoisted(() => ({
 }));
 // Read through a function: an assignment in a test would otherwise narrow it for the checks that follow.
 const droppedFileProps = () => dropSetup.props;
-
-const cloudRestoreMock = vi.hoisted(() => vi.fn(async () => ({})));
-vi.mock("../hooks/useCloudCp", () => ({
-	createRendererCloudCpClient: () => ({ restoreSession: cloudRestoreMock }),
-	useCloudCp: () => ({
-		baseUrl: "https://cloud.example.test",
-		client: {},
-		ready: true,
-	}),
-}));
 
 vi.mock("../lib/api-client", () => ({
 	apiClient: {
@@ -228,7 +217,6 @@ function renderPane(
 	inputRequest?: { id: number; data: string },
 	onInputRequestResult?: (id: number, accepted: boolean) => void,
 	terminalTarget?: TerminalTarget,
-	onTerminalContentReadyChange?: (ready: boolean) => void,
 ) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const previousAO = window.ao;
@@ -241,7 +229,6 @@ function renderPane(
 					fontSize={12}
 					inputRequest={inputRequest}
 					onInputRequestResult={onInputRequestResult}
-					onTerminalContentReadyChange={onTerminalContentReadyChange}
 					session={session}
 					terminalTarget={terminalTarget}
 					theme="dark"
@@ -444,47 +431,6 @@ describe("TerminalPane empty states", () => {
 		}
 	});
 
-	it("refreshes cloud review state without showing a false terminal-ended banner", async () => {
-		const previousAO = window.ao;
-		window.ao = {} as typeof window.ao;
-		terminalState.value = "exited";
-		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
-		const cloudSession = {
-			...worker,
-			cloud: { orgId: "cloud-org" },
-		} satisfies WorkspaceSession;
-		try {
-			render(
-				<QueryClientProvider client={queryClient}>
-					<TerminalPane
-						daemonReady
-						fontSize={12}
-						session={cloudSession}
-						terminalTarget={{
-							handleId: "reviewer-1",
-							harness: "codex",
-							kind: "reviewer",
-							reviewStatus: "running",
-							sessionId: cloudSession.id,
-						}}
-						theme="dark"
-					/>
-				</QueryClientProvider>,
-			);
-
-			await waitFor(() =>
-				expect(invalidateQueries).toHaveBeenCalledWith({
-					queryKey: ["cloud-session-reviews"],
-				}),
-			);
-			expect(screen.queryByText("Terminal ended")).not.toBeInTheDocument();
-			expect(screen.queryByText("Review terminal has ended.")).not.toBeInTheDocument();
-		} finally {
-			window.ao = previousAO;
-		}
-	});
-
 	it("uses the full top, right, and bottom extent for the terminal grid", () => {
 		const view = renderPane({ ...worker, terminalHandleId: "term-1" });
 		try {
@@ -611,48 +557,6 @@ describe("TerminalPane replay cover", () => {
 			// xterm keeps rendering underneath — covered, never unmounted, so the
 			// grid it measures stays correct.
 			expect(screen.getByTestId("xterm")).toBeInTheDocument();
-		} finally {
-			view.restore();
-		}
-	});
-
-	it("keeps Cloud startup on Connecting until the agent terminal draws", () => {
-		replaySettled.value = false;
-		const view = renderPane({ ...worker, terminalHandleId: "term-1", cloud: { orgId: "org-1" } });
-		try {
-			// Before the first attach, a cloud terminal shows the single opaque
-			// connecting cover (not the replay cover), with a bare "Connecting".
-			expect(screen.getByTestId("terminal-connecting-cover")).toHaveTextContent("Connecting");
-		} finally {
-			view.restore();
-		}
-	});
-
-	it("reports the cloud agent ready only after its first replay is painted", async () => {
-		const onContentReady = vi.fn();
-		let finishPaint: (() => void) | undefined;
-		prepareForActivationMock.mockImplementation(() => new Promise<void>((resolve) => { finishPaint = resolve; }));
-		terminalState.value = "attached";
-		hasAttached.value = true;
-		replaySettled.value = false;
-		const session = { ...worker, terminalHandleId: "term-1", cloud: { orgId: "org-1" } };
-		const view = renderPane(session, undefined, undefined, undefined, onContentReady);
-		try {
-			expect(onContentReady).toHaveBeenLastCalledWith(false);
-			replaySettled.value = true;
-			view.rerender(
-				<QueryClientProvider client={view.queryClient}>
-					<TooltipProvider>
-						<TerminalPane daemonReady fontSize={12} onTerminalContentReadyChange={onContentReady} session={session} theme="dark" />
-					</TooltipProvider>
-				</QueryClientProvider>,
-			);
-			expect(onContentReady).toHaveBeenLastCalledWith(false);
-			await act(async () => finishPaint?.());
-			expect(onContentReady).toHaveBeenLastCalledWith(false);
-			expect(screen.getByTestId("terminal-connecting-cover")).toBeInTheDocument();
-			act(() => visibleContentCallback.value?.());
-			await waitFor(() => expect(onContentReady).toHaveBeenLastCalledWith(true));
 		} finally {
 			view.restore();
 		}
@@ -970,13 +874,12 @@ describe("TerminalCacheProvider", () => {
 		}
 	});
 
-	it("adopts a fresh cloud worker's first epoch in place without remounting", async () => {
-		// A fresh cloud worker attaches before its sandbox is up, while the epoch is
+	it("adopts a worker's first reported generation in place without remounting", async () => {
+		// A worker attaches before its generation is reported, while the epoch is
 		// still unknown; the moment the worker comes online the polled epoch flips
 		// from undefined to its first value. That must NOT remount the just-attached
 		// pane, which the user would see as connected -> blank -> terminal.
-		const cloud = { orgId: "cloud-org" } as const;
-		const connecting = { ...sessionA, cloud, terminalGeneration: undefined };
+		const connecting = { ...sessionA, terminalGeneration: undefined };
 		const online = { ...connecting, terminalGeneration: "5605" };
 		const view = renderCachedPane({ session: connecting, sessions: [connecting] });
 		try {
@@ -1168,48 +1071,6 @@ describe("TerminalCacheProvider", () => {
 });
 
 describe("terminal restore", () => {
-	it("does not show the terminal-ended strip for a Cloud agent", () => {
-		terminalState.value = "exited";
-		const view = renderPane({ ...worker, cloud: { orgId: "org-1" }, terminalHandleId: "term-1" });
-		try {
-			expect(screen.queryByText("This terminal process ended, but the session is not marked terminated yet.")).not.toBeInTheDocument();
-			expect(screen.queryByText("TERMINAL ENDED")).not.toBeInTheDocument();
-		} finally {
-			view.restore();
-		}
-	});
-
-	it("restores an archived Cloud session from the strip through the control plane", async () => {
-		terminalState.value = "exited";
-		const view = renderPane({ ...worker, isTerminated: true, status: "terminated", cloud: { orgId: "org-1" }, terminalHandleId: "term-1" });
-		// Restore finds a Cloud session in the Cloud listing, which keeps archived rows.
-		view.queryClient.setQueryData(["settings"], { cloudControlPlaneUrl: "https://cloud.example.test" });
-		view.queryClient.setQueryData(["cloud-sessions", "https://cloud.example.test", "org-1"], [{ id: worker.id, kind: "worker", workerEpoch: 3 }]);
-		try {
-			expect(screen.getByText("Session terminated")).toBeInTheDocument();
-			await userEvent.click(screen.getByRole("button", { name: "Restore session" }));
-			await waitFor(() => expect(cloudRestoreMock).toHaveBeenCalledWith("org-1", worker.id));
-			expect(postMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/restore", expect.anything());
-		} finally {
-			view.restore();
-			// The restore leaves the session waiting for its new box; later tests reuse its id.
-			useTerminalResetStore.getState().markConnected(worker.id);
-		}
-	});
-
-	it("offers no Restore to a guest on an archived Cloud session shared with them", () => {
-		// Only the sharer's organization restores a session; a guest's restore
-		// would not even reach the control plane (the session is not in their
-		// own Cloud listing), it would go to this machine's daemon instead.
-		terminalState.value = "exited";
-		const view = renderPane({ ...worker, isTerminated: true, status: "terminated", cloud: { orgId: "org-1", shared: true }, terminalHandleId: "term-1" });
-		try {
-			expect(screen.queryByRole("button", { name: "Restore session" })).not.toBeInTheDocument();
-			expect(postMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/restore", expect.anything());
-		} finally {
-			view.restore();
-		}
-	});
 
 	it.each([
 		["exited", undefined],
@@ -1292,23 +1153,6 @@ describe("terminal restore", () => {
 			},
 		);
 
-		// A Cloud session's exited agent restarts in its live worker through the
-		// control plane (ResumeAgentControl), never through the local daemon.
-		it("offers resume for a cloud session whose agent exited", () => {
-			terminalState.value = "exited";
-			const view = renderPane({
-				...worker,
-				...exited,
-				cloud: { orgId: "org-1" },
-			});
-			try {
-				expect(screen.getByText("Agent exited")).toBeInTheDocument();
-				expect(screen.getByRole("button", { name: "Resume agent" })).toBeInTheDocument();
-			} finally {
-				view.restore();
-			}
-		});
-
 		it("offers restore and not resume once the row is terminated", () => {
 			terminalState.value = "exited";
 			const view = renderPane({
@@ -1382,23 +1226,18 @@ describe("terminal restore", () => {
 });
 
 describe("providerScrollsByKeyboard", () => {
-	// opencode, its derivatives kilocode and MiMo Code, and grok use TUIs that scroll their own transcripts
+	// OpenCode, DSH and Grok scroll their own transcripts
 	// by keyboard and ignore SGR wheel reports, so they must opt into the
 	// PageUp/PageDown wheel routing (see XtermTerminal's paneScrollsByKeyboard).
 	it("is true for keyboard-scroll TUIs", () => {
 		expect(providerScrollsByKeyboard("opencode")).toBe(true);
 		expect(providerScrollsByKeyboard("opencode-v2")).toBe(true);
-		expect(providerScrollsByKeyboard("kilocode")).toBe(true);
 		expect(providerScrollsByKeyboard("grok")).toBe(true);
-		expect(providerScrollsByKeyboard("mimo-code")).toBe(true);
 	});
 
 	it("is false for mouse-report/native-scroll providers", () => {
 		expect(providerScrollsByKeyboard("codex")).toBe(false);
 		expect(providerScrollsByKeyboard("claude-code")).toBe(false);
-		// Muse writes its transcript to the normal buffer. PageUp is ignored by
-		// Muse, so wheel input must stay on the SGR -> tmux copy-mode path.
-		expect(providerScrollsByKeyboard("muse")).toBe(false);
 	});
 
 	it("is false when the provider is unknown", () => {
