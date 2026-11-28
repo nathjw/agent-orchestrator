@@ -208,8 +208,6 @@ type sessionLifecycle interface {
 	// records sessions with nothing left on disk; it never deletes a worktree
 	// the user has not asked to remove.
 	ReconcileWorkspaceCleanup(ctx context.Context) error
-	MarkHarnessUpdated(ctx context.Context, harness domain.AgentHarness, version string, at time.Time) error
-	CountStaleBinarySessions(ctx context.Context) (map[domain.AgentHarness]int64, error)
 	RestoreAll(ctx context.Context) error
 	WaitBackgroundWorkers(ctx context.Context) error
 	WaitAgentSwitchWorkers(ctx context.Context) error

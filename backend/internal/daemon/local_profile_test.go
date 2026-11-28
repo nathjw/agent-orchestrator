@@ -9,11 +9,10 @@ import (
 
 func TestLocalProfileOverridesLegacyConfiguration(t *testing.T) {
 	cfg := config.Config{DataDir: t.TempDir(), Port: 3001,
-		UpdateWhileRunning: true,
-		AgentBrowserURL:    "http://127.0.0.1:9222", AgentBrowserToken: "legacy"}
+		AgentBrowserURL: "http://127.0.0.1:9222", AgentBrowserToken: "legacy"}
 
 	applyLocalProfile(&cfg)
-	if cfg.UpdateWhileRunning || cfg.AgentBrowserURL != "" || cfg.AgentBrowserToken != "" {
+	if cfg.AgentBrowserURL != "" || cfg.AgentBrowserToken != "" {
 		t.Fatal("excluded capability survived")
 	}
 	if cfg.Port != 3001 || cfg.DataDir == "" {

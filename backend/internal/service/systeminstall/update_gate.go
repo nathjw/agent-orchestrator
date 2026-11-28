@@ -8,29 +8,12 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
-// UpdateWhileRunning is how safely an update can replace a harness binary that
-// open sessions are still running.
-type UpdateWhileRunning string
-
-const (
-	// UpdateWhileRunningSafe means the installer keeps the running version on
-	// disk, so live sessions keep working on it until they restart.
-	UpdateWhileRunningSafe UpdateWhileRunning = "safe"
-	// UpdateWhileRunningWarn means the installer may remove files the running
-	// version still loads. The effective update gate blocks these methods
-	// while sessions are live.
-	UpdateWhileRunningWarn UpdateWhileRunning = "warn"
-	// UpdateWhileRunningBlocked means live sessions must end before the update.
-	UpdateWhileRunningBlocked UpdateWhileRunning = "blocked"
-)
-
 // HarnessActiveError reports the live work that kept a harness operation from
 // starting. It unwraps to ErrHarnessActive so existing callers keep matching.
 type HarnessActiveError struct {
 	Target      Target
 	SessionIDs  []domain.SessionID
 	ReviewerIDs []domain.SessionID
-	Level       UpdateWhileRunning
 	// Starting means a session or reviewer launch holds the harness right now.
 	Starting bool
 }
@@ -58,67 +41,6 @@ func (e *HarnessActiveError) Count() int {
 func liveSession(session domain.SessionRecord) bool {
 	return !session.IsTerminated && !session.IsTaskPreparation &&
 		session.HibernatedAt == nil && session.Activity.State != domain.ActivityExited
-}
-
-// updateWhileRunningLevel classifies an update method by what its installer
-// does to the version open sessions run. Vendor installers that keep each
-// release in its own directory, and Homebrew formulas with cleanup deferred,
-// leave the running release in place (safe). Casks, other self-updaters and
-// package managers that rewrite a shared tree replace it (warn): the update
-// waits until those sessions are idle and restarts them around the install. Managed package
-// installs are promoted to safe only after selecting the side-by-side plan.
-// Windows cannot replace a running executable at all, so its updates
-// wait for idle sessions and restart them around the install.
-func updateWhileRunningLevel(goos string, target Target, method string, cask bool, pkg string) UpdateWhileRunning {
-	if goos == "windows" {
-		return UpdateWhileRunningBlocked
-	}
-	switch method {
-	case "homebrew":
-		if cask && (pkg == "" || singleBinaryCasks[target] != pkg) {
-			return UpdateWhileRunningWarn
-		}
-		return UpdateWhileRunningSafe
-	case "official-installer":
-		if versionedVendorInstalls[target] {
-			return UpdateWhileRunningSafe
-		}
-		return UpdateWhileRunningWarn
-	case "npm", "bun", "uv", "pipx":
-		return UpdateWhileRunningWarn
-	default:
-		return UpdateWhileRunningBlocked
-	}
-}
-
-// singleBinaryCasks names, per target, the one cask whose layout was checked
-// to ship a single self-contained executable. A cask upgrade deletes the old
-// version's folder, but a running process keeps the file it already opened
-// and loads nothing else from that folder. Any other cask owning the target
-// (another tap, a channel cask) has a layout nobody checked and stays warn.
-// Codex's cask also ships codex-resources, which a running session can load
-// later, so it stays out.
-var singleBinaryCasks = map[Target]string{
-	TargetClaudeCode: "claude-code",
-	TargetCopilot:    "copilot-cli",
-}
-
-// versionedVendorInstalls keep every release in its own file or directory and
-// switch a launcher link, so an update never touches the running release.
-var versionedVendorInstalls = map[Target]bool{
-	TargetClaudeCode: true,
-
-	TargetGrok: true,
-}
-
-func (s *Service) effectiveUpdateLevel(level UpdateWhileRunning) UpdateWhileRunning {
-	if s.updateWhileRunningDisabled || level == "" {
-		return UpdateWhileRunningBlocked
-	}
-	if level == UpdateWhileRunningWarn || level == UpdateWhileRunningBlocked {
-		return UpdateWhileRunningBlocked
-	}
-	return level
 }
 
 // harnessInUse lists the live sessions and reviewers that run target.
@@ -165,32 +87,14 @@ func uniqueSessionIDs(ids []domain.SessionID) []domain.SessionID {
 	return slices.Compact(ids)
 }
 
-// gateRunningSessions applies the update-while-running decision table. It
-// returns whether the operation proceeds with live sessions, which callers use
-// to keep the previous release on disk where the installer allows it.
-//
-//	live  level      result
-//	0     any        run
-//	>0    safe       run; sessions on the old release restart on the new one once idle
-//	>0    blocked    HarnessActiveError (AO_UPDATE_WHILE_RUNNING=off, a reinstall,
-//	                 or an unsupported live-update method)
-func (s *Service) gateRunningSessions(ctx context.Context, target Target, operation AgentOperation, plan Plan) (bool, error) {
+// gateRunningSessions refuses maintenance while sessions or reviewers use the harness.
+func (s *Service) gateRunningSessions(ctx context.Context, target Target) error {
 	sessions, reviewers, err := s.harnessInUse(ctx, target)
 	if err != nil {
-		return false, err
+		return err
 	}
 	if len(sessions)+len(reviewers) == 0 {
-		return false, nil
+		return nil
 	}
-	level := UpdateWhileRunningBlocked
-	if operation == AgentOperationUpdate {
-		level = s.effectiveUpdateLevel(plan.UpdateWhileRunning)
-	}
-	active := &HarnessActiveError{Target: target, SessionIDs: sessions, ReviewerIDs: reviewers, Level: level}
-	if level == UpdateWhileRunningBlocked {
-		return false, active
-	}
-	// Install now and leave running processes alone: they keep
-	// the release they loaded and restart on the new one once idle.
-	return true, nil
+	return &HarnessActiveError{Target: target, SessionIDs: sessions, ReviewerIDs: reviewers}
 }

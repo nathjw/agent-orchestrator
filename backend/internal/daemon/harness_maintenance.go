@@ -20,7 +20,6 @@ func runHarnessMaintenance(ctx context.Context, installs *systeminstall.Service)
 		case <-ticker.C:
 		}
 		if installs != nil {
-			installs.RunDeferredCleanups(ctx)
 			installs.RemoveUnusedManagedReleases(ctx)
 		}
 	}

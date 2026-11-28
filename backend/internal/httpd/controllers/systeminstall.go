@@ -242,7 +242,6 @@ func harnessActiveDetails(active *systeminstall.HarnessActiveError) map[string]a
 		"count":              active.Count(),
 		"sessionIds":         sessionIDs,
 		"reviewerSessionIds": reviewerIDs,
-		"level":              string(active.Level),
 		"starting":           active.Starting,
 	}
 }

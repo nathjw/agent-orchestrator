@@ -801,15 +801,14 @@ func Run() (retErr error) {
 		privateInstallerHomes[systeminstall.TargetOpencodeV2] = home
 	}
 	systemInstall := systeminstall.NewWithDeps(hostCommands, hostCommands, systeminstall.Deps{
-		JobStore:                  store,
-		Verifier:                  systeminstall.NewVerifier(agents, hostCommands),
-		Sessions:                  store,
-		Reviewers:                 store,
-		DisableUpdateWhileRunning: !cfg.UpdateWhileRunning,
-		ManagedRoot:               managedHarnessRoot(cfg),
-		Releases:                  store,
-		PrivateNPMPrefixes:        privateNPMPrefixes,
-		PrivateInstallerHomes:     privateInstallerHomes,
+		JobStore:              store,
+		Verifier:              systeminstall.NewVerifier(agents, hostCommands),
+		Sessions:              store,
+		Reviewers:             store,
+		ManagedRoot:           managedHarnessRoot(cfg),
+		Releases:              store,
+		PrivateNPMPrefixes:    privateNPMPrefixes,
+		PrivateInstallerHomes: privateInstallerHomes,
 	})
 	if err := systemInstall.Recover(ctx); err != nil {
 		stop()
@@ -820,7 +819,6 @@ func Run() (retErr error) {
 		return fmt.Errorf("recover harness install jobs: %w", err)
 	}
 	sessMgr.SetHarnessUseGate(systemInstall)
-	systemInstall.SetHarnessUpdateObserver(sessMgr)
 	// Harness resolvers prefer AO's managed launchers once an update created them.
 	binaryutil.SetManagedBinDir(systemInstall.ManagedBinDir())
 	binaryCaches := []harnessBinaryCache{

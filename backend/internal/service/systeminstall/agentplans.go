@@ -277,14 +277,9 @@ func (s requestPlanner) planForOperation(plan Plan, operation AgentOperation) Pl
 			plan.Unsupported = true
 			plan.Reason = "This installation method does not provide a supported update command."
 		}
-		if !plan.Unsupported {
-			plan.UpdateWhileRunning = updateWhileRunningLevel(s.goos, plan.Target, plan.Method, plan.PackageCask, plan.Package)
-		}
 		if s.managedEligible(plan) {
-			// Installed side by side, so no session's files are touched, on any
-			// platform: the update is safe while sessions run.
+			// Install side by side instead of rewriting the current release.
 			plan.managed = true
-			plan.UpdateWhileRunning = UpdateWhileRunningSafe
 			argv, _ := managedInstallCommand(plan.Method, packageWithoutLatest(plan.Package), "", filepath.Join(s.managedTargetDir(plan.Target), "versions", "<next>"))
 			plan.Command, plan.Prepare = argv, nil
 		}

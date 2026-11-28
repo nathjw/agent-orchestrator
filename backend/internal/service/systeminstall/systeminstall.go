@@ -161,12 +161,6 @@ type Plan struct {
 	Method              string
 	DocsURL             string
 	ExpectedDestination string
-	// UpdateWhileRunning is set on update plans: whether the update may run
-	// while sessions use the binary. Empty means blocked.
-	UpdateWhileRunning UpdateWhileRunning
-	// keepPreviousRelease asks the installer to leave the replaced release on
-	// disk because live sessions still run it.
-	keepPreviousRelease bool
 	// managed installs this update side by side in AO's versioned directory
 	// (see managed.go) instead of rewriting the installed copy.
 	managed bool
@@ -343,10 +337,6 @@ type Deps struct {
 	Sessions SessionLister
 	// Reviewers, when set, keeps maintenance away from live reviewers too.
 	Reviewers ReviewerLister
-	// DisableUpdateWhileRunning makes every update wait for the harness's
-	// sessions to end, as before update-while-running existed
-	// (AO_UPDATE_WHILE_RUNNING=off).
-	DisableUpdateWhileRunning bool
 	// ManagedRoot is where AO keeps versioned harness installs (under the AO
 	// data dir). Empty keeps every update in place.
 	ManagedRoot string
@@ -398,8 +388,6 @@ type Service struct {
 	persistenceTimeout time.Duration
 	onSucceeded        func(Target)
 	ownsInstallation   func(context.Context, string, string, string, bool) (bool, error)
-	// updateWhileRunningDisabled forces every update to wait for sessions.
-	updateWhileRunningDisabled bool
 	// managedRoot holds AO's versioned harness installs; "" turns them off.
 	managedRoot string
 	// releases tracks the managed release each session launch runs.
@@ -409,12 +397,6 @@ type Service struct {
 	// changing marks harnesses whose installation is being changed, so a
 	// launch waits for the change instead of failing.
 	changing map[Target]bool
-
-	// updateObserver marks sessions an update left on the replaced release.
-	updateObserver HarnessUpdateObserver
-	// deferredCleanups are Homebrew formulas whose old keg is kept until the
-	// sessions that run it have moved to the new release.
-	deferredCleanups map[Target]string
 }
 
 // requestPlanner carries one immutable capability snapshot through all recipe
@@ -461,29 +443,28 @@ func NewWithDeps(executables ports.ExecutableFinder, commands ports.CommandRunne
 	pathWritable, _ := executables.(ports.PathWritableProbe)
 	backgroundContext, stop := context.WithCancel(context.Background())
 	return &Service{
-		jobs:                       make(map[Target]*Job),
-		harnessGates:               make(map[domain.AgentHarness]*sync.RWMutex),
-		executables:                executables,
-		commands:                   commands,
-		installCommands:            installCommands,
-		installScripts:             installScripts,
-		installCapabilities:        installCapabilities,
-		jobStore:                   deps.JobStore,
-		verifier:                   deps.Verifier,
-		sessions:                   deps.Sessions,
-		reviewers:                  deps.Reviewers,
-		updateWhileRunningDisabled: deps.DisableUpdateWhileRunning,
-		managedRoot:                deps.ManagedRoot,
-		releases:                   deps.Releases,
-		goos:                       runtime.GOOS,
-		installTimeout:             defaultInstallTimeout,
-		persistenceTimeout:         defaultPersistenceTimeout,
-		stop:                       stop,
-		backgroundContext:          backgroundContext,
-		ownsInstallation:           managerOwnsBinary(commands),
-		pathWritable:               pathWritable,
-		privateNPMPrefixes:         deps.PrivateNPMPrefixes,
-		privateInstallerHomes:      deps.PrivateInstallerHomes,
+		jobs:                  make(map[Target]*Job),
+		harnessGates:          make(map[domain.AgentHarness]*sync.RWMutex),
+		executables:           executables,
+		commands:              commands,
+		installCommands:       installCommands,
+		installScripts:        installScripts,
+		installCapabilities:   installCapabilities,
+		jobStore:              deps.JobStore,
+		verifier:              deps.Verifier,
+		sessions:              deps.Sessions,
+		reviewers:             deps.Reviewers,
+		managedRoot:           deps.ManagedRoot,
+		releases:              deps.Releases,
+		goos:                  runtime.GOOS,
+		installTimeout:        defaultInstallTimeout,
+		persistenceTimeout:    defaultPersistenceTimeout,
+		stop:                  stop,
+		backgroundContext:     backgroundContext,
+		ownsInstallation:      managerOwnsBinary(commands),
+		pathWritable:          pathWritable,
+		privateNPMPrefixes:    deps.PrivateNPMPrefixes,
+		privateInstallerHomes: deps.PrivateInstallerHomes,
 	}
 }
 
@@ -669,8 +650,7 @@ func (s *Service) StartAgent(ctx context.Context, target Target, method string) 
 // method ID and operation. An empty method chooses the recommended method
 // for an install or reinstall and the method that owns the installed copy for
 // an update. expected is the release the user approved for an update, or "".
-// An update runs alongside live sessions, which restart on the new release
-// once idle; see gateRunningSessions.
+// Maintenance refuses live sessions and reviewers; see gateRunningSessions.
 func (s *Service) StartAgentOperation(ctx context.Context, target Target, method string, operation AgentOperation, expected string) (Job, error) {
 	if err := ctx.Err(); err != nil {
 		return Job{}, err
@@ -697,7 +677,7 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 		s.mu.Unlock()
 		gate := s.harnessGate(domain.AgentHarness(target))
 		if !gate.TryLock() {
-			return Job{}, &HarnessActiveError{Target: target, Starting: true, Level: UpdateWhileRunningBlocked}
+			return Job{}, &HarnessActiveError{Target: target, Starting: true}
 		}
 		s.setHarnessChanging(target, true)
 		releaseHarness = func() {
@@ -709,11 +689,9 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 				releaseHarness()
 			}
 		}()
-		if operation != AgentOperationUpdate {
-			// Only an update can run alongside sessions; anything else waits.
-			if _, err := s.gateRunningSessions(ctx, target, operation, Plan{}); err != nil {
-				return Job{}, err
-			}
+
+		if err := s.gateRunningSessions(ctx, target); err != nil {
+			return Job{}, err
 		}
 	}
 
@@ -771,15 +749,6 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 		}
 		// Pin the version the user approved into this job's immutable baseline.
 		baseline.expected = expected
-	}
-	if operation == AgentOperationUpdate {
-		// Sessions are checked once the plan is final: whether an update may run
-		// alongside them depends on the method that owns the installed copy.
-		withSessions, err := s.gateRunningSessions(ctx, target, operation, plan)
-		if err != nil {
-			return Job{}, err
-		}
-		plan.keepPreviousRelease = withSessions
 	}
 
 	now := time.Now().UTC()
@@ -1210,11 +1179,6 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		"CI=1", "NONINTERACTIVE=1", "HOMEBREW_NO_AUTO_UPDATE=1",
 		"NPM_CONFIG_AUDIT=false", "NPM_CONFIG_FUND=false",
 	}
-	if plan.keepPreviousRelease && plan.Method == "homebrew" && !plan.PackageCask {
-		// Live sessions still run the old keg; it is cleaned up after they move.
-		env = append(env, "HOMEBREW_NO_INSTALL_CLEANUP=1")
-		s.deferHomebrewCleanup(plan.Target, packageWithoutLatest(plan.Package))
-	}
 	progress := newProgressTracker(out)
 	stopProgress := s.publishAgentProgress(job, out, progress)
 	var runErr error
@@ -1376,13 +1340,6 @@ func (s *Service) runAgentVerification(ctx context.Context, job *Job, baseline *
 		}
 		s.finishAgentJob(job, StatusFailed, output, failure, result.ResolvedPath)
 		return
-	}
-	if baseline != nil {
-		// Only updates carry a baseline. Mark the sessions it left behind
-		// before reporting success, while launches still wait on this update.
-		if installed, ok := baseline.scheme.find(result.Output); ok {
-			s.noteHarnessUpdated(job.Target, installed.display)
-		}
 	}
 	s.finishAgentJob(job, StatusSucceeded, output, "", result.ResolvedPath)
 }

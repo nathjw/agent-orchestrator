@@ -98,11 +98,6 @@ type Config struct {
 	// AllowedOrigins are the browser origins granted CORS read access (see
 	// DefaultAllowedOrigins). Overridden by AO_ALLOWED_ORIGINS.
 	AllowedOrigins []string
-	// UpdateWhileRunning lets a harness update run while the harness's
-	// sessions stay open, when its installer keeps the running release usable
-	// and the user confirms. AO_UPDATE_WHILE_RUNNING=off makes every update
-	// wait for those sessions to end again.
-	UpdateWhileRunning bool
 	// ManagedHarnessInstalls installs npm, Bun, uv and pipx harness updates
 	// side by side under the AO data dir and switches to them atomically, so
 	// no update touches files a running session uses
@@ -175,7 +170,6 @@ func Load() (Config, error) {
 		Agent:                  DefaultAgent,
 		AllowedOrigins:         DefaultAllowedOrigins,
 		LocalOffering:          true,
-		UpdateWhileRunning:     true,
 		ManagedHarnessInstalls: true,
 	}
 
@@ -246,13 +240,6 @@ func Load() (Config, error) {
 		cfg.AllowedOrigins = origins
 	}
 
-	if raw, present := os.LookupEnv("AO_UPDATE_WHILE_RUNNING"); present && strings.TrimSpace(raw) != "" {
-		v, err := parseToggleEnv("AO_UPDATE_WHILE_RUNNING", raw)
-		if err != nil {
-			return Config{}, err
-		}
-		cfg.UpdateWhileRunning = v
-	}
 	if raw, present := os.LookupEnv("AO_MANAGED_HARNESS_INSTALLS"); present && strings.TrimSpace(raw) != "" {
 		v, err := parseToggleEnv("AO_MANAGED_HARNESS_INSTALLS", raw)
 		if err != nil {

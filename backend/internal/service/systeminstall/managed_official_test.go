@@ -2,6 +2,7 @@ package systeminstall
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -78,10 +79,9 @@ func TestOfficialManagedRecipesInstallInsideTheRelease(t *testing.T) {
 	}
 }
 
-// An OpenCode installed with its official installer updates while a session
-// runs it: the installer runs into a release of AO's own, and the user's copy
-// and the running session's files are left alone.
-func TestOfficialInstallerUpdatesBesideARunningSession(t *testing.T) {
+// Official updates wait for live sessions, then install an AO-owned release
+// without overwriting the user's copy.
+func TestOfficialInstallerUpdatesAfterSessionsEnd(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("managed launchers are symlinks on Unix")
 	}
@@ -119,8 +119,12 @@ func TestOfficialInstallerUpdatesBesideARunningSession(t *testing.T) {
 		return nil
 	})
 
+	if _, err := s.StartAgentOperation(context.Background(), TargetOpencode, "official-installer", AgentOperationUpdate, "1.19.3"); !errors.Is(err, ErrHarnessActive) {
+		t.Fatalf("update with live session = %v, want blocked", err)
+	}
+	s.sessions = sessionListerStub{}
 	if _, err := s.StartAgentOperation(context.Background(), TargetOpencode, "official-installer", AgentOperationUpdate, "1.19.3"); err != nil {
-		t.Fatalf("update with a session running = %v, want it to install beside the session", err)
+		t.Fatal(err)
 	}
 	s.workers.Wait()
 	job, _ := s.Status(context.Background(), TargetOpencode)
@@ -163,7 +167,7 @@ func assertResolvesInto(t *testing.T, launcher, release string) {
 // Codex's cask upgrade deletes the codex-resources a running session can
 // still load, so AO updates a cask install with Codex's own installer into a
 // release of its own and leaves the cask alone.
-func TestCodexCaskUpdatesWithItsInstallerBesideARunningSession(t *testing.T) {
+func TestCodexCaskUpdatesWithItsInstallerAfterSessionsEnd(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("managed launchers are symlinks on Unix")
 	}
@@ -218,8 +222,12 @@ func TestCodexCaskUpdatesWithItsInstallerBesideARunningSession(t *testing.T) {
 		return nil
 	})
 
+	if _, err := s.StartAgentOperation(context.Background(), TargetCodex, "homebrew", AgentOperationUpdate, "0.163.0"); !errors.Is(err, ErrHarnessActive) {
+		t.Fatalf("update with live session = %v, want blocked", err)
+	}
+	s.sessions = sessionListerStub{}
 	if _, err := s.StartAgentOperation(context.Background(), TargetCodex, "homebrew", AgentOperationUpdate, "0.163.0"); err != nil {
-		t.Fatalf("update with a session running = %v, want it to install beside the session", err)
+		t.Fatal(err)
 	}
 	s.workers.Wait()
 	job, _ := s.Status(context.Background(), TargetCodex)

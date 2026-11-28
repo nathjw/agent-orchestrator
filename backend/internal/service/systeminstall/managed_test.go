@@ -147,8 +147,7 @@ func (f *managedCodexFixture) update(t *testing.T, latest string) Job {
 }
 
 func TestManagedUpdateInstallsSideBySideAndSwitches(t *testing.T) {
-	live := []domain.SessionRecord{{ID: "codex-1", Harness: domain.HarnessCodex}}
-	f := newManagedCodexFixture(t, live)
+	f := newManagedCodexFixture(t, nil)
 
 	job := f.update(t, "1.1.0")
 	if job.Status != StatusSucceeded {
@@ -175,8 +174,8 @@ func TestManagedUpdateInstallsSideBySideAndSwitches(t *testing.T) {
 		t.Fatalf("current release recorded = %q, want v1", f.releases.current[domain.HarnessCodex])
 	}
 
-	// A second update gets a new directory; the first stays for the sessions
-	// that still run it.
+	// A second update gets a new directory; cleanup separately proves that
+	// the prior release is unused before removing it.
 	if job = f.update(t, "1.2.0"); job.Status != StatusSucceeded {
 		t.Fatalf("second managed update = %+v", job)
 	}
@@ -188,7 +187,7 @@ func TestManagedUpdateInstallsSideBySideAndSwitches(t *testing.T) {
 	}
 }
 
-func TestManagedUpdateRunsAlongsideSessionsOnEveryPlatform(t *testing.T) {
+func TestManagedUpdateUsesVersionedInstallationOnEveryPlatform(t *testing.T) {
 	for _, goos := range []string{"darwin", "linux", "windows"} {
 		s := newTestService(goos, "npm")
 		s.managedRoot = t.TempDir()
@@ -201,8 +200,8 @@ func TestManagedUpdateRunsAlongsideSessionsOnEveryPlatform(t *testing.T) {
 			if plan.Method != "npm" || plan.Unsupported {
 				continue
 			}
-			if !plan.managed || plan.UpdateWhileRunning != UpdateWhileRunningSafe {
-				t.Fatalf("%s npm update: managed=%t level=%s; want a safe managed update", goos, plan.managed, plan.UpdateWhileRunning)
+			if !plan.managed {
+				t.Fatalf("%s npm update: want a versioned managed install", goos)
 			}
 		}
 	}
@@ -345,8 +344,7 @@ func TestFailedRecordSwitchesBackToThePreviousRelease(t *testing.T) {
 }
 
 func TestUnsettledSwitchKeepsEveryReleaseWhileSessionsRun(t *testing.T) {
-	live := []domain.SessionRecord{{ID: "codex-1", Harness: domain.HarnessCodex}}
-	f := newManagedCodexFixture(t, live)
+	f := newManagedCodexFixture(t, nil)
 	if job := f.update(t, "1.1.0"); job.Status != StatusSucceeded {
 		t.Fatalf("first update = %+v", job)
 	}
@@ -366,13 +364,14 @@ func TestUnsettledSwitchKeepsEveryReleaseWhileSessionsRun(t *testing.T) {
 		t.Fatalf("the unsettled switch was not marked: %v", err)
 	}
 
-	// A session launched meanwhile runs v2 but recorded v1. A later update
-	// succeeds, and cleanup must still keep v2 for it.
+	// A later update succeeds. A mismatched launch reference during cleanup
+	// must still keep all releases until the target can be proven unused.
 	f.releases.failSet = false
 	if job := f.update(t, "1.3.0"); job.Status != StatusSucceeded {
 		t.Fatalf("later update = %+v", job)
 	}
 	f.releases.setInUse(domain.HarnessCodex, "v1")
+	f.s.sessions = sessionListerStub{sessions: []domain.SessionRecord{{ID: "codex-1", Harness: domain.HarnessCodex}}}
 	f.s.RemoveUnusedManagedReleases(context.Background())
 	for _, name := range []string{"v1", "v2", "v3"} {
 		if _, err := os.Stat(filepath.Join(f.root, "codex", "versions", name)); err != nil {
@@ -398,8 +397,7 @@ func TestUnsettledSwitchKeepsEveryReleaseWhileSessionsRun(t *testing.T) {
 // switch leaves its mark; startup records the release current points at, and
 // cleanup keeps every release while a session that launched may still run it.
 func TestStartupReconcilesASwitchTheDaemonDiedIn(t *testing.T) {
-	live := []domain.SessionRecord{{ID: "codex-1", Harness: domain.HarnessCodex}}
-	f := newManagedCodexFixture(t, live)
+	f := newManagedCodexFixture(t, nil)
 	if job := f.update(t, "1.1.0"); job.Status != StatusSucceeded {
 		t.Fatalf("first update = %+v", job)
 	}
@@ -428,12 +426,13 @@ func TestStartupReconcilesASwitchTheDaemonDiedIn(t *testing.T) {
 		t.Fatalf("release new launches record after startup = %q, want v2 (what current runs)", recorded)
 	}
 
-	// A launch before the crash recorded v1; one after startup records v2.
-	// The next update succeeds and its cleanup keeps both while they run.
+	// The next update succeeds before sessions start. Cleanup must preserve
+	// both referenced releases when sessions subsequently appear.
 	f.releases.setInUse(domain.HarnessCodex, "v1", "v2")
 	if job := f.update(t, "1.3.0"); job.Status != StatusSucceeded {
 		t.Fatalf("next update = %+v", job)
 	}
+	f.s.sessions = sessionListerStub{sessions: []domain.SessionRecord{{ID: "codex-1", Harness: domain.HarnessCodex}}}
 	f.s.RemoveUnusedManagedReleases(context.Background())
 	for _, name := range []string{"v1", "v2", "v3"} {
 		if _, err := os.Stat(filepath.Join(targetDir, "versions", name)); err != nil {
@@ -502,6 +501,7 @@ func TestReleasesAreDeletedOnlyOnceNoLiveSessionRunsThem(t *testing.T) {
 	// One session still runs v1 (for example a Chat that reconnected to its
 	// old process after a daemon restart); v2 is unused.
 	f.releases.setInUse(domain.HarnessCodex, "v1")
+	f.s.sessions = sessionListerStub{sessions: []domain.SessionRecord{{ID: "codex-1", Harness: domain.HarnessCodex}}}
 	f.s.RemoveUnusedManagedReleases(context.Background())
 	if !release("v1") || release("v2") || !release("v3") {
 		t.Fatalf("v1=%t v2=%t v3=%t; want only the unused v2 removed", release("v1"), release("v2"), release("v3"))
@@ -614,7 +614,7 @@ func TestNoManagedNPMCopyWhenTheDaemonNodeIsTooOld(t *testing.T) {
 }
 
 func TestStartupRepairsMissingWindowsJunction(t *testing.T) {
-	f := newManagedCodexFixture(t, []domain.SessionRecord{{ID: "codex-1", Harness: domain.HarnessCodex}})
+	f := newManagedCodexFixture(t, nil)
 	f.update(t, "1.1.0")
 	targetDir := filepath.Join(f.root, "codex")
 	if err := os.CopyFS(filepath.Join(targetDir, "versions", "v2"), os.DirFS(filepath.Join(targetDir, "versions", "v1"))); err != nil {
@@ -658,6 +658,7 @@ func TestStartupRepairsMissingWindowsJunction(t *testing.T) {
 		t.Fatalf("stable launcher still broken: %v", err)
 	}
 	f.releases.setInUse(domain.HarnessCodex, "v1")
+	f.s.sessions = sessionListerStub{sessions: []domain.SessionRecord{{ID: "codex-1", Harness: domain.HarnessCodex}}}
 	f.s.RemoveUnusedManagedReleases(context.Background())
 	if _, err := os.Stat(filepath.Join(targetDir, "versions", "v1")); err != nil {
 		t.Fatal("old process release removed")

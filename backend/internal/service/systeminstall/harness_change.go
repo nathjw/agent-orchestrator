@@ -65,7 +65,7 @@ func (s *Service) holdOtherHarnesses(targets []Target) (release func(), err erro
 		gate := s.harnessGate(domain.AgentHarness(target))
 		if !tryLockFor(gate, otherHarnessHoldWait) {
 			release()
-			return func() {}, &HarnessActiveError{Target: target, Starting: true, Level: UpdateWhileRunningBlocked}
+			return func() {}, &HarnessActiveError{Target: target, Starting: true}
 		}
 		// Check for the target's own job and mark it changing under one lock,
 		// the one StartAgentOperation registers jobs under: an install of

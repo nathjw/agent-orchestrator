@@ -124,7 +124,7 @@ func TestReviewerRetirementReleasesHarnessOwnership(t *testing.T) {
 			if err != nil || (len(reviewers) != 0) != keep {
 				t.Fatalf("harnessInUse after retirement: %v, %v; retained=%v", reviewers, err, keep)
 			}
-			if _, err := installer.gateRunningSessions(ctx, TargetCodex, AgentOperationReinstall, Plan{}); errors.Is(err, ErrHarnessActive) != keep || (err != nil && !keep) {
+			if err := installer.gateRunningSessions(ctx, TargetCodex); errors.Is(err, ErrHarnessActive) != keep || (err != nil && !keep) {
 				t.Fatalf("reinstall gate = %v; retained=%v", err, keep)
 			}
 		})

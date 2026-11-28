@@ -1073,9 +1073,7 @@ func TestHarnessMaintenanceGateBlocksCodexLaunchThroughWorkerLifetime(t *testing
 
 func TestHarnessMaintenanceSeesSessionCreatedBeforeLaunchGateRelease(t *testing.T) {
 	s := newTestService("darwin", "npm")
-	// With AO_UPDATE_WHILE_RUNNING off, the update must see the new session.
-	s.updateWhileRunningDisabled = true
-	// Sessions are checked once the update proves which method owns the copy.
+	// The update must observe the session committed before its launch gate opens.
 	s.ownsInstallation = func(context.Context, string, string, string, bool) (bool, error) { return true, nil }
 	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
 		return VerifyResult{ResolvedPath: "/verified/codex", Output: "codex 1.0.0"}, nil
@@ -1565,9 +1563,6 @@ func TestHarnessUpdateIsBlockedWhileItsReviewerRuns(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newTestService("darwin", "npm")
-			// Updates run alongside live work unless AO_UPDATE_WHILE_RUNNING is off;
-			// with it off a reviewer still counts as live work.
-			s.updateWhileRunningDisabled = true
 			// The worker runs Claude Code; only its reviewer uses Codex.
 			s.sessions = sessionListerStub{sessions: []domain.SessionRecord{{ID: "claude-worker", Harness: domain.HarnessClaudeCode}}}
 			s.reviewers = reviewers

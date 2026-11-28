@@ -165,12 +165,12 @@ func TestAgentInstallHarnessActiveDetails(t *testing.T) {
 	}{
 		{
 			name:     "sessions must end first",
-			err:      &systeminstall.HarnessActiveError{Target: systeminstall.TargetGemini, SessionIDs: []domain.SessionID{"s1"}, ReviewerIDs: []domain.SessionID{"s2"}, Level: systeminstall.UpdateWhileRunningBlocked},
-			wantBody: []string{`"count":2`, `"sessionIds":["s1"]`, `"reviewerSessionIds":["s2"]`, `"level":"blocked"`, `"starting":false`},
+			err:      &systeminstall.HarnessActiveError{Target: systeminstall.TargetGemini, SessionIDs: []domain.SessionID{"s1"}, ReviewerIDs: []domain.SessionID{"s2"}},
+			wantBody: []string{`"count":2`, `"sessionIds":["s1"]`, `"reviewerSessionIds":["s2"]`, `"starting":false`},
 		},
 		{
 			name:     "starting",
-			err:      &systeminstall.HarnessActiveError{Target: systeminstall.TargetCodex, Starting: true, Level: systeminstall.UpdateWhileRunningBlocked},
+			err:      &systeminstall.HarnessActiveError{Target: systeminstall.TargetCodex, Starting: true},
 			wantBody: []string{`"starting":true`, `"count":0`},
 		},
 	} {
