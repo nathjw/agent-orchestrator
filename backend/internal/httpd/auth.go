@@ -347,14 +347,13 @@ func authenticatedLANBearer(r *http.Request) bool {
 	return authenticated
 }
 
-func authMiddleware(state *authState, lock *lockout, connected *mobileConnectReporter) func(http.Handler) http.Handler {
+func authMiddleware(state *authState, lock *lockout) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if isIdentityProbe(r) {
 				next.ServeHTTP(w, r)
 				return
 			}
-			remoteSrc := sourceKey(r)
 			src := lockoutKey(clientSource(r))
 			if lock.blocked(src) {
 				envelope.WriteAPIError(w, r, http.StatusTooManyRequests, "too_many_requests", "LOCKED_OUT",
@@ -376,7 +375,6 @@ func authMiddleware(state *authState, lock *lockout, connected *mobileConnectRep
 			}
 			if authenticated {
 				lock.reset(src)
-				connected.report(remoteSrc)
 				state.noteUse(credential, lock.now())
 				maybeSetPreviewAuthCookie(w, r, tok)
 				ctx := requestscope.WithCredential(r.Context(), credential)

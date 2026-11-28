@@ -1272,7 +1272,6 @@ func Run() (retErr error) {
 		UsagePrices:        usagePrices(usagePricing),
 		SessionMemory:      memoryReader,
 		SessionSteps:       lcStack.LCM,
-		Telemetry:          telemetrySink,
 		Mobile:             mc,
 		BrowserLive:        browserLive,
 		RemoteBrowser:      remoteBrowser,
@@ -1346,7 +1345,7 @@ func Run() (retErr error) {
 
 	// Late-bind: the LAN listener shares the exact loopback router instance so
 	// the LAN surface and loopback surface never drift apart.
-	lan := httpd.NewMobileLAN(srv.Handler(), hostIdentity.HostID, mobilebridge.DefaultPort, log, telemetrySink)
+	lan := httpd.NewMobileLAN(srv.Handler(), hostIdentity.HostID, mobilebridge.DefaultPort, log)
 	lan.UseDeviceCredentials(accessDevices, pairingCodes)
 	bs.LAN = lan
 

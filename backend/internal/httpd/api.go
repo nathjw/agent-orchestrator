@@ -71,7 +71,6 @@ type APIDeps struct {
 	DevImport     controllers.DevImportService
 	CDC           cdc.Source
 	Events        cdcSubscriber
-	Telemetry     ports.EventSink
 	Mobile        *controllers.MobileController
 	BrowserLive   *BrowserLiveHub
 	RemoteBrowser RemoteBrowserService

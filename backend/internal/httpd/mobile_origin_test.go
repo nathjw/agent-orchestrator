@@ -179,7 +179,7 @@ func TestMobileControlNoOriginIsNotBrowserTrust(t *testing.T) {
 			t.Fatalf("headers=%v status=%d", headers, w.Code)
 		}
 	}
-	lan := NewMobileLAN(router, "mobile-test-host", 0, discardLogger(), nil)
+	lan := NewMobileLAN(router, "mobile-test-host", 0, discardLogger())
 	lan.SetPasswordHash(mobilebridge.HashPassword("phone-password"))
 	port, err := lan.StartLoopback(0)
 	if err != nil {

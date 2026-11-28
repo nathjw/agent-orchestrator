@@ -54,7 +54,7 @@ func newPairingHost(t *testing.T) *pairingHost {
 		(&controllers.PushController{Registry: registry, Devices: devices}).Register(r)
 	})
 	router.Get("/api/v1/sessions", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	lan := NewMobileLAN(router, bridge.HostID, 0, nil, nil)
+	lan := NewMobileLAN(router, bridge.HostID, 0, nil)
 	lan.UseDeviceCredentials(devices, codes)
 	bridge.LAN = lan
 	lan.SetPasswordHash(mobilebridge.HashPassword("secret12"))
@@ -228,7 +228,7 @@ func TestRequireDeviceCredentialsRefusesThePassword(t *testing.T) {
 	if err != nil || !state.RequireDeviceCredentials {
 		t.Fatalf("saved state: %+v %v", state, err)
 	}
-	restarted := NewMobileLAN(h.router, "h_test", 0, nil, nil)
+	restarted := NewMobileLAN(h.router, "h_test", 0, nil)
 	if err := (&controllers.BridgeService{LAN: restarted}).RestoreOnBoot(mobilebridge.State{Enabled: true, Password: "secret12", LoopbackOnly: true, RequireDeviceCredentials: true}); err != nil {
 		t.Fatal(err)
 	}
