@@ -27,7 +27,7 @@ ORDER BY t.requested_at DESC LIMIT 1;
 SELECT EXISTS(SELECT 1 FROM conversation_turns WHERE id = ? AND state IN ('completed', 'failed', 'interrupted', 'cancelled', 'recovered'));
 
 -- name: CooperativePauseConsumesCompletion :one
-SELECT EXISTS(SELECT 1 FROM cooperative_pauses WHERE target_session_id = ? AND acknowledged_turn_id = ? AND state IN ('acknowledged', 'paused', 'resuming', 'resumed'));
+SELECT EXISTS(SELECT 1 FROM cooperative_pauses WHERE caller_session_id = ? AND target_session_id = ? AND acknowledged_turn_id = ? AND state IN ('acknowledged', 'paused', 'resuming', 'resumed'));
 
 -- name: PublishCooperativePause :exec
 UPDATE cooperative_pauses SET published_state = ? WHERE id = ? AND state = ?;

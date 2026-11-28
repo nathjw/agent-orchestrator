@@ -4540,6 +4540,7 @@ SELECT conversation_turns.id,
        conversation_messages.text,
        conversation_messages.client_message_id,
        conversation_messages.origin,
+       conversation_messages.authored_by_user,
        conversation_messages.delivery_content_json,
        conversation_messages.sender_session_id,
        conversation_messages.sender_project_id,
@@ -4551,7 +4552,7 @@ JOIN conversation_messages
 WHERE conversation_turns.conversation_id = ?
   AND conversation_turns.state = 'queued'
   AND conversation_turns.promotion_started_at IS NULL
-  AND (conversation_messages.origin <> 'automation' OR NOT EXISTS (
+  AND (conversation_messages.origin <> 'automation' OR conversation_messages.authored_by_user = TRUE OR NOT EXISTS (
     SELECT 1 FROM cooperative_pauses p JOIN conversations c ON c.id = conversation_turns.conversation_id
     WHERE p.target_session_id = COALESCE(c.current_session_id, c.session_id)
       AND p.state IN ('acknowledged', 'paused', 'resuming')
@@ -4566,6 +4567,7 @@ type SelectNextQueuedConversationTurnRow struct {
 	Text                string
 	ClientMessageID     string
 	Origin              domain.MessageOrigin
+	AuthoredByUser      int64
 	DeliveryContentJson string
 	SenderSessionID     string
 	SenderProjectID     string
@@ -4586,6 +4588,7 @@ func (q *Queries) SelectNextQueuedConversationTurn(ctx context.Context, conversa
 		&i.Text,
 		&i.ClientMessageID,
 		&i.Origin,
+		&i.AuthoredByUser,
 		&i.DeliveryContentJson,
 		&i.SenderSessionID,
 		&i.SenderProjectID,
@@ -4688,6 +4691,7 @@ SELECT conversation_turns.id,
        conversation_messages.text,
        conversation_messages.client_message_id,
        conversation_messages.origin,
+       conversation_messages.authored_by_user,
        conversation_messages.delivery_content_json,
        conversation_messages.sender_session_id,
        conversation_messages.sender_project_id,
@@ -4699,7 +4703,7 @@ JOIN conversation_messages
 WHERE conversation_turns.conversation_id = ?
   AND conversation_turns.state = 'queued'
   AND conversation_turns.promotion_started_at IS NULL
-  AND (conversation_messages.origin <> 'automation' OR NOT EXISTS (
+  AND (conversation_messages.origin <> 'automation' OR conversation_messages.authored_by_user = TRUE OR NOT EXISTS (
     SELECT 1 FROM cooperative_pauses p JOIN conversations c ON c.id = conversation_turns.conversation_id
     WHERE p.target_session_id = COALESCE(c.current_session_id, c.session_id)
       AND p.state IN ('acknowledged', 'paused', 'resuming')
@@ -4713,6 +4717,7 @@ type SelectQueuedConversationBatchRow struct {
 	Text                string
 	ClientMessageID     string
 	Origin              domain.MessageOrigin
+	AuthoredByUser      int64
 	DeliveryContentJson string
 	SenderSessionID     string
 	SenderProjectID     string
@@ -4733,6 +4738,7 @@ func (q *Queries) SelectQueuedConversationBatch(ctx context.Context, conversatio
 			&i.Text,
 			&i.ClientMessageID,
 			&i.Origin,
+			&i.AuthoredByUser,
 			&i.DeliveryContentJson,
 			&i.SenderSessionID,
 			&i.SenderProjectID,

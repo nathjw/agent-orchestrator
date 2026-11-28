@@ -25,7 +25,7 @@ only displays authenticated conversation metadata.
 | Acknowledged | The named lead explicitly acknowledged from its active Chat turn. Automated input is held while that turn finishes. |
 | Paused | The acknowledged turn ended and no lead turn is running. One correlated readiness notice goes to the requester. |
 | Resuming | The original requester released this pause ID. Only the matching resume input may cross the automated-input hold. |
-| Resumed | The resume turn started; retained automated follow-ups can proceed in the ordinary queue. |
+| Resumed | Provider acceptance/start evidence for the resume is durable; retained automated follow-ups can proceed in the ordinary queue. A queue claim's optimistic running state is insufficient. |
 | Cancelled | The requester withdrew this particular request. Its hold is released and a correlated withdrawal is delivered. |
 
 Use the [agent CLI protocol](../../backend/internal/skillassets/using-ao/commands/work.md#cooperative-checkpoint-pauses).
@@ -36,7 +36,9 @@ exact retries are idempotent; conflicting reuse and stale actions fail explicitl
 The host saves the request before steering, then uses the existing correlated
 work outbox for each instruction and readiness notice. Successful protocol turns
 do not cause completion-message ping-pong. The ordinary completion callback for
-the acknowledged turn is replaced by the pause notice. Failed or uncertain
+the acknowledged turn is replaced by the pause notice only when the work caller
+is also the pause requester. Other callers retain their completion notifications.
+Failed or uncertain
 request/resume delivery produces one ordinary failure receipt, committed with
 the failed work outcome. `pause get` exposes the exact delivery phase and error.
 No failed or interrupted unacknowledged turn can establish a cooperative pause.
@@ -49,7 +51,9 @@ unrelated dispatch, turn observation and completion notifications keep advancing
 
 Pause acknowledgement serializes with Chat dispatch. Queue preview and claim
 filter held automation using the same durable pause facts, so restart/drain and
-mid-turn steering cannot silently resume the lead. Human input and Stop remain
+mid-turn steering cannot silently resume the lead. Human input, including trusted
+user-authored document feedback and browser annotations relayed as automation,
+and Stop remain
 available. An explicit pause also suppresses queue attention nudges, completion
 and automatic merge readiness; it adds no resource policy or scheduler. Queue
 Stop/cancel, locks, archive and unavailable controllers remain authoritative.

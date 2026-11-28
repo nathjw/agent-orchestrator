@@ -23,7 +23,7 @@ type PauseStore interface {
 	CooperativePauseHeld(context.Context, domain.SessionID) (bool, error)
 	CooperativePauseTurn(context.Context, domain.SessionID) (string, error)
 	CooperativePauseTurnEnded(context.Context, string) (bool, error)
-	CooperativePauseConsumesCompletion(context.Context, domain.SessionID, string) (bool, error)
+	CooperativePauseConsumesCompletion(context.Context, domain.SessionID, domain.SessionID, string) (bool, error)
 }
 
 // PauseInput declares a single-line checkpoint and its requesting owner.
@@ -269,7 +269,9 @@ func (s *Service) processPauses(ctx context.Context) error {
 					failures = append(failures, fmt.Errorf("pause %s: %w", p.ID, err))
 					continue
 				}
-				resumeStarted = exists && (turn.State == domain.TurnStateRunning || turn.State == domain.TurnStateCompleted || turn.StartedAt != nil)
+				// Queue claims mark running before provider I/O. Only durable
+				// provider acceptance can release the checkpoint hold.
+				resumeStarted = exists && (turn.StartedAt != nil || turn.ProviderTurnID != "")
 			}
 			if resumeStarted {
 				p.State = "resumed"

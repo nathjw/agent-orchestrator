@@ -3882,6 +3882,10 @@ PR #60 review follow-up isolates each pause's reconciliation errors from later
 pauses and ordinary coordination work, retaining all errors in the sweep result.
 A persistent delivery-ID collision regression covers cross-project dispatch,
 completion observation and notification without duplicate healthy delivery.
+Further review corrections require provider binding/start evidence before
+releasing a queued resume, match the original work caller before replacing a
+completion callback, and preserve trusted user-authored feedback through live,
+sleeping and queued Chat delivery. The renderer is unchanged by these fixes.
 
 - Adds durable checkpoint request/acknowledgement/pause/resume/cancel facts and
   the thin `ao work pause` CLI over authenticated daemon app routes. Stable IDs,

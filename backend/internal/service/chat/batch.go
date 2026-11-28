@@ -49,10 +49,11 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 	}
 	for _, queued := range batch {
 		msg := ports.ChatUserMessage{
-			Text: queued.Text, Origin: queued.Origin, ClientMessageID: queued.ClientMessageID,
+			Text: queued.Text, Origin: queued.Origin, AuthoredByUser: queued.AuthoredByUser, ClientMessageID: queued.ClientMessageID,
 			SenderSessionID: queued.SenderSessionID, SenderProjectID: queued.SenderProjectID,
 			SenderDisplayName: queued.SenderDisplayName,
 		}
+		combined.AuthoredByUser = combined.AuthoredByUser || queued.AuthoredByUser
 		if queued.DeliveryContentJSON != "" {
 			if err := json.Unmarshal([]byte(queued.DeliveryContentJSON), &msg.Content); err != nil {
 				return ports.ChatUserMessage{}, batchInputError{queued.TurnID, err}

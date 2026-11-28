@@ -103,11 +103,11 @@ func (s *Store) CooperativePauseTurnEnded(ctx context.Context, id string) (bool,
 }
 
 // CooperativePauseConsumesCompletion identifies ordinary callbacks replaced by a pause notice.
-func (s *Store) CooperativePauseConsumesCompletion(ctx context.Context, session domain.SessionID, turn string) (bool, error) {
+func (s *Store) CooperativePauseConsumesCompletion(ctx context.Context, caller, session domain.SessionID, turn string) (bool, error) {
 	if turn == "" {
 		return false, nil
 	}
-	consumes, err := s.qr.CooperativePauseConsumesCompletion(ctx, gen.CooperativePauseConsumesCompletionParams{TargetSessionID: string(session), AcknowledgedTurnID: turn})
+	consumes, err := s.qr.CooperativePauseConsumesCompletion(ctx, gen.CooperativePauseConsumesCompletionParams{CallerSessionID: string(caller), TargetSessionID: string(session), AcknowledgedTurnID: turn})
 	return consumes, err
 }
 

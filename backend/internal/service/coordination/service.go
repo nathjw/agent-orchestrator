@@ -737,7 +737,7 @@ func (s *Service) finish(ctx context.Context, w domain.CoordinationWork, outcome
 
 func (s *Service) deliverWake(ctx context.Context, w domain.CoordinationWork) error {
 	if store, ok := s.d.Store.(PauseStore); ok {
-		consumed, err := store.CooperativePauseConsumesCompletion(ctx, w.TargetSessionID, w.TargetTurnID)
+		consumed, err := store.CooperativePauseConsumesCompletion(ctx, w.CallerSessionID, w.TargetSessionID, w.TargetTurnID)
 		if err != nil {
 			return err
 		}

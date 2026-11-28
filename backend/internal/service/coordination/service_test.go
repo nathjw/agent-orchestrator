@@ -88,7 +88,8 @@ func (m *testMessenger) Submit(ctx context.Context, target domain.SessionID, tex
 		}
 		m.st.mu.Lock()
 		if _, exists := m.st.turns[string(target)+":"+key]; !exists {
-			m.st.turns[string(target)+":"+key] = domain.ConversationTurn{ID: "turn-" + id, State: state}
+			now := time.Now()
+			m.st.turns[string(target)+":"+key] = domain.ConversationTurn{ID: "turn-" + id, State: state, ProviderTurnID: "provider-" + id, StartedAt: &now}
 		}
 		m.st.mu.Unlock()
 		return nil

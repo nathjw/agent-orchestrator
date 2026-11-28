@@ -1448,7 +1448,7 @@ func (s *Service) Send(
 	if err := validateFileReferenceContent(msg, string(id)); err != nil {
 		return domain.ConversationTurn{}, err
 	}
-	if msg.Origin == domain.MessageOriginAutomation && record.HibernatedAt != nil {
+	if msg.Origin == domain.MessageOriginAutomation && !msg.AuthoredByUser && record.HibernatedAt != nil {
 		if store, ok := s.store.(interface {
 			CooperativePauseInputHeld(context.Context, domain.SessionID, string) (bool, error)
 		}); ok {

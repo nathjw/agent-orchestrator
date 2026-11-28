@@ -27,7 +27,7 @@ func (s *Service) WithPauseBoundary(ctx context.Context, id domain.SessionID, ac
 }
 
 func (c *Controller) pauseInputHeld(ctx context.Context, msg ports.ChatUserMessage) (bool, error) {
-	if msg.Origin != domain.MessageOriginAutomation || c.reviewID != "" {
+	if msg.Origin != domain.MessageOriginAutomation || msg.AuthoredByUser || c.reviewID != "" {
 		return false, nil
 	}
 	if store, ok := c.store.(interface {

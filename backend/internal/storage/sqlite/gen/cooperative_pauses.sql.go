@@ -24,16 +24,17 @@ func (q *Queries) CooperativePauseActive(ctx context.Context, targetSessionID st
 }
 
 const cooperativePauseConsumesCompletion = `-- name: CooperativePauseConsumesCompletion :one
-SELECT EXISTS(SELECT 1 FROM cooperative_pauses WHERE target_session_id = ? AND acknowledged_turn_id = ? AND state IN ('acknowledged', 'paused', 'resuming', 'resumed'))
+SELECT EXISTS(SELECT 1 FROM cooperative_pauses WHERE caller_session_id = ? AND target_session_id = ? AND acknowledged_turn_id = ? AND state IN ('acknowledged', 'paused', 'resuming', 'resumed'))
 `
 
 type CooperativePauseConsumesCompletionParams struct {
+	CallerSessionID    string
 	TargetSessionID    string
 	AcknowledgedTurnID string
 }
 
 func (q *Queries) CooperativePauseConsumesCompletion(ctx context.Context, arg CooperativePauseConsumesCompletionParams) (bool, error) {
-	row := q.db.QueryRowContext(ctx, cooperativePauseConsumesCompletion, arg.TargetSessionID, arg.AcknowledgedTurnID)
+	row := q.db.QueryRowContext(ctx, cooperativePauseConsumesCompletion, arg.CallerSessionID, arg.TargetSessionID, arg.AcknowledgedTurnID)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err

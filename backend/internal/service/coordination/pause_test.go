@@ -143,6 +143,7 @@ func TestCooperativePauseQueuedResumeDoesNotReleaseAutomation(t *testing.T) {
 	st.mu.Lock()
 	queued := st.turns[key]
 	queued.State = domain.TurnStateQueued
+	queued.StartedAt, queued.ProviderTurnID = nil, ""
 	st.turns[key] = queued
 	st.mu.Unlock()
 	if err := s.RunOnce(ctx); err != nil {
@@ -387,30 +388,47 @@ func TestCooperativePauseIdentityCancelAndStaleActions(t *testing.T) {
 }
 
 func TestCooperativePauseConsumesOnlyItsAcknowledgedTurnCallback(t *testing.T) {
-	s, st, m, in, turn := pauseFixture(t)
-	if _, err := s.RequestPause(t.Context(), in); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.ActOnPause(t.Context(), in.ID, "ack", PauseAction{CallerSessionID: in.TargetSessionID}); err != nil {
-		t.Fatal(err)
-	}
-	w := domain.CoordinationWork{ID: "original-work", CallerSessionID: in.CallerSessionID, TargetSessionID: in.TargetSessionID, Operation: "send", RequestHash: "original", PayloadJSON: `{}`, CreatedAt: time.Now()}
-	if _, _, err := st.ReserveCoordinationWork(t.Context(), w); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.AcceptCoordinationChatTurn(t.Context(), w.ID, turn, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.FinishCoordinationWork(t.Context(), w.ID, "completed", "Paused", "", time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	w, _, _ = st.GetCoordinationWork(t.Context(), w.ID)
-	if err := s.deliverWake(t.Context(), w); err != nil {
-		t.Fatal(err)
-	}
-	w, _, _ = st.GetCoordinationWork(t.Context(), w.ID)
-	if w.WakeState != "unavailable" || len(m.deliveries) != 0 {
-		t.Fatal("ordinary completion escaped pause protocol", w, m.deliveries)
+	for _, sameCaller := range []bool{true, false} {
+		t.Run(map[bool]string{true: "requester owns work", false: "different work caller"}[sameCaller], func(t *testing.T) {
+			s, st, m, in, turn := pauseFixture(t)
+			ctx := t.Context()
+			caller := in.CallerSessionID
+			if !sameCaller {
+				rec, err := st.CreateSession(ctx, domain.SessionRecord{ProjectID: "coord", Kind: domain.KindWorker, Harness: domain.HarnessFake, Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+				if err != nil {
+					t.Fatal(err)
+				}
+				caller = rec.ID
+			}
+			if _, err := s.RequestPause(ctx, in); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.ActOnPause(ctx, in.ID, "ack", PauseAction{CallerSessionID: in.TargetSessionID}); err != nil {
+				t.Fatal(err)
+			}
+			w := domain.CoordinationWork{ID: "original-work", CallerSessionID: caller, TargetSessionID: in.TargetSessionID, Operation: "send", RequestHash: "original", PayloadJSON: `{}`, CreatedAt: time.Now()}
+			if _, _, err := st.ReserveCoordinationWork(ctx, w); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.AcceptCoordinationChatTurn(ctx, w.ID, turn, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.FinishCoordinationWork(ctx, w.ID, "completed", "Paused", "", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			w, _, _ = st.GetCoordinationWork(ctx, w.ID)
+			if err := s.deliverWake(ctx, w); err != nil {
+				t.Fatal(err)
+			}
+			w, _, _ = st.GetCoordinationWork(ctx, w.ID)
+			if sameCaller {
+				if w.WakeState != "unavailable" || len(m.deliveries) != 0 {
+					t.Fatal("ordinary completion escaped pause protocol", w, m.deliveries)
+				}
+			} else if w.WakeState != "accepted" || len(m.deliveries) != 1 || m.deliveries[0].target != caller {
+				t.Fatal("another requester's pause swallowed the work caller's completion", w, m.deliveries)
+			}
+		})
 	}
 }
 
@@ -426,7 +444,7 @@ func TestCooperativePauseCancelledBeforeSettlementKeepsOrdinaryCallback(t *testi
 	if _, err := s.ActOnPause(ctx, in.ID, "cancel", PauseAction{CallerSessionID: in.CallerSessionID}); err != nil {
 		t.Fatal(err)
 	}
-	consumed, err := st.CooperativePauseConsumesCompletion(ctx, in.TargetSessionID, turn)
+	consumed, err := st.CooperativePauseConsumesCompletion(ctx, in.CallerSessionID, in.TargetSessionID, turn)
 	if err != nil || consumed {
 		t.Fatal("withdrawn pause swallowed the ordinary turn completion", consumed, err)
 	}
