@@ -30,11 +30,6 @@ vi.mock("../hooks/useArtifactVersions", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../hooks/useArtifactVersions")>()),
 	useHostServesMediaVersions: hostServesMediaVersionsMock,
 }));
-// These tests are about the live preview a card draws before it is cached; the cached image path has its own tests.
-vi.mock("./ArtifactSnapshotThumbnail", async () => {
-	const { ArtifactThumbnail } = await import("./ArtifactThumbnail");
-	return { ArtifactSnapshotThumbnail: ArtifactThumbnail };
-});
 vi.mock("./ArtifactFileView", () => ({
 	ArtifactFileView: ({ feedbackRequestKey, initialEditing, onEditingChange, path, rawUrl, readOnly }: { feedbackRequestKey?: number; initialEditing?: boolean; onEditingChange?: (editing: boolean) => void; path: string; rawUrl?: string; readOnly?: boolean; }) => (
 		<div data-editing={initialEditing ? "true" : "false"} data-feedback-key={feedbackRequestKey ?? ""} data-raw-url={rawUrl ?? ""} data-read-only={readOnly ? "true" : "false"} data-testid="artifact-view">

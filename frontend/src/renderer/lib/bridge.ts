@@ -111,9 +111,6 @@ const fallbackBridge = ({
 				return true;
 			},
 		},
-		artifactSnapshot: {
-			request: async () => false,
-		},
 		daemon: {
 			getStatus: async () => ({
 				state: "stopped",
