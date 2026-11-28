@@ -117,3 +117,58 @@ func TestPurgeRetiredStateRemovesLinkWithoutDeletingTarget(t *testing.T) {
 		t.Fatalf("external target changed: %q, %v", data, err)
 	}
 }
+
+func TestPurgeRetiredPricingCacheStaysWithinOwnedState(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	cache := filepath.Join(root, "pricing", "catalog", "v1")
+	if err := os.MkdirAll(cache, 0700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(outside, "keep")
+	if err := os.WriteFile(target, []byte("outside"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, "manifest.json"), []byte("retired"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	kept := filepath.Join(root, "pricing", "notes.txt")
+	if err := os.WriteFile(kept, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(cache, "providers")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	for range 2 {
+		if err := purgeRetiredState(root); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Lstat(cache); !os.IsNotExist(err) {
+		t.Fatalf("retired cache remains: %v", err)
+	}
+	for path, want := range map[string]string{target: "outside", kept: "keep"} {
+		if data, err := os.ReadFile(path); err != nil || string(data) != want {
+			t.Fatalf("retained file changed: %s: %q, %v", path, data, err)
+		}
+	}
+}
+
+func TestPurgeRetiredPricingCacheRejectsEscapingParent(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	target := filepath.Join(outside, "catalog", "v1")
+	if err := os.MkdirAll(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "keep"), []byte("outside"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "pricing")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if err := purgeRetiredState(root); err == nil {
+		t.Fatal("accepted escaping pricing cache path")
+	}
+	if data, err := os.ReadFile(filepath.Join(target, "keep")); err != nil || string(data) != "outside" {
+		t.Fatalf("external file changed: %q, %v", data, err)
+	}
+}

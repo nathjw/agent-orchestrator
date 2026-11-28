@@ -50,5 +50,9 @@ func purgeRetiredState(dataDir string) (result error) {
 			return fmt.Errorf("purge retired state %s: %w", path, err)
 		}
 	}
+	// The removed pricing refresher exclusively owned this versioned cache.
+	if err := root.RemoveAll(filepath.Join("pricing", "catalog", "v1")); err != nil {
+		return fmt.Errorf("purge retired pricing cache: %w", err)
+	}
 	return nil
 }
