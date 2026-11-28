@@ -7,7 +7,6 @@ import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverabl
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, PanelRight, Plus, SquareTerminal } from "@/components/app-icons";
 import { useBlocker } from "@tanstack/react-router";
-import { motion } from "motion/react";
 import {
 	useCallback,
 	useEffect,
@@ -71,14 +70,11 @@ import { useShellAgentStore } from "../stores/shell-agent-store";
 import { createTerminalMux, muxUrlFromApiBase } from "../lib/terminal-mux";
 import type { FileOpenOptions, FileViewMode } from "./FileContentPane";
 import { SessionChatSurface } from "./chat/SessionChatSurface";
-import { useCloudOpening } from "../lib/cloud-opening";
 import { ReviewerChatSurface } from "./chat/ReviewerChatSurface";
 import { SessionInspectorRail, initialInspectorSize, inspectorSizing, sizingGeometryEqual, INSPECTOR_SPRING_MS, INSPECTOR_SPRING_EASING, type InspectorSizing } from "./SessionInspectorRail";
 import { SessionFileExplorer } from "./SessionFileExplorer";
 import { FilesTopbarHostContext } from "./files-topbar-host";
 import { CloudFileContentPane, CloudWorkspaceDiff } from "./CloudWorkspaceDiff";
-import { CloudSessionStartupError } from "./CloudSessionStartupError";
-import { CloudSessionStartupLoader } from "./CloudSessionStartupLoader";
 import { SessionFileTab } from "./SessionFileTabs";
 import { SessionFileWorkspace } from "./SessionFileWorkspace";
 import { SessionFilesPopOut } from "./SessionFilesPopOut";
@@ -114,22 +110,14 @@ import { useSessionInterfaceTransitionStatus } from "../hooks/useSessionInterfac
 import { conversationQueryKey, conversationSettled } from "../hooks/useConversation";
 import { discardCapturedPendingFileAttachments } from "../hooks/useFileAttachments";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { type CloudCpAOReviewRun, type CloudCpClientEvent, type CloudCpSessionReviewState } from "../lib/cloud-cp";
+import { type CloudCpAOReviewRun, type CloudCpSessionReviewState } from "../lib/cloud-cp";
 import {
-	refetchCloudProjectsForUnknownSessions,
-	refreshCloudSessionLifecycle,
 	useRemoteSessionProjectKind,
 	useWorkspaceQuery,
 	useWorkspaceSession,
 	workspaceQueryKeyForHost,
 } from "../hooks/useWorkspaceQuery";
 import { subscribeChatReveal } from "../lib/chat-context-bus";
-import { cloudChatStartingInPlace, cloudLifecycleStage, cloudStartupProblem, isCloudPausedStage, isWorkspaceStartupError, resumeCloudSession } from "../lib/cloud-lifecycle";
-import { FREESTYLE_PROVIDER } from "../lib/cloud-offering";
-import { useCloudSessionEventStream } from "../hooks/useCloudSessionEvents";
-import { latestScriptRun } from "../lib/cloud-script-runs";
-import { recordCloudScriptStepEvents, useCloudScriptRuns } from "../hooks/useCloudScriptRuns";
-import { useTerminalResetStore } from "../stores/terminal-reset-store";
 import { useSessionSwitchStore } from "../stores/session-switch-store";
 import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
@@ -273,159 +261,7 @@ type SessionViewProps = {
 // x-transform). Summary/Reviews/Files share a utility width, while Browser
 // automatically grows into a co-work canvas. Chat readability clamps either
 // profile before the conversation can become unusably narrow.
-// Startup steps: 0 creating the workspace, 1 connecting to the worker,
-// 2 preparing the repository and agent, 3 connecting the terminal. The
-// workspace exists once the sandbox reaches "bootstrapping" (the provider
-// reports it running and AO is starting its worker inside); "requested" and
-// "provisioning" are still creating it.
-function cloudStartupStage(observedState: string | undefined, workerConnected: boolean, terminalOnly = false): number {
-	return terminalOnly ? 3
-		: workerConnected && (observedState === "bootstrapping" || observedState === "running") ? 2
-		: observedState === "bootstrapping" || observedState === "running" ? 1
-		: 0;
-}
-
-/** How often the startup screen reads the session's events while their stream is down or still opening. */
-const STARTUP_EVENTS_POLL_MS = 2_000;
-
 const CHAT_VIEW_LEASE_MS = 30_000;
-
-/**
- * The furthest startup step a session's events confirm, with when it was
- * reached. Events from before the cutoff are an earlier epoch's: one can hold
- * agent.ready long before this workspace restarted.
- */
-function startupEventProgress(events: readonly CloudCpClientEvent[], cutoff: number): { index: number; since: string } | undefined {
-	let latest: { index: number; since: string } | undefined;
-	for (const event of events) {
-		const occurredAt = Date.parse(event.createdAt);
-		if (!Number.isFinite(occurredAt) || occurredAt < cutoff) continue;
-		const index = event.type === "worker.connected" || event.type === "worker.ready" ? 2
-			: event.type === "agent.ready" ? 3
-			: undefined;
-		if (index !== undefined) latest = { index, since: event.createdAt };
-	}
-	return latest;
-}
-
-function CloudSessionLifecycleLoader({ sessionId, orgId, createdAt, observedState, workerConnected, terminalOnly, completed = false, startupNote, coderWorkspaceUrl, queuedMessage }: {
-	sessionId: string; orgId: string; createdAt?: string; observedState?: string; workerConnected: boolean; terminalOnly: boolean; completed?: boolean; startupNote?: string; coderWorkspaceUrl?: string; queuedMessage?: string;
-
-}) {
-	const { baseUrl, client } = useCloudCp();
-	const queryClient = useQueryClient();
-	// The project's Setup log, fed by this loader's stream and poll below.
-	const scriptRuns = useCloudScriptRuns(orgId || undefined, sessionId, { fetch: false });
-	const latestSetup = terminalOnly ? undefined : latestScriptRun(scriptRuns, "setup");
-	const setupRun = latestSetup?.status === "running" || latestSetup?.status === "failed" ? latestSetup : undefined;
-	const factIndex = cloudStartupStage(observedState, workerConnected, terminalOnly);
-	const [factProgress, setFactProgress] = useState({ index: factIndex, since: createdAt ?? new Date().toISOString() });
-	const [remoteProgress, setRemoteProgress] = useState({ index: factIndex, since: createdAt ?? new Date().toISOString() });
-	const [progress, setProgress] = useState({ index: terminalOnly ? 3 : 0, since: createdAt ?? new Date().toISOString() });
-	const replayCutoff = useRef(Date.now() - 60 * 60 * 1_000);
-	// The loader comes down once the sessions list says the worker connected.
-	// Its own stream and poll learn that first, and refresh the list then
-	// instead of leaving the loader up until the list's next poll.
-	const listedConnected = useRef(workerConnected);
-	listedConnected.current = workerConnected;
-	const mountedAt = useRef(Date.now());
-	// The loader's own poll learns the workspace link as soon as the workspace
-	// exists, ahead of the session list's slower refresh.
-	const [polledWorkspaceUrl, setPolledWorkspaceUrl] = useState<string>();
-	// The session's shared event stream, from its start: the Setup log and the
-	// stages need every event.
-	const streamOpen = useCloudSessionEventStream({
-		baseUrl,
-		orgId,
-		sessionId,
-		enabled: !terminalOnly,
-		resumeAfter: () => 0,
-		onEvent: (event) => {
-			if (event.sessionId === sessionId) recordCloudScriptStepEvents(queryClient, orgId, sessionId, [event]);
-			const occurredAt = Date.parse(event.createdAt);
-			if (event.sessionId !== sessionId || !Number.isFinite(occurredAt) || occurredAt < replayCutoff.current) return;
-			// sandbox.provisioning only marks the start of workspace creation;
-			// the workspace's completion comes from the observed state above.
-			const index = event.type === "worker.connected" || event.type === "worker.ready" ? 2
-				: event.type === "agent.ready" ? 3
-				: undefined;
-			if (index !== undefined) setProgress((current) => index > current.index ? { index, since: event.createdAt } : current);
-			// A connect from before this loader (allowing for clock skew) is an
-			// earlier worker's, not the one it waits for.
-			if (index === 2 && !listedConnected.current && occurredAt >= mountedAt.current - 5_000) void refreshCloudSessionLifecycle(queryClient);
-		},
-	});
-	useEffect(() => {
-		setFactProgress((current) => current.index === factIndex ? current : { index: factIndex, since: new Date().toISOString() });
-	}, [factIndex]);
-	useEffect(() => {
-		if (!orgId || terminalOnly) return;
-		const controller = new AbortController();
-		let timer: number | undefined;
-		const poll = async () => {
-			try {
-				const { session } = await client.getSession(orgId, sessionId, { signal: controller.signal });
-				if (controller.signal.aborted) return;
-				refetchCloudProjectsForUnknownSessions(queryClient, baseUrl, orgId, [session]);
-				if (session.runtimeConnected && !listedConnected.current) void refreshCloudSessionLifecycle(queryClient);
-				const index = cloudStartupStage(session.observedState, session.runtimeConnected);
-				setPolledWorkspaceUrl(session.coderWorkspaceUrl);
-				setRemoteProgress((current) => current.index === index ? current : { index, since: new Date().toISOString() });
-			} catch {
-				// Keep the last confirmed stage and retry while the loader is visible.
-			} finally {
-				if (!controller.signal.aborted) timer = window.setTimeout(() => void poll(), 2_000);
-			}
-		};
-		void poll();
-		return () => {
-			controller.abort();
-			if (timer !== undefined) window.clearTimeout(timer);
-		};
-	}, [baseUrl, client, orgId, queryClient, sessionId, terminalOnly]);
-	const streamOpenRef = useRef(streamOpen);
-	streamOpenRef.current = streamOpen;
-	const pollEvents = Boolean(orgId) && !terminalOnly;
-	useEffect(() => {
-		if (!pollEvents) return;
-		const controller = new AbortController();
-		let after = 0;
-		let readAt: number | undefined;
-		let timer: number | undefined;
-		const poll = async () => {
-			try {
-				const interval = streamOpenRef.current ? 10_000 : STARTUP_EVENTS_POLL_MS;
-				if (readAt !== undefined && Date.now() - readAt < interval) return;
-				readAt = Date.now();
-				const events: CloudCpClientEvent[] = [];
-				for (;;) {
-					const page = await client.listChatEvents(orgId, sessionId, { after, limit: 500 }, { signal: controller.signal });
-					if (controller.signal.aborted) return;
-					recordCloudScriptStepEvents(queryClient, orgId, sessionId, page.events);
-					events.push(...page.events);
-					after = page.nextAfter;
-					if (!page.hasMore) break;
-				}
-				// The whole replay is read before a stage is painted.
-				const latest = startupEventProgress(events, replayCutoff.current);
-				if (latest) setProgress((current) => latest.index > current.index ? latest : current);
-			} catch {
-				// Keep the current stage and retry while the session is loading.
-			} finally {
-				// Checked every two seconds, so a stream that drops is noticed soon.
-				if (!controller.signal.aborted) timer = window.setTimeout(() => void poll(), STARTUP_EVENTS_POLL_MS);
-			}
-		};
-		void poll();
-		return () => {
-			controller.abort();
-			if (timer !== undefined) window.clearTimeout(timer);
-		};
-	}, [client, orgId, pollEvents, queryClient, sessionId]);
-	const confirmedFacts = remoteProgress.index > factProgress.index ? remoteProgress : factProgress;
-	const target = confirmedFacts.index > progress.index ? confirmedFacts : progress;
-	return <CloudSessionStartupLoader activeIndex={target.index} completed={completed} startupNote={startupNote} coderWorkspaceUrl={polledWorkspaceUrl ?? coderWorkspaceUrl} setupRun={setupRun} queuedMessage={terminalOnly ? undefined : queuedMessage} />;
-}
 
 function CloudInterfaceSwitchLoader({ target, agent }: { target: "chat" | "tui"; agent?: string }) {
 	// An agent switch keeps the interface and names the agent it switches to.
@@ -437,31 +273,6 @@ function CloudInterfaceSwitchLoader({ target, agent }: { target: "chat" | "tui";
 				<span className="text-sm">{label}</span>
 			</div>
 		</div>
-	);
-}
-
-/** Paused-sandbox chip. Names Coder only for a Coder session; any other provider reads "Paused". */
-function CloudPausedStatus({ stage }: { stage: "paused" | "paused_by_coder" }) {
-	const { t } = useTranslation();
-	return (
-		<motion.div
-			animate={{ opacity: 1, y: 0 }}
-			aria-live="polite"
-			className={cn(
-				"absolute right-3 top-3 z-20 flex h-7 items-center gap-2 rounded-sm border px-2.5",
-				"bg-background/92 font-mono text-[11px] tracking-tight shadow-sm backdrop-blur-sm",
-				"border-border/80 text-foreground",
-			)}
-			data-cloud-lifecycle-stage={stage}
-			initial={{ opacity: 0, y: -4 }}
-			role="status"
-		>
-			<span
-				aria-hidden="true"
-				className="size-1.5 rounded-full bg-warning"
-			/>
-			{stage === "paused_by_coder" ? t("cloud.lifecycle.pausedByCoder") : t("cloud.lifecycle.paused")}
-		</motion.div>
 	);
 }
 
@@ -728,24 +539,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 
 	useEffect(() => stopTerminalLiveResize, [stopTerminalLiveResize]);
 
-	const cloudStage = cloudLifecycleStage(session);
-	// The first message this device sent to a new Chat session. The startup
-	// screen shows it while it covers the chat the message went to; the session
-	// may not have resolved yet, so the interface comes from the send.
-	const cloudOpening = useCloudOpening(session?.cloud?.orgId ?? cloudOrgId, sessionId);
-	const startupQueuedMessage = cloudOpening && (session ? session.mode === "chat" : cloudOpening.interfaceMode === "chat")
-		? cloudOpening.text
-		: undefined;
-	// A startup failure AO gave up on (or a runtime that ended without one)
-	// replaces the pane; while AO still retries, the loader carries the reason.
-	const startupProblem = cloudStartupProblem(session);
-	const startupFailure = startupProblem && startupProblem.phase !== "retrying" ? startupProblem : undefined;
-	// Set by a restore and cleared only by the session's terminal pane once the
-	// fresh worker's terminal exists, so it means anything only while that pane
-	// can mount: a Chat-mode session never mounts one, and would otherwise keep
-	// the "Connecting your terminal" loader up for good. Its own lifecycle stage
-	// still raises the loader while the restored workspace comes up.
-	const cloudReconnectRequested = useTerminalResetStore((state) => Boolean(state.reconnecting[sessionId]));
 	const [terminalAttachment, setTerminalAttachment] = useState({ sessionId: "", attached: false });
 	const terminalAttached = terminalAttachment.sessionId === sessionId && terminalAttachment.attached;
 	const onSessionTerminalAttached = useCallback((attached: boolean) => {
@@ -753,97 +546,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 			? current
 			: { sessionId, attached });
 	}, [sessionId]);
-	// Latch the session that has reached "connected" at least once (keyed on
-	// sessionId so it resets cleanly when the view switches sessions). After the
-	// first successful connect, a transient runtime-connection drop while the
-	// sandbox is still running (stage flips to "restoring_agent", e.g. the worker
-	// relay row cycles mid-turn) or a terminal reconnect must NOT re-raise the
-	// full-screen lifecycle loader over the terminal for the rest of the turn.
-	// Only a genuine workspace (re)start — VM stopped/resuming/provisioning/
-	// bootstrapping — should block after the session has connected once.
-	// Checkout and agent startup continue after the worker connects. Wait for
-	// the actual terminal attachment before dismissing the startup view.
-	// browserOnly limits the orchestrator's inspector tabs, not its terminal.
-	const expectsTerminal = session?.mode !== "chat" && (!browserOnly || Boolean(session?.cloud));
-	const cloudReconnecting = cloudReconnectRequested && expectsTerminal;
-	const sessionReady = expectsTerminal ? terminalAttached : cloudStage === "connected";
 	useEffect(() => {
 		if (session?.kind !== "orchestrator" || session.cloud || session.mode === "chat") return;
 		if (terminalAttached || session.provisionState === "failed") {
 			useUiStore.getState().setProjectProvisioning(session.workspaceId, false, hostId);
 		}
 	}, [hostId, session?.kind, session?.cloud, session?.mode, session?.provisionState, session?.workspaceId, terminalAttached]);
-	const connectedSessionRef = useRef("");
-	if (sessionReady) connectedSessionRef.current = sessionId;
-	const hasConnectedOnce = connectedSessionRef.current === sessionId;
-	const workspaceRestarting = cloudStage === "resuming_workspace"
-		|| cloudStage === "waiting_for_coder_agent"
-		|| cloudStage === "starting_ao_worker";
-	// After the first connect, the ONLY case we stop blocking on is
-	// "restoring_agent" while the sandbox is still running (a transient runtime
-	// relay drop mid-turn). A terminal re-mint (cloudReconnecting, covers a blank
-	// flash) and a genuine workspace restart still raise the loader.
-	// A Freestyle Chat session starting or waking stays on its conversation, not
-	// the startup screen: its composer shimmers and its messages queue until the
-	// worker connects (cloudChatStartingInPlace). Latched until it connects, so
-	// the moment its sandbox reports running before the worker does never
-	// flashes the screen in. Other providers keep the startup screen: a Coder
-	// start shows its steps and its workspace link there.
-	const chatStartingInPlaceRef = useRef("");
-	const freestyleChat = session?.mode === "chat" && session.cloud?.sandboxProvider === FREESTYLE_PROVIDER;
-	if (cloudChatStartingInPlace(session)) chatStartingInPlaceRef.current = sessionId;
-	else if (!freestyleChat || cloudStage === "connected" || isCloudPausedStage(cloudStage)) chatStartingInPlaceRef.current = "";
-	const chatStartingInPlace = chatStartingInPlaceRef.current === sessionId;
-	// Waking an idle-paused session keeps its paused badge until the worker is
-	// back, rather than raising the startup screen over the conversation.
-	const chatWakingRef = useRef("");
-	if (freestyleChat && (isCloudPausedStage(cloudStage) || cloudStage === "resuming_workspace")) chatWakingRef.current = sessionId;
-	else if (!chatStartingInPlace) chatWakingRef.current = "";
-	const chatWaking = chatWakingRef.current === sessionId && chatStartingInPlace;
-	const showLifecycleLoader = !startupFailure && !chatStartingInPlace && ((hasConnectedOnce
-		? (cloudReconnecting || workspaceRestarting)
-		: (cloudReconnecting || (cloudStage != null && !isCloudPausedStage(cloudStage) && !sessionReady))));
-	const loaderVisibleLongEnoughRef = useRef("");
-	const [completionDismissed, setCompletionDismissed] = useState(false);
-	useEffect(() => {
-		if (!showLifecycleLoader) return;
-		loaderVisibleLongEnoughRef.current = "";
-		setCompletionDismissed(false);
-		const timer = window.setTimeout(() => { loaderVisibleLongEnoughRef.current = sessionId; }, 200);
-		return () => window.clearTimeout(timer);
-	}, [sessionId, showLifecycleLoader]);
-	const showCompletedLoader = !showLifecycleLoader && sessionReady && loaderVisibleLongEnoughRef.current === sessionId && !completionDismissed;
-	useEffect(() => {
-		if (!showCompletedLoader) return;
-		const timer = window.setTimeout(() => setCompletionDismissed(true), 360);
-		return () => window.clearTimeout(timer);
-	}, [showCompletedLoader]);
-	const cloudResumeRef = useRef("");
-	const requestCloudResume = useCallback(async (prepareWorkspace: boolean) => {
-		if (!session?.cloud) return;
-		await resumeCloudSession(cloudCpClient, session.cloud.orgId, session.id);
-		if (prepareWorkspace) await cloudCpClient.requestWorkspaceCheckout(session.cloud.orgId, session.id);
-		await refreshWorkspaces();
-	}, [cloudCpClient, refreshWorkspaces, session]);
-	useEffect(() => {
-		if (!session?.cloud || cloudResumeRef.current === session.id) return;
-		cloudResumeRef.current = session.id;
-		// Opening the session asks the worker to prepare its workspace, which
-		// retries a failed checkout. A failed Setup is not re-run just because
-		// the session is viewed: its scripts can have side effects, so only the
-		// failure card's Retry runs it again.
-		const problem = cloudStartupProblem(session);
-		const setupFailed = problem?.phase === "failed" && problem.code === "project_setup_failed";
-		// Only a connected worker can prepare its workspace again. A session
-		// still waking has none (the request is refused), and the worker it
-		// wakes prepares the workspace as it starts. A recorded checkout failure
-		// still asks, in case the list has not yet seen its worker connect.
-		const workerCanPrepare = session.runtimeConnected === true || (problem?.phase === "failed" && isWorkspaceStartupError(problem.code));
-		void requestCloudResume(!setupFailed && workerCanPrepare).catch(() => {
-			// Keep the paused lifecycle projection visible. A later message, shell
-			// open, or route visit can issue a fresh explicit resume intent.
-		});
-	}, [requestCloudResume, session]);
+
 	const reviewerQuery = useQuery({
 		queryKey: sessionReviewsQueryKey(sessionId, hostId),
 		enabled: Boolean(
@@ -2815,12 +2524,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 							ref={splitScreenRef}
 							style={shownLayout?.vars as CSSProperties | undefined}
 						>
-							{isCloudPausedStage(cloudStage) ? <CloudPausedStatus stage={cloudStage} /> : chatWaking ? <CloudPausedStatus stage="paused" /> : null}
 							{taskAgents.surface}
-							{/* In Chat, a failed checkout or Setup shows in the conversation, as a failed local start does. */}
-							{startupFailure && session?.cloud && !(showChatSurface && startupFailure.phase === "failed" && isWorkspaceStartupError(startupFailure.code)) ? (
-								<CloudSessionStartupError coderWorkspaceUrl={session.cloud.coderWorkspaceUrl} ended={terminated} orgId={session.cloud.orgId} problem={startupFailure} sessionId={session.id} />
-							) : null}
 							{/* The committed mode owns the agent surface. Auxiliary shell and
 							    reviewer targets remain terminal surfaces in either mode. */}
 							<SplitCloseFocusedContext.Provider value={shownGroup ? closeFocusedPane : undefined}>
@@ -3195,23 +2899,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, initialT
 					</TooltipContent>
 				</Tooltip> : null}
 			</PageTopbarTrailingAction>
-			{interfaceUi.cloudLoader
-				? <CloudInterfaceSwitchLoader target={interfaceUi.target} agent={interfaceUi.agentSwitchTo} />
-				: showLifecycleLoader || showCompletedLoader
-					? <CloudSessionLifecycleLoader
-						key={`${sessionId}:${cloudReconnecting && !workspaceRestarting ? "terminal" : "startup"}`}
-						sessionId={sessionId}
-						orgId={session?.cloud?.orgId ?? cloudOrgId ?? ""}
-						createdAt={session?.cloud?.observedState === "requested" ? session.createdAt : undefined}
-						observedState={session?.cloud?.observedState}
-						workerConnected={Boolean(session?.runtimeConnected)}
-						terminalOnly={cloudReconnecting && !workspaceRestarting}
-						completed={showCompletedLoader}
-						startupNote={startupProblem?.phase === "retrying" ? startupProblem.message : undefined}
-						coderWorkspaceUrl={session?.cloud?.coderWorkspaceUrl}
-						queuedMessage={startupQueuedMessage}
-					/>
-					: null}
+			{interfaceUi.cloudLoader ? <CloudInterfaceSwitchLoader target={interfaceUi.target} agent={interfaceUi.agentSwitchTo} /> : null}
 			{interfaceUi.dialogs}
 			{/* Maximized files wear the maximized browser's chrome: a backdrop, the
           filter pinned in the titlebar band where the browser's address bar

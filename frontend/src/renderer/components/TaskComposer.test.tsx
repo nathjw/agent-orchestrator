@@ -4173,7 +4173,6 @@ describe("useTaskLaunch Cloud start on send", () => {
 		expect(h.cloudRenameSession).not.toHaveBeenCalled();
 		expect(h.cloudSendSessionMessage).not.toHaveBeenCalled();
 		// With the interface it started in, which the session view needs before its list has the session.
-		expect(queryClient.getQueryData(["cloud-opening", "org-1", "s-1"])).toMatchObject({ clientMessageId: "req-1", text: "Fix the bug", interfaceMode: "chat" });
 	});
 
 	it("retries a send whose answer was lost with the same request id, so it cannot start a second session", async () => {
@@ -4280,7 +4279,6 @@ describe("useTaskLaunch Cloud start on send", () => {
 		});
 		expect(h.cloudDeleteSession).toHaveBeenCalledWith("org-1", "s-f3");
 		expect(outcome).toMatchObject({ name: "TaskCreateError", code: "CLOUD_TASK_FILES_UNDELIVERED", message: "This file type is not allowed." });
-		expect(queryClient.getQueryData(["cloud-opening", "org-1", "s-f3"])).toBeUndefined();
 	});
 
 	// A session the cleanup could not delete may still take the brief: the
@@ -4357,7 +4355,6 @@ describe("useTaskLaunch Cloud start on send", () => {
 		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-3" }).catch(() => undefined); });
 		expect(h.cloudCreateSession).toHaveBeenCalledOnce();
 		expect(task.error).toContain("running sessions are in use");
-		expect(queryClient.getQueryData(["cloud-opening", "org-1", "s-3"])).toBeUndefined();
 	});
 
 	it("starts a Cloud project with no agent of its own on the agent this account connected, shown in the picker", async () => {

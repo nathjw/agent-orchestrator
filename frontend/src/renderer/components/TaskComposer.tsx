@@ -20,7 +20,6 @@ import { agentAccountProviderFor, type AgentAccountProvider } from "../hooks/use
 import { useConnectedHosts } from "../hooks/useHostConnection";
 import { useResetStaleProjectTuning } from "../hooks/useResetStaleProjectTuning";
 import { CloudCpError, type CloudCpSession } from "../lib/cloud-cp";
-import { seedCloudOpening } from "../lib/cloud-opening";
 import {
 	cacheAgentReadiness,
 	ensureAgentReadiness,
@@ -279,7 +278,6 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 				if (!cloudOrg?.id) throw new Error(t("newTask.unableToStart"));
 				// The agent is always the one the picker shows; with none there is nothing to start.
 				if (!input.agent) throw new Error(t("newTask.noReadyAgent"));
-				const sentAt = new Date().toISOString();
 				// No provider: the control plane runs the session on the project's
 				// stored provider (config.sandboxProvider), else the org's default.
 				// The task starts in the interface the composer resolved (its choice,
@@ -316,14 +314,6 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 				}
 				// The session's Chat composer shows, and its turns keep, what the task
 				// was started with, as a local task's chat does.
-				// The session view shows the brief from its first frame, with its start
-				// under it, while the sandbox comes up.
-				seedCloudOpening(queryClient, cloudOrg.id, session.id, {
-					clientMessageId: input.clientRequestId ?? session.id,
-					text: input.brief,
-					createdAt: sentAt,
-					...(session.interfaceMode ? { interfaceMode: session.interfaceMode } : {}),
-				});
 				// The control plane provisions the sandbox asynchronously; surface the
 				// new session on the board immediately.
 				seedCreatedFreestyleSession(queryClient, cloudBaseUrl, cloudOrg.id, session);
