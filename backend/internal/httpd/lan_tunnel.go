@@ -10,13 +10,9 @@ import (
 	"github.com/coder/websocket"
 )
 
-// lanTunnelPath carries HTTP/2 inside one WebSocket. Some paths to a remote
-// host carry WebSockets unchanged but not HTTP/2 requests: a Cloudflare quick
-// tunnel answers 429 past 200 requests in flight and holds back small streamed
-// writes, and a relay forwards a WebSocket as bytes. Through the tunnel a
-// desktop multiplexes a preview's hundreds of module requests over the one
-// WebSocket. The upgrade is authorized by the LAN chain, and so is every
-// request inside it, exactly as if it had arrived directly.
+// lanTunnelPath carries HTTP/2 inside one WebSocket so the remote desktop can
+// multiplex preview module requests over a single authenticated connection.
+// The LAN chain authorizes both the upgrade and every request inside it.
 const lanTunnelPath = "/api/v1/tunnel"
 
 func (m *LANManager) serveTunnel(w http.ResponseWriter, r *http.Request) {
@@ -24,15 +20,11 @@ func (m *LANManager) serveTunnel(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	// Every request inside comes from whoever opened the tunnel, as auth knew
-	// them on the upgrade: behind cloudflared, the visitor rather than
-	// cloudflared's loopback connection.
-	_, port, _ := net.SplitHostPort(r.RemoteAddr)
 	// No message size limit: NetConn lifts it, and streams each message into
 	// the HTTP/2 framer, whose own frame size cap bounds what it holds.
 	conn := &tunnelConn{
 		Conn:   websocket.NetConn(context.WithoutCancel(r.Context()), ws, websocket.MessageBinary),
-		remote: tunnelAddr(net.JoinHostPort(clientSource(r), port)),
+		remote: tunnelAddr(r.RemoteAddr),
 		closed: make(chan struct{}),
 	}
 	// Inner requests end with the upgrade (Stop cancels it) and record their
@@ -42,12 +34,7 @@ func (m *LANManager) serveTunnel(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	defer context.AfterFunc(r.Context(), cancel)()
 	srv := &http.Server{
-		// Cloudflare wrote the upgrade's CF-Connecting-IP; the client writes any
-		// on a request inside, so auth must not see it there.
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			r.Header.Del("CF-Connecting-IP")
-			m.handler.ServeHTTP(w, r)
-		}),
+		Handler:           m.handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return base },
 	}

@@ -175,22 +175,6 @@ func sourceKey(r *http.Request) string {
 	return r.RemoteAddr
 }
 
-// clientSource is the address of a request's client, which lockouts count
-// failures against. Cloudflared connects from loopback, so its visitor IP
-// stands in for it. A LAN client must not be able to spoof its source with this
-// header.
-func clientSource(r *http.Request) string {
-	src := sourceKey(r)
-	if ip := net.ParseIP(src); ip != nil && ip.IsLoopback() {
-		if forwarded := r.Header.Values("CF-Connecting-IP"); len(forwarded) == 1 {
-			if visitor := net.ParseIP(forwarded[0]); visitor != nil {
-				return visitor.String()
-			}
-		}
-	}
-	return src
-}
-
 // lockoutKey groups IPv6 sources by /64, since one client usually holds a
 // whole /64 and could otherwise rotate addresses past the lockout.
 func lockoutKey(src string) string {
@@ -323,7 +307,7 @@ func authMiddleware(state *authState, lock *lockout) func(http.Handler) http.Han
 				next.ServeHTTP(w, r)
 				return
 			}
-			src := lockoutKey(clientSource(r))
+			src := lockoutKey(sourceKey(r))
 			if lock.blocked(src) {
 				envelope.WriteAPIError(w, r, http.StatusTooManyRequests, "too_many_requests", "LOCKED_OUT",
 					"too many failed attempts; try again shortly", nil)

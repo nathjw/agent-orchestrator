@@ -112,8 +112,7 @@ func TestTokenlessRequestsDoNotCountTowardLockout(t *testing.T) {
 	h, lock := newAuthUnderTest("secret12", time.Now)
 	tunnelReq := func(path, auth string) *http.Request {
 		r := reqTo(http.MethodGet, path, auth)
-		r.RemoteAddr = "127.0.0.1:5555"
-		r.Header.Set("CF-Connecting-IP", "198.51.100.7")
+		r.RemoteAddr = "198.51.100.7:5555"
 		return r
 	}
 	for _, path := range []string{"/", "/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png", "/", "/", "/"} {
@@ -152,50 +151,49 @@ func TestTokenlessRequestsDoNotCountTowardLockout(t *testing.T) {
 	}
 }
 
-func TestValidTunnelClientSurvivesAnotherClientsLockout(t *testing.T) {
+func TestValidClientSurvivesAnotherClientsLockout(t *testing.T) {
 	h, _ := newAuthUnderTest("secret12", time.Now)
 	for range 5 {
 		w := httptest.NewRecorder()
-		r := reqFrom("127.0.0.1:5555", "Bearer wrong")
-		r.Header.Set("CF-Connecting-IP", "198.51.100.1")
+		r := reqFrom("198.51.100.1:5555", "Bearer wrong")
 		h.ServeHTTP(w, r)
 		if w.Code != http.StatusUnauthorized {
 			t.Fatalf("bad tunnel request: got %d want 401", w.Code)
 		}
 	}
 	w := httptest.NewRecorder()
-	r := reqFrom("127.0.0.1:6666", "Bearer secret12")
-	r.Header.Set("CF-Connecting-IP", "203.0.113.2")
+	r := reqFrom("203.0.113.2:6666", "Bearer secret12")
 	h.ServeHTTP(w, r)
 	if w.Code != http.StatusOK {
-		t.Fatalf("valid tunnel client sharing connector IP: got %d want 200", w.Code)
+		t.Fatalf("valid client with a different source: got %d want 200", w.Code)
 	}
 	w = httptest.NewRecorder()
-	r = reqFrom("127.0.0.1:5555", "Bearer wrong")
-	r.Header.Set("CF-Connecting-IP", "198.51.100.1")
+	r = reqFrom("198.51.100.1:5555", "Bearer wrong")
 	h.ServeHTTP(w, r)
 	if w.Code != http.StatusTooManyRequests {
 		t.Fatalf("bad tunnel client after valid request: got %d want 429", w.Code)
 	}
 }
 
-func TestLANClientCannotSpoofTunnelSource(t *testing.T) {
-	h, _ := newAuthUnderTest("secret12", time.Now)
-	for i := range 5 {
-		r := reqFrom("192.168.1.50:5555", "Bearer wrong")
-		r.Header.Set("CF-Connecting-IP", fmt.Sprintf("203.0.113.%d", i+1))
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
-		if w.Code != http.StatusUnauthorized {
-			t.Fatalf("bad LAN request %d: got %d want 401", i, w.Code)
-		}
-	}
-	r := reqFrom("192.168.1.50:6666", "Bearer secret12")
-	r.Header.Set("CF-Connecting-IP", "203.0.113.99")
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	if w.Code != http.StatusTooManyRequests {
-		t.Fatalf("spoofed LAN source: got %d want 429", w.Code)
+func TestClientCannotSpoofSource(t *testing.T) {
+	for _, source := range []string{"192.168.1.50:5555", "127.0.0.1:5555", "[::1]:5555"} {
+		t.Run(source, func(t *testing.T) {
+			h, _ := newAuthUnderTest("secret12", time.Now)
+			for i := range 6 {
+				r := reqFrom(source, "Bearer wrong")
+				r.Header.Set("CF-Connecting-IP", fmt.Sprintf("203.0.113.%d", i+1))
+				r.Header.Set("X-Forwarded-For", fmt.Sprintf("198.51.100.%d", i+1))
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, r)
+				want := http.StatusUnauthorized
+				if i == 5 {
+					want = http.StatusTooManyRequests
+				}
+				if w.Code != want {
+					t.Fatalf("attempt %d: got %d want %d", i, w.Code, want)
+				}
+			}
+		})
 	}
 }
 
