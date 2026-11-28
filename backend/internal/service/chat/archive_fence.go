@@ -94,9 +94,17 @@ func (s *Service) FenceIdleChat(ctx context.Context, id domain.SessionID) (func(
 	if err != nil && !errors.Is(err, ErrNoController) {
 		return fail(err)
 	}
-	rec, err := s.requireChatSession(ctx, id)
+	// Verification is a read operation, including for stopped read-only task
+	// agents. Input admission still uses requireChatSession and remains closed.
+	rec, found, err := s.sessions.GetSession(ctx, id)
 	if err != nil {
 		return fail(err)
+	}
+	if !found {
+		return fail(ports.ErrSessionNotFound)
+	}
+	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
+		return fail(ErrNotChatMode)
 	}
 	// Missing controller ownership does not prove a live idle provider safe.
 	if rec.Activity.State != domain.ActivityExited && rec.HibernatedAt == nil {

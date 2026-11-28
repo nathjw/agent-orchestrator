@@ -198,3 +198,48 @@ func TestArchiveCompletedKeepsHibernatedChatQueue(t *testing.T) {
 		})
 	}
 }
+
+func TestArchiveCompletedAllowsStoppedReadOnlyChatChildren(t *testing.T) {
+	for _, action := range []string{"lock", "archive"} {
+		t.Run(action, func(t *testing.T) {
+			m, st, chat, ids, _ := archiveChatFixture(t)
+			close(st.proceed)
+			child := ids[1]
+			stopped, err := m.ManageTaskAgent(t.Context(), child, action, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stopped.IsTerminated || stopped.Activity.State != domain.ActivityExited || !stopped.ExecutionBlocked() || stopped.TaskAgentStopPending {
+				t.Fatalf("expected confirmed stopped read-only history: %+v", stopped)
+			}
+			assertInputBlocked := func() {
+				t.Helper()
+				if _, err := chat.Send(t.Context(), child, ports.ChatUserMessage{Text: "must stay blocked", Origin: domain.MessageOriginHuman}); !errors.Is(err, domain.ErrTaskAgentReadOnly) {
+					t.Errorf("normal input = %v", err)
+				}
+				if _, err := chat.RelaySessionChatTurn(t.Context(), child, "must stay blocked", "readonly-relay", ports.MessageDeliveryOptions{}); !errors.Is(err, domain.ErrTaskAgentReadOnly) {
+					t.Errorf("relay input = %v", err)
+				}
+				if _, err := chat.QueueUserMessage(t.Context(), child, ports.ChatUserMessage{Text: "must stay blocked"}); !errors.Is(err, domain.ErrTaskAgentReadOnly) {
+					t.Errorf("queued input = %v", err)
+				}
+			}
+			assertInputBlocked()
+			if _, err := m.RequestArchiveCompleted(t.Context(), ids[0], "mer"); err != nil {
+				t.Fatalf("stopped %s child blocked parent archival: %v", action, err)
+			}
+			parent, found, err := st.GetSession(t.Context(), ids[0])
+			if err != nil || !found || !parent.IsTerminated {
+				t.Fatalf("parent not archived: %+v %v", parent, err)
+			}
+			history, found, err := st.GetSession(t.Context(), child)
+			if err != nil || !found || !history.TaskAgentArchived || history.IsTerminated || history.Activity.State != domain.ActivityExited {
+				t.Fatalf("child history lost: %+v %v", history, err)
+			}
+			if action == "lock" && !history.TaskAgentLocked {
+				t.Error("archival removed child's lock")
+			}
+			assertInputBlocked()
+		})
+	}
+}

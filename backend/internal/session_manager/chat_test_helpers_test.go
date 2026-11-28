@@ -63,6 +63,10 @@ func (l integrationChatLauncher) StopChat(ctx context.Context, id domain.Session
 	return l.service.StopChat(ctx, id)
 }
 
+func (l integrationChatLauncher) CancelTaskAgentWork(ctx context.Context, id domain.SessionID) error {
+	return l.service.CancelTaskAgentWork(ctx, id)
+}
+
 func (l integrationChatLauncher) DrainChatQueue(ctx context.Context, id domain.SessionID) error {
 	return l.service.DrainQueued(ctx, id)
 }
