@@ -1,5 +1,5 @@
 // Renderer capability contract. Electron IPC is implemented only by the thin preload.
-import { type AppMenuActionId, type AppMenuAvailability, type ArtifactZoomAction, type AppShortcutEvent, type KeybindingOverrides, type QuitConfirmRequest } from "./shortcuts";
+import { type AppMenuActionId, type AppMenuAvailability, type ArtifactZoomAction, type AppShortcutEvent, type KeybindingOverrides } from "./shortcuts";
 import { type ScrollPhase } from "./scroll-phase";
 import { type SideCloseRequest, type SideCloseState } from "./side-close";
 import { type ChatDraftBoundaryKind, type ChatDraftDialogCopy } from "./chat-draft-risk";
@@ -11,7 +11,6 @@ import type { RemoteHostView } from "../main/remotes-ipc";
 import type { ConnectedHostView } from "../main/remote-registry";
 import type { RemoteHealth } from "../main/remote-request";
 import type { EditorHandoffState, EditorHandoffStateOptions, EditorId, EditorPreferenceState, OpenArtifactInBrowserInput, OpenSessionArtifactsInput, ChatPathActionInput, OpenSessionTargetInput, OpenSessionTargetResult } from "./editor-handoff";
-import type { PrivacyGuideRequest, PrivacyGuideTarget, PrivacyPane } from "../main/privacy-guide";
 import type { UiSettings } from "../main/ui-settings";
 export type ImportFolderMode = "project" | "workspace";
 export type ImportRepoScan = {
@@ -50,19 +49,12 @@ export type AoBridge = {
 		}) => Promise<string | null>;
 		checkGitRepository: (remoteUrl: string) => Promise<boolean>;
 		openExternal: (url: string) => Promise<void>;
-		showPrivacyGuide: (request: PrivacyGuideRequest) => Promise<void>;
-		updatePrivacyGuide: (target: PrivacyGuideTarget, granted: Record<PrivacyPane, boolean>) => Promise<boolean>;
-		closePrivacyGuide: () => Promise<void>;
-		getAppPrivacy: () => Promise<Record<PrivacyPane, boolean> | undefined>;
-		requestAppPrivacy: () => Promise<Record<PrivacyPane, boolean> | undefined>;
-		openChromeExtensions: () => Promise<void>;
 		scanImportFolder: (input: {
 			path: string;
 			mode: ImportFolderMode;
 		}) => Promise<ImportFolderScan>;
 		checkAncestorRepo: (path: string) => Promise<string | undefined>;
 		getRepositoryBranch: (path: string) => Promise<string | undefined>;
-		getGitHubLogin: (repoPath?: string) => Promise<string>;
 		listGitHubRepos: (query: string) => Promise<Array<{
 			fullName: string;
 			description: string;
@@ -85,24 +77,12 @@ export type AoBridge = {
 			available: boolean;
 			message?: string;
 		}>;
-		getPathForFile: (file: File) => string;
-		onOpenFolderPath: (listener: (path: string) => void) => () => void;
-		onOpenSessionDeepLink: (listener: (rawUrl: string) => void) => () => void;
-		onNewSessionShortcut: (listener: () => void) => () => void;
-		onKeyboardShortcutsHelp: (listener: () => void) => () => void;
-		onQuitConfirmRequest: (listener: (request: QuitConfirmRequest) => void) => () => void;
-		resolveQuitConfirm: (confirmed: boolean) => void;
-		onNewShellTerminalShortcut: (listener: () => void) => () => void;
 		onCloseShellTerminalShortcut: (listener: () => void) => () => void;
 		setCloseShellTerminalShortcutEnabled: (enabled: boolean) => void;
 		setChatDraftRisk: (risks: readonly ChatDraftBoundaryKind[], copy?: ChatDraftDialogCopy) => void;
-		onOpenSettingsShortcut: (listener: (section?: string) => void) => () => void;
-		onPreviousSessionShortcut: (listener: () => void) => () => void;
-		onNextSessionShortcut: (listener: () => void) => () => void;
 		onPreviousTabShortcut: (listener: () => void) => () => void;
 		onNextTabShortcut: (listener: () => void) => () => void;
 		onShortcut: (listener: (event: AppShortcutEvent) => void) => () => void;
-		reportSessionsShown: () => void;
 		setMenuAvailability: (availability: AppMenuAvailability) => void;
 		onMenuAction: (listener: (action: AppMenuActionId) => void) => () => void;
 		onScrollPhase: (listener: (phase: ScrollPhase) => void) => () => void;
@@ -117,22 +97,16 @@ export type AoBridge = {
 		onShortcut: (listener: (action: ArtifactZoomAction) => void) => () => void;
 	};
 	window: {
-		getZoomFactor: () => Promise<number>;
-		onZoomFactor: (listener: (zoomFactor: number) => void) => () => void;
 		isMaximized: () => Promise<boolean>;
-		onMaximized: (listener: (maximized: boolean) => void) => () => void;
 		isFullScreen: () => Promise<boolean>;
 		onFullScreen: (listener: (fullScreen: boolean) => void) => () => void;
 	};
 	theme: {
 		set: (preference: "light" | "dark" | "system") => Promise<void>;
-		persistTerminal: (scheme: "light" | "dark") => Promise<void>;
-		setWindowBackground: (color: string) => Promise<void>;
 		setWindowTranslucent: (enabled: boolean) => Promise<void>;
 	};
 	menu: {
 		action: (action: string) => Promise<void>;
-		notifyShellFocus: () => void;
 	};
 	clipboard: {
 		/** Paste into the focused control without exposing clipboard contents. */
@@ -185,10 +159,7 @@ export type AoBridge = {
 			watched?: boolean;
 		}) => Promise<void>;
 		setBadge: (count: number) => Promise<void>;
-		devBounce: () => Promise<void>;
 		onClick: (listener: (id: string) => void) => () => void;
-		onPlaySound: (listener: () => void) => () => void;
-		reportSoundFailure: () => void;
 	};
 	tray: {
 		setAttentionState: (state: TrayAttentionState) => void;
@@ -201,7 +172,6 @@ export type AoBridge = {
 	keybindings: {
 		get: () => Promise<KeybindingOverrides>;
 		set: (overrides: KeybindingOverrides) => Promise<KeybindingOverrides>;
-		setRecording: (active: boolean) => Promise<void>;
 	};
 	remotes: {
 		list: () => Promise<RemoteHostView[]>;
@@ -218,7 +188,6 @@ export type AoBridge = {
 		remove: (url: string) => Promise<void>;
 		connect: (url: string, hostId?: string) => Promise<ConnectedHostView>;
 		disconnect: (url: string) => Promise<void>;
-		computerName: () => Promise<string>;
 		previewUrl: (hostId: string, sessionId: string, sourceUrl: string) => Promise<string>;
 		resolvePreviewUrl: (hostId: string, sessionId: string, viewedUrl: string) => Promise<string>;
 		agentBrowserUrl: (hostId: string, sessionId: string) => Promise<string>;
