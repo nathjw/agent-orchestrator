@@ -27,11 +27,6 @@ export function AgentModelField({
 	onModeChange,
 	onEffortChange,
 	onValidityChange,
-	allowCustomFallback = false,
-	supportedEfforts,
-	followCatalogDefaults = true,
-	emptyLabel,
-	independentMode = false,
 	warningClassName,
 	keepDefaultSelection = false,
 	roleLabel,
@@ -48,14 +43,6 @@ export function AgentModelField({
 	onModeChange: (value: string) => void;
 	onEffortChange: (value: string) => void;
 	onValidityChange: (valid: boolean) => void;
-	allowCustomFallback?: boolean;
-	/** Restrict effort choices to those accepted by the caller. */
-	supportedEfforts?: readonly string[];
-	/** Whether catalog defaults and availability limits apply. */
-	followCatalogDefaults?: boolean;
-	emptyLabel?: string;
-	/** Allow selecting a model and launch mode independently. */
-	independentMode?: boolean;
 	/** Where the warning sits in the caller's layout (a row gives it its own line). */
 	warningClassName?: string;
 	/** Named presets keep an explicit native mode instead of inheriting a role. */
@@ -67,7 +54,7 @@ export function AgentModelField({
 	const query = useQuery(agentModelsQueryOptions(agentId, projectId, hostId));
 	const catalog: AgentModelCatalog | undefined = query.data;
 	const catalogFetching = query.isFetching && !catalog;
-	const { models: offeredModels } = useOfferedModels(agentId, catalog?.models, { hostId, keep: [model, mode], skip: !followCatalogDefaults });
+	const { models: offeredModels } = useOfferedModels(agentId, catalog?.models, { hostId, keep: [model, mode] });
 	const revalidationQuery = useQuery({
 		queryKey: ["agent-model-revalidation", hostId ?? LOCAL_HOST, agentId, projectId, catalog?.validatedAt ?? ""],
 		queryFn: () => revalidateAgentModels(agentId, projectId, hostId),
@@ -80,7 +67,7 @@ export function AgentModelField({
 			queryClient.setQueryData(agentModelsQueryKey(agentId, projectId, hostId), revalidationQuery.data);
 		}
 	}, [agentId, hostId, projectId, queryClient, revalidationQuery.data]);
-	const isMode = !independentMode && catalog?.selectionMode === "mode";
+	const isMode = catalog?.selectionMode === "mode";
 	// A preset must persist the same concrete default the picker already displays.
 	// Otherwise an untouched default looks selected but still submits an empty id.
 	const presetDefault = keepDefaultSelection && !model && !mode && !catalogFetching
@@ -112,7 +99,7 @@ export function AgentModelField({
 	}
 
 	if (isMode) {
-		const defaultMode = followCatalogDefaults ? offeredModels.find((item) => item.isDefault && isConcreteModelID(item.id))?.id : "agent";
+		const defaultMode = offeredModels.find((item) => item.isDefault && isConcreteModelID(item.id))?.id;
 		const selectedMode = isConcreteModelID(mode) ? mode : "";
 		const options = offeredModels.filter((item) => isConcreteModelID(item.id)).map((item) => ({
 			value: item.id,
@@ -168,29 +155,19 @@ export function AgentModelField({
 	const models = offeredModels.map((item) => ({
 		...item,
 		label: item.id === "auto" ? t("settings.models.autoRouteLabel") : agentModelDisplayLabel(agentId, item.label),
-		...(supportedEfforts ? { efforts: item.efforts ? item.efforts.filter((value) => supportedEfforts.includes(value)) : [...supportedEfforts] } : {}),
-		// Explicit choices can opt out of catalog defaults and version limits.
-		...(!followCatalogDefaults ? { isDefault: false, defaultEffort: undefined, requiresVersion: undefined, unavailableReason: undefined } : {}),
 	}));
-	if (supportedEfforts && isConcreteModelID(model) && !models.some((item) => item.id === model)) {
-		models.push({ id: model, label: model, efforts: [...supportedEfforts] });
-	}
-	// When saving explicit picks, an unset model still names the one the
-	// agent uses by default rather than a generic placeholder.
-	const catalogDefault = followCatalogDefaults ? undefined : catalog?.models?.find((item) => item.isDefault && isConcreteModelID(item.id));
-	const unsetLabel = emptyLabel ?? (catalogDefault ? agentModelDisplayLabel(agentId, catalogDefault.label) : undefined);
-	const customModelEntry = catalog?.customModelEntry ?? (catalog?.allowCustom || allowCustomFallback ? "direct" : "none");
+	const customModelEntry = catalog?.customModelEntry ?? (catalog?.allowCustom ? "direct" : "none");
 	const refreshCatalog = async () => {
 		const refreshed = await refreshAgentModels(agentId, projectId, hostId);
 		queryClient.setQueryData(agentModelsQueryKey(agentId, projectId, hostId), refreshed);
 	};
 	const selectCatalogModel = (value: string) => {
 		onModelChange(value);
-		if (!independentMode) onModeChange("");
+		onModeChange("");
 	};
 	const selectCustomModel = (value: string) => {
 		onModelChange(value);
-		if (!independentMode) onModeChange("");
+		onModeChange("");
 	};
 	// No wrapper: the pickers and the effort warning join the caller's row, so the
 	// warning takes its own line there instead of widening the model's column.
@@ -201,7 +178,6 @@ export function AgentModelField({
 				aria-label={label}
 				value={model}
 				models={models}
-				emptyLabel={unsetLabel}
 				allowCustom={catalog?.allowCustom}
 				customModelEntry={customModelEntry}
 				agentLabel={agentId}
@@ -221,7 +197,6 @@ export function AgentModelField({
 				warningClassName={warningClassName}
 				tuning={{
 					effort,
-					effortsWithoutModel: supportedEfforts,
 					onEffortChange,
 					onValidityChange,
 					roleLabel: roleLabel ?? t(`settings.models.${role}Role`),
@@ -242,10 +217,7 @@ export function ProjectWorkersRequestReviewToggle({ checked, onCheckedChange }: 
 	return <ProjectToggleRow id="project-workers-request-review" label={t("settings.project.workersRequestReviewToggle")} description={t("settings.project.workersRequestReviewDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
 }
 
-export function ProjectCoAuthorCommitsToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
-	const { t } = useTranslation();
-	return <ProjectToggleRow id="project-co-author-commits" label={t("settings.project.coAuthorCommitsToggle")} description={t("settings.project.coAuthorCommitsDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
-}
+
 
 function ProjectToggleRow({ id, label, description, checked, onCheckedChange }: { id: string; label: string; description: string; checked: boolean; onCheckedChange: (checked: boolean) => void }) {
 	return (
