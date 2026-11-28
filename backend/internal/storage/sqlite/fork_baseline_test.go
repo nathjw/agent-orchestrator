@@ -35,7 +35,7 @@ func forkSession(t *testing.T, db *sql.DB, id, harness string, num int) {
 func forkSource(t *testing.T) *sql.DB {
 	t.Helper()
 	db := openForkBaselineTestDB(t)
-	forkExec(t, db, `UPDATE goose_db_version SET version_id=? WHERE version_id=?`, forkMinimumSourceVersion, forkBaselineVersion)
+	forkExec(t, db, `UPDATE goose_db_version SET version_id=? WHERE version_id=?`, int64(20261127230539287), forkBaselineVersion)
 	forkExec(t, db, `ALTER TABLE app_settings ADD COLUMN retired_setting INTEGER NOT NULL DEFAULT 1`)
 	forkExec(t, db, `CREATE TABLE retired_events(id TEXT PRIMARY KEY,payload TEXT); INSERT INTO retired_events VALUES('old','private historical data')`)
 	forkExec(t, db, `INSERT INTO projects(id,path,registered_at,config) VALUES('p','/repo',CURRENT_TIMESTAMP,'{}')`)
@@ -178,6 +178,30 @@ func TestForkBaselineUpgradeMatchesFreshSchema(t *testing.T) {
 	}
 	if schema(fresh) != schema(upgraded) {
 		t.Fatal("upgraded schema differs from fresh baseline")
+	}
+}
+
+func TestForkBaselineUpgradeBeforeCooperativePauses(t *testing.T) {
+	db := forkSource(t)
+	// The sole migration between the deployed version and the latest pre-fork
+	// version added this table, its indexes and its two CDC triggers.
+	forkExec(t, db, `DROP TABLE cooperative_pauses`)
+	forkExec(t, db, `UPDATE goose_db_version SET version_id=20261127181715449 WHERE version_id=20261127230539287`)
+	forkSession(t, db, "kept", "codex", 1)
+	forkExec(t, db, `INSERT INTO sessions(id,project_id,num,harness,task_parent_id,task_agent_locked,activity_last_at,created_at,updated_at) VALUES('child','p',2,'claude-code','kept',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	if err := migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	forkCount(t, db, `SELECT COUNT(*) FROM sessions WHERE id='kept' AND harness='codex'`, 1)
+	forkCount(t, db, `SELECT COUNT(*) FROM sessions WHERE id='child' AND task_parent_id='kept' AND task_agent_locked=1`, 1)
+	forkCount(t, db, `SELECT COUNT(*) FROM cooperative_pauses`, 0)
+	forkCount(t, db, `SELECT COUNT(*) FROM goose_db_version WHERE version_id=20261128105510560`, 1)
+	forkCount(t, db, `SELECT COUNT(*) FROM pragma_foreign_key_check`, 0)
+	forkExec(t, db, `DELETE FROM change_log`)
+	forkExec(t, db, `INSERT INTO cooperative_pauses(id,caller_session_id,target_session_id,checkpoint,reason,state,resume_delivery_id,created_at,updated_at) VALUES('pause','kept','child','checkpoint','test','requested','resume',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	forkCount(t, db, `SELECT COUNT(*) FROM change_log WHERE session_id='child' AND event_type='session_updated'`, 1)
+	if err := migrate(db); err != nil {
+		t.Fatalf("repeat startup: %v", err)
 	}
 }
 

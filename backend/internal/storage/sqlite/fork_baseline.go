@@ -11,7 +11,10 @@ import (
 )
 
 const forkBaselineVersion int64 = 20261128105510560
-const forkMinimumSourceVersion int64 = 20261127230539287
+
+// The last deployed schema before cooperative pauses is also supported. The
+// rebuild creates that new, empty table directly from the canonical baseline.
+const forkMinimumSourceVersion int64 = 20261127181715449
 const forkWorkers = "'', 'claude-code', 'codex', 'opencode', 'opencode-v2', 'grok', 'qwen', 'gemini', 'copilot', 'kimi', 'deepseek-harness', 'docker-agent'"
 const forkReviewers = "'', 'claude-code', 'codex', 'opencode', 'opencode-v2', 'grok', 'copilot', 'kimi'"
 

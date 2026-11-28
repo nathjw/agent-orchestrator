@@ -83,9 +83,8 @@ printf 'Using Node %s and npm %s\n' "$(node --version)" "$(npm --version)"
 
 # The thin build has no native execution dependencies. Skip dependency lifecycle
 # scripts, including excluded SQLite/agent tooling; Forge downloads Electron.
-for package_dir in "$repo_root/packages/product-ui" "$repo_root/frontend"; do
-	npm --prefix "$package_dir" ci --ignore-scripts --no-audit --no-fund
-done
+# Both packages share the repository workspace lockfile.
+npm --prefix "$repo_root" ci --ignore-scripts --no-audit --no-fund
 npm --prefix "$repo_root/frontend" run thin:test
 npm --prefix "$repo_root/frontend" run typecheck
 npm --prefix "$repo_root/frontend" run thin:package
