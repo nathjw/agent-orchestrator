@@ -1,5 +1,5 @@
 import { apiErrorException } from "../lib/api-error-exception";
-import * as Dialog from "@radix-ui/react-dialog";
+import { Dialog } from "radix-ui";
 import { Dialog as NavigationDialog } from "./ui/dialog";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowUp, ChevronRight, Folder, FolderGit2 } from "@/components/app-icons";

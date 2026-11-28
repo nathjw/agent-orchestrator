@@ -6,7 +6,7 @@
 // says layout "workspace": its first member authorizes it, the rest are
 // config.repos. See lib/cloud-folder-upload.ts for the folder half.
 
-import * as Dialog from "@radix-ui/react-dialog";
+import { Dialog } from "radix-ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Folder, FolderPlus, LoaderCircle, Plus, X, XCircle } from "@/components/app-icons";
 import { useRef, useState } from "react";

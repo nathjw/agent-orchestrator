@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Slot } from "@radix-ui/react-slot";
+import { Slot } from "radix-ui";
 import { cn } from "../../lib/utils";
 
 /**
@@ -17,7 +17,7 @@ export interface PressableProps extends React.ButtonHTMLAttributes<HTMLButtonEle
 
 export const Pressable = React.forwardRef<HTMLButtonElement, PressableProps>(
 	({ asChild = false, className, type, ...props }, ref) => {
-		const Comp = asChild ? Slot : "button";
+		const Comp = asChild ? Slot.Root : "button";
 		return (
 			<Comp
 				className={cn("text-left outline-none", className)}

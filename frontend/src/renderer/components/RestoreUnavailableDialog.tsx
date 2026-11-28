@@ -1,4 +1,4 @@
-import * as Dialog from "@radix-ui/react-dialog";
+import { Dialog } from "radix-ui";
 import { Loader2 } from "@/components/app-icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";

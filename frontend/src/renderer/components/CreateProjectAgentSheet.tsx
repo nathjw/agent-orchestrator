@@ -5,7 +5,7 @@ import {
 } from "@aoagents/product-ui";
 import { useUiStore } from "../stores/ui-store";
 import { useTranslation } from "react-i18next";
-import * as Dialog from "@radix-ui/react-dialog";
+import { Dialog } from "radix-ui";
 import { Dialog as NavigationDialog } from "./ui/dialog";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, TriangleAlert, X, type AppIcon } from "@/components/app-icons";
