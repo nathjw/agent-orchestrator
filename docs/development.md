@@ -3,7 +3,6 @@
 Use Go 1.27.4 (see `backend/go.mod`), Node.js 24, npm, and Git. Install each package's dependencies in its own directory; do not symlink `node_modules` between checkouts.
 
 ```sh
-npm ci
 npm --prefix packages/product-ui ci
 npm --prefix frontend ci
 npm --prefix frontend run thin:dev

@@ -79,7 +79,7 @@ func TestRemoteHostCLILoopbackOnly(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/v1/mobile/enable-loopback-only", "/api/v1/mobile/status":
-			_, _ = io.WriteString(w, `{"enabled":true,"loopbackOnly":true,"noPublicTunnel":true,"port":3011,"hostId":"host-a"}`)
+			_, _ = io.WriteString(w, `{"enabled":true,"loopbackOnly":true,"port":3011,"hostId":"host-a"}`)
 		case "/api/v1/mobile/pairing-code":
 			_, _ = io.WriteString(w, `{"code":"one-time-code"}`)
 		default:

@@ -167,7 +167,7 @@ func newRemoteHostDevicesCommand(ctx *commandContext) *cobra.Command {
 			return err
 		},
 	}
-	revoke.Flags().BoolVar(&all, "all", false, "Revoke every device and unlink the account")
+	revoke.Flags().BoolVar(&all, "all", false, "Revoke every device and rotate the pairing password")
 	cmd.AddCommand(revoke)
 	return cmd
 }

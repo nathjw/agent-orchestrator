@@ -3,14 +3,13 @@
 	"productName": "Orchestrator",
 	"version": "0.14.8",
 	"private": true,
-	"description": "Electron + TypeScript frontend for the agent-orchestrator rewrite",
-	"author": "Orchestrator.inc",
+	"description": "Thin Electron client for an independently managed Orchestrator daemon",
 	"license": "MIT",
-	"homepage": "https://github.com/aoagents/agent-orchestrator",
+	"homepage": "https://github.com/nathanw-io/agent-orchestrator",
 	"main": ".vite/build/main.cjs",
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/aoagents/agent-orchestrator"
+		"url": "https://github.com/nathanw-io/agent-orchestrator"
 	},
 	"scripts": {
 		"thin:dev": "node scripts/thin-client.mjs start",
@@ -22,9 +21,6 @@
 		"build:acp-runtime": "node ./scripts/build-acp-runtime.mjs",
 		"build:tmux": "node ./scripts/build-tmux.mjs",
 		"browser-runtime:prepare": "node ./scripts/prepare-agent-browser.mjs",
-		"cloudflared:prepare": "node ./scripts/prepare-cloudflared.mjs",
-		"build:daemon": "node ./scripts/build-daemon.mjs",
-		"build:host": "node ./scripts/build-host-bundle.mjs",
 		"dev": "npm run thin:dev",
 		"build": "npm run package",
 		"package": "npm run thin:package",
