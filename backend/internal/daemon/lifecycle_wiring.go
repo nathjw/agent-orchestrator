@@ -385,7 +385,6 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 		ChatRecoveryDone: reviewerRecoveryDone,
 	})
 	reviewOpts := []reviewsvc.Option{
-		reviewsvc.WithTelemetry(telemetry),
 		reviewsvc.WithNotificationSink(notifications),
 		reviewsvc.WithCodexAccountOperationGate(codexOperationGate),
 	}
