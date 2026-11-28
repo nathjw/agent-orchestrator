@@ -19,10 +19,7 @@ vi.mock("../../renderer/lib/host-clients", async (importOriginal) => ({
 		return remote;
 	},
 }));
-vi.mock("../../renderer/hooks/useCloudHarnessVersions", () => ({
-	CLOUD_VERSIONED_HARNESSES: new Set(),
-	useCloudHarnessVersions: () => ({ expected: false }),
-}));
+
 
 const readiness = {
 	agents: [
