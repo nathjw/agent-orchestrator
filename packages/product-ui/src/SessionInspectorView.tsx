@@ -267,7 +267,6 @@ export function SessionInspectorSummaryView({
 	pullRequestCards,
 	pullRequestTitle,
 	reviews,
-	scripts,
 	usage,
 	workers,
 }: {
@@ -283,8 +282,6 @@ export function SessionInspectorSummaryView({
 	pullRequestCards?: ReactNode;
 	pullRequestTitle?: string;
 	reviews?: ReactNode;
-	/** The project's Setup and Cleanup runs (Cloud sessions), just before the activity. */
-	scripts?: ReactNode;
 	usage?: ReactNode;
 	/**
 	 * The sessions this orchestrator spawned. Rendered first: for an
@@ -309,7 +306,6 @@ export function SessionInspectorSummaryView({
 			) : null}
 			{reviews}
 			{completion}
-			{scripts}
 			<InspectorSection title={activityTitle}>{activity}</InspectorSection>
 			{usage}
 		</div>

@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import type { CloudCpSession, CloudCpSessionChatSettings } from "../lib/cloud-cp";
 import { cloudSessionEventsState, subscribeCloudSessionEvents } from "../lib/cloud-cp/session-events-hub";
-import { useCachedQueryData } from "./useCloudScriptRuns";
+import { hashKey, useQueryClient } from "@tanstack/react-query";
 import { cloudSessionsQueryKey } from "./useWorkspaceQuery";
 
 /** The model, and effort if known, a Cloud project's live orchestrator runs now. */
@@ -102,4 +102,15 @@ export function useCloudOrchestratorModel({ baseUrl, orgId, projectId, enabled }
 		: "";
 	// eslint-disable-next-line react-hooks/exhaustive-deps -- the key is the answer's identity
 	return useMemo(() => orchestrator, [answerKey]);
+}
+
+/** Subscribes to a query's cached data without becoming an observer that could fetch it. */
+function useCachedQueryData<T>(queryKey: readonly unknown[], enabled: boolean): T | undefined {
+	const queryClient = useQueryClient();
+	const hash = hashKey(queryKey);
+	const subscribe = useCallback((notify: () => void) => queryClient.getQueryCache().subscribe((event) => {
+		if (event.query.queryHash === hash) notify();
+	}), [hash, queryClient]);
+	const read = useCallback(() => (enabled ? queryClient.getQueryData<T>(queryKey) : undefined), [enabled, hash, queryClient]); // eslint-disable-line react-hooks/exhaustive-deps
+	return useSyncExternalStore(subscribe, read, read);
 }

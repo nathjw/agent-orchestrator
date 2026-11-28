@@ -66,9 +66,6 @@ import { openPRTab, usePRTabs, type PRTabSection } from "../lib/pr-tabs";
 import { usePRViewEnabled } from "../lib/pr-view";
 import { ClassicSessionBranchSummary } from "./ClassicSessionBranchSummary";
 import { CopyButton } from "./chat/CopyButton";
-import { ScriptRunPanel } from "./ScriptRunPanel";
-import { useCloudScriptRuns } from "../hooks/useCloudScriptRuns";
-import { latestScriptRun } from "../lib/cloud-script-runs";
 import { ResumeAgentControl } from "./ResumeAgentControl";
 import { SessionBranchSummary, useOtherPRConflictStep, type BranchWork } from "./SessionBranchSummary";
 import { SessionAccountSummary } from "./SessionAccountSummary";
@@ -602,38 +599,10 @@ const SummaryView = memo(function SummaryView({
 				/>
 			)}
 			completion={showSessionControls && !guest ? <SessionControls hostId={hostId} scratchpad={scratchpadSession} session={session} /> : undefined}
-			scripts={session.cloud ? <CloudScriptRunSections cloud={session.cloud} sessionId={session.id} /> : undefined}
 			workers={showWorkers ? <OrchestratorChildrenSection session={session} /> : <SessionForksSection session={session} />}
 		/>
 	);
 });
-
-/**
- * The latest Setup and Cleanup runs, collapsed: a terminal session's agent
- * covers the startup loader once it starts, and Cleanup only runs after the
- * session is deleted, so this is where both stay reachable.
- */
-function CloudScriptRunSections({ cloud, sessionId }: { cloud: NonNullable<WorkspaceSession["cloud"]>; sessionId: string }) {
-	const { t } = useTranslation();
-	const runs = useCloudScriptRuns(cloud.orgId, sessionId, { lifecycle: cloud });
-	const setup = latestScriptRun(runs, "setup");
-	const cleanup = latestScriptRun(runs, "cleanup");
-	if (!setup && !cleanup) return null;
-	return (
-		<>
-			{setup ? (
-				<Section defaultOpen={false} surface={false} title={t("scriptRun.setup")}>
-					<ScriptRunPanel run={setup} showTitle={false} />
-				</Section>
-			) : null}
-			{cleanup ? (
-				<Section defaultOpen={false} surface={false} title={t("scriptRun.cleanup")}>
-					<ScriptRunPanel run={cleanup} showTitle={false} />
-				</Section>
-			) : null}
-		</>
-	);
-}
 
 const ReviewsView = memo(function ReviewsView({
 	session,
