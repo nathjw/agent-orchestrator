@@ -93,7 +93,7 @@ func interactiveManager(t *testing.T, terminated bool, a *interactiveTestAgent) 
 	m.runtime = &renderedRestoreRuntime{fakeRuntime: rt}
 	r := st.sessions["mer-1"]
 	r.IsTerminated = terminated
-	r.Harness = domain.AgentHarness("fake")
+	r.Harness = domain.AgentHarness("unsupported")
 	r.Metadata.AgentSessionIDLaunchID = "launch-old"
 	st.sessions[r.ID] = r
 	m.lcm = &nativeBindingLCM{fakeLCM: &fakeLCM{store: st}}

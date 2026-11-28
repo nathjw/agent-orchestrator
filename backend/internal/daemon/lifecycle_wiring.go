@@ -338,7 +338,7 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 		AgentReadiness:    agentReadiness,
 		// no_signal only makes sense for harnesses with complete lifecycle signal
 		// coverage; partial callbacks cannot prove that silence is abnormal.
-		SignalCapable:        activitydispatch.FullySupportsHarness,
+		SignalCapable:        activitydispatch.SupportsHarness,
 		OutputTypeReconciler: lcm,
 		ArtifactDeleter:      artifactVersions,
 	}

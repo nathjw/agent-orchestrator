@@ -882,7 +882,7 @@ type relocatingAgents struct{ agent ports.Agent }
 func (a relocatingAgents) Agent(domain.AgentHarness) (ports.Agent, bool) { return a.agent, true }
 
 func pendingRelocation(st *fakeStore) domain.SessionRecord {
-	rec := domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Harness: domain.AgentHarness("fake")}
+	rec := domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Harness: domain.AgentHarness("unsupported")}
 	rec.Metadata = domain.SessionMetadata{
 		WorkspacePath:        "/ao/worktree",
 		NativeTranscriptPath: "/home/u/.config/test-harness/sessions/--work--/t_native.jsonl",

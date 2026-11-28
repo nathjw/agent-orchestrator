@@ -5214,7 +5214,7 @@ func TestACPDriverFailsStartWhenRequiredLaunchOptionIsRejected(t *testing.T) {
 		configErr: acpsdk.NewInvalidParams(map[string]any{"error": "required option is unsupported"}),
 	}
 	driver := New(Config{
-		Harness:      domain.AgentHarness("fake"),
+		Harness:      domain.AgentHarness("test-agent"),
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },

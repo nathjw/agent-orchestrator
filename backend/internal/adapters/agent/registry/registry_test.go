@@ -113,14 +113,6 @@ func TestEveryHarnessReportsAuthStatus(t *testing.T) {
 	}
 }
 
-func TestHarnessedExcludesFakeHarness(t *testing.T) {
-	for _, ha := range Harnessed() {
-		if ha.Harness == domain.AgentHarness("fake") {
-			t.Fatal("fake harness must not be returned as a shipped selectable agent")
-		}
-	}
-}
-
 func TestEveryProductionHarnessReportsModelOrModeConfig(t *testing.T) {
 	for _, ha := range Harnessed() {
 		t.Run(string(ha.Harness), func(t *testing.T) {

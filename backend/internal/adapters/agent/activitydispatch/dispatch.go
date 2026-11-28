@@ -13,7 +13,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/deepseekharness"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/fake"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/gemini"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
@@ -39,34 +38,6 @@ var Derivers = map[string]DeriveFunc{
 	"gemini":      gemini.DeriveActivityState,
 	"copilot":     activitystate.StandardDeriveActivityState,
 	"kimi":        activitystate.StandardDeriveActivityState,
-	"fake":        fake.DeriveActivityState,
-}
-
-// SignalCoverage describes how much of a harness lifecycle AO can observe.
-// Partial coverage can report useful transitions but cannot prove that silence
-// means a broken pipeline. Complete coverage is eligible for the no_signal
-// watchdog because the harness is expected to report promptly after launch or
-// prompt submission.
-type SignalCoverage uint8
-
-const (
-	// SignalCoverageNone means the harness has no activity callback pipeline.
-	SignalCoverageNone SignalCoverage = iota
-	// SignalCoveragePartial means the harness emits only a subset of lifecycle
-	// transitions.
-	SignalCoveragePartial
-	// SignalCoverageComplete means the harness emits enough lifecycle callbacks
-	// for prolonged initial silence to indicate a broken pipeline.
-	SignalCoverageComplete
-)
-
-// CoverageForHarness returns the activity-signal coverage for a selectable
-// harness. Registered callback pipelines provide complete coverage.
-func CoverageForHarness(h domain.AgentHarness) SignalCoverage {
-	if _, ok := Derivers[string(h)]; ok {
-		return SignalCoverageComplete
-	}
-	return SignalCoverageNone
 }
 
 // Derive looks up the deriver for an agent token and applies it. ok=false when
@@ -80,15 +51,9 @@ func Derive(agent, event string, payload []byte) (domain.ActivityState, bool) {
 	return derive(event, payload)
 }
 
-// SupportsHarness reports whether a harness has any activity callback pipeline,
-// including partial coverage and compatibility aliases.
+// SupportsHarness reports whether the harness has an activity callback pipeline.
+// Registered pipelines provide the complete coverage required by the watchdog.
 func SupportsHarness(h domain.AgentHarness) bool {
-	return CoverageForHarness(h) != SignalCoverageNone
-}
-
-// FullySupportsHarness reports whether a harness has complete activity signal
-// coverage. Status derivation uses this narrower predicate for the no_signal
-// watchdog so a partial pipeline is not penalized for callbacks it cannot emit.
-func FullySupportsHarness(h domain.AgentHarness) bool {
-	return CoverageForHarness(h) == SignalCoverageComplete
+	_, ok := Derivers[string(h)]
+	return ok
 }
