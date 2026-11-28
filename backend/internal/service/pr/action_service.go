@@ -11,10 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
 var (
@@ -68,12 +66,6 @@ type CommentWriter interface {
 // review threads now without waiting for its regular cadence.
 type ReviewRefresher interface {
 	RequestReviewRefresh(prURL string)
-}
-
-// mergedViaWriter records which client asked AO to merge, for the worker PR
-// merge measurement (ao.usage.worker_pr_merged). Optional on the merge writer.
-type mergedViaWriter interface {
-	RecordWorkerPRMergedVia(ctx context.Context, prURL, mergedVia string) error
 }
 
 // ActionDeps contains the storage and SCM boundaries used by ActionService.
@@ -280,14 +272,6 @@ func (s *ActionService) Merge(ctx context.Context, request MergeRequest) (MergeR
 // failure here only logs: callers still report the merge so it isn't retried,
 // and a row that failed to persist stays open for the observer to reconcile.
 func (s *ActionService) recordMerge(ctx context.Context, tracked domain.PullRequest, fresh ports.SCMObservation, mergeCommitSHA string, mergedAt time.Time) {
-	// Recorded before the merged row, so the usage flush can never see this
-	// merge without its client; a failed local write leaves the observer to
-	// record the merge later, still attributed correctly.
-	if via, ok := s.mergeWriter.(mergedViaWriter); ok {
-		if err := via.RecordWorkerPRMergedVia(ctx, tracked.URL, deliverytelemetry.MergedViaSurface(telemetrymeta.SurfaceFromContext(ctx))); err != nil {
-			s.logger.Warn("pr merge telemetry: record merged_via", "pr", tracked.URL, "err", err)
-		}
-	}
 	if s.mergeWriter == nil {
 		return
 	}

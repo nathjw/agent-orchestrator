@@ -5,14 +5,11 @@ import (
 	"errors"
 	"slices"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
 const (
@@ -313,14 +310,6 @@ func (b *layerBook) GetPR(ctx context.Context, url string) (domain.PullRequest, 
 	return pr, ok, nil
 }
 
-func (b *layerBook) RecordWorkerPRMergedVia(ctx context.Context, prURL, mergedVia string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	b.steps = append(b.steps, "via "+mergedVia+" "+prURL)
-	return nil
-}
-
 func (b *layerBook) MarkPRMerged(ctx context.Context, prURL, _ string, _ time.Time) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -384,7 +373,7 @@ func TestMergeStack_TellsLifecycleAboutEveryLandedLayer(t *testing.T) {
 		"merged " + layerURL(1), "lifecycle s-1 " + layerURL(1),
 		"merged " + layerURL(2), "lifecycle s-2 " + layerURL(2),
 	}
-	if !slices.Equal(withoutVia(book.steps), want) {
+	if !slices.Equal(book.steps, want) {
 		t.Fatalf("steps = %v, want %v", book.steps, want)
 	}
 	if !slices.Equal(refresher.urls, []string{layerURL(1), layerURL(2)}) {
@@ -392,44 +381,13 @@ func TestMergeStack_TellsLifecycleAboutEveryLandedLayer(t *testing.T) {
 	}
 }
 
-func withoutVia(steps []string) []string {
-	return slices.DeleteFunc(slices.Clone(steps), func(step string) bool { return strings.HasPrefix(step, "via ") })
-}
-
-// ao.usage.worker_pr_merged attributes a stacked merge to the client that asked
-// for it, as it does a plain merge, and each layer is attributed before its row
-// turns merged so the usage flush never reports it unattributed.
-func TestMergeStack_RecordsMergedViaForEveryLandedLayer(t *testing.T) {
-	for name, tc := range map[string]struct {
-		ctx  context.Context
-		want string
-	}{
-		"from the desktop": {ctx: telemetrymeta.WithSurface(context.Background(), domain.RequestSurfaceDesktop), want: deliverytelemetry.MergedViaDesktop},
-		"from the CLI":     {ctx: context.Background(), want: deliverytelemetry.MergedViaCLI},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f, book, _ := newLandingFixture()
-			if _, err := mergeStackThrough2(tc.ctx, f); err != nil {
-				t.Fatal(err)
-			}
-			want := []string{
-				"via " + tc.want + " " + layerURL(1), "merged " + layerURL(1), "lifecycle s-1 " + layerURL(1),
-				"via " + tc.want + " " + layerURL(2), "merged " + layerURL(2), "lifecycle s-2 " + layerURL(2),
-			}
-			if !slices.Equal(book.steps, want) {
-				t.Fatalf("steps = %v, want %v", book.steps, want)
-			}
-		})
-	}
-}
-
 // A slow merge outlives its request: the context is gone by the time GitHub
-// answers. The layers it took are still recorded, and still attributed.
+// answers. The layers it took are still recorded, and reconciled locally.
 func TestMergeStack_RecordsLayersAfterTheRequestIsCancelled(t *testing.T) {
 	for name, tc := range map[ports.SCMStackMergeStatus][]string{
 		ports.SCMStackMerged: {
-			"via desktop " + layerURL(1), "merged " + layerURL(1), "lifecycle s-1 " + layerURL(1),
-			"via desktop " + layerURL(2), "merged " + layerURL(2), "lifecycle s-2 " + layerURL(2),
+			"merged " + layerURL(1), "lifecycle s-1 " + layerURL(1),
+			"merged " + layerURL(2), "lifecycle s-2 " + layerURL(2),
 		},
 		// Still landing: the rows stay open for the observer to see them merge.
 		ports.SCMStackPending:  nil,
@@ -437,7 +395,7 @@ func TestMergeStack_RecordsLayersAfterTheRequestIsCancelled(t *testing.T) {
 	} {
 		t.Run(string(name), func(t *testing.T) {
 			f, book, refresher := newLandingFixture()
-			ctx, cancel := context.WithCancel(telemetrymeta.WithSurface(context.Background(), domain.RequestSurfaceDesktop))
+			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			f.stacker.status = name
 			f.stacker.onMerge = cancel

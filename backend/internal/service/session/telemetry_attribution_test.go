@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
@@ -135,56 +134,7 @@ func TestRecordUserMessageCountsIntoUsageSummary(t *testing.T) {
 	}
 }
 
-// deliveryFakeStore is the recorder's read surface over fixed facts.
-type deliveryFakeStore struct {
-	prs []domain.PullRequest
-}
-
-func (deliveryFakeStore) UsageProjectID(context.Context, string, string) (string, error) {
-	return "", nil
-}
-func (deliveryFakeStore) GetSessionTelemetry(context.Context, domain.SessionID) (domain.SessionTelemetryFacts, error) {
-	return domain.SessionTelemetryFacts{CreatedBy: domain.SessionCreatedByUser}, nil
-}
-func (d deliveryFakeStore) ListPRsBySession(context.Context, domain.SessionID) ([]domain.PullRequest, error) {
-	return d.prs, nil
-}
-func (deliveryFakeStore) ListReportsBySession(context.Context, domain.SessionID) ([]domain.ReportRecord, error) {
-	return nil, nil
-}
-func (deliveryFakeStore) ClaimSessionEndTelemetry(context.Context, domain.SessionID) (bool, error) {
-	return true, nil
-}
-
-func TestKillReportsSessionEndedOnce(t *testing.T) {
-	st := newFakeStore()
-	st.sessions["mer-1"] = domain.SessionRecord{
-		ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex,
-		CreatedAt: time.Now().Add(-time.Minute), Activity: domain.Activity{State: domain.ActivityActive},
-	}
-	st.sessions["done"] = domain.SessionRecord{ID: "done", ProjectID: "mer", IsTerminated: true}
-	sink := &fakeTelemetrySink{}
-	fc := &fakeCommander{}
-	svc := NewWithDeps(Deps{Manager: fc, Store: st, Delivery: deliverytelemetry.New(sink, deliveryFakeStore{})})
-
-	if _, err := svc.Kill(context.Background(), "mer-1"); err != nil {
-		t.Fatalf("Kill: %v", err)
-	}
-	ev := lastEvent(t, sink, "ao.sessions.ended")
-	if ev.Payload["outcome"] != "killed" || ev.Payload["created_by"] != "user" || ev.Payload["harness"] != "codex" {
-		t.Fatalf("payload = %#v, want killed mid-turn by a user-created codex worker", ev.Payload)
-	}
-
-	before := len(sink.events)
-	if _, err := svc.RequestKill(context.Background(), "done"); err != nil {
-		t.Fatalf("RequestKill: %v", err)
-	}
-	if len(sink.events) != before {
-		t.Fatalf("killing an already terminated session reported again: %#v", sink.events[before:])
-	}
-}
-
-func TestOrchestratorReplacementReportsTerminatedOldSession(t *testing.T) {
+func TestOrchestratorReplacementPreservesRetirementErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		retireErr  error
@@ -201,7 +151,6 @@ func TestOrchestratorReplacementReportsTerminatedOldSession(t *testing.T) {
 				ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator,
 				Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityActive},
 			}
-			sink := &fakeTelemetrySink{}
 			fc := &fakeCommander{retireFunc: func(_ context.Context, id domain.SessionID) error {
 				if tc.terminated {
 					rec := st.sessions[id]
@@ -210,20 +159,10 @@ func TestOrchestratorReplacementReportsTerminatedOldSession(t *testing.T) {
 				}
 				return tc.retireErr
 			}}
-			svc := &Service{manager: fc, store: st, delivery: deliverytelemetry.New(sink, deliveryFakeStore{})}
+			svc := &Service{manager: fc, store: st}
 			_, err := svc.SpawnOrchestrator(context.Background(), "mer", true, "", "")
 			if (err != nil) != (tc.retireErr != nil) {
 				t.Fatalf("SpawnOrchestrator error = %v, retirement error = %v", err, tc.retireErr)
-			}
-			if !tc.terminated {
-				if len(sink.events) != 0 {
-					t.Fatalf("nonterminal retirement emitted %#v", sink.events)
-				}
-				return
-			}
-			ev := lastEvent(t, sink, "ao.sessions.ended")
-			if ev.Payload["kind"] != "orchestrator" || ev.Payload["outcome"] != "killed" {
-				t.Fatalf("replacement outcome = %#v", ev.Payload)
 			}
 		})
 	}
@@ -255,7 +194,7 @@ func (c *postTerminationFailure) RequestKill(_ context.Context, id domain.Sessio
 	return sessionmanager.KillResult{}, c.end(id)
 }
 
-func TestKillReportsEndWhenCleanupFailsAfterTermination(t *testing.T) {
+func TestKillPreservesCleanupErrors(t *testing.T) {
 	for _, op := range []string{"Kill", "RequestKill"} {
 		for _, tc := range []struct {
 			name       string
@@ -271,9 +210,8 @@ func TestKillReportsEndWhenCleanupFailsAfterTermination(t *testing.T) {
 					ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex,
 					CreatedAt: time.Now().Add(-time.Minute), Activity: domain.Activity{State: domain.ActivityActive},
 				}
-				sink := &fakeTelemetrySink{}
 				cmd := &postTerminationFailure{fakeCommander: &fakeCommander{}, st: st, terminate: tc.terminated, failure: tc.failure}
-				svc := NewWithDeps(Deps{Manager: cmd, Store: st, Delivery: deliverytelemetry.New(sink, deliveryFakeStore{})})
+				svc := NewWithDeps(Deps{Manager: cmd, Store: st})
 
 				var err error
 				if op == "Kill" {
@@ -283,22 +221,6 @@ func TestKillReportsEndWhenCleanupFailsAfterTermination(t *testing.T) {
 				}
 				if err == nil {
 					t.Fatal("kill error was swallowed; the caller must still see it")
-				}
-				var ended []ports.TelemetryEvent
-				for _, ev := range sink.events {
-					if ev.Name == "ao.sessions.ended" {
-						ended = append(ended, ev)
-					}
-				}
-				if !tc.terminated {
-					if len(ended) != 0 {
-						t.Fatalf("session that survived the kill reported ended: %#v", ended)
-					}
-					return
-				}
-				// The pre-termination record keeps the activity it ended in.
-				if len(ended) != 1 || ended[0].Payload["outcome"] != "killed" {
-					t.Fatalf("ended = %#v, want one killed outcome", ended)
 				}
 			})
 		}

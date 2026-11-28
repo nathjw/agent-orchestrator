@@ -3,7 +3,6 @@ package session
 import (
 	"context"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -64,45 +63,4 @@ func (s *Service) RecordUserMessage(ctx context.Context, id domain.SessionID, is
 	if err := store.RecordUsageHumanSend(context.WithoutCancel(ctx), id, isSteer); err != nil && s.logger != nil {
 		s.logger.Warn("telemetry: count human send", "session", id, "err", err)
 	}
-}
-
-// liveSessionBeforeEnd returns the record of a session that is about to be
-// ended, or ok=false when it is unknown or already terminated (so a repeated
-// kill reports nothing).
-func (s *Service) liveSessionBeforeEnd(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool) {
-	if s.delivery == nil || s.store == nil {
-		return domain.SessionRecord{}, false
-	}
-	rec, ok, err := s.store.GetSession(ctx, id)
-	if err != nil || !ok || rec.IsTerminated {
-		return domain.SessionRecord{}, false
-	}
-	return rec, true
-}
-
-func (s *Service) recordKilled(ctx context.Context, before domain.SessionRecord, live bool) {
-	if !live {
-		return
-	}
-	s.delivery.SessionEnded(ctx, before, deliverytelemetry.EndKilled)
-}
-
-// recordKillOutcome reports a kill that ended a live session. Teardown can
-// fail after termination is durable (cleanup runs after the terminal write),
-// so an error alone does not mean the session survived: the row decides, and
-// the pre-termination record keeps the activity the session ended in. The
-// end report is claimed once per termination, so a later retry cannot double
-// it, and a session that was already terminated before the call (live=false)
-// is never reported here.
-func (s *Service) recordKillOutcome(ctx context.Context, before domain.SessionRecord, live bool, killErr error) {
-	if !live {
-		return
-	}
-	if killErr != nil {
-		after, ok, err := s.store.GetSession(context.WithoutCancel(ctx), before.ID)
-		if err != nil || !ok || !after.IsTerminated {
-			return
-		}
-	}
-	s.recordKilled(ctx, before, true)
 }
