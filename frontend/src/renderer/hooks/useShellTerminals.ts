@@ -11,7 +11,6 @@ import type { components } from "../../api/schema";
 import { apiErrorCode, hasTrustedApiBaseUrl } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
 import { LOCAL_HOST, type HostId } from "../lib/hosts";
-import { mockShellTerminals } from "../lib/mock-data";
 import { terminalShellRequestValue, useTerminalShellStore } from "../stores/terminal-shell-store";
 import { useCloudCp } from "./useCloudCp";
 
@@ -41,7 +40,6 @@ export type ShellTerminal = {
 export const shellTerminalsQueryKey = ["shell-terminals"] as const;
 export const shellTerminalsQueryKeyForHost = (hostId?: HostId) =>
 	hostId && hostId !== LOCAL_HOST ? ["remote-shell-terminals", hostId] as const : shellTerminalsQueryKey;
-const usePreviewData = import.meta.env.VITE_NO_ELECTRON === "1";
 
 function isLegacyDirectoryTitle(title: string, workingDir: string): boolean {
 	const parts = workingDir.split(/[\\/]/).filter(Boolean);
@@ -64,12 +62,6 @@ export function toShellTerminal(t: components["schemas"]["ShellTerminalResponse"
 	};
 }
 
-// Preview-only shell list. The browser build has no daemon to spawn a PTY, so
-// open/close mutate this array instead — keeping the tab strip fully
-// interactive (open, select, close) without a backend, which is what the e2e
-// suite drives.
-let previewShellTerminals: ShellTerminal[] = [...mockShellTerminals];
-let previewShellSeq = 0;
 // Cloud workspace shells are connection-scoped rather than daemon-owned. The
 // terminal itself is created (or found again) when its ticketed control-plane
 // WebSocket connects, so only the tab metadata is this renderer's to keep. It
@@ -169,9 +161,6 @@ async function fetchShellTerminals(hostId?: HostId): Promise<ShellTerminal[]> {
 
 async function fetchListedShellTerminals(hostId?: HostId): Promise<ShellTerminal[]> {
 	const remote = Boolean(hostId && hostId !== LOCAL_HOST);
-	if (usePreviewData && !remote) {
-		return previewShellTerminals;
-	}
 	if (!remote && !hasTrustedApiBaseUrl()) {
 		return [];
 	}
@@ -292,19 +281,6 @@ export function useOpenShellTerminal(hostId?: HostId) {
 		initialInput,
 		optimisticShell,
 	}: OpenShellTerminalMutationInput): Promise<ShellTerminal> => {
-		if (usePreviewData && !remote) {
-			previewShellSeq += 1;
-			const shell: ShellTerminal = {
-				handleId: `shellterm-preview-${previewShellSeq}`,
-				projectId,
-				sessionId,
-				workingDir: `/Users/demo/Projects/${projectId ?? "ao"}`,
-				title: optimisticShell?.title ?? `Terminal ${previewShellSeq}`,
-				createdAt: new Date().toISOString(),
-			};
-			previewShellTerminals = [...previewShellTerminals, shell];
-			return shell;
-		}
 		if (cloud) {
 			if (!sessionId) throw new Error("A cloud shell terminal must belong to a session");
 			// Explicitly resume the cloud session before opening its shell, so a
@@ -442,10 +418,6 @@ export function useOpenShellTerminal(hostId?: HostId) {
 
 /** Closes a shell and destroys its PTY. */
 export async function closeShellTerminal(handleId: string, hostId?: HostId): Promise<void> {
-	if (usePreviewData && (!hostId || hostId === LOCAL_HOST)) {
-		previewShellTerminals = previewShellTerminals.filter((shell) => shell.handleId !== handleId);
-		return;
-	}
 	const { error } = await clientForSessionHost(hostId).DELETE("/api/v1/shell-terminals/{handleId}", {
 		params: { path: { handleId } },
 	});
@@ -457,13 +429,8 @@ export async function closeShellTerminal(handleId: string, hostId?: HostId): Pro
 export function useCloseShellTerminal(hostId?: HostId) {
 	const queryClient = useQueryClient();
 	const queryKey = shellTerminalsQueryKeyForHost(hostId);
-	const remote = Boolean(hostId && hostId !== LOCAL_HOST);
 	return useMutation({
 		mutationFn: async (handleId: string): Promise<void> => {
-			if (usePreviewData && !remote) {
-				previewShellTerminals = previewShellTerminals.filter((s) => s.handleId !== handleId);
-				return;
-			}
 			// A tab still being created has no shell to close yet; its create
 			// request destroys the shell when it returns (see onMutate).
 			if (isPendingShellHandle(handleId)) return;
@@ -527,12 +494,6 @@ export function useRenameShellTerminal(hostId?: HostId) {
 	const remote = Boolean(hostId && hostId !== LOCAL_HOST);
 	return useMutation({
 		mutationFn: async ({ handleId, title }: RenameShellTerminalInput): Promise<ShellTerminal> => {
-			if (usePreviewData && !remote) {
-				previewShellTerminals = previewShellTerminals.map((s) => (s.handleId === handleId ? { ...s, title } : s));
-				const shell = previewShellTerminals.find((s) => s.handleId === handleId);
-				if (!shell) throw new Error("No such shell terminal");
-				return shell;
-			}
 			const cloudIndex = remote ? -1 : cloudShellTerminals.findIndex((shell) => shell.handleId === handleId);
 			if (cloudIndex >= 0) {
 				const shell = { ...cloudShellTerminals[cloudIndex], title };

@@ -13,8 +13,6 @@ import { CloudCpError, type CloudCpClient, type CloudCpProject, type CloudCpSess
 import { useCloudCp } from "./useCloudCp";
 import { cloudArtifactFilesQueryKey } from "./useCloudArtifacts";
 import { useCloudOrg } from "./useCloudOrg";
-import { mockWorkspaces } from "../lib/mock-data";
-import { usesPreviewWorkspaceData } from "../lib/preview-mode";
 import { toReviewerHarnessId } from "../lib/reviewer-harnesses";
 import { aoBridge } from "../lib/bridge";
 import { clientForHost } from "../lib/host-clients";
@@ -254,13 +252,6 @@ function toLocalWorkspaceSession(
 	};
 }
 
-// e2e seam (dev:web only): the Playwright fake-agent harness injects
-// `window.__aoFakeAgent` (see e2e/support/fake-bridge.ts) to drive a
-// deterministic, mutable session timeline off the SSE refetch path. Compiled
-// out of the packaged build — the packaged renderer never sets VITE_NO_ELECTRON
-// and always hits the real daemon.
-type FakeAgentSeam = { snapshot: () => WorkspaceSummary[] };
-
 class DaemonNotReadyError extends Error {
 	constructor() {
 		super("Orchestrator daemon API is not ready");
@@ -269,14 +260,6 @@ class DaemonNotReadyError extends Error {
 
 async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 	if (import.meta.env.VITE_AO_THIN_CLIENT === "1") return [];
-	if (usesPreviewWorkspaceData) {
-		const fake =
-			typeof window !== "undefined"
-				? (window as unknown as { __aoFakeAgent?: FakeAgentSeam }).__aoFakeAgent
-				: undefined;
-		const snapshot = applyOptimisticProjectRemovals(fake ? fake.snapshot() : mockWorkspaces);
-		return applyOptimisticSessionKills(snapshot) ?? snapshot;
-	}
 	if (!hasTrustedApiBaseUrl()) {
 		throw new DaemonNotReadyError();
 	}

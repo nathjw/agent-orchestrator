@@ -5,9 +5,8 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { CloudCpSessionChild } from "../lib/cloud-cp";
 import type { WorkspaceSession } from "../types/workspace";
 
-const { listSessionChildren, previewMode } = vi.hoisted(() => ({
+const { listSessionChildren } = vi.hoisted(() => ({
 	listSessionChildren: vi.fn(),
-	previewMode: { value: false },
 }));
 
 vi.mock("./useCloudCp", () => ({
@@ -19,11 +18,6 @@ vi.mock("./useCloudCp", () => ({
 }));
 vi.mock("./useCloudOrg", () => ({
 	useCloudOrg: () => ({ org: { id: "org-1" }, ready: true }),
-}));
-vi.mock("../lib/preview-mode", () => ({
-	get usesPreviewWorkspaceData() {
-		return previewMode.value;
-	},
 }));
 
 import { useOrchestratorChildren } from "./useOrchestratorChildren";
@@ -76,7 +70,6 @@ function wrapper({ children }: { children: ReactNode }) {
 describe("useOrchestratorChildren", () => {
 	beforeEach(() => {
 		listSessionChildren.mockReset();
-		previewMode.value = false;
 	});
 
 	test("maps children with pull requests and sorts terminated last", async () => {
@@ -124,17 +117,6 @@ describe("useOrchestratorChildren", () => {
 		await Promise.resolve();
 		expect(local.result.current.fetchStatus).toBe("idle");
 		expect(worker.result.current.fetchStatus).toBe("idle");
-		expect(listSessionChildren).not.toHaveBeenCalled();
-	});
-
-	test("preview mode serves mock children without a control plane", async () => {
-		previewMode.value = true;
-		const { result } = renderHook(
-			() => useOrchestratorChildren(session({ id: "ao-demo-orchestrator", cloud: undefined })),
-			{ wrapper },
-		);
-		await waitFor(() => expect(result.current.data).toBeDefined());
-		expect(result.current.data!.length).toBeGreaterThan(0);
 		expect(listSessionChildren).not.toHaveBeenCalled();
 	});
 });

@@ -1,7 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import type { CloudCpSessionChild, CloudCpSessionPullRequest } from "../lib/cloud-cp";
-import { mockOrchestratorChildren } from "../lib/mock-data";
-import { usesPreviewWorkspaceData } from "../lib/preview-mode";
 import {
 	type AgentProvider,
 	type PRState,
@@ -70,24 +68,18 @@ export function sortChildViews(children: OrchestratorChildView[]): OrchestratorC
  * The sessions a cloud orchestrator spawned, for the inspector's Workers
  * section. Enabled only for cloud orchestrator sessions; polls on the same
  * cadence as the cloud session list so status and PR chips track the board.
- * In browser preview mode the demo orchestrator serves mock children so the
- * section is designable without a control plane.
  */
 export function useOrchestratorChildren(session: WorkspaceSession) {
 	const { client, ready, baseUrl } = useCloudCp();
 	const { org } = useCloudOrg();
 	const orgId = session.cloud?.orgId ?? org?.id;
-	const preview = usesPreviewWorkspaceData && session.kind === "orchestrator";
-	const enabled = preview || (ready && session.kind === "orchestrator" && session.cloud !== undefined && orgId !== undefined);
+	const enabled = ready && session.kind === "orchestrator" && session.cloud !== undefined && orgId !== undefined;
 	return useQuery({
 		queryKey: [...orchestratorChildrenQueryKey, baseUrl, orgId ?? "", session.id],
 		enabled,
 		retry: 1,
-		refetchInterval: preview ? false : 5000,
+		refetchInterval: 5000,
 		queryFn: async (): Promise<OrchestratorChildView[]> => {
-			if (preview) {
-				return sortChildViews((mockOrchestratorChildren[session.id] ?? []).map(toOrchestratorChildView));
-			}
 			if (orgId === undefined) return [];
 			// First page only (control-plane max page size), matching the cloud
 			// session list's pagination stance.
