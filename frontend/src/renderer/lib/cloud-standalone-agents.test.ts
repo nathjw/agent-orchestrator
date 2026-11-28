@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { archivedStandaloneSessions } from "./standalone-archive";
-import { rememberStandaloneAgent, standaloneAgentProjectId } from "./cloud-standalone-agents";
 import {
 	isScratchpadWorkspace,
 	ownScratchpadWorkspaces,
@@ -60,9 +59,4 @@ describe("Cloud standalone agents in the Scratchpad", () => {
 		expect(archivedStandaloneSessions(all).map((candidate) => candidate.id).sort()).toEqual(["cloud-1", "local-1"]);
 	});
 
-	it("remember the project a new agent's session opens in", () => {
-		expect(standaloneAgentProjectId("s-new")).toBeUndefined();
-		rememberStandaloneAgent("s-new", "agent-new");
-		expect(standaloneAgentProjectId("s-new")).toBe("agent-new");
-	});
 });

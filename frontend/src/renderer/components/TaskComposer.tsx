@@ -213,8 +213,6 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 		clear: clearAttachments,
 		toSettledPayload,
 	} = useFileAttachments();
-	const isCloudProject = false;
-	const isCoderCloudProject = false;
 	const isStandalone = projectId === STANDALONE_WORKSPACE_ID;
 	const sessionDefaults = useSessionDefaults(import.meta.env.VITE_AO_THIN_CLIENT === "1" && isStandalone ? hostId : undefined);
 	const preferenceContext = hostId ? `${hostId}:${projectId ?? ""}` : projectId ?? "";
@@ -934,8 +932,6 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 		refreshModels: refreshSelectedModels,
 		preparedSessionId,
 		submitMode,
-		isCloudProject,
-		isCoderCloudProject,
 		canSubmit,
 		isSubmitting,
 		isDirty: modelTouched || effortTouched || interfaceOverride !== undefined || attachments.length > 0,
@@ -1026,7 +1022,6 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 		chooseTurnSettings,
 		agentChoices,
 		catalogProjectId,
-		catalogCloudOrgId: undefined,
 		switchAgent,
 		renderAgentControl: (control: TaskComposerAgentControl) => <DesktopAgentControl {...control} hostId={hostId} />,
 		renderEffortControl: (control: TaskComposerEffortControl) => <TaskEffortPicker {...control} value={control.value} defaultEffort={inheritedEffort || effortModel?.defaultEffort} availability={effortAvailability} />,
