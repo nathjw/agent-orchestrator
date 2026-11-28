@@ -764,28 +764,6 @@ export interface CloudCpSessionArtifact {
 	previousPaths?: string[];
 }
 
-/** One kept version of a cloud artifact file, numbered per path; the newest is the committed file. */
-export interface CloudCpArtifactVersionSummary {
-	version: number;
-	createdAt: string;
-	/** Hex SHA-256 of the version's content. */
-	fileFingerprint: string;
-	size: number;
-	/** Who wrote it: the session's agent, or a person through a save or restore. */
-	source: "agent" | "user";
-	harness?: string;
-	/** The version this one restored, when it is a restore. */
-	restoredFrom?: number;
-}
-
-/** GET /orgs/{orgId}/sessions/{sessionId}/artifacts/versions/{version} */
-export interface CloudCpArtifactVersion extends CloudCpArtifactVersionSummary {
-	path: string;
-	/** The version's text, cut short when truncated is set. */
-	content: string;
-	truncated?: boolean;
-}
-
 /** PUT /orgs/{orgId}/sessions/{sessionId}/artifacts/content */
 export interface CloudCpSaveArtifactRequest {
 	path: string;

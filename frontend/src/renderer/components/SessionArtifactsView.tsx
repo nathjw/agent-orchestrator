@@ -8,7 +8,7 @@ import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import type { OpenArtifactsTargetId } from "../../shared/editor-handoff";
 import { useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
 import { cloudArtifactFileUrl, useCloudArtifactAccess, usePinnedArtifactUrl } from "../hooks/useCloudArtifacts";
-import { useHostServesMediaVersions, useRestoreArtifactVersion, type CloudArtifactVersions } from "../hooks/useArtifactVersions";
+import { useHostServesMediaVersions, useRestoreArtifactVersion } from "../hooks/useArtifactVersions";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
@@ -411,7 +411,6 @@ function ArtifactViewerBody({
 	artifact,
 	artifactRoot,
 	cloud = false,
-	cloudVersions,
 	onAccessRefused,
 	feedbackRequestKey,
 	initialEditing,
@@ -434,8 +433,6 @@ function ArtifactViewerBody({
 	artifactRoot?: string;
 	/** Reads the file through the cloud bridge. */
 	cloud?: boolean;
-	/** A cloud file's versions, kept by the control plane. */
-	cloudVersions?: CloudArtifactVersions;
 	/** Saves an edit to the control plane, for a cloud file. */
 	save?: ArtifactSave;
 	/** Takes a fresh access link for a cloud file whose link was refused. */
@@ -458,7 +455,7 @@ function ArtifactViewerBody({
 	/** The header's file menu, which the shown file view fills with its actions. */
 	menuActions: ArtifactMenuActions;
 }) {
-	const restore = useRestoreArtifactVersion({ cloud: cloudVersions, hostId, path: artifact.path, rawUrl: artifact.rawUrl, sessionId });
+	const restore = useRestoreArtifactVersion({ hostId, path: artifact.path, rawUrl: artifact.rawUrl, sessionId });
 	const previewing = previewVersion !== null;
 	const media = fileMediaKind(artifact.path);
 	const page = artifact.kind === "html" && artifact.inlineUrl && isInlineArtifactUrl(artifact.inlineUrl) ? artifact.inlineUrl : undefined;
@@ -692,12 +689,6 @@ export function SessionArtifactsView({
 	// delete or copy of them (the control plane refuses the changes too).
 	const owner = canChangeSessionArtifacts(session.cloud, cloudUserId);
 	const queryClient = useQueryClient();
-	// A cloud session's artifacts are edited and versioned in the control plane,
-	// which hands a save to the session's worker.
-	const cloudVersions = useMemo<CloudArtifactVersions | undefined>(
-		() => (cloudOrgId ? { client: cloudClient, orgId: cloudOrgId } : undefined),
-		[cloudClient, cloudOrgId],
-	);
 	const saveCloudArtifact = useCallback<ArtifactSave>(async ({ content, expectedFileFingerprint, path }) => {
 		if (!cloudOrgId) throw new Error(t("files.saveError"));
 		const { artifact } = await cloudClient.saveSessionArtifact(cloudOrgId, session.id, { path, content, expectedSha256: expectedFileFingerprint })
@@ -846,7 +837,7 @@ export function SessionArtifactsView({
 				<ArtifactViewMenuItems
 					fileActions={fileMenuActions}
 					history={(fileMediaKind(selected.path) ? session.cloud || (hostId && !hostServesMediaVersions) : selectedFile.data?.binary) ? null : (
-						<ArtifactHistoryMenu cloud={cloudVersions} fallbackHarness={session.provider} hostId={hostId} onSelect={setPreviewVersion} path={selected.path} selectedVersion={previewVersion} sessionId={session.id} />
+						<ArtifactHistoryMenu fallbackHarness={session.provider} hostId={hostId} onSelect={setPreviewVersion} path={selected.path} selectedVersion={previewVersion} sessionId={session.id} />
 					)}
 					onOpenInAOBrowser={browserUrl ? () => { setFullscreen(false); openInBrowser?.(browserUrl); } : undefined}
 					page={hasHtmlPreview && previewVersion === null ? { showingSource: showingHtmlSource, onShowSource: (source) => setHtmlSourcePath(source ? selected.path : null) } : undefined}
@@ -918,7 +909,6 @@ export function SessionArtifactsView({
 							initialEditing={editingPath === selected.path && Boolean(selectedFile.data?.editable && selectedFile.data?.fileFingerprint) && !selectedFile.data?.binary && !selectedFile.data?.contentTruncated}
 							artifactRoot={cloud ? pinned.root : undefined}
 							cloud={cloud}
-							cloudVersions={cloud ? cloudVersions : undefined}
 							onAccessRefused={cloud ? accessRefused : undefined}
 							feedbackRequestKey={request?.feedback && request.path === selected.path ? request.key : undefined}
 							hostId={hostId}
