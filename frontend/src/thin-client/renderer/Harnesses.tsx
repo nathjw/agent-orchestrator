@@ -40,7 +40,7 @@ export function RemoteHarnesses({
 				{...props}
 				hostId={hostId}
 				search=""
-				filterAgent={(agentId, readiness) => agentId !== "unreal-agent" &&
+				filterAgent={(agentId, readiness) =>
 					(showAll || readiness?.installation.state === "installed")}
 			/>
 		</div>

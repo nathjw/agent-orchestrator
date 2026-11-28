@@ -2164,7 +2164,7 @@ function CloudReviewsSection({
 	});
 	// With no reviewer chosen, the worker's agent maps to its default reviewer
 	// the way a local project's does (WORKER_DEFAULT_REVIEWERS).
-	const defaultReviewer = defaultReviewerHarness(session.provider, true);
+	const defaultReviewer = defaultReviewerHarness(session.provider);
 	const effectiveReviewerHarness = reviewsQuery.data?.reviewerHarness || session.reviewerHarness || defaultReviewer;
 	const [selectedReviewerHarness, setSelectedReviewerHarness] = useState(effectiveReviewerHarness);
 	useEffect(() => setSelectedReviewerHarness(effectiveReviewerHarness), [effectiveReviewerHarness, session.id]);

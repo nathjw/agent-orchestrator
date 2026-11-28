@@ -118,7 +118,7 @@ function CloudSettingsAdapter({ project, section, onSaveState }: { project: Clou
 		// The models offered are Cloud's for the account, so a saved model is one its sessions run.
 		cloudOrgId={project.orgId}
 		// Without a project reviewer, the worker agent's default reviewer runs, as on local projects.
-		defaultReviewer={(draft) => defaultReviewerHarness(draft.workerAgent, true)}
+		defaultReviewer={(draft) => defaultReviewerHarness(draft.workerAgent)}
 		autoReviewDescription={t("settings.cloudProject.autoReviewDescription")}
 		// The control plane takes only issues from the repository's owners, members and collaborators.
 		intakeDescription={t("settings.cloudProject.intakeDescription")} renderAgent={(props) => <CloudAgentPicker {...props} />}
@@ -301,7 +301,7 @@ function CoderWorkspaceNamePrefixRow({ project }: { project: CloudCpProject }) {
 function CloudAgentPicker({ role, draft, value, disabled, onChange }: ProjectAgentPickerProps) {
 	const { t } = useTranslation();
 	// Show the agent a reviewer actually runs with when none is chosen.
-	const shown = value || (role === "reviewer" ? defaultReviewerHarness(draft.workerAgent, true) : "");
+	const shown = value || (role === "reviewer" ? defaultReviewerHarness(draft.workerAgent) : "");
 	const agents = CLOUD_AGENT_PROVIDERS.map((agent) => ({ value: agent, label: agentLabel(agent), icon: <AgentAvatar provider={agent} className="size-icon-lg" decorative /> }));
 	const label = role === "orchestrator" ? t("settings.project.defaultOrchestrator") : role === "worker" ? t("settings.project.defaultWorker") : `${t(`settings.models.${role}Role`)} ${t("settings.project.agent").toLocaleLowerCase()}`;
 	return <SettingsOptionMenu aria-label={label}
