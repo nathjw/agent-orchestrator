@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { StrictMode, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { TooltipProvider } from "../../components/ui/tooltip";
 
 function render(ui: ReactNode) {
@@ -84,9 +84,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 });
 
 import { SessionsBoard } from "../../components/SessionsBoard";
-import { GitHubSetupPanel } from "../../components/GitHubSetupPanel";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
-import { shellTerminalsQueryKey } from "../../hooks/useShellTerminals";
 import type { WorkspaceSummary } from "../../types/workspace";
 import { ShellProvider, type ShellContextValue } from "../../lib/shell-context";
 import { useUiStore } from "../../stores/ui-store";
@@ -235,127 +233,6 @@ describe("global board first launch", () => {
 
 		expect(await screen.findByTestId("board")).toBeInTheDocument();
 		expect(screen.getByTestId("daemon-startup-loader")).toBeInTheDocument();
-	});
-
-
-
-
-	describe("explicit GitHub setup", () => {
-		it("starts sign-in once on user action and focuses the attached terminal", async () => {
-			respondWith([], [], false);
-			renderBoard(<StrictMode><GitHubSetupPanel onReady={vi.fn()} /></StrictMode>);
-
-			expect(postMock).not.toHaveBeenCalled();
-			await userEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
-			await screen.findByTestId("github-auth-terminal");
-			expect(postMock).toHaveBeenCalledExactlyOnceWith("/api/v1/system/github-auth/terminal");
-			expect(screen.getByTestId("terminal-pane")).toHaveAttribute("data-focus-requested", "false");
-			act(() => terminalPanePropsMock.mock.lastCall?.[0].onTerminalStateChange?.("attached"));
-			expect(screen.getByTestId("terminal-pane")).toHaveAttribute("data-focus-requested", "true");
-		});
-
-		it("adopts a daemon-owned login after renderer state is lost", async () => {
-			respondWith([], [], false);
-			const originalGet = getMock.getMockImplementation()!;
-			getMock.mockImplementation(async (url: string) => url === "/api/v1/shell-terminals"
-				? { data: { shellTerminals: [{ handleId: "surviving-login", title: "Connect GitHub", workingDir: "/tmp/auth", createdAt: "2026-07-04T10:00:00Z" }] } }
-				: originalGet(url));
-			const first = renderBoard(<GitHubSetupPanel onReady={vi.fn()} />);
-			await userEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
-			await waitFor(() => expect(terminalPanePropsMock).toHaveBeenCalledWith(expect.objectContaining({ terminalTarget: expect.objectContaining({ handleId: "surviving-login" }) })));
-			first.unmount();
-			terminalPanePropsMock.mockClear();
-			renderBoard(<GitHubSetupPanel onReady={vi.fn()} />);
-			await userEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
-			await waitFor(() => expect(terminalPanePropsMock).toHaveBeenCalledWith(expect.objectContaining({ terminalTarget: expect.objectContaining({ handleId: "surviving-login" }) })));
-			expect(postMock).not.toHaveBeenCalled();
-		});
-
-		it("does not spawn when daemon terminal reconciliation fails", async () => {
-			respondWith([], [], false);
-			const originalGet = getMock.getMockImplementation()!;
-			getMock.mockImplementation(async (url: string) => url === "/api/v1/shell-terminals"
-				? { error: new Error("Terminal list unavailable") }
-				: originalGet(url));
-			renderBoard(<GitHubSetupPanel onReady={vi.fn()} />);
-			// Keep the retry, without racing its default one-second delay against findByRole.
-			lastQueryClient!.setQueryDefaults(shellTerminalsQueryKey, { retryDelay: 0 });
-			await userEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
-			expect(await screen.findByRole("alert")).toHaveTextContent("Terminal list unavailable");
-			expect(getMock.mock.calls.filter(([url]) => url === "/api/v1/shell-terminals")).toHaveLength(2);
-			expect(postMock).not.toHaveBeenCalled();
-		});
-
-		it("preserves the app-owned login across unmounting and remounting", async () => {
-			respondWith([], [], false);
-			const view = renderBoard(<GitHubSetupPanel onReady={vi.fn()} />);
-			await userEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
-			await screen.findByTestId("github-auth-terminal");
-			view.unmount();
-			render(<QueryClientProvider client={lastQueryClient!}><ShellProvider value={lastShell!}><GitHubSetupPanel onReady={vi.fn()} /></ShellProvider></QueryClientProvider>);
-			await screen.findByTestId("github-auth-terminal");
-			expect(postMock).toHaveBeenCalledOnce();
-			expect(deleteMock).not.toHaveBeenCalled();
-		});
-
-		it("retains the login handle when retry cannot close its PTY", async () => {
-			respondWith([], [], false);
-			renderBoard(<GitHubSetupPanel onReady={vi.fn()} />);
-			await userEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
-			await screen.findByTestId("github-auth-terminal");
-			act(() => terminalPanePropsMock.mock.lastCall?.[0].onTerminalStateChange?.("exited"));
-			deleteMock.mockResolvedValue({ error: new Error("Close failed") });
-			await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
-			await waitFor(() => {
-				expect(deleteMock).toHaveBeenCalledOnce();
-				expect(lastQueryClient!.isMutating()).toBe(0);
-			});
-			expect(screen.getByTestId("github-auth-terminal")).toBeInTheDocument();
-			expect(postMock).toHaveBeenCalledOnce();
-		});
-
-		it("retains the login handle when cleanup after sign-in fails", async () => {
-			respondWith([], [], false);
-			const onReady = vi.fn();
-			renderBoard(<GitHubSetupPanel onReady={onReady} />);
-			await userEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
-			await screen.findByTestId("github-auth-terminal");
-			deleteMock.mockResolvedValue({ error: new Error("Close failed") });
-			respondWith([], [], true);
-			await act(async () => { await lastQueryClient!.invalidateQueries({ queryKey: ["github-auth-requirement"] }); });
-			await waitFor(() => {
-				expect(deleteMock).toHaveBeenCalledOnce();
-				expect(lastQueryClient!.isMutating()).toBe(0);
-			});
-			expect(onReady).toHaveBeenCalledOnce();
-			expect(screen.getByTestId("github-auth-terminal")).toBeInTheDocument();
-			expect(postMock).toHaveBeenCalledOnce();
-		});
-
-		it("retries an exited login after closing its previous terminal", async () => {
-			respondWith([], [], false);
-			renderBoard(<GitHubSetupPanel onReady={vi.fn()} />);
-			await userEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
-			await screen.findByTestId("github-auth-terminal");
-			act(() => terminalPanePropsMock.mock.lastCall?.[0].onTerminalStateChange?.("attached"));
-			act(() => terminalPanePropsMock.mock.lastCall?.[0].onTerminalStateChange?.("exited"));
-			await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
-			await waitFor(() => expect(deleteMock).toHaveBeenCalledWith("/api/v1/shell-terminals/{handleId}", { params: { path: { handleId: "shellterm-github" } } }));
-			await waitFor(() => expect(postMock).toHaveBeenCalledTimes(2));
-			act(() => terminalPanePropsMock.mock.lastCall?.[0].onTerminalStateChange?.("attached"));
-			expect(screen.getByTestId("terminal-pane")).toHaveAttribute("data-focus-requested", "true");
-		});
-
-		it("keeps explicit sign-in available when GitHub CLI readiness is unknown", async () => {
-			respondWith([], [], false, null);
-			renderBoard(<GitHubSetupPanel onReady={vi.fn()} />);
-			expect(postMock).not.toHaveBeenCalled();
-			expect(screen.queryByRole("button", { name: "Get GitHub CLI" })).not.toBeInTheDocument();
-			await userEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
-			await screen.findByTestId("github-auth-terminal");
-			act(() => terminalPanePropsMock.mock.lastCall?.[0].onTerminalStateChange?.("attached"));
-			expect(screen.getByTestId("terminal-pane")).toHaveAttribute("data-focus-requested", "true");
-		});
 	});
 
 

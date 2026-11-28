@@ -7,25 +7,10 @@ import { CreateProjectFlow, type CreateProjectInput } from "./CreateProjectFlow"
 import { useUiStore } from "../stores/ui-store";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 
-// Import preparation assumes GitHub is ready. The setup panel's real auth and
-// terminal lifecycle are covered in the board empty states integration suite.
-vi.mock("../hooks/useSystemRequirementsGate", async (importOriginal) => ({
-	...(await importOriginal<typeof import("../hooks/useSystemRequirementsGate")>()),
-	useSystemRequirementsGate: () => ({
-		query: { isSuccess: true, isError: false },
-		requirements: [{ id: "gh", satisfied: true }],
-	}),
-	useGitHubAuthRequirement: () => ({ isSuccess: true, isError: false, data: { satisfied: true } }),
-}));
-
 const bridgeMocks = vi.hoisted(() => ({
 	checkAncestorRepo: vi.fn(),
 	checkGitRepository: vi.fn(),
-	checkGitHubRepositoryAvailability: vi.fn(),
 	chooseDirectory: vi.fn(),
-	getGitHubLogin: vi.fn(),
-	getCachedGitHubOwners: vi.fn(),
-	refreshGitHubOwners: vi.fn(),
 	getRepositoryBranch: vi.fn(),
 	scanImportFolder: vi.fn(),
 	openExternal: vi.fn(),
@@ -43,11 +28,7 @@ vi.mock("../lib/bridge", () => ({
 		app: {
 			checkAncestorRepo: bridgeMocks.checkAncestorRepo,
 			checkGitRepository: bridgeMocks.checkGitRepository,
-			checkGitHubRepositoryAvailability: bridgeMocks.checkGitHubRepositoryAvailability,
 		chooseDirectory: bridgeMocks.chooseDirectory,
-		getGitHubLogin: bridgeMocks.getGitHubLogin,
-		getCachedGitHubOwners: bridgeMocks.getCachedGitHubOwners,
-		refreshGitHubOwners: bridgeMocks.refreshGitHubOwners,
 		getRepositoryBranch: bridgeMocks.getRepositoryBranch,
 			scanImportFolder: bridgeMocks.scanImportFolder,
 			openExternal: bridgeMocks.openExternal,
@@ -73,20 +54,6 @@ vi.mock("../lib/host-clients", () => {
 		: { GET: hostMocks.bGet, POST: hostMocks.bPost };
 	return { clientForHost: client, clientForSessionHost: client };
 });
-
-const githubDaemonMocks = vi.hoisted(() => ({
-	getGitHubStatus: vi.fn().mockResolvedValue({ connected: false }),
-	listGitHubRepos: vi.fn().mockResolvedValue({ repos: [] }),
-	saveGitHubPAT: vi.fn().mockResolvedValue(undefined),
-}));
-
-vi.mock("../lib/github-daemon", () => ({
-	getGitHubStatus: githubDaemonMocks.getGitHubStatus,
-	listGitHubRepos: githubDaemonMocks.listGitHubRepos,
-	saveGitHubPAT: githubDaemonMocks.saveGitHubPAT,
-	isGitHubAuthInvalidError: (error: unknown) =>
-		typeof error === "object" && error !== null && "code" in error && error.code === "GITHUB_AUTH_INVALID",
-}));
 
 const PROJECT_AGENTS = vi.hoisted(() => ({ workerAgent: "opencode", orchestratorAgent: "opencode", reviewerAgent: "opencode" }));
 // The ranking itself is covered in agent-select-options.test.ts; with
@@ -279,11 +246,7 @@ beforeEach(() => {
 	useSidebarOrderStore.setState({ projectOrder: [], pendingCreatedProjectIds: [], sessionOrders: {} });
 	bridgeMocks.checkAncestorRepo.mockReset().mockResolvedValue(undefined);
 	bridgeMocks.checkGitRepository.mockReset().mockResolvedValue(true);
-	bridgeMocks.checkGitHubRepositoryAvailability.mockReset().mockResolvedValue({ available: true });
 	bridgeMocks.chooseDirectory.mockReset();
-	bridgeMocks.getGitHubLogin.mockReset().mockResolvedValue("");
-	bridgeMocks.getCachedGitHubOwners.mockReset().mockResolvedValue([{ login: "username", avatarUrl: "https://avatars.example/username" }, { login: "acme", avatarUrl: "https://avatars.example/acme" }]);
-	bridgeMocks.refreshGitHubOwners.mockReset().mockResolvedValue([{ login: "username", avatarUrl: "https://avatars.example/username" }, { login: "acme", avatarUrl: "https://avatars.example/acme" }]);
 	bridgeMocks.getRepositoryBranch.mockReset().mockResolvedValue(undefined);
 	bridgeMocks.scanImportFolder.mockReset().mockImplementation(async ({ path }: { path: string }) => okScan(path));
 	bridgeMocks.openExternal.mockReset().mockResolvedValue(undefined);
@@ -291,9 +254,6 @@ beforeEach(() => {
 	hostMocks.aGet.mockReset(); hostMocks.aPost.mockReset();
 	hostMocks.bGet.mockReset(); hostMocks.bPost.mockReset();
 	apiMocks.apiErrorMessage.mockClear();
-	githubDaemonMocks.getGitHubStatus.mockReset().mockResolvedValue({ connected: false });
-	githubDaemonMocks.listGitHubRepos.mockReset().mockResolvedValue({ repos: [] });
-	githubDaemonMocks.saveGitHubPAT.mockReset().mockResolvedValue(undefined);
 	window.localStorage.clear();
 	useUiStore.setState({ globalToast: null, globalToasts: [], projectCreationPending: false });
 });
@@ -1057,8 +1017,6 @@ describe("CreateProjectFlow project import validation", () => {
 
 	it("groups all required Git preparation behind one approval", async () => {
 		const user = userEvent.setup();
-		let resolveAvailability!: (value: { available: boolean }) => void;
-		bridgeMocks.checkGitHubRepositoryAvailability.mockImplementation(() => new Promise((resolve) => { resolveAvailability = resolve; }));
 		bridgeMocks.chooseDirectory.mockResolvedValue("/repo/project");
 		apiMocks.POST.mockResolvedValueOnce({
 			data: projectValidation("/repo/project", {
@@ -1084,11 +1042,8 @@ describe("CreateProjectFlow project import validation", () => {
 		expect(screen.queryByText("Initial commit")).not.toBeInTheDocument();
 		expect(screen.queryByText("Remote setup")).not.toBeInTheDocument();
 		expect(screen.queryByText("Create the first commit so the project has a usable history.")).not.toBeInTheDocument();
-		await waitFor(() => expect(screen.getByLabelText("Owner")).toHaveTextContent("username"));
+		await user.type(await screen.findByRole("textbox", { name: "Owner" }), "username");
 		expect(screen.getByLabelText("Repository name")).toHaveValue("project");
-		await waitFor(() => expect(bridgeMocks.checkGitHubRepositoryAvailability).toHaveBeenCalled());
-		expect(screen.getByRole("button", { name: "Create repository and continue" })).toBeDisabled();
-		await act(async () => resolveAvailability({ available: true }));
 		await waitFor(() => expect(screen.getByRole("button", { name: "Create repository and continue" })).toBeEnabled());
 		expect(screen.queryByText("Plain folder")).not.toBeInTheDocument();
 		expect(screen.queryByText("No commit yet")).not.toBeInTheDocument();
@@ -1142,86 +1097,10 @@ describe("CreateProjectFlow project import validation", () => {
 
 		await openSource(user, "Open a local folder");
 
-		await waitFor(() => expect(screen.getByLabelText("Owner")).toHaveTextContent("username"));
+		await user.type(await screen.findByRole("textbox", { name: "Owner" }), "username");
 		expect(screen.getByLabelText("Repository name")).toHaveValue("project-no-git");
 			expect(screen.queryByText(/Will create/)).not.toBeInTheDocument();
 		expect(screen.queryByText("Repository name is available.")).not.toBeInTheDocument();
-	});
-
-	it("shows Other after selecting a custom GitHub owner", async () => {
-		const user = userEvent.setup();
-		bridgeMocks.chooseDirectory.mockResolvedValue("/repo/project-no-git");
-		apiMocks.POST.mockResolvedValueOnce({
-			data: projectValidation("/repo/project-no-git", {
-				nextStep: "prepare_git",
-				root: {
-					hasOrigin: false,
-					requiredActions: ["create_remote_repository"],
-				},
-			}),
-		});
-
-		renderChooseFlow();
-		await openSource(user, "Open a local folder");
-
-		await user.click(await screen.findByLabelText("Owner"));
-		await user.click(await screen.findByRole("option", { name: "Use a different owner" }));
-
-		expect(screen.getByText("Other")).toBeInTheDocument();
-		expect(screen.getByRole("textbox", { name: "Owner" })).toHaveValue("username");
-	});
-
-	it("requires an available GitHub repository name", async () => {
-		const user = userEvent.setup();
-		bridgeMocks.chooseDirectory.mockResolvedValue("/repo/project");
-		bridgeMocks.checkGitHubRepositoryAvailability.mockResolvedValue({ available: false, message: "Repository name is already in use for this owner." });
-		apiMocks.POST.mockResolvedValueOnce({
-			data: projectValidation("/repo/project", {
-				nextStep: "prepare_git",
-				root: {
-					hasOrigin: false,
-					requiredActions: ["create_remote_repository"],
-				},
-			}),
-		});
-
-		renderChooseFlow();
-
-		await openSource(user, "Open a local folder");
-
-		expect(await screen.findByRole("alert")).toHaveTextContent("Repository name is already in use for this owner.");
-			expect(screen.getByRole("button", { name: "Create repository and continue" })).toBeDisabled();
-	});
-
-	it("checks repository availability again when the repository name changes", async () => {
-		const user = userEvent.setup();
-		bridgeMocks.chooseDirectory.mockResolvedValue("/repo/project");
-		bridgeMocks.checkGitHubRepositoryAvailability
-			.mockResolvedValueOnce({ available: false, message: "Repository name is already in use for this owner." })
-			.mockResolvedValueOnce({ available: true });
-		apiMocks.POST.mockResolvedValueOnce({
-			data: projectValidation("/repo/project", {
-				nextStep: "prepare_git",
-				root: {
-					hasOrigin: false,
-					requiredActions: ["create_remote_repository"],
-				},
-			}),
-		});
-
-		renderChooseFlow();
-
-		await openSource(user, "Open a local folder");
-
-		expect(await screen.findByText("Repository name is already in use for this owner.")).toBeInTheDocument();
-		const repoNameInput = screen.getByLabelText("Repository name");
-		await user.clear(repoNameInput);
-		await user.type(repoNameInput, "project-new");
-
-		await waitFor(() => expect(bridgeMocks.checkGitHubRepositoryAvailability).toHaveBeenLastCalledWith({ owner: "username", name: "project-new" }));
-		expect(screen.getByText("project")).toBeInTheDocument();
-		expect(screen.queryByText("Repository name is available.")).not.toBeInTheDocument();
-			expect(screen.getByRole("button", { name: "Create repository and continue" })).toBeEnabled();
 	});
 
 	it.each([
@@ -1249,10 +1128,7 @@ describe("CreateProjectFlow project import validation", () => {
 
 		expect(await screen.findByLabelText("Repository name")).toHaveValue("AO Desktop App");
 		expect(screen.getByText("Will create `AO-Desktop-App`")).toBeInTheDocument();
-		await waitFor(() => expect(bridgeMocks.checkGitHubRepositoryAvailability).toHaveBeenCalledWith({
-			owner: "username",
-			name: "AO-Desktop-App",
-		}));
+		await user.type(screen.getByRole("textbox", { name: "Owner" }), "username");
 		await waitFor(() => expect(screen.getByRole("button", { name: "Create repository and continue" })).toBeEnabled());
 		await user.click(screen.getByRole("button", { name: "Create repository and continue" }));
 
@@ -1325,8 +1201,7 @@ describe("CreateProjectFlow project import validation", () => {
 
 		await openSource(user, "Open a local folder");
 		const ownerInput = await screen.findByLabelText("Owner");
-		await user.click(ownerInput);
-		await user.click(await screen.findByRole("option", { name: "acme" }));
+		await user.type(ownerInput, "acme");
 		const privateRepository = screen.getByRole("switch", { name: "Private repository" });
 		expect(privateRepository).toBeChecked();
 		expect(screen.getByText("Private repository")).toBeInTheDocument();
@@ -1371,8 +1246,7 @@ describe("CreateProjectFlow project import validation", () => {
 
 		await openSource(user, "Open a local folder");
 		const ownerInput = await screen.findByLabelText("Owner");
-		await user.click(ownerInput);
-		await user.click(await screen.findByRole("option", { name: "acme" }));
+		await user.type(ownerInput, "acme");
 
 		// Default state is ON (Private repository)
 		const toggle = screen.getByRole("switch", { name: "Private repository" });
@@ -1393,28 +1267,6 @@ describe("CreateProjectFlow project import validation", () => {
 		expect(screen.getByRole("switch", { name: "Private repository" })).toBe(toggle);
 		expect(screen.getByText("Private repository")).toBeInTheDocument();
 		expect(screen.getByText("Only you and people you invite can see this repo")).toBeInTheDocument();
-	});
-
-	it("blocks an unavailable GitHub repository before Git preparation", async () => {
-		const user = userEvent.setup();
-		bridgeMocks.chooseDirectory.mockResolvedValue("/repo/project");
-		bridgeMocks.checkGitHubRepositoryAvailability.mockResolvedValue({ available: false, message: "Repository name is already in use for this owner." });
-		apiMocks.POST.mockResolvedValueOnce({
-			data: projectValidation("/repo/project", {
-				nextStep: "prepare_git",
-				root: { hasOrigin: false, requiredActions: ["create_remote_repository"] },
-			}),
-		});
-
-		renderChooseFlow();
-
-		await openSource(user, "Open a local folder");
-
-		await waitFor(() => expect(bridgeMocks.checkGitHubRepositoryAvailability).toHaveBeenCalledWith({ owner: "username", name: "project" }));
-		expect(apiMocks.POST).toHaveBeenCalledTimes(1);
-		expect(screen.getByText("Repository name is already in use for this owner.")).toBeInTheDocument();
-			expect(screen.getByRole("button", { name: "Create repository and continue" })).toBeDisabled();
-		expect(screen.queryByTestId("agent-sheet")).not.toBeInTheDocument();
 	});
 
 	it("toasts and shakes the agent sheet when project creation fails", async () => {
@@ -1617,8 +1469,7 @@ describe("CreateProjectFlow project import validation", () => {
 
 		await openSource(user, "Open a local folder");
 		const ownerInput = await screen.findByLabelText("Owner");
-		await user.click(ownerInput);
-		await user.click(await screen.findByRole("option", { name: "acme" }));
+		await user.type(ownerInput, "acme");
 			await waitFor(() => expect(screen.getByRole("button", { name: "Create repository and continue" })).toBeEnabled());
 			await user.click(screen.getByRole("button", { name: "Create repository and continue" }));
 
@@ -1724,8 +1575,7 @@ describe("CreateProjectFlow project import validation", () => {
 		renderChooseFlow();
 		await openSource(user, "Open a local folder");
 		const ownerInput = await screen.findByLabelText("Owner");
-		await user.click(ownerInput);
-		await user.click(await screen.findByRole("option", { name: "acme" }));
+		await user.type(ownerInput, "acme");
 			await waitFor(() => expect(screen.getByRole("button", { name: "Create repository and continue" })).toBeEnabled());
 			await user.click(screen.getByRole("button", { name: "Create repository and continue" }));
 

@@ -46,28 +46,6 @@ export type AoBridge = {
 		}) => Promise<ImportFolderScan>;
 		checkAncestorRepo: (path: string) => Promise<string | undefined>;
 		getRepositoryBranch: (path: string) => Promise<string | undefined>;
-		listGitHubRepos: (query: string) => Promise<Array<{
-			fullName: string;
-			description: string;
-			isPrivate: boolean;
-			url: string;
-			avatarUrl: string;
-		}>>;
-		getCachedGitHubOwners: () => Promise<Array<{
-			login: string;
-			avatarUrl: string;
-		}>>;
-		refreshGitHubOwners: () => Promise<Array<{
-			login: string;
-			avatarUrl: string;
-		}>>;
-		checkGitHubRepositoryAvailability: (input: {
-			owner: string;
-			name: string;
-		}) => Promise<{
-			available: boolean;
-			message?: string;
-		}>;
 		onCloseShellTerminalShortcut: (listener: () => void) => () => void;
 		setCloseShellTerminalShortcutEnabled: (enabled: boolean) => void;
 		setChatDraftRisk: (risks: readonly ChatDraftBoundaryKind[], copy?: ChatDraftDialogCopy) => void;

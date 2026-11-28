@@ -14,7 +14,6 @@ import {
 	GitBranch,
 	GitFork,
 	Globe,
-	LoaderCircle,
 	Lock,
 	XCircle,
 } from "@/components/app-icons";
@@ -38,8 +37,6 @@ import { cn } from "../lib/utils";
 import type { ProjectKind } from "../types/workspace";
 import { CreateProjectAgentSheet, type CreateProjectSetup } from "./CreateProjectAgentSheet";
 import { RemoteDirectoryPicker } from "./RemoteDirectoryPicker";
-import { GitHubSetupPanel, WithGitHubState } from "./GitHubSetupPanel";
-import { GitHubIcon } from "./GitHubIcon";
 import CloneRepositoryDialog, { type CloneRepositoryDetails, type CloneRepositorySelection } from "./CloneRepositoryDialog";
 import { PathRow } from "./PathRow";
 import { Button } from "./ui/button";
@@ -48,7 +45,6 @@ import { Checkbox } from "./ui/checkbox";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { Pressable } from "./ui/pressable";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { Switch } from "./ui/switch";
 
 // The reviewer is set only when the project starts on its default agents
@@ -87,8 +83,6 @@ type DisplayImportRepo = ImportFolderScan["repos"][number] & {
 	hasOrigin?: boolean;
 };
 type ProjectGitHubRepository = { owner: string; name: string; private: boolean };
-type GitHubOwner = { login: string; avatarUrl: string };
-type GitHubRepositoryAvailability = { state: "idle" | "checking" | "available" | "unavailable"; message?: string };
 
 type CreateProjectFlowMode = ProjectKind | "choose";
 type ProjectSource = "clone" | "local" | "workspace";
@@ -815,7 +809,6 @@ export function CreateProjectFlow({
 				</>
 			)}
 			<ProjectImportDialog
-				remote={Boolean(hostId)}
 				disabled={isBusy}
 				approvedActions={projectApprovedActions}
 				onBack={() => void reopenSourcePicker()}
@@ -1209,7 +1202,6 @@ function ProjectImportDialog({
 	disabled,
 	events,
 	githubRepository,
-	remote = false,
 	onBack,
 	onChangeApprovedActions,
 	onChangeFolder,
@@ -1230,7 +1222,6 @@ function ProjectImportDialog({
 	disabled: boolean;
 	events: GitPreparationEvent[];
 	githubRepository: ProjectGitHubRepository | null;
-	remote?: boolean;
 	onBack: () => void;
 	onChangeApprovedActions: (actions: string[]) => void;
 	onChangeFolder: () => void;
@@ -1265,67 +1256,14 @@ function ProjectImportDialog({
 		: t("createProject.publicRepositoryHelper", {
 				defaultValue: "Anyone on the internet can see this repo",
 		  });
-	const [githubOwners, setGitHubOwners] = useState<GitHubOwner[]>([]);
-	const [customGitHubOwner, setCustomGitHubOwner] = useState(remote);
-	const selectedGitHubOwner = githubOwners.find((owner) => owner.login === githubOwner);
-	const [availability, setAvailability] = useState<GitHubRepositoryAvailability>({ state: "idle" });
-	// Bumped when GitHub setup finishes, so owner and name checks that ran while signed out run again.
-	const [githubReadyNonce, setGitHubReadyNonce] = useState(0);
-	const githubNameDescription = [
-		availability.state === "unavailable" ? "githubRepoNameError" : null,
-		githubNameWasNormalized ? "githubRepoNameNormalization" : null,
-	].filter(Boolean).join(" ") || undefined;
-	useEffect(() => {
-		if (!open || !needsRemote || remote) return;
-		let cancelled = false;
-		const applyOwners = (owners: GitHubOwner[]) => {
-			if (!cancelled) {
-				setGitHubOwners(owners);
-				const owner = owners[0]?.login ?? "";
-				if (owner && githubRepository?.owner === "" && !customGitHubOwner) {
-					const next = { ...githubRepository, owner };
-					onChangeGitHubRepository(next);
-					onChangeRemote(githubRepositoryRemoteUrl(next));
-				}
-			}
-		};
-		void aoBridge.app.getCachedGitHubOwners().then(applyOwners).catch(() => undefined);
-		void aoBridge.app.refreshGitHubOwners().then(applyOwners).catch(() => undefined);
-		return () => { cancelled = true; };
-	}, [customGitHubOwner, githubReadyNonce, githubRepository, needsRemote, onChangeGitHubRepository, onChangeRemote, open, remote]);
-	useEffect(() => {
-		if (remote) {
-			setAvailability({ state: "idle" });
-			return;
-		}
-		if (!open || !needsRemote || !githubOwner || !githubName) {
-			setAvailability({ state: "idle" });
-			return;
-		}
-		setAvailability({ state: "checking" });
-		let cancelled = false;
-		const timer = window.setTimeout(() => {
-			void aoBridge.app.checkGitHubRepositoryAvailability({ owner: githubOwner, name: githubName })
-				.then((result) => {
-					if (cancelled) return;
-					setAvailability(result.available ? { state: "available" } : { state: "unavailable", message: result.message });
-				})
-				.catch(() => {
-					if (!cancelled) setAvailability({ state: "unavailable", message: t("createProject.githubRepoUnavailable") });
-				});
-		}, 250);
-		return () => {
-			cancelled = true;
-			window.clearTimeout(timer);
-		};
-	}, [githubName, githubOwner, githubReadyNonce, needsRemote, open, remote, t]);
+	const githubNameDescription = githubNameWasNormalized ? "githubRepoNameNormalization" : undefined;
 	if (!validation || !step) return null;
 	const hasChildRepos = (validation.childRepos?.length ?? 0) > 0;
 	const mustImportAsWorkspace = step === "blocked" && validation.nextStep === "choose_import_kind" && hasChildRepos;
 	const hasFailedStep = events.some((event) => event.state === "error");
 	const latestEvents = mergePreparationEvents([], events);
 	const missingApprovals = validation.root.requiredActions.filter((action) => !approvedActions.includes(action));
-	const continueDisabled = disabled || missingApprovals.length > 0 || (needsRemote && (!githubOwner || !githubName || (!remote && availability.state !== "available")));
+	const continueDisabled = disabled || missingApprovals.length > 0 || (needsRemote && (!githubOwner || !githubName));
 	return (
 		<NavigationDialog open={open} onOpenChange={onOpenChange}>
 			<Dialog.Portal>
@@ -1394,60 +1332,11 @@ function ProjectImportDialog({
 									</span>
 								) : null}
 								{needsRemote ? (
-									<WithGitHubState>
-									{(gh) => (remote || !gh.needsSetup) ? (
 									<div className="space-y-3 pt-1">
 											<div className="space-y-1.5">
 												<Label htmlFor="githubRepoOwner" className="text-[12px] font-medium text-[var(--color-text-import-title)]">{t("createProject.githubOwner")}</Label>
-												<Select
-													value={customGitHubOwner ? "__custom__" : githubRepository?.owner ?? ""}
-													disabled={disabled}
-													onValueChange={(owner) => {
-														if (owner === "__custom__") {
-															setCustomGitHubOwner(true);
-															return;
-														}
-														setCustomGitHubOwner(false);
-														const next = { owner, name: githubRepository?.name ?? "", private: githubRepository?.private ?? true };
-														onChangeGitHubRepository(next);
-														onChangeRemote(githubRepositoryRemoteUrl(next));
-													}}
-												>
-													<SelectTrigger id="githubRepoOwner" size="sm" className="h-8 w-full font-mono text-[12px]" aria-label={t("createProject.githubOwner")}>
-														<SelectValue placeholder={t("createProject.githubOwner")}>
-															{customGitHubOwner ? (
-																<span className="flex items-center gap-2">
-															<GitHubIcon className="size-4" />
-																	{t("createProject.otherGitHubOwner")}
-																</span>
-															) : selectedGitHubOwner ? (
-																<span className="flex items-center gap-2">
-																	<img className="size-4 rounded-full" src={selectedGitHubOwner.avatarUrl} alt="" />
-																	{selectedGitHubOwner.login}
-																</span>
-															) : null}
-														</SelectValue>
-													</SelectTrigger>
-													<SelectContent position="popper" side="bottom" align="start" sideOffset={4}>
-														{githubOwners.map((owner) => (
-															<SelectItem key={owner.login} value={owner.login}>
-																<span className="flex items-center gap-2">
-																	<img className="size-4 rounded-full" src={owner.avatarUrl} alt="" />
-																	{owner.login}
-																</span>
-															</SelectItem>
-														))}
-														<SelectItem value="__custom__">
-															<span className="flex items-center gap-2">
-															<GitHubIcon className="size-4" />
-																	{t("createProject.useDifferentGitHubOwner")}
-															</span>
-														</SelectItem>
-													</SelectContent>
-												</Select>
-												{customGitHubOwner ? (
 													<Input
-														id="githubRepoCustomOwner"
+														id="githubRepoOwner"
 														aria-label={t("createProject.githubOwner")}
 														className="h-8 bg-[var(--color-bg-import-card)] font-mono text-[12px]"
 														disabled={disabled}
@@ -1459,33 +1348,16 @@ function ProjectImportDialog({
 															onChangeRemote(githubRepositoryRemoteUrl(next));
 														}}
 													/>
-												) : null}
 											</div>
 											<div className="space-y-1.5">
 												<div className="relative">
 													<Label htmlFor="githubRepoName" className="text-[12px] font-medium text-[var(--color-text-import-title)]">{t("createProject.githubRepositoryName")}</Label>
-													<AnimatePresence initial={false}>
-														{availability.state === "unavailable" ? (
-															<motion.p
-																id="githubRepoNameError"
-																initial={{ opacity: 0, filter: "blur(2px)" }}
-																animate={{ opacity: 1, filter: "blur(0px)" }}
-																exit={{ opacity: 0, filter: "blur(2px)" }}
-																transition={{ duration: 0.15, ease: "easeOut" }}
-																className="absolute right-0 top-0 max-w-[65%] truncate overflow-hidden whitespace-nowrap text-right text-[12px] leading-5 text-destructive"
-																role="alert"
-															>
-																{availability.message ?? t("createProject.githubRepoUnavailable")}
-															</motion.p>
-														) : null}
-													</AnimatePresence>
 												</div>
 												<div className="relative">
 													<Input
 														id="githubRepoName"
 														aria-label={t("createProject.githubRepositoryName")}
 														aria-describedby={githubNameDescription}
-														aria-invalid={availability.state === "unavailable" ? true : undefined}
 														className="h-8 bg-[var(--color-bg-import-card)] pr-8 font-mono text-[12px]"
 														disabled={disabled}
 														value={githubRepository?.name ?? ""}
@@ -1495,21 +1367,6 @@ function ProjectImportDialog({
 															onChangeRemote(githubRepositoryRemoteUrl(next));
 														}}
 													/>
-													<AnimatePresence initial={false}>
-														{availability.state === "checking" ? (
-															<motion.span
-																initial={{ opacity: 0, filter: "blur(2px)" }}
-																animate={{ opacity: 1, filter: "blur(0px)" }}
-																exit={{ opacity: 0, filter: "blur(2px)" }}
-																transition={{ duration: 0.15, ease: "easeOut" }}
-																className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2"
-																aria-label={t("createProject.githubRepoChecking")}
-																role="status"
-															>
-																<LoaderCircle className="size-3.5 animate-spin text-muted-foreground" aria-hidden="true" />
-															</motion.span>
-														) : null}
-													</AnimatePresence>
 												</div>
 												{githubNameWasNormalized ? (
 													<p id="githubRepoNameNormalization" className="text-[11px] leading-4 text-muted-foreground">
@@ -1549,8 +1406,6 @@ function ProjectImportDialog({
 												/>
 											</div>
 									</div>
-									) : <GitHubSetupPanel onReady={() => setGitHubReadyNonce((nonce) => nonce + 1)} />}
-									</WithGitHubState>
 								) : (
 										<div className="space-y-2 rounded-md border border-border/70 bg-background/40 p-3">
 											<GitSetupFields
