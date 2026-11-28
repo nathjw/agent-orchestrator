@@ -36,7 +36,7 @@ describe("restartProjectOrchestrator", () => {
 		const setProjectRestarting = vi.fn();
 		const setOrchestratorReplacementError = vi.fn();
 		const onError = vi.fn();
-		const failure = new Error("missing goose binary");
+		const failure = new Error("missing gemini binary");
 		spawnMock.mockRejectedValue(failure);
 
 		await restartProjectOrchestrator({
@@ -48,10 +48,10 @@ describe("restartProjectOrchestrator", () => {
 			onError,
 		});
 
-		expect(spawnMock).toHaveBeenCalledWith("proj-1", "restart", true, undefined, undefined);
+		expect(spawnMock).toHaveBeenCalledWith("proj-1", true, undefined, undefined);
 		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: workspaceQueryKey });
 		expect(setOrchestratorReplacementError).toHaveBeenNthCalledWith(1, "proj-1", {
-			message: "missing goose binary",
+			message: "missing gemini binary",
 		});
 		expect(setProjectRestarting).toHaveBeenNthCalledWith(1, "proj-1", true);
 		expect(setProjectRestarting).toHaveBeenLastCalledWith("proj-1", false);
@@ -116,7 +116,7 @@ describe("restartProjectOrchestrator", () => {
 		const setProjectRestarting = vi.fn();
 		const setOrchestratorReplacementError = vi.fn();
 		const onError = vi.fn();
-		const failure = new Error("missing goose binary");
+		const failure = new Error("missing gemini binary");
 		spawnMock.mockRejectedValue(failure);
 
 		await restartProjectOrchestrator({
@@ -129,7 +129,7 @@ describe("restartProjectOrchestrator", () => {
 		});
 
 		expect(setOrchestratorReplacementError).toHaveBeenLastCalledWith("proj-1", {
-			message: "missing goose binary",
+			message: "missing gemini binary",
 		});
 		expect(setProjectRestarting).toHaveBeenLastCalledWith("proj-1", false);
 		expect(onError).toHaveBeenCalledWith(failure);
@@ -158,7 +158,7 @@ describe("restartProjectOrchestrator", () => {
 			mode: "tui",
 		});
 
-		expect(spawnMock).toHaveBeenCalledWith("proj-1", "restart", true, "tui", undefined);
+		expect(spawnMock).toHaveBeenCalledWith("proj-1", true, "tui", undefined);
 		expect(setOrchestratorReplacementError).toHaveBeenLastCalledWith("proj-1", {
 			message: "Claude Code is unavailable",
 			code: "CHAT_DRIVER_UNAVAILABLE",
@@ -190,7 +190,7 @@ describe("restartProjectOrchestrator", () => {
 			approvalMode: "bypass-permissions",
 		});
 
-		expect(spawnMock).toHaveBeenCalledWith("proj-1", "restart", true, undefined, "bypass-permissions");
+		expect(spawnMock).toHaveBeenCalledWith("proj-1", true, undefined, "bypass-permissions");
 		expect(setOrchestratorReplacementError).toHaveBeenLastCalledWith("proj-1", {
 			message: "chat needs approvals",
 			code: "SESSION_MODE_UNSUPPORTED",
