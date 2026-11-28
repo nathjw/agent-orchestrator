@@ -4094,7 +4094,7 @@ export function TurnResults({
 	return (
 		<>
 			{split.artifacts.length > 0 && source ? (
-				<TurnArtifacts artifacts={split.artifacts} sessionId={source.sessionId} cloud={source.cloud} onOpenArtifact={onOpenArtifact} />
+				<TurnArtifacts artifacts={split.artifacts} sessionId={source.sessionId} onOpenArtifact={onOpenArtifact} />
 			) : null}
 			{files ? <TurnChangedFiles diff={files} items={items} onReview={onReview} onOpenFile={onOpenFile} /> : null}
 		</>
@@ -4105,17 +4105,11 @@ export function TurnResults({
 export function TurnArtifacts({
 	artifacts,
 	sessionId,
-	cloud,
 	onOpenArtifact,
 }: {
 	artifacts: TurnArtifact[];
 	sessionId: string;
-	cloud?: ArtifactRow["cloud"];
-	/**
-	 * Opens the artifact by its artifact path. Not the workspace-file opener: a
-	 * cloud chat resolves that against workspace files, which never holds the
-	 * artifact, so a card would open the wrong file or none.
-	 */
+	/** Opens the file relative to the session artifact directory. */
 	onOpenArtifact?: (target: { path: string }) => void;
 }) {
 	return (
@@ -4125,7 +4119,7 @@ export function TurnArtifacts({
 			</span>
 			<ul className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2.5">
 				{artifacts.map(({ artifact, status }) => {
-					const row: ArtifactRow = { ...artifact, sessionId, sessionTitle: "", cloud };
+					const row: ArtifactRow = { ...artifact, sessionId, sessionTitle: "" };
 					const verb = fileChangeVerb(status);
 					const body = (
 						<>

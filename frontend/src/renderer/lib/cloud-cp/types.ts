@@ -782,13 +782,6 @@ export interface CloudCpChatSearchResponse {
 	results: CloudCpChatSearchHit[];
 }
 
-/** POST /orgs/{orgId}/sessions/{sessionId}/artifacts/access */
-export interface CloudCpArtifactAccessResponse {
-	/** Control-plane path ending in "/"; append a file's escaped path. */
-	filesPrefix: string;
-	expiresAt: string;
-}
-
 /**
  * A cloud session's startup failure. Known codes: workspace_not_ready,
  * terminal_unavailable, unsupported_architecture, durable_root_unavailable,

@@ -245,11 +245,6 @@ if (typeof window !== "undefined") {
 			removeGrant: async () => undefined,
 			onProgress: () => () => undefined,
 		},
-		cloudArtifact: {
-			fetch: async () => new Uint8Array(),
-			openFolder: async () => undefined,
-			onFrameNavigated: () => () => undefined,
-		},
 		artifactSnapshot: {
 			request: async () => false,
 		},

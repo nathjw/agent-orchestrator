@@ -454,22 +454,6 @@ const api = {
 			};
 		},
 	},
-	cloudArtifact: {
-		fetch: (url: string) => ipcRenderer.invoke("cloudArtifact:fetch", url) as Promise<Uint8Array>,
-		/**
-		 * Copies the given artifacts of a cloud session to its folder under ~/.ao, replacing an earlier copy, and opens it,
-		 * or shows `reveal` in it; with `open: "browser"`, opens the copied `reveal` file in the default browser instead.
-		 */
-		openFolder: (input: { sessionId: string; files: Array<{ path: string; url: string }>; reveal?: string; open?: "browser" }) =>
-			ipcRenderer.invoke("cloudArtifact:openFolder", input) as Promise<void>,
-		onFrameNavigated: (listener: (navigation: { url: string; status: number }) => void) => {
-			const wrapped = (_event: Electron.IpcRendererEvent, navigation: { url: string; status: number }) => listener(navigation);
-			ipcRenderer.on("cloudArtifact:frameNavigated", wrapped);
-			return () => {
-				ipcRenderer.off("cloudArtifact:frameNavigated", wrapped);
-			};
-		},
-	},
 	daemon: {
 		getStatus: () => ipcRenderer.invoke("daemon:getStatus") as Promise<DaemonStatus>,
 		start: () => ipcRenderer.invoke("daemon:start") as Promise<DaemonStatus>,

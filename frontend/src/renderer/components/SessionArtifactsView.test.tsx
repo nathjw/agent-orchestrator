@@ -13,8 +13,7 @@ import { AppBrowserLinkContext } from "./AppLink";
 import { SessionArtifactsView } from "./SessionArtifactsView";
 import { TooltipProvider } from "./ui/tooltip";
 
-const { cloudAccessMock, deleteArtifactMock, openPreviewMock, } = vi.hoisted(() => ({
-	cloudAccessMock: vi.fn(),
+const { deleteArtifactMock, openPreviewMock, } = vi.hoisted(() => ({
 	deleteArtifactMock: vi.fn(),
 	openPreviewMock: vi.fn(),
 }));
@@ -45,10 +44,7 @@ vi.mock("./ArtifactFileView", () => ({
 		</div>
 	),
 }));
-vi.mock("../hooks/useCloudArtifacts", async (importOriginal) => ({
-	...(await importOriginal<typeof import("../hooks/useCloudArtifacts")>()),
-	useCloudArtifactAccess: cloudAccessMock,
-}));
+
 
 
 
@@ -85,7 +81,6 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("SessionArtifactsView", () => {
 	beforeEach(() => {
-		cloudAccessMock.mockReset().mockReturnValue({ data: undefined, isError: false, refetch: vi.fn() });
 		openPreviewMock.mockReset();
 		deleteArtifactMock.mockReset().mockResolvedValue(undefined);
 	});

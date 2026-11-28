@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import type { CloudCpSession } from "../lib/cloud-cp/types";
-import { cloudArtifactFileUrl } from "./useCloudArtifacts";
 import { toCloudWorkspaceSession } from "./useWorkspaceQuery";
 
 function cloudSession(overrides: Partial<CloudCpSession> = {}): CloudCpSession {
@@ -25,20 +24,6 @@ function cloudSession(overrides: Partial<CloudCpSession> = {}): CloudCpSession {
 		...overrides,
 	};
 }
-
-describe("cloudArtifactFileUrl", () => {
-	it("escapes each path segment under the access root", () => {
-		expect(cloudArtifactFileUrl("https://cp.test/api/cloud/v1/artifact-files/t/", "my docs/r#1.html")).toBe(
-			"https://cp.test/api/cloud/v1/artifact-files/t/my%20docs/r%231.html",
-		);
-	});
-
-	it("adds the file version as a query parameter", () => {
-		expect(cloudArtifactFileUrl("https://cp.test/files/t/", "report.html", "2026-10-16T09:55:07.878689Z")).toBe(
-			"https://cp.test/files/t/report.html?v=2026-10-16T09%3A55%3A07.878689Z",
-		);
-	});
-});
 
 describe("toCloudWorkspaceSession artifacts", () => {
 	it("maps the output fields and lists files without URLs", () => {
