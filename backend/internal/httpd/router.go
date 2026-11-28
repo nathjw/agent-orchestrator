@@ -58,8 +58,8 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 
 	r.Use(middleware.RequestID)
 	r.Use(caller.Middleware)
-	r.Use(requestLogger(log, deps.Telemetry))
-	r.Use(recoverTelemetry(log, deps.Telemetry))
+	r.Use(requestLogger(log))
+	r.Use(recoverPanics(log))
 	r.Use(localProfileMiddleware)
 	// Account-management and computer-use routes retain their exact
 	// renderer-only boundary, even for authenticated LAN callers, and so do
