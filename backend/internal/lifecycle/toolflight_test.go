@@ -439,7 +439,7 @@ func TestToolPrecedence_ReaperTerminationReleasesFlight(t *testing.T) {
 
 func TestToolPrecedence_SuppressedSignalEmitsNoNotification(t *testing.T) {
 	// A suppressed clear must not fan out: the session never left blocked, so
-	// no needs-input exit/entry telemetry or notification may fire.
+	// no needs-input notification may fire.
 	st := newFakeStore()
 	sink := &fakeNotificationSink{}
 	m := New(st, nil, WithNotificationSink(sink))
