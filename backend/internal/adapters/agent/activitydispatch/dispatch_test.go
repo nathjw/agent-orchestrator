@@ -22,7 +22,7 @@ func TestDeriverTokensAreKnownHarnesses(t *testing.T) {
 }
 
 func TestSupportsHarness(t *testing.T) {
-	for _, h := range []domain.AgentHarness{domain.HarnessCodex, domain.HarnessClaudeCode, domain.HarnessGrok, domain.HarnessOpenCode, domain.HarnessOpenCodeV2, domain.HarnessKimi, domain.HarnessAider} {
+	for _, h := range []domain.AgentHarness{domain.HarnessCodex, domain.HarnessClaudeCode, domain.HarnessGrok, domain.HarnessOpenCode, domain.HarnessOpenCodeV2, domain.HarnessKimi} {
 		if !SupportsHarness(h) {
 			t.Errorf("SupportsHarness(%q) = false, want true", h)
 		}
@@ -48,7 +48,6 @@ func TestSignalCoverageForHarness(t *testing.T) {
 		want    SignalCoverage
 	}{
 		{domain.HarnessClaudeCode, SignalCoverageComplete},
-		{domain.HarnessAider, SignalCoveragePartial},
 		{domain.HarnessMemcode, SignalCoveragePartial},
 	}
 
@@ -91,16 +90,6 @@ func TestFullySupportsHarnessRequiresCompleteCoverage(t *testing.T) {
 	}
 	if FullySupportsHarness(domain.HarnessContinue) {
 		t.Fatal("FullySupportsHarness(continue) = true, want false for version-dependent hooks")
-	}
-	if FullySupportsHarness(domain.HarnessAider) {
-		t.Fatal("FullySupportsHarness(aider) = true, want false for completion-only signals")
-	}
-}
-
-func TestAiderDerivesCompletionNotification(t *testing.T) {
-	got, ok := Derive("aider", "notification", nil)
-	if !ok || got != domain.ActivityWaitingInput {
-		t.Fatalf("Derive(aider, notification) = (%q, %v), want (%q, true)", got, ok, domain.ActivityWaitingInput)
 	}
 }
 

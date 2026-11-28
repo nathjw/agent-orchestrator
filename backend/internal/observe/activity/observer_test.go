@@ -8,11 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/aider"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/minimaxcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -253,7 +251,6 @@ func TestPollPreservesHookBlockedContinuousDetectors(t *testing.T) {
 		harness domain.AgentHarness
 		agent   ports.Agent
 	}{
-		{domain.HarnessAider, aider.New()},
 		{domain.HarnessFake, unrenderedWaitingAgent{}},
 	} {
 		t.Run(string(tt.harness), func(t *testing.T) {
@@ -537,8 +534,8 @@ func TestMemcodeObservationUsesCurrentRenderedScreen(t *testing.T) {
 	}
 }
 
-// raw Tail excludes MiniMax's non-newline-terminated footer; the rendered
-// snapshot includes it and contains only the current composer.
+// The rendered snapshot contains only the current composer, including text
+// without a trailing newline.
 type styledRuntime struct {
 	fakeRuntime
 	surface      string
@@ -580,44 +577,6 @@ func TestPollRetainsClaudeAndCodexReconciliationOnOlderHosts(t *testing.T) {
 				t.Fatalf("reconciliation = %+v, want %s", sink.signals, tc.want)
 			}
 			if runtime.calls != 1 || runtime.surfaceCalls != 0 {
-				t.Fatalf("raw calls=%d surface calls=%d", runtime.calls, runtime.surfaceCalls)
-			}
-		})
-	}
-}
-
-func TestPollUsesCurrentMiniMaxSurface(t *testing.T) {
-	const draft = "Stopped · message restored to the Composer.\n───\n› cancelled request\n───\n"
-	const footer = "workspace │ Auto │ ✦ glm-5.3-flash"
-	for _, tt := range []struct {
-		name, raw, surface string
-		err                error
-		want               domain.ActivityState
-	}{
-		{name: "non-newline footer", raw: draft, surface: draft + footer, want: domain.ActivityIdle},
-		{name: "current active beats raw stopped", raw: draft + footer, surface: "Loading · Esc stop\n───\n› draft\n───\n" + footer},
-		{name: "unknown surface does not use old raw", raw: draft + footer, surface: "unknown screen"},
-		{name: "capture error does not use old raw", raw: draft + footer, err: errors.New("capture failed")},
-		{name: "old host does not use old raw", raw: draft + footer, err: ports.ErrStyledTerminalOutputUnavailable},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			now := time.Unix(500, 0).UTC()
-			session := activeSession(now, domain.HarnessMiniMaxCode)
-			session.Activity.LastActivityAt = now.Add(-time.Second)
-			sink := &fakeSink{}
-			runtime := &styledRuntime{fakeRuntime: fakeRuntime{output: tt.raw}, surface: tt.surface, surfaceErr: tt.err}
-			observer := New(fakeSessions{rows: []domain.SessionRecord{session}}, sink, runtime, fakeAgents{domain.HarnessMiniMaxCode: minimaxcode.New()}, Config{Clock: func() time.Time { return now }, Logger: testLogger()})
-			if err := observer.Poll(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-			if tt.want == "" {
-				if len(sink.signals) != 0 {
-					t.Fatalf("unproven surface changed activity: %+v", sink.signals)
-				}
-			} else if len(sink.signals) != 1 || sink.signals[0].State != tt.want {
-				t.Fatalf("signals=%+v want %s", sink.signals, tt.want)
-			}
-			if runtime.calls != 0 || runtime.surfaceCalls != 1 {
 				t.Fatalf("raw calls=%d surface calls=%d", runtime.calls, runtime.surfaceCalls)
 			}
 		})

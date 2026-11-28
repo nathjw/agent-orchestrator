@@ -10,7 +10,6 @@ package activitydispatch
 
 import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/activitystate"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/aider"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cursor"
@@ -18,7 +17,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/fake"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/gemini"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/minimaxcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -34,20 +32,18 @@ var Derivers = map[string]DeriveFunc{
 	"deepseek-harness": deepseekharness.DeriveActivityState,
 	// Adapters that parse hook payloads for finer-grained state keep their own
 	// deriver; the rest share the name-only StandardDeriveActivityState.
-	"claude-code":  claudecode.DeriveActivityState,
-	"grok":         claudecode.DeriveActivityState,
-	"codex":        codex.DeriveActivityState,
-	"aider":        aider.DeriveActivityState,
-	"opencode":     opencode.DeriveActivityState,
-	"opencode-v2":  opencodev2.DeriveActivityState,
-	"minimax-code": minimaxcode.DeriveActivityState,
-	"memcode":      memcode.DeriveActivityState,
-	"cursor":       cursor.DeriveActivityState,
-	"qwen":         activitystate.StandardDeriveActivityState,
-	"gemini":       gemini.DeriveActivityState,
-	"copilot":      activitystate.StandardDeriveActivityState,
-	"kimi":         activitystate.StandardDeriveActivityState,
-	"fake":         fake.DeriveActivityState,
+	"claude-code": claudecode.DeriveActivityState,
+	"grok":        claudecode.DeriveActivityState,
+	"codex":       codex.DeriveActivityState,
+	"opencode":    opencode.DeriveActivityState,
+	"opencode-v2": opencodev2.DeriveActivityState,
+	"memcode":     memcode.DeriveActivityState,
+	"cursor":      cursor.DeriveActivityState,
+	"qwen":        activitystate.StandardDeriveActivityState,
+	"gemini":      gemini.DeriveActivityState,
+	"copilot":     activitystate.StandardDeriveActivityState,
+	"kimi":        activitystate.StandardDeriveActivityState,
+	"fake":        fake.DeriveActivityState,
 }
 
 // SignalCoverage describes how much of a harness lifecycle AO can observe.
@@ -61,7 +57,7 @@ const (
 	// SignalCoverageNone means the harness has no activity callback pipeline.
 	SignalCoverageNone SignalCoverage = iota
 	// SignalCoveragePartial means the harness emits only a subset of lifecycle
-	// transitions, such as Aider's response-ready notification.
+	// transitions.
 	SignalCoveragePartial
 	// SignalCoverageComplete means the harness emits enough lifecycle callbacks
 	// for prolonged initial silence to indicate a broken pipeline.
@@ -70,7 +66,6 @@ const (
 
 // signalCoverageOverrides records harnesses with partial callback coverage.
 var signalCoverageOverrides = map[domain.AgentHarness]SignalCoverage{
-	domain.HarnessAider:   SignalCoveragePartial,
 	domain.HarnessMemcode: SignalCoveragePartial,
 }
 
