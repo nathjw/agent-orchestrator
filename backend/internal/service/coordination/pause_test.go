@@ -63,7 +63,7 @@ func TestCooperativePauseConflictDoesNotStarveOtherPausesOrWork(t *testing.T) {
 	}
 	createSession := func() domain.SessionID {
 		t.Helper()
-		rec, err := st.CreateSession(ctx, domain.SessionRecord{ProjectID: "unrelated", Kind: domain.KindWorker, Harness: domain.AgentHarness("fake"), Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+		rec, err := st.CreateSession(ctx, domain.SessionRecord{ProjectID: "unrelated", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: time.Now(), UpdatedAt: time.Now()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -394,7 +394,7 @@ func TestCooperativePauseConsumesOnlyItsAcknowledgedTurnCallback(t *testing.T) {
 			ctx := t.Context()
 			caller := in.CallerSessionID
 			if !sameCaller {
-				rec, err := st.CreateSession(ctx, domain.SessionRecord{ProjectID: "coord", Kind: domain.KindWorker, Harness: domain.AgentHarness("fake"), Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+				rec, err := st.CreateSession(ctx, domain.SessionRecord{ProjectID: "coord", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: time.Now(), UpdatedAt: time.Now()})
 				if err != nil {
 					t.Fatal(err)
 				}

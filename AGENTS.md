@@ -19,7 +19,7 @@ Keep changes scoped to the task. Follow Go package boundaries and nearby test pa
 
 Derive display status from durable facts. Unknown runtime probes do not prove termination. Do not force-delete dirty registered worktrees. Shared-checkout task agents do not own the parent's branch or cleanup.
 
-API changes start in controller DTOs and `apispec/specgen/build.go`; run `npm run api` and commit both OpenAPI and frontend schema output. Storage changes start in queries/migrations; run `npm run sqlc`, never edit generated accessors. Create migrations through `npm run migration:create -- <name>` and update the shipped-migration registry. Do not modify already-shipped migrations without an explicit baseline-transition plan. SQLite triggers own change-log emission.
+API changes start in controller DTOs and `apispec/specgen/build.go`; run `npm run api` and commit both OpenAPI and frontend schema output. Storage changes start in queries/migrations; run `npm run sqlc`, never edit generated accessors. Create migrations through `npm run migration:create -- <name>`. The fork baseline replaces upstream history; add migrations after it rather than editing it. SQLite triggers own change-log emission.
 
 Prefer fakes and `httptest` over network calls in tests. Run focused tests, then the complete affected suites and applicable CI commands. Report native-platform, Docker, credential or runner gaps precisely; do not call an unrun check passed. Publishing or deployment is not a validation step.
 

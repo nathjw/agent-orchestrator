@@ -42,7 +42,7 @@ test("CLI creates a migration relative to its script, not the working directory"
 
 	const result = spawnSync(process.execPath, [join(directory, "scripts/create-migration.mjs"), "add_reports"], { cwd: tmpdir(), encoding: "utf8" });
 	assert.equal(result.status, 0, result.stderr);
-	assert.match(result.stdout, /Append its ID and filename to shippedMigrations/);
+	assert.match(result.stdout, /Add upgrade coverage for the new migration/);
 	const files = readdirSync(migrations);
 	assert.equal(files.length, 1);
 	assert.match(files[0], /^\d{17}_add_reports\.sql$/);
