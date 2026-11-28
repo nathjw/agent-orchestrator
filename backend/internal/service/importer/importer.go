@@ -126,6 +126,7 @@ type Manager struct{}
 
 var _ Service = (*Manager)(nil)
 
+// New constructs the project folder validation and Git preparation service.
 func New() *Manager { return &Manager{} }
 
 // Validate inspects a selected folder for project import readiness without
