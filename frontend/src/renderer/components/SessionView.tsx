@@ -143,7 +143,7 @@ import { canArchiveWorkerSession, isOrchestratorSession, sessionAgentExited, ses
 import { terminalTargetBelongsToSession, type TerminalTarget } from "../types/terminal";
 import { useSessionMenuAvailable } from "../hooks/useAppMenuCommand";
 import { focusAfterPaint, useSessionShortcut } from "../hooks/useAppShortcut";
-import { openComposerModelPicker, toggleComposerDictation } from "../lib/composer-shortcuts";
+import { openComposerModelPicker } from "../lib/composer-shortcuts";
 import { inspectorIsOpen, useResolvedTheme, useUiStore, type InspectorView } from "../stores/ui-store";
 import { useSideChatsAvailable } from "../lib/side-chats";
 import {
@@ -2295,7 +2295,6 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		hasInspector,
 	);
 	useSessionShortcut("model-picker", openComposerModelPicker, hasInspector);
-	useSessionShortcut("dictate", toggleComposerDictation, hasInspector);
 
 	const inspectorMotionReadyRef = useRef<string | null>(null);
 	const handleInspectorCloseAnimationComplete = useCallback(() => {

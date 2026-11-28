@@ -8,12 +8,6 @@ const fallbackBridge = ({
 		triage: {
 			launch: async () => ({ ok: false, error: "report.desktopRequired" as const }),
 		},
-		dictation: {
-			start: async () => undefined,
-			stop: async () => undefined,
-			cancel: async () => undefined,
-			onEvent: () => () => undefined,
-		},
 		app: {
 			getVersion: async () => "0.0.0-preview",
 			chooseDirectory: async () => null,

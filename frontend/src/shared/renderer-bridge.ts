@@ -6,7 +6,6 @@ import { type ChatDraftBoundaryKind, type ChatDraftDialogCopy } from "./chat-dra
 import { type TrayAttentionState, type TrayOpenSessionTarget } from "./tray";
 import type { DaemonStatus } from "./daemon-status";
 import type { AgentLoginRequest, AgentLoginResponse } from "../main/agent-login-ipc";
-import type { DictationEvent } from "./dictation";
 import type { RemoteHostView } from "../main/remotes-ipc";
 import type { ConnectedHostView } from "../main/remote-registry";
 import type { RemoteHealth } from "../main/remote-request";
@@ -34,12 +33,6 @@ export type ImportFolderScan = {
 export type AoBridge = {
 	triage: {
 		launch: () => Promise<TriageResult>;
-	};
-	dictation: {
-		start: () => Promise<void>;
-		stop: () => Promise<void>;
-		cancel: () => Promise<void>;
-		onEvent: (listener: (event: DictationEvent) => void) => () => void;
 	};
 	app: {
 		getVersion: () => Promise<string>;

@@ -12,7 +12,7 @@ import { dropReportPrompt, sessionNameFromBrief } from "../lib/report-problem";
 import { chatDraftScopeKey, newChatDraftScope, readChatSessionDraft, writeChatAttachments, writeChatComposerText } from "../lib/chat-drafts";
 import { clientForHost, labelForHost } from "../lib/host-clients";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
-import { openComposerModelPicker, toggleComposerDictation } from "../lib/composer-shortcuts";
+import { openComposerModelPicker } from "../lib/composer-shortcuts";
 import { useSessionShortcut } from "../hooks/useAppShortcut";
 import { isScratchpadWorkspace, STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import type { ApprovalMode, ChatConfigOption, ChatConfigOptionValue, ChatModel, ConversationSnapshot, TurnSettings } from "../types/conversation";
@@ -76,7 +76,6 @@ export function NewChatPage({ projectId, hostId, report, taskAgent }: {
 	targetRef.current = { projectId, hostId };
 	// The session's own composer shortcuts, before the session exists.
 	useSessionShortcut("model-picker", openComposerModelPicker);
-	useSessionShortcut("dictate", toggleComposerDictation);
 	const mounted = useRef(true);
 	useEffect(() => {
 		mounted.current = true;

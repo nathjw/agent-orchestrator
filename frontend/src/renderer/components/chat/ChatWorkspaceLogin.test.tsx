@@ -17,7 +17,6 @@ import type { ConversationSnapshot } from "../../types/conversation";
 import { renderChat as render } from "../../test/render-chat";
 import { useUiStore } from "../../stores/ui-store";
 import { apiClient } from "../../lib/api-client";
-import { aoBridge } from "../../lib/bridge";
 
 const CLI_ADVICE = "Not logged in · Please run /login";
 
@@ -413,44 +412,6 @@ describe("ChatWorkspace refused login", () => {
 
 		await userEvent.click(within(band()).getByRole("button", { name: "Send again" }));
 		expect(retry).toHaveBeenCalledWith("turn-1");
-	});
-
-	it("stops dictation when the chat box locks, and offers none while it is locked", async () => {
-		const platform = Object.getOwnPropertyDescriptor(window.navigator, "platform");
-		Object.defineProperty(window.navigator, "platform", { configurable: true, get: () => "MacIntel" });
-		let emit: ((event: { type: "text"; text: string }) => void) | undefined;
-		const onEvent = vi.spyOn(aoBridge.dictation, "onEvent").mockImplementation((listener) => {
-			emit = listener as typeof emit;
-			return () => {
-				emit = undefined;
-			};
-		});
-		const cancel = vi.spyOn(aoBridge.dictation, "cancel");
-		act(() => useUiStore.setState({ developerMode: true }));
-		try {
-			const signedOut = signedOutSnapshot({ didWork: false });
-			// The same chat a moment before, its message still answered.
-			const answered: ConversationSnapshot = {
-				...signedOut,
-				turns: [{ ...signedOut.turns[0]!, state: "completed", failureCode: undefined, errorMessage: undefined }],
-				account: undefined,
-			};
-			const { rerender } = render(<ChatWorkspace snapshot={answered} retryControl={{ retry: vi.fn() }} />);
-			await userEvent.click(screen.getByRole("button", { name: "Dictate" }));
-			expect(emit).toBeDefined();
-
-			rerender(<ChatWorkspace snapshot={signedOut} retryControl={{ retry: vi.fn() }} />);
-			// Locked while the user spoke: it stops listening, so no later words reach the box.
-			expect(cancel).toHaveBeenCalled();
-			expect(emit).toBeUndefined();
-			expect(screen.getByRole("button", { name: "Dictate" })).toBeDisabled();
-		} finally {
-			onEvent.mockRestore();
-			cancel.mockRestore();
-			act(() => useUiStore.setState({ developerMode: false }));
-			if (platform) Object.defineProperty(window.navigator, "platform", platform);
-			else Reflect.deleteProperty(window.navigator, "platform");
-		}
 	});
 
 	it("keeps Retry on an earlier refused message, which the band no longer offers", async () => {

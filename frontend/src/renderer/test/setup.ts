@@ -142,12 +142,6 @@ if (typeof window !== "undefined") {
 
 	window.ao = {
 		triage: { launch: async () => ({ ok: true }) },
-		dictation: {
-			start: async () => undefined,
-			stop: async () => undefined,
-			cancel: async () => undefined,
-			onEvent: () => () => undefined,
-		},
 		app: {
 			getVersion: async () => "0.0.0-test",
 			chooseDirectory: async () => null,
