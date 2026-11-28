@@ -165,7 +165,6 @@ func (i *Ingestor) ingestSQLite(
 		if done, err := i.applyParsedChunk(ctx, source, &parsed, nil, &result, now); err != nil || done {
 			return result, err
 		}
-		i.notifyLateRouteEvidence(ctx, source.Source.ID)
 	}
 	if parsed.Cursor.State == domain.UsageSourceComplete {
 		return result, i.completeBinding(ctx, source.Source.BindingID, now)
