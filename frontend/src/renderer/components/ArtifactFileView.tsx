@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
-import type { ArtifactSave } from "../hooks/useSessionWorkspaceFiles";
 import { ArtifactSelectionAsk } from "./ArtifactSelectionAsk";
 import { FileContentPane, type FileViewMode } from "./FileContentPane";
 import { isDelimitedTextPath } from "../lib/delimited-text";
@@ -22,7 +21,7 @@ function initialModeFor(path: string): FileViewMode {
  * Content view for one file in a session's artifact directory, reusing the
  * same `FileContentPane` the workspace/PR Files flow uses (source-agnostic:
  * dispatches on `source.kind`). Local artifacts fetch raw content through the
- * daemon API with the artifact root selected; remote and cloud artifacts keep
+ * daemon API with the artifact root selected; remote artifacts keep
  * their provided content URL. Neither uses the workspace-diff machinery, since artifacts
  * live outside the git workspace and have no diff/status.
  *
@@ -42,11 +41,6 @@ export function ArtifactFileView({
 	path,
 	rawUrl,
 	readOnly = false,
-	cloud = false,
-	artifactRoot,
-	onAccessRefused,
-	save,
-	sendMessage,
 	sessionId,
 	toolbarHost,
 	menuActions,
@@ -59,30 +53,20 @@ export function ArtifactFileView({
 	onFeedbackRequestConsumed?: (key: number) => void;
 	path: string;
 	rawUrl?: string;
-	/** Hides the edit action, as for a cloud session's artifacts. */
+	/** Hides the edit action. */
 	readOnly?: boolean;
 	/** Told whenever the file enters or leaves edit mode. */
 	onEditingChange?: (editing: boolean) => void;
-	/** Fetches rawUrl through the cloud control-plane bridge. */
-	cloud?: boolean;
-	/** The URL the file's relative links resolve against. */
-	artifactRoot?: string;
-	/** Called when a cloud media file fails to load, to take a fresh link. */
-	onAccessRefused?: () => void;
-	/** Saves an edit somewhere other than the local daemon, as for a cloud session's artifacts. */
-	save?: ArtifactSave;
-	/** Sends feedback to the worker; without it feedback goes through the daemon. */
-	sendMessage?: (message: string) => Promise<void>;
 	sessionId: string;
 	/** The header the pane renders its mode and action buttons into. */
 	toolbarHost?: HTMLElement | null;
 	/** The host's file menu, which takes the mode and action buttons instead of the header. */
 	menuActions?: ArtifactMenuActions;
 }) {
-	const annotation = useFileAnnotation(sessionId, { hostId, source: artifactName, sendMessage });
+	const annotation = useFileAnnotation(sessionId, { hostId, source: artifactName });
 	const source = useMemo(
-		() => ({ kind: "artifact" as const, rawUrl, readOnly, cloud, artifactRoot, onAccessRefused, save }),
-		[rawUrl, readOnly, cloud, artifactRoot, onAccessRefused, save],
+		() => ({ kind: "artifact" as const, rawUrl, readOnly }),
+		[rawUrl, readOnly],
 	);
 	const scrollRef = useRef<HTMLDivElement>(null);
 	// The Send bar sits under the scrolling content, so the zoom never scales or moves it.

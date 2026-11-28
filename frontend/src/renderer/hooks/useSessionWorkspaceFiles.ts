@@ -4,10 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { QueryClient, UseQueryOptions } from "@tanstack/react-query";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { components } from "../../api/schema";
-import { appI18n } from "../i18n";
 import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
-import { aoBridge } from "../lib/bridge";
-import { cloudCpFetch } from "../lib/cloud-cp/renderer-client";
 import { CHECKED_OUT_BRANCH, buildReviewTarget, defaultChanges, followsDefaultSelection, isLegacyManifest, workspaceSelectionKey } from "../lib/files-review-selection";
 import { clientForSessionHost } from "../lib/host-clients";
 import { sessionUiKey } from "../lib/hosts";
@@ -76,15 +73,7 @@ export type FilesSource =
 	| { kind: "workspace"; linkedWorktree?: boolean; recordedChange?: boolean }
  | { kind: "snapshot"; view?: WorkspaceViewParams; commitShas?: readonly string[]; label: string }
 	| { kind: "pull_request"; number: number; url: string; label: string; snapshot?: string }
-	/**
-	 * `readOnly` hides the edit action, as for a cloud session's artifacts.
-	 * `cloud` fetches rawUrl through the cloud control-plane bridge;
-	 * `artifactRoot` is the URL relative links resolve against.
-	 */
-	| { kind: "artifact"; rawUrl?: string; readOnly?: boolean; cloud?: boolean; artifactRoot?: string; onAccessRefused?: () => void; save?: ArtifactSave; savedVersion?: number };
-
-/** Saves an edit of an artifact file somewhere other than the local daemon, as a cloud session's control plane. */
-export type ArtifactSave = (input: { path: string; content: string; expectedFileFingerprint: string }) => Promise<{ fileFingerprint: string; size: number }>;
+	| { kind: "artifact"; rawUrl?: string; readOnly?: boolean; artifactRoot?: string; savedVersion?: number };
 
 /** The branch the Files review reads. Only the checked-out branch reads the worktree; the others read revisions. */
 export type FilesBranchTarget =
@@ -343,42 +332,23 @@ async function fetchSessionPRFile(sessionId: string, number: number, sourceUrl: 
 	return data as WorkspaceFileDetail;
 }
 
-/** Cloud artifact files read as text at once; any other cloud file is read as text when it is small UTF-8 (cloudArtifactText). */
-export const CLOUD_TEXT_ARTIFACT = /\.(md|markdown|mmd|mermaid|txt|log|csv|tsv|json|jsonl|ya?ml|toml|ini|conf|xml|svg|css|js|mjs|ts|tsx|jsx|py|go|rs|sh|sql|diff|patch|html?)$/i;
-
-/** A cloud artifact read refused because the access prefix expired or the user lost access. */
-export class CloudArtifactAccessError extends Error {}
-
-// Artifact files live in the session's artifact directory, outside the git
-// workspace, so they have no diff/status and aren't reachable through the
-// workspace-files endpoint. Local preview hostnames can resolve to ::1, where
-// another app may own the daemon's port. Read through the trusted daemon API
-// instead, explicitly selecting the artifact root. Remote proxy and cloud URLs
-// already identify their content endpoint and must keep their original routing.
-// A cloud file is read through the cloud bridge, which carries the whole body
-// as text; media and other non-text files are asked for with HEAD only, and a
-// small one is then read as bytes and kept as text when it is UTF-8.
-async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl: string | undefined, errorMessage: string, cloud = false, preview: "full" | "excerpt" = "full"): Promise<WorkspaceFileDetail> {
+// Artifact reads use their trusted daemon content endpoint.
+async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl: string | undefined, errorMessage: string, preview: "full" | "excerpt" = "full"): Promise<WorkspaceFileDetail> {
 	if (!rawUrl) throw new Error(errorMessage);
-	const contentUrl = cloud ? rawUrl : artifactContentUrl(sessionId, path, rawUrl);
+	const contentUrl = artifactContentUrl(sessionId, path, rawUrl);
 	if (!contentUrl) throw new Error(errorMessage);
 	const media = fileMediaKind(path);
-	const headOnly = cloud && (media !== undefined || !CLOUD_TEXT_ARTIFACT.test(path));
 	// The artifact route only supports GET; media elements stream their own body.
-	const response = cloud ? await cloudCpFetch(contentUrl, { method: headOnly ? "HEAD" : "GET" }) : await fetch(contentUrl);
-	if (media && !cloud) void response.body?.cancel();
-	if (cloud && (response.status === 401 || response.status === 403)) throw new CloudArtifactAccessError(appI18n.t("artifacts.accessError"));
-	if (cloud && response.status === 404) throw new Error(appI18n.t("artifacts.unavailable"));
+	const response = await fetch(contentUrl);
+	if (media) void response.body?.cancel();
 	if (!response.ok) throw new Error(errorMessage);
 	const headSize = Number(response.headers.get("content-length")) || 0;
 	// Large/dense HTML opens in bounded source sections; hover has its own budget.
-	const thinHtml = import.meta.env.VITE_AO_THIN_CLIENT === "1" && !cloud && /\.html?$/i.test(path);
+	const thinHtml = import.meta.env.VITE_AO_THIN_CLIENT === "1" &&  /\.html?$/i.test(path);
 	const textLimit = preview === "excerpt" ? ARTIFACT_EXCERPT_BYTES : thinHtml ? HTML_INLINE_BYTES : MAX_ARTIFACT_TEXT_BYTES;
-	const sniffed = headOnly && !media ? await cloudArtifactText(contentUrl, headSize) : undefined;
-	const { binary, bytes, content, size, truncated: readTruncated } = sniffed
-		?? (media || headOnly
-			? { binary: true, bytes: new Uint8Array(), content: "", size: headSize, truncated: false }
-			: await readArtifactTextResponse(response, textLimit));
+	const { binary, bytes, content, size, truncated: readTruncated } = media
+		? { binary: true, bytes: new Uint8Array(), content: "", size: headSize, truncated: false }
+		: await readArtifactTextResponse(response, textLimit);
 	const truncated = readTruncated || (thinHtml && preview === "full" && htmlHasManyLines(content));
 	// Previewing large HTML does not raise the existing whole-file edit limit.
 	const editable = preview === "full" && !binary && !truncated && size <= MAX_ARTIFACT_TEXT_BYTES;
@@ -404,22 +374,6 @@ async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl:
 	};
 }
 
-/**
- * A cloud file without a text extension, read as bytes when it is small and
- * kept as text when they are UTF-8; undefined leaves it binary.
- */
-async function cloudArtifactText(url: string, size: number): Promise<{ binary: boolean; bytes: Uint8Array; content: string; size: number; truncated: boolean } | undefined> {
-	if (size <= 0 || size > MAX_ARTIFACT_TEXT_BYTES) return undefined;
-	let bytes: Uint8Array;
-	try {
-		bytes = await aoBridge.cloudArtifact.fetch(url);
-	} catch {
-		return undefined;
-	}
-	const decoded = decodeArtifactText(bytes, false);
-	return decoded.binary ? undefined : { ...decoded, bytes, size: bytes.byteLength, truncated: false };
-}
-
 async function readArtifactTextResponse(response: Response, limit: number): Promise<{ binary: boolean; bytes: Uint8Array; content: string; size: number; truncated: boolean }> {
 	const headerSize = Number.parseInt(response.headers.get("content-length") ?? "", 10);
 	if (!response.body && Number.isFinite(headerSize) && headerSize > limit) {
@@ -436,14 +390,11 @@ async function artifactFingerprint(bytes: Uint8Array): Promise<string> {
 	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export function sessionArtifactFileQueryOptions(sessionId: string, path: string, rawUrl: string | undefined, errorMessage = "Unable to load artifact", cloud = false, preview: "full" | "excerpt" = "full"): UseQueryOptions<WorkspaceFileDetail> {
+export function sessionArtifactFileQueryOptions(sessionId: string, path: string, rawUrl: string | undefined, errorMessage = "Unable to load artifact", preview: "full" | "excerpt" = "full"): UseQueryOptions<WorkspaceFileDetail> {
 	return {
 		queryKey: ["session-artifact-file", rawUrl ?? "", sessionId, path, ...(preview === "excerpt" ? ["excerpt"] : [])],
-		queryFn: () => fetchSessionArtifactFile(sessionId, path, rawUrl, errorMessage, cloud, preview),
-		// A missing cloud file or a refused link does not change on retry. A
-		// cloud file's URL changes with the file, so a read never goes stale
-		// (and window focus does not carry the file over IPC again).
-		...(cloud ? { retry: false, staleTime: Infinity } : {}),
+		queryFn: () => fetchSessionArtifactFile(sessionId, path, rawUrl, errorMessage, preview),
+
 	};
 }
 
@@ -484,7 +435,7 @@ export function sessionSourceFileQueryOptions(
 			staleTime: Infinity,
 		};
 	if (source.kind === "workspace") return sessionWorkspaceFileQueryOptions(sessionId, path, errorMessage, scope, commitSha, hostId);
-	if (source.kind === "artifact") return sessionArtifactFileQueryOptions(sessionId, path, source.rawUrl, errorMessage, source.cloud);
+	if (source.kind === "artifact") return sessionArtifactFileQueryOptions(sessionId, path, source.rawUrl, errorMessage);
 	return {
 		queryKey: hostId
 			? ["session-source-file", hostId, sessionId, "pull_request", source.url, source.snapshot ?? "", commitSha ?? "", path]

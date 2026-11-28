@@ -91,7 +91,7 @@ it.each(["full", "excerpt"] as const)("bounds a chunked arbitrarily large HTML %
 	}), { headers: { "content-length": String(2 ** 40) } })));
 	const client = new QueryClient();
 	try {
-		const detail = await client.fetchQuery(sessionArtifactFileQueryOptions("worker", "huge.html", "http://ao-api-token.localhost:4000/huge.html", undefined, false, preview));
+		const detail = await client.fetchQuery(sessionArtifactFileQueryOptions("worker", "huge.html", "http://ao-api-token.localhost:4000/huge.html", undefined, preview));
 		expect(detail).toMatchObject({ contentTruncated: true, editable: false, fileFingerprint: "", size: 2 ** 40 });
 		expect(detail.content).toHaveLength(budget);
 		expect(cancel).toHaveBeenCalledOnce();
@@ -105,7 +105,7 @@ it("keeps excerpt and complete-view cache entries separate", async () => {
 	const client = new QueryClient();
 	try {
 		const full = sessionArtifactFileQueryOptions("worker", "report.html", "http://ao-api-token.localhost:4000/report.html");
-		const excerpt = sessionArtifactFileQueryOptions("worker", "report.html", "http://ao-api-token.localhost:4000/report.html", undefined, false, "excerpt");
+		const excerpt = sessionArtifactFileQueryOptions("worker", "report.html", "http://ao-api-token.localhost:4000/report.html", undefined, "excerpt");
 		expect(full.queryKey).not.toEqual(excerpt.queryKey);
 		const prefix = await client.fetchQuery(excerpt);
 		expect(new TextEncoder().encode(prefix.content).byteLength).toBeLessThanOrEqual(ARTIFACT_EXCERPT_BYTES);
