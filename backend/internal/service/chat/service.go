@@ -81,9 +81,6 @@ type Service struct {
 	sides                 *sideManager
 	wakeChat              func(context.Context, domain.SessionID) error
 	hibernationEnabled    func() bool
-	// versionRefresh reports whether open sessions move to a newly installed
-	// harness release, and how long they must be quiet first.
-	versionRefresh func() (time.Duration, bool)
 	// versionSwitches holds the release each stopped-for-refresh session is
 	// moving to, until its wake succeeds or fails.
 	versionSwitchMu sync.Mutex
@@ -207,10 +204,6 @@ type Options struct {
 	ReconcileOutputType func(context.Context, domain.SessionID) error
 	// HibernationEnabled reads the daemon-owned feature gate. Nil is disabled.
 	HibernationEnabled func() bool
-	// VersionRefresh reports whether an idle session still on a replaced
-	// harness release moves to the installed one on its next message, and the
-	// quiet time required first. Nil never moves a session.
-	VersionRefresh func() (time.Duration, bool)
 }
 
 // New builds a Chat service.
@@ -244,7 +237,6 @@ func New(opts Options) *Service {
 		dataDir:                opts.DataDir,
 		reconcileOutput:        opts.ReconcileOutputType,
 		hibernationEnabled:     opts.HibernationEnabled,
-		versionRefresh:         opts.VersionRefresh,
 		controllers:            make(map[domain.SessionID]*Controller),
 		handoffInterrupted:     make(map[domain.SessionID]string),
 		ownerControllers:       make(map[domain.ConversationOwner]*Controller),
@@ -1444,13 +1436,6 @@ func (s *Service) Send(
 			if held {
 				return domain.ConversationTurn{}, ErrCooperativePauseHeld
 			}
-		}
-	}
-	if s.switchBeforeSend(ctx, record) {
-		// The provider stopped on its old release. The hibernated path below
-		// queues this message and wakes the session on the installed one.
-		if record, err = s.requireChatSession(ctx, id); err != nil {
-			return domain.ConversationTurn{}, err
 		}
 	}
 	behindAccountMove := !record.ProvisionState.IsProvisioning() && record.HibernatedAt == nil &&

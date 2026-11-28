@@ -47,26 +47,6 @@ func (s *Service) WaitForWake(ctx context.Context, id domain.SessionID) error {
 	}
 }
 
-// switchBeforeSend moves a session still on a replaced release to the
-// installed one before it takes the user's next message, when it has been
-// quiet long enough that its prompt cache is gone. Any work in flight, queued
-// message or pending approval keeps the old release for this message.
-func (s *Service) switchBeforeSend(ctx context.Context, record domain.SessionRecord) bool {
-	if s.versionRefresh == nil || record.StaleBinary == nil || record.StaleBinary.SwitchFailedAt != nil || record.HibernatedAt != nil {
-		return false
-	}
-	idle, enabled := s.versionRefresh()
-	if !enabled {
-		return false
-	}
-	stopped, err := s.hibernateChat(ctx, record.ID, hibernateOptions{versionRefresh: true, minIdle: max(idle, chatHibernateGrace), ignoreViews: true})
-	if err != nil {
-		s.log.Warn("could not stop chat to move to a new harness release", "session", record.ID, "err", err)
-		return false
-	}
-	return stopped
-}
-
 func (s *Service) noteVersionSwitch(id domain.SessionID, version string) {
 	s.versionSwitchMu.Lock()
 	defer s.versionSwitchMu.Unlock()
