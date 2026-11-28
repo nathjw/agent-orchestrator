@@ -12,7 +12,6 @@ import type { WorkspaceSession } from "../types/workspace";
 import { useUiStore } from "../stores/ui-store";
 import { useTerminalResetStore } from "../stores/terminal-reset-store";
 import {
-	cloudTerminalKind,
 	TerminalCacheProvider,
 	TerminalPane,
 	providerScrollsByKeyboard,
@@ -31,8 +30,6 @@ const {
 	replaySettled,
 	hasAttached,
 	terminalSessionOptions,
-	cloudMuxOptions,
-	cloudTicketMock,
 	xtermMounts,
 	xtermUnmounts,
 	xtermFocusRequests,
@@ -56,11 +53,6 @@ const {
 			waitForInitialOutput?: boolean;
 			shellTerminalHandleId?: string;
 		}>,
-		cloudMuxOptions: [] as Array<{
-			kind: "agent" | "workspace";
-			mintTicket: (kind: "agent" | "workspace") => Promise<string>;
-		}>,
-		cloudTicketMock: vi.fn(async () => ({ ticket: "ticket" })),
 		xtermMounts: { value: 0 },
 		xtermUnmounts: { value: 0 },
 		xtermFocusRequests: { value: 0 },
@@ -84,16 +76,9 @@ vi.mock("../hooks/useCloudCp", () => ({
 	createRendererCloudCpClient: () => ({ restoreSession: cloudRestoreMock }),
 	useCloudCp: () => ({
 		baseUrl: "https://cloud.example.test",
-		client: { createTerminalTicket: cloudTicketMock },
+		client: {},
 		ready: true,
 	}),
-}));
-
-vi.mock("../lib/cloud-terminal-mux", () => ({
-	createCloudTerminalMux: (options: { kind: "agent" | "workspace"; mintTicket: () => Promise<string> }) => {
-		cloudMuxOptions.push(options);
-		return {};
-	},
 }));
 
 vi.mock("../lib/api-client", () => ({
@@ -204,8 +189,6 @@ beforeEach(() => {
 	hasAttached.value = false;
 	terminalLinkHandler = undefined;
 	terminalSessionOptions.length = 0;
-	cloudMuxOptions.length = 0;
-	cloudTicketMock.mockClear();
 	attachMock.mockClear();
 	prepareForActivationMock.mockReset();
 	prepareForActivationMock.mockResolvedValue(undefined);
@@ -217,23 +200,6 @@ beforeEach(() => {
 	xtermFocusRequests.value = 0;
 	visibleContentCallback.value = undefined;
 	useUiStore.setState({ inspectorSessions: {} });
-});
-
-describe("cloud terminal routing", () => {
-	it("uses an agent stream for the session terminal and a workspace stream for shell tabs", () => {
-		expect(cloudTerminalKind({ kind: "worker" })).toBe("agent");
-		expect(
-			cloudTerminalKind({
-				kind: "shell",
-				handleId: "cloud-shell-1",
-				generation: "2026-09-01T00:00:00Z",
-				sessionId: "cloud-session",
-				title: "Terminal 1",
-			}),
-		).toBe("workspace");
-	});
-
-
 });
 
 describe("TerminalPane dropped files", () => {
@@ -275,28 +241,7 @@ describe("TerminalPane dropped files", () => {
 	});
 });
 
-describe("TerminalPane Cloud reviewer connections", () => {
-	it("dials each Cloud reviewer through the control plane by its own terminal ID", async () => {
-		const cloudSession = { ...worker, cloud: { orgId: "cloud-org" } } as WorkspaceSession;
-		const reviewer = (handleId: string) => ({ kind: "reviewer", handleId, harness: "codex", sessionId: cloudSession.id }) satisfies TerminalTarget;
-		const connect = async () => {
-			// A reviewer pane mounts fresh, outside the retained cache, yet must not
-			// fall back to the local daemon mux.
-			await waitFor(() => expect(terminalSessionOptions.at(-1)?.createMux).toBeTypeOf("function"));
-			terminalSessionOptions.at(-1)?.createMux?.();
-			await cloudMuxOptions.at(-1)?.mintTicket("agent");
-			return (cloudTicketMock.mock.calls.at(-1) as unknown[] | undefined)?.[2];
-		};
-		const view = renderCachedPane({ session: cloudSession, sessions: [cloudSession], terminalTarget: reviewer("reviewer-1") });
-		try {
-			expect(await connect()).toEqual({ kind: "agent", terminalId: "reviewer-1" });
-			view.show(cloudSession, reviewer("reviewer-2"));
-			expect(await connect()).toEqual({ kind: "agent", terminalId: "reviewer-2" });
-		} finally {
-			view.restore();
-		}
-	});
-
+describe("TerminalPane reviewer connections", () => {
 	it("keeps local reviewer panes on the local daemon", () => {
 		const view = renderCachedPane({ session: worker, sessions: [worker], terminalTarget: { kind: "reviewer", handleId: "local-reviewer", harness: "codex", sessionId: worker.id } });
 		try {

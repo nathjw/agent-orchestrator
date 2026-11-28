@@ -1467,27 +1467,6 @@ export interface CloudCpPromptSuggestionResponse {
 }
 
 // ---------------------------------------------------------------------------
-// Terminal tickets (`terminal_handlers.go`)
-// ---------------------------------------------------------------------------
-
-export type CloudCpTerminalKind = "workspace" | "agent";
-
-/** POST /orgs/{orgId}/sessions/{sessionId}/terminal-ticket */
-export interface CloudCpTerminalTicketRequest {
-	kind: CloudCpTerminalKind;
-	/** Optional exact terminal surface, used for a dedicated reviewer terminal. */
-	terminalId?: string;
-}
-
-export interface CloudCpTerminalTicketResponse {
-	/** Single-use ticket redeemed by the `/api/cloud/v1/terminal` WebSocket upgrade. */
-	ticket: string;
-	/** Seconds until the ticket expires. */
-	expiresIn: number;
-	scopes: string[];
-}
-
-// ---------------------------------------------------------------------------
 // Provider connections (`provider_handlers.go`)
 // ---------------------------------------------------------------------------
 

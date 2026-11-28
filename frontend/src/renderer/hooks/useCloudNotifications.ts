@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { subscribeCloudNotificationHints } from "../lib/cloud-notification-hints";
 import { cloudNotificationsQueryKey } from "../lib/cloud-notifications";
 import { CloudCpError } from "../lib/cloud-cp/errors";
 import { subscribeNotificationEventsBridged } from "../lib/cloud-cp/stream-bridge";
@@ -36,15 +35,8 @@ export function useCloudNotifications(
 		if (!live || !ready || orgId === "" || userId === "") return;
 		const notificationsKey = cloudNotificationsQueryKey(base, orgId, userId, status);
 		const controller = new AbortController();
-		// The control plane owns the authoritative list, unread count, and sequence
-		// (all paginated/server-computed), so a durable event or a pre-durable hint
-		// refreshes from the source rather than being patched into the cache — which
-		// would drift the unread badge and can't render a hint that carries no
-		// title/body. A hint arrives over the terminal WebSocket before the durable
-		// inbox row commits, so it acts as a low-latency refetch trigger; REST/SSE
-		// remain the recovery source after a reconnect.
+		// Refetch the authoritative inbox when its durable event stream changes.
 		const refresh = () => { void queryClient.invalidateQueries({ queryKey: notificationsKey }); };
-		const stopHints = subscribeCloudNotificationHints(refresh);
 		let after: number | undefined;
 		const reconnect = async () => {
 			while (!controller.signal.aborted) {
@@ -67,7 +59,7 @@ export function useCloudNotifications(
 			}
 		};
 		void reconnect();
-		return () => { stopHints(); controller.abort(); };
+		return () => { controller.abort(); };
 	}, [base, live, orgId, queryClient, ready, status, userId]);
 
 	// Cleared rows are hidden per signed-in user: notifications belong to one

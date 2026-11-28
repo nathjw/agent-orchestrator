@@ -121,8 +121,6 @@ import type {
 	CloudCpWorkspaceReviewTreeResponse,
 	CloudCpWorkspaceReviewWriteRequest,
 	CloudCpWorkspaceReviewWriteResponse,
-	CloudCpTerminalTicketRequest,
-	CloudCpTerminalTicketResponse,
 	CloudCpUpdateProjectRequest,
 	CloudCpUpdateSessionPreferencesRequest,
 } from "./types";
@@ -560,13 +558,6 @@ export interface CloudCpClient {
 	listNotificationEvents(orgId: string, after?: number, options?: CloudCpRequestOptions): Promise<CloudCpNotificationEventsResponse>;
 	markNotificationsRead(orgId: string, notificationIds?: string[], options?: CloudCpRequestOptions): Promise<{ updated: number }>;
 	subscribeNotificationEvents(orgId: string, options: CloudCpNotificationEventsOptions): Promise<void>;
-
-	createTerminalTicket(
-		orgId: string,
-		sessionId: string,
-		body: CloudCpTerminalTicketRequest,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpTerminalTicketResponse>;
 
 	listUserProviderConnections(options?: CloudCpRequestOptions): Promise<CloudCpProviderConnectionsResponse>;
 	/** The models a new task for this agent runs with in this organization. 409 MODEL_CATALOG_UNAVAILABLE: none for this agent. */
@@ -1246,12 +1237,6 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			? requestJson("POST", `/orgs/${seg(orgId)}/notifications/read-all`, { signal: o?.signal })
 			: Promise.all(notificationIds.map((id) => requestJson<{ updated: number }>("PATCH", `/orgs/${seg(orgId)}/notifications/${seg(id)}`, { body: { status: "read" }, signal: o?.signal }))).then((rows) => ({ updated: rows.reduce((total, row) => total + row.updated, 0) })),
 		subscribeNotificationEvents,
-
-		createTerminalTicket: (orgId, sessionId, body, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/terminal-ticket`, {
-				body,
-				signal: o?.signal,
-			}),
 
 		listUserProviderConnections: (o) => requestJson("GET", "/me/providers", { signal: o?.signal }),
 		listUserAgentModels: (orgId, agent, o) =>
