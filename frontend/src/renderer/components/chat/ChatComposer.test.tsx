@@ -2,7 +2,7 @@ import { upgradeExcerpt } from "../../lib/chat-excerpt-snapshot";
 import { CLOUD_CHAT_MESSAGE_BYTES } from "../../../shared/chat-excerpt";
 import { appI18n } from "../../i18n/instance";
 import { purgeFileAttachmentsForSession } from "../../hooks/useFileAttachments";
-import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import userEvent from "@testing-library/user-event";
 import { Activity, Profiler } from "react";
@@ -242,28 +242,7 @@ describe("send keys", () => {
 		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.fileReferences).toEqual([expect.objectContaining({ id: ref.id })]));
 		expect(onSend.mock.calls[0][5]).toBeUndefined();
 	});
-	it("cancels a Cloud upload from its chip, never holds the page for it, and lets the message go", async () => {
-		const sessionId = "composer-cloud-cancel";
-		const signals: AbortSignal[] = [];
-		const stage = vi.fn((_payloads: unknown, signal?: AbortSignal) => new Promise<string[]>((_resolve, reject) => {
-			signals.push(signal!);
-			signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
-		}));
-		const { onSend, field } = renderComposer({ draftSessionId: sessionId, onStageAttachments: stage, cloudAttachments: { maxBytes: 25 * 1024 * 1024 } });
-		fireEvent.paste(field, { clipboardData: clipboardData([textFile("stalled.txt")]) });
-		expect(await screen.findByRole("status", { name: "Attaching stalled.txt" })).toBeInTheDocument();
-		await waitFor(() => expect(stage).toHaveBeenCalled());
-		// Main carries the upload: a reload must not raise a confirmation that blocks it.
-		expect(getChatDraftBoundaries(sessionId)).not.toContain("pending-attachments");
-		await userEvent.click(screen.getByRole("button", { name: "Cancel attaching stalled.txt" }));
-		expect(signals[0]?.aborted).toBe(true);
-		await waitFor(() => expect(screen.queryByRole("status", { name: "Attaching stalled.txt" })).not.toBeInTheDocument());
-		expect(screen.queryByRole("button", { name: "Remove stalled.txt" })).not.toBeInTheDocument();
-		await typeInComposer(field, "without the file");
-		await waitFor(() => expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled());
-		fireEvent.keyDown(field, { key: "Enter" });
-		await waitFor(() => expect(onSend).toHaveBeenCalledWith("without the file", undefined, expect.any(String)));
-	});
+
 	it("still asks before leaving while a local file is staged", async () => {
 		const sessionId = "composer-local-pending";
 		const stage = vi.fn(() => new Promise<string[]>(() => undefined));
@@ -272,25 +251,8 @@ describe("send keys", () => {
 		await waitFor(() => expect(getChatDraftBoundaries(sessionId)).toContain("pending-attachments"));
 		expect(screen.getByRole("button", { name: "Cancel attaching slow.txt" })).toBeInTheDocument();
 	});
-	it("shows the control plane's reason a Cloud file was not attached", async () => {
-		const stage = vi.fn(async (payloads: { name?: string }[]) => {
-			if (payloads[0]?.name === "gone.txt") throw new Error("This session was deleted. Restore it to continue.");
-			return ["ao-cloud-attachment:6f1c2a8e-0b1d-4c3e-9f5a-2d7e8b9c0a11/kept.txt"];
-		});
-		const { field } = renderComposer({ draftSessionId: "composer-cloud-reason", onStageAttachments: stage, cloudAttachments: { maxBytes: 25 * 1024 * 1024 } });
-		fireEvent.paste(field, { clipboardData: clipboardData([textFile("gone.txt"), textFile("kept.txt")]) });
-		expect(await screen.findByText("Couldn’t attach gone.txt: This session was deleted. Restore it to continue.")).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Remove kept.txt" })).toBeInTheDocument();
-		expect(screen.queryByText(/Nothing was attached/)).not.toBeInTheDocument();
-	});
-	it("refuses a file over AO Cloud's limit before it uploads", async () => {
-		const stage = vi.fn().mockResolvedValue(["ao-cloud-attachment:a/big.bin"]);
-		const { field } = renderComposer({ draftSessionId: "composer-cloud-limit", onStageAttachments: stage, cloudAttachments: { maxBytes: 25 * 1024 * 1024 } });
-		const big = new File([new Uint8Array(25 * 1024 * 1024 + 1)], "big.bin", { type: "application/octet-stream" });
-		fireEvent.paste(field, { clipboardData: clipboardData([big]) });
-		expect(await screen.findByText("Each file must be under 25 MB.")).toBeInTheDocument();
-		expect(stage).not.toHaveBeenCalled();
-	});
+
+
 	it("lays attachments beside annotations and clears only annotation references", async () => {
 		const sessionId = "composer-shared-attachment-row";
 		writeChatExcerptReferences(sessionId, EXCERPTS);
@@ -2427,37 +2389,10 @@ describe("attachments", () => {
 		]);
 	});
 
-	// A draft keeps its files when it moves to a chat that cannot take them (a
-	// new task's Cloud standalone agent): they stay as chips with that chat's
-	// reason, and nothing is sent until they are removed.
-	it("keeps files a chat cannot take as chips with its reason, sending nothing until they are removed", async () => {
-		const reason = "Files can't start a standalone agent. Remove them to continue.";
-		const held = renderComposer({ draftSessionId: "composer-files-refused", holdAttachments: true });
-		fireEvent.paste(held.field, { clipboardData: clipboardData([textFile()]) });
-		await screen.findByLabelText("Remove notes.txt");
-		cleanup();
-		const { onSend, field } = renderComposer({ draftSessionId: "composer-files-refused", attachmentsRefusal: reason });
-		await screen.findByLabelText("Remove notes.txt");
-		expect(screen.getByText(reason)).toBeTruthy();
-		await typeInComposer(field, "start without the file");
-		await userEvent.click(field);
-		await userEvent.keyboard("{Enter}");
-		expect(onSend).not.toHaveBeenCalled();
-		expect(screen.queryByText("The files are not durably available. Nothing was sent.")).toBeNull();
-		await userEvent.click(screen.getByLabelText("Remove notes.txt"));
-		await waitFor(() => expect(screen.queryByText(reason)).toBeNull());
-		await userEvent.click(field);
-		await userEvent.keyboard("{Enter}");
-		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-		expect(onSend.mock.calls[0]?.[0]).toBe("start without the file");
-	});
 
-	// A send whose answer was lost keeps its identity and its files until its
-	// outcome is known: a chat that takes no new files does not hold back its
-	// retry, which goes with the same id and the same files, and says nothing
-	// about files while that send is pending.
-	it("retries a pending send with its files even where new files are refused", async () => {
-		const reason = "Files can't start a standalone agent. Remove them to continue.";
+
+	// A send whose answer was lost retains its identity and files across remounts.
+	it("retries a pending send with the same identity and files after remounting", async () => {
 		const sessionId = "composer-files-pending-retry";
 		const onSend = vi.fn().mockRejectedValueOnce(new Error("response lost")).mockResolvedValue(undefined);
 		const first = render(<ChatComposer parkUnsentSends={false} draftSessionId={sessionId} holdAttachments onSend={onSend} />);
@@ -2468,9 +2403,8 @@ describe("attachments", () => {
 		fireEvent.keyDown(field, { key: "Enter" });
 		await waitFor(() => expect(screen.getByRole("button", { name: "Retry message safely" })).toBeEnabled());
 		first.unmount();
-		render(<ChatComposer parkUnsentSends={false} draftSessionId={sessionId} holdAttachments attachmentsRefusal={reason} onSend={onSend} />);
+		render(<ChatComposer parkUnsentSends={false} draftSessionId={sessionId} holdAttachments onSend={onSend} />);
 		await screen.findByLabelText("Remove notes.txt");
-		expect(screen.queryByText(reason)).toBeNull();
 		await userEvent.click(screen.getByRole("button", { name: "Retry message safely" }));
 		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
 		expect(onSend.mock.calls[1]).toEqual(onSend.mock.calls[0]);

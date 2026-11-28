@@ -675,8 +675,6 @@ export interface ChatWorkspaceProps {
 	 * no worktree to write into.
 	 */
 	onStageAttachments?: (attachments: { mimeType: string; data: string; name?: string }[], signal?: AbortSignal) => Promise<string[]>;
-	/** Staged files are uploaded to AO Cloud, up to maxBytes each; see ChatComposer. */
-	cloudAttachments?: { maxBytes: number };
 	/** The provider negotiated native image prompt blocks. */
 	nativeImages?: boolean;
 	/**
@@ -745,8 +743,6 @@ export interface ChatWorkspaceProps {
 	/** Keep files the workspace cannot take yet in the composer, sent with the message. */
 	holdAttachments?: boolean;
 	onHeldAttachmentsChange?: ComponentProps<typeof ChatComposer>["onHeldAttachmentsChange"];
-	/** Why this chat takes no files, for a draft that brought some (ChatComposer). */
-	attachmentsRefusal?: string;
 }
 
 type ChatWorkspaceActivation =
@@ -958,7 +954,6 @@ function ChatWorkspaceContent({
 	composerStarting = false,
 	localEchos,
 	onStageAttachments,
-	cloudAttachments,
 	nativeImages,
 	onSteer,
 	showSteerButton,
@@ -986,7 +981,6 @@ function ChatWorkspaceContent({
 	showSetupStep = true,
 	holdAttachments,
 	onHeldAttachmentsChange,
-	attachmentsRefusal,
 	draftScope,
 	draftPersistenceAvailable,
 	onRetryDraftPersistence,
@@ -2548,10 +2542,8 @@ function ChatWorkspaceContent({
 										filePathsTruncated={filePathsTruncated}
 										onFileQuery={onFileQuery}
 										onStageAttachments={newWorkDisabled ? undefined : onStageAttachments}
-										cloudAttachments={cloudAttachments}
 										holdAttachments={newWorkDisabled ? undefined : holdAttachments}
 										onHeldAttachmentsChange={onHeldAttachmentsChange}
-										attachmentsRefusal={attachmentsRefusal}
 										nativeImages={queueEdit?.clientMessageId ? queueEdit.nativeImages ?? nativeImages : nativeImages}
 										autoFocus={!reviewerActive}
 										autoFocusKey={draftScope.sessionId}
