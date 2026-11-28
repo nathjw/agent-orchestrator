@@ -9,14 +9,14 @@ const pr = (paths, extra = {}) => ({
   files: paths.map(path => (typeof path === 'string' ? { status: 'modified', filename: path } : path)),
   ...extra,
 });
-const everyLane = Object.keys(LANES).filter(lane => lane !== 'mac-native');
+const everyLane = Object.keys(LANES);
 
 test('a push to main runs every lane in full', () => {
-  assert.deepEqual(pickLanes({ event: 'push' }), { lanes: Object.keys(LANES), full: true, macos: true, vitest: 'all' });
+  assert.deepEqual(pickLanes({ event: 'push' }), { lanes: Object.keys(LANES), full: true, vitest: 'all' });
 });
 
 test('drafts and stacked PRs run no lanes, even with ci:full', () => {
-  const none = { lanes: [], full: false, macos: false, vitest: '' };
+  const none = { lanes: [], full: false, vitest: '' };
   assert.deepEqual(pickLanes(pr(['backend/a.go'], { draft: true, labels: ['ci:full'] })), none);
   assert.deepEqual(pickLanes(pr(['backend/a.go'], { base: 'feat/parent' })), none);
 });
@@ -35,7 +35,6 @@ test('a renderer change runs the frontend lane, with related vitest files and th
   const pick = pickLanes(pr(['frontend/src/renderer/a.ts', 'frontend/src/renderer/a.test.ts']));
   assert.deepEqual(pick.lanes, ['frontend', 'boundary']);
   assert.equal(pick.vitest, 'src/renderer/a.ts src/renderer/a.test.ts');
-  assert.equal(pick.macos, false);
 });
 
 test('an httpd change runs Go, CLI E2E and the Electron boundary', () => {
@@ -60,25 +59,10 @@ test('the renderer typechecks against cloud-client types', () => {
   assert.deepEqual(pickLanes(pr(['contracts/cloud/openapi.yaml'])).lanes, ['cloud']);
 });
 
-test('a workflow edit runs every lane except native macOS', () => {
+test('a workflow edit runs every lane', () => {
   const pick = pickLanes(pr(['.github/workflows/ci.yml']));
   assert.deepEqual(pick.lanes, everyLane);
   assert.equal(pick.vitest, 'all');
-  assert.equal(pick.macos, false);
-});
-
-test('labels select native coverage', () => {
-  assert.deepEqual(pickLanes(pr(['frontend/src/main/a.ts'], { labels: ['ci:macos'] })).lanes, ['frontend', 'boundary', 'mac-native']);
-  const full = pickLanes(pr(['README.md'], { labels: ['ci:full'] }));
-  assert.deepEqual(full.lanes, Object.keys(LANES));
-  assert.equal(full.full, true);
-});
-
-test('native helper paths start the macOS jobs without a label', () => {
-  const pick = pickLanes(pr(['frontend/native/wake-helper/WakePolicy.swift']));
-  assert.deepEqual(pick.lanes, ['mac-native']);
-  assert.equal(pick.macos, true);
-  assert.ok(pickLanes(pr(['frontend/assets/dmg/background.png'])).lanes.includes('mac-native'));
 });
 
 test('a rename counts its old path', () => {

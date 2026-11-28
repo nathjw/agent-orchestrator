@@ -52,7 +52,6 @@
 		"@types/ws": "^8.18.2",
 		"@typescript/native-preview": "7.0.0-dev.20260707.2",
 		"@vitejs/plugin-react": "^6.3.0",
-		"app-builder-lib": "^26.18.0",
 		"electron": "^45.4.1",
 		"jsdom": "^31.0.1",
 		"openapi-typescript": "^7.13.0",
@@ -132,9 +131,6 @@
 		"zustand": "^5.1.0"
 	},
 	"overrides": {
-		"app-builder-lib": {
-			"minimatch@>=7.0.0 <11.0.1": "^11.0.9"
-		},
 		"micromark-extension-llm-math": {
 			"katex": "$katex"
 		}
