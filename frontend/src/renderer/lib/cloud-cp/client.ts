@@ -10,41 +10,24 @@
 import { CloudCpAuthError, CloudCpError } from "./errors";
 import { createSseFrameParser } from "./sse";
 import type {
-	CloudCpOffering,
 	CloudCpAgentProvider,
-	CloudCpAddAgentAccountRequest,
-	CloudCpAgentAccountResponse,
-	CloudCpAgentAccountsResponse,
 	CloudCpCancelTurnResponse,
-	CloudCpChatEventsQuery,
-	CloudCpChatEventsResponse,
 	CloudCpPromptSuggestionRequest,
 	CloudCpPromptSuggestionResponse,
 	CloudCpChatModelsResponse,
-	CloudCpCoderTemplateParametersResponse,
-	CloudCpCoderTemplatesResponse,
 	CloudCpClientEvent,
 	CloudCpCreateOrganizationRequest,
 	CloudCpCreateOrganizationResponse,
-	CloudCpCreateGitHubProjectRequest,
-	CloudCpCreateGitHubRepositoryRequest,
-	CloudCpCreateGitHubRepositoryResponse,
-	CloudCpCreateStandaloneProjectRequest,
 	CloudCpCreateStandaloneAgentRequest,
 	CloudCpProjectListQuery,
 	CloudCpStandaloneAgentResponse,
 	CloudCpCreateProjectRequest,
 	CloudCpCreateSessionRequest,
 	CloudCpErrorEnvelope,
-	CloudCpInvitationsResponse,
 	CloudCpListQuery,
 	CloudCpListSessionsQuery,
 	CloudCpMeResponse,
-	CloudCpOrgCoderConfigResponse,
-	CloudCpOrgMembersResponse,
-	CloudCpBillingLinkResponse,
 	CloudCpBillingSummary,
-	CloudCpPutOrgCoderConfigRequest,
 	CloudCpProjectDeletedResponse,
 	CloudCpProjectListResponse,
 	CloudCpProjectResponse,
@@ -53,37 +36,18 @@ import type {
 	CloudCpProjectSettingsRequest,
 	CloudCpProjectEnvironment,
 	CloudCpProjectIntakeStatus,
-	CloudCpProviderConnectionResponse,
 	CloudCpProviderConnectionsResponse,
 	CloudCpGitHubReposResponse,
 	CloudCpStartGitHubInstallationResponse,
 	CloudCpGitHubInstallationsResponse,
 	CloudCpSyncGitHubInstallationResponse,
-	CloudCpGitHubUserConnection,
 	CloudCpGitHubRepositoriesPage,
-	CloudCpPutAgentConnectionRequest,
 	CloudCpSendMessageRequest,
 	CloudCpSendMessageResponse,
 	CloudCpSteerTurnResponse,
 	CloudCpEditQueuedMessageRequest,
 	CloudCpEditQueuedMessageResponse,
 	CloudCpComposerAnswer,
-	CloudCpSessionChatSettings,
-	CloudCpSharedSessionParticipants,
-	CloudCpMergeRequest,
-	CloudCpCreateShareLinkRequest,
-	CloudCpShareLink,
-	CloudCpSharedProject,
-	CloudCpCreateShareGrantsRequest,
-	CloudCpShareAccess,
-	CloudCpShareCandidate,
-	CloudCpShareEntry,
-	CloudCpShareRole,
-	CloudCpTeam,
-	CloudCpTeamDetail,
-	CloudCpTeamImpact,
-	CloudCpTeamMemberAccess,
-	CloudCpTeamMemberInput,
 	CloudCpSessionChildrenResponse,
 	CloudCpSessionListResponse,
 	CloudCpResumeSessionResponse,
@@ -105,7 +69,6 @@ import type {
 	CloudCpWorkspaceReviewWriteRequest,
 	CloudCpWorkspaceReviewWriteResponse,
 	CloudCpUpdateProjectRequest,
-	CloudCpUpdateSessionPreferencesRequest,
 } from "./types";
 
 const API_PREFIX = "/api/cloud/v1";
@@ -169,9 +132,6 @@ export interface CloudCpClient {
 		body: CloudCpCreateOrganizationRequest,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpCreateOrganizationResponse>;
-	listMyInvitations(options?: CloudCpRequestOptions): Promise<CloudCpInvitationsResponse>;
-	/** The organization's active members; any member may read them. */
-	listOrgMembers(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpOrgMembersResponse>;
 
 	listProjects(
 		orgId: string,
@@ -215,62 +175,8 @@ export interface CloudCpClient {
 	getSession(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionResponse>;
 	/** Chat messages across the organization's sessions the caller can see that contain query. */
 	searchChats(orgId: string, query: { query: string; limit?: number }, options?: CloudCpRequestOptions): Promise<CloudCpChatSearchResponse>;
-	updateSessionPreferences(
-		orgId: string,
-		sessionId: string,
-		body: CloudCpUpdateSessionPreferencesRequest,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpSessionResponse>;
-	/** Lists the Coder templates the picker offers (empty when coder is unavailable/unentitled). */
-	listCoderTemplates(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpCoderTemplatesResponse>;
-	/**
-	 * Lists the rich parameters of a Coder template's active version. An older
-	 * control plane without the route answers 404.
-	 */
-	getCoderTemplateParameters(
-		orgId: string,
-		templateId: string,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpCoderTemplateParametersResponse>;
-	/**
-	 * A Coder template's parameters with draft values applied, so a parameter
-	 * the template declares only for some value of another appears once it
-	 * applies. An older control plane without the route answers 404 or 405.
-	 */
-	evaluateCoderTemplateParameters(
-		orgId: string,
-		templateId: string,
-		values: Readonly<Record<string, string>>,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpCoderTemplateParametersResponse>;
-	/** Reads the org's bring-your-own-Coder connection (non-secret fields only; the API token is never returned). */
-	getOrgCoderConfig(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpOrgCoderConfigResponse>;
 	/** The org's plan, its limits, and usage against them. */
 	getBilling(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpBillingSummary>;
-	/** A Stripe Checkout URL that subscribes the org to `plan`. Admins only. */
-	createBillingCheckout(orgId: string, plan: string, options?: CloudCpRequestOptions): Promise<CloudCpBillingLinkResponse>;
-	/**
-	 * A Stripe Customer Portal URL for changing plan, card, or cancelling. Admins only.
-	 * `flow: "cancel"` opens the portal straight on cancelling the plan (downgrading to Free).
-	 */
-	createBillingPortal(orgId: string, flow?: "cancel", options?: CloudCpRequestOptions): Promise<CloudCpBillingLinkResponse>;
-	/** Spend one of the plan's manual resets of the weekly usage limit. Admins only. */
-	resetBillingUsage(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpBillingSummary>;
-	/** Heartbeat while a session is on screen, so reading it keeps it awake. */
-	touchSessionPresence(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<void>;
-	/**
-	 * Set the org's default sandbox provider (org admins; only an org offered
-	 * more than one provider). "" clears it. Returns the org's updated offering.
-	 */
-	putOrgSandboxProvider(orgId: string, defaultProvider: string, options?: CloudCpRequestOptions): Promise<CloudCpOffering>;
-	/** Saves the org's bring-your-own-Coder connection. Omit the token to keep the stored one. */
-	putOrgCoderConfig(
-		orgId: string,
-		body: CloudCpPutOrgCoderConfigRequest,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpOrgCoderConfigResponse>;
-	/** Removes the org's bring-your-own-Coder connection. */
-	deleteOrgCoderConfig(orgId: string, options?: CloudCpRequestOptions): Promise<void>;
 	/** Lists the sessions an orchestrator spawned, with each child's pull requests. */
 	listSessionChildren(
 		orgId: string,
@@ -288,20 +194,11 @@ export interface CloudCpClient {
 		sessionId: string,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpSessionReviewState>;
-	mergePullRequest(orgId: string, sessionId: string, number: number, prUrl: string, expectedHeadSha: string, options?: CloudCpRequestOptions): Promise<{ status: string }>;
-	/** Ask a shared project's owner to merge a pull request this person may not merge. */
-	requestPullRequestMerge(orgId: string, sessionId: string, number: number, prUrl: string, options?: CloudCpRequestOptions): Promise<{ mergeRequest: CloudCpMergeRequest }>;
-	/** A project's merge requests: all for its owner, a guest's own for them. */
-	listProjectMergeRequests(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<{ mergeRequests: CloudCpMergeRequest[] }>;
-	/** Merge a requested pull request as its owner. */
-	approveMergeRequest(orgId: string, requestId: string, expectedHeadSha: string, options?: CloudCpRequestOptions): Promise<{ mergeRequest: CloudCpMergeRequest }>;
-	rejectMergeRequest(orgId: string, requestId: string, options?: CloudCpRequestOptions): Promise<{ mergeRequest: CloudCpMergeRequest }>;
 	resumeSession(
 		orgId: string,
 		sessionId: string,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpResumeSessionResponse>;
-	requestWorkspaceCheckout(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<{ requested: boolean }>;
 	/** Docker-only changed-file summary for a cloud session. */
 	getWorkspaceDiff(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpWorkspaceDiff>;
 	/** Docker-only selected-file review details for a cloud session. */
@@ -338,11 +235,6 @@ export interface CloudCpClient {
 	listChatModels(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpChatModelsResponse>;
 	/** The next message the person could send after a settled turn; a worker that cannot suggest fails. */
 	suggestChatPrompt(orgId: string, sessionId: string, body: CloudCpPromptSuggestionRequest, options?: CloudCpRequestOptions): Promise<CloudCpPromptSuggestionResponse>;
-	/** One review conversation's events (a review whose run has interfaceMode chat). */
-	listReviewChatEvents(orgId: string, sessionId: string, reviewRunId: string, query?: CloudCpChatEventsQuery, options?: CloudCpRequestOptions): Promise<CloudCpChatEventsResponse>;
-	/** Queues a message to the reviewer; a conversation that stopped after its verdict starts again. */
-	sendReviewChatMessage(orgId: string, sessionId: string, reviewRunId: string, text: string, options?: CloudCpMutationOptions): Promise<CloudCpSendMessageResponse>;
-	interruptReviewChat(orgId: string, sessionId: string, reviewRunId: string, options?: CloudCpRequestOptions): Promise<void>;
 	cancelTurn(
 		orgId: string,
 		sessionId: string,
@@ -396,58 +288,8 @@ export interface CloudCpClient {
 	leaveComposerQueue(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpComposerAnswer>;
 	/** Takes the lease from its holder (session creator, org owners and admins). */
 	takeOverComposer(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpComposerAnswer>;
-	/** Sets the model and settings the session's turns run with (its owner only). */
-	setSessionChatSettings(orgId: string, sessionId: string, settings: CloudCpSessionChatSettings, options?: CloudCpRequestOptions): Promise<{ chatSettings: CloudCpSessionChatSettings }>;
-	/** Who is in each of these sessions that someone has shared; the rest are left out. */
-	listSessionParticipants(orgId: string, sessionIds: readonly string[], options?: CloudCpRequestOptions): Promise<{ sessions: CloudCpSharedSessionParticipants[] }>;
 	/** Shares the holder's draft and caret live with the session; counts as a keystroke. */
 	publishComposerDraft(orgId: string, sessionId: string, epoch: number, text: string, cursor: number, options?: CloudCpRequestOptions): Promise<CloudCpComposerAnswer>;
-	createShareLink(orgId: string, projectId: string, body: CloudCpCreateShareLinkRequest, options?: CloudCpRequestOptions): Promise<{ link: CloudCpShareLink }>;
-	listShareLinks(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<{ links: CloudCpShareLink[] }>;
-	/**
-	 * Turns a link off. With removeJoined, the people who joined by it lose
-	 * that access too (a control plane that reports joinedCount honours it),
-	 * and the answer says how many grants that changed. A plain revoke, or an
-	 * older control plane, answers 204 with no body: removedGrants is absent.
-	 */
-	revokeShareLink(orgId: string, projectId: string, linkId: string, options?: CloudCpRequestOptions & { removeJoined?: boolean }): Promise<{ removedGrants?: number }>;
-	/** Turns a share link's token into the caller's own access grant. */
-	redeemShareLink(orgId: string, token: string, options?: CloudCpRequestOptions): Promise<{ shared: CloudCpSharedProject }>;
-	/** Redeems a link by its short code, which names no organization. */
-	redeemShareLinkCode(code: string, options?: CloudCpRequestOptions): Promise<{ shared: CloudCpSharedProject }>;
-	/** The workspace's teams. */
-	listTeams(orgId: string, options?: CloudCpRequestOptions): Promise<{ teams: CloudCpTeam[] }>;
-	createTeam(orgId: string, body: { name: string; members?: CloudCpTeamMemberInput[] }, options?: CloudCpRequestOptions): Promise<CloudCpTeamDetail>;
-	getTeam(orgId: string, teamId: string, options?: CloudCpRequestOptions): Promise<CloudCpTeamDetail>;
-	renameTeam(orgId: string, teamId: string, name: string, options?: CloudCpRequestOptions): Promise<CloudCpTeamDetail>;
-	deleteTeam(orgId: string, teamId: string, options?: CloudCpRequestOptions): Promise<void>;
-	teamImpact(orgId: string, teamId: string, options?: CloudCpRequestOptions): Promise<CloudCpTeamImpact>;
-	addTeamMembers(orgId: string, teamId: string, members: CloudCpTeamMemberInput[], options?: CloudCpRequestOptions): Promise<CloudCpTeamDetail>;
-	updateTeamMember(orgId: string, teamId: string, memberId: string, role: "owner" | "member", options?: CloudCpRequestOptions): Promise<CloudCpTeamDetail>;
-	removeTeamMember(orgId: string, teamId: string, memberId: string, options?: CloudCpRequestOptions): Promise<void>;
-	teamMemberImpact(orgId: string, teamId: string, memberId: string, options?: CloudCpRequestOptions): Promise<CloudCpTeamImpact>;
-	/** The teams the caller is in, in every workspace. */
-	listMyTeams(options?: CloudCpRequestOptions): Promise<{ teams: CloudCpTeam[] }>;
-	getMyTeam(teamId: string, options?: CloudCpRequestOptions): Promise<CloudCpTeamDetail>;
-	leaveTeam(teamId: string, options?: CloudCpRequestOptions): Promise<void>;
-	leaveTeamImpact(teamId: string, options?: CloudCpRequestOptions): Promise<CloudCpTeamImpact>;
-	/** Teams and known people for the share dialog's people field. */
-	listShareCandidates(orgId: string, query: string, options?: CloudCpRequestOptions): Promise<{ candidates: CloudCpShareCandidate[] }>;
-	/** Shares a session or a whole project directly with teams and people. */
-	createShareGrants(orgId: string, projectId: string, body: CloudCpCreateShareGrantsRequest, options?: CloudCpRequestOptions): Promise<{ entries: CloudCpShareEntry[] }>;
-	/** Everyone with access to a session (sessionId) or a whole project. */
-	getShareAccess(orgId: string, projectId: string, sessionId: string | undefined, options?: CloudCpRequestOptions): Promise<CloudCpShareAccess>;
-	/** A team's members and what each can do in the session or project. */
-	getTeamShareAccess(orgId: string, projectId: string, sessionId: string | undefined, teamId: string, options?: CloudCpRequestOptions): Promise<{ members: CloudCpTeamMemberAccess[] }>;
-	updateShareEntry(orgId: string, projectId: string, grantId: string, body: { role: CloudCpShareRole; modeCap?: "read-only" | "standard" | "trusted" }, options?: CloudCpRequestOptions): Promise<{ entry: CloudCpShareEntry }>;
-	/** Stops a grant of any kind: a link redemption, a person, an email or a team. */
-	revokeShareGrant(orgId: string, projectId: string, grantId: string, options?: CloudCpRequestOptions): Promise<void>;
-	listChatEvents(
-		orgId: string,
-		sessionId: string,
-		query?: CloudCpChatEventsQuery,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpChatEventsResponse>;
 	/**
 	 * Subscribe to the session's live SSE stream. Resolves when the stream ends
 	 * (server close or abort); failures are reported through `onError`, never as
@@ -458,23 +300,6 @@ export interface CloudCpClient {
 	listUserProviderConnections(options?: CloudCpRequestOptions): Promise<CloudCpProviderConnectionsResponse>;
 	/** The models a new task for this agent runs with in this organization. 409 MODEL_CATALOG_UNAVAILABLE: none for this agent. */
 	listUserAgentModels(orgId: string, agent: CloudCpAgentProvider, options?: CloudCpRequestOptions): Promise<CloudCpChatModelsResponse>;
-	putUserAgentConnection(
-		agent: CloudCpAgentProvider,
-		body: CloudCpPutAgentConnectionRequest,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpProviderConnectionResponse>;
-	/** The caller's accounts for every coding agent (when /me reports agentAccounts). */
-	listAgentAccounts(options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountsResponse>;
-	/** Saves a login or key as another account; the agent's first account becomes its default. 409 AGENT_ACCOUNT_DUPLICATE: already saved. */
-	addAgentAccount(body: CloudCpAddAgentAccountRequest, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
-	renameAgentAccount(accountId: string, name: string, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
-	/** 409 AGENT_ACCOUNT_IN_USE: a live session runs on it. */
-	removeAgentAccount(accountId: string, options?: CloudCpRequestOptions): Promise<void>;
-	makeAgentAccountDefault(accountId: string, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
-	/** Signs an account in again: the login must be the same one, of the same kind. */
-	replaceAgentAccountCredential(accountId: string, body: CloudCpPutAgentConnectionRequest, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
-	/** Removes a GitHub token saved before Cloud reached GitHub through the App (DELETE /me/github-pat). */
-	deleteGitHubPAT(options?: CloudCpRequestOptions): Promise<void>;
 	listGitHubRepos(options?: CloudCpRequestOptions): Promise<CloudCpGitHubReposResponse>;
 
 	// GitHub App connect flow. See the type comments in ./types for the flow.
@@ -482,7 +307,6 @@ export interface CloudCpClient {
 		orgId: string,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpStartGitHubInstallationResponse>;
-	getGitHubUser(options?: CloudCpRequestOptions): Promise<CloudCpGitHubUserConnection>;
 	listGitHubInstallations(
 		orgId: string,
 		options?: CloudCpRequestOptions,
@@ -497,27 +321,6 @@ export interface CloudCpClient {
 		query?: CloudCpListQuery,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpGitHubRepositoriesPage>;
-	createGitHubProject(
-		orgId: string,
-		body: CloudCpCreateGitHubProjectRequest,
-		options?: CloudCpMutationOptions,
-	): Promise<CloudCpProjectResponse>;
-	/**
-	 * An empty private GitHub repository for a local folder, granted to the org
-	 * (POST /orgs/{orgId}/github/repositories). Answers 200 with created false
-	 * for an empty repository of that name that already existed.
-	 */
-	createGitHubRepository(
-		orgId: string,
-		body: CloudCpCreateGitHubRepositoryRequest,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpCreateGitHubRepositoryResponse>;
-	/** A project without a repository (POST /orgs/{orgId}/projects/standalone). */
-	createStandaloneProject(
-		orgId: string,
-		body: CloudCpCreateStandaloneProjectRequest,
-		options?: CloudCpMutationOptions,
-	): Promise<CloudCpProjectResponse>;
 	/** A standalone agent: its own project and its one worker session (POST /orgs/{orgId}/standalone-agents). */
 	createStandaloneAgent(
 		orgId: string,
@@ -618,9 +421,6 @@ function newIdempotencyKey(): string {
 	return crypto.randomUUID();
 }
 
-/** The longest description the control plane takes for a new GitHub repository, in characters. */
-export const MAX_GITHUB_REPOSITORY_DESCRIPTION = 350;
-
 /**
  * A settings write without config.layout: a project is created a workspace or
  * not, and the control plane refuses any settings write that names a layout,
@@ -675,9 +475,6 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		return (await response.json()) as T;
 	}
 
-	async function requestVoid(method: string, path: string, init: SendOptions = {}): Promise<void> {
-		await send(method, path, init);
-	}
 
 	async function subscribeSessionEvents(
 		orgId: string,
@@ -743,8 +540,6 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 	return {
 		me: (o) => requestJson("GET", "/me", { signal: o?.signal }),
 		createOrganization: (body, o) => requestJson("POST", "/orgs", { body, signal: o?.signal }),
-		listMyInvitations: (o) => requestJson("GET", "/invitations", { signal: o?.signal }),
-		listOrgMembers: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/members`, { signal: o?.signal }),
 
 		listProjects: (orgId, query, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/projects`, {
@@ -796,34 +591,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}`, { signal: o?.signal }),
 		searchChats: (orgId, query, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/chat-search`, { query: { q: query.query, limit: query.limit }, signal: o?.signal }),
-		updateSessionPreferences: (orgId, sessionId, body, o) =>
-			requestJson("PATCH", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/preferences`, { body, signal: o?.signal }),
-		listCoderTemplates: (orgId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sandbox/coder/templates`, { signal: o?.signal }),
-		getCoderTemplateParameters: (orgId, templateId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/coder-templates/${seg(templateId)}/parameters`, { signal: o?.signal }),
-		evaluateCoderTemplateParameters: (orgId, templateId, values, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/coder-templates/${seg(templateId)}/parameters/evaluate`, {
-				body: { values },
-				signal: o?.signal,
-			}),
-		getOrgCoderConfig: (orgId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/coder-config`, { signal: o?.signal }),
 		getBilling: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/billing`, { signal: o?.signal }),
-		createBillingCheckout: (orgId, plan, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/billing/checkout`, { body: { plan }, signal: o?.signal }),
-		createBillingPortal: (orgId, flow, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/billing/portal`, { body: flow ? { flow } : {}, signal: o?.signal }),
-		resetBillingUsage: (orgId, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/billing/usage/reset`, { body: {}, signal: o?.signal }),
-		touchSessionPresence: (orgId, sessionId, o) =>
-			requestVoid("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/presence`, { signal: o?.signal }),
-		putOrgSandboxProvider: (orgId, defaultProvider, o) =>
-			requestJson("PUT", `/orgs/${seg(orgId)}/sandbox-provider`, { body: { defaultProvider }, signal: o?.signal }),
-		putOrgCoderConfig: (orgId, body, o) =>
-			requestJson("PUT", `/orgs/${seg(orgId)}/coder-config`, { body, signal: o?.signal }),
-		deleteOrgCoderConfig: (orgId, o) =>
-			requestVoid("DELETE", `/orgs/${seg(orgId)}/coder-config`, { signal: o?.signal }),
 		listSessionChildren: (orgId, sessionId, query, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/children`, {
 				query: { limit: query?.limit, cursor: query?.cursor },
@@ -833,28 +601,10 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests`, {
 				signal: o?.signal,
 			}),
-		requestPullRequestMerge: (orgId, sessionId, number, prUrl, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${seg(String(number))}/merge-requests`, {
-				body: { prUrl }, signal: o?.signal,
-			}),
-		listProjectMergeRequests: (orgId, projectId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/merge-requests`, { signal: o?.signal }),
-		approveMergeRequest: (orgId, requestId, expectedHeadSha, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/merge-requests/${seg(requestId)}/approve`, { body: { expectedHeadSha }, signal: o?.signal }),
-		rejectMergeRequest: (orgId, requestId, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/merge-requests/${seg(requestId)}/reject`, { signal: o?.signal }),
-		mergePullRequest: (orgId, sessionId, number, prUrl, expectedHeadSha, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${seg(String(number))}/merge`, {
-				body: { prUrl, expectedHeadSha }, signal: o?.signal,
-			}),
 		getSessionReviewState: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/reviews`, { signal: o?.signal }),
 		resumeSession: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/resume`, {
-				signal: o?.signal,
-			}),
-		requestWorkspaceCheckout: (orgId, sessionId, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/checkout`, {
 				signal: o?.signal,
 			}),
 		getWorkspaceDiff: (orgId, sessionId, o) =>
@@ -912,19 +662,6 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/chat-models`, { signal: o?.signal }),
 		suggestChatPrompt: (orgId, sessionId, body, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/chat/prompt-suggestion`, { body, signal: o?.signal }),
-		listReviewChatEvents: (orgId, sessionId, reviewRunId, query, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/reviews/${seg(reviewRunId)}/chat-events`, {
-				query: { after: query?.after, limit: query?.limit },
-				signal: o?.signal,
-			}),
-		sendReviewChatMessage: (orgId, sessionId, reviewRunId, text, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/reviews/${seg(reviewRunId)}/chat/messages`, {
-				body: { text },
-				signal: o?.signal,
-				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
-			}),
-		interruptReviewChat: (orgId, sessionId, reviewRunId, o) =>
-			requestVoid("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/reviews/${seg(reviewRunId)}/chat/interrupt`, { signal: o?.signal }),
 		cancelTurn: (orgId, sessionId, turnId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/turns/${seg(turnId)}/cancel`, {
 				signal: o?.signal,
@@ -966,96 +703,17 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("DELETE", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/composer/queue`, { signal: o?.signal }),
 		takeOverComposer: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/composer/takeover`, { signal: o?.signal }),
-		setSessionChatSettings: (orgId, sessionId, settings, o) =>
-			requestJson("PUT", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/chat-settings`, { body: settings, signal: o?.signal }),
-		listSessionParticipants: (orgId, sessionIds, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/session-participants`, { query: { sessionId: sessionIds }, signal: o?.signal }),
 		publishComposerDraft: (orgId, sessionId, epoch, text, cursor, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/composer/draft`, { body: { epoch, text, cursor }, signal: o?.signal }),
-		createShareLink: (orgId, projectId, body, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/shares`, { body, signal: o?.signal }),
-		listShareLinks: (orgId, projectId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/shares`, { signal: o?.signal }),
-		revokeShareLink: async (orgId, projectId, linkId, o) => {
-			const response = await send("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/shares/${seg(linkId)}/revoke`, {
-				...(o?.removeJoined ? { body: { removeJoined: true } } : {}),
-				signal: o?.signal,
-			});
-			const text = response.status === 204 ? "" : await response.text();
-			if (text.trim() === "") return {};
-			try {
-				const body = JSON.parse(text) as { removedGrants?: unknown } | null;
-				return typeof body?.removedGrants === "number" ? { removedGrants: body.removedGrants } : {};
-			} catch {
-				return {};
-			}
-		},
-		redeemShareLink: (orgId, token, o) =>
-			requestJson("POST", "/share-links/redeem", { body: { orgId, token }, signal: o?.signal }),
-		redeemShareLinkCode: (code, o) =>
-			requestJson("POST", "/share-links/redeem", { body: { code }, signal: o?.signal }),
-		listTeams: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/teams`, { signal: o?.signal }),
-		createTeam: (orgId, body, o) => requestJson("POST", `/orgs/${seg(orgId)}/teams`, { body, signal: o?.signal }),
-		getTeam: (orgId, teamId, o) => requestJson("GET", `/orgs/${seg(orgId)}/teams/${seg(teamId)}`, { signal: o?.signal }),
-		renameTeam: (orgId, teamId, name, o) =>
-			requestJson("PATCH", `/orgs/${seg(orgId)}/teams/${seg(teamId)}`, { body: { name }, signal: o?.signal }),
-		deleteTeam: (orgId, teamId, o) => requestVoid("DELETE", `/orgs/${seg(orgId)}/teams/${seg(teamId)}`, { signal: o?.signal }),
-		teamImpact: (orgId, teamId, o) => requestJson("GET", `/orgs/${seg(orgId)}/teams/${seg(teamId)}/impact`, { signal: o?.signal }),
-		addTeamMembers: (orgId, teamId, members, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/teams/${seg(teamId)}/members`, { body: { members }, signal: o?.signal }),
-		updateTeamMember: (orgId, teamId, memberId, role, o) =>
-			requestJson("PATCH", `/orgs/${seg(orgId)}/teams/${seg(teamId)}/members/${seg(memberId)}`, { body: { role }, signal: o?.signal }),
-		removeTeamMember: (orgId, teamId, memberId, o) =>
-			requestVoid("DELETE", `/orgs/${seg(orgId)}/teams/${seg(teamId)}/members/${seg(memberId)}`, { signal: o?.signal }),
-		teamMemberImpact: (orgId, teamId, memberId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/teams/${seg(teamId)}/members/${seg(memberId)}/impact`, { signal: o?.signal }),
-		listMyTeams: (o) => requestJson("GET", "/teams", { signal: o?.signal }),
-		getMyTeam: (teamId, o) => requestJson("GET", `/teams/${seg(teamId)}`, { signal: o?.signal }),
-		leaveTeam: (teamId, o) => requestVoid("POST", `/teams/${seg(teamId)}/leave`, { signal: o?.signal }),
-		leaveTeamImpact: (teamId, o) => requestJson("GET", `/teams/${seg(teamId)}/leave-impact`, { signal: o?.signal }),
-		listShareCandidates: (orgId, query, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/share-candidates`, { query: { q: query }, signal: o?.signal }),
-		createShareGrants: (orgId, projectId, body, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/shares/direct`, { body, signal: o?.signal }),
-		getShareAccess: (orgId, projectId, sessionId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/shares/access`, {
-				query: { sessionId: sessionId || undefined }, signal: o?.signal,
-			}),
-		getTeamShareAccess: (orgId, projectId, sessionId, teamId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/shares/access/teams/${seg(teamId)}`, {
-				query: { sessionId: sessionId || undefined }, signal: o?.signal,
-			}),
-		updateShareEntry: (orgId, projectId, grantId, body, o) =>
-			requestJson("PATCH", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/shares/access/${seg(grantId)}`, { body, signal: o?.signal }),
-		revokeShareGrant: (orgId, projectId, grantId, o) =>
-			requestVoid("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/shares/grants/${seg(grantId)}/revoke`, { signal: o?.signal }),
-		listChatEvents: (orgId, sessionId, query, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/chat-events`, {
-				query: { after: query?.after, limit: query?.limit, types: query?.types?.length ? query.types.join(",") : undefined, before: query?.before, since: query?.since },
-				signal: o?.signal,
-			}),
 		subscribeSessionEvents,
 
 		listUserProviderConnections: (o) => requestJson("GET", "/me/providers", { signal: o?.signal }),
 		listUserAgentModels: (orgId, agent, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/providers/${seg(agent)}/models`, { signal: o?.signal }),
-		putUserAgentConnection: (agent, body, o) =>
-			requestJson("PUT", `/me/providers/${seg(agent)}`, { body, signal: o?.signal }),
-		listAgentAccounts: (o) => requestJson("GET", "/me/agent-accounts", { signal: o?.signal }),
-		addAgentAccount: (body, o) => requestJson("POST", "/me/agent-accounts", { body, signal: o?.signal }),
-		renameAgentAccount: (accountId, name, o) =>
-			requestJson("PATCH", `/me/agent-accounts/${seg(accountId)}`, { body: { name }, signal: o?.signal }),
-		removeAgentAccount: (accountId, o) => requestVoid("DELETE", `/me/agent-accounts/${seg(accountId)}`, { signal: o?.signal }),
-		makeAgentAccountDefault: (accountId, o) =>
-			requestJson("POST", `/me/agent-accounts/${seg(accountId)}/default`, { signal: o?.signal }),
-		replaceAgentAccountCredential: (accountId, body, o) =>
-			requestJson("PUT", `/me/agent-accounts/${seg(accountId)}/credential`, { body, signal: o?.signal }),
-		deleteGitHubPAT: (o) => requestVoid("DELETE", "/me/github-pat", { signal: o?.signal }),
 		listGitHubRepos: (o) => requestJson("GET", "/me/github/repos", { signal: o?.signal }),
 
 		startGitHubInstallation: (orgId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/github/installations/start`, { signal: o?.signal }),
-		getGitHubUser: (o) => requestJson("GET", "/github/user", { signal: o?.signal }),
 		listGitHubInstallations: (orgId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/github/installations`, { signal: o?.signal }),
 		syncGitHubInstallation: (orgId, installationId, o) =>
@@ -1066,24 +724,6 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/github/repositories`, {
 				query: { limit: query?.limit, cursor: query?.cursor },
 				signal: o?.signal,
-			}),
-		createGitHubProject: (orgId, body, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/github/projects`, {
-				body,
-				signal: o?.signal,
-				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
-			}),
-		createGitHubRepository: (orgId, body, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/github/repositories`, {
-				// The control plane refuses a description over its limit.
-				body: body.description === undefined ? body : { ...body, description: [...body.description].slice(0, MAX_GITHUB_REPOSITORY_DESCRIPTION).join("") },
-				signal: o?.signal,
-			}),
-		createStandaloneProject: (orgId, body, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/projects/standalone`, {
-				body,
-				signal: o?.signal,
-				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
 			}),
 		createStandaloneAgent: (orgId, body, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/standalone-agents`, {

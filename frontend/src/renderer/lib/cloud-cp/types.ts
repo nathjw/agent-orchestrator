@@ -147,41 +147,6 @@ export interface CloudCpCreateOrganizationResponse {
 	organization: CloudCpOrganization;
 }
 
-export interface CloudCpInvitation {
-	id: string;
-	orgId: string;
-	email: string;
-	invitedByEmail?: string;
-	invitedByName?: string;
-	role: string;
-	status: string;
-	expiresAt: string;
-	acceptedAt?: string;
-	declinedAt?: string;
-	revokedAt?: string;
-	createdAt: string;
-	updatedAt: string;
-}
-
-/** GET /invitations */
-export interface CloudCpInvitationsResponse {
-	invitations: CloudCpInvitation[];
-}
-
-/** One active member of an organization (GET /orgs/{orgId}/members). */
-export interface CloudCpOrgMember {
-	userId: string;
-	email: string;
-	displayName: string;
-	role: string;
-	createdAt: string;
-}
-
-/** GET /orgs/{orgId}/members: every active member, any member may read it. */
-export interface CloudCpOrgMembersResponse {
-	members: CloudCpOrgMember[];
-}
-
 // ---------------------------------------------------------------------------
 // Pagination (`resource_handlers.go` pageInfo / transport.go cursors)
 // ---------------------------------------------------------------------------
@@ -212,17 +177,11 @@ export interface CloudCpProjectListQuery extends CloudCpListQuery {
 // Projects (`resource_handlers.go`)
 // ---------------------------------------------------------------------------
 
-import type { AddAgentAccountInput, CloudAgentAccount } from "../../../../../packages/cloud-client/src/types";
-import type { ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake } from "../../../../../packages/cloud-client/src/types";
 
-export type CloudCpProjectAgentConfig = ProjectAgentConfig;
+import type { ProjectConfig, ProjectSettingsInput, ProjectEnvironment, ProjectIntakeStatus } from "../../../../../packages/cloud-client/src/types";
 /** A project's environment variables; `value` only for an owner or admin (`editable`). */
 export type CloudCpProjectEnvironment = ProjectEnvironment;
 export type CloudCpProjectIntakeStatus = ProjectIntakeStatus;
-/** A project's issue intake rule (config.trackerIntake). */
-export type CloudCpProjectTrackerIntake = ProjectTrackerIntake;
-export type CloudCpProjectRoleConfig = ProjectRoleConfig;
-export type CloudCpProjectReviewer = ProjectReviewer;
 /**
  * PATCH /orgs/{orgId}/projects/{projectId}/settings. `config.coder` accepts
  * `workspaceNamePrefix` (an empty string returns to the default `ao`) and
@@ -273,16 +232,6 @@ export type CloudCpProjectScriptStep = string | { command: string; repository?: 
 
 /** Where a project's coding agent starts: its main repository, or the folder holding every repository. */
 export type CloudCpAgentStartsIn = "repository" | "parent";
-
-/**
- * POST /orgs/{orgId}/projects/standalone (requires an Idempotency-Key header):
- * a project without a repository. Its sessions start in an empty folder.
- */
-export interface CloudCpCreateStandaloneProjectRequest {
-	/** 1-120 characters. */
-	displayName: string;
-	config?: Record<string, unknown>;
-}
 
 export interface CloudCpProject {
 	id: string;
@@ -438,181 +387,6 @@ export interface CloudCpSessionRepo {
 	branch?: string;
 }
 
-/** GET /orgs/{orgId}/sandbox/coder/templates */
-export interface CloudCpCoderTemplate {
-	id: string;
-	name: string;
-	displayName: string;
-	description: string;
-	icon: string;
-	// The per-workspace coder_parameter names this template declares (e.g.
-	// "size", "startup_script"). The picker only offers a control when its
-	// parameter is present, so a template that declares none shows no form.
-	parameters: string[];
-}
-
-export interface CloudCpCoderTemplatesResponse {
-	templates: CloudCpCoderTemplate[];
-}
-
-/** The value types a Coder template parameter declares. */
-export type CloudCpCoderTemplateParameterType = "string" | "number" | "bool" | "list(string)";
-
-export interface CloudCpCoderTemplateParameterOption {
-	name: string;
-	value: string;
-	description?: string;
-}
-
-/** A problem Coder found with a parameter's value. */
-export interface CloudCpCoderTemplateParameterDiagnostic {
-	/** "error" or "warning". */
-	severity: string;
-	summary: string;
-	detail?: string;
-}
-
-/**
- * One rich parameter of a Coder template's active version
- * (GET /orgs/{orgId}/coder-templates/{templateId}/parameters, or POST
- * .../parameters/evaluate with draft values).
- */
-export interface CloudCpCoderTemplateParameter {
-	name: string;
-	displayName?: string;
-	description?: string;
-	type: CloudCpCoderTemplateParameterType;
-	/** Coder's form hint (e.g. "dropdown", "radio", "multi-select"); informational. */
-	formType?: string;
-	/** False when the value is fixed once a workspace is created. */
-	mutable: boolean;
-	required: boolean;
-	/** Encoded like a project override: JSON array string for list(string), "true"/"false" for bool. */
-	defaultValue?: string;
-	options?: CloudCpCoderTemplateParameterOption[];
-	order?: number;
-	/** Coder's problems with the value; only set when evaluated against draft values. */
-	diagnostics?: CloudCpCoderTemplateParameterDiagnostic[];
-}
-
-export interface CloudCpCoderTemplateParametersResponse {
-	parameters: CloudCpCoderTemplateParameter[];
-}
-
-/**
- * Who runs the worker and the agent inside a bring-your-own Coder workspace:
- * AO's own `ao-worker` user (the default) or the workspace's login user.
- */
-export type CloudCpCoderWorkerUser = "ao-worker" | "workspace";
-
-/**
- * GET /orgs/{orgId}/coder-config — an org's bring-your-own-Coder connection.
- * Non-secret fields only: the stored API token is never echoed back, surfaced
- * here solely as `tokenSet`.
- */
-export interface CloudCpOrgCoderConfig {
-	/** Coder deployment base URL or IP (http or https). */
-	baseUrl: string;
-	/**
-	 * Coder owner/username new workspaces are created under. The control plane
-	 * derives it from the API token on save, so it is always present once stored.
-	 */
-	owner?: string;
-	/**
-	 * Default Coder template id (a UUID) new workspaces use. Optional: a
-	 * bring-your-own org leaves it empty and picks the template per project.
-	 */
-	defaultTemplateId?: string;
-	/** The org-default template id as the control plane names it on the wire. */
-	templateId?: string;
-	/** Optional agent name the sandbox connects through. */
-	agentName?: string;
-	/**
-	 * Optional PrivateLink VPC endpoint service name (the
-	 * `coder_endpoint_service_name` Terraform output), set only when the Coder lives
-	 * in a private VPC. AO ops provisions the VPC endpoint from it.
-	 */
-	endpointServiceName?: string;
-	/** Optional AWS region for the PrivateLink endpoint (e.g. eu-north-1). */
-	region?: string;
-	/** Org-level Coder template parameter values, set by AO ops. */
-	parameters?: Record<string, string>;
-	durableRoot?: string;
-	requireMountedDurableRoot?: boolean;
-	startupTimeoutSeconds?: number;
-	/** Absent means "ao-worker". */
-	workerUser?: CloudCpCoderWorkerUser;
-	/** Shell command polled as the workspace user until it exits 0, before the worker starts. */
-	readyProbe?: string;
-	/** How long to poll `readyProbe` (30..3600); absent means 900. */
-	readyProbeTimeoutSeconds?: number;
-	/** Reuse a matching checkout under ~/work; absent means true with the workspace user. */
-	reuseExistingCheckout?: boolean;
-	/**
-	 * Where the session works: absolute, or starting with `~/` or `$HOME/`, and may
-	 * name the repository as `{repo}`. Requires the workspace user.
-	 */
-	workingDirectory?: string;
-	/** Keep the agent from reading or editing secret env files (.env, .env.*); absent means true. */
-	protectSecretFiles?: boolean;
-	/** True when an API token is stored. The token itself is never returned. */
-	tokenSet: boolean;
-	/**
-	 * False when the org may no longer save a connection (it lacks the coder
-	 * capability) but still has this one, which it can read and remove.
-	 * Absent means true.
-	 */
-	editable?: boolean;
-}
-
-export interface CloudCpOrgCoderConfigResponse {
-	/** The stored config, or null when the org has none configured yet. */
-	coderConfig: CloudCpOrgCoderConfig | null;
-	/** The org may save a connection; absent from older control planes (true). */
-	editable?: boolean;
-}
-
-/**
- * PUT /orgs/{orgId}/coder-config. The slimmed form sends only `baseUrl` and
- * `token`; the control plane derives the workspace owner from the token and the
- * template is chosen per project, so `owner` and `defaultTemplateId` are optional.
- */
-export interface CloudCpPutOrgCoderConfigRequest {
-	baseUrl: string;
-	/** Raw Coder API token; stored encrypted and never echoed back. Omit to keep the existing token. */
-	token?: string;
-	/** Optional: derived from the token when omitted. */
-	owner?: string;
-	/** Optional: the template is chosen per project, not at the org level. */
-	defaultTemplateId?: string;
-	agentName?: string;
-	/** Optional PrivateLink VPC endpoint service name; omit for a directly reachable Coder. */
-	endpointServiceName?: string;
-	/** Optional AWS region for the PrivateLink endpoint. */
-	region?: string;
-	// The fields below are org settings the form carries through so a save does
-	// not drop them (the PUT replaces the whole config). Send each only when set:
-	// the control plane rejects unknown fields, so an older one refuses a body
-	// that names a field it predates.
-	/** The org-default template id (the control plane's field name). */
-	templateId?: string;
-	parameters?: Record<string, string>;
-	durableRoot?: string;
-	requireMountedDurableRoot?: boolean;
-	startupTimeoutSeconds?: number;
-	/** Omit for the default "ao-worker". */
-	workerUser?: CloudCpCoderWorkerUser;
-	/** Max 1000 characters. */
-	readyProbe?: string;
-	/** 30..3600; omit for the default 900. */
-	readyProbeTimeoutSeconds?: number;
-	reuseExistingCheckout?: boolean;
-	/** Only with workerUser "workspace". */
-	workingDirectory?: string;
-	/** Omit for the default true. */
-	protectSecretFiles?: boolean;
-}
-
 export interface CloudCpSession {
 	id: string;
 	orgId: string;
@@ -755,14 +529,6 @@ export interface CloudCpRetrySessionStartupResponse {
 
 export interface CloudCpSessionResponse {
 	session: CloudCpSession;
-}
-
-export interface CloudCpUpdateSessionPreferencesRequest {
-	reviewerHarness?: string;
-	autoReviewEnabled?: boolean;
-	autoInjectCI?: boolean;
-	autoInjectReview?: boolean;
-	terminateOnPrMerge?: boolean;
 }
 
 export interface CloudCpSessionListResponse {
@@ -1290,40 +1056,6 @@ export interface CloudCpEditQueuedMessageResponse {
 	event: CloudCpClientEvent;
 }
 
-export interface CloudCpChatEventsQuery {
-	/** Replay events with sequence strictly greater than this (0-9007199254740991). */
-	after?: number;
-	/** Page size, 1-500 (control-plane default: 100). */
-	limit?: number;
-	/**
-	 * Only these event types, sent as one comma-separated `types` parameter.
-	 * An older control plane ignores it (and returns every type) or refuses
-	 * it with 400; callers filter the page themselves either way.
-	 */
-	types?: readonly string[];
-	/**
-	 * Read back from this sequence instead of forward from `after`: the newest
-	 * `limit` events below it (and above `after`, which must be lower), extended
-	 * back once to where their turns start. 9007199254740991 reads the newest
-	 * page. An older control plane ignores it and reads forward; its page then
-	 * has no `hasOlder`.
-	 */
-	before?: number;
-	/** With `before` only: only events created at or after this ISO time. */
-	since?: string;
-}
-
-/** GET /orgs/{orgId}/sessions/{sessionId}/chat-events */
-export interface CloudCpChatEventsResponse {
-	events: CloudCpClientEvent[];
-	hasMore: boolean;
-	nextAfter: number;
-	/** Only on a page read with `before`: older events remain above `after`. */
-	hasOlder?: boolean;
-	/** Only on a page read with `before`: the `before` of the next older page. */
-	nextBefore?: number;
-}
-
 /** POST /orgs/{orgId}/sessions/{sessionId}/chat/prompt-suggestion */
 export interface CloudCpPromptSuggestionRequest {
 	/** The settled turn the suggestion follows; echoed back. */
@@ -1345,19 +1077,6 @@ export interface CloudCpPromptSuggestionResponse {
 /** Coding-agent providers the control plane accepts (`validAgentProvider`). */
 export type CloudCpAgentProvider = "claude-code" | "codex" | "cursor" | "opencode";
 
-/**
- * Credential types by provider (`validAgentCredentialType`):
- * claude-code accepts "api_key" | "oauth_token"; codex accepts
- * "api_key" | "access_token" | "auth_json" (the opaque result of a
- * ChatGPT subscription login); cursor accepts "api_key"; opencode accepts
- * "auth_json" (its multi-provider auth document; no single api-key env var).
- */
-export interface CloudCpPutAgentConnectionRequest {
-	credentialType: string;
-	/** Raw credential secret; validated then stored encrypted, never echoed back. */
-	secret: string;
-}
-
 export interface CloudCpProviderConnection {
 	id: string;
 	provider: string;
@@ -1372,30 +1091,6 @@ export interface CloudCpProviderConnection {
 /** GET /me/providers */
 export interface CloudCpProviderConnectionsResponse {
 	providerConnections: CloudCpProviderConnection[];
-}
-
-/** PUT /me/providers/{agent} */
-export interface CloudCpProviderConnectionResponse {
-	providerConnection: CloudCpProviderConnection;
-}
-
-// ---------------------------------------------------------------------------
-// Coding-agent accounts (`agent_account_handlers.go`), when /me reports
-// agentAccounts: each login or key is an account; the default one runs new
-// sessions, and a session can move to another of its agent's accounts.
-// ---------------------------------------------------------------------------
-
-export type CloudCpAgentAccount = CloudAgentAccount;
-export type CloudCpAddAgentAccountRequest = AddAgentAccountInput;
-
-/** GET /me/agent-accounts */
-export interface CloudCpAgentAccountsResponse {
-	agentAccounts: CloudCpAgentAccount[];
-}
-
-/** POST /me/agent-accounts and the account's own routes. */
-export interface CloudCpAgentAccountResponse {
-	agentAccount: CloudCpAgentAccount;
 }
 
 /** GET /me/github/repos */
@@ -1451,24 +1146,6 @@ export interface CloudCpSyncGitHubInstallationResponse {
 	installation: CloudCpGitHubInstallation;
 }
 
-export interface CloudCpGitHubUserInstallation {
-	githubInstallationId: string;
-	accountLogin: string;
-	accountType: string;
-	repositorySelection: string;
-	canCreateRepository: boolean;
-	unavailableReason?: string;
-}
-
-/** GET /github/user */
-export interface CloudCpGitHubUserConnection {
-	connected: boolean;
-	login?: string;
-	avatarUrl?: string;
-	installations: CloudCpGitHubUserInstallation[];
-	lastSyncedAt?: string;
-}
-
 /** One repository an installation grants access to (GET /orgs/{orgId}/github/repositories). */
 export interface CloudCpGitHubAppRepository {
 	githubRepositoryId: string;
@@ -1487,41 +1164,6 @@ export interface CloudCpGitHubAppRepository {
 export interface CloudCpGitHubRepositoriesPage {
 	items: CloudCpGitHubAppRepository[];
 	page: CloudCpPageInfo;
-}
-
-/**
- * POST /orgs/{orgId}/github/projects. `config` is stored verbatim on the
- * project; nest the coder dev-kit config under a `coder` key to attach a
- * template/size/startup/extra repos (the control plane reads `config.coder`).
- */
-export interface CloudCpCreateGitHubProjectRequest {
-	githubRepositoryId: string;
-	displayName?: string;
-	config?: Record<string, unknown>;
-}
-
-/**
- * POST /orgs/{orgId}/github/repositories: an empty private repository for a
- * local folder, made in an account the org's GitHub App installation covers,
- * and granted to the org. `owner` picks the account when several are
- * connected (422 repository_owner_required without it).
- */
-export interface CloudCpCreateGitHubRepositoryRequest {
-	name: string;
-	owner?: string;
-	description?: string;
-}
-
-export interface CloudCpCreateGitHubRepositoryResponse {
-	repository: CloudCpGitHubAppRepository;
-	/** False when an empty repository with that name already existed and was connected. */
-	created: boolean;
-	/**
-	 * The repository's push-only git endpoint, relative to the control plane
-	 * (/api/cloud/v1/orgs/{orgId}/github/git/<owner>/<name>.git). It takes only
-	 * pushes that create branches; the desktop pushes from the main process.
-	 */
-	pushPath: string;
 }
 
 /** A billing plan's limits, from the plan's Stripe product metadata. */
@@ -1581,11 +1223,6 @@ export interface CloudCpPlanOffer {
 	currency?: string;
 	interval?: string;
 	limits?: CloudCpPlanLimits;
-}
-
-/** POST /orgs/{orgId}/billing/checkout and /billing/portal */
-export interface CloudCpBillingLinkResponse {
-	url: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -1663,240 +1300,9 @@ export interface CloudCpPersonRef {
 	name: string;
 }
 
-/** A guest's request that a shared project's owner merge a pull request. */
-export interface CloudCpMergeRequest {
-	id: string;
-	projectId: string;
-	sessionId: string;
-	sessionName: string;
-	pullRequest: { id: string; number: number; url: string; title: string; repository: string };
-	requestedBy: CloudCpPersonRef;
-	status: "pending" | "merged" | "rejected";
-	decidedBy?: CloudCpPersonRef;
-	decidedAt?: string;
-	createdAt: string;
-}
-
-/** One person in a shared session, as a board shows them. */
-export interface CloudCpSessionParticipant {
-	userId: string;
-	name: string;
-	/** Profile photo from the sign-in provider, absent when unavailable. */
-	avatarUrl?: string;
-	/** "owner" is the session's creator. */
-	role: "owner" | "member" | "editor" | "viewer";
-	/** Whether they have the session open now. */
-	present: boolean;
-	/** working while they hold the composer, waiting while in line for it. */
-	state: "working" | "waiting" | "idle";
-}
-
-export interface CloudCpSharedSessionParticipants {
-	sessionId: string;
-	participants: CloudCpSessionParticipant[];
-}
-
 export interface CloudCpSessionChatSettings {
 	model?: string;
 	reasoningEffort?: string;
 	mode?: "read-only" | "standard" | "trusted";
 	approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
-}
-
-export type CloudCpShareRole = "viewer" | "editor";
-
-/** POST /orgs/{orgId}/projects/{projectId}/shares */
-export interface CloudCpCreateShareLinkRequest {
-	/** Shares one session; omitted, the whole project. */
-	sessionId?: string;
-	role?: CloudCpShareRole;
-	/** anyone: whoever has the link; restricted: only `recipients`. */
-	accessScope?: "anyone" | "restricted";
-	recipients?: string[];
-	interaction?: "view" | "interact";
-	modeCap?: "read-only" | "standard" | "trusted";
-	deniedCommands?: string[];
-	expiresInHours?: number;
-}
-
-export interface CloudCpShareLink {
-	id: string;
-	orgId: string;
-	projectId: string;
-	sessionId?: string;
-	role: CloudCpShareRole;
-	status: "active" | "revoked";
-	accessScope: "anyone" | "restricted";
-	recipients: string[];
-	interaction: "view" | "interact";
-	modeCap?: string;
-	deniedCommands: string[];
-	expiresAt?: string;
-	createdAt: string;
-	updatedAt: string;
-	/** Only in the creation response: the raw token is never stored. */
-	token?: string;
-	url?: string;
-	/**
-	 * Only in the creation response, and only when the control plane has short
-	 * links turned on: the link's 22-character code (letters and digits).
-	 */
-	code?: string;
-	/**
-	 * Only in the creation response, with a code, and only when the control
-	 * plane names a public origin for share links: https://<origin>/s/<code>.
-	 */
-	shortUrl?: string;
-	/**
-	 * How many people hold access because they opened this link. Absent on a
-	 * control plane that predates it, which also can't remove them on revoke.
-	 */
-	joinedCount?: number;
-}
-
-/** A project or session someone shared with the caller. */
-export interface CloudCpSharedProject {
-	grant: {
-		id: string;
-		role: CloudCpShareRole;
-		status: string;
-		modeCap?: string;
-		deniedCommands: string[];
-		redeemedAt: string;
-	};
-	project: CloudCpProject;
-	/** The person already belongs to the project's organization: no grant was made. */
-	member?: boolean;
-	sessionId?: string;
-	sessionName?: string;
-	sharedByName?: string;
-	/** The team this reaches the caller through, when not shared with them directly. */
-	viaTeamId?: string;
-	viaTeamName?: string;
-	/** How the caller got it: from a link, shared directly, or through a team. */
-	source?: "link" | "direct" | "team";
-}
-
-/** A named group of people in a workspace that sessions and projects are shared with. */
-export interface CloudCpTeam {
-	id: string;
-	orgId: string;
-	/** The workspace's name, for teams the caller is in elsewhere. */
-	orgName?: string;
-	name: string;
-	/** Everyone in the team, invited emails included. */
-	memberCount: number;
-	/** The caller's role in the team; absent when they aren't in it. */
-	yourRole?: "owner" | "member";
-	/** Owners and workspace admins can change the team. */
-	canManage: boolean;
-	sharedSessions: number;
-	sharedProjects: number;
-	createdAt: string;
-	updatedAt: string;
-}
-
-export interface CloudCpTeamMember {
-	id: string;
-	teamId: string;
-	/** Set once the workspace knows who this is. */
-	userId?: string;
-	/** Absent for people outside the caller's workspace. */
-	email?: string;
-	/** Absent until the person is known to the workspace. */
-	name?: string;
-	role: "owner" | "member";
-	/** Added by email and hasn't opened AO since. */
-	invited: boolean;
-	you: boolean;
-	/** Already in the team's workspace, so shares can't change what they can do. */
-	workspaceMember: boolean;
-	addedAt: string;
-}
-
-export interface CloudCpShareSubject {
-	kind: "user" | "email" | "team";
-	userId?: string;
-	email?: string;
-	name?: string;
-	teamId?: string;
-	teamName?: string;
-	memberCount?: number;
-	workspaceMember?: boolean;
-}
-
-/** One grant as the share dialog lists it. */
-export interface CloudCpShareEntry {
-	grantId: string;
-	subject: CloudCpShareSubject;
-	scope: "session" | "project";
-	sessionId?: string;
-	sessionName?: string;
-	projectId: string;
-	projectName: string;
-	role: CloudCpShareRole;
-	modeCap?: "read-only" | "standard" | "trusted";
-	deniedCommands: string[];
-	source: "link" | "direct" | "team";
-	sharedByName?: string;
-	createdAt: string;
-}
-
-export interface CloudCpTeamDetail {
-	team: CloudCpTeam;
-	members: CloudCpTeamMember[];
-	shares: CloudCpShareEntry[];
-}
-
-/** What removing someone, leaving, or deleting a team takes away. */
-export interface CloudCpTeamImpact {
-	people: number;
-	sessions: number;
-	projects: number;
-	/** What a removed person still reaches another way. */
-	keeps: string[];
-}
-
-export interface CloudCpShareAccess {
-	/** The session's creator; absent for a whole project. */
-	owner?: CloudCpShareSubject;
-	entries: CloudCpShareEntry[];
-}
-
-export interface CloudCpEffectiveAccess {
-	role?: "member" | "editor" | "viewer";
-	modeCap?: "read-only" | "standard" | "trusted";
-	source?: "workspace" | "team" | "direct" | "link" | "project";
-	teamId?: string;
-	teamName?: string;
-}
-
-export interface CloudCpTeamMemberAccess {
-	member: CloudCpTeamMember;
-	access: CloudCpEffectiveAccess;
-}
-
-export interface CloudCpShareCandidate {
-	kind: "team" | "user";
-	teamId?: string;
-	name: string;
-	email?: string;
-	memberCount?: number;
-	/** The first few people in a team, to tell similar teams apart. */
-	memberNames?: string[];
-	/** A person already in the workspace, who has full access without a share. */
-	workspaceMember?: boolean;
-}
-
-export interface CloudCpTeamMemberInput {
-	email: string;
-	role?: "owner" | "member";
-}
-
-export interface CloudCpCreateShareGrantsRequest {
-	sessionId?: string;
-	subjects: Array<{ teamId: string } | { email: string }>;
-	role: CloudCpShareRole;
-	modeCap?: "read-only" | "standard" | "trusted";
-	deniedCommands?: string[];
 }
