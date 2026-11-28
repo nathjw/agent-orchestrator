@@ -20,9 +20,6 @@ const CATALOG_METHOD = "provider_key";
 // A native screen AO cannot read stays "waiting"; after this long the panel
 // offers the terminal instead of a silent spinner.
 const NATIVE_STALL_MS = 12_000;
-// Crush providers whose stored sign-in Crush itself removes when a key is
-// saved for them (backend crushSignInFields).
-const CRUSH_SIGN_IN_PROVIDERS = new Set(["openai", "xai", "anthropic"]);
 
 type MenuAction = "previous" | "next" | "select" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9";
 
@@ -491,7 +488,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	const methodGroups = (nativeOnlySignIn ? [keysGroup, signInGroup] : [signInGroup, keysGroup]).filter((group) => group.items.length > 0);
 	// Beside other methods, native sign-in takes a lighter, compact row.
 	const secondaryMethod = (id: string) => id === "native" && availableMethods.length > 1;
-	const methodKey = (id: string) => id !== "browser" || agentId === "codex" ? id : agentId === "claude-code" ? "claude" : agentId === "cline" ? "cline" : `${agentId}_browser`;
+	const methodKey = (id: string) => id !== "browser" || agentId === "codex" ? id : agentId === "claude-code" ? "claude" : `${agentId}_browser`;
 	const selectedMethodKey = methodKey(selectedMethodId);
 	const methodLabel = t(`settings.harness.loginUi.methods.${selectedMethodKey}`, { defaultValue: method?.label ?? selectedMethodId });
 	const nativeOptions = operation?.nativeOptions ?? [];
@@ -588,7 +585,6 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 							</div>
 						</>}
 						{agentId === "claude-code" && item.id === "env_ANTHROPIC_API_KEY" && <KeyWarning className="col-start-2">{t("settings.apiKeys.claudeBilling")}</KeyWarning>}
-						{agentId === "crush" && item.id === CATALOG_METHOD && CRUSH_SIGN_IN_PROVIDERS.has(catalogProvider) && <KeyWarning className="col-start-2">{t("settings.harness.loginUi.crushSignOut", { provider: chosenProvider?.name ?? catalogProvider })}</KeyWarning>}
 						{item.id === "gemini_api_key" && geminiSharedNote && <p className="col-start-2 text-xs leading-4 text-settings-muted">{geminiSharedNote}</p>}
 						{error && <p role="alert" className="col-start-2 text-xs leading-4 text-error">{error}</p>}
 						{keyStateUnknown(item.id) && (providerKeysError

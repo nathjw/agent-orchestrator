@@ -1,22 +1,8 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
+import { AGENT_OPTIONS } from "../../renderer/lib/agent-options";
 
-afterEach(() => {
-	vi.unstubAllEnvs();
-	vi.resetModules();
-});
-
-it("excludes Unreal from every thin harness picker while retaining historical labels", async () => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
-	vi.resetModules();
-	const { AGENT_OPTIONS, agentLabel } = await import("../../renderer/lib/agent-options");
-	expect(AGENT_OPTIONS).not.toContain("unreal-agent");
-	expect(AGENT_OPTIONS).toContain("opencode-v2");
-	expect(agentLabel("unreal-agent")).toBeTruthy();
-});
-
-it("preserves the ordinary upstream catalogue", async () => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "0");
-	vi.resetModules();
-	const { AGENT_OPTIONS } = await import("../../renderer/lib/agent-options");
-	expect(AGENT_OPTIONS).toContain("unreal-agent");
+it("offers only the supported hard-fork harnesses", () => {
+ expect([...AGENT_OPTIONS].sort()).toEqual([
+  "claude-code", "codex", "copilot", "deepseek-harness", "docker-agent", "gemini", "grok", "kimi", "opencode", "opencode-v2", "qwen",
+ ]);
 });

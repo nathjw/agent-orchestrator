@@ -7,7 +7,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/multi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
 )
 
 const (
@@ -20,12 +19,8 @@ const (
 	githubLoginMissTTL = 30 * time.Second
 )
 
-// githubStatusService is the GitHub token service plus the username AO is
-// signed in as. The username comes from the SCM provider, which already
-// resolves it from the same sources the observer uses (AO_GITHUB_TOKEN, then
-// the gh CLI), so a user signed in through gh has one without storing a token.
+// githubStatusService resolves the human account through the SCM provider.
 type githubStatusService struct {
-	*githubpat.Service
 	identity ports.ScopedIdentityResolver
 	now      func() time.Time
 
@@ -33,8 +28,8 @@ type githubStatusService struct {
 	missUntil time.Time
 }
 
-func newGitHubStatusService(svc *githubpat.Service, provider *multi.Provider) *githubStatusService {
-	s := &githubStatusService{Service: svc, now: time.Now}
+func newGitHubStatusService(provider *multi.Provider) *githubStatusService {
+	s := &githubStatusService{now: time.Now}
 	if provider != nil {
 		s.identity = provider
 	}

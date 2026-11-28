@@ -3,7 +3,6 @@ package usage
 import (
 	"context"
 	"fmt"
-	"math"
 	"sort"
 	"strings"
 	"time"
@@ -17,20 +16,15 @@ type usageReportStore interface {
 	ListUsageReportEvents(context.Context, time.Time, time.Time) ([]domain.UsageReportEvent, error)
 }
 
-type pricingSnapshots interface {
-	Snapshot() *pricing.Snapshot
-}
-
 // ReportReader builds the usage page's report: tokens and estimated cost over a window, bucketed by day or hour in the reader's time zone.
 type ReportReader struct {
-	store   usageReportStore
-	pricing pricingSnapshots
-	now     func() time.Time
+	store usageReportStore
+	now   func() time.Time
 }
 
 // NewReportReader constructs a report reader.
-func NewReportReader(store usageReportStore, prices pricingSnapshots) *ReportReader {
-	return &ReportReader{store: store, pricing: prices, now: time.Now}
+func NewReportReader(store usageReportStore) *ReportReader {
+	return &ReportReader{store: store, now: time.Now}
 }
 
 const (
@@ -98,12 +92,6 @@ func (r *ReportReader) Report(ctx context.Context, days, offset int, timeZone st
 		events = kept
 	}
 
-	var snapshot *pricing.Snapshot
-	if r.pricing != nil {
-		snapshot = r.pricing.Snapshot()
-	}
-	splits := costSplits(snapshot, events)
-
 	type rowKey struct {
 		period, model, speed string
 		harness              domain.AgentHarness
@@ -145,20 +133,14 @@ func (r *ReportReader) Report(ctx context.Context, days, offset int, timeZone st
 		if costs.EstimatedCostNanos == nil {
 			continue
 		}
-		split := splits[priceKeyOf(event)]
 		total := *costs.EstimatedCostNanos
 		row.PricedEvents++
 		if costs.InputCostNanos != nil && costs.CachedInputCostNanos != nil && costs.OutputCostNanos != nil {
-			input := *costs.InputCostNanos
-			writeCost := min(roundNanos(float64(input)*split.writeShare), input)
-			row.InputCostNanos += input - writeCost
-			row.CacheWriteCostNanos += writeCost
+			row.InputCostNanos += *costs.InputCostNanos
 			row.CacheReadCostNanos += *costs.CachedInputCostNanos
 			row.OutputCostNanos += *costs.OutputCostNanos
 		}
 		row.CostNanos += total
-		row.PremiumNanos += roundNanos(float64(total) * split.premiumShare)
-		row.CacheSavingsNanos += roundNanos(float64(cached) * split.savingsPerCachedToken)
 		session.PricedEvents++
 		session.CostNanos += total
 	}
@@ -194,96 +176,9 @@ func (r *ReportReader) Report(ctx context.Context, days, offset int, timeZone st
 	return report, nil
 }
 
-type priceKey struct {
-	provider domain.UsageProviderID
-	billing  string
-	model    string
-	tier     string
-}
-
-func priceKeyOf(event domain.UsageReportEvent) priceKey {
-	return priceKey{provider: event.ProviderID, billing: event.BillingProviderID, model: event.ModelID, tier: event.ServiceTier}
-}
-
-type costSplit struct {
-	writeShare            float64
-	premiumShare          float64
-	savingsPerCachedToken float64
-}
-
-func costSplits(snapshot *pricing.Snapshot, events []domain.UsageReportEvent) map[priceKey]costSplit {
-	type tokens struct{ cached, uncached, output, write, write1h int64 }
-	sums := map[priceKey]*tokens{}
-	for _, event := range events {
-		if event.Costs.EstimatedCostNanos == nil {
-			continue
-		}
-		key := priceKeyOf(event)
-		sum := sums[key]
-		if sum == nil {
-			sum = &tokens{}
-			sums[key] = sum
-		}
-		uncached := tokenValue(event.Tokens.UncachedInputTokens)
-		write := min(max(tokenValue(event.CacheWriteTokens), 0), uncached)
-		sum.cached += tokenValue(event.Tokens.CachedInputTokens)
-		sum.uncached += uncached
-		sum.output += tokenValue(event.Tokens.OutputTokens)
-		sum.write += write
-		sum.write1h += min(max(tokenValue(event.CacheWrite1hTokens), 0), write)
-	}
-	out := make(map[priceKey]costSplit, len(sums))
-	if snapshot == nil {
-		return out
-	}
-	for key, sum := range sums {
-		event := func(tier string, cached, uncached int64) domain.ModelUsageEvent {
-			return domain.ModelUsageEvent{
-				ProviderID: key.provider, BillingProviderID: key.billing, ModelID: key.model, ServiceTier: tier,
-				Tokens: domain.UsageTokenMetrics{
-					CachedInputTokens: &cached, UncachedInputTokens: &uncached, OutputTokens: &sum.output,
-				},
-				ProviderUsageJSON: syntheticProviderUsage(sum.write, sum.write1h),
-			}
-		}
-		actual, err := snapshot.Estimate(event(key.tier, sum.cached, sum.uncached))
-		if err != nil || actual.TotalNanos == nil || *actual.TotalNanos <= 0 {
-			continue
-		}
-		total := float64(*actual.TotalNanos)
-		var split costSplit
-		if actual.CacheWriteNanos != nil && actual.InputNanos != nil && *actual.InputNanos > 0 {
-			split.writeShare = float64(*actual.CacheWriteNanos) / float64(*actual.InputNanos)
-		}
-		if pricing.SpeedTier(key.provider, key.tier) != pricing.SpeedStandard {
-			if standard, err := snapshot.Estimate(event("", sum.cached, sum.uncached)); err == nil && standard.TotalNanos != nil {
-				split.premiumShare = max(total-float64(*standard.TotalNanos), 0) / total
-			}
-		}
-		if sum.cached > 0 {
-			if uncachedOnly, err := snapshot.Estimate(event(key.tier, 0, sum.cached+sum.uncached)); err == nil && uncachedOnly.TotalNanos != nil {
-				split.savingsPerCachedToken = max(float64(*uncachedOnly.TotalNanos)-total, 0) / float64(sum.cached)
-			}
-		}
-		out[key] = split
-	}
-	return out
-}
-
-func syntheticProviderUsage(write, write1h int64) string {
-	return fmt.Sprintf(`{"ao_derived_cache_write_input_tokens":%d,"ao_derived_cache_write_1h_input_tokens":%d}`, write, write1h)
-}
-
 func tokenValue(value *int64) int64 {
 	if value == nil {
 		return 0
 	}
 	return *value
-}
-
-func roundNanos(value float64) int64 {
-	if math.IsNaN(value) || math.IsInf(value, 0) {
-		return 0
-	}
-	return int64(math.Round(value))
 }

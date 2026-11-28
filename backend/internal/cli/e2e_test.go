@@ -1,13 +1,8 @@
 //go:build e2e
 
-// Package cli_test holds the end-to-end suite for the `ao` CLI. It builds the
-// real binary and drives it (start/status/doctor/stop + the daemon-control HTTP
-// surface) against fully isolated state — a per-test temp run-file, data dir,
-// and an OS-assigned free loopback port — so it never touches a developer's real
-// AO install. Unlike the Linux-only container smoke test, this runs natively on
-// every OS in CI (ubuntu/macos/windows), which is the only way to exercise the
-// unix setsid vs Windows CREATE_NEW_PROCESS_GROUP detach paths and the per-OS
-// os.UserConfigDir resolution.
+// Package cli_test tests the real CLI and independently managed daemon against
+// isolated state: a per-test run file, data directory, and free loopback port.
+// It runs natively on Linux, macOS, and Windows in CI.
 //
 // It is gated behind the `e2e` build tag so it never runs in the normal
 // `go test ./...` lane (it spawns processes and binds ports):
@@ -142,9 +137,7 @@ func asExit(err error, target **exec.ExitError) bool {
 	return false
 }
 
-// startDaemon brings the daemon up and registers a stop on cleanup. `ao start`
-// no longer spawns the daemon (the desktop app owns it now), so the e2e suite
-// drives the hidden `ao daemon` command directly and polls for readiness.
+// startDaemon runs the daemon directly and registers a stop on cleanup.
 func (e env) startDaemon(t *testing.T) {
 	t.Helper()
 	cmd := exec.Command(aoBin, "daemon")
@@ -212,7 +205,7 @@ func TestE2E_VersionAndHelp(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("--help exit %d", code)
 	}
-	for _, want := range []string{"start", "stop", "status", "doctor", "completion", "version"} {
+	for _, want := range []string{"stop", "status", "doctor", "completion", "version"} {
 		mustContain(t, out, want)
 	}
 	// the internal daemon command is hidden from help (rendered as "\n  daemon")

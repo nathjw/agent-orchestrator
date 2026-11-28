@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -43,26 +41,7 @@ var configuredDefaultSources = map[string]configuredDefaultSource{
 	"opencode-v2": {resolve: func(home, workingDir string, env map[string]string) string {
 		return resolveOpenCodeModel(2, home, workingDir, env)
 	}},
-	"aider": {
-		paths: func(home string, _ map[string]string) []string {
-			if home == "" {
-				return nil
-			}
-			return []string{filepath.Join(home, ".aider.conf.yml"), filepath.Join(home, ".aider.conf.yaml")}
-		},
-		parse:       parseYAMLModelKey,
-		repoFiles:   []string{".aider.conf.yml", ".aider.conf.yaml"},
-		envOverride: "AIDER_MODEL",
-	},
-	"droid": {
-		paths: func(home string, _ map[string]string) []string {
-			if home == "" {
-				return nil
-			}
-			return []string{filepath.Join(home, ".factory", "settings.json")}
-		},
-		parse: parseJSONCModelKey,
-	},
+
 	// Copilot CLI keeps user-editable settings, including the model /model
 	// selects, in settings.json; config.json is legacy managed state and is not
 	// read, so a stale value there can never be marked as the default. Model
@@ -83,30 +62,6 @@ var configuredDefaultSources = map[string]configuredDefaultSource{
 		parse:       parseJSONCModelKey,
 		repoFiles:   []string{".github/copilot/settings.json", ".github/copilot/settings.local.json"},
 		envOverride: "COPILOT_MODEL",
-	},
-	"pi": {
-		paths: func(home string, _ map[string]string) []string {
-			if home == "" {
-				return nil
-			}
-			return []string{filepath.Join(home, ".pi", "agent", "settings.json")}
-		},
-		parse: parsePiDefaultModel,
-	},
-	"crush": {
-		paths: func(home string, env map[string]string) []string {
-			var paths []string
-			if configHome := xdgDir(home, env, "XDG_CONFIG_HOME", ".config"); configHome != "" {
-				paths = append(paths, filepath.Join(configHome, "crush", "crush.json"))
-			}
-			// Crush's own model picker persists the selection to its data dir.
-			if dataHome := xdgDir(home, env, "XDG_DATA_HOME", filepath.Join(".local", "share")); dataHome != "" {
-				paths = append(paths, filepath.Join(dataHome, "crush", "crush.json"))
-			}
-			return paths
-		},
-		parse:     parseCrushDefaultModel,
-		repoFiles: []string{"crush.json", ".crush.json"},
 	},
 }
 
@@ -188,55 +143,6 @@ func parseJSONCModelKey(raw []byte) string {
 		return ""
 	}
 	return config.Model
-}
-
-func parseYAMLModelKey(raw []byte) string {
-	var config struct {
-		Model string `yaml:"model"`
-	}
-	if yaml.Unmarshal(raw, &config) != nil {
-		return ""
-	}
-	return config.Model
-}
-
-func parsePiDefaultModel(raw []byte) string {
-	var settings struct {
-		DefaultProvider string `json:"defaultProvider"`
-		DefaultModel    string `json:"defaultModel"`
-	}
-	if json.Unmarshal(stripJSONC(raw), &settings) != nil {
-		return ""
-	}
-	return joinProviderModel(settings.DefaultProvider, settings.DefaultModel)
-}
-
-func parseCrushDefaultModel(raw []byte) string {
-	var config struct {
-		Models struct {
-			Large struct {
-				Provider string `json:"provider"`
-				Model    string `json:"model"`
-			} `json:"large"`
-		} `json:"models"`
-	}
-	if json.Unmarshal(stripJSONC(raw), &config) != nil {
-		return ""
-	}
-	return joinProviderModel(config.Models.Large.Provider, config.Models.Large.Model)
-}
-
-// joinProviderModel builds the provider/model id these CLIs list. A model with
-// no provider is returned bare; a provider with no model selects nothing.
-func joinProviderModel(provider, model string) string {
-	provider, model = strings.TrimSpace(provider), strings.TrimSpace(model)
-	if model == "" {
-		return ""
-	}
-	if provider == "" || strings.HasPrefix(model, provider+"/") {
-		return model
-	}
-	return provider + "/" + model
 }
 
 // stripJSONC removes // and /* */ comments and trailing commas so JSONC config

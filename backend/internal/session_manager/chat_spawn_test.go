@@ -6,14 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/commandcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
@@ -275,7 +273,7 @@ func TestRunBackgroundTaskUsesResolvedWorkerHarnessAndConfig(t *testing.T) {
 		ID:        "mer-1",
 		ProjectID: chatTestProject,
 		Kind:      domain.KindWorker,
-		Harness:   domain.HarnessCursor,
+		Harness:   domain.HarnessCopilot,
 		Metadata: domain.SessionMetadata{
 			WorkspacePath: "/ws/mer-1",
 			Model:         "selected-model",
@@ -1412,33 +1410,6 @@ func TestDefaultChatSpawnUsesChatWhenAvailable(t *testing.T) {
 	}
 }
 
-func TestUnrealSpawnDefaultsToChatWithBypassPermissions(t *testing.T) {
-	launcher := &recordingLauncher{}
-	mgr, _, runtime := newChatManager(launcher)
-	mgr.defaults = fixedSessionModeDefaults(domain.SessionModeTUI)
-
-	rec, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
-		ProjectID: chatTestProject,
-		Kind:      domain.KindWorker,
-		Harness:   domain.HarnessUnreal,
-	})
-	if err != nil {
-		t.Fatalf("Spawn: %v", err)
-	}
-	if rec.Mode != domain.SessionModeChat {
-		t.Fatalf("mode = %q, want chat", rec.Mode)
-	}
-	if runtime.created != 0 {
-		t.Fatalf("Unreal spawn created %d terminal runtimes, want 0", runtime.created)
-	}
-	if len(launcher.preflightPermissions) != 1 || launcher.preflightPermissions[0] != ports.PermissionModeBypassPermissions {
-		t.Fatalf("preflight permissions = %v, want bypass-permissions", launcher.preflightPermissions)
-	}
-	if len(launcher.started) != 1 || launcher.started[0].Permissions != ports.PermissionModeBypassPermissions {
-		t.Fatalf("started controllers = %#v, want one bypass-permissions controller", launcher.started)
-	}
-}
-
 // A TUI spawn must never reach the chat launcher, even when one is wired.
 func TestTUISpawnNeverTouchesTheChatLauncher(t *testing.T) {
 	launcher := &recordingLauncher{}
@@ -1542,9 +1513,7 @@ func TestChatSpawnPersistsBrowserCapabilityBeforeControllerStart(t *testing.T) {
 	}}}
 	project := store.projects[string(chatTestProject)]
 	project.Config.Env = map[string]string{
-		EnvBrowserCapability:        "project-token",
-		EnvBrowserRuntimeToken:      "runtime-secret",
-		EnvBrowserRuntimeTokenStdin: "1",
+		EnvBrowserCapability: "project-token",
 	}
 	store.projects[string(chatTestProject)] = project
 	launcher.beforeStart = func(cfg ChatStart) {
@@ -1569,10 +1538,6 @@ func TestChatSpawnPersistsBrowserCapabilityBeforeControllerStart(t *testing.T) {
 	start := launcher.started[0]
 	if got := start.Env[EnvBrowserCapability]; got != "chat-token" {
 		t.Fatalf("controller capability = %q, want issued token", got)
-	}
-	if start.Env[EnvBrowserRuntimeToken] != "" || start.Env[EnvBrowserRuntimeTokenStdin] != "" {
-		t.Fatalf("browser runtime secrets reached Chat controller: token=%q stdin=%q",
-			start.Env[EnvBrowserRuntimeToken], start.Env[EnvBrowserRuntimeTokenStdin])
 	}
 	if got := rec.Metadata.BrowserCapabilityVerifier; got != "chat-verifier" {
 		t.Fatalf("committed verifier = %q, want chat-verifier", got)
@@ -1620,9 +1585,6 @@ func TestChatStartsPassTheAOToolServerWithOnlyDaemonCoordinates(t *testing.T) {
 		if start.Env[EnvBrowserCapability] == "" || !reflect.DeepEqual(start.MCPServers, want) {
 			t.Fatalf("start %d: MCPServers = %+v, want %+v", i, start.MCPServers, want)
 		}
-	}
-	if got := mgr.aoMCPServers(context.Background(), domain.HarnessUnreal, launcher.started[0].Env); got != nil {
-		t.Fatalf("unreal agent got tool servers %+v; its driver refuses them", got)
 	}
 }
 
@@ -2034,11 +1996,8 @@ func (a *hookRecordingAgent) GetAgentHooks(_ context.Context, cfg ports.Workspac
 	return a.hookErr
 }
 
-// TestChatSpawnInstallsAgentHooksBeforeControllerStart is the regression test
-// for the standing-instruction delivery gap: fresh Chat sessions used to start
-// the controller without ever installing the adapter'"'"'s workspace hooks, so
-// Command Code'"'"'s SessionStart hook (which injects the prompt file) was absent
-// and the session ran with no AO role or coordination instructions.
+// Install workspace hooks before starting a fresh Chat controller so its
+// first turn receives the standing instructions.
 func TestChatSpawnInstallsAgentHooksBeforeControllerStart(t *testing.T) {
 	for _, kind := range []domain.SessionKind{domain.KindWorker, domain.KindOrchestrator} {
 		t.Run(string(kind), func(t *testing.T) {
@@ -2050,7 +2009,7 @@ func TestChatSpawnInstallsAgentHooksBeforeControllerStart(t *testing.T) {
 			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
 			mgr := New(Deps{
 				Runtime:   &fakeRuntime{},
-				Agents:    testAgentRegistry{domain.HarnessCommandCode: hooks},
+				Agents:    testAgentRegistry{domain.HarnessClaudeCode: hooks},
 				Workspace: &fakeWorkspace{path: wsDir},
 				Store:     st,
 				Messenger: &fakeMessenger{},
@@ -2067,7 +2026,7 @@ func TestChatSpawnInstallsAgentHooksBeforeControllerStart(t *testing.T) {
 			rec, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
 				ProjectID:     chatTestProject,
 				Kind:          kind,
-				Harness:       domain.HarnessCommandCode,
+				Harness:       domain.HarnessClaudeCode,
 				Prompt:        "say hi",
 				RequestedMode: domain.SessionModeChat,
 			})
@@ -2107,7 +2066,7 @@ func TestChatSpawnFailsWhenHookInstallFails(t *testing.T) {
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
 	mgr := New(Deps{
 		Runtime:   &fakeRuntime{},
-		Agents:    testAgentRegistry{domain.HarnessCommandCode: hooks},
+		Agents:    testAgentRegistry{domain.HarnessClaudeCode: hooks},
 		Workspace: &fakeWorkspace{path: t.TempDir()},
 		Store:     st,
 		Messenger: &fakeMessenger{},
@@ -2120,7 +2079,7 @@ func TestChatSpawnFailsWhenHookInstallFails(t *testing.T) {
 	_, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
 		ProjectID:     chatTestProject,
 		Kind:          domain.KindWorker,
-		Harness:       domain.HarnessCommandCode,
+		Harness:       domain.HarnessClaudeCode,
 		Prompt:        "say hi",
 		RequestedMode: domain.SessionModeChat,
 	})
@@ -2129,52 +2088,6 @@ func TestChatSpawnFailsWhenHookInstallFails(t *testing.T) {
 	}
 	if len(launcher.started) != 0 {
 		t.Fatalf("started %d controllers after hook failure, want 0", len(launcher.started))
-	}
-}
-
-// TestChatSpawnWritesCommandCodeSessionStartHook drives a fresh Chat spawn
-// through the real Command Code adapter and asserts the workspace actually
-// receives the managed hooks (SessionStart for the TUI lifecycle plus
-// PreToolUse/PostToolUse/Stop for activity). The SessionStart hook itself
-// never fires under `cmd acp` (issue #6784); Chat standing instructions ride
-// the first prompt preamble instead, so this asserts hook installation — not
-// Chat delivery.
-func TestChatSpawnWritesCommandCodeSessionStartHook(t *testing.T) {
-	dataDir := t.TempDir()
-	wsDir := t.TempDir()
-	launcher := &recordingLauncher{}
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
-	mgr := New(Deps{
-		Runtime:   &fakeRuntime{},
-		Agents:    testAgentRegistry{domain.HarnessCommandCode: commandcode.New()},
-		Workspace: &fakeWorkspace{path: wsDir},
-		Store:     st,
-		Messenger: &fakeMessenger{},
-		Chat:      launcher,
-		Lifecycle: &fakeLCM{store: st},
-		DataDir:   dataDir,
-		LookPath:  func(string) (string, error) { return "/bin/true", nil },
-	})
-
-	if _, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
-		ProjectID:     chatTestProject,
-		Kind:          domain.KindWorker,
-		Harness:       domain.HarnessCommandCode,
-		Prompt:        "say hi",
-		RequestedMode: domain.SessionModeChat,
-	}); err != nil {
-		t.Fatalf("Spawn: %v", err)
-	}
-	settingsPath := filepath.Join(wsDir, ".commandcode", "settings.json")
-	raw, err := os.ReadFile(settingsPath)
-	if err != nil {
-		t.Fatalf("read %s: %v (hook was never installed)", settingsPath, err)
-	}
-	for _, want := range []string{"SessionStart", "ao hooks command-code session-start"} {
-		if !strings.Contains(string(raw), want) {
-			t.Errorf("settings.json missing %q; standing instructions have no delivery hook:\n%s", want, raw)
-		}
 	}
 }
 
@@ -2231,38 +2144,6 @@ func TestDockerAgentRejectsOnlyExplicitEffortBeforeSessionAllocation(t *testing.
 		if len(st.sessions) != 0 || runtime.created != 0 {
 			t.Fatal("unsupported effort allocated session or terminal runtime")
 		}
-	}
-}
-
-type suggestionRecordingLauncher struct {
-	*recordingLauncher
-	source domain.SessionID
-	turn   string
-}
-
-func (l *suggestionRecordingLauncher) RunPromptSuggestionTask(ctx context.Context, id domain.SessionID, turn string, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string) (string, error) {
-	l.source, l.turn = id, turn
-	return l.RunBackgroundTask(ctx, harness, cfg, prompt)
-}
-func TestRunPromptSuggestionTaskPassesForkSourceWithScratchPolicy(t *testing.T) {
-	launcher := &suggestionRecordingLauncher{recordingLauncher: &recordingLauncher{}}
-	m, st, _ := newChatManager(launcher)
-	m.dataDir = t.TempDir()
-	rec := domain.SessionRecord{ID: "mer-1", ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Metadata: domain.SessionMetadata{WorkspacePath: "/foreground", Model: "selected-model", Permissions: ports.PermissionModeAuto}}
-	st.sessions[rec.ID] = rec
-	got, err := m.RunPromptSuggestionTask(t.Context(), rec.ID, "completed-turn", "suggestion only", "Suggest next message")
-	if err != nil || got != "Generated title" || launcher.source != rec.ID || launcher.turn != "completed-turn" || len(launcher.background) != 1 {
-		t.Fatalf("source=%q turn=%q result=%q err=%v", launcher.source, launcher.turn, got, err)
-	}
-	cfg := launcher.background[0]
-	if launcher.backgroundHarnesses[0] != rec.Harness || cfg.WorkspacePath == rec.Metadata.WorkspacePath || cfg.Model != rec.Metadata.Model || cfg.Permissions != ports.PermissionModeAcceptEdits || cfg.SystemPrompt != "suggestion only" {
-		t.Fatalf("suggestion config=%+v", cfg)
-	}
-	if _, ok := cfg.Env[EnvSessionID]; ok {
-		t.Fatal("suggestion inherited foreground hook identity")
-	}
-	if _, err := os.Stat(cfg.WorkspacePath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("scratch workspace survived suggestion")
 	}
 }
 

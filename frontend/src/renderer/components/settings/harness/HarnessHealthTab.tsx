@@ -1,7 +1,5 @@
 import { Check, Copy, LoaderCircle, RefreshCw } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
-import { versionLabel } from "../../../hooks/useHarnessUpdates";
-import { MiddleTruncatedText } from "../../MiddleTruncatedText";
 import { Button } from "../../ui/button";
 import type { HarnessDetails } from "./describe-harness";
 import { detectedCredential } from "./harness-diagnostics";
@@ -19,7 +17,7 @@ export function HarnessHealthTab({ details, checking, authCheckFailed, updateErr
 	onCopyReport: () => void;
 }) {
 	const { t } = useTranslation();
-	const { readinessAgent, advisory, isInstalled, renewsOnRun } = details;
+	const { readinessAgent, isInstalled, renewsOnRun } = details;
 	const installation = readinessAgent?.installation;
 	const installState: { tone: HarnessTone; label: string } = installation?.state === "installed" ? { tone: "ok", label: t("settings.harness.installed") }
 		: installation?.state === "not_installed" ? { tone: "off", label: t("settings.harness.notInstalled") }
@@ -30,8 +28,7 @@ export function HarnessHealthTab({ details, checking, authCheckFailed, updateErr
 		: details.authSummary;
 	// Only facts AO has observed: a row with nothing to report is left out rather than filled with a placeholder.
 	const credential = detectedCredential(details, t);
-	const executable = advisory?.binaryPath || details.job?.expectedDestination;
-	const hasDetails = Boolean((isInstalled && details.currentVersion) || advisory?.latestVersion || details.maintenanceMethod);
+	const executable = details.job?.expectedDestination;
 	return <div className="flex flex-col gap-6">
 		{updateError ? <p role="alert" className="break-words text-xs text-error">{updateError}</p> : null}
 		<HarnessDetailGroup title={t("settings.harness.health.status")}>
@@ -51,21 +48,6 @@ export function HarnessHealthTab({ details, checking, authCheckFailed, updateErr
 				<span className="text-xs text-settings-label"><HarnessTimestamp value={installation?.checkedAt} />{installation?.freshness === "stale" ? ` · ${t("settings.harness.health.stale")}` : ""}</span>
 			</HarnessDetailRow> : null}
 		</HarnessDetailGroup>
-		{hasDetails ? <HarnessDetailGroup title={t("settings.harness.health.details")}>
-			{/* One version row: the installed release with how it compares to the latest. */}
-			{isInstalled && details.currentVersion ? <HarnessDetailRow label={t(details.versionUnverified ? "settings.harness.lastObservedVersion" : "settings.harness.installedVersion")}>
-				<MiddleTruncatedText className="whitespace-nowrap font-mono text-xs text-settings-label" text={details.versionText} />
-				{details.updateAvailable ? <MiddleTruncatedText className="whitespace-nowrap text-xs font-medium text-settings-accent" text={versionLabel(advisory!.latestVersion!)} format={(version) => t("settings.harness.versionAvailable", { version })} />
-					: advisory?.latestVersion && !details.updateUnknown ? <span className="text-xs text-settings-muted">{t(advisory.status === "ahead_of_latest" ? "settings.harness.aheadOfLatest" : "settings.harness.latest")}</span> : null}
-			</HarnessDetailRow> : null}
-			{advisory?.latestVersion && !(isInstalled && details.currentVersion) ? <HarnessDetailRow label={t("settings.harness.health.latestVersion")}>
-				<MiddleTruncatedText className="whitespace-nowrap font-mono text-xs text-settings-label" text={versionLabel(advisory.latestVersion)} />
-				{details.updateAvailable ? <span className="whitespace-nowrap text-xs font-medium text-settings-accent">{t("settings.harness.updateAvailable")}</span> : null}
-			</HarnessDetailRow> : null}
-			{details.maintenanceMethod ? <HarnessDetailRow label={t("settings.harness.installMethod")}>
-				<span className="text-xs text-settings-label">{details.maintenanceMethod.label}</span>
-			</HarnessDetailRow> : null}
-		</HarnessDetailGroup> : null}
 		<div className="flex flex-wrap gap-2">
 			<Button type="button" size="sm" variant="secondary" disabled={checking || details.busy} onClick={onCheckAgain}>
 				{checking ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <RefreshCw aria-hidden="true" />}

@@ -83,11 +83,6 @@ func (p SessionInterfaceTransitionPhase) Terminal() bool {
 	}
 }
 
-// SessionInterfaceTransitionDegradedIdentityReset marks a handoff that gave up
-// its strict native-history transfer and started the target fresh because the
-// installed harness adapter never declared a compatible TUI+Chat identity pair.
-const SessionInterfaceTransitionDegradedIdentityReset = "identity-reset"
-
 // SessionInterfaceTransition is the durable controller-handoff record, for a
 // move between interfaces or between provider accounts. The session row (and
 // its account binding) remains the authority for what is committed; this row

@@ -201,24 +201,6 @@ func (q *Queries) CompleteUsageBindingIfSettled(ctx context.Context, arg Complet
 	return result.RowsAffected()
 }
 
-const deleteUsagePriceOverrides = `-- name: DeleteUsagePriceOverrides :exec
-DELETE FROM usage_price_overrides
-`
-
-func (q *Queries) DeleteUsagePriceOverrides(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, deleteUsagePriceOverrides)
-	return err
-}
-
-const deleteUsageTierRepair = `-- name: DeleteUsageTierRepair :exec
-DELETE FROM usage_tier_repairs WHERE usage_source_id = ?
-`
-
-func (q *Queries) DeleteUsageTierRepair(ctx context.Context, usageSourceID int64) error {
-	_, err := q.db.ExecContext(ctx, deleteUsageTierRepair, usageSourceID)
-	return err
-}
-
 const enrichModelUsageEventProviderUsage = `-- name: EnrichModelUsageEventProviderUsage :execrows
 UPDATE model_usage_events
 SET provider_usage_json = ?1
@@ -488,26 +470,6 @@ func (q *Queries) GetUsageSourceWithBindingAndSession(ctx context.Context, id in
 	return i, err
 }
 
-const hasOpenUsageAttribution = `-- name: HasOpenUsageAttribution :one
-SELECT CAST(EXISTS (
-    SELECT 1
-    FROM model_usage_events
-    WHERE model_usage_events.usage_source_id = ?
-      AND (model_usage_events.billing_provider_id IS NULL
-           OR model_usage_events.billing_provider_source = 'inferred')
-) AS INTEGER)
-`
-
-// Whether this source still owns an event a repair pass could finish. Cheaper
-// than listing them, and it is asked once per applied chunk on a routed
-// binding.
-func (q *Queries) HasOpenUsageAttribution(ctx context.Context, usageSourceID int64) (int64, error) {
-	row := q.db.QueryRowContext(ctx, hasOpenUsageAttribution, usageSourceID)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const hasPendingUsageDiscovery = `-- name: HasPendingUsageDiscovery :one
 SELECT CAST(EXISTS (
     SELECT 1
@@ -518,15 +480,6 @@ SELECT CAST(EXISTS (
           ub.harness IN ('kimi', 'qwen')
           OR ub.state = 'discovering'
           OR ub.last_error_code = 'source_discovery_pending'
-          OR (
-              ub.harness = 'pi'
-              AND NOT EXISTS (
-                  SELECT 1
-                  FROM usage_sources source
-                  WHERE source.binding_id = ub.id
-                    AND source.kind = 'pi_session'
-              )
-          )
           OR EXISTS (
               SELECT 1
               FROM usage_codex_pending_children pending
@@ -547,23 +500,6 @@ SELECT CAST(EXISTS (
                     LIMIT 1
                 )
           )
-      )
-) OR EXISTS (
-    SELECT 1
-    FROM sessions s
-    WHERE s.is_terminated = 0
-      AND s.activity_state <> 'exited'
-      AND s.harness = 'pi'
-      AND trim(s.agent_session_id) <> ''
-      AND (
-          trim(s.runtime_launch_id) = ''
-          OR s.agent_session_id_launch_id = s.runtime_launch_id
-      )
-      AND NOT EXISTS (
-          SELECT 1
-          FROM usage_bindings ub
-          WHERE ub.session_id = s.id
-            AND ub.harness = 'pi'
       )
 ) AS INTEGER)
 `
@@ -640,36 +576,6 @@ func (q *Queries) InsertModelUsageEvent(ctx context.Context, arg InsertModelUsag
 	var id int64
 	err := row.Scan(&id)
 	return id, err
-}
-
-const insertUsagePriceOverride = `-- name: InsertUsagePriceOverride :exec
-INSERT INTO usage_price_overrides (
-    model_id, input_usd_per_mtok, output_usd_per_mtok,
-    cache_read_usd_per_mtok, cache_write_usd_per_mtok, price_as, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?)
-`
-
-type InsertUsagePriceOverrideParams struct {
-	ModelID              string
-	InputUsdPerMtok      sql.NullString
-	OutputUsdPerMtok     sql.NullString
-	CacheReadUsdPerMtok  sql.NullString
-	CacheWriteUsdPerMtok sql.NullString
-	PriceAs              sql.NullString
-	UpdatedAt            time.Time
-}
-
-func (q *Queries) InsertUsagePriceOverride(ctx context.Context, arg InsertUsagePriceOverrideParams) error {
-	_, err := q.db.ExecContext(ctx, insertUsagePriceOverride,
-		arg.ModelID,
-		arg.InputUsdPerMtok,
-		arg.OutputUsdPerMtok,
-		arg.CacheReadUsdPerMtok,
-		arg.CacheWriteUsdPerMtok,
-		arg.PriceAs,
-		arg.UpdatedAt,
-	)
-	return err
 }
 
 const insertUsageSource = `-- name: InsertUsageSource :one
@@ -938,153 +844,6 @@ func (q *Queries) ListLatestRetiredCodexReplacementClaimsByPath(ctx context.Cont
 	return items, nil
 }
 
-const listLegacyUsageEvents = `-- name: ListLegacyUsageEvents :many
-SELECT
-    event.id,
-    event.binding_id,
-    event.usage_source_id,
-    event.provider_id,
-    event.billing_provider_id,
-    event.billing_provider_source,
-    event.model_id,
-    event.usage_measurement_kind,
-    event.input_tokens,
-    event.cached_input_tokens,
-    event.uncached_input_tokens,
-    event.output_tokens,
-    event.provider_usage_json,
-    event.pricing_version,
-    event.source_event_key
-FROM model_usage_events event
-WHERE event.usage_source_id = ?1
-  AND (event.billing_provider_id IS NULL OR event.billing_provider_source = 'inferred')
-ORDER BY event.id
-`
-
-type ListLegacyUsageEventsRow struct {
-	ID                    int64
-	BindingID             int64
-	UsageSourceID         int64
-	ProviderID            string
-	BillingProviderID     sql.NullString
-	BillingProviderSource sql.NullString
-	ModelID               string
-	UsageMeasurementKind  string
-	InputTokens           sql.NullInt64
-	CachedInputTokens     sql.NullInt64
-	UncachedInputTokens   sql.NullInt64
-	OutputTokens          sql.NullInt64
-	ProviderUsageJson     sql.NullString
-	PricingVersion        string
-	SourceEventKey        string
-}
-
-func (q *Queries) ListLegacyUsageEvents(ctx context.Context, usageSourceID int64) ([]ListLegacyUsageEventsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listLegacyUsageEvents, usageSourceID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListLegacyUsageEventsRow{}
-	for rows.Next() {
-		var i ListLegacyUsageEventsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.BindingID,
-			&i.UsageSourceID,
-			&i.ProviderID,
-			&i.BillingProviderID,
-			&i.BillingProviderSource,
-			&i.ModelID,
-			&i.UsageMeasurementKind,
-			&i.InputTokens,
-			&i.CachedInputTokens,
-			&i.UncachedInputTokens,
-			&i.OutputTokens,
-			&i.ProviderUsageJson,
-			&i.PricingVersion,
-			&i.SourceEventKey,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listLegacyUsageSourceIDs = `-- name: ListLegacyUsageSourceIDs :many
-SELECT DISTINCT mue.usage_source_id
-FROM model_usage_events mue
-WHERE mue.billing_provider_id IS NULL
-   OR mue.billing_provider_source = 'inferred'
-ORDER BY mue.usage_source_id
-`
-
-// Open attribution: never attributed, or attributed only by inference and so
-// still replaceable by an observation. This is exactly what the partial index
-// idx_model_usage_events_open_attribution holds, so the sources are read from
-// that index alone. Every event's usage_source_id references usage_sources, so
-// no join is needed; with the join the planner left the partial index for the
-// full usage_source index once sqlite_stat1 existed.
-func (q *Queries) ListLegacyUsageSourceIDs(ctx context.Context) ([]int64, error) {
-	rows, err := q.db.QueryContext(ctx, listLegacyUsageSourceIDs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []int64{}
-	for rows.Next() {
-		var usage_source_id int64
-		if err := rows.Scan(&usage_source_id); err != nil {
-			return nil, err
-		}
-		items = append(items, usage_source_id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listUntimedUsageSourceIDs = `-- name: ListUntimedUsageSourceIDs :many
-SELECT DISTINCT usage_source_id
-FROM model_usage_events
-WHERE created_at IS NULL
-ORDER BY usage_source_id
-`
-
-func (q *Queries) ListUntimedUsageSourceIDs(ctx context.Context) ([]int64, error) {
-	rows, err := q.db.QueryContext(ctx, listUntimedUsageSourceIDs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []int64{}
-	for rows.Next() {
-		var usage_source_id int64
-		if err := rows.Scan(&usage_source_id); err != nil {
-			return nil, err
-		}
-		items = append(items, usage_source_id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listUsageBindingsForCodexParent = `-- name: ListUsageBindingsForCodexParent :many
 SELECT DISTINCT ub.id, ub.session_id, ub.harness, ub.native_root_id, ub.initial_model_id, ub.state, ub.last_error_code, ub.updated_at, ub.provider_hint
 FROM usage_bindings ub
@@ -1183,96 +942,6 @@ func (q *Queries) ListUsageBindingsForSession(ctx context.Context, sessionID dom
 	return items, nil
 }
 
-const listUsageCostCandidates = `-- name: ListUsageCostCandidates :many
-SELECT
-    event.id,
-    event.binding_id,
-    event.provider_id,
-    event.billing_provider_id,
-    event.model_id,
-    event.usage_measurement_kind,
-    event.input_tokens,
-    event.cached_input_tokens,
-    event.uncached_input_tokens,
-    event.output_tokens,
-    event.provider_usage_json,
-    event.service_tier,
-    event.pricing_version,
-    event.source_event_key
-FROM model_usage_events event
-WHERE event.billing_provider_id IS NOT NULL
-  AND CASE lower(trim(event.billing_provider_id))
-        WHEN 'z.ai' THEN 'zai'
-        ELSE lower(trim(event.billing_provider_id))
-  END = ?1
-  AND event.estimated_cost_nanos IS NULL
-  AND event.pricing_version <> ?2
-  AND event.id > ?3
-ORDER BY event.id
-LIMIT 256
-`
-
-type ListUsageCostCandidatesParams struct {
-	BillingProviderID sql.NullString
-	PricingVersion    string
-	AfterID           int64
-}
-
-type ListUsageCostCandidatesRow struct {
-	ID                   int64
-	BindingID            int64
-	ProviderID           string
-	BillingProviderID    sql.NullString
-	ModelID              string
-	UsageMeasurementKind string
-	InputTokens          sql.NullInt64
-	CachedInputTokens    sql.NullInt64
-	UncachedInputTokens  sql.NullInt64
-	OutputTokens         sql.NullInt64
-	ProviderUsageJson    sql.NullString
-	ServiceTier          sql.NullString
-	PricingVersion       string
-	SourceEventKey       string
-}
-
-func (q *Queries) ListUsageCostCandidates(ctx context.Context, arg ListUsageCostCandidatesParams) ([]ListUsageCostCandidatesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listUsageCostCandidates, arg.BillingProviderID, arg.PricingVersion, arg.AfterID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListUsageCostCandidatesRow{}
-	for rows.Next() {
-		var i ListUsageCostCandidatesRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.BindingID,
-			&i.ProviderID,
-			&i.BillingProviderID,
-			&i.ModelID,
-			&i.UsageMeasurementKind,
-			&i.InputTokens,
-			&i.CachedInputTokens,
-			&i.UncachedInputTokens,
-			&i.OutputTokens,
-			&i.ProviderUsageJson,
-			&i.ServiceTier,
-			&i.PricingVersion,
-			&i.SourceEventKey,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listUsageDiscoveryBindings = `-- name: ListUsageDiscoveryBindings :many
 SELECT ub.id, ub.session_id, ub.harness, ub.native_root_id, ub.initial_model_id, ub.state, ub.last_error_code, ub.updated_at, ub.provider_hint
 FROM usage_bindings ub
@@ -1294,20 +963,11 @@ WHERE (s.is_terminated = 0 OR ub.state = 'finalizing')
           WHERE us.binding_id = ub.id
             AND us.kind = 'codex_rollout'
       ))
-      OR (ub.harness = 'pi' AND NOT EXISTS (
-          SELECT 1
-          FROM usage_sources us
-          WHERE us.binding_id = ub.id
-            AND us.kind = 'pi_session'
-      ))
       OR EXISTS (
           SELECT 1
           FROM usage_sources us
           WHERE us.binding_id = ub.id
-            AND (
-                ub.harness = 'codex' AND us.kind = 'codex_rollout'
-                OR ub.harness = 'pi' AND us.kind = 'pi_session'
-            )
+            AND ub.harness = 'codex' AND us.kind = 'codex_rollout'
             AND us.state = 'error'
             AND us.last_error_code IN ('artifact_missing', 'source_read_failed')
       )
@@ -1360,150 +1020,10 @@ func (q *Queries) ListUsageDiscoveryBindings(ctx context.Context, arg ListUsageD
 	return items, nil
 }
 
-const listUsageModelCostCandidates = `-- name: ListUsageModelCostCandidates :many
-SELECT event.id, event.binding_id, event.usage_source_id, event.provider_id, event.billing_provider_id, event.model_id, event.usage_measurement_kind, event.input_tokens, event.cached_input_tokens, event.uncached_input_tokens, event.output_tokens, event.provider_usage_json, event.source_event_key, event.created_at, event.input_cost_nanos, event.cached_input_cost_nanos, event.output_cost_nanos, event.estimated_cost_nanos, event.pricing_version, event.billing_provider_source, event.service_tier, event.provider_message_id
-FROM model_usage_events event
-WHERE event.model_id = ?1
-  AND (event.estimated_cost_nanos IS NULL
-       OR event.pricing_version LIKE 'ao-catalog:%'
-       OR event.pricing_version LIKE 'ao-override:%')
-  AND event.id > ?2
-ORDER BY event.id
-LIMIT 256
-`
-
-type ListUsageModelCostCandidatesParams struct {
-	ModelID string
-	AfterID int64
-}
-
-type ListUsageModelCostCandidatesRow struct {
-	ModelUsageEvent ModelUsageEvent
-}
-
-func (q *Queries) ListUsageModelCostCandidates(ctx context.Context, arg ListUsageModelCostCandidatesParams) ([]ListUsageModelCostCandidatesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listUsageModelCostCandidates, arg.ModelID, arg.AfterID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListUsageModelCostCandidatesRow{}
-	for rows.Next() {
-		var i ListUsageModelCostCandidatesRow
-		if err := rows.Scan(
-			&i.ModelUsageEvent.ID,
-			&i.ModelUsageEvent.BindingID,
-			&i.ModelUsageEvent.UsageSourceID,
-			&i.ModelUsageEvent.ProviderID,
-			&i.ModelUsageEvent.BillingProviderID,
-			&i.ModelUsageEvent.ModelID,
-			&i.ModelUsageEvent.UsageMeasurementKind,
-			&i.ModelUsageEvent.InputTokens,
-			&i.ModelUsageEvent.CachedInputTokens,
-			&i.ModelUsageEvent.UncachedInputTokens,
-			&i.ModelUsageEvent.OutputTokens,
-			&i.ModelUsageEvent.ProviderUsageJson,
-			&i.ModelUsageEvent.SourceEventKey,
-			&i.ModelUsageEvent.CreatedAt,
-			&i.ModelUsageEvent.InputCostNanos,
-			&i.ModelUsageEvent.CachedInputCostNanos,
-			&i.ModelUsageEvent.OutputCostNanos,
-			&i.ModelUsageEvent.EstimatedCostNanos,
-			&i.ModelUsageEvent.PricingVersion,
-			&i.ModelUsageEvent.BillingProviderSource,
-			&i.ModelUsageEvent.ServiceTier,
-			&i.ModelUsageEvent.ProviderMessageID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listUsagePriceOverrides = `-- name: ListUsagePriceOverrides :many
-SELECT model_id, input_usd_per_mtok, output_usd_per_mtok, cache_read_usd_per_mtok, cache_write_usd_per_mtok, price_as, updated_at FROM usage_price_overrides ORDER BY model_id
-`
-
-func (q *Queries) ListUsagePriceOverrides(ctx context.Context) ([]UsagePriceOverride, error) {
-	rows, err := q.db.QueryContext(ctx, listUsagePriceOverrides)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []UsagePriceOverride{}
-	for rows.Next() {
-		var i UsagePriceOverride
-		if err := rows.Scan(
-			&i.ModelID,
-			&i.InputUsdPerMtok,
-			&i.OutputUsdPerMtok,
-			&i.CacheReadUsdPerMtok,
-			&i.CacheWriteUsdPerMtok,
-			&i.PriceAs,
-			&i.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listUsagePricedVersions = `-- name: ListUsagePricedVersions :many
-SELECT DISTINCT pricing_version
-FROM model_usage_events
-WHERE estimated_cost_nanos IS NOT NULL
-  AND pricing_version >= ?1
-  AND pricing_version < ?2
-ORDER BY pricing_version
-`
-
-type ListUsagePricedVersionsParams struct {
-	VersionFrom string
-	VersionTo   string
-}
-
-func (q *Queries) ListUsagePricedVersions(ctx context.Context, arg ListUsagePricedVersionsParams) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listUsagePricedVersions, arg.VersionFrom, arg.VersionTo)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var pricing_version string
-		if err := rows.Scan(&pricing_version); err != nil {
-			return nil, err
-		}
-		items = append(items, pricing_version)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listUsageReportEvents = `-- name: ListUsageReportEvents :many
 SELECT
     model_usage_events.created_at,
     model_usage_events.provider_id,
-    model_usage_events.billing_provider_id,
     model_usage_events.model_id,
     model_usage_events.service_tier,
     model_usage_events.cached_input_tokens,
@@ -1523,10 +1043,6 @@ SELECT
                 json_extract(model_usage_events.provider_usage_json, '$.ao_derived_cache_write_input_tokens'))
         END
     END, -1) AS INTEGER) AS cache_write_tokens,
-    CAST(COALESCE(CASE WHEN model_usage_events.provider_id = 'anthropic' AND json_valid(model_usage_events.provider_usage_json)
-        THEN COALESCE(
-            json_extract(model_usage_events.provider_usage_json, '$.cache_creation.ephemeral_1h_input_tokens'),
-            json_extract(model_usage_events.provider_usage_json, '$.ao_derived_cache_write_1h_input_tokens')) END, -1) AS INTEGER) AS cache_write_1h_tokens,
     usage_bindings.harness,
     usage_bindings.session_id,
     sessions.project_id,
@@ -1548,7 +1064,6 @@ type ListUsageReportEventsParams struct {
 type ListUsageReportEventsRow struct {
 	CreatedAt            sql.NullTime
 	ProviderID           string
-	BillingProviderID    sql.NullString
 	ModelID              string
 	ServiceTier          sql.NullString
 	CachedInputTokens    sql.NullInt64
@@ -1559,7 +1074,6 @@ type ListUsageReportEventsRow struct {
 	OutputCostNanos      sql.NullInt64
 	EstimatedCostNanos   sql.NullInt64
 	CacheWriteTokens     int64
-	CacheWrite1hTokens   int64
 	Harness              domain.AgentHarness
 	SessionID            domain.SessionID
 	ProjectID            *domain.ProjectID
@@ -1578,7 +1092,6 @@ func (q *Queries) ListUsageReportEvents(ctx context.Context, arg ListUsageReport
 		if err := rows.Scan(
 			&i.CreatedAt,
 			&i.ProviderID,
-			&i.BillingProviderID,
 			&i.ModelID,
 			&i.ServiceTier,
 			&i.CachedInputTokens,
@@ -1589,76 +1102,10 @@ func (q *Queries) ListUsageReportEvents(ctx context.Context, arg ListUsageReport
 			&i.OutputCostNanos,
 			&i.EstimatedCostNanos,
 			&i.CacheWriteTokens,
-			&i.CacheWrite1hTokens,
 			&i.Harness,
 			&i.SessionID,
 			&i.ProjectID,
 			&i.SessionTitle,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listUsageRepriceCandidates = `-- name: ListUsageRepriceCandidates :many
-SELECT event.id, event.binding_id, event.usage_source_id, event.provider_id, event.billing_provider_id, event.model_id, event.usage_measurement_kind, event.input_tokens, event.cached_input_tokens, event.uncached_input_tokens, event.output_tokens, event.provider_usage_json, event.source_event_key, event.created_at, event.input_cost_nanos, event.cached_input_cost_nanos, event.output_cost_nanos, event.estimated_cost_nanos, event.pricing_version, event.billing_provider_source, event.service_tier, event.provider_message_id
-FROM model_usage_events event
-WHERE event.pricing_version = ?1
-  AND event.estimated_cost_nanos IS NOT NULL
-  AND event.id > ?2
-ORDER BY event.id
-LIMIT 256
-`
-
-type ListUsageRepriceCandidatesParams struct {
-	PricingVersion string
-	AfterID        int64
-}
-
-type ListUsageRepriceCandidatesRow struct {
-	ModelUsageEvent ModelUsageEvent
-}
-
-func (q *Queries) ListUsageRepriceCandidates(ctx context.Context, arg ListUsageRepriceCandidatesParams) ([]ListUsageRepriceCandidatesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listUsageRepriceCandidates, arg.PricingVersion, arg.AfterID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListUsageRepriceCandidatesRow{}
-	for rows.Next() {
-		var i ListUsageRepriceCandidatesRow
-		if err := rows.Scan(
-			&i.ModelUsageEvent.ID,
-			&i.ModelUsageEvent.BindingID,
-			&i.ModelUsageEvent.UsageSourceID,
-			&i.ModelUsageEvent.ProviderID,
-			&i.ModelUsageEvent.BillingProviderID,
-			&i.ModelUsageEvent.ModelID,
-			&i.ModelUsageEvent.UsageMeasurementKind,
-			&i.ModelUsageEvent.InputTokens,
-			&i.ModelUsageEvent.CachedInputTokens,
-			&i.ModelUsageEvent.UncachedInputTokens,
-			&i.ModelUsageEvent.OutputTokens,
-			&i.ModelUsageEvent.ProviderUsageJson,
-			&i.ModelUsageEvent.SourceEventKey,
-			&i.ModelUsageEvent.CreatedAt,
-			&i.ModelUsageEvent.InputCostNanos,
-			&i.ModelUsageEvent.CachedInputCostNanos,
-			&i.ModelUsageEvent.OutputCostNanos,
-			&i.ModelUsageEvent.EstimatedCostNanos,
-			&i.ModelUsageEvent.PricingVersion,
-			&i.ModelUsageEvent.BillingProviderSource,
-			&i.ModelUsageEvent.ServiceTier,
-			&i.ModelUsageEvent.ProviderMessageID,
 		); err != nil {
 			return nil, err
 		}
@@ -1710,33 +1157,6 @@ func (q *Queries) ListUsageSourcesForBinding(ctx context.Context, bindingID int6
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listUsageTierRepairSourceIDs = `-- name: ListUsageTierRepairSourceIDs :many
-SELECT usage_source_id FROM usage_tier_repairs ORDER BY usage_source_id
-`
-
-func (q *Queries) ListUsageTierRepairSourceIDs(ctx context.Context) ([]int64, error) {
-	rows, err := q.db.QueryContext(ctx, listUsageTierRepairSourceIDs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []int64{}
-	for rows.Next() {
-		var usage_source_id int64
-		if err := rows.Scan(&usage_source_id); err != nil {
-			return nil, err
-		}
-		items = append(items, usage_source_id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -1900,58 +1320,6 @@ func (q *Queries) RehomeOpenUsageEventToReplacementSource(ctx context.Context, a
 	return result.RowsAffected()
 }
 
-const setUntieredUsageEventTier = `-- name: SetUntieredUsageEventTier :execrows
-UPDATE model_usage_events
-SET service_tier = ?1,
-    input_cost_nanos = NULL,
-    cached_input_cost_nanos = NULL,
-    output_cost_nanos = NULL,
-    estimated_cost_nanos = NULL,
-    pricing_version = ''
-WHERE binding_id = ?2
-  AND source_event_key = ?3
-  AND service_tier IS NULL
-  AND (estimated_cost_nanos IS NULL
-       OR pricing_version LIKE 'ao-catalog:%'
-       OR pricing_version LIKE 'ao-override:%')
-`
-
-type SetUntieredUsageEventTierParams struct {
-	ServiceTier    sql.NullString
-	BindingID      int64
-	SourceEventKey string
-}
-
-func (q *Queries) SetUntieredUsageEventTier(ctx context.Context, arg SetUntieredUsageEventTierParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, setUntieredUsageEventTier, arg.ServiceTier, arg.BindingID, arg.SourceEventKey)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-const setUntimedUsageEventTime = `-- name: SetUntimedUsageEventTime :execrows
-UPDATE model_usage_events
-SET created_at = ?1
-WHERE binding_id = ?2
-  AND source_event_key = ?3
-  AND created_at IS NULL
-`
-
-type SetUntimedUsageEventTimeParams struct {
-	CreatedAt      sql.NullTime
-	BindingID      int64
-	SourceEventKey string
-}
-
-func (q *Queries) SetUntimedUsageEventTime(ctx context.Context, arg SetUntimedUsageEventTimeParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, setUntimedUsageEventTime, arg.CreatedAt, arg.BindingID, arg.SourceEventKey)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const touchUsageBinding = `-- name: TouchUsageBinding :exec
 UPDATE usage_bindings SET updated_at = ? WHERE id = ?
 `
@@ -1964,121 +1332,6 @@ type TouchUsageBindingParams struct {
 func (q *Queries) TouchUsageBinding(ctx context.Context, arg TouchUsageBindingParams) error {
 	_, err := q.db.ExecContext(ctx, touchUsageBinding, arg.UpdatedAt, arg.ID)
 	return err
-}
-
-const updateLegacyUsageEvent = `-- name: UpdateLegacyUsageEvent :one
-UPDATE model_usage_events
-SET billing_provider_id = ?1,
-    billing_provider_source = ?2,
-    -- The reparse is the only way a pre-capture event can ever gain its bounded
-    -- provider object, and it is exactly what makes the event priceable.
-    provider_usage_json = ?3,
-    service_tier = COALESCE(service_tier, ?4),
-    input_cost_nanos = ?5,
-    cached_input_cost_nanos = ?6,
-    output_cost_nanos = ?7,
-    estimated_cost_nanos = ?8,
-    pricing_version = ?9
-WHERE model_usage_events.id = ?10
-  AND model_usage_events.binding_id = ?11
-  AND model_usage_events.usage_source_id = ?12
-  -- Writable while the attribution is still open. An observation is final, so
-  -- this can promote an inference exactly once and never revise an observation.
-  AND (model_usage_events.billing_provider_id IS NULL
-       OR model_usage_events.billing_provider_source = 'inferred')
-  AND model_usage_events.billing_provider_id IS ?13
-  AND model_usage_events.billing_provider_source IS ?14
-  AND model_usage_events.provider_id = ?15
-  AND model_usage_events.model_id = ?16
-  AND model_usage_events.usage_measurement_kind = ?17
-  AND model_usage_events.input_tokens IS ?18
-  AND model_usage_events.cached_input_tokens IS ?19
-  AND model_usage_events.uncached_input_tokens IS ?20
-  AND model_usage_events.output_tokens IS ?21
-  AND model_usage_events.provider_usage_json IS ?22
-  AND model_usage_events.source_event_key = ?23
-  AND model_usage_events.pricing_version = ?24
-  AND EXISTS (
-      SELECT 1
-      FROM usage_sources source
-      WHERE source.id = model_usage_events.usage_source_id
-        AND source.file_identity = ?25
-        AND source.byte_offset = ?26
-        AND source.parser_state_json = ?27
-        AND source.updated_at = ?28
-        AND NOT (
-            source.state = 'complete'
-            AND source.last_error_code = 'artifact_replaced'
-        )
-  )
-RETURNING binding_id
-`
-
-type UpdateLegacyUsageEventParams struct {
-	BillingProviderID             sql.NullString
-	BillingProviderSource         sql.NullString
-	ProviderUsageJson             sql.NullString
-	ServiceTier                   sql.NullString
-	InputCostNanos                sql.NullInt64
-	CachedInputCostNanos          sql.NullInt64
-	OutputCostNanos               sql.NullInt64
-	EstimatedCostNanos            sql.NullInt64
-	PricingVersion                string
-	ID                            int64
-	BindingID                     int64
-	UsageSourceID                 int64
-	ExpectedBillingProviderID     sql.NullString
-	ExpectedBillingProviderSource sql.NullString
-	ExpectedProviderID            string
-	ExpectedModelID               string
-	ExpectedUsageMeasurementKind  string
-	ExpectedInputTokens           sql.NullInt64
-	ExpectedCachedInputTokens     sql.NullInt64
-	ExpectedUncachedInputTokens   sql.NullInt64
-	ExpectedOutputTokens          sql.NullInt64
-	ExpectedProviderUsageJson     sql.NullString
-	ExpectedSourceEventKey        string
-	ExpectedPricingVersion        string
-	ExpectedFileIdentity          string
-	ExpectedByteOffset            int64
-	ExpectedParserStateJson       string
-	ExpectedSourceUpdatedAt       time.Time
-}
-
-func (q *Queries) UpdateLegacyUsageEvent(ctx context.Context, arg UpdateLegacyUsageEventParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, updateLegacyUsageEvent,
-		arg.BillingProviderID,
-		arg.BillingProviderSource,
-		arg.ProviderUsageJson,
-		arg.ServiceTier,
-		arg.InputCostNanos,
-		arg.CachedInputCostNanos,
-		arg.OutputCostNanos,
-		arg.EstimatedCostNanos,
-		arg.PricingVersion,
-		arg.ID,
-		arg.BindingID,
-		arg.UsageSourceID,
-		arg.ExpectedBillingProviderID,
-		arg.ExpectedBillingProviderSource,
-		arg.ExpectedProviderID,
-		arg.ExpectedModelID,
-		arg.ExpectedUsageMeasurementKind,
-		arg.ExpectedInputTokens,
-		arg.ExpectedCachedInputTokens,
-		arg.ExpectedUncachedInputTokens,
-		arg.ExpectedOutputTokens,
-		arg.ExpectedProviderUsageJson,
-		arg.ExpectedSourceEventKey,
-		arg.ExpectedPricingVersion,
-		arg.ExpectedFileIdentity,
-		arg.ExpectedByteOffset,
-		arg.ExpectedParserStateJson,
-		arg.ExpectedSourceUpdatedAt,
-	)
-	var binding_id int64
-	err := row.Scan(&binding_id)
-	return binding_id, err
 }
 
 const updateUsageBinding = `-- name: UpdateUsageBinding :execrows
@@ -2122,82 +1375,6 @@ func (q *Queries) UpdateUsageBinding(ctx context.Context, arg UpdateUsageBinding
 		return 0, err
 	}
 	return result.RowsAffected()
-}
-
-const updateUsageCostCandidate = `-- name: UpdateUsageCostCandidate :one
-UPDATE model_usage_events
-SET input_cost_nanos = ?1,
-    cached_input_cost_nanos = ?2,
-    output_cost_nanos = ?3,
-    estimated_cost_nanos = ?4,
-    pricing_version = ?5
-WHERE id = ?6
-  AND binding_id = ?7
-  AND billing_provider_id = ?8
-  AND model_id = ?9
-  AND usage_measurement_kind = ?10
-  AND input_tokens IS ?11
-  AND cached_input_tokens IS ?12
-  AND uncached_input_tokens IS ?13
-  AND output_tokens IS ?14
-  AND provider_usage_json IS ?15
-  AND service_tier IS ?16
-  AND source_event_key = ?17
-  AND pricing_version = ?18
-  AND estimated_cost_nanos IS ?19
-  AND (estimated_cost_nanos IS NULL
-       OR pricing_version LIKE 'ao-catalog:%'
-       OR pricing_version LIKE 'ao-override:%')
-RETURNING binding_id
-`
-
-type UpdateUsageCostCandidateParams struct {
-	InputCostNanos               sql.NullInt64
-	CachedInputCostNanos         sql.NullInt64
-	OutputCostNanos              sql.NullInt64
-	EstimatedCostNanos           sql.NullInt64
-	AttemptedPricingVersion      string
-	ID                           int64
-	BindingID                    int64
-	ExpectedBillingProviderID    sql.NullString
-	ExpectedModelID              string
-	ExpectedUsageMeasurementKind string
-	ExpectedInputTokens          sql.NullInt64
-	ExpectedCachedInputTokens    sql.NullInt64
-	ExpectedUncachedInputTokens  sql.NullInt64
-	ExpectedOutputTokens         sql.NullInt64
-	ExpectedProviderUsageJson    sql.NullString
-	ExpectedServiceTier          sql.NullString
-	ExpectedSourceEventKey       string
-	ExpectedPricingVersion       string
-	ExpectedEstimatedCostNanos   sql.NullInt64
-}
-
-func (q *Queries) UpdateUsageCostCandidate(ctx context.Context, arg UpdateUsageCostCandidateParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, updateUsageCostCandidate,
-		arg.InputCostNanos,
-		arg.CachedInputCostNanos,
-		arg.OutputCostNanos,
-		arg.EstimatedCostNanos,
-		arg.AttemptedPricingVersion,
-		arg.ID,
-		arg.BindingID,
-		arg.ExpectedBillingProviderID,
-		arg.ExpectedModelID,
-		arg.ExpectedUsageMeasurementKind,
-		arg.ExpectedInputTokens,
-		arg.ExpectedCachedInputTokens,
-		arg.ExpectedUncachedInputTokens,
-		arg.ExpectedOutputTokens,
-		arg.ExpectedProviderUsageJson,
-		arg.ExpectedServiceTier,
-		arg.ExpectedSourceEventKey,
-		arg.ExpectedPricingVersion,
-		arg.ExpectedEstimatedCostNanos,
-	)
-	var binding_id int64
-	err := row.Scan(&binding_id)
-	return binding_id, err
 }
 
 const updateUsageSourceCursor = `-- name: UpdateUsageSourceCursor :exec

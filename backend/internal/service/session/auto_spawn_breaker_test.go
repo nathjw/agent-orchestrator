@@ -288,7 +288,7 @@ func TestAutoSpawnStaleAsyncOutcomesCannotAffectNewGeneration(t *testing.T) {
 }
 
 func TestAutomationAttributedAsyncProbeSettlesWithoutRunID(t *testing.T) {
-	svc, cmd, _, _, _ := newAsyncSpawnService(t)
+	svc, cmd, _ := newAsyncSpawnService(t)
 	cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode, CreatedBy: domain.SessionCreatedByAutomation}
 	for i := 0; i < 3; i++ {
 		sess, _, _, err := svc.Spawn(t.Context(), cfg)

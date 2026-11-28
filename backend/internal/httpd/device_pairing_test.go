@@ -23,12 +23,11 @@ import (
 
 // pairingHost serves remote requests through a real LAN listener and local ones on the router.
 type pairingHost struct {
-	t        *testing.T
-	bridge   *controllers.BridgeService
-	lan      *LANManager
-	router   chi.Router
-	registry *mobilebridge.DeviceRegistry
-	port     int
+	t      *testing.T
+	bridge *controllers.BridgeService
+	lan    *LANManager
+	router chi.Router
+	port   int
 }
 
 func newPairingHost(t *testing.T) *pairingHost {
@@ -38,23 +37,16 @@ func newPairingHost(t *testing.T) *pairingHost {
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry, err := mobilebridge.LoadRegistry(mobilebridge.PushDevicesPath(dir))
-	if err != nil {
-		t.Fatal(err)
-	}
 	codes := mobilebridge.NewPairingCodes(nil)
-	bridge := &controllers.BridgeService{ConfigPath: mobilebridge.Path(dir), HostID: "h_test", Devices: devices, Codes: codes, PushDevices: registry}
+	bridge := &controllers.BridgeService{ConfigPath: mobilebridge.Path(dir), HostID: "h_test", Devices: devices, Codes: codes}
 	if err := mobilebridge.Save(bridge.ConfigPath, mobilebridge.State{Enabled: true, Password: "secret12", LoopbackOnly: true}); err != nil {
 		t.Fatal(err)
 	}
 	router := chi.NewRouter()
 	mountMobile(router, &controllers.MobileController{Bridge: bridge})
-	mountMobileDevices(router, &controllers.MobileDevicesController{Registry: registry, Access: bridge})
-	router.Route("/api/v1", func(r chi.Router) {
-		(&controllers.PushController{Registry: registry, Devices: devices}).Register(r)
-	})
+	mountMobileDevices(router, &controllers.MobileDevicesController{Access: bridge})
 	router.Get("/api/v1/sessions", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	lan := NewMobileLAN(router, bridge.HostID, 0, nil, nil)
+	lan := NewMobileLAN(router, bridge.HostID, 0, nil)
 	lan.UseDeviceCredentials(devices, codes)
 	bridge.LAN = lan
 	lan.SetPasswordHash(mobilebridge.HashPassword("secret12"))
@@ -63,7 +55,7 @@ func newPairingHost(t *testing.T) *pairingHost {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = lan.Stop(context.Background()) })
-	return &pairingHost{t: t, bridge: bridge, lan: lan, router: router, registry: registry, port: port}
+	return &pairingHost{t: t, bridge: bridge, lan: lan, router: router, port: port}
 }
 
 func (h *pairingHost) remote(method, path, bearer string, body any) (int, map[string]any) {
@@ -179,18 +171,6 @@ func TestOnlyACodeOrThePasswordPairs(t *testing.T) {
 	if status, _ := h.remote(http.MethodPost, devicePairPath, token, nil); status != http.StatusForbidden {
 		t.Fatalf("a device token paired another device: %d", status)
 	}
-	// A device token is enough to link the host into an account.
-	status, issued := h.remote(http.MethodPost, "/api/v1/remote-host/account-token", token, nil)
-	account, _ := issued["token"].(string)
-	if status != http.StatusOK || len(account) != 64 {
-		t.Fatalf("account token for a device: status=%d body=%v", status, issued)
-	}
-	if got := h.sessions(account); got != http.StatusOK {
-		t.Fatalf("account token: %d", got)
-	}
-	if status, _ := h.remote(http.MethodPost, devicePairPath, account, nil); status != http.StatusForbidden {
-		t.Fatalf("the account token paired a device: %d", status)
-	}
 	for _, wrong := range []string{"", "wrongcod", mobilebridge.DeviceTokenPrefix + strings.Repeat("0", 64)} {
 		if status, _ := h.remote(http.MethodPost, devicePairPath, wrong, nil); status != http.StatusUnauthorized {
 			t.Fatalf("pairing with %q: %d", wrong, status)
@@ -201,8 +181,6 @@ func TestOnlyACodeOrThePasswordPairs(t *testing.T) {
 func TestRequireDeviceCredentialsRefusesThePassword(t *testing.T) {
 	h := newPairingHost(t)
 	_, token := h.pair(h.code(), "Phone")
-	_, issued := h.remote(http.MethodPost, "/api/v1/remote-host/account-token", "secret12", nil)
-	account, _ := issued["token"].(string)
 
 	status, body := h.local(http.MethodPost, "/api/v1/mobile/require-device-credentials", map[string]bool{"enabled": true})
 	if status != http.StatusOK || body["requireDeviceCredentials"] != true {
@@ -218,8 +196,8 @@ func TestRequireDeviceCredentialsRefusesThePassword(t *testing.T) {
 	if status, _ := h.remote(http.MethodPost, devicePairPath, "secret12", nil); status != http.StatusUnauthorized {
 		t.Fatalf("the password still pairs: %d", status)
 	}
-	if h.sessions(token) != http.StatusOK || h.sessions(account) != http.StatusOK {
-		t.Fatal("a device token or the account token stopped working")
+	if h.sessions(token) != http.StatusOK {
+		t.Fatal("a device token stopped working")
 	}
 	h.pair(h.code(), "Tablet")
 
@@ -228,7 +206,7 @@ func TestRequireDeviceCredentialsRefusesThePassword(t *testing.T) {
 	if err != nil || !state.RequireDeviceCredentials {
 		t.Fatalf("saved state: %+v %v", state, err)
 	}
-	restarted := NewMobileLAN(h.router, "h_test", 0, nil, nil)
+	restarted := NewMobileLAN(h.router, "h_test", 0, nil)
 	if err := (&controllers.BridgeService{LAN: restarted}).RestoreOnBoot(mobilebridge.State{Enabled: true, Password: "secret12", LoopbackOnly: true, RequireDeviceCredentials: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -279,35 +257,19 @@ func TestRemovingADeviceRevokesItAlone(t *testing.T) {
 	h := newPairingHost(t)
 	phoneID, phone := h.pair(h.code(), "Phone")
 	laptopID, laptop := h.pair(h.code(), "Laptop")
-	push := func(bearer, installID string) {
-		status, body := h.remote(http.MethodPost, "/api/v1/push/devices", bearer, map[string]string{"installId": installID, "token": "ExponentPushToken[" + installID + "]", "platform": "ios", "deviceName": installID})
-		if status != http.StatusOK {
-			t.Fatalf("register %s: status=%d body=%v", installID, status, body)
-		}
-	}
-	push(phone, "install-phone")
-	push("secret12", "install-old")
-	_, issued := h.remote(http.MethodPost, "/api/v1/remote-host/account-token", laptop, nil)
-	account, _ := issued["token"].(string)
 
 	rows := map[string]map[string]any{}
 	for _, row := range h.rows() {
 		rows[row["id"].(string)] = row
 	}
-	if len(rows) != 4 {
+	if len(rows) != 2 {
 		t.Fatalf("rows = %v", rows)
 	}
-	if row := rows[phoneID]; row["kind"] != "device" || row["installId"] != "install-phone" || row["notificationsEnabled"] != true || row["deviceName"] != "Phone" {
+	if row := rows[phoneID]; row["deviceName"] != "Phone" {
 		t.Fatalf("phone row = %v", row)
 	}
-	if row := rows[laptopID]; row["kind"] != "device" || row["installId"] != "" || row["notificationsEnabled"] != false {
+	if row := rows[laptopID]; row["deviceName"] != "Laptop" {
 		t.Fatalf("laptop row = %v", row)
-	}
-	if row := rows["install-old"]; row["kind"] != "password" {
-		t.Fatalf("password phone row = %v", row)
-	}
-	if row := rows[controllers.AccountDevicesID]; row["kind"] != "account" {
-		t.Fatalf("account row = %v", row)
 	}
 
 	phoneConn, laptopConn := h.openConnection(phone), h.openConnection(laptop)
@@ -326,64 +288,21 @@ func TestRemovingADeviceRevokesItAlone(t *testing.T) {
 	if closedByHost(laptopConn) {
 		t.Fatal("removing one device closed another's connection")
 	}
-	if h.sessions(laptop) != http.StatusOK || h.sessions("secret12") != http.StatusOK || h.sessions(account) != http.StatusOK {
+	if h.sessions(laptop) != http.StatusOK || h.sessions("secret12") != http.StatusOK {
 		t.Fatal("removing one device cut off another credential")
-	}
-	for _, device := range h.registry.List() {
-		if device.InstallID == "install-phone" {
-			t.Fatal("the removed device still has a push registration")
-		}
-	}
-
-	// The account row revokes the shared account token and nothing else.
-	if status, _ := h.local(http.MethodDelete, "/api/v1/mobile/devices/"+controllers.AccountDevicesID, nil); status != http.StatusNoContent {
-		t.Fatalf("remove account row: %d", status)
-	}
-	if got := h.sessions(account); got != http.StatusUnauthorized {
-		t.Fatalf("the account token after its row was removed: %d", got)
-	}
-	if h.sessions(laptop) != http.StatusOK {
-		t.Fatal("unlinking the account cut off a device")
-	}
-	// A phone on the pairing password only loses its notifications.
-	if status, _ := h.local(http.MethodDelete, "/api/v1/mobile/devices/install-old", nil); status != http.StatusNoContent {
-		t.Fatalf("remove password phone: %d", status)
 	}
 	if got := len(h.rows()); got != 1 {
 		t.Fatalf("rows left = %d, want the laptop only", got)
 	}
 }
 
-func TestAPhoneThatForgetsTheHostLosesItsToken(t *testing.T) {
-	h := newPairingHost(t)
-	_, phone := h.pair(h.code(), "Phone")
-	if status, _ := h.remote(http.MethodPost, "/api/v1/push/devices", phone, map[string]string{"installId": "install-phone"}); status != http.StatusOK {
-		t.Fatalf("register: %d", status)
-	}
-	if status, _ := h.remote(http.MethodDelete, "/api/v1/push/pairings/install-phone", phone, nil); status != http.StatusNoContent {
-		t.Fatalf("unpair: %d", status)
-	}
-	if got := h.sessions(phone); got != http.StatusUnauthorized {
-		t.Fatalf("token after the phone forgot the host: %d", got)
-	}
-	if got := len(h.rows()); got != 0 {
-		t.Fatalf("rows left = %d", got)
-	}
-}
-
 func TestRegenerateRevokesEveryDevice(t *testing.T) {
 	h := newPairingHost(t)
 	_, phone := h.pair(h.code(), "Phone")
-	_, issued := h.remote(http.MethodPost, "/api/v1/remote-host/account-token", phone, nil)
-	account, _ := issued["token"].(string)
 	unused := h.code()
-	for installID, bearer := range map[string]string{"install-phone": phone, "install-old": "secret12"} {
-		if status, _ := h.remote(http.MethodPost, "/api/v1/push/devices", bearer, map[string]string{"installId": installID}); status != http.StatusOK {
-			t.Fatalf("register %s: %d", installID, status)
-		}
-	}
-	// Both phones and the account.
-	if got := len(h.rows()); got != 3 {
+	_, laptop := h.pair(h.code(), "Laptop")
+	// Both paired devices.
+	if got := len(h.rows()); got != 2 {
 		t.Fatalf("rows before regenerate = %d", got)
 	}
 	phoneConn := h.openConnection(phone)
@@ -396,7 +315,7 @@ func TestRegenerateRevokesEveryDevice(t *testing.T) {
 	if !closedByHost(phoneConn) {
 		t.Fatal("the device's connection stayed open after regenerate")
 	}
-	for name, credential := range map[string]string{"device token": phone, "account token": account, "old password": "secret12"} {
+	for name, credential := range map[string]string{"device token": phone, "second device token": laptop, "old password": "secret12"} {
 		if got := h.sessions(credential); got != http.StatusUnauthorized {
 			t.Fatalf("%s after regenerate: %d", name, got)
 		}

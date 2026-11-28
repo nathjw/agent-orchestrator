@@ -570,51 +570,6 @@ paths:
         harness
       tags:
       - agents
-  /api/v1/agents/{agent}/install/cancel:
-    post:
-      operationId: cancelAgentInstall
-      parameters:
-      - description: Agent adapter identifier.
-        in: path
-        name: agent
-        required: true
-        schema:
-          description: Agent adapter identifier.
-          type: string
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/InstallJob'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Cancel an update that is waiting for the harness's sessions to be idle
-      tags:
-      - agents
   /api/v1/agents/{agent}/logout:
     post:
       operationId: logoutAgent
@@ -679,16 +634,6 @@ paths:
           description: Return catalog facts without reading session history for model
             recency. Cached catalogs are served while discovery refreshes in the background.
           type: boolean
-      - description: 'Optional cloud credential scope. Any other value, including
-          a project identifier, is ignored: model catalogs are cached per device,
-          not per project.'
-        in: query
-        name: projectId
-        schema:
-          description: 'Optional cloud credential scope. Any other value, including
-            a project identifier, is ignored: model catalogs are cached per device,
-            not per project.'
-          type: string
       responses:
         "200":
           content:
@@ -735,24 +680,14 @@ paths:
         schema:
           description: Agent adapter identifier.
           type: string
-      - description: Refresh the Harness Settings browsing catalog without session-history
-          enrichment; FX includes all connections in a separate cache.
+      - description: Refresh the Harness Settings catalog without session-history
+          enrichment.
         in: query
         name: catalogOnly
         schema:
-          description: Refresh the Harness Settings browsing catalog without session-history
-            enrichment; FX includes all connections in a separate cache.
+          description: Refresh the Harness Settings catalog without session-history
+            enrichment.
           type: boolean
-      - description: 'Optional cloud credential scope. Any other value, including
-          a project identifier, is ignored: model catalogs are cached per device,
-          not per project.'
-        in: query
-        name: projectId
-        schema:
-          description: 'Optional cloud credential scope. Any other value, including
-            a project identifier, is ignored: model catalogs are cached per device,
-            not per project.'
-          type: string
       - description: When true, compare executable and config metadata before running
           discovery.
         in: query
@@ -832,53 +767,6 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Ensure launch-fresh readiness for one agent adapter
-      tags:
-      - agents
-  /api/v1/agents/{agent}/update-advisory:
-    get:
-      operationId: getAgentUpdateAdvisory
-      parameters:
-      - description: Agent adapter identifier.
-        in: path
-        name: agent
-        required: true
-        schema:
-          description: Agent adapter identifier.
-          type: string
-      - description: Re-probe the installed binary, ownership and latest release instead
-          of reusing cached advisory evidence.
-        in: query
-        name: refresh
-        schema:
-          description: Re-probe the installed binary, ownership and latest release
-            instead of reusing cached advisory evidence.
-          type: boolean
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AgentUpdateAdvisory'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Compare an installed harness version with its known package source
       tags:
       - agents
   /api/v1/agents/{agent}/verify:
@@ -2901,438 +2789,6 @@ paths:
       summary: Manage desktop Stay Awake
       tags:
       - settings
-  /api/v1/browser/chrome:
-    delete:
-      operationId: removeBrowserChrome
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ControllersBrowserChromeStatusResponse'
-          description: OK
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: 'Disable Chrome mode: unregister AO''s native host and remove the installed
-        extension bundle'
-      tags:
-      - browser
-    get:
-      operationId: getBrowserChrome
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ControllersBrowserChromeStatusResponse'
-          description: OK
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: 'Report Chrome mode: native host registration, extension bundle, and
-        connection'
-      tags:
-      - browser
-    post:
-      operationId: setupBrowserChrome
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ControllersBrowserChromeStatusResponse'
-          description: OK
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: 'Enable Chrome mode: install the AO extension bundle and register AO''s
-        native host with Chrome'
-      tags:
-      - browser
-  /api/v1/browser/commands:
-    post:
-      operationId: executeBrowserCommand
-      parameters:
-      - description: Opaque browser capability injected into the owning AO worker.
-        in: header
-        name: X-AO-Browser-Capability
-        schema:
-          description: Opaque browser capability injected into the owning AO worker.
-          type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/BrowserCommandRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/BrowserCommandResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Forbidden
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "422":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Unprocessable Entity
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Service Unavailable
-        "504":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Gateway Timeout
-      summary: Execute a target-scoped command in a session's desktop browser
-      tags:
-      - browser
-  /api/v1/browser/status:
-    get:
-      operationId: getBrowserStatus
-      parameters:
-      - description: AO session identifier.
-        in: query
-        name: sessionId
-        schema:
-          description: AO session identifier.
-          type: string
-      - description: Opaque browser capability injected into the owning AO worker.
-        in: header
-        name: X-AO-Browser-Capability
-        schema:
-          description: Opaque browser capability injected into the owning AO worker.
-          type: string
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/BrowserStatusResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Forbidden
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Check whether the desktop browser runtime is connected for a session
-      tags:
-      - browser
-  /api/v1/computer-use/agent-tools:
-    get:
-      operationId: listComputerUseAgentTools
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ComputerUseAgentToolsResponse'
-          description: OK
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: List the Cua Driver tools AO offers agents as MCP tools, with their
-        input schemas
-      tags:
-      - computer-use
-  /api/v1/computer-use/call:
-    post:
-      operationId: callComputerUseTool
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ComputerUseCallRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ComputerUseCallResult'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Forbidden
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Service Unavailable
-      summary: Run one Cua Driver tool; screenshots are saved to files and returned
-        as paths
-      tags:
-      - computer-use
-  /api/v1/computer-use/daemon/start:
-    post:
-      operationId: startComputerUseDaemon
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ComputerUseStatus'
-          description: OK
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Service Unavailable
-      summary: Start Cua Driver's background service and wait briefly for it to answer
-      tags:
-      - computer-use
-  /api/v1/computer-use/doctor:
-    get:
-      operationId: getComputerUseDoctor
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ComputerUseDoctorResponse'
-          description: OK
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Run Cua Driver's environment report
-      tags:
-      - computer-use
-  /api/v1/computer-use/permissions/grant:
-    post:
-      operationId: grantComputerUsePermissions
-      responses:
-        "202":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ComputerUseStatus'
-          description: Accepted
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Ask macOS for Cua Driver's Accessibility and Screen Recording permissions;
-        progress shows in status
-      tags:
-      - computer-use
-  /api/v1/computer-use/status:
-    get:
-      operationId: getComputerUseStatus
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ComputerUseStatus'
-          description: OK
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Service Unavailable
-      summary: Report whether Cua Driver is installed, its version and update, its
-        background service, and macOS permissions
-      tags:
-      - computer-use
   /api/v1/conversations/{conversationId}/find:
     get:
       operationId: findConversation
@@ -3805,43 +3261,6 @@ paths:
       summary: Resolve a session workspace for the loopback desktop supervisor
       tags:
       - sessions
-  /api/v1/dev/import-projects:
-    post:
-      operationId: runDevImportProjects
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DevImportProjectsRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DevImportProjectsResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Run the developer project-registry import through the daemon store
-      tags:
-      - dev
   /api/v1/endpoints:
     get:
       operationId: getEndpoints
@@ -3949,88 +3368,6 @@ paths:
       summary: List the subdirectories of a directory on the daemon host
       tags:
       - fs
-  /api/v1/github/pat:
-    delete:
-      operationId: deleteGitHubPAT
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                additionalProperties:
-                  type: string
-                type: object
-          description: OK
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-      summary: Remove the stored GitHub personal access token
-      tags:
-      - github
-    put:
-      operationId: putGitHubPAT
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/PutGitHubPATRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                additionalProperties:
-                  type: string
-                type: object
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-      summary: Store a GitHub personal access token locally
-      tags:
-      - github
-  /api/v1/github/repos:
-    get:
-      operationId: listGitHubRepos
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                additionalProperties:
-                  items:
-                    $ref: '#/components/schemas/GitHubRepo'
-                  type: array
-                type: object
-          description: OK
-        "401":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Unauthorized
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-      summary: List repositories accessible with the stored GitHub token
-      tags:
-      - github
   /api/v1/github/status:
     get:
       operationId: getGitHubStatus
@@ -4047,8 +3384,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Internal Server Error
-      summary: Report whether a GitHub token is stored and the GitHub username AO
-        is signed in as
+      summary: Report the GitHub username used by the daemon SCM provider
       tags:
       - github
   /api/v1/identity:
@@ -4070,109 +3406,6 @@ paths:
       summary: Identify the daemon so a client can confirm which machine answered
       tags:
       - identity
-  /api/v1/import:
-    get:
-      operationId: getImportStatus
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ImportStatusResponse'
-          description: OK
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Check whether a legacy AO install is available to import
-      tags:
-      - import
-    post:
-      operationId: runImport
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ImportRunResponse'
-          description: OK
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Run the legacy AO project import through the daemon store
-      tags:
-      - import
-  /api/v1/imports/github-availability:
-    get:
-      operationId: checkImportGitHubAvailability
-      parameters:
-      - description: GitHub user or organization the repository would be created under.
-        in: query
-        name: owner
-        schema:
-          description: GitHub user or organization the repository would be created
-            under.
-          type: string
-      - description: Repository name to check.
-        in: query
-        name: name
-        schema:
-          description: Repository name to check.
-          type: string
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ImporterGitHubAvailabilityResult'
-          description: OK
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Check whether a GitHub repository name is free to create for a project
-        import
-      tags:
-      - import
-  /api/v1/imports/github-owners:
-    get:
-      operationId: listImportGitHubOwners
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ImporterGitHubOwnersResult'
-          description: OK
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: List the GitHub accounts gh on this machine can create a project's
-        repository under
-      tags:
-      - import
   /api/v1/imports/prepare-git:
     post:
       operationId: prepareImportGit
@@ -4279,43 +3512,6 @@ paths:
       summary: Fetch link-preview metadata (Open Graph) for an external URL
       tags:
       - link-preview
-  /api/v1/mobile/browser-control:
-    post:
-      operationId: setMobileBrowserRemoteAccess
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SetBrowserRemoteAccessRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MobileStatusResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Forbidden
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-      summary: Allow or deny paired-device access to the desktop browser
-      tags:
-      - mobile
   /api/v1/mobile/devices:
     get:
       operationId: listMobileDevices
@@ -4470,31 +3666,6 @@ paths:
       summary: Enable authenticated host access on loopback without a managed tunnel
       tags:
       - mobile
-  /api/v1/mobile/enable-tunnel-only:
-    post:
-      operationId: enableMobileTunnelOnly
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MobileStatusResponse'
-          description: OK
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Forbidden
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-      summary: Enable the authenticated listener on loopback for a managed tunnel
-      tags:
-      - mobile
   /api/v1/mobile/keep-awake:
     post:
       operationId: setMobileKeepAwake
@@ -4589,31 +3760,6 @@ paths:
         tokens and unlink the account'
       tags:
       - mobile
-  /api/v1/mobile/remote-access:
-    post:
-      operationId: startMobileRemoteAccess
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MobileStatusResponse'
-          description: OK
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Forbidden
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-      summary: Look for a connector again and start it, without rotating the password
-      tags:
-      - mobile
   /api/v1/mobile/require-device-credentials:
     post:
       operationId: setMobileRequireDeviceCredentials
@@ -4649,43 +3795,6 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Internal Server Error
       summary: Refuse or accept the pairing password on the remote listener
-      tags:
-      - mobile
-  /api/v1/mobile/secure-pairing:
-    post:
-      operationId: setMobileSecurePairing
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ControllersSetSecurePairingRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MobileStatusResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Forbidden
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-      summary: Turn TLS-over-Tailscale secure pairing on or off
       tags:
       - mobile
   /api/v1/mobile/status:
@@ -7054,125 +6163,6 @@ paths:
       summary: Close, reopen, mark ready, or convert a pull request to draft
       tags:
       - prs
-  /api/v1/push/devices:
-    post:
-      operationId: registerPushDevice
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RegisterPushDeviceRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PushDeviceEnvelope'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Register (upsert) a phone's Expo push token
-      tags:
-      - push
-  /api/v1/push/devices/{token}:
-    delete:
-      operationId: unregisterPushDevice
-      parameters:
-      - description: Expo push token (URL-encoded) identifying the device.
-        in: path
-        name: token
-        required: true
-        schema:
-          description: Expo push token (URL-encoded) identifying the device.
-          type: string
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UnregisterPushDeviceResponse'
-          description: OK
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Unregister a phone's Expo push token, leaving it paired
-      tags:
-      - push
-  /api/v1/push/pairings/{id}:
-    delete:
-      operationId: unpairPushDevice
-      parameters:
-      - description: The phone's install id, or its push token for older builds.
-        in: path
-        name: id
-        required: true
-        schema:
-          description: The phone's install id, or its push token for older builds.
-          type: string
-      responses:
-        "204":
-          description: No Content
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Unpair this phone from the daemon, removing it from the roster
-      tags:
-      - push
-  /api/v1/remote-host/account-token:
-    post:
-      operationId: issueRemoteHostAccountToken
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ControllersRemoteHostAccountTokenResponse'
-          description: OK
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Forbidden
-      summary: Issue a host-scoped account credential using the pairing password or
-        a device token
-      tags:
-      - mobile
   /api/v1/remote-host/devices:
     post:
       operationId: pairRemoteHostDevice
@@ -8406,149 +7396,6 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Report an agent activity-state signal for a session
-      tags:
-      - sessions
-  /api/v1/sessions/{sessionId}/activity/codewhale:
-    post:
-      operationId: setCodewhaleSessionActivity
-      parameters:
-      - description: Session identifier, e.g. project-1.
-        in: path
-        name: sessionId
-        required: true
-        schema:
-          description: Session identifier, e.g. project-1.
-          type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CodewhaleLifecycleWebhookRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SetActivityResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Service Unavailable
-      summary: Record a Codewhale lifecycle outbox event
-      tags:
-      - sessions
-  /api/v1/sessions/{sessionId}/agent-browser/*:
-    get:
-      operationId: getSessionAgentBrowser
-      parameters:
-      - description: Session identifier, e.g. project-1.
-        in: path
-        name: sessionId
-        required: true
-        schema:
-          description: Session identifier, e.g. project-1.
-          type: string
-      responses:
-        "200":
-          content:
-            text/html:
-              schema:
-                type: string
-          description: OK
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
-        "502":
-          content:
-            text/plain:
-              schema:
-                type: string
-          description: Bad Gateway
-      summary: Proxy the host's agent browser stream viewer (page, stream socket,
-        downloads)
-      tags:
-      - sessions
-    head:
-      operationId: headSessionAgentBrowser
-      parameters:
-      - description: Session identifier, e.g. project-1.
-        in: path
-        name: sessionId
-        required: true
-        schema:
-          description: Session identifier, e.g. project-1.
-          type: string
-      responses:
-        "200":
-          description: OK
-        "404":
-          description: Not Found
-        "502":
-          description: Bad Gateway
-      summary: Read headers from the host's agent browser stream viewer
-      tags:
-      - sessions
-    post:
-      operationId: postSessionAgentBrowser
-      parameters:
-      - description: Session identifier, e.g. project-1.
-        in: path
-        name: sessionId
-        required: true
-        schema:
-          description: Session identifier, e.g. project-1.
-          type: string
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                type: string
-          description: OK
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
-        "502":
-          content:
-            text/plain:
-              schema:
-                type: string
-          description: Bad Gateway
-      summary: Upload a file into the host's agent browser
       tags:
       - sessions
   /api/v1/sessions/{sessionId}/artifact-events:
@@ -9966,69 +8813,6 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: List the models the provider offers for a chat session
-      tags:
-      - conversations
-  /api/v1/sessions/{sessionId}/conversation/prompt-suggestion:
-    post:
-      operationId: suggestSessionConversationPrompt
-      parameters:
-      - description: Session identifier, e.g. project-1.
-        in: path
-        name: sessionId
-        required: true
-        schema:
-          description: Session identifier, e.g. project-1.
-          type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ConversationPromptSuggestionRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ConversationPromptSuggestionResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "429":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Too Many Requests
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Suggest the next human message after a completed chat turn
       tags:
       - conversations
   /api/v1/sessions/{sessionId}/conversation/queue/reorder:
@@ -13639,75 +12423,6 @@ paths:
       summary: Keep a published render as a session artifact
       tags:
       - conversations
-  /api/v1/sessions/{sessionId}/renders/check:
-    post:
-      operationId: checkSessionRender
-      parameters:
-      - description: Session identifier, e.g. project-1.
-        in: path
-        name: sessionId
-        required: true
-        schema:
-          description: Session identifier, e.g. project-1.
-          type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RenderCheckRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RenderCheckResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "422":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Unprocessable Entity
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Service Unavailable
-      summary: Screenshot an agent's HTML page in the desktop app before it is published
-      tags:
-      - conversations
   /api/v1/sessions/{sessionId}/restore:
     post:
       operationId: restoreSession
@@ -15898,50 +14613,6 @@ paths:
       summary: Turn idle Chat hibernation on or off for this machine
       tags:
       - settings
-  /api/v1/settings/computer-use:
-    patch:
-      operationId: updateComputerUse
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UpdateComputerUseRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SettingsResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Choose whether new chat sessions get tools to drive desktop apps through
-        Cua Driver
-      tags:
-      - settings
   /api/v1/settings/general-agents:
     put:
       operationId: updateGeneralAgents
@@ -16102,43 +14773,6 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Choose how long archived sessions are kept before they are deleted
-      tags:
-      - settings
-  /api/v1/settings/version-refresh:
-    patch:
-      operationId: updateVersionRefresh
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UpdateVersionRefreshRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SettingsResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Choose whether idle open sessions move to newly installed harness releases
       tags:
       - settings
   /api/v1/shell-terminals:
@@ -16380,74 +15014,18 @@ paths:
       summary: ""
       tags:
       - conversations
-  /api/v1/system/github-auth:
-    get:
-      operationId: getGitHubAuthRequirement
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SystemRequirement'
-          description: OK
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Check advisory GitHub CLI authentication without blocking startup
-      tags:
-      - system
-  /api/v1/system/github-auth/terminal:
-    post:
-      operationId: openGitHubAuthTerminal
-      responses:
-        "201":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ShellTerminalEnvelope'
-          description: Created
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Open a trusted terminal running the GitHub CLI login flow
-      tags:
-      - system
   /api/v1/system/install/{target}:
     get:
       operationId: getSystemInstallStatus
       parameters:
       - description: 'Install target identifier: tmux, gh, claude, codex, opencode,
-          opencode-v2, copilot, cloudflared, or cua-driver.'
+          opencode-v2, or copilot.'
         in: path
         name: target
         required: true
         schema:
           description: 'Install target identifier: tmux, gh, claude, codex, opencode,
-            opencode-v2, copilot, cloudflared, or cua-driver.'
+            opencode-v2, or copilot.'
           enum:
           - tmux
           - gh
@@ -16456,8 +15034,6 @@ paths:
           - opencode
           - opencode-v2
           - copilot
-          - cloudflared
-          - cua-driver
           type: string
       responses:
         "200":
@@ -16491,13 +15067,13 @@ paths:
       operationId: startSystemInstall
       parameters:
       - description: 'Install target identifier: tmux, gh, claude, codex, opencode,
-          opencode-v2, copilot, cloudflared, or cua-driver.'
+          opencode-v2, or copilot.'
         in: path
         name: target
         required: true
         schema:
           description: 'Install target identifier: tmux, gh, claude, codex, opencode,
-            opencode-v2, copilot, cloudflared, or cua-driver.'
+            opencode-v2, or copilot.'
           enum:
           - tmux
           - gh
@@ -16506,8 +15082,6 @@ paths:
           - opencode
           - opencode-v2
           - copilot
-          - cloudflared
-          - cua-driver
           type: string
       responses:
         "202":
@@ -16592,26 +15166,6 @@ paths:
       summary: Cancel an unclaimed speculative task worktree
       tags:
       - projects
-  /api/v1/telemetry/identity:
-    get:
-      operationId: getTelemetryIdentity
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/TelemetryIdentityResponse'
-          description: OK
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Report the desktop telemetry identity and opt-out so a paired phone
-        can adopt it
-      tags:
-      - identity
   /api/v1/terminal-shells:
     get:
       operationId: listTerminalShells
@@ -16749,68 +15303,6 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Read the machine's memory-pressure verdict without sampling any process
-      tags:
-      - usage
-  /api/v1/usage/prices:
-    get:
-      operationId: getUsagePrices
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UsagePricesResponse'
-          description: OK
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Read the user's model prices and the catalog models a model can price
-        as
-      tags:
-      - usage
-    put:
-      operationId: setUsagePrices
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UsagePricesRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UsagePricesResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Replace the user's model prices and reprice the usage they change
       tags:
       - usage
   /api/v1/usage/report:
@@ -17750,10 +16242,6 @@ components:
           type: string
         message:
           type: string
-        reporting_owner:
-          enum:
-          - http
-          type: string
         requestId:
           type: string
       required:
@@ -18604,71 +17092,6 @@ components:
       - effectiveReadiness
       - usageCount
       type: object
-    AgentUpdateAdvisory:
-      properties:
-        agentId:
-          type: string
-        binaryPath:
-          type: string
-        checkedAt:
-          format: date-time
-          type: string
-        currentVersion:
-          type: string
-        inUse:
-          $ref: '#/components/schemas/AgentUpdateInUse'
-        latestVersion:
-          type: string
-        maintenanceMethod:
-          type: string
-        reason:
-          enum:
-          - ownership_unconfirmed
-          - unsupported_source
-          - version_unparseable
-          - channel_unconfirmed
-          - lookup_failed
-          - disabled
-          - build_unordered
-          type: string
-        source:
-          type: string
-        status:
-          enum:
-          - unknown
-          - current
-          - behind_latest
-          - ahead_of_latest
-          type: string
-      required:
-      - agentId
-      - status
-      - checkedAt
-      type: object
-    AgentUpdateInUse:
-      properties:
-        level:
-          description: 'Whether an update can run while they do: safe keeps the running
-            release, warn may disturb it, blocked requires them to end, idle waits
-            until they are idle and restarts them around the update.'
-          enum:
-          - safe
-          - warn
-          - blocked
-          - idle
-          type: string
-        liveSessions:
-          description: Sessions running this harness, directly or through their reviewer.
-          type: integer
-        sessionIds:
-          description: Sessions that run this harness or own a reviewer that does.
-          items:
-            type: string
-          type: array
-      required:
-      - liveSessions
-      - level
-      type: object
     AppMemoryResponse:
       properties:
         cpuMeasured:
@@ -19355,63 +17778,6 @@ components:
       - paused
       - networkOutcome
       type: object
-    BrowserCommandRequest:
-      properties:
-        action:
-          type: string
-        args:
-          additionalProperties: {}
-          type: object
-        sessionId:
-          type: string
-      required:
-      - sessionId
-      - action
-      type: object
-    BrowserCommandResponse:
-      properties:
-        action:
-          type: string
-        requestId:
-          type: string
-        result: {}
-        sessionId:
-          type: string
-      required:
-      - requestId
-      - sessionId
-      - action
-      - result
-      type: object
-    BrowserStatusResponse:
-      properties:
-        client:
-          type: string
-        clientVersion:
-          type: string
-        connected:
-          type: boolean
-        connectedAt:
-          format: date-time
-          type: string
-        sessionId:
-          type: string
-        target:
-          enum:
-          - panel
-          - chrome
-          type: string
-        transport:
-          enum:
-          - electron-webcontents-debugger
-          - chrome-extension
-          type: string
-      required:
-      - sessionId
-      - connected
-      - transport
-      - target
-      type: object
     CancelReviewResponse:
       properties:
         reviewerHandleId:
@@ -19835,59 +18201,6 @@ components:
       required:
       - remoteUrl
       - destinationParent
-      type: object
-    CodewhaleLifecycleEvent:
-      properties:
-        created_at:
-          format: date-time
-          type: string
-        event:
-          type: string
-        item_id:
-          type:
-          - "null"
-          - string
-        kind:
-          enum:
-          - session.started
-          - turn.started
-          - turn.completed
-          - turn.failed
-          - turn.interrupted
-          - turn.stalled
-          - session.ended
-          - subagent.spawned
-          - subagent.completed
-          type: string
-        payload: {}
-        schema_version:
-          type: integer
-        seq:
-          minimum: 0
-          type: integer
-        thread_id:
-          type: string
-        timestamp:
-          format: date-time
-          type: string
-        turn_id:
-          type: string
-      required:
-      - schema_version
-      - seq
-      - event
-      - kind
-      - thread_id
-      type: object
-    CodewhaleLifecycleWebhookRequest:
-      properties:
-        at:
-          format: date-time
-          type: string
-        event:
-          $ref: '#/components/schemas/CodewhaleLifecycleEvent'
-      required:
-      - event
       type: object
     CodexAccountCapabilitiesResponse:
       properties:
@@ -20396,153 +18709,6 @@ components:
       - incomplete
       - estimatedCost
       type: object
-    ComputerUseAgentTool:
-      properties:
-        description:
-          type: string
-        inputSchema:
-          additionalProperties: {}
-          description: The tool's JSON Schema input, without the arguments AO sets
-            itself.
-          type:
-          - object
-          - "null"
-        name:
-          type: string
-      required:
-      - name
-      - description
-      - inputSchema
-      type: object
-    ComputerUseAgentToolsResponse:
-      properties:
-        tools:
-          items:
-            $ref: '#/components/schemas/ComputerUseAgentTool'
-          type: array
-      required:
-      - tools
-      type: object
-    ComputerUseCallRequest:
-      properties:
-        arguments:
-          additionalProperties: {}
-          description: Tool arguments as a JSON object.
-          type: object
-        sessionId:
-          description: AO session the call is made for. Screenshots are saved under
-            it, and calls for the same AO session share one Cua Driver session unless
-            arguments.session names another.
-          type: string
-        tool:
-          description: Driver tool name, e.g. list_windows or get_window_state.
-          type: string
-      required:
-      - tool
-      type: object
-    ComputerUseCallResult:
-      properties:
-        images:
-          description: Screenshots this call saved. Open them with an image viewer.
-          items:
-            $ref: '#/components/schemas/ComputerUseImage'
-          type: array
-        result:
-          description: 'The tool''s JSON output. Inline images are replaced by *_file_path
-            fields. After an action, observation holds AO''s read of the window: the
-            tree diff and a screenshot file.'
-        tool:
-          type: string
-      required:
-      - tool
-      - result
-      - images
-      type: object
-    ComputerUseDoctorResponse:
-      properties:
-        report:
-          description: Cua Driver's own environment report (cua-driver doctor).
-          type: string
-      required:
-      - report
-      type: object
-    ComputerUseImage:
-      properties:
-        mimeType:
-          type: string
-        path:
-          type: string
-      required:
-      - path
-      - mimeType
-      type: object
-    ComputerUsePermissions:
-      properties:
-        accessibility:
-          description: Accessibility, needed to read and operate app controls.
-          enum:
-          - granted
-          - missing
-          - unknown
-          type: string
-        grantError:
-          description: Why the last permission request failed.
-          type: string
-        granting:
-          description: A permission request is waiting on the user in System Settings.
-          type: boolean
-        screenRecording:
-          description: Screen Recording, needed for screenshots.
-          enum:
-          - granted
-          - missing
-          - unknown
-          type: string
-      required:
-      - accessibility
-      - screenRecording
-      - granting
-      type: object
-    ComputerUseStatus:
-      properties:
-        binaryPath:
-          description: The cua-driver executable AO runs.
-          type: string
-        daemon:
-          description: Whether Cua Driver's background service answers.
-          enum:
-          - running
-          - stopped
-          - unknown
-          type: string
-        imageDirectory:
-          description: Where screenshots from computer-use calls are saved.
-          type: string
-        installed:
-          type: boolean
-        latestVersion:
-          description: Newest release on the driver's update channel, when it could
-            be checked.
-          type: string
-        permissions:
-          $ref: '#/components/schemas/ComputerUsePermissions'
-          description: macOS only.
-        platform:
-          description: 'Operating system the daemon runs on: darwin, linux, or windows.'
-          type: string
-        releaseNotesUrl:
-          type: string
-        updateAvailable:
-          type: boolean
-        version:
-          type: string
-      required:
-      - platform
-      - installed
-      - updateAvailable
-      - daemon
-      - imageDirectory
-      type: object
     ConsumeAgentAccountResetCreditRequest:
       properties:
         idempotencyKey:
@@ -20606,53 +18772,6 @@ components:
       - text
       - bytes
       - truncated
-      type: object
-    ControllersBrowserChromeChannel:
-      properties:
-        available:
-          type: boolean
-        manifestPath:
-          type: string
-        name:
-          type: string
-        registered:
-          type: boolean
-      required:
-      - name
-      - available
-      - registered
-      - manifestPath
-      type: object
-    ControllersBrowserChromeStatusResponse:
-      properties:
-        channels:
-          items:
-            $ref: '#/components/schemas/ControllersBrowserChromeChannel'
-          type: array
-        clientVersion:
-          type: string
-        connected:
-          type: boolean
-        enabled:
-          type: boolean
-        extensionBundled:
-          type: boolean
-        extensionId:
-          type: string
-        extensionPath:
-          type: string
-        extensionVersion:
-          type: string
-        hostPath:
-          type: string
-      required:
-      - enabled
-      - connected
-      - extensionId
-      - extensionPath
-      - extensionBundled
-      - hostPath
-      - channels
       type: object
     ControllersConversationTurnArtifactResponse:
       properties:
@@ -20963,19 +19082,6 @@ components:
       - kind
       - title
       type: object
-    ControllersRemoteHostAccountTokenResponse:
-      properties:
-        hostId:
-          type: string
-        hostKey:
-          type: string
-        token:
-          type: string
-      required:
-      - hostId
-      - token
-      - hostKey
-      type: object
     ControllersRequestRereviewRequest:
       properties:
         pullRequestUrl:
@@ -21031,28 +19137,6 @@ components:
       - sessionId
       - harness
       - memory
-      type: object
-    ControllersSecurePairingStatus:
-      properties:
-        active:
-          type: boolean
-        available:
-          type: boolean
-        enabled:
-          type: boolean
-        host:
-          type: string
-        port:
-          type: integer
-        reason:
-          type: string
-      required:
-      - enabled
-      - available
-      - active
-      - host
-      - port
-      - reason
       type: object
     ControllersSessionForkOptionsResponse:
       properties:
@@ -21313,8 +19397,6 @@ components:
           - mergeable
           - merged
           type: string
-        staleBinary:
-          $ref: '#/components/schemas/SessionStaleBinary'
         status:
           enum:
           - working
@@ -21408,13 +19490,6 @@ components:
       - enabled
       type: object
     ControllersSetRequireDeviceCredentialsRequest:
-      properties:
-        enabled:
-          type: boolean
-      required:
-      - enabled
-      type: object
-    ControllersSetSecurePairingRequest:
       properties:
         enabled:
           type: boolean
@@ -22016,23 +20091,6 @@ components:
       required:
       - text
       - status
-      type: object
-    ConversationPromptSuggestionRequest:
-      properties:
-        turnId:
-          type: string
-      required:
-      - turnId
-      type: object
-    ConversationPromptSuggestionResponse:
-      properties:
-        prompt:
-          type: string
-        turnId:
-          type: string
-      required:
-      - turnId
-      - prompt
       type: object
     ConversationRateLimitsPayload:
       properties:
@@ -22939,46 +20997,15 @@ components:
           enum:
           - claude-code
           - codex
-          - aider
           - opencode
           - opencode-v2
           - grok
-          - droid
-          - amp
-          - agy
-          - crush
-          - cursor
           - qwen
           - gemini
           - copilot
-          - goose
-          - auggie
-          - continue
-          - devin
-          - cline
           - kimi
-          - muse
-          - kiro
-          - kilocode
-          - vibe
-          - pi
-          - kimchi
-          - omp
-          - fx
-          - prime-agent
-          - autohand
-          - unreal-agent
-          - codewhale
-          - mimo-code
-          - minimax-code
           - deepseek-harness
-          - openhands
-          - command-code
           - docker-agent
-          - memcode
-          - hermes
-          - stakpak
-          - fake
           type: string
         approvalMode:
           enum:
@@ -23065,67 +21092,6 @@ components:
       required:
       - sessionId
       - workspacePath
-      type: object
-    DevImportProjectsConflict:
-      properties:
-        path:
-          type: string
-        projectId:
-          type: string
-        reason:
-          type: string
-        targetId:
-          type: string
-        targetPath:
-          type: string
-      required:
-      - projectId
-      - path
-      - reason
-      type: object
-    DevImportProjectsReport:
-      properties:
-        conflicts:
-          items:
-            $ref: '#/components/schemas/DevImportProjectsConflict'
-          type: array
-        dryRun:
-          type: boolean
-        inserted:
-          type: integer
-        skipped:
-          type: integer
-        sourceDataDir:
-          type: string
-        targetDataDir:
-          type: string
-        updated:
-          type: integer
-      required:
-      - sourceDataDir
-      - targetDataDir
-      - dryRun
-      - inserted
-      - updated
-      - skipped
-      type: object
-    DevImportProjectsRequest:
-      properties:
-        dryRun:
-          type: boolean
-        sourceDataDir:
-          minLength: 1
-          type: string
-      required:
-      - sourceDataDir
-      - dryRun
-      type: object
-    DevImportProjectsResponse:
-      properties:
-        report:
-          $ref: '#/components/schemas/DevImportProjectsReport'
-      required:
-      - report
       type: object
     DomainActivity:
       properties:
@@ -23420,25 +21386,6 @@ components:
         stack:
           $ref: '#/components/schemas/PRStackResponse'
       type: object
-    GitHubRepo:
-      properties:
-        clone_url:
-          type: string
-        default_branch:
-          type: string
-        full_name:
-          type: string
-        name:
-          type: string
-        private:
-          type: boolean
-      required:
-      - name
-      - full_name
-      - private
-      - default_branch
-      - clone_url
-      type: object
     GitHubRepositoryPreparation:
       properties:
         name:
@@ -23452,14 +21399,10 @@ components:
       type: object
     GitHubStatusResponse:
       properties:
-        connected:
-          type: boolean
         login:
-          description: GitHub username AO is signed in as, from a stored token or
-            the gh CLI; absent when it could not be resolved.
+          description: GitHub username resolved by the daemon SCM provider; absent
+            when it could not be resolved.
           type: string
-      required:
-      - connected
       type: object
     GitPreparationEvent:
       properties:
@@ -23568,40 +21511,6 @@ components:
       - hostId
       - apiVersion
       type: object
-    ImportReport:
-      properties:
-        dryRun:
-          type: boolean
-        notes:
-          items:
-            type: string
-          type: array
-        projectsImported:
-          type: integer
-        projectsSkipped:
-          type: integer
-      required:
-      - dryRun
-      - projectsImported
-      - projectsSkipped
-      type: object
-    ImportRunResponse:
-      properties:
-        report:
-          $ref: '#/components/schemas/ImportReport'
-      required:
-      - report
-      type: object
-    ImportStatusResponse:
-      properties:
-        available:
-          type: boolean
-        legacyRoot:
-          type: string
-      required:
-      - available
-      - legacyRoot
-      type: object
     ImportValidationInput:
       properties:
         importKind:
@@ -23648,34 +21557,6 @@ components:
       - blockingErrors
       - root
       - nextStep
-      type: object
-    ImporterGitHubAvailabilityResult:
-      properties:
-        available:
-          type: boolean
-        message:
-          type: string
-      required:
-      - available
-      type: object
-    ImporterGitHubOwner:
-      properties:
-        avatarUrl:
-          type: string
-        login:
-          type: string
-      required:
-      - login
-      - avatarUrl
-      type: object
-    ImporterGitHubOwnersResult:
-      properties:
-        owners:
-          items:
-            $ref: '#/components/schemas/ImporterGitHubOwner'
-          type: array
-      required:
-      - owners
       type: object
     InitializeRepositoryInput:
       properties:
@@ -23809,12 +21690,10 @@ components:
           - "null"
           - string
         status:
-          description: 'Current lifecycle state of the job. waiting_for_idle: the
-            update runs once every session using the harness is idle (Windows).'
+          description: Current lifecycle state of the job.
           enum:
           - idle
           - running
-          - waiting_for_idle
           - installing
           - verifying
           - succeeded
@@ -23830,59 +21709,21 @@ components:
           - claude
           - claude-code
           - codex
-          - cursor
           - opencode
           - opencode-v2
-          - aider
           - copilot
           - grok
           - kimi
-          - pi
-          - amp
-          - auggie
-          - droid
-          - crush
-          - cline
-          - goose
           - qwen
           - gemini
-          - continue
-          - devin
-          - kiro
-          - kilocode
-          - vibe
-          - muse
-          - agy
-          - autohand
-          - kimchi
-          - prime-agent
-          - omp
-          - fx
-          - unreal-agent
-          - codewhale
-          - mimo-code
-          - minimax-code
           - deepseek-harness
-          - openhands
-          - command-code
           - docker-agent
-          - memcode
-          - hermes
-          - stakpak
-          - cloudflared
-          - cua-driver
           type: string
         updatedAt:
           format: date-time
           type:
           - "null"
           - string
-        waitingOn:
-          description: While waiting_for_idle, the sessions the update still waits
-            for and why.
-          items:
-            $ref: '#/components/schemas/SessionWait'
-          type: array
       required:
       - target
       - status
@@ -24541,40 +22382,17 @@ components:
         id:
           description: What DELETE /api/v1/mobile/devices/{id} takes.
           type: string
-        installId:
-          description: The phone's install id, or empty for a device that never registered
-            for notifications.
-          type: string
-        kind:
-          description: 'device: holds its own token. password: a phone that still
-            uses the pairing password, so removing it only stops its notifications.
-            account: every device signed in to the linked account; they share one
-            token.'
-          enum:
-          - device
-          - password
-          - account
-          type: string
         lastSeenAt:
           format: date-time
           type: string
         live:
-          description: True when the device is connected, or the phone's app is open
-            and polling.
-          type: boolean
-        notificationsEnabled:
-          description: True when this device has a push token registered.
+          description: True when this credential has an open connection.
           type: boolean
         platform:
           type: string
-        token:
-          type: string
       required:
       - id
-      - kind
-      - installId
       - live
-      - notificationsEnabled
       - createdAt
       - lastSeenAt
       type: object
@@ -24605,12 +22423,6 @@ components:
       type: object
     MobileStatusResponse:
       properties:
-        accountLinkRefused:
-          type: boolean
-        accountLinked:
-          type: boolean
-        browserRemoteAccess:
-          type: boolean
         enabled:
           type: boolean
         endpoints:
@@ -24625,8 +22437,6 @@ components:
           $ref: '#/components/schemas/ControllersKeepAwakeStatus'
         loopbackOnly:
           type: boolean
-        noPublicTunnel:
-          type: boolean
         password:
           type: string
         passwordLastUsedAt:
@@ -24638,60 +22448,22 @@ components:
           type: integer
         requireDeviceCredentials:
           type: boolean
-        securePairing:
-          $ref: '#/components/schemas/ControllersSecurePairingStatus'
         tailscaleHost:
           type: string
-        tunnel:
-          $ref: '#/components/schemas/MobileTunnelStatus'
         warning:
           type: string
       required:
       - enabled
-      - accountLinked
-      - accountLinkRefused
-      - browserRemoteAccess
       - loopbackOnly
-      - noPublicTunnel
       - endpoints
       - hostId
-      - tunnel
       - host
       - tailscaleHost
       - port
       - password
       - warning
-      - securePairing
       - keepAwake
       - requireDeviceCredentials
-      type: object
-    MobileTunnelStatus:
-      properties:
-        fixed:
-          type: boolean
-        hostname:
-          type: string
-        installing:
-          type: boolean
-        lastError:
-          type: string
-        location:
-          type: string
-        ready:
-          type: boolean
-        running:
-          type: boolean
-        supported:
-          type: boolean
-      required:
-      - supported
-      - installing
-      - running
-      - ready
-      - fixed
-      - hostname
-      - location
-      - lastError
       type: object
     NativeContextSnapshot:
       properties:
@@ -25457,44 +23229,6 @@ components:
       - activityId
       - path
       type: object
-    PushDeviceEnvelope:
-      properties:
-        device:
-          $ref: '#/components/schemas/PushDeviceResponse'
-      required:
-      - device
-      type: object
-    PushDeviceResponse:
-      properties:
-        createdAt:
-          format: date-time
-          type: string
-        deviceName:
-          type: string
-        lastSeenAt:
-          format: date-time
-          type: string
-        platform:
-          type: string
-        token:
-          type: string
-      required:
-      - createdAt
-      - lastSeenAt
-      type: object
-    PutGitHubPATRequest:
-      properties:
-        expiresIn:
-          type: integer
-        pat:
-          type: string
-        refreshToken:
-          type: string
-        refreshTokenExpiresIn:
-          type: integer
-      required:
-      - pat
-      type: object
     RecordAgentSignInResponse:
       properties:
         releasedKey:
@@ -25530,31 +23264,6 @@ components:
       - registered
       - otherFiles
       - otherRootFiles
-      type: object
-    RegisterPushDeviceRequest:
-      properties:
-        deviceName:
-          description: Human-friendly device label.
-          type: string
-        hostName:
-          description: This phone's label for the host; used in OS push notification
-            titles.
-          type: string
-        installId:
-          description: 'Stable per-install device id, keying the registry so a rotated
-            push token updates the same row. Optional: older app builds omit it and
-            the daemon synthesizes one.'
-          type: string
-        platform:
-          description: Device platform.
-          enum:
-          - ios
-          - android
-          type: string
-        token:
-          description: 'Expo push token, e.g. ExponentPushToken[...]. Optional: omitted
-            when the phone has no push token yet.'
-          type: string
       type: object
     ReloadConversationMCPServersResponse:
       properties:
@@ -25596,81 +23305,6 @@ components:
       - ok
       - sessionId
       - displayName
-      type: object
-    RenderCheckRequest:
-      properties:
-        html:
-          description: A complete, self-contained HTML document, at most 25 MiB.
-          type: string
-        width:
-          description: Viewport width in CSS pixels, 240-1600. Defaults to 720.
-          type: integer
-      required:
-      - html
-      type: object
-    RenderCheckResponse:
-      properties:
-        consoleMessages:
-          items:
-            $ref: '#/components/schemas/RenderConsoleMessage'
-          type: array
-        contentHeight:
-          description: Height the page needs at this width, in CSS pixels.
-          type: integer
-        network:
-          description: Network the page could use. none when the agent's own sandbox
-            has no network, so remote resources did not load.
-          enum:
-          - public
-          - none
-          type: string
-        screenshot:
-          $ref: '#/components/schemas/RenderCheckScreenshot'
-      required:
-      - screenshot
-      - contentHeight
-      - consoleMessages
-      - network
-      type: object
-    RenderCheckScreenshot:
-      properties:
-        data:
-          description: Base64 PNG.
-          type: string
-        height:
-          description: Page height the screenshot shows, in CSS pixels.
-          type: integer
-        imageHeight:
-          description: PNG height in pixels, when it differs from the page height.
-          type: integer
-        imageWidth:
-          description: PNG width in pixels, when it differs from the page width.
-          type: integer
-        mimeType:
-          type: string
-        width:
-          description: Page width the screenshot shows, in CSS pixels.
-          type: integer
-      required:
-      - mimeType
-      - data
-      - width
-      - height
-      type: object
-    RenderConsoleMessage:
-      properties:
-        level:
-          enum:
-          - debug
-          - log
-          - warning
-          - error
-          type: string
-        text:
-          type: string
-      required:
-      - level
-      - text
       type: object
     ReorderQueuedConversationTurnsRequest:
       properties:
@@ -26255,13 +23889,6 @@ components:
           type: string
         registered:
           type: boolean
-        shareAccess:
-          enum:
-          - restricted
-          - anyone
-          type: string
-        shareUrl:
-          type: string
         size:
           format: int64
           type: integer
@@ -27287,24 +24914,6 @@ components:
       - rank
       - createdAt
       type: object
-    SessionStaleBinary:
-      properties:
-        since:
-          format: date-time
-          type: string
-        switchFailedAt:
-          format: date-time
-          type:
-          - "null"
-          - string
-        version:
-          description: Harness release now installed; the session moves to it on its
-            next launch.
-          type: string
-      required:
-      - version
-      - since
-      type: object
     SessionStepResponse:
       properties:
         endedAt:
@@ -27353,23 +24962,6 @@ components:
       - oldestSequence
       - hasMore
       - warnings
-      type: object
-    SessionWait:
-      properties:
-        reason:
-          enum:
-          - working
-          - command
-          - approval
-          - starting
-          - reviewer
-          - resume
-          type: string
-        sessionId:
-          type: string
-      required:
-      - sessionId
-      - reason
       type: object
     SetActivityRequest:
       properties:
@@ -27493,13 +25085,6 @@ components:
       - ok
       - sessionId
       - state
-      type: object
-    SetBrowserRemoteAccessRequest:
-      properties:
-        enabled:
-          type: boolean
-      required:
-      - enabled
       type: object
     SetChatViewRequest:
       properties:
@@ -27676,25 +25261,10 @@ components:
           - claude-code
           - codex
           - copilot
-          - cursor
-          - kilocode
+          - grok
+          - kimi
           - opencode
           - opencode-v2
-          - kiro
-          - pi
-          - agy
-          - devin
-          - droid
-          - kimi
-          - kimchi
-          - muse
-          - amp
-          - aider
-          - grok
-          - crush
-          - auggie
-          - cline
-          - autohand
           type: string
       type: object
     SetTurnAutoResumeRequest:
@@ -27719,16 +25289,6 @@ components:
           type: array
         chatHibernationEnabled:
           type: boolean
-        client:
-          type: string
-        cloudControlPlaneUrl:
-          type: string
-        cloudEnabled:
-          type: boolean
-        computerUse:
-          description: New chat sessions get tools to drive desktop apps through Cua
-            Driver (Settings, Computer use agents).
-          type: boolean
         defaultSessionMode:
           enum:
           - chat
@@ -27742,17 +25302,11 @@ components:
           additionalProperties:
             $ref: '#/components/schemas/HarnessDefault'
           type: object
-        localEnabled:
-          type: boolean
         sessionRetentionDays:
           description: Days an archived session whose worktree is released is kept
             before the daemon deletes it permanently; 0 keeps it.
           type: integer
         trackerIntakeEnabled:
-          type: boolean
-        versionRefresh:
-          description: After a harness update, idle open sessions restart on the new
-            release instead of running the old one until they happen to restart.
           type: boolean
         workQueueDefaultsSupported:
           type: boolean
@@ -27760,15 +25314,9 @@ components:
       - generalAgents
       - defaultSessionMode
       - chatHarnesses
-      - client
-      - localEnabled
       - chatHibernationEnabled
-      - versionRefresh
-      - computerUse
       - accountHandoff
       - sessionRetentionDays
-      - cloudEnabled
-      - cloudControlPlaneUrl
       - trackerIntakeEnabled
       type: object
     ShellTerminalEnvelope:
@@ -28293,45 +25841,15 @@ components:
           enum:
           - claude-code
           - codex
-          - aider
           - opencode
           - opencode-v2
           - grok
-          - droid
-          - amp
-          - agy
-          - crush
-          - cursor
           - qwen
           - gemini
           - copilot
-          - goose
-          - auggie
-          - continue
-          - devin
-          - cline
           - kimi
-          - muse
-          - kiro
-          - kilocode
-          - vibe
-          - pi
-          - kimchi
-          - omp
-          - fx
-          - prime-agent
-          - autohand
-          - unreal-agent
-          - codewhale
-          - mimo-code
-          - minimax-code
           - deepseek-harness
-          - openhands
-          - command-code
           - docker-agent
-          - memcode
-          - hermes
-          - stakpak
           type: string
         issueId:
           type: string
@@ -28452,11 +25970,10 @@ components:
     StartAgentInstallRequest:
       properties:
         expectedVersion:
-          description: For updates, the available version explicitly approved by the
-            user. The update must reach it. It is installed only when it lies between
-            the installed version and the latest release AO found; otherwise that
-            latest release is installed. A version at or below the installed one,
-            or one sent with another operation, is rejected with INVALID_UPDATE_VERSION.
+          description: For updates, the version explicitly requested by the user.
+            Managed installations pin this version; other installers must reach at
+            least this version. A version at or below the installed one, or one sent
+            with another operation, is rejected with INVALID_UPDATE_VERSION.
           type: string
         method:
           description: Server-issued installation method id. Omit to use the recommended
@@ -28854,7 +26371,6 @@ components:
           - tmux
           - harness
           - gh
-          - github-auth
           type: string
         label:
           description: Human-readable requirement name.
@@ -28957,30 +26473,6 @@ components:
       required:
       - tasks
       type: object
-    TelemetryIdentityResponse:
-      properties:
-        cloudUserId:
-          type: string
-        distinctId:
-          type: string
-        githubLogin:
-          type: string
-        installId:
-          type: string
-        isSignedIn:
-          type:
-          - "null"
-          - boolean
-        lifetimeSessions:
-          type:
-          - "null"
-          - integer
-        optedOut:
-          type: boolean
-      required:
-      - distinctId
-      - optedOut
-      type: object
     TerminalShellCheckResponse:
       properties:
         executable:
@@ -29051,25 +26543,10 @@ components:
           - claude-code
           - codex
           - copilot
-          - cursor
-          - kilocode
+          - grok
+          - kimi
           - opencode
           - opencode-v2
-          - kiro
-          - pi
-          - agy
-          - devin
-          - droid
-          - kimi
-          - kimchi
-          - muse
-          - amp
-          - aider
-          - grok
-          - crush
-          - auggie
-          - cline
-          - autohand
           type: string
         interfaceMode:
           enum:
@@ -29146,16 +26623,6 @@ components:
           type: array
       required:
       - agents
-      type: object
-    UnregisterPushDeviceResponse:
-      properties:
-        deleted:
-          type: boolean
-        token:
-          type: string
-      required:
-      - token
-      - deleted
       type: object
     UpdateAccountHandoffRequest:
       properties:
@@ -29257,15 +26724,6 @@ components:
       required:
       - enabled
       type: object
-    UpdateComputerUseRequest:
-      properties:
-        enabled:
-          type:
-          - "null"
-          - boolean
-      required:
-      - enabled
-      type: object
     UpdateGeneralAgentsRequest:
       properties:
         generalAgents:
@@ -29332,15 +26790,6 @@ components:
       required:
       - title
       type: object
-    UpdateVersionRefreshRequest:
-      properties:
-        enabled:
-          type:
-          - "null"
-          - boolean
-      required:
-      - enabled
-      type: object
     UpdateWorkspaceFileRequest:
       properties:
         content:
@@ -29360,6 +26809,15 @@ components:
           enum:
           - claude-code
           - codex
+          - opencode
+          - opencode-v2
+          - grok
+          - qwen
+          - gemini
+          - copilot
+          - kimi
+          - deepseek-harness
+          - docker-agent
           type: string
         modelId:
           type: string
@@ -29501,57 +26959,6 @@ components:
       - until
       - logins
       type: object
-    UsagePriceOverride:
-      properties:
-        cacheReadUsdPerMillion:
-          description: Decimal USD per million cache-read tokens. Defaults to the
-            input price.
-          type: string
-        cacheWriteUsdPerMillion:
-          description: Decimal USD per million cache-write tokens. Defaults to the
-            input price.
-          type: string
-        inputUsdPerMillion:
-          description: Decimal USD per million uncached input tokens. Set with output.
-          type: string
-        modelId:
-          description: Model ID as usage rows store it.
-          maxLength: 256
-          type: string
-        outputUsdPerMillion:
-          description: Decimal USD per million output tokens. Set with input.
-          type: string
-        priceAs:
-          description: Catalog model to price as, provider/model, in place of rates.
-          maxLength: 256
-          type: string
-      required:
-      - modelId
-      type: object
-    UsagePricesRequest:
-      properties:
-        overrides:
-          items:
-            $ref: '#/components/schemas/UsagePriceOverride'
-          type: array
-      required:
-      - overrides
-      type: object
-    UsagePricesResponse:
-      properties:
-        models:
-          description: Catalog models a model can price as, provider/model.
-          items:
-            type: string
-          type: array
-        overrides:
-          items:
-            $ref: '#/components/schemas/UsagePriceOverride'
-          type: array
-      required:
-      - overrides
-      - models
-      type: object
     UsageReportResponse:
       properties:
         days:
@@ -29601,14 +27008,6 @@ components:
         cacheReadTokens:
           format: int64
           type: integer
-        cacheSavingsNanos:
-          description: What cache reads saved against paying input rates for those
-            tokens.
-          format: int64
-          type: integer
-        cacheWriteCostNanos:
-          format: int64
-          type: integer
         cacheWriteTokens:
           format: int64
           type: integer
@@ -29637,11 +27036,6 @@ components:
           type: integer
         period:
           type: string
-        premiumNanos:
-          description: Part of costNanos above standard rates, from priority, fast
-            or ultrafast processing.
-          format: int64
-          type: integer
         pricedEvents:
           format: int64
           type: integer
@@ -29661,11 +27055,8 @@ components:
       - outputTokens
       - inputCostNanos
       - cacheReadCostNanos
-      - cacheWriteCostNanos
       - outputCostNanos
       - costNanos
-      - premiumNanos
-      - cacheSavingsNanos
       type: object
     UsageReportSessionResponse:
       properties:
@@ -31037,14 +28428,10 @@ tags:
   name: coordination
 - description: Token usage telemetry for AO sessions
   name: usage
-- description: Mobile push-device registration for OS push notifications
-  name: push
 - description: Server-sent CDC event stream with durable replay
   name: events
-- description: Legacy AO project import (availability probe and run)
+- description: Project folder validation, Git preparation and agent history import
   name: import
-- description: Developer-only maintenance operations
-  name: dev
 - description: Connect Mobile LAN bridge control (loopback/desktop only)
   name: mobile
 - description: Target-isolated desktop browser runtime (loopback only)

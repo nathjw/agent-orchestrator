@@ -13,11 +13,6 @@ import (
 // adapter is a known reviewer harness, and every known harness has an adapter.
 func TestRegistryMatchesDomainVocabulary(t *testing.T) {
 	registered := map[domain.ReviewerHarness]bool{}
-	oneShotReviewers := map[domain.ReviewerHarness]bool{
-		domain.ReviewerAider:  true,
-		domain.ReviewerAuggie: true,
-		domain.ReviewerDroid:  true,
-	}
 	for _, a := range Constructors() {
 		h := a.Harness()
 		if !h.IsKnown() {
@@ -36,7 +31,7 @@ func TestRegistryMatchesDomainVocabulary(t *testing.T) {
 			t.Errorf("reviewer harness %q cancel spec: %v", h, err)
 		} else {
 			switch h {
-			case domain.ReviewerCodex, domain.ReviewerKiro, domain.ReviewerPi, domain.ReviewerMuse:
+			case domain.ReviewerCodex:
 				if spec.Mode != ports.ReviewCancelInput {
 					t.Errorf("reviewer harness %q cancel mode = %q, want %q", h, spec.Mode, ports.ReviewCancelInput)
 				}
@@ -50,13 +45,6 @@ func TestRegistryMatchesDomainVocabulary(t *testing.T) {
 				if len(spec.Inputs) != 2 || spec.Inputs[0] != "\x1b" || spec.Inputs[1] != "\x1b" {
 					t.Errorf("reviewer harness %q cancel inputs = %#v, want double escape", h, spec.Inputs)
 				}
-			case domain.ReviewerAgy, domain.ReviewerDevin, domain.ReviewerDroid:
-				if spec.Mode != ports.ReviewCancelInterrupt {
-					t.Errorf("reviewer harness %q cancel mode = %q, want %q", h, spec.Mode, ports.ReviewCancelInterrupt)
-				}
-				if spec.Interrupts != 1 {
-					t.Errorf("reviewer harness %q cancel interrupts = %d, want 1", h, spec.Interrupts)
-				}
 			default:
 				if spec.Mode != ports.ReviewCancelInterrupt {
 					t.Errorf("reviewer harness %q cancel mode = %q, want %q", h, spec.Mode, ports.ReviewCancelInterrupt)
@@ -68,12 +56,19 @@ func TestRegistryMatchesDomainVocabulary(t *testing.T) {
 		}
 		policy, hasPolicy := a.(ports.ReviewerReusePolicy)
 		reusable := !hasPolicy || policy.ReviewProcessReusable()
-		if oneShotReviewers[h] == reusable {
-			t.Errorf("reviewer harness %q reusable = %v, want %v", h, reusable, !oneShotReviewers[h])
+		if !reusable {
+			t.Errorf("reviewer harness %q reusable = %v, want %v", h, reusable, true)
 		}
 		registered[h] = true
 	}
-	for _, h := range domain.AllReviewerHarnesses {
+	want := []domain.ReviewerHarness{
+		domain.ReviewerClaudeCode, domain.ReviewerCodex, domain.ReviewerCopilot,
+		domain.ReviewerGrok, domain.ReviewerKimi, domain.ReviewerOpenCode, domain.ReviewerOpenCodeV2,
+	}
+	if len(registered) != len(want) {
+		t.Fatalf("registered reviewers = %d, want supported set of %d", len(registered), len(want))
+	}
+	for _, h := range want {
 		if !registered[h] {
 			t.Errorf("reviewer harness %q has no registered adapter", h)
 		}
@@ -116,7 +111,7 @@ func TestResolverInvalidatesOneReviewersBinary(t *testing.T) {
 	}}
 
 	resolver.InvalidateBinaryResolution(domain.HarnessCodex)
-	resolver.InvalidateBinaryResolution(domain.HarnessAider)
+	resolver.InvalidateBinaryResolution(domain.HarnessQwen)
 
 	if codex.invalidated != 1 || claude.invalidated != 0 {
 		t.Fatalf("invalidations codex=%d claude=%d, want 1 and 0", codex.invalidated, claude.invalidated)
@@ -126,8 +121,7 @@ func TestResolverInvalidatesOneReviewersBinary(t *testing.T) {
 // Every reviewer built on a caching worker plugin forwards the invalidation.
 func TestCachingReviewersForwardBinaryInvalidation(t *testing.T) {
 	for _, harness := range []domain.ReviewerHarness{
-		domain.ReviewerClaudeCode, domain.ReviewerCodex, domain.ReviewerCopilot, domain.ReviewerCursor,
-		domain.ReviewerKimchi, domain.ReviewerOpenCode, domain.ReviewerKiloCode, domain.ReviewerOpenCodeV2,
+		domain.ReviewerClaudeCode, domain.ReviewerCodex, domain.ReviewerCopilot, domain.ReviewerOpenCode, domain.ReviewerOpenCodeV2,
 	} {
 		resolver, err := NewResolver()
 		if err != nil {

@@ -52,36 +52,6 @@ func TestManagedCleanupRetainsDetachedNativeProcessRelease(t *testing.T) {
 	}
 }
 
-func TestBrewCleanupRetainsDetachedProviderHub(t *testing.T) {
-	s, ran := updateWhileRunningService(t, nil)
-	s.SetHarnessUpdateObserver(&updateObserverStub{})
-	s.deferredCleanups = map[Target]string{TargetKimi: "kimi-code"}
-	alive := true
-	s.commands = commandRunnerFunc(func(_ context.Context, argv []string, out, _ io.Writer) error {
-		text := "1 /usr/local/bin/ao\n"
-		if argv[0] == "ps" && alive {
-			text = "/opt/homebrew/Cellar/kimi-code/1.2.0/bin/kimi --provider-hub\n"
-		}
-		if len(argv) > 1 && argv[1] == "--cellar" {
-			text = "/opt/homebrew/Cellar/kimi-code\n"
-		}
-		if len(argv) > 0 && argv[0] == "ps" && !strings.HasPrefix(text, "1 ") {
-			text = "123 " + text
-		}
-		_, err := io.WriteString(out, text)
-		return err
-	})
-	s.RunDeferredCleanups(context.Background())
-	if len(*ran) != 0 {
-		t.Fatal("cleaned old keg while detached provider hub still uses it")
-	}
-	alive = false
-	s.RunDeferredCleanups(context.Background())
-	if len(*ran) != 1 || (*ran)[0].Argv[1] != "cleanup" {
-		t.Fatalf("cleanup did not run after provider exit: %+v", *ran)
-	}
-}
-
 func TestManagedProcessReferencesRespectReleaseBoundaries(t *testing.T) {
 	s := newTestService("darwin")
 	s.managedRoot = filepath.Join(t.TempDir(), "with spaces")
@@ -209,29 +179,5 @@ func TestManagedCleanupRetainsRealDetachedProcess(t *testing.T) {
 	restarted.RemoveUnusedManagedReleases(context.Background())
 	if _, err := os.Stat(old); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("old release not removed after process exited: %v", err)
-	}
-}
-
-func TestBrewCleanupRetainsMutableScriptLauncher(t *testing.T) {
-	s, ran := updateWhileRunningService(t, nil)
-	s.SetHarnessUpdateObserver(&updateObserverStub{})
-	s.deferredCleanups = map[Target]string{TargetKimi: "kimi-code"}
-	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
-		return VerifyResult{ResolvedPath: "/opt/homebrew/bin/kimi"}, nil
-	})
-	s.commands = commandRunnerFunc(func(_ context.Context, argv []string, out, _ io.Writer) error {
-		text := "node /opt/homebrew/bin/kimi\n"
-		if len(argv) > 1 && argv[1] == "--cellar" {
-			text = "/opt/homebrew/Cellar/kimi-code\n"
-		}
-		if len(argv) > 0 && argv[0] == "ps" && !strings.HasPrefix(text, "1 ") {
-			text = "123 " + text
-		}
-		_, err := io.WriteString(out, text)
-		return err
-	})
-	s.RunDeferredCleanups(context.Background())
-	if len(*ran) != 0 {
-		t.Fatal("cleaned keg while mutable Node launcher could still load it")
 	}
 }

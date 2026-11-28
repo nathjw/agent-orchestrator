@@ -20,7 +20,7 @@ func restartFixture(t *testing.T, env map[string]string) (Config, ports.ChatStar
 	t.Helper()
 	env["AO_TEST_PERSISTENT_ACP_PROVIDER"] = "1"
 	cfg := Config{
-		Harness: domain.HarnessOMP,
+		Harness: domain.HarnessClaudeCode,
 		Launch: func(context.Context, LaunchConfig) (Launch, error) {
 			return Launch{Command: os.Args[0], Args: []string{"-test.run=TestPersistentACPProviderHelper"}, Env: env}, nil
 		},

@@ -63,7 +63,7 @@ func TestSessionRevisionCoversEveryWrite(t *testing.T) {
 		})
 	}
 	exec(`DROP TRIGGER sessions_revision_update`)
-	if err := reconcileSchema(db); err == nil || !strings.Contains(err.Error(), "sessions_revision_update") {
+	if err := verifySchema(db); err == nil || !strings.Contains(err.Error(), "sessions_revision_update") {
 		t.Fatalf("missing revision trigger silently admitted at startup: %v", err)
 	}
 }

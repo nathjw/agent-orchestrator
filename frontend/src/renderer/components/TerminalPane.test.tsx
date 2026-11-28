@@ -10,9 +10,7 @@ import type { TerminalMux } from "../lib/terminal-mux";
 import type { TerminalTarget } from "../types/terminal";
 import type { WorkspaceSession } from "../types/workspace";
 import { useUiStore } from "../stores/ui-store";
-import { useTerminalResetStore } from "../stores/terminal-reset-store";
 import {
-	cloudTerminalKind,
 	TerminalCacheProvider,
 	TerminalPane,
 	providerScrollsByKeyboard,
@@ -29,10 +27,7 @@ const {
 	terminalError,
 	terminalState,
 	replaySettled,
-	hasAttached,
 	terminalSessionOptions,
-	cloudMuxOptions,
-	cloudTicketMock,
 	xtermMounts,
 	xtermUnmounts,
 	xtermFocusRequests,
@@ -48,19 +43,12 @@ const {
 		terminalError: { value: undefined as string | undefined },
 		terminalState: { value: "idle" },
 		replaySettled: { value: true },
-		hasAttached: { value: false },
 		terminalSessionOptions: [] as Array<{
 			coverInitialReplay?: boolean;
 			createMux?: () => unknown;
 			exitNotice?: string;
-			waitForInitialOutput?: boolean;
 			shellTerminalHandleId?: string;
 		}>,
-		cloudMuxOptions: [] as Array<{
-			kind: "agent" | "workspace";
-			mintTicket: (kind: "agent" | "workspace") => Promise<string>;
-		}>,
-		cloudTicketMock: vi.fn(async () => ({ ticket: "ticket" })),
 		xtermMounts: { value: 0 },
 		xtermUnmounts: { value: 0 },
 		xtermFocusRequests: { value: 0 },
@@ -68,34 +56,6 @@ const {
 	}),
 );
 let terminalLinkHandler: ((uri: string) => void) | undefined;
-// What the pane hands the terminal for dropped files, and the session organization's attachment limit.
-const dropSetup = vi.hoisted(() => ({
-	maxAttachmentBytes: undefined as number | undefined,
-	props: undefined as { saveDroppedFile?: unknown; droppedFileMaxBytes?: number } | undefined,
-}));
-// Read through a function: an assignment in a test would otherwise narrow it for the checks that follow.
-const droppedFileProps = () => dropSetup.props;
-vi.mock("../hooks/useCloudOffering", () => ({
-	useCloudOffering: () => ({ features: dropSetup.maxAttachmentBytes === undefined ? [] : ["attachments"], maxAttachmentBytes: dropSetup.maxAttachmentBytes }),
-}));
-
-const cloudRestoreMock = vi.hoisted(() => vi.fn(async () => ({})));
-vi.mock("../hooks/useCloudCp", () => ({
-	createRendererCloudCpClient: () => ({ restoreSession: cloudRestoreMock }),
-	useCloudCp: () => ({
-		baseUrl: "https://cloud.example.test",
-		client: { createTerminalTicket: cloudTicketMock },
-		ready: true,
-	}),
-}));
-
-vi.mock("../lib/cloud-terminal-mux", () => ({
-	createCloudTerminalMux: (options: { kind: "agent" | "workspace"; mintTicket: () => Promise<string> }) => {
-		cloudMuxOptions.push(options);
-		return {};
-	},
-}));
-
 vi.mock("../lib/api-client", () => ({
 	apiClient: {
 		GET: (
@@ -115,12 +75,8 @@ vi.mock("./XtermTerminal", () => ({
 		onVisibleContent?: () => void;
 		onLinkOpen?: (uri: string) => void;
 		onReady?: (terminal: AttachableTerminal) => void;
-		supportsCursorColorScheme?: boolean;
-		saveDroppedFile?: unknown;
-		droppedFileMaxBytes?: number;
 	}) => {
 		terminalLinkHandler = props.onLinkOpen;
-		dropSetup.props = { saveDroppedFile: props.saveDroppedFile, droppedFileMaxBytes: props.droppedFileMaxBytes };
 		visibleContentCallback.value = props.onVisibleContent;
 		const instance = useRef(0);
 		if (instance.current === 0) {
@@ -141,7 +97,6 @@ vi.mock("./XtermTerminal", () => ({
 				hasMeasuredGrid: true,
 				prepareForActivation: prepareForActivationMock,
 				requestActivationFocus: requestActivationFocusMock,
-				notifyCursorColorScheme: vi.fn(),
 				sendUserInput: sendUserInputMock,
 				onUserInput: vi.fn(() => disposable),
 				onResize: vi.fn(() => disposable),
@@ -152,7 +107,6 @@ vi.mock("./XtermTerminal", () => ({
 		}, []);
 		return (
 			<div
-				data-supports-cursor-color-scheme={String(props.supportsCursorColorScheme ?? false)}
 				data-testid="xterm"
 				data-xterm-instance={instance.current}
 				tabIndex={-1}
@@ -164,7 +118,7 @@ vi.mock("./XtermTerminal", () => ({
 vi.mock("../hooks/useTerminalSession", () => ({
 	useTerminalSession: (
 		_session: WorkspaceSession | undefined,
-		options: { coverInitialReplay?: boolean; createMux?: () => unknown; exitNotice?: string; waitForInitialOutput?: boolean; shellTerminalHandleId?: string },
+		options: { coverInitialReplay?: boolean; createMux?: () => unknown; exitNotice?: string; shellTerminalHandleId?: string },
 	) => {
 		terminalSessionOptions.push(options);
 		return {
@@ -172,7 +126,6 @@ vi.mock("../hooks/useTerminalSession", () => ({
 			state: terminalState.value,
 			error: terminalError.value,
 			replaySettled: replaySettled.value,
-			hasAttached: hasAttached.value,
 		};
 	},
 }));
@@ -204,11 +157,8 @@ beforeEach(() => {
 	terminalError.value = undefined;
 	terminalState.value = "idle";
 	replaySettled.value = true;
-	hasAttached.value = false;
 	terminalLinkHandler = undefined;
 	terminalSessionOptions.length = 0;
-	cloudMuxOptions.length = 0;
-	cloudTicketMock.mockClear();
 	attachMock.mockClear();
 	prepareForActivationMock.mockReset();
 	prepareForActivationMock.mockResolvedValue(undefined);
@@ -222,128 +172,7 @@ beforeEach(() => {
 	useUiStore.setState({ inspectorSessions: {} });
 });
 
-describe("cloud terminal routing", () => {
-	it("uses an agent stream for the session terminal and a workspace stream for shell tabs", () => {
-		expect(cloudTerminalKind({ kind: "worker" })).toBe("agent");
-		expect(
-			cloudTerminalKind({
-				kind: "shell",
-				handleId: "cloud-shell-1",
-				generation: "2026-09-01T00:00:00Z",
-				sessionId: "cloud-session",
-				title: "Terminal 1",
-			}),
-		).toBe("workspace");
-	});
-
-	it("mints a workspace ticket for a cloud shell tab", async () => {
-		const cloudSession = {
-			...worker,
-			cloud: { orgId: "cloud-org" },
-			terminalHandleId: "cloud-session",
-		} satisfies WorkspaceSession;
-		const shell = {
-			cloud: { orgId: "cloud-org" },
-			createdAt: "2026-09-01T00:00:00Z",
-			handleId: "cloud-shell-1",
-			projectId: "proj-1",
-			sessionId: cloudSession.id,
-			title: "Terminal 1",
-			workingDir: "/workspace/repository",
-		} satisfies ShellTerminal;
-		const target = {
-			kind: "shell",
-			handleId: shell.handleId,
-			generation: shell.createdAt,
-			sessionId: cloudSession.id,
-			title: shell.title,
-		} satisfies TerminalTarget;
-		const view = renderCachedPane({
-			session: cloudSession,
-			sessions: [cloudSession],
-			shellTerminals: [shell],
-			terminalTarget: target,
-		});
-		try {
-			const createMux = [...terminalSessionOptions].reverse().find(
-				(options) => options.shellTerminalHandleId === shell.handleId,
-			)?.createMux;
-			expect(createMux).toBeTypeOf("function");
-			const before = cloudMuxOptions.length;
-			createMux?.();
-			expect(cloudMuxOptions).toHaveLength(before + 1);
-			expect(cloudMuxOptions.at(-1)?.kind).toBe("workspace");
-			await cloudMuxOptions.at(-1)?.mintTicket("workspace");
-			expect(cloudTicketMock).toHaveBeenCalledWith("cloud-org", cloudSession.id, {
-				kind: "workspace",
-			});
-		} finally {
-			view.restore();
-		}
-	});
-});
-
-describe("TerminalPane dropped files", () => {
-	it("takes drops on a Cloud terminal only while the control plane takes files, up to its limit", async () => {
-		const cloudSession = { ...worker, cloud: { orgId: "cloud-org" } } as WorkspaceSession;
-		dropSetup.maxAttachmentBytes = undefined;
-		const without = renderPane(cloudSession);
-		try {
-			await waitFor(() => expect(droppedFileProps()).toBeDefined());
-			// A path on this machine means nothing in the sandbox: no drops at all.
-			expect(droppedFileProps()?.saveDroppedFile).toBeNull();
-		} finally {
-			without.restore();
-			without.unmount();
-		}
-		dropSetup.maxAttachmentBytes = 25 * 1024 * 1024;
-		dropSetup.props = undefined;
-		const withFiles = renderPane(cloudSession);
-		try {
-			await waitFor(() => expect(droppedFileProps()?.saveDroppedFile).toBeTypeOf("function"));
-			expect(droppedFileProps()?.droppedFileMaxBytes).toBe(25 * 1024 * 1024);
-		} finally {
-			withFiles.restore();
-			withFiles.unmount();
-			dropSetup.maxAttachmentBytes = undefined;
-		}
-	});
-
-	it("leaves a local terminal's drops to this machine", async () => {
-		dropSetup.props = undefined;
-		const view = renderPane(worker);
-		try {
-			await waitFor(() => expect(droppedFileProps()).toBeDefined());
-			expect(droppedFileProps()?.saveDroppedFile).toBeUndefined();
-			expect(droppedFileProps()?.droppedFileMaxBytes).toBeUndefined();
-		} finally {
-			view.restore();
-		}
-	});
-});
-
-describe("TerminalPane Cloud reviewer connections", () => {
-	it("dials each Cloud reviewer through the control plane by its own terminal ID", async () => {
-		const cloudSession = { ...worker, cloud: { orgId: "cloud-org" } } as WorkspaceSession;
-		const reviewer = (handleId: string) => ({ kind: "reviewer", handleId, harness: "codex", sessionId: cloudSession.id }) satisfies TerminalTarget;
-		const connect = async () => {
-			// A reviewer pane mounts fresh, outside the retained cache, yet must not
-			// fall back to the local daemon mux.
-			await waitFor(() => expect(terminalSessionOptions.at(-1)?.createMux).toBeTypeOf("function"));
-			terminalSessionOptions.at(-1)?.createMux?.();
-			await cloudMuxOptions.at(-1)?.mintTicket("agent");
-			return (cloudTicketMock.mock.calls.at(-1) as unknown[] | undefined)?.[2];
-		};
-		const view = renderCachedPane({ session: cloudSession, sessions: [cloudSession], terminalTarget: reviewer("reviewer-1") });
-		try {
-			expect(await connect()).toEqual({ kind: "agent", terminalId: "reviewer-1" });
-			view.show(cloudSession, reviewer("reviewer-2"));
-			expect(await connect()).toEqual({ kind: "agent", terminalId: "reviewer-2" });
-		} finally {
-			view.restore();
-		}
-	});
-
+describe("TerminalPane reviewer connections", () => {
 	it("keeps local reviewer panes on the local daemon", () => {
 		const view = renderCachedPane({ session: worker, sessions: [worker], terminalTarget: { kind: "reviewer", handleId: "local-reviewer", harness: "codex", sessionId: worker.id } });
 		try {
@@ -359,7 +188,6 @@ function renderPane(
 	inputRequest?: { id: number; data: string },
 	onInputRequestResult?: (id: number, accepted: boolean) => void,
 	terminalTarget?: TerminalTarget,
-	onTerminalContentReadyChange?: (ready: boolean) => void,
 ) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const previousAO = window.ao;
@@ -372,7 +200,6 @@ function renderPane(
 					fontSize={12}
 					inputRequest={inputRequest}
 					onInputRequestResult={onInputRequestResult}
-					onTerminalContentReadyChange={onTerminalContentReadyChange}
 					session={session}
 					terminalTarget={terminalTarget}
 					theme="dark"
@@ -461,34 +288,6 @@ function activeXterm(): HTMLElement {
 }
 
 describe("TerminalPane empty states", () => {
-	it("does not send Cursor theme protocol to a standalone shell owned by a Cursor session", () => {
-		const cursorSession = { ...worker, provider: "cursor" } satisfies WorkspaceSession;
-		const shell = {
-			handleId: "shell-handle",
-			sessionId: cursorSession.id,
-			workingDir: "/repo/my-app",
-			title: "Terminal 1",
-			createdAt: "2026-10-02T00:00:00Z",
-		} satisfies ShellTerminal;
-		const view = renderCachedPane({
-			session: cursorSession,
-			sessions: [cursorSession],
-			shellTerminals: [shell],
-			terminalTarget: {
-				generation: shell.createdAt,
-				kind: "shell",
-				handleId: shell.handleId,
-				sessionId: cursorSession.id,
-				title: shell.title,
-			},
-		});
-		try {
-			expect(activeXterm()).toHaveAttribute("data-supports-cursor-color-scheme", "false");
-		} finally {
-			view.restore();
-		}
-	});
-
 	it("reports terminal attachment state changes to an optional observer", async () => {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const previousAO = window.ao;
@@ -598,47 +397,6 @@ describe("TerminalPane empty states", () => {
 			expect(screen.getByRole("status")).toHaveTextContent("Switching to b@example.com…");
 			act(() => visibleContentCallback.value?.());
 			expect(screen.queryByRole("status")).not.toBeInTheDocument();
-		} finally {
-			window.ao = previousAO;
-		}
-	});
-
-	it("refreshes cloud review state without showing a false terminal-ended banner", async () => {
-		const previousAO = window.ao;
-		window.ao = {} as typeof window.ao;
-		terminalState.value = "exited";
-		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
-		const cloudSession = {
-			...worker,
-			cloud: { orgId: "cloud-org" },
-		} satisfies WorkspaceSession;
-		try {
-			render(
-				<QueryClientProvider client={queryClient}>
-					<TerminalPane
-						daemonReady
-						fontSize={12}
-						session={cloudSession}
-						terminalTarget={{
-							handleId: "reviewer-1",
-							harness: "codex",
-							kind: "reviewer",
-							reviewStatus: "running",
-							sessionId: cloudSession.id,
-						}}
-						theme="dark"
-					/>
-				</QueryClientProvider>,
-			);
-
-			await waitFor(() =>
-				expect(invalidateQueries).toHaveBeenCalledWith({
-					queryKey: ["cloud-session-reviews"],
-				}),
-			);
-			expect(screen.queryByText("Terminal ended")).not.toBeInTheDocument();
-			expect(screen.queryByText("Review terminal has ended.")).not.toBeInTheDocument();
 		} finally {
 			window.ao = previousAO;
 		}
@@ -775,49 +533,6 @@ describe("TerminalPane replay cover", () => {
 		}
 	});
 
-	it("keeps Cloud startup on Connecting until the agent terminal draws", () => {
-		replaySettled.value = false;
-		const view = renderPane({ ...worker, terminalHandleId: "term-1", cloud: { orgId: "org-1" } });
-		try {
-			// Before the first attach, a cloud terminal shows the single opaque
-			// connecting cover (not the replay cover), with a bare "Connecting".
-			expect(screen.getByTestId("terminal-connecting-cover")).toHaveTextContent("Connecting");
-			expect(terminalSessionOptions.at(-1)?.waitForInitialOutput).toBe(true);
-		} finally {
-			view.restore();
-		}
-	});
-
-	it("reports the cloud agent ready only after its first replay is painted", async () => {
-		const onContentReady = vi.fn();
-		let finishPaint: (() => void) | undefined;
-		prepareForActivationMock.mockImplementation(() => new Promise<void>((resolve) => { finishPaint = resolve; }));
-		terminalState.value = "attached";
-		hasAttached.value = true;
-		replaySettled.value = false;
-		const session = { ...worker, terminalHandleId: "term-1", cloud: { orgId: "org-1" } };
-		const view = renderPane(session, undefined, undefined, undefined, onContentReady);
-		try {
-			expect(onContentReady).toHaveBeenLastCalledWith(false);
-			replaySettled.value = true;
-			view.rerender(
-				<QueryClientProvider client={view.queryClient}>
-					<TooltipProvider>
-						<TerminalPane daemonReady fontSize={12} onTerminalContentReadyChange={onContentReady} session={session} theme="dark" />
-					</TooltipProvider>
-				</QueryClientProvider>,
-			);
-			expect(onContentReady).toHaveBeenLastCalledWith(false);
-			await act(async () => finishPaint?.());
-			expect(onContentReady).toHaveBeenLastCalledWith(false);
-			expect(screen.getByTestId("terminal-connecting-cover")).toBeInTheDocument();
-			act(() => visibleContentCallback.value?.());
-			await waitFor(() => expect(onContentReady).toHaveBeenLastCalledWith(true));
-		} finally {
-			view.restore();
-		}
-	});
-
 	it("uncovers once the replay has settled", () => {
 		replaySettled.value = true;
 		const view = renderPane({ ...worker, terminalHandleId: "term-1" });
@@ -882,7 +597,6 @@ describe("TerminalPane replay cover", () => {
 	it("stays out of the way while the pane is visibly reattaching", () => {
 		replaySettled.value = false;
 		terminalState.value = "reattaching";
-		hasAttached.value = true;
 		const view = renderPane({ ...worker, terminalHandleId: "term-1" });
 		try {
 			// An open timeout lifts the cover and the backoff reconnect would pull
@@ -1130,13 +844,12 @@ describe("TerminalCacheProvider", () => {
 		}
 	});
 
-	it("adopts a fresh cloud worker's first epoch in place without remounting", async () => {
-		// A fresh cloud worker attaches before its sandbox is up, while the epoch is
+	it("adopts a worker's first reported generation in place without remounting", async () => {
+		// A worker attaches before its generation is reported, while the epoch is
 		// still unknown; the moment the worker comes online the polled epoch flips
 		// from undefined to its first value. That must NOT remount the just-attached
 		// pane, which the user would see as connected -> blank -> terminal.
-		const cloud = { orgId: "cloud-org" } as const;
-		const connecting = { ...sessionA, cloud, terminalGeneration: undefined };
+		const connecting = { ...sessionA, terminalGeneration: undefined };
 		const online = { ...connecting, terminalGeneration: "5605" };
 		const view = renderCachedPane({ session: connecting, sessions: [connecting] });
 		try {
@@ -1328,48 +1041,6 @@ describe("TerminalCacheProvider", () => {
 });
 
 describe("terminal restore", () => {
-	it("does not show the terminal-ended strip for a Cloud agent", () => {
-		terminalState.value = "exited";
-		const view = renderPane({ ...worker, cloud: { orgId: "org-1" }, terminalHandleId: "term-1" });
-		try {
-			expect(screen.queryByText("This terminal process ended, but the session is not marked terminated yet.")).not.toBeInTheDocument();
-			expect(screen.queryByText("TERMINAL ENDED")).not.toBeInTheDocument();
-		} finally {
-			view.restore();
-		}
-	});
-
-	it("restores an archived Cloud session from the strip through the control plane", async () => {
-		terminalState.value = "exited";
-		const view = renderPane({ ...worker, isTerminated: true, status: "terminated", cloud: { orgId: "org-1" }, terminalHandleId: "term-1" });
-		// Restore finds a Cloud session in the Cloud listing, which keeps archived rows.
-		view.queryClient.setQueryData(["settings"], { cloudControlPlaneUrl: "https://cloud.example.test" });
-		view.queryClient.setQueryData(["cloud-sessions", "https://cloud.example.test", "org-1"], [{ id: worker.id, kind: "worker", workerEpoch: 3 }]);
-		try {
-			expect(screen.getByText("Session terminated")).toBeInTheDocument();
-			await userEvent.click(screen.getByRole("button", { name: "Restore session" }));
-			await waitFor(() => expect(cloudRestoreMock).toHaveBeenCalledWith("org-1", worker.id));
-			expect(postMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/restore", expect.anything());
-		} finally {
-			view.restore();
-			// The restore leaves the session waiting for its new box; later tests reuse its id.
-			useTerminalResetStore.getState().markConnected(worker.id);
-		}
-	});
-
-	it("offers no Restore to a guest on an archived Cloud session shared with them", () => {
-		// Only the sharer's organization restores a session; a guest's restore
-		// would not even reach the control plane (the session is not in their
-		// own Cloud listing), it would go to this machine's daemon instead.
-		terminalState.value = "exited";
-		const view = renderPane({ ...worker, isTerminated: true, status: "terminated", cloud: { orgId: "org-1", shared: true }, terminalHandleId: "term-1" });
-		try {
-			expect(screen.queryByRole("button", { name: "Restore session" })).not.toBeInTheDocument();
-			expect(postMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/restore", expect.anything());
-		} finally {
-			view.restore();
-		}
-	});
 
 	it.each([
 		["exited", undefined],
@@ -1452,23 +1123,6 @@ describe("terminal restore", () => {
 			},
 		);
 
-		// A Cloud session's exited agent restarts in its live worker through the
-		// control plane (ResumeAgentControl), never through the local daemon.
-		it("offers resume for a cloud session whose agent exited", () => {
-			terminalState.value = "exited";
-			const view = renderPane({
-				...worker,
-				...exited,
-				cloud: { orgId: "org-1" },
-			});
-			try {
-				expect(screen.getByText("Agent exited")).toBeInTheDocument();
-				expect(screen.getByRole("button", { name: "Resume agent" })).toBeInTheDocument();
-			} finally {
-				view.restore();
-			}
-		});
-
 		it("offers restore and not resume once the row is terminated", () => {
 			terminalState.value = "exited";
 			const view = renderPane({
@@ -1542,23 +1196,18 @@ describe("terminal restore", () => {
 });
 
 describe("providerScrollsByKeyboard", () => {
-	// opencode, its derivatives kilocode and MiMo Code, and grok use TUIs that scroll their own transcripts
+	// OpenCode, DSH and Grok scroll their own transcripts
 	// by keyboard and ignore SGR wheel reports, so they must opt into the
 	// PageUp/PageDown wheel routing (see XtermTerminal's paneScrollsByKeyboard).
 	it("is true for keyboard-scroll TUIs", () => {
 		expect(providerScrollsByKeyboard("opencode")).toBe(true);
 		expect(providerScrollsByKeyboard("opencode-v2")).toBe(true);
-		expect(providerScrollsByKeyboard("kilocode")).toBe(true);
 		expect(providerScrollsByKeyboard("grok")).toBe(true);
-		expect(providerScrollsByKeyboard("mimo-code")).toBe(true);
 	});
 
 	it("is false for mouse-report/native-scroll providers", () => {
 		expect(providerScrollsByKeyboard("codex")).toBe(false);
 		expect(providerScrollsByKeyboard("claude-code")).toBe(false);
-		// Muse writes its transcript to the normal buffer. PageUp is ignored by
-		// Muse, so wheel input must stay on the SGR -> tmux copy-mode path.
-		expect(providerScrollsByKeyboard("muse")).toBe(false);
 	});
 
 	it("is false when the provider is unknown", () => {

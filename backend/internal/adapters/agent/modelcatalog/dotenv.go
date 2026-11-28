@@ -8,7 +8,7 @@ func envFileHasKey(path, name string) bool {
 	if err != nil {
 		return false
 	}
-	return credentialPresence(parseDotenv(raw)[name]) != ""
+	return strings.TrimSpace(parseDotenv(raw)[name]) != ""
 }
 
 // parseDotenv reads plain dotenv assignments without evaluating shell commands

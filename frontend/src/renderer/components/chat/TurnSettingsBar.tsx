@@ -40,7 +40,7 @@ import { Button, GHOST_PILL_CLASS } from "../ui/button";
 import { agentLabel } from "../../lib/agent-options";
 import { AgentModelPicker, AutoCompactRow, compactsEarly, ToggleRow, type AgentSwitchProps, type PickerSource } from "./AgentSwitchPicker";
 import { ModelMenuChoices } from "./ModelMenuChoices";
-import { providerQualifiedChoice } from "../../lib/model-variants";
+import { providerQualifiedChoice } from "../../lib/model-labels";
 import type {
 	ApprovalMode,
 	ChatConfigOption,
@@ -64,23 +64,6 @@ const APPROVAL_ORDER: ApprovalMode[] = [
 	"auto",
 	"bypass-permissions",
 ];
-
-const AGY_APPROVAL_COPY: Record<ApprovalMode, { label: string; description?: string }> = {
-	...APPROVAL_COPY,
-	default: { label: "Ask for approval" },
-	"bypass-permissions": { label: "Auto-approve" },
-};
-
-// Hermes' default mode governs only its file-edit tool; ordinary shell commands
-// still run without asking, so the copy states what Default actually asks
-// about instead of reading stronger than Hermes behaves.
-const HERMES_APPROVAL_COPY: Record<ApprovalMode, { label: string; description: string }> = {
-	...APPROVAL_COPY,
-	default: {
-		label: "Use agent permissions",
-		description: "Asks before file edits; shell commands run without asking",
-	},
-};
 
 // Codex has three distinct permission profiles. Its default is already full
 // access in AO's isolated worktree posture, so expose it as that rather than a
@@ -209,7 +192,7 @@ export function TurnSettingsBar({
 	);
 	const claudeLabels = useMemo(() => (harness === "claude-code" ? claudeChoiceLabels(displayModels) : undefined), [harness, displayModels]);
 	const displayConfigOptions = useMemo(
-		() => (harness === "agy" ? agyComposerOptions(configOptions ?? []) : configOptions ?? []).map((option) => isModelOption(option) ? {
+		() => (configOptions ?? []).map((option) => isModelOption(option) ? {
 			...option,
 			// Claude Code can list one model twice (alias and start id); it shows once.
 			choices: dedupeChoicesByName(option.choices.map((choice) => providerQualifiedChoice(choice, harness ?? "")).map((choice) => ({
@@ -241,10 +224,8 @@ export function TurnSettingsBar({
 	const effortLabel = selectedEffort === "default" ? undefined : selectedEffort;
 	const approvalCopy =
 		harness === "codex" ? CODEX_APPROVAL_COPY
-		: harness === "agy" ? AGY_APPROVAL_COPY
-		: harness === "hermes" ? HERMES_APPROVAL_COPY
 		: APPROVAL_COPY;
-	const approvalOrder = harness === "codex" ? CODEX_APPROVAL_ORDER : harness === "agy" ? APPROVAL_ORDER.filter((mode) => mode !== "bypass-permissions") : APPROVAL_ORDER;
+	const approvalOrder = harness === "codex" ? CODEX_APPROVAL_ORDER : APPROVAL_ORDER;
 	const approvalLabel = approvalCopy[settings.approvalMode ?? "default"].label;
 	const approvalUnavailable = (mode: ApprovalMode) =>
 		approvalModeLimits?.unavailable.includes(mode) ? `Not available for ${approvalModeLimits.model}` : undefined;
@@ -257,15 +238,12 @@ export function TurnSettingsBar({
 	const modelGroupLabel = effortLabel
 		? `${modelLabel} ${formatEffortLabel(effortLabel, t)}`
 		: modelLabel;
-	const grouped = partitionConfigOptions(displayConfigOptions, harness !== "agy");
+	const grouped = partitionConfigOptions(displayConfigOptions);
 	const optionDisabled = Boolean(disabled || configPending || rememberPermissionsPending);
 	const settingsProblem = [error, rememberPermissionsError].filter(Boolean).join(" · ") || undefined;
 	const applyOption = (optionId: string, value: ChatConfigOptionValue) => {
 		if (!onChangeConfigOption) return;
-		const providerId = harness === "agy" && optionId === AGY_MODEL_EFFORT
-			? configOptions?.find(isModelOption)?.id ?? "model"
-			: optionId;
-		void Promise.resolve(onChangeConfigOption(providerId, value)).catch(() => {});
+		void Promise.resolve(onChangeConfigOption(optionId, value)).catch(() => {});
 	};
 	const nativeModelMenu = Boolean(onChange && displayModels.length > 0 && grouped.model.length === 0);
 	// A model with effort levels but no provider default would otherwise show no
@@ -427,7 +405,7 @@ export function TurnSettingsBar({
 						const next = await onChangeConfigOption(optionId, value);
 						if (Array.isArray(next)) catalog = next as ChatConfigOption[];
 					};
-					const current = () => partitionConfigOptions(harness === "agy" ? agyComposerOptions(catalog) : catalog, harness !== "agy");
+					const current = () => partitionConfigOptions(catalog);
 					void (async () => {
 						await write(primaryModelOption.id, { value: setup.model });
 						const effortOption = current().effort.at(0);
@@ -605,7 +583,6 @@ export function TurnSettingsBar({
 						) : showPermissions && shownModeOption && onChangeConfigOption ? (
 							<ConfigOptionPicker
 								option={shownModeOption}
-								title={harness === "agy" ? "Approval policy for the next turn" : undefined}
 								disabled={optionDisabled}
 								onChange={(value) => applyOption(shownModeOption.id, value)}
 								footer={rememberAction}
@@ -698,61 +675,6 @@ function dedupeChoicesByName<T extends { value: string; name: string; group?: st
 		const aliases = twins.filter((other) => other !== choice).map((other) => other.value);
 		return [aliases.length ? { ...choice, aliases } : choice];
 	});
-}
-
-const AGY_MODEL_EFFORT = "ao-agy-model-effort";
-
-// Antigravity encodes reasoning levels in model IDs. Present the same model /
-// effort menu as Codex while sending only the original, advertised model IDs.
-function agyComposerOptions(options: ChatConfigOption[]): ChatConfigOption[] {
-	const model = options.find(isModelOption);
-	const filtered = options.filter((option) =>
-		!isAgentOption(option) && (option.id === "mode" || (
-			!isModeOption(option) &&
-			!/^session[\s_-]*mode$/i.test(option.id) &&
-			!/^session mode$/i.test(option.name) &&
-			!/^agent(?:[\s_-]*mode)?$/i.test(option.name)
-		)),
-	).map((option) => option.id === "mode" ? {
-		...option,
-		choices: option.choices.filter((choice) => !executionChoiceValues(option.choices).has(choice.value)).map((choice) => ({
-			...choice,
-			name: choice.permissionMode ? AGY_APPROVAL_COPY[choice.permissionMode].label
-				: choice.value === "default" ? "Ask for approval" : choice.name,
-		})),
-	} : option);
-	if (!model || options.some(isEffortOption)) return filtered;
-	const variants = model.choices.map((choice) => {
-		const match = /^(.*)-(minimal|low|medium|high|xhigh)$/i.exec(choice.value);
-		return { choice, base: match?.[1] ?? choice.value, effort: match?.[2]?.toLowerCase() };
-	});
-	const selected = variants.find(({ choice }) => choice.value === model.currentValue);
-	if (!selected?.effort) return filtered;
-	const families = [...new Set(variants.map(({ base }) => base))];
-	const models = families.map((base) => {
-		const family = variants.filter((variant) => variant.base === base);
-		const representative = family.find((variant) => variant.effort === selected.effort) ?? family[0];
-		return {
-			...representative.choice,
-			name: representative.effort
-				? representative.choice.name.replace(/\s*\((?:minimal|low|medium|high|xhigh)\)\s*$/i, "")
-				: representative.choice.name,
-		};
-	});
-	return [
-		...filtered.map((option) => option === model ? { ...option, choices: models } : option),
-		{
-			id: AGY_MODEL_EFFORT,
-			name: "Reasoning effort",
-			category: "thought_level",
-			type: "select",
-			currentValue: model.currentValue,
-			choices: variants.filter(({ base }) => base === selected.base).map(({ choice, effort }) => ({
-				value: choice.value,
-				name: effort ? effort[0].toUpperCase() + effort.slice(1) : choice.name,
-			})),
-		},
-	];
 }
 
 /**
@@ -1700,7 +1622,7 @@ export function hasProviderPermissionMode(options: ChatConfigOption[]): boolean 
 	return Boolean(partitionConfigOptions(options).mode);
 }
 
-export function partitionConfigOptions(options: ChatConfigOption[], includeExecutionModes = true): {
+export function partitionConfigOptions(options: ChatConfigOption[]): {
 	model: ChatConfigOption[];
 	effort: ChatConfigOption[];
 	/** Provider plan/agent modes, placed with model selection rather than permissions. */
@@ -1743,10 +1665,10 @@ export function partitionConfigOptions(options: ChatConfigOption[], includeExecu
 			// Classify before synthesizing Claude's Agent choice so it cannot promote approval choices.
 			const executionValues = executionChoiceValues(option.choices);
 			const permissionChoices = option.choices.filter((choice) => !executionValues.has(choice.value));
-			const executionChoices = includeExecutionModes ? addAgentModeChoice(
+			const executionChoices = addAgentModeChoice(
 				option.choices.filter((choice) => executionValues.has(choice.value)),
 				permissionChoices,
-			) : [];
+			);
 			if (executionChoices.length > 0) {
 				executionMode = withChoices(option, executionChoices);
 				if (permissionChoices.length > 0) mode = withChoices(option, permissionChoices);

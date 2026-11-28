@@ -19,13 +19,11 @@ func (l permissionModesLauncher) PermissionModes(_ context.Context, harness doma
 	return l.modes[harness], nil
 }
 
-// An import never chose a permission mode. Pi cannot ask for approval, so an
-// imported Pi chat must open bypassing permissions, as a new Pi chat does,
-// instead of failing on the project default.
+// An import with no chosen permission mode uses a mode the harness supports.
 func TestImportedChatPermissionsFollowTheHarness(t *testing.T) {
 	m := &Manager{chat: permissionModesLauncher{modes: map[domain.AgentHarness][]ports.PermissionMode{
-		domain.HarnessPi:         {ports.PermissionModeBypassPermissions},
-		domain.HarnessClaudeCode: {ports.PermissionModeAuto, ports.PermissionModeBypassPermissions},
+		domain.AgentHarness("unsupported"): {ports.PermissionModeBypassPermissions},
+		domain.HarnessClaudeCode:           {ports.PermissionModeAuto, ports.PermissionModeBypassPermissions},
 	}}}
 	imported := func(harness domain.AgentHarness) domain.SessionRecord {
 		rec := domain.SessionRecord{Harness: harness}
@@ -33,18 +31,18 @@ func TestImportedChatPermissionsFollowTheHarness(t *testing.T) {
 		return rec
 	}
 	ctx := context.Background()
-	if got := m.importedChatPermissions(ctx, imported(domain.HarnessPi), ports.PermissionModeAuto); got != ports.PermissionModeBypassPermissions {
-		t.Fatalf("imported Pi chat permissions = %q, want bypass", got)
+	if got := m.importedChatPermissions(ctx, imported(domain.AgentHarness("unsupported")), ports.PermissionModeAuto); got != ports.PermissionModeBypassPermissions {
+		t.Fatalf("imported chat permissions = %q, want bypass", got)
 	}
 	if got := m.importedChatPermissions(ctx, imported(domain.HarnessClaudeCode), ports.PermissionModeAuto); got != ports.PermissionModeAuto {
 		t.Fatalf("a mode the harness accepts was replaced: %q", got)
 	}
-	chosen := imported(domain.HarnessPi)
+	chosen := imported(domain.AgentHarness("unsupported"))
 	chosen.Metadata.Permissions = ports.PermissionModeAuto
 	if got := m.importedChatPermissions(ctx, chosen, ports.PermissionModeAuto); got != ports.PermissionModeAuto {
 		t.Fatalf("a mode the session chose was replaced: %q", got)
 	}
-	if got := m.importedChatPermissions(ctx, domain.SessionRecord{Harness: domain.HarnessPi}, ports.PermissionModeAuto); got != ports.PermissionModeAuto {
+	if got := m.importedChatPermissions(ctx, domain.SessionRecord{Harness: domain.AgentHarness("unsupported")}, ports.PermissionModeAuto); got != ports.PermissionModeAuto {
 		t.Fatalf("a native session's mode was replaced: %q", got)
 	}
 }

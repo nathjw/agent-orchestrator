@@ -1,4 +1,4 @@
-//go:build ao_local && !windows
+//go:build !windows
 
 package daemon
 

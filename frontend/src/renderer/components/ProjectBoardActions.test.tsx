@@ -18,10 +18,10 @@ const actions: ProjectOrchestratorAction = {
 };
 
 describe("ProjectBoardActions", () => {
-	it("keeps New task the one filled header action on a cloud board", () => {
+	it("keeps New task the one filled header action on a board", () => {
 		render(
 			<TooltipProvider>
-				<ProjectBoardActions actions={actions} cloud placement="header" />
+				<ProjectBoardActions actions={actions} placement="header" />
 			</TooltipProvider>,
 		);
 		expect(screen.getByRole("button", { name: "New task" })).toHaveClass("button-raised", "text-primary-foreground");

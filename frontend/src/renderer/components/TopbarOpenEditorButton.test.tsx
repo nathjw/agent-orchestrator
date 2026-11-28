@@ -1,3 +1,4 @@
+import { aoBridge } from "../lib/bridge";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -7,8 +8,6 @@ import { useUiStore } from "../stores/ui-store";
 import { appShortcutBus } from "../test/app-shortcut-bus";
 import { TopbarOpenEditorButton } from "./TopbarOpenEditorButton";
 import { TooltipProvider } from "./ui/tooltip";
-
-vi.mock("../lib/telemetry", () => ({ captureRendererEvent: vi.fn() }));
 
 const openMock = vi.fn(async ({ targetId }: OpenSessionTargetInput) => {
 	if (targetId === "file-manager") return { id: "file-manager" as const, name: "Finder", kind: "file_manager" as const };
@@ -29,8 +28,8 @@ const availableState: EditorHandoffState = {
 };
 
 function setState(state: EditorHandoffState) {
-	window.ao!.editorHandoff.getState = vi.fn().mockResolvedValue(state);
-	window.ao!.editorHandoff.open = openMock;
+	aoBridge.editorHandoff.getState = vi.fn().mockResolvedValue(state);
+	aoBridge.editorHandoff.open = openMock;
 }
 
 function renderButton(
@@ -61,8 +60,8 @@ describe("TopbarOpenEditorButton", () => {
 			.fn()
 			.mockResolvedValueOnce(availableState)
 			.mockResolvedValue({ ...availableState, workspaceAvailable: false, unavailableReason: "Session workspace is not available" });
-		window.ao!.editorHandoff.getState = getState;
-		window.ao!.editorHandoff.open = vi.fn().mockRejectedValue(
+		aoBridge.editorHandoff.getState = getState;
+		aoBridge.editorHandoff.open = vi.fn().mockRejectedValue(
 			new Error("Error invoking remote method 'editorHandoff:open': Error: Session workspace is not available"),
 		);
 		renderButton();
@@ -84,7 +83,7 @@ describe("TopbarOpenEditorButton", () => {
 	// that whole string into the error.
 	it("shows the reason, not Electron's remote-method wrapper, when the open fails", async () => {
 		setState(availableState);
-		window.ao!.editorHandoff.open = vi.fn().mockRejectedValue(
+		aoBridge.editorHandoff.open = vi.fn().mockRejectedValue(
 			new Error("Error invoking remote method 'editorHandoff:open': Error: Session workspace is not available"),
 		);
 		renderButton();
@@ -111,20 +110,20 @@ describe("TopbarOpenEditorButton", () => {
 
 	it("discovers newly installed terminals when opening the menu and renders their native icon", async () => {
 		const target = { id: `terminal-app:${"a".repeat(64)}` as const, name: "Warp", kind: "terminal" as const, iconDataUrl: "data:image/png;base64,dGVzdA==" };
-		window.ao!.editorHandoff.getState = vi.fn().mockResolvedValueOnce(availableState)
+		aoBridge.editorHandoff.getState = vi.fn().mockResolvedValueOnce(availableState)
 			.mockResolvedValue({ ...availableState, targets: [...availableState.targets, target] });
 		renderButton();
 		await userEvent.click(await screen.findByRole("button", { name: "Open workspace options" }));
 		const warp = await screen.findByRole("menuitem", { name: "Warp" });
-		expect(window.ao!.editorHandoff.getState).toHaveBeenNthCalledWith(1, "sess-1");
-		expect(window.ao!.editorHandoff.getState).toHaveBeenNthCalledWith(2, "sess-1", { refreshTerminals: true });
+		expect(aoBridge.editorHandoff.getState).toHaveBeenNthCalledWith(1, "sess-1");
+		expect(aoBridge.editorHandoff.getState).toHaveBeenNthCalledWith(2, "sess-1", { refreshTerminals: true });
 		expect(warp.querySelector("image")).toHaveAttribute("href", target.iconDataUrl);
 		await userEvent.click(warp);
 		await waitFor(() => expect(openMock).toHaveBeenCalledWith({ sessionId: "sess-1", targetId: target.id }));
 	});
 
 	it("copies the workspace through the native bridge without opening a target", async () => {
-		const copy = vi.spyOn(window.ao!.editorHandoff, "copyWorkspacePath").mockResolvedValue(undefined);
+		const copy = vi.spyOn(aoBridge.editorHandoff, "copyWorkspacePath").mockResolvedValue(undefined);
 		renderButton();
 		await userEvent.click(await screen.findByRole("button", { name: "Open workspace options" }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Copy path" }));
@@ -134,11 +133,11 @@ describe("TopbarOpenEditorButton", () => {
 	});
 
 	it("reports copy failures and refreshes workspace availability", async () => {
-		vi.spyOn(window.ao!.editorHandoff, "copyWorkspacePath").mockRejectedValue(
+		vi.spyOn(aoBridge.editorHandoff, "copyWorkspacePath").mockRejectedValue(
 			new Error("Error invoking remote method 'editorHandoff:copyWorkspacePath': Error: Workspace removed"),
 		);
 		const getState = vi.fn().mockResolvedValueOnce(availableState).mockResolvedValue({ ...availableState, workspaceAvailable: false });
-		window.ao!.editorHandoff.getState = getState;
+		aoBridge.editorHandoff.getState = getState;
 		renderButton();
 		await userEvent.click(await screen.findByRole("button", { name: "Open workspace options" }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Copy path" }));
@@ -287,7 +286,7 @@ describe("TopbarOpenEditorButton", () => {
 					unavailableReason: "Session workspace is not available.",
 				})
 				.mockResolvedValue(availableState);
-			window.ao!.editorHandoff.getState = getState;
+			aoBridge.editorHandoff.getState = getState;
 			renderButton({ sessionCreatedAt: new Date().toISOString() });
 
 			await act(async () => {});
@@ -326,7 +325,7 @@ describe("TopbarOpenEditorButton", () => {
 				workspaceAvailable: false,
 				unavailableReason: "Session workspace is not available.",
 			});
-			window.ao!.editorHandoff.getState = getState;
+			aoBridge.editorHandoff.getState = getState;
 			renderButton({ sessionCreatedAt: new Date().toISOString() });
 
 			await act(async () => {});
@@ -359,7 +358,7 @@ describe("TopbarOpenEditorButton", () => {
 					unavailableCode: "INTERNAL_ERROR",
 				})
 				.mockResolvedValue(availableState);
-			window.ao!.editorHandoff.getState = getState;
+			aoBridge.editorHandoff.getState = getState;
 			renderButton();
 
 			await act(async () => {
@@ -390,7 +389,7 @@ describe("TopbarOpenEditorButton", () => {
 				unavailableReason: "AO daemon is not ready.",
 				unavailableCode: "SERVICE_UNAVAILABLE",
 			});
-			window.ao!.editorHandoff.getState = getState;
+			aoBridge.editorHandoff.getState = getState;
 			renderButton();
 
 			for (let i = 0; i < 6; i += 1) {
@@ -411,7 +410,7 @@ describe("TopbarOpenEditorButton", () => {
 			workspaceAvailable: false,
 			unavailableReason: "Session workspace is not available.",
 		});
-		window.ao!.editorHandoff.getState = getState;
+		aoBridge.editorHandoff.getState = getState;
 		renderButton({ sessionCreatedAt: new Date().toISOString(), sessionTerminated: true });
 
 		expect(await screen.findByRole("button", { name: "Session workspace is not available." })).toBeDisabled();
@@ -491,7 +490,7 @@ describe("TopbarOpenEditorButton", () => {
 			workspaceAvailable: true,
 		});
 		renderButton();
-		await waitFor(() => expect(window.ao!.editorHandoff.getState).toHaveBeenCalled());
+		await waitFor(() => expect(aoBridge.editorHandoff.getState).toHaveBeenCalled());
 		await screen.findByRole("button", { name: "Open in Finder" });
 
 		act(() => appShortcutBus.emit({ id: "open-in-editor" }));

@@ -12,7 +12,7 @@ const session: WorkspaceSession = {
 beforeEach(() => useUiStore.setState({ developerMode: true, sideChats: true }));
 afterEach(() => useUiStore.setState({ developerMode: false, sideChats: false }));
 
-it.each(["codex", "claude-code", "opencode", "opencode-v2", "droid", "kimi", "kimchi", "pi", "cursor", "omp", "qwen", "unreal-agent", "deepseek-harness", "command-code"] as const)(
+it.each(["codex", "claude-code", "opencode", "opencode-v2", "kimi", "qwen", "deepseek-harness"] as const)(
 	"allows admitted local Chat sessions for %s without a provider allowlist",
 	(provider) => {
 		const { result } = renderHook(() => useSideChatsAvailable({ ...session, provider }));
@@ -26,7 +26,7 @@ it("keeps side conversations accessible while their parent is idle", () => {
 });
 
 const restrictions: Array<Partial<WorkspaceSession> & { host?: string }> = [
-	{ host: "remote" }, { mode: "tui" }, { cloud: { orgId: "org" } }, { isTerminated: true },
+	{ host: "remote" }, { mode: "tui" }, { isTerminated: true },
 ];
 it.each(restrictions)("keeps local live Chat restrictions: %j", (restriction) => {
 	const { result } = renderHook(() => useSideChatsAvailable({ ...session, ...restriction }, restriction.host));

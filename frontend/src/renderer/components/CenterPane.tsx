@@ -694,8 +694,8 @@ export function CenterPane({
 							booting={terminalBooting && target.kind === "worker"}
 							switchingLabel={target.kind === "worker" ? terminalSwitchingLabel : undefined}
 							onChangeFontSize={updateFontSize}
-							onTerminalContentReadyChange={target.kind === "worker" && session?.cloud ? onSessionTerminalAttached : undefined}
 							onToggleFullscreen={toggleFullscreen}
+							onTerminalStateChange={target.kind === "worker" ? (state) => onSessionTerminalAttached?.(state === "attached") : undefined}
 							session={session}
 							terminalGeneration={terminalGeneration}
 							terminalTarget={target}

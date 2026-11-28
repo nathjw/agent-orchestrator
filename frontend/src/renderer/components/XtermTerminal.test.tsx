@@ -1,4 +1,5 @@
-import { act, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { aoBridge } from "../lib/bridge";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ILink } from "@xterm/xterm";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -9,7 +10,7 @@ import { useUiStore } from "../stores/ui-store";
 import { safeTerminalFind } from "./TerminalSearch";
 import { XtermTerminal } from "./XtermTerminal";
 
-afterEach(() => { vi.unstubAllEnvs(); if(window.ao) delete window.ao.clipboard.paste; });
+afterEach(() => { vi.unstubAllEnvs(); delete aoBridge.clipboard.paste; });
 
 const state = vi.hoisted(() => ({
 	fit: vi.fn(),
@@ -387,10 +388,10 @@ describe("XtermTerminal", () => {
 		state.searchAddon = null;
 		state.mouseMoveListener.mockClear();
 		setNavigatorPlatform("Linux x86_64");
-		window.ao!.clipboard.writeText = vi.fn().mockResolvedValue(undefined);
-		window.ao!.clipboard.readText = vi.fn().mockResolvedValue("");
-		window.ao!.terminal.setFocused = vi.fn();
-		window.ao!.terminal.onFontSizeShortcut = () => () => undefined;
+		aoBridge.clipboard.writeText = vi.fn().mockResolvedValue(undefined);
+		aoBridge.clipboard.readText = vi.fn().mockResolvedValue("");
+		aoBridge.terminal.setFocused = vi.fn();
+		aoBridge.terminal.onFontSizeShortcut = () => () => undefined;
 		localStorage.removeItem("ao.terminalClickMode");
 		localStorage.removeItem("ao.terminalSelectHintShown");
 		useUiStore.setState({ terminalClickMode: "app", terminalSelectHintShown: false });
@@ -1011,7 +1012,7 @@ describe("XtermTerminal", () => {
 
 		expect(allowed).toBe(false);
 		expect(event.preventDefault).toHaveBeenCalled();
-		expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith("copied selection");
+		expect(aoBridge.clipboard.writeText).toHaveBeenCalledWith("copied selection");
 	});
 
 	it.each([
@@ -1053,7 +1054,7 @@ describe("XtermTerminal", () => {
 
 	it("reports terminal focus and applies main-process font-size shortcuts only there", () => {
 		let fontSizeShortcut: ((delta: -1 | 1) => void) | undefined;
-		window.ao!.terminal.onFontSizeShortcut = (listener) => {
+		aoBridge.terminal.onFontSizeShortcut = (listener) => {
 			fontSizeShortcut = listener;
 			return () => undefined;
 		};
@@ -1062,14 +1063,14 @@ describe("XtermTerminal", () => {
 		const textarea = container.querySelector("textarea")!;
 
 		textarea.focus();
-		expect(window.ao!.terminal.setFocused).toHaveBeenLastCalledWith(true, true);
+		expect(aoBridge.terminal.setFocused).toHaveBeenLastCalledWith(true, true);
 		fontSizeShortcut?.(1);
 		expect(onChangeFontSize).toHaveBeenCalledWith(1);
 
 		const outside = document.createElement("button");
 		document.body.appendChild(outside);
 		outside.focus();
-		expect(window.ao!.terminal.setFocused).toHaveBeenLastCalledWith(false, false);
+		expect(aoBridge.terminal.setFocused).toHaveBeenLastCalledWith(false, false);
 		fontSizeShortcut?.(-1);
 		expect(onChangeFontSize).toHaveBeenCalledTimes(1);
 		outside.remove();
@@ -1078,7 +1079,7 @@ describe("XtermTerminal", () => {
 	it("reports focus for a terminal that does not resize its font, without claiming the zoom chords", () => {
 		const { container } = render(<XtermTerminal theme="dark" />);
 		container.querySelector("textarea")!.focus();
-		expect(window.ao!.terminal.setFocused).toHaveBeenLastCalledWith(true, false);
+		expect(aoBridge.terminal.setFocused).toHaveBeenLastCalledWith(true, false);
 	});
 
 	it("handles native copy events from inside the terminal", () => {
@@ -1094,7 +1095,7 @@ describe("XtermTerminal", () => {
 
 		expect(event.defaultPrevented).toBe(true);
 		expect(setData).toHaveBeenCalledWith("text/plain", "native copied selection");
-		expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith("native copied selection");
+		expect(aoBridge.clipboard.writeText).toHaveBeenCalledWith("native copied selection");
 	});
 
 	it("copies from the focused xterm textarea when the window receives the copy shortcut", () => {
@@ -1111,7 +1112,7 @@ describe("XtermTerminal", () => {
 		window.dispatchEvent(event);
 
 		expect(event.defaultPrevented).toBe(true);
-		expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith("focused copied selection");
+		expect(aoBridge.clipboard.writeText).toHaveBeenCalledWith("focused copied selection");
 	});
 
 	it("opens a themed context menu on right-click and disables Copy without a selection", async () => {
@@ -1231,7 +1232,7 @@ describe("XtermTerminal", () => {
 		state.lastTerminal!.selection = "needle";
 		state.lastTerminal!.selectionListeners.forEach((listener) => listener());
 		await new Promise((resolve) => window.setTimeout(resolve, 0));
-		expect(window.ao!.clipboard.writeText).not.toHaveBeenCalled();
+		expect(aoBridge.clipboard.writeText).not.toHaveBeenCalled();
 		expect(screen.queryByRole("status")).not.toBeInTheDocument();
 
 		fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
@@ -1478,7 +1479,7 @@ describe("XtermTerminal", () => {
 
 		fireEvent.contextMenu(host);
 		fireEvent.click(await screen.findByText("Copy"));
-		await waitFor(() => expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith("menu copy"));
+		await waitFor(() => expect(aoBridge.clipboard.writeText).toHaveBeenCalledWith("menu copy"));
 		expect(state.lastTerminal!.focus).toHaveBeenCalled();
 
 		fireEvent.contextMenu(host);
@@ -1488,19 +1489,19 @@ describe("XtermTerminal", () => {
 
 	it("pastes from the context menu through the terminal paste path", async () => {
 		const onInput = vi.fn();
-		window.ao!.clipboard.readText = vi.fn().mockResolvedValue("menu\npaste");
+		aoBridge.clipboard.readText = vi.fn().mockResolvedValue("menu\npaste");
 		const { container } = render(<XtermTerminal theme="dark" onReady={(terminal) => terminal.onUserInput(onInput)} />);
 
 		fireEvent.contextMenu(container.firstElementChild!);
 		fireEvent.click(await screen.findByText("Paste"));
 
 		await waitFor(() => expect(onInput).toHaveBeenCalledWith("menu\rpaste", "paste"));
-		expect(window.ao!.clipboard.readText).toHaveBeenCalledTimes(1);
+		expect(aoBridge.clipboard.readText).toHaveBeenCalledTimes(1);
 	});
 
 	it("honors bracketed paste mode from the context menu", async () => {
 		const onInput = vi.fn();
-		window.ao!.clipboard.readText = vi.fn().mockResolvedValue("bracketed\npaste");
+		aoBridge.clipboard.readText = vi.fn().mockResolvedValue("bracketed\npaste");
 		const { container } = render(<XtermTerminal theme="dark" onReady={(terminal) => terminal.onUserInput(onInput)} />);
 		state.lastTerminal!.modes.bracketedPasteMode = true;
 
@@ -1517,7 +1518,7 @@ describe("XtermTerminal", () => {
 		state.lastTerminal!.selectionListeners.forEach((listener) => listener());
 		await new Promise((resolve) => window.setTimeout(resolve, 0));
 
-		expect(window.ao!.clipboard.writeText).not.toHaveBeenCalled();
+		expect(aoBridge.clipboard.writeText).not.toHaveBeenCalled();
 		expect(screen.queryByRole("status")).not.toBeInTheDocument();
 	});
 
@@ -1530,7 +1531,7 @@ describe("XtermTerminal", () => {
 		fireEvent.pointerDown(host, { button: 0 });
 		fireEvent.pointerUp(document, { button: 0 });
 
-		await waitFor(() => expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith("released selection"));
+		await waitFor(() => expect(aoBridge.clipboard.writeText).toHaveBeenCalledWith("released selection"));
 		expect(await screen.findByRole("status")).toHaveTextContent("Copied to clipboard");
 	});
 
@@ -1544,7 +1545,7 @@ describe("XtermTerminal", () => {
 			fireEvent.pointerUp(document, { button: 0 });
 			await new Promise((resolve) => window.setTimeout(resolve, 0));
 
-			expect(window.ao!.clipboard.writeText).not.toHaveBeenCalled();
+			expect(aoBridge.clipboard.writeText).not.toHaveBeenCalled();
 			expect(screen.queryByRole("status")).not.toBeInTheDocument();
 		} finally {
 			act(() => useUiStore.getState().setTerminalCopyOnSelect(true));
@@ -1563,7 +1564,7 @@ describe("XtermTerminal", () => {
 		fireEvent.pointerUp(document, { button: 0 });
 		await new Promise((resolve) => window.setTimeout(resolve, 0));
 
-		expect(window.ao!.clipboard.writeText).not.toHaveBeenCalled();
+		expect(aoBridge.clipboard.writeText).not.toHaveBeenCalled();
 	});
 
 	it("copies on the left release even when a right-button release happened mid-drag", async () => {
@@ -1576,7 +1577,7 @@ describe("XtermTerminal", () => {
 		fireEvent.pointerUp(document, { button: 2 });
 		fireEvent.pointerUp(document, { button: 0 });
 
-		await waitFor(() => expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith("kept armed"));
+		await waitFor(() => expect(aoBridge.clipboard.writeText).toHaveBeenCalledWith("kept armed"));
 	});
 
 	it.each([
@@ -1591,7 +1592,7 @@ describe("XtermTerminal", () => {
 		fireEvent.pointerUp(document, { button: 0 });
 		await new Promise((resolve) => window.setTimeout(resolve, 0));
 
-		expect(window.ao!.clipboard.writeText).not.toHaveBeenCalled();
+		expect(aoBridge.clipboard.writeText).not.toHaveBeenCalled();
 		expect(screen.queryByRole("status")).not.toBeInTheDocument();
 	});
 
@@ -1616,7 +1617,7 @@ describe("XtermTerminal", () => {
 			stopPropagation: vi.fn(),
 		} as unknown as KeyboardEvent);
 
-		expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith("hellowo\nnext");
+		expect(aoBridge.clipboard.writeText).toHaveBeenCalledWith("hellowo\nnext");
 	});
 
 	it.each([
@@ -1649,7 +1650,7 @@ describe("XtermTerminal", () => {
 			stopPropagation: vi.fn(),
 		} as unknown as KeyboardEvent);
 
-		expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith(expected);
+		expect(aoBridge.clipboard.writeText).toHaveBeenCalledWith(expected);
 	});
 
 	it("joins Windows CRLF rows without changing preserved row breaks", () => {
@@ -1675,7 +1676,7 @@ describe("XtermTerminal", () => {
 			stopPropagation: vi.fn(),
 		} as unknown as KeyboardEvent);
 
-		expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith("hellowo\r\nnext");
+		expect(aoBridge.clipboard.writeText).toHaveBeenCalledWith("hellowo\r\nnext");
 	});
 
 	it.each([
@@ -1698,7 +1699,7 @@ describe("XtermTerminal", () => {
 		fireEvent.pointerDown(host, { altKey: true, button: 0 });
 		fireEvent.pointerUp(document, { altKey: true, button: 0 });
 
-		await waitFor(() => expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith(selection));
+		await waitFor(() => expect(aoBridge.clipboard.writeText).toHaveBeenCalledWith(selection));
 	});
 
 	it("joins full-width rows of wide characters by cell coverage, not string length", () => {
@@ -1723,7 +1724,7 @@ describe("XtermTerminal", () => {
 			stopPropagation: vi.fn(),
 		} as unknown as KeyboardEvent);
 
-		expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith("你好你ab");
+		expect(aoBridge.clipboard.writeText).toHaveBeenCalledWith("你好你ab");
 	});
 
 	it("keeps xterm-wrapped rows merged instead of re-splitting them", () => {
@@ -1747,7 +1748,7 @@ describe("XtermTerminal", () => {
 			stopPropagation: vi.fn(),
 		} as unknown as KeyboardEvent);
 
-		expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith("helloworldtail");
+		expect(aoBridge.clipboard.writeText).toHaveBeenCalledWith("helloworldtail");
 	});
 
 	it("shows a copied toast after an explicit copy", async () => {
@@ -1766,7 +1767,7 @@ describe("XtermTerminal", () => {
 	});
 
 	it("does not show a copied toast when clipboard write fails", async () => {
-		window.ao!.clipboard.writeText = vi.fn().mockRejectedValue(new Error("clipboard failed"));
+		aoBridge.clipboard.writeText = vi.fn().mockRejectedValue(new Error("clipboard failed"));
 		render(<XtermTerminal theme="dark" />);
 		state.lastTerminal!.selection = "failed selection";
 		state.lastTerminal!.keyHandler!({
@@ -1828,7 +1829,7 @@ describe("XtermTerminal", () => {
 		expect(allowed).toBe(true);
 		expect(event.preventDefault).not.toHaveBeenCalled();
 		expect(event.stopPropagation).not.toHaveBeenCalled();
-		expect(window.ao!.clipboard.writeText).not.toHaveBeenCalled();
+		expect(aoBridge.clipboard.writeText).not.toHaveBeenCalled();
 	});
 
 	it("copies selected text with plain Ctrl+C on Windows", () => {
@@ -1850,7 +1851,7 @@ describe("XtermTerminal", () => {
 		expect(allowed).toBe(false);
 		expect(event.preventDefault).toHaveBeenCalled();
 		expect(event.stopPropagation).toHaveBeenCalled();
-		expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith("windows copy");
+		expect(aoBridge.clipboard.writeText).toHaveBeenCalledWith("windows copy");
 	});
 
 	it("leaves plain Ctrl+C as terminal input on Windows when nothing is selected", () => {
@@ -1872,7 +1873,7 @@ describe("XtermTerminal", () => {
 		expect(allowed).toBe(true);
 		expect(event.preventDefault).not.toHaveBeenCalled();
 		expect(event.stopPropagation).not.toHaveBeenCalled();
-		expect(window.ao!.clipboard.writeText).not.toHaveBeenCalled();
+		expect(aoBridge.clipboard.writeText).not.toHaveBeenCalled();
 	});
 
 	it.each(["Linux x86_64", "Win32"])(
@@ -1880,7 +1881,7 @@ describe("XtermTerminal", () => {
 		async (platform) => {
 			setNavigatorPlatform(platform);
 			const onInput = vi.fn();
-			window.ao!.clipboard.readText = vi.fn().mockResolvedValue("hello\nworld");
+			aoBridge.clipboard.readText = vi.fn().mockResolvedValue("hello\nworld");
 			const { container } = render(
 				<XtermTerminal theme="dark" onReady={(terminal) => terminal.onUserInput(onInput)} />,
 			);
@@ -1905,7 +1906,7 @@ describe("XtermTerminal", () => {
 			expect(allowed).toBe(false);
 			expect(event.preventDefault).toHaveBeenCalled();
 			expect(event.stopPropagation).toHaveBeenCalled();
-			expect(window.ao!.clipboard.readText).toHaveBeenCalledTimes(1);
+			expect(aoBridge.clipboard.readText).toHaveBeenCalledTimes(1);
 			expect(pasteEvent.defaultPrevented).toBe(true);
 			expect(onInput).toHaveBeenCalledTimes(1);
 			expect(onInput).toHaveBeenCalledWith("hello\rworld", "paste");
@@ -1917,8 +1918,8 @@ describe("XtermTerminal", () => {
   setNavigatorPlatform(platform);
   const onInput=vi.fn();
   const {container}=render(<XtermTerminal theme="dark" onReady={terminal=>terminal.onUserInput(onInput)}/>);
-  const read=window.ao!.clipboard.readText=vi.fn();
-  const paste=window.ao!.clipboard.paste=vi.fn(async()=>{
+  const read=aoBridge.clipboard.readText=vi.fn();
+  const paste=aoBridge.clipboard.paste=vi.fn(async()=>{
    const event=new Event("paste",{bubbles:true,cancelable:true}) as ClipboardEvent;
    Object.defineProperty(event,"clipboardData",{value:{getData:()=>"native\npaste"}});
    container.firstElementChild!.dispatchEvent(event);
@@ -1934,7 +1935,7 @@ describe("XtermTerminal", () => {
 	it("supports plain Ctrl+V paste on Windows", async () => {
 		setNavigatorPlatform("Win32");
 		const onInput = vi.fn();
-		window.ao!.clipboard.readText = vi.fn().mockResolvedValue("windows paste");
+		aoBridge.clipboard.readText = vi.fn().mockResolvedValue("windows paste");
 		render(<XtermTerminal theme="dark" onReady={(terminal) => terminal.onUserInput(onInput)} />);
 
 		const event = {
@@ -1952,13 +1953,13 @@ describe("XtermTerminal", () => {
 		expect(allowed).toBe(false);
 		expect(event.preventDefault).toHaveBeenCalled();
 		expect(event.stopPropagation).toHaveBeenCalled();
-		expect(window.ao!.clipboard.readText).toHaveBeenCalled();
+		expect(aoBridge.clipboard.readText).toHaveBeenCalled();
 		expect(onInput).toHaveBeenCalledWith("windows paste", "paste");
 	});
 
 	it("suppresses a queued native paste event after a handled paste shortcut", async () => {
 		const onInput = vi.fn();
-		window.ao!.clipboard.readText = vi.fn().mockResolvedValue("shortcut paste");
+		aoBridge.clipboard.readText = vi.fn().mockResolvedValue("shortcut paste");
 		const { container } = render(<XtermTerminal theme="dark" onReady={(terminal) => terminal.onUserInput(onInput)} />);
 
 		const event = {
@@ -2045,7 +2046,7 @@ describe("XtermTerminal", () => {
 
 			expect(copy.defaultPrevented).toBe(false);
 			expect(shortcut.defaultPrevented).toBe(false);
-			expect(window.ao!.clipboard.writeText).not.toHaveBeenCalled();
+			expect(aoBridge.clipboard.writeText).not.toHaveBeenCalled();
 		});
 
 		it("does not open the terminal context menu, whose Paste writes to the terminal", async () => {
@@ -2060,7 +2061,7 @@ describe("XtermTerminal", () => {
 
 	it("supports classic Windows terminal copy and paste shortcuts", async () => {
 		const onInput = vi.fn();
-		window.ao!.clipboard.readText = vi.fn().mockResolvedValue("insert paste");
+		aoBridge.clipboard.readText = vi.fn().mockResolvedValue("insert paste");
 		render(<XtermTerminal theme="dark" onReady={(terminal) => terminal.onUserInput(onInput)} />);
 		state.lastTerminal!.selection = "insert copy";
 
@@ -2074,7 +2075,7 @@ describe("XtermTerminal", () => {
 			stopPropagation: vi.fn(),
 		} as unknown as KeyboardEvent;
 		expect(state.lastTerminal!.keyHandler!(copyEvent)).toBe(false);
-		expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith("insert copy");
+		expect(aoBridge.clipboard.writeText).toHaveBeenCalledWith("insert copy");
 
 		const pasteEvent = {
 			key: "Insert",
@@ -2088,7 +2089,7 @@ describe("XtermTerminal", () => {
 		expect(state.lastTerminal!.keyHandler!(pasteEvent)).toBe(false);
 		await Promise.resolve();
 
-		expect(window.ao!.clipboard.readText).toHaveBeenCalled();
+		expect(aoBridge.clipboard.readText).toHaveBeenCalled();
 		expect(onInput).toHaveBeenCalledWith("insert paste", "paste");
 	});
 
@@ -2306,7 +2307,7 @@ describe("XtermTerminal", () => {
 	});
 
 	it("does not re-paste on the keyup that follows a Cmd+V keydown", async () => {
-		window.ao!.clipboard.readText = vi.fn().mockResolvedValue("pasted once");
+		aoBridge.clipboard.readText = vi.fn().mockResolvedValue("pasted once");
 		const onInput = vi.fn();
 		render(<XtermTerminal theme="dark" onReady={(terminal) => terminal.onUserInput(onInput)} />);
 
@@ -2327,7 +2328,7 @@ describe("XtermTerminal", () => {
 		expect(state.lastTerminal!.keyHandler!(keyUp)).toBe(true);
 		await Promise.resolve();
 
-		expect(window.ao!.clipboard.readText).toHaveBeenCalledTimes(1);
+		expect(aoBridge.clipboard.readText).toHaveBeenCalledTimes(1);
 		expect(onInput).toHaveBeenCalledTimes(1);
 	});
 
@@ -2412,12 +2413,11 @@ describe("XtermTerminal", () => {
 		render(
 			<XtermTerminal
 				theme="dark"
-				supportsCursorColorScheme
 				onReady={(terminal) => terminal.onUserInput(onInput)}
 			/>,
 		);
 
-		// One onData hook exists for OSC 10/11/12 color replies (Cursor theme probes).
+		// One onData hook exists for OSC 10/11/12 color replies.
 		expect(state.lastTerminal!.dataListeners.size).toBe(1);
 		state.lastTerminal!.dataListeners.forEach((listener) => listener("\x1b[A"));
 		expect(onInput).not.toHaveBeenCalled();
@@ -2472,18 +2472,6 @@ describe("XtermTerminal", () => {
 		terminal!.write(new TextEncoder().encode("tail"));
 		state.lastTerminal!.dataListeners.forEach((listener) => listener("\x1b[7;21R"));
 		expect(onInput).toHaveBeenCalledWith("\x1b[7;21R", "protocol");
-	});
-
-	it("answers Cursor color-scheme output queries", () => {
-		const onInput = vi.fn();
-		let terminal: AttachableTerminal | undefined;
-		render(<XtermTerminal theme="light" supportsCursorColorScheme onReady={(ready) => {
-			terminal = ready;
-			return ready.onUserInput(onInput);
-		}} />);
-		onInput.mockClear();
-		terminal!.write(new TextEncoder().encode("\x1b[?2031h"));
-		expect(onInput).toHaveBeenCalledWith(expect.stringContaining("\x1b[?997;2n"), "protocol");
 	});
 
 	it("returns a CPR to a fresh shell PTY through coverInitialReplay", async () => {
@@ -2598,27 +2586,6 @@ describe("XtermTerminal", () => {
 		state.lastTerminal!.dataListeners.forEach((listener) => listener("\x1b[7;21R"));
 
 		expect(onInput).not.toHaveBeenCalled();
-	});
-
-	it("updates protocol handling when a retained terminal becomes a Cursor terminal", () => {
-		const onInput = vi.fn();
-		const { rerender } = render(
-			<XtermTerminal theme="dark" onReady={(terminal) => terminal.onUserInput(onInput)} />,
-		);
-		onInput.mockClear();
-		rerender(
-			<XtermTerminal
-				theme="dark"
-				supportsCursorColorScheme
-				onReady={(terminal) => terminal.onUserInput(onInput)}
-			/>,
-		);
-		onInput.mockClear();
-		state.lastTerminal!.dataListeners.forEach((listener) =>
-			listener("\x1b]11;rgb:f5f5/f5f5/f4f4\x07"),
-		);
-
-		expect(onInput).toHaveBeenCalledWith("\x1b]11;rgb:f5f5/f5f5/f4f4\x07", "protocol");
 	});
 
 	it("reports live light and dark changes to mode 2031 subscribers", () => {
@@ -3028,7 +2995,7 @@ describe("XtermTerminal", () => {
 		["OSC 8", "Command", { metaKey: true }],
 	])("opens %s web links in the system browser on %s+Click", (kind, _modifier, event) => {
 		const openExternal = vi.fn().mockResolvedValue(undefined);
-		window.ao!.app.openExternal = openExternal;
+		aoBridge.app.openExternal = openExternal;
 		const onLinkOpen = vi.fn();
 		render(<XtermTerminal onLinkOpen={onLinkOpen} theme="dark" />);
 		const oscHandler = state.lastTerminal!.options.linkHandler as { activate: (event: MouseEvent, uri: string) => void };
@@ -3180,9 +3147,9 @@ describe("XtermTerminal", () => {
 			write("copied by tmux");
 			write("second write after the same gesture");
 
-			await waitFor(() => expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith("copied by tmux"));
-			expect(window.ao!.clipboard.writeText).toHaveBeenCalledTimes(1);
-			expect(window.ao!.clipboard.readText).not.toHaveBeenCalled();
+			await waitFor(() => expect(aoBridge.clipboard.writeText).toHaveBeenCalledWith("copied by tmux"));
+			expect(aoBridge.clipboard.writeText).toHaveBeenCalledTimes(1);
+			expect(aoBridge.clipboard.readText).not.toHaveBeenCalled();
 		});
 
 		it("does not let a late OSC 52 write replace a newer local copy", async () => {
@@ -3196,11 +3163,11 @@ describe("XtermTerminal", () => {
 			terminal.selection = "newer local selection";
 			fireEvent.pointerDown(host, { button: 0, shiftKey: true });
 			fireEvent.pointerUp(document, { button: 0, shiftKey: true });
-			await waitFor(() => expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith("newer local selection"));
+			await waitFor(() => expect(aoBridge.clipboard.writeText).toHaveBeenCalledWith("newer local selection"));
 
 			terminal.oscHandlers.get(52)!(`c;${btoa("late program copy")}`);
 			await new Promise((resolve) => window.setTimeout(resolve, 0));
-			expect(window.ao!.clipboard.writeText).toHaveBeenCalledTimes(1);
+			expect(aoBridge.clipboard.writeText).toHaveBeenCalledTimes(1);
 		});
 
 		it("does not let a late OSC 52 write replace a copy made with the copy shortcut", async () => {
@@ -3218,11 +3185,11 @@ describe("XtermTerminal", () => {
 				preventDefault: vi.fn(),
 				stopPropagation: vi.fn(),
 			} as unknown as KeyboardEvent);
-			expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith("copied with the shortcut");
+			expect(aoBridge.clipboard.writeText).toHaveBeenCalledWith("copied with the shortcut");
 
 			terminal.oscHandlers.get(52)!(`c;${btoa("late program copy")}`);
 			await new Promise((resolve) => window.setTimeout(resolve, 0));
-			expect(window.ao!.clipboard.writeText).toHaveBeenCalledTimes(1);
+			expect(aoBridge.clipboard.writeText).toHaveBeenCalledTimes(1);
 		});
 
 		it("does not let a late OSC 52 write from another terminal replace a newer copy", async () => {
@@ -3245,11 +3212,11 @@ describe("XtermTerminal", () => {
 				preventDefault: vi.fn(),
 				stopPropagation: vi.fn(),
 			} as unknown as KeyboardEvent);
-			expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith("copied in the other terminal");
+			expect(aoBridge.clipboard.writeText).toHaveBeenCalledWith("copied in the other terminal");
 
 			programTerminal.oscHandlers.get(52)!(`c;${btoa("late program copy")}`);
 			await new Promise((resolve) => window.setTimeout(resolve, 0));
-			expect(window.ao!.clipboard.writeText).toHaveBeenCalledTimes(1);
+			expect(aoBridge.clipboard.writeText).toHaveBeenCalledTimes(1);
 			second.unmount();
 		});
 
@@ -3261,7 +3228,7 @@ describe("XtermTerminal", () => {
 				fireEvent.pointerUp(document, { button: 0 });
 				state.lastTerminal!.oscHandlers.get(52)!(`c;${btoa("nope")}`);
 				await new Promise((resolve) => window.setTimeout(resolve, 0));
-				expect(window.ao!.clipboard.writeText).not.toHaveBeenCalled();
+				expect(aoBridge.clipboard.writeText).not.toHaveBeenCalled();
 			} finally {
 				act(() => useUiStore.getState().setTerminalCopyOnSelect(true));
 			}
@@ -3275,7 +3242,7 @@ describe("XtermTerminal", () => {
 			fireEvent.pointerUp(document, { button: 0 });
 			await new Promise((resolve) => window.setTimeout(resolve, 0));
 
-			expect(window.ao!.clipboard.writeText).not.toHaveBeenCalled();
+			expect(aoBridge.clipboard.writeText).not.toHaveBeenCalled();
 		});
 
 		it("shows the select-text hint once, on the first drag that goes to the program", async () => {
@@ -3315,149 +3282,6 @@ describe("XtermTerminal", () => {
 
 			expect(screen.queryByTestId("terminal-select-hint")).not.toBeInTheDocument();
 		});
-	});
-
-	function dropTransfer(entry: { isDirectory: boolean }, files: File[]) {
-		return { items: [{ webkitGetAsEntry: () => entry }], files, types: ["Files"] };
-	}
-
-	it("attaches a real dropped file's saved path, and still lets the drop bubble to the window", async () => {
-		const saveDroppedFile = vi.fn().mockResolvedValue("/tmp/ao-dropped/notes.txt");
-		window.ao!.terminal.saveDroppedFile = saveDroppedFile;
-		const onInput = vi.fn();
-		const { container } = render(
-			<XtermTerminal theme="dark" onReady={(terminal) => terminal.onUserInput(onInput)} />,
-		);
-		const host = container.firstElementChild!;
-		const bubbled = vi.fn();
-		window.addEventListener("drop", bubbled);
-		const file = new File(["hello"], "notes.txt", { type: "text/plain" });
-
-		fireEvent.drop(host, { dataTransfer: dropTransfer({ isDirectory: false }, [file]) });
-		await waitFor(() => expect(saveDroppedFile).toHaveBeenCalledWith({ name: "notes.txt", bytes: expect.any(Uint8Array) }));
-		await waitFor(() => expect(onInput).toHaveBeenCalledWith("/tmp/ao-dropped/notes.txt ", "paste"));
-
-		window.removeEventListener("drop", bubbled);
-		// Regression: no stopPropagation here — _shell.tsx's window-level listener
-		// still needs this drop to reset the drag-depth counter its preceding
-		// dragenter bumped, or the next folder drag inherits a stale depth and
-		// never shows the overlay.
-		expect(bubbled).toHaveBeenCalledTimes(1);
-	});
-
-	it("types a sandbox path quoted for its shell, so a file name is never run", async () => {
-		const saveDroppedFile = vi.fn().mockResolvedValue("/workspace/.ao/attachments/it's a $(id) `id`; x & y | z.txt");
-		const onInput = vi.fn();
-		const { container } = render(
-			<XtermTerminal theme="dark" saveDroppedFile={saveDroppedFile} onReady={(terminal) => terminal.onUserInput(onInput)} />,
-		);
-		const file = new File(["hello"], "it's a $(id) `id`; x & y | z.txt", { type: "text/plain" });
-
-		fireEvent.drop(container.firstElementChild!, { dataTransfer: dropTransfer({ isDirectory: false }, [file]) });
-		await waitFor(() => expect(onInput).toHaveBeenCalledWith("'/workspace/.ao/attachments/it'\\''s a $(id) `id`; x & y | z.txt' ", "paste"));
-	});
-
-	it("takes no dropped files when the session cannot take them", async () => {
-		const saveDroppedFile = vi.fn();
-		window.ao!.terminal.saveDroppedFile = saveDroppedFile;
-		const onInput = vi.fn();
-		const { container } = render(<XtermTerminal theme="dark" saveDroppedFile={null} onReady={(terminal) => terminal.onUserInput(onInput)} />);
-		const file = new File(["hello"], "notes.txt", { type: "text/plain" });
-		const event = createEvent.drop(container.firstElementChild!, { dataTransfer: dropTransfer({ isDirectory: false }, [file]) });
-		fireEvent(container.firstElementChild!, event);
-		// Left to the window, which ignores a dropped file.
-		expect(event.defaultPrevented).toBe(false);
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		expect(saveDroppedFile).not.toHaveBeenCalled();
-		expect(onInput).not.toHaveBeenCalled();
-	});
-
-	it("refuses a dropped file over the session's limit before reading it", async () => {
-		const saveDroppedFile = vi.fn().mockResolvedValue("/workspace/.ao/attachments/small.txt");
-		const onInput = vi.fn();
-		const { container } = render(
-			<XtermTerminal theme="dark" saveDroppedFile={saveDroppedFile} droppedFileMaxBytes={4} onReady={(terminal) => terminal.onUserInput(onInput)} />,
-		);
-		const big = new File(["hello"], "big.txt", { type: "text/plain" });
-		const small = new File(["hi"], "small.txt", { type: "text/plain" });
-		fireEvent.drop(container.firstElementChild!, { dataTransfer: dropTransfer({ isDirectory: false }, [big, small]) });
-		await waitFor(() => expect(onInput).toHaveBeenCalledWith("'/workspace/.ao/attachments/small.txt' ", "paste"));
-		expect(saveDroppedFile).toHaveBeenCalledTimes(1);
-		expect(saveDroppedFile).toHaveBeenCalledWith({ name: "small.txt", bytes: expect.any(Uint8Array) });
-	});
-
-	it("shows that a dropped file is being placed, then says why one could not be, without blocking the terminal", async () => {
-		let finishPlacing!: (path: string) => void;
-		const saveDroppedFile = vi.fn(({ name }: { name: string }) => name === "notes.txt"
-			? new Promise<string>((resolve) => (finishPlacing = resolve))
-			: Promise.reject(new Error("This session does not allow workspace writes.")));
-		const onInput = vi.fn();
-		const { container } = render(
-			<XtermTerminal theme="dark" saveDroppedFile={saveDroppedFile} droppedFileMaxBytes={1024 * 1024} onReady={(terminal) => terminal.onUserInput(onInput)} />,
-		);
-		const files = [
-			new File(["hello"], "notes.txt", { type: "text/plain" }),
-			new File(["hello"], "locked.txt", { type: "text/plain" }),
-			new File([new Uint8Array(1024 * 1024 + 1)], "huge.bin", { type: "application/octet-stream" }),
-		];
-		fireEvent.drop(container.firstElementChild!, { dataTransfer: dropTransfer({ isDirectory: false }, files) });
-		const placing = await screen.findByRole("status");
-		expect(placing).toHaveTextContent("Attaching 3 files…");
-		expect(placing).toHaveClass("pointer-events-none");
-		finishPlacing("/workspace/.ao/attachments/notes.txt");
-		const alert = await screen.findByRole("alert");
-		expect(alert).toHaveTextContent("Couldn’t attach locked.txt: This session does not allow workspace writes.");
-		expect(alert).toHaveTextContent("Couldn’t attach huge.bin: The file is larger than 1 MB, the most this session takes.");
-		expect(screen.queryByRole("status")).not.toBeInTheDocument();
-		// The file that was placed is still typed.
-		expect(onInput).toHaveBeenCalledWith("'/workspace/.ao/attachments/notes.txt' ", "paste");
-		fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-	});
-
-	it("shows a local save's progress only when it is slow", async () => {
-		vi.useFakeTimers();
-		try {
-			let finish!: (path: string) => void;
-			window.ao!.terminal.saveDroppedFile = vi.fn(() => new Promise<string>((resolve) => (finish = resolve)));
-			const { container } = render(<XtermTerminal theme="dark" />);
-			fireEvent.drop(container.firstElementChild!, { dataTransfer: dropTransfer({ isDirectory: false }, [new File(["x"], "quick.txt")]) });
-			await act(async () => {
-				await vi.advanceTimersByTimeAsync(100);
-			});
-			expect(screen.queryByRole("status")).not.toBeInTheDocument();
-			await act(async () => {
-				await vi.advanceTimersByTimeAsync(400);
-			});
-			expect(screen.getByRole("status")).toHaveTextContent("Attaching quick.txt…");
-			await act(async () => {
-				finish("/tmp/ao-dropped/quick.txt");
-				await vi.advanceTimersByTimeAsync(0);
-			});
-			expect(screen.queryByRole("status")).not.toBeInTheDocument();
-			expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-
-	// Regression: a dropped folder is the app-wide "open as project" gesture
-	// (_shell.tsx's window-level drop handler), not a file to attach — dropping
-	// one over an active terminal pane must not be swallowed as a file-attach.
-	it("lets a dropped folder bubble to the window instead of attaching it as a file", () => {
-		const saveDroppedFile = vi.fn();
-		window.ao!.terminal.saveDroppedFile = saveDroppedFile;
-		const { container } = render(<XtermTerminal theme="dark" />);
-		const host = container.firstElementChild!;
-		const bubbled = vi.fn();
-		window.addEventListener("drop", bubbled);
-		const folder = new File([], "my-project");
-
-		fireEvent.drop(host, { dataTransfer: dropTransfer({ isDirectory: true }, [folder]) });
-
-		window.removeEventListener("drop", bubbled);
-		expect(bubbled).toHaveBeenCalledTimes(1);
-		expect(saveDroppedFile).not.toHaveBeenCalled();
 	});
 
 	it("does not extend a drag selection into a neighboring pane or keep auto-scrolling", () => {

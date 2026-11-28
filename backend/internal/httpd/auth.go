@@ -26,7 +26,6 @@ type authState struct {
 }
 type authHashes struct {
 	current string
-	account string
 	retired []string
 }
 
@@ -41,7 +40,6 @@ func (a *authState) setHash(h string) {
 		}
 		next := &authHashes{current: h}
 		if previous != nil {
-			next.account = previous.account
 			next.retired = append(next.retired, previous.retired...)
 			if previous.current != "" {
 				next.retired = append(next.retired, previous.current)
@@ -54,25 +52,6 @@ func (a *authState) setHash(h string) {
 			return
 		}
 	}
-}
-func (a *authState) setAccountHash(h string) {
-	for {
-		previous := a.hashes.Load()
-		next := &authHashes{account: h}
-		if previous != nil {
-			next.current = previous.current
-			next.retired = previous.retired
-		}
-		if a.hashes.CompareAndSwap(previous, next) {
-			return
-		}
-	}
-}
-func (a *authState) accountHash() string {
-	if hashes := a.hashes.Load(); hashes != nil {
-		return hashes.account
-	}
-	return ""
 }
 func (a *authState) currentHash() string {
 	if hashes := a.hashes.Load(); hashes != nil {
@@ -89,9 +68,6 @@ func (a *authState) authenticate(tok string, pairing bool) (credential requestsc
 			return requestscope.Credential{}, false, true
 		}
 		return requestscope.Credential{Kind: requestscope.CredentialPassword}, true, false
-	}
-	if mobilebridge.PasswordMatches(a.accountHash(), tok) {
-		return requestscope.Credential{Kind: requestscope.CredentialAccount}, true, false
 	}
 	if a.devices != nil {
 		if device, found := a.devices.Match(tok); found {
@@ -113,8 +89,6 @@ func (a *authState) noteUse(credential requestscope.Credential, now time.Time) {
 		a.devices.Touch(credential.DeviceID, now)
 	case requestscope.CredentialPassword:
 		a.devices.TouchShared(mobilebridge.SharedPassword, now)
-	case requestscope.CredentialAccount:
-		a.devices.TouchShared(mobilebridge.SharedAccount, now)
 	case requestscope.CredentialPairingCode:
 	}
 }
@@ -199,22 +173,6 @@ func sourceKey(r *http.Request) string {
 		return host
 	}
 	return r.RemoteAddr
-}
-
-// clientSource is the address of a request's client, which lockouts count
-// failures against. Cloudflared connects from loopback, so its visitor IP
-// stands in for it. A LAN client must not be able to spoof its source with this
-// header.
-func clientSource(r *http.Request) string {
-	src := sourceKey(r)
-	if ip := net.ParseIP(src); ip != nil && ip.IsLoopback() {
-		if forwarded := r.Header.Values("CF-Connecting-IP"); len(forwarded) == 1 {
-			if visitor := net.ParseIP(forwarded[0]); visitor != nil {
-				return visitor.String()
-			}
-		}
-	}
-	return src
 }
 
 // lockoutKey groups IPv6 sources by /64, since one client usually holds a
@@ -306,11 +264,6 @@ func maybeSetPreviewAuthCookie(w http.ResponseWriter, r *http.Request, tok strin
 	})
 }
 
-// authMiddleware authenticates LAN requests against the current connection
-// password. connected, which may be nil, is notified of the source address of
-// every request that authenticates; it exists so telemetry can observe that a
-// phone actually reached this desktop, and it must not block the request, since
-// it runs inline on every authenticated call.
 // identityProbePath is the one route the LAN listener serves without the
 // connection password. The phone races several endpoints, and a private
 // address is not an identity: 192.168.1.42 exists on most networks. Verifying
@@ -347,15 +300,14 @@ func authenticatedLANBearer(r *http.Request) bool {
 	return authenticated
 }
 
-func authMiddleware(state *authState, lock *lockout, connected *mobileConnectReporter) func(http.Handler) http.Handler {
+func authMiddleware(state *authState, lock *lockout) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if isIdentityProbe(r) {
 				next.ServeHTTP(w, r)
 				return
 			}
-			remoteSrc := sourceKey(r)
-			src := lockoutKey(clientSource(r))
+			src := lockoutKey(sourceKey(r))
 			if lock.blocked(src) {
 				envelope.WriteAPIError(w, r, http.StatusTooManyRequests, "too_many_requests", "LOCKED_OUT",
 					"too many failed attempts; try again shortly", nil)
@@ -376,7 +328,6 @@ func authMiddleware(state *authState, lock *lockout, connected *mobileConnectRep
 			}
 			if authenticated {
 				lock.reset(src)
-				connected.report(remoteSrc)
 				state.noteUse(credential, lock.now())
 				maybeSetPreviewAuthCookie(w, r, tok)
 				ctx := requestscope.WithCredential(r.Context(), credential)

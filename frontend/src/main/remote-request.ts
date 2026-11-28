@@ -1,4 +1,4 @@
-import { parseDaemonProbe } from "../shared/daemon-attach";
+import { parseDaemonProbe } from "../shared/daemon-probe";
 import { DEVICE_TOKEN_PREFIX, type RemoteEntry } from "./remotes-store";
 
 // Remote HTTP lives in the main process for two reasons: the renderer's origin

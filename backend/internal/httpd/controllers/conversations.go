@@ -95,9 +95,6 @@ type turnAutoResumeService interface {
 // even by calling these URLs directly. UI visibility is not the boundary.
 type ConversationsController struct {
 	Svc ConversationService
-	// UserMessages counts accepted human steers for product telemetry. Nil
-	// counts nothing.
-	UserMessages UserMessageRecorder
 	// Renders serves agent HTML renders. Nil answers the render route 501.
 	Renders *attachmentstore.Store
 	// Search serves chat search. Nil answers the search route 501.
@@ -134,7 +131,6 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/chat-view", c.setChatView)
 	r.Get("/sessions/{sessionId}/conversation", c.snapshot)
 	r.Post("/sessions/{sessionId}/conversation/messages", c.send)
-	r.Post("/sessions/{sessionId}/conversation/prompt-suggestion", c.promptSuggestion)
 	r.Post("/sessions/{sessionId}/conversation/approvals/{requestId}/resolve", c.resolve)
 	r.Post("/sessions/{sessionId}/conversation/inputs/{requestId}/resolve", c.resolveInput)
 	r.Post("/sessions/{sessionId}/conversation/interrupt", c.interrupt)
@@ -164,7 +160,6 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/provider-switch", c.switchProvider)
 	r.Get("/sessions/{sessionId}/history", c.sessionHistory)
 	r.Post("/sessions/{sessionId}/renders", c.publishRender)
-	r.Post("/sessions/{sessionId}/renders/check", c.checkRender)
 	r.Get("/sessions/{sessionId}/renders/{renderId}", c.renderFile)
 	r.Post("/sessions/{sessionId}/renders/{renderId}/artifact", c.saveRenderArtifact)
 	r.Get("/reviews/{reviewId}/conversation/models", c.reviewModels)
@@ -1309,10 +1304,6 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	case errors.Is(err, chatsvc.ErrExcerptStale):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_EXCERPT_STALE", err.Error(), nil)
-
-	case errors.Is(err, chatsvc.ErrPromptSuggestionStale):
-		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
-			"CHAT_PROMPT_SUGGESTION_STALE", err.Error(), nil)
 
 	case errors.Is(err, chatsvc.ErrControllerHandoff):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",

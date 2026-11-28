@@ -21,10 +21,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentauth"
-	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
 	importsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/importer"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
-	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
 )
 
 // Build reflects the Go contract types and the operation registry below into
@@ -84,14 +82,10 @@ func Build() ([]byte, error) {
 			"Explicitly requested turn completion and durable caller wakeups"),
 		*(&openapi31.Tag{Name: "usage"}).WithDescription(
 			"Token usage telemetry for AO sessions"),
-		*(&openapi31.Tag{Name: "push"}).WithDescription(
-			"Mobile push-device registration for OS push notifications"),
 		*(&openapi31.Tag{Name: "events"}).WithDescription(
 			"Server-sent CDC event stream with durable replay"),
 		*(&openapi31.Tag{Name: "import"}).WithDescription(
-			"Legacy AO project import (availability probe and run)"),
-		*(&openapi31.Tag{Name: "dev"}).WithDescription(
-			"Developer-only maintenance operations"),
+			"Project folder validation, Git preparation and agent history import"),
 		*(&openapi31.Tag{Name: "mobile"}).WithDescription(
 			"Connect Mobile LAN bridge control (loopback/desktop only)"),
 		*(&openapi31.Tag{Name: "browser"}).WithDescription(
@@ -195,7 +189,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DomainChatExcerptTurnMessage":                         "ChatExcerptTurnMessage",
 	"ControllersConversationFindResponse":                  "ConversationFindResponse",
 	"ChatFindOccurrence":                                   "ConversationFindOccurrence",
-	"ControllersTelemetryIdentityResponse":                 "TelemetryIdentityResponse",
 	"ControllersAgentAccountIDParam":                       "AgentAccountIDParam",
 	"ControllersAgentLoginActionRequest":                   "AgentLoginActionRequest",
 	"ControllersAgentAccountLoginIDParam":                  "AgentAccountLoginIDParam",
@@ -245,8 +238,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersDesktopArtifactLocationResponse":           "DesktopArtifactLocationResponse",
 	"ControllersUpdateSessionInterfaceRequest":             "UpdateSessionInterfaceRequest",
 	"ControllersUpdateChatHibernationRequest":              "UpdateChatHibernationRequest",
-	"ControllersUpdateVersionRefreshRequest":               "UpdateVersionRefreshRequest",
-	"ControllersUpdateComputerUseRequest":                  "UpdateComputerUseRequest",
 	"ControllersUpdateSessionRetentionRequest":             "UpdateSessionRetentionRequest",
 	"ControllersUpdateAccountHandoffRequest":               "UpdateAccountHandoffRequest",
 	"ControllersConversationSnapshotResponse":              "ConversationSnapshotResponse",
@@ -259,8 +250,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersConversationActivityResponse":              "ConversationActivityResponse",
 	"ControllersSendConversationMessageRequest":            "SendConversationMessageRequest",
 	"ControllersSetChatViewRequest":                        "SetChatViewRequest",
-	"ControllersConversationPromptSuggestionRequest":       "ConversationPromptSuggestionRequest",
-	"ControllersConversationPromptSuggestionResponse":      "ConversationPromptSuggestionResponse",
 	"ControllersConversationImageContentRequest":           "ConversationImageContentRequest",
 	"ControllersConversationResourceContentRequest":        "ConversationResourceContentRequest",
 	"ControllersConversationExcerptReferenceRequest":       "ConversationExcerptReferenceRequest",
@@ -336,10 +325,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSteerConversationRequest":                  "SteerConversationRequest",
 	"ControllersPublishRenderRequest":                      "PublishRenderRequest",
 	"ControllersPublishRenderResponse":                     "PublishRenderResponse",
-	"ControllersRenderCheckRequest":                        "RenderCheckRequest",
-	"ControllersRenderCheckResponse":                       "RenderCheckResponse",
-	"ControllersRenderCheckScreenshot":                     "RenderCheckScreenshot",
-	"ControllersRenderConsoleMessage":                      "RenderConsoleMessage",
 	"ControllersSaveRenderArtifactRequest":                 "SaveRenderArtifactRequest",
 	"ControllersSaveRenderArtifactResponse":                "SaveRenderArtifactResponse",
 	"ControllersSteerConversationResponse":                 "SteerConversationResponse",
@@ -358,8 +343,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersListAutomationRunsResponse":                "ListAutomationRunsResponse",
 	// httpd/envelope
 	"EnvelopeAPIError": "APIError",
-	// observe/ownership
-	"OwnershipOwner": "ReportingOwner",
 	// domain
 	"DomainProjectID":                 "ProjectID",
 	"DomainSessionID":                 "SessionID",
@@ -367,8 +350,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DomainSession":                   "Session",
 	"DomainSessionProvisionStep":      "SessionProvisionStep",
 	"DomainSessionBranchState":        "SessionBranchState",
-	"DomainSessionStaleBinary":        "SessionStaleBinary",
-	"DomainSessionWait":               "SessionWait",
 	"DomainProjectConfig":             "ProjectConfig",
 	"DomainTrackerIntakeConfig":       "TrackerIntakeConfig",
 	"ControllersTriggerReviewRequest": "TriggerReviewRequest",
@@ -399,10 +380,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSetSessionPreviewRequest":                 "SetSessionPreviewRequest",
 	"ControllersStartPreviewServerRequest":                "StartPreviewServerRequest",
 	"ControllersPreviewServerStatusResponse":              "PreviewServerStatusResponse",
-	"ControllersBrowserStatusQuery":                       "BrowserStatusQuery",
-	"ControllersBrowserStatusResponse":                    "BrowserStatusResponse",
-	"ControllersBrowserCommandRequest":                    "BrowserCommandRequest",
-	"ControllersBrowserCommandResponse":                   "BrowserCommandResponse",
 	"ControllersSetSessionMergePolicyRequest":             "SetSessionMergePolicyRequest",
 	"ControllersSetSessionMergePolicyResponse":            "SetSessionMergePolicyResponse",
 	"ControllersSetSessionAutoInjectReviewRequest":        "SetSessionAutoInjectReviewRequest",
@@ -548,8 +525,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersListSessionPRsResponse":                   "ListSessionPRsResponse",
 	"ControllersSetActivityRequest":                       "SetActivityRequest",
 	"ControllersSetActivityResponse":                      "SetActivityResponse",
-	"ControllersCodewhaleLifecycleWebhookRequest":         "CodewhaleLifecycleWebhookRequest",
-	"ControllersCodewhaleLifecycleEvent":                  "CodewhaleLifecycleEvent",
 	"ControllersSetReviewActivityRequest":                 "SetReviewActivityRequest",
 	"ControllersSetReviewActivityResponse":                "SetReviewActivityResponse",
 	"ControllersSpawnOrchestratorRequest":                 "SpawnOrchestratorRequest",
@@ -571,15 +546,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"SystemcheckReport":             "SystemRequirementsResponse",
 	"SystemcheckRequirement":        "SystemRequirement",
 	"ControllersInstallTargetParam": "InstallTargetParam",
-	// service/computeruse: the Cua Driver integration behind Settings and the computer-use tools.
-	"ComputeruseStatus":                        "ComputerUseStatus",
-	"ComputerusePermissions":                   "ComputerUsePermissions",
-	"ComputeruseCallRequest":                   "ComputerUseCallRequest",
-	"ComputeruseCallResult":                    "ComputerUseCallResult",
-	"ComputeruseImage":                         "ComputerUseImage",
-	"ControllersComputerUseDoctorResponse":     "ComputerUseDoctorResponse",
-	"ComputeruseAgentTool":                     "ComputerUseAgentTool",
-	"ControllersComputerUseAgentToolsResponse": "ComputerUseAgentToolsResponse",
 	// service/systeminstall: Job backs both StartInstallResponse and
 	// InstallStatusResponse (they're the same Go type), so it reflects to one
 	// shared component — name it after the domain concept, not either alias.
@@ -587,9 +553,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"SysteminstallProgress":                       "InstallProgress",
 	"SysteminstallAgentPlan":                      "AgentInstallPlan",
 	"SysteminstallAgentInstallMethod":             "AgentInstallMethod",
-	"SysteminstallUpdateAdvisory":                 "AgentUpdateAdvisory",
-	"SysteminstallUpdateInUse":                    "AgentUpdateInUse",
-	"ControllersAgentUpdateAdvisoryQuery":         "AgentUpdateAdvisoryQuery",
 	"ControllersAgentInstallerCatalogResponse":    "AgentInstallerCatalogResponse",
 	"ControllersStartAgentInstallRequest":         "StartAgentInstallRequest",
 	"ControllersAgentInstallJobsResponse":         "AgentInstallJobsResponse",
@@ -650,9 +613,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersUsageHookMetadata":                "UsageHookMetadata",
 	"ControllersListUsageSessionsQuery":           "ListUsageSessionsQuery",
 	"ControllersUsageLimitHistoryRequest":         "UsageLimitHistoryRequest",
-	"ControllersUsagePriceOverride":               "UsagePriceOverride",
-	"ControllersUsagePricesRequest":               "UsagePricesRequest",
-	"ControllersUsagePricesResponse":              "UsagePricesResponse",
 	"ControllersUsageLimitHistoryResponse":        "UsageLimitHistoryResponse",
 	"ControllersUsageLimitWindowsQuery":           "UsageLimitWindowsQuery",
 	"ControllersUsageLimitWindowsResponse":        "UsageLimitWindowsResponse",
@@ -733,9 +693,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"SessionimportResult":              "SessionImportResult",
 	"ControllersSessionImportRequest":  "SessionImportRequest",
 	"ControllersSessionImportResponse": "SessionImportResponse",
-	// httpd/controllers: import wire envelopes
-	"ControllersImportStatusResponse": "ImportStatusResponse",
-	"ControllersImportRunResponse":    "ImportRunResponse",
 	// service/importer: project import onboarding DTOs
 	"ImporterImportValidationInput":         "ImportValidationInput",
 	"ImporterImportValidationResult":        "ImportValidationResult",
@@ -745,14 +702,9 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ImporterGitPreparationEvent":           "GitPreparationEvent",
 	"ImporterGitHubRepositoryPreparation":   "GitHubRepositoryPreparation",
 	"ImporterGitRepositoryPreparationInput": "GitRepositoryPreparationInput",
-	// httpd/controllers: dev wire envelopes
-	"ControllersDevImportProjectsRequest":  "DevImportProjectsRequest",
-	"ControllersDevImportProjectsResponse": "DevImportProjectsResponse",
 	// httpd/controllers: mobile wire envelopes
 	"ControllersMobileStatusResponse":             "MobileStatusResponse",
-	"ControllersSetBrowserRemoteAccessRequest":    "SetBrowserRemoteAccessRequest",
 	"MobilebridgeEndpoint":                        "MobileEndpoint",
-	"MobilebridgeTunnelStatus":                    "MobileTunnelStatus",
 	"ControllersIdentityResponse":                 "IdentityResponse",
 	"ControllersEndpointsResponse":                "EndpointsResponse",
 	"ControllersLinkPreviewQuery":                 "LinkPreviewQuery",
@@ -766,17 +718,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersMobileDeviceResponse":             "MobileDeviceResponse",
 	"ControllersMobileDevicesResponse":            "MobileDevicesResponse",
 	"ControllersMobileDeviceIDParam":              "MobileDeviceIDParam",
-	"ControllersPushPairingIDParam":               "PushPairingIDParam",
-	// devimport report
-	"DevimportReport":   "DevImportProjectsReport",
-	"DevimportConflict": "DevImportProjectsConflict",
-	// httpd/controllers: push-device wire envelopes
-	"ControllersRegisterPushDeviceRequest":    "RegisterPushDeviceRequest",
-	"ControllersPushDeviceEnvelope":           "PushDeviceEnvelope",
-	"ControllersPushDeviceResponse":           "PushDeviceResponse",
-	"ControllersUnregisterPushDeviceResponse": "UnregisterPushDeviceResponse",
-	// legacyimport report
-	"LegacyimportReport": "ImportReport",
 	// service/project entities + DTOs
 	"ProjectProject":                    "Project",
 	"ProjectSummary":                    "ProjectSummary",
@@ -794,9 +735,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ProjectUpdateSettingsInput":        "UpdateProjectSettingsInput",
 	"ProjectWorkspaceRepo":              "WorkspaceRepo",
 	"SessionWorkspaceFileStatus":        "WorkspaceFileStatus",
-	// httpd/controllers: GitHub PAT wire envelopes
-	"ControllersPutGitHubPATRequest": "PutGitHubPATRequest",
-	"GithubpatRepo":                  "GitHubRepo",
 }
 
 // markRequestBodyRequired sets requestBody.required: true on the operation's
@@ -900,10 +838,8 @@ func operations() []operation {
 	ops = append(ops, coordinationOperations()...)
 	ops = append(ops, workQueueOperations()...)
 	ops = append(ops, usageOperations()...)
-	ops = append(ops, pushOperations()...)
 	ops = append(ops, importOperations()...)
 	ops = append(ops, fsOperations()...)
-	ops = append(ops, devOperations()...)
 	ops = append(ops, mobileOperations()...)
 	ops = append(ops, awakeOperations()...)
 	ops = append(ops, mobileDeviceOperations()...)
@@ -912,10 +848,8 @@ func operations() []operation {
 	ops = append(ops, shellTerminalOperations()...)
 	ops = append(ops, cueOperations()...)
 	ops = append(ops, systemOperations()...)
-	ops = append(ops, computerUseOperations()...)
 	ops = append(ops, identityOperations()...)
 	ops = append(ops, endpointsOperations()...)
-	ops = append(ops, telemetryIdentityOperations()...)
 	ops = append(ops, linkPreviewOperations()...)
 	ops = append(ops, sessionSearchOperations()...)
 	return ops
@@ -1005,21 +939,6 @@ func endpointsOperations() []operation {
 			summary: "List the ways this daemon can currently be reached",
 			resps: []respUnit{
 				{http.StatusOK, controllers.EndpointsResponse{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-	}
-}
-
-// telemetryIdentityOperations declares the phone's telemetry identity sync.
-// Authenticated and outside /api/v1/mobile for the same reason as endpoints.
-func telemetryIdentityOperations() []operation {
-	return []operation{
-		{
-			method: http.MethodGet, path: "/api/v1/telemetry/identity", id: "getTelemetryIdentity", tag: "identity",
-			summary: "Report the desktop telemetry identity and opt-out so a paired phone can adopt it",
-			resps: []respUnit{
-				{http.StatusOK, controllers.TelemetryIdentityResponse{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
@@ -1132,25 +1051,6 @@ func systemOperations() []operation {
 			},
 		},
 		{
-			method: http.MethodGet, path: "/api/v1/system/github-auth", id: "getGitHubAuthRequirement", tag: "system",
-			summary: "Check advisory GitHub CLI authentication without blocking startup",
-			resps: []respUnit{
-				{http.StatusOK, controllers.GitHubAuthRequirementResponse{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/system/github-auth/terminal", id: "openGitHubAuthTerminal", tag: "system",
-			summary: "Open a trusted terminal running the GitHub CLI login flow",
-			resps: []respUnit{
-				{http.StatusCreated, controllers.ShellTerminalEnvelope{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
 			method: http.MethodPost, path: "/api/v1/system/install/{target}", id: "startSystemInstall", tag: "system",
 			summary:    "Start (or return the already-running) install job for a fixed system target",
 			pathParams: []any{controllers.InstallTargetParam{}},
@@ -1170,77 +1070,6 @@ func systemOperations() []operation {
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-	}
-}
-
-// computerUseOperations declares the Cua Driver integration: the status and
-// actions Settings shows, and the tool calls a chat session's `ao mcp` server
-// makes. Every image a call produces is saved to a file; responses carry
-// paths, never base64.
-func computerUseOperations() []operation {
-	statusResps := []respUnit{
-		{http.StatusOK, controllers.ComputerUseStatusResponse{}},
-		{http.StatusConflict, envelope.APIError{}},
-		{http.StatusInternalServerError, envelope.APIError{}},
-		{http.StatusNotImplemented, envelope.APIError{}},
-		{http.StatusServiceUnavailable, envelope.APIError{}},
-	}
-	return []operation{
-		{
-			method: http.MethodGet, path: "/api/v1/computer-use/status", id: "getComputerUseStatus", tag: "computer-use",
-			summary: "Report whether Cua Driver is installed, its version and update, its background service, and macOS permissions",
-			resps:   statusResps,
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/computer-use/daemon/start", id: "startComputerUseDaemon", tag: "computer-use",
-			summary: "Start Cua Driver's background service and wait briefly for it to answer",
-			resps:   statusResps,
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/computer-use/permissions/grant", id: "grantComputerUsePermissions", tag: "computer-use",
-			summary: "Ask macOS for Cua Driver's Accessibility and Screen Recording permissions; progress shows in status",
-			resps: []respUnit{
-				{http.StatusAccepted, controllers.ComputerUseStatusResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusConflict, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodGet, path: "/api/v1/computer-use/doctor", id: "getComputerUseDoctor", tag: "computer-use",
-			summary: "Run Cua Driver's environment report",
-			resps: []respUnit{
-				{http.StatusOK, controllers.ComputerUseDoctorResponse{}},
-				{http.StatusConflict, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodGet, path: "/api/v1/computer-use/agent-tools", id: "listComputerUseAgentTools", tag: "computer-use",
-			summary: "List the Cua Driver tools AO offers agents as MCP tools, with their input schemas",
-			resps: []respUnit{
-				{http.StatusOK, controllers.ComputerUseAgentToolsResponse{}},
-				{http.StatusConflict, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/computer-use/call", id: "callComputerUseTool", tag: "computer-use",
-			summary: "Run one Cua Driver tool; screenshots are saved to files and returned as paths",
-			reqBody: controllers.ComputerUseCallRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.ComputerUseCallResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusForbidden, envelope.APIError{}},
-				{http.StatusConflict, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-				{http.StatusServiceUnavailable, envelope.APIError{}},
 			},
 		},
 	}
@@ -1312,64 +1141,7 @@ func paneOperations() []operation {
 }
 
 func browserOperations() []operation {
-	return []operation{
-		{
-			method: http.MethodGet, path: "/api/v1/browser/status", id: "getBrowserStatus", tag: "browser",
-			summary:    "Check whether the desktop browser runtime is connected for a session",
-			pathParams: []any{controllers.BrowserStatusQuery{}, controllers.BrowserCapabilityHeader{}},
-			resps: []respUnit{
-				{http.StatusOK, controllers.BrowserStatusResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusForbidden, envelope.APIError{}},
-				{http.StatusNotFound, envelope.APIError{}},
-				{http.StatusConflict, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodGet, path: "/api/v1/browser/chrome", id: "getBrowserChrome", tag: "browser",
-			summary: "Report Chrome mode: native host registration, extension bundle, and connection",
-			resps: []respUnit{
-				{http.StatusOK, controllers.BrowserChromeStatusResponse{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/browser/chrome", id: "setupBrowserChrome", tag: "browser",
-			summary: "Enable Chrome mode: install the AO extension bundle and register AO's native host with Chrome",
-			resps: []respUnit{
-				{http.StatusOK, controllers.BrowserChromeStatusResponse{}},
-				{http.StatusConflict, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodDelete, path: "/api/v1/browser/chrome", id: "removeBrowserChrome", tag: "browser",
-			summary: "Disable Chrome mode: unregister AO's native host and remove the installed extension bundle",
-			resps: []respUnit{
-				{http.StatusOK, controllers.BrowserChromeStatusResponse{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/browser/commands", id: "executeBrowserCommand", tag: "browser",
-			summary:    "Execute a target-scoped command in a session's desktop browser",
-			pathParams: []any{controllers.BrowserCapabilityHeader{}},
-			reqBody:    controllers.BrowserCommandRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.BrowserCommandResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusForbidden, envelope.APIError{}},
-				{http.StatusNotFound, envelope.APIError{}},
-				{http.StatusConflict, envelope.APIError{}},
-				{http.StatusUnprocessableEntity, envelope.APIError{}},
-				{http.StatusServiceUnavailable, envelope.APIError{}},
-				{http.StatusGatewayTimeout, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-	}
+	return []operation{}
 }
 
 type terminalShellCheckQuery struct {
@@ -1411,26 +1183,6 @@ func usageOperations() []operation {
 			reqBody: controllers.UsageLimitHistoryRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.UsageLimitHistoryResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodGet, path: "/api/v1/usage/prices", id: "getUsagePrices", tag: "usage",
-			summary: "Read the user's model prices and the catalog models a model can price as",
-			resps: []respUnit{
-				{http.StatusOK, controllers.UsagePricesResponse{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodPut, path: "/api/v1/usage/prices", id: "setUsagePrices", tag: "usage",
-			summary: "Replace the user's model prices and reprice the usage they change",
-			reqBody: controllers.UsagePricesRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.UsagePricesResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
@@ -1541,17 +1293,6 @@ func shellTerminalOperations() []operation {
 			},
 		},
 		{
-			method: http.MethodPatch, path: "/api/v1/settings/version-refresh", id: "updateVersionRefresh", tag: "settings",
-			summary: "Choose whether idle open sessions move to newly installed harness releases",
-			reqBody: controllers.UpdateVersionRefreshRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.SettingsResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
 			method: http.MethodPatch, path: "/api/v1/settings/session-retention", id: "updateSessionRetention", tag: "settings",
 			summary: "Choose how long archived sessions are kept before they are deleted",
 			reqBody: controllers.UpdateSessionRetentionRequest{},
@@ -1569,18 +1310,6 @@ func shellTerminalOperations() []operation {
 			resps: []respUnit{
 				{http.StatusOK, controllers.SettingsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodPatch, path: "/api/v1/settings/computer-use", id: "updateComputerUse", tag: "settings",
-			summary: "Choose whether new chat sessions get tools to drive desktop apps through Cua Driver",
-			reqBody: controllers.UpdateComputerUseRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.SettingsResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
@@ -1607,21 +1336,6 @@ func shellTerminalOperations() []operation {
 				{http.StatusOK, controllers.ConversationSnapshotResponse{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusConflict, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/conversation/prompt-suggestion", id: "suggestSessionConversationPrompt", tag: "conversations",
-			summary:    "Suggest the next human message after a completed chat turn",
-			pathParams: []any{controllers.SessionIDParam{}},
-			reqBody:    controllers.ConversationPromptSuggestionRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.ConversationPromptSuggestionResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusNotFound, envelope.APIError{}},
-				{http.StatusConflict, envelope.APIError{}},
-				{http.StatusTooManyRequests, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
@@ -2013,22 +1727,6 @@ func shellTerminalOperations() []operation {
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusConflict, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/renders/check", id: "checkSessionRender", tag: "conversations",
-			summary:    "Screenshot an agent's HTML page in the desktop app before it is published",
-			pathParams: []any{controllers.SessionIDParam{}},
-			reqBody:    controllers.RenderCheckRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.RenderCheckResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusNotFound, envelope.APIError{}},
-				{http.StatusConflict, envelope.APIError{}},
-				{http.StatusUnprocessableEntity, envelope.APIError{}},
-				{http.StatusServiceUnavailable, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
@@ -2654,35 +2352,12 @@ func agentOperations() []operation {
 			},
 		},
 		{
-			method: http.MethodGet, path: "/api/v1/agents/{agent}/update-advisory", id: "getAgentUpdateAdvisory", tag: "agents",
-			summary:    "Compare an installed harness version with its known package source",
-			pathParams: []any{controllers.AgentIDParam{}, controllers.AgentUpdateAdvisoryQuery{}},
-			resps: []respUnit{
-				{http.StatusOK, systeminstall.UpdateAdvisory{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
 			method: http.MethodPost, path: "/api/v1/agents/{agent}/install", id: "startAgentInstall", tag: "agents",
 			summary:    "Start an asynchronous install, reinstall, or update for one fixed agent harness",
 			pathParams: []any{controllers.AgentIDParam{}},
 			reqBody:    controllers.StartAgentInstallRequest{}, optionalReqBody: true,
 			resps: []respUnit{
 				{http.StatusAccepted, controllers.AgentInstallResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusConflict, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/agents/{agent}/install/cancel", id: "cancelAgentInstall", tag: "agents",
-			summary:    "Cancel an update that is waiting for the harness's sessions to be idle",
-			pathParams: []any{controllers.AgentIDParam{}},
-			resps: []respUnit{
-				{http.StatusOK, controllers.AgentInstallResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
@@ -2747,21 +2422,13 @@ func agentOperations() []operation {
 	}
 }
 
-// mobileOperations declares the 5 /mobile control operations. These are
+// mobileOperations declares remote pairing and listener controls. These are
 // mounted on the loopback router (mountMobile in router.go), not the REST
 // /api/v1 group — only the desktop/CLI may enable, disable, or regenerate the
 // phone's LAN access; the phone never toggles its own connection. Must stay
 // 1:1 with the routes mountMobile registers (enforced by the parity test).
 func mobileOperations() []operation {
 	return []operation{
-		{
-			method: http.MethodPost, path: "/api/v1/remote-host/account-token", id: "issueRemoteHostAccountToken", tag: "mobile",
-			summary: "Issue a host-scoped account credential using the pairing password or a device token",
-			resps: []respUnit{
-				{http.StatusOK, controllers.RemoteHostAccountTokenResponse{}},
-				{http.StatusForbidden, envelope.APIError{}},
-			},
-		},
 		{
 			method: http.MethodPost, path: "/api/v1/remote-host/devices", id: "pairRemoteHostDevice", tag: "mobile",
 			summary:         "Exchange a one-time pairing code, or the pairing password, for this device's own token",
@@ -2806,15 +2473,6 @@ func mobileOperations() []operation {
 			},
 		},
 		{
-			method: http.MethodPost, path: "/api/v1/mobile/remote-access", id: "startMobileRemoteAccess", tag: "mobile",
-			summary: "Look for a connector again and start it, without rotating the password",
-			resps: []respUnit{
-				{http.StatusOK, controllers.MobileStatusResponse{}},
-				{http.StatusForbidden, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-			},
-		},
-		{
 			method: http.MethodPost, path: "/api/v1/mobile/enable", id: "enableMobile", tag: "mobile",
 			summary: "Enable the Connect Mobile LAN bridge and issue a fresh password",
 			resps: []respUnit{
@@ -2830,15 +2488,6 @@ func mobileOperations() []operation {
 				{http.StatusOK, controllers.MobileStatusResponse{}},
 				{http.StatusForbidden, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/mobile/enable-tunnel-only", id: "enableMobileTunnelOnly", tag: "mobile",
-			summary: "Enable the authenticated listener on loopback for a managed tunnel",
-			resps: []respUnit{
-				{http.StatusOK, controllers.MobileStatusResponse{}},
-				{http.StatusConflict, envelope.APIError{}},
-				{http.StatusForbidden, envelope.APIError{}},
 			},
 		},
 		{
@@ -2869,31 +2518,9 @@ func mobileOperations() []operation {
 			},
 		},
 		{
-			method: http.MethodPost, path: "/api/v1/mobile/secure-pairing", id: "setMobileSecurePairing", tag: "mobile",
-			summary: "Turn TLS-over-Tailscale secure pairing on or off",
-			reqBody: controllers.SetSecurePairingRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.MobileStatusResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusForbidden, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-			},
-		},
-		{
 			method: http.MethodPost, path: "/api/v1/mobile/keep-awake", id: "setMobileKeepAwake", tag: "mobile",
 			summary: "Keep this Mac from idle-sleeping while Connect Mobile is on",
 			reqBody: controllers.SetKeepAwakeRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.MobileStatusResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusForbidden, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/mobile/browser-control", id: "setMobileBrowserRemoteAccess", tag: "mobile",
-			summary: "Allow or deny paired-device access to the desktop browser",
-			reqBody: controllers.SetBrowserRemoteAccessRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.MobileStatusResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
@@ -2941,24 +2568,6 @@ func importOperations() []operation {
 		{method: http.MethodPost, path: "/api/v1/session-import", id: "importSelectedSessions", tag: "import", summary: "Import selected histories as idle AO sessions without starting providers", reqBody: controllers.SessionImportRequest{}, resps: []respUnit{{http.StatusOK, controllers.SessionImportResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}}},
 
 		{
-			method: http.MethodGet, path: "/api/v1/import", id: "getImportStatus", tag: "import",
-			summary: "Check whether a legacy AO install is available to import",
-			resps: []respUnit{
-				{http.StatusOK, controllers.ImportStatusResponse{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/import", id: "runImport", tag: "import",
-			summary: "Run the legacy AO project import through the daemon store",
-			resps: []respUnit{
-				{http.StatusOK, controllers.ImportRunResponse{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
 			method: http.MethodPost, path: "/api/v1/imports/validate", id: "validateImport", tag: "import",
 			summary: "Validate a selected folder for project import onboarding",
 			reqBody: importsvc.ImportValidationInput{},
@@ -2975,23 +2584,6 @@ func importOperations() []operation {
 			resps: []respUnit{
 				{http.StatusOK, importsvc.GitPreparationResult{}},
 				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodGet, path: "/api/v1/imports/github-owners", id: "listImportGitHubOwners", tag: "import",
-			summary: "List the GitHub accounts gh on this machine can create a project's repository under",
-			resps: []respUnit{
-				{http.StatusOK, importsvc.GitHubOwnersResult{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodGet, path: "/api/v1/imports/github-availability", id: "checkImportGitHubAvailability", tag: "import",
-			summary:    "Check whether a GitHub repository name is free to create for a project import",
-			pathParams: []any{importsvc.GitHubAvailabilityQuery{}},
-			resps: []respUnit{
-				{http.StatusOK, importsvc.GitHubAvailabilityResult{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
@@ -3012,24 +2604,6 @@ func fsOperations() []operation {
 				{http.StatusForbidden, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
-			},
-		},
-	}
-}
-
-// devOperations declares developer-only API operations. Must stay 1:1 with
-// the routes DevController.Register mounts (enforced by the parity test).
-func devOperations() []operation {
-	return []operation{
-		{
-			method: http.MethodPost, path: "/api/v1/dev/import-projects", id: "runDevImportProjects", tag: "dev",
-			summary: "Run the developer project-registry import through the daemon store",
-			reqBody: controllers.DevImportProjectsRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.DevImportProjectsResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
 	}
@@ -3099,47 +2673,6 @@ func notificationOperations() []operation {
 			summary: "Clear all notifications",
 			resps: []respUnit{
 				{http.StatusOK, controllers.ClearNotificationsResponse{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-	}
-}
-
-// reviewOperations declares the session-scoped /reviews operations. Must stay
-// 1:1 with the routes ReviewsController.Register mounts (enforced by the parity
-// test).
-// pushOperations declares the /push/devices operations. Must stay 1:1 with the
-// routes PushController.Register mounts (enforced by the parity test).
-func pushOperations() []operation {
-	return []operation{
-		{
-			method: http.MethodPost, path: "/api/v1/push/devices", id: "registerPushDevice", tag: "push",
-			summary: "Register (upsert) a phone's Expo push token",
-			reqBody: controllers.RegisterPushDeviceRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.PushDeviceEnvelope{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodDelete, path: "/api/v1/push/devices/{token}", id: "unregisterPushDevice", tag: "push",
-			summary:    "Unregister a phone's Expo push token, leaving it paired",
-			pathParams: []any{controllers.PushDeviceTokenParam{}},
-			resps: []respUnit{
-				{http.StatusOK, controllers.UnregisterPushDeviceResponse{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodDelete, path: "/api/v1/push/pairings/{id}", id: "unpairPushDevice", tag: "push",
-			summary:    "Unpair this phone from the daemon, removing it from the roster",
-			pathParams: []any{controllers.PushPairingIDParam{}},
-			resps: []respUnit{
-				{http.StatusNoContent, nil},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
@@ -3763,26 +3296,6 @@ func sessionOperations() []operation {
 			resps:      []respUnit{{http.StatusOK, ""}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}},
 		},
 		{
-			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/agent-browser/*", id: "getSessionAgentBrowser", tag: "sessions",
-			summary:      "Proxy the host's agent browser stream viewer (page, stream socket, downloads)",
-			pathParams:   []any{controllers.SessionIDParam{}},
-			resps:        []respUnit{{http.StatusOK, ""}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusBadGateway, ""}},
-			contentTypes: map[int]string{http.StatusOK: "text/html", http.StatusBadGateway: "text/plain"},
-		},
-		{
-			method: http.MethodHead, path: "/api/v1/sessions/{sessionId}/agent-browser/*", id: "headSessionAgentBrowser", tag: "sessions",
-			summary:    "Read headers from the host's agent browser stream viewer",
-			pathParams: []any{controllers.SessionIDParam{}},
-			resps:      []respUnit{{http.StatusOK, ""}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusBadGateway, ""}},
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/agent-browser/*", id: "postSessionAgentBrowser", tag: "sessions",
-			summary:      "Upload a file into the host's agent browser",
-			pathParams:   []any{controllers.SessionIDParam{}},
-			resps:        []respUnit{{http.StatusOK, ""}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusBadGateway, ""}},
-			contentTypes: map[int]string{http.StatusBadGateway: "text/plain"},
-		},
-		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/attachments", id: "stageSessionAttachments", tag: "sessions",
 			summary:    "Write images into a running session's worktree and return their paths",
 			pathParams: []any{controllers.SessionIDParam{}},
@@ -4395,20 +3908,6 @@ func sessionOperations() []operation {
 			},
 		},
 		{
-			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/activity/codewhale", id: "setCodewhaleSessionActivity", tag: "sessions",
-			summary:    "Record a Codewhale lifecycle outbox event",
-			pathParams: []any{controllers.SessionIDParam{}},
-			reqBody:    controllers.CodewhaleLifecycleWebhookRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.SetActivityResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusNotFound, envelope.APIError{}},
-				{http.StatusServiceUnavailable, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
 			method: http.MethodPost, path: "/api/v1/reviews/{reviewSessionID}/activity", id: "setReviewActivity", tag: "reviews",
 			summary:    "Report a reviewer-owned hook signal",
 			pathParams: []any{controllers.ReviewSessionIDParam{}},
@@ -4622,27 +4121,10 @@ func prOperations() []operation {
 				{http.StatusNotFound, envelope.APIError{}},
 			},
 		},
-		// GitHub PAT + repos (local daemon storage)
-		{
-			method: http.MethodPut, path: "/api/v1/github/pat", id: "putGitHubPAT", tag: "github",
-			summary: "Store a GitHub personal access token locally",
-			reqBody: controllers.PutGitHubPATRequest{},
-			resps:   []respUnit{{http.StatusOK, map[string]string{"status": "ok"}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}},
-		},
-		{
-			method: http.MethodDelete, path: "/api/v1/github/pat", id: "deleteGitHubPAT", tag: "github",
-			summary: "Remove the stored GitHub personal access token",
-			resps:   []respUnit{{http.StatusOK, map[string]string{"status": "ok"}}, {http.StatusInternalServerError, envelope.APIError{}}},
-		},
 		{
 			method: http.MethodGet, path: "/api/v1/github/status", id: "getGitHubStatus", tag: "github",
-			summary: "Report whether a GitHub token is stored and the GitHub username AO is signed in as",
+			summary: "Report the GitHub username used by the daemon SCM provider",
 			resps:   []respUnit{{http.StatusOK, controllers.GitHubStatusResponse{}}, {http.StatusInternalServerError, envelope.APIError{}}},
-		},
-		{
-			method: http.MethodGet, path: "/api/v1/github/repos", id: "listGitHubRepos", tag: "github",
-			summary: "List repositories accessible with the stored GitHub token",
-			resps:   []respUnit{{http.StatusOK, map[string]any{"repos": []githubpat.Repo{}}}, {http.StatusUnauthorized, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}},
 		},
 	}
 }

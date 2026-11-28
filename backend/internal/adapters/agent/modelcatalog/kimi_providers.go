@@ -71,10 +71,10 @@ func kimiConfigProviders(root, name string) []string {
 		if provider == "" {
 			continue
 		}
-		configured := credentialPresence(entry.APIKey) != ""
+		configured := strings.TrimSpace(entry.APIKey) != ""
 		for key, value := range entry.Env {
 			key = strings.ToUpper(strings.TrimSpace(key))
-			if credentialPresence(value) != "" && (strings.HasSuffix(key, "_API_KEY") || strings.HasSuffix(key, "_TOKEN")) {
+			if strings.TrimSpace(value) != "" && (strings.HasSuffix(key, "_API_KEY") || strings.HasSuffix(key, "_TOKEN")) {
 				configured = true
 			}
 		}

@@ -193,23 +193,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/agents/{agent}/install/cancel": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Cancel an update that is waiting for the harness's sessions to be idle */
-        post: operations["cancelAgentInstall"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/agents/{agent}/logout": {
         parameters: {
             query?: never;
@@ -272,23 +255,6 @@ export interface paths {
         put?: never;
         /** Ensure launch-fresh readiness for one agent adapter */
         post: operations["probeAgent"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/agents/{agent}/update-advisory": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Compare an installed harness version with its known package source */
-        get: operations["getAgentUpdateAdvisory"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1167,161 +1133,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/browser/chrome": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Report Chrome mode: native host registration, extension bundle, and connection */
-        get: operations["getBrowserChrome"];
-        put?: never;
-        /** Enable Chrome mode: install the AO extension bundle and register AO's native host with Chrome */
-        post: operations["setupBrowserChrome"];
-        /** Disable Chrome mode: unregister AO's native host and remove the installed extension bundle */
-        delete: operations["removeBrowserChrome"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/browser/commands": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Execute a target-scoped command in a session's desktop browser */
-        post: operations["executeBrowserCommand"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/browser/status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Check whether the desktop browser runtime is connected for a session */
-        get: operations["getBrowserStatus"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/computer-use/agent-tools": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List the Cua Driver tools AO offers agents as MCP tools, with their input schemas */
-        get: operations["listComputerUseAgentTools"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/computer-use/call": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Run one Cua Driver tool; screenshots are saved to files and returned as paths */
-        post: operations["callComputerUseTool"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/computer-use/daemon/start": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Start Cua Driver's background service and wait briefly for it to answer */
-        post: operations["startComputerUseDaemon"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/computer-use/doctor": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Run Cua Driver's environment report */
-        get: operations["getComputerUseDoctor"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/computer-use/permissions/grant": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Ask macOS for Cua Driver's Accessibility and Screen Recording permissions; progress shows in status */
-        post: operations["grantComputerUsePermissions"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/computer-use/status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Report whether Cua Driver is installed, its version and update, its background service, and macOS permissions */
-        get: operations["getComputerUseStatus"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/conversations/{conversationId}/find": {
         parameters: {
             query?: never;
@@ -1443,23 +1254,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/dev/import-projects": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Run the developer project-registry import through the daemon store */
-        post: operations["runDevImportProjects"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/endpoints": {
         parameters: {
             query?: never;
@@ -1511,41 +1305,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/github/pat": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Store a GitHub personal access token locally */
-        put: operations["putGitHubPAT"];
-        post?: never;
-        /** Remove the stored GitHub personal access token */
-        delete: operations["deleteGitHubPAT"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/github/repos": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List repositories accessible with the stored GitHub token */
-        get: operations["listGitHubRepos"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/github/status": {
         parameters: {
             query?: never;
@@ -1553,7 +1312,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Report whether a GitHub token is stored and the GitHub username AO is signed in as */
+        /** Report the GitHub username used by the daemon SCM provider */
         get: operations["getGitHubStatus"];
         put?: never;
         post?: never;
@@ -1572,58 +1331,6 @@ export interface paths {
         };
         /** Identify the daemon so a client can confirm which machine answered */
         get: operations["getIdentity"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/import": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Check whether a legacy AO install is available to import */
-        get: operations["getImportStatus"];
-        put?: never;
-        /** Run the legacy AO project import through the daemon store */
-        post: operations["runImport"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/imports/github-availability": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Check whether a GitHub repository name is free to create for a project import */
-        get: operations["checkImportGitHubAvailability"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/imports/github-owners": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List the GitHub accounts gh on this machine can create a project's repository under */
-        get: operations["listImportGitHubOwners"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1677,23 +1384,6 @@ export interface paths {
         get: operations["getLinkPreview"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/mobile/browser-control": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Allow or deny paired-device access to the desktop browser */
-        post: operations["setMobileBrowserRemoteAccess"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1802,23 +1492,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/mobile/enable-tunnel-only": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Enable the authenticated listener on loopback for a managed tunnel */
-        post: operations["enableMobileTunnelOnly"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/mobile/keep-awake": {
         parameters: {
             query?: never;
@@ -1870,23 +1543,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/mobile/remote-access": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Look for a connector again and start it, without rotating the password */
-        post: operations["startMobileRemoteAccess"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/mobile/require-device-credentials": {
         parameters: {
             query?: never;
@@ -1898,23 +1554,6 @@ export interface paths {
         put?: never;
         /** Refuse or accept the pairing password on the remote listener */
         post: operations["setMobileRequireDeviceCredentials"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/mobile/secure-pairing": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Turn TLS-over-Tailscale secure pairing on or off */
-        post: operations["setMobileSecurePairing"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2614,74 +2253,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/push/devices": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Register (upsert) a phone's Expo push token */
-        post: operations["registerPushDevice"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/push/devices/{token}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Unregister a phone's Expo push token, leaving it paired */
-        delete: operations["unregisterPushDevice"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/push/pairings/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Unpair this phone from the daemon, removing it from the roster */
-        delete: operations["unpairPushDevice"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/remote-host/account-token": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Issue a host-scoped account credential using the pairing password or a device token */
-        post: operations["issueRemoteHostAccountToken"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/remote-host/devices": {
         parameters: {
             query?: never;
@@ -3007,42 +2578,6 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/sessions/{sessionId}/activity/codewhale": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Record a Codewhale lifecycle outbox event */
-        post: operations["setCodewhaleSessionActivity"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/sessions/{sessionId}/agent-browser/*": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Proxy the host's agent browser stream viewer (page, stream socket, downloads) */
-        get: operations["getSessionAgentBrowser"];
-        put?: never;
-        /** Upload a file into the host's agent browser */
-        post: operations["postSessionAgentBrowser"];
-        delete?: never;
-        options?: never;
-        /** Read headers from the host's agent browser stream viewer */
-        head: operations["headSessionAgentBrowser"];
         patch?: never;
         trace?: never;
     };
@@ -3483,23 +3018,6 @@ export interface paths {
         get: operations["listSessionConversationModels"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/sessions/{sessionId}/conversation/prompt-suggestion": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Suggest the next human message after a completed chat turn */
-        post: operations["suggestSessionConversationPrompt"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4458,23 +3976,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/sessions/{sessionId}/renders/check": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Screenshot an agent's HTML page in the desktop app before it is published */
-        post: operations["checkSessionRender"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/sessions/{sessionId}/restore": {
         parameters: {
             query?: never;
@@ -5139,23 +4640,6 @@ export interface paths {
         patch: operations["updateChatHibernation"];
         trace?: never;
     };
-    "/api/v1/settings/computer-use": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Choose whether new chat sessions get tools to drive desktop apps through Cua Driver */
-        patch: operations["updateComputerUse"];
-        trace?: never;
-    };
     "/api/v1/settings/general-agents": {
         parameters: {
             query?: never;
@@ -5222,23 +4706,6 @@ export interface paths {
         head?: never;
         /** Choose how long archived sessions are kept before they are deleted */
         patch: operations["updateSessionRetention"];
-        trace?: never;
-    };
-    "/api/v1/settings/version-refresh": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Choose whether idle open sessions move to newly installed harness releases */
-        patch: operations["updateVersionRefresh"];
         trace?: never;
     };
     "/api/v1/shell-terminals": {
@@ -5325,40 +4792,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/system/github-auth": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Check advisory GitHub CLI authentication without blocking startup */
-        get: operations["getGitHubAuthRequirement"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/system/github-auth/terminal": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Open a trusted terminal running the GitHub CLI login flow */
-        post: operations["openGitHubAuthTerminal"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/system/install/{target}": {
         parameters: {
             query?: never;
@@ -5406,23 +4839,6 @@ export interface paths {
         post?: never;
         /** Cancel an unclaimed speculative task worktree */
         delete: operations["cancelTaskPreparation"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/telemetry/identity": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Report the desktop telemetry identity and opt-out so a paired phone can adopt it */
-        get: operations["getTelemetryIdentity"];
-        put?: never;
-        post?: never;
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -5506,24 +4922,6 @@ export interface paths {
         /** Read the machine's memory-pressure verdict without sampling any process */
         get: operations["getMemoryPressure"];
         put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/usage/prices": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Read the user's model prices and the catalog models a model can price as */
-        get: operations["getUsagePrices"];
-        /** Replace the user's model prices and reprice the usage they change */
-        put: operations["setUsagePrices"];
         post?: never;
         delete?: never;
         options?: never;
@@ -5832,8 +5230,6 @@ export interface components {
             };
             error: string;
             message: string;
-            /** @enum {string} */
-            reporting_owner?: "http";
             requestId?: string;
         };
         AcknowledgeSessionInterfaceTransitionNoticeResponse: {
@@ -6156,32 +5552,6 @@ export interface components {
             lastUsedAt?: null | string;
             usageCount: number;
         };
-        AgentUpdateAdvisory: {
-            agentId: string;
-            binaryPath?: string;
-            /** Format: date-time */
-            checkedAt: string;
-            currentVersion?: string;
-            inUse?: components["schemas"]["AgentUpdateInUse"];
-            latestVersion?: string;
-            maintenanceMethod?: string;
-            /** @enum {string} */
-            reason?: "ownership_unconfirmed" | "unsupported_source" | "version_unparseable" | "channel_unconfirmed" | "lookup_failed" | "disabled" | "build_unordered";
-            source?: string;
-            /** @enum {string} */
-            status: "unknown" | "current" | "behind_latest" | "ahead_of_latest";
-        };
-        AgentUpdateInUse: {
-            /**
-             * @description Whether an update can run while they do: safe keeps the running release, warn may disturb it, blocked requires them to end, idle waits until they are idle and restarts them around the update.
-             * @enum {string}
-             */
-            level: "safe" | "warn" | "blocked" | "idle";
-            /** @description Sessions running this harness, directly or through their reviewer. */
-            liveSessions: number;
-            /** @description Sessions that run this harness or own a reviewer that does. */
-            sessionIds?: string[];
-        };
         AppMemoryResponse: {
             /** @description False when there was no earlier sample to measure against: cpuPercent is unknown, not zero. */
             cpuMeasured: boolean;
@@ -6441,31 +5811,6 @@ export interface components {
             /** Format: date-time */
             startedAt?: null | string;
         };
-        BrowserCommandRequest: {
-            action: string;
-            args?: {
-                [key: string]: unknown;
-            };
-            sessionId: string;
-        };
-        BrowserCommandResponse: {
-            action: string;
-            requestId: string;
-            result: unknown;
-            sessionId: string;
-        };
-        BrowserStatusResponse: {
-            client?: string;
-            clientVersion?: string;
-            connected: boolean;
-            /** Format: date-time */
-            connectedAt?: string;
-            sessionId: string;
-            /** @enum {string} */
-            target: "panel" | "chrome";
-            /** @enum {string} */
-            transport: "electron-webcontents-debugger" | "chrome-extension";
-        };
         CancelReviewResponse: {
             reviewerHandleId: string;
             reviews: components["schemas"]["PRReviewState"][];
@@ -6620,26 +5965,6 @@ export interface components {
             name?: null | string;
             projectId?: null | string;
             remoteUrl: string;
-        };
-        CodewhaleLifecycleEvent: {
-            /** Format: date-time */
-            created_at?: string;
-            event: string;
-            item_id?: null | string;
-            /** @enum {string} */
-            kind: "session.started" | "turn.started" | "turn.completed" | "turn.failed" | "turn.interrupted" | "turn.stalled" | "session.ended" | "subagent.spawned" | "subagent.completed";
-            payload?: unknown;
-            schema_version: number;
-            seq: number;
-            thread_id: string;
-            /** Format: date-time */
-            timestamp?: string;
-            turn_id?: string;
-        };
-        CodewhaleLifecycleWebhookRequest: {
-            /** Format: date-time */
-            at?: string;
-            event: components["schemas"]["CodewhaleLifecycleEvent"];
         };
         CodexAccountCapabilitiesResponse: {
             globalSwitch: components["schemas"]["CodexCapabilityObservationResponse"];
@@ -6821,79 +6146,6 @@ export interface components {
              */
             totalTokens: number;
         };
-        ComputerUseAgentTool: {
-            description: string;
-            /** @description The tool's JSON Schema input, without the arguments AO sets itself. */
-            inputSchema: {
-                [key: string]: unknown;
-            } | null;
-            name: string;
-        };
-        ComputerUseAgentToolsResponse: {
-            tools: components["schemas"]["ComputerUseAgentTool"][];
-        };
-        ComputerUseCallRequest: {
-            /** @description Tool arguments as a JSON object. */
-            arguments?: {
-                [key: string]: unknown;
-            };
-            /** @description AO session the call is made for. Screenshots are saved under it, and calls for the same AO session share one Cua Driver session unless arguments.session names another. */
-            sessionId?: string;
-            /** @description Driver tool name, e.g. list_windows or get_window_state. */
-            tool: string;
-        };
-        ComputerUseCallResult: {
-            /** @description Screenshots this call saved. Open them with an image viewer. */
-            images: components["schemas"]["ComputerUseImage"][];
-            /** @description The tool's JSON output. Inline images are replaced by *_file_path fields. After an action, observation holds AO's read of the window: the tree diff and a screenshot file. */
-            result: unknown;
-            tool: string;
-        };
-        ComputerUseDoctorResponse: {
-            /** @description Cua Driver's own environment report (cua-driver doctor). */
-            report: string;
-        };
-        ComputerUseImage: {
-            mimeType: string;
-            path: string;
-        };
-        ComputerUsePermissions: {
-            /**
-             * @description Accessibility, needed to read and operate app controls.
-             * @enum {string}
-             */
-            accessibility: "granted" | "missing" | "unknown";
-            /** @description Why the last permission request failed. */
-            grantError?: string;
-            /** @description A permission request is waiting on the user in System Settings. */
-            granting: boolean;
-            /**
-             * @description Screen Recording, needed for screenshots.
-             * @enum {string}
-             */
-            screenRecording: "granted" | "missing" | "unknown";
-        };
-        ComputerUseStatus: {
-            /** @description The cua-driver executable AO runs. */
-            binaryPath?: string;
-            /**
-             * @description Whether Cua Driver's background service answers.
-             * @enum {string}
-             */
-            daemon: "running" | "stopped" | "unknown";
-            /** @description Where screenshots from computer-use calls are saved. */
-            imageDirectory: string;
-            installed: boolean;
-            /** @description Newest release on the driver's update channel, when it could be checked. */
-            latestVersion?: string;
-            /** @description macOS only. */
-            permissions?: components["schemas"]["ComputerUsePermissions"];
-            /** @description Operating system the daemon runs on: darwin, linux, or windows. */
-            platform: string;
-            releaseNotesUrl?: string;
-            updateAvailable: boolean;
-            version?: string;
-        };
         ConsumeAgentAccountResetCreditRequest: {
             idempotencyKey: string;
         };
@@ -6919,23 +6171,6 @@ export interface components {
             text: string;
             title: string;
             truncated: boolean;
-        };
-        ControllersBrowserChromeChannel: {
-            available: boolean;
-            manifestPath: string;
-            name: string;
-            registered: boolean;
-        };
-        ControllersBrowserChromeStatusResponse: {
-            channels: components["schemas"]["ControllersBrowserChromeChannel"][];
-            clientVersion?: string;
-            connected: boolean;
-            enabled: boolean;
-            extensionBundled: boolean;
-            extensionId: string;
-            extensionPath: string;
-            extensionVersion?: string;
-            hostPath: string;
         };
         ControllersConversationTurnArtifactResponse: {
             path: string;
@@ -7081,11 +6316,6 @@ export interface components {
             /** @description The tab's label. */
             title: string;
         };
-        ControllersRemoteHostAccountTokenResponse: {
-            hostId: string;
-            hostKey: string;
-            token: string;
-        };
         ControllersRequestRereviewRequest: {
             /** @description Tracked pull request URL. Required when the session has multiple PRs. */
             pullRequestUrl?: string;
@@ -7110,14 +6340,6 @@ export interface components {
             reviewId: string;
             /** @description The worker session this reviewer reviews, not the reviewer's own identity. */
             sessionId: string;
-        };
-        ControllersSecurePairingStatus: {
-            active: boolean;
-            available: boolean;
-            enabled: boolean;
-            host: string;
-            port: number;
-            reason: string;
         };
         ControllersSessionForkOptionsResponse: {
             allowed: boolean;
@@ -7205,7 +6427,6 @@ export interface components {
             reviewerHarness?: "claude-code" | "codex" | "copilot" | "cursor" | "kilocode" | "opencode" | "opencode-v2" | "kiro" | "pi" | "agy" | "devin" | "droid" | "kimi" | "kimchi" | "muse" | "amp" | "aider" | "grok" | "crush" | "auggie" | "cline" | "autohand";
             /** @enum {string} */
             scmStatus?: "pr_open" | "draft" | "ci_failed" | "review_pending" | "changes_requested" | "commented" | "approved" | "mergeable" | "merged";
-            staleBinary?: components["schemas"]["SessionStaleBinary"];
             /** @enum {string} */
             status: "working" | "pr_open" | "draft" | "ci_failed" | "review_pending" | "changes_requested" | "commented" | "approved" | "mergeable" | "merged" | "needs_input" | "exited" | "idle" | "terminated" | "no_signal";
             /** @enum {string} */
@@ -7231,9 +6452,6 @@ export interface components {
             lidClosed?: null | boolean;
         };
         ControllersSetRequireDeviceCredentialsRequest: {
-            enabled: boolean;
-        };
-        ControllersSetSecurePairingRequest: {
             enabled: boolean;
         };
         ControllersSetSessionAutoReviewRequest: {
@@ -7465,13 +6683,6 @@ export interface components {
             /** @enum {string} */
             status: "pending" | "in_progress" | "completed";
             text: string;
-        };
-        ConversationPromptSuggestionRequest: {
-            turnId: string;
-        };
-        ConversationPromptSuggestionResponse: {
-            prompt: string;
-            turnId: string;
         };
         ConversationRateLimitsPayload: {
             planLabel?: string;
@@ -7822,7 +7033,7 @@ export interface components {
         DelegateTaskRequest: {
             accountId?: string;
             /** @enum {string} */
-            agent?: "claude-code" | "codex" | "aider" | "opencode" | "opencode-v2" | "grok" | "droid" | "amp" | "agy" | "crush" | "cursor" | "qwen" | "gemini" | "copilot" | "goose" | "auggie" | "continue" | "devin" | "cline" | "kimi" | "muse" | "kiro" | "kilocode" | "vibe" | "pi" | "kimchi" | "omp" | "fx" | "prime-agent" | "autohand" | "unreal-agent" | "codewhale" | "mimo-code" | "minimax-code" | "deepseek-harness" | "openhands" | "command-code" | "docker-agent" | "memcode" | "hermes" | "stakpak" | "fake";
+            agent?: "claude-code" | "codex" | "opencode" | "opencode-v2" | "grok" | "qwen" | "gemini" | "copilot" | "kimi" | "deepseek-harness" | "docker-agent";
             /** @enum {string} */
             approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
             attachments?: components["schemas"]["AttachmentInput"][];
@@ -7853,29 +7064,6 @@ export interface components {
         DesktopWorkspaceLocationResponse: {
             sessionId: string;
             workspacePath: string;
-        };
-        DevImportProjectsConflict: {
-            path: string;
-            projectId: string;
-            reason: string;
-            targetId?: string;
-            targetPath?: string;
-        };
-        DevImportProjectsReport: {
-            conflicts?: components["schemas"]["DevImportProjectsConflict"][];
-            dryRun: boolean;
-            inserted: number;
-            skipped: number;
-            sourceDataDir: string;
-            targetDataDir: string;
-            updated: number;
-        };
-        DevImportProjectsRequest: {
-            dryRun: boolean;
-            sourceDataDir: string;
-        };
-        DevImportProjectsResponse: {
-            report: components["schemas"]["DevImportProjectsReport"];
         };
         DomainActivity: {
             /** Format: date-time */
@@ -8000,21 +7188,13 @@ export interface components {
             parent?: components["schemas"]["PRStackParentResponse"];
             stack?: components["schemas"]["PRStackResponse"];
         };
-        GitHubRepo: {
-            clone_url: string;
-            default_branch: string;
-            full_name: string;
-            name: string;
-            private: boolean;
-        };
         GitHubRepositoryPreparation: {
             name?: string;
             owner?: string;
             private?: null | boolean;
         };
         GitHubStatusResponse: {
-            connected: boolean;
-            /** @description GitHub username AO is signed in as, from a stored token or the gh CLI; absent when it could not be resolved. */
+            /** @description GitHub username resolved by the daemon SCM provider; absent when it could not be resolved. */
             login?: string;
         };
         GitPreparationEvent: {
@@ -8055,19 +7235,6 @@ export interface components {
             apiVersion: number;
             hostId: string;
         };
-        ImportReport: {
-            dryRun: boolean;
-            notes?: string[];
-            projectsImported: number;
-            projectsSkipped: number;
-        };
-        ImportRunResponse: {
-            report: components["schemas"]["ImportReport"];
-        };
-        ImportStatusResponse: {
-            available: boolean;
-            legacyRoot: string;
-        };
         ImportValidationInput: {
             /** @enum {string} */
             importKind: "project" | "workspace";
@@ -8082,17 +7249,6 @@ export interface components {
             nextStep: "error" | "choose_import_kind" | "prepare_git" | "continue";
             root: components["schemas"]["RepoGitStatus"];
             warning?: string;
-        };
-        ImporterGitHubAvailabilityResult: {
-            available: boolean;
-            message?: string;
-        };
-        ImporterGitHubOwner: {
-            avatarUrl: string;
-            login: string;
-        };
-        ImporterGitHubOwnersResult: {
-            owners: components["schemas"]["ImporterGitHubOwner"][];
         };
         InitializeRepositoryInput: {
             create?: boolean;
@@ -8157,19 +7313,17 @@ export interface components {
             /** Format: date-time */
             startedAt?: null | string;
             /**
-             * @description Current lifecycle state of the job. waiting_for_idle: the update runs once every session using the harness is idle (Windows).
+             * @description Current lifecycle state of the job.
              * @enum {string}
              */
-            status: "idle" | "running" | "waiting_for_idle" | "installing" | "verifying" | "succeeded" | "failed" | "unsupported" | "interrupted";
+            status: "idle" | "running" | "installing" | "verifying" | "succeeded" | "failed" | "unsupported" | "interrupted";
             /**
              * @description Fixed install target this job ran (or is running) for.
              * @enum {string}
              */
-            target: "tmux" | "gh" | "claude" | "claude-code" | "codex" | "cursor" | "opencode" | "opencode-v2" | "aider" | "copilot" | "grok" | "kimi" | "pi" | "amp" | "auggie" | "droid" | "crush" | "cline" | "goose" | "qwen" | "gemini" | "continue" | "devin" | "kiro" | "kilocode" | "vibe" | "muse" | "agy" | "autohand" | "kimchi" | "prime-agent" | "omp" | "fx" | "unreal-agent" | "codewhale" | "mimo-code" | "minimax-code" | "deepseek-harness" | "openhands" | "command-code" | "docker-agent" | "memcode" | "hermes" | "stakpak" | "cloudflared" | "cua-driver";
+            target: "tmux" | "gh" | "claude" | "claude-code" | "codex" | "opencode" | "opencode-v2" | "copilot" | "grok" | "kimi" | "qwen" | "gemini" | "deepseek-harness" | "docker-agent";
             /** Format: date-time */
             updatedAt?: null | string;
-            /** @description While waiting_for_idle, the sessions the update still waits for and why. */
-            waitingOn?: components["schemas"]["SessionWait"][];
         };
         InstallProgress: {
             /** @description The installer's latest output line. */
@@ -8422,21 +7576,11 @@ export interface components {
             deviceName?: string;
             /** @description What DELETE /api/v1/mobile/devices/{id} takes. */
             id: string;
-            /** @description The phone's install id, or empty for a device that never registered for notifications. */
-            installId: string;
-            /**
-             * @description device: holds its own token. password: a phone that still uses the pairing password, so removing it only stops its notifications. account: every device signed in to the linked account; they share one token.
-             * @enum {string}
-             */
-            kind: "device" | "password" | "account";
             /** Format: date-time */
             lastSeenAt: string;
-            /** @description True when the device is connected, or the phone's app is open and polling. */
+            /** @description True when this credential has an open connection. */
             live: boolean;
-            /** @description True when this device has a push token registered. */
-            notificationsEnabled: boolean;
             platform?: string;
-            token?: string;
         };
         MobileDevicesResponse: {
             devices: components["schemas"]["MobileDeviceResponse"][];
@@ -8448,35 +7592,19 @@ export interface components {
             secure: boolean;
         };
         MobileStatusResponse: {
-            accountLinkRefused: boolean;
-            accountLinked: boolean;
-            browserRemoteAccess: boolean;
             enabled: boolean;
             endpoints: components["schemas"]["MobileEndpoint"][];
             host: string;
             hostId: string;
             keepAwake: components["schemas"]["ControllersKeepAwakeStatus"];
             loopbackOnly: boolean;
-            noPublicTunnel: boolean;
             password: string;
             /** Format: date-time */
             passwordLastUsedAt?: null | string;
             port: number;
             requireDeviceCredentials: boolean;
-            securePairing: components["schemas"]["ControllersSecurePairingStatus"];
             tailscaleHost: string;
-            tunnel: components["schemas"]["MobileTunnelStatus"];
             warning: string;
-        };
-        MobileTunnelStatus: {
-            fixed: boolean;
-            hostname: string;
-            installing: boolean;
-            lastError: string;
-            location: string;
-            ready: boolean;
-            running: boolean;
-            supported: boolean;
         };
         NativeContextSnapshot: {
             complete: boolean;
@@ -8774,24 +7902,6 @@ export interface components {
             path: string;
             renderId: string;
         };
-        PushDeviceEnvelope: {
-            device: components["schemas"]["PushDeviceResponse"];
-        };
-        PushDeviceResponse: {
-            /** Format: date-time */
-            createdAt: string;
-            deviceName?: string;
-            /** Format: date-time */
-            lastSeenAt: string;
-            platform?: string;
-            token?: string;
-        };
-        PutGitHubPATRequest: {
-            expiresIn?: number;
-            pat: string;
-            refreshToken?: string;
-            refreshTokenExpiresIn?: number;
-        };
         RecordAgentSignInResponse: {
             releasedKey?: string;
         };
@@ -8807,21 +7917,6 @@ export interface components {
             /** @description The requested paths, relative to the artifact directory. */
             registered: string[];
         };
-        RegisterPushDeviceRequest: {
-            /** @description Human-friendly device label. */
-            deviceName?: string;
-            /** @description This phone's label for the host; used in OS push notification titles. */
-            hostName?: string;
-            /** @description Stable per-install device id, keying the registry so a rotated push token updates the same row. Optional: older app builds omit it and the daemon synthesizes one. */
-            installId?: string;
-            /**
-             * @description Device platform.
-             * @enum {string}
-             */
-            platform?: "ios" | "android";
-            /** @description Expo push token, e.g. ExponentPushToken[...]. Optional: omitted when the phone has no push token yet. */
-            token?: string;
-        };
         ReloadConversationMCPServersResponse: {
             servers: components["schemas"]["ConversationMCPServerPayload"][];
         };
@@ -8836,41 +7931,6 @@ export interface components {
             displayName: string;
             ok: boolean;
             sessionId: string;
-        };
-        RenderCheckRequest: {
-            /** @description A complete, self-contained HTML document, at most 25 MiB. */
-            html: string;
-            /** @description Viewport width in CSS pixels, 240-1600. Defaults to 720. */
-            width?: number;
-        };
-        RenderCheckResponse: {
-            consoleMessages: components["schemas"]["RenderConsoleMessage"][];
-            /** @description Height the page needs at this width, in CSS pixels. */
-            contentHeight: number;
-            /**
-             * @description Network the page could use. none when the agent's own sandbox has no network, so remote resources did not load.
-             * @enum {string}
-             */
-            network: "public" | "none";
-            screenshot: components["schemas"]["RenderCheckScreenshot"];
-        };
-        RenderCheckScreenshot: {
-            /** @description Base64 PNG. */
-            data: string;
-            /** @description Page height the screenshot shows, in CSS pixels. */
-            height: number;
-            /** @description PNG height in pixels, when it differs from the page height. */
-            imageHeight?: number;
-            /** @description PNG width in pixels, when it differs from the page width. */
-            imageWidth?: number;
-            mimeType: string;
-            /** @description Page width the screenshot shows, in CSS pixels. */
-            width: number;
-        };
-        RenderConsoleMessage: {
-            /** @enum {string} */
-            level: "debug" | "log" | "warning" | "error";
-            text: string;
         };
         ReorderQueuedConversationTurnsRequest: {
             turnIds: string[];
@@ -9100,9 +8160,6 @@ export interface components {
             previousPaths?: string[];
             rawUrl?: string;
             registered?: boolean;
-            /** @enum {string} */
-            shareAccess?: "restricted" | "anyone";
-            shareUrl?: string;
             /** Format: int64 */
             size: number;
             /** Format: date-time */
@@ -9488,14 +8545,6 @@ export interface components {
             snippet: string;
             title?: string;
         };
-        SessionStaleBinary: {
-            /** Format: date-time */
-            since: string;
-            /** Format: date-time */
-            switchFailedAt?: null | string;
-            /** @description Harness release now installed; the session moves to it on its next launch. */
-            version: string;
-        };
         SessionStepResponse: {
             /**
              * Format: date-time
@@ -9515,11 +8564,6 @@ export interface components {
             sessionId: string;
             usage: components["schemas"]["InspectionUsagePoint"][];
             warnings: string[];
-        };
-        SessionWait: {
-            /** @enum {string} */
-            reason: "working" | "command" | "approval" | "starting" | "reviewer" | "resume";
-            sessionId: string;
         };
         SetActivityRequest: {
             /** @description Native agent session identifier used to resume its transcript. */
@@ -9584,9 +8628,6 @@ export interface components {
             ok: boolean;
             sessionId: string;
             state: string;
-        };
-        SetBrowserRemoteAccessRequest: {
-            enabled: boolean;
         };
         SetChatViewRequest: {
             active: boolean;
@@ -9663,7 +8704,7 @@ export interface components {
         SetSessionReviewerRequest: {
             agentConfig?: components["schemas"]["AgentConfig"];
             /** @enum {string} */
-            harness?: "claude-code" | "codex" | "copilot" | "cursor" | "kilocode" | "opencode" | "opencode-v2" | "kiro" | "pi" | "agy" | "devin" | "droid" | "kimi" | "kimchi" | "muse" | "amp" | "aider" | "grok" | "crush" | "auggie" | "cline" | "autohand";
+            harness?: "claude-code" | "codex" | "copilot" | "grok" | "kimi" | "opencode" | "opencode-v2";
         };
         SetTurnAutoResumeRequest: {
             enabled: null | boolean;
@@ -9673,23 +8714,15 @@ export interface components {
             accountHandoff: boolean;
             chatHarnesses: string[];
             chatHibernationEnabled: boolean;
-            client: string;
-            cloudControlPlaneUrl: string;
-            cloudEnabled: boolean;
-            /** @description New chat sessions get tools to drive desktop apps through Cua Driver (Settings, Computer use agents). */
-            computerUse: boolean;
             /** @enum {string} */
             defaultSessionMode: "chat" | "tui";
             generalAgents: components["schemas"]["AgentPreset"][];
             harnessDefaults?: {
                 [key: string]: components["schemas"]["HarnessDefault"];
             };
-            localEnabled: boolean;
             /** @description Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it. */
             sessionRetentionDays: number;
             trackerIntakeEnabled: boolean;
-            /** @description After a harness update, idle open sessions restart on the new release instead of running the old one until they happen to restart. */
-            versionRefresh: boolean;
             workQueueDefaultsSupported?: boolean;
         };
         ShellTerminalEnvelope: {
@@ -9902,7 +8935,7 @@ export interface components {
             effort?: string;
             effortOverride?: boolean;
             /** @enum {string} */
-            harness?: "claude-code" | "codex" | "aider" | "opencode" | "opencode-v2" | "grok" | "droid" | "amp" | "agy" | "crush" | "cursor" | "qwen" | "gemini" | "copilot" | "goose" | "auggie" | "continue" | "devin" | "cline" | "kimi" | "muse" | "kiro" | "kilocode" | "vibe" | "pi" | "kimchi" | "omp" | "fx" | "prime-agent" | "autohand" | "unreal-agent" | "codewhale" | "mimo-code" | "minimax-code" | "deepseek-harness" | "openhands" | "command-code" | "docker-agent" | "memcode" | "hermes" | "stakpak";
+            harness?: "claude-code" | "codex" | "opencode" | "opencode-v2" | "grok" | "qwen" | "gemini" | "copilot" | "kimi" | "deepseek-harness" | "docker-agent";
             issueId?: string;
             /** @enum {string} */
             kind?: "worker" | "orchestrator";
@@ -9950,7 +8983,7 @@ export interface components {
             terminalInput?: string;
         };
         StartAgentInstallRequest: {
-            /** @description For updates, the available version explicitly approved by the user. The update must reach it. It is installed only when it lies between the installed version and the latest release AO found; otherwise that latest release is installed. A version at or below the installed one, or one sent with another operation, is rejected with INVALID_UPDATE_VERSION. */
+            /** @description For updates, the version explicitly requested by the user. Managed installations pin this version; other installers must reach at least this version. A version at or below the installed one, or one sent with another operation, is rejected with INVALID_UPDATE_VERSION. */
             expectedVersion?: string;
             /** @description Server-issued installation method id. Omit to use the recommended viable method for an install or reinstall, and the method that owns the installed copy for an update. */
             method?: string;
@@ -10113,7 +9146,7 @@ export interface components {
              * @description Stable requirement identifier.
              * @enum {string}
              */
-            id: "git" | "tmux" | "harness" | "gh" | "github-auth";
+            id: "git" | "tmux" | "harness" | "gh";
             /** @description Human-readable requirement name. */
             label: string;
             /** @description Whether this requirement blocks the overall Ready state. */
@@ -10151,15 +9184,6 @@ export interface components {
         TaskUsageResponse: {
             tasks: components["schemas"]["TaskUsage"][];
         };
-        TelemetryIdentityResponse: {
-            cloudUserId?: string;
-            distinctId: string;
-            githubLogin?: string;
-            installId?: string;
-            isSignedIn?: null | boolean;
-            lifetimeSessions?: null | number;
-            optedOut: boolean;
-        };
         TerminalShellCheckResponse: {
             executable: boolean;
             /** @description Why the path cannot launch. */
@@ -10193,7 +9217,7 @@ export interface components {
             /** @description Turn on the worker session's review auto-inject once a pass has started, so the reviewer's PR review comments reach the worker. */
             enableAutoInject?: boolean;
             /** @enum {string} */
-            harness?: "claude-code" | "codex" | "copilot" | "cursor" | "kilocode" | "opencode" | "opencode-v2" | "kiro" | "pi" | "agy" | "devin" | "droid" | "kimi" | "kimchi" | "muse" | "amp" | "aider" | "grok" | "crush" | "auggie" | "cline" | "autohand";
+            harness?: "claude-code" | "codex" | "copilot" | "grok" | "kimi" | "opencode" | "opencode-v2";
             /** @enum {string} */
             interfaceMode?: "chat" | "tui";
             /** @description Restrict the pass to this pull request, attaching it to the session first if AO does not track it yet (never from another active session). Omit to review every eligible PR on the session. */
@@ -10225,10 +9249,6 @@ export interface components {
         UnavailableChatAgentsResponse: {
             agents: components["schemas"]["UnavailableChatAgent"][];
         };
-        UnregisterPushDeviceResponse: {
-            deleted: boolean;
-            token: string;
-        };
         UpdateAccountHandoffRequest: {
             enabled: null | boolean;
         };
@@ -10259,9 +9279,6 @@ export interface components {
         UpdateChatHibernationRequest: {
             enabled: null | boolean;
         };
-        UpdateComputerUseRequest: {
-            enabled: null | boolean;
-        };
         UpdateGeneralAgentsRequest: {
             generalAgents: null | components["schemas"]["AgentPreset"][];
         };
@@ -10284,9 +9301,6 @@ export interface components {
             /** @description New tab title for the shell terminal. Trimmed; must be non-empty. */
             title: string;
         };
-        UpdateVersionRefreshRequest: {
-            enabled: null | boolean;
-        };
         UpdateWorkspaceFileRequest: {
             content: string;
             expectedFileFingerprint: string;
@@ -10294,7 +9308,7 @@ export interface components {
         };
         UsageHookMetadata: {
             /** @enum {string} */
-            harness: "claude-code" | "codex";
+            harness: "claude-code" | "codex" | "opencode" | "opencode-v2" | "grok" | "qwen" | "gemini" | "copilot" | "kimi" | "deepseek-harness" | "docker-agent";
             modelId?: string;
             /** @description Canonical provider routing hint derived by the trusted local Claude hook. */
             providerId?: string;
@@ -10350,28 +9364,6 @@ export interface components {
             /** Format: date-time */
             until: string;
         };
-        UsagePriceOverride: {
-            /** @description Decimal USD per million cache-read tokens. Defaults to the input price. */
-            cacheReadUsdPerMillion?: string;
-            /** @description Decimal USD per million cache-write tokens. Defaults to the input price. */
-            cacheWriteUsdPerMillion?: string;
-            /** @description Decimal USD per million uncached input tokens. Set with output. */
-            inputUsdPerMillion?: string;
-            /** @description Model ID as usage rows store it. */
-            modelId: string;
-            /** @description Decimal USD per million output tokens. Set with input. */
-            outputUsdPerMillion?: string;
-            /** @description Catalog model to price as, provider/model, in place of rates. */
-            priceAs?: string;
-        };
-        UsagePricesRequest: {
-            overrides: components["schemas"]["UsagePriceOverride"][];
-        };
-        UsagePricesResponse: {
-            /** @description Catalog models a model can price as, provider/model. */
-            models: string[];
-            overrides: components["schemas"]["UsagePriceOverride"][];
-        };
         UsageReportResponse: {
             days: number;
             /** @description Every bucket in the window, oldest first: 2006-01-02 by day, 2006-01-02T15:00 by hour. */
@@ -10391,13 +9383,6 @@ export interface components {
             cacheReadCostNanos: number;
             /** Format: int64 */
             cacheReadTokens: number;
-            /**
-             * Format: int64
-             * @description What cache reads saved against paying input rates for those tokens.
-             */
-            cacheSavingsNanos: number;
-            /** Format: int64 */
-            cacheWriteCostNanos: number;
             /** Format: int64 */
             cacheWriteTokens: number;
             /** Format: int64 */
@@ -10418,11 +9403,6 @@ export interface components {
             /** Format: int64 */
             outputTokens: number;
             period: string;
-            /**
-             * Format: int64
-             * @description Part of costNanos above standard rates, from priority, fast or ultrafast processing.
-             */
-            premiumNanos: number;
             /** Format: int64 */
             pricedEvents: number;
             /** @description standard, priority, fast, flex, ultrafast, or unknown. */
@@ -11630,65 +10610,6 @@ export interface operations {
             };
         };
     };
-    cancelAgentInstall: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Agent adapter identifier. */
-                agent: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InstallJob"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
     logoutAgent: {
         parameters: {
             query?: never;
@@ -11753,8 +10674,6 @@ export interface operations {
             query?: {
                 /** @description Return catalog facts without reading session history for model recency. Cached catalogs are served while discovery refreshes in the background. */
                 catalogOnly?: boolean;
-                /** @description Optional cloud credential scope. Any other value, including a project identifier, is ignored: model catalogs are cached per device, not per project. */
-                projectId?: string;
             };
             header?: never;
             path: {
@@ -11815,10 +10734,8 @@ export interface operations {
     refreshAgentModels: {
         parameters: {
             query?: {
-                /** @description Refresh the Harness Settings browsing catalog without session-history enrichment; FX includes all connections in a separate cache. */
+                /** @description Refresh the Harness Settings catalog without session-history enrichment. */
                 catalogOnly?: boolean;
-                /** @description Optional cloud credential scope. Any other value, including a project identifier, is ignored: model catalogs are cached per device, not per project. */
-                projectId?: string;
                 /** @description When true, compare executable and config metadata before running discovery. */
                 revalidate?: boolean;
             };
@@ -11897,59 +10814,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProbeAgentResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    getAgentUpdateAdvisory: {
-        parameters: {
-            query?: {
-                /** @description Re-probe the installed binary, ownership and latest release instead of reusing cached advisory evidence. */
-                refresh?: boolean;
-            };
-            header?: never;
-            path: {
-                /** @description Agent adapter identifier. */
-                agent: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentUpdateAdvisory"];
                 };
             };
             /** @description Bad Request */
@@ -14658,621 +13522,6 @@ export interface operations {
             };
         };
     };
-    getBrowserChrome: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ControllersBrowserChromeStatusResponse"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    setupBrowserChrome: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ControllersBrowserChromeStatusResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    removeBrowserChrome: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ControllersBrowserChromeStatusResponse"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    executeBrowserCommand: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Opaque browser capability injected into the owning AO worker. */
-                "X-AO-Browser-Capability"?: string;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BrowserCommandRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BrowserCommandResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Unprocessable Entity */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Gateway Timeout */
-            504: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    getBrowserStatus: {
-        parameters: {
-            query?: {
-                /** @description AO session identifier. */
-                sessionId?: string;
-            };
-            header?: {
-                /** @description Opaque browser capability injected into the owning AO worker. */
-                "X-AO-Browser-Capability"?: string;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BrowserStatusResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    listComputerUseAgentTools: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ComputerUseAgentToolsResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    callComputerUseTool: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ComputerUseCallRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ComputerUseCallResult"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    startComputerUseDaemon: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ComputerUseStatus"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    getComputerUseDoctor: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ComputerUseDoctorResponse"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    grantComputerUsePermissions: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Accepted */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ComputerUseStatus"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    getComputerUseStatus: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ComputerUseStatus"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
     findConversation: {
         parameters: {
             query?: {
@@ -15841,57 +14090,6 @@ export interface operations {
             };
         };
     };
-    runDevImportProjects: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DevImportProjectsRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DevImportProjectsResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
     getEndpoints: {
         parameters: {
             query?: never;
@@ -16030,121 +14228,6 @@ export interface operations {
             };
         };
     };
-    putGitHubPAT: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PutGitHubPATRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: string;
-                    };
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    deleteGitHubPAT: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: string;
-                    };
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    listGitHubRepos: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: components["schemas"]["GitHubRepo"][];
-                    };
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
     getGitHubStatus: {
         parameters: {
             query?: never;
@@ -16190,145 +14273,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IdentityResponse"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    getImportStatus: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ImportStatusResponse"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    runImport: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ImportRunResponse"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    checkImportGitHubAvailability: {
-        parameters: {
-            query?: {
-                /** @description GitHub user or organization the repository would be created under. */
-                owner?: string;
-                /** @description Repository name to check. */
-                name?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ImporterGitHubAvailabilityResult"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    listImportGitHubOwners: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ImporterGitHubOwnersResult"];
                 };
             };
             /** @description Not Implemented */
@@ -16476,57 +14420,6 @@ export interface operations {
             };
             /** @description Bad Gateway */
             502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    setMobileBrowserRemoteAccess: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SetBrowserRemoteAccessRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MobileStatusResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16765,44 +14658,6 @@ export interface operations {
             };
         };
     };
-    enableMobileTunnelOnly: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MobileStatusResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
     setMobileKeepAwake: {
         parameters: {
             query?: never;
@@ -16939,44 +14794,6 @@ export interface operations {
             };
         };
     };
-    startMobileRemoteAccess: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MobileStatusResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
     setMobileRequireDeviceCredentials: {
         parameters: {
             query?: never;
@@ -16987,57 +14804,6 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ControllersSetRequireDeviceCredentialsRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MobileStatusResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    setMobileSecurePairing: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ControllersSetSecurePairingRequest"];
             };
         };
         responses: {
@@ -20111,166 +17877,6 @@ export interface operations {
             };
         };
     };
-    registerPushDevice: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RegisterPushDeviceRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PushDeviceEnvelope"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    unregisterPushDevice: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Expo push token (URL-encoded) identifying the device. */
-                token: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UnregisterPushDeviceResponse"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    unpairPushDevice: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The phone's install id, or its push token for older builds. */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description No Content */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    issueRemoteHostAccountToken: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ControllersRemoteHostAccountTokenResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
     pairRemoteHostDevice: {
         parameters: {
             query?: never;
@@ -21693,195 +19299,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["APIError"];
                 };
-            };
-        };
-    };
-    setCodewhaleSessionActivity: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Session identifier, e.g. project-1. */
-                sessionId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CodewhaleLifecycleWebhookRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SetActivityResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    getSessionAgentBrowser: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Session identifier, e.g. project-1. */
-                sessionId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Bad Gateway */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/plain": string;
-                };
-            };
-        };
-    };
-    postSessionAgentBrowser: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Session identifier, e.g. project-1. */
-                sessionId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": string;
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Bad Gateway */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/plain": string;
-                };
-            };
-        };
-    };
-    headSessionAgentBrowser: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Session identifier, e.g. project-1. */
-                sessionId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Bad Gateway */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
         };
     };
@@ -23539,87 +20956,6 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    suggestSessionConversationPrompt: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Session identifier, e.g. project-1. */
-                sessionId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ConversationPromptSuggestionRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConversationPromptSuggestionResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Too Many Requests */
-            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -27816,96 +25152,6 @@ export interface operations {
             };
         };
     };
-    checkSessionRender: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Session identifier, e.g. project-1. */
-                sessionId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RenderCheckRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RenderCheckResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Unprocessable Entity */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
     restoreSession: {
         parameters: {
             query?: never;
@@ -30337,66 +27583,6 @@ export interface operations {
             };
         };
     };
-    updateComputerUse: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateComputerUseRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SettingsResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
     updateGeneralAgents: {
         parameters: {
             query?: never;
@@ -30572,57 +27758,6 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateSessionRetentionRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SettingsResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    updateVersionRefresh: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateVersionRefreshRequest"];
             };
         };
         responses: {
@@ -31004,98 +28139,13 @@ export interface operations {
             };
         };
     };
-    getGitHubAuthRequirement: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SystemRequirement"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    openGitHubAuthTerminal: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Created */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ShellTerminalEnvelope"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
     getSystemInstallStatus: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description Install target identifier: tmux, gh, claude, codex, opencode, opencode-v2, copilot, cloudflared, or cua-driver. */
-                target: "tmux" | "gh" | "claude" | "codex" | "opencode" | "opencode-v2" | "copilot" | "cloudflared" | "cua-driver";
+                /** @description Install target identifier: tmux, gh, claude, codex, opencode, opencode-v2, or copilot. */
+                target: "tmux" | "gh" | "claude" | "codex" | "opencode" | "opencode-v2" | "copilot";
             };
             cookie?: never;
         };
@@ -31144,8 +28194,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Install target identifier: tmux, gh, claude, codex, opencode, opencode-v2, copilot, cloudflared, or cua-driver. */
-                target: "tmux" | "gh" | "claude" | "codex" | "opencode" | "opencode-v2" | "copilot" | "cloudflared" | "cua-driver";
+                /** @description Install target identifier: tmux, gh, claude, codex, opencode, opencode-v2, or copilot. */
+                target: "tmux" | "gh" | "claude" | "codex" | "opencode" | "opencode-v2" | "copilot";
             };
             cookie?: never;
         };
@@ -31253,35 +28303,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    getTelemetryIdentity: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TelemetryIdentityResponse"];
                 };
             };
             /** @description Not Implemented */
@@ -31455,95 +28476,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryPressureResponse"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    getUsagePrices: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UsagePricesResponse"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    setUsagePrices: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UsagePricesRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UsagePricesResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Internal Server Error */

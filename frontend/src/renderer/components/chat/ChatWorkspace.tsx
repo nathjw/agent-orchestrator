@@ -14,8 +14,6 @@ import type { ChatFileReference, OpenFileAnnotation } from "../../../shared/chat
 import { TurnWorkSummary } from "./TurnWorkSummary";
 import { TurnSettleSnapshot } from "./TurnSettleSnapshot";
 import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
-import { cloudAttachmentReference } from "../../lib/cloud-attachments";
-import { cloudChatStartingInPlace } from "../../lib/cloud-lifecycle";
 import { isSettingsPageOpen, onDedicatedShortcut } from "../../hooks/useAppShortcut";
 import { agentAccountProviderFor, fetchSessionAgentAccounts } from "../../hooks/useAgentAccounts";
 import { useLatestCallback, useStableSet } from "../../hooks/useStable";
@@ -198,7 +196,6 @@ import { pageHidden } from "../../lib/page-hidden";
 import { ChatImageSourceProvider } from "./chat-image-source";
 import { ChatImageViewerScope } from "./ChatImage";
 import type { AgentSwitchProps } from "./AgentSwitchPicker";
-import type { ComposerPromptSuggestion } from "./ComposerEditor";
 import { ChatTokenSkills } from "./sentComposerTokens";
 import { ChatComposer, type ChatComposerHandle, type StoredComposerAttachment } from "./ChatComposer";
 import { ContextMeter } from "./ContextMeter";
@@ -217,7 +214,7 @@ import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
 import { ElicitationDock, ElicitationHistory } from "./ElicitationDock";
 import { ChatLoginBand, type ChatLoginBandProps } from "./ChatLoginBand";
-import { ImportedAgentBlocked, McpServerBanner, ReauthBanner, ThreadStateBanner, VersionSwitchBanner } from "./ChatStatusBanners";
+import { ImportedAgentBlocked, McpServerBanner, ReauthBanner, ThreadStateBanner } from "./ChatStatusBanners";
 import { HostAwayBanner } from "../HostOfflineStatus";
 import type { AgentBlock } from "../../lib/session-import";
 import { UsageLimitNotice } from "./UsageLimitNotice";
@@ -425,7 +422,6 @@ export interface ChatWorkspaceProps {
 	/** Called once the chat applied findRequest, so its owner drops it rather than have a later mount open find again. */
 	onFindRequestHandled?: (id: string) => void;
 	snapshot: ConversationSnapshot;
-	promptSuggestion?: ComposerPromptSuggestion;
 	/** Renderer-owned state identity; the snapshot's sessionId remains the daemon wire ID. */
 	uiSessionId?: string;
 	/** Durable draft owner for a conversation that is not a worker session. */
@@ -483,12 +479,6 @@ export interface ChatWorkspaceProps {
 	agentInputDisabled?: boolean;
 	/** Fence new agent work without blocking decisions required by the current turn. */
 	newWorkDisabled?: boolean;
-	/**
-	 * A Freestyle cloud orchestrator being created, before its session exists:
-	 * drawn as that session's in-place start (prompt suggestions and the queue
-	 * placeholder) so the handoff to it changes nothing on screen.
-	 */
-	pendingInPlaceStart?: boolean;
 	reviewerTerminal?: { handleId: string; harness: string };
 	onOpenReviewerTerminal?: (target: { handleId: string; harness: string }) => void;
 	reviewerChat?: { reviewId: string; harness: string };
@@ -516,8 +506,6 @@ export interface ChatWorkspaceProps {
 	 * chat" is hidden so a selection cannot be cleared from the draft unsent. */
 	excerptsEnabled?: boolean;
 	fileReferencesEnabled?: boolean;
-	fileReferenceDelivery?: import("../../../shared/chat-file-reference").FileReferenceDelivery;
-	messageByteLimit?: number;
 	onSend?: (
 		text: string,
 		attachments?: { mimeType: string; data: string }[],
@@ -525,7 +513,6 @@ export interface ChatWorkspaceProps {
 		excerpts?: ChatDraftExcerptReference[],
 		fileReferences?: ChatFileReference[],
 		/** With text delivery, the message as typed, before its file captures were inlined into `text`. */
-		displayText?: string,
 	) => void | Promise<unknown>;
 	onDecide?: (requestId: string, decisionId: string) => void;
 	onResolveInput?: (
@@ -661,10 +648,6 @@ export interface ChatWorkspaceProps {
 	skills?: ChatSkill[];
 	/** Worktree paths offered for `@`. */
 	filePaths?: string[];
-	/** Told what follows "@" in the composer, for files that are searched rather than listed (see ChatComposer). */
-	onFileQuery?: (query: string) => void;
-	/** Something the chat will run in is still starting (a Cloud sandbox started ahead of the brief): the composer shows it. */
-	composerStarting?: boolean;
 	/** The path list was capped by the daemon rather than being all of them. */
 	filePathsTruncated?: boolean;
 	/** Renderer-only human messages awaiting their exact durable counterpart. */
@@ -675,8 +658,6 @@ export interface ChatWorkspaceProps {
 	 * no worktree to write into.
 	 */
 	onStageAttachments?: (attachments: { mimeType: string; data: string; name?: string }[], signal?: AbortSignal) => Promise<string[]>;
-	/** Staged files are uploaded to AO Cloud, up to maxBytes each; see ChatComposer. */
-	cloudAttachments?: { maxBytes: number };
 	/** The provider negotiated native image prompt blocks. */
 	nativeImages?: boolean;
 	/**
@@ -691,7 +672,6 @@ export interface ChatWorkspaceProps {
 		clientMessageId?: string,
 		recoverOnly?: boolean,
 	) => Promise<ChatSteerOutcome | void>;
-	showSteerButton?: boolean;
 	sendPending?: boolean;
 	steerPending?: boolean;
 	/** Why the last steer was refused, from the daemon's typed answer. */
@@ -702,18 +682,6 @@ export interface ChatWorkspaceProps {
 	 * message as steered while it stayed queued.
 	 */
 	onPromoteQueuedTurn?: (turnId: string) => Promise<unknown>;
-	/**
-	 * Why the last steer of a queued message failed, by its turn, from the host's durable
-	 * record (a Cloud chat's events), so the row says so after a remount too.
-	 */
-	queuedSteerErrors?: Readonly<Record<string, string>>;
-	/**
-	 * Queued messages the host's durable record shows being steered (a Cloud chat's events).
-	 * With it, a message being steered stays in the queue, in its place, marked steering and
-	 * still deletable, until the agent takes it; without it (a local chat) it leaves the queue
-	 * for the running turn at once.
-	 */
-	steeringQueuedTurnIds?: ReadonlySet<string>;
 	onEditQueuedTurn?: (turnId: string, text: string, options?: QueuedMessageEditOptions) => Promise<unknown>;
 	/** Which queued human messages onEditQueuedTurn can edit; every one when absent. */
 	canEditQueuedMessage?: (message: ConversationMessage) => boolean;
@@ -745,8 +713,6 @@ export interface ChatWorkspaceProps {
 	/** Keep files the workspace cannot take yet in the composer, sent with the message. */
 	holdAttachments?: boolean;
 	onHeldAttachmentsChange?: ComponentProps<typeof ChatComposer>["onHeldAttachmentsChange"];
-	/** Why this chat takes no files, for a draft that brought some (ChatComposer). */
-	attachmentsRefusal?: string;
 }
 
 type ChatWorkspaceActivation =
@@ -840,7 +806,6 @@ function ChatWorkspaceContent({
 	snapshot,
  inspectionSessionId=snapshot.sessionId,
  inspectionReviewId,
-	promptSuggestion,
 	sessionTitle,
 	sessionRole = "worker",
 	assetBaseUrl,
@@ -867,7 +832,6 @@ function ChatWorkspaceContent({
 	lastModel,
 	agentInputDisabled = false,
 	newWorkDisabled = false,
-	pendingInPlaceStart = false,
 	reviewerTerminal,
 	onOpenReviewerTerminal,
 	reviewerChat,
@@ -894,8 +858,6 @@ function ChatWorkspaceContent({
 	onLoadOlder,
 	excerptsEnabled = false,
 	fileReferencesEnabled = false,
-	fileReferenceDelivery,
-	messageByteLimit,
 	onSend,
 	onDecide,
 	onResolveInput,
@@ -954,20 +916,14 @@ function ChatWorkspaceContent({
 	skills,
 	filePaths,
 	filePathsTruncated,
-	onFileQuery,
-	composerStarting = false,
 	localEchos,
 	onStageAttachments,
-	cloudAttachments,
 	nativeImages,
 	onSteer,
-	showSteerButton,
 	sendPending,
 	steerPending,
 	steerRefusal,
 	onPromoteQueuedTurn,
-	queuedSteerErrors,
-	steeringQueuedTurnIds,
 	onEditQueuedTurn,
 	canEditQueuedMessage,
 	onCancelQueuedTurn,
@@ -986,7 +942,6 @@ function ChatWorkspaceContent({
 	showSetupStep = true,
 	holdAttachments,
 	onHeldAttachmentsChange,
-	attachmentsRefusal,
 	draftScope,
 	draftPersistenceAvailable,
 	onRetryDraftPersistence,
@@ -1018,7 +973,6 @@ function ChatWorkspaceContent({
 		retryable: retryableTurns,
 		retryControl,
 		hostId: activeRemoteHostId,
-		cloud: Boolean(session?.cloud),
 		newWorkDisabled: Boolean(newWorkDisabled),
 	});
 	const limitedTurn = latestSettledTurn?.state === "failed" && latestSettledTurn.usageLimit &&
@@ -1047,7 +1001,7 @@ function ChatWorkspaceContent({
 	// A running turn cannot be running without a controller: it settles instead of
 	// spinning forever (#6064).
 	const turn = activeTurn(snapshot, { controllerStopped });
-	const signInRequired = needsReauth(snapshot) && agentAccountProviderFor(snapshot.harness) !== null && !activeRemoteHostId && !session?.cloud;
+	const signInRequired = needsReauth(snapshot) && agentAccountProviderFor(snapshot.harness) !== null && !activeRemoteHostId;
 	const startupState =
 		session?.provisionState === "provisioning" || session?.provisionState === "failed"
 			? session.provisionState
@@ -1248,8 +1202,7 @@ function ChatWorkspaceContent({
 	const [steerEchoes, setSteerEchoes] = useState<readonly SteerEcho[]>([]);
 	// Counts the reader's sends from this chat's composer that the main
 	// transcript took (a message, one that queues, a steer), so the transcript
-	// brings them to it wherever they had scrolled. A Cloud chat shows no local
-	// echo of a send to key that off. A send that was refused, or that went to a
+	// brings them to it wherever they had scrolled. A send that was refused, or that went to a
 	// side chat (SENT_OUTSIDE_TRANSCRIPT), leaves the reader where they were.
 	const [composerSends, setComposerSends] = useState(0);
 	const backgroundWakeQueuedTurnIds = useMemo(
@@ -1288,20 +1241,14 @@ function ChatWorkspaceContent({
 			})),
 		[backgroundWakeQueuedTurnIds, localEchos, snapshot.items, snapshot.latestSequence],
 	);
-	// A host that records steers keeps a message being steered in the queue (see steeringQueuedTurnIds).
-	const steerInQueue = steeringQueuedTurnIds !== undefined;
 	const visibleQueuedMessages = useMemo(
 		() => [
 			...queuedMessages.filter(
-				(message) => !backgroundWakeQueuedTurnIds.has(message.turnId) && (steerInQueue || !steerStartedAt.has(message.turnId)),
+				(message) => !backgroundWakeQueuedTurnIds.has(message.turnId) && !steerStartedAt.has(message.turnId),
 			),
 			...pendingQueuedMessages,
 		],
-		[backgroundWakeQueuedTurnIds, pendingQueuedMessages, queuedMessages, steerInQueue, steerStartedAt],
-	);
-	const steeringTurnIds = useMemo(
-		() => (steerInQueue ? new Set([...steeringQueuedTurnIds, ...steerStartedAt.keys()]) : undefined),
-		[steerInQueue, steeringQueuedTurnIds, steerStartedAt],
+		[backgroundWakeQueuedTurnIds, pendingQueuedMessages, queuedMessages, steerStartedAt],
 	);
 	// A steer sent from the composer shows in its turn at once, as a send's echo does.
 	// The daemon places its row when the agent accepts the steer, so until then the echo
@@ -1320,7 +1267,7 @@ function ChatWorkspaceContent({
 		});
 	}, [pendingSteerEchoes]);
 	const timelineSnapshot = useMemo(() => {
-		const steering = steerInQueue ? [] : queuedMessages.filter(({ turnId }) => steerStartedAt.has(turnId));
+		const steering = queuedMessages.filter(({ turnId }) => steerStartedAt.has(turnId));
 		if (turn?.state !== "running" || (steering.length === 0 && pendingSteerEchoes.length === 0)) return snapshot;
 		const items = [...snapshot.items];
 		pendingSteerEchoes.forEach((echo, index) => {
@@ -1357,7 +1304,7 @@ function ChatWorkspaceContent({
 				})),
 			],
 		};
-	}, [pendingSteerEchoes, queuedMessages, snapshot, steerInQueue, steerStartedAt, turn]);
+	}, [pendingSteerEchoes, queuedMessages, snapshot, steerStartedAt, turn]);
 	// The dock omits queued turns that are not the user's own; the daemon needs
 	// the whole queue, with those turns left where they were.
 	const reorderQueuedTurns = useCallback(
@@ -1436,7 +1383,7 @@ function ChatWorkspaceContent({
 	// Keep the dispatch target with this composer instance while attachment staging
 	// awaits. A newer queue editor must not redirect an older ordinary send.
 	const handleComposerSend = useCallback(
-		async (text: string, attachments?: Parameters<NonNullable<typeof onSend>>[1], clientMessageId?: string, retainedContent?: number[], excerpts?: ChatDraftExcerptReference[], fileReferences?: ChatFileReference[], displayText?: string) => {
+		async (text: string, attachments?: Parameters<NonNullable<typeof onSend>>[1], clientMessageId?: string, retainedContent?: number[], excerpts?: ChatDraftExcerptReference[], fileReferences?: ChatFileReference[]) => {
 			if (queueEdit) {
 				if (!onEditQueuedTurn) {
 					throw new Error("chat.draft.queueUnavailable");
@@ -1464,8 +1411,7 @@ function ChatWorkspaceContent({
 					});
 				} catch (error) {
 					// These outcomes follow the daemon's atomic receipt lookup, so even
-					// a recovered retry proves this exact edit was never accepted. A
-					// Cloud control plane's refusal of the edit proves it too.
+					// a recovered retry proves this exact edit was never accepted.
 					if ([
 						"CHAT_TURN_NOT_QUEUED",
 						"CHAT_QUEUED_EDIT_CONFLICT",
@@ -1490,7 +1436,7 @@ function ChatWorkspaceContent({
 				composerCenteredTopRef.current = composerBoxRef.current.getBoundingClientRect().top;
 			}
 			// A refused send throws past the count.
-			const sent = await onSend?.(text, attachments, clientMessageId, excerpts, fileReferences, displayText);
+			const sent = await onSend?.(text, attachments, clientMessageId, excerpts, fileReferences);
 			if (sent !== SENT_OUTSIDE_TRANSCRIPT) setComposerSends((count) => count + 1);
 			return sent;
 		},
@@ -1511,12 +1457,6 @@ function ChatWorkspaceContent({
 			(message.content ?? []).forEach((item, index) => {
 				attachments.push({ id: `content-${index}`, contentIndex: index, contentType: item.type,
 					name: item.name || (item.type === "image" ? `Image ${index + 1}` : item.uri || "Attachment") });
-			});
-			// A cloud message's files are kept by their reference, as the composer
-			// stages a new one, so saving lists them with any file added.
-			(message.cloudAttachments ?? []).forEach((attachment) => {
-				const path = cloudAttachmentReference(attachment);
-				attachments.push({ id: path, name: attachment.fileName, path });
 			});
 			updateQueueDraft({ turnId, ownerId: crypto.randomUUID(), text: parts.body, expectedRevision: message.revision, attachments, stagedAttachments: [] });
 		},
@@ -1839,7 +1779,7 @@ function ChatWorkspaceContent({
 				<TurnSettingsBar
  afterPicker={import.meta.env.VITE_AO_THIN_CLIENT === "1" ? <ThinkingDisplayToggle /> : undefined}
 					agentSwitch={agentSwitch}
-					beforePicker={agentSwitch ? <div className="flex flex-wrap items-center gap-2"><ContextMeter sessionTitle={session?.kind === "orchestrator" ? "Orchestrator" : sessionTitle || session?.title || snapshot.sessionId} reviewId={inspectionReviewId} sessionId={inspectionSessionId ?? undefined} hostId={activeRemoteHostId} pending={Boolean(durableTurn)} usage={stableUsage} rateLimits={stableRateLimits} compactsAt={compactsAt} /><SessionCostMeter sessionId={snapshot.sessionId} hostId={activeRemoteHostId} harness={snapshot.harness} cloud={Boolean(session?.cloud)} usage={stableUsage} running={Boolean(durableTurn)} /></div> : undefined}
+					beforePicker={agentSwitch ? <div className="flex flex-wrap items-center gap-2"><ContextMeter sessionTitle={session?.kind === "orchestrator" ? "Orchestrator" : sessionTitle || session?.title || snapshot.sessionId} reviewId={inspectionReviewId} sessionId={inspectionSessionId ?? undefined} hostId={activeRemoteHostId} pending={Boolean(durableTurn)} usage={stableUsage} rateLimits={stableRateLimits} compactsAt={compactsAt} /><SessionCostMeter sessionId={snapshot.sessionId} hostId={activeRemoteHostId} harness={snapshot.harness} usage={stableUsage} running={Boolean(durableTurn)} /></div> : undefined}
 					// While the agent wakes or starts; a chat reads "hibernated" until ready.
 					modelsLoading={settingsLoading}
 					lastModel={lastModel}
@@ -1850,7 +1790,7 @@ function ChatWorkspaceContent({
 					rememberPermissionsError={rememberPermissionsError}
 					rememberedPermissionMode={rememberedPermissionMode}
 					harness={snapshot.harness}
-					showApprovalMode={showApprovalMode ?? !session?.cloud}
+					showApprovalMode={showApprovalMode ?? true}
 					approvalModes={approvalModes}
 					approvalModeLimits={approvalModeLimits}
 					reroute={stableModelReroute}
@@ -1903,7 +1843,6 @@ function ChatWorkspaceContent({
 			showApprovalMode,
 			approvalModes,
 			approvalModeLimits,
-			session?.cloud,
 			snapshot.controller.state,
 			snapshot.items.length,
 			turn,
@@ -1933,12 +1872,6 @@ function ChatWorkspaceContent({
 	);
 	const canSteerQueuedMessage =
 		Boolean(onSteer) && Boolean(onPromoteQueuedTurn) && can(snapshot, "steer") && turn?.state === "running";
-	// A failure the host recorded shows until the person retries; one this view saw first
-	// (a refused request) shows over it.
-	const queuedSteerFailures = useMemo(
-		() => (queuedSteerErrors && Object.keys(queuedSteerErrors).length > 0 ? { ...queuedSteerErrors, ...steerErrors } : steerErrors),
-		[queuedSteerErrors, steerErrors],
-	);
 	const composerQueuedDock = useMemo(
 		() =>
 			visibleQueuedMessages.length > 0 ? (
@@ -1959,8 +1892,7 @@ function ChatWorkspaceContent({
 					onReorderQueuedTurns={newWorkDisabled || !onReorderQueuedTurns ? undefined : reorderQueuedTurns}
 					promotePendingTurnId={promoteQueuedTurnPendingTurnId}
 					cancelPendingTurnId={cancelQueuedTurnPendingTurnId}
-					steerErrors={queuedSteerFailures}
-					steeringTurnIds={steeringTurnIds}
+					steerErrors={steerErrors}
 				/>
 			) : null,
 		[
@@ -1981,8 +1913,7 @@ function ChatWorkspaceContent({
 			promoteQueuedTurnPendingTurnId,
 			queueEdit?.clientMessageId,
 			queueEdit?.turnId,
-			queuedSteerFailures,
-			steeringTurnIds,
+			steerErrors,
 			visibleQueuedMessages,
 		],
 	);
@@ -2002,12 +1933,7 @@ function ChatWorkspaceContent({
 		startupState === "provisioning" || agentResuming ||
 		(!loadingQuietly && (snapshot.controller.state === "connecting" || snapshot.controller.state === "recovering"))
 	);
-	// A Freestyle Chat session starting or waking stays on its conversation:
-	// the composer shimmers and its messages wait in the control plane's turn
-	// queue until the worker connects (cloudChatStartingInPlace).
-	const cloudStarting = cloudChatStartingInPlace(session);
-	// A local or other-provider orchestrator opens its composer once it is up.
-	const startupQueues = cloudStarting || (session?.provisionState === "provisioning" && sessionRole !== "orchestrator");
+	const startupQueues = session?.provisionState === "provisioning" && sessionRole !== "orchestrator";
 	const orchestratorBlocksComposer = orchestratorStarting && !startupQueues;
 	// One steady line for the whole start. A local start runs its steps in a
 	// second or two, and naming each one flickered through the placeholder.
@@ -2168,7 +2094,7 @@ function ChatWorkspaceContent({
 	}, [conversationEmpty]);
 
 	return (
- <FileAnnotationContext.Provider value={fileReferenceDelivery === "text" ? undefined : { sessionId: snapshot.sessionId, hostId: activeRemoteHostId, onOpen: onOpenFileAnnotation, generation: fileNavigationGeneration }}>
+ <FileAnnotationContext.Provider value={{ sessionId: snapshot.sessionId, hostId: activeRemoteHostId, onOpen: onOpenFileAnnotation, generation: fileNavigationGeneration }}>
 		<section
 			ref={surfaceRef}
 			data-chat-find-scope=""
@@ -2279,7 +2205,7 @@ function ChatWorkspaceContent({
 					{/* The band on the chat box already offers the login; the banner would say it twice. */}
 					{snapshot.account && !chatLogin.band ? (
 						<ReauthBanner key={`${snapshot.sessionId}:${snapshot.conversationId}`} account={snapshot.account} harness={snapshot.harness} sessionId={snapshot.sessionId}
-							hostId={activeRemoteHostId} cloud={Boolean(session?.cloud)} onLogIn={chatLogin.logIn} />
+							hostId={activeRemoteHostId} onLogIn={chatLogin.logIn} />
 					) : null}
 					{!draftPersistenceAvailable ? (
 						<div role="status" className="flex shrink-0 items-center gap-2 border-b border-border bg-surface px-4 py-2 text-xs text-muted-foreground">
@@ -2309,12 +2235,6 @@ function ChatWorkspaceContent({
 						/>
 					)}
 					{snapshot.threadState ? <ThreadStateBanner threadState={snapshot.threadState} /> : null}
-					<VersionSwitchBanner
-						staleBinary={session?.staleBinary}
-						hostId={activeRemoteHostId}
-						// Only a resume starts a stopped agent, on the new release.
-						agentStopped={controllerStopped}
-					/>
 					<div
 						className={cn("flex min-h-0 flex-1 flex-col", conversationEmpty && "justify-center", conversationEmpty && centerInWindow && "pb-inspector-tabs", (arrivingWithHistory || openedDocked) && snapshot.items.length === 0 && "justify-end")}
 						data-composer-placement={conversationEmpty ? "center" : "dock"}
@@ -2326,10 +2246,9 @@ function ChatWorkspaceContent({
 							onSessionLinkOpen={onSessionLinkOpen}
 							remoteHost={Boolean(activeRemoteHostId)}
 							sessionLinkHostId={activeRemoteHostId}
-							sessionLinkSourceKind={session?.cloud ? "cloud" : undefined}
 							workspacePaths={filePaths}
 						>
-							<ChatImageSourceProvider sessionId={snapshot.sessionId} assetBaseUrl={assetBaseUrl} remoteHost={Boolean(activeRemoteHostId)} artifacts={session?.artifactFiles} cloud={session?.cloud}>
+							<ChatImageSourceProvider sessionId={snapshot.sessionId} assetBaseUrl={assetBaseUrl} remoteHost={Boolean(activeRemoteHostId)} artifacts={session?.artifactFiles}>
 							<ChatHostId.Provider value={activeRemoteHostId}>
 							<ChatTokenSkills.Provider value={skills ?? NO_SKILLS}>
 
@@ -2348,7 +2267,6 @@ function ChatWorkspaceContent({
 									controllerStopped={controllerStopped}
 									assetBaseUrl={assetBaseUrl}
 									remoteHost={Boolean(activeRemoteHostId)}
-									findUnavailable={Boolean(session?.cloud)}
 									loginLines={chatLogin.lines}
 									retryableTurns={retryableTurns}
 									draftScope={draftScope}
@@ -2380,7 +2298,6 @@ function ChatWorkspaceContent({
 									openingStartedAt={openingStartedAt}
 									// A Freestyle Chat session started from this device: the row under its
 									// brief says the sandbox is still coming up until its worker connects.
-									openingStartupLabel={cloudStarting && openingStartedAt ? t("chat.startup.sandbox") : undefined}
 									arriving={arrivingInChat}
 								/>
 							</ChatTokenSkills.Provider>
@@ -2422,10 +2339,10 @@ function ChatWorkspaceContent({
 								<WelcomePromptSuggestions
 									// While an orchestrator starts the prompts stay put, disabled, so they don't
 									// pop in at the handoff. Other fenced chats keep them hidden.
-									open={conversationEmpty && composerEmpty && (!newWorkDisabled || pendingInPlaceStart || orchestratorStarting)}
+									open={conversationEmpty && composerEmpty && (!newWorkDisabled || orchestratorStarting)}
 									artifact={artifactSession}
-									unavailable={newWorkDisabled || pendingInPlaceStart}
-									onPick={(text) => { if (!newWorkDisabled && !pendingInPlaceStart) composerFocusRef.current?.setDraft(text); }}
+									unavailable={newWorkDisabled}
+									onPick={(text) => { if (!newWorkDisabled) composerFocusRef.current?.setDraft(text); }}
 								/>
 								<div ref={composerBoxRef} className="relative z-10" data-composer-tray={conversationEmpty && composerTray ? "" : undefined}>
 									{welcomeLeaving ? (
@@ -2460,16 +2377,10 @@ function ChatWorkspaceContent({
 										elicitation={composerElicitation}
 										onSend={handleComposerSend}
 						fileReferencesEnabled={fileReferencesEnabled && Boolean(snapshot.supportsFileReferences)}
-						fileReferenceDelivery={fileReferenceDelivery}
-						messageByteLimit={messageByteLimit}
 										sentMessages={sentMessages}
 										sentMessagesScope={`${snapshot.conversationId}:${snapshot.activeBranchId ?? ""}`}
 										draftSeed={composerDraftSeed}
-										promptSuggestion={!queueEdit && !composerApproval && !composerElicitation && !turn &&
-											!busy && !sendPending && !steerPending && !agentInputDisabled && !newWorkDisabled &&
-											!controllerTransitioning && !loadingQuietly && !agentResuming &&
-											!workspaceActiveTabKey && !reviewerActive && !shellActive && snapshot.controller.state === "ready"
-											? promptSuggestion : undefined}
+
 										editingQueuedTurnId={queueEdit?.turnId}
 										queuedEditRecovery={Boolean(queueEdit?.clientMessageId)}
 										savingQueuedEditPending={Boolean(
@@ -2487,7 +2398,7 @@ function ChatWorkspaceContent({
 										onContinue={canContinue && !queueEdit && !openingStarting ? onContinueTurn : undefined}
 										commandError={queueDraftError ?? (queueEdit && !queueEdit.clientMessageId && !queuedMessages.some((entry) => entry.turnId === queueEdit.turnId) ? "chat.draft.queueMissing" : commandError)}
 										settings={draftSettings ?? <>
-											{agentSwitch ? null : <div className="flex flex-wrap items-center gap-2"><ContextMeter sessionTitle={session?.kind === "orchestrator" ? "Orchestrator" : sessionTitle || session?.title || snapshot.sessionId} reviewId={inspectionReviewId} sessionId={inspectionSessionId ?? undefined} hostId={activeRemoteHostId} pending={Boolean(durableTurn)} usage={snapshot.usage} rateLimits={snapshot.rateLimits} compactsAt={compactsAt} /><SessionCostMeter sessionId={snapshot.sessionId} hostId={activeRemoteHostId} harness={snapshot.harness} cloud={Boolean(session?.cloud)} usage={snapshot.usage} running={Boolean(durableTurn)} /></div>}
+											{agentSwitch ? null : <div className="flex flex-wrap items-center gap-2"><ContextMeter sessionTitle={session?.kind === "orchestrator" ? "Orchestrator" : sessionTitle || session?.title || snapshot.sessionId} reviewId={inspectionReviewId} sessionId={inspectionSessionId ?? undefined} hostId={activeRemoteHostId} pending={Boolean(durableTurn)} usage={snapshot.usage} rateLimits={snapshot.rateLimits} compactsAt={compactsAt} /><SessionCostMeter sessionId={snapshot.sessionId} hostId={activeRemoteHostId} harness={snapshot.harness} usage={snapshot.usage} running={Boolean(durableTurn)} /></div>}
 											{composerSettings}
 										</>}
 										addMenuItems={agentSwitch ? (
@@ -2504,11 +2415,11 @@ function ChatWorkspaceContent({
 										busy={busy}
 										willQueue={Boolean(turn) || startupQueues || accountMoveQueues}
 										queuePlaceholder={
-											session?.provisionState === "provisioning" || cloudStarting || accountMoveQueues
+											session?.provisionState === "provisioning" || accountMoveQueues
 												? t("chat.startup.queuePlaceholder", { agent: agentLabel(snapshot.harness) })
 												: undefined
 										}
-										starting={orchestratorStarting || arrivingInChat || cloudStarting || composerStarting}
+										starting={orchestratorStarting || arrivingInChat}
 										disabled={(orchestratorBlocksComposer || (openingStarting && !session) || loadingQuietly || (snapshot.controller.state === "stopped" && !suppressStopped && !accountMoveQueues && (!resumingAgent || session?.provisionState === "failed" || terminated)) || (controllerTransitioning && !accountMoveQueues) || (newWorkDisabled && sendBlockedReason === undefined) || composerLockedPlaceholder !== undefined) && !queueEdit?.clientMessageId}
 										sendBlockedReason={sendBlockedReason}
 										// Signed out: nothing typed could be sent until the login takes. The box
@@ -2521,7 +2432,7 @@ function ChatWorkspaceContent({
 												? sendBlockedReason
 												: arrivingInChat
 												? arrivingPlaceholder
-												: (openingStarting && !session) || pendingInPlaceStart
+												: (openingStarting && !session)
 												// Same words the session shows once it can queue, so nothing changes on handoff.
 												? t("chat.startup.queuePlaceholder", { agent: agentLabel(snapshot.harness) })
 												: orchestratorBlocksComposer
@@ -2546,19 +2457,15 @@ function ChatWorkspaceContent({
 										skills={skills}
 										filePaths={filePaths}
 										filePathsTruncated={filePathsTruncated}
-										onFileQuery={onFileQuery}
 										onStageAttachments={newWorkDisabled ? undefined : onStageAttachments}
-										cloudAttachments={cloudAttachments}
 										holdAttachments={newWorkDisabled ? undefined : holdAttachments}
 										onHeldAttachmentsChange={onHeldAttachmentsChange}
-										attachmentsRefusal={attachmentsRefusal}
 										nativeImages={queueEdit?.clientMessageId ? queueEdit.nativeImages ?? nativeImages : nativeImages}
 										autoFocus={!reviewerActive}
 										autoFocusKey={draftScope.sessionId}
 										// Steering is only meaningful into a turn that is running. A queued turn
 										// has not reached the provider, so there is nothing to steer.
 										onSteer={newWorkDisabled ? undefined : steer}
-										showSteerButton={showSteerButton}
 										canSteer={Boolean(onSteer) && turn?.state === "running"}
 										sendPending={sendPending || agentResuming}
 										steerPending={steerPending}
@@ -3414,7 +3321,6 @@ export function Timeline({
 	arriving = false,
 	workerUpdates = false,
 	openingStartedAt,
-	openingStartupLabel,
 	loginLines,
 	retryableTurns: chatRetryableTurns,
 	controllerStopped = false,
@@ -3478,7 +3384,6 @@ export function Timeline({
 	/** When the brief that started this chat was sent; see ChatWorkspaceProps. */
 	openingStartedAt?: string;
 	/** Names the opening start in place of its timer while the sandbox comes up. */
-	openingStartupLabel?: string;
 	/** The line under each message the agent refused for its login. */
 	loginLines?: ReadonlyMap<string, TurnOutcomeLogin>;
 	/** The failed turns a retry can pick up, as the chat already worked them out for this snapshot's turns. */
@@ -4496,7 +4401,7 @@ export function Timeline({
 	const previousComposerSends = useRef(composerSends);
 	useLayoutEffect(() => {
 		const ids = new Set(localEchos.map((echo) => echo.clientMessageId));
-		// A send shows as a new local echo or as a send the main transcript took; a Cloud chat's has no echo.
+		// A send shows as a new local echo or as a send the main transcript took.
 		const sent = [...ids].some((id) => !previousEchoIds.current.has(id)) || composerSends !== previousComposerSends.current;
 		previousEchoIds.current = ids;
 		previousComposerSends.current = composerSends;
@@ -4523,7 +4428,7 @@ export function Timeline({
 		const groups = groupByTurn({ ...snapshot, items }, { controllerStopped })
 			.filter((group) => !group.turnId || !hiddenTurns.has(group.turnId))
 			.map((group, index) => openingPending && (firstTurn ? group.turnId === firstTurn.id : index === 0 && group.turnId?.startsWith("local:"))
-				? { ...group, live: true, liveStartedAt: openingStartedAt, liveStartupLabel: openingStartupLabel }
+				? { ...group, live: true, liveStartedAt: openingStartedAt }
 				: group);
 		if (!workerUpdates) return groups;
 		const placed = batchedReports.moved.size > 0 ? groups.filter((group) => !group.turnId || !batchedReports.moved.has(group.turnId)) : groups;
@@ -4532,7 +4437,7 @@ export function Timeline({
 		return placed
 			.map((group) => ({ ...group, items: group.items.filter((item) => !isDuplicateSpawnAction(item, spawnedIds)) }))
 			.filter((group) => group.items.length > 0);
-	}, [batchedReports, controllerStopped, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, snapshot, timelineItems, workerUpdates]);
+	}, [batchedReports, controllerStopped, openingPending, openingStartedAt, openingTurnId, snapshot, timelineItems, workerUpdates]);
 	const groups = useStableList(grouped, groupKey, sameGroup);
 	// Read from every group, not the mounted ones: the timeline is virtualized, and the
 	// panel lists a child whose turn has scrolled far out of view.
@@ -4571,7 +4476,7 @@ export function Timeline({
 	// its session reports any steps, so the row keeps its label through the handoff
 	// and the steps fill in under it.
 	const openingSetup = !startup && openingPending && turn?.state !== "running"
-		? { failed: false, steps: [], agentName: agentLabel(snapshot.harness), label: openingStartupLabel }
+		? { failed: false, steps: [], agentName: agentLabel(snapshot.harness), label: undefined }
 		: undefined;
 	const rowStartup = startup ?? openingSetup;
 	const startupGroupKey = rowStartup && (openingSetup || showStartup)
@@ -5779,7 +5684,7 @@ export function Timeline({
 						<LiveResponseStatus startedAt={turn.startedAt ?? turn.requestedAt} task="Thinking" />
 					) : openingPending && !groups.some((group) => group.live) ? (
 						// Before the brief has a turn of its own (still being created).
-						<LiveResponseStatus startedAt={openingStartedAt} startupLabel={openingStartupLabel} />
+						<LiveResponseStatus startedAt={openingStartedAt} />
 					) : null}
 					{messageEdit && !editedMessageVisible ? (
 						// No bubble to stand in for here, so the editor draws one, with Cancel
@@ -6197,7 +6102,7 @@ const TurnGroup = memo(function TurnGroup({
 	// The step in progress shows once, on the live row next to the loader, which
 	// opens onto its command and output; its own row joins the steps above when it
 	// is done and has had its moment on the live row.
-	const liveStep = useLiveRowStep(group, Boolean(startup || group.liveStartupLabel || group.liveProviderFailure));
+	const liveStep = useLiveRowStep(group, Boolean(startup || group.liveProviderFailure));
 	// The live row names a visible step while it runs; between steps it says Thinking.
 	const liveTask = liveStep ?? currentTask;
 	const renderRun = (run: TimelineRun) => {
@@ -6344,7 +6249,7 @@ const TurnGroup = memo(function TurnGroup({
 			<LiveResponseStatus
 				entranceKey={`live:${group.key}`}
 				startedAt={group.liveStartedAt}
-				startupLabel={startup ? startup.label ?? t(startup.failed ? "chat.startup.failed" : "chat.startup.running") : group.liveStartupLabel}
+				startupLabel={startup ? startup.label ?? t(startup.failed ? "chat.startup.failed" : "chat.startup.running") : undefined}
 				failed={startup?.failed}
 				// Between steps the agent is still working out what to do next, so the row
 				// says "Thinking" beside the loader rather than only a timer. A turn waiting
@@ -6482,7 +6387,7 @@ const TurnGroup = memo(function TurnGroup({
 					error={group.outcome.error}
 					failureCode={group.outcome.failureCode}
 					onConfigure={harness === "deepseek-harness" && group.outcome.failureCode === "provider_key_missing"
-						? () => useUiStore.getState().openGlobalSettings("harness", { focusAgentId: harness, ...(hostId ? { hostId } : {}), harnessView: "local", preserveProject: true, startLogin: true })
+						? () => useUiStore.getState().openGlobalSettings("harness", { focusAgentId: harness, ...(hostId ? { hostId } : {}), preserveProject: true, startLogin: true })
 						: undefined}
 					login={login}
 					usageLimit={group.outcome.usageLimit}
@@ -6818,7 +6723,6 @@ function sameGroup(a: TimelineGroup, b: TimelineGroup): boolean {
 		a.anchor === b.anchor &&
 		a.turnId === b.turnId &&
 		a.live === b.live &&
-		a.liveStartupLabel === b.liveStartupLabel &&
 		a.rollbackable === b.rollbackable &&
 		sameContent(a.outcome, b.outcome) &&
 		sameContent(a.diff, b.diff) &&
@@ -6938,8 +6842,7 @@ type TimelineGroup = {
 	/** The turn is still running, so its diff and plan can still change. */
 	live?: boolean;
 	liveStartedAt?: string;
-	/** Names the start in place of the timer, such as a Cloud sandbox still coming up. */
-	liveStartupLabel?: string;
+	/** Names the startup stage in place of the timer. */
 	blocked?: boolean;
 	/** A live provider failure replaces the generic Working label until the turn settles. */
 	liveProviderFailure?: ConversationActivity;
@@ -7074,13 +6977,12 @@ function retryableFailedTurns(snapshot: ConversationSnapshot, consumed: Readonly
  * refused the same way and becomes the latest, so it is the one sent again after
  * the login: that is how it queues.
  */
-function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWorkDisabled }: {
+function useChatLogin({ snapshot, retryable, retryControl, hostId, newWorkDisabled }: {
 	snapshot: ConversationSnapshot;
 	/** The snapshot's failed turns a retry can pick up. */
 	retryable: ReadonlyMap<string, ConversationTurn>;
 	retryControl?: ChatRetryControl;
 	hostId?: string;
-	cloud: boolean;
 	newWorkDisabled: boolean;
 }): { band?: ChatLoginBandProps; lines: ReadonlyMap<string, TurnOutcomeLogin>; locked: boolean; logIn: () => void } {
 	const workedTurnIds = useMemo(() => turnsThatDidWork(snapshot), [snapshot]);
@@ -7104,13 +7006,12 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 	const refusedId = refused?.id;
 	const resendable = Boolean(refusedId && retryControl && retryable.has(refusedId));
 	// A message that ran no tool and changed nothing can be sent again on its own
-	// once the login takes: there is nothing it could do twice. Any other, and every
-	// cloud one (the cloud connection's login is not watched from here), is the
+	// once the login takes: there is nothing it could do twice. Any other is the
 	// user's to send again. So is one whose start paging left out: its work may not
 	// be loaded.
 	const historyLoaded = !snapshot.hasMoreBefore || snapshot.items.some((item) =>
 		item.kind === "message" && item.role === "user" && item.turnId === refusedId);
-	const queued = resendable && !cloud && historyLoaded && !workedTurnIds.has(refusedId!);
+	const queued = resendable && historyLoaded && !workedTurnIds.has(refusedId!);
 	// The daemon found this session's login working again after the refusal, however
 	// it came back (a login in a terminal, a token that refreshed): the user is in.
 	const account = snapshot.account;
@@ -7151,8 +7052,8 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 	});
 	// The account this session runs on, read as soon as a login is on offer, so Log
 	// in signs in that account rather than this computer's CLI login. A remote
-	// host's accounts are not readable from here, and the cloud's login is its own.
-	const readsAccount = Boolean(provider && !hostId && !cloud && (refused || needsReauth(snapshot)));
+	// host's accounts are not readable from here.
+	const readsAccount = Boolean(provider && !hostId && (refused || needsReauth(snapshot)));
 	const [sessionAccount, setSessionAccount] = useState<{ sessionId: string; provider: string; accountId?: string }>();
 	useEffect(() => {
 		if (!readsAccount || !provider) return;
@@ -7208,7 +7109,6 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 		ui.openGlobalSettings("harness", {
 			focusAgentId: snapshot.harness,
 			...(hostId ? { hostId } : {}),
-			harnessView: cloud ? "cloud" : "local",
 			...(accountId ? { loginAccountId: accountId } : { startLogin: true }),
 			preserveProject: true,
 		});
@@ -7270,9 +7170,8 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 		// Until the login takes, the daemon finds it working again, or the chat moves to
 		// another agent, nothing new can be sent: the agent would refuse it the same way.
 		// Only when the message can be sent again: the waiting band offers that, so a
-		// login finished where this chat does not look always has a way on. A cloud
-		// login is not watched from here, so a cloud chat stays open.
-		locked: Boolean(refused) && !cloud && resendable &&
+		// login finished where this chat does not look always has a way on.
+		locked: Boolean(refused) && resendable &&
 			(state === "signedOut" || state === "waiting" || (state === "failed" && !loggedIn)),
 		...(refused ? {
 			band: {

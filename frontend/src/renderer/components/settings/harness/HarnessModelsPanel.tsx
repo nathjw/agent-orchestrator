@@ -8,7 +8,6 @@ import { agentModelDisplayLabel, isConcreteModelID, splitClaudeModels } from "..
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
 import { LOCAL_HOST } from "../../../lib/hosts";
 import { groupModelProviders } from "../../../lib/model-providers";
-import { collapseModelVariants, listsModelVariants } from "../../../lib/model-variants";
 import { cn } from "../../../lib/utils";
 import { Button } from "../../ui/button";
 import { Switch } from "../../ui/switch";
@@ -20,9 +19,7 @@ const MODELS_PAGE_SIZE = 10;
 // Multi-provider catalogs can be browsed before credentials are configured.
 // Account-scoped harnesses retain their sign-in gate.
 export const MULTI_PROVIDER_HARNESSES = new Set<string>([
-	"opencode", "opencode-v2", "kilocode", "pi", "omp", "kimchi", "prime-agent",
-	"crush", "mimo-code", "command-code", "aider", "kimi", "codewhale",
-	"continue", "goose", "vibe", "cline", "autohand", "qwen", "fx",
+	"opencode", "opencode-v2", "kimi", "qwen",
 ]);
 
 /** The harness catalog, browsed by provider. */
@@ -34,7 +31,7 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 	onOpenAccount: () => void;
 }) {
 	const { i18n, t } = useTranslation();
-	const options = agentModelsQueryOptions(agentId, "", hostId, true);
+	const options = agentModelsQueryOptions(agentId, hostId, true);
 	const loginBlocksCatalog = needsLogin && !MULTI_PROVIDER_HARNESSES.has(agentId);
 	// The saved catalog lists without waiting on readiness; only its refresh
 	// (refreshModelsOnOpen) and the daemon's discovery wait for readiness.
@@ -103,20 +100,14 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 	// Claude uses the New Task family order, with older models included in the same paginated list.
 	const catalogModels = (showProviders ? selectedProvider?.models : allModels) ?? [];
 	const claude = agentId === "claude-code" ? splitClaudeModels(catalogModels.filter((model) => isConcreteModelID(model.id))) : undefined;
-	// Cursor lists one id per model setting; each model shows once and switches all its variants.
-	const families = listsModelVariants(agentId) ? collapseModelVariants(catalogModels.filter((model) => isConcreteModelID(model.id))) : undefined;
-	const familyIds = new Map(families?.map((family) => [family.id, family.variants.map((variant) => variant.id)]));
-	const idsOf = (id: string) => familyIds.get(id) ?? [id];
-	const providerModels = families
-		? families.map((family) => ({ ...catalogModels.find((model) => model.id === family.defaultVariant.id)!, id: family.id, label: family.label, efforts: family.efforts }))
-		: claude ? [...claude.current, ...claude.other] : catalogModels;
+	const providerModels = claude ? [...claude.current, ...claude.other] : catalogModels;
 	const normalizedModelSearch = modelSearch.trim().toLocaleLowerCase();
 	const models = normalizedModelSearch
 		? providerModels.filter((model) => `${model.label} ${model.id}`.toLocaleLowerCase().includes(normalizedModelSearch))
 		: providerModels;
 	const switchableModels = models.filter((model) => isConcreteModelID(model.id));
 	// Enable all and Disable all cover every provider's models, or only the search results.
-	const bulkModelIds = normalizedModelSearch ? switchableModels.flatMap((model) => idsOf(model.id)) : allModelIds;
+	const bulkModelIds = normalizedModelSearch ? switchableModels.map((model) => model.id) : allModelIds;
 	const bulkModelIdSet = new Set(bulkModelIds);
 	// Pickers need at least one model, so Disable all keeps one on when nothing it leaves
 	// alone is: the one already on in view, else the default.
@@ -125,7 +116,7 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 		: (switchableModels.find((model) => model.isDefault && isModelEnabled(model.id))
 			?? switchableModels.find((model) => isModelEnabled(model.id))
 			?? switchableModels.find((model) => model.isDefault) ?? switchableModels[0])?.id;
-	const keptOnId = keptOnDisable && idsOf(keptOnDisable)[0];
+	const keptOnId = keptOnDisable;
 	const pageCount = Math.max(1, Math.ceil(models.length / MODELS_PAGE_SIZE));
 	const currentPage = Math.min(page, pageCount - 1);
 	const pageStart = currentPage * MODELS_PAGE_SIZE;
@@ -165,9 +156,7 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 		</div> : null}
 		<div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1">
 			<h3 className="text-xs font-medium leading-4 text-settings-muted">{t("settings.harness.models.title")}</h3>
-			{allModelIds.length ? <span className="text-xs tabular-nums text-settings-muted">{t("settings.harness.models.enabledSummary", families
-				? { enabled: families.filter((family) => idsOf(family.id).some(isModelEnabled)).length, total: families.length }
-				: { enabled: enabledCount, total: allModelIds.length })}</span> : null}
+			{allModelIds.length ? <span className="text-xs tabular-nums text-settings-muted">{t("settings.harness.models.enabledSummary", { enabled: enabledCount, total: allModelIds.length })}</span> : null}
 			{bulkModelIds.length > 1 ? <span className="ml-auto flex items-center gap-1">
 				<Button type="button" size="xs" variant="ghost"
 					disabled={bulkModelIds.every(isModelEnabled)}
@@ -204,9 +193,9 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 					</span> : null}
 					{isConcreteModelID(model.id) ? <Switch
 						aria-label={t("settings.harness.models.toggleModel", { model: agentModelDisplayLabel(agentId, model.label) })}
-						checked={idsOf(model.id).some(isModelEnabled)}
-						disabled={idsOf(model.id).some(isModelEnabled) && enabledCount <= idsOf(model.id).filter(isModelEnabled).length}
-						onCheckedChange={(on) => setModelsEnabled(idsOf(model.id), on)}
+						checked={isModelEnabled(model.id)}
+						disabled={isModelEnabled(model.id) && enabledCount <= 1}
+						onCheckedChange={(on) => setModelsEnabled([model.id], on)}
 					/> : null}
 				</li>)}
 			</ul>}

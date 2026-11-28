@@ -22,12 +22,6 @@ const (
 	defaultLaunchReadinessTTL   = 30 * time.Second
 	defaultInstallCheckTimeout  = 2 * time.Second
 	opencodeInstallCheckTimeout = 12 * time.Second
-	// Hermes is a Python CLI: a warm --version identity probe takes about two
-	// seconds, and the first run after an install compiles its bytecode.
-	hermesInstallCheckTimeout = 60 * time.Second
-	// The Hermes auth check resolves the binary, then runs `hermes status`,
-	// which inspects every provider and takes several seconds even when warm.
-	hermesAuthCheckTimeout = 45 * time.Second
 	// The Docker Agent auth check runs `docker-agent doctor`, then asks the
 	// provider to list models with the key; each has its own bound.
 	dockerAgentAuthCheckTimeout = 30 * time.Second
@@ -550,8 +544,6 @@ func (c *readinessCoordinator) checkInstallation(item agentregistry.HarnessAgent
 		switch item.Harness {
 		case domain.HarnessOpenCode, domain.HarnessOpenCodeV2:
 			timeout = opencodeInstallCheckTimeout
-		case domain.HarnessHermes:
-			timeout = hermesInstallCheckTimeout
 		}
 	}
 	ctx, cancel := context.WithTimeout(c.ctx, timeout)
@@ -626,18 +618,9 @@ func (c *readinessCoordinator) checkAuthentication(item agentregistry.HarnessAge
 		case domain.HarnessOpenCodeV2:
 			// First-use migration needs its own budget; the adapter bounds its auth CLI separately.
 			timeout = opencodeV2MigrationTimeout
-		case domain.HarnessHermes:
-			timeout = hermesAuthCheckTimeout
 		case domain.HarnessDockerAgent:
 			// `docker-agent doctor` (15s) then the provider key check (10s).
 			timeout = dockerAgentAuthCheckTimeout
-		case domain.HarnessMiMoCode:
-			// Allow separate 20-second credential detection and verification budgets.
-			timeout = 40 * time.Second
-		case domain.HarnessMiniMaxCode:
-			// `mcode provider list` has its own 20-second budget after the
-			// binary is resolved and its version probed.
-			timeout = 40 * time.Second
 		}
 	}
 	ctx, cancel := context.WithTimeout(evidenceCtx, timeout)

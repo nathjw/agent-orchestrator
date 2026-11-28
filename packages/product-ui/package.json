@@ -7,8 +7,7 @@
 	"main": "./dist/index.js",
 	"types": "./dist/index.d.ts",
 	"files": [
-		"dist",
-		"README.md"
+		"dist"
 	],
 	"exports": {
 		".": {
@@ -42,14 +41,13 @@
 		"motion": "^14.14.0",
 		"react": "^19.3.1",
 		"react-dom": "^19.3.1",
-		"typescript": "^5.9.3",
 		"vite": "^8.3.8",
 		"vitest": "^5.1.1"
 	},
 	"license": "MIT",
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/aoagents/agent-orchestrator.git",
+		"url": "https://github.com/nathanw-io/agent-orchestrator.git",
 		"directory": "packages/product-ui"
 	}
 }

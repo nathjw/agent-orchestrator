@@ -38,7 +38,6 @@ export function PRSummaryMeta({
 	externalLink: ExternalLink,
 	inline = false,
 	leading,
-	openedViaLabel = "via Orchestrator",
 	pr,
 }: {
 	className?: string;
@@ -47,51 +46,17 @@ export function PRSummaryMeta({
 	/** The author and the diff stats share one line, as the PR view's card shows them. */
 	inline?: boolean;
 	leading?: string;
-	/** Follows the person's name on a PR AO's GitHub App opened for them. */
-	openedViaLabel?: string;
 	pr: PRSummaryMetadata;
 }) {
 	if (inline) {
-		return <PRCompactMeta className={className} countNounLabel={countNounLabel} externalLink={ExternalLink} leading={leading} openedViaLabel={openedViaLabel} pr={pr} />;
+		return <PRCompactMeta className={className} countNounLabel={countNounLabel} externalLink={ExternalLink} leading={leading} pr={pr} />;
 	}
 	const branchRange = prBranchRange(pr);
 	const hasDiff = hasDiffMetadata(pr);
 	const authorHandle = pr.author?.replace(/^@/, "") ?? "";
 	const primary: ReactNode[] = [leading, branchRange].filter(Boolean);
 	let author: ReactNode = null;
-	const opener = pr.openedBy;
-	const openerLogin = opener?.githubLogin?.replace(/^@/, "").trim() ?? "";
-	const openerName = openerLogin || opener?.name.trim() || "";
-	if (openerName) {
-		// AO's GitHub App opened this PR, so GitHub lists its bot as the author;
-		// name the person whose session it was instead.
-		const avatar = (
-			<UserAvatar
-				className="size-3"
-				imageUrl={opener?.avatarUrl || (openerLogin ? scmUserAvatarUrl("github", "https://github.com", openerLogin) : undefined)}
-				name={openerName}
-			/>
-		);
-		author = (
-			<span className="inline-flex min-w-0 flex-wrap items-center gap-1">
-				{openerLogin && pr.provider === "github" ? (
-					<ExternalLink
-						className="inline-flex min-w-0 items-center gap-1 text-settings-label underline-offset-2 hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
-						href={`https://github.com/${encodeURIComponent(openerLogin)}`}
-					>
-						{avatar}
-						{openerLogin}
-					</ExternalLink>
-				) : (
-					<span className="inline-flex min-w-0 items-center gap-1 text-settings-label">
-						{avatar}
-						{openerName}
-					</span>
-				)}
-				<span className="text-passive">{openedViaLabel}</span>
-			</span>
-		);
-	} else if (authorHandle) {
+	if (authorHandle) {
 		author =
 			pr.provider === "github" ? (
 				<ExternalLink
@@ -152,31 +117,21 @@ function PRCompactMeta({
 	countNounLabel,
 	externalLink: ExternalLink,
 	leading,
-	openedViaLabel,
 	pr,
 }: {
 	className?: string;
 	countNounLabel: CountNounLabel;
 	externalLink: ExternalLinkComponent;
 	leading?: string;
-	openedViaLabel: string;
 	pr: PRSummaryMetadata;
 }) {
 	const head = pr.sourceBranch?.trim() ?? "";
 	const base = pr.targetBranch?.trim() ?? "";
-	// AO's GitHub App opened this PR, so GitHub lists its bot as the author; name the person instead.
-	const openerLogin = pr.openedBy?.githubLogin?.replace(/^@/, "").trim() ?? "";
-	const openerName = openerLogin || pr.openedBy?.name.trim() || "";
-	const authorLogin = pr.author?.replace(/^@/, "").trim() ?? "";
-	const person = openerName || authorLogin;
-	const login = openerName ? openerLogin : authorLogin;
-	const personLabel = openerName ? `${person} ${openedViaLabel}` : person;
-	const avatarUrl = openerName
-		? pr.openedBy?.avatarUrl || (openerLogin ? scmUserAvatarUrl("github", "https://github.com", openerLogin) : undefined)
-		: pr.authorAvatarUrl || (authorLogin ? scmUserAvatarUrl("github", "https://github.com", authorLogin) : undefined);
+	const login = pr.author?.replace(/^@/, "").trim() ?? "";
+	const avatarUrl = pr.authorAvatarUrl || (login ? scmUserAvatarUrl("github", "https://github.com", login) : undefined);
 	const hasDiff = hasDiffMetadata(pr);
-	if (!head && !base && !hasDiff && !person && !leading) return null;
-	const avatar = person ? <UserAvatar className="size-4" imageUrl={avatarUrl} name={person} /> : null;
+	if (!head && !base && !hasDiff && !login && !leading) return null;
+	const avatar = login ? <UserAvatar className="size-4" imageUrl={avatarUrl} name={login} /> : null;
 	const changed = [pr.additions > 0 ? `${formatCount(pr.additions)} added` : "", pr.deletions > 0 ? `${formatCount(pr.deletions)} removed` : ""].filter(Boolean).join(", ");
 	return (
 		<div className={cn("flex min-w-0 items-center gap-2 text-xs leading-4 text-muted-foreground", className)} data-testid="pr-meta">
@@ -219,15 +174,15 @@ function PRCompactMeta({
 					{avatar ? (
 						login && pr.provider === "github" ? (
 							<ExternalLink
-								ariaLabel={personLabel}
+								ariaLabel={login}
 								className="inline-flex shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 								href={`https://github.com/${encodeURIComponent(login)}`}
-								title={personLabel}
+								title={login}
 							>
 								{avatar}
 							</ExternalLink>
 						) : (
-							<span aria-label={personLabel} className="inline-flex shrink-0" role="img" title={personLabel}>
+							<span aria-label={login} className="inline-flex shrink-0" role="img" title={login}>
 								{avatar}
 							</span>
 						)

@@ -37,7 +37,7 @@ type qwenSettings struct {
 // settings.json's env map or Qwen's global .env files. It checks presence
 // only; whether the provider accepts the key is not proven.
 func qwenConfiguredProviders(workingDir string, env map[string]string) []string {
-	home := credentialPresence(env["HOME"])
+	home := strings.TrimSpace(env["HOME"])
 	if home == "" {
 		home, _ = os.UserHomeDir()
 	}
@@ -63,7 +63,7 @@ func qwenConfiguredProviders(workingDir string, env map[string]string) []string 
 			continue
 		}
 		for name, value := range settings.Env {
-			if text, ok := value.(string); ok && credentialPresence(text) != "" {
+			if text, ok := value.(string); ok && strings.TrimSpace(text) != "" {
 				settingsEnv[name] = text
 			}
 		}
@@ -90,9 +90,9 @@ func qwenConfiguredProviders(workingDir string, env map[string]string) []string 
 	}
 	present := func(name string) bool {
 		if value, ok := env[name]; ok {
-			return credentialPresence(value) != ""
+			return strings.TrimSpace(value) != ""
 		}
-		if credentialPresence(os.Getenv(name)) != "" || settingsEnv[name] != "" {
+		if strings.TrimSpace(os.Getenv(name)) != "" || settingsEnv[name] != "" {
 			return true
 		}
 		for _, path := range envFiles {

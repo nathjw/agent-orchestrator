@@ -62,16 +62,14 @@ const (
 )
 
 type harnessProbe struct {
-	Name                  string
-	BinaryName            string
-	VersionArg            string
-	ExpectedVersionPrefix string
+	Name       string
+	BinaryName string
+	VersionArg string
 }
 
 type harnessProbeSpec struct {
-	BinaryName            string
-	VersionArg            string
-	ExpectedVersionPrefix string
+	BinaryName string
+	VersionArg string
 }
 
 // harnessProbeSpecs overrides per-harness probe settings for agent harnesses whose
@@ -81,26 +79,8 @@ var harnessProbeSpecs = map[string]harnessProbeSpec{
 	"claude-code": {BinaryName: "claude", VersionArg: "--version"},
 	"codex":       {BinaryName: "codex", VersionArg: "--version"},
 	"opencode":    {BinaryName: "opencode", VersionArg: "--version"},
-	"muse":        {BinaryName: "muse", VersionArg: "--version", ExpectedVersionPrefix: "Muse Code "},
-	"aider":       {BinaryName: "aider", VersionArg: "--version"},
-	"goose":       {BinaryName: "goose", VersionArg: "--version"},
 	"grok":        {BinaryName: "grok", VersionArg: "--version"},
-	"devin":       {BinaryName: "devin", VersionArg: "--version"},
 	"kimi":        {BinaryName: "kimi", VersionArg: "--version"},
-	"kiro":        {BinaryName: "kiro-cli", VersionArg: "--version"},
-	"kilocode":    {BinaryName: "kilocode", VersionArg: "--version"},
-	"omp":         {BinaryName: "omp", VersionArg: "--version"},
-	"codewhale":   {BinaryName: "codewhale", VersionArg: "--version"},
-	"cursor":      {BinaryName: "cursor-agent"},
-	"continue":    {BinaryName: "cn"},
-	// Command Code's binary is `cmd` on Unix and `cmdc` on Windows, where `cmd`
-	// is the built-in shell; the full name resolves on every platform.
-	"memcode":      {BinaryName: "memcode", VersionArg: "--version"},
-	"command-code": {BinaryName: "command-code", VersionArg: "--version"},
-	"hermes":       {BinaryName: "hermes", VersionArg: "--version"},
-	"stakpak":      {BinaryName: "stakpak", VersionArg: "--version"},
-	// MiniMax Code's CLI is `mcode`, not its harness ID.
-	"minimax-code": {BinaryName: "mcode", VersionArg: "--version"},
 }
 
 func newDoctorCommand(ctx *commandContext) *cobra.Command {
@@ -225,10 +205,9 @@ func (c *commandContext) runDoctor(ctx context.Context) []doctorCheck {
 			binaryName = id
 		}
 		checks = append(checks, c.checkHarness(ctx, harnessProbe{
-			Name:                  id,
-			BinaryName:            binaryName,
-			VersionArg:            spec.VersionArg,
-			ExpectedVersionPrefix: spec.ExpectedVersionPrefix,
+			Name:       id,
+			BinaryName: binaryName,
+			VersionArg: spec.VersionArg,
 		}))
 	}
 	checks = append(checks, c.checkCodexLaunchFlags(ctx), c.checkGitHubToken(ctx), c.checkGitLabToken(ctx))
@@ -440,9 +419,6 @@ func (c *commandContext) checkAOLoginShell(ctx context.Context, daemonExe, dataD
 		}, true
 	default:
 		msg = fmt.Sprintf("a %s login shell runs %s, not %s %s: a startup file such as ~/.profile puts its directory first, and Orchestrator puts its own ao back only in zsh and bash, so agent commands that run in a login shell (Codex's) and new terminals run that copy; remove it or stop prepending its directory", shellName, resolved, wantLabel, want)
-		if agentlaunch.IsDevLauncher(resolved, agentlaunch.DevLauncherBuildPaths(os.Getenv)) {
-			msg += fmt.Sprintf("; it is the launcher scripts/daemon-build.sh installs, and `rm '%s'` removes it", strings.ReplaceAll(resolved, "'", `'\''`))
-		}
 	}
 	return doctorCheck{Level: doctorWarn, Section: doctorSectionTools, Name: name, Message: msg}, true
 }
@@ -570,12 +546,7 @@ func (c *commandContext) checkHarness(ctx context.Context, harness harnessProbe)
 	if version == "" {
 		version = "version output was empty"
 	}
-	if harness.ExpectedVersionPrefix != "" && !strings.HasPrefix(version, harness.ExpectedVersionPrefix) {
-		return doctorCheck{
-			Level: doctorWarn, Section: doctorSectionAgents, Name: harness.Name,
-			Message: fmt.Sprintf("%s resolves to %s, but its version output %q does not identify the expected CLI (%q prefix)", harness.BinaryName, path, version, harness.ExpectedVersionPrefix),
-		}
-	}
+
 	return doctorCheck{Level: doctorPass, Section: doctorSectionAgents, Name: harness.Name, Message: fmt.Sprintf("%s resolves to %s (%s)", harness.BinaryName, path, version)}
 }
 

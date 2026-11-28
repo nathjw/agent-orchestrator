@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { StrictMode, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { TooltipProvider } from "../../components/ui/tooltip";
 
 function render(ui: ReactNode) {
@@ -13,19 +13,12 @@ function render(ui: ReactNode) {
 	};
 }
 
-// Drives the real useWorkspaceQuery + SessionsBoard end to end for the two
-// first-run states, mocking only the HTTP client, the router, and the native
-// folder picker: an empty daemon shows the import chooser (no column shells), a
-// fresh project shows the task invitation, and any session brings the columns back.
-const { getMock, postMock, deleteMock, navigateMock, chooseDirectoryMock, clipboardWriteMock, spawnOrchestratorMock, terminalPanePropsMock, paramsMock } = vi.hoisted(() => ({
+// Exercises board loading, project empty states and shared task/orchestrator actions.
+const { getMock, navigateMock, clipboardWriteMock, spawnOrchestratorMock, paramsMock } = vi.hoisted(() => ({
 	getMock: vi.fn(),
-	postMock: vi.fn(),
-	deleteMock: vi.fn(),
 	navigateMock: vi.fn(),
-	chooseDirectoryMock: vi.fn(),
 	clipboardWriteMock: vi.fn(),
 	spawnOrchestratorMock: vi.fn(),
-	terminalPanePropsMock: vi.fn(),
 	paramsMock: { projectId: undefined as string | undefined, sessionId: undefined as string | undefined },
 }));
 
@@ -41,7 +34,7 @@ vi.mock("../../lib/spawn-orchestrator", () => ({
 }));
 
 vi.mock("../../lib/api-client", () => ({
-	apiClient: { GET: getMock, POST: postMock, DELETE: deleteMock },
+	apiClient: { GET: getMock },
 	apiErrorCode: () => undefined,
 	apiErrorMessage: (e: unknown) => (e instanceof Error ? e.message : "error"),
 	hasTrustedApiBaseUrl: () => true,
@@ -49,17 +42,9 @@ vi.mock("../../lib/api-client", () => ({
 	subscribeApiBaseUrl: () => () => undefined,
 }));
 
-vi.mock("../../components/TerminalPane", () => ({
-	TerminalPane: (props: { focusRequested?: boolean; onTerminalStateChange?: (state: "attached" | "exited") => void }) => {
-		terminalPanePropsMock(props);
-		return <div data-focus-requested={props.focusRequested ? "true" : "false"} data-testid="terminal-pane" />;
-	},
-}));
-
 vi.mock("../../lib/bridge", () => ({
 	aoBridge: {
 		app: {
-			chooseDirectory: chooseDirectoryMock,
 			openExternal: vi.fn(),
 			// The starting orchestrator's chat mounts ChatWorkspace in place of the board.
 			onCloseShellTerminalShortcut: () => () => undefined,
@@ -70,14 +55,6 @@ vi.mock("../../lib/bridge", () => ({
 			onShortcut: () => () => undefined,
 		},
 		clipboard: { writeText: clipboardWriteMock },
-		// CreateProjectFlow reads the cloud session (Local | Cloud gating);
-		// signed-out keeps these tests on the local-only flow.
-		cloud: {
-			getSession: async () => null,
-			signIn: async () => undefined,
-			signOut: async () => undefined,
-			onSessionChanged: () => () => undefined,
-		},
 	},
 }));
 
@@ -92,9 +69,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 });
 
 import { SessionsBoard } from "../../components/SessionsBoard";
-import { GitHubSetupPanel } from "../../components/FirstRunSteps";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
-import { shellTerminalsQueryKey } from "../../hooks/useShellTerminals";
 import type { WorkspaceSummary } from "../../types/workspace";
 import { ShellProvider, type ShellContextValue } from "../../lib/shell-context";
 import { useUiStore } from "../../stores/ui-store";
@@ -105,8 +80,6 @@ type Session = Record<string, unknown>;
 function respondWith(
 	projects: Project[],
 	sessions: Session[],
-	githubAuthenticated = true,
-	githubCliSatisfied: boolean | null = true,
 ) {
 	getMock.mockImplementation(async (url: string) => {
 		if (url === "/api/v1/projects") return { data: { projects }, error: undefined };
@@ -119,22 +92,8 @@ function respondWith(
 						{ id: "git", label: "git", satisfied: true, required: true, detail: "/usr/bin/git" },
 						{ id: "tmux", label: "tmux", satisfied: true, required: true, detail: "/usr/bin/tmux" },
 						{ id: "harness", label: "agent harness", satisfied: true, required: true, detail: "Claude Code" },
-						...(githubCliSatisfied === null
-							? []
-							: [{ id: "gh", label: "gh", satisfied: githubCliSatisfied, required: false, detail: githubCliSatisfied ? "/usr/bin/gh" : "Not found" }]),
+						{ id: "gh", label: "gh", satisfied: true, required: false, detail: "/usr/bin/gh" },
 					],
-				},
-				error: undefined,
-			};
-		}
-		if (url === "/api/v1/system/github-auth") {
-			return {
-				data: {
-					id: "github-auth",
-					label: "GitHub access",
-					satisfied: githubAuthenticated,
-					required: false,
-					detail: githubAuthenticated ? "GitHub CLI is signed in." : "Sign in with `gh auth login`.",
 				},
 				error: undefined,
 			};
@@ -174,9 +133,6 @@ const orchestratorSession: Session = {
 	prs: [],
 };
 
-const createProjectMock = vi.fn().mockResolvedValue(undefined);
-const cloneProjectMock = vi.fn().mockResolvedValue(undefined);
-const initializeProjectRepositoryMock = vi.fn().mockResolvedValue(undefined);
 
 // Kept from the latest renderBoard call so tests can rerender with the same
 // providers (e.g. simulating a projectId route-param change on a mounted board).
@@ -188,9 +144,6 @@ function renderBoard(ui: ReactNode) {
 	lastShell = {
 		daemonStatus: { state: "ready" } as ShellContextValue["daemonStatus"],
 		workspaceStartupState: "ready",
-		cloneProject: cloneProjectMock,
-		createProject: createProjectMock,
-		initializeProjectRepository: initializeProjectRepositoryMock,
 		openRemoteProjectSettings: vi.fn(),
 	};
 	return render(
@@ -207,22 +160,7 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	paramsMock.projectId = undefined;
 	paramsMock.sessionId = undefined;
-	cloneProjectMock.mockResolvedValue(undefined);
-	createProjectMock.mockResolvedValue(undefined);
-	initializeProjectRepositoryMock.mockResolvedValue(undefined);
 	clipboardWriteMock.mockResolvedValue(undefined);
-	postMock.mockResolvedValue({
-		data: {
-			shellTerminal: {
-				handleId: "shellterm-github",
-				workingDir: "/tmp/auth",
-				title: "Connect GitHub",
-				createdAt: "2026-07-04T10:00:00Z",
-			},
-		},
-		error: undefined,
-	});
-	deleteMock.mockResolvedValue({ error: undefined });
 	useUiStore.setState({
 		orchestratorReplacementErrors: {},
 		orchestratorStartupErrors: {},
@@ -233,17 +171,6 @@ beforeEach(() => {
 });
 
 describe("global board first launch", () => {
-	it("runs the lightweight requirements preflight while loading the board", async () => {
-		respondWith([], []);
-		renderBoard(<SessionsBoard />);
-
-		await waitFor(() => {
-			expect(getMock.mock.calls.some(([url]) => url === "/api/v1/projects")).toBe(true);
-			expect(getMock.mock.calls.some(([url]) => url === "/api/v1/sessions")).toBe(true);
-		});
-		expect(await screen.findByText("New project")).toBeInTheDocument();
-		expect(getMock.mock.calls.some(([url]) => url === "/api/v1/system/requirements")).toBe(true);
-	});
 
 	it("renders the board shell while the daemon is booting", async () => {
 		respondWith([], []);
@@ -251,9 +178,6 @@ describe("global board first launch", () => {
 		lastShell = {
 			daemonStatus: { state: "starting" } as ShellContextValue["daemonStatus"],
 			workspaceStartupState: "loading",
-			cloneProject: cloneProjectMock,
-			createProject: createProjectMock,
-			initializeProjectRepository: initializeProjectRepositoryMock,
 			openRemoteProjectSettings: vi.fn(),
 		};
 		render(
@@ -268,187 +192,8 @@ describe("global board first launch", () => {
 		expect(screen.getByTestId("daemon-startup-loader")).toBeInTheDocument();
 	});
 
-	it("shows the import chooser instead of empty columns when no projects exist", async () => {
-		respondWith([], []);
-		renderBoard(<SessionsBoard />);
 
-		expect(await screen.findByText("New project")).toBeInTheDocument();
-		expect(screen.getByText("How do you want to start?")).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Clone a repo" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Open a workspace" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Open a local folder" })).toBeInTheDocument();
-		expect(columnCount()).toBe(0);
-		// The welcome carries its own orientation — no dangling "Board" header.
-		expect(screen.queryByText("Board")).not.toBeInTheDocument();
-	});
 
-	it("keeps GitHub sign-in user initiated when the board loads signed out", async () => {
-		respondWith([], [], false);
-		renderBoard(<StrictMode><SessionsBoard /></StrictMode>);
-
-		expect(await screen.findByText("New project")).toBeInTheDocument();
-		expect(screen.queryByTestId("github-auth-terminal")).not.toBeInTheDocument();
-		expect(postMock).not.toHaveBeenCalledWith("/api/v1/system/github-auth/terminal");
-	});
-
-	it("does not open GitHub sign-in when the initial auth check succeeds", async () => {
-		respondWith([], []);
-		renderBoard(<SessionsBoard />);
-
-		expect(await screen.findByText("New project")).toBeInTheDocument();
-		expect(postMock).not.toHaveBeenCalledWith("/api/v1/system/github-auth/terminal");
-	});
-
-	describe("explicit GitHub setup", () => {
-		it("starts sign-in once on user action and focuses the attached terminal", async () => {
-			respondWith([], [], false);
-			renderBoard(<StrictMode><GitHubSetupPanel onReady={vi.fn()} /></StrictMode>);
-
-			expect(postMock).not.toHaveBeenCalled();
-			await userEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
-			await screen.findByTestId("github-auth-terminal");
-			expect(postMock).toHaveBeenCalledExactlyOnceWith("/api/v1/system/github-auth/terminal");
-			expect(screen.getByTestId("terminal-pane")).toHaveAttribute("data-focus-requested", "false");
-			act(() => terminalPanePropsMock.mock.lastCall?.[0].onTerminalStateChange?.("attached"));
-			expect(screen.getByTestId("terminal-pane")).toHaveAttribute("data-focus-requested", "true");
-		});
-
-		it("adopts a daemon-owned login after renderer state is lost", async () => {
-			respondWith([], [], false);
-			const originalGet = getMock.getMockImplementation()!;
-			getMock.mockImplementation(async (url: string) => url === "/api/v1/shell-terminals"
-				? { data: { shellTerminals: [{ handleId: "surviving-login", title: "Connect GitHub", workingDir: "/tmp/auth", createdAt: "2026-07-04T10:00:00Z" }] } }
-				: originalGet(url));
-			const first = renderBoard(<GitHubSetupPanel onReady={vi.fn()} />);
-			await userEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
-			await waitFor(() => expect(terminalPanePropsMock).toHaveBeenCalledWith(expect.objectContaining({ terminalTarget: expect.objectContaining({ handleId: "surviving-login" }) })));
-			first.unmount();
-			terminalPanePropsMock.mockClear();
-			renderBoard(<GitHubSetupPanel onReady={vi.fn()} />);
-			await userEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
-			await waitFor(() => expect(terminalPanePropsMock).toHaveBeenCalledWith(expect.objectContaining({ terminalTarget: expect.objectContaining({ handleId: "surviving-login" }) })));
-			expect(postMock).not.toHaveBeenCalled();
-		});
-
-		it("does not spawn when daemon terminal reconciliation fails", async () => {
-			respondWith([], [], false);
-			const originalGet = getMock.getMockImplementation()!;
-			getMock.mockImplementation(async (url: string) => url === "/api/v1/shell-terminals"
-				? { error: new Error("Terminal list unavailable") }
-				: originalGet(url));
-			renderBoard(<GitHubSetupPanel onReady={vi.fn()} />);
-			// Keep the retry, without racing its default one-second delay against findByRole.
-			lastQueryClient!.setQueryDefaults(shellTerminalsQueryKey, { retryDelay: 0 });
-			await userEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
-			expect(await screen.findByRole("alert")).toHaveTextContent("Terminal list unavailable");
-			expect(getMock.mock.calls.filter(([url]) => url === "/api/v1/shell-terminals")).toHaveLength(2);
-			expect(postMock).not.toHaveBeenCalled();
-		});
-
-		it("preserves the app-owned login across skipping setup and remounting", async () => {
-			respondWith([], [], false);
-			const onSkip = vi.fn();
-			const view = renderBoard(<GitHubSetupPanel onReady={vi.fn()} onSkip={onSkip} />);
-			await userEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
-			await screen.findByTestId("github-auth-terminal");
-			await userEvent.click(screen.getByRole("button", { name: "Continue without it" }));
-			expect(onSkip).toHaveBeenCalledOnce();
-			view.unmount();
-			render(<QueryClientProvider client={lastQueryClient!}><ShellProvider value={lastShell!}><GitHubSetupPanel onReady={vi.fn()} /></ShellProvider></QueryClientProvider>);
-			await screen.findByTestId("github-auth-terminal");
-			expect(postMock).toHaveBeenCalledOnce();
-			expect(deleteMock).not.toHaveBeenCalled();
-		});
-
-		it("retains the login handle when retry cannot close its PTY", async () => {
-			respondWith([], [], false);
-			renderBoard(<GitHubSetupPanel onReady={vi.fn()} />);
-			await userEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
-			await screen.findByTestId("github-auth-terminal");
-			act(() => terminalPanePropsMock.mock.lastCall?.[0].onTerminalStateChange?.("exited"));
-			deleteMock.mockResolvedValue({ error: new Error("Close failed") });
-			await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
-			await waitFor(() => {
-				expect(deleteMock).toHaveBeenCalledOnce();
-				expect(lastQueryClient!.isMutating()).toBe(0);
-			});
-			expect(screen.getByTestId("github-auth-terminal")).toBeInTheDocument();
-			expect(postMock).toHaveBeenCalledOnce();
-		});
-
-		it("retains the login handle when cleanup after sign-in fails", async () => {
-			respondWith([], [], false);
-			const onReady = vi.fn();
-			renderBoard(<GitHubSetupPanel onReady={onReady} />);
-			await userEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
-			await screen.findByTestId("github-auth-terminal");
-			deleteMock.mockResolvedValue({ error: new Error("Close failed") });
-			respondWith([], [], true);
-			await act(async () => { await lastQueryClient!.invalidateQueries({ queryKey: ["github-auth-requirement"] }); });
-			await waitFor(() => {
-				expect(deleteMock).toHaveBeenCalledOnce();
-				expect(lastQueryClient!.isMutating()).toBe(0);
-			});
-			expect(onReady).toHaveBeenCalledOnce();
-			expect(screen.getByTestId("github-auth-terminal")).toBeInTheDocument();
-			expect(postMock).toHaveBeenCalledOnce();
-		});
-
-		it("retries an exited login after closing its previous terminal", async () => {
-			respondWith([], [], false);
-			renderBoard(<GitHubSetupPanel onReady={vi.fn()} />);
-			await userEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
-			await screen.findByTestId("github-auth-terminal");
-			act(() => terminalPanePropsMock.mock.lastCall?.[0].onTerminalStateChange?.("attached"));
-			act(() => terminalPanePropsMock.mock.lastCall?.[0].onTerminalStateChange?.("exited"));
-			await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
-			await waitFor(() => expect(deleteMock).toHaveBeenCalledWith("/api/v1/shell-terminals/{handleId}", { params: { path: { handleId: "shellterm-github" } } }));
-			await waitFor(() => expect(postMock).toHaveBeenCalledTimes(2));
-			act(() => terminalPanePropsMock.mock.lastCall?.[0].onTerminalStateChange?.("attached"));
-			expect(screen.getByTestId("terminal-pane")).toHaveAttribute("data-focus-requested", "true");
-		});
-
-		it("keeps explicit sign-in available when GitHub CLI readiness is unknown", async () => {
-			respondWith([], [], false, null);
-			renderBoard(<GitHubSetupPanel onReady={vi.fn()} />);
-			expect(postMock).not.toHaveBeenCalled();
-			expect(screen.queryByRole("button", { name: "Get GitHub CLI" })).not.toBeInTheDocument();
-			await userEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
-			await screen.findByTestId("github-auth-terminal");
-			act(() => terminalPanePropsMock.mock.lastCall?.[0].onTerminalStateChange?.("attached"));
-			expect(screen.getByTestId("terminal-pane")).toHaveAttribute("data-focus-requested", "true");
-		});
-	});
-
-	it("opens the native folder picker from the Project card", async () => {
-		respondWith([], []);
-		chooseDirectoryMock.mockResolvedValue(null);
-		renderBoard(<SessionsBoard />);
-
-		await userEvent.click(await screen.findByRole("button", { name: "Open a local folder" }));
-		expect(chooseDirectoryMock).toHaveBeenCalledTimes(1);
-		expect(chooseDirectoryMock).toHaveBeenCalledWith("Choose a project repository");
-	});
-
-	it("opens the native folder picker from the Workspace card", async () => {
-		respondWith([], []);
-		chooseDirectoryMock.mockResolvedValue(null);
-		renderBoard(<SessionsBoard />);
-
-		await userEvent.click(await screen.findByRole("button", { name: "Open a workspace" }));
-		expect(chooseDirectoryMock).toHaveBeenCalledTimes(1);
-		expect(chooseDirectoryMock).toHaveBeenCalledWith("Choose a workspace folder");
-	});
-
-	it("shows a visible error when the folder picker fails", async () => {
-		respondWith([], []);
-		chooseDirectoryMock.mockRejectedValue(new Error("dialog unavailable"));
-		renderBoard(<SessionsBoard />);
-
-		await userEvent.click(await screen.findByRole("button", { name: "Open a local folder" }));
-		const messages = await screen.findAllByText("dialog unavailable");
-		expect(messages.some((el) => !el.classList.contains("sr-only"))).toBe(true);
-	});
 
 	it("keeps the columns once a project exists", async () => {
 		respondWith([project], [workerSession]);
@@ -465,9 +210,6 @@ describe("global board first launch", () => {
 		lastShell = {
 			daemonStatus: { state: "stopped", code: "exited" } as ShellContextValue["daemonStatus"],
 			workspaceStartupState: "loading",
-			cloneProject: cloneProjectMock,
-			createProject: createProjectMock,
-			initializeProjectRepository: initializeProjectRepositoryMock,
 			openRemoteProjectSettings: vi.fn(),
 		};
 		render(
@@ -522,8 +264,8 @@ describe("project board with no sessions", () => {
 		await userEvent.click(spawnButton);
 		await userEvent.click(await screen.findByRole("button", { name: "Create as Terminal UI" }));
 
-		expect(spawnOrchestratorMock).toHaveBeenNthCalledWith(1, "proj-1", "board", false, undefined);
-		expect(spawnOrchestratorMock).toHaveBeenNthCalledWith(2, "proj-1", "board", false, "tui");
+		expect(spawnOrchestratorMock).toHaveBeenNthCalledWith(1, "proj-1", false, undefined);
+		expect(spawnOrchestratorMock).toHaveBeenNthCalledWith(2, "proj-1", false, "tui");
 	});
 
 	it("opens project settings instead of spawning when no orchestrator agent is configured", async () => {
@@ -730,7 +472,7 @@ describe("shared project board actions", () => {
 		for (const button of screen.getAllByRole("button", { name: "Spawn orchestrator agent" })) expect(button).toBeEnabled();
 		await userEvent.click(await screen.findByRole("button", { name: "Create as Terminal UI" }));
 		await waitFor(() => expect(spawnOrchestratorMock).toHaveBeenCalledTimes(2));
-		expect(spawnOrchestratorMock).toHaveBeenLastCalledWith("proj-1", "board", false, "tui");
+		expect(spawnOrchestratorMock).toHaveBeenLastCalledWith("proj-1", false, "tui");
 		await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({
 			to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "proj-1", sessionId: "orch-retry" },
 		}));

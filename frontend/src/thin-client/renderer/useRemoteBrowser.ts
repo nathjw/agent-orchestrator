@@ -1,46 +1,30 @@
-import type { BrowserViewModel } from "../../renderer/hooks/useBrowserView";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-export type {
-	BrowserNavState,
-	BrowserViewModel,
-	ClosedBrowserTab,
-	ObservedBrowserAgentActivity,
-} from "../../renderer/hooks/useBrowserView";
 
-const idle = async () => undefined;
-const model: BrowserViewModel = {
+export type BrowserNavState = {
+	viewId: string;
+	url: string;
+	title: string;
+	canGoBack: boolean;
+	canGoForward: boolean;
+	isLoading: boolean;
+};
+export type RemoteBrowserOptions = {
+	sessionId: string;
+	origin?: { hostId: string; sessionId: string; proxyBase: string };
+	active: boolean;
+	poppedOut: boolean;
+	terminated?: boolean;
+	sessionEnded?: boolean;
+	previewUrl?: string;
+	previewRevision?: number;
+};
+const emptyNav: BrowserNavState = {
 	viewId: "",
-	navState: { viewId: "", url: "", title: "", canGoBack: false, canGoForward: false, isLoading: false },
-	slotRef: () => undefined,
-	navigate: idle,
-	goBack: idle,
-	goForward: idle,
-	reload: idle,
-	stop: idle,
-	findState: { viewId: "", tabId: "", query: "", activeMatchOrdinal: 0, matches: 0, finalUpdate: true },
-	findOpenRequest: 0,
-	findInPage: idle,
-	stopFindInPage: idle,
-	tabs: [],
-	activeTabId: "",
-	tabNotice: "",
-	selectTab: idle,
-	closeTab: idle,
-	openTab: idle,
-	openLink: idle,
-	reorderTabs: () => undefined,
-	closedTabs: [],
-	reopenClosedTab: idle,
-	devtoolsState: { viewId: "", open: false, activeTabId: "", placement: "undocked" },
-	profileState: { viewId: "", profileId: null, temporary: true },
-	openDevTools: idle,
-	closeDevTools: idle,
-	setDevToolsPlacement: idle,
-	agentBrowserActive: false,
-	agentBrowserActivity: null,
-	destroy: () => undefined,
-	annotationMode: false,
-	setAnnotationMode: idle,
+	url: "",
+	title: "",
+	canGoBack: false,
+	canGoForward: false,
+	isLoading: false,
 };
 export type RemoteBrowserCommand = {
 	type: string;
@@ -56,18 +40,25 @@ export type RemoteBrowserCommand = {
 	text?: string;
 	modifiers?: number;
 };
-export type RemoteBrowserModel = BrowserViewModel & {
+export type RemoteBrowserModel = {
+	viewId: string;
+	navState: BrowserNavState;
+	navigate: (url: string) => Promise<void>;
+	openLink: (url: string) => Promise<void>;
+	goBack: () => Promise<void>;
+	goForward: () => Promise<void>;
+	reload: () => Promise<void>;
+	stop: () => Promise<void>;
+	destroy: () => void;
 	remote: { frame?: string; connected: boolean; error: string; send: (command: RemoteBrowserCommand) => void; retry: () => void };
 };
 
 // Only a token-bearing connection to the owning daemon is used. Web content
 // executes there; this renderer receives JPEG frames and navigation metadata.
-export function useBrowserView(
-	options: Parameters<typeof import("../../renderer/hooks/useBrowserView").useBrowserView>[0],
-): RemoteBrowserModel {
+export function useBrowserView(options: RemoteBrowserOptions): RemoteBrowserModel {
 	const origin = options.origin;
 	const [frame, setFrame] = useState<string>();
-	const [nav, setNav] = useState(model.navState);
+	const [nav, setNav] = useState(emptyNav);
 	const [connected, setConnected] = useState(false);
 	const [error, setError] = useState("");
 	const [revision, setRevision] = useState(0);
@@ -75,7 +66,7 @@ export function useBrowserView(
 	const pendingURL = useRef(options.previewUrl ?? "");
 	useEffect(() => {
 		pendingURL.current = options.previewUrl ?? "";
-		setNav(model.navState);
+		setNav(emptyNav);
 		setFrame(undefined);
 		// Preview changes within a session are handled separately below.
 	}, [origin?.hostId, origin?.sessionId, options.sessionId]);
@@ -146,7 +137,6 @@ export function useBrowserView(
 	}, [options.previewUrl, options.previewRevision, send]);
 	return useMemo(
 		() => ({
-			...model,
 			viewId: options.sessionId,
 			navState: nav,
 			navigate: async (url: string) => send({ type: "navigate", url }),

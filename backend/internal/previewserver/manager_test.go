@@ -296,7 +296,7 @@ func TestPreviewEnvironmentDoesNotInheritDaemonCredentials(t *testing.T) {
 			"PATH=/usr/bin",
 			"HOME=/home/test",
 			"GITHUB_TOKEN=secret",
-			"AO_BROWSER_RUNTIME_TOKEN=runtime-secret",
+			"AO_BROWSER_CAPABILITY=runtime-secret",
 		},
 		map[string]string{"PROJECT_TOKEN": "shared", "PUBLIC_FLAG": "project", "LITERAL": "${PORT}"},
 		map[string]string{"PUBLIC_FLAG": "enabled", "EXPANDED": "${PORT}"},
@@ -304,7 +304,7 @@ func TestPreviewEnvironmentDoesNotInheritDaemonCredentials(t *testing.T) {
 		4173,
 	)
 	joined := strings.Join(env, "\n")
-	if strings.Contains(joined, "GITHUB_TOKEN") || strings.Contains(joined, "AO_BROWSER_RUNTIME_TOKEN") {
+	if strings.Contains(joined, "GITHUB_TOKEN") || strings.Contains(joined, "AO_BROWSER_CAPABILITY") {
 		t.Fatalf("preview inherited daemon credentials: %v", env)
 	}
 	for _, want := range []string{"PATH=/usr/bin", "HOME=/home/test", "PROJECT_TOKEN=shared", "PUBLIC_FLAG=enabled", "LITERAL=${PORT}", "EXPANDED=4173", "AO_SESSION_ID=session-1"} {

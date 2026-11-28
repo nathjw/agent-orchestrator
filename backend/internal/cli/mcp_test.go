@@ -81,14 +81,12 @@ func TestMCPInitializeNegotiatesTheProtocolVersion(t *testing.T) {
 
 func TestMCPListsChatTools(t *testing.T) {
 	tools := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools
-	if len(tools) != 2 || tools[0].Name != "html_preview" || tools[1].Name != "html_render" {
+	if len(tools) != 1 || tools[0].Name != "html_render" {
 		t.Fatalf("tools = %+v", tools)
 	}
 	for _, tool := range tools {
-		// html_render can write an artifact file, so only html_preview is read-only.
-		preview := tool.Name == "html_preview"
-		want := map[string]any{"readOnlyHint": preview, "destructiveHint": false, "openWorldHint": true,
-			"idempotentHint": preview}
+		want := map[string]any{"readOnlyHint": false, "destructiveHint": false, "openWorldHint": true,
+			"idempotentHint": false}
 		for key, value := range want {
 			if tool.Annotations[key] != value {
 				t.Errorf("%s %s = %v, want %v", tool.Name, key, tool.Annotations[key], value)
@@ -98,12 +96,9 @@ func TestMCPListsChatTools(t *testing.T) {
 			t.Errorf("%s html schema = %v", tool.Name, html)
 		}
 	}
-	if got := tools[0].InputSchema.Required; !slices.Equal(got, []string{"html"}) || tools[0].InputSchema.Properties["width"] == nil {
-		t.Errorf("html_preview schema: required %q, properties %v", got, tools[0].InputSchema.Properties)
-	}
-	if got := tools[1].InputSchema.Required; !slices.Equal(got, []string{"html", "title"}) || tools[1].InputSchema.Properties["height"] == nil ||
-		tools[1].InputSchema.Properties["artifact"]["type"] != "boolean" {
-		t.Errorf("html_render schema: required %q, properties %v", got, tools[1].InputSchema.Properties)
+	if got := tools[0].InputSchema.Required; !slices.Equal(got, []string{"html", "title"}) || tools[0].InputSchema.Properties["height"] == nil ||
+		tools[0].InputSchema.Properties["artifact"]["type"] != "boolean" {
+		t.Errorf("html_render schema: required %q, properties %v", got, tools[0].InputSchema.Properties)
 	}
 }
 
@@ -183,51 +178,6 @@ func TestMCPHTMLRenderWithArtifactNamesTheFileOrTheError(t *testing.T) {
 	}
 }
 
-func TestMCPHTMLPreviewReturnsTheScreenshotAndReport(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "aa-47")
-	cfg := setConfigEnv(t)
-	srv, capture := renderServer(t, http.StatusOK,
-		`{"screenshot":{"mimeType":"image/png","data":"iVBORw0KGgo=","width":390,"height":412},"contentHeight":412,`+
-			`"consoleMessages":[{"level":"error","text":"d3 is not defined"}]}`)
-	writeRunFileFor(t, cfg, srv)
-	gone := filepath.Join(t.TempDir(), "gone.png")
-
-	got := runMCP(t, mcpCall("html_preview", map[string]any{"html": `<img src="` + gone + `">`, "width": 390}))[0].Result
-	if capture.path != "/api/v1/sessions/aa-47/renders/check" || !strings.Contains(capture.body, `"width":390`) {
-		t.Fatalf("hit %s with %s", capture.path, capture.body)
-	}
-	if got.IsError || len(got.Content) != 2 || got.Content[0].Type != "image" || got.Content[0].MimeType != "image/png" ||
-		got.Content[0].Data != "iVBORw0KGgo=" {
-		t.Fatalf("result = %+v", got)
-	}
-	// JSON-encoded, so a Windows path's backslashes are escaped as in the report.
-	goneJSON, _ := json.Marshal(gone)
-	want := `{"width":390,"contentHeight":412,"consoleMessages":[{"level":"error","text":"d3 is not defined"}],"missingImages":[` + string(goneJSON) + `]}`
-	if got.Content[1].Type != "text" || got.Content[1].Text != want {
-		t.Fatalf("report = %s, want %s", got.Content[1].Text, want)
-	}
-}
-
-// A check that ran without network says so, so the agent knows why remote
-// resources did not load.
-func TestMCPHTMLPreviewSaysWhenTheCheckRanWithoutNetwork(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "aa-47")
-	cfg := setConfigEnv(t)
-	srv, _ := renderServer(t, http.StatusOK,
-		`{"screenshot":{"mimeType":"image/png","data":"iVBORw0KGgo=","width":720,"height":120},"contentHeight":120,"consoleMessages":[],"network":"none"}`)
-	writeRunFileFor(t, cfg, srv)
-
-	reply := runMCP(t, mcpCall("html_preview", map[string]any{"html": "<p>x</p>"}))[0]
-	if len(reply.Result.Content) != 2 || !strings.Contains(reply.Result.Content[1].Text, renderCheckOfflineNote) {
-		t.Fatalf("result = %+v, want the offline note", reply.Result)
-	}
-	stdout, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
-		"render", "--check", writePage(t, []byte("<p>x</p>")), "--out", filepath.Join(t.TempDir(), "c.png"))
-	if err != nil || !strings.Contains(stdout, renderCheckOfflineNote) {
-		t.Fatalf("render --check: err=%v stdout=%s, want the offline note", err, stdout)
-	}
-}
-
 func TestMCPToolFailuresAreToolResults(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "aa-47")
 	cfg := setConfigEnv(t)
@@ -245,7 +195,7 @@ func TestMCPToolFailuresAreToolResults(t *testing.T) {
 			"invalid render: a title is required (RENDER_INVALID) [request q1]"},
 		{"missing image", mcpCall("html_render", map[string]any{"html": `<img src="` + gone + `">`, "title": "x"}),
 			"These local images could not be read: " + gone + ". Use absolute paths to existing image files, or remove them."},
-		{"html over the cap", mcpCall("html_preview", map[string]any{"html": strings.Repeat("a", maxMCPHTMLChars+1)}),
+		{"html over the cap", mcpCall("html_render", map[string]any{"html": strings.Repeat("a", maxMCPHTMLChars+1)}),
 			"html is too long; the limit is 512000 characters and 1048576 bytes"},
 	}
 	for _, tc := range cases {

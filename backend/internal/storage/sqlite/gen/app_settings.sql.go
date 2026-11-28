@@ -14,7 +14,7 @@ import (
 
 const getAppSettings = `-- name: GetAppSettings :one
 
-SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, general_agents FROM app_settings WHERE id = 1
+SELECT id, default_session_mode, updated_at, harness_defaults, session_retention_days, account_handoff, limit_history, general_agents FROM app_settings WHERE id = 1
 `
 
 // Daemon-owned user preferences. One row, seeded by migration 0042, so a read
@@ -26,10 +26,7 @@ func (q *Queries) GetAppSettings(ctx context.Context) (AppSetting, error) {
 		&i.ID,
 		&i.DefaultSessionMode,
 		&i.UpdatedAt,
-		&i.CloudOffering,
 		&i.HarnessDefaults,
-		&i.VersionRefresh,
-		&i.ComputerUse,
 		&i.SessionRetentionDays,
 		&i.AccountHandoff,
 		&i.LimitHistory,
@@ -77,20 +74,6 @@ type SetAccountHandoffParams struct {
 
 func (q *Queries) SetAccountHandoff(ctx context.Context, arg SetAccountHandoffParams) error {
 	_, err := q.db.ExecContext(ctx, setAccountHandoff, arg.AccountHandoff, arg.UpdatedAt)
-	return err
-}
-
-const setComputerUse = `-- name: SetComputerUse :exec
-UPDATE app_settings SET computer_use = ?, updated_at = ? WHERE id = 1
-`
-
-type SetComputerUseParams struct {
-	ComputerUse bool
-	UpdatedAt   time.Time
-}
-
-func (q *Queries) SetComputerUse(ctx context.Context, arg SetComputerUseParams) error {
-	_, err := q.db.ExecContext(ctx, setComputerUse, arg.ComputerUse, arg.UpdatedAt)
 	return err
 }
 
@@ -165,19 +148,5 @@ type SetSessionRetentionDaysParams struct {
 
 func (q *Queries) SetSessionRetentionDays(ctx context.Context, arg SetSessionRetentionDaysParams) error {
 	_, err := q.db.ExecContext(ctx, setSessionRetentionDays, arg.SessionRetentionDays, arg.UpdatedAt)
-	return err
-}
-
-const setVersionRefresh = `-- name: SetVersionRefresh :exec
-UPDATE app_settings SET version_refresh = ?, updated_at = ? WHERE id = 1
-`
-
-type SetVersionRefreshParams struct {
-	VersionRefresh bool
-	UpdatedAt      time.Time
-}
-
-func (q *Queries) SetVersionRefresh(ctx context.Context, arg SetVersionRefreshParams) error {
-	_, err := q.db.ExecContext(ctx, setVersionRefresh, arg.VersionRefresh, arg.UpdatedAt)
 	return err
 }

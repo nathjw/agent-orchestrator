@@ -7,14 +7,12 @@ import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
 import { Button } from "./ui/button";
 import { TopbarActionError } from "./TopbarActionError";
 import { OrchestratorReplyIcon, orchestratorReplyLabel } from "./OrchestratorReplyIcon";
-import { captureTopbarAction } from "../lib/topbar-telemetry";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
-export function ProjectBoardActions({ actions, placement, quiet = false, cloud = false, style }: {
+export function ProjectBoardActions({ actions, placement, quiet = false, style }: {
 	actions: ProjectOrchestratorAction;
 	placement: "header" | "empty";
 	quiet?: boolean;
-	cloud?: boolean;
 	style?: CSSProperties;
 }) {
 	const { t } = useTranslation();
@@ -40,7 +38,6 @@ export function ProjectBoardActions({ actions, placement, quiet = false, cloud =
 						data-priority={header ? "secondary" : undefined}
 						disabled={busy}
 						onClick={() => {
-							if (header) captureTopbarAction("open_orchestrator", "board");
 							openOrchestrator();
 						}}
 						variant={orchestratorVariant}
@@ -66,11 +63,10 @@ export function ProjectBoardActions({ actions, placement, quiet = false, cloud =
 						data-priority={header ? "primary" : undefined}
 						disabled={isProjectRestarting || isProvisioning}
 						onClick={() => {
-							if (header) captureTopbarAction("new_task", "board");
 							openNewTask();
 						}}
 						// The header's one filled action is New task.
-						variant={header ? "primary" : quiet || cloud ? "quiet" : "secondary"}
+						variant={header ? "primary" : quiet ? "quiet" : "secondary"}
 					>
 						<Plus className="size-icon-md" aria-hidden="true" />
 						<span data-compact-label={header ? "" : undefined}>{t(header ? "newTask.task" : "shell.newTask")}</span>

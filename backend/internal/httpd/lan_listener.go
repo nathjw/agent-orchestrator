@@ -14,9 +14,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
-	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
 )
 
@@ -43,9 +41,9 @@ type LANManager struct {
 // NewLANManager wraps handler in the LAN control-block and authMiddleware
 // (backed by the shared state) and returns a manager that can start/stop the
 // network-facing listener. Most callers want NewMobileLAN, which owns the state.
-func NewLANManager(handler http.Handler, state *authState, defaultPort int, log *slog.Logger, sink ports.EventSink) *LANManager {
+func NewLANManager(handler http.Handler, state *authState, defaultPort int, log *slog.Logger) *LANManager {
 	lock := newLockout(time.Now)
-	auth := authMiddleware(state, lock, newMobileConnectReporter(sink, time.Now))
+	auth := authMiddleware(state, lock)
 	m := &LANManager{
 		handler:     lanControlBlock(auth(remoteJSONCompression(handler))),
 		defaultPort: defaultPort,
@@ -59,11 +57,9 @@ func NewLANManager(handler http.Handler, state *authState, defaultPort int, log 
 
 // lanControlBlockedPrefixes are the loopback-only daemon-control route
 // prefixes that must never be reachable through the LAN listener: /shutdown,
-// the telemetry routes under /internal/, and the Connect Mobile control
+// the internal control routes and the Connect Mobile control
 // surface under /api/v1/mobile, developer maintenance routes under /api/v1/dev,
-// host-mutating installer routes under /api/v1/system/install, desktop control
-// through Cua Driver under /api/v1/computer-use and the switch that hands it to
-// new chat sessions at /api/v1/settings/computer-use, and personal
+// host-mutating installer routes under /api/v1/system/install, and personal
 // Codex account-management routes under /api/v1/agents/codex/accounts and
 // /api/v1/agents/codex/account-switches (the harmless read-only Codex model
 // routes stay reachable so mobile can pick a model). Some routes
@@ -82,8 +78,7 @@ var lanControlBlockedPrefixes = []string{
 	"/api/v1/desktop",
 	"/api/v1/side-chats/launch",
 	"/api/v1/system/install",
-	"/api/v1/computer-use",
-	"/api/v1/settings/computer-use",
+
 	"/api/v1/agents/codex/accounts",
 	"/api/v1/agents/codex/account-switches",
 }
@@ -139,8 +134,8 @@ func IsLANControlBlockedPathForTest(path string) bool { return isLANControlBlock
 // outside this package (the daemon) cannot construct an authState directly
 // since it is unexported; this gives them a LANManager that owns one, and the
 // daemon rotates the connection password exclusively via SetPasswordHash.
-func NewMobileLAN(handler http.Handler, hostID string, defaultPort int, log *slog.Logger, sink ports.EventSink) *LANManager {
-	return NewLANManager(expectedHostGuard(hostID)(handler), &authState{}, defaultPort, log, sink)
+func NewMobileLAN(handler http.Handler, hostID string, defaultPort int, log *slog.Logger) *LANManager {
+	return NewLANManager(expectedHostGuard(hostID)(handler), &authState{}, defaultPort, log)
 }
 
 // expectedHostGuard prevents a saved address from sending work to a different
@@ -176,29 +171,6 @@ func (m *LANManager) SetPasswordHash(hash string) {
 		if err := ln.closeConnections(""); err != nil {
 			m.log.Warn("close LAN connections after password rotation", "err", err)
 		}
-	}
-}
-
-// SetAccountTokenHash rotates the separate account credential without changing
-// the password used for direct/mobile pairing. Only connections authenticated
-// with the retired account token are closed; the pairing request must survive.
-func (m *LANManager) SetAccountTokenHash(hash string) {
-	if localprofile.Enabled {
-		hash = ""
-	}
-	m.transitionMu.Lock()
-	defer m.transitionMu.Unlock()
-	previous := m.state.accountHash()
-	if previous == hash {
-		return
-	}
-	m.state.setAccountHash(hash)
-	m.lock.resetAll()
-	m.mu.Lock()
-	ln := m.ln
-	m.mu.Unlock()
-	if ln != nil && previous != "" {
-		_ = ln.closeConnections(previous)
 	}
 }
 
@@ -249,9 +221,6 @@ func (m *LANManager) ConnectedCredentials() map[string]bool {
 	}
 	return connected
 }
-
-// AccountTokenHash returns the currently accepted account credential digest.
-func (m *LANManager) AccountTokenHash() string { return m.state.accountHash() }
 
 // PasswordHash returns the current connection password hash. Used to snapshot the
 // prior hash before an enable/regenerate so a failed persist can be rolled back.

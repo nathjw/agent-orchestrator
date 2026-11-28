@@ -1,5 +1,5 @@
 import { refKey } from "./hosts";
-import { resumeOrchestrator, spawnOrchestrator, type OrchestratorSpawnSource } from "./spawn-orchestrator";
+import { resumeOrchestrator, spawnOrchestrator } from "./spawn-orchestrator";
 import { sessionAgentExited, type WorkspaceSession } from "../types/workspace";
 
 const inFlight = new Map<string, Promise<string>>();
@@ -12,7 +12,6 @@ export function openRemoteOrchestrator(
 	orchestrator?: WorkspaceSession,
 	mode?: "tui",
 	clean = false,
-	source: OrchestratorSpawnSource = "sidebar",
 ): Promise<string> {
 	const key = `${refKey({ host: hostId, id: projectId })}:${clean ? "clean" : "ensure"}`;
 	const current = inFlight.get(key);
@@ -23,7 +22,7 @@ export function openRemoteOrchestrator(
 			await resumeOrchestrator(orchestrator.id, hostId);
 			return orchestrator.id;
 		}
-		return spawnOrchestrator(projectId, source, clean, mode, undefined, hostId);
+		return spawnOrchestrator(projectId, clean, mode, undefined, hostId);
 	})();
 	inFlight.set(key, request);
 	void request.finally(() => {

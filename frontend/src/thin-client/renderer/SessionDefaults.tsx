@@ -41,8 +41,8 @@ export function SessionDefaults({ hostId, hostLabel, connected, onSaveState, sav
 		{interfaceSetting.error && <p role="alert" className="text-sm text-error">{interfaceSetting.error}</p>}
 		<ProjectSettingsEditor initialValues={initial} section="agents" rolesToEdit={["worker"]}
 			capabilities={{ workflow: false, sessionPrefix: false, intake: false, reviewer: false, requiredAgents: false }}
-			details={[]} modelScope={() => ""} modelHostId={hostId} disabled={!connected} onSaveState={onSaveState}
-			renderAgent={(props) => <LocalAgentPicker {...props} projectId="" hostId={hostId} agentsQuery={agents} />}
+			details={[]} modelHostId={hostId} disabled={!connected} onSaveState={onSaveState}
+			renderAgent={(props) => <LocalAgentPicker {...props} hostId={hostId} agentsQuery={agents} />}
 			save={async (draft) => {
 				if (!draft.workerAgent) throw new Error("Choose a default session harness before saving.");
 				saveSessionDefaults(hostId, { harness: draft.workerAgent, model: draft.workerModel, mode: draft.workerMode, effort: draft.workerEffort, approvalMode: (draft.workerPermissions || "auto") as ApprovalMode });

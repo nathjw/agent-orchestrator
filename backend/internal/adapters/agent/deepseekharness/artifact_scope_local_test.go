@@ -1,5 +1,3 @@
-//go:build ao_local
-
 package deepseekharness
 
 import (

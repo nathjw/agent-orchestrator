@@ -36,17 +36,14 @@ func TestOpenPreservesDataDirectoryCharacters(t *testing.T) {
 			if err := st.Close(); err != nil {
 				t.Fatal(err)
 			}
-			ro, err := OpenReadOnly(context.Background(), dir)
+			reopened, err := Open(dir)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer ro.Close()
-			row, ok, err := ro.GetProject(context.Background(), "marker")
+			defer reopened.Close()
+			row, ok, err := reopened.GetProject(context.Background(), "marker")
 			if err != nil || !ok || row.Path != filepath.Join(dir, "repo") {
-				t.Fatalf("read-only opened wrong database: row=%+v ok=%v err=%v", row, ok, err)
-			}
-			if err := ro.UpsertProject(context.Background(), domain.ProjectRecord{ID: "forbidden", Path: "/forbidden"}); err == nil {
-				t.Fatal("read-only URI allowed a write")
+				t.Fatalf("reopened wrong database: row=%+v ok=%v err=%v", row, ok, err)
 			}
 		})
 	}

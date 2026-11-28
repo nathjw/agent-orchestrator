@@ -42,7 +42,6 @@ export function ReviewerPicker({
 	mode,
 	effort,
 	inherited = {},
-	projectId,
 	hostId,
 	disabled = false,
 	ariaLabel,
@@ -60,7 +59,6 @@ export function ReviewerPicker({
 	effort: string;
 	/** What an empty session field inherits from the project's reviewer for this agent. */
 	inherited?: ReviewerModelConfig;
-	projectId: string;
 	hostId?: string;
 	disabled?: boolean;
 	ariaLabel: string;
@@ -86,7 +84,7 @@ export function ReviewerPicker({
 	const needsSetup = agents !== undefined && !ranked.some((agent) => agent.id === harness && selectable(agent));
 	const management = useAgentManagementMenu(needsSetup ? harness : undefined, hostId);
 
-	const catalogQuery = useQuery(agentModelsQueryOptions(harness, projectId, hostId));
+	const catalogQuery = useQuery(agentModelsQueryOptions(harness, hostId));
 	const catalog = catalogQuery.data;
 	const { models: offered } = useOfferedModels(harness, catalog?.models, { hostId, keep: [model, mode] });
 	const isMode = catalog?.selectionMode === "mode";
@@ -236,7 +234,7 @@ export function ReviewerPicker({
 							</OptionMenuSub>
 							{rows.length > 0 ? (
 								<OptionMenuSub closeOnSelect>
-									<OptionMenuSubTrigger label={t(isMode ? "settings.cloudProject.mode" : "agentSwitch.model")} value={runsWithLabel} />
+									<OptionMenuSubTrigger label={t(isMode ? "settings.models.mode" : "agentSwitch.model")} value={runsWithLabel} />
 									<OptionMenuSubContent scrollable className={CHAT_PICKER_SUB_CLASS}>
 										<div className="model-menu-scroll max-h-[calc(var(--size-select-menu-max)-var(--space-2)*2)] overflow-y-auto overscroll-contain">
 											{model || mode ? (

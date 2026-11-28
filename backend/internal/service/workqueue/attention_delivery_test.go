@@ -233,12 +233,12 @@ func attentionDeliveryFixture(t *testing.T) (*Service, *sqlite.Store, *SessionRu
 	i = read(t, s, i.ID)
 	now := time.Now().UTC()
 	orchestrator, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "p", Kind: domain.KindOrchestrator,
-		Harness: domain.HarnessFake, Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: now, UpdatedAt: now})
+		Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: now, UpdatedAt: now})
 	if err != nil {
 		t.Fatal(err)
 	}
 	lead, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker,
-		Harness: domain.HarnessFake, Mode: domain.SessionModeTUI, Activity: domain.Activity{State: domain.ActivityIdle},
+		Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI, Activity: domain.Activity{State: domain.ActivityIdle},
 		ClientRequestID: domain.CoordinationWorkDeliveryID(domain.WorkQueueLeadRequestID(i.ID)), ClientRequestHash: "lead", ClientRequestCommitted: true,
 		CreatedAt: now, UpdatedAt: now})
 	if err != nil {

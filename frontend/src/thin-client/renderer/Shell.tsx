@@ -40,7 +40,6 @@ import { AgentStopDialog } from "./AgentStopDialog";
 import { SidebarProvider } from "../../renderer/components/ui/sidebar";
 import { TitlebarNav } from "../../renderer/components/TitlebarNav";
 import { useRemoveProject, isRemoveTarget } from "../../renderer/hooks/useRemoveProject";
-import { useCloudCp } from "../../renderer/hooks/useCloudCp";
 import { GlobalToast } from "../../renderer/components/GlobalToast";
 import { ProjectArchive } from "./ProjectArchive";
 import { SessionDefaults } from "./SessionDefaults";
@@ -48,9 +47,6 @@ import { WorkItemDefaults } from "./WorkItemDefaults";
 import { readWorkItemDefaults } from "./work-item-defaults";
 import { useBackNavigation } from "../../renderer/lib/back-navigation";
 
-const noLocalExecution = async (): Promise<never> => {
-	throw new Error("Choose a remote host. Local execution is unavailable in AO Remote.");
-};
 
 export function ThinShell() {
 	const chatWidth = useChatWidth();
@@ -94,16 +90,12 @@ export function ThinShell() {
 	const pendingDefaultsNavigation = useRef<(() => void) | undefined>(undefined);
 	const closeSettings = useUiStore((state) => state.closeSettings);
 	const [archiveTarget, setArchiveTarget] = useState<{ projectId: string; hostId: string }>();
-	const archiveWorkspace = archiveTarget && workspaces.find((item) => isRemoveTarget(item, archiveTarget.projectId, archiveTarget.hostId, false));
-	// The thin build aliases this hook to its disabled Cloud client; removal is
-	// restricted to verified remote rows and reuses upstream rollback/error handling.
-	const disabledCloud = useCloudCp(false);
+	const archiveWorkspace = archiveTarget && workspaces.find((item) => isRemoveTarget(item, archiveTarget.projectId, archiveTarget.hostId));
 	const removeProject = useRemoveProject({
-		findWorkspace: (projectId, target) => workspaces.find((item) => Boolean(target) && isRemoveTarget(item, projectId, target, false)),
+		findWorkspace: (projectId, target) => workspaces.find((item) => Boolean(target) && isRemoveTarget(item, projectId, target)),
 		isViewing: (workspace) => route.hostId === workspace.hostId && (
 			route.projectId === workspace.id || workspace.sessions.some((session) => session.id === route.sessionId)
 		),
-		cloud: disabledCloud,
 	});
 	const afterDefaultsSaved = (action: () => void) => {
 		useSessionInsightsStore.getState().close();
@@ -201,7 +193,6 @@ export function ThinShell() {
 		const preset = defaults ? defaultsConfig(defaults) : undefined;
 		const reviewer = input.reviewerAgent ?? defaults?.reviewerHarness;
 		const config = await resolveRemoteModels(hostId, {
-			defaultBranch: input.defaultBranch,
 			worker: {
 				agent: input.workerAgent,
 				...(defaults?.workerAgent === input.workerAgent ? { agentConfig: preset?.worker?.agentConfig } : {}),
@@ -259,9 +250,6 @@ export function ThinShell() {
 		workspaceStartupState: "ready",
 		remoteHosts: hosts,
 		retryRemoteHosts: () => void refresh(),
-		createProject: noLocalExecution,
-		cloneProject: noLocalExecution,
-		initializeProjectRepository: noLocalExecution,
 		openRemoteProjectSettings: (target, projectId) => useUiStore.getState().openProjectSettings(projectId, target),
 	};
 	const visiblePanel = panel;
@@ -419,7 +407,6 @@ export function ThinShell() {
 				</main>
 				{creationHost && <CreateProjectFlow
 					key={creationHost.hostId}
-					mode="choose"
 					initialOpen
 					openSignal={projectCreation?.signal}
 					agentDefaults={creationDefaults ? {
@@ -443,7 +430,7 @@ export function ThinShell() {
 					workspace={archiveWorkspace}
 					hostLabel={hosts.find((item) => item.hostId === archiveTarget.hostId)?.label ?? archiveTarget.hostId}
 					onClose={() => setArchiveTarget(undefined)}
-					onConfirm={() => removeProject(archiveWorkspace.id, archiveTarget.hostId, false)}
+					onConfirm={() => removeProject(archiveWorkspace.id, archiveTarget.hostId)}
 				/>}
 				{projectSettings && projectSettingsHost && (
 					<RemoteProjectSettings

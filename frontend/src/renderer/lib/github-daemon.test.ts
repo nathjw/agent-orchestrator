@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { GitHubDaemonError, isGitHubAuthInvalidError, listGitHubRepos } from "./github-daemon";
+import { GitHubDaemonError, getGitHubStatus } from "./github-daemon";
 
 vi.mock("./api-client", () => ({
 	getApiBaseUrl: () => "http://127.0.0.1:3002",
-	reportingFetch: (input: Request) => fetch(input),
+	daemonFetch: (input: Request) => fetch(input),
 }));
 
 describe("GitHub daemon client", () => {
@@ -20,10 +20,9 @@ describe("GitHub daemon client", () => {
 			headers: { "Content-Type": "application/json" },
 		}));
 
-		const error = await listGitHubRepos().catch((caught: unknown) => caught);
+		const error = await getGitHubStatus().catch((caught: unknown) => caught);
 
 		expect(error).toBeInstanceOf(GitHubDaemonError);
 		expect(error).toMatchObject({ status: 401, code: "GITHUB_AUTH_INVALID" });
-		expect(isGitHubAuthInvalidError(error)).toBe(true);
 	});
 });

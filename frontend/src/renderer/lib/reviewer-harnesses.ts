@@ -11,28 +11,7 @@ import type { components } from "../../api/schema";
 export type ReviewerHarnessId = NonNullable<components["schemas"]["TriggerReviewRequest"]["harness"]>;
 
 const REVIEWER_HARNESS_IDS = [
-	"agy",
-	"aider",
-	"amp",
-	"auggie",
-	"autohand",
-	"claude-code",
-	"codex",
-	"cline",
-	"copilot",
-	"crush",
-	"cursor",
-	"devin",
-	"droid",
-	"grok",
-	"kilocode",
-	"kiro",
-	"kimi",
-	"kimchi",
-	"muse",
-	"opencode",
-	"opencode-v2",
-	"pi",
+	"claude-code", "codex", "copilot", "grok", "kimi", "opencode", "opencode-v2",
 ] as const satisfies readonly ReviewerHarnessId[];
 
 type UnlistedReviewerHarness = Exclude<ReviewerHarnessId, (typeof REVIEWER_HARNESS_IDS)[number]>;
@@ -45,21 +24,13 @@ export const WORKER_DEFAULT_REVIEWERS: Readonly<Partial<Record<string, ReviewerH
 	"claude-code": "claude-code",
 	codex: "codex",
 	opencode: "opencode",
-	muse: "muse",
-	kimchi: "kimchi",
 };
 
 export function toReviewerHarnessId(value?: string): ReviewerHarnessId | undefined {
 	return value && KNOWN_REVIEWER_HARNESS_IDS.has(value) ? (value as ReviewerHarnessId) : undefined;
 }
 
-// Cloud runs only these reviewers (the control plane's
-// supportedCloudReviewerHarnesses), so a worker's mapped default outside them
-// falls back to Claude Code there, as the control plane's does.
-const CLOUD_REVIEWER_HARNESS_IDS: ReadonlySet<string> = new Set(["claude-code", "codex", "cursor"]);
-
-/** The reviewer a worker agent gets when none is chosen: the local mapping, kept to the reviewers the place it runs supports. */
-export function defaultReviewerHarness(workerHarness: string, cloud = false): ReviewerHarnessId {
-	const mapped = WORKER_DEFAULT_REVIEWERS[workerHarness] ?? "claude-code";
-	return cloud && !CLOUD_REVIEWER_HARNESS_IDS.has(mapped) ? "claude-code" : mapped;
+/** The reviewer used when no explicit reviewer is configured. */
+export function defaultReviewerHarness(workerHarness: string): ReviewerHarnessId {
+	return WORKER_DEFAULT_REVIEWERS[workerHarness] ?? "claude-code";
 }

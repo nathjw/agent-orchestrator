@@ -2,6 +2,7 @@ package systeminstall
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -10,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -36,10 +36,7 @@ func TestOfficialManagedRecipesInstallInsideTheRelease(t *testing.T) {
 	}{
 		TargetOpencode: {env: map[string]string{"VERSION": "1.19.3"}, args: []string{"--no-modify-path"}},
 		TargetKimi:     {env: map[string]string{"KIMI_INSTALL_DIR": dir, "KIMI_CODE_HOME": dir + "/.install-home/.kimi-code", "KIMI_VERSION": "1.19.3", "KIMI_NO_MODIFY_PATH": "1"}},
-		TargetGoose:    {env: map[string]string{"GOOSE_BIN_DIR": dir + "/bin", "GOOSE_VERSION": "v1.19.3", "CONFIGURE": "false"}},
-		TargetMemcode:  {env: map[string]string{"MEMCODE_INSTALL_DIR": dir + "/bin", "MEMCODE_VERSION": "v1.19.3"}},
-		TargetFX:       {env: map[string]string{"FX_INSTALL_DIR": dir + "/bin"}, args: []string{"v1.19.3"}},
-		TargetOMP:      {env: map[string]string{"PI_INSTALL_DIR": dir + "/bin"}, args: []string{"--binary", "--ref", "v1.19.3"}},
+
 		TargetQwen: {env: map[string]string{
 			"QWEN_INSTALL_LIB_DIR": dir + "/lib", "QWEN_INSTALL_BIN_DIR": dir + "/bin",
 			"QWEN_INSTALL_VERSION": "1.19.3", "QWEN_INSTALL_METHOD": "standalone", "QWEN_NO_MODIFY_PATH": "1",
@@ -49,13 +46,6 @@ func TestOfficialManagedRecipesInstallInsideTheRelease(t *testing.T) {
 			"CODEX_RELEASE": "1.19.3", "CODEX_NON_INTERACTIVE": "1",
 		}},
 		TargetOpencodeV2: {env: map[string]string{"VERSION": "1.19.3"}, args: []string{"--no-modify-path"}},
-		TargetAmp:        {env: map[string]string{"AMP_HOME": dir, "AMP_VERSION": "1.19.3"}},
-		TargetAutohand: {env: map[string]string{
-			"AUTOHAND_INSTALL_DIR": dir + "/bin", "AUTOHAND_VERSION": "1.19.3",
-			"AUTOHAND_SKIP_ZIT_INSTALL": "1", "AUTOHAND_SKIP_COMPUTER_CONTROL_INSTALL": "1", "AUTOHAND_INSTALL_FIRST_RUN": "no",
-		}},
-		TargetAgy:   {args: []string{"--dir", dir + "/bin"}},
-		TargetDroid: {},
 	} {
 		t.Run(string(target), func(t *testing.T) {
 			recipe, ok := officialManagedRecipes[target]
@@ -89,10 +79,9 @@ func TestOfficialManagedRecipesInstallInsideTheRelease(t *testing.T) {
 	}
 }
 
-// An OpenCode installed with its official installer updates while a session
-// runs it: the installer runs into a release of AO's own, and the user's copy
-// and the running session's files are left alone.
-func TestOfficialInstallerUpdatesBesideARunningSession(t *testing.T) {
+// Official updates wait for live sessions, then install an AO-owned release
+// without overwriting the user's copy.
+func TestOfficialInstallerUpdatesAfterSessionsEnd(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("managed launchers are symlinks on Unix")
 	}
@@ -129,15 +118,13 @@ func TestOfficialInstallerUpdatesBesideARunningSession(t *testing.T) {
 		}
 		return nil
 	})
-	s.mu.Lock()
-	s.updateAdvisories = map[Target]UpdateAdvisory{TargetOpencode: {
-		AgentID: string(TargetOpencode), Status: UpdateStatusBehindLatest, LatestVersion: "1.19.3",
-		MaintenanceMethod: "official-installer", CheckedAt: time.Now(),
-	}}
-	s.mu.Unlock()
 
-	if _, err := s.StartAgentOperation(context.Background(), TargetOpencode, "official-installer", AgentOperationUpdate, ""); err != nil {
-		t.Fatalf("update with a session running = %v, want it to install beside the session", err)
+	if _, err := s.StartAgentOperation(context.Background(), TargetOpencode, "official-installer", AgentOperationUpdate, "1.19.3"); !errors.Is(err, ErrHarnessActive) {
+		t.Fatalf("update with live session = %v, want blocked", err)
+	}
+	s.sessions = sessionListerStub{}
+	if _, err := s.StartAgentOperation(context.Background(), TargetOpencode, "official-installer", AgentOperationUpdate, "1.19.3"); err != nil {
+		t.Fatal(err)
 	}
 	s.workers.Wait()
 	job, _ := s.Status(context.Background(), TargetOpencode)
@@ -155,7 +142,7 @@ func TestOfficialInstallerUpdatesBesideARunningSession(t *testing.T) {
 		t.Fatal("the installer inherits the daemon's environment, want only the recipe's")
 	}
 	if got := envValue(scripts[0].Env, "VERSION"); got != "1.19.3" {
-		t.Fatalf("installer VERSION = %q, want the advisory's release", got)
+		t.Fatalf("installer VERSION = %q, want the requested release", got)
 	}
 	assertResolvesInto(t, launcher, release)
 }
@@ -176,30 +163,11 @@ func assertResolvesInto(t *testing.T, launcher, release string) {
 
 // Droid's own script kills every running droid, so AO downloads the pinned
 // release and its checksum from where the script gets them.
-func TestDroidDownloadsThePinnedReleaseWithoutItsScript(t *testing.T) {
-	argv, err := droidDownloadCommand("/rel/v2", "0.244.0", "darwin", "arm64")
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "https://downloads.factory.ai/factory-cli/releases/0.244.0/darwin/arm64/droid"
-	if len(argv) != 7 || argv[0] != "/bin/sh" || argv[4] != want || argv[5] != want+".sha256" || argv[6] != "/rel/v2/bin/droid" {
-		t.Fatalf("argv = %q", argv)
-	}
-	if strings.Contains(argv[2], "kill") {
-		t.Fatal("the download must never stop running droids")
-	}
-	if argv, _ := droidDownloadCommand("/rel/v2", "0.244.0", "linux", "amd64"); !strings.Contains(argv[4], "/linux/x64-baseline/") {
-		t.Fatalf("Intel download = %q, want the baseline build", argv[4])
-	}
-	if _, err := droidDownloadCommand("/rel/v2", "", "darwin", "arm64"); err == nil {
-		t.Fatal("an unpinned download must fail instead of guessing a release")
-	}
-}
 
 // Codex's cask upgrade deletes the codex-resources a running session can
 // still load, so AO updates a cask install with Codex's own installer into a
 // release of its own and leaves the cask alone.
-func TestCodexCaskUpdatesWithItsInstallerBesideARunningSession(t *testing.T) {
+func TestCodexCaskUpdatesWithItsInstallerAfterSessionsEnd(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("managed launchers are symlinks on Unix")
 	}
@@ -253,15 +221,13 @@ func TestCodexCaskUpdatesWithItsInstallerBesideARunningSession(t *testing.T) {
 		}
 		return nil
 	})
-	s.mu.Lock()
-	s.updateAdvisories = map[Target]UpdateAdvisory{TargetCodex: {
-		AgentID: string(TargetCodex), Status: UpdateStatusBehindLatest, LatestVersion: "0.163.0",
-		MaintenanceMethod: "homebrew", maintenanceCask: true, maintenancePackage: "codex", CheckedAt: time.Now(),
-	}}
-	s.mu.Unlock()
 
-	if _, err := s.StartAgentOperation(context.Background(), TargetCodex, "homebrew", AgentOperationUpdate, ""); err != nil {
-		t.Fatalf("update with a session running = %v, want it to install beside the session", err)
+	if _, err := s.StartAgentOperation(context.Background(), TargetCodex, "homebrew", AgentOperationUpdate, "0.163.0"); !errors.Is(err, ErrHarnessActive) {
+		t.Fatalf("update with live session = %v, want blocked", err)
+	}
+	s.sessions = sessionListerStub{}
+	if _, err := s.StartAgentOperation(context.Background(), TargetCodex, "homebrew", AgentOperationUpdate, "0.163.0"); err != nil {
+		t.Fatal(err)
 	}
 	s.workers.Wait()
 	job, _ := s.Status(context.Background(), TargetCodex)
@@ -281,7 +247,7 @@ func TestCodexCaskUpdatesWithItsInstallerBesideARunningSession(t *testing.T) {
 		t.Fatalf("CODEX_INSTALL_DIR = %q, want inside %s", got, release)
 	}
 	if got := envValue(scripts[0].Env, "CODEX_RELEASE"); got != "0.163.0" {
-		t.Fatalf("CODEX_RELEASE = %q, want the advisory's release", got)
+		t.Fatalf("CODEX_RELEASE = %q, want the requested release", got)
 	}
 	assertResolvesInto(t, launcher, release)
 }
@@ -295,24 +261,18 @@ type managedOfficialFixture struct {
 	root     string
 	launcher string
 	mu       sync.Mutex
-	latest   string
 	scripts  []ports.InstallScriptCommand
 }
 
-func newManagedOfficialFixture(t *testing.T, target Target, userCopy, userVersion, latest string, pin func(env []string) string) *managedOfficialFixture {
+func newManagedOfficialFixture(t *testing.T, target Target, userCopy, userVersion string, pin func(env []string) string) *managedOfficialFixture {
 	t.Helper()
-	f := &managedOfficialFixture{root: t.TempDir(), latest: latest}
+	f := &managedOfficialFixture{root: t.TempDir()}
 	s := newTestService("linux", "bash", "sh")
 	s.managedRoot = f.root
 	s.releases = &releaseStoreStub{}
 	// No package manager owns the copy.
 	s.ownsInstallation = func(context.Context, string, string, string, bool) (bool, error) { return false, nil }
-	s.managedVersion = fixedManagedVersion("9.9.9", nil)
-	s.officialVersion = func(context.Context, Target) (string, error) {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		return f.latest, nil
-	}
+
 	recipe := officialManagedRecipes[target]
 	f.launcher = filepath.Join(f.root, "bin", filepath.Base(userCopy))
 	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
@@ -341,93 +301,6 @@ func newManagedOfficialFixture(t *testing.T, target Target, userCopy, userVersio
 	})
 	f.s = s
 	return f
-}
-
-func (f *managedOfficialFixture) setLatest(latest string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.latest = latest
-}
-
-// After AO updates Kimi into a release of its own, sessions run AO's
-// launcher, which is not where Kimi's installer puts kimi. The next advisory
-// must still name the official installer, or AO stays on that release.
-func TestManagedOfficialReleaseStaysUpdatable(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("managed launchers are symlinks on Unix")
-	}
-	f := newManagedOfficialFixture(t, TargetKimi, "/Users/me/.kimi-code/bin/kimi", "kimi, version 1.19.2", "1.19.3",
-		func(env []string) string { return "kimi, version " + envValue(env, "KIMI_VERSION") })
-	ctx := context.Background()
-	for i, latest := range []string{"1.19.3", "1.19.4"} {
-		f.setLatest(latest)
-		advisory, err := f.s.UpdateAdvisory(ctx, TargetKimi, true)
-		if err != nil || advisory.Status != UpdateStatusBehindLatest || advisory.MaintenanceMethod != "official-installer" || advisory.LatestVersion != latest {
-			t.Fatalf("update %d: advisory = %+v, %v; want official-installer behind %s", i+1, advisory, err, latest)
-		}
-		if _, err := f.s.StartAgentOperation(ctx, TargetKimi, "", AgentOperationUpdate, ""); err != nil {
-			t.Fatalf("update %d: %v", i+1, err)
-		}
-		f.s.workers.Wait()
-		if job, _ := f.s.Status(ctx, TargetKimi); job.Status != StatusSucceeded {
-			t.Fatalf("update %d: job = %+v", i+1, job)
-		}
-	}
-	var pins []string
-	for _, script := range f.scripts {
-		pins = append(pins, envValue(script.Env, "KIMI_VERSION"))
-	}
-	if !slices.Equal(pins, []string{"1.19.3", "1.19.4"}) {
-		t.Fatalf("installer pins = %q, want one per update", pins)
-	}
-	assertResolvesInto(t, f.launcher, filepath.Join(f.root, string(TargetKimi), "versions", "v2"))
-	if advisory, err := f.s.UpdateAdvisory(ctx, TargetKimi, true); err != nil || advisory.Status != UpdateStatusCurrent || advisory.MaintenanceMethod != "official-installer" {
-		t.Fatalf("advisory after the second update = %+v, %v", advisory, err)
-	}
-}
-
-// Harnesses with a managed recipe but no update command of their own are
-// offered their official installer, which installs into AO's releases
-// wherever the user's copy is, and are compared with the release that
-// installer would install.
-func TestOfficialInstallsOfferTheirManagedRecipe(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("managed launchers are symlinks on Unix")
-	}
-	for _, tt := range []struct {
-		target   Target
-		userCopy string
-	}{
-		{TargetMemcode, "/Users/me/.local/bin/memcode"},
-		{TargetOpencodeV2, "/Users/me/.opencode/bin/opencode-v2"},
-		{TargetQwen, "/Users/me/.local/bin/qwen"},
-		{TargetAgy, "/Users/me/.local/bin/agy"},
-	} {
-		t.Run(string(tt.target), func(t *testing.T) {
-			f := newManagedOfficialFixture(t, tt.target, tt.userCopy, "0.4.0", "0.5.0", func([]string) string { return "0.5.0" })
-			var looked []Target
-			f.s.officialVersion = func(_ context.Context, target Target) (string, error) {
-				looked = append(looked, target)
-				return "0.5.0", nil
-			}
-			advisory, err := f.s.UpdateAdvisory(context.Background(), tt.target, false)
-			if err != nil || advisory.Status != UpdateStatusBehindLatest || advisory.MaintenanceMethod != "official-installer" ||
-				advisory.Source != officialReleaseSource || !slices.Equal(looked, []Target{tt.target}) {
-				t.Fatalf("advisory = %+v, %v, looked up %v", advisory, err, looked)
-			}
-			// Without AO's releases only a harness's own update command can
-			// update the user's copy.
-			want := ""
-			if _, ok := vendorUpdateCommands[tt.target]; ok {
-				want = "official-installer"
-			}
-			f.s.managedRoot = ""
-			advisory, err = f.s.UpdateAdvisory(context.Background(), tt.target, true)
-			if err != nil || advisory.MaintenanceMethod != want {
-				t.Fatalf("advisory without managed installs = %+v, %v; want method %q", advisory, err, want)
-			}
-		})
-	}
 }
 
 // Reinstall repairs the Codex copy sessions run: AO's release, installed by
@@ -501,4 +374,30 @@ func TestCodexCaskReinstallRepairsTheManagedRelease(t *testing.T) {
 		t.Fatalf("installer runs = %+v, want one pinned to the recorded release", scripts)
 	}
 	assertResolvesInto(t, launcher, filepath.Join(root, string(TargetCodex), "versions", "v1"))
+}
+
+func TestManagedOfficialReleaseStaysUpdatable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("managed launchers are symlinks on Unix")
+	}
+	f := newManagedOfficialFixture(t, TargetKimi, "/Users/me/.kimi-code/bin/kimi", "kimi, version 1.19.2",
+		func(env []string) string { return "kimi, version " + envValue(env, "KIMI_VERSION") })
+	ctx := context.Background()
+	for i, latest := range []string{"1.19.3", "1.19.4"} {
+		if _, err := f.s.StartAgentOperation(ctx, TargetKimi, "", AgentOperationUpdate, latest); err != nil {
+			t.Fatalf("update %d: %v", i+1, err)
+		}
+		f.s.workers.Wait()
+		if job, _ := f.s.Status(ctx, TargetKimi); job.Status != StatusSucceeded {
+			t.Fatalf("update %d: job = %+v", i+1, job)
+		}
+	}
+	var pins []string
+	for _, script := range f.scripts {
+		pins = append(pins, envValue(script.Env, "KIMI_VERSION"))
+	}
+	if !slices.Equal(pins, []string{"1.19.3", "1.19.4"}) {
+		t.Fatalf("installer pins = %q, want one per update", pins)
+	}
+	assertResolvesInto(t, f.launcher, filepath.Join(f.root, string(TargetKimi), "versions", "v2"))
 }

@@ -6,51 +6,27 @@ const api = vi.hoisted(() => ({ POST: vi.fn() }));
 vi.mock("../lib/api-client", () => ({ apiClient: api, apiErrorMessage: () => "Request failed" }));
 vi.mock("../lib/host-clients", () => ({ clientForSessionHost: () => api }));
 
+function streamResult(result: { path: string; remoteUrl: string; preparationId: string }) {
+	return { data: new Response(`data: ${JSON.stringify({ result })}\n\n`).body };
+}
+
 beforeEach(() => { api.POST.mockReset(); });
 
-it.each([404, 405])("allows cloning on an older daemon without destination preflight (%s)", async (status) => {
-	api.POST.mockResolvedValueOnce({ error: { message: "Route unavailable" }, response: { status } });
-	const { result } = renderHook(() => usePreparedClone("older-host"));
-	const input = { remoteUrl: "https://github.com/acme/repo.git", destinationParent: "/projects" };
-	const signal = new AbortController().signal;
-	await expect(result.current.checkDestination(input, signal)).resolves.toEqual({
-		remoteUrl: input.remoteUrl, path: "", exists: false, canUseExisting: false,
-	});
-	expect(api.POST).toHaveBeenCalledWith("/api/v1/projects/clone/check", { body: input, signal });
-	const conflict = { code: "CLONE_DESTINATION_EXISTS", message: "Destination exists" };
-	api.POST.mockResolvedValueOnce({ error: conflict, response: { status: 409 } });
-	await expect(result.current.prepare(input.remoteUrl, input.destinationParent)).rejects.toBe(conflict);
-	expect(result.current.current()).toBeNull();
-});
-
-it.each([400, 401, 403, 500, 503])("preserves destination check failures other than missing routes (%s)", async (status) => {
+it.each([400, 401, 403, 404, 405, 500, 503])("preserves destination check failures, including missing routes (%s)", async (status) => {
 	const error = { message: "Could not inspect destination" };
 	api.POST.mockResolvedValueOnce({ error, response: { status } });
 	const { result } = renderHook(() => usePreparedClone("remote-host"));
 	await expect(result.current.checkDestination({ remoteUrl: "file:///source", destinationParent: "/projects" }, new AbortController().signal)).rejects.toBe(error);
 });
 
-it.each([404, 405])("preserves a legacy daemon's checkout when leaving (%s)", async (status) => {
-	const prepared = { path: "/projects/source", remoteUrl: "file:///source", preparationId: "legacy-owned" };
-	api.POST.mockResolvedValueOnce({ response: { status } });
-	const { result } = renderHook(() => usePreparedClone("legacy-host"));
-	await result.current.checkDestination({ remoteUrl: prepared.remoteUrl, destinationParent: "/projects" }, new AbortController().signal);
-	api.POST.mockResolvedValueOnce({ data: prepared });
-	await result.current.prepare(prepared.remoteUrl, "/projects");
-	await act(() => result.current.cleanup());
-	expect(result.current.current()).toBeNull();
-	expect(api.POST).toHaveBeenCalledTimes(2);
-	expect(api.POST.mock.calls.some(([path]) => path === "/api/v1/projects/clone/cleanup")).toBe(false);
-});
-
 it("only bypasses an existing destination for the current flow's owned checkout", async () => {
 	const prepared = { path: "/projects/source", remoteUrl: "file:///source", preparationId: "owned" };
 	const destination = { remoteUrl: prepared.remoteUrl, path: prepared.path, exists: true, canUseExisting: true };
 	api.POST.mockResolvedValue({ data: destination });
-	const { result } = renderHook(() => usePreparedClone());
+	const { result } = renderHook(() => usePreparedClone("test-host"));
 	const input = { remoteUrl: prepared.remoteUrl, destinationParent: "~/projects" };
 	await expect(result.current.checkDestination(input, new AbortController().signal)).resolves.toEqual(destination);
-	api.POST.mockResolvedValueOnce({ data: prepared });
+	api.POST.mockResolvedValueOnce(streamResult(prepared));
 	await result.current.prepare(input.remoteUrl, input.destinationParent);
 	await expect(result.current.checkDestination(input, new AbortController().signal)).resolves.toEqual({ ...destination, exists: false, canUseExisting: false });
 	act(() => result.current.complete());
@@ -62,7 +38,7 @@ it("releases a checkout on a daemon supporting safe cleanup", async () => {
 	api.POST.mockResolvedValueOnce({ data: { ...prepared, exists: false, canUseExisting: false } });
 	const { result } = renderHook(() => usePreparedClone("current-host"));
 	await result.current.checkDestination({ remoteUrl: prepared.remoteUrl, destinationParent: "/projects" }, new AbortController().signal);
-	api.POST.mockResolvedValueOnce({ data: prepared });
+	api.POST.mockResolvedValueOnce(streamResult(prepared));
 	await result.current.prepare(prepared.remoteUrl, "/projects");
 	api.POST.mockResolvedValueOnce({});
 	await act(() => result.current.cleanup());
@@ -72,28 +48,11 @@ it("releases a checkout on a daemon supporting safe cleanup", async () => {
 	expect(result.current.current()).toBeNull();
 });
 
-it("only releases files-preserving ownership when a legacy host upgrades during the flow", async () => {
-	const prepared = { path: "/projects/source", remoteUrl: "file:///source", preparationId: "legacy-owned" };
-	const input = { remoteUrl: prepared.remoteUrl, destinationParent: "/projects" };
-	api.POST.mockResolvedValueOnce({ response: { status: 404 } });
-	const { result } = renderHook(() => usePreparedClone("upgrading-host"));
-	await result.current.checkDestination(input, new AbortController().signal);
-	api.POST.mockResolvedValueOnce({ data: prepared });
-	await result.current.prepare(input.remoteUrl, input.destinationParent);
-	api.POST.mockResolvedValueOnce({ data: { ...prepared, exists: true, canUseExisting: true } });
-	await result.current.checkDestination(input, new AbortController().signal);
-	api.POST.mockResolvedValueOnce({});
-	await act(() => result.current.cleanup());
-	expect(api.POST).toHaveBeenLastCalledWith("/api/v1/projects/clone/cleanup", {
-		body: { path: prepared.path, preparationId: prepared.preparationId, keepCheckout: true },
-	});
-});
-
 it("cancels the active clone request", async () => {
 	api.POST.mockImplementation((_path, { signal }: { signal: AbortSignal }) => new Promise((_resolve, reject) => {
 		signal.addEventListener("abort", () => reject(new DOMException("Cancelled", "AbortError")), { once: true });
 	}));
-	const { result } = renderHook(() => usePreparedClone());
+	const { result } = renderHook(() => usePreparedClone("test-host"));
 	const pending = result.current.prepare("file:///source", "~/projects");
 	const rejection = expect(pending).rejects.toMatchObject({ name: "AbortError" });
 	act(() => result.current.cancel());
@@ -103,8 +62,8 @@ it("cancels the active clone request", async () => {
 
 it("retains a checkout and its original input spelling for validation retries", async () => {
 	const prepared = { path: "/Users/example/projects/source", remoteUrl: "file:///source", preparationId: "prepared" };
-	api.POST.mockResolvedValue({ data: prepared });
-	const { result } = renderHook(() => usePreparedClone());
+	api.POST.mockResolvedValue(streamResult(prepared));
+	const { result } = renderHook(() => usePreparedClone("test-host"));
 	await result.current.prepare("file:///source", "~/projects");
 	expect(result.current.current()).toEqual(prepared);
 	expect(result.current.matches({ remoteUrl: "file:///source", destinationParent: "~/projects" })).toBe(true);
@@ -139,7 +98,7 @@ it("reports each streamed git step and resolves with the streamed checkout", asy
 	});
 	api.POST.mockResolvedValueOnce({ data: stream, response: { status: 200 } });
 	const onProgress = vi.fn();
-	const { result } = renderHook(() => usePreparedClone());
+	const { result } = renderHook(() => usePreparedClone("test-host"));
 	await expect(result.current.prepare(prepared.remoteUrl, "/projects", onProgress)).resolves.toEqual(prepared);
 	expect(onProgress.mock.calls.map(([progress]) => progress.phase)).toEqual(["receiving_objects", "resolving_deltas"]);
 	expect(api.POST).toHaveBeenCalledOnce();
@@ -150,15 +109,24 @@ it("reports each streamed git step and resolves with the streamed checkout", asy
 it("rejects with the daemon's error envelope from the stream", async () => {
 	const failure = { error: "bad_request", code: "GIT_CLONE_FAILED", message: "Could not clone this repository." };
 	api.POST.mockResolvedValueOnce({ data: new Response(`data: ${JSON.stringify({ error: failure })}\n\n`).body, response: { status: 200 } });
-	const { result } = renderHook(() => usePreparedClone());
+	const { result } = renderHook(() => usePreparedClone("test-host"));
 	await expect(result.current.prepare("file:///source", "/projects", vi.fn())).rejects.toEqual(failure);
 	expect(result.current.current()).toBeNull();
 });
 
-it.each([404, 405])("clones through the JSON route on a daemon without the stream (%s)", async (status) => {
-	const prepared = { path: "/projects/source", remoteUrl: "file:///source", preparationId: "json" };
-	api.POST.mockResolvedValueOnce({ error: "404 page not found", response: { status } }).mockResolvedValueOnce({ data: prepared });
-	const { result } = renderHook(() => usePreparedClone("older-host"));
-	await expect(result.current.prepare(prepared.remoteUrl, "/projects", vi.fn())).resolves.toEqual(prepared);
-	expect(api.POST.mock.calls.map(([path]) => path)).toEqual(["/api/v1/projects/clone/prepare/stream", "/api/v1/projects/clone/prepare"]);
+it.each([404, 405])("reports a missing clone stream route without retrying another route (%s)", async (status) => {
+	const error = { code: "NOT_FOUND", message: "Route unavailable" };
+	api.POST.mockResolvedValueOnce({ error, response: { status } });
+	const { result } = renderHook(() => usePreparedClone("test-host"));
+	await expect(result.current.prepare("file:///source", "/projects", vi.fn())).rejects.toBe(error);
+	expect(api.POST).toHaveBeenCalledOnce();
+	expect(result.current.current()).toBeNull();
+});
+
+it.each([undefined, {}, new Response("").body])("rejects incomplete clone replies without starting another clone: %s", async (data) => {
+	api.POST.mockResolvedValueOnce({ data });
+	const { result } = renderHook(() => usePreparedClone("test-host"));
+	await expect(result.current.prepare("file:///source", "/projects")).rejects.toThrow();
+	expect(api.POST).toHaveBeenCalledOnce();
+	expect(result.current.current()).toBeNull();
 });

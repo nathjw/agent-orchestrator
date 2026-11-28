@@ -3,12 +3,9 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
-import { settingsQueryKey } from "./useSettings";
 import { useUiStore } from "../stores/ui-store";
 
-const { createCloudClientMock, deleteSessionMock, postMock, remotePostMock } = vi.hoisted(() => ({
-	createCloudClientMock: vi.fn(),
-	deleteSessionMock: vi.fn(),
+const { postMock, remotePostMock } = vi.hoisted(() => ({
 	postMock: vi.fn(),
 	remotePostMock: vi.fn(),
 }));
@@ -17,15 +14,9 @@ vi.mock("../lib/api-client", () => ({
 	apiClient: { POST: postMock },
 	apiErrorMessage: (_error: unknown, fallback: string) => fallback,
 }));
-
-vi.mock("./useCloudCp", () => ({
-	createRendererCloudCpClient: createCloudClientMock,
-}));
 vi.mock("../lib/host-clients", () => ({
 	clientForHost: (hostId: string) => ({ POST: (...args: unknown[]) => remotePostMock(hostId, ...args) }),
 }));
-
-vi.mock("../lib/telemetry", () => ({ captureRendererEvent: vi.fn() }));
 
 import { useProjectTerminateSessionStates, useTerminateSession, useTerminateSessionState } from "./useTerminateSession";
 import { remoteWorkspaceQueryKey, workspaceQueryKey } from "./useWorkspaceQuery";
@@ -76,36 +67,11 @@ function newQueryClient() {
 }
 
 beforeEach(() => {
-	createCloudClientMock.mockReset();
-	deleteSessionMock.mockReset().mockResolvedValue({ session: { id: "session-1", desiredState: "deleted" } });
-	createCloudClientMock.mockReturnValue({ deleteSession: deleteSessionMock });
 	postMock.mockReset().mockResolvedValue({ data: { ok: true }, error: undefined });
 	remotePostMock.mockReset().mockResolvedValue({ data: { ok: true }, error: undefined });
 });
 
 describe("useTerminateSession", () => {
-	it.each([true, false])("clears review state only after a successful cloud termination (success=%s)", async (succeeds) => {
-		useUiStore.setState({ inspectorSessions: {} });
-		useUiStore.getState().setCloudReviewSelection(localSession.id, "sibling", { scope: "committed", commitSha: "abc123" });
-		useUiStore.getState().setCloudReviewRepository(localSession.id, "sibling");
-		useUiStore.getState().setCloudReviewUi(localSession.id, "sibling", { filter: "src" });
-		const before = useUiStore.getState().inspectorSessions[localSession.id];
-		if (!succeeds) deleteSessionMock.mockRejectedValue(new Error("delete failed"));
-		const queryClient = newQueryClient();
-		queryClient.setQueryData(settingsQueryKey, { cloudControlPlaneUrl: "https://cp.example.com" });
-		const { result } = renderHook(() => useTerminateSession(), { wrapper: wrapper(queryClient) });
-		await act(async () => {
-			await result.current.mutateAsync({ ...localSession, cloud: { orgId: "org-1" } }).catch(() => undefined);
-		});
-		const after = useUiStore.getState().inspectorSessions[localSession.id];
-		if (succeeds) {
-			expect(after.cloudReviewSelection).toBeUndefined();
-			expect(after.cloudReviewRepository).toBeUndefined();
-			expect(after.cloudReviewUi).toBeUndefined();
-		} else {
-			expect(after).toBe(before);
-		}
-	});
 
 	it("routes local sessions to the local daemon", async () => {
 		const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
@@ -116,7 +82,6 @@ describe("useTerminateSession", () => {
 		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/kill", {
 			params: { path: { sessionId: "session-1" } },
 		});
-		expect(createCloudClientMock).not.toHaveBeenCalled();
 	});
 
 	it("isolates a pending remote kill from matching local and other-host session IDs", async () => {
@@ -149,48 +114,6 @@ describe("useTerminateSession", () => {
 		});
 		expect(postMock).not.toHaveBeenCalled();
 		await act(async () => finishKill?.());
-	});
-
-	it("routes cloud sessions to their control-plane organization", async () => {
-		const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
-		queryClient.setQueryData(settingsQueryKey, { cloudControlPlaneUrl: "https://cp.example.com" });
-		const cloudSession: WorkspaceSession = { ...localSession, cloud: { orgId: "org-1" } };
-		const { result } = renderHook(() => useTerminateSession(), { wrapper: wrapper(queryClient) });
-
-		await act(async () => result.current.mutateAsync(cloudSession));
-
-		expect(createCloudClientMock).toHaveBeenCalledWith("https://cp.example.com");
-		expect(deleteSessionMock).toHaveBeenCalledWith("org-1", "session-1");
-		expect(postMock).not.toHaveBeenCalled();
-	});
-
-	it.each([
-		[true, []],
-		[false, [expect.objectContaining({ title: "Session archived, artifacts kept", tone: "error" })]],
-	])("asks the control plane to delete a cloud session's artifacts (confirmed=%s)", async (confirmed, toasts) => {
-		useUiStore.setState({ globalToasts: [] });
-		deleteSessionMock.mockResolvedValue({ session: { id: "session-1", desiredState: "deleted" }, artifactsDeleted: confirmed });
-		const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
-		queryClient.setQueryData(settingsQueryKey, { cloudControlPlaneUrl: "https://cp.example.com" });
-		const cloudSession = { ...localSession, cloud: { orgId: "org-1" }, deleteArtifacts: true };
-		const { result } = renderHook(() => useTerminateSession(), { wrapper: wrapper(queryClient) });
-
-		await act(async () => result.current.mutateAsync(cloudSession));
-
-		expect(deleteSessionMock).toHaveBeenCalledWith("org-1", "session-1", { deleteArtifacts: true });
-		expect(useUiStore.getState().globalToasts).toEqual(toasts);
-	});
-
-	it("fails closed when a cloud session has no configured control plane", async () => {
-		const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
-		const cloudSession: WorkspaceSession = { ...localSession, cloud: { orgId: "org-1" } };
-		const { result } = renderHook(() => useTerminateSession(), { wrapper: wrapper(queryClient) });
-
-		await expect(act(async () => result.current.mutateAsync(cloudSession))).rejects.toThrow(
-			"The cloud control plane is not configured.",
-		);
-		expect(deleteSessionMock).not.toHaveBeenCalled();
-		expect(postMock).not.toHaveBeenCalled();
 	});
 
 	// Success waits for the workspace refresh so a CDC/refetch cannot resurrect

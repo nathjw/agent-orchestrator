@@ -165,7 +165,6 @@ describe("default shortcuts", () => {
 		["model-picker", chord({ key: "M", meta: true, shift: true })],
 		["split-shell-terminal", chord({ key: "d", meta: true })],
 		["split-shell-terminal-down", chord({ key: "D", meta: true, shift: true })],
-		["dictate", chord({ key: "∂", code: "KeyD", alt: true })],
 		["open-orchestrator", chord({ key: "O", meta: true, shift: true })],
 	] as const)("macOS binds %s to its chord", (id, pressed) => {
 		expect(matchesAppShortcut(id, pressed, true)).toBe(true);

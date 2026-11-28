@@ -1,5 +1,3 @@
-import { agentSwitchTarget } from "../hooks/useCloudAgentSwitch";
-import { agentLabel } from "../lib/agent-options";
 import {
 	ArrowRightLeft,
 	Loader2,
@@ -84,22 +82,6 @@ const accountPhaseCopy: Record<SessionInterfaceTransition["phase"], string> = {
 	recovery_required: "Account switch needs attention",
 };
 
-// An agent switch is the same durable handoff, usually in the same interface;
-// it names the agent it switches to.
-const agentPhaseCopy: Record<SessionInterfaceTransition["phase"], string> = {
-	requested: "Preparing agent switch…",
-	preflighting: "Preparing the new agent…",
-	draining: "Waiting for the turn to finish…",
-	source_stopping: "Stopping the agent…",
-	source_stopped: "Handing over the conversation…",
-	target_starting: "Starting the new agent…",
-	activating: "Starting the new agent…",
-	completed: "Agent switched",
-	failed: "Agent switch failed",
-	cancelled: "Agent switch cancelled",
-	recovery_required: "Agent switch needs attention",
-};
-
 const targetStopUnconfirmedDetail =
 	"Orchestrator could not confirm the target controller stopped. Restart Orchestrator to retry shutdown before restoring the original interface.";
 
@@ -114,7 +96,6 @@ export function SessionInterfaceSwitchButton({
 	onClick,
 	onCancel,
 	showLabel = false,
-	mayStartFresh = false,
 	className,
 }: {
 	target: SessionInterfaceMode;
@@ -128,22 +109,18 @@ export function SessionInterfaceSwitchButton({
 	onCancel?: () => void;
 	/** Cloud uses a text label so the return-to-TUI action is discoverable. */
 	showLabel?: boolean;
-	mayStartFresh?: boolean;
 	className?: string;
 }) {
 	if (transition && interfaceTransitionIsActive(transition)) {
 		const needsRestart = interfaceTransitionNeedsRestart(transition);
 		const cancellable = !needsRestart && interfaceTransitionIsCancellable(transition) && Boolean(onCancel);
 		const accountMove = Boolean(transition.targetAccountId);
-		const agentTo = agentSwitchTarget(transition);
 		const statusLabel = needsRestart
-			? `${accountMove ? "Account" : agentTo ? "Agent" : "Interface"} switch needs attention. ${transition.errorDetail || targetStopUnconfirmedDetail}`
+			? `${accountMove ? "Account" : "Interface"} switch needs attention. ${transition.errorDetail || targetStopUnconfirmedDetail}`
 			: cancelError || (accountMove
 				? accountPhaseCopy[transition.phase]
-				: agentTo
-					? `${agentPhaseCopy[transition.phase]} Switching to ${agentLabel(agentTo)}.`
-					: `${phaseCopy[transition.phase]} Switching to ${targetTitleLabel(transition.targetMode)}.`);
-		const cancelLabel = accountMove ? "Cancel account switch" : `Cancel switch to ${agentTo ? agentLabel(agentTo) : targetTitleLabel(transition.targetMode)}`;
+				: `${phaseCopy[transition.phase]} Switching to ${targetTitleLabel(transition.targetMode)}.`);
+		const cancelLabel = accountMove ? "Cancel account switch" : `Cancel switch to ${targetTitleLabel(transition.targetMode)}`;
 		return (
 			<div
 				role="status"
@@ -192,7 +169,7 @@ export function SessionInterfaceSwitchButton({
 
 	const label = `Switch to ${targetLabel(target)}`;
 	const tooltipLabel = supported
-		? mayStartFresh ? `${label}. Hermes may start a fresh conversation.` : `${label} using this agent's native conversation.`
+		? `${label} using this agent's native conversation.`
 		: disabledReason || label;
 	return (
 		<Tooltip>
@@ -225,7 +202,6 @@ export function SessionInterfaceSwitchDialog({
 	open,
 	target,
 	requireExplicitTerminalStop,
-	mayStartFresh = false,
 	waitingForInput,
 	busy,
 	error,
@@ -235,7 +211,6 @@ export function SessionInterfaceSwitchDialog({
 	open: boolean;
 	target: SessionInterfaceMode;
 	requireExplicitTerminalStop?: boolean;
-	mayStartFresh?: boolean;
 	waitingForInput?: boolean;
 	busy?: boolean;
 	error?: string;
@@ -252,13 +227,8 @@ export function SessionInterfaceSwitchDialog({
 						Switch to {targetName}?
 					</DialogTitle>
 					<DialogDescription className="pt-1 text-xs leading-5">
-						{mayStartFresh ? (
-							<>The same Orchestrator-managed session and worktree continue, but Hermes may start a fresh conversation.
-								Messages and tool results may not transfer into the target agent's context; the source history stays in its original interface.</>
-						) : (
-							<>The same Orchestrator-managed session, worktree, and agent-native conversation continue in the other interface.
-								Completed messages and tool work stay in the agent's context.</>
-						)}
+						The same Orchestrator-managed session, worktree, and agent-native conversation continue in the other interface.
+						Completed messages and tool work stay in the agent's context.
 					</DialogDescription>
 				</DialogHeader>
 
@@ -451,8 +421,7 @@ export function SessionInterfaceTransitionNotice({
 	const recovered =
 		transition.phase === "recovery_required" && transition.errorCode === "DAEMON_RESTARTED";
 	const accountMove = Boolean(transition.targetAccountId);
-	const agentSwitch = Boolean(agentSwitchTarget(transition));
-	const copy = accountMove ? accountPhaseCopy : agentSwitch ? agentPhaseCopy : phaseCopy;
+	const copy = accountMove ? accountPhaseCopy : phaseCopy;
 	const historyRecoveryPolicy = interfaceTransitionHistoryRecoveryPolicy(transition);
 	const interactiveSourceUnverified =
 		transition.phase === "failed" &&
@@ -480,7 +449,7 @@ export function SessionInterfaceTransitionNotice({
 					{needsRestart
 						? copy.recovery_required
 						: recovered
-							? accountMove ? "Account switch recovered" : agentSwitch ? "Agent switch recovered" : "Interface switch recovered"
+							? accountMove ? "Account switch recovered" : "Interface switch recovered"
 							: copy[transition.phase]}
 				</strong>
 				<p className="mt-0.5 text-caption leading-4 text-muted-foreground">
@@ -490,7 +459,7 @@ export function SessionInterfaceTransitionNotice({
 						(needsRestart
 							? targetStopUnconfirmedDetail
 							: recovered
-								? accountMove ? "The session stays on its previous account." : agentSwitch ? "The session stays on its previous agent." : "Orchestrator restored the session in its last committed interface."
+								? accountMove ? "The session stays on its previous account." : "Orchestrator restored the session in its last committed interface."
 								: transition.phase === "recovery_required"
 									? "Restart Orchestrator to reconcile this session before sending more work."
 									: accountMove

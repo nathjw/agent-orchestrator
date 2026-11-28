@@ -58,7 +58,6 @@ function viewProps(overrides: Partial<TaskComposerViewProps> = {}): TaskComposer
 		model: {
 			agentId: "codex",
 			agentLabel: "Codex",
-			projectId: "project-1",
 			disabled: false,
 			value: "gpt-5",
 			mode: "",

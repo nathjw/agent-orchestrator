@@ -216,9 +216,6 @@ func (c *conversation) finishHistoryReplay() {
 	c.historyMu.Lock()
 	if c.history != nil {
 		events := append([]ports.ChatEvent(nil), c.history.events...)
-		if c.historyReconciler != nil {
-			events = c.historyReconciler(events)
-		}
 		c.historyEvents = events
 		c.historyErr = nil
 		c.historyLoaded = true
@@ -298,10 +295,7 @@ func (c *conversation) captureHistoryUserChunk(chunk *acpsdk.SessionUpdateUserMe
 		return
 	}
 	if messageID == "" {
-		if c.historyUserChunkIsMessage {
-			c.history.fallbackID++
-			messageID = fmt.Sprintf("user-%d", c.history.fallbackID)
-		} else if c.history.pendingUserID != "" {
+		if c.history.pendingUserID != "" {
 			messageID = c.history.pendingUserID
 		} else if c.history.turnUserID != "" && c.history.pendingUserText == "" && !c.history.turnHasProvider {
 			// An absent message id cannot describe a reliable boundary. Keep

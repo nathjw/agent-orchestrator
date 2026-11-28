@@ -54,7 +54,6 @@ type AgentLimitReading struct {
 
 type AgentModelCatalog struct {
 	AgentID          string
-	ProjectID        string
 	BinaryVersion    string
 	CatalogJson      string
 	Source           string
@@ -81,110 +80,11 @@ type AgentNativeSession struct {
 	LastUsedAt       time.Time
 }
 
-type AgentSwitch struct {
-	ID                      string
-	SessionID               string
-	IdempotencyKey          string
-	RequestFingerprint      string
-	FromHarness             string
-	TargetHarness           string
-	TargetNativeSessionRef  sql.NullString
-	TargetStartMode         string
-	State                   string
-	AgentHandoffStatus      string
-	SourceTranscriptStatus  string
-	SemanticHandoffIncluded int64
-	AgentHandoffPath        string
-	AgentHandoffHash        string
-	SourceGenerationID      string
-	TargetGenerationID      string
-	TargetRuntimeHandleID   string
-	TargetAcknowledgedAt    sql.NullTime
-	ErrorCode               string
-	RequestedAt             time.Time
-	UpdatedAt               time.Time
-	FinalHandoffPath        string
-	FinalHandoffHash        string
-	FailurePoint            string
-}
-
-type AgentSwitchFailureDeliveryState struct {
-	DestinationFingerprint string
-	ErrorNotBefore         sql.NullTime
-	AllNotBefore           sql.NullTime
-}
-
-type AgentSwitchFailureOutbox struct {
-	ID                      string
-	SchemaVersion           int64
-	EnvelopeEncodingVersion int64
-	DedupeKey               string
-	DestinationFingerprint  string
-	SwitchID                sql.NullString
-	ReportKind              string
-	Scope                   string
-	FailurePoint            string
-	ClassifierCallsite      string
-	Phase                   string
-	ErrorCode               string
-	FaultCode               string
-	Execution               string
-	ExecutionAttemptID      string
-	Mode                    string
-	FromHarness             string
-	TargetHarness           string
-	TargetStartMode         string
-	RuntimeBackend          string
-	CallOutcome             string
-	Ownership               string
-	Compensation            string
-	UserImpact              string
-	SourceStopConfirmed     string
-	TargetOwnerCommitted    string
-	GateRetained            string
-	RequestedAt             sql.NullTime
-	OccurredAt              time.Time
-	SanitizedStack          []byte
-	StackFingerprint        string
-	CanonicalEventJson      []byte
-	ExpiresAt               time.Time
-	AvailableAt             time.Time
-	AttemptCount            int64
-	LastAttemptAt           sql.NullTime
-	LeaseToken              sql.NullString
-	LeaseConsentGeneration  sql.NullString
-	LeaseDeliveryEpoch      sql.NullInt64
-	LeaseExpiresAt          sql.NullTime
-	DeliveredAt             sql.NullTime
-	DiscardedAt             sql.NullTime
-	LastDeliveryErrorClass  string
-}
-
-type AgentSwitchFailurePolicy struct {
-	Singleton              int64
-	Enabled                int64
-	ConsentGeneration      string
-	DestinationFingerprint string
-	UpdatedAt              time.Time
-}
-
-type AgentSwitchFailureReceipt struct {
-	DedupeKey               string
-	SwitchID                sql.NullString
-	ReportKind              string
-	DurableStateFingerprint string
-	RecordedAt              time.Time
-	RetainUntil             sql.NullTime
-}
-
 type AppSetting struct {
 	ID                   int64
 	DefaultSessionMode   domain.SessionMode
 	UpdatedAt            time.Time
-	CloudOffering        bool
 	HarnessDefaults      string
-	VersionRefresh       bool
-	ComputerUse          bool
 	SessionRetentionDays int64
 	AccountHandoff       bool
 	LimitHistory         bool
@@ -896,10 +796,6 @@ type Session struct {
 	BranchState                      string
 	RequestedOutput                  string
 	RuntimeReleasedLaunchID          string
-	StaleBinarySince                 sql.NullTime
-	StaleBinaryVersion               string
-	StaleBinaryLaunch                string
-	StaleBinarySwitchFailedAt        sql.NullTime
 	LaunchOptions                    string
 	BranchNaming                     bool
 	TemporaryBranch                  string
@@ -1034,13 +930,6 @@ type SessionSearchOwner struct {
 	Token string
 }
 
-type SessionTelemetry struct {
-	SessionID         string
-	CreatedBy         string
-	WaitingInputCount int64
-	EndClaimed        int64
-}
-
 type SessionTerminalTitle struct {
 	SessionID string
 	Title     string
@@ -1085,23 +974,6 @@ type ShellTerminal struct {
 	AppTitle                  string
 }
 
-type TelemetryEvent struct {
-	ID          string
-	OccurredAt  time.Time
-	Name        string
-	Source      string
-	Level       string
-	ProjectID   sql.NullString
-	SessionID   sql.NullString
-	RequestID   string
-	PayloadJson string
-}
-
-type TelemetryLifetimeSession struct {
-	Singleton int64
-	Count     int64
-}
-
 type UsageBinding struct {
 	ID             int64
 	SessionID      domain.SessionID
@@ -1127,45 +999,6 @@ type UsageCodexSourceDiscovery struct {
 	HasMixedChildTypes     int64
 }
 
-type UsageMessageSummary struct {
-	SessionID    string
-	PendingCount int64
-	FirstAt      sql.NullTime
-	LastAt       sql.NullTime
-	SteerCount   int64
-	SendCount    int64
-	DesktopCount int64
-	MobileCount  int64
-	CliCount     int64
-}
-
-type UsagePRMeasurement struct {
-	PRKey              string
-	ProjectID          string
-	Historical         int64
-	HistoricalMerged   int64
-	AssociatedReported int64
-	MergedReported     int64
-	ClosedReported     int64
-	MergedVia          string
-}
-
-type UsagePriceOverride struct {
-	ModelID              string
-	InputUsdPerMtok      sql.NullString
-	OutputUsdPerMtok     sql.NullString
-	CacheReadUsdPerMtok  sql.NullString
-	CacheWriteUsdPerMtok sql.NullString
-	PriceAs              sql.NullString
-	UpdatedAt            time.Time
-}
-
-type UsageProjectIdentity struct {
-	ProjectID   string
-	InstallID   string
-	TelemetryID string
-}
-
 type UsageSessionIntegrity struct {
 	SessionID  string
 	Incomplete int64
@@ -1188,10 +1021,6 @@ type UsageSource struct {
 	NextRetryAt     sql.NullTime
 	LastErrorCode   string
 	UpdatedAt       time.Time
-}
-
-type UsageTierRepair struct {
-	UsageSourceID int64
 }
 
 type WorkQueueContinuation struct {

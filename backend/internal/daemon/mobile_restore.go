@@ -2,27 +2,31 @@ package daemon
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 )
 
-// restoreMobileOnBoot re-arms the Connect Mobile LAN listener across daemon
-// restarts. If the persisted state says the bridge was enabled, it delegates to
-// BridgeService.RestoreOnBoot, which reuses the existing password (no rotation
-// — the paired phone keeps working), derives the auth hash in memory, restarts
-// the listener on its last bound port, and — critically — re-applies the
-// secure-pairing `tailscale serve` proxy against whatever port Start actually
-// returned, not the persisted port. That distinction matters: Start falls back
-// to an ephemeral port when the persisted one is taken, and a stale `serve`
-// config would otherwise keep proxying the tailnet at a dead (or, worse,
-// someone else's) port. Restoration errors are warnings and do not stop daemon
-// startup. Connect Mobile is best-effort, not load-bearing. Wake ownership is
-// restored independently, including when the listener was disabled.
+// restoreMobileOnBoot restores the authenticated remote listener and wake
+// ownership from persisted settings. The listener may select an available port
+// when its previous port is occupied. Wake ownership is restored independently.
 func restoreMobileOnBoot(path string, bs *controllers.BridgeService) error {
+	if err := os.Remove(filepath.Join(filepath.Dir(path), "push-devices.json")); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("purge retired push registrations: %w", err)
+	}
 	state, err := mobilebridge.Load(path)
 	if err != nil {
 		return fmt.Errorf("load mobile bridge state: %w", err)
+	}
+	// Rewrite existing state once at startup to discard retired fields and credentials.
+	if _, err := os.Stat(path); err == nil {
+		if err := mobilebridge.Save(path, state); err != nil {
+			return fmt.Errorf("purge retired mobile bridge state: %w", err)
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("stat mobile bridge state: %w", err)
 	}
 	if !state.Enabled && !state.KeepAwake {
 		return nil

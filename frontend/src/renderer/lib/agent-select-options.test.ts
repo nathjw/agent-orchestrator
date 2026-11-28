@@ -145,7 +145,7 @@ describe("configured but unverified credentials", () => {
 	// The whole point of the "configured" state is that it must not look like
 	// a working credential. Falling through to the known-good branch would
 	// paint an unvalidated — possibly revoked — credential green.
-	it.each(["mimo-code", "hermes", "claude-code"])("omits the verification badge for %s while keeping a neutral tone", (id) => {
+	it.each(["gemini", "kimi", "claude-code"])("omits the verification badge for %s while keeping a neutral tone", (id) => {
 		const [option] = buildRankedAgentOptions({
 			agents: [agent(id, "installed", "configured")],
 			priorityRank,
@@ -254,8 +254,8 @@ describe("defaultAuthorizedAgentForRole", () => {
 
 	it("skips unavailable historical winners and falls back to Claude Code", () => {
 		const sessions = [
-			session("goose", "worker", hoursAgo(3)),
-			session("goose", "worker", hoursAgo(2)),
+			session("gemini", "worker", hoursAgo(3)),
+			session("gemini", "worker", hoursAgo(2)),
 			session("codex", "worker", hoursAgo(1)),
 		];
 
@@ -271,10 +271,10 @@ describe("defaultAuthorizedAgentForRole", () => {
 
 describe("preferredAgentList", () => {
 	it("orders ready agents by how well AO integrates them", () => {
-		expect(preferredAgentList([agent("aider"), agent("codex"), agent("claude-code")])).toEqual([
+		expect(preferredAgentList([agent("opencode"), agent("codex"), agent("claude-code")])).toEqual([
 			"claude-code",
 			"codex",
-			"aider",
+			"opencode",
 		]);
 	});
 
@@ -294,12 +294,12 @@ describe("preferredAgentList", () => {
 
 	it("leaves out agents that are missing or signed out", () => {
 		expect(
-			preferredAgentList([agent("claude-code", "not_installed"), agent("codex", "installed", "unauthorized"), agent("cursor")]),
-		).toEqual(["cursor"]);
+			preferredAgentList([agent("claude-code", "not_installed"), agent("codex", "installed", "unauthorized"), agent("gemini")]),
+		).toEqual(["gemini"]);
 	});
 
 	it("ranks agents outside AO's priority list after the ones in it", () => {
-		expect(preferredAgentList([agent("goose"), agent("aider")])).toEqual(["aider", "goose"]);
+		expect(preferredAgentList([agent("qwen"), agent("opencode")])).toEqual(["opencode", "qwen"]);
 	});
 });
 
@@ -329,22 +329,22 @@ describe("defaultProjectAgents", () => {
 	});
 
 	it("reviews with the most preferred unattended-safe reviewer when the top agent is not one", () => {
-		expect(defaultProjectAgents([agent("cursor"), agent("opencode"), agent("codex", "unknown", "unknown")])).toEqual({
-			workerAgent: "cursor",
-			orchestratorAgent: "cursor",
+		expect(defaultProjectAgents([agent("gemini"), agent("opencode", "unknown", "unknown"), agent("codex", "not_installed")])).toEqual({
+			workerAgent: "gemini",
+			orchestratorAgent: "gemini",
 			reviewerAgent: "opencode",
 		});
 		// A ready reviewer outranks one AO has not checked yet.
-		expect(defaultProjectAgents([agent("cursor"), agent("opencode", "unknown", "unknown"), agent("kimchi")]).reviewerAgent).toBe("kimchi");
+		expect(defaultProjectAgents([agent("gemini"), agent("opencode", "unknown", "unknown"), agent("codex")]).reviewerAgent).toBe("codex");
 	});
 
 	it("reviews with Claude Code when no unattended-safe reviewer is usable", () => {
-		expect(defaultProjectAgents([agent("cursor"), agent("codex", "not_installed")])).toEqual({
-			workerAgent: "cursor",
-			orchestratorAgent: "cursor",
+		expect(defaultProjectAgents([agent("gemini"), agent("codex", "not_installed")])).toEqual({
+			workerAgent: "gemini",
+			orchestratorAgent: "gemini",
 			reviewerAgent: "claude-code",
 		});
-		expect(defaultProjectAgents([agent("goose")]).reviewerAgent).toBe("claude-code");
+		expect(defaultProjectAgents([agent("qwen")]).reviewerAgent).toBe("claude-code");
 	});
 
 	it("falls back to Claude Code when no agent is usable", () => {

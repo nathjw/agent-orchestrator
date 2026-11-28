@@ -62,29 +62,16 @@ type Config struct {
 	SessionMeta func(acpdriver.LaunchConfig) map[string]any
 	// SessionPreamble delivers standing context on the first prompt. See
 	// acpdriver.Config.SessionPreamble for when a binding needs it.
-	SessionPreamble func(acpdriver.LaunchConfig) []acpsdk.ContentBlock
-	// ResetsConversation: see acpdriver.Config.ResetsConversation.
-	ResetsConversation func([]acpsdk.ContentBlock) bool
-	// SuppressSessionModes: see acpdriver.Config.SuppressSessionModes.
-	SuppressSessionModes bool
-	// ImplicitWorkspaceDirectories: see acpdriver.Config.
-	ImplicitWorkspaceDirectories bool
-	// PromptErrorFailure restates a session/prompt error. See
-	// acpdriver.Config.PromptErrorFailure.
-	PromptErrorFailure func(error, bool) error
-	// HistoryReconciler rewrites a completed session/load replay. See
-	// acpdriver.Config.HistoryReconciler.
-	HistoryReconciler func([]ports.ChatEvent) []ports.ChatEvent
-	NativeHistory     func(context.Context, acpdriver.LaunchConfig, string) ([]ports.ChatEvent, error)
-	PermissionPolicy  acpdriver.PermissionPolicy
+	SessionPreamble  func(acpdriver.LaunchConfig) []acpsdk.ContentBlock
+	NativeHistory    func(context.Context, acpdriver.LaunchConfig, string) ([]ports.ChatEvent, error)
+	PermissionPolicy acpdriver.PermissionPolicy
 	// ReadOnly opts a native binding into the shared ACP read-only admission gate.
 	ReadOnly               func(acpdriver.LaunchConfig) acpdriver.ReadOnlySession
 	ClientExtension        acpdriver.ClientExtensionHandler
 	ClientExtensionAliases map[string]string
-	// SteerRequest, SteerDrain and SteerPrompt: see acpdriver.Config.
+	// SteerRequest and SteerDrain: see acpdriver.Config.
 	SteerRequest                 *acpdriver.SteerRequest
 	SteerDrain                   *acpdriver.SteerDrain
-	SteerPrompt                  *acpdriver.SteerPrompt
 	ValidateTurnSettings         acpdriver.TurnSettingsValidator
 	EncodeProviderConversationID func(string) string
 	DecodeProviderConversationID func(string) (string, error)
@@ -194,18 +181,12 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		ValidateInitialize:           cfg.ValidateInitialize,
 		SessionMeta:                  cfg.SessionMeta,
 		SessionPreamble:              cfg.SessionPreamble,
-		ResetsConversation:           cfg.ResetsConversation,
-		SuppressSessionModes:         cfg.SuppressSessionModes,
-		ImplicitWorkspaceDirectories: cfg.ImplicitWorkspaceDirectories,
-		HistoryReconciler:            cfg.HistoryReconciler,
-		PromptErrorFailure:           cfg.PromptErrorFailure,
 		PermissionPolicy:             cfg.PermissionPolicy,
 		ReadOnly:                     cfg.ReadOnly,
 		ClientExtension:              cfg.ClientExtension,
 		ClientExtensionAliases:       cfg.ClientExtensionAliases,
 		SteerRequest:                 cfg.SteerRequest,
 		SteerDrain:                   cfg.SteerDrain,
-		SteerPrompt:                  cfg.SteerPrompt,
 		ValidateTurnSettings:         cfg.ValidateTurnSettings,
 		EncodeProviderConversationID: cfg.EncodeProviderConversationID,
 		DecodeProviderConversationID: cfg.DecodeProviderConversationID,

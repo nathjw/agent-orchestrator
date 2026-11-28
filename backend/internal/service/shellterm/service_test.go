@@ -377,8 +377,8 @@ func TestShellAndCommandTerminalsAskForLazyStyledOutput(t *testing.T) {
 	if _, err := svc.OpenShellTerminal(context.Background(), OpenShellTerminalInput{ProjectID: "portfolio"}); err != nil {
 		t.Fatalf("OpenShellTerminal: %v", err)
 	}
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{
-		Argv: []string{"pi"}, Title: "Log in to Pi", InitialInput: "/login", InitialInputReadyStates: readyStates("pi v"),
+	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
+		Argv: []string{"codex"}, Title: "Log in to Codex", InitialInput: "/login", InitialInputReadyStates: readyStates("pi v"),
 	}); err != nil {
 		t.Fatalf("OpenCommandTerminal: %v", err)
 	}
@@ -403,9 +403,9 @@ func TestOpenCommandTerminalStartsTrustedCommandInDedicatedAuthWorkspace(t *test
 		t.Fatal(err)
 	}
 
-	_, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{
-		Argv:                    []string{"pi"},
-		Title:                   "Log in to Pi",
+	_, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
+		Argv:                    []string{"codex"},
+		Title:                   "Log in to Codex",
 		InitialInput:            "/login",
 		InitialInputReadyStates: readyStates("pi v"),
 	})
@@ -432,16 +432,17 @@ func TestOpenCommandTerminalStartsTrustedCommandInDedicatedAuthWorkspace(t *test
 	if len(entries) != 0 {
 		t.Errorf("auth workspace entries = %v, want an empty workspace", entries)
 	}
-	if got := rt.created[0].Argv; !reflect.DeepEqual(got, []string{"pi"}) {
-		t.Errorf("argv = %#v, want []string{\"pi\"}", got)
+	if got := rt.created[0].Argv; !reflect.DeepEqual(got, []string{"codex"}) {
+		t.Errorf("argv = %#v, want []string{\"codex\"}", got)
 	}
 	wantRecord := ShellTerminalRecord{
 		HandleID:      "shellterm-test1",
 		WorkingDir:    authWorkspace,
-		Title:         "Log in to Pi",
+		Title:         "Log in to Codex",
 		TitleExplicit: true,
 		AppRunID:      testAppRunID,
 		Transient:     true,
+		CommandOwner:  "test-login",
 		CreatedAt:     time.Date(2026, 7, 20, 12, 0, 0, 0, time.UTC),
 	}
 	if !reflect.DeepEqual(st.records, []ShellTerminalRecord{wantRecord}) {
@@ -465,9 +466,9 @@ func TestOpenCommandTerminalWaitsForReadinessMarkerBeforeSendingInitialInput(t *
 	svc := newTestService(rt, &fakeShellTerminalStore{}, &fakeProjectRootLocator{})
 	svc.dataDir = t.TempDir()
 
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{
-		Argv:                    []string{"droid"},
-		Title:                   "Log in to Droid",
+	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
+		Argv:                    []string{"claude"},
+		Title:                   "Log in to Claude",
 		InitialInput:            "/login",
 		InitialInputReadyStates: readyStates("Press h + Enter to show shortcuts"),
 	}); err != nil {
@@ -503,9 +504,9 @@ func TestOpenCommandTerminalSendsInitialInputOnReadyTimeoutWhenOptedIn(t *testin
 	svc.dataDir = t.TempDir()
 	svc.initialInputTimeout = 3 * initialInputPollInterval
 
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{
-		Argv:                           []string{"pi"},
-		Title:                          "Log in to Pi",
+	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
+		Argv:                           []string{"codex"},
+		Title:                          "Log in to Codex",
 		InitialInput:                   "/login",
 		InitialInputReadyStates:        readyStates("0.0%/"),
 		SendInitialInputOnReadyTimeout: true,
@@ -530,7 +531,7 @@ func TestOpenCommandTerminalSkipsInitialInputOnReadyTimeoutByDefault(t *testing.
 	svc.dataDir = t.TempDir()
 	svc.initialInputTimeout = 3 * initialInputPollInterval
 
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{
+	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
 		Argv:                    []string{"kimi"},
 		Title:                   "Log in to Kimi",
 		InitialInput:            "/login",
@@ -554,9 +555,9 @@ func TestOpenCommandTerminalSkipsReadyTimeoutFallbackForExitedTerminal(t *testin
 	svc.dataDir = t.TempDir()
 	svc.initialInputTimeout = 3 * initialInputPollInterval
 
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{
-		Argv:                           []string{"pi"},
-		Title:                          "Log in to Pi",
+	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
+		Argv:                           []string{"codex"},
+		Title:                          "Log in to Codex",
 		InitialInput:                   "/login",
 		InitialInputReadyStates:        readyStates("0.0%/"),
 		SendInitialInputOnReadyTimeout: true,
@@ -580,7 +581,7 @@ func TestOpenCommandTerminalFindsReadinessMarkerInRenderedTerminalSurface(t *tes
 	svc := newTestService(rt, &fakeShellTerminalStore{}, &fakeProjectRootLocator{})
 	svc.dataDir = t.TempDir()
 
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{
+	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
 		Argv:                    []string{"copilot"},
 		Title:                   "Log in to GitHub Copilot",
 		InitialInput:            "/login",
@@ -605,7 +606,7 @@ func TestOpenCommandTerminalEntersQwenVimInsertModeBeforeAuth(t *testing.T) {
 	svc := newTestService(rt, &fakeShellTerminalStore{}, &fakeProjectRootLocator{})
 	svc.dataDir = t.TempDir()
 
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{
+	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
 		Argv:         []string{"qwen"},
 		Title:        "Set up Qwen",
 		InitialInput: "/auth",
@@ -638,7 +639,7 @@ func TestOpenCommandTerminalWaitsForCompletionBeforeSubmittingPrefix(t *testing.
 	svc := newTestService(rt, &fakeShellTerminalStore{}, &fakeProjectRootLocator{})
 	svc.dataDir = t.TempDir()
 
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{
+	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
 		Argv:  []string{"gemini"},
 		Title: "Set up Gemini CLI",
 		InitialInputReadyStates: []InitialInputReadyState{{
@@ -701,7 +702,7 @@ func TestOpenCommandTerminalGivesCompletionItsOwnTimeout(t *testing.T) {
 	svc.dataDir = t.TempDir()
 	svc.initialInputTimeout = time.Second
 
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{
+	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
 		Argv: []string{"gemini"}, Title: "Set up Gemini CLI",
 		InitialInputReadyStates: []InitialInputReadyState{{
 			Text: "Type your message or @path/to/file", RawPrefix: "/auth", SubmitReadyText: "Manage authentication",
@@ -737,7 +738,7 @@ func TestOpenCommandTerminalLeavesPrefixUnsubmittedWithoutCompletion(t *testing.
 	svc.dataDir = t.TempDir()
 	svc.initialInputTimeout = 3 * initialInputPollInterval
 
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{
+	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
 		Argv: []string{"gemini"}, Title: "Set up Gemini CLI",
 		InitialInputReadyStates: []InitialInputReadyState{{
 			Text: "Type your message or @path/to/file", RawPrefix: "/auth", SubmitReadyText: "Manage authentication",
@@ -767,9 +768,9 @@ func TestOpenCommandTerminalCanConfirmReviewedPromptWithEnterOnly(t *testing.T) 
 	svc := newTestService(rt, &fakeShellTerminalStore{}, &fakeProjectRootLocator{})
 	svc.dataDir = t.TempDir()
 
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{
-		Argv:                    []string{"droid", "/login"},
-		Title:                   "Log in to Droid",
+	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
+		Argv:                    []string{"claude", "/login"},
+		Title:                   "Log in to Claude",
 		InitialInputReadyStates: readyStates("Trust this folder?"),
 	}); err != nil {
 		t.Fatal(err)
@@ -795,14 +796,14 @@ func TestOpenCommandTerminalUsesPrivateWorkspacePerFlow(t *testing.T) {
 	svc := newTestService(rt, st, &fakeProjectRootLocator{})
 	svc.dataDir = t.TempDir()
 
-	first, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Argv: []string{"pi"}, Title: "Log in to Pi"})
+	first, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login", Argv: []string{"codex"}, Title: "Log in to Codex"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(first.WorkingDir, "agent-created-file"), []byte("private"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	second, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Argv: []string{"droid"}, Title: "Log in to Droid"})
+	second, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login", Argv: []string{"claude"}, Title: "Log in to Claude"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -826,7 +827,7 @@ func TestCloseCommandTerminalRemovesPrivateWorkspace(t *testing.T) {
 	rt := newFakeShellRuntime()
 	svc := newTestService(rt, &fakeShellTerminalStore{}, &fakeProjectRootLocator{})
 	svc.dataDir = t.TempDir()
-	term, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Argv: []string{"pi"}, Title: "Log in to Pi"})
+	term, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login", Argv: []string{"codex"}, Title: "Log in to Codex"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -847,7 +848,7 @@ func TestCloseCommandTerminalRemovesPrivateWorkspaceForWrappedRuntimeHandle(t *t
 	rt.handlePrefix = "ptyhost-v1:"
 	svc := newTestService(rt, &fakeShellTerminalStore{}, &fakeProjectRootLocator{})
 	svc.dataDir = t.TempDir()
-	term, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Argv: []string{"pi"}, Title: "Log in to Pi"})
+	term, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login", Argv: []string{"codex"}, Title: "Log in to Codex"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -868,7 +869,7 @@ func TestCloseCommandTerminalKeepsWorkspaceWhileRuntimeIsAlive(t *testing.T) {
 	rt.destroyErr = errors.New("runtime refused to stop")
 	svc := newTestService(rt, &fakeShellTerminalStore{}, &fakeProjectRootLocator{})
 	svc.dataDir = t.TempDir()
-	term, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Argv: []string{"pi"}, Title: "Log in to Pi"})
+	term, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login", Argv: []string{"codex"}, Title: "Log in to Codex"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -891,7 +892,7 @@ func TestOpenCommandTerminalDoesNotStartWhenAuthWorkspaceCannotBeCreated(t *test
 	}
 	svc.dataDir = blockedPath
 
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Argv: []string{"pi"}, Title: "Log in to Pi"}); err == nil {
+	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login", Argv: []string{"codex"}, Title: "Log in to Codex"}); err == nil {
 		t.Fatal("OpenCommandTerminal succeeded despite an unusable auth workspace root")
 	}
 	if len(rt.created) != 0 {
@@ -905,7 +906,7 @@ func TestOpenCommandTerminalDestroysRuntimeWhenPersistFails(t *testing.T) {
 	svc := newTestService(rt, st, &fakeProjectRootLocator{})
 	svc.dataDir = t.TempDir()
 
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Argv: []string{"pi"}, Title: "Log in to Pi"}); err == nil {
+	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login", Argv: []string{"codex"}, Title: "Log in to Codex"}); err == nil {
 		t.Fatal("OpenCommandTerminal succeeded despite a failed insert")
 	}
 	if !reflect.DeepEqual(rt.destroyed, []string{"shellterm-test1"}) {
@@ -930,7 +931,7 @@ func TestOpenCommandTerminalKeepsWorkspaceWhenPersistRollbackRuntimeSurvives(t *
 	svc := newTestService(rt, st, &fakeProjectRootLocator{})
 	svc.dataDir = t.TempDir()
 
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Argv: []string{"pi"}, Title: "Log in to Pi"}); err == nil {
+	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login", Argv: []string{"codex"}, Title: "Log in to Codex"}); err == nil {
 		t.Fatal("OpenCommandTerminal succeeded despite a failed insert")
 	}
 	workspace := filepath.Join(svc.dataDir, authWorkspaceDirectoryName, "shellterm-test1")
@@ -941,11 +942,12 @@ func TestOpenCommandTerminalKeepsWorkspaceWhenPersistRollbackRuntimeSurvives(t *
 
 func TestOpenCommandTerminalRejectsInvalidInput(t *testing.T) {
 	cases := []OpenCommandTerminalInput{
-		{Title: "Log in to Pi"},
-		{Argv: []string{"pi"}},
-		{Argv: []string{"pi"}, Title: "   "},
-		{Argv: []string{"pi"}, Title: string(make([]rune, maxShellTerminalTitleLen+1))},
-		{Argv: []string{"pi"}, Title: "Log in to Pi", InitialInput: "/login"},
+		{Argv: []string{"codex"}, Title: "Login"},
+		{Owner: "test-login", Title: "Log in to Codex"},
+		{Owner: "test-login", Argv: []string{"codex"}},
+		{Owner: "test-login", Argv: []string{"codex"}, Title: "   "},
+		{Owner: "test-login", Argv: []string{"codex"}, Title: string(make([]rune, maxShellTerminalTitleLen+1))},
+		{Owner: "test-login", Argv: []string{"codex"}, Title: "Log in to Codex", InitialInput: "/login"},
 	}
 	for _, in := range cases {
 		t.Run(in.Title, func(t *testing.T) {
@@ -1206,7 +1208,7 @@ func TestOpenCommandTerminalUsesTrustedProcessConfiguration(t *testing.T) {
 	st := &fakeShellTerminalStore{}
 	svc := newTestService(rt, st, &fakeProjectRootLocator{})
 
-	term, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{
+	term, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
 		Argv:       []string{"/Applications/AO.app/Contents/MacOS/ao", "codex-login"},
 		Env:        map[string]string{"CODEX_HOME": "/data/codex-accounts/work/home"},
 		WorkingDir: "/data/codex-accounts/work/home",
@@ -1245,7 +1247,7 @@ func TestOpenCommandTerminalDestroysRuntimeWhenPersistenceFails(t *testing.T) {
 	st := &fakeShellTerminalStore{insertErr: errors.New("database unavailable")}
 	svc := newTestService(rt, st, &fakeProjectRootLocator{})
 
-	_, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{
+	_, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
 		Argv:       []string{"/ao", "codex-login"},
 		WorkingDir: "/data/codex-accounts/work/home",
 		Title:      "Codex login - Work",
@@ -1962,11 +1964,11 @@ func TestGuidedAuthTerminalStaysOutOfNormalTerminalList(t *testing.T) {
 	st := &fakeShellTerminalStore{}
 	svc := newTestService(rt, st, &fakeProjectRootLocator{})
 	svc.dataDir = t.TempDir()
-	hidden, err := svc.OpenCommandTerminal(t.Context(), OpenCommandTerminalInput{Argv: []string{"pi"}, Title: "Guided login", HideFromList: true})
+	hidden, err := svc.OpenCommandTerminal(t.Context(), OpenCommandTerminalInput{Owner: "test-login", Argv: []string{"codex"}, Title: "Guided login", HideFromList: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	visible, err := svc.OpenCommandTerminal(t.Context(), OpenCommandTerminalInput{Argv: []string{"pi"}, Title: "Terminal fallback"})
+	visible, err := svc.OpenCommandTerminal(t.Context(), OpenCommandTerminalInput{Owner: "test-login", Argv: []string{"codex"}, Title: "Terminal fallback"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1998,7 +2000,7 @@ func TestGuidedAuthTerminalObservationAndInputArePrivate(t *testing.T) {
 	rt.output = "private terminal frame"
 	svc := newTestService(rt, &fakeShellTerminalStore{}, &fakeProjectRootLocator{})
 	svc.dataDir = t.TempDir()
-	term, err := svc.OpenCommandTerminal(t.Context(), OpenCommandTerminalInput{Argv: []string{"pi"}, Title: "Guided login", HideFromList: true})
+	term, err := svc.OpenCommandTerminal(t.Context(), OpenCommandTerminalInput{Owner: "test-login", Argv: []string{"codex"}, Title: "Guided login", HideFromList: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2348,7 +2350,7 @@ func TestListShellTerminalsPrunesWrappedCommandTerminalWorkspace(t *testing.T) {
 	st := &fakeShellTerminalStore{}
 	svc := newTestService(rt, st, &fakeProjectRootLocator{})
 	svc.dataDir = t.TempDir()
-	term, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Argv: []string{"pi"}, Title: "Log in to Pi"})
+	term, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login", Argv: []string{"codex"}, Title: "Log in to Codex"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2578,7 +2580,7 @@ func TestCommandTerminalLifetimeAcrossRestarts(t *testing.T) {
 	st := &fakeShellTerminalStore{}
 	svc := newTestService(rt, st, &fakeProjectRootLocator{})
 	svc.dataDir = t.TempDir()
-	term, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Argv: []string{"auth"}, Title: "Login"})
+	term, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login", Argv: []string{"auth"}, Title: "Login"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2685,7 +2687,7 @@ func TestOpenCommandTerminalSkipsInitialInputWhenReadyStateAlreadyShowsAction(t 
 	svc := newTestService(rt, &fakeShellTerminalStore{}, &fakeProjectRootLocator{})
 	svc.dataDir = t.TempDir()
 
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{
+	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
 		Argv:         []string{"kimchi"},
 		Title:        "Log in to Kimchi",
 		InitialInput: "/login",
@@ -2711,7 +2713,7 @@ func TestOpenCommandTerminalRenderedSkipStateOverridesStaleRawMarker(t *testing.
 	svc := newTestService(rt, &fakeShellTerminalStore{}, &fakeProjectRootLocator{})
 	svc.dataDir = t.TempDir()
 
-	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{
+	if _, err := svc.OpenCommandTerminal(context.Background(), OpenCommandTerminalInput{Owner: "test-login",
 		Argv:         []string{"kimchi"},
 		Title:        "Log in to Kimchi",
 		InitialInput: "/login",

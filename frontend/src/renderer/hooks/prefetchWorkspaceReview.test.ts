@@ -7,7 +7,7 @@ import {
 	sessionWorkspaceDiffsQueryKey,
 	sessionWorkspaceDiffsQueryOptions,
 } from "./useSessionWorkspaceFiles";
-import { CHECKED_OUT_BRANCH, DEFAULT_FILES_SELECTION, buildReviewTarget, isLegacyManifest, normalizeChanges } from "../lib/files-review-selection";
+import { CHECKED_OUT_BRANCH, DEFAULT_FILES_SELECTION, buildReviewTarget, isDegradedManifest, normalizeChanges } from "../lib/files-review-selection";
 
 const { getMock, postMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn() }));
 
@@ -21,13 +21,13 @@ function file(path: string, overrides: Partial<WorkspaceFileSummary> = {}): Work
 	return { path, status: "modified", additions: 1, deletions: 1, size: 40, binary: false, fileFingerprint: `fp:${path}`, ...overrides };
 }
 
-// An older daemon's manifest: no Uncommitted section, so the review opens on combined Changes.
+// Current manifest with worktree changes.
 function workspace(unstaged: WorkspaceFileSummary[], extra: Partial<WorkspaceFilesResponse> = {}): WorkspaceFilesResponse {
 	return {
 		sessionId: "sess-1",
 		workspaceVersion: "workspace-1",
 		files: unstaged,
-		sections: { committed: [], staged: [], unstaged, untracked: [] },
+		sections: { uncommitted: unstaged, committed: [], staged: [], unstaged, untracked: [] },
 		commits: [],
 		summary: { additions: 1, deletions: 1, files: unstaged.length },
 		truncated: false,
@@ -41,8 +41,8 @@ function manifest(sections: Partial<WorkspaceFilesResponse["sections"]>): Worksp
 
 // What the Files review reads while nothing is picked, built as the pane builds it.
 function paneTarget(data: WorkspaceFilesResponse) {
-	const legacy = isLegacyManifest(data);
-	return buildReviewTarget({ branch: CHECKED_OUT_BRANCH, changes: normalizeChanges(DEFAULT_FILES_SELECTION, data, legacy), manifest: data, legacy });
+	const degraded = isDegradedManifest(data);
+	return buildReviewTarget({ branch: CHECKED_OUT_BRANCH, changes: normalizeChanges(DEFAULT_FILES_SELECTION, data, degraded), manifest: data, degraded });
 }
 
 const eofPatch = [
@@ -107,15 +107,15 @@ describe("prefetchDefaultWorkspaceReviewDiffs", () => {
 		expect(postMock).not.toHaveBeenCalled();
 	});
 
-	it("warms an older daemon's combined diff and the end-of-file contents the review pane waits on", async () => {
+	it("warms the uncommitted diff and the end-of-file contents the review pane waits on", async () => {
 		const queryClient = new QueryClient();
 		const sessionId = "sess-prefetch-unstaged";
 		await prefetchDefaultWorkspaceReviewDiffs(queryClient, sessionId, workspace([file("README.md")]));
 
 		expect(postMock).toHaveBeenCalledTimes(1);
 		const body = postMock.mock.calls[0]?.[1]?.body;
-		expect(body).toMatchObject({ scope: "combined", paths: ["README.md"], contextLines: 3, workspaceVersion: "workspace-1" });
-		expect(queryClient.getQueryData(sessionWorkspaceDiffsQueryKey(sessionId, "combined", ["README.md"], 3, false, "workspace-1"))).toBeTruthy();
+		expect(body).toMatchObject({ scope: "uncommitted", paths: ["README.md"], contextLines: 3, workspaceVersion: "workspace-1" });
+		expect(queryClient.getQueryData(sessionWorkspaceDiffsQueryKey(sessionId, "uncommitted", ["README.md"], 3, false, "workspace-1"))).toBeTruthy();
 		const endOfFile = queryClient.getQueryCache().findAll({ queryKey: ["files-review-end-of-file", sessionId] });
 		expect(endOfFile).toHaveLength(1);
 		expect(endOfFile[0]?.state.data).toMatchObject({
@@ -127,11 +127,12 @@ describe("prefetchDefaultWorkspaceReviewDiffs", () => {
 		expect(postMock).toHaveBeenCalledTimes(1);
 	});
 
-	it("warms an older daemon's combined changes including staged, committed, and untracked paths", async () => {
+	it("warms a degraded manifest’s combined changes including staged, committed, and untracked paths", async () => {
 		const files = [file("unstaged.ts"), file("staged.ts"), file("committed.ts"), file("new.ts", { status: "added" }), file("unchanged.ts", { status: "unmodified" })];
 		const data = workspace([files[0]!], {
 			files,
-			sections: { unstaged: [files[0]!], staged: [files[1]!], committed: [files[2]!], untracked: [files[3]!] },
+			degraded: true,
+			sections: { uncommitted: [], unstaged: [files[0]!], staged: [files[1]!], committed: [files[2]!], untracked: [files[3]!] },
 		});
 
 		await prefetchDefaultWorkspaceReviewDiffs(new QueryClient(), "sess-prefetch-mixed", data);
@@ -198,7 +199,7 @@ describe("prefetchDefaultWorkspaceReviewDiffs", () => {
 		expect(postMock.mock.calls.map((call) => call[1]?.body.paths.length)).toEqual([24, 24, 9]);
 
 		queryClient.removeQueries({
-			queryKey: sessionWorkspaceDiffsQueryKey("sess-prefetch-batches", "combined", files.slice(24, 48).map((entry) => entry.path), 3, false, "workspace-1"),
+			queryKey: sessionWorkspaceDiffsQueryKey("sess-prefetch-batches", "uncommitted", files.slice(24, 48).map((entry) => entry.path), 3, false, "workspace-1"),
 			exact: true,
 		});
 		await prefetchDefaultWorkspaceReviewDiffs(queryClient, "sess-prefetch-batches", data);

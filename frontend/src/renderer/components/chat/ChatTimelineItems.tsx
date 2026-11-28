@@ -15,8 +15,6 @@ import { useAgentAccountLabel } from "../../hooks/useAgentAccounts";
 import { stagedAttachmentParts, attachmentURL, IMAGE_ATTACHMENT_PATH, splitInlineImagePaths } from "./messageAttachments";
 import { ChatImage } from "./ChatImage";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
-import { CloudMessageAttachments } from "./CloudMessageAttachments";
-import { splitCloudAttachmentReferences } from "../../lib/cloud-attachments";
 import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -143,7 +141,6 @@ import { ProviderMark } from "./ProviderMark";
 import { CopyButton } from "./CopyButton";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { LatticeLoader } from "./LatticeLoader";
-import { ScriptRunPanel } from "../ScriptRunPanel";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { RenderFrame } from "./RenderFrame";
 import { ConversationBranchNavigator } from "./ConversationBranchNavigator";
@@ -518,7 +515,7 @@ function HandoffSide({ harness, model, effort, compactWindow, bright }: { harnes
 	const { t } = useTranslation();
 	// The marker stores the model id. Its name comes from the agent's catalog on the session's host.
 	const hostId = useContext(ChatHostId);
-	const catalog = useQuery({ ...agentModelsQueryOptions(harness, "", hostId), enabled: Boolean(model) }).data;
+	const catalog = useQuery({ ...agentModelsQueryOptions(harness, hostId), enabled: Boolean(model) }).data;
 	const name = model ? recordedModelName(harness, model, catalog?.models ?? []) : agentLabel(harness);
 	return (
 		<span className={cn("flex min-w-0 items-center gap-1.5", bright ? "text-foreground" : undefined)}>
@@ -1202,9 +1199,7 @@ export function HumanMessage({
 	 */
 	status?: ReactNode;
 }) {
-	// A cloud message's files are listed by the message itself; the references
-	// its local echo carries until the server's copy arrives are not prose.
-	const visibleMessageText = humanVisibleText(splitCloudAttachmentReferences(message.text).text);
+	const visibleMessageText = humanVisibleText(message.text);
 	const excerptReferences = (message.content ?? []).filter(
 		(content) => (content.type === "excerpt" && (Boolean(content.text) || content.snapshot?.badgeOnly === true)) || Boolean(content.fileReference),
 	);
@@ -1223,7 +1218,7 @@ export function HumanMessage({
 			onSelect={onSelectAnnotation}
 		/>
 	) : null;
-	const hasAttachments = Boolean(annotationSummary) || attachments.length > 0 || Boolean(message.cloudAttachments?.length);
+	const hasAttachments = Boolean(annotationSummary) || attachments.length > 0;
 	// The skills and files it sent as chips, drawn as colored text.
 	const renderText = useUserTextRenderer(sessionId, body, attachments, apiBaseUrl);
 	// Attachments carry themselves, so a message of nothing else draws no empty bubble.
@@ -1263,7 +1258,6 @@ export function HumanMessage({
 					className={humanBubbleClass()}
 					actionsClassName={editActionRowClass}
 					leading={annotationSummary}
-					cloudAttachments={message.cloudAttachments?.length ? <CloudMessageAttachments attachments={message.cloudAttachments} className="contents" /> : undefined}
 					pending={editPending}
 					locked={Boolean(editRecoveryLabel)}
 					recoveryLabel={editRecoveryLabel}
@@ -1291,7 +1285,6 @@ export function HumanMessage({
 								ariaLabel="Attached files"
 								className="contents"
 							/>
-							<CloudMessageAttachments attachments={message.cloudAttachments} className="contents" />
 						</AttachmentStrip>
 					) : null}
 					{showBubble ? (
@@ -1812,7 +1805,6 @@ export function ActivityRow({
 	// The model picker already names the model that answered.
 	else if (isModelReroute(activity)) return null;
 	else if (activity.detail?.event === "auth.reauth_required") content = <ReauthRow activity={activity} />;
-	else if (activity.detail?.event === "workspace.script.run" && activity.detail.scriptRun) content = <ScriptRunPanel collapsible run={activity.detail.scriptRun} />;
 	else if (activity.detail?.event === "workspace.setup") content = <ProjectSetupRow activity={activity} />;
 	else if (activity.detail?.event === "account.switched") content = <AccountSwitchedRow accountId={activity.detail.accountId} />;
 	else if (activity.detail?.event === "account.limit_handoff") content = <AccountHandoffRow accountId={activity.detail.accountId} retry={activity.detail.retry} />;
@@ -2900,7 +2892,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 	const [open, setOpen] = useState(false);
 	const reducedMotion = useReducedMotion();
 	const failed = view.state === "failed";
-	const hasBody = Boolean((failed && view.error) || view.lines?.length || view.text);
+	const hasBody = Boolean(failed && view.error);
 
 	return (
 		<div className="min-w-0 max-w-full">
@@ -2919,9 +2911,6 @@ function AOToolRow({ view }: { view: AOToolView }) {
 				>
 					<span>{view.label}</span>
 				</strong>
-				{view.note ? (
-					<span className="min-w-0 flex-1 truncate text-xs text-warning">{view.note}</span>
-				) : null}
 				{view.state === "running" ? (
 					<Loader2 aria-label="running" className="size-3 shrink-0 animate-spin text-muted-foreground/60" />
 				) : hasBody ? (
@@ -2946,22 +2935,6 @@ function AOToolRow({ view }: { view: AOToolView }) {
 								<p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-destructive">
 									{view.error}
 								</p>
-							) : null}
-							{view.lines?.map((line, index) => (
-								<p
-									key={`${index}:${line.text}`}
-									className={cn(
-										"whitespace-pre-wrap break-words text-xs leading-relaxed",
-										line.tone === "error" ? "text-destructive" : "text-muted-foreground",
-									)}
-								>
-									{line.text}
-								</p>
-							))}
-							{view.text ? (
-								<pre className="scrollbar-none max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-caption leading-relaxed text-muted-foreground">
-									{view.text}
-								</pre>
 							) : null}
 						</div>
 					</motion.div>
@@ -3454,8 +3427,7 @@ function setupDuration(durationMs: number): { minutes: number; seconds: number }
  * How the project's Setup commands (Project settings > Scripts) ended, before
  * the agent started. Compact like the other system rows; the failed step's
  * output (the tail the worker kept, already redacted) opens below it in
- * monospace. Workers that publish workspace.script.step events get the
- * ScriptRunPanel instead; this row stays for workers that predate them.
+ * monospace.
  */
 function ProjectSetupRow({ activity }: { activity: ConversationActivity }) {
 	const { t } = useTranslation();
@@ -4103,7 +4075,7 @@ export function TurnResults({
 	return (
 		<>
 			{split.artifacts.length > 0 && source ? (
-				<TurnArtifacts artifacts={split.artifacts} sessionId={source.sessionId} cloud={source.cloud} onOpenArtifact={onOpenArtifact} />
+				<TurnArtifacts artifacts={split.artifacts} sessionId={source.sessionId} onOpenArtifact={onOpenArtifact} />
 			) : null}
 			{files ? <TurnChangedFiles diff={files} items={items} onReview={onReview} onOpenFile={onOpenFile} /> : null}
 		</>
@@ -4114,17 +4086,11 @@ export function TurnResults({
 export function TurnArtifacts({
 	artifacts,
 	sessionId,
-	cloud,
 	onOpenArtifact,
 }: {
 	artifacts: TurnArtifact[];
 	sessionId: string;
-	cloud?: ArtifactRow["cloud"];
-	/**
-	 * Opens the artifact by its artifact path. Not the workspace-file opener: a
-	 * cloud chat resolves that against workspace files, which never holds the
-	 * artifact, so a card would open the wrong file or none.
-	 */
+	/** Opens the file relative to the session artifact directory. */
 	onOpenArtifact?: (target: { path: string }) => void;
 }) {
 	return (
@@ -4134,7 +4100,7 @@ export function TurnArtifacts({
 			</span>
 			<ul className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2.5">
 				{artifacts.map(({ artifact, status }) => {
-					const row: ArtifactRow = { ...artifact, sessionId, sessionTitle: "", cloud };
+					const row: ArtifactRow = { ...artifact, sessionId, sessionTitle: "" };
 					const verb = fileChangeVerb(status);
 					const body = (
 						<>

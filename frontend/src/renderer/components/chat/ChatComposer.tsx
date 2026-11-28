@@ -53,16 +53,13 @@ import {
 	type ReactNode,
 	type Ref,
 } from "react";
-import { ArrowUp, CornerUpRight, Loader2, Mic, Paperclip, Play, Plus, Square, X } from "@/components/app-icons";
+import { ArrowUp, CornerUpRight, Loader2, Paperclip, Play, Plus, Square, X } from "@/components/app-icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { isMacPlatform } from "../../lib/platform";
-import { useDictation } from "./useDictation";
-import { DictationMeter } from "./DictationMeter";
 import { OptionMenu, OptionMenuContent, OptionMenuLabel, OptionMenuTrigger } from "../ui/option-menu";
 import { ComposerMenuRow } from "./TurnSettingsBar";
 import { Button, GHOST_PILL_CLASS } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
-import { formatCapturedFileReferences, type ChatFileReference } from "../../../shared/chat-file-reference";
+import type { ChatFileReference } from "../../../shared/chat-file-reference";
 import { chatDraftAnnotations, writeChatFileReferences } from "../../lib/chat-drafts";
 import { ChatAnnotationSummary } from "./ChatAnnotationSummary";
 import { UnsentMessageStrip } from "./UnsentMessageStrip";
@@ -75,7 +72,6 @@ import {
 	type ComposerEditorHandle,
 	type ComposerImage,
 	type ComposerEditorSnapshot,
-	type ComposerPromptSuggestion,
 	type ComposerTrigger,
 } from "./ComposerEditor";
 import { messageTokenScope, recordSentComposerTokens, sessionTokenScope } from "./sentComposerTokens";
@@ -126,7 +122,6 @@ import { attachmentURL, IMAGE_ATTACHMENT_PATH, isInlineImagePath, proseBesideIma
 import { AttachmentFileText, AttachmentThumbnail } from "./StagedAttachmentItems";
 import { rememberAttachmentName } from "../../lib/chat-attachment-names";
 import { rememberSentAttachments } from "../../lib/sent-attachment-previews";
-import { isCloudAttachmentReference } from "../../lib/cloud-attachment-reference";
 import { setChatDraftBoundary } from "../../lib/chat-draft-boundary";
 import { subscribeChatComposerReferences, subscribeChatComposerText } from "../../lib/chat-context-bus";
 
@@ -202,7 +197,7 @@ function ComposerBand({ band }: { band?: ReactNode }) {
 					<motion.div
 						className="chat-composer-band-tray"
 						initial={{ y: "100%" }}
-						// --duration-normal (150ms), DESIGN.md's small panel movement.
+						// --duration-normal (150ms), small panel movement.
 						animate={{ y: 0, transition: { duration: reducedMotion ? 0 : 0.15, ease: "easeOut" } }}
 						exit={{ y: "100%", transition: { duration: reducedMotion ? 0 : 0.15, ease: "easeIn" } }}
 					>
@@ -292,7 +287,6 @@ export const ChatComposer = memo(function ChatComposer({
 	starting,
 	holdAttachments,
 	onHeldAttachmentsChange,
-	attachmentsRefusal,
 	settings,
 	hideThinkingToggle = false,
 	addMenuItems,
@@ -301,12 +295,9 @@ export const ChatComposer = memo(function ChatComposer({
 	skills = [],
 	filePaths = [],
 	filePathsTruncated,
-	onFileQuery,
 	onStageAttachments,
-	cloudAttachments,
 	nativeImages,
 	onSteer,
-	showSteerButton,
 	onInterrupt,
 	onContinue,
 	canSteer,
@@ -341,13 +332,10 @@ export const ChatComposer = memo(function ChatComposer({
 	assetSessionId,
 	acceptedClientMessageIds,
 	emptyPlaceholder,
-	promptSuggestion,
 	onSelectAnnotation,
 	sentMessages,
 	sentMessagesScope,
 	fileReferencesEnabled = false,
-	fileReferenceDelivery,
-	messageByteLimit = LOCAL_CHAT_MESSAGE_BYTES,
 	parkUnsentSends = true,
 }: {
 	onSelectAnnotation?: (annotation: { text: string; messageId?: string; revision?: number }) => void;
@@ -356,9 +344,7 @@ export const ChatComposer = memo(function ChatComposer({
 	/** The conversation branch `sentMessages` belongs to; changing it ends an open walk. */
 	sentMessagesScope?: string;
 	fileReferencesEnabled?: boolean;
-	fileReferenceDelivery?: import("../../../shared/chat-file-reference").FileReferenceDelivery;
 	/** Complete prepared annotation payload budget for the destination transport. */
-	messageByteLimit?: number;
 	focusRef?: Ref<ChatComposerHandle>;
 	onSend: (
 		text: string,
@@ -368,7 +354,6 @@ export const ChatComposer = memo(function ChatComposer({
 		excerpts?: ChatDraftExcerptReference[],
 	fileReferences?: ChatFileReference[],
 		/** With text delivery, the message as typed, before its captures were inlined into `text`. */
-		displayText?: string,
 	) => void | Promise<unknown>;
 	settings?: ReactNode;
 	hideThinkingToggle?: boolean;
@@ -401,25 +386,12 @@ export const ChatComposer = memo(function ChatComposer({
 	 */
 	holdAttachments?: boolean;
 	onHeldAttachmentsChange?: (attachments: FileAttachmentPayload[], preparing: boolean) => void;
-	/**
-	 * Why this chat cannot take files, for a draft that brought some along
-	 * (a new task moved to a target that takes none). They stay as chips with
-	 * this reason, and nothing is sent until they are removed.
-	 */
-	attachmentsRefusal?: string;
 	/** A contextual prompt shown before an otherwise empty conversation begins. */
 	emptyPlaceholder?: string;
-	/** A proposed next message, kept out of the draft until accepted with Tab. */
-	promptSuggestion?: ComposerPromptSuggestion;
 	/** The provider's skills. Empty leaves `/` an ordinary character. */
 	skills?: ChatSkill[];
 	/** Worktree-relative paths offered for `@`. Empty leaves `@` ordinary. */
 	filePaths?: string[];
-	/**
-	 * Told what follows "@" as it is typed, for a workspace whose files are searched
-	 * rather than listed up front (a Cloud session's): it answers through filePaths.
-	 */
-	onFileQuery?: (query: string) => void;
 	/** The path list was capped, so the menu says so rather than implying it is all. */
 	filePathsTruncated?: boolean;
 	/**
@@ -428,13 +400,6 @@ export const ChatComposer = memo(function ChatComposer({
 	 * offered at all.
 	 */
 	onStageAttachments?: (attachments: FileAttachmentPayload[], signal?: AbortSignal) => Promise<string[]>;
-	/**
-	 * Staged files are uploaded to AO Cloud, which takes files up to maxBytes
-	 * each. Each file uploads on its own and shows its own failure, removing one
-	 * while it uploads cancels it, and an upload in flight does not hold the
-	 * page: it runs in the main process and is dropped on a reload.
-	 */
-	cloudAttachments?: { maxBytes: number };
 	/** Send the same staged bytes as native ACP image blocks when negotiated. */
 	nativeImages?: boolean;
 	/**
@@ -442,8 +407,6 @@ export const ChatComposer = memo(function ChatComposer({
 	 * cannot steer and the choice is never offered.
 	 */
 	onSteer?: (text: string, attachments?: FileAttachmentPayload[], clientMessageId?: string, recoverOnly?: boolean) => Promise<ChatSteerOutcome | void>;
-	/** Expose steering as a separate action while a Cloud turn is running. */
-	showSteerButton?: boolean;
 	/** Stop the turn already running when there is no draft to send. */
 	onInterrupt?: () => void;
 	/**
@@ -592,19 +555,6 @@ export const ChatComposer = memo(function ChatComposer({
 	 */
 
 	const editor = useRef<ComposerEditorHandle>(null);
-	const dictation = useDictation({
-		onText: (text) => editor.current?.dictate(text),
-		onEnd: (keep) => editor.current?.endDictation(keep),
-	});
-	const dictating = dictation.phase !== "idle";
-	// A locked box takes no dictating either: a lock that comes while the user
-	// speaks stops listening, keeping the words so far.
-	const detachDictation = dictation.detach;
-	useEffect(() => {
-		if (typingLocked) detachDictation();
-	}, [detachDictation, typingLocked]);
-	// Dictation is in preview: macOS only, behind Developer mode.
-	const canDictate = useUiStore((state) => state.developerMode) && isMacPlatform();
 	const filePicker = useRef<HTMLInputElement>(null);
 	const addMenuTrigger = useRef<HTMLButtonElement>(null);
 	const [addMenuBox, setAddMenuBox] = useState<{ lift: number; shift: number; width: number }>();
@@ -781,8 +731,6 @@ export const ChatComposer = memo(function ChatComposer({
 		initialKey: attachmentScopeKey,
 		prepareAttachments: onStageAttachments ? prepareAttachments : undefined,
 		onAttachmentsChange: persistAttachments,
-		maxAttachmentBytes: cloudAttachments?.maxBytes,
-		prepareEach: Boolean(cloudAttachments),
 	});
 	const { pendingAttachments } = fileAttachments;
 	const canAttach = (Boolean(onStageAttachments) || Boolean(holdAttachments)) && !queuedEditRecovery;
@@ -820,10 +768,6 @@ export const ChatComposer = memo(function ChatComposer({
 		() => suggestionsFor(trigger),
 		[trigger, dismissedKey, suggestionsFor],
 	);
-	const fileQuery = trigger?.kind === "file" ? trigger.query : undefined;
-	useEffect(() => {
-		if (fileQuery !== undefined) onFileQuery?.(fileQuery);
-	}, [fileQuery, onFileQuery]);
 
 	const menuOpen = suggestions.length > 0;
 	// Clamped rather than trusted: the list re-ranks on every keystroke, so the
@@ -867,9 +811,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const stripAttachments = (optimisticSend || nextDraftHasChanged || stripConcealed ? [] : [...visibleRetainedAttachments, ...fileAttachments.attachments]).map((file) => {
 		const path = "stagedPath" in file ? file.stagedPath : "path" in file ? file.path : undefined;
 		const assetOrigin = remoteHost ? assetBaseUrl : assetBaseUrl ?? getApiBaseUrl();
-		// A cloud file's reference is no daemon path: it previews from its bytes
-		// while they are in memory, else as a file.
-		const preview = file.dataUrl ?? (path && !isCloudAttachmentReference(path) && assetOrigin !== undefined && IMAGE_ATTACHMENT_PATH.test(path)
+		const preview = file.dataUrl ?? (path && assetOrigin !== undefined && IMAGE_ATTACHMENT_PATH.test(path)
 			? attachmentURL(assetOrigin, assetSessionId ?? boundarySessionId ?? "", path) : undefined);
 		return { file, path, preview };
 	});
@@ -987,12 +929,10 @@ export const ChatComposer = memo(function ChatComposer({
 					? (["persistence-failed"] as const)
 					: []),
 
-				// A Cloud upload runs in the main process, which a leave
-				// confirmation would block, and is only repeated if lost.
-				...(fileAttachments.preparing && !cloudAttachments ? (["pending-attachments"] as const) : []),
+				...(fileAttachments.preparing ? (["pending-attachments"] as const) : []),
 			],
 		);
-	}, [cloudAttachments, draftPersistenceError, boundarySessionId, durableDelivery, fileAttachments.preparing]);
+	}, [draftPersistenceError, boundarySessionId, durableDelivery, fileAttachments.preparing]);
 
 	useEffect(
 		() => () => {
@@ -1617,8 +1557,6 @@ export const ChatComposer = memo(function ChatComposer({
 		submitAccepted.current = false;
 		editorClearsAtSubmit.current = editorClears.current;
 		lastSubmitAt.current = Date.now();
-		// Sending keeps what was dictated so far and stops listening.
-		dictation.detach();
 		// Sending a recalled message makes it the message, not a history position.
 		historyBrowse.current = null;
 		restoreFocusAfterSubmission.current =
@@ -1754,11 +1692,6 @@ export const ChatComposer = memo(function ChatComposer({
 			}
 		}
 		const hasAttachments = settledAttachments.length > 0 || visibleRetainedAttachments.length > 0;
-		// Files this chat cannot take stay with their reason (attachmentError);
-		// nothing new goes until they are removed. A send already under way
-		// keeps its identity and its files until its outcome is known, so its
-		// retry goes as it was and the chat settles it.
-		if (attachmentsRefusal && settledAttachments.length > 0 && !recoveringDelivery) return;
 		const canSubmitNow =
 			(body.length > 0 || hasAttachments || contextReferences.length > 0 || Boolean(recoveringDelivery)) &&
 			(!busy || savingQueuedEdit || recoveringDelivery?.state === "accepted") &&
@@ -1899,7 +1832,7 @@ export const ChatComposer = memo(function ChatComposer({
 			return;
 		}
 
-  if ((recoveringDelivery?.fileReferences?.length || fileReferences.length) && (fileReferenceDelivery ?? (fileReferencesEnabled ? "structured" : "unsupported")) === "unsupported") {
+  if ((recoveringDelivery?.fileReferences?.length || fileReferences.length) && !fileReferencesEnabled) {
    setSendError("chat.draft.fileReferencesUnsupported");
    return;
   }
@@ -1915,7 +1848,7 @@ export const ChatComposer = memo(function ChatComposer({
 		let capturedReferences = recoveringDelivery?.excerpts ?? chatReferences.map(upgradeExcerpt);
 		if (!recoveringDelivery && (capturedReferences.length || capturedFiles.length)) {
 			try {
-				capturedReferences = fitExcerptContext(capturedReferences, requestText, messageByteLimit, capturedFiles);
+				capturedReferences = fitExcerptContext(capturedReferences, requestText, LOCAL_CHAT_MESSAGE_BYTES, capturedFiles);
 			} catch (error) {
 				setSendError(apiErrorMessage(error));
 				return;
@@ -2007,13 +1940,7 @@ export const ChatComposer = memo(function ChatComposer({
 			} else {
 				const deliveryAttachments = sendPayloads(sendNativeImages ? nativePayloads : []);
     if (delivery.fileReferences?.length) {
-     if (fileReferenceDelivery === "text") {
-      // The text carries the captures for the agent; they are passed too, so the
-      // surface can show the message as typed with its captures beside it.
-      await onSend(formatCapturedFileReferences(delivery.requestText, delivery.fileReferences, delivery.fileReferenceFormat === "quoted-v1"), deliveryAttachments, delivery.clientMessageId, undefined, delivery.excerpts, delivery.fileReferences, delivery.requestText);
-     } else {
-      await onSend(delivery.requestText, deliveryAttachments, delivery.clientMessageId, undefined, delivery.excerpts, delivery.fileReferences);
-     }
+     await onSend(delivery.requestText, deliveryAttachments, delivery.clientMessageId, undefined, delivery.excerpts, delivery.fileReferences);
     } else if (delivery.excerpts?.length) {
      await onSend(delivery.requestText, deliveryAttachments, delivery.clientMessageId, undefined, delivery.excerpts);
     } else {
@@ -2147,15 +2074,11 @@ export const ChatComposer = memo(function ChatComposer({
 			void submit(undefined, wantsSteer);
 			return true;
 		},
-		[canSteerDraft, canSteerNext, enterSends, fileAttachments, messageByteLimit, onCompact, pick, suggestionsFor],
+		[canSteerDraft, canSteerNext, enterSends, fileAttachments, onCompact, pick, suggestionsFor],
 	);
 
 	function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
 		if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-		// Typing takes over from dictation, so the next transcript update cannot overwrite it.
-		if (dictating && !event.metaKey && !event.ctrlKey && (event.key.length === 1 || event.key === "Backspace" || event.key === "Delete")) {
-			dictation.detach();
-		}
 		// Enter is handled in Lexical before a newline is inserted; this handler is
 		// only for menu navigation and escape while a completion menu is open.
 		const liveSnapshot = editor.current?.getSnapshot();
@@ -2294,7 +2217,6 @@ export const ChatComposer = memo(function ChatComposer({
 		fileAttachments.error ??
 		draftPersistenceError ??
 		(optimisticSend ? null : deliveryRecoveryNotice) ??
-		(attachmentsRefusal && fileAttachments.attachments.length > 0 && !durableDelivery ? attachmentsRefusal : null) ??
 		sendError ??
 		(fileAttachments.attachments.some((file) => !file.data && !file.stagedPath)
 			? "chat.draft.filesUnavailable" : null) ??
@@ -2544,9 +2466,7 @@ export const ChatComposer = memo(function ChatComposer({
 
 				<ComposerEditor
 					ref={editor}
-					dictating={dictating}
 					images={composerImages}
-					promptSuggestion={willQueue || starting || editingQueuedTurnId || staged ? undefined : promptSuggestion}
 					disabled={Boolean(disabled || queuedEditRecovery || (!optimisticSend && (submitting || draftMutationPending)))}
 					readOnly={typingLocked}
 					enterSends={enterSends}
@@ -2591,11 +2511,7 @@ export const ChatComposer = memo(function ChatComposer({
 				{/* A refused steer is an ordinary outcome, not a failure: the text is still
 			    in the box and the message says which of "send it instead" and "try again
 			    in a moment" applies. */}
-				{dictation.error ? (
-					<p role="status" className="px-1.5 text-xs leading-snug text-warning">
-						{dictation.error}
-					</p>
-				) : null}
+
 				{steerRefusal ?? steerOutcomeNotice ? (
 					<p role="status" className="px-1.5 text-xs leading-snug text-warning">
 						{translateDraft(steerRefusal ?? steerOutcomeNotice)}
@@ -2683,46 +2599,7 @@ export const ChatComposer = memo(function ChatComposer({
 					</div>
 
 					<div role="group" aria-label="Send message controls" className="flex h-7 shrink-0 items-center">
-						{showSteerButton && canSteerDraft && (hasText || staged) ? (
-							<Button type="button" variant="ghost" size="sm" disabled={!sendActionEnabled} onClick={() => void submit(undefined, true)} aria-label="Steer into running turn">
-								Steer
-							</Button>
-						) : null}
-						{canDictate ? (
-							<Tooltip>
-								<TooltipTrigger asChild>
-									<span className="inline-flex">
-										<Button
-											type="button"
-											variant={dictating ? "primary" : "quiet"}
-											size="none"
-											shape="pill"
-											disabled={!dictating && (controlsDisabled || typingLocked)}
-											// Keep focus in the editor, where the words appear.
-											onMouseDown={(event) => event.preventDefault()}
-											onClick={() => {
-												editor.current?.focus();
-												dictation.toggle();
-											}}
-											data-shortcut-target="dictate"
-											aria-label={dictating ? "Finish dictation" : "Dictate"}
-											aria-pressed={dictating}
-											className={cn(
-												"mr-1 h-7 overflow-hidden p-0 transition-[width,background-color,color] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
-												dictating ? "w-[76px]" : "w-7",
-											)}
-										>
-											{dictating ? (
-												<DictationMeter listening={dictation.phase === "listening"} />
-											) : (
-												<Mic aria-hidden="true" className="size-3.5" />
-											)}
-										</Button>
-									</span>
-								</TooltipTrigger>
-								<TooltipContent side="bottom">{dictating ? "Finish dictation" : "Dictate"}</TooltipContent>
-							</Tooltip>
-						) : null}
+
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<span className="inline-flex">

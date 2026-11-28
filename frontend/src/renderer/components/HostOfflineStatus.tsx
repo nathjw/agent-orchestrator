@@ -6,7 +6,7 @@ import { noDragStyle } from "./PageTopbar";
 import { formatTimeCompact } from "../lib/format-time";
 import { useShellMaybe } from "../lib/shell-context";
 import { useUiStore } from "../stores/ui-store";
-import type { RemoteHost } from "../hooks/useRemoteHosts";
+import type { RemoteHost } from "../lib/remote-hosts";
 
 export function hostOfflineReasonKey(host: RemoteHost | undefined) {
 	return host?.failureReason === "unauthorized" ? "remote.hostUnauthorized" as const

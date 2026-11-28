@@ -195,14 +195,6 @@ describe("SessionInterfaceSwitchButton", () => {
 });
 
 describe("SessionInterfaceSwitchDialog", () => {
-	it.each(["chat", "tui"] as const)("discloses Hermes' fresh-context fallback before a switch to %s", (target) => {
-		render(<SessionInterfaceSwitchDialog open target={target} mayStartFresh onOpenChange={vi.fn()} onChoose={vi.fn()} />);
-		const dialog = screen.getByRole("dialog");
-		expect(dialog).toHaveTextContent("Hermes may start a fresh conversation");
-		expect(dialog).toHaveTextContent("Messages and tool results may not transfer into the target agent's context");
-		expect(dialog).not.toHaveTextContent("Completed messages and tool work stay in the agent's context");
-	});
-
 	it("keeps the context-continuity explanation for other harnesses", () => {
 		render(<SessionInterfaceSwitchDialog open target="chat" onOpenChange={vi.fn()} onChoose={vi.fn()} />);
 		expect(screen.getByRole("dialog")).toHaveTextContent("Completed messages and tool work stay in the agent's context");
@@ -645,30 +637,5 @@ describe("account moves", () => {
 		expect(screen.getByText("Account switch failed")).toBeInTheDocument();
 		expect(screen.getByText("The agent stays on its previous account. You can retry the switch.")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Cancel request and switch" })).not.toBeInTheDocument();
-	});
-});
-
-describe("an agent switch", () => {
-	const agentSwitch = (phase: SessionInterfaceTransition["phase"], extra: Partial<SessionInterfaceTransition> = {}) =>
-		({ ...transition(phase), sourceMode: "chat", targetMode: "chat", ...extra, ...{ sourceHarness: "codex", targetHarness: "claude-code" } }) as SessionInterfaceTransition;
-
-	it("names the agent it switches to while it runs", () => {
-		render(
-			<TooltipProvider>
-				<SessionInterfaceSwitchButton target="tui" supported transition={agentSwitch("target_starting")} onClick={vi.fn()} onCancel={vi.fn()} />
-			</TooltipProvider>,
-		);
-		expect(screen.getByRole("status", { name: "Starting the new agent… Switching to Claude Code." })).toBeInTheDocument();
-	});
-
-	it("says the agent switch failed and why", () => {
-		render(
-			<SessionInterfaceTransitionNotice
-				transition={agentSwitch("failed", { errorCode: "TARGET_PREFLIGHT_FAILED", errorDetail: "cursor could not be installed in this sandbox" })}
-				onDismiss={vi.fn()}
-			/>,
-		);
-		expect(screen.getByText("Agent switch failed")).toBeInTheDocument();
-		expect(screen.getByText("cursor could not be installed in this sandbox")).toBeInTheDocument();
 	});
 });

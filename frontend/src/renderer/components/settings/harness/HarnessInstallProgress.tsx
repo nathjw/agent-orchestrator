@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { isActiveInstallJob, type InstallJob } from "../../../hooks/useHarnessUpdates";
+import { isActiveInstallJob, type InstallJob } from "../../../lib/harness-installs";
 import { cn } from "../../../lib/utils";
 import { installPercent, type InstallStage } from "./describe-harness";
 import { HARNESS_CARD_ROW_CLASS } from "./harness-ui";

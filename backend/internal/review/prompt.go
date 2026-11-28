@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 )
 
 // reviewTexts returns the user-facing prompt and the system prompt to deliver to
@@ -35,9 +33,8 @@ printf '%%s' '{ "reviews": [ { "runId": "<run-id>", "verdict": "<approved|change
 
 Complete all queue entries. Do not wait, poll, send messages or create artifacts. The primary reviewer is inspecting in parallel. The daemon queues its final synthesis only after its draft and every additional report are recorded.`, role, reviewQueueText(spec), spec.WorkerID), systemPrompt
 	}
-	if localprofile.Enabled {
-		systemPrompt += fmt.Sprintf("\n\n## Reporting results\n\nYour lead is worker session `%s`. Complete the supplied review queue and use the exact `ao review submit --session %s --reviews -` command in your task instructions. The CLI uses its daemon-issued private connection inside the sandbox; do not change its environment or start another daemon. That records the review and lets the daemon notify the worker automatically. Do not use `ao report`, send a duplicate completion ping, search logs for delivery, or run sleep/poll loops. Keep the review text in the submission; this restricted reviewer must not create artifact files or modify the checkout.", spec.WorkerID, spec.WorkerID)
-	}
+
+	systemPrompt += fmt.Sprintf("\n\n## Reporting results\n\nYour lead is worker session `%s`. Complete the supplied review queue and use the exact `ao review submit --session %s --reviews -` command in your task instructions. The CLI uses its daemon-issued private connection inside the sandbox; do not change its environment or start another daemon. That records the review and lets the daemon notify the worker automatically. Do not use `ao report`, send a duplicate completion ping, search logs for delivery, or run sleep/poll loops. Keep the review text in the submission; this restricted reviewer must not create artifact files or modify the checkout.", spec.WorkerID, spec.WorkerID)
 
 	queueText := reviewQueueText(spec)
 	prompt = fmt.Sprintf(`Review the requested implementation pull request(s) owned by worker session %s.

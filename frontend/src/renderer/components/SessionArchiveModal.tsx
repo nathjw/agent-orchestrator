@@ -221,7 +221,7 @@ export function SessionArchiveModal({
 	const restoreAvailable = connected && restoringSessionId === undefined;
 	const canDelete = (session: WorkspaceSession) =>
 		// The control plane owns a cloud session's record; this daemon cannot delete it.
-		!session.cloud && restoringSessionId !== session.id;
+		restoringSessionId !== session.id;
 	const activeDeletable = activeSession !== undefined && restoreAvailable && canDelete(activeSession);
 
 	// One page per render: a burst of scroll events must not mount several.

@@ -1,6 +1,7 @@
 package modelcatalog
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -47,5 +48,15 @@ api_key = ""
 	env["KIMI_SHARE_DIR"] = share
 	if got, want := kimiConfiguredProviders("", env), []string{"kimi-cli", "managed:kimi-code", "moonshot", "zai-coding-plan"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("providers with share dir = %v, want %v", got, want)
+	}
+}
+
+func writeProviderTestFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }

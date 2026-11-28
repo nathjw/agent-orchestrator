@@ -69,7 +69,7 @@ it("requests a fresh session with project defaults and navigates to its host-sco
 	render(<OrchestratorResetDialog />, { wrapper });
 	fireEvent.click(screen.getByRole("button", { name: "Reset orchestrator" }));
 	await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: "/host/$hostId/project/$projectId/session/$sessionId", params: { hostId: "asb", projectId: "project", sessionId: "orch-new" } }));
-	expect(mocks.open).toHaveBeenCalledWith("asb", "project", undefined, undefined, true, "restart");
+	expect(mocks.open).toHaveBeenCalledWith("asb", "project", undefined, undefined, true);
 	expect(invalidate).toHaveBeenCalledWith({ queryKey: ["workspace", "asb"] });
 	expect(useOrchestratorResetStore.getState().target).toBeUndefined();
 });

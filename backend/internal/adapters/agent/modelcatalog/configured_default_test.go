@@ -28,7 +28,7 @@ func isolateHome(t *testing.T) string {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	for _, key := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT",
-		"COPILOT_HOME", "COPILOT_MODEL", "AIDER_MODEL"} {
+		"COPILOT_HOME", "COPILOT_MODEL"} {
 		t.Setenv(key, "")
 	}
 	managed := openCodeManagedConfigDirs
@@ -193,31 +193,8 @@ func TestApplyConfiguredDefault(t *testing.T) {
 }
 
 func TestConfiguredDefaultModelSources(t *testing.T) {
-	home := isolateHome(t)
+	isolateHome(t)
 	workDir := newGitRepo(t).dir
-
-	writeConfig(t, filepath.Join(home, ".aider.conf.yml"), "model: sonnet\n")
-	if got := configuredDefaultModel("aider", workDir, nil); got != "sonnet" {
-		t.Errorf("aider user config = %q, want sonnet", got)
-	}
-	if got := configuredDefaultModel("aider", workDir, map[string]string{"AIDER_MODEL": "opus"}); got != "opus" {
-		t.Errorf("aider AIDER_MODEL = %q, want opus", got)
-	}
-
-	writeConfig(t, filepath.Join(home, ".pi", "agent", "settings.json"), `{"defaultProvider": "anthropic", "defaultModel": "claude-opus-4-6"}`)
-	if got := configuredDefaultModel("pi", workDir, nil); got != "anthropic/claude-opus-4-6" {
-		t.Errorf("pi = %q", got)
-	}
-
-	writeConfig(t, filepath.Join(home, ".local", "share", "crush", "crush.json"), `{"models": {"large": {"provider": "openai", "model": "gpt-5.4"}}}`)
-	if got := configuredDefaultModel("crush", workDir, nil); got != "openai/gpt-5.4" {
-		t.Errorf("crush = %q", got)
-	}
-
-	writeConfig(t, filepath.Join(home, ".factory", "settings.json"), `{"model": "claude-sonnet-4-6"}`)
-	if got := configuredDefaultModel("droid", workDir, nil); got != "claude-sonnet-4-6" {
-		t.Errorf("droid = %q", got)
-	}
 
 	copilotHome := t.TempDir()
 	copilotEnv := map[string]string{"COPILOT_HOME": copilotHome}
@@ -235,7 +212,7 @@ func TestConfiguredDefaultModelSources(t *testing.T) {
 		t.Errorf("COPILOT_MODEL must override settings files, got %q", got)
 	}
 
-	if got := configuredDefaultModel("cursor", workDir, nil); got != "" {
+	if got := configuredDefaultModel("docker-agent", workDir, nil); got != "" {
 		t.Errorf("agent without a config source = %q, want empty", got)
 	}
 }
@@ -262,19 +239,6 @@ func TestConfiguredDefaultUnresolvedWhenRepositoryMayHoldConfig(t *testing.T) {
 				return filepath.Join(home, ".copilot", "settings.json"), `{"model": "user"}`
 			},
 			env: "COPILOT_MODEL",
-		},
-		{
-			agentID: "aider", file: ".aider.conf.yml", content: "model: repo\n",
-			userConfig: func(home string) (string, string) {
-				return filepath.Join(home, ".aider.conf.yml"), "model: user\n"
-			},
-			env: "AIDER_MODEL",
-		},
-		{
-			agentID: "crush", file: "crush.json", content: `{"models": {"large": {"model": "repo"}}}`,
-			userConfig: func(home string) (string, string) {
-				return filepath.Join(home, ".config", "crush", "crush.json"), `{"models": {"large": {"model": "user"}}}`
-			},
 		},
 	} {
 		t.Run(tc.agentID+" "+tc.file, func(t *testing.T) {

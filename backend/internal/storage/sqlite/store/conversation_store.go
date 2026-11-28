@@ -1457,12 +1457,6 @@ func (s *Store) appendUserMessage(
 		}); err != nil {
 			return err
 		}
-		if retryOfTurnID == "" && reviewID == "" && !msg.SpawnOpeningPrompt && msg.Origin == domain.MessageOriginHuman &&
-			msg.SenderSessionID == "" && s.usageAllowed() {
-			if err := q.IncrementUsageMessageSummary(ctx, usageMessageIncrement(ctx, session, usageMessageChat, now)); err != nil {
-				return fmt.Errorf("record usage message count: %w", err)
-			}
-		}
 		interactionAt := msg.InteractionAt
 		if interactionAt.IsZero() {
 			interactionAt = now

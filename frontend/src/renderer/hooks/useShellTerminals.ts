@@ -4,16 +4,13 @@
 // must not invalidate session state when they come and go.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { queueCloudShellInput } from "../lib/cloud-shell-input";
 import { markTerminalHandleFresh } from "../lib/fresh-terminal-handles";
 import { paneTerminalGridHint } from "../lib/terminal-grid-hint";
 import type { components } from "../../api/schema";
 import { apiErrorCode, hasTrustedApiBaseUrl } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
 import { LOCAL_HOST, type HostId } from "../lib/hosts";
-import { mockShellTerminals } from "../lib/mock-data";
 import { terminalShellRequestValue, useTerminalShellStore } from "../stores/terminal-shell-store";
-import { useCloudCp } from "./useCloudCp";
 
 export type ShellTerminal = {
 	/** Runtime handle the terminal mux attaches to, exactly like a session pane's. */
@@ -26,10 +23,8 @@ export type ShellTerminal = {
 	/** The running program's title, sent only when it should label the tab. */
 	terminalTitle?: string;
 	createdAt: string;
-	/** Owning daemon; absent for local and cloud shells. */
+	/** Owning daemon; absent for the default host. */
 	hostId?: HostId;
-	/** Present when the shell lives in a control-plane sandbox, not the local daemon. */
-	cloud?: { orgId: string };
 	/**
 	 * Exists only in the renderer while the daemon is creating the PTY. It lets
 	 * the tab strip respond to the click immediately without ever attempting to
@@ -41,7 +36,6 @@ export type ShellTerminal = {
 export const shellTerminalsQueryKey = ["shell-terminals"] as const;
 export const shellTerminalsQueryKeyForHost = (hostId?: HostId) =>
 	hostId && hostId !== LOCAL_HOST ? ["remote-shell-terminals", hostId] as const : shellTerminalsQueryKey;
-const usePreviewData = import.meta.env.VITE_NO_ELECTRON === "1";
 
 function isLegacyDirectoryTitle(title: string, workingDir: string): boolean {
 	const parts = workingDir.split(/[\\/]/).filter(Boolean);
@@ -64,61 +58,6 @@ export function toShellTerminal(t: components["schemas"]["ShellTerminalResponse"
 	};
 }
 
-// Preview-only shell list. The browser build has no daemon to spawn a PTY, so
-// open/close mutate this array instead — keeping the tab strip fully
-// interactive (open, select, close) without a backend, which is what the e2e
-// suite drives.
-let previewShellTerminals: ShellTerminal[] = [...mockShellTerminals];
-let previewShellSeq = 0;
-// Cloud workspace shells are connection-scoped rather than daemon-owned. The
-// terminal itself is created (or found again) when its ticketed control-plane
-// WebSocket connects, so only the tab metadata is this renderer's to keep. It
-// is kept in browser storage, which lives under ~/.ao/electron, so a session's
-// shell tabs come back after a restart as local ones do.
-const CLOUD_SHELLS_STORAGE_KEY = "ao.cloudShellTerminals";
-
-function isStoredCloudShell(value: unknown): value is ShellTerminal & { cloud: { orgId: string }; sessionId: string } {
-	if (!value || typeof value !== "object") return false;
-	const shell = value as Partial<ShellTerminal>;
-	return typeof shell.handleId === "string" && shell.handleId.startsWith("cloud-shell-") &&
-		typeof shell.sessionId === "string" && typeof shell.title === "string" &&
-		typeof shell.workingDir === "string" && typeof shell.createdAt === "string" &&
-		typeof shell.cloud?.orgId === "string";
-}
-
-function readStoredCloudShells(): ShellTerminal[] {
-	try {
-		const parsed: unknown = JSON.parse(window.localStorage.getItem(CLOUD_SHELLS_STORAGE_KEY) ?? "[]");
-		if (!Array.isArray(parsed)) return [];
-		return parsed.filter(isStoredCloudShell).map((shell) => ({
-			handleId: shell.handleId,
-			...(shell.projectId ? { projectId: shell.projectId } : {}),
-			sessionId: shell.sessionId,
-			workingDir: shell.workingDir,
-			title: shell.title,
-			createdAt: shell.createdAt,
-			cloud: { orgId: shell.cloud.orgId },
-		}));
-	} catch {
-		return [];
-	}
-}
-
-let cloudShellTerminals: ShellTerminal[] = readStoredCloudShells();
-
-function setCloudShellTerminals(next: ShellTerminal[]) {
-	cloudShellTerminals = next;
-	try {
-		window.localStorage.setItem(CLOUD_SHELLS_STORAGE_KEY, JSON.stringify(next));
-	} catch {
-		// Without storage the tabs still last for this renderer's lifetime.
-	}
-}
-
-/** Test-only: reload the Cloud shell tabs from storage, as a restart would. */
-export function reloadCloudShellTerminalsForTest() {
-	cloudShellTerminals = readStoredCloudShells();
-}
 // Shells whose close is still in flight, per host. Closing several tabs in a
 // row refetches the list as each close settles, and the daemon can answer one
 // refetch before it has processed the other pending deletes; without this, a
@@ -169,9 +108,6 @@ async function fetchShellTerminals(hostId?: HostId): Promise<ShellTerminal[]> {
 
 async function fetchListedShellTerminals(hostId?: HostId): Promise<ShellTerminal[]> {
 	const remote = Boolean(hostId && hostId !== LOCAL_HOST);
-	if (usePreviewData && !remote) {
-		return previewShellTerminals;
-	}
 	if (!remote && !hasTrustedApiBaseUrl()) {
 		return [];
 	}
@@ -182,7 +118,6 @@ async function fetchListedShellTerminals(hostId?: HostId): Promise<ShellTerminal
 		...(data?.shellTerminals ?? [])
 			.filter((terminal) => !closing?.has(terminal.handleId))
 			.map((terminal) => toShellTerminal(terminal, hostId)),
-		...(remote ? [] : cloudShellTerminals),
 	];
 }
 
@@ -207,35 +142,13 @@ export type OpenShellTerminalInput = {
 	projectId?: string;
 	sessionId?: string;
 	shell?: string;
-	cloud?: { orgId: string };
-	/**
-	 * Typed into a Cloud shell once it is up (a command cue's command). It is
-	 * queued before the shell is listed, so the terminal that connects to it
-	 * always finds it.
-	 */
-	initialInput?: string;
 };
-
-function nextCloudShellTitle(terminals: ShellTerminal[], sessionId: string): string {
-	const count = terminals.filter((terminal) => terminal.cloud && terminal.sessionId === sessionId).length;
-	return `Terminal ${count + 1}`;
-}
 
 type OpenShellTerminalMutationInput = OpenShellTerminalInput & {
 	optimisticShell?: ShellTerminal;
 	/** The create request open() already started; the mutation adopts it. */
 	request?: Promise<ShellTerminal>;
 };
-
-/** Destroys a shell this renderer owns: daemon, cloud, or preview. */
-async function destroyShellTerminal(handleId: string, hostId?: HostId): Promise<void> {
-	const remote = Boolean(hostId && hostId !== LOCAL_HOST);
-	if (!remote && cloudShellTerminals.some((shell) => shell.handleId === handleId)) {
-		setCloudShellTerminals(cloudShellTerminals.filter((shell) => shell.handleId !== handleId));
-		return;
-	}
-	await closeShellTerminal(handleId, hostId);
-}
 
 function nextShellTerminalTitle(terminals: ShellTerminal[]): string {
 	let maxNumber = 0;
@@ -283,47 +196,12 @@ export function useOpenShellTerminal(hostId?: HostId) {
 	const queryClient = useQueryClient();
 	const queryKey = shellTerminalsQueryKeyForHost(hostId);
 	const remote = Boolean(hostId && hostId !== LOCAL_HOST);
-	const { client: cloudCpClient } = useCloudCp();
 	const createShell = async ({
 		projectId,
 		sessionId,
 		shell,
-		cloud,
-		initialInput,
 		optimisticShell,
 	}: OpenShellTerminalMutationInput): Promise<ShellTerminal> => {
-		if (usePreviewData && !remote) {
-			previewShellSeq += 1;
-			const shell: ShellTerminal = {
-				handleId: `shellterm-preview-${previewShellSeq}`,
-				projectId,
-				sessionId,
-				workingDir: `/Users/demo/Projects/${projectId ?? "ao"}`,
-				title: optimisticShell?.title ?? `Terminal ${previewShellSeq}`,
-				createdAt: new Date().toISOString(),
-			};
-			previewShellTerminals = [...previewShellTerminals, shell];
-			return shell;
-		}
-		if (cloud) {
-			if (!sessionId) throw new Error("A cloud shell terminal must belong to a session");
-			// Explicitly resume the cloud session before opening its shell, so a
-			// paused sandbox is woken rather than the shell attaching to nothing.
-			await cloudCpClient.resumeSession(cloud.orgId, sessionId);
-			const current = queryClient.getQueryData<ShellTerminal[]>(queryKey) ?? [];
-			const shell: ShellTerminal = {
-				handleId: `cloud-shell-${crypto.randomUUID()}`,
-				projectId,
-				sessionId,
-				workingDir: "/workspace/repository",
-				title: nextCloudShellTitle(current, sessionId),
-				createdAt: new Date().toISOString(),
-				cloud,
-			};
-			if (initialInput) queueCloudShellInput(shell.handleId, initialInput);
-			setCloudShellTerminals([...cloudShellTerminals, shell]);
-			return shell;
-		}
 		// The new tab opens in the pane the user is looking at, so send that
 		// pane's grid: the daemon starts the shell now, while this tab mounts
 		// xterm, at the width the tab will show. Without a known grid (or on a
@@ -364,7 +242,7 @@ export function useOpenShellTerminal(hostId?: HostId) {
 					current?.filter((candidate) => candidate.handleId !== shell.handleId),
 				);
 				try {
-					await destroyShellTerminal(shell.handleId, hostId);
+					await closeShellTerminal(shell.handleId, hostId);
 				} finally {
 					discardingShells.delete(shell.handleId);
 				}
@@ -410,8 +288,8 @@ export function useOpenShellTerminal(hostId?: HostId) {
 				void useTerminalShellStore.getState().setPreference({ kind: "auto" });
 			}
 		},
-		onSettled: (_data, _error, input) => {
-			if (!input?.cloud) void queryClient.invalidateQueries({ queryKey });
+		onSettled: () => {
+			void queryClient.invalidateQueries({ queryKey });
 		},
 	});
 
@@ -442,10 +320,6 @@ export function useOpenShellTerminal(hostId?: HostId) {
 
 /** Closes a shell and destroys its PTY. */
 export async function closeShellTerminal(handleId: string, hostId?: HostId): Promise<void> {
-	if (usePreviewData && (!hostId || hostId === LOCAL_HOST)) {
-		previewShellTerminals = previewShellTerminals.filter((shell) => shell.handleId !== handleId);
-		return;
-	}
 	const { error } = await clientForSessionHost(hostId).DELETE("/api/v1/shell-terminals/{handleId}", {
 		params: { path: { handleId } },
 	});
@@ -457,17 +331,12 @@ export async function closeShellTerminal(handleId: string, hostId?: HostId): Pro
 export function useCloseShellTerminal(hostId?: HostId) {
 	const queryClient = useQueryClient();
 	const queryKey = shellTerminalsQueryKeyForHost(hostId);
-	const remote = Boolean(hostId && hostId !== LOCAL_HOST);
 	return useMutation({
 		mutationFn: async (handleId: string): Promise<void> => {
-			if (usePreviewData && !remote) {
-				previewShellTerminals = previewShellTerminals.filter((s) => s.handleId !== handleId);
-				return;
-			}
 			// A tab still being created has no shell to close yet; its create
 			// request destroys the shell when it returns (see onMutate).
 			if (isPendingShellHandle(handleId)) return;
-			await destroyShellTerminal(handleId, hostId);
+			await closeShellTerminal(handleId, hostId);
 		},
 		onMutate: async (handleId) => {
 			if (isPendingShellHandle(handleId) && pendingShells.delete(handleId)) {
@@ -481,7 +350,6 @@ export function useCloseShellTerminal(hostId?: HostId) {
 			if (!closing) closingShellHandles.set(key, (closing = new Set()));
 			closing.add(handleId);
 			const previous = queryClient.getQueryData<ShellTerminal[]>(queryKey);
-			const isCloud = Boolean(previous?.find((shell) => shell.handleId === handleId)?.cloud);
 			const removeClosedShell = () => {
 				queryClient.setQueryData<ShellTerminal[]>(queryKey, (current) =>
 					current?.filter((shell) => shell.handleId !== handleId),
@@ -494,7 +362,7 @@ export function useCloseShellTerminal(hostId?: HostId) {
 			// A request that resolved while cancellation was being scheduled may have
 			// restored its stale snapshot; make the optimistic state authoritative.
 			removeClosedShell();
-			return { previous, isCloud };
+			return { previous };
 		},
 		onError: (error, _handleId, context) => {
 			// A 404 means the daemon has already removed the shell, so restoring its
@@ -506,14 +374,14 @@ export function useCloseShellTerminal(hostId?: HostId) {
 		},
 		// Settled, not success: a close that 404s means the daemon already lost
 		// the shell, and the stale tab still needs to disappear.
-		onSettled: (_data, _error, handleId, context) => {
+		onSettled: (_data, _error, handleId) => {
 			const key = hostKey(hostId);
 			const closing = closingShellHandles.get(key);
 			closing?.delete(handleId);
 			if (closing?.size === 0) closingShellHandles.delete(key);
 			// A pending tab closed nothing on the daemon; its create request settles
 			// the list once the shell it created is destroyed.
-			if (!context?.isCloud && !isPendingShellHandle(handleId)) void queryClient.invalidateQueries({ queryKey });
+			if (!isPendingShellHandle(handleId)) void queryClient.invalidateQueries({ queryKey });
 		},
 	});
 }
@@ -524,23 +392,8 @@ export type RenameShellTerminalInput = { handleId: string; title: string };
 export function useRenameShellTerminal(hostId?: HostId) {
 	const queryClient = useQueryClient();
 	const queryKey = shellTerminalsQueryKeyForHost(hostId);
-	const remote = Boolean(hostId && hostId !== LOCAL_HOST);
 	return useMutation({
 		mutationFn: async ({ handleId, title }: RenameShellTerminalInput): Promise<ShellTerminal> => {
-			if (usePreviewData && !remote) {
-				previewShellTerminals = previewShellTerminals.map((s) => (s.handleId === handleId ? { ...s, title } : s));
-				const shell = previewShellTerminals.find((s) => s.handleId === handleId);
-				if (!shell) throw new Error("No such shell terminal");
-				return shell;
-			}
-			const cloudIndex = remote ? -1 : cloudShellTerminals.findIndex((shell) => shell.handleId === handleId);
-			if (cloudIndex >= 0) {
-				const shell = { ...cloudShellTerminals[cloudIndex], title };
-				setCloudShellTerminals(cloudShellTerminals.map((candidate, index) =>
-					index === cloudIndex ? shell : candidate,
-				));
-				return shell;
-			}
 			const { data, error } = await clientForSessionHost(hostId).PATCH("/api/v1/shell-terminals/{handleId}", {
 				params: { path: { handleId } },
 				body: { title },
@@ -564,7 +417,7 @@ export function useRenameShellTerminal(hostId?: HostId) {
 			queryClient.setQueryData<ShellTerminal[]>(queryKey, (current) =>
 				current?.map((candidate) => (candidate.handleId === shell.handleId ? shell : candidate)),
 			);
-			if (!shell.cloud) void queryClient.invalidateQueries({ queryKey });
+			void queryClient.invalidateQueries({ queryKey });
 		},
 	});
 }

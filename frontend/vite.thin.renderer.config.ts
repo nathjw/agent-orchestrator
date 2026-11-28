@@ -6,26 +6,9 @@ import tailwindcss from "@tailwindcss/vite";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 
-// The complete build-time replacement manifest. Failures after an upstream
-// export change are build errors, making new cloud dependencies reviewable.
-export const THIN_REPLACEMENTS = {
-	"src/renderer/lib/telemetry": "src/thin-client/renderer/no-telemetry.ts",
-	"src/renderer/lib/sentry": "src/thin-client/renderer/no-sentry.ts",
-	"src/renderer/components/BrowserPanel": "src/thin-client/renderer/RemoteBrowser.tsx",
-	"src/renderer/hooks/useBrowserView": "src/thin-client/renderer/useRemoteBrowser.ts",
-	"src/renderer/lib/cloud-session": "src/thin-client/renderer/no-cloud-session.ts",
-	"src/renderer/hooks/useCloudCp": "src/thin-client/renderer/no-cloud.ts",
-};
-const replacements = new Map(
-	Object.entries(THIN_REPLACEMENTS).map(([source, target]) => [path.join(root, source), path.join(root, target)]),
-);
 const thinModules: Plugin = {
 	name: "ao-thin-capabilities",
 	enforce: "pre",
-	resolveId(source, importer) {
-		if (!importer || !source.startsWith(".")) return null;
-		return replacements.get(path.resolve(path.dirname(importer.split("?")[0]), source).replace(/\.tsx?$/, "")) ?? null;
-	},
 	generateBundle() {
 		const modules = [...this.getModuleIds()]
 			.filter((id) => !id.startsWith("\0"))
@@ -51,15 +34,12 @@ const csp = [
 export default defineConfig({
 	define: {
 		"import.meta.env.VITE_AO_THIN_CLIENT": JSON.stringify("1"),
-		"import.meta.env.VITE_AO_TEAMS": JSON.stringify("off"),
 	},
 	resolve: {
 		dedupe: ["react", "react-dom", "motion"],
 		alias: {
 			"@": path.join(root, "src/renderer"),
 			"@aoagents/product-ui": path.join(root, "../packages/product-ui/src/index.ts"),
-			clsx: path.join(root, "node_modules/clsx"),
-			"tailwind-merge": path.join(root, "node_modules/tailwind-merge"),
 		},
 	},
 	plugins: [

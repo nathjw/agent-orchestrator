@@ -13,47 +13,23 @@ import (
 )
 
 var agentDocumentationURLs = map[Target]string{
-	TargetMemcode:     "https://github.com/memcode-ai/memcode/releases",
-	TargetClaudeCode:  "https://code.claude.com/docs/en/installation",
-	TargetCodex:       "https://github.com/openai/codex",
-	TargetCursor:      "https://docs.cursor.com/en/cli/installation",
-	TargetOpencode:    "https://github.com/anomalyco/opencode",
-	TargetOpencodeV2:  "https://opencode.ai/v2/docs",
-	TargetAider:       "https://aider.chat/docs/install.html",
-	TargetCopilot:     "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
-	TargetGrok:        "https://docs.x.ai/build/overview",
-	TargetKimi:        "https://moonshotai.github.io/kimi-code/en/",
-	TargetPi:          "https://github.com/earendil-works/pi",
-	TargetAmp:         "https://ampcode.com/manual",
-	TargetAuggie:      "https://docs.augmentcode.com/cli/overview",
-	TargetDroid:       "https://docs.factory.ai/droid-cli/cli-reference",
-	TargetCrush:       "https://github.com/charmbracelet/crush",
-	TargetCline:       "https://github.com/cline/cline",
-	TargetGoose:       "https://goose-docs.ai/docs/getting-started/installation/",
-	TargetQwen:        "https://qwenlm.github.io/qwen-code-docs/en/users/quickstart/",
-	TargetGemini:      "https://geminicli.com/docs/get-started/installation/",
-	TargetContinue:    "https://docs.continue.dev/cli/quickstart",
-	TargetDevin:       "https://docs.devin.ai/get-started/devin-intro",
-	TargetKiro:        "https://kiro.dev/docs/getting-started/installation/",
-	TargetKilocode:    "https://kilo.ai/docs/code-with-ai/platforms/cli",
-	TargetVibe:        "https://github.com/mistralai/mistral-vibe",
-	TargetMuse:        "https://ai.meta.com/llama/",
-	TargetAgy:         "https://github.com/google-antigravity/antigravity-cli",
-	TargetAutohand:    "https://docs.autohand.ai/working-with-autohand-code/cli",
-	TargetKimchi:      "https://docs.kimchi.dev/docs/coding-getting-started",
-	TargetPrimeAgent:  "https://github.com/PrimeIntellect-ai/prime-agent/blob/main/packages/coding-agent/docs/quickstart.md",
-	TargetOMP:         "https://github.com/can1357/oh-my-pi",
-	TargetCodewhale:   "https://github.com/Hmbown/Codewhale",
-	TargetFX:          "https://fx.sh/docs",
-	TargetUnreal:      "https://github.com/unreallabsai/unreal-agent",
-	TargetMiMoCode:    "https://github.com/XiaomiMiMo/MiMo-Code",
-	TargetMiniMaxCode: "https://agent.minimax.io/docs/cli/quick-start",
-	TargetDeepSeek:    "https://github.com/deepseek-ai/deepseek-harness",
-	TargetOpenHands:   "https://docs.openhands.dev/openhands/usage/cli/installation",
-	TargetCommandCode: "https://commandcode.ai/docs/quickstart",
+
+	TargetClaudeCode: "https://code.claude.com/docs/en/installation",
+	TargetCodex:      "https://github.com/openai/codex",
+
+	TargetOpencode:   "https://github.com/anomalyco/opencode",
+	TargetOpencodeV2: "https://opencode.ai/v2/docs",
+
+	TargetCopilot: "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
+	TargetGrok:    "https://docs.x.ai/build/overview",
+	TargetKimi:    "https://moonshotai.github.io/kimi-code/en/",
+
+	TargetQwen:   "https://qwenlm.github.io/qwen-code-docs/en/users/quickstart/",
+	TargetGemini: "https://geminicli.com/docs/get-started/installation/",
+
+	TargetDeepSeek: "https://github.com/deepseek-ai/deepseek-harness",
+
 	TargetDockerAgent: "https://docs.docker.com/ai/docker-agent/getting-started/installation/",
-	TargetHermes:      "https://github.com/NousResearch/hermes-agent",
-	TargetStakpak:     "https://github.com/stakpak/agent#installation",
 }
 
 func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation) []Plan {
@@ -102,12 +78,7 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 		default:
 			plans = []Plan{s.planNPM(target, "@github/copilot")}
 		}
-	case TargetCursor:
-		plans = []Plan{s.officialByOS(target, "https://cursor.com/install", "bash", "https://cursor.com/install?win32=true", agentDocumentationURLs[target])}
-	// Aider's installer runs `uv tool install aider-chat`, so uv owns the binary
-	// it leaves behind; listing uv lets updates go through it.
-	case TargetAider:
-		plans = []Plan{s.officialByOS(target, "https://aider.chat/install.sh", "sh", "https://aider.chat/install.ps1", agentDocumentationURLs[target]), s.planUV(target, "aider-chat")}
+
 	case TargetGrok:
 		plans = []Plan{s.officialByOS(target, "https://x.ai/cli/install.sh", "bash", "https://x.ai/cli/install.ps1", agentDocumentationURLs[target])}
 	case TargetKimi:
@@ -119,53 +90,7 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 		} else {
 			plans = []Plan{official}
 		}
-	case TargetPi:
-		plans = []Plan{s.planNPM(target, "@earendil-works/pi-coding-agent")}
-		if s.goos == "darwin" || s.goos == "linux" {
-			plans = append(plans, s.planPiOfficialInstaller())
-		}
-	case TargetAmp:
-		official := s.officialByOS(target, "https://ampcode.com/install.sh", "bash", "https://ampcode.com/install.ps1", agentDocumentationURLs[target])
-		if s.goos == "darwin" {
-			plans = []Plan{s.planBrew(target, "ampcode/tap/ampcode"), s.planNPM(target, "@ampcode/cli"), official}
-		} else {
-			plans = []Plan{s.planNPM(target, "@ampcode/cli"), official}
-		}
-	case TargetDroid:
-		official := s.officialByOS(target, "https://app.factory.ai/cli", "sh", "https://app.factory.ai/cli/windows", agentDocumentationURLs[target])
-		if s.goos == "darwin" {
-			plans = []Plan{s.planBrewCask(target, "droid"), s.planNPM(target, "droid"), official}
-		} else {
-			plans = []Plan{s.planNPM(target, "droid"), official}
-		}
-	case TargetAuggie:
-		plans = []Plan{s.planNPM(target, "@augmentcode/auggie")}
-	case TargetCrush:
-		if s.goos == "darwin" {
-			plans = []Plan{s.planBrew(target, "charmbracelet/tap/crush"), s.planNPM(target, "@charmland/crush")}
-		} else {
-			plans = []Plan{s.planNPM(target, "@charmland/crush")}
-		}
-	case TargetCline:
-		plans = []Plan{s.planNPM(target, "cline@latest")}
-	case TargetGoose:
-		switch s.goos {
-		case "windows":
-			plan := s.officialByOS(
-				target,
-				"https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh", "bash",
-				"https://raw.githubusercontent.com/aaif-goose/goose/main/download_cli.ps1",
-				agentDocumentationURLs[target],
-			)
-			if plan.Script != nil {
-				plan.Script.Env = []string{"CONFIGURE=false"}
-			}
-			plans = []Plan{plan}
-		case "darwin", "linux":
-			plans = []Plan{s.planShellInstaller(target, "https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh", "bash")}
-		default:
-			plans = []Plan{manualPlan(target, "Goose publishes this installer for macOS and Linux only.", agentDocumentationURLs[target])}
-		}
+
 	case TargetGemini:
 		plans = []Plan{s.planNPM(target, "@google/gemini-cli@latest")}
 	case TargetQwen:
@@ -175,111 +100,12 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 		} else {
 			plans = []Plan{s.planNPM(target, "@qwen-code/qwen-code@latest"), official}
 		}
-	case TargetContinue:
-		plans = []Plan{s.planNPM(target, "@continuedev/cli")}
-	case TargetDevin:
-		switch s.goos {
-		case "windows":
-			plans = []Plan{manualPlan(target, "Devin for Terminal documents installation through WSL on Windows.", agentDocumentationURLs[target])}
-		case "darwin", "linux":
-			plans = []Plan{s.planShellInstaller(target, "https://cli.devin.ai/install.sh", "bash")}
-		default:
-			plans = []Plan{manualPlan(target, "Devin for Terminal publishes this installer for macOS and Linux only.", agentDocumentationURLs[target])}
-		}
-	case TargetAutohand:
-		official := s.officialByOS(target, "https://autohand.ai/install.sh", "sh", "https://autohand.ai/install.ps1", agentDocumentationURLs[target])
-		if s.goos == "darwin" {
-			plans = []Plan{s.planBrew(target, "autohandai/code/autohand-code"), s.planNPM(target, "autohand-cli"), official}
-		} else {
-			plans = []Plan{s.planNPM(target, "autohand-cli"), official}
-		}
-	case TargetKimchi:
-		official := s.officialByOS(target,
-			"https://github.com/getkimchi/kimchi/releases/latest/download/install.sh", "sh",
-			"https://github.com/getkimchi/kimchi/releases/latest/download/install.ps1",
-			agentDocumentationURLs[target])
-		if s.goos == "darwin" {
-			plans = []Plan{s.planBrew(target, "getkimchi/tap/kimchi"), official}
-		} else {
-			plans = []Plan{official}
-		}
-	case TargetVibe:
-		plans = []Plan{s.planUV(target, "mistral-vibe"), s.planPipx(target, "mistral-vibe")}
-	case TargetKiro:
-		plans = []Plan{s.planKiroInstall()}
-	case TargetKilocode:
-		plans = []Plan{s.planNPM(target, "@kilocode/cli")}
-	case TargetMuse:
-		switch s.goos {
-		case "windows":
-			plans = []Plan{manualPlan(target, "Muse Code does not currently publish a native Windows installer.", agentDocumentationURLs[target])}
-		case "darwin", "linux":
-			plans = []Plan{s.planShellInstaller(target, "https://dev.meta.ai/install.sh", "bash")}
-		default:
-			plans = []Plan{manualPlan(target, "Muse Code publishes this installer for macOS and Linux only.", agentDocumentationURLs[target])}
-		}
-	case TargetAgy:
-		plans = []Plan{s.officialByOS(target, "https://antigravity.google/cli/install.sh", "bash", "https://antigravity.google/cli/install.ps1", agentDocumentationURLs[target])}
-	case TargetPrimeAgent:
-		switch s.goos {
-		case "windows":
-			plans = []Plan{manualPlan(target, "Prime Agent currently documents macOS and Linux; use WSL on Windows.", agentDocumentationURLs[target])}
-		case "darwin", "linux":
-			plans = []Plan{s.planShellInstaller(target, "https://app.primeintellect.ai/prime-agent/install.sh", "sh")}
-		default:
-			plans = []Plan{manualPlan(target, "Prime Agent publishes this installer for macOS and Linux only.", agentDocumentationURLs[target])}
-		}
-	case TargetFX:
-		switch s.goos {
-		case "darwin", "linux":
-			plan := s.planShellInstaller(target, "https://fx.sh/setup.sh", "bash")
-			plan.ExpectedDestination = "~/.local/bin/fx"
-			plans = []Plan{plan}
-		case "windows":
-			plans = []Plan{manualPlan(target, "fx publishes macOS and Linux installers; use WSL on Windows.", agentDocumentationURLs[target])}
-		default:
-			plans = []Plan{manualPlan(target, "fx publishes this installer for macOS and Linux only.", agentDocumentationURLs[target])}
-		}
-	case TargetOMP:
-		official := s.officialByOS(target, ompInstallScriptURL, "sh", "https://omp.sh/install.ps1", agentDocumentationURLs[target])
-		if s.goos == "darwin" {
-			plans = []Plan{s.planBrew(target, "can1357/tap/omp"), s.planBun(target), official}
-		} else {
-			plans = []Plan{s.planBun(target), official}
-		}
-	case TargetCodewhale:
-		plans = []Plan{manualPlan(
-			target,
-			"Orchestrator does not automatically install Codewhale. Follow the upstream installation instructions, then refresh harness status.",
-			agentDocumentationURLs[target],
-		)}
-	case TargetUnreal:
-		plans = []Plan{{
-			Target: target, Unsupported: true, Method: "manual",
-			Reason: "Unreal Agent is built into Orchestrator; update Orchestrator to update the harness.",
-		}}
-	case TargetMiniMaxCode:
-		// The official installers install npm latest into ~/.minimax-code
-		// (%USERPROFILE%\.minimax-code on Windows) with a private Node runtime
-		// when needed, so they work without a system Node.js.
-		plans = []Plan{
-			s.officialByOS(target, "https://filecdn.minimax.chat/public/install.sh", "bash", "https://filecdn.minimax.chat/public/install.ps1", agentDocumentationURLs[target]),
-			s.planNPM(target, "@minimax-ai/code"),
-		}
-	case TargetMiMoCode:
-		plans = []Plan{s.planNPM(target, "@mimo-ai/cli")}
+
 	case TargetDeepSeek:
 		// DeepSeek Harness ships as one Node CLI that boots every profile
 		// (headless, ACP, web) from the same install, so npm is the only method.
 		plans = []Plan{s.planNPM(target, "@deepseek-ai/dsh")}
-	case TargetOpenHands:
-		// The package pins Requires-Python ==3.12.*, which uv resolves (and
-		// downloads if needed) on its own; pipx would need a 3.12 interpreter
-		// already on PATH, so it is not offered.
-		plans = []Plan{s.planUV(target, "openhands")}
-		if s.goos == "darwin" || s.goos == "linux" {
-			plans = append(plans, s.planShellInstaller(target, "https://install.openhands.dev/install.sh", "sh"))
-		}
+
 	case TargetDockerAgent:
 		// Docker publishes the standalone CLI as a Homebrew formula; AO installs
 		// and updates to its latest release (Chat admits v1.150.0 or newer).
@@ -290,43 +116,9 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 		} else {
 			plans = []Plan{manualPlan(target, "Orchestrator runs Docker Agent Chat on macOS and Linux only.", agentDocumentationURLs[target])}
 		}
-	case TargetMemcode:
-		if s.goos == "darwin" || s.goos == "linux" {
-			plans = []Plan{s.planShellInstaller(target, "https://memcode.ai/install.sh", "sh")}
-		} else {
-			plans = []Plan{{Target: target, Method: "manual", Unsupported: true, Reason: "Install the official native memcode release binary", DocsURL: agentDocumentationURLs[target]}}
-		}
-	case TargetHermes:
-		// Homebrew ships prebuilt release bottles; the official installer clones
-		// the GitHub repository, so it stays the fallback (lastResortInstallers).
-		plans = []Plan{s.planHermesInstaller(target)}
-		if s.goos == "darwin" || s.goos == "linux" {
-			plans = []Plan{s.planBrew(target, "hermes-agent"), plans[0]}
-		}
-	case TargetCommandCode:
-		plans = []Plan{s.planNPM(target, "command-code")}
-	case TargetStakpak:
-		// Stakpak publishes a Homebrew tap and a release-binary installer for
-		// macOS and Linux. Windows has only a release zip, with no installer.
-		// install.sh asks "use Homebrew?" on /dev/tty and, run headless,
-		// takes the default yes whenever brew is on PATH, so it is offered
-		// only without Homebrew, where it installs the release binary.
-		if s.goos == "darwin" || s.goos == "linux" {
-			if _, err := s.executables.LookPath("brew"); err == nil {
-				plans = []Plan{s.planBrew(target, "stakpak/stakpak/stakpak")}
-			} else {
-				plans = []Plan{s.planShellInstaller(target, "https://stakpak.dev/install.sh", "bash")}
-			}
-		} else {
-			plans = []Plan{{Target: target, Method: "manual", Unsupported: true, Reason: "Download stakpak-windows-x86_64.zip from the official GitHub release and put stakpak.exe on PATH", DocsURL: agentDocumentationURLs[target]}}
-		}
+
 	default:
 		plans = []Plan{{Target: target, Unsupported: true, Method: "manual", Reason: "unknown install target"}}
-	}
-	if owner, ok := s.derivedOwnerFor(target); ok {
-		if derived, ok := s.derivedOwnerPlan(target, owner); ok {
-			plans = withDerivedOwner(plans, derived)
-		}
 	}
 	for index := range plans {
 		plans[index].DocsURL = agentDocumentationURLs[target]
@@ -359,42 +151,6 @@ func (s requestPlanner) resolveAgentMethod(target Target, method string, operati
 	return Plan{}, fmt.Errorf("%w: unknown install method %q for %s", ErrInstallMethod, method, target)
 }
 
-func (s requestPlanner) planPiOfficialInstaller() Plan {
-	plan := s.planShellInstaller(TargetPi, "https://pi.dev/install.sh", "sh")
-	if plan.Unsupported {
-		return plan
-	}
-	if s.capabilities == nil {
-		plan.Unsupported = true
-		plan.Reason = "Node.js 22.19+ and npm could not be inspected; Pi's installer cannot repair them without a terminal."
-		return plan
-	}
-	nodeVersion, nodeOK := parseToolVersion(s.capabilities.NPM.NodeVersion)
-	if !nodeOK || !versionAtLeast(nodeVersion, minimumNodeVersionForTarget(TargetPi)) {
-		plan.Unsupported = true
-		plan.Reason = "Node.js 22.19+ is required before Pi's installer can run headlessly."
-		return plan
-	}
-	if _, npmOK := parseToolVersion(s.capabilities.NPM.NPMVersion); !npmOK {
-		plan.Unsupported = true
-		plan.Reason = "npm is required before Pi's installer can run headlessly."
-	}
-	return plan
-}
-
-func (s requestPlanner) planKiroInstall() Plan {
-	if s.goos == "darwin" {
-		return manualPlan(
-			TargetKiro,
-			"Kiro's official macOS installer writes an app bundle to /Applications and must be run interactively. Follow Kiro's installation guide, then refresh harness status.",
-			agentDocumentationURLs[TargetKiro],
-		)
-	}
-	return s.officialByOS(TargetKiro,
-		"https://cli.kiro.dev/install", "bash",
-		"https://cli.kiro.dev/install.ps1", agentDocumentationURLs[TargetKiro])
-}
-
 func (s requestPlanner) planForOperation(plan Plan, operation AgentOperation) Plan {
 	if operation == AgentOperationUpdate && plan.Method == "npm" && (plan.daemonRuntimeRejected || plan.daemonPrefixRejected) {
 		// The installed copy may live under another prefix (nvm, fnm, ~/.local)
@@ -410,7 +166,7 @@ func (s requestPlanner) planForOperation(plan Plan, operation AgentOperation) Pl
 	plan.Script = nil
 	if operation == AgentOperationReinstall {
 		if record, ok := s.readManagedRecord(plan.Target); ok && s.managedRecordMatchesPlan(record, plan) {
-			managed := s.planManagedOMP(plan, record.Version)
+			managed := plan
 			if managed.Unsupported {
 				return managed
 			}
@@ -459,7 +215,6 @@ func (s requestPlanner) planForOperation(plan Plan, operation AgentOperation) Pl
 	}
 
 	if operation == AgentOperationUpdate {
-		plan = s.planManagedOMP(plan, "")
 		if plan.Unsupported {
 			return plan
 		}
@@ -506,7 +261,7 @@ func (s requestPlanner) planForOperation(plan Plan, operation AgentOperation) Pl
 			// Windows ones. Re-run the vendor's installer instead; ownership and
 			// post-update version checks still guard the operation.
 			if installScript != nil && (installerUpdateTargets[plan.Target] || s.goos == "windows" &&
-				(plan.Target == TargetAutohand || plan.Target == TargetGrok)) {
+				plan.Target == TargetGrok) {
 				plan.Command = nil
 				plan.Script = installScript
 				break
@@ -522,14 +277,9 @@ func (s requestPlanner) planForOperation(plan Plan, operation AgentOperation) Pl
 			plan.Unsupported = true
 			plan.Reason = "This installation method does not provide a supported update command."
 		}
-		if !plan.Unsupported {
-			plan.UpdateWhileRunning = updateWhileRunningLevel(s.goos, plan.Target, plan.Method, plan.PackageCask, plan.Package)
-		}
 		if s.managedEligible(plan) {
-			// Installed side by side, so no session's files are touched, on any
-			// platform: the update is safe while sessions run.
+			// Install side by side instead of rewriting the current release.
 			plan.managed = true
-			plan.UpdateWhileRunning = UpdateWhileRunningSafe
 			argv, _ := managedInstallCommand(plan.Method, packageWithoutLatest(plan.Package), "", filepath.Join(s.managedTargetDir(plan.Target), "versions", "<next>"))
 			plan.Command, plan.Prepare = argv, nil
 		}
@@ -539,65 +289,15 @@ func (s requestPlanner) planForOperation(plan Plan, operation AgentOperation) Pl
 	return plan
 }
 
-// planManagedOMP discloses the standalone installer before a Bun-owned OMP
-// update or managed reinstall is approved. New OMP releases may require a
-// newer Bun; the isolated binary avoids changing the working copy's runtime.
-func (s requestPlanner) planManagedOMP(plan Plan, pin string) Plan {
-	if plan.Target != TargetOMP || plan.Method != "bun" || s.managedRoot == "" || (s.goos != "darwin" && s.goos != "linux") {
-		return plan
-	}
-	standalone := s.planShellInstaller(TargetOMP, ompInstallScriptURL, "sh")
-	standalone.sourceMethod, standalone.sourcePackage = plan.Method, plan.Package
-	standalone.DocsURL, standalone.Notice = plan.DocsURL, plan.Notice
-	if standalone.Unsupported {
-		return standalone
-	}
-	recipe, ok := s.officialManagedRecipeFor(standalone)
-	if !ok {
-		standalone.Unsupported = true
-		standalone.Reason = "OMP's standalone installer is unavailable."
-		return standalone
-	}
-	dir := filepath.Join(s.managedTargetDir(TargetOMP), "versions", "<next>")
-	standalone.Script.Args = recipe.args(dir, pin)
-	standalone.ExpectedDestination = filepath.Join(dir, recipe.binRel)
-	return standalone
-}
-
-// vendorUpdateCommands are the harnesses' own self-update commands, used only
-// when the vendor installer, not a package manager, owns the running binary.
-// Each updates the stable channel without a terminal: Kimchi's "self" leaves
-// its extensions alone and --force skips its confirmation prompt, and
-// OpenCode is told the install method AO already proved. Amp's --porcelain
-// prints a one-line result instead of interactive progress, and Pi updates
-// only itself without trusting project-local files.
+// vendorUpdateCommands contains the supported harnesses' own self-update commands.
 var vendorUpdateCommands = map[Target][]string{
 	TargetClaudeCode: {"claude", "update"},
 	TargetCodex:      {"codex", "update"},
 	TargetOpencode:   {"opencode", "upgrade", "--method", "curl"},
-	TargetGoose:      {"goose", "update"},
-	TargetHermes:     {"hermes", "update", "--yes"},
-	TargetStakpak:    {"stakpak", "update"},
-	TargetKimchi:     {"kimchi", "update", "self", "--force"},
-	TargetOMP:        {"omp", "update"},
-	TargetAutohand:   {"autohand", "update"},
-	TargetCursor:     {"cursor-agent", "update"},
-	TargetAmp:        {"amp", "update", "--porcelain"},
-	TargetGrok:       {"grok", "update"},
-	TargetDroid:      {"droid", "update"},
-	TargetQwen:       {"qwen", "update"},
-	TargetFX:         {"fx", "upgrade"},
-	TargetPi:         {"pi", "update", "self", "--no-approve"},
-	TargetPrimeAgent: {"prime-agent", "update"},
-}
 
-// vendorUpdateEnv turns a vendor's own auto-update switch back on for an
-// update the user asked for. `droid update` exits 0 without updating, and
-// prints "Auto-update is not available for npm installations", whenever
-// FACTORY_DROID_AUTO_UPDATE_ENABLED is false or its build (npm's) turns
-// auto-update off, even for the copy at the official installer's location.
-var vendorUpdateEnv = map[Target][]string{
-	TargetDroid: {"FACTORY_DROID_AUTO_UPDATE_ENABLED=true"},
+	TargetGrok: {"grok", "update"},
+
+	TargetQwen: {"qwen", "update"},
 }
 
 // installerUpdateTargets update by re-running the vendor installer, pinned to
@@ -636,26 +336,6 @@ func (s *Service) officialByOS(target Target, unixURL, unixShell, windowsURL, do
 	}
 }
 
-// planHermesInstaller runs Hermes's official installer for the latest release.
-// Its setup and gateway stages need a terminal, so they are skipped; provider
-// setup runs afterwards through the harness's own setup action.
-func (s *Service) planHermesInstaller(target Target) Plan {
-	plan := s.officialByOS(target,
-		"https://hermes-agent.nousresearch.com/install.sh", "bash",
-		"https://hermes-agent.nousresearch.com/install.ps1",
-		agentDocumentationURLs[target],
-	)
-	if plan.Script == nil {
-		return plan
-	}
-	if s.goos == "windows" {
-		plan.Script.Args = []string{"-NonInteractive"}
-	} else {
-		plan.Script.Args = []string{"--non-interactive"}
-	}
-	return plan
-}
-
 func (s *Service) planShellInstaller(target Target, url, shell string) Plan {
 	resolved, err := s.executables.LookPath(shell)
 	if err != nil {
@@ -686,48 +366,8 @@ func (s *Service) planPowerShellInstaller(target Target, url string) Plan {
 	return Plan{Target: target, Unsupported: true, Method: "official-installer", Reason: "PowerShell was not found on PATH."}
 }
 
-func (s *Service) planUV(target Target, pkg string) Plan {
-	if _, err := s.executables.LookPath("uv"); err != nil {
-		return Plan{Target: target, Unsupported: true, Method: "uv", Reason: "uv was not found on PATH. Install uv, then retry."}
-	}
-	return Plan{Target: target, Method: "uv", Command: []string{"uv", "tool", "install", pkg}, Package: pkg}
-}
-
-func (s *Service) planBun(target Target) Plan {
-	const pkg = "@oh-my-pi/pi-coding-agent"
-	if _, err := s.executables.LookPath("bun"); err != nil {
-		return Plan{Target: target, Unsupported: true, Method: "bun", Reason: "Bun was not found on PATH."}
-	}
-	return Plan{Target: target, Method: "bun", Command: []string{"bun", "install", "-g", pkg}, Package: pkg}
-}
-
-func (s *Service) planPipx(target Target, pkg string) Plan {
-	if _, err := s.executables.LookPath("pipx"); err != nil {
-		return Plan{Target: target, Unsupported: true, Method: "pipx", Reason: "pipx was not found on PATH. Install pipx, then retry."}
-	}
-	return Plan{Target: target, Method: "pipx", Command: []string{"pipx", "install", pkg}, Package: pkg}
-}
-
 func manualPlan(target Target, reason, docsURL string) Plan {
 	return Plan{Target: target, Unsupported: true, Method: "manual", Reason: reason, DocsURL: docsURL}
-}
-
-// pinVendorUpdate asks OpenCode and Kimi's installer for the exact release
-// the update advisory reported, so the version installed is the one the
-// update badge announced.
-func pinVendorUpdate(plan Plan, latest string) Plan {
-	if plan.Method != "official-installer" || latest == "" {
-		return plan
-	}
-	if plan.Target == TargetKimi && plan.Script != nil {
-		plan.Script = withInstallerEnv(plan.Script, "KIMI_VERSION="+latest)
-		return plan
-	}
-	if plan.Target != TargetOpencode || len(plan.Command) < 2 {
-		return plan
-	}
-	plan.Command = append([]string{plan.Command[0], plan.Command[1], latest}, plan.Command[2:]...)
-	return plan
 }
 
 // openCodeV2HomebrewKeg is the opencode-v2 formula's keg name, and
@@ -986,7 +626,7 @@ func (s *Service) validateNPMUpdateTarget(ctx context.Context, plan Plan, planne
 
 // toolVersion runs a version probe and parses its first line.
 func (s *Service) toolVersion(ctx context.Context, argv ...string) ([3]int, bool) {
-	output, err := runProbe(ctx, s.commands, localProbeTimeout, false, argv)
+	output, err := runProbe(ctx, s.commands, false, argv)
 	if err != nil {
 		return [3]int{}, false
 	}

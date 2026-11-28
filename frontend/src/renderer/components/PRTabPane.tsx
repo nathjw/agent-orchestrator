@@ -27,7 +27,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 
 /** The session's PR with this URL, as the inspector's card shows it. */
 export function useSessionPR(session: WorkspaceSession | undefined, url: string, hostId?: string): SessionPRSummary | undefined {
-	const query = useSessionScmSummary(session?.id, Boolean(session) && !session?.cloud, undefined, false, hostId);
+	const query = useSessionScmSummary(session?.id, Boolean(session), hostId);
 	if (!session) return undefined;
 	return sessionPRDisplaySummaries(session, query.data?.prs).find((pr) => pr.url === url);
 }
@@ -137,8 +137,8 @@ const SideLoading = () => <Skeleton aria-hidden="true" className="my-1 h-4 w-32 
  */
 function PRTabSide({ detailsFailed, hostId, pr, session }: { detailsFailed: boolean; hostId?: string; pr: SessionPRSummary; session: WorkspaceSession }) {
 	const { t } = useTranslation();
-	const stack = usePRStack(pr, hostId, !session.cloud).data;
-	const stackSection = usePRStackSection(pr, session, stack);
+	const stack = usePRStack(pr, hostId, true).data;
+	const stackSection = usePRStackSection(pr, stack);
 	const loaded = Boolean(pr.detailsObservedAt);
 	const reviewers = prReviewers(pr);
 	const checks = sortedChecks(pr.ci.checks ?? []);
@@ -220,11 +220,9 @@ function PRTabSide({ detailsFailed, hostId, pr, session }: { detailsFailed: bool
 	);
 }
 
-/** Who opened the PR: the person when AO's GitHub App opened it for them, otherwise its author. */
+/** The SCM author of the pull request. */
 function PRAuthor({ pr }: { pr: SessionPRSummary }) {
-	const { t } = useTranslation();
-	const opener = pr.openedBy;
-	const login = opener?.githubLogin?.replace(/^@/, "").trim() || opener?.name.trim() || pr.author.replace(/^@/, "");
+	const login = pr.author.replace(/^@/, "");
 	if (!login) return null;
 	const person = <><PRAvatar name={login} size="lg" /><span className="truncate text-foreground">{login}</span></>;
 	return (
@@ -232,7 +230,6 @@ function PRAuthor({ pr }: { pr: SessionPRSummary }) {
 			{pr.provider === "github" && /^[\w-]+$/.test(login) ? (
 				<ProductExternalLink className="inline-flex min-w-0 items-center gap-2 underline-offset-2 hover:underline" href={`https://github.com/${encodeURIComponent(login)}`}>{person}</ProductExternalLink>
 			) : person}
-			{opener ? <span className="shrink-0 text-passive">{t("pr.openedVia")}</span> : null}
 		</span>
 	);
 }
@@ -256,7 +253,7 @@ export function PRTabPane({ hostId, onViewInDiff, request, session, url }: {
 }) {
 	const { t } = useTranslation();
 	const pr = useSessionPR(session, url, hostId);
-	const detailsFailed = usePRDetailsLoad(pr, session.id, hostId, !session.cloud);
+	const detailsFailed = usePRDetailsLoad(pr, session.id, hostId, true);
 	usePRNoChecksClock([pr]);
 	const [section, setSection] = useState<PRTabSection>(request?.section ?? "summary");
 	const scrollerRef = useRef<HTMLDivElement>(null);
@@ -326,7 +323,7 @@ export function PRTabPane({ hostId, onViewInDiff, request, session, url }: {
 						</div>
 						<div className="flex min-w-0 flex-col items-start gap-2.5 @xl:flex-row @xl:gap-4">
 							<h2 className="m-0 min-w-0 flex-1 text-heading font-medium leading-tight text-foreground [overflow-wrap:anywhere]">{pr.title}</h2>
-							{(pr.state === "open" || pr.state === "draft") && !session.cloud ? (
+							{(pr.state === "open" || pr.state === "draft") ? (
 								<div className="max-w-full shrink-0">
 									<PRActionButton canMerge={prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) && Boolean(pr.url && pr.headSha)} hostId={hostId} pr={pr} sessionId={session.id} />
 								</div>

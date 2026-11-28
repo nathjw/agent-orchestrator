@@ -86,9 +86,8 @@ export function ProjectDefaults({
 						workersRequestReview: true,
 					}}
 					details={[]}
-					modelScope={() => ""}
 					modelHostId={hostId}
-					renderAgent={(props) => <LocalAgentPicker {...props} projectId="" hostId={hostId} agentsQuery={agents} />}
+					renderAgent={(props) => <LocalAgentPicker {...props} hostId={hostId} agentsQuery={agents} />}
 					save={async (values) => {
 						if (values.generalAgents !== undefined && JSON.stringify(values.generalAgents) !== JSON.stringify(settings.generalAgents)) {
 							const { error } = await clientForHost(hostId).PUT("/api/v1/settings/general-agents", { body: { generalAgents: values.generalAgents } });

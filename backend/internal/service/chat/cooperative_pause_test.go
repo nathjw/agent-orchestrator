@@ -18,7 +18,7 @@ import (
 func pausedCheckpoint(t *testing.T, h *harness) domain.CooperativePause {
 	t.Helper()
 	ctx := t.Context()
-	caller, err := h.st.CreateSession(ctx, domain.SessionRecord{ProjectID: testProject, Kind: domain.KindWorker, Harness: domain.HarnessFake, Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: h.now(), UpdatedAt: h.now()})
+	caller, err := h.st.CreateSession(ctx, domain.SessionRecord{ProjectID: testProject, Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: h.now(), UpdatedAt: h.now()})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,12 +10,6 @@ UPDATE app_settings SET general_agents = ?, updated_at = ? WHERE id = 1;
 -- name: SetDefaultSessionMode :exec
 UPDATE app_settings SET default_session_mode = ?, updated_at = ? WHERE id = 1;
 
--- name: SetVersionRefresh :exec
-UPDATE app_settings SET version_refresh = ?, updated_at = ? WHERE id = 1;
-
--- name: SetComputerUse :exec
-UPDATE app_settings SET computer_use = ?, updated_at = ? WHERE id = 1;
-
 -- name: SetLimitHistory :exec
 UPDATE app_settings SET limit_history = ?, updated_at = ? WHERE id = 1;
 

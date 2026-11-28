@@ -40,10 +40,6 @@ export function SessionArchiveDialog({
 	useEffect(() => {
 		if (open) setDeleteArtifacts(false);
 	}, [open]);
-	// A cloud session's teardown is restorable too — the control plane keeps its
-	// conversation and work so it can be re-provisioned later.
-	const isCloud = session?.cloud !== undefined;
-	const body = isCloud ? t("archive.bodyCloud") : t("archive.body");
 	const artifactCount = session ? sessionArtifacts(session).length : 0;
 	const deleting = artifactCount > 0 && deleteArtifacts;
 	return (
@@ -53,7 +49,7 @@ export function SessionArchiveDialog({
 				cancelLabel={t("common.no")}
 				confirmAriaLabel={t("archive.confirmAria")}
 				confirmLabel={t("confirm.confirm")}
-				description={body}
+				description={t("archive.body")}
 				destructive={deleting}
 				onConfirm={() => onConfirm({ deleteArtifacts: deleting })}
 				onOpenChange={onOpenChange}

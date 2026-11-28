@@ -1,7 +1,6 @@
 import { apiErrorException } from "../lib/api-error-exception";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { components } from "../../api/schema";
-import { apiClient } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
 
 type PreparedClone = components["schemas"]["ClonePreparationResult"];
@@ -9,15 +8,13 @@ export type CloneProgress = components["schemas"]["CloneProgress"];
 type ClonePrepareStreamEvent = components["schemas"]["ClonePrepareStreamEvent"];
 type DaemonClient = ReturnType<typeof clientForSessionHost>;
 
-export function usePreparedClone(hostId?: string) {
+export function usePreparedClone(hostId: string) {
 	const currentRef = useRef<PreparedClone | null>(null);
 	const inputRef = useRef<{ remoteUrl: string; destinationParent: string } | null>(null);
 	const [isCleaning, setIsCleaning] = useState(false);
 	const activeRequest = useRef<AbortController | null>(null);
-	const supportsCheckoutRelease = useRef(!hostId);
 
 	useEffect(() => {
-		supportsCheckoutRelease.current = !hostId;
 		return () => {
 			activeRequest.current?.abort();
 			currentRef.current = null;
@@ -26,17 +23,10 @@ export function usePreparedClone(hostId?: string) {
 	}, [hostId]);
 
 	const checkDestination = useCallback(async (input: { remoteUrl: string; destinationParent: string }, signal: AbortSignal) => {
-		const { data, error, response } = await clientForSessionHost(hostId).POST("/api/v1/projects/clone/check", { body: input, signal });
+		const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/projects/clone/check", { body: input, signal });
 		if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
-		if (response?.status === 404 || response?.status === 405) {
-			supportsCheckoutRelease.current = false;
-			// Older daemons lack this optional preflight. Keep the dialog's path
-			// preview and let prepare enforce destination conflicts as before.
-			return { remoteUrl: input.remoteUrl, path: "", exists: false, canUseExisting: false };
-		}
 		if (error) throw error;
 		if (!data) throw new Error("Could not check the destination. Retry or choose another folder.");
-		supportsCheckoutRelease.current = true;
 		const owned = currentRef.current;
 		if (owned && owned.path === data.path && owned.remoteUrl === data.remoteUrl && inputRef.current?.destinationParent === input.destinationParent) {
 			return { ...data, exists: false, canUseExisting: false };
@@ -48,10 +38,9 @@ export function usePreparedClone(hostId?: string) {
 		const controller = new AbortController();
 		activeRequest.current = controller;
 		try {
-			const client = hostId ? clientForSessionHost(hostId) : apiClient;
+			const client = clientForSessionHost(hostId);
 			const body = { remoteUrl, destinationParent };
-			const data = (onProgress ? await prepareCloneStream(client, body, controller.signal, onProgress) : null)
-				?? await prepareCloneOnce(client, body, controller.signal);
+			const data = await prepareCloneStream(client, body, controller.signal, onProgress);
 			if (controller.signal.aborted) throw new DOMException("Cancelled", "AbortError");
 			currentRef.current = data;
 			inputRef.current = { remoteUrl, destinationParent };
@@ -69,16 +58,9 @@ export function usePreparedClone(hostId?: string) {
 	const cleanup = useCallback(async () => {
 		const current = currentRef.current;
 		if (!current) return;
-		if (!supportsCheckoutRelease.current) {
-			// Legacy daemons cannot release ownership without deleting files.
-			// Preserve the checkout rather than send an unsupported keep flag.
-			currentRef.current = null;
-			inputRef.current = null;
-			return;
-		}
 		setIsCleaning(true);
 		try {
-			const { error } = await (hostId ? clientForSessionHost(hostId) : apiClient).POST("/api/v1/projects/clone/cleanup", {
+			const { error } = await clientForSessionHost(hostId).POST("/api/v1/projects/clone/cleanup", {
 				body: { path: current.path, preparationId: current.preparationId, keepCheckout: true },
 			});
 			if (error) throw apiErrorException(error, "Could not keep the cloned checkout");
@@ -99,28 +81,16 @@ export function usePreparedClone(hostId?: string) {
 	return { cancel, checkDestination, cleanup, complete, current, isCleaning, matches, prepare };
 }
 
-async function prepareCloneOnce(client: DaemonClient, body: { remoteUrl: string; destinationParent: string }, signal: AbortSignal): Promise<PreparedClone> {
-	const { data, error } = await client.POST("/api/v1/projects/clone/prepare", { body, signal });
-	if (error) throw error;
-	if (!data) throw new Error("Could not clone repository");
-	return data;
-}
-
-/**
- * Clones through the streaming route, reporting each git step as it starts.
- * Resolves null when the daemon predates the route, so the caller can clone
- * through the JSON route instead.
- */
+/** Clone through the daemon stream, reporting each git step as it starts. */
 async function prepareCloneStream(
 	client: DaemonClient,
 	body: { remoteUrl: string; destinationParent: string },
 	signal: AbortSignal,
-	onProgress: (progress: CloneProgress) => void,
-): Promise<PreparedClone | null> {
-	const { data: stream, error, response } = await client.POST("/api/v1/projects/clone/prepare/stream", { body, signal, parseAs: "stream" });
-	if (!response || response.status === 404 || response.status === 405) return null;
+	onProgress?: (progress: CloneProgress) => void,
+): Promise<PreparedClone> {
+	const { data: stream, error } = await client.POST("/api/v1/projects/clone/prepare/stream", { body, signal, parseAs: "stream" });
 	if (error) throw error;
-	if (!(stream instanceof ReadableStream)) return null;
+	if (!(stream instanceof ReadableStream)) throw new Error("Could not read the clone progress stream");
 	const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
 	let buffered = "";
 	try {
@@ -138,7 +108,7 @@ async function prepareCloneStream(
 				const event = JSON.parse(data) as ClonePrepareStreamEvent;
 				if (event.error) throw event.error;
 				if (event.result) return event.result;
-				if (event.progress) onProgress(event.progress);
+				if (event.progress) onProgress?.(event.progress);
 			}
 		}
 	} catch (err) {

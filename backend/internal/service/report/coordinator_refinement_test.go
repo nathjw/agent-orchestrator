@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 )
 
 func TestCompletedReportSupersedesOnlyEarlierSameWorkerCheckpointsInPrivatePrompt(t *testing.T) {
@@ -19,7 +18,7 @@ func TestCompletedReportSupersedesOnlyEarlierSameWorkerCheckpointsInPrivatePromp
 		{ID: "newer", SessionID: "lead", ProjectID: "p", State: domain.ReportCheckpoint, Note: "new assignment progress", CreatedAt: now.Add(2 * time.Second)},
 	}}
 	text := batch.Render()
-	if strings.Contains(text, "obsolete waiting") == localprofile.Enabled {
+	if strings.Contains(text, "obsolete waiting") {
 		t.Fatal(text)
 	}
 	for _, kept := range []string{"other worker progress", "important question", "final result", "new assignment progress"} {

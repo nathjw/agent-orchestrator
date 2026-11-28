@@ -9,7 +9,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 )
 
 type recordedFileChange struct {
@@ -27,7 +26,7 @@ type recordedFileChange struct {
 // Outside a standalone scratch directory, expose only a stored structured edit.
 // No file named by the edit is opened, even if it was replaced with a symlink.
 func (s *Service) recordedWorkspaceChange(ctx context.Context, id domain.SessionID, rawPath string) (recordedFileChange, bool, error) {
-	if !localprofile.Enabled || !filepath.IsAbs(expandHomePath(rawPath)) {
+	if !filepath.IsAbs(expandHomePath(rawPath)) {
 		return recordedFileChange{}, false, nil
 	}
 	rec, err := s.sessionWorkspaceRecord(ctx, id)

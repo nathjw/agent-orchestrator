@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { chatDraftScopeSessionId } from "../lib/chat-drafts";
-import { isCloudAttachmentReference } from "../lib/cloud-attachment-reference";
 
 // Client-side mirror of the backend spawn caps in
 // backend/internal/httpd/controllers/sessions.go (maxAttachments /
@@ -50,16 +49,8 @@ export type FileAttachmentOptions = {
 	 * aborts when the person removes every file it prepares while they wait.
 	 */
 	prepareAttachments?: (attachments: FileAttachment[], signal: AbortSignal) => Promise<FileAttachment[]>;
-	/**
-	 * Prepare each file on its own, as an upload to AO Cloud is: a file that
-	 * fails shows its own reason while the rest attach, and removing one while
-	 * it uploads cancels only that upload. Off, a batch attaches all or nothing.
-	 */
-	prepareEach?: boolean;
 	/** Called after an accepted add, removal, or clear. */
 	onAttachmentsChange?: (attachments: FileAttachment[]) => void;
-	/** The largest file accepted; the daemon's MAX_ATTACHMENT_BYTES when absent (AO Cloud takes less). */
-	maxAttachmentBytes?: number;
 };
 
 type PendingFileAttachment = Pick<FileAttachment, "id" | "name">;
@@ -105,23 +96,17 @@ function whenAllAborted(signals: AbortSignal[]): AbortSignal {
  * and leaves its work with none takes the work off too, so nothing waits on it
  * and whatever it still finishes is not attached.
  */
-function removeSharedPendingFile(key: string, id: string, cancelled: boolean): void {
+function removeSharedPendingFile(key: string, id: string): void {
 	const entry = sharedAttachmentEntries.get(key);
 	if (!entry) return;
 	for (const [token, files] of entry.pending) {
 		if (!files.some((file) => file.id === id)) continue;
 		const rest = files.filter((file) => file.id !== id);
-		if (cancelled && rest.length === 0) entry.pending.delete(token);
+		if (rest.length === 0) entry.pending.delete(token);
 		else entry.pending.set(token, rest);
 		notifySharedAttachmentEntry(key);
 		return;
 	}
-}
-
-/** The reason one file could not be prepared, as its preparer said it. */
-function preparationFailure(error: unknown): string {
-	const message = error instanceof Error ? error.message.trim() : "";
-	return message || "The file couldn’t be uploaded.";
 }
 
 type CapturedPendingFileAttachmentEntry = {
@@ -144,8 +129,7 @@ function sharedAttachmentSnapshot(attachments: FileAttachment[]): FileAttachment
 		bytes,
 		name,
 		// Unstaged files have no durable copy. Keep their bytes in memory for retry.
-		// A cloud file's only local preview is its bytes, so it keeps its dataUrl.
-		...(stagedPath ? { stagedPath, ...(isCloudAttachmentReference(stagedPath) ? { dataUrl } : {}) } : { data, dataUrl }),
+		...(stagedPath ? { stagedPath } : { data, dataUrl }),
 	}));
 }
 
@@ -355,9 +339,7 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 		initialAttachments = [],
 		initialKey,
 		prepareAttachments,
-		prepareEach = false,
 		onAttachmentsChange,
-		maxAttachmentBytes = MAX_ATTACHMENT_BYTES,
 	} = options;
 	const [attachments, setAttachments] = useState<FileAttachment[]>(() => initialAttachments);
 	const [error, setError] = useState<string | null>(null);
@@ -439,8 +421,8 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 			for (const file of valid) {
 				if (generationRef.current !== generation ||
 					(initialKey && sharedWork && !sharedAttachmentWorkIsCurrent(initialKey, sharedWork))) break;
-				if (file.size > maxAttachmentBytes) {
-					errors.add(`Each file must be under ${mb(maxAttachmentBytes)} MB.`);
+				if (file.size > MAX_ATTACHMENT_BYTES) {
+					errors.add(`Each file must be under ${mb(MAX_ATTACHMENT_BYTES)} MB.`);
 					continue;
 				}
 				if (attachmentsRef.current.length + results.length >= MAX_ATTACHMENTS) {
@@ -519,31 +501,7 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 				);
 			}
 		};
-		const current = () => generationRef.current === generation &&
-			!(initialKey && sharedWork && !sharedAttachmentWorkIsCurrent(initialKey, sharedWork));
-		if (acceptedFresh.length > 0 && prepareAttachments && prepareEach) {
-			// Each file on its own: one attaches as soon as it is ready, one that
-			// fails says why, and one removed meanwhile is dropped.
-			const failures = new Map<string, string[]>();
-			await Promise.all(acceptedFresh.map(async (attachment) => {
-				const signal = pendingFileControllers.get(attachment.id)?.signal;
-				if (!signal || signal.aborted) return;
-				try {
-					const [prepared] = await prepareAttachments([attachment], signal);
-					if (!prepared) throw new Error("Attachment staging returned an incomplete result");
-					if (!current() || signal.aborted) return;
-					commit([prepared]);
-					if (initialKey) removeSharedPendingFile(initialKey, attachment.id, false);
-					else setPendingAttachments((pending) => pending.filter((file) => file.id !== attachment.id));
-				} catch (error) {
-					if (!current() || signal.aborted) return;
-					const reason = preparationFailure(error);
-					failures.set(reason, [...(failures.get(reason) ?? []), attachment.name]);
-				}
-			}));
-			if (generationRef.current !== generation) return [];
-			for (const [reason, names] of failures) errors.add(`Couldn’t attach ${names.join(", ")}: ${reason}`);
-		} else if (acceptedFresh.length > 0) {
+		if (acceptedFresh.length > 0) {
 			let prepared = acceptedFresh;
 			if (prepareAttachments) {
 				try {
@@ -574,7 +532,7 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 		setError(nextError);
 		if (initialKey) notifySharedAttachmentEntry(initialKey, { error: nextError });
 		return added;
-	}, [initialKey, maxAttachmentBytes, onAttachmentsChange, prepareAttachments, prepareEach]);
+	}, [initialKey, onAttachmentsChange, prepareAttachments]);
 
 	/** Resolves with the attachments this batch actually added, staged when staging is on. */
 	const addFiles = useCallback((files: Iterable<File>): Promise<FileAttachment[]> => {
@@ -623,7 +581,7 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 	 */
 	const cancelPending = useCallback((id: string) => {
 		pendingFileControllers.get(id)?.abort();
-		if (initialKey) removeSharedPendingFile(initialKey, id, true);
+		if (initialKey) removeSharedPendingFile(initialKey, id);
 		else setPendingAttachments((current) => current.filter((file) => file.id !== id));
 	}, [initialKey]);
 

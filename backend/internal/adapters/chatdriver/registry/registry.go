@@ -10,41 +10,25 @@ package registry
 import (
 	"log/slog"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
-	commandcodeagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/commandcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/copilot"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cursor"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/deepseekharness"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/dockeragent"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/droid"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/grok"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hermes"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kimchi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kimi"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/omp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/pi"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/qwen"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/agyacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/claudeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commandcodeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/copilotacp"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/cursoracp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/deepseekharnessacp"
 	dockeragentacp "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/dockeragentacp"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/droidacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/grokacp"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/hermesacp"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/kimchiacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/kimiacp"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/ompacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodev2acp"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/piacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/qwenacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -77,11 +61,9 @@ func New(drivers ...ports.ChatDriver) *Registry {
 //
 // Codex uses its native app-server protocol. Claude Code uses AO's reusable ACP
 // transport plus claude-agent-acp, pointed at the user's own Claude executable.
-// Cursor, OpenCode, Droid, Grok, Kimi, Kimchi, Pi, OMP, Qwen, Command Code,
-// DeepSeek Harness, Hermes, and GitHub Copilot expose ACP themselves, so AO launches the exact executable
-// resolved by each existing agent plugin. No path scrapes terminal output or
-// packages a second provider CLI.
-// Unreal Agent is compiled into AO and runs behind the same detached host seam.
+// OpenCode, Grok, Kimi, Qwen, DeepSeek Harness, Docker Agent and GitHub Copilot
+// expose ACP themselves, so AO launches the executable resolved by each agent
+// plugin. No path scrapes terminal output or packages a second provider CLI.
 //
 // Every other harness stays TUI-only until the same is true of it. The driver
 // reuses the harness's existing agent plugin for binary resolution and auth, so
@@ -103,35 +85,18 @@ func Build(log *slog.Logger, onClaudeAuthRejected func()) *Registry {
 	add(opencodeacp.New(opencodePlugin, log), opencodePlugin)
 	opencodeV2Plugin := opencodev2.New()
 	add(opencodev2acp.New(opencodeV2Plugin, log), opencodeV2Plugin)
-	droidPlugin := droid.New()
-	add(droidacp.New(droidPlugin, log), droidPlugin)
 	grokPlugin := grok.New()
 	add(grokacp.New(grokPlugin, log), grokPlugin)
 	kimiPlugin := kimi.New()
 	add(kimiacp.New(kimiPlugin, log), kimiPlugin)
-	kimchiPlugin := kimchi.New()
-	add(kimchiacp.New(kimchiPlugin, log), kimchiPlugin)
-	piPlugin := pi.New()
-	add(piacp.New(piPlugin, log), piPlugin)
-	cursorPlugin := cursor.New()
-	add(cursoracp.New(cursorPlugin, log), cursorPlugin)
-	ompPlugin := omp.New()
-	add(ompacp.New(ompPlugin, log), ompPlugin)
 	qwenPlugin := qwen.New()
 	add(qwenacp.New(qwenPlugin, log), qwenPlugin)
-	addEmbedded(add, log)
 	deepseekPlugin := deepseekharness.New()
 	add(deepseekharnessacp.New(deepseekPlugin, log), deepseekPlugin)
-	commandCodePlugin := commandcodeagent.New()
-	add(commandcodeacp.New(commandCodePlugin, log), commandCodePlugin)
 	copilotPlugin := copilot.New()
 	add(copilotacp.New(copilotPlugin, log), copilotPlugin)
-	agyPlugin := agy.New()
-	add(agyacp.New(agyPlugin, log), agyPlugin)
 	dockerAgentPlugin := dockeragent.New()
 	add(dockeragentacp.New(dockerAgentPlugin, log), dockerAgentPlugin)
-	hermesPlugin := hermes.New()
-	add(hermesacp.New(hermesPlugin, log), hermesPlugin)
 	return r
 }
 

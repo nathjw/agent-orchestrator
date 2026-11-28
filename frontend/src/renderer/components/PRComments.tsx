@@ -361,7 +361,7 @@ export function PRComments({ detailsFailed, hostId, onViewInDiff, pr, session }:
 	const [actionError, setActionError] = useState<{ key: string; message: string } | null>(null);
 	const sendToWorker = useSendToSessionWorker(session, hostId);
 	const addToChat = useAddTextToChat(session.id, hostId);
-	const canWrite = !session.cloud && !usePreviewData && pr.provider === "github" && Boolean(pr.url);
+	const canWrite = !usePreviewData && pr.provider === "github" && Boolean(pr.url);
 	// Who AO posts as. Reply is for other people's comments, as on GitHub; until
 	// the login is known, every comment offers it.
 	const login = useQuery({ queryKey: ["github-status"], queryFn: getGitHubStatus, staleTime: 5 * 60_000, enabled: canWrite }).data?.login;

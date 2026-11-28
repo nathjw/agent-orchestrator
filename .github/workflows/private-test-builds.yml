@@ -8,6 +8,9 @@ on:
     paths:
       - '.github/workflows/private-test-builds.yml'
       - '.github/workflows/private-asb-bundle.yml'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'runtime/**'
       - 'frontend/**'
       - 'packages/product-ui/**'
       - 'packages/shared/**'
@@ -18,7 +21,7 @@ on:
       - '*asb-daemon*'
       - '*local-daemon*'
       - '*thin-client*'
-      - 'docs/thin-client/TEST-BUILDS.md'
+      - 'docs/operations.md'
   workflow_dispatch:
     inputs:
       desktop:
@@ -68,15 +71,11 @@ jobs:
         with:
           node-version: '24.22.3'
           cache: npm
-          cache-dependency-path: |
-            frontend/package-lock.json
-            packages/product-ui/package-lock.json
+          cache-dependency-path: package-lock.json
       - name: Verify native build target
         run: node -e 'require("node:assert/strict").equal(`${process.platform}-${process.arch}`, process.env.TARGET)'
       - name: Install locked dependencies without lifecycle scripts
-        run: |
-          npm --prefix packages/product-ui ci --ignore-scripts --no-audit --no-fund
-          npm --prefix frontend ci --ignore-scripts --no-audit --no-fund
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Test and typecheck the thin client
         run: |
           npm --prefix frontend run thin:test -- --maxWorkers=2
@@ -96,7 +95,7 @@ jobs:
           fi
           cp run-thin-client.sh run-thin-client.ps1 "$bundle/"
           cp scripts/prepare-thin-sandbox.sh "$bundle/scripts/"
-          cp docs/thin-client/TEST-BUILDS.md "$bundle/README.md"
+          cp docs/operations.md "$bundle/README.md"
           node --input-type=module <<'NODE'
           import { readFileSync, writeFileSync } from 'node:fs';
           const { version } = JSON.parse(readFileSync('frontend/package.json', 'utf8'));

@@ -3,12 +3,10 @@ package sessionmanager
 import (
 	"context"
 	"errors"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
@@ -95,7 +93,7 @@ func interactiveManager(t *testing.T, terminated bool, a *interactiveTestAgent) 
 	m.runtime = &renderedRestoreRuntime{fakeRuntime: rt}
 	r := st.sessions["mer-1"]
 	r.IsTerminated = terminated
-	r.Harness = domain.HarnessMemcode
+	r.Harness = domain.AgentHarness("unsupported")
 	r.Metadata.AgentSessionIDLaunchID = "launch-old"
 	st.sessions[r.ID] = r
 	m.lcm = &nativeBindingLCM{fakeLCM: &fakeLCM{store: st}}
@@ -103,25 +101,6 @@ func interactiveManager(t *testing.T, terminated bool, a *interactiveTestAgent) 
 	m.messenger = sessionguard.New(st, msg, m.logger)
 	m.messenger.SetInputLease(m)
 	return m, st, rt, msg
-}
-
-func TestMemcodeNativeLaunchUsesProcessSupervisor(t *testing.T) {
-	m := New(Deps{
-		DataDir:    "/ao-data",
-		Executable: func() (string, error) { return "/opt/ao", nil },
-	})
-	env := map[string]string{}
-	argv, err := m.wrapAgentProcessWithLaunchID(memcode.New(), "mer-1", env, []string{"memcode", "run"}, "launch-1", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"/opt/ao", "agent-process", "supervise", "--session", "mer-1", "--launch", "launch-1", "--", "memcode", "run"}
-	if !reflect.DeepEqual(argv, want) {
-		t.Fatalf("Memcode runtime argv = %#v, want %#v", argv, want)
-	}
-	if env[EnvSupervisedProcess] != "1" || env[EnvRuntimeLaunchID] != "launch-1" || env["AO_MEMCODE_GENERATION"] != "launch-1" {
-		t.Fatalf("Memcode supervised launch env = %#v", env)
-	}
 }
 
 func TestInteractiveNativeRestoreAndResume(t *testing.T) {
@@ -314,17 +293,6 @@ func TestInteractiveActualStartupHealthRefusesUnverifiedBootstrap(t *testing.T) 
 		t.Fatal("startup destroyed healthy runtime")
 	}
 }
-func TestNativeMemcodeDecisionRefusesOrdinarySend(t *testing.T) {
-	a := &interactiveTestAgent{plan: &interactiveTestPlan{}}
-	m, st, _, msg := interactiveManager(t, false, a)
-	r := st.sessions["mer-1"]
-	r.Activity.State = domain.ActivityBlocked
-	st.sessions[r.ID] = r
-	err := m.SendWithOptions(ctx, r.ID, "another task", nil, ports.MessageDeliveryOptions{AuthoredByUser: true})
-	if !errors.Is(err, ErrAwaitingDecision) || len(msg.msgs) != 0 {
-		t.Fatal("pending decision received task input", err, msg.msgs)
-	}
-}
 
 func TestInteractiveRestoreRequiresRenderedScreen(t *testing.T) {
 	a := &interactiveTestAgent{plan: &interactiveTestPlan{}}
@@ -338,5 +306,17 @@ func TestInteractiveRestoreRequiresRenderedScreen(t *testing.T) {
 	}
 	if raw.destroyed != 1 {
 		t.Fatal("unsupported runtime not rolled back", raw.destroyed)
+	}
+}
+
+func TestNativeDecisionRefusesOrdinarySend(t *testing.T) {
+	a := &interactiveTestAgent{plan: &interactiveTestPlan{}}
+	m, st, _, msg := interactiveManager(t, false, a)
+	r := st.sessions["mer-1"]
+	r.Activity.State = domain.ActivityBlocked
+	st.sessions[r.ID] = r
+	err := m.SendWithOptions(ctx, r.ID, "another task", nil, ports.MessageDeliveryOptions{AuthoredByUser: true})
+	if !errors.Is(err, ErrAwaitingDecision) || len(msg.msgs) != 0 {
+		t.Fatal("pending decision received task input", err, msg.msgs)
 	}
 }

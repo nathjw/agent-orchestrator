@@ -281,34 +281,13 @@ type AgentRuntimeLaunchEnv interface {
 	AugmentRuntimeLaunchEnv(env map[string]string, dataDir string, sessionID domain.SessionID, launchID string)
 }
 
-// AgentTerminalVersionRefresher opts a terminal adapter into unattended upgrades.
-// GetRestoreCommand must name the exact captured conversation, preserve its
-// model/provider, instructions and permission options, and never silently fall
-// back to a fresh conversation when that identity cannot be resumed. This is
-// independent of TUI/Chat handoff support. Absence means not audited for refresh.
-type AgentTerminalVersionRefresher interface {
-	SupportsTerminalVersionRefresh() bool
-}
-
-// AgentNativeSessionResolver is an optional capability for adapters whose
-// lifecycle protocol reports a process-local correlation id rather than the
-// durable conversation id accepted by their resume command.
-type AgentNativeSessionResolver interface {
-	ResolveNativeSessionID(ctx context.Context, cfg NativeSessionResolveConfig) (sessionID string, ok bool, err error)
-}
-
-// NativeSessionResolveConfig identifies one supervised agent launch. DataDir
-// and the two AO ids locate adapter-owned launch metadata without trusting a
-// provider-supplied path.
-type NativeSessionResolveConfig struct {
-	DataDir   string
-	SessionID domain.SessionID
-	LaunchID  string
-	// Env is the session's runtime environment, as the runtime layers it over
-	// the daemon's for the agent process, for adapters whose lookup runs the
-	// agent CLI against a store that project-level settings or credentials
-	// select. nil means the caller has none.
-	Env map[string]string
+// AgentExactTerminalResumer declares that native terminal restore targets the
+// captured conversation and preserves model/provider, instructions and permission
+// options without silently starting a fresh conversation. The manager binds that
+// identity to the new launch and supervises its startup and process lifetime.
+// This is independent of TUI/Chat handoff support; absence means unsupported.
+type AgentExactTerminalResumer interface {
+	SupportsExactTerminalResume() bool
 }
 
 // AgentBinaryResolutionInvalidator is an optional capability for adapters that
@@ -518,7 +497,6 @@ const (
 // service. CatalogJSON contains a serialized AgentModelCatalog.
 type CachedAgentModelCatalog struct {
 	AgentID          string
-	ProjectID        string
 	BinaryVersion    string // Legacy field name for the discovery-input metadata fingerprint.
 	CatalogJSON      string
 	Source           string
@@ -534,18 +512,12 @@ type CachedAgentModelCatalog struct {
 }
 
 // AgentModelCatalogCache persists normalized model catalogs across daemon
-// restarts. Global catalogs use the empty project scope; BinaryVersion tracks
+// restarts. Each agent has one device catalog; BinaryVersion tracks
 // the installed agent/config fingerprint used for invalidation.
 type AgentModelCatalogCache interface {
-	GetAgentModelCatalog(ctx context.Context, agentID, projectID string) (CachedAgentModelCatalog, bool, error)
-	ListAgentModelCatalogsByAgent(ctx context.Context, agentID string) ([]CachedAgentModelCatalog, error)
-	UpsertAgentModelCatalog(ctx context.Context, record CachedAgentModelCatalog) error
-}
-
-// AgentModelCatalogScopeCache supports daemon-wide startup prefetch while
-// keeping the smaller cache contract easy to fake at focused boundaries.
-type AgentModelCatalogScopeCache interface {
+	GetAgentModelCatalog(ctx context.Context, agentID string) (CachedAgentModelCatalog, bool, error)
 	ListAgentModelCatalogs(ctx context.Context) ([]CachedAgentModelCatalog, error)
+	UpsertAgentModelCatalog(ctx context.Context, record CachedAgentModelCatalog) error
 }
 
 // AgentModelDiscoveryRequest describes one bounded, adapter-defined model
@@ -555,12 +527,6 @@ type AgentModelDiscoveryRequest struct {
 	Binary     string
 	WorkingDir string
 	Env        map[string]string
-	// CredentialType names a cloud credential kind (e.g. "anthropic_api_key")
-	// when discovery must reflect the models a *cloud* session's pushed
-	// credential can run rather than the local machine's own auth. Adapters that
-	// gate their catalog on provider presence (opencode) honor it; others ignore
-	// it. Empty for ordinary local, project-scoped discovery.
-	CredentialType string
 }
 
 // AgentModelDiscoverer isolates CLI execution and discovery-input

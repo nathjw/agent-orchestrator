@@ -16,7 +16,7 @@ import (
 )
 
 func TestSideNativeCurrentUsesCapabilitiesAndIndependentHost(t *testing.T) {
-	for _, provider := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessOpenCode, domain.HarnessOpenCodeV2, domain.HarnessKimi, domain.HarnessOMP, domain.HarnessPi} {
+	for _, provider := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessOpenCode, domain.HarnessOpenCodeV2, domain.HarnessKimi} {
 		t.Run(string(provider), func(t *testing.T) {
 			h := newSideWorkflow(t, "", provider)
 			caps := productionCaps()
@@ -88,7 +88,7 @@ func TestSideNativeCurrentKeepsParentQuiescentAndReleasesFailedFork(t *testing.T
 }
 
 func TestSideCurrentForkReconstructsWhenParentHasLaterWork(t *testing.T) {
-	h := newSideWorkflow(t, "", domain.HarnessOMP)
+	h := newSideWorkflow(t, "", domain.HarnessClaudeCode)
 	caps := productionCaps()
 	caps[ports.ChatCapabilityForkCurrent] = true
 	h.conv.setCapabilities(caps)

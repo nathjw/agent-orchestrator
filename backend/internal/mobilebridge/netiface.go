@@ -9,10 +9,7 @@ import (
 // networking: VPNs, container and VM bridges, and Apple's link-local radios.
 var virtualNamePrefixes = []string{"utun", "tun", "tap", "docker", "bridge", "vmnet", "llw", "awdl"}
 
-// hasVirtualName reports whether the interface name looks virtual. Split out of
-// skipInterface so MachineFingerprint can reuse the list without inheriting
-// skipInterface's link-state check — a fingerprint must not change when Wi-Fi
-// is switched off.
+// hasVirtualName reports whether the interface name is virtual.
 func hasVirtualName(name string) bool {
 	n := strings.ToLower(name)
 	for _, bad := range virtualNamePrefixes {

@@ -197,17 +197,15 @@ function TerminatedCard({ session, hostId }: { session: WorkspaceSession; hostId
 export function SessionLinkPreviewCard({
 	href,
 	sourceHostId,
-	sourceKind,
 	onOpen,
 }: {
 	href: string;
 	sourceHostId?: string;
-	sourceKind?: "cloud";
 	/** Opens the session through the same path as clicking the link itself. */
 	onOpen?: () => void;
 }) {
 	const target = parseSessionLink(href);
-	const source = useSessionLinkSource(sourceHostId, sourceKind);
+	const source = useSessionLinkSource(sourceHostId);
 	const workspace = target ? source.workspaces.find((candidate) => candidate.id === target.projectId) : undefined;
 	const session = workspace?.sessions.find((candidate) => candidate.id === target?.sessionId);
 	const restoreHostId = sourceHostId && sourceHostId !== LOCAL_HOST ? sourceHostId : undefined;
@@ -367,7 +365,7 @@ function ArtifactContentPreview({ artifact, session, remote }: { artifact: Sessi
 	const page = artifact.kind === "html" && !remote && artifact.inlineUrl && isInlineArtifactUrl(artifact.inlineUrl) ? artifact.inlineUrl : undefined;
 	// The raw route serves an SVG as image/svg+xml, and an <img> runs none of its scripts.
 	const image = artifact.rawUrl && (isRasterImagePath(artifact.path) || isSvgPath(artifact.path)) ? artifact.rawUrl : undefined;
-	const file = useQuery({ ...sessionArtifactFileQueryOptions(session.id, artifact.path, artifact.rawUrl, undefined, false, import.meta.env.VITE_AO_THIN_CLIENT === "1" && artifact.kind === "html" ? "excerpt" : "full"), enabled: Boolean(artifact.rawUrl) && !page && !image, staleTime: 30_000 });
+	const file = useQuery({ ...sessionArtifactFileQueryOptions(session.id, artifact.path, artifact.rawUrl, undefined, import.meta.env.VITE_AO_THIN_CLIENT === "1" && artifact.kind === "html" ? "excerpt" : "full"), enabled: Boolean(artifact.rawUrl) && !page && !image, staleTime: 30_000 });
 	if (page) return <ArtifactPagePreview url={page} title={artifact.name} />;
 	if (image) return <ArtifactImagePreview name={artifact.name} rawUrl={image} updatedAt={artifact.updatedAt} />;
 	if (file.isLoading) return <div className="space-y-1.5"><Skeleton className="h-2.5 w-full" /><Skeleton className="h-2.5 w-5/6" /><Skeleton className="h-2.5 w-2/3" /></div>;
@@ -425,7 +423,7 @@ export function ArtifactPreviewCard({ artifact, session }: { artifact: SessionAr
 		// React bubbles portal clicks through the component tree, so stop them
 		// before they reach a clickable parent such as the board card.
 		<HoverCardContent collisionPadding={8} sideOffset={6} className="w-80 p-3" onClick={(event) => event.stopPropagation()}>
-			<ArtifactCardBody artifact={artifact} session={session} remote={Boolean(session.cloud || (session.hostId && session.hostId !== LOCAL_HOST))} />
+			<ArtifactCardBody artifact={artifact} session={session} remote={Boolean(session.hostId && session.hostId !== LOCAL_HOST)} />
 		</HoverCardContent>
 	);
 }
@@ -433,21 +431,19 @@ export function ArtifactPreviewCard({ artifact, session }: { artifact: SessionAr
 export function ArtifactLinkPreviewCard({
 	href,
 	sourceHostId,
-	sourceKind,
 }: {
 	href: string;
 	sourceHostId?: string;
-	sourceKind?: "cloud";
 }) {
 	const { t } = useTranslation();
 	const target = parseArtifactLink(href);
-	const source = useSessionLinkSource(sourceHostId, sourceKind);
+	const source = useSessionLinkSource(sourceHostId);
 	const workspace = target ? source.workspaces.find((candidate) => candidate.id === target.projectId) : undefined;
 	const session = workspace?.sessions.find((candidate) => candidate.id === target?.sessionId);
 	const artifact = target ? artifactAtPath(session?.artifactFiles, target.path) : undefined;
 	if (session && artifact) return (
 		<HoverCardContent collisionPadding={8} sideOffset={6} className="w-80 p-3">
-			<ArtifactCardBody artifact={artifact} session={session} remote={sourceKind === "cloud" || Boolean(sourceHostId && sourceHostId !== LOCAL_HOST)} />
+			<ArtifactCardBody artifact={artifact} session={session} remote={Boolean(sourceHostId && sourceHostId !== LOCAL_HOST)} />
 		</HoverCardContent>
 	);
 	if (session) return (

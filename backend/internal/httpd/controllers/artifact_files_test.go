@@ -34,7 +34,7 @@ import (
 func TestArtifactFileRemoteCompressionPreservesRangesAndValidators(t *testing.T) {
 	body := `{"values":[` + strings.Repeat(`"scratch",`, 100) + `"last"]}`
 	local, _ := artifactFileServer(t, map[string]string{"data.json": body})
-	remote := httpd.NewMobileLAN(local.Config.Handler, "h_scratch", 0, nil, nil)
+	remote := httpd.NewMobileLAN(local.Config.Handler, "h_scratch", 0, nil)
 	remote.SetPasswordHash(mobilebridge.HashPassword("test-password"))
 	port, err := remote.StartLoopback(0)
 	if err != nil {

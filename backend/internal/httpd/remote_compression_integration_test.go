@@ -22,7 +22,7 @@ import (
 
 func TestLANManagerCompressionPreservesBoundaries(t *testing.T) {
 	router := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{HostID: "h_scratch"}, ControlDeps{})
-	remote := NewMobileLAN(router, "h_scratch", 0, discardLogger(), nil)
+	remote := NewMobileLAN(router, "h_scratch", 0, discardLogger())
 	remote.SetPasswordHash(mobilebridge.HashPassword("test-password"))
 	for _, tc := range []struct {
 		name, method, path, auth, accept string
@@ -95,7 +95,7 @@ func TestLANManagerCompressionFlushesEventStreamOnWire(t *testing.T) {
 		case <-r.Context().Done():
 		}
 	})
-	remote := NewMobileLAN(inner, "h_scratch", 0, discardLogger(), nil)
+	remote := NewMobileLAN(inner, "h_scratch", 0, discardLogger())
 	remote.SetPasswordHash(mobilebridge.HashPassword("test-password"))
 	server := httptest.NewServer(remote.handler)
 	defer server.Close()
@@ -131,7 +131,7 @@ func TestLANManagerCompressionThroughTunnel(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, body)
 	})
-	remote := NewMobileLAN(inner, "h_scratch", 0, discardLogger(), nil)
+	remote := NewMobileLAN(inner, "h_scratch", 0, discardLogger())
 	remote.SetPasswordHash(mobilebridge.HashPassword("test-password"))
 	port, err := remote.StartLoopback(0)
 	if err != nil {

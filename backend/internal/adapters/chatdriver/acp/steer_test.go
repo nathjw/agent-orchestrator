@@ -333,7 +333,7 @@ func TestACPSteerRequestBindingReplacesTheExtension(t *testing.T) {
 		},
 	}
 	driver := New(Config{
-		Harness:      domain.HarnessKimchi,
+		Harness:      domain.HarnessQwen,
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch: func(context.Context, LaunchConfig) (Launch, error) {
@@ -380,7 +380,7 @@ func TestACPSteeringFailedOutcomeAndInvalidParamsAreRefusals(t *testing.T) {
 				},
 			}
 			driver := New(Config{
-				Harness:      domain.HarnessOMP,
+				Harness:      domain.HarnessClaudeCode,
 				Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 				Probe:        func(context.Context) error { return nil },
 				Launch: func(context.Context, LaunchConfig) (Launch, error) {
@@ -666,7 +666,7 @@ func TestACPSteerRequestRefusesImagesTheAgentWouldDrop(t *testing.T) {
 				Outcome: func(json.RawMessage) (SteerOutcome, error) { return SteerInjected, nil },
 			}
 			driver := New(Config{
-				Harness:      domain.HarnessKimchi,
+				Harness:      domain.HarnessQwen,
 				Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 				Probe:        func(context.Context) error { return nil },
 				Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
@@ -718,7 +718,7 @@ func TestACPSteerRequestRefusesImagesTheAgentWouldDrop(t *testing.T) {
 	}
 }
 
-// Kimchi and OMP tag every streamed message with an id. A request-mode steer,
+// An agent can tag every streamed message with an id. A request-mode steer,
 // counted when the agent queues the guidance, then cannot split a reply that
 // is still streaming: text keeps its own message until the agent starts a new
 // one.
@@ -734,7 +734,7 @@ func TestACPSteerKeepsAnIdentifiedReplyInOneMessage(t *testing.T) {
 		},
 	}
 	driver := New(Config{
-		Harness:      domain.HarnessOMP,
+		Harness:      domain.HarnessClaudeCode,
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },

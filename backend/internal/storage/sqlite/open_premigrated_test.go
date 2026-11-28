@@ -51,9 +51,12 @@ func TestOpenPreMigratedRejectsStaleMigrationVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected migration version: %v", err)
 	}
-	// Put a database one version behind the latest on disk.
-	if err := os.WriteFile(filepath.Join(dataDir, "ao.db"), migratedDatabaseSnapshot(t, want-1), 0o600); err != nil {
-		t.Fatalf("write stale db: %v", err)
+	db := openMigratedTestDBIn(t, dataDir)
+	if _, err := db.Exec(`UPDATE goose_db_version SET version_id = ? WHERE version_id = ?`, want-1, want); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
 	}
 
 	_, err = OpenPreMigrated(dataDir)

@@ -16,7 +16,7 @@ import (
 // Use the production lifecycle and reopen SQLite: the fake lifecycle copies
 // metadata wholesale and cannot catch fields dropped by the real reducer.
 func TestSessionModelSurvivesRestore(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessCommandCode, domain.HarnessHermes} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
 		t.Run(string(harness), func(t *testing.T) {
 			testSessionModelSurvivesRestore(t, harness)
 		})

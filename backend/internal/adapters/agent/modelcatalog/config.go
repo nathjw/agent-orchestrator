@@ -8,15 +8,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
-	"slices"
-	"sort"
 	"strings"
 
-	"github.com/pelletier/go-toml/v2"
-	"gopkg.in/yaml.v3"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hermes"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -26,7 +19,7 @@ type configParser func([]byte) ([]ports.AgentModelInfo, error)
 
 func hasConfigDiscoverySource(agentID string) bool {
 	switch agentID {
-	case "qwen", "continue", "goose", "vibe", "cline", "autohand", "hermes", "stakpak":
+	case "qwen":
 		return true
 	default:
 		return false
@@ -35,10 +28,7 @@ func hasConfigDiscoverySource(agentID string) bool {
 
 func discoverConfigCatalog(agentID, workingDir string, env map[string]string) (ports.AgentModelCatalog, error) {
 	base := Base(agentID)
-	if agentID == "hermes" {
-		return discoverHermesCatalog(base, modelConfigPaths(agentID, workingDir, env))
-	}
-	parser := configModelParser(agentID, env)
+	parser := configModelParser(agentID)
 	if parser == nil {
 		return base, fmt.Errorf("%s has no configuration model parser", agentID)
 	}
@@ -72,25 +62,11 @@ func discoverConfigCatalog(agentID, workingDir string, env map[string]string) (p
 	return base, nil
 }
 
-func configModelParser(agentID string, env map[string]string) configParser {
+func configModelParser(agentID string) configParser {
 	switch agentID {
 	case "qwen":
 		return parseQwenModels
-	case "continue":
-		return parseContinueModels
-	case "goose":
-		return parseGooseModels
-	case "vibe":
-		return parseVibeModels
-	case "cline":
-		return parseClineModels
-	case "autohand":
-		return parseAutoHandModels
-	case "hermes":
-		return parseHermesModels
-	case "stakpak":
-		profile := stakpakProfile(env)
-		return func(raw []byte) ([]ports.AgentModelInfo, error) { return parseStakpakModels(raw, profile) }
+
 	default:
 		return nil
 	}
@@ -107,25 +83,7 @@ func modelConfigPaths(agentID, workingDir string, env map[string]string) []strin
 		if workingDir != "" {
 			paths = append(paths, filepath.Join(workingDir, ".qwen", "settings.json"))
 		}
-	case "continue":
-		if root := continueHomeDir(func(name string) string { return envValue(env, name) }); root != "" {
-			paths = append(paths, filepath.Join(root, "config.yaml"))
-		}
-	case "hermes":
-		if root := hermesConfigHome(home, env); root != "" {
-			paths = append(paths, filepath.Join(root, "config.yaml"), filepath.Join(root, "provider_models_cache.json"))
-		}
-	case "stakpak":
-		// Stakpak has no config-dir override; its config is always here.
-		if home != "" {
-			paths = append(paths, filepath.Join(home, ".stakpak", "config.toml"))
-		}
-	case "goose":
-		if root := strings.TrimSpace(env["GOOSE_PATH_ROOT"]); root != "" {
-			paths = append(paths, filepath.Join(root, "config", "config.yaml"))
-		} else if home != "" {
-			paths = append(paths, filepath.Join(home, ".config", "goose", "config.yaml"))
-		}
+
 	case "deepseek-harness":
 		// DeepSeek Harness's catalog comes from a live `dsh --profile acp`
 		// session, and the profile decides the model route, so the profile's own
@@ -140,172 +98,9 @@ func modelConfigPaths(agentID, workingDir string, env map[string]string) []strin
 			harnessHome := filepath.Dir(filepath.Dir(root))
 			paths = append(paths, filepath.Join(harnessHome, "cordis.patch.yml"), filepath.Join(harnessHome, ".env"))
 		}
-	case "minimax-code":
-		// `mcode provider list` reads the profile's providers and models from
-		// config.yaml, and the region preference picks the account namespace.
-		if root := miniMaxProfileDir(home, env); root != "" {
-			paths = append(paths, filepath.Join(root, "config.yaml"), filepath.Join(root, "preferences", "mcode-region.json"))
-		}
-	case "vibe":
-		if root := strings.TrimSpace(env["VIBE_HOME"]); root != "" {
-			paths = append(paths, filepath.Join(root, "config.toml"))
-		} else if home != "" {
-			paths = append(paths, filepath.Join(home, ".vibe", "config.toml"))
-		}
-		if workingDir != "" {
-			paths = append(paths, filepath.Join(workingDir, ".vibe", "config.toml"))
-		}
-	case "cline":
-		if home != "" {
-			paths = append(paths, filepath.Join(home, ".cline", "data", "settings", "providers.json"))
-		}
-	case "autohand":
-		if home != "" {
-			paths = append(paths, filepath.Join(home, ".autohand", "config.json"))
-		}
+
 	}
 	return paths
-}
-
-// hermesConfigHome resolves HERMES_HOME exactly as the adapter and Hermes do.
-func hermesConfigHome(_ string, env map[string]string) string {
-	root, err := hermes.ResolveHome(env)
-	if err != nil {
-		return ""
-	}
-	return root
-}
-
-// hermesReasoningLevels are the native --reasoning values Hermes accepts.
-var hermesReasoningLevels = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
-
-// discoverHermesCatalog lists the models Hermes cached for its configured
-// provider, with the config.yaml default marked. Hermes keeps the provider in
-// its own configuration and AO passes only --model, so models from any other
-// provider would launch against the wrong endpoint and are left out.
-func discoverHermesCatalog(base ports.AgentModelCatalog, paths []string) (ports.AgentModelCatalog, error) {
-	if len(paths) != 2 {
-		return base, fmt.Errorf("hermes model configuration was not found")
-	}
-	raw, err := readModelConfig(paths[0])
-	if err != nil {
-		if os.IsNotExist(err) {
-			return base, fmt.Errorf("hermes model configuration was not found")
-		}
-		return base, fmt.Errorf("hermes model discovery read %s: %w", paths[0], err)
-	}
-	configured, err := parseHermesModels(raw)
-	if err != nil {
-		return base, fmt.Errorf("hermes model discovery parse %s: %w", paths[0], err)
-	}
-	models := configured
-	if provider := hermesConfiguredProvider(raw); provider != "" {
-		if cache, err := readModelConfig(paths[1]); err == nil {
-			cached, err := parseHermesProviderCache(cache, provider)
-			if err != nil {
-				return base, fmt.Errorf("hermes model discovery parse %s: %w", paths[1], err)
-			}
-			models = append(models, cached...)
-		} else if !os.IsNotExist(err) {
-			return base, fmt.Errorf("hermes model discovery read %s: %w", paths[1], err)
-		}
-	}
-	models = normalize(models)
-	if len(models) == 0 {
-		return base, fmt.Errorf("hermes model configuration returned no models")
-	}
-	base.Models = models
-	base.SelectionMode = ports.ModelSelectionCatalog
-	base.Source = "config"
-	return base, nil
-}
-
-// hermesConfiguredProvider returns config.yaml's explicit model.provider.
-// "auto" picks a provider from credentials at run time, so no cache applies.
-func hermesConfiguredProvider(raw []byte) string {
-	var config struct {
-		Model yaml.Node `yaml:"model"`
-	}
-	if yaml.Unmarshal(raw, &config) != nil || config.Model.Kind != yaml.MappingNode {
-		return ""
-	}
-	var model struct {
-		Provider string `yaml:"provider"`
-	}
-	if config.Model.Decode(&model) != nil {
-		return ""
-	}
-	if provider := strings.TrimSpace(model.Provider); provider != "auto" {
-		return provider
-	}
-	return ""
-}
-
-// parseHermesProviderCache reads one provider's models from Hermes's
-// provider_models_cache.json ({provider: {"models": [ids...]}}).
-func parseHermesProviderCache(raw []byte, provider string) ([]ports.AgentModelInfo, error) {
-	var cache map[string]struct {
-		Models []string `json:"models"`
-	}
-	if err := json.Unmarshal(raw, &cache); err != nil {
-		return nil, err
-	}
-	entry := cache[provider]
-	models := make([]ports.AgentModelInfo, 0, len(entry.Models))
-	for _, id := range entry.Models {
-		if id = strings.TrimSpace(id); id != "" {
-			models = append(models, ports.AgentModelInfo{ID: id, Label: id, Provider: provider, Efforts: append([]string(nil), hermesReasoningLevels...)})
-		}
-	}
-	return models, nil
-}
-
-// parseHermesModels reports the model Hermes's own configuration selects. The
-// provider stays native configuration, so only that provider's default is a
-// reproducible catalog entry; other model IDs can still be typed directly.
-func parseHermesModels(raw []byte) ([]ports.AgentModelInfo, error) {
-	var config struct {
-		Model yaml.Node `yaml:"model"`
-		Agent struct {
-			ReasoningEffort string `yaml:"reasoning_effort"`
-		} `yaml:"agent"`
-	}
-	if err := yaml.Unmarshal(raw, &config); err != nil {
-		return nil, err
-	}
-	var id, provider string
-	switch config.Model.Kind {
-	case yaml.ScalarNode:
-		id = config.Model.Value
-	case yaml.MappingNode:
-		var model struct {
-			Default  string `yaml:"default"`
-			Model    string `yaml:"model"`
-			Provider string `yaml:"provider"`
-		}
-		if err := config.Model.Decode(&model); err != nil {
-			return nil, err
-		}
-		id, provider = model.Default, model.Provider
-		if strings.TrimSpace(id) == "" {
-			id = model.Model
-		}
-	}
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return nil, nil
-	}
-	if provider = strings.TrimSpace(provider); provider == "auto" {
-		provider = ""
-	}
-	effort := strings.TrimSpace(config.Agent.ReasoningEffort)
-	if !slices.Contains(hermesReasoningLevels, effort) {
-		effort = ""
-	}
-	return []ports.AgentModelInfo{{
-		ID: id, Label: id, Provider: provider, IsDefault: true,
-		Efforts: append([]string(nil), hermesReasoningLevels...), DefaultEffort: effort,
-	}}, nil
 }
 
 func qwenConfigHome(home string, env map[string]string) string {
@@ -339,28 +134,6 @@ func deepseekProfileDir(home string, env map[string]string) string {
 		root = filepath.Join(home, ".dsh")
 	}
 	return filepath.Join(root, "profiles", "acp")
-}
-
-// miniMaxProfileDir resolves the profile MiniMax Code reads, in the CLI's
-// own precedence order. Its default lives under Node's os.homedir(), which
-// follows the launch environment's HOME (USERPROFILE on Windows).
-func miniMaxProfileDir(home string, env map[string]string) string {
-	for _, key := range []string{"MINIMAX_DATA_DIR", "MAVIS_DATA_DIR"} {
-		if root := envValue(env, key); root != "" {
-			return root
-		}
-	}
-	homeKey := "HOME"
-	if runtime.GOOS == "windows" {
-		homeKey = "USERPROFILE"
-	}
-	if requested := strings.TrimSpace(env[homeKey]); requested != "" {
-		home = requested
-	}
-	if home == "" {
-		return ""
-	}
-	return filepath.Join(home, ".minimax")
 }
 
 func readModelConfig(path string) ([]byte, error) {
@@ -436,231 +209,4 @@ func parseQwenModels(raw []byte) ([]ports.AgentModelInfo, error) {
 		}
 	}
 	return normalize(models), nil
-}
-
-func parseAutoHandModels(raw []byte) ([]ports.AgentModelInfo, error) {
-	var config struct {
-		Provider string `json:"provider"`
-	}
-	var values map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &values); err != nil {
-		return nil, err
-	}
-	if providerRaw := values["provider"]; providerRaw != nil {
-		if err := json.Unmarshal(providerRaw, &config.Provider); err != nil {
-			return nil, err
-		}
-	}
-	provider := strings.TrimSpace(config.Provider)
-	if provider == "" {
-		return nil, nil
-	}
-	var providerConfig struct {
-		Model string `json:"model"`
-	}
-	if err := json.Unmarshal(values[provider], &providerConfig); err != nil {
-		return nil, err
-	}
-	modelID := strings.TrimSpace(providerConfig.Model)
-	if modelID == "" {
-		return nil, nil
-	}
-	selector := modelID
-	if !strings.Contains(modelID, "/") {
-		selector = provider + "/" + modelID
-	}
-	return []ports.AgentModelInfo{{
-		ID: selector, Label: modelID, Provider: provider, IsDefault: true,
-	}}, nil
-}
-
-func parseContinueModels(raw []byte) ([]ports.AgentModelInfo, error) {
-	var config struct {
-		Models []struct {
-			Name     string `yaml:"name"`
-			Provider string `yaml:"provider"`
-			Model    string `yaml:"model"`
-		} `yaml:"models"`
-		Defaults map[string]string `yaml:"defaults"`
-	}
-	if err := yaml.Unmarshal(raw, &config); err != nil {
-		return nil, err
-	}
-	defaults := make(map[string]bool, len(config.Defaults))
-	for _, value := range config.Defaults {
-		defaults[strings.ToLower(strings.TrimSpace(value))] = true
-	}
-	models := make([]ports.AgentModelInfo, 0, len(config.Models))
-	for _, item := range config.Models {
-		id := strings.TrimSpace(item.Model)
-		if id == "" {
-			continue
-		}
-		label := strings.TrimSpace(item.Name)
-		if label == "" {
-			label = id
-		}
-		models = append(models, ports.AgentModelInfo{
-			ID: id, Label: label, Provider: strings.TrimSpace(item.Provider),
-			IsDefault: defaults[strings.ToLower(id)] || defaults[strings.ToLower(label)],
-		})
-	}
-	return normalize(models), nil
-}
-
-func parseGooseModels(raw []byte) ([]ports.AgentModelInfo, error) {
-	var config struct {
-		ActiveProvider string `yaml:"active_provider"`
-		Providers      map[string]struct {
-			Model  string   `yaml:"model"`
-			Models []string `yaml:"models"`
-		} `yaml:"providers"`
-	}
-	if err := yaml.Unmarshal(raw, &config); err != nil {
-		return nil, err
-	}
-	// AO can pass Goose a model override but not a provider override. Offering
-	// another provider's models would produce a launch Goose cannot reproduce.
-	provider := strings.TrimSpace(config.ActiveProvider)
-	item, ok := config.Providers[provider]
-	if !ok || provider == "" {
-		return nil, nil
-	}
-	ids := append([]string(nil), item.Models...)
-	if strings.TrimSpace(item.Model) != "" {
-		ids = append(ids, item.Model)
-	}
-	models := make([]ports.AgentModelInfo, 0, len(ids))
-	for _, id := range ids {
-		id = strings.TrimSpace(id)
-		if id == "" {
-			continue
-		}
-		models = append(models, ports.AgentModelInfo{
-			ID: id, Label: id, Provider: provider,
-			IsDefault: id == strings.TrimSpace(item.Model),
-		})
-	}
-	return normalize(models), nil
-}
-
-// stakpakProfile is the profile Stakpak sessions run with: STAKPAK_PROFILE from
-// the launch environment, else the daemon's, else "default". An empty value in
-// the launch environment means unset there.
-func stakpakProfile(env map[string]string) string {
-	if profile := envValue(env, "STAKPAK_PROFILE"); profile != "" {
-		return profile
-	}
-	return "default"
-}
-
-// parseStakpakModels offers the model of Stakpak's active profile, over the
-// shared "all" profile. Stakpak lists no other models: custom providers take
-// any name, so the picker keeps free-form entry for the rest.
-func parseStakpakModels(raw []byte, profile string) ([]ports.AgentModelInfo, error) {
-	var config struct {
-		Profiles map[string]struct {
-			Model string `toml:"model"`
-		} `toml:"profiles"`
-	}
-	if err := toml.Unmarshal(raw, &config); err != nil {
-		return nil, err
-	}
-	model := strings.TrimSpace(config.Profiles[profile].Model)
-	if model == "" {
-		model = strings.TrimSpace(config.Profiles["all"].Model)
-	}
-	if model == "" {
-		return nil, nil
-	}
-	provider := ""
-	if prefix, _, ok := strings.Cut(model, "/"); ok {
-		provider = prefix
-	}
-	return []ports.AgentModelInfo{{ID: model, Label: model, Provider: provider, IsDefault: true}}, nil
-}
-
-func parseVibeModels(raw []byte) ([]ports.AgentModelInfo, error) {
-	var config struct {
-		ActiveModel string `toml:"active_model"`
-		Models      []struct {
-			Name     string `toml:"name"`
-			Provider string `toml:"provider"`
-			Alias    string `toml:"alias"`
-		} `toml:"models"`
-	}
-	if err := toml.Unmarshal(raw, &config); err != nil {
-		return nil, err
-	}
-	models := make([]ports.AgentModelInfo, 0, len(config.Models))
-	for _, item := range config.Models {
-		id := strings.TrimSpace(item.Alias)
-		if id == "" {
-			id = strings.TrimSpace(item.Name)
-		}
-		if id == "" {
-			continue
-		}
-		label := strings.TrimSpace(item.Name)
-		if label == "" {
-			label = id
-		}
-		models = append(models, ports.AgentModelInfo{
-			ID: id, Label: label, Provider: strings.TrimSpace(item.Provider),
-			IsDefault: id == strings.TrimSpace(config.ActiveModel),
-		})
-	}
-	return normalize(models), nil
-}
-
-func parseClineModels(raw []byte) ([]ports.AgentModelInfo, error) {
-	var config struct {
-		LastUsedProvider string                     `json:"lastUsedProvider"`
-		Providers        map[string]json.RawMessage `json:"providers"`
-	}
-	if err := json.Unmarshal(raw, &config); err != nil {
-		return nil, err
-	}
-	var models []ports.AgentModelInfo
-	for provider, rawProvider := range config.Providers {
-		var value any
-		if err := json.Unmarshal(rawProvider, &value); err != nil {
-			return nil, err
-		}
-		ids := configuredModelIDs(value)
-		for _, id := range ids {
-			models = append(models, ports.AgentModelInfo{
-				ID: id, Label: id, Provider: provider,
-				IsDefault: provider == config.LastUsedProvider,
-			})
-		}
-	}
-	return normalize(models), nil
-}
-
-func configuredModelIDs(value any) []string {
-	var ids []string
-	var walk func(any)
-	walk = func(current any) {
-		switch node := current.(type) {
-		case []any:
-			for _, child := range node {
-				walk(child)
-			}
-		case map[string]any:
-			for key, child := range node {
-				lower := strings.ToLower(key)
-				if text, ok := child.(string); ok && (lower == "model" || lower == "modelid" || lower == "apimodelid") {
-					if id := strings.TrimSpace(text); looksLikeModelID(id) {
-						ids = append(ids, id)
-					}
-					continue
-				}
-				walk(child)
-			}
-		}
-	}
-	walk(value)
-	sort.Strings(ids)
-	return ids
 }

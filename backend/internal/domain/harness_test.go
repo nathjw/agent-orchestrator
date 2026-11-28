@@ -16,95 +16,6 @@ func TestOpenCodeV2HarnessIsKnownAndDistinct(t *testing.T) {
 	}
 }
 
-func TestFXHarnessIsKnown(t *testing.T) {
-	if HarnessFX != AgentHarness("fx") {
-		t.Fatalf("HarnessFX = %q, want fx", HarnessFX)
-	}
-	if !HarnessFX.IsKnown() {
-		t.Fatal("HarnessFX.IsKnown() = false, want true")
-	}
-	for _, harness := range AllHarnesses {
-		if harness == HarnessFX {
-			return
-		}
-	}
-	t.Fatal("AllHarnesses does not contain HarnessFX")
-}
-
-func TestPrimeAgentHarnessIsKnown(t *testing.T) {
-	if HarnessPrimeAgent != AgentHarness("prime-agent") {
-		t.Fatalf("HarnessPrimeAgent = %q, want prime-agent", HarnessPrimeAgent)
-	}
-	if !HarnessPrimeAgent.IsKnown() {
-		t.Fatal("HarnessPrimeAgent.IsKnown() = false, want true")
-	}
-	found := false
-	for _, harness := range AllHarnesses {
-		if harness == HarnessPrimeAgent {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatal("AllHarnesses does not contain HarnessPrimeAgent")
-	}
-}
-func TestOMPHarnessIsKnown(t *testing.T) {
-	if HarnessOMP != AgentHarness("omp") {
-		t.Fatalf("HarnessOMP = %q, want omp", HarnessOMP)
-	}
-	if !HarnessOMP.IsKnown() {
-		t.Fatal("HarnessOMP.IsKnown() = false, want true")
-	}
-	found := false
-	for _, harness := range AllHarnesses {
-		if harness == HarnessOMP {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatal("AllHarnesses does not contain HarnessOMP")
-	}
-}
-
-func TestCodewhaleHarnessIsKnown(t *testing.T) {
-	if HarnessCodewhale != AgentHarness("codewhale") {
-		t.Fatalf("HarnessCodewhale = %q, want codewhale", HarnessCodewhale)
-	}
-	if !HarnessCodewhale.IsKnown() {
-		t.Fatal("HarnessCodewhale.IsKnown() = false, want true")
-	}
-}
-
-func TestMiMoCodeHarnessIsKnown(t *testing.T) {
-	if HarnessMiMoCode != AgentHarness("mimo-code") {
-		t.Fatalf("HarnessMiMoCode = %q, want mimo-code", HarnessMiMoCode)
-	}
-	if !HarnessMiMoCode.IsKnown() {
-		t.Fatal("HarnessMiMoCode.IsKnown() = false, want true")
-	}
-}
-
-func TestCommandCodeHarnessIsKnown(t *testing.T) {
-	if HarnessCommandCode != AgentHarness("command-code") {
-		t.Fatalf("HarnessCommandCode = %q, want command-code", HarnessCommandCode)
-	}
-	if !HarnessCommandCode.IsKnown() {
-		t.Fatal("HarnessCommandCode.IsKnown() = false, want true")
-	}
-	found := false
-	for _, harness := range AllHarnesses {
-		if harness == HarnessCommandCode {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatal("AllHarnesses does not contain HarnessCommandCode")
-	}
-}
-
 func TestDeepSeekHarnessIsKnown(t *testing.T) {
 	if HarnessDeepSeek != AgentHarness("deepseek-harness") {
 		t.Fatalf("HarnessDeepSeek = %q, want deepseek-harness", HarnessDeepSeek)
@@ -124,11 +35,22 @@ func TestDeepSeekHarnessIsKnown(t *testing.T) {
 	}
 }
 
-func TestOpenHandsHarnessIsKnown(t *testing.T) {
-	if HarnessOpenHands != AgentHarness("openhands") {
-		t.Fatalf("HarnessOpenHands = %q, want openhands", HarnessOpenHands)
+func TestSupportedHarnesses(t *testing.T) {
+	want := map[AgentHarness]bool{
+		"claude-code": true, "codex": true, "opencode": true, "opencode-v2": true,
+		"grok": true, "qwen": true, "gemini": true, "copilot": true, "kimi": true,
+		"deepseek-harness": true, "docker-agent": true,
 	}
-	if !HarnessOpenHands.IsKnown() {
-		t.Fatal("HarnessOpenHands.IsKnown() = false, want true")
+	for _, h := range AllHarnesses {
+		if !want[h] {
+			t.Fatalf("unexpected or duplicated selectable harness %q", h)
+		}
+		delete(want, h)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing supported harnesses: %v", want)
+	}
+	if AgentHarness("unknown").IsKnown() {
+		t.Fatal("unknown harness accepted")
 	}
 }

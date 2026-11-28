@@ -12,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-chi/chi/v5/middleware"
-
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
@@ -192,16 +190,6 @@ func (f *fakeStore) CommitSessionControllerEpoch(
 	return f.changeSessionControllerEpoch(id, source, target, nativeConversationID, now, false)
 }
 
-func (f *fakeStore) CommitSessionControllerEpochArchivedChat(
-	_ context.Context,
-	id domain.SessionID,
-	source, target domain.SessionMode,
-	nativeConversationID string,
-	now time.Time,
-) (bool, error) {
-	return f.changeSessionControllerEpoch(id, source, target, nativeConversationID, now, false)
-}
-
 func (f *fakeStore) RestoreSessionControllerEpoch(
 	_ context.Context,
 	id domain.SessionID,
@@ -281,16 +269,6 @@ type fixedSessionOperationGate bool
 func (g fixedSessionOperationGate) SessionMutationInProgress(domain.SessionID) bool {
 	return bool(g)
 }
-
-type telemetrySink struct {
-	events []ports.TelemetryEvent
-}
-
-func (s *telemetrySink) Emit(_ context.Context, ev ports.TelemetryEvent) {
-	s.events = append(s.events, ev)
-}
-
-func (*telemetrySink) Close(context.Context) error { return nil }
 
 func (f *fakeMessenger) Send(_ context.Context, id domain.SessionID, msg string) error {
 	if f.err != nil {
@@ -1529,38 +1507,6 @@ func TestActivity_StopWithoutCurrentPromptNeverPairsWithPriorTurn(t *testing.T) 
 	}
 }
 
-func TestActivity_AgyTUIStopRetainsCheckpointForNativeHistoryReplay(t *testing.T) {
-	m, store, _ := newManager()
-	rec := working("mer-1")
-	rec.Harness = domain.HarnessAgy
-	rec.Mode = domain.SessionModeTUI
-	rec.Metadata.RuntimeLaunchID = "launch-current"
-	rec.Metadata.AgentSessionID = "native-current"
-	rec.Metadata.AgentSessionIDLaunchID = "launch-current"
-	rec.Metadata.LatestUserPrompt = "prior Chat prompt"
-	rec.Metadata.LatestUserPromptAt = time.Unix(122, 0).UTC()
-	rec.Metadata.LatestAssistantUpdate = "prior Chat answer"
-	rec.Metadata.ConversationCheckpointState = domain.ConversationCheckpointComplete
-	rec.Metadata.ConversationCheckpointGeneration = "old-chat-generation"
-	rec.Metadata.ConversationCheckpointNativeID = "native-current"
-	store.sessions[rec.ID] = rec
-
-	if err := m.ApplyActivitySignal(ctx, rec.ID, ports.ActivitySignal{
-		Valid: true, State: domain.ActivityIdle, Event: "stop",
-		LaunchID: "launch-current", AgentSessionID: "native-current",
-		LatestAssistantUpdate: "TUI answer without a prompt-boundary hook",
-	}); err != nil {
-		t.Fatalf("ApplyActivitySignal stop: %v", err)
-	}
-	got := store.sessions[rec.ID].Metadata
-	if got.LatestUserPrompt != rec.Metadata.LatestUserPrompt ||
-		got.LatestAssistantUpdate != rec.Metadata.LatestAssistantUpdate ||
-		got.ConversationCheckpointState != rec.Metadata.ConversationCheckpointState ||
-		got.ConversationCheckpointUnsettled {
-		t.Fatalf("Agy Stop changed the trusted checkpoint or marked it unsettled: %+v", got)
-	}
-}
-
 func TestActivity_NonBoundaryEventCannotReplaceConversationCheckpoint(t *testing.T) {
 	m, store, _ := newManager()
 	rec := working("mer-1")
@@ -2020,8 +1966,8 @@ func TestApplyActivitySignalNativeSessionIDReactivatesUsageDiscovery(t *testing.
 	m.SetUsageFinalizer(usage)
 
 	if err := m.ApplyActivitySignal(ctx, rec.ID, ports.ActivitySignal{
-		AgentSessionID: "pi-native-1",
-		TranscriptPath: "/ao/data/pi/sessions/pi-native-1.jsonl",
+		AgentSessionID: "native-1",
+		TranscriptPath: "/ao/data/provider/sessions/native-1.jsonl",
 		LaunchID:       "launch-1",
 	}); err != nil {
 		t.Fatal(err)
@@ -2031,7 +1977,7 @@ func TestApplyActivitySignalNativeSessionIDReactivatesUsageDiscovery(t *testing.
 		t.Fatalf("usage discovery = calls:%d id:%q launch:%q live:%v",
 			usage.reactivateCalls, usage.reactivateID, usage.reactivateLaunch, usage.sawLive)
 	}
-	if got := st.sessions[rec.ID].Metadata.NativeTranscriptPath; got != "/ao/data/pi/sessions/pi-native-1.jsonl" {
+	if got := st.sessions[rec.ID].Metadata.NativeTranscriptPath; got != "/ao/data/provider/sessions/native-1.jsonl" {
 		t.Fatalf("native transcript path = %q", got)
 	}
 }
@@ -2290,37 +2236,6 @@ func TestMarkSpawned_StampsUTCActivity(t *testing.T) {
 	}
 	if loc := st.sessions["mer-1"].Activity.LastActivityAt.Location(); loc != time.UTC {
 		t.Fatalf("LastActivityAt location = %v, want UTC", loc)
-	}
-}
-
-func TestActivity_WaitingInputEntryAndExitEmitTelemetry(t *testing.T) {
-	st := newFakeStore()
-	sink := &telemetrySink{}
-	m := New(st, nil, WithTelemetry(sink))
-	now := time.Unix(100, 0).UTC()
-	m.clock = func() time.Time { return now }
-	st.sessions["mer-1"] = domain.SessionRecord{
-		ID:        "mer-1",
-		ProjectID: "mer",
-		Activity:  domain.Activity{State: domain.ActivityIdle, LastActivityAt: now.Add(-time.Minute)},
-	}
-
-	if err := m.ApplyActivitySignal(ctx, "mer-1", ports.ActivitySignal{Valid: true, State: domain.ActivityWaitingInput, Timestamp: now}); err != nil {
-		t.Fatal(err)
-	}
-	now = now.Add(3 * time.Second)
-	if err := m.ApplyActivitySignal(ctx, "mer-1", ports.ActivitySignal{Valid: true, State: domain.ActivityActive, Timestamp: now}); err != nil {
-		t.Fatal(err)
-	}
-
-	if len(sink.events) != 2 {
-		t.Fatalf("events = %#v, want waiting_input entered/exited", sink.events)
-	}
-	if sink.events[0].Name != "ao.sessions.input_wait_started" || sink.events[1].Name != "ao.sessions.input_wait_ended" {
-		t.Fatalf("event names = %#v", []string{sink.events[0].Name, sink.events[1].Name})
-	}
-	if got := sink.events[1].Payload["dwell_ms"]; got != int64(3000) {
-		t.Fatalf("dwell_ms = %#v, want 3000", got)
 	}
 }
 
@@ -3659,8 +3574,8 @@ func TestLifecycleNudgeStartupGateUsesAdapterCapability(t *testing.T) {
 		gate     bool
 		wantSent bool
 	}{
-		{name: "startup-signaling adapter is gated", harness: domain.HarnessCursor, gate: true, wantSent: false},
-		{name: "hookless adapter remains deliverable", harness: domain.HarnessAider, gate: false, wantSent: true},
+		{name: "startup-signaling adapter is gated", harness: domain.HarnessCopilot, gate: true, wantSent: false},
+		{name: "hookless adapter remains deliverable", harness: domain.HarnessQwen, gate: false, wantSent: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -4084,12 +3999,10 @@ func TestActivity_BlockedTransitionEmitsNotification(t *testing.T) {
 
 func TestActivity_WaitingInputToBlockedDoesNotReNotify(t *testing.T) {
 	// waiting_input -> blocked is an in-family escalation: the user was already
-	// pinged once for this pause, so no second notification and no telemetry
-	// entry/exit pair.
+	// pinged once for this pause, so no second notification.
 	st := newFakeStore()
 	sink := &fakeNotificationSink{}
-	tele := &telemetrySink{}
-	m := New(st, nil, WithNotificationSink(sink), WithTelemetry(tele))
+	m := New(st, nil, WithNotificationSink(sink))
 	now := time.Date(2026, 7, 2, 10, 0, 0, 0, time.UTC)
 	m.clock = func() time.Time { return now }
 	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Activity: domain.Activity{State: domain.ActivityWaitingInput, LastActivityAt: now.Add(-time.Minute)}, FirstSignalAt: now.Add(-time.Minute)}
@@ -4099,40 +4012,6 @@ func TestActivity_WaitingInputToBlockedDoesNotReNotify(t *testing.T) {
 	}
 	if len(sink.intents) != 0 {
 		t.Fatalf("in-family escalation emitted notification: %+v", sink.intents)
-	}
-	if len(tele.events) != 0 {
-		t.Fatalf("in-family escalation emitted telemetry: %+v", tele.events)
-	}
-}
-
-func TestActivity_BlockedEntryAndExitEmitTelemetry(t *testing.T) {
-	st := newFakeStore()
-	sink := &telemetrySink{}
-	m := New(st, nil, WithTelemetry(sink))
-	now := time.Unix(100, 0).UTC()
-	m.clock = func() time.Time { return now }
-	st.sessions["mer-1"] = domain.SessionRecord{
-		ID:        "mer-1",
-		ProjectID: "mer",
-		Activity:  domain.Activity{State: domain.ActivityIdle, LastActivityAt: now.Add(-time.Minute)},
-	}
-
-	if err := m.ApplyActivitySignal(ctx, "mer-1", ports.ActivitySignal{Valid: true, State: domain.ActivityBlocked, Timestamp: now}); err != nil {
-		t.Fatal(err)
-	}
-	now = now.Add(2 * time.Second)
-	if err := m.ApplyActivitySignal(ctx, "mer-1", ports.ActivitySignal{Valid: true, State: domain.ActivityActive, Timestamp: now}); err != nil {
-		t.Fatal(err)
-	}
-
-	if len(sink.events) != 2 {
-		t.Fatalf("events = %#v, want entered/exited", sink.events)
-	}
-	if sink.events[0].Name != "ao.sessions.input_wait_started" || sink.events[1].Name != "ao.sessions.input_wait_ended" {
-		t.Fatalf("event names = %#v (family events keep the waiting_input_* names)", []string{sink.events[0].Name, sink.events[1].Name})
-	}
-	if got := sink.events[0].Payload["state"]; got != "blocked" {
-		t.Fatalf("entered payload state = %#v, want blocked", got)
 	}
 }
 
@@ -5084,69 +4963,23 @@ func TestActivitySignalFencesChatByControllerGenerationDespiteStaleRuntimeMetada
 	}
 }
 
-func TestActivitySignalRetryPreservesCursorPermissionCorrelation(t *testing.T) {
+func TestActivitySignalRetryPreservesToolPermissionCorrelation(t *testing.T) {
 	st := &activityRevisionConflictStore{fakeStore: newFakeStore()}
 	seedSignaled(st.fakeStore, "mer-1", domain.ActivityActive)
 	m := New(st, nil)
-	mustApply(t, m, "mer-1", sig(domain.ActivityBlocked, "before-shell-execution", "git push", ""))
+	mustApply(t, m, "mer-1", sig(domain.ActivityActive, "pre-tool-use", "Bash", "tool-1"))
+	blockOnDialog(t, m, st.fakeStore, "mer-1", "Bash", "tool-1")
 
 	// Finishing the approved tool removes its in-memory correlation before the
 	// durable write. A revision miss must restore that correlation for the retry,
 	// or the real completion is suppressed and the UI remains stuck on approval.
 	st.conflictNext = true
-	mustApply(t, m, "mer-1", sig(domain.ActivityActive, "after-shell-execution", "git push", ""))
+	mustApply(t, m, "mer-1", sig(domain.ActivityActive, "post-tool-use", "Bash", "tool-1"))
 	if st.conflictNext {
 		t.Fatal("test did not exercise a conflicting activity projection")
 	}
 	if got := stateOf(st.fakeStore, "mer-1"); got != domain.ActivityActive {
 		t.Fatalf("state after approved tool and revision retry = %q, want active", got)
-	}
-}
-
-// TestEmitTelemetryStampsRequestID covers the shared lifecycle emit path: an
-// HTTP-driven activity signal must tag its events with the request id so the
-// lifecycle rows join to the request, while reaper/poller ticks (a plain
-// background context) must keep an empty request id.
-func TestEmitTelemetryStampsRequestID(t *testing.T) {
-	cases := []struct {
-		name string
-		ctx  context.Context
-		want string
-	}{
-		{
-			name: "request scoped",
-			ctx:  context.WithValue(context.Background(), middleware.RequestIDKey, "req-1"),
-			want: "req-1",
-		},
-		{name: "background context", ctx: context.Background(), want: ""},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			st := newFakeStore()
-			sink := &telemetrySink{}
-			m := New(st, nil, WithTelemetry(sink))
-			now := time.Unix(100, 0).UTC()
-			m.clock = func() time.Time { return now }
-			st.sessions["mer-1"] = domain.SessionRecord{
-				ID:        "mer-1",
-				ProjectID: "mer",
-				Activity:  domain.Activity{State: domain.ActivityIdle, LastActivityAt: now.Add(-time.Minute)},
-			}
-
-			signal := ports.ActivitySignal{Valid: true, State: domain.ActivityWaitingInput, Timestamp: now}
-			if err := m.ApplyActivitySignal(tc.ctx, "mer-1", signal); err != nil {
-				t.Fatal(err)
-			}
-			if len(sink.events) == 0 {
-				t.Fatal("no telemetry events emitted")
-			}
-			for _, ev := range sink.events {
-				if ev.RequestID != tc.want {
-					t.Fatalf("%s RequestID = %q, want %q", ev.Name, ev.RequestID, tc.want)
-				}
-			}
-		})
 	}
 }
 
@@ -5208,7 +5041,7 @@ func TestScopedPostAgentRefreshesIdleProofWithoutStateTransition(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m, st, _ := newManager()
 			at := time.Now().Add(-time.Minute)
-			rec := domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Harness: domain.HarnessVibe, Mode: domain.SessionModeTUI,
+			rec := domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Harness: domain.HarnessGrok, Mode: domain.SessionModeTUI,
 				Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: at}, FirstSignalAt: at,
 				Metadata: domain.SessionMetadata{RuntimeLaunchID: "launch-1", AgentSessionID: "native-1", AgentSessionIDLaunchID: "launch-1"}}
 			st.sessions["mer-1"] = rec

@@ -21,6 +21,7 @@ import {
 	finishChatInlineEditMutation,
 	getChatComposerMutation,
 	getChatInlineEditMutation,
+	loadChatSessionDraft,
 	markChatComposerDeliveryAccepted,
 	markChatInlineEditDeliveryAccepted,
 	parkChatComposerDelivery,
@@ -132,22 +133,6 @@ describe("optimistic composer drafts", () => {
 			.toMatchObject({ ok: true, cleared: false });
 		expect(readChatSessionDraft("optimistic", storage).composer).toMatchObject({ text: input.composerText, attachments: [next] });
 		expect(readChatSessionDraft("optimistic", storage).composer.delivery).toBeUndefined();
-	});
-
-	it("records acceptance of a message carrying cloud attachment references", () => {
-		const storage = new MemoryStorage();
-		const cloudFile = { id: "cloud", path: "ao-cloud-attachment:4dc20886-1485-45f9-b18d-9135f090bffb/moose.png", name: "moose.png", mimeType: "image/png", bytes: 4 };
-		const cloudInput = {
-			...input, nativeImages: false, attachments: [cloudFile],
-			requestText: `same request\n\nAttached files (read these files in the workspace):\n- ${cloudFile.path}`,
-			clientMessageId: "cloud-send-1",
-		};
-		const prepared = prepareChatComposerDelivery("cloud", cloudInput, storage);
-		if (!prepared.ok) throw new Error("Failed to prepare test delivery");
-		expect(markChatComposerDeliveryAccepted("cloud", cloudInput.clientMessageId, prepared.mutation.revision, storage).ok).toBe(true);
-		expect(clearAcceptedChatComposer("cloud", prepared.mutation.revision, storage, [cloudFile.id]))
-			.toMatchObject({ ok: true, cleared: true });
-		expect(readChatSessionDraft("cloud", storage).composer).toMatchObject({ text: "", attachments: [] });
 	});
 
 	it("reports the untouched empty next composer as cleared after acceptance", () => {
@@ -1343,12 +1328,11 @@ describe("Chat draft storage", () => {
 	});
 });
 
-it("preserves captured file annotations through migration, edits and rejected delivery, then clears acceptance", () => {
+it("preserves captured file annotations through edits and rejected delivery, then clears acceptance", () => {
  const storage = new MemoryStorage();
  const scope = {sessionId:"file-annotation-lifecycle", incarnation:"one"};
  const ref = captureFileReference({path:"src/a.ts", side:"file", line:1,endLine:1,lines:[{kind:"context",oldNo:1,newNo:1,text:"original();"}]},scope.sessionId);
  writeChatComposerText(scope,"question",storage);
- for (const [key,raw] of storage.values) { if(raw.includes('"composer"')) storage.setItem(key,JSON.stringify({...JSON.parse(raw),schemaVersion:2})); }
  expect(readChatSessionDraft(scope,storage).schemaVersion).toBe(3);
  expect(writeChatFileReferences(scope,[ref],storage).ok).toBe(true);
  writeChatComposerText(scope,"edited question",storage);
@@ -1492,4 +1476,35 @@ describe("unsent composer sends", () => {
 		storage.values.set(key, JSON.stringify({ ...stored, unsent: { ...stored.unsent, draft: undefined } }));
 		expect(readChatSessionDraft("keep", storage).unsent).toBeUndefined();
 	});
+});
+
+
+it.each([1, 2])("purges obsolete draft schema %i without restoring a pending send", (schemaVersion) => {
+	const storage = new MemoryStorage();
+	const scope = { sessionId: "retired-draft", incarnation: "current" };
+	writeChatComposerText(scope, "obsolete message", storage);
+	prepareChatComposerDelivery(scope, { kind: "send", composerText: "obsolete message", requestText: "obsolete message", attachments: [], clientMessageId: "retired-send" }, storage);
+	const [key, raw] = [...storage.values].find(([, value]) => value.includes('"composer"'))!;
+	storage.setItem(key, JSON.stringify({ ...JSON.parse(raw), schemaVersion }));
+	for (let attempt = 0; attempt < 2; attempt++) {
+		const result = loadChatSessionDraft(scope, storage);
+		expect(result.ok).toBe(true);
+		expect(result.draft.composer.text).toBe("");
+		expect(result.draft.composer.delivery).toBeUndefined();
+		expect(storage.getItem(key)).toBeNull();
+	}
+	expect(writeChatComposerText(scope, "new message", storage).ok).toBe(true);
+	expect(readChatSessionDraft(scope, storage).composer.text).toBe("new message");
+});
+
+it("refuses writes when obsolete draft removal cannot be proven", () => {
+	const storage = new MemoryStorage();
+	const scope = { sessionId: "failed-retired-purge", incarnation: "current" };
+	writeChatComposerText(scope, "obsolete message", storage);
+	const [key, raw] = [...storage.values].find(([, value]) => value.includes('"composer"'))!;
+	storage.setItem(key, JSON.stringify({ ...JSON.parse(raw), schemaVersion: 2 }));
+	vi.spyOn(storage, "removeItem").mockImplementation(() => undefined);
+	expect(loadChatSessionDraft(scope, storage).ok).toBe(false);
+	expect(writeChatComposerText(scope, "must not overwrite", storage).ok).toBe(false);
+	expect(JSON.parse(storage.getItem(key)!).composer.text).toBe("obsolete message");
 });

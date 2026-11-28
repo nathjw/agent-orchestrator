@@ -21,12 +21,6 @@ INSERT OR REPLACE INTO session_harness_releases (session_id, launch, harness, re
 SELECT r.session_id, sqlc.arg(new_launch), r.harness, r.release FROM session_harness_releases r
 WHERE r.session_id = sqlc.arg(session_id) AND r.launch = sqlc.arg(old_launch);
 
--- name: CarryStaleBinaryToLaunch :execrows
--- The reconnected process is the same one an update left on the old release.
-UPDATE sessions SET stale_binary_launch = sqlc.arg(new_launch)
-WHERE id = sqlc.arg(session_id) AND stale_binary_since IS NOT NULL
-    AND stale_binary_launch = sqlc.arg(old_launch);
-
 -- name: PruneSessionHarnessReleases :exec
 -- Rows for launches that are no longer any session's current one.
 DELETE FROM session_harness_releases

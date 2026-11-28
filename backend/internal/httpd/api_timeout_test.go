@@ -16,7 +16,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
@@ -145,21 +144,6 @@ func TestManagedPreviewAppProxyHasNoRequestTimeout(t *testing.T) {
 }
 
 // The agent browser's stream socket stays open as long as its tab does.
-func TestAgentBrowserProxyHasNoRequestTimeout(t *testing.T) {
-	svc := &timeoutProbeSessionService{previewBudget: make(chan time.Duration, 1)}
-	router := NewRouterWithControl(
-		config.Config{RequestTimeout: 250 * time.Millisecond, AgentBrowserURL: "http://127.0.0.1:9"},
-		discardLogger(),
-		nil,
-		APIDeps{Sessions: svc},
-		ControlDeps{},
-	)
-	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/sessions/ao-1/agent-browser/ws/cdp", nil))
-	if budget := svc.recordBudget(t); budget != 0 {
-		t.Fatalf("agent browser budget = %s, want no deadline", budget)
-	}
-}
-
 func TestAttachmentCapableSendUsesExtendedTimeoutOnlyForUploads(t *testing.T) {
 	const configuredTimeout = 250 * time.Millisecond
 	svc := &timeoutProbeSessionService{sendBudget: make(chan time.Duration, 2)}
@@ -336,41 +320,6 @@ func TestCloneRoutesUseExtendedTimeout(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatalf("%s never reached the project manager", path)
 		}
-	}
-}
-
-type timeoutProbeComputerUse struct {
-	controllers.ComputerUse
-	budget chan time.Duration
-}
-
-func (c *timeoutProbeComputerUse) Call(ctx context.Context, _ computeruse.CallRequest) (computeruse.CallResult, error) {
-	c.budget <- remainingRequestBudget(ctx)
-	return computeruse.CallResult{}, nil
-}
-
-// A run_steps batch has the driver's 60 s plus its report and closing read;
-// the one-minute REST budget cut it off with a 503 and no step report.
-func TestComputerUseCallUsesExtendedTimeout(t *testing.T) {
-	svc := &timeoutProbeComputerUse{budget: make(chan time.Duration, 1)}
-	router := NewRouterWithControl(
-		config.Config{RequestTimeout: 250 * time.Millisecond},
-		discardLogger(),
-		nil,
-		APIDeps{ComputerUse: svc},
-		ControlDeps{},
-	)
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/computer-use/call", bytes.NewBufferString(`{"tool":"run_steps","arguments":{"steps":[]}}`))
-	req.Header.Set("Content-Type", "application/json")
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, req)
-	select {
-	case budget := <-svc.budget:
-		if budget < 119*time.Second || budget > 2*time.Minute {
-			t.Fatalf("computer-use call budget = %s, want about 2 minutes", budget)
-		}
-	case <-time.After(time.Second):
-		t.Fatalf("the route never reached Call: status=%d body=%s", response.Code, response.Body.String())
 	}
 }
 

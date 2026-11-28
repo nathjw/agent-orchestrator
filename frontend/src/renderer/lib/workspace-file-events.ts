@@ -280,18 +280,20 @@ function createWorkspaceStream(sessionId: string, queryClient: QueryClient, host
 			};
 			source.addEventListener("workspace_changed", (event) => {
 				if (stream.disposed || generation !== stream.generation || stream.source !== source) return;
-				let payload: { kind?: string; workspaceVersion?: string } = {};
+				let payload: unknown;
 				try {
-					payload = JSON.parse((event as MessageEvent<string>).data || "{}") as typeof payload;
+					payload = JSON.parse((event as MessageEvent<string>).data);
 				} catch {
-					// Older daemons emitted an untyped invalidation edge. Preserve that
-					// compatibility path instead of dropping the refresh.
+					return;
 				}
+				if (!payload || typeof payload !== "object" || !("kind" in payload)) return;
+				if (payload.kind !== "dirty" && payload.kind !== "version") return;
+				if (payload.kind === "version" && (!("workspaceVersion" in payload) || typeof payload.workspaceVersion !== "string" || !payload.workspaceVersion)) return;
 				// File contents and parsed diffs can change without changing the
 				// metadata-derived manifest version. Never deduplicate these queries.
 				scheduleInvalidation(CONTENT_QUERY_NAMES);
 				if (payload.kind === "dirty") return;
-				if (payload.kind === "version" && payload.workspaceVersion) {
+				if (payload.kind === "version" && "workspaceVersion" in payload && typeof payload.workspaceVersion === "string") {
 					if (stream.lastVersion === payload.workspaceVersion) return;
 					stream.lastVersion = payload.workspaceVersion;
 					const cached = queryClient.getQueryData<{ workspaceVersion?: string }>(queryPrefix("session-workspace-files"));

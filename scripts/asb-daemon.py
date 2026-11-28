@@ -13,14 +13,11 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNTIME_INPUTS = ["frontend/acp-runtime", "frontend/scripts/build-acp-runtime.mjs", "frontend/scripts/build-acp-runtime-helpers.mjs", "frontend/scripts/build-tmux.mjs", "frontend/scripts/tmux-version.mjs"]
+RUNTIME_INPUTS = ["runtime/acp", "scripts/runtime/build-acp-runtime.mjs", "scripts/runtime/build-acp-runtime-helpers.mjs", "scripts/runtime/build-tmux.mjs", "scripts/runtime/tmux-version.mjs"]
 RUNTIME_DIRS = ("resources/acp-runtime", "resources/tmux")
-RELEASE_REPO = "Untrivial-ai/agent-orchestrator"  # forge.config.ts DEFAULT_RELEASE_REPO
-RELEASE_DEB = "agent-orchestrator-linux-x64.deb"
-CONTAINER_SOURCES = ("backend", *RUNTIME_INPUTS, "scripts/asb-container", "scripts/asb-browser")
+CONTAINER_SOURCES = ("frontend/package.json", "backend", *RUNTIME_INPUTS, "scripts/asb-container", "scripts/asb-browser")
 
 
 def run(args, **kwargs):
@@ -33,6 +30,13 @@ def output(args, **kwargs):
 
 def git(*args):
     return output(["git", "-C", ROOT, *args])
+
+
+def source_version(commit):
+    version = json.loads(git("show", commit + ":frontend/package.json"))["version"]
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?", version):
+        raise ValueError("Source package does not declare a valid version")
+    return version + "-private." + commit[:12]
 
 
 def source_snapshot(ref, cache):
@@ -115,102 +119,6 @@ def runtime_members(archive, dest):
     return members
 
 
-def deb_data_tar(deb, stage):
-    """Extract a Debian package's data archive and return it as a tar tarfile can read."""
-    plain = stage / "data.tar"
-    if shutil.which("dpkg-deb"):
-        with plain.open("wb") as target:
-            run(["dpkg-deb", "--fsys-tarfile", deb], stdout=target)
-        return plain
-    with deb.open("rb") as stream:
-        if stream.read(8) != b"!<arch>\n":
-            raise ValueError(deb.name + " is not a Debian package")
-        while header := stream.read(60):
-            name, size = header[:16].decode().strip().rstrip("/"), int(header[48:58])
-            if name.startswith("data.tar"):
-                compressed = stage / name
-                with compressed.open("wb") as target:
-                    remaining = size
-                    while remaining:
-                        chunk = stream.read(min(remaining, 1 << 20))
-                        if not chunk:
-                            raise ValueError(deb.name + " is truncated")
-                        target.write(chunk)
-                        remaining -= len(chunk)
-                break
-            stream.seek(size + size % 2, 1)
-        else:
-            raise ValueError(deb.name + " has no data archive")
-    if not name.endswith(".zst"):
-        return compressed
-    # Python before 3.14 has no zstd; use the zstd CLI or bsdtar (Windows' built-in tar.exe).
-    if shutil.which("zstd"):
-        run(["zstd", "-q", "-d", compressed, "-o", plain])
-        return plain
-    try:
-        from compression import zstd
-    except ImportError:
-        pass
-    else:
-        with zstd.open(compressed) as source, plain.open("wb") as target:
-            shutil.copyfileobj(source, target, 1 << 20)
-        return plain
-    bsdtar = Path(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "tar.exe") if os.name == "nt" else shutil.which("bsdtar") or (shutil.which("tar") if sys.platform == "darwin" else None)
-    if not bsdtar or not Path(bsdtar).is_file():
-        raise ValueError("Install zstd (or dpkg-deb) to unpack the release runtime")
-    with plain.open("wb") as target:
-        run([bsdtar, "-cf", "-", "@" + str(compressed)], stdout=target)
-    return plain
-
-
-def release_runtime(tag, cache):
-    """Repack ACP/tmux from an official upstream Linux release, seeding a guest with no install."""
-    if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
-        raise ValueError("--runtime-release takes a release tag such as v0.15.3")
-    runtime = cache / "runtimes" / (tag + "-linux-x64.tar.gz")
-    if runtime.is_file():
-        print("Using cached release runtime " + tag, file=sys.stderr)
-        return runtime
-    runtime.parent.mkdir(parents=True, exist_ok=True)
-    headers = {"Accept": "application/vnd.github+json", "User-Agent": "ao-asb-daemon"}
-    with tempfile.TemporaryDirectory(prefix="ao-runtime-", dir=cache) as temporary:
-        stage = Path(temporary)
-        url = "https://api.github.com/repos/" + RELEASE_REPO + "/releases/tags/" + tag
-        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as response:
-            assets = json.load(response).get("assets", [])
-        asset = next((a for a in assets if a.get("name") == RELEASE_DEB), {})
-        expected = (asset.get("digest") or "").removeprefix("sha256:")
-        if not re.fullmatch(r"[0-9a-f]{64}", expected):
-            raise ValueError(tag + " has no " + RELEASE_DEB + " with a published SHA-256")
-        print("Downloading " + RELEASE_DEB + " from " + RELEASE_REPO + " " + tag, file=sys.stderr)
-        deb, digest = stage / RELEASE_DEB, hashlib.sha256()
-        with urllib.request.urlopen(urllib.request.Request(asset["browser_download_url"], headers=headers), timeout=60) as response, deb.open("wb") as target:
-            while chunk := response.read(1 << 20):
-                digest.update(chunk)
-                target.write(chunk)
-        if digest.hexdigest() != expected:
-            raise ValueError("Release download checksum verification failed")
-        packaged = re.compile(r"(?:\./)?usr/lib/[^/]+/(resources/(?:acp-runtime|tmux)(?:/.*)?)")
-        staged = stage / runtime.name
-        with tarfile.open(deb_data_tar(deb, stage)) as source, tarfile.open(staged, "w:gz") as target:
-            for member in source:
-                match = packaged.fullmatch(member.name.rstrip("/"))
-                if not match:
-                    continue
-                linkname = member.linkname
-                if member.islnk():
-                    link = packaged.fullmatch(linkname)
-                    if not link:
-                        raise ValueError("Release runtime hard link leaves the runtime: " + member.name)
-                    linkname = link[1]
-                target.addfile(member.replace(name=match[1], linkname=linkname, deep=False), source.extractfile(member) if member.isreg() else None)
-        with tarfile.open(staged) as check:
-            runtime_members(check, stage)  # validate before caching
-        os.replace(staged, runtime)
-    print("Cached release runtime " + tag + " at " + str(runtime), file=sys.stderr)
-    return runtime
-
-
 def verify_checksum(artifact):
     checksum = artifact.with_suffix(artifact.suffix + ".sha256")
     expected = checksum.read_text().split() if checksum.is_file() else []
@@ -256,7 +164,7 @@ def build_container(args, cache):
         stage = Path(temporary)
         context = stage / "source.tar"
         git("archive", "--format=tar", "--output=" + str(context), commit, "--", *CONTAINER_SOURCES)
-        version = git("describe", "--tags", "--abbrev=0", commit).removeprefix("v") + "-private." + commit[:12]
+        version = source_version(commit)
         export = stage / "export"
         # Buildx parses --output as CSV, so quote paths containing commas/quotes.
         destination = 'type=local,"dest=' + str(export).replace('"', '""') + '"'
@@ -329,7 +237,7 @@ print(json.dumps({"version":subprocess.check_output([r+"/daemon/ao","version"],t
         runtime_ref = (metadata.get("runtimeSourceCommit", previous_commit) if local_runtime
                        else args.runtime_ref if args.runtime_bundle else previous_commit)
         if not runtime_ref:
-            raise ValueError("The sandbox has no Orchestrator install to reuse ACP/tmux from; add --runtime-release with an upstream tag whose runtime inputs match (e.g. v0.15.3), or --runtime-bundle and its --runtime-ref")
+            raise ValueError("The sandbox has no private runtime to reuse; build from source with --builder docker, or supply --runtime-bundle and its matching --runtime-ref")
         runtime_commit = git("rev-parse", "--verify", runtime_ref + "^{commit}")
         changed = git("diff", "--name-only", runtime_commit, commit, "--", *RUNTIME_INPUTS)
         if changed:
@@ -356,11 +264,11 @@ print(json.dumps({"version":subprocess.check_output([r+"/daemon/ao","version"],t
         source = stage / "source"
         git("worktree", "add", "--detach", str(source), commit)
         try:
-            if not (source / "backend/internal/localprofile/enabled.go").is_file():
-                raise ValueError("Selected source predates the local daemon profile")
+            if not (source / "backend/internal/service/remotebrowser/service.go").is_file():
+                raise ValueError("Selected source does not include the remote daemon browser service")
             env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH="amd64", GOCACHE=str(cache / "go-build"), GOMODCACHE=str(cache / "go-mod"), GOPATH=str(cache / "go"))
             (resources / "daemon").mkdir(exist_ok=True)
-            version = output(["git", "-C", source, "describe", "--tags", "--abbrev=0"]).removeprefix("v") + "-private." + commit[:12]
+            version = source_version(commit)
             date = output(["git", "-C", source, "show", "-s", "--format=%cI", commit])
             package = "github.com/aoagents/agent-orchestrator/backend/internal/cli"
             flags = f"-s -w -X {package}.Version={version} -X {package}.Commit={commit} -X {package}.Date={date}"
@@ -436,7 +344,6 @@ def main():
     parser.add_argument("--runtime-bundle", type=Path, help="compatible host bundle supplying ACP/tmux on a fresh guest")
     parser.add_argument("--runtime-ref", help="source commit/tag of --runtime-bundle")
     parser.add_argument("--local-runtime", type=Path, help="reuse an installed private resources directory without ASB or SSH")
-    parser.add_argument("--runtime-release", metavar="TAG", help="seed ACP/tmux on a fresh guest from this official upstream Linux release, e.g. v0.15.3")
     parser.add_argument("--no-tunnel", action="store_true")
     args = parser.parse_args()
     if args.sandbox_name and args.sandbox:
@@ -446,22 +353,18 @@ def main():
         parser.error("A sandbox name is required for deploy or --builder reuse")
     if args.mode == "build" and args.bundle:
         parser.error("--bundle is only valid for deploy")
-    if any((args.runtime_release, args.runtime_bundle, args.runtime_ref, args.local_runtime)) and args.builder != "reuse":
+    if any((args.runtime_bundle, args.runtime_ref, args.local_runtime)) and args.builder != "reuse":
         parser.error("Runtime reuse flags require --builder reuse; Docker builds the runtime from source")
     if args.builder == "reuse" and sys.version_info < (3, 12):
         parser.error("--builder reuse requires Python 3.12 or later")
     if args.runtime_bundle and not args.runtime_ref:
         parser.error("--runtime-bundle requires --runtime-ref")
-    if args.local_runtime and any((args.runtime_release, args.runtime_bundle, args.runtime_ref)):
+    if args.local_runtime and any((args.runtime_bundle, args.runtime_ref)):
         parser.error("--local-runtime cannot be combined with other runtime sources")
     if args.mode == "deploy" and not shutil.which(args.asb):
         parser.error("ASB CLI not found; install/update agent-sandbox or pass --asb /path/to/asb")
     cache = Path(os.environ.get("AO_FORK_BUILD_DIR", Path.home() / ".ao/fork-builds"))
     cache.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if args.runtime_release and not args.bundle:
-        if args.runtime_bundle:
-            raise ValueError("Use either --runtime-release or --runtime-bundle")
-        args.runtime_bundle, args.runtime_ref = release_runtime(args.runtime_release, cache), args.runtime_release
     bundle = args.bundle.resolve() if args.bundle else (build_container(args, cache) if args.builder == "docker" else build_reusing_runtime(args, args.asb, cache))
     if not bundle.is_file():
         raise ValueError("Bundle does not exist: " + str(bundle))

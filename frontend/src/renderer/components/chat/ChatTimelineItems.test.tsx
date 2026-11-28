@@ -16,7 +16,6 @@ import {
 import claudeCodeLogo from "../../assets/agents/claude-code.svg";
 import codexLogo from "../../assets/agents/codex.svg";
 import { agentModelsQueryKey } from "../../hooks/useAgentModelsQuery";
-import { groupScriptRuns } from "../../lib/cloud-script-runs";
 import type { ConversationMessage } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
 
@@ -707,24 +706,6 @@ describe("ActivityRow", () => {
 		expect(screen.getByText(/compose up/)).toBeInTheDocument();
 	});
 
-	it("draws a script run as the step log panel", () => {
-		const run = groupScriptRuns([{
-			sessionId: "s1", sequence: 1, type: "workspace.script.step", createdAt: "2026-10-13T00:00:00Z",
-			payload: { phase: "setup", runId: "r", step: 1, total: 1, command: "make", repository: "", status: "failed", exitCode: 2, durationMs: 1000, output: "boom" },
-		}])[0];
-		render(
-			<ActivityRow activity={{
-				kind: "activity", id: "run", sequence: 1, revision: 1, createdAt: "2026-10-13T00:00:00Z",
-				activityKind: "system", status: "failed", summary: "Setup failed",
-				detail: { event: "workspace.script.run", scriptRun: run },
-			}} />,
-		);
-		expect(screen.getByTestId("script-run-panel")).toHaveAttribute("data-run-status", "failed");
-		expect(screen.getByText("Failed at step 1")).toBeInTheDocument();
-		expect(screen.getByText("boom")).toBeInTheDocument();
-		expect(screen.queryByTestId("project-setup-row")).toBeNull();
-	});
-
 	it("shows the failed setup step with its exit code", () => {
 		render(
 			<ActivityRow activity={{
@@ -848,8 +829,8 @@ describe("HumanMessage", () => {
 describe("ProviderSwitchMarker", () => {
 	it("names a remote session's models from its host's catalog", () => {
 		const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
-		client.setQueryData(agentModelsQueryKey("codex", "", "host-1"), { models: [{ id: "gpt-6", label: "GPT Six" }] });
-		client.setQueryData(agentModelsQueryKey("codex", ""), { models: [{ id: "gpt-6", label: "Local name" }] });
+		client.setQueryData(agentModelsQueryKey("codex", "host-1"), { models: [{ id: "gpt-6", label: "GPT Six" }] });
+		client.setQueryData(agentModelsQueryKey("codex"), { models: [{ id: "gpt-6", label: "Local name" }] });
 		render(
 			<QueryClientProvider client={client}>
 				<ChatHostId.Provider value="host-1">
@@ -867,7 +848,7 @@ describe("ProviderSwitchMarker", () => {
 	const switched = (sourceHarness: string, targetHarness: string, extra: Record<string, string> = {}) => {
 		// A seeded catalog keeps the recorded-model case off the network.
 		const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
-		client.setQueryData(agentModelsQueryKey("codex", ""), { models: [{ id: "gpt-6", label: "GPT Six" }] });
+		client.setQueryData(agentModelsQueryKey("codex"), { models: [{ id: "gpt-6", label: "GPT Six" }] });
 		return (
 			<QueryClientProvider client={client}>
 				<ProviderSwitchMarker activity={{
@@ -916,21 +897,6 @@ describe("MCP tool rows", () => {
 	const base = { kind: "activity", sequence: 1, revision: 1, createdAt: "2026-11-08T00:00:00Z", activityKind: "mcp_tool" } as const;
 	const content = (text: string) => [{ type: "content", content: { type: "text", text } }];
 
-	it("names a Claude Code page preview in plain words and opens onto its console errors", () => {
-		const report = JSON.stringify({ width: 720, contentHeight: 87, consoleMessages: [{ level: "error", text: "test error" }] });
-		render(
-			<ActivityRow activity={{
-				...base, id: "preview", status: "completed", summary: "mcp__ao__html_preview",
-				detail: { providerToolName: "mcp__ao__html_preview", input: { html: "<p>x</p>" }, content: content(report) },
-			}} />,
-		);
-		const row = screen.getByRole("button", { name: /Previewed the page/ });
-		expect(row).toHaveTextContent("1 console error");
-		expect(screen.queryByText(/mcp__ao__/)).toBeNull();
-		fireEvent.click(row);
-		expect(screen.getByText("test error")).toBeInTheDocument();
-		expect(screen.queryByText(/720/)).toBeNull();
-	});
 
 	it("draws nothing for a shown page and keeps a failed one", () => {
 		const { container } = render(
@@ -969,7 +935,7 @@ describe("MCP tool rows", () => {
 	});
 
 	it("says what a running AO call is doing on the live line", () => {
-		expect(liveTaskLabel({ ...base, id: "p", status: "running", summary: "mcp__ao__html_preview", detail: { providerToolName: "mcp__ao__html_preview" } })).toBe("Previewing the page");
+		expect(liveTaskLabel({ ...base, id: "p", status: "running", summary: "mcp__ao__html_render", detail: { providerToolName: "mcp__ao__html_render" } })).toBe("Showing the page");
 		expect(liveTaskLabel({ ...base, id: "g", status: "running", summary: "Called linear/create_issue" })).toBe("create_issue");
 	});
 });

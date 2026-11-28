@@ -1,10 +1,9 @@
-//go:build ao_local
-
 package deepseekharnessacp
 
 import (
-	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"testing"
+
+	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 )
 
 func TestLocalArtifactScopeIsNotGrantedToReadOnlyReviewer(t *testing.T) {

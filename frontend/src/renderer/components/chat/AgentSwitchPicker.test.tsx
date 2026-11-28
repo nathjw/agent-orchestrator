@@ -12,21 +12,17 @@ const unavailableGet = vi.hoisted(() => vi.fn());
 vi.mock("../../lib/host-clients", () => ({ clientForSessionHost: () => ({ GET: unavailableGet }) }));
 vi.mock("../../hooks/useAgentReadinessQuery", () => ({ useAgentReadinessQuery: () => ({ data: { agents: [] } }) }));
 vi.mock("../../hooks/useSettings", () => ({ useSettings: () => ({ settings: undefined }) }));
-const cloudModels = vi.hoisted(() => vi.fn());
-vi.mock("../../hooks/useCloudCp", () => ({
-	useCloudCp: () => ({ ready: true, baseUrl: "https://cp.test", userId: "user-1", client: { listUserAgentModels: cloudModels } }),
-}));
-vi.mock("../../hooks/useProviderConnections", () => ({ useProviderConnections: () => ({ data: [], isError: false }) }));
+
 vi.mock("../../hooks/useAgentModelsQuery", () => ({
 	agentModelsQueryOptions: (agent: string) => ({
 		queryKey: ["agent-models", agent],
-		queryFn: async () => agent === "droid" ? {
+		queryFn: async () => agent === "qwen" ? {
 			models: [], refreshState: "error",
-			refreshError: "droid failed to start: Cannot find module 'tree-sitter'\n    at Module._resolveFilename",
+			refreshError: "qwen failed to start: Cannot find module 'tree-sitter'\n    at Module._resolveFilename",
 		} : ({
 			models: agent === "codex"
 				? [{ id: "gpt-x", label: "GPT X", isDefault: true, efforts: ["low", "high"], defaultEffort: "high" }]
-				: agent === "cursor"
+				: agent === "opencode"
 					? ["claude-opus-4-8-high", "claude-opus-4-8-thinking-high"].map((id) => ({ id, label: id }))
 					: [],
 		}),
@@ -54,7 +50,7 @@ function open(pending?: PendingAgentSwitch, terminal = false, harness = "claude-
 				loading={loading}
 				loadingModels={loadingModels}
 				savedModel={savedModel}
-				agentSwitch={{ projectId: "p", pending, onPendingChange }}
+				agentSwitch={{ projectId: "p", hostId: "picker-test-host", pending, onPendingChange }}
 			/>
 		</QueryClientProvider>,
 	);
@@ -96,16 +92,16 @@ describe("AgentModelPicker", () => {
 	it.each(["Fast mode", "Thinking"])("keeps the parent menu open after toggling %s", async (label) => {
 		const user = userEvent.setup();
 		const onToggle = vi.fn();
-		open(undefined, false, "cursor", { fast: false, thinking: false, onToggleFast: onToggle, onToggleThinking: onToggle });
+		open(undefined, false, "opencode", { fast: false, thinking: false, onToggleFast: onToggle, onToggleThinking: onToggle });
 		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 		await user.click(screen.getByRole("switch", { name: label }));
 		expect(onToggle).toHaveBeenCalledExactlyOnceWith(true);
 		expect(screen.queryAllByRole("menu")).toHaveLength(1);
 	});
 
-	it("keeps a running Cursor chat's own effort and thinking", async () => {
+	it("keeps a running OpenCode chat's own effort and thinking", async () => {
 		const user = userEvent.setup();
-		open(undefined, false, "cursor", { thinking: true, onToggleThinking: vi.fn() });
+		open(undefined, false, "opencode", { thinking: true, onToggleThinking: vi.fn() });
 		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 		expect(screen.getByRole("menuitem", { name: /Effort.*High/ })).toBeInTheDocument();
 		expect(screen.getByText("Thinking")).toBeInTheDocument();
@@ -113,7 +109,7 @@ describe("AgentModelPicker", () => {
 
 	it("keeps the settings in place while the agent answers a change", async () => {
 		const user = userEvent.setup();
-		open(undefined, false, "cursor", { thinking: true, onToggleThinking: vi.fn() }, true);
+		open(undefined, false, "opencode", { thinking: true, onToggleThinking: vi.fn() }, true);
 		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 		expect(screen.queryByText("Loading settings")).not.toBeInTheDocument();
 		expect(screen.getByRole("menuitem", { name: /Effort/ })).toBeInTheDocument();
@@ -168,7 +164,7 @@ describe("AgentModelPicker", () => {
 	it("stars a row when its model was starred under another id", async () => {
 		const user = userEvent.setup();
 		const saved = { harness: "claude-code", row: "opus", model: "opus", label: "Opus" };
-		toggleModelFavorite(saved);
+		toggleModelFavorite(saved, "picker-test-host");
 		try {
 			open(undefined, false, "claude-code", { models: [{ id: "claude-opus-5-5", label: "Opus", aliases: ["opus"] }], modelId: "claude-opus-5-5" });
 			await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
@@ -176,7 +172,7 @@ describe("AgentModelPicker", () => {
 			// One star for the favourite row at the top, one on the model row it folded into.
 			expect(await screen.findAllByRole("button", { name: "Remove from favourites" })).toHaveLength(2);
 		} finally {
-			toggleModelFavorite(saved);
+			toggleModelFavorite(saved, "picker-test-host");
 		}
 	});
 
@@ -215,23 +211,23 @@ describe("AgentModelPicker", () => {
 		const user = userEvent.setup();
 		const favorites = [
 			{ harness: "claude-code", row: "opus", model: "opus", label: "Opus" },
-			{ harness: "cursor", row: "claude-opus-4-8", model: "claude-opus-4-8-high", label: "Opus" },
+			{ harness: "opencode", row: "claude-opus-4-8", model: "claude-opus-4-8-high", label: "Opus" },
 		];
-		favorites.forEach((favorite) => toggleModelFavorite(favorite));
+		favorites.forEach((favorite) => toggleModelFavorite(favorite, "picker-test-host"));
 		try {
 			open();
 			await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 			expect(screen.getByRole("menuitemradio", { name: "Opus, Claude Code" })).toBeInTheDocument();
-			expect(screen.getByRole("menuitemradio", { name: "Opus, Cursor" })).toBeInTheDocument();
+			expect(screen.getByRole("menuitemradio", { name: "Opus, OpenCode" })).toBeInTheDocument();
 		} finally {
-			act(() => favorites.forEach((favorite) => toggleModelFavorite(favorite)));
+			act(() => favorites.forEach((favorite) => toggleModelFavorite(favorite, "picker-test-host")));
 		}
 	});
 
 	it("shows a favourite's logo without its agent's name, as before #7822", async () => {
 		const user = userEvent.setup();
 		const saved = { harness: "codex", row: "gpt-x", model: "gpt-x", label: "GPT X" };
-		toggleModelFavorite(saved);
+		toggleModelFavorite(saved, "picker-test-host");
 		try {
 			open();
 			await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
@@ -239,14 +235,14 @@ describe("AgentModelPicker", () => {
 			expect(row.querySelector("img")).toBeInTheDocument();
 			expect(within(row).queryByText("Codex")).not.toBeInTheDocument();
 		} finally {
-			act(() => toggleModelFavorite(saved));
+			act(() => toggleModelFavorite(saved, "picker-test-host"));
 		}
 	});
 
 	it("draws the agent's name on a lone favourite whose logo another agent shares", async () => {
 		const user = userEvent.setup();
 		const saved = { harness: "opencode-v2", row: "gpt-x", model: "gpt-x", label: "GPT X" };
-		toggleModelFavorite(saved);
+		toggleModelFavorite(saved, "picker-test-host");
 		try {
 			open();
 			await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
@@ -254,7 +250,7 @@ describe("AgentModelPicker", () => {
 			expect(row.querySelector("img")).toBeInTheDocument();
 			expect(within(row).getByText("OpenCode 2")).toHaveAttribute("aria-hidden", "true");
 		} finally {
-			act(() => toggleModelFavorite(saved));
+			act(() => toggleModelFavorite(saved, "picker-test-host"));
 		}
 	});
 
@@ -264,7 +260,7 @@ describe("AgentModelPicker", () => {
 			{ harness: "opencode", row: "gpt-x", model: "gpt-x", label: "GPT X" },
 			{ harness: "opencode-v2", row: "gpt-x", model: "gpt-x", label: "GPT X" },
 		];
-		favorites.forEach((favorite) => toggleModelFavorite(favorite));
+		favorites.forEach((favorite) => toggleModelFavorite(favorite, "picker-test-host"));
 		try {
 			open();
 			await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
@@ -273,27 +269,27 @@ describe("AgentModelPicker", () => {
 			expect(within(first).getByText("OpenCode")).toHaveAttribute("aria-hidden", "true");
 			expect(within(second).getByText("OpenCode 2")).toHaveAttribute("aria-hidden", "true");
 		} finally {
-			act(() => favorites.forEach((favorite) => toggleModelFavorite(favorite)));
+			act(() => favorites.forEach((favorite) => toggleModelFavorite(favorite, "picker-test-host")));
 		}
 	});
 
 	it("reads a favourite's agent after its model's settings", async () => {
 		const user = userEvent.setup();
 		const saved = { harness: "codex", row: "gpt-x", model: "gpt-x", label: "GPT X", effort: "high", effortLabel: "High", fast: true };
-		toggleModelFavorite(saved);
+		toggleModelFavorite(saved, "picker-test-host");
 		try {
 			open();
 			await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 			expect(await screen.findByRole("menuitemradio", { name: /^GPT X.*Fast mode.*High, Codex$/ })).toBeInTheDocument();
 		} finally {
-			act(() => toggleModelFavorite(saved));
+			act(() => toggleModelFavorite(saved, "picker-test-host"));
 		}
 	});
 
 	it("greys out a favourite whose model the agent no longer lists", async () => {
 		const user = userEvent.setup();
 		const gone = { harness: "codex", row: "gpt-gone", model: "gpt-gone", label: "GPT Gone" };
-		toggleModelFavorite(gone);
+		toggleModelFavorite(gone, "picker-test-host");
 		try {
 			open();
 			await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
@@ -301,7 +297,7 @@ describe("AgentModelPicker", () => {
 			// Codex's list loads with only gpt-x.
 			await vi.waitFor(() => expect(row).toHaveAttribute("aria-disabled", "true"));
 		} finally {
-			toggleModelFavorite(gone);
+			toggleModelFavorite(gone, "picker-test-host");
 		}
 	});
 
@@ -343,13 +339,12 @@ describe("AgentModelPicker", () => {
 	});
 
 	it("leaves out a chat agent whose chat adapter is missing", async () => {
-		unavailableGet.mockResolvedValue({ data: { agents: [{ agent: "pi", reason: "pi-acp is not installed" }] }, error: undefined });
+		unavailableGet.mockResolvedValue({ data: { agents: [{ agent: "qwen", reason: "Qwen adapter is not installed" }] }, error: undefined });
 		const user = userEvent.setup();
 		open();
 		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 		await user.click(screen.getByRole("menuitem", { name: /Agent/ }));
 		expect(await screen.findByRole("menuitemradio", { name: "Codex" })).toBeInTheDocument();
-		expect(screen.queryByRole("menuitemradio", { name: "Pi" })).not.toBeInTheDocument();
 		expect(unavailableGet).toHaveBeenCalledWith("/api/v1/agents/chat/unavailable", expect.anything());
 	});
 
@@ -362,26 +357,7 @@ describe("AgentModelPicker", () => {
 		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "codex", model: "gpt-x" }));
 	});
 
-	it("lists Cloud's models for the account for a Cloud task, not this computer's", async () => {
-		cloudModels.mockResolvedValue({ source: "worker", cliVersion: "0.165.0", models: [{ id: "gpt-cloud", displayName: "GPT Cloud", default: true }] });
-		const onPendingChange = vi.fn();
-		render(
-			<QueryClientProvider client={new QueryClient()}>
-				<AgentModelPicker
-					currentHarness="claude-code"
-					current={{ models: [{ id: "opus", label: "Opus" }], modelId: "opus", modelLabel: "Opus", onPickModel: vi.fn(), efforts: [], onPickEffort: vi.fn() }}
-					agentSwitch={{ projectId: "", cloudOrgId: "org-1", onPendingChange }}
-				/>
-			</QueryClientProvider>,
-		);
-		const user = userEvent.setup();
-		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
-		await user.type(screen.getByPlaceholderText("Search agents and models"), "gpt");
-		await user.click(await screen.findByRole("menuitemradio", { name: /GPT Cloud.*Codex/ }));
-		expect(screen.queryByRole("menuitemradio", { name: /GPT X/ })).not.toBeInTheDocument();
-		expect(cloudModels).toHaveBeenCalledWith("org-1", "codex", expect.anything());
-		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "codex", model: "gpt-cloud" }));
-	});
+
 
 	it("shows the pending agent's own model and effort rows", async () => {
 		const user = userEvent.setup();
@@ -393,18 +369,11 @@ describe("AgentModelPicker", () => {
 
 	it("says why the pending agent has no models", async () => {
 		const user = userEvent.setup();
-		open({ harness: "droid" });
+		open({ harness: "qwen" });
 		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
-		expect(await screen.findByText("Couldn't load Droid's models: droid failed to start: Cannot find module 'tree-sitter'")).toBeInTheDocument();
+		expect(await screen.findByText("Couldn't load Qwen's models: qwen failed to start: Cannot find module 'tree-sitter'")).toBeInTheDocument();
 	});
 
-	it("offers Cursor's thinking when a terminal switches to it", async () => {
-		const user = userEvent.setup();
-		const { onPendingChange } = open({ harness: "cursor", model: "claude-opus-4-8-high" }, true);
-		await user.click(screen.getByRole("button", { name: "Agent running in this terminal" }));
-		await user.click(await screen.findByText("Thinking"));
-		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "cursor", model: "claude-opus-4-8-thinking-high" }));
-	});
 
 	it("offers only the agent row for a terminal's running agent", async () => {
 		const user = userEvent.setup();

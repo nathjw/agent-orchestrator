@@ -4,9 +4,8 @@ Show a self-contained HTML page inline in the current **chat** session's
 thread, above your final reply. Use it when a chart, table, diagram, image
 collage, or mockup says more than prose.
 
-In a chat session, the `html_preview` and `html_render` tools do the same as
-`ao render --check` and `ao render`. They work without shell access to the
-daemon, so use them when you have them. The rules below apply to both.
+In a chat session, the `html_render` tool publishes the same pages as `ao render`
+without shell access to the daemon. Use it when available.
 
 ```bash
 ao render "$TMPDIR/turns-by-day.html" --title "Turns by day" --height 420
@@ -26,21 +25,10 @@ ao render "$TMPDIR/turns-by-day.html" --title "Turns by day" --height 420
   WebP, AVIF, SVG, BMP, and ICO files work, each up to 10 MiB. Remote http(s) URLs load as they are.
 - Write the file outside the repository (for example under `$TMPDIR`) so it does
   not appear in the diff. Orchestrator stores its own copy.
-- Orchestrator measures the page when you publish it, so the frame opens at the right
-  height. `--height` (80-2000) is used only when the desktop app is not running.
-  The frame then fits the page's real height.
+- `--height` (80-2000) sets the initial frame height. The frame then fits the page's real height.
 - Chat sessions only. In a terminal session, open the file with `ao preview`.
 - Do not use a built-in visualize skill, for example the Codex visualize skill, or a
   `visualize{...}` line. Orchestrator does not show them. Only `ao render` or the `html_render` tool shows a page in the thread.
-
-## Check before you publish
-
-Run `ao render --check <file>` first. It loads the page in the Orchestrator desktop app
-the way readers see it and writes a PNG. It prints the page's content height
-and its console messages. Read the PNG. Fix every `console.error` line. Use
-`--width 390` to check a phone layout. The check loads only public addresses. A
-request to this computer or to your local network fails. The check needs the
-desktop app. Without it, publish without a check.
 
 ## ao render or the Browser panel
 

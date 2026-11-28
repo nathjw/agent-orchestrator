@@ -20,7 +20,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
 	} else {
 		try {
 			console.log(`Created ${createMigration(process.argv[2])}`);
-			console.log("Append its ID and filename to shippedMigrations in migrate_burned_versions_test.go.");
+			console.log("Add upgrade coverage for the new migration; do not edit the shipped fork baseline.");
 		} catch (error) {
 			console.error(error.message);
 			process.exitCode = 1;

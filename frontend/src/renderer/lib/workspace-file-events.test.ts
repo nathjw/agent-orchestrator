@@ -58,7 +58,8 @@ class EventSourceStub {
 		this.listeners.set(type, listeners);
 	}
 
-	dispatch(type: string, data = "") {
+	version = 0;
+	dispatch(type: string, data = type === "workspace_changed" ? JSON.stringify({ kind: "version", workspaceVersion: `test-${++this.version}` }) : "") {
 		for (const listener of this.listeners.get(type) ?? []) listener({ data } as MessageEvent<string>);
 	}
 
@@ -100,6 +101,15 @@ afterEach(() => {
 });
 
 describe("subscribeWorkspaceFileChanges", () => {
+	it.each(["", "{", "null", "{}", '{"kind":"unknown"}', '{"kind":"version"}', '{"kind":"version","workspaceVersion":7}'])("ignores invalid current-contract events: %s", (data) => {
+		vi.useFakeTimers();
+		const client = fakeQueryClient();
+		const stop = subscribeWorkspaceFileChanges("invalid-event", client);
+		expect(() => EventSourceStub.instances[0].dispatch("workspace_changed", data)).not.toThrow();
+		vi.advanceTimersByTime(2500);
+		expect(client.invalidateQueries).not.toHaveBeenCalled();
+		stop();
+	});
 	it("rechecks once after an initial preview request that predates the file event", async () => {
 		vi.useFakeTimers();
 		const client=fakeQueryClient();

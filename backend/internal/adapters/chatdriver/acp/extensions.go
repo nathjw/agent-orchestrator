@@ -101,14 +101,6 @@ func (c *conversation) HandleExtensionMethod(
 		c.applyPersistentInteraction(command)
 		return nil, nil
 	}
-	if method == persistenthost.ACPPromptHandoffMethod {
-		answer, _, err := decodeHostPromptAnswer(params)
-		if err != nil {
-			return nil, err
-		}
-		c.adoptedPromptHandoff(answer)
-		return nil, nil
-	}
 	if method == persistenthost.ACPPromptResultMethod {
 		answer, eventID, err := decodeHostPromptAnswer(params)
 		if err != nil {
@@ -121,7 +113,6 @@ func (c *conversation) HandleExtensionMethod(
 		response.Meta[persistenthost.ACPEventIDMetaKey] = eventID
 		c.mu.Lock()
 		turnID := c.activeTurn
-		adopted := c.adoptedPrompt
 		ignore := c.ignorePromptResult
 		if ignore {
 			c.ignorePromptResult = false
@@ -132,11 +123,6 @@ func (c *conversation) HandleExtensionMethod(
 		}
 		if turnID == "" {
 			return nil, errors.New("persistent ACP prompt result has no durable active turn")
-		}
-		if adopted {
-			// A steer prompt this attachment sent may still be answering.
-			c.finishTurnPrompt(turnID, adoptedPromptSeq, response, promptErr)
-			return nil, nil
 		}
 		c.finishPrompt(turnID, response, promptErr)
 		return nil, nil

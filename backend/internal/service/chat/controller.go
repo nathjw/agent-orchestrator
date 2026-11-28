@@ -697,7 +697,7 @@ func (p *nativeHistoryCheckpoint) captureAOHighWater(
 	}
 	p.retireSupersededLegacyFacts(sessionID, turnsByID, messages, latest)
 	p.aoHighWater = evidence(latest)
-	p.replayIndex = indexNativeHistoryTurnsForHarness(p.harness, turns, messages, activities)
+	p.replayIndex = indexNativeHistoryTurns(turns, messages, activities)
 }
 
 func (p *nativeHistoryCheckpoint) retireSupersededLegacyFacts(sessionID domain.SessionID, turns map[string]*domain.ConversationTurn, messages []domain.ConversationMessage, latest *domain.ConversationTurn) {
@@ -836,7 +836,7 @@ func (p nativeHistoryCheckpoint) mismatches(
 	}
 	index := p.replayIndex
 	if index == nil {
-		index = indexNativeHistoryTurnsForHarness(p.harness, existingTurns, existingMessages, existingActivities)
+		index = indexNativeHistoryTurns(existingTurns, existingMessages, existingActivities)
 	}
 	mappedTurns, _ := index.mapReplay(events)
 	boundaries := make(map[string]nativeHistoryHighWater, len(p.aoHighWaterPeers)+1)
@@ -1063,23 +1063,12 @@ func nativeHistoryMessageFingerprint(role domain.MessageRole, text string) strin
 	return string(role) + "\x00" + text
 }
 
-func nativeHistoryFingerprintForHarness(harness domain.AgentHarness, role domain.MessageRole, text string) string {
-	if harness == domain.HarnessHermes {
-		text = strings.TrimSpace(text)
-	}
-	return nativeHistoryMessageFingerprint(role, text)
-}
-
 func nativeHistoryEventMessageFingerprint(event ports.ChatEvent) (string, bool) {
-	return nativeHistoryEventFingerprintForHarness("", event)
-}
-
-func nativeHistoryEventFingerprintForHarness(harness domain.AgentHarness, event ports.ChatEvent) (string, bool) {
 	switch event.Kind {
 	case ports.ChatEventUserMessageCompleted:
-		return nativeHistoryFingerprintForHarness(harness, domain.MessageRoleUser, event.Text), true
+		return nativeHistoryMessageFingerprint(domain.MessageRoleUser, event.Text), true
 	case ports.ChatEventMessageCompleted:
-		return nativeHistoryFingerprintForHarness(harness, domain.MessageRoleAssistant, event.Text), true
+		return nativeHistoryMessageFingerprint(domain.MessageRoleAssistant, event.Text), true
 	default:
 		return "", false
 	}
@@ -1097,7 +1086,6 @@ func nativeHistoryActivityFingerprint(
 // The durable snapshot is invariant during history settling. Keep its index
 // separate from per-replay matching so refreshes do not rebuild it.
 type nativeHistoryTurnIndex struct {
-	harness          domain.AgentHarness
 	byProviderTurnID map[string]*nativeHistoryTurn
 	providerItems    map[string]*nativeHistoryTurn
 	ordered          []*nativeHistoryTurn
@@ -1128,15 +1116,6 @@ func indexNativeHistoryTurns(
 	existingMessages []domain.ConversationMessage,
 	existingActivities []domain.ConversationActivity,
 ) *nativeHistoryTurnIndex {
-	return indexNativeHistoryTurnsForHarness("", existingTurns, existingMessages, existingActivities)
-}
-
-func indexNativeHistoryTurnsForHarness(
-	harness domain.AgentHarness,
-	existingTurns []domain.ConversationTurn,
-	existingMessages []domain.ConversationMessage,
-	existingActivities []domain.ConversationActivity,
-) *nativeHistoryTurnIndex {
 	if len(existingTurns) == 0 {
 		return nil
 	}
@@ -1157,7 +1136,7 @@ func indexNativeHistoryTurnsForHarness(
 		}
 		if turn.ProviderInputText != "" {
 			candidate.text = turn.ProviderInputText
-			candidate.messages[nativeHistoryFingerprintForHarness(harness, domain.MessageRoleUser, turn.ProviderInputText)]++
+			candidate.messages[nativeHistoryMessageFingerprint(domain.MessageRoleUser, turn.ProviderInputText)]++
 		}
 		byAOTurnID[turn.ID] = candidate
 		byProviderTurnID[turn.ProviderTurnID] = candidate
@@ -1187,7 +1166,7 @@ func indexNativeHistoryTurnsForHarness(
 		if candidate == nil {
 			continue
 		}
-		candidate.messages[nativeHistoryFingerprintForHarness(harness, message.Role, nativeHistoryMessageText(message))]++
+		candidate.messages[nativeHistoryMessageFingerprint(message.Role, nativeHistoryMessageText(message))]++
 		rememberProviderItem(message.ProviderItemID, candidate)
 		if message.Role == domain.MessageRoleUser && candidate.text == "" {
 			candidate.text = nativeHistoryMessageText(message)
@@ -1205,7 +1184,7 @@ func indexNativeHistoryTurnsForHarness(
 			ProviderInputStoredOnTurn bool   `json:"providerInputStoredOnTurn"`
 		}
 		if json.Unmarshal(activity.Detail, &steerInput) == nil && steerInput.ProviderInputText != "" {
-			fingerprint := nativeHistoryFingerprintForHarness(harness, domain.MessageRoleUser, steerInput.ProviderInputText)
+			fingerprint := nativeHistoryMessageFingerprint(domain.MessageRoleUser, steerInput.ProviderInputText)
 			candidate.steers[fingerprint]++
 			if !steerInput.ProviderInputStoredOnTurn {
 				candidate.messages[fingerprint]++
@@ -1216,7 +1195,7 @@ func indexNativeHistoryTurnsForHarness(
 		)]++
 		rememberProviderItem(activity.ProviderItemID, candidate)
 	}
-	return &nativeHistoryTurnIndex{harness: harness, byProviderTurnID: byProviderTurnID, providerItems: providerItems, ordered: ordered}
+	return &nativeHistoryTurnIndex{byProviderTurnID: byProviderTurnID, providerItems: providerItems, ordered: ordered}
 }
 
 func (index *nativeHistoryTurnIndex) mapReplay(events []ports.ChatEvent) (map[string]*nativeHistoryTurn, map[string]*nativeHistoryTurn) {
@@ -1307,10 +1286,7 @@ func (index *nativeHistoryTurnIndex) mapReplay(events []ports.ChatEvent) (map[st
 				if used[candidate] || candidate.text == "" {
 					continue
 				}
-				// Hermes strips persisted text. Other providers keep exact
-				// prompt matching so whitespace-distinct turns stay distinct.
-				if candidate.text == event.Text ||
-					(index.harness == domain.HarnessHermes && nativeHistoryTextMatches(candidate.text, event.Text)) {
+				if candidate.text == event.Text {
 					match = candidate
 					break
 				}
@@ -1367,10 +1343,10 @@ func (index *nativeHistoryTurnIndex) splitTurnOwners(
 	}
 	claimed := make(map[claimKey]int)
 	claim := func(candidate *nativeHistoryTurn, text string) bool {
-		key := claimKey{candidate, nativeHistoryFingerprintForHarness(index.harness, domain.MessageRoleUser, text)}
+		key := claimKey{candidate, nativeHistoryMessageFingerprint(domain.MessageRoleUser, text)}
 		available := candidate.steers[key.fingerprint]
 		if candidate.text != "" &&
-			key.fingerprint == nativeHistoryFingerprintForHarness(index.harness, domain.MessageRoleUser, candidate.text) {
+			key.fingerprint == nativeHistoryMessageFingerprint(domain.MessageRoleUser, candidate.text) {
 			available++
 		}
 		if claimed[key] >= available {
@@ -1426,21 +1402,11 @@ func reconcileNativeHistory(
 	existingMessages []domain.ConversationMessage,
 	existingActivities []domain.ConversationActivity,
 ) []ports.ChatEvent {
-	return reconcileNativeHistoryForHarness("", events, existingTurns, existingMessages, existingActivities)
-}
-
-func reconcileNativeHistoryForHarness(
-	harness domain.AgentHarness,
-	events []ports.ChatEvent,
-	existingTurns []domain.ConversationTurn,
-	existingMessages []domain.ConversationMessage,
-	existingActivities []domain.ConversationActivity,
-) []ports.ChatEvent {
 	if len(events) == 0 || len(existingTurns) == 0 {
 		return events
 	}
 
-	mapped, providerItems := indexNativeHistoryTurnsForHarness(harness, existingTurns, existingMessages, existingActivities).mapReplay(events)
+	mapped, providerItems := indexNativeHistoryTurns(existingTurns, existingMessages, existingActivities).mapReplay(events)
 	if len(mapped) == 0 {
 		return events
 	}
@@ -1485,7 +1451,7 @@ func reconcileNativeHistoryForHarness(
 			// new outer id.
 			matched = true
 		}
-		if fingerprint, ok := nativeHistoryEventFingerprintForHarness(harness, event); ok && candidate.messages[fingerprint] > 0 {
+		if fingerprint, ok := nativeHistoryEventMessageFingerprint(event); ok && candidate.messages[fingerprint] > 0 {
 			candidate.messages[fingerprint]--
 			matched = true
 		}
@@ -1702,7 +1668,6 @@ func (c *Controller) sendLocked(
 		SenderProjectID:     msg.SenderProjectID,
 		SenderDisplayName:   msg.SenderDisplayName,
 		AuthoredByUser:      msg.AuthoredByUser,
-		SpawnOpeningPrompt:  msg.SpawnOpeningPrompt,
 		Continuation:        msg.Continuation,
 		InteractionAt:       msg.InteractionAt,
 	}
@@ -2107,7 +2072,6 @@ func (c *Controller) dispatch(
 	c.mu.Unlock()
 	ref, err := c.conv.SendTurn(ctx, msg)
 	if err != nil {
-		captureChatFault(ctx, err, c.harness, "chat_turn", "send")
 		failFollowers("batch delivery to provider is uncertain: " + err.Error())
 		c.mu.Lock()
 		if c.dispatchingTurnID == turnID {
@@ -3272,7 +3236,6 @@ func (c *Controller) projectUnit(
 	if err != nil && persistent {
 		c.log.Error("persistent chat projection stopped; provider retained for replay",
 			"session", c.sessionID, "kind", event.Kind, "error", err)
-		captureChatFault(ctx, err, c.harness, "chat_projection", "stop")
 		c.mu.Lock()
 		c.preserveProviderOnStop = true
 		c.state = ports.ChatControllerStopped
@@ -3289,7 +3252,6 @@ func (c *Controller) projectUnit(
 		// internally consistent and a later provider replay may retry it.
 		c.log.Error("failed to project chat event",
 			"session", c.sessionID, "kind", event.Kind, "error", err)
-		captureChatFault(ctx, err, c.harness, "chat_projection", "")
 	} else if projected {
 		c.afterProject(ctx, event, primaryTurn)
 	}
@@ -3848,7 +3810,6 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		message := "provider error"
 		if event.Err != nil {
 			message = event.Err.Error()
-			captureChatFault(ctx, event.Err, c.harness, "chat_provider_error", "")
 		}
 		if errors.Is(event.Err, ports.ErrChatAuthRequired) {
 			if err := c.recordAccount(ctx, ports.ChatAccount{

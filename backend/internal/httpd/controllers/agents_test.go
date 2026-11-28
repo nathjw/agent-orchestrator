@@ -30,7 +30,6 @@ type fakeAgentCatalog struct {
 	modelCalls      int
 	catalogCalls    int
 	modelAgent      string
-	modelProject    string
 	modelRefresh    bool
 	revalidateCalls int
 	readiness       agentsvc.Readiness
@@ -71,26 +70,23 @@ func (f *fakeAgentCatalog) Probe(_ context.Context, agentID string) (agentsvc.Pr
 	return f.probed, f.err
 }
 
-func (f *fakeAgentCatalog) Models(_ context.Context, agentID, projectID string, refresh bool) (ports.AgentModelCatalog, error) {
+func (f *fakeAgentCatalog) Models(_ context.Context, agentID string, refresh bool) (ports.AgentModelCatalog, error) {
 	f.modelCalls++
 	f.modelAgent = agentID
-	f.modelProject = projectID
 	f.modelRefresh = refresh
 	return f.models, f.err
 }
 
-func (f *fakeAgentCatalog) ModelCatalog(_ context.Context, agentID, projectID string, refresh bool) (ports.AgentModelCatalog, error) {
+func (f *fakeAgentCatalog) ModelCatalog(_ context.Context, agentID string, refresh bool) (ports.AgentModelCatalog, error) {
 	f.catalogCalls++
 	f.modelAgent = agentID
-	f.modelProject = projectID
 	f.modelRefresh = refresh
 	return f.models, f.err
 }
 
-func (f *fakeAgentCatalog) RevalidateModels(_ context.Context, agentID, projectID string) (ports.AgentModelCatalog, error) {
+func (f *fakeAgentCatalog) RevalidateModels(_ context.Context, agentID string) (ports.AgentModelCatalog, error) {
 	f.revalidateCalls++
 	f.modelAgent = agentID
-	f.modelProject = projectID
 	return f.models, f.err
 }
 
@@ -272,11 +268,11 @@ func TestGetAndRefreshAgentModels(t *testing.T) {
 		wantRevalidate  bool
 		wantCatalogOnly bool
 	}{
-		{name: "refresh browsing catalog", method: http.MethodPost, path: "/api/v1/agents/codex/models/refresh?projectId=proj-1&catalogOnly=true", wantCatalogOnly: true, wantRefresh: true},
-		{name: "catalog only", method: http.MethodGet, path: "/api/v1/agents/codex/models?projectId=proj-1&catalogOnly=true", wantCatalogOnly: true},
-		{name: "cached", method: http.MethodGet, path: "/api/v1/agents/codex/models?projectId=proj-1"},
-		{name: "refresh", method: http.MethodPost, path: "/api/v1/agents/codex/models/refresh?projectId=proj-1", wantRefresh: true},
-		{name: "revalidate", method: http.MethodPost, path: "/api/v1/agents/codex/models/refresh?projectId=proj-1&revalidate=true", wantRevalidate: true},
+		{name: "refresh browsing catalog", method: http.MethodPost, path: "/api/v1/agents/codex/models/refresh?catalogOnly=true", wantCatalogOnly: true, wantRefresh: true},
+		{name: "catalog only", method: http.MethodGet, path: "/api/v1/agents/codex/models?catalogOnly=true", wantCatalogOnly: true},
+		{name: "cached", method: http.MethodGet, path: "/api/v1/agents/codex/models"},
+		{name: "refresh", method: http.MethodPost, path: "/api/v1/agents/codex/models/refresh", wantRefresh: true},
+		{name: "revalidate", method: http.MethodPost, path: "/api/v1/agents/codex/models/refresh?revalidate=true", wantRevalidate: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lastSuccess := time.Date(2026, 9, 7, 8, 0, 0, 0, time.UTC)
@@ -288,7 +284,7 @@ func TestGetAndRefreshAgentModels(t *testing.T) {
 				CustomModelEntry: ports.CustomModelEntryDirect,
 				AllowCustom:      true,
 				Source:           "official-catalog",
-				Metadata:         map[string]string{"scope": "project"},
+				Metadata:         map[string]string{"binary": "codex"},
 				InputFingerprint: "fingerprint-v2",
 				LastSuccessAt:    &lastSuccess,
 				RefreshState:     "error",
@@ -302,7 +298,7 @@ func TestGetAndRefreshAgentModels(t *testing.T) {
 			if status != http.StatusOK {
 				t.Fatalf("%s %s = %d, body=%s", tc.method, tc.path, status, body)
 			}
-			for _, want := range []string{`"agentId":"codex"`, `"selectionMode":"catalog"`, `"customModelEntry":"direct"`, `"allowCustom":true`, `"id":"gpt-5.6-sol"`, `"metadata":{"scope":"project"}`, `"inputFingerprint":"fingerprint-v2"`, `"lastSuccessAt":"2026-09-07T08:00:00Z"`, `"refreshState":"error"`, `"refreshError":"temporary failure"`, `"retryAt":"2026-09-07T08:01:00Z"`} {
+			for _, want := range []string{`"agentId":"codex"`, `"selectionMode":"catalog"`, `"customModelEntry":"direct"`, `"allowCustom":true`, `"id":"gpt-5.6-sol"`, `"metadata":{"binary":"codex"}`, `"inputFingerprint":"fingerprint-v2"`, `"lastSuccessAt":"2026-09-07T08:00:00Z"`, `"refreshState":"error"`, `"refreshError":"temporary failure"`, `"retryAt":"2026-09-07T08:01:00Z"`} {
 				if !strings.Contains(string(body), want) {
 					t.Fatalf("body missing %s: %s", want, body)
 				}
@@ -311,8 +307,8 @@ func TestGetAndRefreshAgentModels(t *testing.T) {
 			if tc.wantRevalidate || tc.wantCatalogOnly {
 				wantModelCalls = 0
 			}
-			if catalog.catalogCalls != btoi(tc.wantCatalogOnly) || catalog.modelCalls != wantModelCalls || catalog.revalidateCalls != btoi(tc.wantRevalidate) || catalog.modelAgent != "codex" || catalog.modelProject != "proj-1" || catalog.modelRefresh != tc.wantRefresh {
-				t.Fatalf("model call = count:%d revalidate:%d agent:%q project:%q refresh:%v", catalog.modelCalls, catalog.revalidateCalls, catalog.modelAgent, catalog.modelProject, catalog.modelRefresh)
+			if catalog.catalogCalls != btoi(tc.wantCatalogOnly) || catalog.modelCalls != wantModelCalls || catalog.revalidateCalls != btoi(tc.wantRevalidate) || catalog.modelAgent != "codex" || catalog.modelRefresh != tc.wantRefresh {
+				t.Fatalf("model call = count:%d revalidate:%d agent:%q refresh:%v", catalog.modelCalls, catalog.revalidateCalls, catalog.modelAgent, catalog.modelRefresh)
 			}
 		})
 	}

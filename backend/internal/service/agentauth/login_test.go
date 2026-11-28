@@ -231,9 +231,8 @@ func TestNativePromptIgnoresAnsweredMenusInScrollback(t *testing.T) {
 		// Typed but not yet submitted: still the prompt, so Enter stays on offer.
 		{"Choose a provider:\n1. Anthropic\n2. OpenAI\n> 2\n", "menu"},
 		{"Select a provider\n1) Anthropic\n2) OpenAI\n(Use number keys, Enter to confirm)\n", "menu"},
-		// A gutter-drawn picker (cliclack's Windows fallback, as in goose
+		// A gutter-drawn picker using the ASCII Windows fallback
 		// configure) is read past its gutter: an unreviewed label hands off.
-		{"T  goose-configure\n|\n*  What would you like to configure?\n|  > Configure Providers (Change provider or update credentials)\n|    Custom Providers\n|    goose settings\n—\n", "terminal_required"},
 		{"◆  Select provider\n│  ● OpenAI\n│  ○ Anthropic\n└\n", "menu"},
 	} {
 		if kind, _, _, _ := nativePrompt(tc.output); kind != tc.kind {
@@ -243,7 +242,7 @@ func TestNativePromptIgnoresAnsweredMenusInScrollback(t *testing.T) {
 }
 
 func TestNativeSignInIsNotOfferedWhereItNeedsTypedInput(t *testing.T) {
-	for _, agentID := range []string{"droid", "qwen", "prime-agent"} {
+	for _, agentID := range []string{"qwen"} {
 		for _, method := range loginMethods(agentID) {
 			if method.ID == "native" {
 				t.Errorf("%s offers guided native sign-in it cannot open", agentID)
@@ -381,16 +380,16 @@ func TestNativeSignInProbeRunsWithoutTheOldKeyClaim(t *testing.T) {
 
 func TestGuidedNativeLoginDrivesNumberedMenuWithDigitsOnly(t *testing.T) {
 	pty := &guidedTerminalFake{output: "Select a provider\n1) Anthropic\n2) OpenAI\n"}
-	svc := New(foundExecutable("goose"), pty)
+	svc := New(foundExecutable("opencode"), pty)
 	t.Cleanup(svc.Close)
-	started, err := svc.StartLogin(t.Context(), "goose", "native", "")
+	started, err := svc.StartLogin(t.Context(), "opencode", "native", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var current LoginSnapshot
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		current, err = svc.Login(t.Context(), "goose", started.ID)
+		current, err = svc.Login(t.Context(), "opencode", started.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -402,29 +401,29 @@ func TestGuidedNativeLoginDrivesNumberedMenuWithDigitsOnly(t *testing.T) {
 	if current.NativePrompt != "menu" || !reflect.DeepEqual(current.NativeOptions, []string{"Anthropic", "OpenAI"}) {
 		t.Fatalf("snapshot=%+v", current)
 	}
-	if _, err := svc.ActOnLogin(t.Context(), "goose", started.ID, "next", ""); err == nil {
+	if _, err := svc.ActOnLogin(t.Context(), "opencode", started.ID, "next", ""); err == nil {
 		t.Fatal("accepted navigation on a numbered menu")
 	}
-	if _, err := svc.ActOnLogin(t.Context(), "goose", started.ID, "3", ""); err == nil {
+	if _, err := svc.ActOnLogin(t.Context(), "opencode", started.ID, "3", ""); err == nil {
 		t.Fatal("accepted a digit outside the recognized options")
 	}
 	// A choice made on a menu that has since changed is refused.
 	var apiErr *apierr.Error
-	if _, err := svc.ActOnLogin(t.Context(), "goose", started.ID, "2", "Anthropic"); !errors.As(err, &apiErr) || apiErr.Code != "AGENT_AUTH_MENU_CHANGED" {
+	if _, err := svc.ActOnLogin(t.Context(), "opencode", started.ID, "2", "Anthropic"); !errors.As(err, &apiErr) || apiErr.Code != "AGENT_AUTH_MENU_CHANGED" {
 		t.Fatalf("stale choice err=%v", err)
 	}
-	if _, err := svc.ActOnLogin(t.Context(), "goose", started.ID, "2", "OpenAI"); err != nil {
+	if _, err := svc.ActOnLogin(t.Context(), "opencode", started.ID, "2", "OpenAI"); err != nil {
 		t.Fatal(err)
 	}
 	// A CLI that reads a line needs Enter after the digit.
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if current, _ = svc.Login(t.Context(), "goose", started.ID); current.NativePrompt == "menu" {
+		if current, _ = svc.Login(t.Context(), "opencode", started.ID); current.NativePrompt == "menu" {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if _, err := svc.ActOnLogin(t.Context(), "goose", started.ID, "select", ""); err != nil {
+	if _, err := svc.ActOnLogin(t.Context(), "opencode", started.ID, "select", ""); err != nil {
 		t.Fatalf("Enter on a numbered menu: %v", err)
 	}
 	pty.mu.Lock()
@@ -432,7 +431,7 @@ func TestGuidedNativeLoginDrivesNumberedMenuWithDigitsOnly(t *testing.T) {
 		t.Fatalf("keys=%v", pty.keys)
 	}
 	pty.mu.Unlock()
-	if _, err := svc.CancelLogin(t.Context(), "goose", started.ID); err != nil {
+	if _, err := svc.CancelLogin(t.Context(), "opencode", started.ID); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -451,12 +450,7 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 		{"claude-code", "console", []string{"auth", "login", "--console"}, false},
 		{"claude-code", "sso", []string{"auth", "login", "--sso"}, false},
 		{"claude-code", "setup_token", nil, true},
-		{"cline", "browser", []string{"auth", "cline"}, false},
-		{"kiro", "browser", []string{"login"}, false},
-		{"cursor", "browser", []string{"login"}, false},
-		{"continue", "browser", []string{"login"}, false},
 		{"grok", "browser", []string{"login"}, false},
-		{"command-code", "browser", []string{"login"}, false},
 		{"copilot", "browser", []string{"login", "--web-flow"}, false},
 		{"copilot", "device_code", []string{"login", "--device-code"}, false},
 		{"copilot", "copilot_token", []string{"login", "--with-token"}, true},
@@ -468,14 +462,6 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 		{"opencode-v2", "anthropic_key", []string{"auth", "import", "--standalone"}, true},
 		{"opencode-v2", "openai_key", []string{"auth", "import", "--standalone"}, true},
 		{"opencode-v2", "openrouter_key", []string{"auth", "import", "--standalone"}, true},
-		{"codewhale", "codewhale_deepseek_key", []string{"auth", "set", "--provider", "deepseek", "--api-key-stdin"}, true},
-		{"codewhale", "codewhale_openai_key", []string{"auth", "set", "--provider", "openai", "--api-key-stdin"}, true},
-		{"codewhale", "codewhale_openrouter_key", []string{"auth", "set", "--provider", "openrouter", "--api-key-stdin"}, true},
-		{"aider", "aider_openai_key", nil, true},
-		{"aider", "aider_anthropic_key", nil, true},
-		{"aider", "aider_openrouter_key", nil, true},
-		{"aider", "aider_deepseek_key", nil, true},
-		{"aider", "aider_gemini_key", nil, true},
 		{"gemini", "gemini_api_key", nil, true},
 	} {
 		t.Run(tc.agent+"/"+tc.method, func(t *testing.T) {
@@ -491,8 +477,7 @@ func TestUILoginRejectsInvalidInputBeforeLaunch(t *testing.T) {
 	svc := New(foundExecutable("codex"), nil)
 	svc.commandContext = func(context.Context, string, ...string) *exec.Cmd { t.Fatal("launched invalid login"); return nil }
 	for _, tc := range []struct{ agent, method, secret string }{
-		{"unknown", "browser", ""}, {"kiro", "device_code", ""}, {"cursor", "api_key", "test"}, {"continue", "api_key", "test"}, {"grok", "device_code", ""}, {"command-code", "api_key", "test"}, {"opencode-v2", "browser", ""}, {"cline", "api_key", "test"}, {"codewhale", "provider_from_client", "test"}, {"codex", "--arbitrary", ""},
-		{"aider", "aider_custom_key", ""}, {"aider", "browser", ""}, {"gemini", "browser", ""}, {"gemini", "api_key", "test"},
+		{"unknown", "browser", ""}, {"grok", "device_code", ""}, {"opencode-v2", "browser", ""}, {"codex", "--arbitrary", ""}, {"gemini", "browser", ""},
 		{"codex", "browser", "secret"}, {"codex", "api_key", ""}, {"codex", "api_key", "one\ntwo"},
 		{"codex", "api_key", strings.Repeat("s", 16*1024+1)}, {"claude-code", "api_key", "secret"},
 	} {
@@ -529,14 +514,7 @@ func TestLoginOutputExposesOnlyRecognizedPrompts(t *testing.T) {
 			t.Fatalf("accepted unsafe URL: %s", raw)
 		}
 	}
-	if !safeLoginURL("cline", "https://app.cline.bot/auth/cli") {
-		t.Fatal("rejected Cline's account host")
-	}
-	for _, raw := range []string{"http://app.cline.bot/auth/cli", "https://app.cline.bot.evil.test/auth/cli", "https://evil@app.cline.bot/auth/cli", "https://app.cline.bot:444/auth/cli"} {
-		if safeLoginURL("cline", raw) {
-			t.Fatalf("accepted unsafe Cline URL: %s", raw)
-		}
-	}
+
 }
 
 // The subprocess verifies stdin without touching any real harness credentials.
@@ -624,38 +602,6 @@ func TestUILoginSecretUsesStdinAndDiscardsOutput(t *testing.T) {
 	if strings.Contains(string(data), "test-secret") {
 		t.Fatalf("credential leaked: %s", data)
 	}
-}
-
-func TestCodewhaleProviderKeyUsesNativeStdinWithoutExposingOutput(t *testing.T) {
-	t.Setenv("AO_TEST_UI_LOGIN", "secret")
-	svc := New(foundExecutable("codewhale"), nil)
-	svc.commandContext = func(ctx context.Context, _ string, args ...string) *exec.Cmd {
-		if !reflect.DeepEqual(args, []string{"auth", "set", "--provider", "deepseek", "--api-key-stdin"}) {
-			t.Fatalf("unexpected Codewhale args: %v", args)
-		}
-		return process.CommandContext(ctx, os.Args[0], "-test.run=^TestUILoginHelper$")
-	}
-	t.Cleanup(svc.Close)
-	started, err := svc.StartLogin(t.Context(), "codewhale", "codewhale_deepseek_key", "test-secret")
-	if err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		result, err := svc.Login(t.Context(), "codewhale", started.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if result.Status != "running" {
-			data, _ := json.Marshal(result)
-			if result.Status != "succeeded" || result.LoginURL != "" || strings.Contains(string(data), "test-secret") {
-				t.Fatalf("result=%s", data)
-			}
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("Codewhale credential import did not finish")
 }
 
 func TestOpenCodeV2ImportUsesStdinAndIsolatedNativeHome(t *testing.T) {
@@ -1182,12 +1128,12 @@ func TestLoginExcludesTerminalLoginSurvivingDaemonRestart(t *testing.T) {
 	dataDir := t.TempDir()
 	terminals := &survivingAuthTerminals{
 		terminals: []shellterm.ShellTerminal{
-			{HandleID: "github", Title: "Connect GitHub"},
+			{HandleID: "managed-codex", Title: "Log in to a Codex account"},
 			{HandleID: "claude", Title: "Log in to Claude Code"},
 			{HandleID: "codex", Title: "Log in to Codex"},
 		},
-		alive:  map[string]bool{"github": true, "claude": true, "codex": true},
-		owners: map[string]string{"github": "github-auth", "claude": "agentauth:claude-code", "codex": "agentauth:codex"},
+		alive:  map[string]bool{"managed-codex": true, "claude": true, "codex": true},
+		owners: map[string]string{"managed-codex": "codex-account-auth", "claude": "agentauth:claude-code", "codex": "agentauth:codex"},
 	}
 	// A fresh Service discovers ownership from the surviving terminal records.
 	svc := NewWithAgentResolver(executableFinderFunc(func(name string) (string, error) { return "/test/bin/" + name, nil }), nil, terminals, dataDir)

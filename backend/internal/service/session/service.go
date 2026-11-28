@@ -15,17 +15,12 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/ownership"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/internal/reqid"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
-	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
 const maxDisplayNameLen = 100
@@ -222,13 +217,8 @@ type Service struct {
 	tracker             ports.Tracker
 	clock               func() time.Time
 	dataDir             string
-	telemetry           ports.EventSink
-	usageArchiveFlush   func(context.Context)
-	milestones          ports.InstallMilestones
-	firstSession        firstSessionClaims
 	asyncSpawns         asyncSpawnAttempts
 	autoSpawns          autoSpawnBreaker
-	delivery            *deliverytelemetry.Recorder
 	logger              *slog.Logger
 	backgroundContext   context.Context
 	agentReadiness      ports.AgentReadinessProvider
@@ -257,12 +247,8 @@ type Service struct {
 	// deliver activity signals at all. Only capable harnesses are eligible for
 	// the no_signal downgrade: a hook-less harness staying silent forever is
 	// normal, not a broken pipeline. nil means "unknown": never downgrade.
-	signalCapable         func(domain.AgentHarness) bool
-	chatProviderPreserved func(domain.SessionID) bool
-	// githubIdentity optionally resolves the operator's authenticated GitHub
-	// account so the handle rides along with product telemetry. Nil disables it
-	// and the emitter degrades to anonymous.
-	githubIdentity         ports.ScopedIdentityResolver
+	signalCapable          func(domain.AgentHarness) bool
+	chatProviderPreserved  func(domain.SessionID) bool
 	titleRefinementSlots   chan struct{}
 	titleRefinementMu      sync.Mutex
 	titleRefinementCancels map[domain.SessionID]context.CancelFunc
@@ -279,7 +265,6 @@ type Service struct {
 	// artifactTracker lists artifact files with their identity. Nil lists them
 	// by path alone.
 	artifactTracker artifactTracker
-	shareLinks      *sessionartifacts.ShareLinks
 	// runsOnComputerLogin reports whether a new session would launch on the
 	// computer's own CLI login rather than a saved account. Nil means always.
 	runsOnComputerLogin func(context.Context, domain.AgentHarness, string) bool
@@ -329,14 +314,7 @@ type Deps struct {
 	Tracker   ports.Tracker
 	Clock     func() time.Time
 	DataDir   string
-	Telemetry ports.EventSink
-	// Milestones durably records the install's first spawned session, so
-	// ao.sessions.spawned carries first_for_install. Left nil, it is omitted.
-	Milestones ports.InstallMilestones
-	// Delivery emits ao.sessions.ended on kill and ao.pr.opened on claim. Left
-	// nil, neither is reported from this service.
-	Delivery *deliverytelemetry.Recorder
-	Logger   *slog.Logger
+	Logger    *slog.Logger
 	// AgentReadiness coordinates advisory native harness checks before launch.
 	AgentReadiness ports.AgentReadinessProvider
 	// BackgroundContext owns best-effort work that must survive an HTTP request
@@ -347,9 +325,6 @@ type Deps struct {
 	// wiring passes activitydispatch.SupportsHarness. Left nil, no session is
 	// ever downgraded to no_signal.
 	SignalCapable func(domain.AgentHarness) bool
-	// GithubIdentity resolves the operator's authenticated GitHub account so the
-	// handle rides along with product telemetry.
-	GithubIdentity ports.ScopedIdentityResolver
 	// OutputTypeReconciler persists the durable OutputType column; daemon
 	// wiring passes the shared *lifecycle.Manager. Left nil, ClaimPR still
 	// succeeds but the pr OutputType only lands on the next artifact-output
@@ -361,7 +336,6 @@ type Deps struct {
 	// ArtifactTracker follows renamed artifact files; daemon wiring passes the
 	// same Capturer. Left nil, files are listed by path with no identity.
 	ArtifactTracker artifactTracker
-	ShareLinks      *sessionartifacts.ShareLinks
 }
 
 // NewWithDeps wires a session service with optional PR-claim dependencies.
@@ -370,7 +344,7 @@ func NewWithDeps(d Deps) *Service {
 	if backgroundContext == nil {
 		backgroundContext = context.Background()
 	}
-	s := &Service{manager: d.Manager, store: d.Store, prClaimer: d.PRClaimer, scm: d.SCM, tracker: d.Tracker, clock: d.Clock, dataDir: d.DataDir, signalCapable: d.SignalCapable, telemetry: d.Telemetry, milestones: d.Milestones, delivery: d.Delivery, logger: d.Logger, backgroundContext: backgroundContext, agentReadiness: d.AgentReadiness, githubIdentity: d.GithubIdentity, titleRefinementSlots: make(chan struct{}, delegatedTaskTitleConcurrency), titleRefinementCancels: map[domain.SessionID]context.CancelFunc{}, outputTypeReconciler: d.OutputTypeReconciler, artifactDeleter: d.ArtifactDeleter, artifactTracker: d.ArtifactTracker, shareLinks: d.ShareLinks}
+	s := &Service{manager: d.Manager, store: d.Store, prClaimer: d.PRClaimer, scm: d.SCM, tracker: d.Tracker, clock: d.Clock, dataDir: d.DataDir, signalCapable: d.SignalCapable, logger: d.Logger, backgroundContext: backgroundContext, agentReadiness: d.AgentReadiness, titleRefinementSlots: make(chan struct{}, delegatedTaskTitleConcurrency), titleRefinementCancels: map[domain.SessionID]context.CancelFunc{}, outputTypeReconciler: d.OutputTypeReconciler, artifactDeleter: d.ArtifactDeleter, artifactTracker: d.ArtifactTracker}
 	s.terminalTitles, _ = d.Store.(terminalTitleSource)
 	if s.prClaimer == nil {
 		if w, ok := d.Store.(ports.PRClaimer); ok {
@@ -388,11 +362,6 @@ func NewWithDeps(d Deps) *Service {
 	s.workspaceManifests.now = s.clock
 	s.commitSelections = newCommitSelectionCache(commitSelectionCacheSize)
 	return s
-}
-
-// SetUsageArchiveFlush sends pending session summaries after a user archive.
-func (s *Service) SetUsageArchiveFlush(flush func(context.Context)) {
-	s.usageArchiveFlush = flush
 }
 
 // Spawn creates a session and returns the API-facing read model plus
@@ -488,10 +457,10 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		}
 	}
 	cfg = s.withIssueContext(ctx, cfg, project)
-	rec, promptBytes, systemPromptBytes, err := s.spawnWithTelemetry(ctx, cfg, project)
+	rec, promptBytes, systemPromptBytes, err := s.spawnWithPolicy(ctx, cfg, project)
 	if err != nil {
 		s.invalidateAgentReadinessAfterLaunchFailure(cfg.Harness, err)
-		apiErr := withSpawnClassification(toSpawnAPIError(err), err)
+		apiErr := toSpawnAPIError(err)
 		s.recordSpawnOutcome(ctx, cfg, domain.SessionRecord{}, actionStatusForError(err), apiErr)
 		return domain.Session{}, 0, 0, apiErr
 	}
@@ -503,60 +472,22 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 	return sess, promptBytes, systemPromptBytes, nil
 }
 
-// spawnWithTelemetry is the only path from the service into manager.Spawn, so
-// every created session emits ao.sessions.spawned or ao.sessions.spawn_failed
-// exactly once. Client-request replays return before reaching it.
-func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectRecord) (domain.SessionRecord, int, int, error) {
+// spawnWithPolicy applies naming policy and tracks asynchronous limiter outcomes.
+func (s *Service) spawnWithPolicy(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectRecord) (domain.SessionRecord, int, int, error) {
 	// CLI and orchestrator workers use this same naming policy as desktop tasks.
 	if !cfg.NameFromPrompt && cfg.Kind == domain.KindWorker && project.ID != "" &&
 		project.Kind.WithDefault() != domain.ProjectKindScratch && strings.TrimSpace(cfg.Branch) == "" && strings.TrimSpace(cfg.Prompt) != "" {
 		cfg.NameFromPrompt = true
 		cfg.KeepDisplayName = cfg.DisplayName != ""
 	}
-	start := s.monoNow()
-	// The manager records step timings and the launch it chose here; the
-	// outcome event reads them, from the background for an async Chat start.
-	ctx, _ = sessionmanager.WithSpawnTrace(ctx)
-	firstSession, err := s.isFirstSession(ctx)
-	if err != nil {
-		return domain.SessionRecord{}, 0, 0, fmt.Errorf("count sessions: %w", err)
-	}
-	// Registered before Spawn writes its seed row, so a concurrent spawn that
-	// sees that row cannot take this spawn's first_for_install claim.
-	s.firstSession.begin(firstSession)
-	createdBy := s.spawnCreatedBy(ctx, cfg)
-	// An asynchronous Chat start answers before it is usable; the provision
-	// observer then owns the outcome (spawn_outcome.go) and reads these facts.
-	acc := &spawnAcceptance{start: start, createdBy: createdBy, firstEligible: firstSession, project: project, autoSpawn: autoSpawnAttemptFrom(ctx)}
+	acc := &spawnAcceptance{autoSpawn: autoSpawnAttemptFrom(ctx)}
 	rec, promptBytes, systemPromptBytes, err := s.manager.Spawn(context.WithValue(ctx, spawnAcceptanceKey{}, acc), cfg)
-	err = sessionmanager.ClassifySpawnError(ctx, sessionmanager.RelabelSpawnTimeout(err, ctx))
-	answeredMs := s.monoNow().Sub(start).Milliseconds()
+	err = sessionmanager.RelabelSpawnTimeout(err, ctx)
 	if err != nil {
 		if acc.deferred {
-			abandoned := s.abandonAsyncSpawn(acc)
-			// Releases the outcome of a background start that already settled.
-			acc.answer(answeredMs)
-			if !abandoned {
-				return domain.SessionRecord{}, 0, 0, err
-			}
+			s.abandonAsyncSpawn(acc)
 		}
-		s.firstSession.finish(s.milestones, firstSession, false)
-		elapsed := answeredMs
-		s.emitSpawnFailed(spawnFailure{kind: cfg.Kind, harness: cfg.Harness, projectID: cfg.ProjectID, mode: cfg.RequestedMode, facts: s.spawnFactsFromRequest(ctx, createdBy, false)}, err, elapsed, elapsed)
 		return domain.SessionRecord{}, 0, 0, err
-	}
-	s.recordCreatedBy(ctx, rec.ID, createdBy)
-	if acc.deferred {
-		acc.answer(answeredMs)
-		return rec, promptBytes, systemPromptBytes, nil
-	}
-	// Claimed even when telemetry is off: the marker describes the install.
-	firstForInstall, firstKnown := s.firstSession.finish(s.milestones, firstSession, true)
-	elapsed := answeredMs
-	facts := s.spawnFactsFromRequest(ctx, createdBy, true)
-	s.emitSpawned(rec, elapsed, elapsed, firstForInstall, firstKnown, facts)
-	if firstSession {
-		s.emitFirstSessionSpawned(rec, project, facts.requestID)
 	}
 	return rec, promptBytes, systemPromptBytes, nil
 }
@@ -598,268 +529,6 @@ func (s *Service) requireProject(ctx context.Context, id domain.ProjectID) (doma
 		return domain.ProjectRecord{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project. Register it with `ao project add`")
 	}
 	return rec, nil
-}
-
-func (s *Service) isFirstSession(ctx context.Context) (bool, error) {
-	if s.store == nil {
-		return false, nil
-	}
-	rows, err := s.store.ListAllSessions(ctx)
-	if err != nil {
-		return false, err
-	}
-	for _, row := range rows {
-		if !row.IsTaskPreparation {
-			return false, nil
-		}
-	}
-	return true, nil
-}
-
-// firstSessionClaims decides first_for_install on ao.sessions.spawned. The
-// prior-session check runs before Spawn, which persists a seed row before
-// provisioning, so a spawn that saw an empty install (eligible) can still be
-// provisioning when a later spawn that saw its row (ineligible) finishes.
-// While any eligible spawn is in flight, an ineligible one reports false
-// without claiming the durable marker; the eligible spawn owns the claim. With
-// none in flight, an ineligible spawn claims the marker so an install upgraded
-// from a build without markers never reports a later session as its first.
-type firstSessionClaims struct {
-	mu               sync.Mutex
-	eligibleInFlight int
-}
-
-func (c *firstSessionClaims) begin(eligible bool) {
-	if !eligible {
-		return
-	}
-	c.mu.Lock()
-	c.eligibleInFlight++
-	c.mu.Unlock()
-}
-
-// finish ends a spawn begun with begin. known is false when the flag should be
-// omitted: the spawn failed, there is no marker store, or it was unreadable.
-func (c *firstSessionClaims) finish(m ports.InstallMilestones, eligible, succeeded bool) (first, known bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if eligible {
-		c.eligibleInFlight--
-	}
-	if !succeeded || m == nil {
-		return false, false
-	}
-	if !eligible && c.eligibleInFlight > 0 {
-		return false, true
-	}
-	return ports.FirstForInstall(m, "session_spawned", eligible)
-}
-
-// emitSpawned reports a session that became usable. durationMs keeps its
-// original meaning, the time until the spawn request was answered (negative
-// omits it); spawnDurationMs runs from acceptance to the usable harness.
-func (s *Service) emitSpawned(rec domain.SessionRecord, durationMs, spawnDurationMs int64, firstForInstall, firstKnown bool, facts spawnFacts) {
-	if s.telemetry == nil {
-		return
-	}
-	projectID := rec.ProjectID
-	sessionID := rec.ID
-	payload := map[string]any{
-		"kind":              telemetrymeta.SessionKind(rec.Kind, rec.ProjectID),
-		"harness":           string(rec.Harness),
-		"spawn_duration_ms": nonNegativeMs(spawnDurationMs),
-	}
-	if durationMs >= 0 {
-		payload["duration_ms"] = durationMs
-	}
-	if facts.createdBy.Valid() {
-		payload["created_by"] = string(facts.createdBy)
-	}
-	// Absent for spawns that no client request started (schedules, intake).
-	if facts.surface != "" {
-		payload["surface"] = string(facts.surface)
-	}
-	if firstKnown {
-		payload["first_for_install"] = firstForInstall
-	}
-	if facts.githubActor != "" {
-		payload["github_actor"] = facts.githubActor
-	}
-	addSpawnLaunchProps(payload, facts.trace.Facts(), rec.Mode)
-	s.telemetry.Emit(context.Background(), ports.TelemetryEvent{
-		Name:       "ao.sessions.spawned",
-		Source:     "session_service",
-		OccurredAt: s.now(),
-		Level:      ports.TelemetryLevelInfo,
-		ProjectID:  &projectID,
-		SessionID:  &sessionID,
-		RequestID:  facts.requestID,
-		Payload:    payload,
-	})
-}
-
-// githubActor returns the operator's GitHub login when the authenticated
-// account resolves to a human, and ("", false) for every failure mode (resolver
-// unset, no token, GET /user failure, offline, org or bot account, empty login)
-// so the event stays anonymous. Host is left empty because GitHub identity is
-// not host-scoped.
-func (s *Service) githubActor(ctx context.Context) (string, bool) {
-	if s.githubIdentity == nil {
-		return "", false
-	}
-	identity, err := s.githubIdentity.AuthenticatedIdentityForProvider(ctx, "github", "")
-	if err != nil || !identity.Human || identity.Login == "" {
-		return "", false
-	}
-	return identity.Login, true
-}
-
-// emitFirstSessionSpawned is deprecated: it fires whenever the sessions table is
-// empty, so it repeats after a user clears their sessions. Use
-// ao.sessions.spawned with first_for_install=true. Kept for dashboard continuity.
-func (s *Service) emitFirstSessionSpawned(rec domain.SessionRecord, project domain.ProjectRecord, requestID string) {
-	if s.telemetry == nil {
-		return
-	}
-	projectID := rec.ProjectID
-	sessionID := rec.ID
-	payload := map[string]any{
-		"kind":    telemetrymeta.SessionKind(rec.Kind, rec.ProjectID),
-		"harness": string(rec.Harness),
-	}
-	if !project.RegisteredAt.IsZero() {
-		payload["since_first_project_ms"] = s.now().Sub(project.RegisteredAt).Milliseconds()
-	}
-	s.telemetry.Emit(context.Background(), ports.TelemetryEvent{
-		Name:       "ao.sessions.first_spawned",
-		Source:     "session_service",
-		OccurredAt: s.now(),
-		Level:      ports.TelemetryLevelInfo,
-		ProjectID:  &projectID,
-		SessionID:  &sessionID,
-		RequestID:  requestID,
-		Payload:    payload,
-	})
-}
-
-// spawnFailure names the attempt a spawn_failed describes.
-type spawnFailure struct {
-	kind      domain.SessionKind
-	harness   domain.AgentHarness
-	projectID domain.ProjectID
-	// mode is the requested mode, used when the start failed before the
-	// manager chose one.
-	mode  domain.SessionMode
-	facts spawnFacts
-}
-
-// emitSpawnFailed reports one failed start attempt. durationMs keeps its
-// original meaning (negative omits it); spawnDurationMs runs from acceptance
-// to the failure, measured on the same boundary as a success.
-func (s *Service) emitSpawnFailed(f spawnFailure, err error, durationMs, spawnDurationMs int64) {
-	if s.telemetry == nil {
-		return
-	}
-	projectID := f.projectID
-	apiErr := toSpawnAPIError(err)
-	errorKind, errorCode := telemetrymeta.ErrorKindAndCode(apiErr)
-	payload := map[string]any{
-		"component":         "session_service",
-		"operation":         "spawn_session",
-		"kind":              telemetrymeta.SessionKind(f.kind, f.projectID),
-		"harness":           string(f.harness),
-		"spawn_duration_ms": nonNegativeMs(spawnDurationMs),
-		"error_kind":        errorKind,
-		"fingerprint":       telemetrymeta.Fingerprint("session_service", "spawn_session", string(f.kind), string(f.harness), errorKind, errorCode),
-	}
-	if durationMs >= 0 {
-		payload["duration_ms"] = durationMs
-	}
-	if errorCode != "" {
-		payload["error_code"] = errorCode
-	}
-	if f.facts.createdBy.Valid() {
-		payload["created_by"] = string(f.facts.createdBy)
-	}
-	if f.facts.surface != "" {
-		payload["surface"] = string(f.facts.surface)
-	}
-	trace := f.facts.trace.Facts()
-	addSpawnLaunchProps(payload, trace, f.mode)
-	payload["failed_step"], payload["cause"] = sessionmanager.ClassifySpawnFailure(err, trace)
-	// A start cancelled on purpose (the client left, the session was killed
-	// mid-start, the daemon shut down) is not a launch failure: it reports
-	// separately so it cannot inflate a harness's failure rate.
-	name, level := "ao.sessions.spawn_failed", ports.TelemetryLevelError
-	if errorCode == "SPAWN_CANCELLED" {
-		name, level = "ao.sessions.spawn_cancelled", ports.TelemetryLevelInfo
-	}
-	s.telemetry.Emit(context.Background(), ports.TelemetryEvent{
-		Name:       name,
-		Source:     "session_service",
-		OccurredAt: s.now(),
-		Level:      level,
-		ProjectID:  &projectID,
-		RequestID:  f.facts.requestID,
-		Payload:    payload,
-	})
-}
-
-// captureRelaunchError sends a relaunch failure through the daemon's gated,
-// privacy-safe Sentry boundary.
-var captureRelaunchError = func(ctx context.Context, err error, tags map[string]string, fingerprint string) {
-	sentryobs.CaptureError(ctx, err, tags, fingerprint, telemetrymeta.RoutePattern(nil), telemetrymeta.FailureSite{})
-}
-
-// emitRelaunchFailed records a failed agent relaunch. These answer 409
-// AGENT_RESUME_FAILED rather than 500, so neither ao.http.5xx nor the request
-// logger's Sentry capture sees them any more. PostHog gets the operation, step
-// and the root error's Go type (never its text, which can carry paths and env);
-// Sentry receives only fixed diagnostics after scrubbing the raw error.
-func (s *Service) emitRelaunchFailed(ctx context.Context, operation string, id domain.SessionID, err, mapped error) {
-	var relaunchErr *sessionmanager.RelaunchError
-	var apiErr *apierr.Error
-	// A canceled context means the client left mid-relaunch; there is no failure to count.
-	if errors.Is(err, context.Canceled) || !errors.As(err, &relaunchErr) ||
-		!errors.As(mapped, &apiErr) || apiErr.Code != "AGENT_RESUME_FAILED" {
-		return
-	}
-	cause := relaunchErr.Err
-	for next := errors.Unwrap(cause); next != nil; next = errors.Unwrap(cause) {
-		cause = next
-	}
-	fingerprint := telemetrymeta.Fingerprint("session_service", operation, relaunchErr.Step)
-	payload := map[string]any{
-		"component":   "session_service",
-		"operation":   operation,
-		"step":        relaunchErr.Step,
-		"cause_type":  fmt.Sprintf("%T", cause),
-		"error_code":  "AGENT_RESUME_FAILED",
-		"fingerprint": fingerprint,
-	}
-	var projectID *domain.ProjectID
-	if rec, ok, getErr := s.store.GetSession(ctx, id); getErr == nil && ok {
-		payload["harness"] = string(rec.Harness)
-		payload["kind"] = telemetrymeta.SessionKind(rec.Kind, rec.ProjectID)
-		projectID = &rec.ProjectID
-	}
-	tags := map[string]string{"area": "agent"}
-	for key, value := range payload {
-		tags[key] = fmt.Sprint(value)
-	}
-	captureRelaunchError(ctx, err, tags, fingerprint)
-	if s.telemetry == nil {
-		return
-	}
-	s.telemetry.Emit(context.Background(), ports.TelemetryEvent{
-		Name:       "ao.session.relaunch_failed",
-		Source:     "session_service",
-		OccurredAt: s.now(),
-		Level:      ports.TelemetryLevelError,
-		ProjectID:  projectID,
-		RequestID:  reqid.FromContext(ctx),
-		Payload:    payload,
-	})
 }
 
 // SpawnOrchestrator spawns an orchestrator session for a project. When clean is
@@ -915,11 +584,9 @@ func (s *Service) SpawnOrchestrator(
 		}
 		retireCtx := context.WithoutCancel(ctx)
 		for _, orch := range existing {
-			before, live := s.liveSessionBeforeEnd(retireCtx, orch.ID)
 			_ = s.sendRetireNotice(retireCtx, orch.ID)
 			retireErr := s.manager.RetireForReplacement(retireCtx, orch.ID)
 			// A failed cleanup can follow a successful terminal transition.
-			s.recordKillOutcome(retireCtx, before, live, retireErr)
 			if retireErr != nil {
 				return domain.Session{}, toAPIError(retireErr)
 			}
@@ -983,7 +650,7 @@ func (s *Service) verifyOrchestratorReplacement(project domain.ProjectRecord, se
 }
 
 // orchestratorReplacementUnverified carries a code so a failed check is not
-// reported as a bare INTERNAL_ERROR, which telemetry cannot tell apart.
+// reported as a bare INTERNAL_ERROR, which hides the cause from callers.
 func orchestratorReplacementUnverified(format string, args ...any) error {
 	return apierr.Internal("ORCHESTRATOR_REPLACEMENT_UNVERIFIED",
 		"orchestrator replacement verification failed: "+fmt.Sprintf(format, args...))
@@ -1055,7 +722,6 @@ func (s *Service) Restore(ctx context.Context, id domain.SessionID) (RestoreOutc
 	res, err := s.manager.RestoreWithMode(ctx, id)
 	if err != nil {
 		apiErr := toAPIError(err)
-		s.emitRelaunchFailed(ctx, "restore_session", id, err, apiErr)
 		s.recordRestored(ctx, id, domain.SessionRecord{}, actionStatusForError(err), apiErr)
 		return RestoreOutcome{}, apiErr
 	}
@@ -1102,12 +768,10 @@ func (s *Service) ResumeAgent(ctx context.Context, id domain.SessionID) (ResumeA
 					s.logger.Warn("resume imported session", "session", id, "err", err)
 				}
 				apiErr := importResumeAPIError(err)
-				s.emitRelaunchFailed(ctx, "resume_agent", id, err, apiErr)
 				return ResumeAgentOutcome{}, apiErr
 			}
 		}
 		apiErr := toAPIError(err)
-		s.emitRelaunchFailed(ctx, "resume_agent", id, err, apiErr)
 		return ResumeAgentOutcome{}, apiErr
 	}
 	session, err := s.toSession(ctx, res.Session)
@@ -1239,29 +903,22 @@ func restoreModeView(mode sessionmanager.RestoreMode) RestoreModeView {
 // Kill delegates terminal intent and teardown to the internal manager.
 func (s *Service) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
 	s.cancelTitleRefinement(id)
-	before, live := s.liveSessionBeforeEnd(ctx, id)
 	freed, err := s.manager.Kill(ctx, id)
-	s.recordKillOutcome(ctx, before, live, err)
 	if err != nil {
 		apiErr := toAPIError(err)
 		s.recordTerminated(ctx, id, actionStatusForError(err), apiErr)
 		return freed, apiErr
 	}
 	s.recordTerminated(ctx, id, domain.ActivityStatusCompleted, nil)
-	if s.usageArchiveFlush != nil {
-		s.usageArchiveFlush(ctx)
-	}
 	return freed, nil
 }
 
 // RequestKill acknowledges terminal intent without waiting for cleanup scripts.
 func (s *Service) RequestKill(ctx context.Context, id domain.SessionID) (sessionmanager.KillResult, error) {
 	s.cancelTitleRefinement(id)
-	before, live := s.liveSessionBeforeEnd(ctx, id)
 	result, err := s.manager.RequestKill(ctx, id)
 	// Terminal intent is acknowledged even while cleanup still runs: the
 	// session has ended for the user, also when a later step then failed.
-	s.recordKillOutcome(ctx, before, live, err)
 	if err != nil {
 		apiErr := toAPIError(err)
 		s.recordTerminated(ctx, id, actionStatusForError(err), apiErr)
@@ -1271,9 +928,6 @@ func (s *Service) RequestKill(ctx context.Context, id domain.SessionID) (session
 	// A later cleanup failure must not leave a completed action in chat.
 	if !result.CleanupPending {
 		s.recordTerminated(ctx, id, domain.ActivityStatusCompleted, nil)
-	}
-	if s.usageArchiveFlush != nil {
-		s.usageArchiveFlush(ctx)
 	}
 	return result, nil
 }
@@ -1885,7 +1539,6 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 		}
 		artifactFiles = nil
 	}
-	s.shareLinks.Apply(rec.ID, artifactFiles)
 	if backfilledArtifactDir || (len(artifactFiles) > 0) != rec.OutputType.HasArtifact() {
 		// Reflect the repair in this response's OutputType too, not just
 		// future ones: the persisted write below lands asynchronously
@@ -1936,8 +1589,7 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 // toAPIError maps the session engine's sentinel errors to their REST API
 // equivalents; an unrecognized error passes through and surfaces as a 500.
 func toAPIError(err error) error {
-	original := ownership.Own(err, ownership.OwnerHTTP)
-	return ownership.Preserve(original, mapSessionError(original))
+	return mapSessionError(err)
 }
 
 func mapSessionError(err error) error {
@@ -2153,11 +1805,11 @@ func mapSessionError(err error) error {
 	}
 }
 
-// toSpawnAPIError maps spawn failures to structured API errors so telemetry and
+// toSpawnAPIError maps spawn failures to structured API errors so
 // clients never land in the unclassified internal bucket when a stage sentinel
 // is present. Known inner sentinels (branch state, agent binary, chat
 // preflight) still win via toAPIError. Already-mapped *apierr.Error values are
-// returned as-is so emitSpawnFailed can classify raw or pre-mapped errors.
+// returned as-is so callers can map raw or pre-mapped errors.
 func toSpawnAPIError(err error) error {
 	if err == nil {
 		return nil

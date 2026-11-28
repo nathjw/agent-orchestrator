@@ -10,7 +10,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 const (
@@ -32,8 +31,7 @@ type Store interface {
 
 // Deps are the automation service's injectable dependencies.
 type Deps struct {
-	Store     Store
-	Telemetry ports.EventSink
+	Store Store
 	// Spawner is the existing daemon session service; automations do not add a
 	// second launch path.
 	Spawner SessionSpawner
@@ -43,11 +41,10 @@ type Deps struct {
 
 // Service owns automation validation and scheduling behavior.
 type Service struct {
-	store     Store
-	telemetry ports.EventSink
-	spawner   SessionSpawner
-	clock     func() time.Time
-	newID     func() string
+	store   Store
+	spawner SessionSpawner
+	clock   func() time.Time
+	newID   func() string
 }
 
 // New constructs the daemon-owned automation service.
@@ -58,7 +55,7 @@ func New(deps Deps) *Service {
 	if deps.NewID == nil {
 		deps.NewID = uuid.NewString
 	}
-	return &Service{store: deps.Store, telemetry: deps.Telemetry, spawner: deps.Spawner, clock: deps.Clock, newID: deps.NewID}
+	return &Service{store: deps.Store, spawner: deps.Spawner, clock: deps.Clock, newID: deps.NewID}
 }
 
 // CreateInput is the validated user intent for one recurring definition.
@@ -167,13 +164,6 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 	created, err := s.store.CreateAutomation(ctx, rec)
 	if err != nil {
 		return domain.Automation{}, apierr.Internal("AUTOMATION_CREATE_FAILED", "Failed to create automation")
-	}
-	if s.telemetry != nil {
-		s.telemetry.Emit(context.WithoutCancel(ctx), ports.TelemetryEvent{
-			Name: "ao.automation.created", Source: "automation_service", OccurredAt: now,
-			Level:   ports.TelemetryLevelInfo,
-			Payload: map[string]any{"template_id": created.TemplateID, "use_case": created.UseCase},
-		})
 	}
 	return created, nil
 }

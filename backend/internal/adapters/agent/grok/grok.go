@@ -321,9 +321,9 @@ func (p *Plugin) InvalidateBinaryResolution() {
 	p.binaryMu.Unlock()
 }
 
-// SupportsTerminalVersionRefresh opts into exact-conversation idle restarts.
+// SupportsExactTerminalResume declares exact-conversation terminal restore.
 // The restore command re-applies session options and explicitly selects the
 // captured native conversation rather than selecting the latest session.
-func (*Plugin) SupportsTerminalVersionRefresh() bool { return true }
+func (*Plugin) SupportsExactTerminalResume() bool { return true }
 
-var _ ports.AgentTerminalVersionRefresher = (*Plugin)(nil)
+var _ ports.AgentExactTerminalResumer = (*Plugin)(nil)

@@ -1,7 +1,7 @@
 import { Paintbrush, Server } from "../../renderer/components/app-icons";
 import { ProjectSettingsDialog } from "../../renderer/components/ProjectSettingsDialog";
 import { Button } from "../../renderer/components/ui/button";
-import type { RemoteHost } from "../../renderer/hooks/useRemoteHosts";
+import type { RemoteHost } from "../../renderer/lib/remote-hosts";
 import { useUiStore } from "../../renderer/stores/ui-store";
 import { ChatWidthPicker } from "./chat-width";
 import { HostsForm } from "./HostsForm";

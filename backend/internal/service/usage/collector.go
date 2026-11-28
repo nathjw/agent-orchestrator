@@ -13,11 +13,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -64,23 +62,14 @@ type HookSignal struct {
 // SourceRoots are the provider-owned directories from which AO may read usage
 // transcripts.
 type SourceRoots struct {
-	ClaudeProjects      string
-	CodexSessions       string
-	CodexArchived       string
-	KimiHome            string
-	PiSessions          string
-	PiAgentSessions     string
-	QwenUsage           string
-	OMPSessions         string
-	KimchiSessions      string
-	PrimeAgentSessions  string
-	GooseSessions       string
-	OpenCodeData        string
-	KiloData            string
-	GrokSessions        string
-	DeepSeekSessions    string
-	AgyCLIConversations string
-	AgyACPConversations string
+	ClaudeProjects   string
+	CodexSessions    string
+	CodexArchived    string
+	KimiHome         string
+	QwenUsage        string
+	OpenCodeData     string
+	GrokSessions     string
+	DeepSeekSessions string
 }
 
 // DefaultSourceRoots resolves provider-owned transcript directories. dataDir
@@ -110,47 +99,17 @@ func DefaultSourceRoots(ctx context.Context, dataDir string) (SourceRoots, error
 	if err != nil {
 		return SourceRoots{}, err
 	}
-	ompAgentDir := piFamilyAgentDir(home, "PI_CODING_AGENT_DIR", ".omp", "agent")
-	kimchiAgentDir := piFamilyAgentDir(home, "KIMCHI_CODING_AGENT_DIR", ".config", "kimchi", "harness")
 	return SourceRoots{
-		ClaudeProjects:      filepath.Join(claudeHome, "projects"),
-		CodexSessions:       filepath.Join(codexHome, "sessions"),
-		CodexArchived:       filepath.Join(codexHome, "archived_sessions"),
-		KimiHome:            filepath.Join(dataDir, "kimi"),
-		PiSessions:          filepath.Join(dataDir, "pi", "sessions"),
-		PiAgentSessions:     filepath.Join(piFamilyAgentDir(home, "PI_CODING_AGENT_DIR", ".pi", "agent"), "sessions"),
-		QwenUsage:           filepath.Join(qwenRuntime, "usage"),
-		OMPSessions:         filepath.Join(ompAgentDir, "sessions"),
-		KimchiSessions:      filepath.Join(kimchiAgentDir, "sessions"),
-		PrimeAgentSessions:  filepath.Join(dataDir, "agent-runtime", "prime-agent", "sessions"),
-		GooseSessions:       filepath.Join(gooseDataDir(home), "sessions"),
-		OpenCodeData:        openCodeFamilyDataDir(home, "OPENCODE_DATA_DIR", "opencode"),
-		KiloData:            openCodeFamilyDataDir(home, "KILO_DATA_DIR", "kilo"),
-		GrokSessions:        filepath.Join(grokHome(home), "sessions"),
-		DeepSeekSessions:    filepath.Join(deepseekHome(home), "sessions"),
-		AgyCLIConversations: filepath.Join(agyGeminiHome(home), agyCLIStorageDir, "conversations"),
-		AgyACPConversations: filepath.Join(agyGeminiHome(home), agyACPStorageDir, "conversations"),
+		ClaudeProjects:   filepath.Join(claudeHome, "projects"),
+		CodexSessions:    filepath.Join(codexHome, "sessions"),
+		CodexArchived:    filepath.Join(codexHome, "archived_sessions"),
+		KimiHome:         filepath.Join(dataDir, "kimi"),
+		QwenUsage:        filepath.Join(qwenRuntime, "usage"),
+		OpenCodeData:     openCodeFamilyDataDir(home, "OPENCODE_DATA_DIR", "opencode"),
+		GrokSessions:     filepath.Join(grokHome(home), "sessions"),
+		DeepSeekSessions: filepath.Join(deepseekHome(home), "sessions"),
 	}, nil
 }
-
-func gooseDataDir(home string) string {
-	if root := strings.TrimSpace(os.Getenv("GOOSE_PATH_ROOT")); root != "" && filepath.IsAbs(root) {
-		return filepath.Join(root, "data")
-	}
-	if runtime.GOOS == "windows" {
-		appData := strings.TrimSpace(os.Getenv("APPDATA"))
-		if appData == "" {
-			appData = filepath.Join(home, "AppData", "Roaming")
-		}
-		return filepath.Join(appData, "Block", "goose", "data")
-	}
-	if dataHome := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); dataHome != "" && filepath.IsAbs(dataHome) {
-		return filepath.Join(dataHome, "goose")
-	}
-	return filepath.Join(home, ".local", "share", "goose")
-}
-
-const gooseSessionsDBName = "sessions.db"
 
 func openCodeFamilyDataDir(home, dataDirEnv, app string) string {
 	if dataDir := strings.TrimSpace(os.Getenv(dataDirEnv)); dataDir != "" && filepath.IsAbs(dataDir) {
@@ -164,7 +123,6 @@ func openCodeFamilyDataDir(home, dataDirEnv, app string) string {
 
 const (
 	openCodeApp = "opencode"
-	kiloApp     = "kilo"
 )
 
 func grokHome(home string) string {
@@ -181,18 +139,6 @@ func deepseekHome(home string) string {
 	return filepath.Join(home, ".dsh")
 }
 
-func agyGeminiHome(home string) string {
-	if dir := strings.TrimSpace(os.Getenv("GEMINI_HOME")); dir != "" && filepath.IsAbs(dir) {
-		return dir
-	}
-	return filepath.Join(home, ".gemini")
-}
-
-const (
-	agyCLIStorageDir = "antigravity-cli"
-	agyACPStorageDir = "antigravity-acp"
-)
-
 const deepseekSessionLogName = "session.v4.jsonl.zstd"
 
 const deepseekSnapshotIdentity = "deepseek-session-log"
@@ -200,20 +146,6 @@ const deepseekSnapshotIdentity = "deepseek-session-log"
 const grokUsageFileName = "usage.json"
 
 const grokSnapshotIdentity = "grok-usage-snapshot"
-
-func piFamilyAgentDir(home, envName string, defaultParts ...string) string {
-	dir := strings.TrimSpace(os.Getenv(envName))
-	switch {
-	case dir == "~":
-		dir = home
-	case strings.HasPrefix(dir, "~/"):
-		dir = filepath.Join(home, dir[2:])
-	}
-	if dir != "" && filepath.IsAbs(dir) {
-		return filepath.Clean(dir)
-	}
-	return filepath.Join(append([]string{home}, defaultParts...)...)
-}
 
 func qwenRuntimeBaseDir(ctx context.Context, home, workspace string) (string, error) {
 	if err := ctx.Err(); err != nil {
@@ -305,7 +237,6 @@ type Collector struct {
 	store                   collectorStore
 	roots                   SourceRoots
 	notifySourcesChanged    func(reconcile bool)
-	notifyRouteResolved     func()
 	codexLogicalSourceLimit int
 	now                     func() time.Time
 	logger                  *slog.Logger
@@ -314,8 +245,6 @@ type Collector struct {
 	// guarded by mu. Unchanged bindings are not rewritten, so their updated_at
 	// cannot rotate the pass through more bindings than one limit holds.
 	discoveryAfterID int64
-	// Guarded separately from mu, which RecordHook holds across the whole hook.
-	routeMu sync.RWMutex
 }
 
 func (c *Collector) qwenUsageRoot(ctx context.Context, sessionID domain.SessionID) (string, error) {
@@ -375,25 +304,6 @@ func (c *Collector) qwenUsageRootForSession(ctx context.Context, session domain.
 		return c.roots.QwenUsage, nil
 	}
 	return filepath.Join(runtimeDir, "usage"), nil
-}
-
-// OnRouteResolved registers the handler called the first time a binding learns
-// its billing route. Only Claude needs it: a Claude transcript names no
-// provider, so events collected before the first hook are unattributed, and
-// this is the moment the evidence to repair them finally exists.
-func (c *Collector) OnRouteResolved(handler func()) {
-	if c == nil {
-		return
-	}
-	c.routeMu.Lock()
-	defer c.routeMu.Unlock()
-	c.notifyRouteResolved = handler
-}
-
-func (c *Collector) routeResolvedHandler() func() {
-	c.routeMu.RLock()
-	defer c.routeMu.RUnlock()
-	return c.notifyRouteResolved
 }
 
 // NewCollector constructs a transcript source registrar.
@@ -512,8 +422,8 @@ func (c *Collector) reactivateSessionLocked(
 		if err := c.backfillSession(ctx, session, nativeID); err != nil {
 			return err
 		}
-	} else if family, ok := piFamilyForHarness(session.Harness); ok {
-		if err := c.backfillPiFamilyPaths(ctx, family, nil); err != nil {
+	} else if family, ok := nativeSessionForHarness(session.Harness); ok {
+		if err := c.backfillNativeSessionPaths(ctx, family, nil); err != nil {
 			return err
 		}
 	} else {
@@ -625,15 +535,10 @@ func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, 
 	inventoryChanged := !exists || state != existing.State
 	needsReconcile := false
 	lastErrorCode := ""
-	if (session.Harness == domain.HarnessCodex || isPiFamilyHarness(session.Harness)) &&
+	if (session.Harness == domain.HarnessCodex || isNativeSessionHarness(session.Harness)) &&
 		strings.TrimSpace(signal.TranscriptPath) == "" {
 		lastErrorCode = domain.UsageErrorSourceDiscoveryPending
 	}
-	// A binding that existed without a billable route, and now has one, owns
-	// history whose inferred or unavailable price can be corrected immediately.
-	routeResolved := exists && signal.ProviderHint != "" &&
-		(existing.ProviderHint == "" || existing.ProviderHint == pricing.UnidentifiedBillingRoute) &&
-		existing.ProviderHint != signal.ProviderHint
 	binding, err := c.store.UpsertUsageBinding(ctx, domain.UsageBindingRecord{
 		SessionID:      sessionID,
 		Harness:        session.Harness,
@@ -646,11 +551,6 @@ func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, 
 	})
 	if err != nil {
 		return err
-	}
-	if routeResolved {
-		if notify := c.routeResolvedHandler(); notify != nil {
-			notify()
-		}
 	}
 
 	if mainArtifact != nil {
@@ -882,9 +782,9 @@ func (c *Collector) BackfillActive(ctx context.Context) error {
 			continue
 		}
 		nativeID := usageNativeSessionID(session)
-		if family, ok := piFamilyForHarness(session.Harness); ok && nativeID == "" {
+		if family, ok := nativeSessionForHarness(session.Harness); ok && nativeID == "" {
 			if !piBackfilled[family.harness] {
-				if err := c.backfillPiFamilyPaths(ctx, family, sessions); err != nil {
+				if err := c.backfillNativeSessionPaths(ctx, family, sessions); err != nil {
 					errs = append(errs, err)
 				}
 				piBackfilled[family.harness] = true
@@ -916,9 +816,9 @@ func usageNativeSessionID(session domain.SessionRecord) string {
 	return boundedUsageMetadata(nativeID)
 }
 
-func (c *Collector) backfillPiFamilyPaths(
+func (c *Collector) backfillNativeSessionPaths(
 	ctx context.Context,
-	family piFamilyHarness,
+	family nativeSessionHarness,
 	sessions []domain.SessionRecord,
 ) error {
 	if sessions == nil {
@@ -940,8 +840,8 @@ func (c *Collector) backfillPiFamilyPaths(
 		return nil
 	}
 	var paths []string
-	for _, root := range c.piFamilyRoots(family) {
-		found, err := newestPiPaths(ctx, family, root, 256)
+	for _, root := range c.nativeSessionRoots(family) {
+		found, err := newestNativeSessionPaths(ctx, family, root, 256)
 		if err != nil {
 			return err
 		}
@@ -952,7 +852,7 @@ func (c *Collector) backfillPiFamilyPaths(
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := c.reconcilePiFamilyPath(ctx, family, path, sessions); err != nil {
+		if err := c.reconcileNativeSessionPath(ctx, family, path, sessions); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -1071,8 +971,8 @@ func (c *Collector) ReconcileSources(ctx context.Context, limit int64) error {
 		if sessions == nil {
 			sessions = []domain.SessionRecord{}
 		}
-		for _, family := range piFamilyHarnesses {
-			if err := c.backfillPiFamilyPaths(ctx, family, sessions); err != nil {
+		for _, family := range nativeSessionHarnesses {
+			if err := c.backfillNativeSessionPaths(ctx, family, sessions); err != nil {
 				errs = append(errs, err)
 			}
 		}
@@ -1123,10 +1023,10 @@ func (c *Collector) ReconcilePath(ctx context.Context, path string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	piFamily := false
-	var piErrs []error
-	for _, family := range piFamilyHarnesses {
-		for _, root := range c.piFamilyRoots(family) {
+	nativeSession := false
+	var discoveryErrors []error
+	for _, family := range nativeSessionHarnesses {
+		for _, root := range c.nativeSessionRoots(family) {
 			candidate := false
 			if filepath.IsAbs(path) {
 				rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(path))
@@ -1134,14 +1034,14 @@ func (c *Collector) ReconcilePath(ctx context.Context, path string) error {
 					!strings.HasPrefix(rel, ".."+string(filepath.Separator))
 			}
 			if candidate || pathWithinRoot(ctx, path, root) {
-				piFamily = true
-				piErrs = append(piErrs, c.reconcilePiFamilyPath(ctx, family, path, nil))
+				nativeSession = true
+				discoveryErrors = append(discoveryErrors, c.reconcileNativeSessionPath(ctx, family, path, nil))
 				break
 			}
 		}
 	}
-	if piFamily {
-		return errors.Join(piErrs...)
+	if nativeSession {
+		return errors.Join(discoveryErrors...)
 	}
 
 	resolved, _, _, err := c.validateSourcePath(ctx, domain.HarnessCodex, "", path)
@@ -1197,9 +1097,9 @@ func (c *Collector) ReconcilePath(ctx context.Context, path string) error {
 	return errors.Join(errs...)
 }
 
-func (c *Collector) reconcilePiFamilyPath(
+func (c *Collector) reconcileNativeSessionPath(
 	ctx context.Context,
-	family piFamilyHarness,
+	family nativeSessionHarness,
 	path string,
 	sessions []domain.SessionRecord,
 ) error {
@@ -1210,7 +1110,7 @@ func (c *Collector) reconcilePiFamilyPath(
 	if err != nil {
 		return err
 	}
-	meta, ok := readPiFamilySessionMeta(ctx, resolved, family)
+	meta, ok := readNativeSessionMeta(ctx, resolved)
 	if !ok {
 		return ctx.Err()
 	}
@@ -1233,7 +1133,7 @@ func (c *Collector) reconcilePiFamilyPath(
 		match = &candidate
 	}
 	if match == nil && family.bindByWorkspace {
-		match = piFamilyWorkspaceMatch(family, meta, sessions)
+		match = nativeSessionWorkspaceMatch(family, meta, sessions)
 	}
 	if match == nil {
 		return nil
@@ -1267,9 +1167,9 @@ func (c *Collector) reconcilePiFamilyPath(
 	return nil
 }
 
-const piFamilyWorkspaceClockSkew = 5 * time.Second
+const nativeSessionWorkspaceClockSkew = 5 * time.Second
 
-func piFamilyWorkspaceMatch(family piFamilyHarness, meta piSessionMeta, sessions []domain.SessionRecord) *domain.SessionRecord {
+func nativeSessionWorkspaceMatch(family nativeSessionHarness, meta nativeSessionMeta, sessions []domain.SessionRecord) *domain.SessionRecord {
 	started, ok := meta.startedAt()
 	if strings.TrimSpace(meta.CWD) == "" || !ok {
 		return nil
@@ -1278,7 +1178,7 @@ func piFamilyWorkspaceMatch(family piFamilyHarness, meta piSessionMeta, sessions
 	for _, session := range sessions {
 		if session.Harness != family.harness || session.IsTerminated ||
 			session.Activity.State == domain.ActivityExited || usageNativeSessionID(session) != "" ||
-			started.Before(session.CreatedAt.Add(-piFamilyWorkspaceClockSkew)) ||
+			started.Before(session.CreatedAt.Add(-nativeSessionWorkspaceClockSkew)) ||
 			!sameWorkspacePath(meta.CWD, session.Metadata.WorkspacePath) {
 			continue
 		}
@@ -2495,7 +2395,7 @@ func (c *Collector) validateSourcePath(ctx context.Context, harness domain.Agent
 	}
 	wantExt, whole, pinnedIdentity := ".jsonl", false, ""
 	switch harness {
-	case domain.HarnessGoose, domain.HarnessOpenCode, domain.HarnessKilocode, domain.HarnessAgy:
+	case domain.HarnessOpenCode:
 		wantExt, whole = ".db", true
 	case domain.HarnessGrok:
 		wantExt, whole, pinnedIdentity = ".json", true, grokSnapshotIdentity
@@ -2609,10 +2509,9 @@ func validateSourceAttribution(
 			filepath.Base(sessionDir) != binding.NativeRootID || subagentID != wantSubagent {
 			return rejected()
 		}
-	case domain.UsageSourcePiSession, domain.UsageSourceOMPSession, domain.UsageSourceKimchiSession,
-		domain.UsageSourcePrimeAgentSession, domain.UsageSourceDeepSeekSession:
-		family, known := piFamilyForKind(kind)
-		meta, ok := readPiFamilySessionMeta(ctx, resolved, family)
+	case domain.UsageSourceDeepSeekSession:
+		family, known := nativeSessionForKind(kind)
+		meta, ok := readNativeSessionMeta(ctx, resolved)
 		if !known || binding.Harness != family.harness || nativeSessionID != binding.NativeRootID ||
 			subagentID != "" || !ok || meta.ID != nativeSessionID ||
 			family.transcriptName != "" && filepath.Base(resolved) != family.transcriptName {
@@ -2623,24 +2522,9 @@ func validateSourceAttribution(
 			subagentID != "" || !qwenUsageFilename(filepath.Base(resolved)) {
 			return rejected()
 		}
-	case domain.UsageSourceGooseLedger:
-		if binding.Harness != domain.HarnessGoose || nativeSessionID != binding.NativeRootID ||
-			subagentID != "" || filepath.Base(resolved) != gooseSessionsDBName {
-			return rejected()
-		}
 	case domain.UsageSourceOpenCodeDB:
 		if binding.Harness != domain.HarnessOpenCode || nativeSessionID != binding.NativeRootID ||
 			subagentID != "" || !openCodeFamilyDBName(filepath.Base(resolved), openCodeApp) {
-			return rejected()
-		}
-	case domain.UsageSourceAgyConversation:
-		if binding.Harness != domain.HarnessAgy || nativeSessionID != binding.NativeRootID ||
-			subagentID != "" || filepath.Base(resolved) != nativeSessionID+".db" {
-			return rejected()
-		}
-	case domain.UsageSourceKiloDB:
-		if binding.Harness != domain.HarnessKilocode || nativeSessionID != binding.NativeRootID ||
-			subagentID != "" || !openCodeFamilyDBName(filepath.Base(resolved), kiloApp) {
 			return rejected()
 		}
 	case domain.UsageSourceGrokUsage:
@@ -2698,19 +2582,13 @@ func (c *Collector) allowedRoots(harness domain.AgentHarness) []string {
 		return []string{c.roots.CodexSessions, c.roots.CodexArchived}
 	case domain.HarnessKimi:
 		return []string{c.roots.KimiHome}
-	case domain.HarnessPi, domain.HarnessOMP, domain.HarnessKimchi, domain.HarnessPrimeAgent, domain.HarnessDeepSeek:
-		family, _ := piFamilyForHarness(harness)
-		return c.piFamilyRoots(family)
+	case domain.HarnessDeepSeek:
+		family, _ := nativeSessionForHarness(harness)
+		return c.nativeSessionRoots(family)
 	case domain.HarnessQwen:
 		return []string{c.roots.QwenUsage}
-	case domain.HarnessGoose:
-		return []string{c.roots.GooseSessions}
 	case domain.HarnessOpenCode:
 		return []string{c.roots.OpenCodeData}
-	case domain.HarnessKilocode:
-		return []string{c.roots.KiloData}
-	case domain.HarnessAgy:
-		return []string{c.roots.AgyCLIConversations, c.roots.AgyACPConversations}
 	case domain.HarnessGrok:
 		return []string{c.roots.GrokSessions}
 	default:
@@ -2726,28 +2604,14 @@ func sourceKindForHarness(harness domain.AgentHarness) (domain.UsageSourceKind, 
 		return domain.UsageSourceCodexRollout, true
 	case domain.HarnessKimi:
 		return domain.UsageSourceKimiWire, true
-	case domain.HarnessPi:
-		return domain.UsageSourcePiSession, true
-	case domain.HarnessOMP:
-		return domain.UsageSourceOMPSession, true
-	case domain.HarnessKimchi:
-		return domain.UsageSourceKimchiSession, true
-	case domain.HarnessPrimeAgent:
-		return domain.UsageSourcePrimeAgentSession, true
 	case domain.HarnessDeepSeek:
 		return domain.UsageSourceDeepSeekSession, true
 	case domain.HarnessQwen:
 		return domain.UsageSourceQwenMonthly, true
-	case domain.HarnessGoose:
-		return domain.UsageSourceGooseLedger, true
 	case domain.HarnessOpenCode:
 		return domain.UsageSourceOpenCodeDB, true
-	case domain.HarnessKilocode:
-		return domain.UsageSourceKiloDB, true
 	case domain.HarnessGrok:
 		return domain.UsageSourceGrokUsage, true
-	case domain.HarnessAgy:
-		return domain.UsageSourceAgyConversation, true
 	default:
 		return "", false
 	}
@@ -2797,25 +2661,15 @@ func (c *Collector) discoverPath(ctx context.Context, harness domain.AgentHarnes
 		return c.discoverCodexPath(ctx, nativeID, "")
 	case domain.HarnessKimi:
 		return c.discoverKimiPath(ctx, nativeID)
-	case domain.HarnessPi, domain.HarnessOMP, domain.HarnessKimchi, domain.HarnessPrimeAgent, domain.HarnessDeepSeek:
-		family, _ := piFamilyForHarness(harness)
-		return c.discoverPiFamilyPath(ctx, family, nativeID)
+	case domain.HarnessDeepSeek:
+		family, _ := nativeSessionForHarness(harness)
+		return c.discoverNativeSessionPath(ctx, family, nativeID)
 	case domain.HarnessQwen:
 		return c.discoverQwenPath(ctx, sessionID)
-	case domain.HarnessGoose:
-		return discoverDatabasePath(ctx, c.roots.GooseSessions, gooseSessionsDBName)
 	case domain.HarnessOpenCode:
 		return discoverOpenCodeFamilyDB(ctx, c.roots.OpenCodeData, openCodeApp, nativeID)
-	case domain.HarnessKilocode:
-		return discoverOpenCodeFamilyDB(ctx, c.roots.KiloData, kiloApp, nativeID)
 	case domain.HarnessGrok:
 		patterns = []string{filepath.Join(c.roots.GrokSessions, "*", nativeID, grokUsageFileName)}
-	case domain.HarnessAgy:
-		for _, root := range []string{c.roots.AgyCLIConversations, c.roots.AgyACPConversations} {
-			if root != "" {
-				patterns = append(patterns, filepath.Join(root, nativeID+".db"))
-			}
-		}
 	}
 	type candidate struct {
 		path string
@@ -2859,20 +2713,6 @@ func qwenUsageFilename(name string) bool {
 	}
 	_, err := time.Parse("2006-01", month)
 	return err == nil
-}
-
-func discoverDatabasePath(ctx context.Context, root, name string) (string, error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(root) == "" {
-		return "", nil
-	}
-	path := filepath.Join(root, name)
-	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
-		return path, nil
-	}
-	return "", nil
 }
 
 func (c *Collector) discoverQwenPath(ctx context.Context, sessionID domain.SessionID) (string, error) {
@@ -2959,67 +2799,52 @@ func (c *Collector) discoverKimiPath(ctx context.Context, nativeID string) (stri
 	return paths[0], nil
 }
 
-type piFamilyHarness struct {
+type nativeSessionHarness struct {
 	harness         domain.AgentHarness
 	kind            domain.UsageSourceKind
-	preambleType    string
 	bindByWorkspace bool
 	transcriptName  string
-	compressed      bool
 }
 
-var piFamilyHarnesses = []piFamilyHarness{
-	{harness: domain.HarnessPi, kind: domain.UsageSourcePiSession},
-	{harness: domain.HarnessOMP, kind: domain.UsageSourceOMPSession, preambleType: "title"},
-	{harness: domain.HarnessKimchi, kind: domain.UsageSourceKimchiSession},
-	{harness: domain.HarnessPrimeAgent, kind: domain.UsageSourcePrimeAgentSession, bindByWorkspace: true},
+var nativeSessionHarnesses = []nativeSessionHarness{
 	{
 		harness: domain.HarnessDeepSeek, kind: domain.UsageSourceDeepSeekSession, bindByWorkspace: true,
-		transcriptName: deepseekSessionLogName, compressed: true,
+		transcriptName: deepseekSessionLogName,
 	},
 }
 
-func piFamilyForHarness(harness domain.AgentHarness) (piFamilyHarness, bool) {
-	for _, family := range piFamilyHarnesses {
+func nativeSessionForHarness(harness domain.AgentHarness) (nativeSessionHarness, bool) {
+	for _, family := range nativeSessionHarnesses {
 		if family.harness == harness {
 			return family, true
 		}
 	}
-	return piFamilyHarness{}, false
+	return nativeSessionHarness{}, false
 }
 
-func piFamilyForKind(kind domain.UsageSourceKind) (piFamilyHarness, bool) {
-	for _, family := range piFamilyHarnesses {
+func nativeSessionForKind(kind domain.UsageSourceKind) (nativeSessionHarness, bool) {
+	for _, family := range nativeSessionHarnesses {
 		if family.kind == kind {
 			return family, true
 		}
 	}
-	return piFamilyHarness{}, false
+	return nativeSessionHarness{}, false
 }
 
-func isPiFamilyHarness(harness domain.AgentHarness) bool {
-	_, ok := piFamilyForHarness(harness)
+func isNativeSessionHarness(harness domain.AgentHarness) bool {
+	_, ok := nativeSessionForHarness(harness)
 	return ok
 }
 
-func (c *Collector) piFamilyRoots(family piFamilyHarness) []string {
+func (c *Collector) nativeSessionRoots(family nativeSessionHarness) []string {
 	var roots []string
-	switch family.harness {
-	case domain.HarnessPi:
-		roots = []string{c.roots.PiSessions, c.roots.PiAgentSessions}
-	case domain.HarnessOMP:
-		roots = []string{c.roots.OMPSessions}
-	case domain.HarnessKimchi:
-		roots = []string{c.roots.KimchiSessions}
-	case domain.HarnessPrimeAgent:
-		roots = []string{c.roots.PrimeAgentSessions}
-	case domain.HarnessDeepSeek:
+	if family.harness == domain.HarnessDeepSeek {
 		roots = []string{c.roots.DeepSeekSessions}
 	}
 	return slices.DeleteFunc(roots, func(root string) bool { return root == "" })
 }
 
-type piSessionMeta struct {
+type nativeSessionMeta struct {
 	Type      string `json:"type"`
 	ID        string `json:"id"`
 	Timestamp string `json:"timestamp"`
@@ -3027,7 +2852,7 @@ type piSessionMeta struct {
 	CWD       string `json:"cwd"`
 }
 
-func (meta piSessionMeta) startedAt() (time.Time, bool) {
+func (meta nativeSessionMeta) startedAt() (time.Time, bool) {
 	if meta.CreatedAt > 0 {
 		return time.UnixMilli(meta.CreatedAt).UTC(), true
 	}
@@ -3035,56 +2860,36 @@ func (meta piSessionMeta) startedAt() (time.Time, bool) {
 	return started, err == nil
 }
 
-func readPiFamilySessionMeta(ctx context.Context, path string, family piFamilyHarness) (piSessionMeta, bool) {
+func readNativeSessionMeta(ctx context.Context, path string) (nativeSessionMeta, bool) {
 	if ctx.Err() != nil {
-		return piSessionMeta{}, false
+		return nativeSessionMeta{}, false
 	}
 	file, err := os.Open(path) //nolint:gosec // validated provider-owned path.
 	if err != nil {
-		return piSessionMeta{}, false
+		return nativeSessionMeta{}, false
 	}
 	defer func() { _ = file.Close() }()
-	var source io.Reader = file
-	if family.compressed {
-		decoder, err := zstd.NewReader(file, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(64<<20))
-		if err != nil {
-			return piSessionMeta{}, false
-		}
-		defer decoder.Close()
-		source = decoder
+	decoder, err := zstd.NewReader(file, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(64<<20))
+	if err != nil {
+		return nativeSessionMeta{}, false
 	}
-	reader := bufio.NewReader(io.LimitReader(source, 64<<10))
-	maxLines := 1
-	if family.preambleType != "" {
-		maxLines = 2
+	defer decoder.Close()
+	reader := bufio.NewReader(io.LimitReader(decoder, 64<<10))
+	line, err := reader.ReadBytes('\n')
+	if err != nil && !errors.Is(err, io.EOF) || ctx.Err() != nil {
+		return nativeSessionMeta{}, false
 	}
-	for lineIndex := 0; lineIndex < maxLines; lineIndex++ {
-		line, err := reader.ReadBytes('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
-			return piSessionMeta{}, false
-		}
-		if ctx.Err() != nil {
-			return piSessionMeta{}, false
-		}
-		var meta piSessionMeta
-		if json.Unmarshal(bytes.TrimSpace(line), &meta) != nil {
-			return piSessionMeta{}, false
-		}
-		if lineIndex == 0 && family.preambleType != "" && meta.Type == family.preambleType && err == nil {
-			continue
-		}
-		if meta.Type != "session" || !nativeUsageIDPattern.MatchString(meta.ID) || !filepath.IsAbs(meta.CWD) {
-			return piSessionMeta{}, false
-		}
-		return meta, true
+	var meta nativeSessionMeta
+	if json.Unmarshal(bytes.TrimSpace(line), &meta) != nil || meta.Type != "session" || !nativeUsageIDPattern.MatchString(meta.ID) || !filepath.IsAbs(meta.CWD) {
+		return nativeSessionMeta{}, false
 	}
-	return piSessionMeta{}, false
+	return meta, true
 }
 
-func (c *Collector) discoverPiFamilyPath(ctx context.Context, family piFamilyHarness, nativeID string) (string, error) {
+func (c *Collector) discoverNativeSessionPath(ctx context.Context, family nativeSessionHarness, nativeID string) (string, error) {
 	var paths []string
-	for _, root := range c.piFamilyRoots(family) {
-		found, err := newestPiPaths(ctx, family, root, 256)
+	for _, root := range c.nativeSessionRoots(family) {
+		found, err := newestNativeSessionPaths(ctx, family, root, 256)
 		if err != nil {
 			return "", err
 		}
@@ -3094,32 +2899,17 @@ func (c *Collector) discoverPiFamilyPath(ctx context.Context, family piFamilyHar
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		if meta, ok := readPiFamilySessionMeta(ctx, path, family); ok && meta.ID == nativeID {
+		if meta, ok := readNativeSessionMeta(ctx, path); ok && meta.ID == nativeID {
 			return path, nil
 		}
 	}
 	return "", nil
 }
 
-func newestPiPaths(ctx context.Context, family piFamilyHarness, root string, limit int) ([]string, error) {
-	var paths []string
-	if family.transcriptName != "" {
-		var err error
-		paths, err = filepath.Glob(filepath.Join(root, "*", "*", family.transcriptName))
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		var err error
-		paths, err = filepath.Glob(filepath.Join(root, "*.jsonl"))
-		if err != nil {
-			return nil, err
-		}
-		nested, err := filepath.Glob(filepath.Join(root, "*", "*.jsonl"))
-		if err != nil {
-			return nil, err
-		}
-		paths = append(paths, nested...)
+func newestNativeSessionPaths(ctx context.Context, family nativeSessionHarness, root string, limit int) ([]string, error) {
+	paths, err := filepath.Glob(filepath.Join(root, "*", "*", family.transcriptName))
+	if err != nil {
+		return nil, err
 	}
 	type candidate struct {
 		path string

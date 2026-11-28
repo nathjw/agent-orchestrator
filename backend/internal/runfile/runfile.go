@@ -35,13 +35,6 @@ type Info struct {
 	// runtime token. A later desktop launch replaces the daemon instead of
 	// attaching with a token the daemon cannot know.
 	AppRunID string `json:"appRunId,omitempty"`
-	// BrowserRuntimeAddress is the exact Unix socket or Windows named-pipe
-	// address selected by the backend for this daemon launch. It is a locator,
-	// not an authentication secret; the runtime token stays out of this file.
-	BrowserRuntimeAddress string `json:"browserRuntimeAddress,omitempty"`
-	// BrowserStreamAddress is the private Electron media socket locator. It is
-	// authenticated with the same per-launch token as the command runtime.
-	BrowserStreamAddress string `json:"browserStreamAddress,omitempty"`
 }
 
 // Write atomically writes running.json at path, creating parent directories

@@ -29,7 +29,6 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	workspaceQueryKey: ["workspaces"],
-	cloudSessionsQueryKey: ["cloud-sessions"],
 	remoteWorkspaceQueryKey: (hostId: string) => ["remote-workspaces", hostId],
 	remoteSessionsQueryKey: (hostId: string) => ["remote-workspaces", hostId, "sessions"],
 	workspaceQueryKeyForHost: (hostId?: string) => hostId ? ["remote-workspaces", hostId] : ["workspaces"],
@@ -44,10 +43,9 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useRemoteHostWorkspacesQuery: (hostId: string) => ({
 		data: mocks.workspaces[hostId] ? [mocks.workspaces[hostId]] : undefined, isError: false,
 	}),
-	useCloudProjectsQuery: () => ({ data: undefined }),
 }));
 vi.mock("../hooks/useBoardPresentation", () => ({
-	useBoardPresentation: () => ({ showStartup: true, showWelcome: false, showProjectEmpty: false, workspaceStartupState: "error" }),
+	useBoardPresentation: () => ({ showStartup: true, showProjectEmpty: false, workspaceStartupState: "error" }),
 }));
 vi.mock("../hooks/useProjectOrchestratorAction", () => ({
 	useProjectOrchestratorAction: () => ({
@@ -103,7 +101,6 @@ vi.mock("../stores/ui-store", async () => {
 	return { sidebarOccupiesLayout: () => true, useUiStore };
 });
 vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => null }));
-vi.mock("../lib/telemetry", () => ({ captureRendererEvent: vi.fn() }));
 
 function worker(hostId: string, title = "Fix login", status = "working") {
 	return {

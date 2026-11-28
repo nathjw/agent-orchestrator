@@ -123,8 +123,8 @@ describe("Claude session cost", () => {
 	});
 	it.each([
 		{ harness: "opencode-v2" }, { harness: "deepseek-harness" },
-		{ cloud: true }, { hostId: undefined }, { hostId: "local" },
-	])("does not query unsupported/cloud/unscoped thin views: %j", (props) => {
+		{ hostId: undefined }, { hostId: "local" },
+	])("does not query unsupported/unscoped thin views: %j", (props) => {
 		const { container } = show(props);
 		expect(container).toBeEmptyDOMElement();
 		expect(get).not.toHaveBeenCalled();

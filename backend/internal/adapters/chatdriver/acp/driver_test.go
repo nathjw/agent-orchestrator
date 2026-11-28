@@ -136,9 +136,8 @@ func TestPersistentACPDriverSurvivesRealProcessDetach(t *testing.T) {
 	// These are protocol contract tests, not claims of authenticated E2E for
 	// every vendor. Each runs the real detached host with a fake ACP process.
 	for _, harness := range []domain.AgentHarness{
-		domain.HarnessClaudeCode, domain.HarnessCursor, domain.HarnessOpenCode, domain.HarnessOpenCodeV2,
-		domain.HarnessDroid, domain.HarnessKimi, domain.HarnessKimchi,
-		domain.HarnessPi, domain.HarnessOMP,
+		domain.HarnessClaudeCode, domain.HarnessOpenCode, domain.HarnessOpenCodeV2,
+		domain.HarnessKimi, domain.HarnessQwen,
 	} {
 		t.Run(string(harness), func(t *testing.T) { testACPProcessDetach(t, harness, 0) })
 	}
@@ -319,7 +318,7 @@ func TestPersistentACPLateAckSurvivesHostLocalPromptRejection(t *testing.T) {
 				env[key] = value
 			}
 			driver := New(Config{
-				Harness: domain.HarnessOMP,
+				Harness: domain.HarnessClaudeCode,
 				Capabilities: ports.ChatCapabilities{
 					ports.ChatCapabilityStreaming: true, ports.ChatCapabilityResume: true,
 				},
@@ -1507,7 +1506,7 @@ func TestACPDriverValidatesHandshakeIdentityBeforeOpeningSession(t *testing.T) {
 	agent := &fakeAgent{}
 	validated := false
 	driver := New(Config{
-		Harness: domain.HarnessPi,
+		Harness: domain.HarnessQwen,
 		Capabilities: ports.ChatCapabilities{
 			ports.ChatCapabilityStreaming: true,
 			ports.ChatCapabilityApprovals: true,
@@ -1535,70 +1534,6 @@ func TestACPDriverValidatesHandshakeIdentityBeforeOpeningSession(t *testing.T) {
 	agent.mu.Unlock()
 	if opened {
 		t.Fatal("session/new ran before the handshake identity was admitted")
-	}
-}
-
-func TestACPDriverRunsAfterInitializeBeforeOpeningSession(t *testing.T) {
-	agent := &fakeAgent{}
-	driver := New(Config{
-		Harness:      domain.HarnessAgy,
-		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
-		Probe:        func(context.Context) error { return nil },
-		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-		AfterInitialize: func(ctx context.Context, conn *acpsdk.ClientSideConnection, _ acpsdk.InitializeResponse, launchCfg LaunchConfig) error {
-			if launchCfg.Env["GEMINI_HOME"] != "/session/gemini" {
-				t.Errorf("AfterInitialize environment = %v", launchCfg.Env)
-			}
-			agent.mu.Lock()
-			opened := agent.newParams.Cwd != ""
-			agent.mu.Unlock()
-			if opened {
-				t.Error("session/new ran before AfterInitialize")
-			}
-			_, err := conn.Authenticate(ctx, acpsdk.AuthenticateRequest{MethodId: "oauth-personal"})
-			return err
-		},
-	}, nil)
-	driver.useTestProcess(fakeSpawn(agent))
-
-	conversation, err := driver.Start(context.Background(), ports.ChatStartConfig{
-		WorkspacePath: t.TempDir(), Env: map[string]string{"GEMINI_HOME": "/session/gemini"},
-	})
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	defer func() { _ = conversation.Close() }()
-	agent.mu.Lock()
-	defer agent.mu.Unlock()
-	if len(agent.authMethods) != 1 || agent.authMethods[0] != "oauth-personal" {
-		t.Fatalf("authenticate calls = %v, want [oauth-personal]", agent.authMethods)
-	}
-	if agent.newParams.Cwd == "" {
-		t.Fatal("session/new did not run after AfterInitialize succeeded")
-	}
-}
-
-func TestACPDriverAfterInitializeFailureStopsStart(t *testing.T) {
-	agent := &fakeAgent{}
-	driver := New(Config{
-		Harness:      domain.HarnessAgy,
-		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
-		Probe:        func(context.Context) error { return nil },
-		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-		AfterInitialize: func(context.Context, *acpsdk.ClientSideConnection, acpsdk.InitializeResponse, LaunchConfig) error {
-			return &acpsdk.RequestError{Code: -32000, Message: "Authentication required"}
-		},
-	}, nil)
-	driver.useTestProcess(fakeSpawn(agent))
-
-	_, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
-	if !errors.Is(err, ports.ErrChatAuthRequired) {
-		t.Fatalf("Start error = %v, want ErrChatAuthRequired", err)
-	}
-	agent.mu.Lock()
-	defer agent.mu.Unlock()
-	if agent.newParams.Cwd != "" {
-		t.Fatal("session/new ran after AfterInitialize failed")
 	}
 }
 
@@ -1977,7 +1912,7 @@ func preambleText(prompt []acpsdk.ContentBlock) string {
 // standing context only as an embedded resource on the first prompt.
 func preambleConfig() Config {
 	return Config{
-		Harness:      domain.HarnessCommandCode,
+		Harness:      domain.HarnessQwen,
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
@@ -2068,81 +2003,6 @@ func TestACPDriverDeliversSessionPreambleOncePerSession(t *testing.T) {
 	if got := preambleText(runOneTurn(t, agent, conv, "second")); got != "" {
 		t.Fatalf("second prompt repeated standing context %q; want it delivered once per session", got)
 	}
-}
-
-// An agent command that clears the conversation in place (Hermes' /reset)
-// keeps the session id, so no relaunch re-delivers the standing context. The
-// reset prompt must go out as the bare command, which is the only form the
-// agent recognizes, and the prompt after a completed reset must carry the
-// standing context again. A reset that failed cleared nothing, so it re-arms
-// nothing.
-func TestACPDriverRearmsSessionPreambleAfterConversationReset(t *testing.T) {
-	start := func(t *testing.T, agent *fakeAgent) ports.ChatConversation {
-		t.Helper()
-		config := preambleConfig()
-		config.ResetsConversation = func(prompt []acpsdk.ContentBlock) bool {
-			return len(prompt) == 1 && prompt[0].Text != nil && prompt[0].Text.Text == "/reset"
-		}
-		driver := New(config, slog.New(slog.NewTextHandler(io.Discard, nil)))
-		driver.useTestProcess(fakeSpawn(agent))
-		conv, err := driver.Start(context.Background(), ports.ChatStartConfig{
-			WorkspacePath: t.TempDir(), SystemPrompt: standingInstructions,
-		})
-		if err != nil {
-			t.Fatalf("Start: %v", err)
-		}
-		t.Cleanup(func() { conv.Close() })
-		_ = nextEvent(t, conv.Events()) // controller.ready
-		return conv
-	}
-	assertBareReset := func(t *testing.T, prompt []acpsdk.ContentBlock) {
-		t.Helper()
-		if len(prompt) != 1 || prompt[0].Text == nil || prompt[0].Text.Text != "/reset" {
-			t.Fatalf("reset prompt = %#v; want the bare /reset command", prompt)
-		}
-	}
-
-	t.Run("after the first turn", func(t *testing.T) {
-		agent := &fakeAgent{promptNoPermission: true}
-		conv := start(t, agent)
-		if got := preambleText(runOneTurn(t, agent, conv, "first")); got != standingInstructions {
-			t.Fatalf("first prompt standing context = %q", got)
-		}
-		assertBareReset(t, runOneTurn(t, agent, conv, "/reset"))
-		if got := preambleText(runOneTurn(t, agent, conv, "after reset")); got != standingInstructions {
-			t.Fatalf("prompt after reset standing context = %q, want %q", got, standingInstructions)
-		}
-		if got := preambleText(runOneTurn(t, agent, conv, "later")); got != "" {
-			t.Fatalf("second prompt after reset repeated standing context %q", got)
-		}
-	})
-
-	t.Run("as the first prompt", func(t *testing.T) {
-		agent := &fakeAgent{promptNoPermission: true}
-		conv := start(t, agent)
-		assertBareReset(t, runOneTurn(t, agent, conv, "/reset"))
-		if got := preambleText(runOneTurn(t, agent, conv, "first real turn")); got != standingInstructions {
-			t.Fatalf("first real prompt standing context = %q; a reset must not spend it", got)
-		}
-	})
-
-	t.Run("failed reset", func(t *testing.T) {
-		agent := &fakeAgent{promptNoPermission: true}
-		conv := start(t, agent)
-		if got := preambleText(runOneTurn(t, agent, conv, "first")); got != standingInstructions {
-			t.Fatalf("first prompt standing context = %q", got)
-		}
-		agent.mu.Lock()
-		agent.promptErr = errors.New("reset refused")
-		agent.mu.Unlock()
-		assertBareReset(t, runOneTurn(t, agent, conv, "/reset"))
-		agent.mu.Lock()
-		agent.promptErr = nil
-		agent.mu.Unlock()
-		if got := preambleText(runOneTurn(t, agent, conv, "after failed reset")); got != "" {
-			t.Fatalf("prompt after a failed reset carried standing context %q; the history it rides in was never cleared", got)
-		}
-	})
 }
 
 // A first turn that never reaches the provider must not spend the standing
@@ -2663,7 +2523,7 @@ func TestConversationCapabilitiesTreatLoadSessionAsResume(t *testing.T) {
 func TestACPDriverUsesProviderPermissionPolicyBeforeParking(t *testing.T) {
 	agent := &fakeAgent{promptNoPermission: true}
 	driver := New(Config{
-		Harness:      domain.HarnessCursor,
+		Harness:      domain.HarnessCopilot,
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityApprovals: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
@@ -2810,7 +2670,7 @@ func TestACPDriverPolicyCanCancelARequest(t *testing.T) {
 func TestACPDriverRefusesReadOnlyWithoutBinding(t *testing.T) {
 	launches := 0
 	driver := New(Config{
-		Harness: domain.HarnessCursor,
+		Harness: domain.HarnessCopilot,
 		Probe:   func(context.Context) error { return nil },
 		Launch: func(context.Context, LaunchConfig) (Launch, error) {
 			launches++
@@ -2845,7 +2705,7 @@ func TestACPDriverRefusesReadOnlyWithoutBinding(t *testing.T) {
 func TestACPDriverKeepsPermissionPolicyWhenLaterTurnSettingFails(t *testing.T) {
 	agent := &fakeAgent{}
 	driver := New(Config{
-		Harness: domain.HarnessCursor,
+		Harness: domain.HarnessCopilot,
 		Probe:   func(context.Context) error { return nil },
 		Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
 		SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
@@ -3421,8 +3281,7 @@ func TestACPDriverExtractsCommandFromExecuteToolInput(t *testing.T) {
 }
 
 // A tool row's detail is rewritten on every update and carried by every
-// snapshot, so an html_render page and an html_preview screenshot are not
-// stored whole.
+// snapshot, so HTML and image payloads are not stored whole.
 func TestACPToolDetailCapsInputAndDropsImageData(t *testing.T) {
 	page := map[string]any{"html": strings.Repeat("<p>x</p>", 2000), "title": "Turns"}
 	shot := strings.Repeat("iVBORw0KGgo", 400)
@@ -3468,27 +3327,6 @@ func TestACPToolDetailCapsInputAndDropsImageData(t *testing.T) {
 	}
 	if want := `[` + stub + `,{"text":"{\"width\":720}","type":"text"}]`; detail.Output != want {
 		t.Fatalf("output = %s\nwant     %s", detail.Output, want)
-	}
-}
-
-// A tool call that carries no input and no content — hermes' delegate "Agent
-// tool" call is the live case — must not store JSON nulls in its detail: the
-// timeline expanded the row onto a literal "null" body, reading as data when
-// it is only absence.
-func TestACPToolDetailOmitsMissingInputAndContent(t *testing.T) {
-	tool := &toolState{id: "agent-1", kind: acpsdk.ToolKindOther, status: acpsdk.ToolCallStatusCompleted}
-	event := (&conversation{harness: domain.HarnessHermes}).toolEvent("turn-1", tool, true)
-	var detail map[string]any
-	if err := json.Unmarshal(event.Detail, &detail); err != nil {
-		t.Fatal(err)
-	}
-	for _, key := range []string{"arguments", "input", "content", "locations"} {
-		if _, ok := detail[key]; ok {
-			t.Fatalf("detail.%s stored for a call with no input or content: %#v", key, detail)
-		}
-	}
-	if strings.Contains(string(event.Detail), "null") {
-		t.Fatalf("detail contains JSON null: %s", event.Detail)
 	}
 }
 
@@ -3727,74 +3565,6 @@ func TestACPDriverMapsCostRateLimitsAndAuthRecovery(t *testing.T) {
 			}
 			break
 		}
-	}
-}
-
-// A binding may restate a session/prompt error in the user's terms, but an
-// authentication refusal keeps its sentinel so reauthentication still works.
-func TestACPDriverRestatesPromptErrorThroughBinding(t *testing.T) {
-	agent := &fakeAgent{promptNoPermission: true}
-	var calls int
-	driver := New(Config{
-		Harness:      domain.HarnessHermes,
-		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
-		Probe:        func(context.Context) error { return nil },
-		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-		PromptErrorFailure: func(err error, _ bool) error {
-			calls++
-			return ports.NewChatProviderFailure("The agent could not finish this turn", "", err)
-		},
-	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	driver.useTestProcess(fakeSpawn(agent))
-	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	defer opened.Close()
-	_ = nextEvent(t, opened.Events())
-
-	completion := func(promptErr error) ports.ChatEvent {
-		t.Helper()
-		agent.mu.Lock()
-		agent.promptErr = promptErr
-		agent.mu.Unlock()
-		ref, err := opened.SendTurn(context.Background(), ports.ChatUserMessage{Text: "continue"})
-		if err != nil {
-			t.Fatalf("SendTurn: %v", err)
-		}
-		if err := opened.(ports.ChatDeferredTurnStarter).StartDeferredTurn(ref.ProviderTurnID); err != nil {
-			t.Fatalf("StartDeferredTurn: %v", err)
-		}
-		// The turn is released only after TurnCompleted, just before the
-		// controller announces it is ready; wait for that, as a caller sending
-		// the next turn must, or the next SendTurn can find the turn in flight.
-		var completed *ports.ChatEvent
-		for {
-			event := nextEvent(t, opened.Events())
-			if event.Kind == ports.ChatEventTurnCompleted {
-				completed = &event
-				continue
-			}
-			if completed != nil && event.Kind == ports.ChatEventControllerState && event.ControllerState == ports.ChatControllerReady {
-				return *completed
-			}
-		}
-	}
-
-	failed := completion(acpsdk.NewInternalError(map[string]any{"details": "admitted_turn_failed"}))
-	if failed.TurnState != domain.TurnStateFailed || failed.Err == nil || failed.Err.Error() != "The agent could not finish this turn" {
-		t.Fatalf("completion = (%q, %v), want the binding's failure", failed.TurnState, failed.Err)
-	}
-	if calls != 1 {
-		t.Fatalf("PromptErrorFailure calls = %d, want 1", calls)
-	}
-
-	refused := completion(acpsdk.NewAuthRequired(nil))
-	if !errors.Is(refused.Err, ports.ErrChatAuthRequired) {
-		t.Fatalf("auth refusal completion error = %v, want ErrChatAuthRequired", refused.Err)
-	}
-	if calls != 1 {
-		t.Fatalf("PromptErrorFailure ran for an authentication refusal")
 	}
 }
 
@@ -4061,67 +3831,6 @@ func TestACPDriverConsumesLegacyKimiSelectorsOnSDK0135(t *testing.T) {
 	}
 }
 
-// A binding whose agent's session modes are pure approval policies suppresses
-// the provider mode list: AO renders its own permission picker instead, and the
-// dropped catalog must not shadow it with a second copy of the same setting.
-func TestACPDriverSuppressSessionModesDropsLegacyModeOption(t *testing.T) {
-	agent := &legacyKimiAgent{}
-	driver := New(Config{
-		Harness:              domain.HarnessKimi,
-		Capabilities:         ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
-		Probe:                func(context.Context) error { return nil },
-		Launch:               func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-		SuppressSessionModes: true,
-	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	driver.useTestProcess(fakeLegacyKimiSpawn(agent))
-
-	conv, err := driver.Start(context.Background(), ports.ChatStartConfig{
-		WorkspacePath: t.TempDir(), Model: "kimi-code/kimi-for-coding",
-	})
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	defer conv.Close()
-
-	options, err := conv.(ports.ChatConfigOptionController).ListConfigOptions(context.Background())
-	if err != nil {
-		t.Fatalf("ListConfigOptions: %v", err)
-	}
-	if len(options) != 1 || options[0].ID != "model" {
-		t.Fatalf("suppressed options = %#v, want the model option only", options)
-	}
-}
-
-// The same approval policy often rides a proper config option too — current
-// Hermes sends `edit_approval_policy` under category "mode" beside its legacy
-// session-mode list — so the suppression must cover that surface as well, or
-// the composer still renders the provider's three policies beside AO's four
-// permission modes.
-func TestDriverSuppressSessionModesDropsModeCategoryConfigOptions(t *testing.T) {
-	mode := acpsdk.SessionConfigOptionCategoryMode
-	model := acpsdk.SessionConfigOptionCategoryModel
-	thought := acpsdk.SessionConfigOptionCategoryThoughtLevel
-	catalog := []acpsdk.SessionConfigOption{
-		{Select: &acpsdk.SessionConfigOptionSelect{
-			Category: &mode, Id: "edit_approval_policy", Name: "Edits", CurrentValue: "ask",
-		}},
-		{Select: &acpsdk.SessionConfigOptionSelect{
-			Category: &model, Id: "model", Name: "Model", CurrentValue: "zai:glm-5.3-flash",
-		}},
-		{Boolean: &acpsdk.SessionConfigOptionBoolean{
-			Category: &thought, Id: "reasoning", Name: "Reasoning", CurrentValue: false,
-		}},
-	}
-	driver := New(Config{SuppressSessionModes: true}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	got := driver.suppressedModeOptions(catalog)
-	if len(got) != 2 || got[0].Select == nil || got[0].Select.Id != "model" || got[1].Boolean == nil {
-		t.Fatalf("suppressed catalog = %#v, want the mode-category select dropped and the rest kept", got)
-	}
-	if kept := New(Config{}, slog.New(slog.NewTextHandler(io.Discard, nil))).suppressedModeOptions(catalog); len(kept) != 3 {
-		t.Fatalf("unsuppressed catalog = %#v, want every option kept", kept)
-	}
-}
-
 func TestACPTurnSettingsPreferModelConfigOptionAlongsideLegacyModels(t *testing.T) {
 	agent := &fakeAgent{newConfig: []acpsdk.SessionConfigOption{
 		selectConfigOption("model", "Model", "model", "grok-4.7", "grok-4.7", "grok-4.6"),
@@ -4162,312 +3871,7 @@ func TestACPTurnSettingsPreferModelConfigOptionAlongsideLegacyModels(t *testing.
 	}
 }
 
-func TestACPDriverResolvesCLIModelToAdvertisedParameterizedLegacyChoice(t *testing.T) {
-	agent := &legacyKimiAgent{
-		currentModel: "auto",
-		availableModels: []legacyModelInfo{
-			{ModelID: "auto", Name: "Auto"},
-			{ModelID: "composer-2.5[fast=false]", Name: "Composer 2.5"},
-			{ModelID: "composer-2.5[fast=true]", Name: "Composer 2.5 Fast"},
-		},
-		rejectUnknownModel: true,
-	}
-	driver := New(Config{
-		Harness:      domain.HarnessCursor,
-		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
-		Probe:        func(context.Context) error { return nil },
-		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-		SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
-			if settings.Model == "" {
-				return nil
-			}
-			return []SessionOption{{ID: "model", Value: settings.Model}}
-		},
-	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	driver.useTestProcess(fakeLegacyKimiSpawn(agent))
-
-	conv, err := driver.Start(context.Background(), ports.ChatStartConfig{
-		WorkspacePath: t.TempDir(), Model: "composer-2.5",
-	})
-	if err != nil {
-		t.Fatalf("Start with CLI model alias: %v", err)
-	}
-	defer conv.Close()
-
-	agent.mu.Lock()
-	model, calls := agent.model, agent.modelCalls
-	agent.mu.Unlock()
-	if model != "composer-2.5[fast=false]" || calls != 1 {
-		t.Fatalf("legacy model setter = %q across %d calls, want advertised non-fast value", model, calls)
-	}
-}
-
-func TestACPDriverRejectsNonFastAliasWhenOnlyFastParameterizedChoiceIsAdvertised(t *testing.T) {
-	agent := &legacyKimiAgent{
-		currentModel: "auto",
-		availableModels: []legacyModelInfo{
-			{ModelID: "auto", Name: "Auto"},
-			{ModelID: "composer-2.5[fast=true]", Name: "Composer 2.5 Fast"},
-		},
-		rejectUnknownModel: true,
-	}
-	driver := New(Config{
-		Harness:      domain.HarnessCursor,
-		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
-		Probe:        func(context.Context) error { return nil },
-		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-		SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
-			if settings.Model == "" {
-				return nil
-			}
-			return []SessionOption{{ID: "model", Value: settings.Model}}
-		},
-	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	driver.useTestProcess(fakeLegacyKimiSpawn(agent))
-
-	_, err := driver.Start(context.Background(), ports.ChatStartConfig{
-		WorkspacePath: t.TempDir(), Model: "composer-2.5",
-	})
-	if !errors.Is(err, ports.ErrChatConfigOptionInvalid) {
-		t.Fatalf("Start with unavailable non-fast alias: err = %v, want ErrChatConfigOptionInvalid", err)
-	}
-	agent.mu.Lock()
-	calls := agent.modelCalls
-	agent.mu.Unlock()
-	if calls != 0 {
-		t.Fatalf("legacy model setter called %d times, want 0", calls)
-	}
-}
-
-func TestResolveLegacyModelChoiceDerivesParameterizedCursorAliases(t *testing.T) {
-	tests := []struct {
-		name      string
-		requested string
-		choice    string
-	}{
-		{
-			name:      "fast",
-			requested: "composer-2.5-fast",
-			choice:    "composer-2.5[fast=true]",
-		},
-		{
-			name:      "reasoning",
-			requested: "gpt-5.5-medium",
-			choice:    "gpt-5.5[context=272k,reasoning=medium,fast=false]",
-		},
-		{
-			name:      "reasoning and fast",
-			requested: "gpt-5.5-high-fast",
-			choice:    "gpt-5.5[context=272k,reasoning=high,fast=true]",
-		},
-		{
-			name:      "effort",
-			requested: "gemini-3.6-flash-high",
-			choice:    "gemini-3.6-flash[effort=high]",
-		},
-		{
-			name:      "reasoning effort",
-			requested: "gpt-5.5-low",
-			choice:    "gpt-5.5[reasoning_effort=low,fast=false]",
-		},
-		{
-			name:      "thinking with effort",
-			requested: "claude-opus-5-thinking-high",
-			choice:    "claude-opus-5[thinking=true,context=300k,effort=high,fast=false]",
-		},
-		{
-			name:      "thinking after effort",
-			requested: "claude-4.6-sonnet-medium-thinking",
-			choice:    "claude-4.6-sonnet[thinking=true,context=1m,effort=medium,fast=false]",
-		},
-		{
-			name:      "thinking without effort",
-			requested: "claude-4.5-sonnet-thinking",
-			choice:    "claude-4.5-sonnet[thinking=true,context=200k]",
-		},
-		{
-			name:      "cursor-prefixed grok",
-			requested: "cursor-grok-4.6-high-fast",
-			choice:    "grok-4.6[effort=high,fast=true]",
-		},
-		{
-			name:      "auto",
-			requested: "auto",
-			choice:    "default[]",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			choices := []ports.ChatConfigOptionChoice{{Value: tt.choice}}
-			got, ok := resolveLegacyModelChoice(choices, tt.requested)
-			if !ok || got != tt.choice {
-				t.Fatalf("resolveLegacyModelChoice(%q) = %q, %v; want %q, true", tt.requested, got, ok, tt.choice)
-			}
-		})
-	}
-}
-
-func TestResolveLegacyModelChoiceRejectsDroppedParameterizedSemantics(t *testing.T) {
-	tests := []struct {
-		name      string
-		requested string
-		choice    string
-	}{
-		{
-			name:      "thinking variant is not non-thinking alias",
-			requested: "claude-opus-5-high",
-			choice:    "claude-opus-5[thinking=true,context=300k,effort=high,fast=false]",
-		},
-		{
-			name:      "thinking without effort has no known alias",
-			requested: "claude-opus-5",
-			choice:    "claude-opus-5[thinking=true,context=300k,fast=false]",
-		},
-		{
-			name:      "unknown semantic parameter",
-			requested: "future-model",
-			choice:    "future-model[quality=high,fast=false]",
-		},
-		{
-			name:      "conflicting effort parameters",
-			requested: "gpt-5.5-high",
-			choice:    "gpt-5.5[reasoning=high,reasoning_effort=medium]",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			choices := []ports.ChatConfigOptionChoice{{Value: tt.choice}}
-			if got, ok := resolveLegacyModelChoice(choices, tt.requested); ok {
-				t.Fatalf("resolveLegacyModelChoice(%q) = %q, true; want rejection", tt.requested, got)
-			}
-		})
-	}
-}
-
-func TestResolveLegacyModelChoiceDistinguishesThinkingVariants(t *testing.T) {
-	choices := []ports.ChatConfigOptionChoice{
-		{Value: "claude-opus-5[thinking=false,context=300k,effort=high,fast=false]"},
-		{Value: "claude-opus-5[thinking=true,context=300k,effort=high,fast=false]"},
-	}
-	tests := []struct {
-		requested string
-		want      string
-	}{
-		{
-			requested: "claude-opus-5-high",
-			want:      choices[0].Value,
-		},
-		{
-			requested: "claude-opus-5-thinking-high",
-			want:      choices[1].Value,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.requested, func(t *testing.T) {
-			got, ok := resolveLegacyModelChoice(choices, tt.requested)
-			if !ok || got != tt.want {
-				t.Fatalf("resolveLegacyModelChoice(%q) = %q, %v; want %q, true", tt.requested, got, ok, tt.want)
-			}
-		})
-	}
-}
-
-// Hermes advertises provider-prefixed ids (auto:anthropic/claude-opus-4.6,
-// openrouter:anthropic/claude-opus-4.6) while its configuration names the bare
-// model. A bare value resolves through the provider-prefixed suffix, preferring
-// the auto: row when several providers list the same model.
-func TestResolveLegacyModelChoiceResolvesProviderPrefixedAdvertisedID(t *testing.T) {
-	hermes := []ports.ChatConfigOptionChoice{
-		{Value: "auto:anthropic/claude-opus-4.6"},
-		{Value: "openrouter:anthropic/claude-opus-4.6"},
-		{Value: "gemini:gemini-3.8-flash"},
-		{Value: "auto:openrouter/gpt-5.6"},
-	}
-	tests := []struct {
-		name      string
-		choices   []ports.ChatConfigOptionChoice
-		requested string
-		want      string
-	}{
-		{
-			name:      "bare config model resolves to the auto-prefixed advertised id",
-			choices:   hermes,
-			requested: "anthropic/claude-opus-4.6",
-			want:      "auto:anthropic/claude-opus-4.6",
-		},
-		{
-			name:      "bare model with a single provider match resolves to it",
-			choices:   hermes,
-			requested: "gemini-3.8-flash",
-			want:      "gemini:gemini-3.8-flash",
-		},
-		{
-			name:      "an exact advertised id still wins",
-			choices:   hermes,
-			requested: "openrouter:anthropic/claude-opus-4.6",
-			want:      "openrouter:anthropic/claude-opus-4.6",
-		},
-		{
-			name:      "a partial suffix is not a match",
-			choices:   hermes,
-			requested: "claude-opus-4.5",
-			want:      "",
-		},
-		{
-			name: "two providers without an auto row stay ambiguous",
-			choices: []ports.ChatConfigOptionChoice{
-				{Value: "openrouter:gpt-5.6"},
-				{Value: "azure:gpt-5.6"},
-			},
-			requested: "gpt-5.6",
-			want:      "",
-		},
-		{
-			name: "an auto row wins over several provider collisions",
-			choices: []ports.ChatConfigOptionChoice{
-				{Value: "openrouter:gpt-5.6"},
-				{Value: "azure:gpt-5.6"},
-				{Value: "auto:gpt-5.6"},
-			},
-			requested: "gpt-5.6",
-			want:      "auto:gpt-5.6",
-		},
-		{
-			name: "a stored auto id resolves to the provider row a loaded session offers",
-			choices: []ports.ChatConfigOptionChoice{
-				{Value: "openrouter:anthropic/claude-opus-4.6"},
-				{Value: "gemini:gemini-3.8-flash"},
-			},
-			requested: "auto:anthropic/claude-opus-4.6",
-			want:      "openrouter:anthropic/claude-opus-4.6",
-		},
-		{
-			name: "a stored auto id with two provider rows stays ambiguous",
-			choices: []ports.ChatConfigOptionChoice{
-				{Value: "openrouter:anthropic/claude-opus-4.6"},
-				{Value: "copilot:anthropic/claude-opus-4.6"},
-			},
-			requested: "auto:anthropic/claude-opus-4.6",
-			want:      "",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, ok := resolveModelChoice(domain.HarnessHermes, tt.choices, tt.requested)
-			if tt.want == "" {
-				if ok {
-					t.Fatalf("resolveLegacyModelChoice(%q) = %q, true; want rejection", tt.requested, got)
-				}
-				return
-			}
-			if !ok || got != tt.want {
-				t.Fatalf("resolveLegacyModelChoice(%q) = %q, %v; want %q, true", tt.requested, got, ok, tt.want)
-			}
-		})
-	}
-}
-
-func TestACPDriverRejectsLegacyModelAliasWithoutAdvertisedModelCatalog(t *testing.T) {
+func TestACPDriverRejectsModelWithoutAdvertisedModelCatalog(t *testing.T) {
 	agent := &legacyKimiAgent{
 		currentModel: "auto",
 		availableModels: []legacyModelInfo{
@@ -4477,7 +3881,7 @@ func TestACPDriverRejectsLegacyModelAliasWithoutAdvertisedModelCatalog(t *testin
 		rejectUnknownModel: true,
 	}
 	driver := New(Config{
-		Harness:      domain.HarnessCursor,
+		Harness:      domain.HarnessKimi,
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
@@ -4502,110 +3906,6 @@ func TestACPDriverRejectsLegacyModelAliasWithoutAdvertisedModelCatalog(t *testin
 	agent.mu.Unlock()
 	if calls != 0 {
 		t.Fatalf("legacy model setter called %d times, want 0", calls)
-	}
-}
-
-func TestACPDriverRejectsAmbiguousLegacyModelAlias(t *testing.T) {
-	agent := &legacyKimiAgent{
-		currentModel: "auto",
-		availableModels: []legacyModelInfo{
-			{ModelID: "composer-2.5[fast=false]", Name: "Composer 2.5"},
-			{ModelID: "composer-2.5[context=1m,fast=false]", Name: "Composer 2.5 1M"},
-		},
-		rejectUnknownModel: true,
-	}
-	driver := New(Config{
-		Harness:      domain.HarnessCursor,
-		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
-		Probe:        func(context.Context) error { return nil },
-		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	driver.useTestProcess(fakeLegacyKimiSpawn(agent))
-
-	_, err := driver.Start(context.Background(), ports.ChatStartConfig{
-		WorkspacePath: t.TempDir(), Model: "composer-2.5",
-	})
-	if !errors.Is(err, ports.ErrChatConfigOptionInvalid) {
-		t.Fatalf("Start with ambiguous model alias: err = %v, want ErrChatConfigOptionInvalid", err)
-	}
-	agent.mu.Lock()
-	calls := agent.modelCalls
-	agent.mu.Unlock()
-	if calls != 0 {
-		t.Fatalf("legacy model setter called %d times, want 0", calls)
-	}
-}
-
-// The composer sends Hermes' bare configured model while the legacy session
-// selector only advertises provider-prefixed ids. The launch must translate the
-// bare value to the auto:-prefixed advertised id before session/set_model.
-func TestACPDriverTranslatesBareConfigModelToProviderPrefixedAdvertisedID(t *testing.T) {
-	agent := &legacyKimiAgent{
-		currentModel: "openrouter:anthropic/claude-opus-4.6",
-		availableModels: []legacyModelInfo{
-			{ModelID: "auto:anthropic/claude-opus-4.6", Name: "Anthropic · anthropic/claude-opus-4.6"},
-			{ModelID: "openrouter:anthropic/claude-opus-4.6", Name: "OpenRouter · anthropic/claude-opus-4.6"},
-		},
-		rejectUnknownModel: true,
-	}
-	driver := New(Config{
-		Harness:      domain.HarnessHermes,
-		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
-		Probe:        func(context.Context) error { return nil },
-		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	driver.useTestProcess(fakeLegacyKimiSpawn(agent))
-
-	conv, err := driver.Start(context.Background(), ports.ChatStartConfig{
-		WorkspacePath: t.TempDir(), Model: "anthropic/claude-opus-4.6",
-	})
-	if err != nil {
-		t.Fatalf("Start with bare config model: %v", err)
-	}
-	defer conv.Close()
-	agent.mu.Lock()
-	model, calls := agent.model, agent.modelCalls
-	agent.mu.Unlock()
-	if calls != 1 || model != "auto:anthropic/claude-opus-4.6" {
-		t.Fatalf("session/set_model = (%q, %d calls), want the auto:-prefixed advertised id set once", model, calls)
-	}
-}
-
-// A composer start stores Hermes' auto:<model> id, but a restored session
-// offers the provider row auto: resolved to instead. Resume must re-resolve the
-// stored id rather than fail the restore with an unoffered model.
-func TestACPDriverResumesStoredAutoModelAgainstResolvedProviderRow(t *testing.T) {
-	agent := &legacyKimiAgent{
-		currentModel: "openrouter:anthropic/claude-opus-4.6",
-		availableModels: []legacyModelInfo{
-			{ModelID: "openrouter:anthropic/claude-opus-4.6", Name: "OpenRouter · anthropic/claude-opus-4.6"},
-			{ModelID: "gemini:gemini-3.8-flash", Name: "Gemini · gemini-3.8-flash"},
-		},
-		rejectUnknownModel: true,
-	}
-	driver := New(Config{
-		Harness: domain.HarnessHermes,
-		Capabilities: ports.ChatCapabilities{
-			ports.ChatCapabilityStreaming: true, ports.ChatCapabilityResume: true,
-		},
-		Probe:  func(context.Context) error { return nil },
-		Launch: func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	driver.useTestProcess(fakeLegacyKimiSpawn(agent))
-
-	conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
-		WorkspacePath: t.TempDir(), ProviderConversationID: "kimi-session-1",
-		Model: "auto:anthropic/claude-opus-4.6",
-	})
-	if err != nil {
-		t.Fatalf("Resume with stored auto: model: %v", err)
-	}
-	defer conv.Close()
-	agent.mu.Lock()
-	calls := agent.modelCalls
-	agent.mu.Unlock()
-	if calls != 0 {
-		t.Fatalf("session/set_model calls = %d, want none: the restored provider row is already current", calls)
 	}
 }
 
@@ -4851,9 +4151,9 @@ func TestDiscoverConfigOptionsReadsSessionCatalogWithoutPrompt(t *testing.T) {
 		selectConfigOption("model", "Model", "model", "sonnet", "sonnet", "opus"),
 	}}
 	driver := New(Config{
-		Harness: domain.HarnessCline,
+		Harness: domain.HarnessQwen,
 		Launch: func(context.Context, LaunchConfig) (Launch, error) {
-			return Launch{Command: "cline", Args: []string{"--acp"}}, nil
+			return Launch{Command: "qwen", Args: []string{"--acp"}}, nil
 		},
 	}, slog.New(slog.DiscardHandler))
 	driver.useTestProcess(fakeSpawn(agent))
@@ -4867,48 +4167,6 @@ func TestDiscoverConfigOptionsReadsSessionCatalogWithoutPrompt(t *testing.T) {
 	}
 	if agent.promptParams.Prompt != nil {
 		t.Fatalf("discovery sent a prompt: %#v", agent.promptParams)
-	}
-}
-
-// Discovery must read the legacy `models` session/new field. Hermes sends no
-// configOptions and lists its whole catalog under `models`, so the composer's
-// picker offered only the configured model before launch (review comment
-// 4365736482 on PR #6635).
-func TestDiscoverConfigOptionsReadsLegacyModels(t *testing.T) {
-	agent := &legacyKimiAgent{
-		currentModel: "auto:anthropic/claude-opus-4.6",
-		availableModels: []legacyModelInfo{
-			{ModelID: "auto:anthropic/claude-opus-4.6", Name: "Claude Opus 4.6 (auto)"},
-			{ModelID: "openrouter:anthropic/claude-opus-4.6", Name: "Claude Opus 4.6 (OpenRouter)"},
-		},
-	}
-	driver := New(Config{
-		Harness: domain.HarnessHermes,
-		Launch: func(context.Context, LaunchConfig) (Launch, error) {
-			return Launch{Command: "hermes", Args: []string{"acp"}}, nil
-		},
-	}, slog.New(slog.DiscardHandler))
-	driver.useTestProcess(fakeLegacyKimiSpawn(agent))
-
-	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	var model *ports.ChatConfigOption
-	for i := range got {
-		if got[i].ID == "model" {
-			model = &got[i]
-		}
-	}
-	if model == nil {
-		t.Fatalf("options = %#v, want the legacy model catalog", got)
-	}
-	if model.Current.Select != "auto:anthropic/claude-opus-4.6" || len(model.Choices) != 2 {
-		t.Fatalf("model option = %#v, want both advertised models with the current one selected", model)
-	}
-	if model.Choices[0].Value != "auto:anthropic/claude-opus-4.6" ||
-		model.Choices[1].Value != "openrouter:anthropic/claude-opus-4.6" {
-		t.Fatalf("model choices = %#v, want the advertised ids", model.Choices)
 	}
 }
 
@@ -5955,7 +5213,7 @@ func TestACPDriverFailsStartWhenRequiredLaunchOptionIsRejected(t *testing.T) {
 		configErr: acpsdk.NewInvalidParams(map[string]any{"error": "required option is unsupported"}),
 	}
 	driver := New(Config{
-		Harness:      domain.HarnessFake,
+		Harness:      domain.AgentHarness("test-agent"),
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
@@ -6225,40 +5483,6 @@ func TestACPHistoryReplaySplitsIDLessPromptsAfterAnswers(t *testing.T) {
 	}
 }
 
-// A shell-executing agent bound to the session workspace (hermes) reaches every
-// child directory from its cwd, so a multi-repo workspace's additional
-// directories need no ACP capability: they are dropped, not sent, and the
-// session starts instead of failing.
-func TestACPDriverImplicitWorkspaceDirectoriesStartsWithoutProviderSupport(t *testing.T) {
-	agent := &fakeAgent{promptNoPermission: true}
-	driver := New(Config{
-		Harness:                      domain.HarnessHermes,
-		Capabilities:                 ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
-		Probe:                        func(context.Context) error { return nil },
-		Launch:                       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-		ImplicitWorkspaceDirectories: true,
-	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	driver.useTestProcess(fakeSpawn(agent))
-
-	root := t.TempDir()
-	extra := t.TempDir()
-	conv, err := driver.Start(context.Background(), ports.ChatStartConfig{
-		WorkspacePath:         root,
-		AdditionalDirectories: []string{extra},
-	})
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	defer conv.Close()
-
-	agent.mu.Lock()
-	newParams := agent.newParams
-	agent.mu.Unlock()
-	if len(newParams.AdditionalDirectories) != 0 {
-		t.Fatalf("additional directories = %#v, want none sent", newParams.AdditionalDirectories)
-	}
-}
-
 // An agent that sandboxes file access to its declared roots and does not
 // advertise additional-directories support still fails a multi-repo spawn:
 // silently dropping the directories would hide work the agent cannot reach.
@@ -6281,22 +5505,20 @@ func TestACPDriverUnsupportedAdditionalDirectoriesStillFail(t *testing.T) {
 	}
 }
 
-func TestProviderPrefixedModelAliasesStayHermesOnly(t *testing.T) {
+func TestProviderPrefixedModelsRequireExactID(t *testing.T) {
 	choices := []ports.ChatConfigOptionChoice{{Value: "openrouter:model"}}
-	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessKimi, domain.HarnessCursor, domain.HarnessCline} {
-		for _, requested := range []string{"model", "auto:model"} {
-			if got, ok := resolveModelChoice(harness, choices, requested); ok {
-				t.Fatalf("%s resolved %q to %q; Hermes aliases must not change other harnesses", harness, requested, got)
-			}
+	for _, requested := range []string{"model", "auto:model"} {
+		if choiceOffered(choices, requested) {
+			t.Fatalf("unexpected alias %q", requested)
 		}
-		if got, ok := resolveModelChoice(harness, choices, "openrouter:model"); !ok || got != "openrouter:model" {
-			t.Fatalf("%s rejected exact model id: %q, %v", harness, got, ok)
-		}
+	}
+	if !choiceOffered(choices, "openrouter:model") {
+		t.Fatal("exact model ID not offered")
 	}
 }
 
-func TestLegacyModelDiscoveryStaysHermesOnly(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{"", domain.HarnessCline, domain.HarnessDeepSeek, domain.HarnessDevin} {
+func TestConfigDiscoveryUsesConfigOptions(t *testing.T) {
+	for _, harness := range []domain.AgentHarness{"", domain.HarnessGemini, domain.HarnessDeepSeek, domain.HarnessQwen} {
 		t.Run(string(harness), func(t *testing.T) {
 			agent := &legacyKimiAgent{}
 			driver := New(Config{
@@ -6317,8 +5539,8 @@ func TestLegacyModelDiscoveryStaysHermesOnly(t *testing.T) {
 	}
 }
 
-func TestToolPayloadContractStaysHarnessSpecific(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{domain.HarnessHermes, domain.HarnessClaudeCode, domain.HarnessKimi, domain.HarnessCursor} {
+func TestToolPayloadUsesInputContract(t *testing.T) {
+	for _, harness := range []domain.AgentHarness{domain.HarnessGemini, domain.HarnessClaudeCode, domain.HarnessKimi, domain.HarnessQwen} {
 		t.Run(string(harness), func(t *testing.T) {
 			conv := &conversation{harness: harness}
 			tool := &toolState{id: "tool", kind: acpsdk.ToolKindOther, rawInput: map[string]any{"task": "inspect"}}
@@ -6327,43 +5549,18 @@ func TestToolPayloadContractStaysHarnessSpecific(t *testing.T) {
 				t.Fatal(err)
 			}
 			key, absent := "input", "arguments"
-			if harness == domain.HarnessHermes {
-				key, absent = "arguments", "input"
-			}
 			if string(detail[key]) != `{"task":"inspect"}` || detail[absent] != nil {
 				t.Fatalf("%s tool payload = %s", harness, conv.toolEvent("turn", tool, true).Detail)
 			}
-			if _, exists := detail["locations"]; exists != (harness != domain.HarnessHermes) {
+			if _, exists := detail["locations"]; !exists {
 				t.Fatalf("%s changed its absent-field contract: %#v", harness, detail)
 			}
 		})
 	}
 }
 
-func TestModeSuppressionAppliesToLiveCatalogReplacements(t *testing.T) {
-	catalog := []acpsdk.SessionConfigOption{
-		selectConfigOption("model", "Model", "model", "one", "one", "two"),
-		selectConfigOption("edit_approval_policy", "Edits", "mode", "ask", "ask", "allow"),
-	}
-	for _, suppress := range []bool{false, true} {
-		conv := &conversation{capabilities: ports.ChatCapabilities{}, suppressSessionModes: suppress}
-		conv.replaceConfigOptions(catalog)
-		options, err := conv.ListConfigOptions(context.Background())
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := 2
-		if suppress {
-			want = 1
-		}
-		if len(options) != want || options[0].ID != "model" {
-			t.Fatalf("suppress=%v: options = %#v", suppress, options)
-		}
-	}
-}
-
-func TestModelAliasAdmissionUsesTheBindingHarness(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{domain.HarnessHermes, domain.HarnessKimi} {
+func TestModelAdmissionRejectsUnadvertisedAlias(t *testing.T) {
+	for _, harness := range []domain.AgentHarness{domain.HarnessKimi, domain.HarnessGemini} {
 		t.Run(string(harness), func(t *testing.T) {
 			agent := &legacyKimiAgent{
 				currentModel: "other",
@@ -6379,23 +5576,11 @@ func TestModelAliasAdmissionUsesTheBindingHarness(t *testing.T) {
 			}, slog.New(slog.DiscardHandler))
 			driver.useTestProcess(fakeLegacyKimiSpawn(agent))
 			conv, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir(), Model: "model"})
-			if harness != domain.HarnessHermes {
-				if conv != nil {
-					_ = conv.Close()
-				}
-				if !errors.Is(err, ports.ErrChatConfigOptionInvalid) {
-					t.Fatalf("non-Hermes Start error = %v, want invalid model", err)
-				}
-				return
+			if conv != nil {
+				_ = conv.Close()
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer conv.Close()
-			agent.mu.Lock()
-			defer agent.mu.Unlock()
-			if agent.model != "auto:model" {
-				t.Fatalf("Hermes selected %q, want auto:model", agent.model)
+			if !errors.Is(err, ports.ErrChatConfigOptionInvalid) {
+				t.Fatalf("Start error = %v, want invalid model", err)
 			}
 		})
 	}

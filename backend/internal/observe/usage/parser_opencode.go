@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -15,10 +16,9 @@ const (
 	openCodeStepFinish     = "step-finish"
 	openCodeCursorTieBits  = 10
 	openCodePricingVersion = "opencode:reported"
-	kiloPricingVersion     = "kilocode:reported"
 )
 
-var openCodeGatewayProviders = []string{"opencode", "kilo", "kilocode"}
+var openCodeGatewayProviders = []string{"opencode"}
 
 type openCodeStepRow struct {
 	PartID      string          `json:"part_id"`
@@ -96,9 +96,6 @@ LIMIT ?`,
 
 func parseOpenCode(source domain.UsageSourceContext, records []jsonlRecord, result *parseResult) {
 	keyPrefix, pricingVersion := "opencode", openCodePricingVersion
-	if source.Source.Kind == domain.UsageSourceKiloDB {
-		keyPrefix, pricingVersion = "kilocode", kiloPricingVersion
-	}
 	eventsByKey := make(map[string]domain.ModelUsageEvent)
 	for _, record := range records {
 		var row openCodeStepRow
@@ -162,4 +159,12 @@ func openCodeReportedCosts(cost *float64, pricingVersion string, ownGateway bool
 		return domain.UsageEventCosts{}
 	}
 	return domain.UsageEventCosts{EstimatedCostNanos: &nanos, PricingVersion: pricingVersion}
+}
+
+func usdToNanos(usd float64) (int64, bool) {
+	nanos := math.Round(usd * 1e9)
+	if math.IsNaN(nanos) || nanos < 0 || nanos >= math.MaxInt64 {
+		return 0, false
+	}
+	return int64(nanos), true
 }

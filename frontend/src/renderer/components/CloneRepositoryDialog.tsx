@@ -1,4 +1,4 @@
-import * as Dialog from "@radix-ui/react-dialog";
+import { Dialog } from "radix-ui";
 import { Dialog as NavigationDialog } from "./ui/dialog";
 import { ChevronLeft, Folder, Link2, LoaderCircle } from "@/components/app-icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
@@ -8,10 +8,6 @@ import type { components } from "../../api/schema";
 import type { CloneProgress } from "../hooks/usePreparedClone";
 import type { MessageKey } from "../i18n/messages";
 import { apiErrorMessage } from "../lib/api-client";
-import { aoBridge } from "../lib/bridge";
-import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
-import { AnimatedStepBody, FirstRunGitHubStep, type GitHubState, FirstRunImport, FirstRunSources, FirstRunWelcome, NO_GITHUB_STATE, WithGitHubState, WithImportOffer } from "./FirstRunSteps";
-import { GitHubRepoPicker } from "./GitHubRepoPicker";
 import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
 import { Input } from "./ui/input";
@@ -33,13 +29,8 @@ type DestinationCheck =
 	| { kind: "ready"; key: string; destination: CloneDestination }
 	| { kind: "error"; key: string; message: string };
 
-export const LAST_CLONE_DESTINATION_KEY = "ao.clone.lastDestinationParent";
 
 export default function CloneRepositoryDialog({
-	firstRun = false,
-	onOpenLocalFolder,
-	onStartStandaloneAgent,
-	onChatsImported,
 	cloning = false,
 	disabled,
 	error,
@@ -55,16 +46,9 @@ export default function CloneRepositoryDialog({
 	onError,
 	onChooseRemoteDestination,
 	open,
-	remote = false,
 	shake: externalShake = false,
-	existingProjectPaths = [],
 	value,
 }: {
-	firstRun?: boolean;
-	onOpenLocalFolder?: () => void;
-	onStartStandaloneAgent?: () => void;
-	/** Set when first run may offer the import step; runs once the import finished. */
-	onChatsImported?: () => void;
 	cloning?: boolean;
 	disabled: boolean;
 	error: string | null;
@@ -79,12 +63,9 @@ export default function CloneRepositoryDialog({
 	/** The git step the running clone last reported. */
 	progress?: CloneProgress | null;
 	onError?: (message: string) => void;
-	onChooseRemoteDestination?: () => void;
+	onChooseRemoteDestination: () => void;
 	open: boolean;
-	remote?: boolean;
 	shake?: boolean;
-	existingProjectPaths?: readonly string[];
-	existingProjectNames?: readonly string[];
 	value: CloneRepositoryDetails;
 }) {
 	const { t } = useTranslation();
@@ -93,17 +74,11 @@ export default function CloneRepositoryDialog({
 	const [checkAttempt, setCheckAttempt] = useState(0);
 	const [elapsed, setElapsed] = useState(0);
 	const repositoryCheckRequest = useRef(0);
-	const destinationPickerRequest = useRef(0);
 	const shakeFrame = useRef<number | null>(null);
 	const shakeTimer = useRef<number | null>(null);
 	const lastReportedRepositoryError = useRef<string | null>(null);
-	const [choosingDestination, setChoosingDestination] = useState(false);
 	const [repositoryFieldTouched, setRepositoryFieldTouched] = useState(false);
 	const [shake, setShake] = useState(false);
-	const [firstRunStep, setFirstRunStep] = useState<"welcome" | "import" | "github" | "sources" | "clone">(firstRun ? "welcome" : "clone");
-	// Back from the project step returns to the import step only if it was shown.
-	const [importOffered, setImportOffered] = useState(false);
-	const [destinationPickerError, setDestinationPickerError] = useState<string | null>(null);
 	const repositoryName = repositoryNameFromGitUrl(value.remoteUrl);
 	const repositoryAvatar = repositoryAvatarFromGitUrl(value.remoteUrl);
 	const hasRemoteUrl = value.remoteUrl.trim().length > 0;
@@ -111,17 +86,12 @@ export default function CloneRepositoryDialog({
 	const targetPath = repositoryName && hasDestination
 		? joinCloneDestination(value.destinationParent.trim(), repositoryName)
 		: "";
-	const projectExists = Boolean(
-		targetPath && existingProjectPaths.some((path) => sameProjectPath(path, targetPath)),
-	);
 	const urlError = hasRemoteUrl && !repositoryName ? t("createProject.cloneInvalidUrl") : null;
 	const checkKey = JSON.stringify([value.remoteUrl.trim(), value.destinationParent.trim()]);
 	const currentCheck = "key" in destinationCheck && destinationCheck.key === checkKey ? destinationCheck : null;
 	const destination = currentCheck?.kind === "ready" ? currentCheck.destination : null;
-	const duplicateError = repositoryName && projectExists ? t("createProject.cloneProjectExists") : null;
-	const deferredRepositoryError = urlError ?? duplicateError;
 	const inlineRepositoryError = (
-		repositoryFieldTouched || submitted ? deferredRepositoryError : null
+		repositoryFieldTouched || submitted ? urlError : null
 	);
 	const parentError = error === inlineRepositoryError ? null : error;
 	const destinationError = submitted && !hasDestination ? t("createProject.cloneDestinationRequired") : null;
@@ -129,9 +99,7 @@ export default function CloneRepositoryDialog({
 		repositoryName &&
 		destination && !destination.exists &&
 		hasDestination &&
-		!projectExists &&
-		!disabled &&
-		!choosingDestination,
+		!disabled,
 	);
 
 	const clearShake = useCallback(() => {
@@ -158,12 +126,9 @@ export default function CloneRepositoryDialog({
 	useEffect(() => {
 		if (open) return;
 		repositoryCheckRequest.current += 1;
-		destinationPickerRequest.current += 1;
 		setSubmitted(false);
 		setDestinationCheck({ kind: "idle" });
-		setChoosingDestination(false);
 		setRepositoryFieldTouched(false);
-		setDestinationPickerError(null);
 		lastReportedRepositoryError.current = null;
 		clearShake();
 	}, [clearShake, open]);
@@ -181,7 +146,6 @@ export default function CloneRepositoryDialog({
 
 	useEffect(() => () => {
 		repositoryCheckRequest.current += 1;
-		destinationPickerRequest.current += 1;
 		if (shakeFrame.current !== null) window.cancelAnimationFrame(shakeFrame.current);
 		if (shakeTimer.current !== null) window.clearTimeout(shakeTimer.current);
 	}, []);
@@ -213,39 +177,6 @@ export default function CloneRepositoryDialog({
 		return () => window.clearInterval(timer);
 	}, [activity]);
 
-	const chooseDestination = async () => {
-		if (remote) {
-			onChooseRemoteDestination?.();
-			return;
-		}
-		const requestId = ++destinationPickerRequest.current;
-		setDestinationPickerError(null);
-		setChoosingDestination(true);
-		try {
-			const selected = await aoBridge.app.chooseDirectory({
-				title: t("createProject.cloneChooseDestination"),
-				...(value.destinationParent ? { defaultPath: value.destinationParent } : {}),
-			});
-			if (requestId !== destinationPickerRequest.current) return;
-			if (!selected) return;
-			try {
-				window.localStorage.setItem(LAST_CLONE_DESTINATION_KEY, selected);
-			} catch {
-				// Remembering the folder is a convenience; cloning still works if
-				// browser storage is unavailable.
-			}
-			onChange({ ...value, destinationParent: selected });
-		} catch (err) {
-			if (requestId !== destinationPickerRequest.current) return;
-			const message = err instanceof Error ? err.message : t("createProject.couldNotAdd");
-			setDestinationPickerError(message);
-			triggerShake();
-			onError?.(message);
-		} finally {
-			if (requestId === destinationPickerRequest.current) setChoosingDestination(false);
-		}
-	};
-
 	const submit = (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
 		setSubmitted(true);
@@ -257,13 +188,6 @@ export default function CloneRepositoryDialog({
 			}
 			return;
 		}
-		if (!remote) {
-			try {
-				window.localStorage.setItem(LAST_CLONE_DESTINATION_KEY, value.destinationParent.trim());
-			} catch {
-				// Remembering the folder is optional.
-			}
-		}
 		onContinue({
 			...value,
 			remoteUrl: destination?.remoteUrl ?? value.remoteUrl.trim(),
@@ -273,109 +197,48 @@ export default function CloneRepositoryDialog({
 	};
 
 	return (
-		<NavigationDialog open={open} onOpenChange={(next) => !next && !disabled && !firstRun && onClose()}>
+		<NavigationDialog open={open} onOpenChange={(next) => !next && !disabled && onClose()}>
 			<Dialog.Portal>
-				<Dialog.Content onEscapeKeyDown={firstRun ? (event) => event.preventDefault() : undefined} onInteractOutside={firstRun ? (event) => event.preventDefault() : undefined} className={`fixed left-1/2 top-1/2 z-overlay flex max-h-[min(640px,calc(100svh-24px))] w-[min(560px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-(--color-border-overlay) bg-popover p-0 text-popover-foreground shadow-(--shadow-popover) data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out motion-reduce:animate-none ${shake || externalShake ? "modal-shake" : ""}`}>
-					{(() => {
-						const render = (gh: GitHubState) => {
-						const showRepoPicker = firstRun && gh.hasGitHub;
-						// Setup is offered only once the user reaches something git-related.
-						const gate = (run: () => void) => {
-							if (gh.needsSetup) setFirstRunStep("github");
-							else run();
-						};
-						const stepContent = (<>
-					{firstRun && firstRunStep === "welcome" ? (
-						onChatsImported ? (
-							<WithImportOffer>
-								{(offer) => (
-									<FirstRunWelcome
-										disabled={disabled}
-										onNext={() => {
-											setImportOffered(offer);
-											setFirstRunStep(offer ? "import" : "sources");
-										}}
-									/>
-								)}
-							</WithImportOffer>
-						) : (
-							<FirstRunWelcome disabled={disabled} onNext={() => setFirstRunStep("sources")} />
-						)
-					) : null}
-					{firstRun && firstRunStep === "import" && onChatsImported ? (
-						<FirstRunImport
-							onBack={() => setFirstRunStep("welcome")}
-							onClose={onClose}
-							onSkip={() => setFirstRunStep("sources")}
-							onNothingToImport={() => {
-								setImportOffered(false);
-								setFirstRunStep("sources");
-							}}
-							onImported={onChatsImported}
-						/>
-					) : null}
-					{firstRun && firstRunStep === "github" ? <FirstRunGitHubStep
-						onBack={() => setFirstRunStep("sources")}
-						onClose={onClose}
-						onDone={() => setFirstRunStep("clone")}
-					/> : null}
-					{firstRun && firstRunStep === "sources" ? (
-						<FirstRunSources
-							disabled={disabled}
-							gh={gh}
-							onBack={() => setFirstRunStep(importOffered ? "import" : "welcome")}
-							onClose={onClose}
-							onPickRepo={(remoteUrl) => {
-								onChange({ ...value, remoteUrl });
-								setFirstRunStep("clone");
-							}}
-							onSubmitUrl={(remoteUrl) => {
-								onChange({ ...value, remoteUrl });
-								gate(() => setFirstRunStep("clone"));
-							}}
-							onOpenLocalFolder={onOpenLocalFolder}
-							onStartStandaloneAgent={onStartStandaloneAgent}
-						/>
-					) : null}
-					{!firstRun || firstRunStep === "clone" ? <>
+				<Dialog.Content className={`fixed left-1/2 top-1/2 z-overlay flex max-h-[min(640px,calc(100svh-24px))] w-[min(560px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-(--color-border-overlay) bg-popover p-0 text-popover-foreground shadow-(--shadow-popover) data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out motion-reduce:animate-none ${shake || externalShake ? "modal-shake" : ""}`}>
+
 					<div className="relative flex shrink-0 items-center gap-3 px-4 pt-3">
 						<Button
 							type="button"
 							variant="secondary"
 							size="icon"
 							aria-label={t("createProject.cloneBack")}
-							disabled={disabled || choosingDestination}
-							onClick={firstRun ? () => setFirstRunStep("sources") : onBack}
+							disabled={disabled}
+							onClick={onBack}
 						>
 							<ChevronLeft className="size-4" aria-hidden="true" />
 						</Button>
 						<div className="min-w-0 flex-1 pr-8">
 							<Dialog.Title className="text-[18px] text-balance font-semibold text-[var(--color-text-import-title)]">
-								{firstRun ? t("firstRun.startProject") : t("createProject.cloneTitle")}
+								{t("createProject.cloneTitle")}
 							</Dialog.Title>
-							<Dialog.Description className={firstRun ? "mt-1 text-[13px] leading-5 text-muted-foreground" : "sr-only"}>
-								{firstRun ? t("firstRun.description") : t(remote ? "remote.cloneDescription" : "createProject.cloneDescription")}
+							<Dialog.Description className="sr-only">
+								{t("remote.cloneDescription")}
 							</Dialog.Description>
 						</div>
 						<CloseButton
 							aria-label={t("createProject.cloneClose")}
-							disabled={disabled || choosingDestination}
+							disabled={disabled}
 							onClick={onClose}
 						/>
 					</div>
 
 					<form className="min-h-0 overflow-y-auto" onSubmit={submit}>
 						<div className="space-y-4 px-4 pb-1 pt-4">
-							{parentError || destinationPickerError ? (
+							{parentError ? (
 								<div className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-pretty text-[12px] leading-5 text-destructive" role="alert">
-									{destinationPickerError ?? parentError}
+									{parentError}
 								</div>
 							) : null}
 
 							<div className="space-y-2">
 								<div className="relative">
 									<Label htmlFor="cloneRepositoryUrl" className="text-[13px] font-semibold text-[var(--color-text-import-title)]">
-										{showRepoPicker ? t("firstRun.pickRepo") : t("createProject.cloneRepositoryUrl")}
+										{t("createProject.cloneRepositoryUrl")}
 									</Label>
 									<AnimatePresence initial={false}>
 										{inlineRepositoryError ? (
@@ -394,17 +257,15 @@ export default function CloneRepositoryDialog({
 										) : null}
 									</AnimatePresence>
 								</div>
-								{showRepoPicker ? (
-									<GitHubRepoPicker disabled={disabled} value={value.remoteUrl} onChange={(remoteUrl) => onChange({ ...value, remoteUrl })} />
-								) : <div className="relative">
+								<div className="relative">
 									<Input
 										id="cloneRepositoryUrl"
 										autoFocus
 										autoCapitalize="none"
 										autoComplete="off"
 										aria-describedby={`cloneRepositoryUrlHelp${inlineRepositoryError ? " cloneRepositoryUrlError" : ""}`}
-										aria-invalid={urlError || duplicateError ? true : undefined}
-										className={`bg-[var(--color-bg-import-card)] pl-10 pr-10 text-[13px] ${firstRun ? "" : "font-mono"}`}
+										aria-invalid={urlError ? true : undefined}
+										className="bg-[var(--color-bg-import-card)] pl-10 pr-10 text-[13px] font-mono"
 										disabled={disabled}
 										placeholder={t("createProject.cloneRepositoryUrlPlaceholder")}
 										spellCheck={false}
@@ -416,7 +277,7 @@ export default function CloneRepositoryDialog({
 										<LoaderCircle className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 animate-spin text-muted-foreground" aria-label={t("createProject.cloneCheckingRepository", { defaultValue: "Checking destination" })} />
 									) : null}
 									<RepositoryOwnerIcon owner={repositoryAvatar?.owner ?? null} avatarUrl={repositoryAvatar?.url ?? null} />
-								</div>}
+								</div>
 								<span id="cloneRepositoryUrlHelp" className="sr-only">
 									{t("createProject.cloneRepositoryUrlHelp")}
 								</span>
@@ -431,10 +292,10 @@ export default function CloneRepositoryDialog({
 										<Folder className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[var(--color-text-import-muted)]" aria-hidden="true" />
 										<Input
 											id="cloneDestination"
-											className={`border-transparent bg-transparent pl-10 text-[13px] ${firstRun ? "" : "font-mono"}`}
+											className="border-transparent bg-transparent pl-10 text-[13px] font-mono"
 											aria-describedby={`cloneDestinationHelp${destinationError ? " cloneDestinationError" : ""}`}
 											aria-invalid={Boolean(destinationError)}
-											disabled={disabled || choosingDestination}
+											disabled={disabled}
 											autoCapitalize="none"
 											autoComplete="off"
 											spellCheck={false}
@@ -448,9 +309,9 @@ export default function CloneRepositoryDialog({
 										variant="ghost"
 										size="none"
 										className="h-full rounded-none border-0 border-l border-border/60 px-4"
-										disabled={disabled || choosingDestination}
+										disabled={disabled}
 										type="button"
-										onClick={() => void chooseDestination()}
+										onClick={onChooseRemoteDestination}
 									>
 										{t("createProject.cloneChoose")}
 									</Button>
@@ -493,12 +354,6 @@ export default function CloneRepositoryDialog({
 							</div>
 						</div>
 					</form>
-					</> : null}
-						</>);
-						return firstRun ? <AnimatedStepBody>{stepContent}</AnimatedStepBody> : stepContent;
-						};
-						return firstRun ? <WithGitHubState>{render}</WithGitHubState> : render(NO_GITHUB_STATE);
-					})()}
 				</Dialog.Content>
 			</Dialog.Portal>
 		</NavigationDialog>
@@ -714,17 +569,4 @@ function isProviderSubpage(host: string, segments: string[]): boolean {
 export function joinCloneDestination(parent: string, repositoryName: string): string {
 	const separator = parent.includes("\\") && !parent.includes("/") ? "\\" : "/";
 	return `${parent.replace(/[\\/]+$/, "")}${separator}${repositoryName}`;
-}
-
-export function sameProjectPath(
-	left: string,
-	right: string,
-	caseInsensitive = isMacPlatform() || isWindowsPlatform(),
-): boolean {
-	const normalize = (path: string) => path.replace(/[\\/]+$/, "").replaceAll("\\", "/");
-	const normalizedLeft = normalize(left);
-	const normalizedRight = normalize(right);
-	return caseInsensitive
-		? normalizedLeft.toLowerCase() === normalizedRight.toLowerCase()
-		: normalizedLeft === normalizedRight;
 }

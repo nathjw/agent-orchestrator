@@ -1,10 +1,8 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TaskComposerEffortControl, TaskComposerModelControl } from "@aoagents/product-ui";
-import { agentModelDisplayLabel, isConcreteModelID } from "../lib/agent-model-choices";
+import { agentModelDisplayLabel } from "../lib/agent-model-choices";
 import { fallbackEffort } from "../lib/effort";
-import { collapseModelVariants, findModelVariant, listsModelVariants, pickModelVariant } from "../lib/model-variants";
-import { ToggleRow } from "./chat/AgentSwitchPicker";
 import { NativeModePicker } from "./NativeModePicker";
 import { AgentModelCombobox } from "./settings/AgentModelCombobox";
 import { EffortPicker, type EffortAvailability } from "./settings/EffortPicker";
@@ -52,19 +50,13 @@ export function TaskModelPicker({
 	onModeChange,
 	onRefresh,
 	showFollowAgentAction,
-	allowNativeSelection = false,
 	footer,
-	modelHint,
 }: TaskComposerModelControl & {
 	onRefresh?: () => Promise<void>;
 	showFollowAgentAction: boolean;
 	hostId?: string;
-	/** Offer the native default as a choice and any model ID, as a cloud task can run them. */
-	allowNativeSelection?: boolean;
 	/** Where the listed models come from. */
 	footer?: ReactNode;
-	/** A quiet note beside one model's name, such as the one the orchestrator runs. */
-	modelHint?: { id: string; label: string };
 }) {
 	const { t } = useTranslation();
 
@@ -110,14 +102,8 @@ export function TaskModelPicker({
 			aria-label={t("newTask.model")}
 			value={value}
 			models={displayModels}
-			allowCustom={allowNativeSelection && catalog?.allowCustom}
-			customModelEntry={allowNativeSelection ? catalog?.customModelEntry : catalog?.customModelEntry === "configured" ? "configured" : "none"}
-			onCustom={allowNativeSelection ? onModelChange : undefined}
-			// Default sends no model, so the project's or the agent's own applies.
-			onUseDefault={allowNativeSelection ? () => onModelChange("") : undefined}
-			emptyLabel={allowNativeSelection ? t("newTask.cloudConfiguredDefault") : undefined}
+			customModelEntry={catalog?.customModelEntry === "configured" ? "configured" : "none"}
 			footer={footer}
-			modelHint={modelHint}
 			agentLabel={agentLabel}
 			onRefresh={onRefresh}
 			refreshing={catalog?.refreshState === "queued" || catalog?.refreshState === "refreshing"}
@@ -149,14 +135,6 @@ export function TaskModelSelection(props: TaskComposerModelControl & {
 	const selectedModel = value || models?.find((item) => item.isDefault)?.id || "";
 	const { selected, invalidEffort } = useModelTuning({ models, model: selectedModel, effort, onEffortChange, onValidityChange: props.onValidityChange });
 	const options = selected?.efforts?.filter((level) => level && level.toLowerCase() !== "default") ?? [];
-	const families = listsModelVariants(props.agentId) ? collapseModelVariants((models ?? []).filter((item) => isConcreteModelID(item.id))) : undefined;
-	const cursorChoice = families ? findModelVariant(families, selectedModel) : undefined;
-	const pickVariant = (want: { effort?: string; thinking?: boolean }) => {
-		if (cursorChoice) {
-			props.onModelChange(pickModelVariant(cursorChoice.family, { ...cursorChoice.variant, ...want }).id);
-			onEffortChange("");
-		}
-	};
 	const availability: EffortAvailability = !selected || selected.efforts === undefined ? "unknown" : options.length ? "supported" : "unsupported";
 	return <>
 		<div className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -171,17 +149,16 @@ export function TaskModelSelection(props: TaskComposerModelControl & {
 				onModeChange={(next) => { props.onModeChange(next); props.onModelChange(""); onEffortChange(""); }}
 			/>
 			<TaskEffortPicker id={`${props.id}-effort`} label={t("settings.models.effort")} disabled={props.disabled}
-				options={cursorChoice ? cursorChoice.family.efforts : options}
-				value={cursorChoice ? cursorChoice.variant.effort ?? "" : effort || fallbackEffort(options, selected?.defaultEffort) || ""}
-				defaultEffort={cursorChoice ? undefined : selected?.defaultEffort}
-				availability={cursorChoice ? "supported" : availability}
-				onChange={cursorChoice ? (next) => pickVariant({ effort: next }) : (next) => {
+				options={options}
+				value={effort || fallbackEffort(options, selected?.defaultEffort) || ""}
+				defaultEffort={selected?.defaultEffort}
+				availability={availability}
+				onChange={(next) => {
 					// An effort edit must stay attached to the model whose levels were offered.
 					props.onModelChange(selectedModel);
 					props.onModeChange("");
 					onEffortChange(next || selected?.defaultEffort || "");
 				}}
-				footer={cursorChoice?.family.hasThinkingChoice ? <ToggleRow label={t("agentSwitch.thinking")} checked={cursorChoice.variant.thinking} onChange={(thinking) => pickVariant({ thinking })} /> : undefined}
 			/>
 		</div>
 		{invalidEffort ? <p role="alert" className="text-xs text-warning">{t("settings.models.unsupportedTuning", { role: "" })}</p> : null}

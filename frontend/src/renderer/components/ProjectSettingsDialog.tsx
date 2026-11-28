@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
+import { Dialog } from "radix-ui";
 import { createPortal } from "react-dom";
 import { BackNavigationDialogScope, useBackNavigation } from "../lib/back-navigation";
 import { useTranslation } from "react-i18next";

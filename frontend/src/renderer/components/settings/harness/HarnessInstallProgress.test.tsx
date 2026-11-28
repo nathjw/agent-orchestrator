@@ -1,6 +1,6 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { InstallJob } from "../../../hooks/useHarnessUpdates";
+import type { InstallJob } from "../../../lib/harness-installs";
 import { installPercent, installStage } from "./describe-harness";
 import { HarnessInstallProgress, INSTALL_DONE_VISIBLE_MS, useInstallJustFinished } from "./HarnessInstallProgress";
 
@@ -27,7 +27,6 @@ describe("install stage", () => {
 		expect(installStage(job({ progress: { phase: "installing" } }))).toBe("installing");
 		expect(installStage(job({ status: "verifying", progress: { phase: "installing", percent: 80 } }))).toBe("verifying");
 		expect(installStage(job({ status: "succeeded" }))).toBeUndefined();
-		expect(installStage(job({ status: "waiting_for_idle" }))).toBeUndefined();
 	});
 
 	it("reports a percentage only while the installer stated one", () => {

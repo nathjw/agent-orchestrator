@@ -1,0 +1,29 @@
+# Workflows
+
+## Tasks and agents
+
+A project task owns its checkout and main agent. Additional named agents share that checkout and receive their own instructions and model settings. Assign distinct file scopes when editing concurrently. They do not claim the parent's PR or perform its cleanup. Standalone sessions support the same agent tabs within their scratch workspace.
+
+Archive stops and hides an agent while retaining its conversation. Restore reveals it without starting it. Lock stops work and blocks automatic input; unlocking does not replay cancelled work. Do not unlock or resume another agent just to force delivery.
+
+## Messaging and completion
+
+Choose completion notification behavior explicitly. A queued message, transport receipt, or report is not proof the requested work finished. Use stable request IDs for exact retries; conflicting reuse is an error. Saved joins wait for declared work outcomes and deliver synthesis without polling loops. Register artifacts before returning their links.
+
+The executable CLI guide is [using-ao](../backend/internal/skillassets/using-ao/SKILL.md); read only the relevant command document. Keep detailed command syntax there rather than duplicating it in project history logs.
+
+## Cooperative checkpoint pauses
+
+A pause is a persisted request to a named lead, not termination or a task lock. The lead must explicitly acknowledge it and its active turn must finish before readiness is reported. Only the original requester releases or cancels that pause ID. Resume becomes effective after durable provider acceptance/start evidence; queue admission alone is insufficient. Retained automated follow-ups remain held until the protocol releases them.
+
+## Queues and reviews
+
+Work queue items snapshot their execution settings at admission. Draft proposals need human approval before execution. Stop/resume and failure recovery must preserve saved ownership and attempt identity. Do not turn a proposal into executable work by bypassing that approval.
+
+PR stacks retain branch/base relationships and head identity. Merge readiness is checked against the current provider facts and expected head SHA. Session completion does not itself authorize a merge.
+
+Additional adversarial reviewers inspect the same saved PR heads independently. The primary reviewer first produces its own draft, then reconciles supporting reports and publishes the final review. Failed, cancelled or stale members do not count as approval. Internal review is not provider branch-protection approval and never authorizes merging by itself.
+
+## Artifacts and inspection
+
+Artifacts are session-owned files registered with the daemon. Preserve host/session identity in links, previews and downloads. Self-contained rendered pages and remote Browser inspection use the restricted remote surfaces; they do not grant the desktop local execution or general web automation.

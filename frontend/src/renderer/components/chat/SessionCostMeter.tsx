@@ -14,14 +14,13 @@ type Props = {
 	sessionId: string;
 	hostId?: string;
 	harness: string;
-	cloud?: boolean;
 	usage?: ConversationUsage;
 	running?: boolean;
 };
 
 /** Pricing and credentials stay on the owning daemon; other harnesses do no IO. */
 export function SessionCostMeter(props: Props) {
-	if (props.harness !== "claude-code" || props.cloud) return null;
+	if (props.harness !== "claude-code") return null;
 	if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && (!props.hostId || props.hostId === LOCAL_HOST)) return null;
 	return <ClaudeSessionCostMeter {...props} />;
 }

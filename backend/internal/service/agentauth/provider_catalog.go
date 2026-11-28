@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -38,33 +37,15 @@ type catalogEntry struct {
 }
 
 // providerCatalog lists a harness's providers, from a catalog file the
-// harness keeps on disk (path and read) or a table generated from its
-// release (static), and saves a key in that harness's own credential store.
+// harness keeps on disk, and saves a key in its own credential store.
 type providerCatalog struct {
-	path   func() (string, error)
-	read   func([]byte) ([]catalogEntry, error)
-	static []CatalogProvider
-	save   func(ctx context.Context, harness catalogHarness, providerID, key string) error
-}
-
-// catalogHarness is what a save needs to reach the installed harness.
-type catalogHarness struct {
-	binary  string
-	workDir string
-	command func(context.Context, string, ...string) *exec.Cmd
+	path func() (string, error)
+	read func([]byte) ([]catalogEntry, error)
+	save func(ctx context.Context, providerID, key string) error
 }
 
 var providerCatalogs = map[string]providerCatalog{
-	"opencode": {path: openCodeCatalogPath, read: readModelsDevCatalog, save: func(ctx context.Context, _ catalogHarness, providerID, key string) error {
-		return saveOpenCodeProviderKey(ctx, providerID, key)
-	}},
-	"pi": {static: piCatalog, save: func(ctx context.Context, _ catalogHarness, providerID, key string) error {
-		return savePiProviderKey(ctx, providerID, key)
-	}},
-	"omp":       {static: ompCatalog, save: saveOMPProviderKey},
-	"kilocode":  {path: kiloCatalogPath, read: readModelsDevCatalog, save: saveKiloProviderKey},
-	"mimo-code": {path: mimoCatalogPath, read: readModelsDevCatalog, save: saveMiMoProviderKey},
-	"crush":     {path: crushCatalogPath, read: readCatwalkCatalog, save: saveCrushProviderKey},
+	"opencode": {path: openCodeCatalogPath, read: readModelsDevCatalog, save: saveOpenCodeProviderKey},
 }
 
 var (
@@ -92,13 +73,6 @@ func catalogProviders(agentID string) ([]catalogEntry, bool) {
 	catalog, ok := providerCatalogs[agentID]
 	if !ok {
 		return nil, false
-	}
-	if catalog.static != nil {
-		entries := make([]catalogEntry, len(catalog.static))
-		for i, provider := range catalog.static {
-			entries[i] = catalogEntry{CatalogProvider: provider}
-		}
-		return entries, len(entries) > 0
 	}
 	path, err := catalog.path()
 	if err != nil {
@@ -239,17 +213,5 @@ func (s *Service) saveCatalogKey(ctx context.Context, plan Plan, providerID, key
 	if _, err := catalogProvider(agentID, providerID); err != nil {
 		return err
 	}
-	harness := catalogHarness{command: s.commandContext}
-	if len(plan.command) > 0 {
-		harness.binary = plan.command[0]
-	}
-	if s.dataDir != "" {
-		// A neutral directory, so a harness that reads .env files from its
-		// working directory never picks up a project's.
-		harness.workDir = filepath.Join(s.dataDir, authWorkspaceRootName, "ui-"+agentID)
-		if err := os.MkdirAll(harness.workDir, 0o700); err != nil {
-			return apierr.Unavailable("AGENT_AUTH_WORKSPACE_UNAVAILABLE", "The login workspace could not be prepared.")
-		}
-	}
-	return providerCatalogs[agentID].save(ctx, harness, providerID, key)
+	return providerCatalogs[agentID].save(ctx, providerID, key)
 }

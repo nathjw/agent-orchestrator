@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -181,7 +180,7 @@ func TestInterfaceTransitionReservedTranscriptRechecksAfterFencing(t *testing.T)
 	runtime.outputForCall = func(call int) string {
 		if call == 1 {
 			// Persistence starts after admission's missing-file check. The
-			// provider probe still cannot resume it, so stopping would lose work.
+			// provider probe still cannot resume it, so the source must be restored.
 			if err := os.WriteFile(rec.Metadata.NativeTranscriptPath, []byte("new turn"), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -197,7 +196,7 @@ func TestInterfaceTransitionReservedTranscriptRechecksAfterFencing(t *testing.T)
 	if settled.Phase != domain.SessionInterfaceTransitionFailed || settled.ErrorCode != "NATIVE_SESSION_MISSING" {
 		t.Fatalf("switch after persistence started = %+v", settled)
 	}
-	if runtime.destroyed != 0 || strings.Contains(fmt.Sprint(*log), "start:chat") {
-		t.Fatalf("source stopped despite losing untouched proof: %v", *log)
+	if runtime.created != 1 || store.sessions[rec.ID].Mode != domain.SessionModeTUI || fmt.Sprint(*log) != "[interrupt:tui:runtime-1 stop:tui:runtime-1 stop:tui:runtime-1 start:tui]" {
+		t.Fatalf("source not restored after losing untouched proof: %v", *log)
 	}
 }

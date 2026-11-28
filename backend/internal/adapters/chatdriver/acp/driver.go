@@ -63,9 +63,7 @@ type Config struct {
 	// InstallCheck optionally reports a missing chat adapter without starting
 	// anything. See ports.ChatInstallChecker.
 	InstallCheck func(context.Context) error
-	// RetryStartupExit starts the agent once more if it exits during its first handshake.
-	RetryStartupExit bool
-	Launch           func(context.Context, LaunchConfig) (Launch, error)
+	Launch       func(context.Context, LaunchConfig) (Launch, error)
 	// ValidateEnvironment checks required native configuration before session allocation.
 	ValidateEnvironment func(context.Context, map[string]string) error
 	// ValidateInitialize optionally admits only the tested ACP distribution and
@@ -73,12 +71,6 @@ type Config struct {
 	// invoking an adapter-specific version flag, which many stdio agents do not
 	// implement and which can emit protocol bytes instead of a version string.
 	ValidateInitialize func(acpsdk.InitializeResponse) error
-	// AfterInitialize runs once on a freshly initialized provider connection,
-	// before any session is created. It is for bindings whose agent needs a
-	// one-time ACP call on the connection, such as authenticating with a method
-	// the user has already completed elsewhere. It does not run when AO
-	// reattaches to a persistent host, whose provider is already set up.
-	AfterInitialize func(context.Context, *acpsdk.ClientSideConnection, acpsdk.InitializeResponse, LaunchConfig) error
 	// SessionMeta carries adapter-defined ACP extensions whenever AO creates the
 	// provider-side session object: session/new, session/load, or
 	// session/resume. Standing context such as a system prompt is process input,
@@ -95,11 +87,6 @@ type Config struct {
 	// resumed conversation that already has turns received it then, so it is not
 	// repeated (see conversation.setSessionPreamble).
 	SessionPreamble func(LaunchConfig) []acpsdk.ContentBlock
-	// ResetsConversation reports a prompt the agent answers by clearing its
-	// conversation in place (Hermes' `/reset`). The session id survives, so no
-	// relaunch re-delivers SessionPreamble: the reset prompt is sent without it,
-	// and once that turn completes the preamble leads the next prompt again.
-	ResetsConversation func([]acpsdk.ContentBlock) bool
 	// SessionMode maps AO's approval vocabulary onto this ACP agent's mode ids.
 	// Empty means "leave the provider/user default unchanged".
 	SessionMode func(ports.PermissionMode) string
@@ -107,22 +94,6 @@ type Config struct {
 	// harness whose ACP servers name their modes differently. It overrides
 	// SessionMode when it returns a mapping.
 	SessionModeForAgent func(acpsdk.InitializeResponse) func(ports.PermissionMode) string
-	// SuppressSessionModes drops the agent's mode surfaces from the
-	// config-option catalog: the legacy session-mode list and any
-	// mode-category config option. It is for agents whose modes are pure
-	// approval policies AO already maps onto its own permission picker —
-	// surfacing either surface renders one setting twice, and the provider
-	// copy then looks like a mode that flips under the user whenever the
-	// approval choice moves.
-	SuppressSessionModes bool
-	// ImplicitWorkspaceDirectories declares that this agent's filesystem reach
-	// is the whole workspace root through its own process (a shell-executing
-	// agent bound to the session cwd), so multi-repo workspaces' child
-	// directories need no ACP additional-directories support: they are
-	// reachable from the agent's cwd and are simply not sent on the wire. An
-	// agent that sandboxes file access to its declared roots must NOT set
-	// this.
-	ImplicitWorkspaceDirectories bool
 	// SessionOptions maps AO's per-turn choices onto ACP config option ids.
 	SessionOptions func(ports.ChatTurnSettings) []SessionOption
 	// LaunchSessionOptions returns config options whose value is fixed for the
@@ -157,13 +128,8 @@ type Config struct {
 	// extension, which is enabled when the agent advertises it.
 	SteerRequest *SteerRequest
 	// SteerDrain is for an agent that collects mid-turn guidance itself with
-	// an agent-to-client request. It takes precedence over SteerPrompt and
-	// SteerRequest.
+	// an agent-to-client request. It takes precedence over SteerRequest.
 	SteerDrain *SteerDrain
-	// SteerPrompt is for an agent that takes mid-turn guidance as another
-	// session/prompt on the running session. It takes precedence over
-	// SteerRequest.
-	SteerPrompt *SteerPrompt
 	// ValidateTurnSettings rejects provider settings that cannot be applied to a
 	// live process. The initial permission mode is the launch-time value.
 	ValidateTurnSettings TurnSettingsValidator
@@ -187,24 +153,10 @@ type Config struct {
 	// session, for a binding that reads the failure from the agent's own record,
 	// and whether the turn brought any reply text or tool call.
 	SessionPromptResponseFailure func(sessionID string, response acpsdk.PromptResponse, answered bool) error
-	// PromptErrorFailure lets a provider binding restate a session/prompt the
-	// agent answered with a JSON-RPC error, given whether the turn brought any
-	// reply text or tool call. A nil result keeps the generic error, and an
-	// authentication refusal never reaches it.
-	PromptErrorFailure func(err error, answered bool) error
 	// HistoryNotice reports a replayed user message chunk that the agent wrote
 	// into its own transcript. Replay starts no turn for it, so the agent's
 	// output after it stays in the turn before, as it did live.
 	HistoryNotice func(string) bool
-	// HistoryUserChunkIsMessage makes each id-less replayed user chunk its own
-	// prompt, for an agent that replays a user message as one chunk (pi-acp).
-	HistoryUserChunkIsMessage bool
-	// HistoryReconciler rewrites one completed session/load replay before it
-	// becomes the conversation's history snapshot, for an agent whose replay
-	// carries rows AO never saw live. It runs after stable event identities are
-	// assigned, so an identical provider replay stays identical after the same
-	// rewrite. See hermesacp for the motivating shape.
-	HistoryReconciler func([]ports.ChatEvent) []ports.ChatEvent
 	// NativeHistory supplies authoritative, settled provider history when ACP
 	// supports resume without load/replay. Each call must perform provider I/O.
 	NativeHistory func(context.Context, LaunchConfig, string) ([]ports.ChatEvent, error)
@@ -353,54 +305,11 @@ func (d *Driver) openConfigDiscovery(ctx context.Context, workingDir string) (*c
 		return nil, nil, normalizeACPError("ACP session/new", err)
 	}
 	options := normalizeConfigOptions(resp.ConfigOptions)
-	if d.cfg.Harness == domain.HarnessHermes {
-		// Hermes lists its model catalog only in the legacy response field.
-		options = normalizeSessionOptions(d.suppressedModeOptions(resp.ConfigOptions), conv.legacyWire.modelState(), d.sessionModes(resp.Modes))
-	}
 	conv.mu.Lock()
 	conv.sessionID = string(resp.SessionId)
 	conv.configOptions = cloneConfigOptions(options)
 	conv.mu.Unlock()
 	return conv, options, nil
-}
-
-// sessionModes drops a legacy session-mode list whose catalog the binding
-// suppresses; see Config.SuppressSessionModes.
-func (d *Driver) sessionModes(modes *acpsdk.SessionModeState) *acpsdk.SessionModeState {
-	if d.cfg.SuppressSessionModes {
-		return nil
-	}
-	return modes
-}
-
-// suppressedModeOptions drops mode-category config options when the binding
-// suppresses its session-mode surfaces. Agents advertise the same approval
-// policy on both channels — the legacy session-mode list and a mode-category
-// config option (Hermes' `edit_approval_policy`) — and SuppressSessionModes
-// must cover both: either one renders a provider mode picker beside AO's
-// permission picker, and the two disagree (Hermes offers three provider
-// policies where AO offers four permission modes).
-func (d *Driver) suppressedModeOptions(options []acpsdk.SessionConfigOption) []acpsdk.SessionConfigOption {
-	if !d.cfg.SuppressSessionModes {
-		return options
-	}
-	return withoutModeOptions(options)
-}
-
-func withoutModeOptions(options []acpsdk.SessionConfigOption) []acpsdk.SessionConfigOption {
-	out := make([]acpsdk.SessionConfigOption, 0, len(options))
-	for _, option := range options {
-		if option.Select != nil && option.Select.Category != nil &&
-			*option.Select.Category == acpsdk.SessionConfigOptionCategoryMode {
-			continue
-		}
-		if option.Boolean != nil && option.Boolean.Category != nil &&
-			*option.Boolean.Category == acpsdk.SessionConfigOptionCategoryMode {
-			continue
-		}
-		out = append(out, option)
-	}
-	return out
 }
 
 // Harness identifies the AO harness this ACP transport adapts.
@@ -508,8 +417,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	// capability is downgraded in conversationCapabilities, and Resume()
 	// returns ErrChatResumeFailed if called.
 	additional, err := normalizeAdditionalDirectories(cfg.WorkspacePath, cfg.AdditionalDirectories,
-		init.AgentCapabilities.SessionCapabilities.AdditionalDirectories != nil,
-		d.cfg.ImplicitWorkspaceDirectories)
+		init.AgentCapabilities.SessionCapabilities.AdditionalDirectories != nil)
 	if err != nil {
 		conv.discard()
 		return nil, err
@@ -564,8 +472,8 @@ func (d *Driver) openNewSession(
 	conv.start(
 		string(resp.SessionId), conversationCapabilities(d.cfg.Capabilities, init, steeringFor(d.cfg)),
 		modeFor, d.cfg.SessionOptions, permissionFor,
-		settings.Approval, d.cfg.ValidateTurnSettings, d.suppressedModeOptions(resp.ConfigOptions),
-		conv.legacyWire.modelState(), d.sessionModes(resp.Modes),
+		settings.Approval, d.cfg.ValidateTurnSettings, resp.ConfigOptions,
+		conv.legacyWire.modelState(), resp.Modes,
 	)
 	if d.cfg.EncodeProviderConversationID != nil {
 		conv.setReportedProviderConversationID(d.cfg.EncodeProviderConversationID(string(resp.SessionId)))
@@ -717,8 +625,8 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		conv.start(
 			cfg.ProviderConversationID, conversationCapabilities(d.cfg.Capabilities, init, steeringFor(d.cfg)),
 			modeFor, d.cfg.SessionOptions, permissionFor,
-			cfg.Permissions, d.cfg.ValidateTurnSettings, d.suppressedModeOptions(setup.ConfigOptions),
-			setup.Models, d.sessionModes(setup.Modes),
+			cfg.Permissions, d.cfg.ValidateTurnSettings, setup.ConfigOptions,
+			setup.Models, setup.Modes,
 		)
 		conv.setReportedProviderConversationID(reportedProviderConversationID)
 		conv.initialPermission = ports.PermissionMode(live.InitialPermissions)
@@ -747,8 +655,7 @@ func (d *Driver) resumeSession(
 		return nil, fmt.Errorf("%w: ACP agent supports neither session/load nor session/resume", ports.ErrChatResumeFailed)
 	}
 	additional, err := normalizeAdditionalDirectories(cfg.WorkspacePath, cfg.AdditionalDirectories,
-		init.AgentCapabilities.SessionCapabilities.AdditionalDirectories != nil,
-		d.cfg.ImplicitWorkspaceDirectories)
+		init.AgentCapabilities.SessionCapabilities.AdditionalDirectories != nil)
 	if err != nil {
 		conv.discard()
 		if isACPAuthRequired(err) {
@@ -818,8 +725,8 @@ func (d *Driver) resumeSession(
 	conv.start(
 		cfg.ProviderConversationID, conversationCapabilities(d.cfg.Capabilities, init, steeringFor(d.cfg)),
 		modeFor, d.cfg.SessionOptions, permissionFor,
-		cfg.Permissions, d.cfg.ValidateTurnSettings, d.suppressedModeOptions(configOptions),
-		conv.legacyWire.modelState(), d.sessionModes(modes),
+		cfg.Permissions, d.cfg.ValidateTurnSettings, configOptions,
+		conv.legacyWire.modelState(), modes,
 	)
 	conv.setReportedProviderConversationID(reportedProviderConversationID)
 	// Standing context is process input, not transcript history, so a resumed
@@ -906,45 +813,11 @@ func (d *Driver) connect(
 		}
 		return reopen("initialize_replaced")
 	}
-	if err == nil || !d.cfg.RetryStartupExit || proc.reconnected || !isACPPeerDisconnected(err) {
-		return conv, init, state, err
-	}
-	// Some agents exit during a cold first handshake (pi-acp while its
-	// background daemon comes up); a second start finds it running.
-	d.log.Info("chat: ACP agent exited during its first handshake; starting it once more",
-		"sessionID", cfg.SessionID, "harness", d.cfg.Harness, "error", err)
-	select {
-	case <-time.After(startupRetryDelay):
-	case <-ctx.Done():
-		// The caller classifies by its context: a retry wait cut short by the
-		// spawn's deadline is a timeout, not the agent's exit.
-		return nil, acpsdk.InitializeResponse{}, nil, errors.Join(ctx.Err(), err)
-	}
-	return reopen("initialize_retry")
+	return conv, init, state, err
 }
 
 // errHostNeverStarted is a reattached persistent host that holds no session.
 var errHostNeverStarted = errors.New("persistent ACP host never finished starting")
-
-// startupRetryDelay lets an exited agent release its host before the retry.
-const startupRetryDelay = 500 * time.Millisecond
-
-// isACPPeerDisconnected reports a request unanswered because the agent exited.
-func isACPPeerDisconnected(err error) bool {
-	var requestErr *acpsdk.RequestError
-	if !errors.As(err, &requestErr) {
-		return false
-	}
-	data, _ := requestErr.Data.(map[string]any)
-	reason, _ := data["error"].(string)
-	// The handshake can also fail writing to the gone process's input.
-	for _, gone := range []string{"peer disconnected", "io: read/write on closed pipe", "broken pipe", "file already closed"} {
-		if strings.Contains(reason, gone) {
-			return true
-		}
-	}
-	return false
-}
 
 func (d *Driver) initialize(
 	ctx context.Context,
@@ -955,19 +828,14 @@ func (d *Driver) initialize(
 		proc, d.log, cfg.ProviderScopeID, d.cfg.ClientExtension, d.clientExtensionAliases(),
 	)
 	conv.harness = d.cfg.Harness
-	conv.suppressSessionModes = d.cfg.SuppressSessionModes
-	conv.resetsConversation = d.cfg.ResetsConversation
 	conv.steering = steeringFor(d.cfg)
 	conv.onAuthRejected = d.cfg.OnAuthRejected
 	conv.promptResponseFailure = d.cfg.PromptResponseFailure
 	conv.promptFailureCode = d.cfg.PromptFailureCode
 	conv.sessionPromptResponseFailure = d.cfg.SessionPromptResponseFailure
-	conv.promptErrorFailure = d.cfg.PromptErrorFailure
 	conv.hibernationCheck = d.cfg.CanHibernate
 	conv.decodeConversationID = d.cfg.DecodeProviderConversationID
 	conv.historyNotice = d.cfg.HistoryNotice
-	conv.historyUserChunkIsMessage = d.cfg.HistoryUserChunkIsMessage
-	conv.historyReconciler = d.cfg.HistoryReconciler
 	conv.plansSpanTurns = d.cfg.PlansSpanTurns
 	conv.requireAdvertised = d.cfg.RequireAdvertisedOptions
 	if d.cfg.ServedModel != nil {
@@ -1064,12 +932,6 @@ func (d *Driver) initialize(
 	}
 	conv.canDeleteFork = init.AgentCapabilities.SessionCapabilities.Delete != nil
 	conv.handshake = init
-	if d.cfg.AfterInitialize != nil {
-		if err := d.cfg.AfterInitialize(ctx, conv.conn, init, cfg); err != nil {
-			conv.discard()
-			return nil, acpsdk.InitializeResponse{}, nil, normalizeACPError("ACP after initialize", err)
-		}
-	}
 	return conv, init, nil, nil
 }
 

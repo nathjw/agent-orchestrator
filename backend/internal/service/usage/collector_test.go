@@ -15,7 +15,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
@@ -106,92 +105,6 @@ func TestCollectorPersistsOnlyCanonicalClaudeProviderHints(t *testing.T) {
 				t.Fatalf("persisted provider hint = %q, want %q", bindings[0].ProviderHint, test.want)
 			}
 		})
-	}
-}
-
-// Break caught: a Claude binding that predates its first hook holds events that
-// can never be attributed, because a Claude transcript names no provider. The
-// hook's route hint is the only evidence, and it arrives long after those events
-// were stored — so the moment it lands has to reopen historical repair, or the
-// session stays unpriced until the next daemon start.
-func TestCollectorReopensHistoricalRepairWhenAClaudeRouteFirstArrives(t *testing.T) {
-	store := collectorTestStore(t)
-	const nativeID = "native-late-route"
-	session := collectorTestSession(t, store, domain.HarnessClaudeCode, nativeID, false)
-	collector := NewCollector(store, SourceRoots{}, nil)
-	resolved := 0
-	collector.OnRouteResolved(func() { resolved++ })
-
-	hook := func(hint string) {
-		t.Helper()
-		if err := collector.RecordHook(context.Background(), session.ID, HookSignal{
-			Harness:         domain.HarnessClaudeCode,
-			Event:           "session-start",
-			NativeSessionID: nativeID,
-			ModelID:         "claude-test",
-			ProviderHint:    hint,
-		}); err != nil {
-			t.Fatalf("record hook: %v", err)
-		}
-	}
-
-	// A binding created without a route has no history to reopen yet.
-	hook("")
-	if resolved != 0 {
-		t.Fatalf("route resolutions = %d after the first routeless hook, want 0", resolved)
-	}
-
-	hook("anthropic")
-	if resolved != 1 {
-		t.Fatalf("route resolutions = %d once the route arrives, want 1", resolved)
-	}
-
-	// Every later hook repeats the same route. Reopening repair on each one
-	// would rescan every legacy source on every turn.
-	hook("anthropic")
-	if resolved != 1 {
-		t.Fatalf("route resolutions = %d after a repeat route, want it to stay 1", resolved)
-	}
-}
-
-// Break caught: the first hook can prove that a custom Claude route exists
-// without naming it. When a later hook identifies that route, treating the
-// non-empty "unidentified" sentinel as already resolved leaves the historical
-// events on their inferred or unavailable price until the next daemon start.
-func TestCollectorReopensHistoricalRepairWhenAClaudeRouteBecomesIdentified(t *testing.T) {
-	store := collectorTestStore(t)
-	const nativeID = "native-identified-route"
-	session := collectorTestSession(t, store, domain.HarnessClaudeCode, nativeID, false)
-	collector := NewCollector(store, SourceRoots{}, nil)
-	resolved := 0
-	collector.OnRouteResolved(func() { resolved++ })
-
-	hook := func(hint string) {
-		t.Helper()
-		if err := collector.RecordHook(context.Background(), session.ID, HookSignal{
-			Harness:         domain.HarnessClaudeCode,
-			Event:           "session-start",
-			NativeSessionID: nativeID,
-			ModelID:         "claude-test",
-			ProviderHint:    hint,
-		}); err != nil {
-			t.Fatalf("record hook: %v", err)
-		}
-	}
-
-	hook(pricing.UnidentifiedBillingRoute)
-	if resolved != 0 {
-		t.Fatalf("route resolutions = %d after the unidentified route, want 0", resolved)
-	}
-
-	hook("anthropic")
-	if resolved != 1 {
-		t.Fatalf("route resolutions = %d once the route is identified, want 1", resolved)
-	}
-
-	hook("anthropic")
-	if resolved != 1 {
-		t.Fatalf("route resolutions = %d after a repeat route, want it to stay 1", resolved)
 	}
 }
 
@@ -709,7 +622,7 @@ func TestCollectorIgnoresIneligibleHooks(t *testing.T) {
 	}{
 		{"terminated session", "process-exited", domain.HarnessClaudeCode, domain.ActivityIdle, true, true},
 		{"terminal recovery without source", "process-exited", domain.HarnessClaudeCode, domain.ActivityExited, false, false},
-		{"unsupported harness", "post-tool-use", domain.HarnessAider, domain.ActivityIdle, false, false},
+		{"unsupported harness", "post-tool-use", domain.HarnessCopilot, domain.ActivityIdle, false, false},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -1204,7 +1117,7 @@ func TestCollectorBackfillsOnlyNonTerminatedSupportedSessions(t *testing.T) {
 	store := collectorTestStore(t)
 	active := collectorTestSession(t, store, domain.HarnessClaudeCode, "active-native", false)
 	_ = collectorTestSession(t, store, domain.HarnessClaudeCode, "terminated-native", true)
-	_ = collectorTestSession(t, store, domain.HarnessAider, "unsupported-native", false)
+	_ = collectorTestSession(t, store, domain.HarnessCopilot, "unsupported-native", false)
 	root := filepath.Join(t.TempDir(), "projects")
 	path := filepath.Join(root, "workspace", "active-native.jsonl")
 	mustNoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
@@ -2129,18 +2042,11 @@ func TestSourceKindForHarness(t *testing.T) {
 		{harness: domain.HarnessClaudeCode, want: domain.UsageSourceClaudeMain, ok: true},
 		{harness: domain.HarnessCodex, want: domain.UsageSourceCodexRollout, ok: true},
 		{harness: domain.HarnessKimi, want: domain.UsageSourceKimiWire, ok: true},
-		{harness: domain.HarnessPi, want: domain.UsageSourcePiSession, ok: true},
 		{harness: domain.HarnessQwen, want: domain.UsageSourceQwenMonthly, ok: true},
-		{harness: domain.HarnessOMP, want: domain.UsageSourceOMPSession, ok: true},
-		{harness: domain.HarnessKimchi, want: domain.UsageSourceKimchiSession, ok: true},
-		{harness: domain.HarnessGoose, want: domain.UsageSourceGooseLedger, ok: true},
 		{harness: domain.HarnessOpenCode, want: domain.UsageSourceOpenCodeDB, ok: true},
-		{harness: domain.HarnessKilocode, want: domain.UsageSourceKiloDB, ok: true},
-		{harness: domain.HarnessPrimeAgent, want: domain.UsageSourcePrimeAgentSession, ok: true},
 		{harness: domain.HarnessGrok, want: domain.UsageSourceGrokUsage, ok: true},
 		{harness: domain.HarnessDeepSeek, want: domain.UsageSourceDeepSeekSession, ok: true},
-		{harness: domain.HarnessAgy, want: domain.UsageSourceAgyConversation, ok: true},
-		{harness: domain.HarnessAider, ok: false},
+		{harness: domain.HarnessCopilot, ok: false},
 	}
 	for _, tt := range tests {
 		got, ok := sourceKindForHarness(tt.harness)

@@ -64,24 +64,10 @@ func nativeLoginMethods(agentID string) []LoginMethod {
 		return []LoginMethod{{"browser", "Claude subscription", false}, {"console", "Anthropic Console", false}, {"sso", "Organization SSO", false}, {claudeSetupTokenMethod, "Setup token", true}}
 	case "codex":
 		return []LoginMethod{{"browser", "ChatGPT in browser", false}, {"device_code", "Device code", false}, {"api_key", "OpenAI API key", true}, {"access_token", "Access token", true}}
-	case "cline":
-		return []LoginMethod{{"browser", "Cline account in browser", false}, {"native", "Other native sign-in", false}}
-	case "kiro":
-		return []LoginMethod{{"browser", "Kiro account in browser", false}}
-	case "cursor":
-		return []LoginMethod{{"browser", "Cursor account in browser", false}}
-	case "continue":
-		return []LoginMethod{{"browser", "Continue account in browser", false}}
 	case "grok":
 		return []LoginMethod{{"browser", "Grok account in browser", false}}
-	case "command-code":
-		return []LoginMethod{{"browser", "Command Code account in browser", false}}
 	case "opencode", "opencode-v2":
 		return []LoginMethod{{"anthropic_key", "Anthropic API key", true}, {"openai_key", "OpenAI API key", true}, {"openrouter_key", "OpenRouter API key", true}, {"native", "Other native sign-in", false}}
-	case "codewhale":
-		return []LoginMethod{{"codewhale_deepseek_key", "DeepSeek API key", true}, {"codewhale_openai_key", "OpenAI API key", true}, {"codewhale_openrouter_key", "OpenRouter API key", true}}
-	case "aider":
-		return []LoginMethod{{"aider_openai_key", "OpenAI API key", true}, {"aider_anthropic_key", "Anthropic API key", true}, {"aider_openrouter_key", "OpenRouter API key", true}, {"aider_deepseek_key", "DeepSeek API key", true}, {"aider_gemini_key", "Gemini API key", true}}
 	case "gemini":
 		return []LoginMethod{{"gemini_api_key", "Google AI Studio API key", true}, {"native", "Other native sign-in", false}}
 	case "deepseek-harness":
@@ -93,7 +79,7 @@ func nativeLoginMethods(agentID string) []LoginMethod {
 		return []LoginMethod{{"device_code_global", "Kimi account (kimi.ai)", false}, {"device_code_cn", "Kimi account (kimi.com)", false}, {"native", "Other native sign-in", false}}
 	default:
 		// A plan whose login screen opens only when the user types terminalInput
-		// (Droid, Qwen, Prime Agent) has no reviewed way to reach it in a hidden
+		// (Qwen) has no reviewed way to reach it in a hidden
 		// PTY: those keep the visible terminal login.
 		if plan, ok := planByAgentID[agentID]; ok && len(plan.command) > 0 && plan.LaunchMode == LaunchTerminal && (plan.terminalInput == "" || plan.initialInput != "") {
 			return []LoginMethod{{"native", "Native sign-in", false}}
@@ -144,14 +130,14 @@ func (s *Service) StartLogin(ctx context.Context, agentID, method, secret string
 }
 
 // StartLoginWithModel supplies the model identifier required by Qwen,
-// Continue, and OpenHands provider-key setup. Other methods reject it.
+// provider-key setup. Other methods reject it.
 func (s *Service) StartLoginWithModel(ctx context.Context, agentID, method, secret, model string) (LoginSnapshot, error) {
 	return s.StartLoginWithOptions(ctx, agentID, method, secret, LoginOptions{Model: model})
 }
 
 // LoginOptions carries the optional parts of a provider-key login.
 type LoginOptions struct {
-	// Model is required by Qwen, Continue, and OpenHands provider-key setup.
+	// Model is required by Qwen provider-key setup.
 	Model string
 	// Device also publishes the key to the OS user environment, for programs
 	// started outside AO. AO-launched sessions receive it either way. Nil
@@ -182,7 +168,7 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 			secret = keys[name]
 		}
 	}
-	needsModel := (agentID == "qwen" || agentID == "openhands" || agentID == "continue" && method != "env_CONTINUE_API_KEY") && strings.HasPrefix(method, "env_")
+	needsModel := agentID == "qwen" && strings.HasPrefix(method, "env_")
 	if model != "" && !needsModel {
 		return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_MODEL_INVALID", "This login method does not accept a model.", nil)
 	}
@@ -223,8 +209,8 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 	}
 	defer release()
 	// Key methods write their store under this harness's reservation only.
-	// s.mu is taken just to record the result, so a slow store (`omp auth
-	// import`, a systemd user bus) never stalls other harnesses' logins.
+	// s.mu is taken just to record the result, so a slow credential store
+	// never stalls other harnesses' logins.
 	withdrawFailed := false
 	if isKey, err := s.saveLoginKey(ctx, plan, method, secret, model, opts, &withdrawFailed); isKey {
 		if err != nil {
@@ -580,7 +566,7 @@ const nativeScreenLines = 40
 // Only canonical menu names can cross the credential boundary. Native CLIs
 // with other prompts retain an explicit terminal fallback.
 var nativeOptions = map[string]string{
-	"anthropic": "Anthropic", "anthropic console": "Anthropic Console", "openai": "OpenAI", "openrouter": "OpenRouter", "google": "Google", "google cloud": "Google Cloud", "gemini": "Gemini", "github": "GitHub", "github.com": "GitHub.com", "github enterprise": "GitHub Enterprise", "github copilot": "GitHub Copilot", "copilot": "Copilot", "microsoft entra": "Microsoft Entra", "chatgpt": "ChatGPT", "claude": "Claude", "kiro": "Kiro", "aws builder id": "AWS Builder ID", "api key": "API key", "oauth": "OAuth", "browser": "Browser", "device code": "Device code", "qwen": "Qwen", "deepseek": "DeepSeek", "kimi": "Kimi", "mistral": "Mistral", "grok": "Grok", "xai": "xAI", "azure": "Azure", "vertex ai": "Vertex AI", "vercel": "Vercel", "ollama": "Ollama",
+	"anthropic": "Anthropic", "anthropic console": "Anthropic Console", "openai": "OpenAI", "openrouter": "OpenRouter", "google": "Google", "google cloud": "Google Cloud", "gemini": "Gemini", "github": "GitHub", "github.com": "GitHub.com", "github enterprise": "GitHub Enterprise", "github copilot": "GitHub Copilot", "copilot": "Copilot", "microsoft entra": "Microsoft Entra", "chatgpt": "ChatGPT", "claude": "Claude", "aws builder id": "AWS Builder ID", "api key": "API key", "oauth": "OAuth", "browser": "Browser", "device code": "Device code", "qwen": "Qwen", "deepseek": "DeepSeek", "kimi": "Kimi", "mistral": "Mistral", "grok": "Grok", "xai": "xAI", "azure": "Azure", "vertex ai": "Vertex AI", "vercel": "Vercel", "ollama": "Ollama",
 }
 
 // nativePrompt reduces PTY frames to reviewed UI states. An arrow-key picker
@@ -850,14 +836,8 @@ func loginArgs(agentID, method string) ([]string, bool, error) {
 			return []string{"login", "--with-access-token"}, true, nil
 		}
 	}
-	if agentID == "cline" && method == "browser" {
-		return []string{"auth", "cline"}, false, nil
-	}
-	if method == "browser" {
-		switch agentID {
-		case "kiro", "cursor", "continue", "grok", "command-code":
-			return []string{"login"}, false, nil
-		}
+	if method == "browser" && agentID == "grok" {
+		return []string{"login"}, false, nil
 	}
 	if agentID == "opencode" || agentID == "opencode-v2" {
 		switch method {
@@ -865,19 +845,6 @@ func loginArgs(agentID, method string) ([]string, bool, error) {
 			if agentID == "opencode-v2" {
 				return []string{"auth", "import", "--standalone"}, true, nil
 			}
-			return nil, true, nil
-		}
-	}
-	if agentID == "codewhale" {
-		switch method {
-		case "codewhale_deepseek_key", "codewhale_openai_key", "codewhale_openrouter_key":
-			provider := strings.TrimSuffix(strings.TrimPrefix(method, "codewhale_"), "_key")
-			return []string{"auth", "set", "--provider", provider, "--api-key-stdin"}, true, nil
-		}
-	}
-	if agentID == "aider" {
-		switch method {
-		case "aider_openai_key", "aider_anthropic_key", "aider_openrouter_key", "aider_deepseek_key", "aider_gemini_key":
 			return nil, true, nil
 		}
 	}
@@ -915,8 +882,6 @@ func directKeyWriter(agentID string) (func(context.Context, string, string) erro
 	switch agentID {
 	case "opencode":
 		return saveOpenCodeAPIKey, true
-	case "aider":
-		return saveAiderAPIKey, true
 	case "gemini":
 		return saveGeminiAPIKey, true
 	case "deepseek-harness":
@@ -952,45 +917,8 @@ func (s *Service) saveLoginKey(ctx context.Context, plan Plan, method, secret, m
 		return true, nil
 	}
 	if name, ok := environmentMethod(agentID, method); ok {
-		if agentID == "openhands" {
-			model = strings.TrimSpace(model)
-			if !providerModelID.MatchString(model) {
-				return true, apierr.Invalid("AGENT_AUTH_MODEL_INVALID", "Enter a LiteLLM model ID for OpenHands.", nil)
-			}
-			stored, err := providerkeys.Load(s.dataDir)
-			if err != nil {
-				return true, apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "AO's provider key store could not be read.")
-			}
-			previous, hadPrevious := stored["LLM_MODEL"]
-			if err := providerkeys.Save(ctx, s.dataDir, "LLM_MODEL", model); err != nil {
-				return true, apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "The OpenHands model could not be saved.")
-			}
-			// Like the key itself, so removing it restores what the user had.
-			if err := providerkeys.ExportForProbes("LLM_MODEL", model); err != nil {
-				undoOpenHandsModel(ctx, s.dataDir, previous, hadPrevious)
-				return true, apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "The OpenHands model could not be activated.")
-			}
-			// The model and key go together: a failed key save puts the
-			// earlier model back.
-			if err := store(name, secret, opts.Device, agentID); err != nil {
-				undoOpenHandsModel(ctx, s.dataDir, previous, hadPrevious)
-				return true, err
-			}
-			return true, nil
-		}
 		if agentID == "qwen" {
 			undo, err := saveQwenProviderUndoable(ctx, name, model)
-			if err != nil {
-				return true, err
-			}
-			if err := store(name, secret, opts.Device, agentID); err != nil {
-				undo()
-				return true, err
-			}
-			return true, nil
-		}
-		if agentID == "continue" && name != "CONTINUE_API_KEY" {
-			undo, err := saveContinueProviderUndoable(ctx, name, model, secret)
 			if err != nil {
 				return true, err
 			}
@@ -1003,20 +931,6 @@ func (s *Service) saveLoginKey(ctx context.Context, plan Plan, method, secret, m
 		return true, store(name, secret, opts.Device, agentID)
 	}
 	return false, nil
-}
-
-// undoOpenHandsModel puts OpenHands' saved model back after the key save
-// that went with it failed.
-func undoOpenHandsModel(ctx context.Context, dataDir, previous string, had bool) {
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
-	if had {
-		_ = providerkeys.Save(cleanupCtx, dataDir, "LLM_MODEL", previous)
-		_ = providerkeys.ExportForProbes("LLM_MODEL", previous)
-		return
-	}
-	_ = providerkeys.Remove(cleanupCtx, dataDir, "LLM_MODEL")
-	_ = providerkeys.RestoreInherited("LLM_MODEL")
 }
 
 // recordCompletedLogin registers a finished key save as the harness's latest
@@ -1198,9 +1112,6 @@ func safeLoginURL(agentID, raw string) bool {
 	}
 	if agentID == "codex" {
 		return u.Hostname() == "auth.openai.com" && (u.Path == "/oauth/authorize" || u.Path == "/codex/device")
-	}
-	if agentID == "cline" {
-		return u.Hostname() == "app.cline.bot"
 	}
 	if agentID == "copilot" {
 		return u.Hostname() == "github.com" && (u.Path == "/login/device" || u.Path == "/login/oauth/authorize")

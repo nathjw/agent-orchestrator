@@ -1,10 +1,8 @@
 package httpd
 
 import (
-	"context"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -17,9 +15,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
-	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/internal/presence"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	reviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
@@ -29,7 +25,6 @@ import (
 type APIDeps struct {
 	// SessionForks serves the experimental fork routes. Nil refuses them.
 	SessionForks       controllers.SessionForkService
-	UsageFlush         func(context.Context)
 	Awake              controllers.AwakeService
 	Agents             controllers.AgentCatalog
 	CodexAccounts      controllers.CodexAccountService
@@ -42,13 +37,11 @@ type APIDeps struct {
 	DesktopWorkspaces  controllers.DesktopWorkspaceService
 	Activity           controllers.ActivityRecorder
 	PRRefresh          controllers.PRRefresher
-	NativeSessions     ports.AgentNativeSessionResolver
 	UsageHooks         controllers.UsageHookRecorder
 	UsageSummary       controllers.UsageSummaryService
 	UsageReport        controllers.UsageReportService
 	UsageLimitHistory  controllers.UsageLimitHistoryService
 	UsageLimitSetting  controllers.UsageLimitHistorySetting
-	UsagePrices        controllers.UsagePriceService
 	SessionMemory      controllers.SessionMemoryService
 	SessionSteps       controllers.SessionStepsReader
 	PRs                prsvc.ActionManager
@@ -58,7 +51,6 @@ type APIDeps struct {
 	WorkQueue          controllers.WorkQueueService
 	Coordination       controllers.CoordinationService
 	NotificationStream controllers.NotificationStream
-	Push               controllers.PushRegistry
 	Import             controllers.ImportService
 	SessionImport      controllers.SessionImportService
 	Directories        controllers.DirectoryBrowserService
@@ -70,20 +62,11 @@ type APIDeps struct {
 	// ConversationSearch is the chat full-text index; nil answers 501.
 	ConversationSearch controllers.ConversationSearch
 	// Settings is the daemon-owned preference surface.
-	Settings  controllers.SettingsService
-	DevImport controllers.DevImportService
-	CDC       cdc.Source
-	Events    cdcSubscriber
-	Telemetry ports.EventSink
-	// TelemetryIdentity is the live telemetry identity, served to the phone by
-	// GET /api/v1/telemetry/identity and updated by the desktop over loopback.
-	TelemetryIdentity ports.TelemetryIdentityStore
-	LifetimeSessions  func(context.Context) (int64, error)
-	Mobile            *controllers.MobileController
-	BrowserLive       *BrowserLiveHub
-	RemoteBrowser     RemoteBrowserService
-	Browser           controllers.BrowserService
-	BrowserChrome     controllers.BrowserChromeService
+	Settings      controllers.SettingsService
+	CDC           cdc.Source
+	Events        cdcSubscriber
+	Mobile        *controllers.MobileController
+	RemoteBrowser RemoteBrowserService
 	// Panes relays split-pane requests from agents to the desktop window.
 	Panes controllers.PaneService
 	// PaneTerminals lets an agent type into and read its session's shell terminals.
@@ -100,11 +83,9 @@ type APIDeps struct {
 	// phone's endpoint-refresh route.
 	Endpoints controllers.EndpointSource
 	Installer controllers.Installer
-	// ComputerUse is the Cua Driver integration behind Settings and the computer-use tools.
-	ComputerUse controllers.ComputerUse
-	AgentAuth   controllers.AgentAuthService
+	AgentAuth controllers.AgentAuthService
 	// GitHub is the local GitHub PAT + repos surface.
-	GitHub controllers.GitHubPATService
+	GitHub controllers.GitHubIdentityService
 	// LinkPreview unfurls external URLs for the renderer's hover cards; nil
 	// leaves the route answering 501.
 	LinkPreview controllers.LinkPreviewService
@@ -112,47 +93,12 @@ type APIDeps struct {
 	// the route answering 501; the index itself is built by the daemon.
 	SessionSearch controllers.SessionSearchService
 
-	// Presence tracks which mobile devices are currently running the app.
-	// Nil disables presence tracking (the roster then reports every device offline).
-	Presence *presence.Tracker
 	// ClientTimeZone records the time zone the desktop app reports, which
 	// agent prompts prefer over this daemon's own. Nil disables recording.
 	ClientTimeZone *clienttz.Recorder
 
-	// DeviceRoster and DeviceLive back the desktop-only mobile device roster.
-	DeviceRoster controllers.DeviceRoster
-	DeviceLive   controllers.LiveSet
-	// DeviceAccess adds device tokens and the account to the device list. Nil skips them.
+	// DeviceAccess manages paired credentials.
 	DeviceAccess controllers.DeviceAccess
-	// AccessDevices links push registrations to device tokens.
-	AccessDevices *mobilebridge.AccessDevices
-}
-
-// normalizeAPIDeps closes the Presence/DeviceLive duplication trap structurally.
-// Liveness enters APIDeps twice — Presence drives the heartbeat middleware that
-// touches it, DeviceLive is what the device roster reads — and nothing enforces
-// they stay the same tracker. If a future edit set Presence but left DeviceLive
-// nil (or re-split them), the roster would silently and permanently report
-// every device offline: no error, no log, no test failure short of a live
-// phone. Defaulting DeviceLive to Presence here, at the one place APIDeps is
-// consumed to build the API, makes that trap unreachable rather than merely
-// currently avoided by careful call-site wiring.
-//
-// A nil Presence on its own is not an error: the roster must keep listing and
-// managing devices with every device simply reporting offline (see
-// MobileDevicesController.List's own nil-Presence fallback) — that decision
-// stands. What IS a real mis-wiring is a live DeviceRoster with no liveness
-// source at all after the fallback above; that gets exactly one startup
-// warning, because a silent-forever-offline roster is precisely what a
-// startup log is for.
-func normalizeAPIDeps(deps APIDeps, log *slog.Logger) APIDeps {
-	if deps.DeviceLive == nil && deps.Presence != nil {
-		deps.DeviceLive = deps.Presence
-	}
-	if deps.DeviceRoster != nil && deps.DeviceLive == nil {
-		log.Warn("mobile device roster has no liveness tracker wired; every device will report offline")
-	}
-	return deps
 }
 
 // API owns one controller per resource and is the single Register call the
@@ -175,7 +121,6 @@ type API struct {
 	reports       *controllers.ReportsController
 	workQueue     *controllers.WorkQueueController
 	coordination  *controllers.CoordinationController
-	push          *controllers.PushController
 	imports       *controllers.ImportController
 	sessionImport *controllers.SessionImportController
 	fs            *controllers.FSController
@@ -183,15 +128,11 @@ type API struct {
 	cues          *controllers.CuesController
 	conversations *controllers.ConversationsController
 	settings      *controllers.SettingsController
-	dev           *controllers.DevController
-	browser       *controllers.BrowserController
 	panes         *controllers.PanesController
 	system        *controllers.SystemController
 	identity      *controllers.IdentityController
 	endpoints     *controllers.EndpointsController
-	telemetryID   *controllers.TelemetryIdentityController
 	systemInstall *controllers.SystemInstallController
-	computerUse   *controllers.ComputerUseController
 	agentAuth     *controllers.AgentAuthController
 	linkPreview   *controllers.LinkPreviewController
 	sessionSearch *controllers.SessionSearchController
@@ -227,7 +168,6 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			Projects:                 deps.Projects,
 			Activity:                 deps.Activity,
 			PRRefresh:                deps.PRRefresh,
-			NativeSessions:           deps.NativeSessions,
 			DataDir:                  cfg.DataDir,
 			Usage:                    deps.UsageHooks,
 			Attachments:              attachmentstore.New(cfg.DataDir),
@@ -235,35 +175,28 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			Capabilities:             deps.SessionCapabilities,
 			ArtifactVersions:         deps.ArtifactVersions,
 			ShellPreviewCapabilities: deps.ShellPreviewCapabilities,
-			AgentBrowser:             agentBrowserURL(cfg.AgentBrowserURL),
-			AgentBrowserToken:        cfg.AgentBrowserToken,
 		},
 		automations:   &controllers.AutomationsController{Svc: deps.Automations},
 		desktop:       &controllers.DesktopWorkspaceController{Svc: deps.DesktopWorkspaces},
-		usage:         &controllers.UsageController{Svc: deps.UsageSummary, Log: loggerOrDefault(log), Memory: deps.SessionMemory, Steps: deps.SessionSteps, Pressure: memoryPressure(deps.SessionMemory), Report: deps.UsageReport, LimitHistory: deps.UsageLimitHistory, LimitHistorySetting: deps.UsageLimitSetting, Prices: deps.UsagePrices},
+		usage:         &controllers.UsageController{Svc: deps.UsageSummary, Log: loggerOrDefault(log), Memory: deps.SessionMemory, Steps: deps.SessionSteps, Pressure: memoryPressure(deps.SessionMemory), Report: deps.UsageReport, LimitHistory: deps.UsageLimitHistory, LimitHistorySetting: deps.UsageLimitSetting},
 		prs:           &controllers.PRsController{Svc: deps.PRs},
 		reviews:       &controllers.ReviewsController{Svc: deps.Reviews},
 		notifications: &controllers.NotificationsController{Svc: deps.Notifications, Stream: deps.NotificationStream},
 		reports:       &controllers.ReportsController{Svc: deps.Reports},
 		coordination:  &controllers.CoordinationController{Svc: deps.Coordination},
 		workQueue:     &controllers.WorkQueueController{Svc: deps.WorkQueue},
-		push:          &controllers.PushController{Registry: deps.Push, Devices: deps.AccessDevices},
 		imports:       &controllers.ImportController{Svc: deps.Import},
 		sessionImport: &controllers.SessionImportController{Svc: deps.SessionImport},
 		fs:            &controllers.FSController{Svc: deps.Directories},
 		shellTerms:    &controllers.ShellTerminalsController{Svc: deps.ShellTerminals},
 		cues:          &controllers.CuesController{Svc: deps.Cues},
-		conversations: &controllers.ConversationsController{Svc: deps.Conversations, Renders: attachmentstore.New(cfg.DataDir), Search: deps.ConversationSearch, UserMessages: userMessageRecorder(deps.Sessions)},
+		conversations: &controllers.ConversationsController{Svc: deps.Conversations, Renders: attachmentstore.New(cfg.DataDir), Search: deps.ConversationSearch},
 		settings:      &controllers.SettingsController{Svc: deps.Settings},
-		dev:           &controllers.DevController{Import: deps.DevImport},
-		browser:       &controllers.BrowserController{Svc: deps.Browser, Chrome: deps.BrowserChrome},
 		panes:         &controllers.PanesController{Svc: deps.Panes, Terminals: deps.PaneTerminals, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
 		system:        &controllers.SystemController{Checks: deps.SystemChecks},
 		identity:      &controllers.IdentityController{HostID: deps.HostID},
 		endpoints:     &controllers.EndpointsController{Source: deps.Endpoints},
-		telemetryID:   &controllers.TelemetryIdentityController{Source: deps.TelemetryIdentity, LifetimeSessions: deps.LifetimeSessions},
 		systemInstall: &controllers.SystemInstallController{Installer: deps.Installer},
-		computerUse:   &controllers.ComputerUseController{Svc: deps.ComputerUse},
 		agentAuth:     &controllers.AgentAuthController{Svc: deps.AgentAuth},
 		linkPreview:   &controllers.LinkPreviewController{Svc: deps.LinkPreview},
 		sessionSearch: &controllers.SessionSearchController{Svc: deps.SessionSearch},
@@ -330,7 +263,6 @@ func (a *API) Register(root chi.Router) {
 				ordinary := middleware.Timeout(timeout)(next)
 				upload := middleware.Timeout(max(timeout, 10*time.Minute))(next)
 				clone := middleware.Timeout(max(timeout, 30*time.Minute))(next)
-				computerUse := middleware.Timeout(max(timeout, 2*time.Minute))(next)
 				stackMerge := middleware.Timeout(max(timeout, 3*time.Minute))(next)
 				return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 					// A clone downloads the whole repository inside the request,
@@ -338,13 +270,6 @@ func (a *API) Register(root chi.Router) {
 					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/projects/clone" ||
 						pattern == "/api/v1/projects/clone/prepare" || pattern == "/api/v1/projects/clone/prepare/stream" {
 						clone.ServeHTTP(w, req)
-						return
-					}
-					// A run_steps batch may run for the driver's full 60 s before
-					// its step report and closing window read, and an action is
-					// followed by its own read: either outlasts the REST budget.
-					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/computer-use/call" {
-						computerUse.ServeHTTP(w, req)
 						return
 					}
 					// A stack merge waits up to two minutes for the provider to land
@@ -375,17 +300,14 @@ func (a *API) Register(root chi.Router) {
 						return
 					}
 					// A managed preview carries the dev server's HMR socket and event
-					// streams, and the agent browser its stream socket: both stay open
-					// as long as the page does.
-					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/sessions/{sessionId}/preview/app/*" ||
-						pattern == "/api/v1/sessions/{sessionId}/agent-browser/*" {
+					// streams, which stay open as long as the page does.
+					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/sessions/{sessionId}/preview/app/*" {
 						next.ServeHTTP(w, req)
 						return
 					}
 					ordinary.ServeHTTP(w, req)
 				})
 			})
-			r.Use(presenceMiddleware(a.deps.Presence))
 			r.Use(clientTimeZoneMiddleware(a.deps.ClientTimeZone))
 			a.agents.Register(r)
 			a.codexAccounts.Register(r)
@@ -402,7 +324,6 @@ func (a *API) Register(root chi.Router) {
 			a.reports.Register(r)
 			a.coordination.Register(r)
 			a.workQueue.Register(r)
-			a.push.Register(r)
 			a.imports.Register(r)
 			a.sessionImport.Register(r)
 			a.fs.Register(r)
@@ -410,15 +331,11 @@ func (a *API) Register(root chi.Router) {
 			a.cues.Register(r)
 			a.conversations.Register(r)
 			a.settings.Register(r)
-			a.dev.Register(r)
-			a.browser.Register(r)
 			a.panes.Register(r)
 			a.system.Register(r)
 			a.identity.Register(r)
 			a.endpoints.Register(r)
-			a.telemetryID.Register(r)
 			a.systemInstall.Register(r)
-			a.computerUse.Register(r)
 			a.agentAuth.Register(r)
 			a.linkPreview.Register(r)
 			a.sessionSearch.Register(r)
@@ -504,21 +421,4 @@ func newAgentAccountsController(deps APIDeps) *controllers.AgentAccountsControll
 		c.Sessions = mover
 	}
 	return c
-}
-
-// agentBrowserURL is the host's agent browser, or nil when it has none.
-// config.Load already accepted only a loopback http URL.
-func agentBrowserURL(raw string) *url.URL {
-	u, err := url.Parse(raw)
-	if raw == "" || err != nil {
-		return nil
-	}
-	return u
-}
-
-// userMessageRecorder reuses the session service, which owns session telemetry,
-// to report human chat sends. Nil when the service cannot record.
-func userMessageRecorder(sessions any) controllers.UserMessageRecorder {
-	recorder, _ := sessions.(controllers.UserMessageRecorder)
-	return recorder
 }

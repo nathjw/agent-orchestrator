@@ -4,7 +4,7 @@ import { ChatLinkProvider, ChatMarkdown } from "../components/chat/ChatMarkdown"
 import { captureExcerptSnapshot, captureExcerptTurn, excerptRenderedText, renderedExcerptRange, upgradeExcerpt } from "./chat-excerpt-snapshot";
 import { codeSourceOffsets } from "./rehype-excerpt-source";
 import * as sourceMapping from "./rehype-excerpt-source";
-import { CLOUD_CHAT_MESSAGE_BYTES, LOCAL_CHAT_MESSAGE_BYTES, excerptSizeError, fitExcerptContext, formatSnapshotExcerpt, formatNumberedAnnotations, isExcerptSnapshot, utf8Bytes } from "../../shared/chat-excerpt";
+import { LOCAL_CHAT_MESSAGE_BYTES, excerptSizeError, fitExcerptContext, formatSnapshotExcerpt, formatNumberedAnnotations, isExcerptSnapshot, utf8Bytes } from "../../shared/chat-excerpt";
 import { captureFileReference } from "../../shared/chat-file-reference";
 import { renderMermaidDiagram } from "./mermaid-diagram";
 import type { ConversationSnapshot } from "../types/conversation";
@@ -323,7 +323,7 @@ describe("captured chat excerpts", () => {
 		expect(() => fitExcerptContext(required, question, requiredBytes, [file])).not.toThrow();
 		expect(() => fitExcerptContext(required, question, requiredBytes - 1, [file])).toThrow();
 	});
-	it.each([CLOUD_CHAT_MESSAGE_BYTES, LOCAL_CHAT_MESSAGE_BYTES])("accepts exactly %i UTF-8 bytes and rejects one byte more", (limit) => {
+	it.each([LOCAL_CHAT_MESSAGE_BYTES])("accepts exactly %i UTF-8 bytes and rejects one byte more", (limit) => {
 		const ref = { text: "引用", snapshot: { version: 1, rawText: "**引用**", captureMode: "exact" as const } };
 		const file = captureFileReference({ path: "code.ts", side: "file", line: 1, endLine: 1, lines: [{ kind: "context", oldNo: 1, newNo: 1, text: "code();" }] }, "s");
 		for (const [refs, files] of [[[], []], [[ref], []], [[], [file]]] as const) {

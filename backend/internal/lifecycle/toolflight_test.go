@@ -90,94 +90,6 @@ func TestToolPrecedence_ApprovedToolFailurePostAlsoClears(t *testing.T) {
 	}
 }
 
-func TestToolPrecedence_CursorMatchingAfterClearsBlocked(t *testing.T) {
-	m, st, _ := newManager()
-	seedSignaled(st, "mer-1", domain.ActivityActive)
-
-	mustApply(t, m, "mer-1", sig(domain.ActivityBlocked, "before-shell-execution", "git status", ""))
-	mustApply(t, m, "mer-1", sig(domain.ActivityActive, "after-shell-execution", "git status", ""))
-
-	if got := stateOf(st, "mer-1"); got != domain.ActivityActive {
-		t.Fatalf("state after matching Cursor shell completion = %q, want active", got)
-	}
-}
-
-func TestToolPrecedence_CursorUnrelatedAfterDoesNotClearBlocked(t *testing.T) {
-	m, st, _ := newManager()
-	seedSignaled(st, "mer-1", domain.ActivityActive)
-
-	mustApply(t, m, "mer-1", sig(domain.ActivityBlocked, "before-shell-execution", "git push", ""))
-	mustApply(t, m, "mer-1", sig(domain.ActivityActive, "after-mcp-execution", "search", ""))
-
-	if got := stateOf(st, "mer-1"); got != domain.ActivityBlocked {
-		t.Fatalf("state after unrelated Cursor completion = %q, want blocked", got)
-	}
-}
-
-func TestToolPrecedence_CursorConcurrentDialogsRemainBlockedUntilAllComplete(t *testing.T) {
-	m, st, _ := newManager()
-	seedSignaled(st, "mer-1", domain.ActivityActive)
-
-	mustApply(t, m, "mer-1", sig(domain.ActivityBlocked, "before-shell-execution", "git push", ""))
-	mustApply(t, m, "mer-1", sig(domain.ActivityBlocked, "before-mcp-execution", "deploy", ""))
-	mustApply(t, m, "mer-1", sig(domain.ActivityActive, "after-shell-execution", "git push", ""))
-	if got := stateOf(st, "mer-1"); got != domain.ActivityBlocked {
-		t.Fatalf("state after only one Cursor dialog completed = %q, want blocked", got)
-	}
-
-	mustApply(t, m, "mer-1", sig(domain.ActivityActive, "after-mcp-execution", "deploy", ""))
-	if got := stateOf(st, "mer-1"); got != domain.ActivityActive {
-		t.Fatalf("state after all Cursor dialogs completed = %q, want active", got)
-	}
-}
-
-func TestToolPrecedence_CursorTerminalFailureClearsOnlyMatchingPendingRequest(t *testing.T) {
-	m, st, _ := newManager()
-	seedSignaled(st, "mer-1", domain.ActivityActive)
-
-	mustApply(t, m, "mer-1", sig(domain.ActivityBlocked, "before-shell-execution", "git push", ""))
-	mustApply(t, m, "mer-1", sig(domain.ActivityBlocked, "before-mcp-execution", "deploy", ""))
-	mustApply(t, m, "mer-1", sig(domain.ActivityActive, "cursor-shell-terminal-failure", "git push", ""))
-	if got := stateOf(st, "mer-1"); got != domain.ActivityBlocked {
-		t.Fatalf("state after one Cursor denial = %q, want blocked while MCP dialog remains", got)
-	}
-
-	mustApply(t, m, "mer-1", sig(domain.ActivityActive, "after-mcp-execution", "deploy", ""))
-	if got := stateOf(st, "mer-1"); got != domain.ActivityActive {
-		t.Fatalf("state after final Cursor dialog completed = %q, want active", got)
-	}
-}
-
-func TestToolPrecedence_CursorSameKeyDialogsDecrementOneAtATime(t *testing.T) {
-	m, st, _ := newManager()
-	seedSignaled(st, "mer-1", domain.ActivityActive)
-
-	mustApply(t, m, "mer-1", sig(domain.ActivityBlocked, "before-shell-execution", "git push", ""))
-	mustApply(t, m, "mer-1", sig(domain.ActivityBlocked, "before-shell-execution", "git push", ""))
-	mustApply(t, m, "mer-1", sig(domain.ActivityActive, "cursor-shell-terminal-failure", "git push", ""))
-	if got := stateOf(st, "mer-1"); got != domain.ActivityBlocked {
-		t.Fatalf("state after one same-key Cursor dialog completed = %q, want blocked", got)
-	}
-
-	mustApply(t, m, "mer-1", sig(domain.ActivityActive, "after-shell-execution", "git push", ""))
-	if got := stateOf(st, "mer-1"); got != domain.ActivityActive {
-		t.Fatalf("state after both same-key Cursor dialogs completed = %q, want active", got)
-	}
-}
-
-func TestToolPrecedence_LegacyKimchiFailurePostAlsoClears(t *testing.T) {
-	// Old Kimchi hook files used this non-canonical subcommand. Keep accepting
-	// it so existing worktrees do not remain blocked after a failed tool call.
-	m, st, _ := newManager()
-	seedSignaled(st, "mer-1", domain.ActivityActive)
-	blockOnDialog(t, m, st, "mer-1", "Bash", "toolu_1")
-
-	mustApply(t, m, "mer-1", sig(domain.ActivityActive, "post-tool-use-fail", "Bash", "toolu_1"))
-	if got := stateOf(st, "mer-1"); got != domain.ActivityActive {
-		t.Fatalf("state after legacy failure post = %q, want active", got)
-	}
-}
-
 func TestToolPrecedence_SubagentTrafficDoesNotClearBlocked(t *testing.T) {
 	// The failure that reverted the naive mapping in PR #5's review: parallel
 	// subagent tool signals (same session id) land while the dialog is still
@@ -439,7 +351,7 @@ func TestToolPrecedence_ReaperTerminationReleasesFlight(t *testing.T) {
 
 func TestToolPrecedence_SuppressedSignalEmitsNoNotification(t *testing.T) {
 	// A suppressed clear must not fan out: the session never left blocked, so
-	// no needs-input exit/entry telemetry or notification may fire.
+	// no needs-input notification may fire.
 	st := newFakeStore()
 	sink := &fakeNotificationSink{}
 	m := New(st, nil, WithNotificationSink(sink))

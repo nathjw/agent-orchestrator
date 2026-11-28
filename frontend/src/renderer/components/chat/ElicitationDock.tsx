@@ -717,7 +717,7 @@ function FormField({
 	// A Claude "Other" answer is one more way to answer the question above it, so
 	// it is one more row, indented into the column the choices keep for their
 	// radio. Its title is a quiet visible label above the field rather than a
-	// placeholder: DESIGN.md §9 allows a placeholder as an example, never as the
+	// placeholder: use a placeholder as an example, never as the
 	// only name a field has.
 	if (rows) {
 		return (

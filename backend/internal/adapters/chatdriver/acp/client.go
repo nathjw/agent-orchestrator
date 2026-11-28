@@ -617,7 +617,7 @@ func (c *conversation) handleNotification(method string, params json.RawMessage)
 		if err == nil {
 			err = c.SessionUpdate(context.Background(), update)
 		}
-	case persistenthost.ACPPromptResultMethod, persistenthost.ACPPromptHandoffMethod,
+	case persistenthost.ACPPromptResultMethod,
 		persistenthost.ACPInteractionCommandMethod:
 		_, err = c.HandleExtensionMethod(context.Background(), method, params)
 	case claudeSDKMessageMethod:
@@ -725,11 +725,6 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 	}
 	switch {
 	case update.AgentMessageChunk != nil:
-		if c.steerAcknowledgement(turnID, contentText(update.AgentMessageChunk.Content)) {
-			// The agent's note that it took a steer prompt; the "↳ Steered" mark
-			// already says so.
-			break
-		}
 		c.mu.Lock()
 		isCompacting := c.compactingTurnID != "" && c.compactingTurnID == turnID
 		segment := c.steerSegment
@@ -937,8 +932,8 @@ func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool)
 	}
 	activityKind := activityKindFromTool(tool.kind)
 	// The detail is rewritten on every tool update and carried by every snapshot,
-	// so a page an agent hands html_render and the screenshot html_preview hands
-	// back are not stored whole, and neither is output or a diff that a provider
+	// so HTML and image payloads are not stored whole, and neither is output
+	// or a diff that a provider
 	// re-sends in full on every update.
 	output, outputCut := commanddetail.TailChars(output, commanddetail.MaxOutputChars)
 	var content any = contentWithoutImageData(tool.content)
@@ -955,21 +950,6 @@ func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool)
 	}
 	if outputCut {
 		detailMap["outputTruncated"] = true
-	}
-	if c.harness == domain.HarnessHermes {
-		// Hermes omits tool payloads on delegation updates. Keep those fields
-		// absent, and use the timeline's arguments key without changing other
-		// ACP providers' persisted input contract.
-		delete(detailMap, "input")
-		if input, err := json.Marshal(tool.rawInput); err == nil && string(input) != "null" {
-			detailMap["arguments"] = cappedPayload(tool.rawInput)
-		}
-		if len(tool.locations) == 0 {
-			delete(detailMap, "locations")
-		}
-		if len(tool.content) == 0 {
-			delete(detailMap, "content")
-		}
 	}
 	if activityKind == domain.ActivityKindFileChange {
 		files := make([]map[string]any, 0)

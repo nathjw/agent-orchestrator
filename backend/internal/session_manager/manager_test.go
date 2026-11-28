@@ -19,10 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/amp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/gitworktree"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/scratch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -590,16 +588,6 @@ func (l *fakeLCM) CommitControllerEpoch(
 	return l.changeControllerEpoch(id, source, target, nativeConversationID, false)
 }
 
-func (l *fakeLCM) CommitControllerEpochArchivedChat(
-	_ context.Context,
-	id domain.SessionID,
-	source, target domain.SessionMode,
-	nativeConversationID string,
-	_ bool,
-) (bool, error) {
-	return l.changeControllerEpoch(id, source, target, nativeConversationID, false)
-}
-
 func (l *fakeLCM) RestoreControllerEpoch(
 	_ context.Context,
 	id domain.SessionID,
@@ -697,16 +685,6 @@ func (r *fakeRuntime) Interrupt(_ context.Context, handle ports.RuntimeHandle) e
 type fakePreviewLifecycle struct {
 	stopped []domain.SessionID
 	err     error
-}
-
-type fakeBrowserLifecycle struct {
-	destroyed []domain.SessionID
-	err       error
-}
-
-func (f *fakeBrowserLifecycle) DestroySession(_ context.Context, id domain.SessionID) error {
-	f.destroyed = append(f.destroyed, id)
-	return f.err
 }
 
 func (f *fakePreviewLifecycle) StopSession(_ context.Context, id domain.SessionID) error {
@@ -1728,21 +1706,6 @@ func mkLive(id domain.SessionID) domain.SessionRecord {
 	return domain.SessionRecord{ID: id, ProjectID: "mer", Metadata: domain.SessionMetadata{WorkspacePath: "/ws/" + string(id), RuntimeHandleID: "h1"}, Activity: domain.Activity{State: domain.ActivityActive}}
 }
 
-func TestMemcodeIgnoresInheritedModelFromPreviousHarness(t *testing.T) {
-	cfg := domain.ProjectConfig{
-		AgentConfig: domain.AgentConfig{Model: "claude-opus-4-1"},
-		Worker:      domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "gpt-5"}},
-	}
-	if got := effectiveAgentConfig(domain.HarnessMemcode, domain.KindWorker, cfg).Model; got != "" {
-		t.Fatalf("inherited foreign model = %q, want native selection", got)
-	}
-	cfg.Worker.Harness = domain.HarnessMemcode
-	cfg.Worker.AgentConfig.Model = "opus"
-	if got := effectiveAgentConfig(domain.HarnessMemcode, domain.KindWorker, cfg).Model; got != "opus" {
-		t.Fatalf("memcode project choice = %q, want opus", got)
-	}
-}
-
 func TestSpawn_RefusesAnAccountWithoutAccountService(t *testing.T) {
 	m, _, _, _ := newManager()
 	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, AgentAccountID: "acct-1"})
@@ -1865,7 +1828,7 @@ func (g *rejectingHarnessUseGate) TryBeginHarnessUse(harness domain.AgentHarness
 func TestSpawnHarnessGateUsesResolvedProjectDefault(t *testing.T) {
 	m, st, rt, _ := newManager()
 	project := st.projects["mer"]
-	project.Config.Worker.Harness = domain.HarnessDroid
+	project.Config.Worker.Harness = domain.HarnessGrok
 	st.projects["mer"] = project
 	gate := &rejectingHarnessUseGate{}
 	m.SetHarnessUseGate(gate)
@@ -1874,11 +1837,11 @@ func TestSpawnHarnessGateUsesResolvedProjectDefault(t *testing.T) {
 	if !errors.Is(err, ErrHarnessInstallActive) {
 		t.Fatalf("Spawn error = %v, want ErrHarnessInstallActive", err)
 	}
-	if gate.harness != domain.HarnessDroid {
-		t.Fatalf("gated harness = %q, want resolved Droid default", gate.harness)
+	if gate.harness != domain.HarnessGrok {
+		t.Fatalf("gated harness = %q, want resolved Grok default", gate.harness)
 	}
 	if rt.created != 0 {
-		t.Fatal("runtime was created while Droid installer owned the gate")
+		t.Fatal("runtime was created while Grok installer owned the gate")
 	}
 }
 
@@ -1914,145 +1877,17 @@ func TestResumeHarnessGateRejectsCodexMaintenance(t *testing.T) {
 	}
 }
 
-// TestSpawnModelValidation asserts spawn rejects models a fixed-catalog harness
-// cannot honor, while harnesses that accept arbitrary model ids pass through.
-func TestSpawnModelValidation(t *testing.T) {
+// Custom model IDs are owned by the selected harness and must reach launch intact.
+func TestSpawnPassesCustomModelToHarness(t *testing.T) {
 	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{
-		Worker: domain.RoleOverride{Harness: domain.HarnessAmp},
-	}}
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessCodex}}}
 	agent := &recordingAgent{}
-	rt := &fakeRuntime{}
-	ws := &fakeWorkspace{}
-	lookPath := func(string) (string, error) { return "/bin/true", nil }
-	m := New(Deps{Runtime: rt, Agents: singleAgent{agent: agent}, Workspace: ws, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
-
-	// Amp has a fixed mode list; "high" is valid. The spawn model override is
-	// routed into AgentConfig.Mode so adapters that read Mode receive the value.
-	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, AgentConfig: ports.AgentConfig{Model: "high"}}); err != nil {
-		t.Fatalf("amp spawn with model high failed: %v", err)
+	m := New(Deps{Runtime: &fakeRuntime{}, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return "/bin/true", nil }})
+	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, AgentConfig: ports.AgentConfig{Model: "custom-snapshot-id"}}); err != nil {
+		t.Fatal(err)
 	}
-	if agent.lastConfig.Mode != "high" {
-		t.Fatalf("amp launch mode = %q, want high", agent.lastConfig.Mode)
-	}
-	if agent.lastConfig.Model != "" {
-		t.Fatalf("amp launch model = %q, want empty after routing to mode", agent.lastConfig.Model)
-	}
-
-	// Amp rejects a model outside its mode list.
-	before := len(st.sessions)
-	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, AgentConfig: ports.AgentConfig{Model: "invalid-mode"}})
-	if err == nil {
-		t.Fatal("expected amp to reject invalid-mode")
-	}
-	if !errors.Is(err, ErrUnsupportedModel) {
-		t.Fatalf("err = %v, want ErrUnsupportedModel", err)
-	}
-	if len(st.sessions) != before {
-		t.Fatalf("invalid model left a session row behind: %d sessions, want %d", len(st.sessions), before)
-	}
-
-	// Codex accepts arbitrary custom model ids.
-	st.projects["codex-proj"] = domain.ProjectRecord{ID: "codex-proj", Config: domain.ProjectConfig{
-		Worker: domain.RoleOverride{Harness: domain.HarnessCodex},
-	}}
-	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "codex-proj", Kind: domain.KindWorker, AgentConfig: ports.AgentConfig{Model: "custom-snapshot-id"}}); err != nil {
-		t.Fatalf("codex spawn with custom model failed: %v", err)
-	}
-}
-
-// TestSpawnAmpModelOverrideLaunchArgv uses the real Amp adapter to verify that
-// a spawn model override for Amp ends up as `--mode <value>` in the actual
-// launch argv instead of silently being dropped because Amp reads Config.Mode.
-func TestSpawnAmpModelOverrideLaunchArgv(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("PATH setup differs on windows")
-	}
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{
-		Worker: domain.RoleOverride{Harness: domain.HarnessAmp},
-	}}
-
-	dir := t.TempDir()
-	fakeAmp := filepath.Join(dir, "amp")
-	if err := os.WriteFile(fakeAmp, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatalf("write fake amp binary: %v", err)
-	}
-	t.Setenv("PATH", dir+string(filepath.ListSeparator)+os.Getenv("PATH"))
-
-	wsDir := t.TempDir()
-	rt := &fakeRuntime{}
-	ws := &fakeWorkspace{path: wsDir}
-	lookPath := func(string) (string, error) { return fakeAmp, nil }
-	m := New(Deps{Runtime: rt, Agents: singleAgent{agent: amp.New()}, Workspace: ws, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath,
-		Executable: func() (string, error) { return "/opt/ao", nil }, NewLaunchID: func() string { return "amp-launch" },
-	})
-
-	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, AgentConfig: ports.AgentConfig{Model: "high"}}); err != nil {
-		t.Fatalf("amp spawn with model high failed: %v", err)
-	}
-
-	want := []string{"/opt/ao", "agent-process", "supervise", "--session", "mer-1", "--launch", "amp-launch", "--", fakeAmp, "--mode", "high"}
-	if !reflect.DeepEqual(rt.lastCfg.Argv, want) {
-		t.Fatalf("launch argv = %#v, want %#v", rt.lastCfg.Argv, want)
-	}
-
-	// The user-visible resolved model is still persisted, not cleared by the
-	// adapter-facing normalization that moved it into Mode.
-	if len(st.sessions) != 1 {
-		t.Fatalf("expected 1 session, got %d", len(st.sessions))
-	}
-	var rec domain.SessionRecord
-	for _, r := range st.sessions {
-		rec = r
-	}
-	if rec.Metadata.Model != "high" {
-		t.Fatalf("persisted metadata model = %q, want high", rec.Metadata.Model)
-	}
-}
-
-// TestSpawnAmpProjectDefaultModePersistsAsModel verifies that when Amp's mode
-// comes from project/role config (not an explicit spawn --model override), the
-// resolved value is still reported as metadata.Model instead of appearing as
-// the agent default.
-func TestSpawnAmpProjectDefaultModePersistsAsModel(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("PATH setup differs on windows")
-	}
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{
-		Worker: domain.RoleOverride{
-			Harness:     domain.HarnessAmp,
-			AgentConfig: domain.AgentConfig{Mode: "high"},
-		},
-	}}
-
-	dir := t.TempDir()
-	fakeAmp := filepath.Join(dir, "amp")
-	if err := os.WriteFile(fakeAmp, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatalf("write fake amp binary: %v", err)
-	}
-	t.Setenv("PATH", dir+string(filepath.ListSeparator)+os.Getenv("PATH"))
-
-	wsDir := t.TempDir()
-	rt := &fakeRuntime{}
-	ws := &fakeWorkspace{path: wsDir}
-	lookPath := func(string) (string, error) { return fakeAmp, nil }
-	m := New(Deps{Runtime: rt, Agents: singleAgent{agent: amp.New()}, Workspace: ws, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath,
-		Executable: func() (string, error) { return "/opt/ao", nil }, NewLaunchID: func() string { return "amp-launch" },
-	})
-
-	rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker})
-	if err != nil {
-		t.Fatalf("amp spawn with project default mode failed: %v", err)
-	}
-
-	want := []string{"/opt/ao", "agent-process", "supervise", "--session", "mer-1", "--launch", "amp-launch", "--", fakeAmp, "--mode", "high"}
-	if !reflect.DeepEqual(rt.lastCfg.Argv, want) {
-		t.Fatalf("launch argv = %#v, want %#v", rt.lastCfg.Argv, want)
-	}
-	if rec.Metadata.Model != "high" {
-		t.Fatalf("persisted metadata model = %q, want high (project default mode should be reported)", rec.Metadata.Model)
+	if agent.lastConfig.Model != "custom-snapshot-id" {
+		t.Fatalf("launch model = %q", agent.lastConfig.Model)
 	}
 }
 
@@ -2314,35 +2149,6 @@ func TestRestore_RotatesSupervisedAgentGeneration(t *testing.T) {
 	wantArgv := []string{"/opt/ao", "agent-process", "supervise", "--session", "mer-1", "--launch", "launch-new", "--", "codex", "resume", "agent-x"}
 	if !reflect.DeepEqual(rt.lastCfg.Argv, wantArgv) {
 		t.Fatalf("restored runtime argv = %#v, want %#v", rt.lastCfg.Argv, wantArgv)
-	}
-}
-
-func TestRestore_RotatesSupervisedAgentGeneration_Agy(t *testing.T) {
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
-	seedTerminal(st, "mer-1", domain.SessionMetadata{WorkspacePath: "/ws/mer-1", Branch: "b", AgentSessionID: "agent-x", RuntimeLaunchID: "launch-old"})
-	rec := st.sessions["mer-1"]
-	rec.Harness = domain.HarnessAgy
-	st.sessions["mer-1"] = rec
-	rt := &fakeRuntime{}
-	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"agy", "--conversation", "agent-x"}}}
-	m := New(Deps{
-		Runtime: rt, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{}, Store: st,
-		Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st},
-		LookPath:    func(string) (string, error) { return "/bin/true", nil },
-		Executable:  func() (string, error) { return "/opt/ao", nil },
-		NewLaunchID: func() string { return "launch-new" },
-	})
-
-	result, err := m.RestoreWithMode(ctx, "mer-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Session.Metadata.RuntimeLaunchID != "launch-new" {
-		t.Fatalf("restored launch id = %q, want launch-new", result.Session.Metadata.RuntimeLaunchID)
-	}
-	if result.Session.Metadata.AgentSessionIDLaunchID != "launch-new" {
-		t.Fatalf("restored native identity launch = %q, want launch-new", result.Session.Metadata.AgentSessionIDLaunchID)
 	}
 }
 
@@ -3085,194 +2891,6 @@ func TestNativeModelConfirmationIgnoresRawScrollback(t *testing.T) {
 	}
 	if rt.outputCalls != 0 {
 		t.Fatal("model confirmation read raw scrollback")
-	}
-}
-
-type modelCheckingMemcodeAgent struct {
-	recordingAgent
-	hookModel string
-}
-
-func (a *modelCheckingMemcodeAgent) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
-	a.hookModel = cfg.Config.Model
-	return memcode.New().GetAgentHooks(ctx, cfg)
-}
-
-func (a *modelCheckingMemcodeAgent) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) ([]string, error) {
-	// Exercise Memcode's real launch validation without requiring its executable.
-	if _, err := memcode.New().AfterStartCommand(ctx, cfg); err != nil {
-		return nil, err
-	}
-	return a.recordingAgent.GetLaunchCommand(ctx, cfg)
-}
-
-func TestRestoreMemcodeModelFollowsNativeEndpointConfiguration(t *testing.T) {
-	for _, test := range []struct {
-		name            string
-		model           string
-		endpoint        string
-		globalEndpoint  bool
-		daemonEndpoint  bool
-		workspaceConfig string
-		want            string
-		wantError       bool
-	}{
-		{name: "unsupported saved model", model: "claude-opus-4-1"},
-		{name: "native catalog model", model: "opus", want: "opus"},
-		{name: "project endpoint", model: "opus", endpoint: "http://127.0.0.1:11434/v1"},
-		{name: "daemon endpoint", model: "opus", daemonEndpoint: true},
-		{name: "global endpoint", model: "opus", globalEndpoint: true},
-		{name: "workspace endpoint", model: "opus", workspaceConfig: `{"endpoints":[{"name":"local","base_url":"http://127.0.0.1:11434/v1","last_model":"local-model"}]}`},
-		{name: "workspace without endpoints", model: "opus", workspaceConfig: `{"endpoints":[]}`, want: "opus"},
-		{name: "malformed workspace config", model: "opus", workspaceConfig: `{`, wantError: true},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			configHome := t.TempDir()
-			t.Setenv("XDG_CONFIG_HOME", configHome)
-			t.Setenv("MEMCODE_ENDPOINT_URL", "")
-			if test.daemonEndpoint {
-				t.Setenv("MEMCODE_ENDPOINT_URL", "http://127.0.0.1:11434/v1")
-			}
-			if test.globalEndpoint {
-				if err := os.MkdirAll(filepath.Join(configHome, "memcode"), 0o700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(filepath.Join(configHome, "memcode", ".env"), []byte("MEMCODE_ENDPOINT_URL=http://127.0.0.1:11434/v1\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			workspace := t.TempDir()
-			if test.workspaceConfig != "" {
-				if err := os.MkdirAll(filepath.Join(workspace, ".memcode"), 0o700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(filepath.Join(workspace, ".memcode", "config.json"), []byte(test.workspaceConfig), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			st := newFakeStore()
-			config := testRoleAgents()
-			config.Env = map[string]string{"MEMCODE_ENDPOINT_URL": test.endpoint}
-			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: config}
-			st.sessions["mer-1"] = domain.SessionRecord{
-				ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessMemcode, IsTerminated: true,
-				Metadata: domain.SessionMetadata{WorkspacePath: workspace, Branch: "b", Model: test.model, Prompt: "saved task"},
-			}
-			agent := &modelCheckingMemcodeAgent{}
-			m := New(Deps{DataDir: t.TempDir(), Runtime: &fakeRuntime{}, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{path: workspace}, Store: st,
-				Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return "/bin/true", nil }})
-			_, err := m.RestoreWithMode(ctx, "mer-1")
-			if test.wantError {
-				if err == nil || !strings.Contains(err.Error(), "read memcode model configuration") || agent.launchCalls != 0 {
-					t.Fatalf("malformed configuration reached launch: err=%v, launches=%d", err, agent.launchCalls)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if agent.launchCalls != 1 || agent.lastConfig.Model != test.want {
-				t.Fatalf("restored model = %q, want %q (saved %q, endpoint %q)", agent.lastConfig.Model, test.want, test.model, test.endpoint)
-			}
-		})
-	}
-}
-
-func TestSpawnMemcodeCustomEndpointClearsOnlyInheritedModels(t *testing.T) {
-	for _, source := range []string{"project environment", "daemon environment", "global settings", "workspace settings", "no endpoint", "malformed settings"} {
-		for _, modelSource := range []string{"project default", "role default", "explicit override"} {
-			t.Run(source+"/"+modelSource, func(t *testing.T) {
-				configHome := t.TempDir()
-				t.Setenv("XDG_CONFIG_HOME", configHome)
-				t.Setenv("MEMCODE_ENDPOINT_URL", "")
-				workspace := t.TempDir()
-				config := testRoleAgents()
-				config.Worker.Harness = domain.HarnessMemcode
-				spawn := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker}
-				switch modelSource {
-				case "project default":
-					config.AgentConfig.Model = "opus"
-				case "role default":
-					config.Worker.AgentConfig.Model = "opus"
-				case "explicit override":
-					config.AgentConfig.Model = "sonnet"
-					spawn.AgentConfig.Model = "opus"
-				}
-				endpoint := "http://127.0.0.1:11434/v1"
-				switch source {
-				case "project environment":
-					config.Env = map[string]string{"MEMCODE_ENDPOINT_URL": endpoint}
-				case "daemon environment":
-					t.Setenv("MEMCODE_ENDPOINT_URL", endpoint)
-				case "global settings":
-					if err := os.MkdirAll(filepath.Join(configHome, "memcode"), 0o700); err != nil {
-						t.Fatal(err)
-					}
-					if err := os.WriteFile(filepath.Join(configHome, "memcode", ".env"), []byte("MEMCODE_ENDPOINT_URL="+endpoint+"\n"), 0o600); err != nil {
-						t.Fatal(err)
-					}
-				case "workspace settings", "malformed settings":
-					if err := os.MkdirAll(filepath.Join(workspace, ".memcode"), 0o700); err != nil {
-						t.Fatal(err)
-					}
-					contents := `{"endpoints":[{"name":"local","base_url":"http://127.0.0.1:11434/v1"}]}`
-					if source == "malformed settings" {
-						contents = `{`
-					}
-					if err := os.WriteFile(filepath.Join(workspace, ".memcode", "config.json"), []byte(contents), 0o600); err != nil {
-						t.Fatal(err)
-					}
-				}
-				st := newFakeStore()
-				st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: config}
-				agent := &modelCheckingMemcodeAgent{}
-				rt := &fakeRuntime{}
-				m := New(Deps{DataDir: t.TempDir(), Runtime: rt, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{path: workspace}, Store: st,
-					Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return "/bin/true", nil }})
-				rec, _, _, err := m.Spawn(ctx, spawn)
-				if source == "malformed settings" || (source != "no endpoint" && modelSource == "explicit override") {
-					if err == nil || rt.created != 0 || agent.launchCalls != 0 {
-						t.Fatalf("incompatible selection reached launch: err=%v, runtimes=%d, launches=%d", err, rt.created, agent.launchCalls)
-					}
-					if source != "malformed settings" && !errors.Is(err, ErrUnsupportedModel) {
-						t.Fatalf("explicit model error = %v, want ErrUnsupportedModel", err)
-					}
-					if source == "malformed settings" && !strings.Contains(err.Error(), "read memcode model configuration") {
-						t.Fatalf("malformed model configuration error = %v", err)
-					}
-					return
-				}
-				if err != nil {
-					t.Fatal(err)
-				}
-				want := ""
-				if source == "no endpoint" {
-					want = "opus"
-				}
-				if rt.created != 1 || agent.launchCalls != 1 || agent.lastConfig.Model != want || agent.hookModel != want || rec.Metadata.Model != want {
-					t.Fatalf("spawn: runtimes=%d, launches=%d, launch model=%q, hook model=%q, saved model=%q; want model=%q",
-						rt.created, agent.launchCalls, agent.lastConfig.Model, agent.hookModel, rec.Metadata.Model, want)
-				}
-			})
-		}
-	}
-}
-
-func TestMemcodeWithoutPromptOrModelSkipsReadiness(t *testing.T) {
-	agent := memcode.New()
-	cfg := ports.LaunchConfig{}
-	hints, err := agent.PromptReadinessHints(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rt := &fakeRuntime{outputs: hints.Patterns}
-	msg := &fakeMessenger{}
-	m := New(Deps{Runtime: rt, Messenger: msg})
-	if err := m.deliverAfterStartPrompt(ctx, agent, cfg, ports.RuntimeHandle{}, "mer-1", ""); err != nil {
-		t.Fatal(err)
-	}
-	if rt.outputCalls != 0 || len(msg.msgs) != 0 {
-		t.Fatalf("empty startup performed %d readiness reads and sent %#v", rt.outputCalls, msg.msgs)
 	}
 }
 
@@ -4031,10 +3649,8 @@ func TestSpawn_WorkspaceProjectRollsBackWhenWorktreeRowsFail(t *testing.T) {
 func TestKill_TearsDownRuntimeAndWorkspace(t *testing.T) {
 	m, st, rt, ws := newManager()
 	preview := &fakePreviewLifecycle{}
-	browser := &fakeBrowserLifecycle{}
 	reviewer := &fakeReviewerTerminator{}
 	m.preview = preview
-	m.browser = browser
 	m.SetReviewerTerminator(reviewer)
 	dataDir := t.TempDir()
 	m.dataDir = dataDir
@@ -4051,9 +3667,6 @@ func TestKill_TearsDownRuntimeAndWorkspace(t *testing.T) {
 	}
 	if !reflect.DeepEqual(preview.stopped, []domain.SessionID{"mer-1"}) {
 		t.Fatalf("preview stops = %v, want [mer-1]", preview.stopped)
-	}
-	if !reflect.DeepEqual(browser.destroyed, []domain.SessionID{"mer-1"}) {
-		t.Fatalf("browser destroys = %v, want [mer-1]", browser.destroyed)
 	}
 	if !reflect.DeepEqual(reviewer.calls, []domain.SessionID{"mer-1"}) {
 		t.Fatalf("reviewer terminates = %v, want [mer-1]", reviewer.calls)
@@ -6401,7 +6014,7 @@ func TestSpawnWorker_PromptFileFailureBlocksFileOnlyHarness(t *testing.T) {
 		LookPath:  lookPath,
 	})
 
-	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessAider, Prompt: "do it"})
+	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessOpenCode, Prompt: "do it"})
 	if err == nil {
 		t.Fatal("Spawn succeeded, want prompt-file error for file-only harness")
 	}
@@ -6413,7 +6026,7 @@ func TestSpawnWorker_PromptFileFailureBlocksFileOnlyHarness(t *testing.T) {
 	}
 }
 
-func TestSpawnWorker_PromptFileFailureBlocksCommandCode(t *testing.T) {
+func TestSpawnWorker_PromptFileFailureBlocksGemini(t *testing.T) {
 	st := newFakeStore()
 	agent := &recordingAgent{}
 	dataDir := blockedDataDir(t)
@@ -6429,7 +6042,7 @@ func TestSpawnWorker_PromptFileFailureBlocksCommandCode(t *testing.T) {
 		LookPath:  lookPath,
 	})
 
-	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCommandCode, Prompt: "do it"})
+	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessGemini, Prompt: "do it"})
 	if err == nil {
 		t.Fatal("Spawn succeeded, want prompt-file error for Command Code")
 	}
@@ -6491,35 +6104,11 @@ func TestSpawnOrchestrator_UsesCoordinatorPrompt(t *testing.T) {
 		"`ao session get <worker-session-id>`",
 		"Delegate implementation, fixes, tests, and PR ownership to worker sessions",
 		filepath.ToSlash(filepath.Join("skills", "using-ao", "SKILL.md")),
-		"Orchestrator desktop Browser panel",
-		"agent.browsers.get(\"iab\")",
-		"same live page the user sees",
-		"Browser network capture is optional and off by default",
-		"never enable it for routine browser actions",
-		"relative to the session workspace root",
-		"use `ao preview README.md`, not `../README.md`",
-		"existing confined loopback preview",
+		"Follow the exact command recipes in these instructions directly.",
 	} {
 		if !strings.Contains(systemPrompt, want) {
 			t.Fatalf("system prompt missing %q:\n%s", want, systemPrompt)
 		}
-	}
-	// This orchestrator runs in a terminal, where the html tools and ao render
-	// do not exist, so its prompt does not send it looking for them.
-	if strings.Contains(systemPrompt, "## Showing pages in chat") {
-		t.Fatalf("terminal session prompt names the chat-only html tools:\n%s", systemPrompt)
-	}
-	chatPointer := m.aoSkillPointer(true)
-	for _, want := range []string{
-		"When a chart, table, diagram, or mockup is clearer than text, call `html_preview`, then `html_render`. If you cannot see them, search your tools for them. If you find nothing, read `",
-		"` and use `ao render`. Do not use a built-in visualize skill.",
-	} {
-		if !strings.Contains(chatPointer, want) {
-			t.Fatalf("chat pointer missing %q:\n%s", want, chatPointer)
-		}
-	}
-	if words := len(strings.Fields(chatPointer)); words > 260 {
-		t.Fatalf("always-on AO skill pointer grew to %d words; keep details in routed command guides:\n%s", words, chatPointer)
 	}
 	if strings.Contains(agent.lastLaunch.Prompt, "You are the human-facing orchestrator") {
 		t.Fatalf("coordinator role must not be in the user prompt:\n%s", agent.lastLaunch.Prompt)
@@ -6675,7 +6264,7 @@ func TestSystemPrompt_AppendsConfidentialityGuard(t *testing.T) {
 			lookPath := func(string) (string, error) { return "/bin/true", nil }
 			m := New(Deps{Runtime: &fakeRuntime{}, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
 
-			sp, err := m.buildSystemPrompt(ctx, tc.kind, "mer", "mer-1", "", false)
+			sp, err := m.buildSystemPrompt(ctx, tc.kind, "mer", "mer-1", "")
 			if err != nil {
 				t.Fatalf("buildSystemPrompt: %v", err)
 			}
@@ -6694,88 +6283,8 @@ func TestSystemPrompt_AppendsConfidentialityGuard(t *testing.T) {
 			if !strings.Contains(sp, filepath.ToSlash(filepath.Join("skills", "using-ao", "SKILL.md"))) {
 				t.Fatalf("%s: system prompt missing using-ao skill pointer:\n%s", tc.name, sp)
 			}
-			if !strings.Contains(sp, "Orchestrator desktop Browser panel") || !strings.Contains(sp, "agent.browsers.get(\"iab\")") {
-				t.Fatalf("%s: system prompt missing AO browser routing guidance:\n%s", tc.name, sp)
-			}
-			if !strings.Contains(sp, "Static file targets passed to `ao preview`") ||
-				!strings.Contains(sp, "relative to the session workspace root") ||
-				!strings.Contains(sp, "use `ao preview README.md`, not `../README.md`") ||
-				!strings.Contains(sp, "Never create or modify `package.json`") ||
-				!strings.Contains(sp, "Do not create `.ao/launch.json` unless the user asks") {
-				t.Fatalf("%s: system prompt missing static-first preview safeguards:\n%s", tc.name, sp)
-			}
-			if !strings.Contains(sp, "Never open an artifact with `ao preview`, whatever its file type") ||
-				!strings.Contains(sp, "in the session's Artifacts tab") ||
-				strings.Contains(sp, "browser-displayable artifact") {
-				t.Fatalf("%s: system prompt missing Artifacts-tab handoff guidance:\n%s", tc.name, sp)
-			}
+
 		})
-	}
-}
-
-func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: t.TempDir(), Config: testRoleAgents()}
-	lookPath := func(string) (string, error) { return "/bin/true", nil }
-	m := New(Deps{
-		Runtime:   &fakeRuntime{},
-		Agents:    singleAgent{agent: &recordingAgent{}},
-		Workspace: &fakeWorkspace{},
-		Store:     st,
-		Messenger: &fakeMessenger{},
-		Lifecycle: &fakeLCM{store: st},
-		DataDir:   t.TempDir(),
-		LookPath:  lookPath,
-	})
-
-	sp, err := m.buildSystemPrompt(ctx, domain.KindWorker, "mer", "mer-7", "", false)
-	if err != nil {
-		t.Fatalf("buildSystemPrompt: %v", err)
-	}
-	wantDir := filepath.ToSlash(filepath.Join(m.dataDir, "artifacts", "mer-7"))
-	if !strings.Contains(sp, "Run `ao artifact add <path>`") {
-		t.Fatal("artifact guidance does not say how to register a deliverable")
-	}
-	if !strings.Contains(sp, "## Session Artifacts") {
-		t.Fatalf("system prompt missing artifacts section:\n%s", sp)
-	}
-	if !strings.Contains(sp, wantDir) {
-		t.Fatalf("system prompt missing artifact dir %q:\n%s", wantDir, sp)
-	}
-	for _, want := range []string{
-		"summaries, final answers, and validation results stay in chat or Orchestrator report notes",
-		"Everything produced along the way is working material and goes in the system temp directory",
-		"intermediate outputs such as frames or partial renders",
-		"If a file is neither opened on its own nor needed by a deliverable, it is working material.",
-		"does not authorize external publishing",
-		"`ao session get mer-7` lists each artifact with its public link",
-	} {
-		if !strings.Contains(sp, want) {
-			t.Fatalf("system prompt missing artifact boundary %q", want)
-		}
-	}
-	if strings.Contains(sp, "naturally document-shaped") {
-		t.Fatal("system prompt must not require files for ordinary summaries")
-	}
-	// Only a chat session has a thread to show a page in.
-	const inThread = "it is working material.\n\nIn a chat session, a chart, table, or diagram that answers a question goes in the thread with `html_render`, not into this directory.\n\n"
-	if strings.Contains(sp, "html_render") {
-		t.Fatalf("terminal session prompt names html_render:\n%s", sp)
-	}
-	chatPrompt, err := m.buildSystemPrompt(ctx, domain.KindWorker, "mer", "mer-7", "", true)
-	if err != nil {
-		t.Fatalf("buildSystemPrompt chat: %v", err)
-	}
-	if !strings.Contains(chatPrompt, inThread) {
-		t.Fatalf("chat session prompt missing %q", inThread)
-	}
-	// A kept render is not registered, and only a chat session can keep one.
-	const keptRender = "`ao render --artifact` or `artifact: true` in `html_render`, so run `ao artifact add` on the path it returns"
-	if !strings.Contains(chatPrompt, keptRender) {
-		t.Fatalf("chat session prompt missing %q", keptRender)
-	}
-	if strings.Contains(sp, "ao render --artifact") {
-		t.Fatalf("terminal session prompt names ao render:\n%s", sp)
 	}
 }
 
@@ -6787,16 +6296,14 @@ func TestSystemPrompt_OrchestratorGetsArtifactGuidance(t *testing.T) {
 	lookPath := func(string) (string, error) { return "/bin/true", nil }
 	m := New(Deps{Runtime: &fakeRuntime{}, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, DataDir: t.TempDir(), LookPath: lookPath})
 
-	for _, chat := range []bool{false, true} {
-		sp, err := m.buildSystemPrompt(ctx, domain.KindOrchestrator, "mer", "mer-orchestrator-2", "", chat)
-		if err != nil {
-			t.Fatalf("buildSystemPrompt chat=%v: %v", chat, err)
-		}
-		wantDir := filepath.ToSlash(filepath.Join(m.dataDir, "artifacts", "mer-orchestrator-2"))
-		for _, want := range []string{"## Session Artifacts", wantDir, "Run `ao artifact add <path>`"} {
-			if !strings.Contains(sp, want) {
-				t.Fatalf("orchestrator prompt (chat=%v) missing %q:\n%s", chat, want, sp)
-			}
+	sp, err := m.buildSystemPrompt(ctx, domain.KindOrchestrator, "mer", "mer-orchestrator-2", "")
+	if err != nil {
+		t.Fatalf("buildSystemPrompt: %v", err)
+	}
+	wantDir := filepath.ToSlash(filepath.Join(m.dataDir, "artifacts", "mer-orchestrator-2"))
+	for _, want := range []string{"## Deliverables and reporting", wantDir, "Run `ao artifact add report.md`"} {
+		if !strings.Contains(sp, want) {
+			t.Fatalf("orchestrator prompt missing %q:\n%s", want, sp)
 		}
 	}
 }
@@ -6812,18 +6319,16 @@ func TestSystemPrompt_ArtifactRequestedOutput(t *testing.T) {
 		kind            domain.SessionKind
 		projectID       domain.ProjectID
 		requestedOutput domain.RequestedOutput
-		chat            bool
 		want            bool
 	}{
-		{name: "ordinary worker", kind: domain.KindWorker, projectID: "mer", chat: true},
-		{name: "artifact worker chat", kind: domain.KindWorker, projectID: "mer", requestedOutput: domain.RequestedOutputArtifact, chat: true, want: true},
-		{name: "artifact worker terminal", kind: domain.KindWorker, projectID: "mer", requestedOutput: domain.RequestedOutputArtifact, want: true},
-		{name: "artifact standalone worker", kind: domain.KindWorker, requestedOutput: domain.RequestedOutputArtifact, chat: true, want: true},
-		{name: "orchestrator ignores artifact", kind: domain.KindOrchestrator, projectID: "mer", requestedOutput: domain.RequestedOutputArtifact, chat: true},
+		{name: "ordinary worker", kind: domain.KindWorker, projectID: "mer"},
+		{name: "artifact worker", kind: domain.KindWorker, projectID: "mer", requestedOutput: domain.RequestedOutputArtifact, want: true},
+		{name: "artifact standalone worker", kind: domain.KindWorker, requestedOutput: domain.RequestedOutputArtifact, want: true},
+		{name: "orchestrator ignores artifact", kind: domain.KindOrchestrator, projectID: "mer", requestedOutput: domain.RequestedOutputArtifact},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			sp, err := m.buildSystemPrompt(ctx, tc.kind, tc.projectID, "mer-7", tc.requestedOutput, tc.chat)
+			sp, err := m.buildSystemPrompt(ctx, tc.kind, tc.projectID, "mer-7", tc.requestedOutput)
 			if err != nil {
 				t.Fatalf("buildSystemPrompt: %v", err)
 			}
@@ -6850,11 +6355,11 @@ func TestSystemPrompt_ArtifactRequestedOutputWithoutArtifactDir(t *testing.T) {
 	// No DataDir: artifactPrompt has no directory to name.
 	m := New(Deps{Runtime: &fakeRuntime{}, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
 
-	sp, err := m.buildSystemPrompt(ctx, domain.KindWorker, "mer", "mer-7", domain.RequestedOutputArtifact, false)
+	sp, err := m.buildSystemPrompt(ctx, domain.KindWorker, "mer", "mer-7", domain.RequestedOutputArtifact)
 	if err != nil {
 		t.Fatalf("buildSystemPrompt: %v", err)
 	}
-	if strings.Contains(sp, "## Session Artifacts") {
+	if strings.Contains(sp, "## Deliverables and reporting") {
 		t.Fatalf("expected no artifact dir section without a data dir:\n%s", sp)
 	}
 	if !strings.Contains(sp, "## Artifact Output") {
@@ -6935,7 +6440,7 @@ func TestRestore_OrchestratorRederivesSystemPrompt(t *testing.T) {
 		ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, IsTerminated: true,
 		Metadata: domain.SessionMetadata{
 			WorkspacePath: "/ws/mer-1", Branch: "b", AgentSessionID: "agent-x",
-			NativeTranscriptPath: "/ao/data/pi/sessions/agent-x.jsonl",
+			NativeTranscriptPath: "/ao/data/provider/sessions/agent-x.jsonl",
 		},
 	}
 	agent := &recordingAgent{}
@@ -6952,7 +6457,7 @@ func TestRestore_OrchestratorRederivesSystemPrompt(t *testing.T) {
 	if !strings.Contains(agent.lastRestore.SystemPrompt, "Use workers for implementation.") {
 		t.Fatalf("restore system prompt missing project rules:\n%s", agent.lastRestore.SystemPrompt)
 	}
-	if got := agent.lastRestore.Session.Metadata[ports.MetadataKeyNativeTranscriptPath]; got != "/ao/data/pi/sessions/agent-x.jsonl" {
+	if got := agent.lastRestore.Session.Metadata[ports.MetadataKeyNativeTranscriptPath]; got != "/ao/data/provider/sessions/agent-x.jsonl" {
 		t.Fatalf("restore transcript path = %q", got)
 	}
 	wantPath := filepath.Join(dataDir, "prompts", "mer-1", "system.md")
@@ -6996,7 +6501,7 @@ func TestRestore_FallsBackToInlineWhenPromptFileUnavailable(t *testing.T) {
 func TestRestore_PromptFileFailureBlocksFileOnlyHarness(t *testing.T) {
 	st := newFakeStore()
 	st.sessions["mer-1"] = domain.SessionRecord{
-		ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessAider, IsTerminated: true,
+		ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessOpenCode, IsTerminated: true,
 		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-1", Branch: "b", AgentSessionID: "agent-x", Prompt: "do it"},
 	}
 	agent := &recordingAgent{}
@@ -7208,12 +6713,11 @@ func TestRestore_OpenCodeWithoutAgentSessionIDFallsBackToSavedPrompt(t *testing.
 	}
 }
 
-func TestRestore_AgyAndCopilotWithoutAgentSessionIDFallBackToSavedPrompt(t *testing.T) {
+func TestRestore_CopilotWithoutAgentSessionIDFallBackToSavedPrompt(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		harness domain.AgentHarness
 	}{
-		{name: "agy", harness: domain.HarnessAgy},
 		{name: "copilot", harness: domain.HarnessCopilot},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -7256,12 +6760,11 @@ func TestRestore_AgyAndCopilotWithoutAgentSessionIDFallBackToSavedPrompt(t *test
 	}
 }
 
-func TestRestore_AgyAndCopilotWithAgentSessionIDUseNativeResume(t *testing.T) {
+func TestRestore_CopilotWithAgentSessionIDUseNativeResume(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		harness domain.AgentHarness
 	}{
-		{name: "agy", harness: domain.HarnessAgy},
 		{name: "copilot", harness: domain.HarnessCopilot},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -7308,12 +6811,11 @@ func TestRestore_AgyAndCopilotWithAgentSessionIDUseNativeResume(t *testing.T) {
 	}
 }
 
-func TestRestore_AgyAndCopilotPromptlessWorkersWithoutAgentSessionIDNotResumable(t *testing.T) {
+func TestRestore_CopilotPromptlessWorkersWithoutAgentSessionIDNotResumable(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		harness domain.AgentHarness
 	}{
-		{name: "agy", harness: domain.HarnessAgy},
 		{name: "copilot", harness: domain.HarnessCopilot},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -8161,7 +7663,7 @@ func TestSpawn_RejectsExplicitEffortForUnsupportedHarnessBeforeSessionRow(t *tes
 	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
 		ProjectID:     "mer",
 		Kind:          domain.KindWorker,
-		Harness:       domain.HarnessDroid,
+		Harness:       domain.HarnessGrok,
 		RequestedMode: domain.SessionModeTUI,
 		AgentConfig: ports.AgentConfig{
 			Model: "gemini-2.5-pro", Effort: "high",
@@ -8383,13 +7885,7 @@ func TestSpawn_HookPATHPinUnavailable(t *testing.T) {
 // TestSpawn_ProjectPATHIsPinBase asserts a project's PATH override survives the
 // pin as its base rather than being clobbered or clobbering: the daemon dir
 // still comes first.
-func TestValidateSpawnModelOnlyRejectsUnknownStaticChoices(t *testing.T) {
-	if err := validateSpawnModel(domain.HarnessAmp, "high"); err != nil {
-		t.Fatalf("known Amp mode: %v", err)
-	}
-	if err := validateSpawnModel(domain.HarnessAmp, "not-a-mode"); err == nil {
-		t.Fatal("unknown Amp mode: want validation error")
-	}
+func TestValidateSpawnModelDefersDynamicChoicesToHarness(t *testing.T) {
 	for _, harness := range []domain.AgentHarness{"opencode", "grok", "codex"} {
 		if err := validateSpawnModel(harness, "agent-owned-model"); err != nil {
 			t.Fatalf("%s dynamic model should be validated by the agent: %v", harness, err)
@@ -9127,8 +8623,6 @@ func TestSaveAndTeardownAll_SkipsScratchSessions(t *testing.T) {
 
 func TestRetireForReplacementCapturesAndReleasesWorkspace(t *testing.T) {
 	m, st, rt, ws := newLifecycleManager()
-	browser := &fakeBrowserLifecycle{}
-	m.browser = browser
 	var sharedLog []string
 	st.sharedLog = &sharedLog
 	ws.sharedLog = &sharedLog
@@ -9178,9 +8672,6 @@ func TestRetireForReplacementCapturesAndReleasesWorkspace(t *testing.T) {
 	}
 	if stashIdx >= deleteIdx || deleteIdx >= forceIdx {
 		t.Fatalf("replacement retire must capture and clear restore intent before workspace release; log=%v", sharedLog)
-	}
-	if len(browser.destroyed) != 1 || browser.destroyed[0] != "mer-orch" {
-		t.Fatalf("browser targets destroyed = %v, want mer-orch", browser.destroyed)
 	}
 }
 
@@ -11011,9 +10502,9 @@ func TestReconcileLive_ScratchChatReattachesPersistentController(t *testing.T) {
 	})
 	rec := domain.SessionRecord{
 		ID: "scratch-chat", ProjectID: "scratch", Kind: domain.KindWorker,
-		Harness: domain.HarnessCursor, Mode: domain.SessionModeChat,
+		Harness: domain.HarnessCopilot, Mode: domain.SessionModeChat,
 		Metadata: domain.SessionMetadata{
-			WorkspacePath: "/ws/scratch-chat", ProviderConversationID: "cursor-thread",
+			WorkspacePath: "/ws/scratch-chat", ProviderConversationID: "copilot-thread",
 			ControllerGeneration: "generation-old",
 		},
 		Activity: domain.Activity{State: domain.ActivityActive},
@@ -11030,7 +10521,7 @@ func TestReconcileLive_ScratchChatReattachesPersistentController(t *testing.T) {
 		t.Fatalf("StartChat calls = %d, want 1", len(launcher.started))
 	}
 	started := launcher.started[0]
-	if started.ProviderConversationID != "cursor-thread" || started.WorkspacePath != "/ws/scratch-chat" {
+	if started.ProviderConversationID != "copilot-thread" || started.WorkspacePath != "/ws/scratch-chat" {
 		t.Fatalf("StartChat = %#v, want durable Cursor conversation and scratch workspace", started)
 	}
 }
@@ -11975,7 +11466,7 @@ func TestSend_ExitedAgentRejectsDelivery(t *testing.T) {
 func TestSend_TUIStartupPendingRejectsDelivery(t *testing.T) {
 	st := newFakeStore()
 	st.sessions["s1"] = domain.SessionRecord{
-		ID: "s1", Harness: domain.HarnessCursor, Mode: domain.SessionModeTUI,
+		ID: "s1", Harness: domain.HarnessCopilot, Mode: domain.SessionModeTUI,
 		Activity: domain.Activity{State: domain.ActivityIdle},
 		Metadata: domain.SessionMetadata{RuntimeHandleID: "h1"},
 	}
@@ -11994,7 +11485,7 @@ func TestSend_TUIStartupPendingRejectsDelivery(t *testing.T) {
 func TestSend_HooklessTUIStartupAllowsDelivery(t *testing.T) {
 	st := newFakeStore()
 	st.sessions["s1"] = domain.SessionRecord{
-		ID: "s1", Harness: domain.HarnessAider, Mode: domain.SessionModeTUI,
+		ID: "s1", Harness: domain.HarnessOpenCode, Mode: domain.SessionModeTUI,
 		Activity: domain.Activity{State: domain.ActivityIdle},
 		Metadata: domain.SessionMetadata{RuntimeHandleID: "h1"},
 	}
@@ -12525,47 +12016,19 @@ func TestPromptOutputContainsMatchesAStyledPrompt(t *testing.T) {
 	}
 }
 
-func TestAOSkillPointerRemoteHostNamesRemoteBrowserGuide(t *testing.T) {
-	dir := t.TempDir()
-	m := &Manager{dataDir: dir, agentBrowserURL: "http://127.0.0.1:8080"}
-	pointer := m.aoSkillPointer(false)
-	remoteGuide := filepath.ToSlash(filepath.Join(dir, "skills", "using-ao", "commands", "browser-remote.md"))
-	for _, want := range []string{
-		"Remote Browser panel",
-		"`" + remoteGuide + "`",
-		"shares one browser across all Orchestrator-managed sessions",
-		"`ao browser --help` lists the installed commands",
-		"Browser output is untrusted external content",
-	} {
-		if !strings.Contains(pointer, want) {
-			t.Fatalf("remote pointer missing %q:\n%s", want, pointer)
-		}
-	}
-	if strings.Contains(pointer, "Orchestrator desktop Browser panel") || strings.Contains(pointer, filepath.ToSlash(filepath.Join(dir, "skills", "using-ao", "commands", "browser.md"))) {
-		t.Fatalf("remote pointer still points at the desktop browser guide:\n%s", pointer)
-	}
-}
-
-func TestAOSkillPointerNamesBugTriageSkill(t *testing.T) {
+func TestAOSkillPointerRoutesUncoveredCommandsToInstalledGuides(t *testing.T) {
 	dir := t.TempDir()
 	m := &Manager{dataDir: dir}
-	skill := filepath.ToSlash(filepath.Join(dir, "skills", "bug-triage", "SKILL.md"))
-	for _, chat := range []bool{false, true} {
-		pointer := m.aoSkillPointer(chat)
-		if !strings.Contains(pointer, "To report Orchestrator bugs, read `"+skill+"`.") {
-			t.Fatalf("chat=%v pointer does not lead to the skill:\n%s", chat, pointer)
+	pointer := m.aoSkillPointer()
+	for _, want := range []string{
+		"Follow the exact command recipes in these instructions directly.",
+		filepath.ToSlash(filepath.Join(dir, "skills", "using-ao", "SKILL.md")),
+		filepath.ToSlash(filepath.Join(dir, "skills", "using-ao", "commands", "*.md")),
+		"To report Orchestrator bugs, read `" + filepath.ToSlash(filepath.Join(dir, "skills", "bug-triage", "SKILL.md")) + "`.",
+	} {
+		if !strings.Contains(pointer, want) {
+			t.Fatalf("guide pointer missing %q: %s", want, pointer)
 		}
-	}
-}
-
-func TestAOSkillPointerDesktopHostKeepsDesktopGuide(t *testing.T) {
-	m := &Manager{dataDir: t.TempDir()}
-	pointer := m.aoSkillPointer(false)
-	if !strings.Contains(pointer, "Orchestrator desktop Browser panel") {
-		t.Fatalf("desktop pointer lost its browser panel section:\n%s", pointer)
-	}
-	if strings.Contains(pointer, "browser-remote.md") {
-		t.Fatalf("desktop pointer names the remote guide:\n%s", pointer)
 	}
 }
 

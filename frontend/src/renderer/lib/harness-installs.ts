@@ -1,0 +1,84 @@
+import { apiErrorException } from "./api-error-exception";
+import { queryOptions } from "@tanstack/react-query";
+import type { components } from "../../api/schema";
+import { appI18n } from "../i18n";
+import type { AgentId } from "./agent-options";
+import { apiErrorCode, apiErrorDetails } from "./api-client";
+import { clientForSessionHost } from "./host-clients";
+import type { AgentAuthPlan } from "../hooks/useAgentAuth";
+import type { AgentReadiness } from "../hooks/useAgentReadinessQuery";
+
+export type InstallJob = components["schemas"]["InstallJob"];
+export const installerQueryKey = ["agent-installers"] as const;
+export const installJobsQueryKey = ["agent-install-jobs"] as const;
+export const installerQueryKeyForHost = (hostId?: string) => hostId ? [...installerQueryKey, hostId] as const : installerQueryKey;
+export const installJobsQueryKeyForHost = (hostId?: string) => hostId ? [...installJobsQueryKey, hostId] as const : installJobsQueryKey;
+const INSTALL_JOB_POLL_MS = 1_000;
+
+async function fetchInstallers(hostId?: string): Promise<components["schemas"]["AgentInstallPlan"][]> {
+	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/agents/installers");
+	if (error || !data) throw apiErrorException(error, appI18n.t("settings.harness.loadFailed"));
+	return data.agents;
+}
+
+async function fetchInstallJobs(hostId?: string): Promise<InstallJob[]> {
+	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/agents/install-jobs");
+	if (error || !data) throw apiErrorException(error, appI18n.t("settings.harness.loadFailed"));
+	return data.jobs;
+}
+
+export function installersQueryOptions(hostId?: string) {
+	return queryOptions({ queryKey: installerQueryKeyForHost(hostId), queryFn: () => fetchInstallers(hostId), staleTime: 60_000 });
+}
+
+/** One jobs query per host; it polls only while an install job runs. */
+export function installJobsQueryOptions(hostId?: string) {
+	return queryOptions({
+		queryKey: installJobsQueryKeyForHost(hostId),
+		queryFn: () => fetchInstallJobs(hostId),
+		retry: false,
+		refetchInterval: (query) => query.state.data?.some(isActiveInstallJob) ? INSTALL_JOB_POLL_MS : false,
+	});
+}
+
+export function isActiveInstallJob(job?: Pick<InstallJob, "status">): boolean {
+	return job?.status === "running" || job?.status === "installing" || job?.status === "verifying";
+}
+
+export function isFailedInstallJob(job?: Pick<InstallJob, "status">): boolean {
+	return job?.status === "failed" || job?.status === "unsupported" || job?.status === "interrupted";
+}
+
+export function upsertInstallJob(current: InstallJob[] | undefined, next: InstallJob): InstallJob[] {
+	return [...(current ?? []).filter((job) => job.target !== next.target), next];
+}
+
+export function installedAgentIds(readiness?: AgentReadiness): Set<AgentId> {
+	return new Set((readiness?.agents ?? []).filter((agent) => agent.installation.state === "installed").map((agent) => agent.id as AgentId));
+}
+
+/** A harness that must sign in before AO loads its models. */
+export function needsHarnessLogin(plan: Pick<AgentAuthPlan, "action"> | undefined, authState: string | undefined): boolean {
+	return Boolean(plan && plan.action !== "instructions" && authState === "unauthorized");
+}
+
+/** Sessions blocking a harness install or reinstall. */
+export type HarnessInUse = {
+	count: number;
+	sessionIds: string[];
+	starting: boolean;
+};
+
+/** Reads a 409 HARNESS_ACTIVE into the sessions it names. */
+export function harnessInUseFromError(error: unknown): HarnessInUse | undefined {
+	// Without structured details, let the caller display the API error message.
+	const details = apiErrorDetails(error);
+	if (apiErrorCode(error) !== "HARNESS_ACTIVE" || !details) return undefined;
+	const ids = (value: unknown) => Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
+	const sessionIds = [...new Set([...ids(details.sessionIds), ...ids(details.reviewerSessionIds)])];
+	return {
+		count: typeof details.count === "number" ? details.count : sessionIds.length,
+		sessionIds,
+		starting: details.starting === true,
+	};
+}

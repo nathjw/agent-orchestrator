@@ -733,8 +733,7 @@ type ConversationMessage struct {
 	// as Browser-panel annotations. Origin stays automation; the user may still
 	// steer or cancel the queued turn, but not edit its generated text. The API
 	// exposes it through the conversation message response.
-	AuthoredByUser     bool `json:"-"`
-	SpawnOpeningPrompt bool `json:"-"`
+	AuthoredByUser bool `json:"-"`
 	// Streaming is true while more deltas are expected.
 	Streaming bool `json:"streaming"`
 	// ProviderItemID deduplicates provider observations of the same message.

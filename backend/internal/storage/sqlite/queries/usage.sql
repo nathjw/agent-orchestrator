@@ -129,15 +129,6 @@ SELECT CAST(EXISTS (
           ub.harness IN ('kimi', 'qwen')
           OR ub.state = 'discovering'
           OR ub.last_error_code = 'source_discovery_pending'
-          OR (
-              ub.harness = 'pi'
-              AND NOT EXISTS (
-                  SELECT 1
-                  FROM usage_sources source
-                  WHERE source.binding_id = ub.id
-                    AND source.kind = 'pi_session'
-              )
-          )
           OR EXISTS (
               SELECT 1
               FROM usage_codex_pending_children pending
@@ -158,23 +149,6 @@ SELECT CAST(EXISTS (
                     LIMIT 1
                 )
           )
-      )
-) OR EXISTS (
-    SELECT 1
-    FROM sessions s
-    WHERE s.is_terminated = 0
-      AND s.activity_state <> 'exited'
-      AND s.harness = 'pi'
-      AND trim(s.agent_session_id) <> ''
-      AND (
-          trim(s.runtime_launch_id) = ''
-          OR s.agent_session_id_launch_id = s.runtime_launch_id
-      )
-      AND NOT EXISTS (
-          SELECT 1
-          FROM usage_bindings ub
-          WHERE ub.session_id = s.id
-            AND ub.harness = 'pi'
       )
 ) AS INTEGER);
 
@@ -217,20 +191,11 @@ WHERE (s.is_terminated = 0 OR ub.state = 'finalizing')
           WHERE us.binding_id = ub.id
             AND us.kind = 'codex_rollout'
       ))
-      OR (ub.harness = 'pi' AND NOT EXISTS (
-          SELECT 1
-          FROM usage_sources us
-          WHERE us.binding_id = ub.id
-            AND us.kind = 'pi_session'
-      ))
       OR EXISTS (
           SELECT 1
           FROM usage_sources us
           WHERE us.binding_id = ub.id
-            AND (
-                ub.harness = 'codex' AND us.kind = 'codex_rollout'
-                OR ub.harness = 'pi' AND us.kind = 'pi_session'
-            )
+            AND ub.harness = 'codex' AND us.kind = 'codex_rollout'
             AND us.state = 'error'
             AND us.last_error_code IN ('artifact_missing', 'source_read_failed')
       )
@@ -462,18 +427,6 @@ WHERE id = sqlc.arg(id)
   AND billing_provider_id = sqlc.arg(expected_billing_provider_id)
   AND billing_provider_source = 'inferred';
 
--- name: HasOpenUsageAttribution :one
--- Whether this source still owns an event a repair pass could finish. Cheaper
--- than listing them, and it is asked once per applied chunk on a routed
--- binding.
-SELECT CAST(EXISTS (
-    SELECT 1
-    FROM model_usage_events
-    WHERE model_usage_events.usage_source_id = ?
-      AND (model_usage_events.billing_provider_id IS NULL
-           OR model_usage_events.billing_provider_source = 'inferred')
-) AS INTEGER);
-
 -- name: EnrichModelUsageEventProviderUsage :execrows
 -- Replaying a durable prefix can supply the bounded provider object for an event
 -- stored before the capture existed. A captured object is never overwritten.
@@ -484,216 +437,6 @@ WHERE id = sqlc.arg(id)
 
 -- name: TouchUsageBinding :exec
 UPDATE usage_bindings SET updated_at = ? WHERE id = ?;
-
--- name: ListUsageCostCandidates :many
-SELECT
-    event.id,
-    event.binding_id,
-    event.provider_id,
-    event.billing_provider_id,
-    event.model_id,
-    event.usage_measurement_kind,
-    event.input_tokens,
-    event.cached_input_tokens,
-    event.uncached_input_tokens,
-    event.output_tokens,
-    event.provider_usage_json,
-    event.service_tier,
-    event.pricing_version,
-    event.source_event_key
-FROM model_usage_events event
-WHERE event.billing_provider_id IS NOT NULL
-  AND CASE lower(trim(event.billing_provider_id))
-        WHEN 'z.ai' THEN 'zai'
-        ELSE lower(trim(event.billing_provider_id))
-  END = sqlc.arg(billing_provider_id)
-  AND event.estimated_cost_nanos IS NULL
-  AND event.pricing_version <> sqlc.arg(pricing_version)
-  AND event.id > sqlc.arg(after_id)
-ORDER BY event.id
-LIMIT 256;
-
--- name: UpdateUsageCostCandidate :one
-UPDATE model_usage_events
-SET input_cost_nanos = sqlc.narg(input_cost_nanos),
-    cached_input_cost_nanos = sqlc.narg(cached_input_cost_nanos),
-    output_cost_nanos = sqlc.narg(output_cost_nanos),
-    estimated_cost_nanos = sqlc.narg(estimated_cost_nanos),
-    pricing_version = sqlc.arg(attempted_pricing_version)
-WHERE id = sqlc.arg(id)
-  AND binding_id = sqlc.arg(binding_id)
-  AND billing_provider_id = sqlc.arg(expected_billing_provider_id)
-  AND model_id = sqlc.arg(expected_model_id)
-  AND usage_measurement_kind = sqlc.arg(expected_usage_measurement_kind)
-  AND input_tokens IS sqlc.narg(expected_input_tokens)
-  AND cached_input_tokens IS sqlc.narg(expected_cached_input_tokens)
-  AND uncached_input_tokens IS sqlc.narg(expected_uncached_input_tokens)
-  AND output_tokens IS sqlc.narg(expected_output_tokens)
-  AND provider_usage_json IS sqlc.narg(expected_provider_usage_json)
-  AND service_tier IS sqlc.narg(expected_service_tier)
-  AND source_event_key = sqlc.arg(expected_source_event_key)
-  AND pricing_version = sqlc.arg(expected_pricing_version)
-  AND estimated_cost_nanos IS sqlc.narg(expected_estimated_cost_nanos)
-  AND (estimated_cost_nanos IS NULL
-       OR pricing_version LIKE 'ao-catalog:%'
-       OR pricing_version LIKE 'ao-override:%')
-RETURNING binding_id;
-
--- name: ListUsagePricedVersions :many
-SELECT DISTINCT pricing_version
-FROM model_usage_events
-WHERE estimated_cost_nanos IS NOT NULL
-  AND pricing_version >= sqlc.arg(version_from)
-  AND pricing_version < sqlc.arg(version_to)
-ORDER BY pricing_version;
-
--- name: ListUsageRepriceCandidates :many
-SELECT sqlc.embed(event)
-FROM model_usage_events event
-WHERE event.pricing_version = sqlc.arg(pricing_version)
-  AND event.estimated_cost_nanos IS NOT NULL
-  AND event.id > sqlc.arg(after_id)
-ORDER BY event.id
-LIMIT 256;
-
--- name: ListUsageModelCostCandidates :many
-SELECT sqlc.embed(event)
-FROM model_usage_events event
-WHERE event.model_id = sqlc.arg(model_id)
-  AND (event.estimated_cost_nanos IS NULL
-       OR event.pricing_version LIKE 'ao-catalog:%'
-       OR event.pricing_version LIKE 'ao-override:%')
-  AND event.id > sqlc.arg(after_id)
-ORDER BY event.id
-LIMIT 256;
-
--- name: ListUsageTierRepairSourceIDs :many
-SELECT usage_source_id FROM usage_tier_repairs ORDER BY usage_source_id;
-
--- name: DeleteUsageTierRepair :exec
-DELETE FROM usage_tier_repairs WHERE usage_source_id = ?;
-
--- name: SetUntieredUsageEventTier :execrows
-UPDATE model_usage_events
-SET service_tier = sqlc.arg(service_tier),
-    input_cost_nanos = NULL,
-    cached_input_cost_nanos = NULL,
-    output_cost_nanos = NULL,
-    estimated_cost_nanos = NULL,
-    pricing_version = ''
-WHERE binding_id = sqlc.arg(binding_id)
-  AND source_event_key = sqlc.arg(source_event_key)
-  AND service_tier IS NULL
-  AND (estimated_cost_nanos IS NULL
-       OR pricing_version LIKE 'ao-catalog:%'
-       OR pricing_version LIKE 'ao-override:%');
-
--- name: ListUsagePriceOverrides :many
-SELECT * FROM usage_price_overrides ORDER BY model_id;
-
--- name: DeleteUsagePriceOverrides :exec
-DELETE FROM usage_price_overrides;
-
--- name: InsertUsagePriceOverride :exec
-INSERT INTO usage_price_overrides (
-    model_id, input_usd_per_mtok, output_usd_per_mtok,
-    cache_read_usd_per_mtok, cache_write_usd_per_mtok, price_as, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?);
-
--- name: ListLegacyUsageSourceIDs :many
--- Open attribution: never attributed, or attributed only by inference and so
--- still replaceable by an observation. This is exactly what the partial index
--- idx_model_usage_events_open_attribution holds, so the sources are read from
--- that index alone. Every event's usage_source_id references usage_sources, so
--- no join is needed; with the join the planner left the partial index for the
--- full usage_source index once sqlite_stat1 existed.
-SELECT DISTINCT mue.usage_source_id
-FROM model_usage_events mue
-WHERE mue.billing_provider_id IS NULL
-   OR mue.billing_provider_source = 'inferred'
-ORDER BY mue.usage_source_id;
-
--- name: ListUntimedUsageSourceIDs :many
-SELECT DISTINCT usage_source_id
-FROM model_usage_events
-WHERE created_at IS NULL
-ORDER BY usage_source_id;
-
--- name: SetUntimedUsageEventTime :execrows
-UPDATE model_usage_events
-SET created_at = sqlc.arg(created_at)
-WHERE binding_id = sqlc.arg(binding_id)
-  AND source_event_key = sqlc.arg(source_event_key)
-  AND created_at IS NULL;
-
--- name: ListLegacyUsageEvents :many
-SELECT
-    event.id,
-    event.binding_id,
-    event.usage_source_id,
-    event.provider_id,
-    event.billing_provider_id,
-    event.billing_provider_source,
-    event.model_id,
-    event.usage_measurement_kind,
-    event.input_tokens,
-    event.cached_input_tokens,
-    event.uncached_input_tokens,
-    event.output_tokens,
-    event.provider_usage_json,
-    event.pricing_version,
-    event.source_event_key
-FROM model_usage_events event
-WHERE event.usage_source_id = sqlc.arg(usage_source_id)
-  AND (event.billing_provider_id IS NULL OR event.billing_provider_source = 'inferred')
-ORDER BY event.id;
-
--- name: UpdateLegacyUsageEvent :one
-UPDATE model_usage_events
-SET billing_provider_id = sqlc.arg(billing_provider_id),
-    billing_provider_source = sqlc.arg(billing_provider_source),
-    -- The reparse is the only way a pre-capture event can ever gain its bounded
-    -- provider object, and it is exactly what makes the event priceable.
-    provider_usage_json = sqlc.narg(provider_usage_json),
-    service_tier = COALESCE(service_tier, sqlc.narg(service_tier)),
-    input_cost_nanos = sqlc.narg(input_cost_nanos),
-    cached_input_cost_nanos = sqlc.narg(cached_input_cost_nanos),
-    output_cost_nanos = sqlc.narg(output_cost_nanos),
-    estimated_cost_nanos = sqlc.narg(estimated_cost_nanos),
-    pricing_version = sqlc.arg(pricing_version)
-WHERE model_usage_events.id = sqlc.arg(id)
-  AND model_usage_events.binding_id = sqlc.arg(binding_id)
-  AND model_usage_events.usage_source_id = sqlc.arg(usage_source_id)
-  -- Writable while the attribution is still open. An observation is final, so
-  -- this can promote an inference exactly once and never revise an observation.
-  AND (model_usage_events.billing_provider_id IS NULL
-       OR model_usage_events.billing_provider_source = 'inferred')
-  AND model_usage_events.billing_provider_id IS sqlc.narg(expected_billing_provider_id)
-  AND model_usage_events.billing_provider_source IS sqlc.narg(expected_billing_provider_source)
-  AND model_usage_events.provider_id = sqlc.arg(expected_provider_id)
-  AND model_usage_events.model_id = sqlc.arg(expected_model_id)
-  AND model_usage_events.usage_measurement_kind = sqlc.arg(expected_usage_measurement_kind)
-  AND model_usage_events.input_tokens IS sqlc.narg(expected_input_tokens)
-  AND model_usage_events.cached_input_tokens IS sqlc.narg(expected_cached_input_tokens)
-  AND model_usage_events.uncached_input_tokens IS sqlc.narg(expected_uncached_input_tokens)
-  AND model_usage_events.output_tokens IS sqlc.narg(expected_output_tokens)
-  AND model_usage_events.provider_usage_json IS sqlc.narg(expected_provider_usage_json)
-  AND model_usage_events.source_event_key = sqlc.arg(expected_source_event_key)
-  AND model_usage_events.pricing_version = sqlc.arg(expected_pricing_version)
-  AND EXISTS (
-      SELECT 1
-      FROM usage_sources source
-      WHERE source.id = model_usage_events.usage_source_id
-        AND source.file_identity = sqlc.arg(expected_file_identity)
-        AND source.byte_offset = sqlc.arg(expected_byte_offset)
-        AND source.parser_state_json = sqlc.arg(expected_parser_state_json)
-        AND source.updated_at = sqlc.arg(expected_source_updated_at)
-        AND NOT (
-            source.state = 'complete'
-            AND source.last_error_code = 'artifact_replaced'
-        )
-  )
-RETURNING binding_id;
 
 -- name: AggregateUsageBySessionHarnessModel :many
 SELECT
@@ -775,7 +518,6 @@ ORDER BY s.project_id, s.num;
 SELECT
     model_usage_events.created_at,
     model_usage_events.provider_id,
-    model_usage_events.billing_provider_id,
     model_usage_events.model_id,
     model_usage_events.service_tier,
     model_usage_events.cached_input_tokens,
@@ -795,10 +537,6 @@ SELECT
                 json_extract(model_usage_events.provider_usage_json, '$.ao_derived_cache_write_input_tokens'))
         END
     END, -1) AS INTEGER) AS cache_write_tokens,
-    CAST(COALESCE(CASE WHEN model_usage_events.provider_id = 'anthropic' AND json_valid(model_usage_events.provider_usage_json)
-        THEN COALESCE(
-            json_extract(model_usage_events.provider_usage_json, '$.cache_creation.ephemeral_1h_input_tokens'),
-            json_extract(model_usage_events.provider_usage_json, '$.ao_derived_cache_write_1h_input_tokens')) END, -1) AS INTEGER) AS cache_write_1h_tokens,
     usage_bindings.harness,
     usage_bindings.session_id,
     sessions.project_id,

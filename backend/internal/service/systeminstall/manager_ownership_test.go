@@ -61,9 +61,6 @@ func TestNodeShimTargetsPackageReadsNPMCmdShim(t *testing.T) {
 	if owned, err := nodeShimTargetsPackage(shim, packageRoot); err != nil || !owned {
 		t.Fatalf("npm cmd shim owned=%t err=%v", owned, err)
 	}
-	if got, want := nodeShimTarget(shim), filepath.Join(packageRoot, "bin", "codex.js"); got != want {
-		t.Fatalf("nodeShimTarget = %q, want %q", got, want)
-	}
 }
 
 func TestManagerOwnsBinaryAcceptsWindowsNPMShimForExpectedPackageOnly(t *testing.T) {
@@ -107,9 +104,9 @@ func TestManagerOwnsBinaryRecognizesSupportedManagerPackages(t *testing.T) {
 		output   func(string, string) string
 	}{
 		{
-			name: "bun", method: "bun", pkg: "@oh-my-pi/pi-coding-agent",
+			name: "bun", method: "bun", pkg: "@oh-my-pi/gemini-cli",
 			path: func(root string) string {
-				return filepath.Join(root, ".bun", "install", "global", "node_modules", "@oh-my-pi", "pi-coding-agent", "bin", "omp")
+				return filepath.Join(root, ".bun", "install", "global", "node_modules", "@oh-my-pi", "gemini-cli", "bin", "omp")
 			},
 			wantArgv: []string{"bun", "pm", "bin", "-g"},
 			output:   func(root, _ string) string { return filepath.Join(root, ".bun", "bin") + "\n" },
@@ -272,11 +269,11 @@ func linkBinary(t *testing.T, link, target string) {
 }
 
 func TestNPMPrefixOwningBinaryFindsPrefixesOutsideDaemonNPM(t *testing.T) {
-	const pkg = "@earendil-works/pi-coding-agent"
+	const pkg = "@google/gemini-cli"
 	t.Run("nvm Node installation uses its own Node and npm", func(t *testing.T) {
 		prefix := filepath.Join(t.TempDir(), ".nvm", "versions", "node", "v24.18.1")
 		entry := writeNPMPackage(t, filepath.Join(prefix, "lib", "node_modules"), pkg)
-		bin := filepath.Join(prefix, "bin", "pi")
+		bin := filepath.Join(prefix, "bin", "gemini")
 		linkBinary(t, bin, entry)
 		node, cli := filepath.Join(prefix, "bin", "node"), filepath.Join(prefix, "lib", "node_modules", "npm", "bin", "npm-cli.js")
 		for _, file := range []string{node, cli} {
@@ -291,7 +288,7 @@ func TestNPMPrefixOwningBinaryFindsPrefixesOutsideDaemonNPM(t *testing.T) {
 		if resolved, _ := filepath.EvalSymlinks(prefix); !ok || got != resolved {
 			t.Fatalf("prefix = %q, %t; want %q", got, ok, resolved)
 		}
-		plan := targetInstalledCopy(runtime.GOOS, Plan{Method: "npm", Package: pkg, PackagePrefix: "/daemon/npm", Command: []string{"npm", "install", "-g", "--prefix", "/daemon/npm", pkg + "@latest"}}, TargetPi, bin)
+		plan := targetInstalledCopy(runtime.GOOS, Plan{Method: "npm", Package: pkg, PackagePrefix: "/daemon/npm", Command: []string{"npm", "install", "-g", "--prefix", "/daemon/npm", pkg + "@latest"}}, TargetGemini, bin)
 		resolvedNode, _ := filepath.EvalSymlinks(node)
 		resolvedCLI, _ := filepath.EvalSymlinks(cli)
 		if want := []string{resolvedNode, resolvedCLI, "install", "-g", "--prefix", got, pkg + "@latest"}; !slices.Equal(plan.Command, want) || plan.PackagePrefix != got {
@@ -301,13 +298,13 @@ func TestNPMPrefixOwningBinaryFindsPrefixesOutsideDaemonNPM(t *testing.T) {
 	t.Run("installer prefix without Node uses npm from PATH", func(t *testing.T) {
 		prefix := filepath.Join(t.TempDir(), ".local")
 		entry := writeNPMPackage(t, filepath.Join(prefix, "lib", "node_modules"), pkg)
-		bin := filepath.Join(prefix, "bin", "pi")
+		bin := filepath.Join(prefix, "bin", "gemini")
 		linkBinary(t, bin, entry)
 		got, ok := npmPrefixOwningBinary(bin, pkg)
 		if !ok {
 			t.Fatal("~/.local npm prefix was not recognised")
 		}
-		plan := targetInstalledCopy(runtime.GOOS, Plan{Method: "npm", Package: pkg, Command: []string{"npm", "install", "-g", "--prefix", "/daemon/npm", pkg + "@latest"}}, TargetPi, bin)
+		plan := targetInstalledCopy(runtime.GOOS, Plan{Method: "npm", Package: pkg, Command: []string{"npm", "install", "-g", "--prefix", "/daemon/npm", pkg + "@latest"}}, TargetGemini, bin)
 		if want := []string{"npm", "install", "-g", "--prefix", got, pkg + "@latest"}; !slices.Equal(plan.Command, want) {
 			t.Fatalf("command = %v, want %v", plan.Command, want)
 		}
@@ -315,8 +312,8 @@ func TestNPMPrefixOwningBinaryFindsPrefixesOutsideDaemonNPM(t *testing.T) {
 	t.Run("Windows npm cmd shim in the prefix", func(t *testing.T) {
 		prefix := filepath.Join(t.TempDir(), "AppData", "Roaming", "npm")
 		writeNPMPackage(t, filepath.Join(prefix, "node_modules"), pkg)
-		shim := filepath.Join(prefix, "pi.cmd")
-		body := "@ECHO off\r\nSET dp0=%~dp0\r\n\"%_prog%\"  \"%dp0%\\node_modules\\@earendil-works\\pi-coding-agent\\dist\\cli.js\" %*\r\n"
+		shim := filepath.Join(prefix, "gemini.cmd")
+		body := "@ECHO off\r\nSET dp0=%~dp0\r\n\"%_prog%\"  \"%dp0%\\node_modules\\@google\\gemini-cli\\dist\\cli.js\" %*\r\n"
 		if err := os.WriteFile(shim, []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -326,11 +323,11 @@ func TestNPMPrefixOwningBinaryFindsPrefixesOutsideDaemonNPM(t *testing.T) {
 	})
 	t.Run("a different package is never claimed", func(t *testing.T) {
 		prefix := filepath.Join(t.TempDir(), ".local")
-		entry := writeNPMPackage(t, filepath.Join(prefix, "lib", "node_modules"), "@earendil-works/pi-coding-agent")
+		entry := writeNPMPackage(t, filepath.Join(prefix, "lib", "node_modules"), "@google/gemini-cli")
 		if err := os.WriteFile(filepath.Join(filepath.Dir(filepath.Dir(entry)), "package.json"), []byte(`{"name":"someone-else"}`), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		bin := filepath.Join(prefix, "bin", "pi")
+		bin := filepath.Join(prefix, "bin", "gemini")
 		linkBinary(t, bin, entry)
 		if got, ok := npmPrefixOwningBinary(bin, pkg); ok {
 			t.Fatalf("claimed prefix %q for a package with another name", got)
@@ -344,13 +341,13 @@ func TestNPMPrefixOwningBinaryFindsPrefixesOutsideDaemonNPM(t *testing.T) {
 		} {
 			home := t.TempDir()
 			entry := writeNPMPackage(t, filepath.Join(home, modulesRoot), pkg)
-			bin := filepath.Join(home, "bin", "pi")
+			bin := filepath.Join(home, "bin", "gemini")
 			linkBinary(t, bin, entry)
 			if got, ok := npmPrefixOwningBinary(bin, pkg); ok {
 				t.Fatalf("%s: npm claimed prefix %q", name, got)
 			}
 			plan := Plan{Method: "npm", Package: pkg, Command: []string{"npm", "install", "-g", "--prefix", "/daemon/npm", pkg + "@latest"}}
-			if got := targetInstalledCopy(runtime.GOOS, plan, TargetPi, bin); !slices.Equal(got.Command, plan.Command) {
+			if got := targetInstalledCopy(runtime.GOOS, plan, TargetGemini, bin); !slices.Equal(got.Command, plan.Command) {
 				t.Fatalf("%s: update retargeted to %v", name, got.Command)
 			}
 		}
@@ -358,10 +355,10 @@ func TestNPMPrefixOwningBinaryFindsPrefixesOutsideDaemonNPM(t *testing.T) {
 }
 
 func TestManagerOwnsBinaryAcceptsNPMPrefixOtherThanDaemons(t *testing.T) {
-	const pkg = "@earendil-works/pi-coding-agent"
+	const pkg = "@google/gemini-cli"
 	prefix := filepath.Join(t.TempDir(), ".nvm", "versions", "node", "v24.18.1")
 	entry := writeNPMPackage(t, filepath.Join(prefix, "lib", "node_modules"), pkg)
-	bin := filepath.Join(prefix, "bin", "pi")
+	bin := filepath.Join(prefix, "bin", "gemini")
 	linkBinary(t, bin, entry)
 	owner := managerOwnsBinary(commandRunnerFunc(func(_ context.Context, argv []string, stdout, _ io.Writer) error {
 		// The daemon's npm belongs to a different Node.

@@ -11,7 +11,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
-	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
 // autoSpawnFailureLimit is how many automatic starts in a row may fail with
@@ -227,17 +226,20 @@ func (s *Service) settleAutoSpawn(attempt *autoSpawnAttempt, ready bool, err err
 		return
 	}
 	mapped := toSpawnAPIError(err)
-	kind, code := telemetrymeta.ErrorKindAndCode(mapped)
+	kind, code := apierr.KindInternal, ""
+	var apiErr *apierr.Error
+	if errors.As(mapped, &apiErr) {
+		kind, code = apiErr.Kind, apiErr.Code
+	}
 	if code == "AUTO_SPAWN_PAUSED" {
 		return
 	}
-	if kind == "internal" || errors.Is(err, context.Canceled) || !autoSpawnConfigFailure(code) {
+	if kind == apierr.KindInternal || errors.Is(err, context.Canceled) || !autoSpawnConfigFailure(code) {
 		s.autoSpawns.finish(attempt, "", "", s.now())
 		return
 	}
 	message := code
-	var apiErr *apierr.Error
-	if errors.As(mapped, &apiErr) && apiErr.Kind != apierr.KindInternal {
+	if apiErr != nil && apiErr.Kind != apierr.KindInternal {
 		message = apiErr.Message
 	}
 	if s.autoSpawns.finish(attempt, code, message, s.now()) && s.logger != nil {

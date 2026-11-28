@@ -6,16 +6,13 @@ import (
 	"sort"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/devimport"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
-	"github.com/aoagents/agent-orchestrator/backend/internal/legacyimport"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	agentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/agent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentaccounts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentauth"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
-	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
 	coordinationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
@@ -711,10 +708,6 @@ type SessionArtifactView struct {
 	// its files load same-origin there, but the daemon refuses that origin, so
 	// unlike PreviewURL the page cannot call the daemon. HTML only.
 	InlineURL string `json:"inlineUrl,omitempty"`
-	ShareURL  string `json:"shareUrl,omitempty"`
-	// ShareAccess is who ShareURL opens for, as last recorded: restricted or
-	// anyone. Empty when not recorded; the link list then says.
-	ShareAccess string `json:"shareAccess,omitempty" enum:"restricted,anyone"`
 }
 
 // RegisterArtifactsRequest is the body of POST
@@ -764,7 +757,7 @@ type SpawnSessionRequest struct {
 	ParentSessionID domain.SessionID       `json:"parentSessionId,omitempty"`
 	TrackerProvider domain.TrackerProvider `json:"trackerProvider,omitempty" enum:"github,gitlab"`
 	Kind            domain.SessionKind     `json:"kind,omitempty" enum:"worker,orchestrator"`
-	Harness         domain.AgentHarness    `json:"harness,omitempty" enum:"claude-code,codex,aider,opencode,opencode-v2,grok,droid,amp,agy,crush,cursor,qwen,gemini,copilot,goose,auggie,continue,devin,cline,kimi,muse,kiro,kilocode,vibe,pi,kimchi,omp,fx,prime-agent,autohand,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,docker-agent,memcode,hermes,stakpak"`
+	Harness         domain.AgentHarness    `json:"harness,omitempty" enum:"claude-code,codex,opencode,opencode-v2,grok,qwen,gemini,copilot,kimi,deepseek-harness,docker-agent"`
 	Branch          string                 `json:"branch,omitempty"`
 	// BaseBranch starts the session's branch from this branch instead of the
 	// project's default, to stack its work on another pull request.
@@ -1219,7 +1212,7 @@ type RenameSessionRequest struct {
 // SetSessionReviewerRequest sets the durable reviewer preference for a session.
 // Empty clears the preference and falls back to project configuration.
 type SetSessionReviewerRequest struct {
-	Harness     domain.ReviewerHarness `json:"harness,omitempty" enum:"claude-code,codex,copilot,cursor,kilocode,opencode,opencode-v2,kiro,pi,agy,devin,droid,kimi,kimchi,muse,amp,aider,grok,crush,auggie,cline,autohand"`
+	Harness     domain.ReviewerHarness `json:"harness,omitempty" enum:"claude-code,codex,copilot,grok,kimi,opencode,opencode-v2"`
 	AgentConfig domain.AgentConfig     `json:"agentConfig,omitempty"`
 }
 
@@ -1275,10 +1268,7 @@ type PreviewServerStatusResponse struct {
 	Logs          []string         `json:"logs"`
 }
 
-// BrowserStatusQuery selects the session whose logical browser is inspected.
-type BrowserStatusQuery struct {
-	SessionID domain.SessionID `query:"sessionId" description:"AO session identifier."`
-}
+const browserCapabilityHeader = "X-AO-Browser-Capability"
 
 // BrowserCapabilityHeader proves that the caller owns the target session.
 type BrowserCapabilityHeader struct {
@@ -1289,62 +1279,6 @@ type BrowserCapabilityHeader struct {
 // own preview server, without granting browser automation access.
 type PreviewCapabilityHeader struct {
 	Capability string `header:"X-AO-Preview-Capability" description:"Opaque preview-only capability injected into a session-scoped user shell."`
-}
-
-// BrowserStatusResponse reports whether the desktop-owned browser transport is
-// ready. A connected runtime can create the session target while its panel is
-// hidden; panel visibility is intentionally not part of this state.
-type BrowserStatusResponse struct {
-	SessionID   domain.SessionID `json:"sessionId"`
-	Connected   bool             `json:"connected"`
-	ConnectedAt time.Time        `json:"connectedAt,omitempty"`
-	Transport   string           `json:"transport" enum:"electron-webcontents-debugger,chrome-extension"`
-	// Target is the browser this session's commands go to: the AO Browser
-	// panel or the user's own Chrome through the AO extension.
-	Target string `json:"target" enum:"panel,chrome"`
-	// Client and ClientVersion identify the connected Chrome extension.
-	Client        string `json:"client,omitempty"`
-	ClientVersion string `json:"clientVersion,omitempty"`
-}
-
-// BrowserChromeChannel is Chrome-mode registration for one Chrome channel.
-type BrowserChromeChannel struct {
-	Name         string `json:"name"`
-	Available    bool   `json:"available"`
-	Registered   bool   `json:"registered"`
-	ManifestPath string `json:"manifestPath"`
-}
-
-// BrowserChromeStatusResponse describes Chrome mode: whether AO's native host
-// is registered with Chrome, where the unpacked extension is, and whether the
-// extension is connected right now.
-type BrowserChromeStatusResponse struct {
-	Enabled          bool                   `json:"enabled"`
-	Connected        bool                   `json:"connected"`
-	ExtensionID      string                 `json:"extensionId"`
-	ExtensionPath    string                 `json:"extensionPath"`
-	ExtensionBundled bool                   `json:"extensionBundled"`
-	ExtensionVersion string                 `json:"extensionVersion,omitempty"`
-	ClientVersion    string                 `json:"clientVersion,omitempty"`
-	HostPath         string                 `json:"hostPath"`
-	Channels         []BrowserChromeChannel `json:"channels"`
-}
-
-// BrowserCommandRequest is the stable daemon-facing command envelope. Action
-// arguments remain action-specific JSON so new target-scoped operations do not
-// require a new transport or Electron IPC surface.
-type BrowserCommandRequest struct {
-	SessionID domain.SessionID       `json:"sessionId"`
-	Action    string                 `json:"action"`
-	Args      map[string]interface{} `json:"args,omitempty"`
-}
-
-// BrowserCommandResponse returns a correlated result from the browser runtime.
-type BrowserCommandResponse struct {
-	RequestID string           `json:"requestId"`
-	SessionID domain.SessionID `json:"sessionId"`
-	Action    string           `json:"action"`
-	Result    interface{}      `json:"result"`
 }
 
 // SetSessionMergePolicyRequest is the body of PATCH /api/v1/sessions/{sessionId}/merge-policy.
@@ -1573,7 +1507,7 @@ type DelegateTaskRequest struct {
 	// BaseBranch starts the worker from this branch instead of the project's
 	// default, to stack its work on another pull request.
 	BaseBranch string              `json:"baseBranch,omitempty" maxLength:"255"`
-	Agent      domain.AgentHarness `json:"agent,omitempty" enum:"claude-code,codex,aider,opencode,opencode-v2,grok,droid,amp,agy,crush,cursor,qwen,gemini,copilot,goose,auggie,continue,devin,cline,kimi,muse,kiro,kilocode,vibe,pi,kimchi,omp,fx,prime-agent,autohand,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,docker-agent,memcode,hermes,stakpak,fake"`
+	Agent      domain.AgentHarness `json:"agent,omitempty" enum:"claude-code,codex,opencode,opencode-v2,grok,qwen,gemini,copilot,kimi,deepseek-harness,docker-agent"`
 	Model      string              `json:"model,omitempty" maxLength:"256"`
 	// Effort is an explicit, provider-advertised model tuning override. Nil
 	// inherits the project default; an empty string selects the provider default.
@@ -2017,7 +1951,7 @@ type SetActivityRequest struct {
 // Code and Codex hooks. It contains paths and identifiers only, never prompt or
 // response content.
 type UsageHookMetadata struct {
-	Harness                domain.AgentHarness `json:"harness" enum:"claude-code,codex"`
+	Harness                domain.AgentHarness `json:"harness" enum:"claude-code,codex,opencode,opencode-v2,grok,qwen,gemini,copilot,kimi,deepseek-harness,docker-agent"`
 	ProviderID             string              `json:"providerId,omitempty" description:"Canonical provider routing hint derived by the trusted local Claude hook."`
 	TranscriptPath         string              `json:"transcriptPath,omitempty"`
 	ModelID                string              `json:"modelId,omitempty"`
@@ -2030,29 +1964,6 @@ type SetActivityResponse struct {
 	OK        bool             `json:"ok"`
 	SessionID domain.SessionID `json:"sessionId"`
 	State     string           `json:"state"`
-}
-
-// CodewhaleLifecycleWebhookRequest is Codewhale v0.10's lifecycle webhook
-// envelope. The thread id is process-local correlation, not the durable saved
-// conversation UUID used for restore.
-type CodewhaleLifecycleWebhookRequest struct {
-	At    time.Time               `json:"at,omitempty"`
-	Event CodewhaleLifecycleEvent `json:"event"`
-}
-
-// CodewhaleLifecycleEvent is the provider-owned RuntimeEventEnvelope nested in
-// a lifecycle webhook delivery.
-type CodewhaleLifecycleEvent struct {
-	SchemaVersion int       `json:"schema_version"`
-	Sequence      uint64    `json:"seq"`
-	Event         string    `json:"event"`
-	Kind          string    `json:"kind" enum:"session.started,turn.started,turn.completed,turn.failed,turn.interrupted,turn.stalled,session.ended,subagent.spawned,subagent.completed"`
-	ThreadID      string    `json:"thread_id"`
-	TurnID        string    `json:"turn_id,omitempty"`
-	ItemID        *string   `json:"item_id,omitempty"`
-	Timestamp     time.Time `json:"timestamp,omitempty"`
-	CreatedAt     time.Time `json:"created_at,omitempty"`
-	Payload       any       `json:"payload,omitempty"`
 }
 
 // SetReviewActivityRequest is the body of POST /api/v1/reviews/{reviewSessionID}/activity.
@@ -2331,20 +2242,16 @@ type AgentInstallationObservation = domain.AgentInstallationObservation
 // AgentAuthenticationObservation is the normalized authentication observation.
 type AgentAuthenticationObservation = domain.AgentAuthenticationObservation
 
-// AgentModelsQuery reads a model catalog. Catalogs are device-wide: a project
-// ID is accepted for compatibility and ignored; only a cloud credential scope
-// caches separately.
+// AgentModelsQuery selects catalog facts or session-history enrichment.
 type AgentModelsQuery struct {
-	CatalogOnly bool   `query:"catalogOnly,omitempty" description:"Return catalog facts without reading session history for model recency. Cached catalogs are served while discovery refreshes in the background."`
-	ProjectID   string `query:"projectId,omitempty" description:"Optional cloud credential scope. Any other value, including a project identifier, is ignored: model catalogs are cached per device, not per project."`
+	CatalogOnly bool `query:"catalogOnly,omitempty" description:"Return catalog facts without reading session history for model recency. Cached catalogs are served while discovery refreshes in the background."`
 }
 
 // AgentModelsRefreshQuery controls forced refresh versus cheap background
 // revalidation for a device-wide model catalog.
 type AgentModelsRefreshQuery struct {
-	CatalogOnly bool   `query:"catalogOnly,omitempty" description:"Refresh the Harness Settings browsing catalog without session-history enrichment; FX includes all connections in a separate cache."`
-	ProjectID   string `query:"projectId,omitempty" description:"Optional cloud credential scope. Any other value, including a project identifier, is ignored: model catalogs are cached per device, not per project."`
-	Revalidate  bool   `query:"revalidate,omitempty" description:"When true, compare executable and config metadata before running discovery."`
+	CatalogOnly bool `query:"catalogOnly,omitempty" description:"Refresh the Harness Settings catalog without session-history enrichment."`
+	Revalidate  bool `query:"revalidate,omitempty" description:"When true, compare executable and config metadata before running discovery."`
 }
 
 // AgentModelsResponse is the normalized model picker for one agent.
@@ -2368,27 +2275,6 @@ type UsageReportQuery struct {
 	Offset    int              `query:"offset,omitempty" minimum:"0" description:"Whole windows to step back: 1 with days=7 reads the week before this one. Defaults to 0."`
 	TimeZone  string           `query:"tz,omitempty" description:"IANA time zone that days and hours are bucketed in. Defaults to UTC."`
 	ProjectID domain.ProjectID `query:"projectId,omitempty" description:"Read one project only."`
-}
-
-// UsagePriceOverride is the user's own price for one stored model ID: rates in USD per million tokens, or a catalog model to price as.
-type UsagePriceOverride struct {
-	ModelID    string `json:"modelId" required:"true" maxLength:"256" description:"Model ID as usage rows store it."`
-	Input      string `json:"inputUsdPerMillion,omitempty" description:"Decimal USD per million uncached input tokens. Set with output."`
-	Output     string `json:"outputUsdPerMillion,omitempty" description:"Decimal USD per million output tokens. Set with input."`
-	CacheRead  string `json:"cacheReadUsdPerMillion,omitempty" description:"Decimal USD per million cache-read tokens. Defaults to the input price."`
-	CacheWrite string `json:"cacheWriteUsdPerMillion,omitempty" description:"Decimal USD per million cache-write tokens. Defaults to the input price."`
-	PriceAs    string `json:"priceAs,omitempty" maxLength:"256" description:"Catalog model to price as, provider/model, in place of rates."`
-}
-
-// UsagePricesResponse is the saved model prices and the catalog models a model can price as.
-type UsagePricesResponse struct {
-	Overrides []UsagePriceOverride `json:"overrides" required:"true"`
-	Models    []string             `json:"models" required:"true" description:"Catalog models a model can price as, provider/model."`
-}
-
-// UsagePricesRequest replaces the whole set of model prices.
-type UsagePricesRequest struct {
-	Overrides []UsagePriceOverride `json:"overrides" required:"true"`
 }
 
 // UsageLimitHistoryRequest turns keeping limit readings on or off.
@@ -2428,23 +2314,20 @@ type UsageReportResponse struct {
 
 // UsageReportRowResponse is one period's usage for one harness, model and speed tier.
 type UsageReportRowResponse struct {
-	Period              string `json:"period"`
-	Harness             string `json:"harness"`
-	Model               string `json:"model"`
-	Speed               string `json:"speed" description:"standard, priority, fast, flex, ultrafast, or unknown."`
-	Events              int64  `json:"events"`
-	PricedEvents        int64  `json:"pricedEvents"`
-	InputTokens         int64  `json:"inputTokens" description:"Uncached input that was not written to the cache."`
-	CacheReadTokens     int64  `json:"cacheReadTokens"`
-	CacheWriteTokens    int64  `json:"cacheWriteTokens"`
-	OutputTokens        int64  `json:"outputTokens"`
-	InputCostNanos      int64  `json:"inputCostNanos"`
-	CacheReadCostNanos  int64  `json:"cacheReadCostNanos"`
-	CacheWriteCostNanos int64  `json:"cacheWriteCostNanos"`
-	OutputCostNanos     int64  `json:"outputCostNanos"`
-	CostNanos           int64  `json:"costNanos"`
-	PremiumNanos        int64  `json:"premiumNanos" description:"Part of costNanos above standard rates, from priority, fast or ultrafast processing."`
-	CacheSavingsNanos   int64  `json:"cacheSavingsNanos" description:"What cache reads saved against paying input rates for those tokens."`
+	Period             string `json:"period"`
+	Harness            string `json:"harness"`
+	Model              string `json:"model"`
+	Speed              string `json:"speed" description:"standard, priority, fast, flex, ultrafast, or unknown."`
+	Events             int64  `json:"events"`
+	PricedEvents       int64  `json:"pricedEvents"`
+	InputTokens        int64  `json:"inputTokens" description:"Uncached input that was not written to the cache."`
+	CacheReadTokens    int64  `json:"cacheReadTokens"`
+	CacheWriteTokens   int64  `json:"cacheWriteTokens"`
+	OutputTokens       int64  `json:"outputTokens"`
+	InputCostNanos     int64  `json:"inputCostNanos"`
+	CacheReadCostNanos int64  `json:"cacheReadCostNanos"`
+	OutputCostNanos    int64  `json:"outputCostNanos"`
+	CostNanos          int64  `json:"costNanos"`
 }
 
 // UsageReportSessionResponse is one session's usage over the report window.
@@ -2604,33 +2487,9 @@ type MemoryPressureResponse struct {
 // SystemRequirementsResponse is the body of GET /api/v1/system/requirements.
 type SystemRequirementsResponse = systemcheck.Report
 
-// GitHubAuthRequirementResponse is the advisory GitHub credential probe.
-type GitHubAuthRequirementResponse = systemcheck.Requirement
-
 // InstallTargetParam is the {target} path parameter for /system/install routes.
 type InstallTargetParam struct {
-	Target string `path:"target" enum:"tmux,gh,claude,codex,opencode,opencode-v2,copilot,cloudflared,cua-driver" description:"Install target identifier: tmux, gh, claude, codex, opencode, opencode-v2, copilot, cloudflared, or cua-driver."`
-}
-
-// ComputerUseStatusResponse is the body of GET /api/v1/computer-use/status and
-// of the daemon-start and permission-grant actions.
-type ComputerUseStatusResponse = computeruse.Status
-
-// ComputerUseCallRequest is the body of POST /api/v1/computer-use/call.
-type ComputerUseCallRequest = computeruse.CallRequest
-
-// ComputerUseCallResponse is the body of POST /api/v1/computer-use/call.
-type ComputerUseCallResponse = computeruse.CallResult
-
-// ComputerUseDoctorResponse is the body of GET /api/v1/computer-use/doctor.
-type ComputerUseDoctorResponse struct {
-	Report string `json:"report" description:"Cua Driver's own environment report (cua-driver doctor)."`
-}
-
-// ComputerUseAgentToolsResponse lists the driver tools AO offers agents as
-// MCP tools, with their input schemas.
-type ComputerUseAgentToolsResponse struct {
-	Tools []computeruse.AgentTool `json:"tools"`
+	Target string `path:"target" enum:"tmux,gh,claude,codex,opencode,opencode-v2,copilot" description:"Install target identifier: tmux, gh, claude, codex, opencode, opencode-v2, or copilot."`
 }
 
 // StartInstallResponse is the body of POST /api/v1/system/install/{target} (202).
@@ -2763,17 +2622,12 @@ type ListAutomationRunsResponse struct {
 // AgentInstallResponse is shared by the agent harness start and status routes.
 type AgentInstallResponse = systeminstall.Job
 
-// AgentUpdateAdvisoryQuery allows an explicit user action to bypass cached version evidence.
-type AgentUpdateAdvisoryQuery struct {
-	Refresh bool `query:"refresh,omitempty" description:"Re-probe the installed binary, ownership and latest release instead of reusing cached advisory evidence."`
-}
-
 // StartAgentInstallRequest selects one method returned by the installer
 // catalog. The daemon still owns the argv behind the method id.
 type StartAgentInstallRequest struct {
 	Method          string                       `json:"method,omitempty" description:"Server-issued installation method id. Omit to use the recommended viable method for an install or reinstall, and the method that owns the installed copy for an update."`
 	Operation       systeminstall.AgentOperation `json:"operation,omitempty" enum:"install,reinstall,update" description:"Requested operation. Defaults to install for older clients."`
-	ExpectedVersion string                       `json:"expectedVersion,omitempty" description:"For updates, the available version explicitly approved by the user. The update must reach it. It is installed only when it lies between the installed version and the latest release AO found; otherwise that latest release is installed. A version at or below the installed one, or one sent with another operation, is rejected with INVALID_UPDATE_VERSION."`
+	ExpectedVersion string                       `json:"expectedVersion,omitempty" description:"For updates, the version explicitly requested by the user. Managed installations pin this version; other installers must reach at least this version. A version at or below the installed one, or one sent with another operation, is rejected with INVALID_UPDATE_VERSION."`
 }
 
 // AgentInstallJobsResponse hydrates Settings with the latest durable job for
@@ -2987,19 +2841,6 @@ type ClearNotificationsResponse struct {
 	ClearSequence int64  `json:"clearSequence" description:"Monotonic notification-clear sequence within clearEpoch."`
 }
 
-// ImportStatusResponse is the body of GET /api/v1/import: whether a legacy AO
-// install is available to import, and the root the daemon would read from.
-type ImportStatusResponse struct {
-	Available  bool   `json:"available"`
-	LegacyRoot string `json:"legacyRoot"`
-}
-
-// ImportRunResponse is the body of POST /api/v1/import: the structured outcome
-// of the import run (counts + notes), reused verbatim from the import engine.
-type ImportRunResponse struct {
-	Report legacyimport.Report `json:"report"`
-}
-
 // ListDirsQuery is the query string accepted by GET /api/v1/fs/dirs.
 type ListDirsQuery struct {
 	Path string `query:"path,omitempty" description:"Absolute directory on the daemon host to list. When omitted, the daemon user's home directory."`
@@ -3018,17 +2859,6 @@ type ListDirsResponse struct {
 	Parent    string    `json:"parent" description:"Absolute path of the listed directory's parent; equals path at the filesystem root."`
 	Entries   []FSEntry `json:"entries" description:"Subdirectories, excluding dotted names."`
 	Truncated bool      `json:"truncated,omitempty" description:"True when the listing hit the entry cap and more subdirectories exist."`
-}
-
-// DevImportProjectsRequest is the body of POST /api/v1/dev/import-projects.
-type DevImportProjectsRequest struct {
-	SourceDataDir string `json:"sourceDataDir" minLength:"1"`
-	DryRun        bool   `json:"dryRun"`
-}
-
-// DevImportProjectsResponse is the body of POST /api/v1/dev/import-projects.
-type DevImportProjectsResponse struct {
-	Report devimport.Report `json:"report"`
 }
 
 // PRIDParam is the {id} path parameter shared by the /prs/{id} routes.
@@ -3235,20 +3065,6 @@ type IdentityResponse struct {
 	APIVersion int    `json:"apiVersion"`
 }
 
-// TelemetryIdentityResponse is the body of GET /api/v1/telemetry/identity. A
-// phone paired to this desktop identifies only a signed-in AO Cloud user ID.
-// Without one, DistinctID is the desktop install ID and stays anonymous. The
-// phone honors OptedOut. This response carries no email.
-type TelemetryIdentityResponse struct {
-	DistinctID       string `json:"distinctId"`
-	InstallID        string `json:"installId,omitempty"`
-	CloudUserID      string `json:"cloudUserId,omitempty"`
-	IsSignedIn       *bool  `json:"isSignedIn,omitempty"`
-	GitHubLogin      string `json:"githubLogin,omitempty"`
-	OptedOut         bool   `json:"optedOut"`
-	LifetimeSessions *int64 `json:"lifetimeSessions,omitempty"`
-}
-
 // LinkPreviewQuery selects the external page to unfurl.
 type LinkPreviewQuery struct {
 	URL string `query:"url" description:"Absolute http(s) URL of the page to preview."`
@@ -3273,21 +3089,8 @@ type LinkPreviewResponse struct {
 // regenerate responses (empty otherwise) — it is never persisted in plaintext.
 type MobileStatusResponse struct {
 	Enabled bool `json:"enabled"`
-	// AccountLinked means an AO account holds this machine's account token,
-	// whether or not it still lists the machine. Signing in links only a
-	// machine no account holds, so it never moves one to another account or
-	// lists one again that its account removed.
-	AccountLinked bool `json:"accountLinked"`
-	// AccountLinkRefused means AO Cloud refused the machine's last address
-	// publish under its current account token: no account lists the link, or
-	// AO Cloud does not accept its credential. Either way the account's
-	// devices may not list the machine, and linking again repairs both.
-	AccountLinkRefused  bool `json:"accountLinkRefused"`
-	BrowserRemoteAccess bool `json:"browserRemoteAccess"`
 	// LoopbackOnly means direct LAN/Tailscale addresses are not listening.
 	LoopbackOnly bool `json:"loopbackOnly"`
-	// NoPublicTunnel means the user disabled the managed public connector.
-	NoPublicTunnel bool `json:"noPublicTunnel"`
 	// Endpoints is every way the phone can reach this daemon, in the client's
 	// preference order. The phone races them; Host/TailscaleHost below are the
 	// head of each kind, kept for the existing renderer.
@@ -3295,21 +3098,17 @@ type MobileStatusResponse struct {
 	// HostID is this machine's stable identity, echoed into the pairing code.
 	// The phone checks every endpoint it races against this value.
 	HostID string `json:"hostId"`
-	// Tunnel is the managed remote-access connector's state, so the desktop can
-	// show progress during the tens of seconds before it is advertisable.
-	Tunnel mobilebridge.TunnelStatus `json:"tunnel"`
-	Host   string                    `json:"host"`
+	Host   string `json:"host"`
 	// TailscaleHost is this machine's 100.64.0.0/10 Tailscale address, or "" when
 	// Tailscale is not up. The renderer encodes it into the pairing QR when the
 	// user selects the Tailscale tab, and shows a hint instead when it is empty.
-	TailscaleHost            string              `json:"tailscaleHost"`
-	Port                     int                 `json:"port"`
-	Password                 string              `json:"password"`
-	Warning                  string              `json:"warning"`
-	SecurePairing            SecurePairingStatus `json:"securePairing"`
-	KeepAwake                KeepAwakeStatus     `json:"keepAwake"`
-	RequireDeviceCredentials bool                `json:"requireDeviceCredentials"`
-	PasswordLastUsedAt       *time.Time          `json:"passwordLastUsedAt,omitempty"`
+	TailscaleHost            string          `json:"tailscaleHost"`
+	Port                     int             `json:"port"`
+	Password                 string          `json:"password"`
+	Warning                  string          `json:"warning"`
+	KeepAwake                KeepAwakeStatus `json:"keepAwake"`
+	RequireDeviceCredentials bool            `json:"requireDeviceCredentials"`
+	PasswordLastUsedAt       *time.Time      `json:"passwordLastUsedAt,omitempty"`
 }
 
 // PairingCodeResponse is a one-time pairing code.
@@ -3357,99 +3156,7 @@ type SetKeepAwakeRequest struct {
 	LidClosed *bool `json:"lidClosed,omitempty"`
 }
 
-// SetBrowserRemoteAccessRequest is the body of
-// POST /api/v1/mobile/browser-control.
-type SetBrowserRemoteAccessRequest struct {
-	Enabled bool `json:"enabled"`
-}
-
-// SecurePairingStatus describes the optional TLS-over-Tailscale pairing mode,
-// in which `tailscale serve` fronts the bridge with a real certificate so iOS
-// can pair by scanning (App Transport Security blocks cleartext to Tailscale's
-// 100.64.0.0/10 range).
-type SecurePairingStatus struct {
-	Enabled   bool   `json:"enabled"`   // the user turned the mode on
-	Available bool   `json:"available"` // CLI present, MagicDNS name known, certs enabled
-	Active    bool   `json:"active"`    // proxy verified pointing at the live bridge port
-	Host      string `json:"host"`      // MagicDNS name; "" when unknown
-	Port      int    `json:"port"`      // 443 when active, else 0
-	// Reason is a fixed enum the renderer maps to localized setup steps:
-	// no_cli, no_magicdns, no_certs, serve_failed, port_mismatch, clear_failed.
-	// Empty when Available. Never a raw error string — those are untranslated
-	// and can leak paths.
-	Reason string `json:"reason"`
-}
-
-// SetSecurePairingRequest is the body of POST /api/v1/mobile/secure-pairing.
-type SetSecurePairingRequest struct {
-	Enabled bool `json:"enabled"`
-}
-
-// PushPairingIDParam is the {id} path parameter for the unpair route. It accepts
-// either the phone's install ID or, from builds that predate install IDs, its
-// push token.
-type PushPairingIDParam struct {
-	ID string `path:"id" description:"The phone's install id, or its push token for older builds."`
-}
-
-// PushDeviceTokenParam is the {token} path parameter for push-device routes.
-type PushDeviceTokenParam struct {
-	Token string `path:"token" description:"Expo push token (URL-encoded) identifying the device."`
-}
-
-// RegisterPushDeviceRequest is the body of POST /api/v1/push/devices. The phone
-// sends its Expo push token plus a bit of descriptive metadata; the daemon keys
-// the registry on the install ID (the token is an attribute and is now optional)
-// and re-registering is an idempotent upsert.
-type RegisterPushDeviceRequest struct {
-	// Optional so the published contract matches what the daemon actually
-	// accepts: app builds predating install IDs send none, and the handler
-	// synthesizes a legacy one rather than rejecting them. Marking it required
-	// would generate clients unable to express a request the server handles.
-	InstallID string `json:"installId,omitempty" description:"Stable per-install device id, keying the registry so a rotated push token updates the same row. Optional: older app builds omit it and the daemon synthesizes one."`
-	// Optional: a row represents a paired phone, not a push registration. Omitted
-	// (or empty) when the phone is only announcing its identity — permission not
-	// yet granted, or a build that can't mint a token. When present it must still
-	// be a well-formed Expo push token.
-	Token      string `json:"token,omitempty" description:"Expo push token, e.g. ExponentPushToken[...]. Optional: omitted when the phone has no push token yet."`
-	Platform   string `json:"platform,omitempty" enum:"ios,android" description:"Device platform."`
-	DeviceName string `json:"deviceName,omitempty" description:"Human-friendly device label."`
-	HostName   string `json:"hostName,omitempty" description:"This phone's label for the host; used in OS push notification titles."`
-}
-
-// PushDeviceResponse is the stored view of a registered push device.
-type PushDeviceResponse struct {
-	Token      string    `json:"token,omitempty"`
-	Platform   string    `json:"platform,omitempty"`
-	DeviceName string    `json:"deviceName,omitempty"`
-	CreatedAt  time.Time `json:"createdAt"`
-	LastSeenAt time.Time `json:"lastSeenAt"`
-}
-
-// PushDeviceEnvelope is the { device } response body for a registered push device.
-type PushDeviceEnvelope struct {
-	Device PushDeviceResponse `json:"device"`
-}
-
-// UnregisterPushDeviceResponse is the body of DELETE /api/v1/push/devices/{token} (200).
-type UnregisterPushDeviceResponse struct {
-	Token   string `json:"token"`
-	Deleted bool   `json:"deleted"`
-}
-
 /* ---- chat conversations ------------------------------------------------ */
-
-// ConversationPromptSuggestionRequest identifies the latest completed turn.
-type ConversationPromptSuggestionRequest struct {
-	TurnID string `json:"turnId"`
-}
-
-// ConversationPromptSuggestionResponse offers one optional next human message.
-type ConversationPromptSuggestionResponse struct {
-	TurnID string `json:"turnId"`
-	// Empty when there is no useful suggestion.
-	Prompt string `json:"prompt"`
-}
 
 // SetChatViewRequest renews or releases one renderer's Chat view lease.
 type SetChatViewRequest struct {
@@ -4259,37 +3966,6 @@ type SaveRenderArtifactResponse struct {
 	Name string `json:"name"`
 }
 
-// RenderCheckRequest is a page an agent wants to see before it publishes it.
-type RenderCheckRequest struct {
-	HTML  string `json:"html" description:"A complete, self-contained HTML document, at most 25 MiB."`
-	Width int    `json:"width,omitempty" description:"Viewport width in CSS pixels, 240-1600. Defaults to 720."`
-}
-
-// RenderCheckScreenshot is the page as the desktop app drew it.
-type RenderCheckScreenshot struct {
-	MimeType string `json:"mimeType"`
-	Data     string `json:"data" description:"Base64 PNG."`
-	Width    int    `json:"width" description:"Page width the screenshot shows, in CSS pixels."`
-	Height   int    `json:"height" description:"Page height the screenshot shows, in CSS pixels."`
-	// The desktop app scales a very large image down so it can be handed back.
-	ImageWidth  int `json:"imageWidth,omitempty" description:"PNG width in pixels, when it differs from the page width."`
-	ImageHeight int `json:"imageHeight,omitempty" description:"PNG height in pixels, when it differs from the page height."`
-}
-
-// RenderConsoleMessage is one console line the page wrote while it loaded.
-type RenderConsoleMessage struct {
-	Level string `json:"level" enum:"debug,log,warning,error"`
-	Text  string `json:"text"`
-}
-
-// RenderCheckResponse reports how the page rendered.
-type RenderCheckResponse struct {
-	Screenshot      RenderCheckScreenshot  `json:"screenshot"`
-	ContentHeight   int                    `json:"contentHeight" description:"Height the page needs at this width, in CSS pixels."`
-	ConsoleMessages []RenderConsoleMessage `json:"consoleMessages"`
-	Network         string                 `json:"network" enum:"public,none" description:"Network the page could use. none when the agent's own sandbox has no network, so remote resources did not load."`
-}
-
 // RenderIDParam names a published render.
 type RenderIDParam struct {
 	RenderID string `path:"renderId" description:"Render identifier returned when the page was published."`
@@ -4377,26 +4053,11 @@ type SettingsResponse struct {
 	// ChatHarnesses are the agents that can run in chat mode today. Empty means
 	// chat cannot be used yet, which a client should say plainly.
 	ChatHarnesses []string `json:"chatHarnesses"`
-	// Client is the deployment's client identity (AO_CLIENT); empty when unset.
-	Client string `json:"client"`
-	// LocalEnabled reports whether the local offering is available.
-	LocalEnabled bool `json:"localEnabled"`
 	// ChatHibernationEnabled is the developer-mode gate for idle Chat process shutdown.
 	ChatHibernationEnabled bool `json:"chatHibernationEnabled"`
-	// VersionRefresh moves idle open sessions to a harness release installed while they ran.
-	VersionRefresh bool `json:"versionRefresh" description:"After a harness update, idle open sessions restart on the new release instead of running the old one until they happen to restart."`
-	// ComputerUse gives new chat sessions the computer-use tools.
-	ComputerUse    bool `json:"computerUse" description:"New chat sessions get tools to drive desktop apps through Cua Driver (Settings, Computer use agents)."`
-	AccountHandoff bool `json:"accountHandoff" description:"A Chat turn refused for a usage limit moves its session to another signed-in account of the same agent with room, and the prompt is retried there once (Settings, Agent accounts)."`
+	AccountHandoff         bool `json:"accountHandoff" description:"A Chat turn refused for a usage limit moves its session to another signed-in account of the same agent with room, and the prompt is retried there once (Settings, Agent accounts)."`
 	// SessionRetentionDays is how long an archived session is kept.
 	SessionRetentionDays int `json:"sessionRetentionDays" description:"Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it."`
-	// CloudEnabled reports whether the cloud offering is available: on for
-	// everyone unless AO_CLOUD_OFFERING switches it off, given a configured
-	// control plane.
-	CloudEnabled bool `json:"cloudEnabled"`
-	// CloudControlPlaneURL is the cloud control plane base URL; empty when no
-	// control plane is configured.
-	CloudControlPlaneURL string `json:"cloudControlPlaneUrl"`
 	// TrackerIntakeEnabled reports the AO_TRACKER_INTAKE gate, so a client can
 	// avoid offering a per-project intake control the daemon will ignore.
 	TrackerIntakeEnabled bool `json:"trackerIntakeEnabled"`
@@ -4424,19 +4085,9 @@ type UpdateHarnessDefaultRequest struct {
 	DisabledModels *[]string `json:"disabledModels" required:"true" maxItems:"20000"`
 }
 
-// UpdateVersionRefreshRequest flips whether open sessions move to new harness releases.
-type UpdateVersionRefreshRequest struct {
-	Enabled *bool `json:"enabled"`
-}
-
 // UpdateSessionRetentionRequest sets how long archived sessions are kept.
 type UpdateSessionRetentionRequest struct {
 	Days *int `json:"days" description:"Days to keep an archived session whose worktree is released; 0 keeps it." minimum:"0" maximum:"3650"`
-}
-
-// UpdateComputerUseRequest flips whether new chat sessions get the computer-use tools.
-type UpdateComputerUseRequest struct {
-	Enabled *bool `json:"enabled"`
 }
 
 // UpdateAccountHandoffRequest turns the usage-limit account handoff on or off.
@@ -4476,7 +4127,7 @@ func capabilityNames(caps ports.ChatCapabilities) []string {
 // it for this pass only, without editing project config, so one session's choice
 // cannot change what another session in the project runs.
 type TriggerReviewRequest struct {
-	Harness       domain.ReviewerHarness       `json:"harness,omitempty" enum:"claude-code,codex,copilot,cursor,kilocode,opencode,opencode-v2,kiro,pi,agy,devin,droid,kimi,kimchi,muse,amp,aider,grok,crush,auggie,cline,autohand"`
+	Harness       domain.ReviewerHarness       `json:"harness,omitempty" enum:"claude-code,codex,copilot,grok,kimi,opencode,opencode-v2"`
 	AgentConfig   domain.AgentConfig           `json:"agentConfig,omitempty"`
 	InterfaceMode domain.ReviewerInterfaceMode `json:"interfaceMode,omitempty" enum:"chat,tui"`
 	PRURL         string                       `json:"prUrl,omitempty" description:"Restrict the pass to this pull request, attaching it to the session first if AO does not track it yet (never from another active session). Omit to review every eligible PR on the session."`
@@ -4511,19 +4162,14 @@ type RequestRereviewResponse struct {
 	OK bool `json:"ok"`
 }
 
-// MobileDeviceResponse is one row of the device list: a device with its own token,
-// a phone on the pairing password, or the account's devices.
+// MobileDeviceResponse describes a paired device with its own access token.
 type MobileDeviceResponse struct {
-	ID                   string    `json:"id" description:"What DELETE /api/v1/mobile/devices/{id} takes."`
-	Kind                 string    `json:"kind" enum:"device,password,account" description:"device: holds its own token. password: a phone that still uses the pairing password, so removing it only stops its notifications. account: every device signed in to the linked account; they share one token."`
-	InstallID            string    `json:"installId" description:"The phone's install id, or empty for a device that never registered for notifications."`
-	Token                string    `json:"token,omitempty"`
-	Platform             string    `json:"platform,omitempty"`
-	DeviceName           string    `json:"deviceName,omitempty"`
-	Live                 bool      `json:"live" description:"True when the device is connected, or the phone's app is open and polling."`
-	NotificationsEnabled bool      `json:"notificationsEnabled" description:"True when this device has a push token registered."`
-	CreatedAt            time.Time `json:"createdAt"`
-	LastSeenAt           time.Time `json:"lastSeenAt"`
+	ID         string    `json:"id" description:"What DELETE /api/v1/mobile/devices/{id} takes."`
+	Platform   string    `json:"platform,omitempty"`
+	DeviceName string    `json:"deviceName,omitempty"`
+	Live       bool      `json:"live" description:"True when this credential has an open connection."`
+	CreatedAt  time.Time `json:"createdAt"`
+	LastSeenAt time.Time `json:"lastSeenAt"`
 }
 
 // MobileDevicesResponse is the { devices } envelope for the roster.

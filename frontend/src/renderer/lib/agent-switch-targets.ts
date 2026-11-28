@@ -1,16 +1,10 @@
-// Agents a Chat session can switch to: the ones with a structured Chat driver.
+// Harnesses supported by the current Chat provider-switch flow.
 export const CHAT_SWITCH_TARGETS = [
-	"claude-code", "codex", "cursor", "opencode", "opencode-v2", "droid", "kimi",
-	"kimchi", "pi", "omp", "qwen", "deepseek-harness", "unreal-agent",
+	"claude-code", "codex", "opencode", "opencode-v2", "kimi", "qwen", "deepseek-harness",
 ] as const;
-// Agents a Terminal session can switch to: the Chat agents that also run in a terminal (Unreal
-// Agent is Chat-only), plus terminal agents that take the handoff note on their command line.
-// Agents that have it typed in after start stay out until each passes a real switch.
-// Gemini CLI is no longer supported.
+// Terminal targets that accept the handoff note on their command line.
 export const TERMINAL_SWITCH_TARGETS = [
-	...CHAT_SWITCH_TARGETS.filter((agent) => agent !== "unreal-agent"),
-	"continue", "devin", "muse", "kilocode", "mimo-code", "prime-agent",
-	"auggie", "copilot", "agy", "autohand", "vibe",
+	...CHAT_SWITCH_TARGETS, "copilot",
 ] as const;
-// Terminal targets that answer one task and exit: greyed out with the reason there, still switchable in Chat.
+// One-shot Terminal targets remain available in Chat.
 export const TERMINAL_ONE_SHOT_TARGETS: ReadonlySet<string> = new Set(["deepseek-harness"]);

@@ -135,12 +135,6 @@ func rendererOnlyArea(path string) string {
 			"/api/v1/agents/claude-code/auth/operations",
 			"/api/v1/agents/provider-keys",
 		}},
-		// Cua Driver operates native apps with the user's OS permissions, and
-		// the settings toggle decides whether agents are told to use it.
-		{"computer use", []string{
-			"/api/v1/computer-use",
-			"/api/v1/settings/computer-use",
-		}},
 	} {
 		for _, prefix := range area.prefixes {
 			if path == prefix || strings.HasPrefix(path, prefix+"/") {
@@ -219,5 +213,5 @@ func isRenderDocumentRequest(r *http.Request) bool {
 	}
 	rest, ok := strings.CutPrefix(r.URL.Path, "/api/v1/sessions/")
 	parts := strings.Split(rest, "/")
-	return ok && len(parts) == 3 && parts[0] != "" && parts[1] == "renders" && parts[2] != "" && parts[2] != "check"
+	return ok && len(parts) == 3 && parts[0] != "" && parts[1] == "renders" && parts[2] != ""
 }

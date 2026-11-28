@@ -13,7 +13,7 @@ import {
 	type WorkspaceFilesResponse,
 	type WorkspaceHistoryResponse,
 } from "../../hooks/useSessionWorkspaceFiles";
-import { CHECKED_OUT_BRANCH, buildReviewTarget, isLegacyManifest } from "../../lib/files-review-selection";
+import { CHECKED_OUT_BRANCH, buildReviewTarget, isDegradedManifest } from "../../lib/files-review-selection";
 import type { FileAnnotationModel } from "../WorkspaceDiffView";
 import { TooltipProvider } from "../ui/tooltip";
 import { WorkspaceReviewPane } from "./WorkspaceReviewPane";
@@ -93,24 +93,23 @@ function workspace(files: WorkspaceFilesResponse["files"]): WorkspaceFilesRespon
 		sessionId: "sess-1",
 		workspaceVersion: "workspace-1",
 		files,
-		sections: { committed: [], staged: [], unstaged: files, untracked: [] },
+		sections: { uncommitted: files, committed: [], staged: [], unstaged: files, untracked: [] },
 		commits: [],
 		summary: { additions: 1, deletions: 1, files: files.length },
 		truncated: false,
 	};
 }
 
-// A workspace project (multi-repository) session leaves every git-state section
-// and the commit list empty, so its review can only ask for the combined scope.
+// Workspace projects expose changes from their child repositories as uncommitted.
 function workspaceProject(files: WorkspaceFilesResponse["files"]): WorkspaceFilesResponse {
-	const data = workspace([]);
+	const data = workspace(files);
 	data.files = files;
 	data.summary.files = files.length;
 	return data;
 }
 
 function committedWorkspace(files: WorkspaceFilesResponse["files"]): WorkspaceFilesResponse {
-	const data = workspace([]);
+	const data = workspace(files);
 	const commitFiles = files.map((file) => ({
 		...file,
 		editable: file.editable ?? false,
@@ -134,14 +133,14 @@ function renderWithQuery(children: ReactNode) {
 }
 
 function history(data: WorkspaceFilesResponse, view?: WorkspaceHistoryResponse["view"]): WorkspaceHistoryResponse {
-	return { sessionId: data.sessionId, commits: data.commits, commitsTruncated: false, view };
+	return { sessionId: data.sessionId, commits: data.commits, commitsTruncated: false, view: view ?? { kind: "checked_out", rangeMode: "recent" } };
 }
 
 // What the Files header hands the pane: the default review, or the picked changes.
 function reviewTarget(data: WorkspaceFilesResponse, changes?: FilesChanges): ReviewTarget {
 	if (!changes) return defaultWorkspaceReviewTarget(data);
-	const legacy = isLegacyManifest(data);
-	return buildReviewTarget({ branch: CHECKED_OUT_BRANCH, changes, manifest: data, legacy, history: history(data) });
+	const degraded = isDegradedManifest(data);
+	return buildReviewTarget({ branch: CHECKED_OUT_BRANCH, changes, manifest: data, degraded, history: history(data) });
 }
 
 function commitTarget(data: WorkspaceFilesResponse, sha = data.commits[0].sha): ReviewTarget {
@@ -316,7 +315,7 @@ describe("WorkspaceReviewPane", () => {
 		expect(open.querySelector("svg")).not.toBeNull();
 		expect(open).toHaveClass("border-0");
 		await userEvent.click(open);
-		expect(onOpenFile).toHaveBeenCalledWith("shot.png", expect.objectContaining({ mode: "file", scope: "combined" }));
+		expect(onOpenFile).toHaveBeenCalledWith("shot.png", expect.objectContaining({ mode: "file", scope: "uncommitted" }));
 	});
 
 	it.each([false, true])("marks image and binary files viewed with saved progress (mixed: %s)", async (mixed) => {
@@ -925,7 +924,7 @@ describe("WorkspaceReviewPane", () => {
 		const onBrowseAll = vi.fn();
 		renderWithQuery(<WorkspaceReviewPane annotation={annotation()} target={reviewTarget(workspace([]))} filter="" onBrowseAll={onBrowseAll} sessionId="sess-1" split={false} />);
 
-		expect(screen.getByText("No changed files found.")).toBeInTheDocument();
+		expect(screen.getByText("No uncommitted changes.")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /Unstaged|Staged|Review changes/ })).not.toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Browse all files" }));
 		expect(onBrowseAll).toHaveBeenCalledOnce();
@@ -967,7 +966,7 @@ describe("WorkspaceReviewPane", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(2));
 		await userEvent.click(within(screen.getByRole("button", { name: "Collapse beta/workspace-test.txt" }).parentElement!).getByRole("button", { name: "Open full file" }));
-		expect(onOpenFile).toHaveBeenCalledWith("beta/workspace-test.txt", expect.objectContaining({ mode: "file", scope: "combined" }));
+		expect(onOpenFile).toHaveBeenCalledWith("beta/workspace-test.txt", expect.objectContaining({ mode: "file", scope: "uncommitted" }));
 	});
 
 	it.each([
@@ -1003,7 +1002,7 @@ describe("WorkspaceReviewPane", () => {
 			branch: { kind: "branch", name: "feature/menus" },
 			changes: { kind: "commits", shas },
 			manifest: data,
-			legacy: false,
+			degraded: false,
 			history: { ...history(data, view), commits: shas.map((sha) => ({ sha, subject: sha, author: "Ada", timestamp: "2026-09-10T10:00:00Z", files: [file] })) },
 			selection: { pending: false, data: { sessionId: "sess-1", tipSha: view.tipSha, baseSha: view.baseSha, contiguous: true, combinable: true, files: [file], summary: { files: 1, additions: 1, deletions: 1 }, truncated: false } },
 		});

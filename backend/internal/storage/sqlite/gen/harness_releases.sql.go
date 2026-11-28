@@ -31,27 +31,6 @@ func (q *Queries) CarryHarnessReleaseToLaunch(ctx context.Context, arg CarryHarn
 	return err
 }
 
-const carryStaleBinaryToLaunch = `-- name: CarryStaleBinaryToLaunch :execrows
-UPDATE sessions SET stale_binary_launch = ?1
-WHERE id = ?2 AND stale_binary_since IS NOT NULL
-    AND stale_binary_launch = ?3
-`
-
-type CarryStaleBinaryToLaunchParams struct {
-	NewLaunch string
-	SessionID domain.SessionID
-	OldLaunch string
-}
-
-// The reconnected process is the same one an update left on the old release.
-func (q *Queries) CarryStaleBinaryToLaunch(ctx context.Context, arg CarryStaleBinaryToLaunchParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, carryStaleBinaryToLaunch, arg.NewLaunch, arg.SessionID, arg.OldLaunch)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const getChatControllerGeneration = `-- name: GetChatControllerGeneration :one
 SELECT controller_generation FROM sessions
 WHERE id = ?1 AND session_mode = 'chat'

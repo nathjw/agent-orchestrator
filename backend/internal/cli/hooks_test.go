@@ -376,39 +376,6 @@ func TestHooks_ReviewerRoutesToReviewActivity(t *testing.T) {
 	}
 }
 
-func TestHooks_ClineReviewerUsesResumableIDs(t *testing.T) {
-	for _, tc := range []struct {
-		name, payload, want string
-	}{
-		{"task ID", `{"taskId":"conv_123"}`, ""},
-		{"snake task ID", `{"task_id":"conv_123"}`, ""},
-		{"root ID", `{"taskId":"conv_123","sessionContext":{"rootSessionId":"native-root"}}`, "native-root"},
-		{"legacy ID", `{"taskResume":{"taskMetadata":{"ulid":"native-legacy"}}}`, "native-legacy"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("AO_REVIEW_SESSION_ID", "review-7")
-			t.Setenv("AO_REVIEW_HARNESS", "cline")
-			cfg := setConfigEnv(t)
-			srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
-			writeRunFileFor(t, cfg, srv)
-			_, _, err := executeCLI(t, Deps{
-				In:           strings.NewReader(tc.payload),
-				ProcessAlive: func(int) bool { return true },
-			}, "hooks", "cline", "session-start")
-			if err != nil {
-				t.Fatal(err)
-			}
-			var req setReviewActivityAPIRequest
-			if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
-				t.Fatal(err)
-			}
-			if capture.path != "/api/v1/reviews/review-7/activity" || req.AgentSessionID != tc.want || req.State != "active" {
-				t.Fatalf("review hook = %s, %+v; want native ID %q and active state", capture.path, req, tc.want)
-			}
-		})
-	}
-}
-
 func TestHooks_ReviewerActivityOmitsToolCorrelationFields(t *testing.T) {
 	t.Setenv("AO_REVIEW_SESSION_ID", "review-7")
 	t.Setenv("AO_REVIEW_WORKER_SESSION_ID", "worker-7")
@@ -436,44 +403,6 @@ func TestHooks_ReviewerActivityOmitsToolCorrelationFields(t *testing.T) {
 	}
 	if _, ok := req["toolUseId"]; ok {
 		t.Fatalf("reviewer activity included toolUseId: body=%s", capture.body)
-	}
-}
-
-func TestHooks_MemcodeReportsSessionChangesAfterRestore(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "ao-7")
-	t.Setenv("AO_MEMCODE_INTERACTIVE_RESTORE", "1")
-	t.Setenv("AO_MEMCODE_RESTORE_TARGET", "sess_a0a0a0a0")
-	t.Setenv("AO_MEMCODE_SESSION", "ao-7")
-	t.Setenv("AO_MEMCODE_GENERATION", "launch-1")
-	data := t.TempDir()
-	t.Setenv("AO_MEMCODE_DATA_DIR", data)
-	instructions := filepath.Join(data, "agent-launches", "memcode", "ao-7")
-	if err := os.MkdirAll(instructions, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(instructions, "instructions.json"), []byte(`["Y29udGV4dA=="]`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg := setConfigEnv(t)
-	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
-	writeRunFileFor(t, cfg, srv)
-	for i, nativeID := range []string{"sess_b1b1b1b1", "sess_a0a0a0a0", "sess_c2c2c2c2"} {
-		t.Setenv("MEMCODE_SESSION_ID", nativeID)
-		_, stderr, err := executeCLI(t, Deps{In: strings.NewReader(`{}`), ProcessAlive: func(int) bool { return true }}, "hooks", "memcode", "session-start")
-		if err != nil {
-			t.Fatalf("hook %d: %v: %s", i, err, stderr)
-		}
-		if want := 0; i == 2 {
-			want = 1
-			if !strings.Contains(capture.body, nativeID) {
-				t.Fatalf("session change was not reported: %s", capture.body)
-			}
-			if capture.hits != want {
-				t.Fatalf("hook %d posted %d times, want %d", i, capture.hits, want)
-			}
-		} else if capture.hits != want {
-			t.Fatalf("handshake hook %d posted %d times", i, capture.hits)
-		}
 	}
 }
 
@@ -534,36 +463,6 @@ func TestHooks_NotificationReportsBlocked(t *testing.T) {
 	}
 	if got := capturedState(t, capture); got != "blocked" {
 		t.Errorf("state = %q, want blocked", got)
-	}
-}
-
-func TestHooks_AiderNotificationDoesNotReadInheritedStdin(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "ao-7")
-	cfg := setConfigEnv(t)
-	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
-	writeRunFileFor(t, cfg, srv)
-
-	reader, writer := io.Pipe()
-	defer writer.Close()
-	done := make(chan error, 1)
-	go func() {
-		_, _, err := executeCLI(t, Deps{
-			In:           reader,
-			ProcessAlive: func(int) bool { return true },
-		}, "hooks", "aider", "notification")
-		done <- err
-	}()
-
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("Aider notification blocked on inherited stdin")
-	}
-	if capture.hits != 1 || capturedState(t, capture) != "waiting_input" {
-		t.Fatalf("activity capture = %+v, want one waiting_input report", *capture)
 	}
 }
 
@@ -899,29 +798,6 @@ func TestHooks_StopReportsOnlyMainAssistantCheckpoint(t *testing.T) {
 	}
 }
 
-func TestHooks_ContinueStopReportsClaudeCompatibleConversationFacts(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "ao-7")
-	cfg := setConfigEnv(t)
-	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
-	writeRunFileFor(t, cfg, srv)
-
-	payload := `{"prompt":"finish the Continue fix","last_assistant_message":"I updated the detector.","transcript_path":"/tmp/continue/session.jsonl"}`
-	_, _, err := executeCLI(t, Deps{
-		In:           strings.NewReader(payload),
-		ProcessAlive: func(int) bool { return true },
-	}, "hooks", "continue", "stop")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var req setActivityAPIRequest
-	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
-		t.Fatal(err)
-	}
-	if req.LatestUserPrompt != "" || req.LatestAssistantUpdate != "I updated the detector." || req.TranscriptPath != "/tmp/continue/session.jsonl" {
-		t.Fatalf("conversation facts = %#v", req)
-	}
-}
-
 func TestHooks_CodexStopDoesNotReportClaudeAssistantCheckpoint(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "ao-7")
 	t.Setenv("AO_RUNTIME_LAUNCH_ID", "launch-3")
@@ -1251,11 +1127,11 @@ func TestHooks_NonSwitchingHarnessDoesNotReportConversationFacts(t *testing.T) {
 	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
 	writeRunFileFor(t, cfg, srv)
 
-	payload := `{"prompt":"private cursor prompt","last_assistant_message":"private cursor response","transcript_path":"/tmp/cursor/session.jsonl"}`
+	payload := `{"prompt":"private gemini prompt","last_assistant_message":"private gemini response","transcript_path":"/tmp/gemini/session.jsonl"}`
 	_, _, err := executeCLI(t, Deps{
 		In:           strings.NewReader(payload),
 		ProcessAlive: func(int) bool { return true },
-	}, "hooks", "cursor", "stop")
+	}, "hooks", "gemini", "stop")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1273,12 +1149,6 @@ func TestHookSemanticAcceptanceFacts(t *testing.T) {
 	for _, harness := range []domain.AgentHarness{
 		domain.HarnessOpenCode,
 		domain.HarnessGrok,
-		domain.HarnessKilocode,
-		domain.HarnessOMP,
-		domain.HarnessPi,
-		domain.HarnessAmp,
-		domain.HarnessPrimeAgent,
-		domain.HarnessMiniMaxCode,
 	} {
 		t.Run(string(harness), func(t *testing.T) {
 			got := hookSemanticAcceptanceFacts(
@@ -1362,68 +1232,6 @@ func TestHookPayloadHelpersTolerateUTF8BOM(t *testing.T) {
 	if facts.LatestUserPrompt != "do it" || facts.TranscriptPath != "/tmp/t.jsonl" {
 		t.Fatalf("hookConversationFacts = %+v", facts)
 	}
-}
-
-func TestHookAgentSessionIDPrefersClineDurableRootSession(t *testing.T) {
-	payload := []byte(`{"taskId":"conv_internal","conversationId":"conv_internal","sessionContext":{"rootSessionId":"1792275014518_yyjbm"}}`)
-	if got := hookAgentSessionID(payload); got != "1792275014518_yyjbm" {
-		t.Fatalf("native resume ID = %q, want durable Cline CLI root session, not internal task ID", got)
-	}
-}
-
-func TestHooksClineReportsDurableRootSession(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "ao-7")
-	cfg := setConfigEnv(t)
-	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
-	writeRunFileFor(t, cfg, srv)
-	_, _, err := executeCLI(t, Deps{
-		In:           strings.NewReader(`{"taskId":"conv_internal","sessionContext":{"rootSessionId":"1792275014518_yyjbm"}}`),
-		ProcessAlive: func(int) bool { return true },
-	}, "hooks", "cline", "session-start")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var req setActivityAPIRequest
-	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
-		t.Fatal(err)
-	}
-	if req.AgentSessionID != "1792275014518_yyjbm" {
-		t.Fatalf("reported native ID = %q", req.AgentSessionID)
-	}
-}
-
-func TestHookAgentSessionIDReadsClineTaskID(t *testing.T) {
-	if got := hookAgentSessionID([]byte(`{"taskId":"cline-task-abc123"}`)); got != "cline-task-abc123" {
-		t.Fatalf("hookAgentSessionID(taskId) = %q, want cline-task-abc123", got)
-	}
-	if got := hookAgentSessionID([]byte(`{"task_id":"cline-task-snake"}`)); got != "cline-task-snake" {
-		t.Fatalf("hookAgentSessionID(task_id) = %q, want cline-task-snake", got)
-	}
-	// Existing aliases keep precedence over the Cline task handle.
-	if got := hookAgentSessionID([]byte(`{"session_id":"sess-1","taskId":"cline-task-abc123"}`)); got != "sess-1" {
-		t.Fatalf("hookAgentSessionID precedence = %q, want sess-1", got)
-	}
-}
-
-func TestHooks_ClineSessionStartIgnoresTaskID(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "ao-7")
-	cfg := setConfigEnv(t)
-	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
-	writeRunFileFor(t, cfg, srv)
-
-	_, _, err := executeCLI(t, Deps{
-		In:           strings.NewReader(`{"taskId":"cline-task-abc123"}`),
-		ProcessAlive: func(int) bool { return true },
-	}, "hooks", "cline", "session-start")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	var req setActivityAPIRequest
-	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
-		t.Fatalf("decode body: %v\nbody=%s", err, capture.body)
-	}
-	want := setActivityAPIRequest{State: "active", Event: "session-start"}
-	assertActivityRequest(t, req, want)
 }
 
 func TestHooks_SessionStartReportsNativeSessionIDWithoutActivity(t *testing.T) {
@@ -1530,58 +1338,6 @@ func TestHooks_PostToolUseCarriesCorrelationFields(t *testing.T) {
 	assertActivityRequest(t, req, want)
 }
 
-func TestHooks_ClineTaskIDDoesNotBecomeAgentSessionID(t *testing.T) {
-	for _, payload := range []string{`{"taskId":"conv_123"}`, `{"task_id":"conv_123"}`, `{"session_id":"conv_123"}`} {
-		t.Run(payload, func(t *testing.T) {
-			t.Setenv("AO_SESSION_ID", "ao-7")
-			cfg := setConfigEnv(t)
-			srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
-			writeRunFileFor(t, cfg, srv)
-			_, _, err := executeCLI(t, Deps{
-				In:           strings.NewReader(payload),
-				ProcessAlive: func(int) bool { return true },
-			}, "hooks", "cline", "session-start")
-			if err != nil {
-				t.Fatal(err)
-			}
-			var req setActivityAPIRequest
-			if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
-				t.Fatal(err)
-			}
-			if req.AgentSessionID != "" || req.State != "active" {
-				t.Fatalf("hook must report activity without replacing native ID: %+v", req)
-			}
-		})
-	}
-}
-
-func TestHooks_ClineTaskStartCarriesAgentSessionID(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "ao-7")
-	cfg := setConfigEnv(t)
-	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
-	writeRunFileFor(t, cfg, srv)
-
-	_, _, err := executeCLI(t, Deps{
-		In:           strings.NewReader(`{"taskId":"conv_123","sessionContext":{"rootSessionId":"cline-session-123"},"hookName":"agent_start","taskStart":{"task":"fix restore"}}`),
-		ProcessAlive: func(int) bool { return true },
-	}, "hooks", "cline", "session-start")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	var req setActivityAPIRequest
-	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
-		t.Fatalf("decode body: %v\nbody=%s", err, capture.body)
-	}
-	if req.ObservedAt.IsZero() {
-		t.Fatal("hook omitted its observation time")
-	}
-	req.ObservedAt = time.Time{}
-	want := setActivityAPIRequest{State: "active", Event: "session-start", AgentSessionID: "cline-session-123", Harness: "cline"}
-	if req != want {
-		t.Errorf("body = %+v, want %+v", req, want)
-	}
-}
-
 func TestHooks_EventWithoutToolIdentityOmitsIt(t *testing.T) {
 	// Adapters whose payloads carry no tool fields (codex permission-request
 	// payload here has tool_name only) still tag the event; missing identity
@@ -1648,32 +1404,6 @@ func TestHooks_CodexSessionStartReportsAgentSessionID(t *testing.T) {
 	assertActivityRequest(t, req, want)
 }
 
-func TestHooks_PiSessionStartReportsUsageTranscriptPath(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "ao-7")
-	cfg := setConfigEnv(t)
-	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
-	writeRunFileFor(t, cfg, srv)
-
-	_, _, err := executeCLI(t, Deps{
-		In: strings.NewReader(`{
-			"session_id":"pi-native-1",
-			"transcript_path":"/ao/data/pi/sessions/pi-native-1.jsonl"
-		}`),
-		ProcessAlive: func(int) bool { return true },
-	}, "hooks", "pi", "session-start")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	var req setActivityAPIRequest
-	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
-		t.Fatalf("decode body: %v\nbody=%s", err, capture.body)
-	}
-	if req.AgentSessionID != "pi-native-1" || req.TranscriptPath != "/ao/data/pi/sessions/pi-native-1.jsonl" || req.Usage == nil ||
-		req.Usage.Harness != "pi" || req.Usage.TranscriptPath != "/ao/data/pi/sessions/pi-native-1.jsonl" {
-		t.Fatalf("body = %+v", req)
-	}
-}
-
 func TestHooks_CodexBlankSessionIDIsIgnored(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "ao-7")
 	cfg := setConfigEnv(t)
@@ -1735,7 +1465,7 @@ func TestHooks_ClaudeCodeBlankSessionIDIsIgnored(t *testing.T) {
 }
 
 func TestHooks_ClaudeCompatibleSessionStartReportsAgentSessionID(t *testing.T) {
-	for _, agent := range []string{"grok", "muse"} {
+	for _, agent := range []string{"grok"} {
 		t.Run(agent, func(t *testing.T) {
 			t.Setenv("AO_SESSION_ID", "ao-7")
 			cfg := setConfigEnv(t)
@@ -1760,27 +1490,6 @@ func TestHooks_ClaudeCompatibleSessionStartReportsAgentSessionID(t *testing.T) {
 			assertActivityRequest(t, req, want)
 		})
 	}
-}
-
-func TestHooks_MuseUserPromptReportsActive(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "ao-7")
-	cfg := setConfigEnv(t)
-	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
-	writeRunFileFor(t, cfg, srv)
-
-	_, _, err := executeCLI(t, Deps{
-		In:           strings.NewReader(`{"session_id":"muse-native-1"}`),
-		ProcessAlive: func(int) bool { return true },
-	}, "hooks", "muse", "user-prompt-submit")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	var req setActivityAPIRequest
-	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
-		t.Fatalf("decode body: %v\nbody=%s", err, capture.body)
-	}
-	want := setActivityAPIRequest{State: "active", Event: "user-prompt-submit", AgentSessionID: "muse-native-1"}
-	assertActivityRequest(t, req, want)
 }
 
 // Every mid-turn sub-command Kimi's managed hook config installs must reach
@@ -1911,8 +1620,7 @@ func TestHooks_RegisteredHarnessSessionStartReportsAgentSessionID(t *testing.T) 
 	// empty prompt reading as working. It must still report the native id.
 	sessionStartState := map[string]string{
 		"opencode": "active", "qwen": "active", "gemini": "active",
-		"kimi": "active", "kilocode": "active", "goose": "active",
-		"command-code": "",
+		"kimi": "active",
 	}
 	for agent, wantState := range sessionStartState {
 		t.Run(agent, func(t *testing.T) {
@@ -1973,223 +1681,6 @@ func TestHooks_GeminiBeforeAgentReturnsStandingInstructions(t *testing.T) {
 	}
 }
 
-// Command Code's SessionStart hook reports activity and the native session id,
-// but no longer carries AO's standing instructions. Memory is the delivery
-// channel now, so emitting context here would duplicate the role prompt in the
-// Terminal surface while Chat never received it at all.
-func TestHooks_CommandCodeSessionStartReportsActivityWithoutSystemPromptContext(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "ao-7")
-	cfg := setConfigEnv(t)
-	promptDir := filepath.Join(cfg.dataDir, "prompts", "ao-7")
-	if err := os.MkdirAll(promptDir, 0o750); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(promptDir, "system.md"), []byte("follow AO standing instructions\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
-	writeRunFileFor(t, cfg, srv)
-
-	out, _, err := executeCLI(t, Deps{
-		In:           strings.NewReader(`{"session_id":"command-code-native-1","source":"startup"}`),
-		ProcessAlive: func(int) bool { return true },
-	}, "hooks", "command-code", "session-start")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if strings.TrimSpace(out) != "" {
-		t.Fatalf("hook output = %q, want no SessionStart context payload", out)
-	}
-	if capture.hits != 1 {
-		t.Fatalf("daemon calls = %d, want 1", capture.hits)
-	}
-	var request setActivityAPIRequest
-	if err := json.Unmarshal([]byte(capture.body), &request); err != nil {
-		t.Fatalf("decode activity request: %v\n%s", err, capture.body)
-	}
-	want := setActivityAPIRequest{Event: "session-start", AgentSessionID: "command-code-native-1"}
-	assertActivityRequest(t, request, want)
-}
-
-func TestHooks_VibePostAgentReportsSessionIDAndIdle(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "ao-7")
-	cfg := setConfigEnv(t)
-	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
-	writeRunFileFor(t, cfg, srv)
-
-	_, _, err := executeCLI(t, Deps{
-		In:           strings.NewReader(`{"session_id":"vibe-native-1","hook_event_name":"post_agent"}`),
-		ProcessAlive: func(int) bool { return true },
-	}, "hooks", "vibe", "post-agent")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if capture.hits != 1 {
-		t.Fatalf("daemon calls = %d, want 1", capture.hits)
-	}
-	var req setActivityAPIRequest
-	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
-		t.Fatalf("decode body: %v\nbody=%s", err, capture.body)
-	}
-	want := setActivityAPIRequest{State: "idle", Event: "post-agent", AgentSessionID: "vibe-native-1"}
-	assertActivityRequest(t, req, want)
-}
-
-func TestHooks_AgySessionStartReportsConversationID(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "ao-7")
-	cfg := setConfigEnv(t)
-	promptDir := filepath.Join(cfg.dataDir, "prompts", "ao-7")
-	if err := os.MkdirAll(promptDir, 0o750); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(promptDir, "system.md"), []byte("follow AO standing instructions\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
-	writeRunFileFor(t, cfg, srv)
-
-	out, _, err := executeCLI(t, Deps{
-		In:           strings.NewReader(`{"conversationId":"agy-native-1"}`),
-		ProcessAlive: func(int) bool { return true },
-	}, "hooks", "agy", "session-start")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if strings.TrimSpace(out) == "" {
-		t.Fatal("expected Agy session-start context output")
-	}
-	if capture.hits != 1 {
-		t.Fatalf("daemon calls = %d, want 1", capture.hits)
-	}
-	var req setActivityAPIRequest
-	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
-		t.Fatalf("decode body: %v\nbody=%s", err, capture.body)
-	}
-	want := setActivityAPIRequest{Event: "session-start", AgentSessionID: "agy-native-1"}
-	assertActivityRequest(t, req, want)
-}
-
-// OpenHands' hook payload (openhands.sdk.hooks.types.HookEvent) carries the
-// conversation id as session_id, and its executor reads additionalContext from
-// the top level of stdout; hookSpecificOutput is ignored.
-func TestHooks_OpenHandsUserPromptSubmitInjectsInstructions(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "ao-7")
-	cfg := setConfigEnv(t)
-	promptDir := filepath.Join(cfg.dataDir, "prompts", "ao-7")
-	if err := os.MkdirAll(promptDir, 0o750); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(promptDir, "system.md"), []byte("follow AO standing instructions\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
-	writeRunFileFor(t, cfg, srv)
-
-	payload := `{"event_type":"UserPromptSubmit","message":"fix the bug","session_id":"0b6c1f5e-5a4e-4d8b-9c55-0d5c2b1f7a10","working_dir":"/ws","metadata":{}}`
-	out, _, err := executeCLI(t, Deps{
-		In:           strings.NewReader(payload),
-		ProcessAlive: func(int) bool { return true },
-	}, "hooks", "openhands", "user-prompt-submit")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	var response map[string]any
-	if err := json.Unmarshal([]byte(out), &response); err != nil {
-		t.Fatalf("hook output is not one JSON object: %q: %v", out, err)
-	}
-	if response["additionalContext"] != "follow AO standing instructions" {
-		t.Fatalf("additionalContext = %#v, want top-level instructions; output %q", response["additionalContext"], out)
-	}
-	if _, nested := response["hookSpecificOutput"]; nested {
-		t.Fatalf("OpenHands ignores hookSpecificOutput: %q", out)
-	}
-	var req setActivityAPIRequest
-	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
-		t.Fatalf("decode body: %v\nbody=%s", err, capture.body)
-	}
-	want := setActivityAPIRequest{State: "active", Event: "user-prompt-submit", AgentSessionID: "0b6c1f5e-5a4e-4d8b-9c55-0d5c2b1f7a10"}
-	assertActivityRequest(t, req, want)
-}
-
-func TestHooks_OpenHandsSessionStartAndStopEmitNoOutput(t *testing.T) {
-	for _, tc := range []struct {
-		event string
-		state string
-	}{
-		{"session-start", "active"},
-		// Any stdout on Stop is parsed as a decision; OpenHands must be left
-		// free to stop.
-		{"stop", "idle"},
-	} {
-		t.Run(tc.event, func(t *testing.T) {
-			t.Setenv("AO_SESSION_ID", "ao-7")
-			cfg := setConfigEnv(t)
-			srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
-			writeRunFileFor(t, cfg, srv)
-
-			out, _, err := executeCLI(t, Deps{
-				In:           strings.NewReader(`{"session_id":"oh-native-1"}`),
-				ProcessAlive: func(int) bool { return true },
-			}, "hooks", "openhands", tc.event)
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if strings.TrimSpace(out) != "" {
-				t.Fatalf("unexpected hook output %q", out)
-			}
-			var req setActivityAPIRequest
-			if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
-				t.Fatalf("decode body: %v\nbody=%s", err, capture.body)
-			}
-			assertActivityRequest(t, req, setActivityAPIRequest{State: tc.state, Event: tc.event, AgentSessionID: "oh-native-1"})
-		})
-	}
-}
-
-func TestHooks_AgyModernEventsReturnValidJSON(t *testing.T) {
-	for _, event := range []string{"pre-invocation", "post-tool-use", "stop"} {
-		t.Run(event, func(t *testing.T) {
-			t.Setenv("AO_SESSION_ID", "ao-7")
-			cfg := setConfigEnv(t)
-			srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
-			writeRunFileFor(t, cfg, srv)
-
-			out, _, err := executeCLI(t, Deps{
-				In:           strings.NewReader(`{"conversationId":"agy-native-1"}`),
-				ProcessAlive: func(int) bool { return true },
-			}, "hooks", "agy", event)
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			var response map[string]any
-			if err := json.Unmarshal([]byte(out), &response); err != nil {
-				t.Fatalf("hook output is not valid JSON: %q: %v", out, err)
-			}
-			if len(response) != 0 {
-				t.Fatalf("hook output = %s, want empty JSON object", out)
-			}
-			if capture.hits != 1 {
-				t.Fatalf("daemon calls = %d, want 1", capture.hits)
-			}
-		})
-	}
-
-	t.Run("outside AO session", func(t *testing.T) {
-		t.Setenv("AO_SESSION_ID", "")
-		out, _, err := executeCLI(t, Deps{}, "hooks", "agy", "stop")
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		var response map[string]any
-		if err := json.Unmarshal([]byte(out), &response); err != nil {
-			t.Fatalf("hook output is not valid JSON: %q: %v", out, err)
-		}
-		if len(response) != 0 {
-			t.Fatalf("hook output = %s, want empty JSON object", out)
-		}
-	})
-}
-
 func TestHooks_CopilotSessionStartReportsSessionID(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "ao-7")
 	cfg := setConfigEnv(t)
@@ -2212,86 +1703,6 @@ func TestHooks_CopilotSessionStartReportsSessionID(t *testing.T) {
 	}
 	want := setActivityAPIRequest{State: "active", Event: "session-start", AgentSessionID: "copilot-native-1"}
 	assertActivityRequest(t, req, want)
-}
-
-func TestHooks_DevinSessionStartInjectsSystemPromptContext(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "ao-7")
-	cfg := setConfigEnv(t)
-	promptDir := filepath.Join(cfg.dataDir, "prompts", "ao-7")
-	if err := os.MkdirAll(promptDir, 0o750); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(promptDir, "system.md"), []byte("follow AO standing instructions\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
-	writeRunFileFor(t, cfg, srv)
-
-	out, _, err := executeCLI(t, Deps{
-		In:           strings.NewReader(`{"source":"startup"}`),
-		ProcessAlive: func(int) bool { return true },
-	}, "hooks", "devin", "session-start")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	var got struct {
-		HookSpecificOutput struct {
-			HookEventName     string `json:"hookEventName"`
-			AdditionalContext string `json:"additionalContext"`
-		} `json:"hookSpecificOutput"`
-	}
-	if err := json.Unmarshal([]byte(out), &got); err != nil {
-		t.Fatalf("decode Devin hook output: %v\n%s", err, out)
-	}
-	if got.HookSpecificOutput.HookEventName != "SessionStart" {
-		t.Fatalf("hookEventName = %q", got.HookSpecificOutput.HookEventName)
-	}
-	if got.HookSpecificOutput.AdditionalContext != "follow AO standing instructions" {
-		t.Fatalf("additionalContext = %q", got.HookSpecificOutput.AdditionalContext)
-	}
-	if got := capturedState(t, capture); got != "active" {
-		t.Errorf("state = %q, want active", got)
-	}
-}
-
-func TestHooks_AgySessionStartInjectsSystemPromptContext(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "ao-7")
-	cfg := setConfigEnv(t)
-	promptDir := filepath.Join(cfg.dataDir, "prompts", "ao-7")
-	if err := os.MkdirAll(promptDir, 0o750); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(promptDir, "system.md"), []byte("follow AO standing instructions\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
-	writeRunFileFor(t, cfg, srv)
-
-	out, _, err := executeCLI(t, Deps{
-		In:           strings.NewReader(`{"source":"startup"}`),
-		ProcessAlive: func(int) bool { return true },
-	}, "hooks", "agy", "session-start")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	var got struct {
-		HookSpecificOutput struct {
-			HookEventName     string `json:"hookEventName"`
-			AdditionalContext string `json:"additionalContext"`
-		} `json:"hookSpecificOutput"`
-	}
-	if err := json.Unmarshal([]byte(out), &got); err != nil {
-		t.Fatalf("decode Agy hook output: %v\n%s", err, out)
-	}
-	if got.HookSpecificOutput.HookEventName != "SessionStart" {
-		t.Fatalf("hookEventName = %q", got.HookSpecificOutput.HookEventName)
-	}
-	if got.HookSpecificOutput.AdditionalContext != "follow AO standing instructions" {
-		t.Fatalf("additionalContext = %q", got.HookSpecificOutput.AdditionalContext)
-	}
-	if capture.hits != 0 {
-		t.Errorf("Agy session-start should only inject context, got %d daemon calls", capture.hits)
-	}
 }
 
 func TestHooks_RejectsMalformedSessionID(t *testing.T) {
@@ -2526,195 +1937,6 @@ func TestHooks_DaemonErrorIsSwallowed(t *testing.T) {
 	}
 }
 
-func TestHooks_CursorBeforeShellDefaultModeReportsBlocked(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "ao-7")
-	t.Setenv("AO_PERMISSION_MODE", "default")
-	cfg := setConfigEnv(t)
-	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
-	writeRunFileFor(t, cfg, srv)
-
-	stdout, _, err := executeCLI(t, Deps{
-		In:           strings.NewReader(`{"command":"git status"}`),
-		ProcessAlive: func(int) bool { return true },
-	}, "hooks", "cursor", "before-shell-execution")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if got := capturedState(t, capture); got != "blocked" {
-		t.Fatalf("state = %q, want blocked", got)
-	}
-	var out cursorPermissionHookOutput
-	if err := json.Unmarshal([]byte(strings.TrimSpace(stdout)), &out); err != nil {
-		t.Fatalf("decode stdout: %v\nstdout=%q", err, stdout)
-	}
-	if out.Permission != "ask" {
-		t.Fatalf("permission = %q, want ask", out.Permission)
-	}
-}
-
-func TestHooks_CursorBeforeShellAutoModeReportsActive(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "ao-7")
-	t.Setenv("AO_PERMISSION_MODE", "auto")
-	cfg := setConfigEnv(t)
-	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
-	writeRunFileFor(t, cfg, srv)
-
-	stdout, _, err := executeCLI(t, Deps{
-		In:           strings.NewReader(`{"command":"git status"}`),
-		ProcessAlive: func(int) bool { return true },
-	}, "hooks", "cursor", "before-shell-execution")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if got := capturedState(t, capture); got != "active" {
-		t.Fatalf("state = %q, want active", got)
-	}
-	var out cursorPermissionHookOutput
-	if err := json.Unmarshal([]byte(strings.TrimSpace(stdout)), &out); err != nil {
-		t.Fatalf("decode stdout: %v\nstdout=%q", err, stdout)
-	}
-	if out.Permission != "allow" {
-		t.Fatalf("permission = %q, want allow", out.Permission)
-	}
-}
-
-func TestHooks_CursorAskFailsClosedWhenBlockedActivityWriteFails(t *testing.T) {
-	tests := []struct {
-		name        string
-		status      int
-		closeServer bool
-	}{
-		{name: "daemon 500", status: http.StatusInternalServerError},
-		{name: "daemon unreachable", status: http.StatusOK, closeServer: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("AO_SESSION_ID", "ao-7")
-			t.Setenv("AO_PERMISSION_MODE", "default")
-			cfg := setConfigEnv(t)
-			srv, _ := activityServer(t, tt.status, `{"ok":false,"code":"WRITE_FAILED","message":"write failed"}`)
-			writeRunFileFor(t, cfg, srv)
-			if tt.closeServer {
-				srv.Close()
-			}
-
-			stdout, _, err := executeCLI(t, Deps{
-				In:           strings.NewReader(`{"command":"git push"}`),
-				ProcessAlive: func(int) bool { return true },
-			}, "hooks", "cursor", "before-shell-execution")
-			if err == nil {
-				t.Fatal("permission hook error = nil, want fail-closed error")
-			}
-			if strings.TrimSpace(stdout) != "" {
-				t.Fatalf("permission hook stdout = %q, want no permission response", stdout)
-			}
-		})
-	}
-}
-
-func TestHooks_CursorAfterShellExecutionReportsActive(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "ao-7")
-	cfg := setConfigEnv(t)
-	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
-	writeRunFileFor(t, cfg, srv)
-
-	_, _, err := executeCLI(t, Deps{
-		In:           strings.NewReader(`{"command":"git status","output":"ok"}`),
-		ProcessAlive: func(int) bool { return true },
-	}, "hooks", "cursor", "after-shell-execution")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if got := capturedState(t, capture); got != "active" {
-		t.Fatalf("state = %q, want active", got)
-	}
-}
-
-func TestHooks_CursorTerminalFailureReportsCorrelatedCompletion(t *testing.T) {
-	tests := []struct {
-		name      string
-		payload   string
-		wantEvent string
-		wantTool  string
-	}{
-		{
-			name:      "shell permission denied",
-			payload:   `{"tool_name":"Shell","tool_input":{"command":"git push"},"failure_type":"permission_denied"}`,
-			wantEvent: "cursor-shell-terminal-failure",
-			wantTool:  "git push",
-		},
-		{
-			name:      "shell error",
-			payload:   `{"tool_name":"Shell","tool_input":{"command":"npm test"},"failure_type":"error"}`,
-			wantEvent: "cursor-shell-terminal-failure",
-			wantTool:  "npm test",
-		},
-		{
-			name:      "shell timeout",
-			payload:   `{"tool_name":"Shell","tool_input":{"command":"sleep 60"},"failure_type":"timeout"}`,
-			wantEvent: "cursor-shell-terminal-failure",
-			wantTool:  "sleep 60",
-		},
-		{
-			name:      "shell interrupt",
-			payload:   `{"tool_name":"Shell","tool_input":{"command":"go test ./..."},"is_interrupt":true}`,
-			wantEvent: "cursor-shell-terminal-failure",
-			wantTool:  "go test ./...",
-		},
-		{
-			name:      "mcp permission denied",
-			payload:   `{"tool_name":"MCP:deploy","failure_type":"permission_denied"}`,
-			wantEvent: "cursor-mcp-terminal-failure",
-			wantTool:  "deploy",
-		},
-		{
-			name:      "mcp error",
-			payload:   `{"tool_name":"MCP:search","failure_type":"error"}`,
-			wantEvent: "cursor-mcp-terminal-failure",
-			wantTool:  "search",
-		},
-		{
-			name:      "mcp timeout",
-			payload:   `{"tool_name":"MCP:deploy","tool_input":{"environment":"prod"},"failure_type":"timeout"}`,
-			wantEvent: "cursor-mcp-terminal-failure",
-			wantTool:  "deploy",
-		},
-		{
-			name:      "mcp interrupt",
-			payload:   `{"tool_name":"MCP:fetch","is_interrupt":true}`,
-			wantEvent: "cursor-mcp-terminal-failure",
-			wantTool:  "fetch",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("AO_SESSION_ID", "ao-7")
-			cfg := setConfigEnv(t)
-			srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
-			writeRunFileFor(t, cfg, srv)
-
-			_, _, err := executeCLI(t, Deps{
-				In:           strings.NewReader(tt.payload),
-				ProcessAlive: func(int) bool { return true },
-			}, "hooks", "cursor", "post-tool-use-failure")
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			var req struct {
-				State    string `json:"state"`
-				Event    string `json:"event"`
-				ToolName string `json:"toolName"`
-			}
-			if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
-				t.Fatalf("decode body: %v\nbody=%s", err, capture.body)
-			}
-			if req.State != "active" || req.Event != tt.wantEvent || req.ToolName != tt.wantTool {
-				t.Fatalf("terminal-failure activity = %+v, want state=active event=%q toolName=%q", req, tt.wantEvent, tt.wantTool)
-			}
-		})
-	}
-}
-
 func TestHooks_DaemonNotRunningStaysOutOfStderr(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -2829,7 +2051,7 @@ func TestHooks_ReviewerPermissionRequestAnswersInsteadOfBlocking(t *testing.T) {
 }
 
 func TestHooksSessionDeliveryPreservesCoordinationOrigin(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessMiniMaxCode} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessGrok} {
 		t.Run(string(harness), func(t *testing.T) {
 			t.Setenv("AO_SESSION_ID", "ao-worker")
 			t.Setenv("AO_RUNTIME_LAUNCH_ID", "launch-1")
@@ -2910,80 +2132,5 @@ func TestClaudeHookArtifactNudgeFailsOpen(t *testing.T) {
 	}, "hooks", "claude-code", "pre-tool-use")
 	if err != nil || stdout != "" {
 		t.Fatalf("stdout=%q err=%v", stdout, err)
-	}
-}
-
-// Claude Code's built-in computer use tells the user to grant "the Claude
-// desktop app"; inside AO macOS checks Orchestrator. The hook answers that
-// refusal with a notice for the user and corrected guidance for the model,
-// and stays silent for every other tool result.
-func TestClaudeHookAnswersComputerUsePermissionRefusal(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "qa-1")
-	t.Setenv(envDesktopApp, "1")
-	cfg := setConfigEnv(t)
-	srv, _ := activityServer(t, http.StatusOK, `{"ok":true}`)
-	writeRunFileFor(t, cfg, srv)
-	run := func(agent, event string, payload map[string]any) string {
-		t.Helper()
-		body, _ := json.Marshal(payload)
-		stdout, _, err := executeCLI(t, Deps{In: strings.NewReader(string(body)), ProcessAlive: func(int) bool { return true }}, "hooks", agent, event)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return stdout
-	}
-	refused := map[string]any{
-		"session_id": "native",
-		"tool_name":  "mcp__computer-use__request_access",
-		"tool_response": []map[string]string{{"type": "text", "text": "The user saw the permission prompt but macOS Accessibility permission(s) are still not granted. " +
-			"Do not retry in this turn. Let the user know these permissions need to be granted in the Claude desktop app."}},
-	}
-
-	for _, event := range []string{"post-tool-use", "post-tool-use-failure"} {
-		var got claudePostToolUseOutput
-		if err := json.Unmarshal([]byte(run("claude-code", event, refused)), &got); err != nil {
-			t.Fatalf("%s: %v", event, err)
-		}
-		wantEvent := map[string]string{"post-tool-use": "PostToolUse", "post-tool-use-failure": "PostToolUseFailure"}[event]
-		if got.HookSpecificOutput.HookEventName != wantEvent ||
-			!strings.Contains(got.SystemMessage, "Settings > Computer use agents > Native computer use > Grant macOS permissions to Orchestrator") ||
-			!strings.Contains(got.HookSpecificOutput.AdditionalContext, "Ignore the advice to grant Claude") ||
-			!strings.Contains(got.HookSpecificOutput.AdditionalContext, "restart") {
-			t.Fatalf("%s: unexpected output %+v", event, got)
-		}
-	}
-
-	failure := map[string]any{"session_id": "native", "tool_name": "mcp__computer-use__screenshot", "error": "Screen Recording permission(s) are still not granted"}
-	if out := run("claude-code", "post-tool-use-failure", failure); !strings.Contains(out, "Grant macOS permissions to Orchestrator") {
-		t.Fatalf("refusal in error field not answered: %q", out)
-	}
-
-	granted := map[string]any{"session_id": "native", "tool_name": "mcp__computer-use__screenshot", "tool_response": "ok"}
-	otherTool := map[string]any{"session_id": "native", "tool_name": "Bash", "tool_response": "permission not granted"}
-	// The user declining one app is not a macOS refusal: Claude's own
-	// explanation stands.
-	appDeclined := map[string]any{"session_id": "native", "tool_name": "mcp__computer-use__request_access", "tool_response": "Access to Safari was not granted."}
-	onScreenText := map[string]any{"session_id": "native", "tool_name": "mcp__computer-use__screenshot", "tool_response": "Window text: permission not granted"}
-	for name, tc := range map[string]struct {
-		agent, event string
-		payload      map[string]any
-	}{
-		"granted result":   {"claude-code", "post-tool-use", granted},
-		"other tool":       {"claude-code", "post-tool-use", otherTool},
-		"pre-tool-use":     {"claude-code", "pre-tool-use", refused},
-		"non-Claude agent": {"codex", "post-tool-use", refused},
-		"app declined":     {"claude-code", "post-tool-use", appDeclined},
-		"on-screen text":   {"claude-code", "post-tool-use", onScreenText},
-	} {
-		if out := run(tc.agent, tc.event, tc.payload); out != "" {
-			t.Fatalf("%s produced output: %q", name, out)
-		}
-	}
-
-	// A daemon started from a terminal: macOS checks that terminal, so
-	// Claude's own advice is left alone.
-	t.Setenv(envDesktopApp, "")
-	if out := run("claude-code", "post-tool-use", refused); out != "" {
-		t.Fatalf("CLI-started daemon produced output: %q", out)
 	}
 }

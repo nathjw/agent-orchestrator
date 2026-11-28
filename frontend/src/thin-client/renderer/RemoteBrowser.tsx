@@ -1,31 +1,25 @@
-import { memo, useEffect, useState, type ComponentProps, type KeyboardEvent, type MouseEvent } from "react";
+import { memo, useEffect, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, ArrowRight, RotateCw, Maximize2, Minimize2 } from "../../renderer/components/app-icons";
 import { Button } from "../../renderer/components/ui/button";
 import { Input } from "../../renderer/components/ui/input";
-import { useBrowserView, type RemoteBrowserModel } from "./useRemoteBrowser";
-import { baseUrlForHost } from "../../renderer/lib/host-clients";
-import type * as Upstream from "../../renderer/components/BrowserPanel";
-export type { BrowserAnnotationQueueModel } from "../../renderer/components/BrowserPanel";
-
-const unavailable = () => undefined;
-export const useBrowserAnnotationQueue: typeof Upstream.useBrowserAnnotationQueue = () => ({
-	status: "idle",
-	error: "",
-	queuedCount: 0,
-	beginPicking: unavailable,
-	cancelPicking: unavailable,
-	enqueue: unavailable,
-	failPicking: unavailable,
-	retryQueued: unavailable,
-});
+import type { RemoteBrowserModel } from "./useRemoteBrowser";
+import type { WorkspaceSession } from "../../renderer/types/workspace";
+type BrowserPanelProps = {
+	session: WorkspaceSession;
+	active: boolean;
+	poppedOut: boolean;
+	onTogglePopOut: (next: boolean) => void;
+	topbarHost?: HTMLElement | null;
+	browserView: RemoteBrowserModel;
+};
 export const BrowserPanelView = memo(function RemoteBrowserPanel({
 	browserView,
 	topbarHost,
 	poppedOut,
 	onTogglePopOut,
-}: ComponentProps<typeof Upstream.BrowserPanelView>) {
-	const view = browserView as RemoteBrowserModel;
+}: BrowserPanelProps) {
+	const view = browserView;
 	const [address, setAddress] = useState(view.navState.url);
 	useEffect(() => setAddress(view.navState.url === "about:blank" ? "" : view.navState.url), [view.navState.url]);
 	const pointer = (event: MouseEvent<HTMLImageElement>, type: string, deltaX?: number, deltaY?: number) => {
@@ -161,17 +155,3 @@ export const BrowserPanelView = memo(function RemoteBrowserPanel({
 		</div>
 	);
 });
-export const BrowserPanel: typeof Upstream.BrowserPanel = (props) => {
-	const { session, active, poppedOut } = props;
-	const proxyBase = session.hostId ? baseUrlForHost(session.hostId) : undefined;
-	const browserView = useBrowserView({
-		sessionId: session.id,
-		origin: session.hostId && proxyBase ? { hostId: session.hostId, sessionId: session.id, proxyBase } : undefined,
-		active,
-		poppedOut,
-		terminated: session.isTerminated,
-		previewUrl: session.previewUrl,
-		previewRevision: session.previewRevision,
-	});
-	return <BrowserPanelView {...props} browserView={browserView} annotationQueue={useBrowserAnnotationQueue({ sessionId: session.id })} />;
-};

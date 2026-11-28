@@ -34,7 +34,7 @@ func TestModelDiscoveryRequestCarriesRuntimeCredential(t *testing.T) {
 	}}, nil, nil)
 	svc.dataDir = dataDir
 
-	request, err := svc.modelDiscoveryRequest(context.Background(), "claude-code", "", "/bin/claude")
+	request, err := svc.modelDiscoveryRequest(context.Background(), "claude-code", "/bin/claude")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,14 +42,6 @@ func TestModelDiscoveryRequestCarriesRuntimeCredential(t *testing.T) {
 		t.Fatalf("discovery env = %v, want the saved setup token", request.Env)
 	}
 
-	// A cloud credential scope reflects the pushed credential, not this computer's.
-	request, err = svc.modelDiscoveryRequest(context.Background(), "claude-code", "@cred:anthropic_api_key", "/bin/claude")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(request.Env) != 0 {
-		t.Fatalf("credential-scope discovery env = %v, want none", request.Env)
-	}
 }
 
 func TestModelDiscoveryRequestFollowsSavedDefaultAccount(t *testing.T) {
@@ -72,7 +64,7 @@ func TestModelDiscoveryRequestFollowsSavedDefaultAccount(t *testing.T) {
 	})
 	for _, folder := range []string{"/accounts/team", "/accounts/max", ""} {
 		home = folder
-		request, err := svc.modelDiscoveryRequest(context.Background(), "claude-code", "project", "/bin/claude")
+		request, err := svc.modelDiscoveryRequest(context.Background(), "claude-code", "/bin/claude")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -89,12 +81,10 @@ func TestModelDiscoveryRequestFollowsSavedDefaultAccount(t *testing.T) {
 
 	wantErr := errors.New("account unavailable")
 	svc.SetSavedDefaultLaunchEnv(func(context.Context, domain.AgentHarness) (map[string]string, error) { return nil, wantErr })
-	if _, err := svc.modelDiscoveryRequest(context.Background(), "claude-code", "", "/bin/claude"); !errors.Is(err, wantErr) {
+	if _, err := svc.modelDiscoveryRequest(context.Background(), "claude-code", "/bin/claude"); !errors.Is(err, wantErr) {
 		t.Fatalf("account error = %v, want %v", err, wantErr)
 	}
-	if request, err := svc.modelDiscoveryRequest(context.Background(), "claude-code", "@cred:anthropic_api_key", "/bin/claude"); err != nil || len(request.Env) != 0 {
-		t.Fatalf("cloud discovery inherited a local account: %v", err)
-	}
+
 }
 
 func TestModelCatalogFingerprintsAndDiscoversWithSavedAccount(t *testing.T) {
@@ -106,7 +96,7 @@ func TestModelCatalogFingerprintsAndDiscoversWithSavedAccount(t *testing.T) {
 	})
 	for _, folder := range []string{"/accounts/team", "/accounts/max"} {
 		home = folder
-		catalog, err := svc.RevalidateModels(context.Background(), "claude-code", "project")
+		catalog, err := svc.RevalidateModels(context.Background(), "claude-code")
 		if err != nil || catalog.Stale || len(catalog.Models) == 0 {
 			t.Fatalf("saved account catalog stale = %v, error = %v", catalog.Stale, err)
 		}

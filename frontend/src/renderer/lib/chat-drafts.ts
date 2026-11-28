@@ -1,7 +1,6 @@
 import { isExcerptSnapshot, isFlowchartOnlySnapshot, type ChatExcerptSnapshot } from "../../shared/chat-excerpt";
 import type { ChatFileReference } from "../../shared/chat-file-reference";
 import type { ConversationContentSummary } from "../types/conversation";
-import { isCloudAttachmentReference } from "./cloud-attachment-reference";
 
 /**
  * Renderer-owned, session-scoped Chat drafts.
@@ -92,8 +91,6 @@ export interface ChatDraftRetainedAttachment {
 export type ChatDraftDeliveryState = "dispatching" | "accepted";
 
 export interface ChatComposerDelivery {
-	/** Absent on legacy frozen receipts, which must keep their original prompt. */
-	fileReferenceFormat?: "quoted-v1";
 	/** Original request mode, kept across capability changes during recovery. */
 	nativeImages?: boolean;
 	kind: "send" | "steer";
@@ -521,8 +518,8 @@ function invalidateAcceptedDraftMutation(scope: ChatDraftScopeInput, kind: Draft
 }
 
 function storageKey(sessionId: string): string {
-	// The key remains stable across schema versions so a future decoder can find
-	// and migrate the prior record rather than orphaning it under a v1-only key.
+	// A stable key lets startup and reads purge retired formats rather than
+	// orphaning their pending messages under an old versioned key.
 	return `ao.chat.draft:${encodeURIComponent(sessionId)}`;
 }
 
@@ -739,8 +736,7 @@ function isAttachment(value: unknown): value is ChatDraftAttachment {
 		typeof attachment.id === "string" &&
 		attachment.id.length > 0 &&
 		typeof attachment.path === "string" &&
-		(attachment.path === "" || attachment.path.startsWith(".ao/attachments/") ||
-			isCloudAttachmentReference(attachment.path)) &&
+		(attachment.path === "" || attachment.path.startsWith(".ao/attachments/")) &&
 		typeof attachment.name === "string" &&
 		typeof attachment.mimeType === "string" &&
 		typeof attachment.bytes === "number" &&
@@ -794,7 +790,6 @@ function isComposerDelivery(value: unknown): value is ChatComposerDelivery {
 		typeof delivery.clientMessageId === "string" &&
 		delivery.clientMessageId.length > 0 &&
 		typeof delivery.requestText === "string" &&
-		(delivery.fileReferenceFormat === undefined || delivery.fileReferenceFormat === "quoted-v1") &&
 		(delivery.fileReferences === undefined || (Array.isArray(delivery.fileReferences) && delivery.fileReferences.every(isFileReference))) &&
 		(delivery.excerpts === undefined ||
 			(Array.isArray(delivery.excerpts) && delivery.excerpts.every(isExcerptReference))) &&
@@ -919,7 +914,19 @@ export function loadChatSessionDraft(
 		"incarnation" in parsed &&
 		(parsed as { incarnation?: unknown }).incarnation !== scope.incarnation
 	) return { ok: false, draft: empty };
- if (parsed && typeof parsed === "object" && "schemaVersion" in parsed && parsed.schemaVersion === 2) parsed = { ...parsed, schemaVersion: CHAT_DRAFT_SCHEMA_VERSION };
+	if (parsed && typeof parsed === "object" && "schemaVersion" in parsed &&
+		typeof parsed.schemaVersion === "number" && parsed.schemaVersion < CHAT_DRAFT_SCHEMA_VERSION) {
+		// Retired draft formats are deleted, never upgraded into a retryable send.
+		const key = storageKey(scope.sessionId);
+		try {
+			storage.removeItem(key);
+			if (storage.getItem(key) !== null) return { ok: false, draft: empty };
+		} catch {
+			return { ok: false, draft: empty };
+		}
+		purgeDraftRuntimes(scope.sessionId);
+		return { ok: true, draft: empty };
+	}
  return {
   ok: true,
   draft: isChatSessionDraft(parsed, scope) ? parsed : empty,
@@ -1067,7 +1074,6 @@ export function prepareChatComposerDelivery(
 	// shortcut: excerpt sends stay locked, enable optimism when refused references can be edited separately.
 	const optimistic = input.optimistic && input.kind === "send" && excerpts.length === 0 && fileReferences.length === 0;
 	const mutation: ChatComposerDelivery = {
-		fileReferenceFormat: "quoted-v1",
 		...(input.nativeImages === undefined ? {} : { nativeImages: input.nativeImages }),
 		kind: input.kind,
 		state: "dispatching",

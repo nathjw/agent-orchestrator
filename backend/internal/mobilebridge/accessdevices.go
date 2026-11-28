@@ -18,12 +18,10 @@ import (
 
 // AccessDevice is a paired device. Only its token's SHA-256 is stored.
 type AccessDevice struct {
-	ID        string `json:"id"`
-	Name      string `json:"name,omitempty"`
-	Platform  string `json:"platform,omitempty"`
-	TokenHash string `json:"tokenHash"`
-	// InstallID links the device to its push registration.
-	InstallID  string    `json:"installId,omitempty"`
+	ID         string    `json:"id"`
+	Name       string    `json:"name,omitempty"`
+	Platform   string    `json:"platform,omitempty"`
+	TokenHash  string    `json:"tokenHash"`
 	CreatedAt  time.Time `json:"createdAt"`
 	LastSeenAt time.Time `json:"lastSeenAt"`
 }
@@ -31,10 +29,9 @@ type AccessDevice struct {
 // Keys of the shared credentials' last-used times.
 const (
 	SharedPassword = "password"
-	SharedAccount  = "account"
 )
 
-// DeviceTokenPrefix keeps a device token from looking like an account token.
+// DeviceTokenPrefix identifies per-device credentials.
 const DeviceTokenPrefix = "aod_"
 
 // maxAccessDevices bounds the tokens a holder of the pairing password can mint.
@@ -92,7 +89,14 @@ func LoadAccessDevices(path string) (*AccessDevices, error) {
 		r.byHash[device.TokenHash] = device.ID
 	}
 	for kind, at := range file.SharedLastUsed {
+		if kind != SharedPassword {
+			continue
+		}
 		r.shared[kind] = at
+	}
+	// Rewrite at startup to discard retired registration fields and shared credentials.
+	if err := r.persistLocked(); err != nil {
+		return r, fmt.Errorf("purge retired device state: %w", err)
 	}
 	return r, nil
 }
@@ -188,25 +192,6 @@ func (r *AccessDevices) SharedLastUsed(kind string) time.Time {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.shared[kind]
-}
-
-// LinkInstall records the push-registry row of the phone holding this token.
-func (r *AccessDevices) LinkInstall(id, installID string) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	device, ok := r.devices[id]
-	if !ok || device.InstallID == installID {
-		return nil
-	}
-	previous := device.InstallID
-	device.InstallID = installID
-	r.devices[id] = device
-	if err := r.persistLocked(); err != nil {
-		device.InstallID = previous
-		r.devices[id] = device
-		return err
-	}
-	return nil
 }
 
 // Revoke removes a device and reports whether it existed.

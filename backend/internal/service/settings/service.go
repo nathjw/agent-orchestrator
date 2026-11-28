@@ -18,7 +18,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
-	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -28,8 +27,6 @@ type Store interface {
 	GetAppSettings(ctx context.Context) (Snapshot, error)
 	SetDefaultSessionMode(ctx context.Context, mode domain.SessionMode, now time.Time) error
 	SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, value domain.HarnessDefault, now time.Time) error
-	SetVersionRefresh(ctx context.Context, enabled bool, now time.Time) error
-	SetComputerUse(ctx context.Context, enabled bool, now time.Time) error
 	SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error
 	SetAccountHandoff(ctx context.Context, enabled bool, now time.Time) error
 }
@@ -40,12 +37,6 @@ type Snapshot struct {
 	HarnessDefaults        map[string]domain.HarnessDefault
 	DefaultSessionMode     domain.SessionMode
 	ChatHibernationEnabled bool
-	// VersionRefresh moves idle open sessions to a harness release installed
-	// while they ran (Settings, General). On by default.
-	VersionRefresh bool
-	// ComputerUse gives new chat sessions the computer-use tools and their
-	// standing instruction (Settings, Computer use agents). Off by default.
-	ComputerUse bool
 	// SessionRetentionDays is how long an archived session whose worktree is
 	// released is kept before the daemon deletes it (Settings, General). 0, the
 	// default, keeps it.
@@ -59,16 +50,6 @@ type Snapshot struct {
 // decision, not a user preference, so they ride alongside the preferences the
 // settings endpoint serves rather than living in the durable store.
 type Offering struct {
-	// Client is the deployment's client identity (AO_CLIENT); empty when unset.
-	Client string
-	// LocalEnabled reports whether the local offering is available.
-	LocalEnabled bool
-	// CloudOffering reports whether the cloud offering is available
-	// (AO_CLOUD_OFFERING, on unless switched off).
-	CloudOffering bool
-	// CloudControlPlaneURL is the cloud control plane base URL; empty when
-	// no control plane is configured.
-	CloudControlPlaneURL string
 	// TrackerIntakeEnabled reports the AO_TRACKER_INTAKE gate. Clients need it
 	// to avoid offering a per-project intake control the daemon will ignore.
 	TrackerIntakeEnabled bool
@@ -77,19 +58,8 @@ type Offering struct {
 // OfferingFromConfig derives the offering gates from daemon config.
 func OfferingFromConfig(cfg config.Config) Offering {
 	return Offering{
-		Client:               cfg.Client,
-		LocalEnabled:         cfg.LocalOffering,
-		CloudOffering:        cfg.CloudOffering,
-		CloudControlPlaneURL: cfg.CloudControlPlaneURL,
 		TrackerIntakeEnabled: cfg.TrackerIntake,
 	}
-}
-
-// CloudEnabled resolves the effective cloud gate: on for everyone whenever the
-// offering is available and a control plane is configured. A missing
-// control-plane URL fails closed instead of surfacing broken cloud UI.
-func (o Offering) CloudEnabled() bool {
-	return o.CloudOffering && o.CloudControlPlaneURL != ""
 }
 
 // ChatCapability reports which harnesses can run in chat mode, so the UI can warn
@@ -106,10 +76,6 @@ type Service struct {
 	offering        Offering
 	now             func() time.Time
 	chatHibernation atomic.Bool
-	// versionRefresh caches the durable toggle: 0 unread, 1 on, 2 off.
-	versionRefresh atomic.Int32
-	// cuaInstalled reports whether Cua Driver is installed; nil skips the check.
-	cuaInstalled atomic.Pointer[func(context.Context) (bool, error)]
 }
 
 // SetGeneralAgents changes named defaults only. Project overrides and running
@@ -124,15 +90,6 @@ func (s *Service) SetGeneralAgents(ctx context.Context, presets []domain.AgentPr
 	return s.Get(ctx)
 }
 
-// errCuaDriverMissing refuses turning computer use on without Cua Driver.
-var errCuaDriverMissing = apierr.Conflict("COMPUTER_USE_NOT_INSTALLED", "Install Cua Driver in Settings > Computer use agents before letting agents use this computer.", nil)
-
-// SetCuaDriverInstalled supplies the check SetComputerUse runs before turning
-// computer use on.
-func (s *Service) SetCuaDriverInstalled(installed func(context.Context) (bool, error)) {
-	s.cuaInstalled.Store(&installed)
-}
-
 // New builds the service.
 func New(store Store, chat ChatCapability, offering Offering, now func() time.Time) *Service {
 	if now == nil {
@@ -140,8 +97,8 @@ func New(store Store, chat ChatCapability, offering Offering, now func() time.Ti
 	}
 	s := &Service{store: store, chat: chat, offering: offering, now: now}
 	// Private remote hosts reclaim idle providers without a desktop Developer
-	// Mode toggle. Keep the upstream build's opt-in behavior.
-	s.chatHibernation.Store(localprofile.Enabled)
+	// Mode toggle.
+	s.chatHibernation.Store(true)
 	return s
 }
 
@@ -154,9 +111,6 @@ func (s *Service) Offering() Offering {
 func (s *Service) Get(ctx context.Context) (Snapshot, error) {
 	snapshot, err := s.store.GetAppSettings(ctx)
 	snapshot.ChatHibernationEnabled = s.chatHibernation.Load()
-	if err == nil {
-		s.cacheVersionRefresh(snapshot.VersionRefresh)
-	}
 	return snapshot, err
 }
 
@@ -169,67 +123,6 @@ func (s *Service) AccountHandoffEnabled(ctx context.Context) bool {
 // SetAccountHandoff turns the usage-limit account handoff on or off.
 func (s *Service) SetAccountHandoff(ctx context.Context, enabled bool) (Snapshot, error) {
 	if err := s.store.SetAccountHandoff(ctx, enabled, s.now()); err != nil {
-		return Snapshot{}, err
-	}
-	return s.Get(ctx)
-}
-
-func (s *Service) cacheVersionRefresh(enabled bool) {
-	if enabled {
-		s.versionRefresh.Store(1)
-	} else {
-		s.versionRefresh.Store(2)
-	}
-}
-
-// VersionRefreshEnabled reports the user's "move open sessions to new
-// versions" toggle. It reads the store once and then serves the cached value;
-// an unreadable store counts as off until a read succeeds.
-func (s *Service) VersionRefreshEnabled(ctx context.Context) bool {
-	switch s.versionRefresh.Load() {
-	case 1:
-		return true
-	case 2:
-		return false
-	}
-	snapshot, err := s.store.GetAppSettings(ctx)
-	if err != nil {
-		return false
-	}
-	s.cacheVersionRefresh(snapshot.VersionRefresh)
-	return snapshot.VersionRefresh
-}
-
-// SetVersionRefresh changes whether idle open sessions move to new harness releases.
-func (s *Service) SetVersionRefresh(ctx context.Context, enabled bool) (Snapshot, error) {
-	if err := s.store.SetVersionRefresh(ctx, enabled, s.now()); err != nil {
-		return Snapshot{}, err
-	}
-	s.cacheVersionRefresh(enabled)
-	return s.Get(ctx)
-}
-
-// ComputerUseEnabled reports the user's "Let agents use this computer"
-// toggle. It is read once per session spawn, so it goes to the store each
-// time; an unreadable store counts as off.
-func (s *Service) ComputerUseEnabled(ctx context.Context) bool {
-	snapshot, err := s.store.GetAppSettings(ctx)
-	return err == nil && snapshot.ComputerUse
-}
-
-// SetComputerUse changes whether new chat sessions get the computer-use tools.
-// Turning it on needs Cua Driver installed; turning it off always works.
-func (s *Service) SetComputerUse(ctx context.Context, enabled bool) (Snapshot, error) {
-	if installed := s.cuaInstalled.Load(); enabled && installed != nil {
-		ok, err := (*installed)(ctx)
-		if err != nil {
-			return Snapshot{}, err
-		}
-		if !ok {
-			return Snapshot{}, errCuaDriverMissing
-		}
-	}
-	if err := s.store.SetComputerUse(ctx, enabled, s.now()); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)

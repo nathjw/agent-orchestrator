@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { aoBridge } from "../../renderer/lib/bridge";
-import type { RemoteHost } from "../../renderer/hooks/useRemoteHosts";
+import type { RemoteHost } from "../../renderer/lib/remote-hosts";
 import { requestRemoteHostsRefresh } from "./useHosts";
 import { Button } from "../../renderer/components/ui/button";
 import { Input } from "../../renderer/components/ui/input";
@@ -50,7 +50,7 @@ export function HostsForm({ hosts, onSaved, embedded = false }: { hosts: RemoteH
 				{!embedded && <h1 className="text-xl font-semibold">Remote hosts</h1>}
 				<p className="mt-2 text-sm text-muted-foreground">
 					Connect to an upstream AO host using its address through your existing SSH forward and a pairing code or
-					password. No AO Cloud account is needed.
+					password.
 				</p>
 			</div>
 			{hosts.map((host) => (

@@ -48,7 +48,7 @@ export async function restartProjectOrchestrator({
 	setProjectRestarting(projectId, true);
 	// Keep any replacement-error dialog mounted so Retry retains focus while pending.
 	try {
-		const sessionId = await spawnOrchestrator(projectId, "restart", true, mode, approvalMode);
+		const sessionId = await spawnOrchestrator(projectId, true, mode, approvalMode);
 		await refreshWorkspaceState(queryClient);
 		setOrchestratorReplacementError(projectId, null);
 		if (activeElement instanceof HTMLElement) activeElement.blur();

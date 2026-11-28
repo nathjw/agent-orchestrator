@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useCloudAgentSwitch } from "../hooks/useCloudAgentSwitch";
 import { useProviderSwitchCommand } from "../hooks/useConversation";
 import { agentLabel } from "../lib/agent-options";
 import { apiErrorMessage } from "../lib/api-client";
@@ -19,8 +18,6 @@ const NO_CHOICES = { models: [], modelLabel: "", efforts: [] };
  * agent adds Switch and Cancel, since a terminal has no next message to wait
  * on; a successful switch closes the menu. The thin client also offers this
  * explicit action in a Chat tab's menu, alongside the composer's pending pick.
- * A Cloud session's switch is its interface transition to the picked agent,
- * among the agents its control plane can switch to.
  */
 export function TerminalAgentPickerRow({
 	session,
@@ -36,19 +33,13 @@ export function TerminalAgentPickerRow({
 	const closeMenu = useCloseMenu();
 	const [pending, setPending] = useState<PendingAgentSwitch>();
 	const providerSwitch = useProviderSwitchCommand(session.id, hostId);
-	const cloud = session.cloud;
-	const cloudSwitch = useCloudAgentSwitch(cloud ? session : undefined);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	const agentSwitch = cloud
-		? { projectId: session.workspaceId, cloudOrgId: cloud.orgId, pending, onPendingChange: setPending, agents: cloudSwitch.agents, harnessView: "cloud" as const }
-		: { projectId: session.workspaceId, sessionKind: session.kind, hostId, pending, onPendingChange: setPending };
-	const switchPending = cloud ? cloudSwitch.switching : providerSwitch.isPending;
+	const agentSwitch = { projectId: session.workspaceId, sessionKind: session.kind, hostId, pending, onPendingChange: setPending };
+	const switchPending = providerSwitch.isPending;
 	const switchNow = () => {
 		if (!pending) return;
 		const { harness: targetHarness, model, fastMode, ultracode, autoCompactWindow } = pending;
-		const switched = cloud
-			? cloudSwitch.start(pending)
-			: providerSwitch.mutateAsync({ targetHarness, model, effort: switchEffort(pending), fastMode, ultracode, autoCompactWindow });
+		const switched = providerSwitch.mutateAsync({ targetHarness, model, effort: switchEffort(pending), fastMode, ultracode, autoCompactWindow });
 		void switched
 			.then(() => { setPending(undefined); closeMenu(); })
 			.catch((error) => showGlobalToast(t("agentSwitch.switchFailed"), apiErrorMessage(error), import.meta.env.VITE_AO_THIN_CLIENT === "1"

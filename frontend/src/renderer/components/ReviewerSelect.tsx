@@ -30,13 +30,13 @@ import {
 	OptionMenuTrigger,
 } from "./ui/option-menu";
 
-const REVIEWER_AGENT_PRIORITY = ["claude-code", "codex", "cursor", "opencode", "opencode-v2", "muse", "aider"] as const;
+const REVIEWER_AGENT_PRIORITY = ["claude-code", "codex", "opencode", "opencode-v2"] as const;
 export const REVIEWER_AGENT_PRIORITY_RANK = new Map<string, number>(
 	REVIEWER_AGENT_PRIORITY.map((agent, index) => [agent, index]),
 );
 
-const HOST_TRUSTED_REVIEWERS = new Set(["agy", "devin", "droid", "kimchi", "kimi"]);
-const USER_APPROVED_REVIEWERS = new Set(["auggie", "autohand", "cline", "crush", "grok"]);
+const HOST_TRUSTED_REVIEWERS = new Set(["kimi"]);
+const USER_APPROVED_REVIEWERS = new Set(["grok"]);
 
 type ReviewerAgentConfig = components["schemas"]["AgentConfig"];
 
@@ -56,7 +56,6 @@ export function ReviewerSelect({
 	onConfigChange,
 	model = "",
 	mode = "",
-	projectId,
 	hostId,
 	triggerClassName,
 	ariaLabel,
@@ -72,7 +71,6 @@ export function ReviewerSelect({
 	onConfigChange?: (harness: string, config: ReviewerAgentConfig) => void;
 	model?: string;
 	mode?: string;
-	projectId?: string;
 	hostId?: string;
 	triggerClassName?: string;
 	ariaLabel?: string;
@@ -112,8 +110,7 @@ export function ReviewerSelect({
 	const effectiveHarness = value || defaultHarness;
 	const needsSetup = agents !== undefined && Boolean(effectiveHarness && !options.some((agent) => agent.id === effectiveHarness && isSelectable(agent)));
 	const management = useAgentManagementMenu(needsSetup ? effectiveHarness : undefined, hostId);
-	const menuProjectID = projectId ?? "";
-	const triggerCatalog = useQuery(agentModelsQueryOptions(effectiveHarness, menuProjectID, hostId));
+	const triggerCatalog = useQuery(agentModelsQueryOptions(effectiveHarness, hostId));
 
 	useEffect(() => {
 		if (!menuOpen) return;
@@ -124,9 +121,9 @@ export function ReviewerSelect({
 		}
 		for (const harness of harnesses) {
 			if (!harness) continue;
-			void queryClient.prefetchQuery(agentModelsQueryOptions(harness, menuProjectID, hostId));
+			void queryClient.prefetchQuery(agentModelsQueryOptions(harness, hostId));
 		}
-	}, [defaultHarness, hostId, menuOpen, menuProjectID, queryClient, selectableOptions]);
+	}, [defaultHarness, hostId, menuOpen, queryClient, selectableOptions]);
 	// An unidentified model is left off the trigger rather than labelled.
 	const selectedModelLabel = modelOrModeLabel(triggerCatalog.data, model, mode, "");
 	const triggerLabel = [value ? agentLabel(value) : defaultHarnessLabel, harnessOnly ? null : selectedModelLabel]
@@ -162,7 +159,6 @@ export function ReviewerSelect({
 						onChange(nextHarness);
 						onConfigChange?.(nextHarness, nextConfig);
 					}}
-					projectId={menuProjectID}
 					hostId={hostId}
 					harnessOnly={harnessOnly}
 					resolvedHarness={defaultHarness}
@@ -181,7 +177,6 @@ export function ReviewerSelect({
 							onChange(nextHarness);
 							onConfigChange?.(nextHarness, nextConfig);
 						}}
-						projectId={menuProjectID}
 						hostId={hostId}
 						harnessOnly={harnessOnly}
 						resolvedHarness={agent.id}
@@ -201,7 +196,6 @@ function ReviewerHarnessOption({
 	currentModel,
 	currentMode,
 	onSelect,
-	projectId,
 	hostId,
 	harnessOnly,
 	resolvedHarness,
@@ -213,7 +207,6 @@ function ReviewerHarnessOption({
 	currentModel: string;
 	currentMode: string;
 	onSelect: (harness: string, config: ReviewerAgentConfig) => void;
-	projectId: string;
 	hostId?: string;
 	harnessOnly: boolean;
 	resolvedHarness: string;
@@ -223,7 +216,7 @@ function ReviewerHarnessOption({
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const catalogQuery = useQuery({
-		...agentModelsQueryOptions(resolvedHarness, projectId, hostId),
+		...agentModelsQueryOptions(resolvedHarness, hostId),
 		enabled: false,
 	});
 	const catalog = catalogQuery.data;

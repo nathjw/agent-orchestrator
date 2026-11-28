@@ -31,7 +31,6 @@ export interface ChatExcerptSnapshot {
 
 const EXCERPT_TEXT_BYTES = 24 * 1024;
 export const EXCERPT_TURN_BYTES = 16 * 1024;
-export const CLOUD_CHAT_MESSAGE_BYTES = 64 * 1024;
 export const LOCAL_CHAT_MESSAGE_BYTES = 128 * 1024;
 export const utf8Bytes = (text: string) => new TextEncoder().encode(text).length;
 

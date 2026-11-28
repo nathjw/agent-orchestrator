@@ -17,24 +17,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-chi/chi/v5/middleware"
-
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/ownership"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
-
-type fakeTelemetrySink struct{ events []ports.TelemetryEvent }
-
-func (f *fakeTelemetrySink) Emit(_ context.Context, ev ports.TelemetryEvent) {
-	f.events = append(f.events, ev)
-}
-func (f *fakeTelemetrySink) Close(context.Context) error { return nil }
 
 type fakeAgentReadiness struct {
 	snapshot                domain.AgentReadinessSnapshot
@@ -258,9 +247,7 @@ func TestTaskPreparationsStayOutOfSessionReads(t *testing.T) {
 	if !errors.As(err, &apiError) || apiError.Code != "SESSION_NOT_FOUND" {
 		t.Fatalf("get preparation error = %v", err)
 	}
-	if first, err := svc.isFirstSession(context.Background()); err != nil || !first {
-		t.Fatalf("isFirstSession = %v, %v", first, err)
-	}
+
 }
 
 func TestGetRecordReadsOnlyTheStoredRow(t *testing.T) {
@@ -1024,12 +1011,12 @@ func TestLinkedWorkspaceMissingCommonRepository(t *testing.T) {
 }
 
 func TestWorkspaceGitErrorClassificationPreservesUnknownFailure(t *testing.T) {
-	busy := classifyWorkspaceGitError(context.Background(), "/repo", "status", errors.New("git exit"), "fatal: Unable to create C:\\repo\\.git\\index.lock")
+	busy := classifyWorkspaceGitError(context.Background(), errors.New("git exit"), "fatal: Unable to create C:\\repo\\.git\\index.lock")
 	var apiErr *apierr.Error
 	if !errors.As(busy, &apiErr) || apiErr.Code != "WORKSPACE_GIT_BUSY" {
 		t.Fatalf("lock error = %v, want retryable WORKSPACE_GIT_BUSY", busy)
 	}
-	unknown := classifyWorkspaceGitError(context.Background(), "/repo-unknown", "status", errors.New("git exit"), "fatal: bad object")
+	unknown := classifyWorkspaceGitError(context.Background(), errors.New("git exit"), "fatal: bad object")
 	if !errors.As(unknown, &apiErr) || apiErr.Code != "WORKSPACE_GIT_READ_FAILED" {
 		t.Fatalf("unknown Git error = %v, want WORKSPACE_GIT_READ_FAILED", unknown)
 	}
@@ -3422,58 +3409,6 @@ func TestSpawnInvalidatesReadinessAfterTypedLaunchFailure(t *testing.T) {
 	}
 }
 
-func TestSpawnEmitsFirstSessionOnboardingAndDuration(t *testing.T) {
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer", RegisteredAt: time.Unix(100, 0).UTC()}
-	sink := &fakeTelemetrySink{}
-	fc := &fakeCommander{}
-	svc := NewWithDeps(Deps{
-		Manager:   fc,
-		Store:     st,
-		Telemetry: sink,
-		Clock:     func() time.Time { return time.Unix(102, 0).UTC() },
-	})
-
-	if _, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer"}); err != nil {
-		t.Fatalf("Spawn: %v", err)
-	}
-	if len(sink.events) != 2 {
-		t.Fatalf("events = %#v, want spawned + first_session", sink.events)
-	}
-	if sink.events[0].Name != "ao.sessions.spawned" || sink.events[1].Name != "ao.sessions.first_spawned" {
-		t.Fatalf("event names = %#v", []string{sink.events[0].Name, sink.events[1].Name})
-	}
-	if got := sink.events[0].Payload["duration_ms"]; got != int64(0) {
-		t.Fatalf("spawn duration_ms = %#v, want 0 with fixed clock", got)
-	}
-	if got := sink.events[1].Payload["since_first_project_ms"]; got != int64(2000) {
-		t.Fatalf("since_first_project_ms = %#v, want 2000", got)
-	}
-}
-
-func TestStandaloneSessionTelemetryKind(t *testing.T) {
-	rec := domain.SessionRecord{ID: "standalone-1", Kind: domain.KindWorker, Harness: domain.HarnessCodex}
-	st := newFakeStore()
-	st.sessions[rec.ID] = rec
-	sink := &fakeTelemetrySink{}
-	svc := NewWithDeps(Deps{Store: st, Telemetry: sink})
-	svc.emitSpawned(rec, 1, 1, false, false, spawnFacts{createdBy: domain.SessionCreatedByUser})
-	svc.emitSpawnFailed(spawnFailure{kind: domain.KindWorker, harness: domain.HarnessCodex}, errors.New("launch failed"), 1, 1)
-	originalCapture := captureRelaunchError
-	captureRelaunchError = func(context.Context, error, map[string]string, string) {}
-	t.Cleanup(func() { captureRelaunchError = originalCapture })
-	cause := &sessionmanager.RelaunchError{Step: "runtime", Err: errors.New("launch failed")}
-	svc.emitRelaunchFailed(context.Background(), "resume_agent", rec.ID, cause, apierr.Conflict("AGENT_RESUME_FAILED", "Agent resume failed", nil))
-	if len(sink.events) != 3 {
-		t.Fatalf("events = %d, want three session outcomes", len(sink.events))
-	}
-	for _, ev := range sink.events {
-		if got := ev.Payload["kind"]; got != "standalone" {
-			t.Fatalf("%s kind = %#v, want standalone", ev.Name, got)
-		}
-	}
-}
-
 type fakeTracker struct {
 	issue domain.Issue
 	err   error
@@ -3724,154 +3659,6 @@ func TestSpawnIssueContextFromSelfManagedGitLabTracker(t *testing.T) {
 	}
 }
 
-func TestSpawnFailedEmitsDuration(t *testing.T) {
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
-	sink := &fakeTelemetrySink{}
-	fc := &fakeCommander{spawnErr: errors.New("boom")}
-	now := time.Unix(200, 0).UTC()
-	svc := NewWithDeps(Deps{
-		Manager:   fc,
-		Store:     st,
-		Telemetry: sink,
-		Clock: func() time.Time {
-			v := now
-			now = now.Add(1500 * time.Millisecond)
-			return v
-		},
-	})
-
-	if _, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer"}); err == nil {
-		t.Fatal("Spawn should fail")
-	}
-	if len(sink.events) != 1 || sink.events[0].Name != "ao.sessions.spawn_failed" {
-		t.Fatalf("events = %#v, want one spawn_failed", sink.events)
-	}
-	if got := sink.events[0].Payload["duration_ms"]; got != int64(1500) {
-		t.Fatalf("spawn_failed duration_ms = %#v, want 1500", got)
-	}
-	if got := sink.events[0].Payload["error_kind"]; got != "internal" {
-		t.Fatalf("spawn_failed error_kind = %#v, want internal", got)
-	}
-	if got := sink.events[0].Payload["error_code"]; got != "SPAWN_INTERNAL" {
-		t.Fatalf("spawn_failed error_code = %#v, want SPAWN_INTERNAL", got)
-	}
-	if got := sink.events[0].Payload["component"]; got != "session_service" {
-		t.Fatalf("spawn_failed component = %#v, want session_service", got)
-	}
-	if got := sink.events[0].Payload["operation"]; got != "spawn_session" {
-		t.Fatalf("spawn_failed operation = %#v, want spawn_session", got)
-	}
-	if got := sink.events[0].Payload["fingerprint"]; got == "" {
-		t.Fatalf("spawn_failed fingerprint = %#v, want non-empty", got)
-	}
-}
-
-func TestSpawnEmitsTelemetryOnSuccess(t *testing.T) {
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
-	st.sessions["old-1"] = domain.SessionRecord{ID: "old-1", ProjectID: "other"}
-	fc := &fakeCommander{}
-	ts := &fakeTelemetrySink{}
-	svc := NewWithDeps(Deps{Manager: fc, Store: st, Telemetry: ts, Clock: func() time.Time { return time.Unix(1700000000, 0).UTC() }})
-
-	_, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{
-		ProjectID: "mer",
-		Kind:      domain.KindWorker,
-		Harness:   domain.HarnessCodex,
-	})
-	if err != nil {
-		t.Fatalf("Spawn: %v", err)
-	}
-	if len(ts.events) != 1 {
-		t.Fatalf("telemetry events = %d, want 1", len(ts.events))
-	}
-	ev := ts.events[0]
-	if ev.Name != "ao.sessions.spawned" || ev.Source != "session_service" {
-		t.Fatalf("event = %+v", ev)
-	}
-	if ev.ProjectID == nil || *ev.ProjectID != "mer" || ev.SessionID == nil || *ev.SessionID != "mer-9" {
-		t.Fatalf("event ids = %+v", ev)
-	}
-	// With no GitHub identity resolver wired, the handle degrades to anonymous and
-	// the carrier event omits github_actor entirely.
-	if _, ok := ev.Payload["github_actor"]; ok {
-		t.Fatalf("payload should omit github_actor without a resolver: %#v", ev.Payload)
-	}
-}
-
-func TestSpawnEmitsTelemetryOnFailure(t *testing.T) {
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
-	fc := &fakeCommander{spawnErr: errors.New("boom")}
-	ts := &fakeTelemetrySink{}
-	svc := NewWithDeps(Deps{Manager: fc, Store: st, Telemetry: ts, Clock: func() time.Time { return time.Unix(1700000000, 0).UTC() }})
-
-	_, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{
-		ProjectID: "mer",
-		Kind:      domain.KindWorker,
-		Harness:   domain.HarnessCodex,
-	})
-	if err == nil {
-		t.Fatal("Spawn error = nil, want failure")
-	}
-	if len(ts.events) != 1 {
-		t.Fatalf("telemetry events = %d, want 1", len(ts.events))
-	}
-	ev := ts.events[0]
-	if ev.Name != "ao.sessions.spawn_failed" || ev.Source != "session_service" || ev.Level != ports.TelemetryLevelError {
-		t.Fatalf("event = %+v", ev)
-	}
-	if ev.ProjectID == nil || *ev.ProjectID != "mer" || ev.SessionID != nil {
-		t.Fatalf("event ids = %+v", ev)
-	}
-	if got := ev.Payload["error_kind"]; got != "internal" {
-		t.Fatalf("event payload error_kind = %#v, want internal", got)
-	}
-	if got := ev.Payload["error_code"]; got != "SPAWN_INTERNAL" {
-		t.Fatalf("event payload error_code = %#v, want SPAWN_INTERNAL", got)
-	}
-	if got := ev.Payload["component"]; got != "session_service" {
-		t.Fatalf("event payload component = %#v, want session_service", got)
-	}
-	if got := ev.Payload["operation"]; got != "spawn_session" {
-		t.Fatalf("event payload operation = %#v, want spawn_session", got)
-	}
-	if got := ev.Payload["fingerprint"]; got == "" {
-		t.Fatalf("event payload fingerprint = %#v, want non-empty", got)
-	}
-	if _, ok := ev.Payload["error"]; ok {
-		t.Fatalf("event payload leaked raw error: %+v", ev.Payload)
-	}
-}
-
-func TestSpawnEmitsTypedErrorCodeOnFailure(t *testing.T) {
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
-	fc := &fakeCommander{spawnErr: fmt.Errorf("spawn: %w: %q", sessionmanager.ErrUnknownHarness, "bogus")}
-	ts := &fakeTelemetrySink{}
-	svc := NewWithDeps(Deps{Manager: fc, Store: st, Telemetry: ts, Clock: func() time.Time { return time.Unix(1700000000, 0).UTC() }})
-
-	_, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{
-		ProjectID: "mer",
-		Kind:      domain.KindWorker,
-		Harness:   domain.HarnessCodex,
-	})
-	if err == nil {
-		t.Fatal("Spawn error = nil, want failure")
-	}
-	if len(ts.events) != 1 {
-		t.Fatalf("telemetry events = %d, want 1", len(ts.events))
-	}
-	ev := ts.events[0]
-	if got := ev.Payload["error_kind"]; got != "invalid" {
-		t.Fatalf("event payload error_kind = %#v, want invalid", got)
-	}
-	if got := ev.Payload["error_code"]; got != "UNKNOWN_HARNESS" {
-		t.Fatalf("event payload error_code = %#v, want UNKNOWN_HARNESS", got)
-	}
-}
-
 // A spawn whose request budget runs out before it extends it (its project's
 // Setup steps) timed out; it is not a cancellation by the client.
 func TestSpawnReportsTimeoutWhenTheBaseRequestBudgetRunsOut(t *testing.T) {
@@ -4057,14 +3844,13 @@ func TestToSpawnAPIErrorMapsSpawnStageSentinels(t *testing.T) {
 	}
 }
 
-func TestSpawnEmitsTypedErrorCodeForRuntimeFailure(t *testing.T) {
+func TestSpawnReturnsTypedErrorCodeForRuntimeFailure(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
 	fc := &fakeCommander{
 		spawnErr: fmt.Errorf("spawn mer-1: %w: tmux runtime: create session mer-1: boom", sessionmanager.ErrRuntimeCreate),
 	}
-	ts := &fakeTelemetrySink{}
-	svc := NewWithDeps(Deps{Manager: fc, Store: st, Telemetry: ts, Clock: func() time.Time { return time.Unix(1700000000, 0).UTC() }})
+	svc := NewWithDeps(Deps{Manager: fc, Store: st, Clock: func() time.Time { return time.Unix(1700000000, 0).UTC() }})
 
 	_, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{
 		ProjectID: "mer",
@@ -4077,40 +3863,6 @@ func TestSpawnEmitsTypedErrorCodeForRuntimeFailure(t *testing.T) {
 	var apiError *apierr.Error
 	if !errors.As(err, &apiError) || apiError.Code != "RUNTIME_CREATE_FAILED" {
 		t.Fatalf("err = %v, want RUNTIME_CREATE_FAILED", err)
-	}
-	if len(ts.events) != 1 {
-		t.Fatalf("telemetry events = %d, want 1", len(ts.events))
-	}
-	if got := ts.events[0].Payload["error_code"]; got != "RUNTIME_CREATE_FAILED" {
-		t.Fatalf("event payload error_code = %#v, want RUNTIME_CREATE_FAILED", got)
-	}
-	if got := ts.events[0].Payload["error_kind"]; got != "internal" {
-		t.Fatalf("event payload error_kind = %#v, want internal", got)
-	}
-}
-
-func TestEmitSpawnFailedClassifiesRawStageSentinel(t *testing.T) {
-	ts := &fakeTelemetrySink{}
-	svc := NewWithDeps(Deps{
-		Telemetry: ts,
-		Clock:     func() time.Time { return time.Unix(1700000000, 0).UTC() },
-	})
-
-	raw := fmt.Errorf("spawn mer-1: %w: tmux runtime: create session mer-1: boom", sessionmanager.ErrRuntimeCreate)
-	svc.emitSpawnFailed(spawnFailure{
-		projectID: "mer",
-		kind:      domain.KindWorker,
-		harness:   domain.HarnessCodex,
-	}, raw, 42, 42)
-
-	if len(ts.events) != 1 {
-		t.Fatalf("telemetry events = %d, want 1", len(ts.events))
-	}
-	if got := ts.events[0].Payload["error_code"]; got != "RUNTIME_CREATE_FAILED" {
-		t.Fatalf("event payload error_code = %#v, want RUNTIME_CREATE_FAILED", got)
-	}
-	if got := ts.events[0].Payload["error_kind"]; got != "internal" {
-		t.Fatalf("event payload error_kind = %#v, want internal", got)
 	}
 }
 
@@ -4128,16 +3880,9 @@ func TestToSpawnAPIErrorIsIdempotentForMappedErrors(t *testing.T) {
 	}
 }
 
-func TestToAPIErrorDefaultsUnownedErrorsToHTTP(t *testing.T) {
-	mapped := toAPIError(errors.New("pre-admission storage unavailable"))
-	if got := ownership.OwnerOf(mapped); got != ownership.OwnerHTTP {
-		t.Fatalf("OwnerOf(mapped) = %q, want %q", got, ownership.OwnerHTTP)
-	}
-}
-
 func TestToAPIErrorPreservesMissingChatCapabilityRecoveryDetails(t *testing.T) {
 	mapped := toAPIError(fmt.Errorf("spawn: %w", &ports.ChatCapabilityError{
-		Harness:                domain.HarnessPi,
+		Harness:                domain.HarnessQwen,
 		Missing:                []ports.ChatCapability{ports.ChatCapabilityApprovals},
 		AllowedPermissionModes: []ports.PermissionMode{ports.PermissionModeBypassPermissions},
 	}))
@@ -6070,59 +5815,6 @@ func sameStrings(got, want []string) bool {
 	return true
 }
 
-// TestSpawnTelemetryCarriesRequestID pins the correlation the daemon needs:
-// spawn telemetry detaches from the request context on purpose, so the request
-// id has to be read at the emit site or every session_service row lands with an
-// empty request_id and cannot be joined to the HTTP request that caused it.
-func TestSpawnTelemetryCarriesRequestID(t *testing.T) {
-	requestCtx := context.WithValue(context.Background(), middleware.RequestIDKey, "req-1")
-	cases := []struct {
-		name     string
-		ctx      context.Context
-		spawnErr error
-		want     string
-	}{
-		{name: "request scoped", ctx: requestCtx, want: "req-1"},
-		{
-			name: "spawn failure",
-			ctx:  requestCtx,
-			spawnErr: fmt.Errorf(
-				"spawn mer-1: %w: tmux runtime: create session mer-1: boom",
-				sessionmanager.ErrRuntimeCreate,
-			),
-			want: "req-1",
-		},
-		{name: "background context", ctx: context.Background(), want: ""},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			st := newFakeStore()
-			st.projects["mer"] = domain.ProjectRecord{ID: "mer", RegisteredAt: time.Unix(100, 0).UTC()}
-			sink := &fakeTelemetrySink{}
-			svc := NewWithDeps(Deps{
-				Manager:   &fakeCommander{spawnErr: tc.spawnErr},
-				Store:     st,
-				Telemetry: sink,
-				Clock:     func() time.Time { return time.Unix(102, 0).UTC() },
-			})
-
-			_, _, _, err := svc.Spawn(tc.ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker})
-			if (err != nil) != (tc.spawnErr != nil) {
-				t.Fatalf("Spawn err = %v, want error: %t", err, tc.spawnErr != nil)
-			}
-			if len(sink.events) == 0 {
-				t.Fatal("no telemetry events emitted")
-			}
-			for _, ev := range sink.events {
-				if ev.RequestID != tc.want {
-					t.Fatalf("%s RequestID = %q, want %q", ev.Name, ev.RequestID, tc.want)
-				}
-			}
-		})
-	}
-}
-
 func TestGetReconcilesWhenPersistedArtifactOutputHasNoFilesLeft(t *testing.T) {
 	dataDir := t.TempDir()
 	artifactDir := filepath.Join(dataDir, "artifacts", "mer-1")
@@ -6174,20 +5866,6 @@ func (f *fakeCommander) RequestKill(ctx context.Context, id domain.SessionID) (s
 	}
 	freed, err := f.Kill(ctx, id)
 	return sessionmanager.KillResult{Freed: freed}, err
-}
-
-func TestArchiveFlushesPendingUsageSummary(t *testing.T) {
-	st := newFakeStore()
-	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker}
-	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: st})
-	flushed := 0
-	svc.SetUsageArchiveFlush(func(context.Context) { flushed++ })
-	if _, err := svc.RequestKill(context.Background(), "mer-1"); err != nil {
-		t.Fatal(err)
-	}
-	if flushed != 1 {
-		t.Fatalf("usage flushes = %d, want 1 after archive", flushed)
-	}
 }
 
 func TestSessionReadsExposeOnlyCurrentTerminatedCleanupFacts(t *testing.T) {
@@ -6317,18 +5995,9 @@ func TestDeleteArtifactsAcceptsTheCanonicalArtifactDir(t *testing.T) {
 }
 
 func TestResumeAgentMapsRelaunchFailureToConflict(t *testing.T) {
-	var sentryErrs []error
-	var sentryTags []map[string]string
-	originalCapture := captureRelaunchError
-	captureRelaunchError = func(_ context.Context, err error, tags map[string]string, _ string) {
-		sentryErrs = append(sentryErrs, err)
-		sentryTags = append(sentryTags, tags)
-	}
-	t.Cleanup(func() { captureRelaunchError = originalCapture })
 	cause := sessionmanager.RelaunchError{Step: "runtime", Err: errors.New("tmux: secret-token failed")}
 	fc := &fakeCommander{restoreErr: fmt.Errorf("resume agent mer-1: %w", &cause)}
-	sink := &fakeTelemetrySink{}
-	svc := NewWithDeps(Deps{Manager: fc, Store: newFakeStore(), Telemetry: sink})
+	svc := NewWithDeps(Deps{Manager: fc, Store: newFakeStore()})
 
 	_, err := svc.ResumeAgent(context.Background(), "mer-1")
 	var apiErr *apierr.Error
@@ -6342,246 +6011,12 @@ func TestResumeAgentMapsRelaunchFailureToConflict(t *testing.T) {
 	if _, err := svc.Restore(context.Background(), "mer-1"); !errors.As(err, &apiErr) || apiErr.Code != "AGENT_RESUME_FAILED" {
 		t.Fatalf("restore err = %#v, want AGENT_RESUME_FAILED", err)
 	}
-	// The failures left ao.http.5xx, so each must still be counted on its own event.
-	if len(sink.events) != 2 {
-		t.Fatalf("events = %#v, want one relaunch_failed per operation", sink.events)
-	}
-	for i, operation := range []string{"resume_agent", "restore_session"} {
-		ev := sink.events[i]
-		if ev.Name != "ao.session.relaunch_failed" || ev.Payload["operation"] != operation ||
-			ev.Payload["step"] != "runtime" || ev.Payload["cause_type"] != "*errors.errorString" {
-			t.Fatalf("event %d = %#v, want relaunch_failed for %s step runtime", i, ev, operation)
-		}
-		if strings.Contains(fmt.Sprint(ev.Payload), "secret-token") {
-			t.Fatalf("telemetry payload leaked the raw error: %v", ev.Payload)
-		}
-	}
-
 	fc.restoreErr = fmt.Errorf("resume agent mer-1: %w", &sessionmanager.RelaunchError{Step: "runtime", Err: context.DeadlineExceeded})
 	_, err = svc.ResumeAgent(context.Background(), "mer-1")
 	if errors.As(err, &apiErr) {
 		t.Fatalf("deadline must stay unmapped for the 503 path, got %v", err)
 	}
-	if len(sink.events) != 2 {
-		t.Fatalf("a deadline is already counted as ao.http.5xx; events = %#v", sink.events)
-	}
-	fc.restoreErr = fmt.Errorf("resume agent mer-1: %w", &sessionmanager.RelaunchError{Step: "runtime", Err: context.Canceled})
-	_, _ = svc.ResumeAgent(context.Background(), "mer-1")
-	if len(sink.events) != 2 {
-		t.Fatalf("a client that left mid-relaunch is not a failure to count; events = %#v", sink.events)
-	}
-	// The capture boundary receives the error, then removes its text before send.
-	if len(sentryErrs) != 2 || !strings.Contains(sentryErrs[0].Error(), "secret-token") ||
-		sentryTags[1]["operation"] != "restore_session" || sentryTags[1]["step"] != "runtime" {
-		t.Fatalf("sentry captures = %v / %v, want the raw error for both operations", sentryErrs, sentryTags)
-	}
-}
 
-// memMilestones is an in-memory ports.InstallMilestones.
-type memMilestones map[string]bool
-
-func (m memMilestones) Claim(name string) (bool, bool) {
-	if m[name] {
-		return false, true
-	}
-	m[name] = true
-	return true, true
-}
-
-func spawnedFirstForInstall(t *testing.T, sink *fakeTelemetrySink) (any, bool) {
-	t.Helper()
-	for i := len(sink.events) - 1; i >= 0; i-- {
-		if sink.events[i].Name == "ao.sessions.spawned" {
-			v, ok := sink.events[i].Payload["first_for_install"]
-			return v, ok
-		}
-	}
-	t.Fatalf("no ao.sessions.spawned in %#v", sink.events)
-	return nil, false
-}
-
-func TestSpawnFirstForInstallIsDurableNotTableEmpty(t *testing.T) {
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
-	sink := &fakeTelemetrySink{}
-	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: st, Telemetry: sink, Milestones: memMilestones{}})
-
-	if _, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer"}); err != nil {
-		t.Fatalf("Spawn: %v", err)
-	}
-	if got, _ := spawnedFirstForInstall(t, sink); got != true {
-		t.Fatalf("first spawn first_for_install = %#v, want true", got)
-	}
-	// The fake store stays empty, so the legacy table-empty event fires again;
-	// the durable flag must not.
-	if _, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer"}); err != nil {
-		t.Fatalf("Spawn again: %v", err)
-	}
-	if got, _ := spawnedFirstForInstall(t, sink); got != false {
-		t.Fatalf("second spawn first_for_install = %#v, want false", got)
-	}
-	var legacy int
-	for _, ev := range sink.events {
-		if ev.Name == "ao.sessions.first_spawned" {
-			legacy++
-		}
-	}
-	if legacy != 2 {
-		t.Fatalf("legacy first_session_spawned count = %d, want 2 (kept for continuity)", legacy)
-	}
-}
-
-func TestSpawnFirstForInstallFalseForUpgradedInstallWithSessions(t *testing.T) {
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
-	st.sessions["old"] = domain.SessionRecord{ID: "old", ProjectID: "mer"}
-	sink := &fakeTelemetrySink{}
-	milestones := memMilestones{}
-	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: st, Telemetry: sink, Milestones: milestones})
-
-	if _, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer"}); err != nil {
-		t.Fatalf("Spawn: %v", err)
-	}
-	if got, _ := spawnedFirstForInstall(t, sink); got != false {
-		t.Fatalf("first_for_install = %#v, want false for an install with prior sessions", got)
-	}
-	if !milestones["session_spawned"] {
-		t.Fatal("marker not claimed; a later empty table would report a false first")
-	}
-}
-
-func TestSpawnOmitsFirstForInstallWithoutMilestones(t *testing.T) {
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
-	sink := &fakeTelemetrySink{}
-	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: st, Telemetry: sink})
-
-	if _, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer"}); err != nil {
-		t.Fatalf("Spawn: %v", err)
-	}
-	if got, ok := spawnedFirstForInstall(t, sink); ok {
-		t.Fatalf("first_for_install = %#v, want absent", got)
-	}
-}
-
-// seedingStore guards the session map so a held spawn can write its seed row
-// while another spawn lists sessions.
-type seedingStore struct {
-	*fakeStore
-	mu *sync.Mutex
-}
-
-func (s seedingStore) ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.fakeStore.ListAllSessions(ctx)
-}
-
-// seedingCommander persists a seed row before "provisioning", like the real
-// manager, and can hold a spawn after that row exists.
-type seedingCommander struct {
-	*fakeCommander
-	store *seedingStore
-	hold  map[domain.SessionID]chan struct{}
-	ready map[domain.SessionID]chan struct{}
-}
-
-func (c *seedingCommander) Spawn(_ context.Context, cfg ports.SpawnConfig) (domain.SessionRecord, int, int, error) {
-	id := domain.SessionID(cfg.DisplayName)
-	rec := domain.SessionRecord{ID: id, ProjectID: cfg.ProjectID}
-	c.store.mu.Lock()
-	c.store.sessions[id] = rec
-	c.store.mu.Unlock()
-	if ready := c.ready[id]; ready != nil {
-		close(ready)
-	}
-	if hold := c.hold[id]; hold != nil {
-		<-hold
-	}
-	return rec, 0, 0, nil
-}
-
-type lockedTelemetrySink struct {
-	mu     sync.Mutex
-	events []ports.TelemetryEvent
-}
-
-func (f *lockedTelemetrySink) Emit(_ context.Context, ev ports.TelemetryEvent) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.events = append(f.events, ev)
-}
-func (f *lockedTelemetrySink) Close(context.Context) error { return nil }
-
-func TestSpawnFirstForInstallSurvivesALaterSpawnFinishingFirst(t *testing.T) {
-	st := &seedingStore{fakeStore: newFakeStore(), mu: &sync.Mutex{}}
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
-	holdA, readyA := make(chan struct{}), make(chan struct{})
-	cmd := &seedingCommander{
-		fakeCommander: &fakeCommander{},
-		store:         st,
-		hold:          map[domain.SessionID]chan struct{}{"a": holdA},
-		ready:         map[domain.SessionID]chan struct{}{"a": readyA},
-	}
-	sink := &lockedTelemetrySink{}
-	milestones := memMilestones{}
-	svc := NewWithDeps(Deps{Manager: cmd, Store: st, Telemetry: sink, Milestones: milestones})
-	project := domain.ProjectRecord{ID: "mer"}
-
-	errA := make(chan error, 1)
-	go func() {
-		_, _, _, err := svc.spawnWithTelemetry(context.Background(), ports.SpawnConfig{ProjectID: "mer", DisplayName: "a"}, project)
-		errA <- err
-	}()
-	<-readyA // A's seed row exists; A is still provisioning.
-	if _, _, _, err := svc.spawnWithTelemetry(context.Background(), ports.SpawnConfig{ProjectID: "mer", DisplayName: "b"}, project); err != nil {
-		t.Fatalf("spawn B: %v", err)
-	}
-	if milestones["session_spawned"] {
-		t.Fatal("ineligible spawn B claimed the marker while eligible spawn A was in flight")
-	}
-	close(holdA)
-	if err := <-errA; err != nil {
-		t.Fatalf("spawn A: %v", err)
-	}
-
-	got := map[domain.SessionID]any{}
-	sink.mu.Lock()
-	for _, ev := range sink.events {
-		if ev.Name == "ao.sessions.spawned" {
-			got[*ev.SessionID] = ev.Payload["first_for_install"]
-		}
-	}
-	sink.mu.Unlock()
-	if got["a"] != true || got["b"] != false {
-		t.Fatalf("first_for_install = %#v, want a=true b=false", got)
-	}
-	if !milestones["session_spawned"] {
-		t.Fatal("marker not claimed after A finished")
-	}
-}
-
-func TestSpawnFirstForInstallFailedEligibleSpawnReleasesTheClaim(t *testing.T) {
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
-	sink := &fakeTelemetrySink{}
-	milestones := memMilestones{}
-	fc := &fakeCommander{spawnErr: errors.New("boom")}
-	svc := NewWithDeps(Deps{Manager: fc, Store: st, Telemetry: sink, Milestones: milestones})
-
-	if _, _, _, err := svc.spawnWithTelemetry(context.Background(), ports.SpawnConfig{ProjectID: "mer"}, domain.ProjectRecord{ID: "mer"}); err == nil {
-		t.Fatal("want spawn error")
-	}
-	if milestones["session_spawned"] || svc.firstSession.eligibleInFlight != 0 {
-		t.Fatalf("failed spawn claimed=%t inFlight=%d", milestones["session_spawned"], svc.firstSession.eligibleInFlight)
-	}
-	fc.spawnErr = nil
-	if _, _, _, err := svc.spawnWithTelemetry(context.Background(), ports.SpawnConfig{ProjectID: "mer"}, domain.ProjectRecord{ID: "mer"}); err != nil {
-		t.Fatalf("retry: %v", err)
-	}
-	if got, _ := spawnedFirstForInstall(t, sink); got != true {
-		t.Fatalf("retry first_for_install = %#v, want true", got)
-	}
 }
 
 type expiringStore struct {
@@ -6632,68 +6067,5 @@ func TestDeleteExpiredDeletesSessionsArchivedLongEnough(t *testing.T) {
 	mgr.refuse["mer-old"] = errors.New("disk I/O error")
 	if err := svc.DeleteExpired(ctx, 30); err == nil || !strings.Contains(err.Error(), "mer-old") {
 		t.Fatalf("failed delete err = %v, want it reported", err)
-	}
-}
-
-// A polled read against a repository stuck in one broken state reports to
-// Sentry once per state change, not once per poll (AO-DAEMON-9).
-func TestWorkspaceGitReadFailureReportsOncePerStateChange(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "w-1")
-	read := func(detail string) error {
-		return classifyWorkspaceGitError(context.Background(), root, "status", errors.New("git exit"), detail)
-	}
-	steps := []struct {
-		name   string
-		run    func() error
-		repeat bool
-	}{
-		{"first failure", func() error { return read("fatal: bad object HEAD") }, false},
-		{"same failure on the next poll", func() error { return read("fatal: bad object HEAD") }, true},
-		{"and the poll after", func() error { return read("fatal: bad object HEAD") }, true},
-		{"a different failure", func() error { return read("fatal: your current branch appears to be broken") }, false},
-		{"after a successful read", func() error {
-			noteWorkspaceGitReadOK(root, "status")
-			return read("fatal: your current branch appears to be broken")
-		}, false},
-	}
-	for _, step := range steps {
-		err := step.run()
-		var apiErr *apierr.Error
-		if !errors.As(err, &apiErr) || apiErr.Code != "WORKSPACE_GIT_READ_FAILED" {
-			t.Fatalf("%s: client sees %v, want WORKSPACE_GIT_READ_FAILED", step.name, err)
-		}
-		if got := sentryobs.IsRepeat(err); got != step.repeat {
-			t.Errorf("%s: skipped by Sentry = %v, want %v", step.name, got, step.repeat)
-		}
-	}
-	other := classifyWorkspaceGitError(context.Background(), filepath.Join(t.TempDir(), "w-2"), "status", errors.New("git exit"), "fatal: bad object HEAD")
-	if sentryobs.IsRepeat(other) {
-		t.Error("a second workspace's first failure was skipped")
-	}
-}
-
-func TestWorkspaceGitRecoveryIsScopedToOperation(t *testing.T) {
-	root := newWorkspaceRepo(t)
-	read := func(op string) error {
-		return classifyWorkspaceGitError(t.Context(), root, op, errors.New("git exit"), "fatal: bad object HEAD")
-	}
-	read("diff")
-	for _, capped := range []bool{false, true} {
-		read("status")
-		if capped {
-			if _, _, err := gitWorkspaceOutputCapped(t.Context(), root, 1, "status"); err != nil {
-				t.Fatal(err)
-			}
-		} else {
-			if _, err := gitWorkspaceOutput(t.Context(), root, "status"); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if sentryobs.IsRepeat(read("status")) {
-			t.Error("recovered status was still suppressed")
-		}
-		if !sentryobs.IsRepeat(read("diff")) {
-			t.Error("successful status rearmed unrelated diff")
-		}
 	}
 }

@@ -5,7 +5,7 @@ import {
 } from "@aoagents/product-ui";
 import { useUiStore } from "../stores/ui-store";
 import { useTranslation } from "react-i18next";
-import * as Dialog from "@radix-ui/react-dialog";
+import { Dialog } from "radix-ui";
 import { Dialog as NavigationDialog } from "./ui/dialog";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, TriangleAlert, X, type AppIcon } from "@/components/app-icons";
@@ -437,7 +437,6 @@ export const RequiredAgentField = memo(function RequiredAgentField({
 	placeholder,
 	hostId,
 	manageAgents = true,
-	manageView = "local",
 	triggerClassName,
 	managementLabel: managementLabelOverride,
 	labelClassName,
@@ -456,10 +455,8 @@ export const RequiredAgentField = memo(function RequiredAgentField({
 	onChange: (value: string) => void;
 	placeholder: string;
 	hostId?: string;
-	/** Cloud tasks use remote availability, not this computer's Harness settings. */
+	/** Whether to offer harness management for this picker. */
 	manageAgents?: boolean;
-	/** Which Harness settings view "manage" opens: local logins or cloud connections. */
-	manageView?: "local" | "cloud";
 	triggerClassName?: string;
 	/** Optional shorter action copy for compact selectors. */
 	managementLabel?: string;
@@ -480,9 +477,8 @@ export const RequiredAgentField = memo(function RequiredAgentField({
 	const hasReadinessSnapshot = agents !== undefined;
 	const needsSetup = manageAgents && hasReadinessSnapshot && Boolean(selectedOption && !isLaunchableAgent(selectedOption));
 	const visibleOptions = manageAgents && hasReadinessSnapshot ? options.filter(isLaunchableAgent) : options;
-	// Local is Harness settings' default view, so only cloud needs to ask for one.
-	const management = useAgentManagementMenu(needsSetup ? value : undefined, hostId, manageView === "cloud" ? "cloud" : undefined);
-	const manageLabel = managementLabelOverride ?? (manageView === "cloud" ? t("agentSelector.manageCloud") : t("agentSelector.manage"));
+	const management = useAgentManagementMenu(needsSetup ? value : undefined, hostId);
+	const manageLabel = managementLabelOverride ?? t("agentSelector.manage");
 	const managementAction = manageAgents ? { label: manageLabel, onSelect: management.requestManagement } : undefined;
 	const setupHint = needsSetup ? <span className="text-xs text-muted-foreground">{t("agentSelector.needsSetup")}</span> : null;
 

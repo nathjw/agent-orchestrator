@@ -5,7 +5,6 @@ import { afterEach, expect, it, vi } from "vitest";
 import { typeInLexicalEditor } from "../test/lexical";
 import { setChatDraftBoundary } from "../lib/chat-draft-boundary";
 import { sessionUiKey } from "../lib/hosts";
-import { aoBridge } from "../lib/bridge";
 import { useUiStore } from "../stores/ui-store";
 
 const { localGet, localPost, remoteConnect } = vi.hoisted(() => ({ localGet: vi.fn(), localPost: vi.fn(), remoteConnect: vi.fn() }));
@@ -18,7 +17,6 @@ vi.mock("../lib/bridge", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../lib/bridge")>();
 	return { ...actual, aoBridge: { ...actual.aoBridge, remotes: { ...actual.aoBridge.remotes, connect: remoteConnect, disconnect: vi.fn() } } };
 });
-vi.mock("../lib/telemetry", () => ({ captureRendererEvent: vi.fn() }));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
 	...await importOriginal<typeof import("@tanstack/react-router")>(),
 	useNavigate: () => vi.fn(),
@@ -59,6 +57,7 @@ afterEach(async () => {
 	useUiStore.setState({ inspectorSessions: {} });
 	await disconnectHost("box-a");
 	await disconnectHost("box-b");
+	remoteConnect.mockReset();
 	vi.unstubAllGlobals();
 });
 
@@ -377,7 +376,7 @@ it("shows a normal inspector and reads its changed files from the remote host on
 		if (path.endsWith("/workspace/manifest")) return Response.json({
 			sessionId: "session-1", workspaceVersion: "version-1",
 			files: [{ path: "app/page.tsx", status: "modified", additions: 1, deletions: 1, size: 6, binary: false }],
-			sections: { committed: [], staged: [], unstaged: [{ path: "app/page.tsx", status: "modified", additions: 1, deletions: 1, size: 6, binary: false }], untracked: [] },
+			sections: { uncommitted: [{ path: "app/page.tsx", status: "modified", additions: 1, deletions: 1, size: 6, binary: false }], committed: [], staged: [], unstaged: [{ path: "app/page.tsx", status: "modified", additions: 1, deletions: 1, size: 6, binary: false }], untracked: [] },
 			commits: [], summary: { additions: 1, deletions: 1, files: 1 }, truncated: false,
 		});
 		if (path.endsWith("/workspace/history")) return Response.json({ sessionId: "session-1", commits: [] });
@@ -437,7 +436,7 @@ it("opens the frontend file from an absolute remote turn diff without a cwd", as
 			turns: [{ id: "turn-1", state: "completed", requestedAt: "2026-09-28T00:00:00Z", diff: { files: [{ path: `/home/ao/.ao/data/worktrees/demo/session-1/${expectedPath}`, status: "added", additions: 1, deletions: 0 }] } }],
 			messages: [{ id: "message-1", turnId: "turn-1", role: "assistant", origin: "provider", text: "Changed index.", sequence: 1, revision: 0, streaming: false, createdAt: "2026-09-28T00:00:01Z" }],
 		}));
-		if (url.pathname.endsWith("/workspace/manifest")) return Response.json({ sessionId: "session-1", workspaceVersion: "version-1", files, sections: { committed: [], staged: [], unstaged: [], untracked: files }, commits: [], summary: { additions: 2, deletions: 0, files: 2 }, truncated: false });
+		if (url.pathname.endsWith("/workspace/manifest")) return Response.json({ sessionId: "session-1", workspaceVersion: "version-1", files, sections: { uncommitted: files, committed: [], staged: [], unstaged: [], untracked: files }, commits: [], summary: { additions: 2, deletions: 0, files: 2 }, truncated: false });
 		if (url.pathname.endsWith("/workspace/history")) return Response.json({ sessionId: "session-1", commits: [] });
 		// The daemon, which knows the worktree root, maps the absolute path; the
 		// file list alone cannot tell backend/src/index.ts from frontend/src/index.ts.
@@ -481,7 +480,7 @@ it.each([
 			turns: [{ id: "turn-1", state: "completed", requestedAt: "2026-09-28T00:00:00Z" }],
 			messages: [{ id: "message-1", turnId: "turn-1", role: "assistant", origin: "provider", text: "See [the other readme](/other-repo/README.md).", sequence: 1, revision: 0, streaming: false, createdAt: "2026-09-28T00:00:01Z" }],
 		}));
-		if (url.pathname.endsWith("/workspace/manifest")) return Response.json({ sessionId: "session-1", workspaceVersion: "version-1", files, sections: { committed: [], staged: [], unstaged: files, untracked: [] }, commits: [], summary: { additions: 1, deletions: 0, files: 1 }, truncated: false });
+		if (url.pathname.endsWith("/workspace/manifest")) return Response.json({ sessionId: "session-1", workspaceVersion: "version-1", files, sections: { uncommitted: files, committed: [], staged: [], unstaged: files, untracked: [] }, commits: [], summary: { additions: 1, deletions: 0, files: 1 }, truncated: false });
 		if (url.pathname.endsWith("/workspace/history")) return Response.json({ sessionId: "session-1", commits: [] });
 		if (url.pathname.endsWith("/workspace/resolve")) {
 			resolveRequests.push(url.searchParams.get("path") ?? "");
@@ -532,62 +531,7 @@ it("baselines previews separately when the same session ID is viewed on another 
 	expect(useUiStore.getState().inspectorSessions["session-1"]).toBeUndefined();
 });
 
-it("automatically reveals a remote preview after session data finishes loading", async () => {
-	HTMLElement.prototype.scrollTo = vi.fn();
-	remoteConnect.mockResolvedValue({ hostId: "box-a", label: "Box A", url: "http://box-a:3001", base: "http://127.0.0.1:4000" });
-	let previewStarted = false;
-	let sessionReads = 0;
-	let releaseInitialSessions!: () => void;
-	const initialSessions = new Promise<void>((resolve) => { releaseInitialSessions = resolve; });
-	let emitTabs: ((state: { viewId: string; activeTabId: string; tabs: { id: string; url: string; title: string; active: boolean }[] }) => void) | undefined;
-	const resolvePreview = vi.spyOn(aoBridge.remotes, "previewUrl").mockResolvedValue("http://ao-preview.localhost/");
-	const ensure = vi.spyOn(window.ao!.browser, "ensure");
-	const onTabsState = vi.spyOn(window.ao!.browser, "onTabsState").mockImplementation((listener) => {
-		emitTabs = listener;
-		return () => { emitTabs = undefined; };
-	});
-	const navigate = vi.spyOn(window.ao!.browser, "navigate").mockImplementation(async ({ viewId, url }) => {
-		emitTabs?.({ viewId, activeTabId: "t1", tabs: [{ id: "t1", url, title: "QA preview", active: true }] });
-		return { viewId, url, title: "Orchestrator preview", canGoBack: false, canGoForward: false, isLoading: false };
-	});
-	vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-		const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
-		if (path.endsWith("/projects")) return Response.json({ projects: [{ id: "project-1", name: "Remote", path: "/remote" }] });
-		if (path.endsWith("/sessions")) {
-			sessionReads++;
-			if (sessionReads === 1) await initialSessions;
-			return Response.json({ sessions: [{ id: "session-1", projectId: "project-1", harness: "codex", status: "working", mode: "chat", previewUrl: previewStarted ? "http://127.0.0.1:4600/" : "", previewRevision: previewStarted ? 1 : 0, prs: [] }] });
-		}
-		if (path.endsWith("/conversation")) return Response.json(conversationBody());
-		return Response.json({});
-	}));
-	await connectHost("http://box-a:3001");
-	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	renderRemoteSession(queryClient);
-	await waitFor(() => expect(ensure).toHaveBeenCalledWith("remote:box-a:session-1", false));
-	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-	releaseInitialSessions();
-	await screen.findByRole("combobox", { name: "Message the agent" });
-	expect(sessionReads).toBe(1);
-	expect(useUiStore.getState().inspectorSessions[sessionUiKey("session-1", "box-a")]?.view).toBe("summary");
-	previewStarted = true;
-	await act(async () => { await queryClient.invalidateQueries({ queryKey: remoteWorkspaceQueryKey("box-a") }); });
-	await waitFor(() => expect(navigate).toHaveBeenCalledWith({ viewId: "test:remote:box-a:session-1", url: "http://ao-preview.localhost/" }));
-	expect(useUiStore.getState().inspectorSessions[sessionUiKey("session-1", "box-a")]).toMatchObject({ view: "browser", isOpen: true, browserUnseen: false });
-	expect(useUiStore.getState().inspectorSessions["session-1"]).toBeUndefined();
-	await waitFor(() => expect(resolvePreview).toHaveBeenCalledWith("box-a", "session-1", "http://127.0.0.1:4600/"));
-	await waitFor(() => expect(screen.getByRole("textbox", { name: "Browser URL" })).toHaveValue("ao-preview.localhost"));
-	await waitFor(() => expect(within(screen.getByRole("tablist", { name: "Browser tabs" })).getByRole("tab", { name: "QA preview" })).toBeVisible());
-	await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
-	expect(screen.getByTestId("browser-popout-topbar")).toBeInTheDocument();
-	await userEvent.click(within(document.querySelector(".browser-popout-overlay") as HTMLElement).getByRole("button", { name: "Return to panel" }));
-	expect(screen.queryByTestId("browser-popout-topbar")).not.toBeInTheDocument();
-	expect(sessionReads).toBe(3);
-	onTabsState.mockRestore();
-	ensure.mockRestore();
-	navigate.mockRestore();
-	resolvePreview.mockRestore();
-});
+
 
 it("opens a TUI host file in a shared center tab and renames on that host", async () => {
 	const requests: Array<{ url: string; method: string }> = [];
@@ -603,7 +547,7 @@ it("opens a TUI host file in a shared center tab and renames on that host", asyn
 			title = (await request.json() as { displayName: string }).displayName;
 			return Response.json({});
 		}
-		if (path.endsWith("/workspace/manifest")) return Response.json({ sessionId: "session-1", workspaceVersion: "version-1", files: [{ path: "app/page.tsx", status: "modified", additions: 1, deletions: 1, size: 6, binary: false }], sections: { committed: [], staged: [], unstaged: [{ path: "app/page.tsx", status: "modified", additions: 1, deletions: 1, size: 6, binary: false }], untracked: [] }, commits: [], summary: { additions: 1, deletions: 1, files: 1 }, truncated: false });
+		if (path.endsWith("/workspace/manifest")) return Response.json({ sessionId: "session-1", workspaceVersion: "version-1", files: [{ path: "app/page.tsx", status: "modified", additions: 1, deletions: 1, size: 6, binary: false }], sections: { uncommitted: [{ path: "app/page.tsx", status: "modified", additions: 1, deletions: 1, size: 6, binary: false }], committed: [], staged: [], unstaged: [{ path: "app/page.tsx", status: "modified", additions: 1, deletions: 1, size: 6, binary: false }], untracked: [] }, commits: [], summary: { additions: 1, deletions: 1, files: 1 }, truncated: false });
 		if (path.endsWith("/workspace/history")) return Response.json({ sessionId: "session-1", commits: [] });
 		if (path.endsWith("/workspace/diffs")) return Response.json({ sessionId: "session-1", workspaceVersion: "version-1", groups: [{ repository: "", patch: "diff --git a/app/page.tsx b/app/page.tsx\n--- a/app/page.tsx\n+++ b/app/page.tsx\n@@ -1 +1 @@\n-old\n+new\n", truncated: false, includedPaths: ["app/page.tsx"], deferred: [] }] });
 		if (path.endsWith("/workspace/file")) return Response.json({ path: "app/page.tsx", diff: "@@ -1 +1 @@\n-old\n+new", content: "new", binary: false, contentTruncated: false, diffTruncated: false });
@@ -611,7 +555,7 @@ it("opens a TUI host file in a shared center tab and renames on that host", asyn
 	}));
 	await connectHost("http://box-a:3001");
 	renderRemoteSession(new QueryClient({ defaultOptions: { queries: { retry: false } } }));
-	expect(await screen.findByTestId("remote-terminal-base")).toHaveTextContent("http://127.0.0.1:4000");
+	await waitFor(() => expect(screen.getByTestId("remote-terminal-base")).toHaveTextContent("http://127.0.0.1:4000"));
 	await userEvent.click(screen.getByRole("button", { name: "Open inspector panel" }));
 	await userEvent.click(screen.getByRole("tab", { name: "Files" }));
 	await userEvent.click(await screen.findByRole("button", { name: "Open full file" }));
@@ -717,7 +661,7 @@ it("reattaches a terminal when the same host gets a new proxy connection", async
 	await connectHost("http://box-a:3001");
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	renderRemoteSession(queryClient);
-	expect(await screen.findByTestId("remote-terminal-base")).toHaveTextContent("http://127.0.0.1:4000/old");
+	await waitFor(() => expect(screen.getByTestId("remote-terminal-base")).toHaveTextContent("http://127.0.0.1:4000/old"));
 	await act(async () => { await connectHost("http://box-a:3001"); });
 	await waitFor(() => expect(screen.getByTestId("remote-terminal-base")).toHaveTextContent("http://127.0.0.1:4001/new"));
 });

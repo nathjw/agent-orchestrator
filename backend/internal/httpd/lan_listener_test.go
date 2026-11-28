@@ -3,7 +3,6 @@ package httpd
 import (
 	"compress/gzip"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -45,7 +44,7 @@ func TestMobileLANRejectsReassignedAddressWithSamePassword(t *testing.T) {
 	})
 	// The address formerly belonged to h_A; h_B now answers there and happens
 	// to use the same connection password.
-	m := NewMobileLAN(inner, "h_B", 0, nil, nil)
+	m := NewMobileLAN(inner, "h_B", 0, nil)
 	m.SetPasswordHash(mobilebridge.HashPassword("same-secret"))
 	request := func(expectedHostID, password string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/orchestrators/delegate", nil)
@@ -81,7 +80,7 @@ func TestLANManagerGzipsJSONButNotEventStreams(t *testing.T) {
 		}
 		io.WriteString(w, body)
 	})
-	m := NewMobileLAN(inner, "h_A", 0, nil, nil)
+	m := NewMobileLAN(inner, "h_A", 0, nil)
 	m.SetPasswordHash(mobilebridge.HashPassword("secret12"))
 	get := func(path string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
@@ -114,7 +113,7 @@ func TestLANManagerAuthGatesSharedHandler(t *testing.T) {
 	})
 	st := &authState{}
 	st.setHash(mobilebridge.HashPassword("secret12"))
-	m := NewLANManager(inner, st, 0, slog.Default(), nil) // port 0 → ephemeral
+	m := NewLANManager(inner, st, 0, slog.Default()) // port 0 → ephemeral
 	port, err := m.Start(0)
 	if err != nil {
 		t.Fatalf("start: %v", err)
@@ -145,7 +144,7 @@ func TestLANManagerServesHTTP2WithoutTLS(t *testing.T) {
 	})
 	st := &authState{}
 	st.setHash(mobilebridge.HashPassword("secret12"))
-	m := NewLANManager(inner, st, 0, slog.Default(), nil)
+	m := NewLANManager(inner, st, 0, slog.Default())
 	port, err := m.Start(0)
 	if err != nil {
 		t.Fatalf("start: %v", err)
@@ -177,51 +176,18 @@ func TestLANManagerServesHTTP2WithoutTLS(t *testing.T) {
 	}
 }
 
-func TestLANManagerTunnelOnlyBindsLoopback(t *testing.T) {
-	m := NewMobileLAN(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), "h_test", 0, nil, nil)
+func TestLANManagerAuthenticatedListenerBindsLoopback(t *testing.T) {
+	m := NewMobileLAN(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), "h_test", 0, nil)
 	m.SetPasswordHash(mobilebridge.HashPassword("secret12"))
 	if _, err := m.StartLoopback(0); err != nil {
 		t.Fatal(err)
 	}
 	defer m.Stop(context.Background())
 	if addr := m.ln.Addr().(*net.TCPAddr); !addr.IP.IsLoopback() {
-		t.Fatalf("tunnel-only listener bound %s, want loopback", addr)
+		t.Fatalf("authenticated listener bound %s, want loopback", addr)
 	}
 	if _, err := m.Start(0); err == nil {
 		t.Fatal("LAN start silently reused a loopback-only listener")
-	}
-}
-
-func TestAccountTokenIssuanceReturnsThroughRealLANListener(t *testing.T) {
-	bridge := &controllers.BridgeService{ConfigPath: mobilebridge.Path(t.TempDir()), HostID: "h_test"}
-	if err := mobilebridge.Save(bridge.ConfigPath, mobilebridge.State{Enabled: true, Password: "secret12"}); err != nil {
-		t.Fatal(err)
-	}
-	router := chi.NewRouter()
-	mountMobile(router, &controllers.MobileController{Bridge: bridge})
-	lan := NewMobileLAN(router, bridge.HostID, 0, nil, nil)
-	bridge.LAN = lan
-	lan.SetPasswordHash(mobilebridge.HashPassword("secret12"))
-	port, err := lan.StartLoopback(0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lan.Stop(context.Background())
-	client := &http.Client{Timeout: 2 * time.Second}
-	for _, account := range []string{"account-a", "account-b"} {
-		req, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/api/v1/remote-host/account-token", port), nil)
-		req.Header.Set("Authorization", "Bearer secret12")
-		req.Header.Set("X-AO-Account-ID", account)
-		resp, err := client.Do(req)
-		if err != nil {
-			t.Fatalf("account linking lost its response: %v", err)
-		}
-		var issued controllers.RemoteHostAccountTokenResponse
-		err = json.NewDecoder(resp.Body).Decode(&issued)
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK || err != nil || issued.HostID != bridge.HostID || len(issued.Token) != 64 {
-			t.Fatalf("account linking: status=%d decode=%v host=%s tokenLength=%d", resp.StatusCode, err, issued.HostID, len(issued.Token))
-		}
 	}
 }
 
@@ -235,7 +201,7 @@ func TestLANManagerIdentityEndpoint(t *testing.T) {
 	})
 	st := &authState{}
 	st.setHash(mobilebridge.HashPassword("secret12"))
-	m := NewLANManager(inner, st, 0, slog.Default(), nil)
+	m := NewLANManager(inner, st, 0, slog.Default())
 	port, err := m.Start(0)
 	if err != nil {
 		t.Fatalf("start: %v", err)
@@ -279,7 +245,7 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 	})
 	st := &authState{}
 	st.setHash(mobilebridge.HashPassword("secret12"))
-	m := NewLANManager(inner, st, 0, slog.Default(), nil)
+	m := NewLANManager(inner, st, 0, slog.Default())
 	port, err := m.Start(0)
 	if err != nil {
 		t.Fatalf("start: %v", err)
@@ -299,15 +265,13 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 		"/api/v1/mobile/keep-awake",
 		"/api/v1/mobile/devices",
 		"/api/v1/mobile/devices/i1",
-		"/api/v1/dev/import-projects",
+		"/api/v1/dev/unknown-control",
 		"/api/v1/browser/status",
 		"/api/v1/desktop/sessions/ao-1/workspace",
 		"/api/v1/desktop/sessions/ao-1/artifacts",
 		"/api/v1/system/install/tmux",
-		"/api/v1/system/install/cua-driver",
-		"/api/v1/computer-use/status",
-		"/api/v1/computer-use/call",
-		"/api/v1/settings/computer-use",
+		"/api/v1/system/install/gh",
+
 		"/api/v1/sessions/ao-1/preview/server",
 		"/api/v1/agents/codex/accounts",
 		"/api/v1/agents/codex/accounts/login-terminal",
@@ -352,7 +316,7 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 	}
 
 	// Paired clients can request the daemon's fixed harness installer.
-	req, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/api/v1/agents/cursor/install", port), nil)
+	req, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/api/v1/agents/codex/install", port), nil)
 	req.Host = "127.0.0.1"
 	req.Header.Set("Authorization", "Bearer secret12")
 	resp, err := http.DefaultClient.Do(req)
@@ -362,7 +326,7 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("agent install: got %d want 200", resp.StatusCode)
 	}
-	for _, path := range []string{"/api/v1/agents/unknown/install", "/api/v1/agents/cursor/other/install"} {
+	for _, path := range []string{"/api/v1/agents/unknown/install", "/api/v1/agents/codex/other/install"} {
 		blockedInstall, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d%s", port, path), nil)
 		blockedInstall.Header.Set("Authorization", "Bearer secret12")
 		blockedResp, err := http.DefaultClient.Do(blockedInstall)
@@ -373,7 +337,7 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 			t.Fatalf("%s: got %d want 404", path, blockedResp.StatusCode)
 		}
 	}
-	unauthenticatedInstall, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/api/v1/agents/cursor/install", port), nil)
+	unauthenticatedInstall, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/api/v1/agents/codex/install", port), nil)
 	unauthenticatedResp, err := http.DefaultClient.Do(unauthenticatedInstall)
 	if err != nil {
 		t.Fatalf("unauthenticated agent install: %v", err)
@@ -460,7 +424,7 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 }
 
 func TestLANManagerStartStopIdempotent(t *testing.T) {
-	m := NewLANManager(http.NotFoundHandler(), &authState{}, 0, slog.Default(), nil)
+	m := NewLANManager(http.NotFoundHandler(), &authState{}, 0, slog.Default())
 	p1, _ := m.Start(0)
 	p2, _ := m.Start(0) // idempotent — same port, no error
 	if p1 != p2 {
@@ -487,7 +451,7 @@ func TestLANManagerServesIdentityProbeWithoutAPassword(t *testing.T) {
 	})
 	st := &authState{}
 	st.setHash(mobilebridge.HashPassword("secret12"))
-	m := NewLANManager(inner, st, 0, slog.Default(), nil)
+	m := NewLANManager(inner, st, 0, slog.Default())
 	port, err := m.Start(0)
 	if err != nil {
 		t.Fatalf("start: %v", err)
@@ -539,16 +503,16 @@ func (c *lanFakeAgentCatalog) Probe(context.Context, string) (agentsvc.ProbeResu
 	return agentsvc.ProbeResult{}, nil
 }
 
-func (c *lanFakeAgentCatalog) Models(_ context.Context, agentID, _ string, _ bool) (ports.AgentModelCatalog, error) {
+func (c *lanFakeAgentCatalog) Models(_ context.Context, agentID string, _ bool) (ports.AgentModelCatalog, error) {
 	c.calls++
 	return ports.AgentModelCatalog{AgentID: agentID}, nil
 }
 
-func (c *lanFakeAgentCatalog) ModelCatalog(ctx context.Context, agentID, projectID string, refresh bool) (ports.AgentModelCatalog, error) {
-	return c.Models(ctx, agentID, projectID, refresh)
+func (c *lanFakeAgentCatalog) ModelCatalog(ctx context.Context, agentID string, refresh bool) (ports.AgentModelCatalog, error) {
+	return c.Models(ctx, agentID, refresh)
 }
 
-func (c *lanFakeAgentCatalog) RevalidateModels(_ context.Context, agentID, _ string) (ports.AgentModelCatalog, error) {
+func (c *lanFakeAgentCatalog) RevalidateModels(_ context.Context, agentID string) (ports.AgentModelCatalog, error) {
 	c.calls++
 	return ports.AgentModelCatalog{AgentID: agentID}, nil
 }
@@ -568,7 +532,7 @@ func TestLANListenerServesCodexModelRoutesFromRealRouter(t *testing.T) {
 
 	st := &authState{}
 	st.setHash(mobilebridge.HashPassword("secret12"))
-	m := NewLANManager(router, st, 0, slog.Default(), nil)
+	m := NewLANManager(router, st, 0, slog.Default())
 	port, err := m.Start(0)
 	if err != nil {
 		t.Fatalf("start: %v", err)
@@ -613,28 +577,6 @@ func TestLANListenerServesCodexModelRoutesFromRealRouter(t *testing.T) {
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusNotFound {
 			t.Fatalf("%s: got %d want 404", path, resp.StatusCode)
-		}
-	}
-}
-
-// A paired phone must not turn on "Let agents use this computer": that hands
-// desktop control to every new chat on this machine. The block is the switch's
-// own route; the rest of settings stays reachable.
-func TestLANBlocksTheComputerUseSwitchOnly(t *testing.T) {
-	reached := false
-	handler := lanControlBlock(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
-	for path, blocked := range map[string]bool{
-		"/api/v1/settings/computer-use":    true,
-		"/api/v1/settings/computer-use/":   true,
-		"/api/v1/settings":                 false,
-		"/api/v1/settings/version-refresh": false,
-		"/api/v1/settings/computer-user":   false,
-	} {
-		reached = false
-		recorder := httptest.NewRecorder()
-		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPatch, path, strings.NewReader(`{"enabled":true}`)))
-		if got := recorder.Code == http.StatusNotFound && !reached; got != blocked {
-			t.Fatalf("PATCH %s: status %d, reached %v; want blocked=%v", path, recorder.Code, reached, blocked)
 		}
 	}
 }

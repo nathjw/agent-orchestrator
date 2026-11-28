@@ -4,9 +4,16 @@
 		"useDefineForClassFields": true,
 		"module": "ESNext",
 		"moduleResolution": "Bundler",
-		"lib": ["ES2024", "DOM", "DOM.Iterable"],
+		"lib": [
+			"ES2024",
+			"DOM",
+			"DOM.Iterable"
+		],
 		"jsx": "react-jsx",
-		"types": ["vite/client", "vitest/globals"],
+		"types": [
+			"vite/client",
+			"vitest/globals"
+		],
 		"strict": true,
 		"resolveJsonModule": true,
 		"esModuleInterop": true,
@@ -20,19 +27,31 @@
 		"noImplicitReturns": true,
 		"noFallthroughCasesInSwitch": true,
 		"paths": {
-			"@/*": ["./src/renderer/*"],
-			"@aoagents/product-ui": ["../packages/product-ui/src/index.ts"]
+			"@/*": [
+				"./src/renderer/*"
+			],
+			"@aoagents/product-ui": [
+				"../packages/product-ui/src/index.ts"
+			]
 		}
 	},
 	"include": [
 		"src/**/*.ts",
 		"src/**/*.tsx",
 		"forge.config.ts",
-		"makers/**/*.ts",
-		"vite.main.config.ts",
 		"vite.preload.config.ts",
-		"vite.renderer.config.ts",
-		"playwright.config.ts"
+		"forge.thin-client.config.ts",
+		"vite.thin.main.config.ts",
+		"vite.thin.renderer.config.ts",
+		"vite.thin.test.config.ts"
 	],
-	"exclude": ["node_modules", "dist", "dist-electron", ".vite", "release", "out", "src/docs"]
+	"exclude": [
+		"node_modules",
+		"dist",
+		"dist-electron",
+		".vite",
+		"release",
+		"out",
+		"src/docs"
+	]
 }

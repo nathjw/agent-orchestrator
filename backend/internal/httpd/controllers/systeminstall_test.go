@@ -31,11 +31,7 @@ type fakeInstaller struct {
 	agentJobs       []systeminstall.Job
 	verifyJob       systeminstall.Job
 	verifyErr       error
-	advisory        systeminstall.UpdateAdvisory
-	refreshAdvisory bool
 	expectedVersion string
-	cancelJob       systeminstall.Job
-	cancelErr       error
 }
 
 func (f *fakeInstaller) Start(_ context.Context, target systeminstall.Target) (systeminstall.Job, error) {
@@ -62,11 +58,6 @@ func (f *fakeInstaller) StartAgentOperation(_ context.Context, target systeminst
 	return f.startJob, f.startErr
 }
 
-func (f *fakeInstaller) CancelAgentOperation(_ context.Context, target systeminstall.Target) (systeminstall.Job, error) {
-	f.lastTarget = target
-	return f.cancelJob, f.cancelErr
-}
-
 func (f *fakeInstaller) AgentJobs(context.Context) ([]systeminstall.Job, error) {
 	return f.agentJobs, f.statusErr
 }
@@ -74,12 +65,6 @@ func (f *fakeInstaller) AgentJobs(context.Context) ([]systeminstall.Job, error) 
 func (f *fakeInstaller) Verify(_ context.Context, target systeminstall.Target) (systeminstall.Job, error) {
 	f.lastTarget = target
 	return f.verifyJob, f.verifyErr
-}
-
-func (f *fakeInstaller) UpdateAdvisory(_ context.Context, target systeminstall.Target, refresh bool) (systeminstall.UpdateAdvisory, error) {
-	f.lastTarget = target
-	f.refreshAdvisory = refresh
-	return f.advisory, nil
 }
 
 func TestAgentInstallRoutes(t *testing.T) {
@@ -121,34 +106,6 @@ func TestAgentInstallRoutes(t *testing.T) {
 	}
 }
 
-func TestAgentUpdateAdvisoryRoute(t *testing.T) {
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	installer := &fakeInstaller{advisory: systeminstall.UpdateAdvisory{AgentID: "codex", Status: systeminstall.UpdateStatusBehindLatest, CurrentVersion: "1.2.3", LatestVersion: "1.3.0", Source: "npm"}}
-	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Installer: installer}, httpd.ControlDeps{}))
-	defer srv.Close()
-	body, status, _ := doRequest(t, srv, http.MethodGet, "/api/v1/agents/codex/update-advisory", "")
-	if status != http.StatusOK || installer.lastTarget != systeminstall.TargetCodex || !strings.Contains(string(body), `"status":"behind_latest"`) || !strings.Contains(string(body), `"latestVersion":"1.3.0"`) || strings.Contains(string(body), `"reason"`) {
-		t.Fatalf("status=%d target=%q body=%s", status, installer.lastTarget, body)
-	}
-	installer.advisory = systeminstall.UpdateAdvisory{AgentID: "codex", Status: systeminstall.UpdateStatusUnknown, Reason: "lookup_failed"}
-	_, status, _ = doRequest(t, srv, http.MethodGet, "/api/v1/agents/codex/update-advisory?refresh=true", "")
-	if status != http.StatusOK || !installer.refreshAdvisory {
-		t.Fatalf("refresh not forwarded: status=%d refresh=%v", status, installer.refreshAdvisory)
-	}
-	_, status, _ = doRequest(t, srv, http.MethodGet, "/api/v1/agents/codex/update-advisory?refresh=maybe", "")
-	if status != http.StatusBadRequest {
-		t.Fatalf("invalid refresh status=%d", status)
-	}
-	body, status, _ = doRequest(t, srv, http.MethodGet, "/api/v1/agents/codex/update-advisory", "")
-	if status != http.StatusOK || !strings.Contains(string(body), `"reason":"lookup_failed"`) || strings.Contains(string(body), "/Users/") {
-		t.Fatalf("unknown advisory status=%d body=%s", status, body)
-	}
-	body, status, _ = doRequest(t, srv, http.MethodGet, "/api/v1/agents/not-real/update-advisory", "")
-	if status != http.StatusBadRequest || !strings.Contains(string(body), `"code":"UNKNOWN_AGENT_INSTALL_TARGET"`) {
-		t.Fatalf("invalid target status=%d body=%s", status, body)
-	}
-}
-
 func TestAgentInstallRejectsUnknownOperation(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	installer := &fakeInstaller{}
@@ -182,7 +139,7 @@ func TestAgentInstallMapsMethodAndActiveHarnessErrors(t *testing.T) {
 		wantCode   string
 	}{
 		{name: "invalid method", err: systeminstall.ErrInstallMethod, wantStatus: http.StatusBadRequest, wantCode: "INSTALL_METHOD_UNAVAILABLE"},
-		{name: "active droid", err: systeminstall.ErrHarnessActive, wantStatus: http.StatusConflict, wantCode: "HARNESS_ACTIVE"},
+		{name: "active grok", err: systeminstall.ErrHarnessActive, wantStatus: http.StatusConflict, wantCode: "HARNESS_ACTIVE"},
 		{name: "install active", err: systeminstall.ErrInstallActive, wantStatus: http.StatusConflict, wantCode: "INSTALL_ACTIVE"},
 		{name: "owner unconfirmed", err: fmt.Errorf("%w: installed with Homebrew", systeminstall.ErrInstallOwner), wantStatus: http.StatusConflict, wantCode: "INSTALL_OWNER_UNCONFIRMED"},
 		{name: "invalid update version", err: systeminstall.ErrUpdateVersion, wantStatus: http.StatusBadRequest, wantCode: "INVALID_UPDATE_VERSION"},
@@ -191,7 +148,7 @@ func TestAgentInstallMapsMethodAndActiveHarnessErrors(t *testing.T) {
 			installer := &fakeInstaller{startErr: tt.err}
 			srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Installer: installer}, httpd.ControlDeps{}))
 			defer srv.Close()
-			body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/agents/droid/install", `{"method":"homebrew"}`)
+			body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/agents/grok/install", `{"method":"homebrew"}`)
 			if status != tt.wantStatus || !strings.Contains(string(body), `"code":"`+tt.wantCode+`"`) || !strings.Contains(string(body), `"requestId":"`) {
 				t.Fatalf("status = %d body=%s", status, body)
 			}
@@ -208,12 +165,12 @@ func TestAgentInstallHarnessActiveDetails(t *testing.T) {
 	}{
 		{
 			name:     "sessions must end first",
-			err:      &systeminstall.HarnessActiveError{Target: systeminstall.TargetAuggie, SessionIDs: []domain.SessionID{"s1"}, ReviewerIDs: []domain.SessionID{"s2"}, Level: systeminstall.UpdateWhileRunningBlocked},
-			wantBody: []string{`"count":2`, `"sessionIds":["s1"]`, `"reviewerSessionIds":["s2"]`, `"level":"blocked"`, `"starting":false`},
+			err:      &systeminstall.HarnessActiveError{Target: systeminstall.TargetGemini, SessionIDs: []domain.SessionID{"s1"}, ReviewerIDs: []domain.SessionID{"s2"}},
+			wantBody: []string{`"count":2`, `"sessionIds":["s1"]`, `"reviewerSessionIds":["s2"]`, `"starting":false`},
 		},
 		{
 			name:     "starting",
-			err:      &systeminstall.HarnessActiveError{Target: systeminstall.TargetCodex, Starting: true, Level: systeminstall.UpdateWhileRunningBlocked},
+			err:      &systeminstall.HarnessActiveError{Target: systeminstall.TargetCodex, Starting: true},
 			wantBody: []string{`"starting":true`, `"count":0`},
 		},
 	} {

@@ -36,18 +36,12 @@ type harnessImporter struct {
 
 // Keep entries immutable after package initialization: scans read them in parallel.
 var harnessImporters = map[domain.AgentHarness]harnessImporter{
-	domain.HarnessAider:      {discoverRegistered: discoverAiderRegistered, read: readAiderTranscript, mode: domain.SessionModeTUI},
 	domain.HarnessClaudeCode: {root: claudeRoot, discover: walkSources(domain.HarnessClaudeCode, "projects", jsonlKey), read: readClaudeTranscript},
 	// Archived Codex threads are not resumable without unarchiving them in Codex.
 	domain.HarnessCodex:    {root: codexRoot, discover: walkSources(domain.HarnessCodex, "sessions", codexKey), read: readCodexTranscript},
 	domain.HarnessCopilot:  {root: copilotRoot, discover: discoverCopilot, read: readCopilotTranscript},
-	domain.HarnessKimchi:   {root: kimchiRoot, discover: walkSources(domain.HarnessKimchi, "sessions", jsonlKey), read: piFamilyReader(domain.HarnessKimchi)},
-	domain.HarnessOMP:      {root: ompRoot, discover: walkSources(domain.HarnessOMP, "sessions", jsonlKey), read: piFamilyReader(domain.HarnessOMP)},
 	domain.HarnessOpenCode: {root: openCodeRoot, discover: discoverOpenCode, read: readOpenCodeTranscript},
-	domain.HarnessPi:       {root: piRoot, discover: walkSources(domain.HarnessPi, "sessions", jsonlKey), read: piFamilyReader(domain.HarnessPi)},
 	domain.HarnessQwen:     {root: qwenRoot, discover: walkSources(domain.HarnessQwen, "projects", qwenKey), read: readQwenTranscript},
-	domain.HarnessCline:    {root: clineRoot, discover: discoverCline, read: readClineTranscript},
-	domain.HarnessCursor:   {root: cursorRoot, discover: discoverCursor, read: readCursorTranscript},
 	domain.HarnessGrok:     {root: grokRoot, discover: discoverGrok, read: readGrokTranscript},
 	domain.HarnessGemini:   {root: geminiRoot, discover: discoverGemini, readWithProjects: readGeminiTranscriptWithProjects},
 	conductorSource:        {root: conductorRoot, discover: discoverConductor, read: readConductorTranscript, as: domain.HarnessClaudeCode, adopt: writeConductorTranscript},
@@ -57,14 +51,7 @@ func claudeRoot(home string) string {
 	return envOr("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 }
 func codexRoot(home string) string { return envOr("CODEX_HOME", filepath.Join(home, ".codex")) }
-func piRoot(home string) string {
-	return envOr("PI_CODING_AGENT_DIR", filepath.Join(home, ".pi", "agent"))
-}
-func qwenRoot(home string) string { return envOr(qwenHomeEnv, filepath.Join(home, ".qwen")) }
-
-// Kimchi 1.24.3's entry point ignores config-root overrides and always uses
-// homedir/.config/kimchi/harness. Only offer the root its runtime can load.
-func kimchiRoot(home string) string { return filepath.Join(home, ".config", "kimchi", "harness") }
+func qwenRoot(home string) string  { return envOr(qwenHomeEnv, filepath.Join(home, ".qwen")) }
 
 func envOr(name, fallback string) string {
 	if value := os.Getenv(name); value != "" {

@@ -454,7 +454,7 @@ func TestCoverageNoteSkipsHarnessesOfDeletedSessions(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, sessionsearch.TranscriptRoots{})
 	seedTUIProject(t, f.store, "proj")
-	gone := seedTUI(t, f.store, "proj", "sess-aider", domain.HarnessAider)
+	gone := seedTUI(t, f.store, "proj", "sess-copilot", domain.HarnessCopilot)
 	seedTUI(t, f.store, "proj", "sess-gemini", domain.HarnessGemini)
 	if _, err := f.svc.IndexAll(ctx); err != nil {
 		t.Fatalf("IndexAll: %v", err)

@@ -8,7 +8,7 @@ import {
 	type Http2SecureServer, type Http2Server, type Http2ServerRequest, type Http2ServerResponse, type ServerHttp2Session,
 } from "node:http2";
 import { WebSocket, WebSocketServer } from "ws";
-import * as agentViewer from "./agent-viewer";
+import * as previewProxyUtils from "./preview-proxy-utils";
 import { previewCertificate } from "./preview-certificate";
 import { startRemoteProxy, webSocketTunnelStream, type ActiveProxy } from "./remote-proxy";
 
@@ -131,7 +131,7 @@ describe("startRemoteProxy", () => {
 			expect(response.status).toBe(200);
 		}
 		for (const [method, route, origin] of [
-			["POST", "renders/r1", ""], ["GET", "renders/check", ""], ["GET", "renders/r1/artifact", ""],
+			["POST", "renders/r1", ""], ["GET", "renders/r1/artifact", ""],
 			["GET", "workspace/file/blob", ""], ["GET", "renders/r1", "null"], ["GET", "renders/r1", "http://evil.localhost"],
 		]) {
 			const response = await fetch(`${proxy.base}/api/v1/sessions/s1/${route}`, { method, headers: { "sec-fetch-site": "cross-site", ...(origin ? { Origin: origin } : {}) } });
@@ -246,7 +246,7 @@ describe("startRemoteProxy", () => {
 
 	it("keeps an app preview's origin across restarts with the same preview port", async () => {
 		// Port contention permits a different origin; isolate stable-port URL mapping.
-		vi.spyOn(agentViewer, "listenOnStablePort").mockResolvedValue(44000);
+		vi.spyOn(previewProxyUtils, "listenOnStablePort").mockResolvedValue(44000);
 		const { port } = await startUpstream(() => ({ status: 200, body: "{}" }));
 		const entry = { label: "box", url: `http://127.0.0.1:${port}/ao`, password: "pw" };
 		proxy = await startRemoteProxy(entry);
@@ -412,33 +412,8 @@ describe("startRemoteProxy", () => {
 		expect(upgradeAppAuth).toBe("Basic app-token");
 		expect(upgradeAppOrigin).toBe(preview.origin);
 	});
-	it("serves a session's agent browser on its own origin through the daemon's agent-browser route", async () => {
-		const { port, seen } = await startUpstream(() => ({ status: 200, body: "ok" }));
-		proxy = await startRemoteProxy({ label: "workbox", url: `http://127.0.0.1:${port}`, password: "host-password" });
-		const agent = new URL(await proxy.agentBrowserUrl("ao-1"));
-		expect(agent.hostname).toMatch(/^ao-preview-[0-9a-f]{32}\.localhost$/);
-		expect(`${agent.pathname}${agent.search}`).toBe("/v/cdp?embed=1&sq=70&ss=1");
-		expect(proxy.isAgentBrowserUrl(agent.href)).toBe(true);
-		expect(proxy.isAgentBrowserUrl(proxy.previewUrl("ao-1", "http://localhost:5173/v/cdp"))).toBe(false);
-		expect(seen.at(-1)).toMatchObject({ url: "/api/v1/sessions/ao-1/agent-browser/stats", auth: "Bearer host-password" });
-		// Never the app's origin, and the same one again for the same session.
-		expect(agent.origin).not.toBe(new URL(proxy.previewUrl("ao-1", "http://localhost:5173/")).origin);
-		expect(new URL(await proxy.agentBrowserUrl("ao-1")).origin).toBe(agent.origin);
-		const send = (method: string, path: string, origin?: string) => new Promise<number>((resolve, reject) => {
-			const req = previewRequest(agent, { path, method, headers: origin ? { Origin: origin } : {} }, (res) => { res.resume(); res.on("end", () => resolve(res.statusCode ?? 0)); });
-			req.on("error", reject);
-			req.end(method === "POST" ? "file-bytes" : undefined);
-		});
-		expect(await send("GET", "/v/cdp?sq=70")).toBe(200);
-		expect(seen.at(-1)).toMatchObject({ url: "/api/v1/sessions/ao-1/agent-browser/v/cdp?sq=70", auth: "Bearer host-password" });
-		expect(await send("POST", "/upload?dir=abc&name=a.txt", agent.origin)).toBe(200);
-		expect(seen.at(-1)).toMatchObject({ url: "/api/v1/sessions/ao-1/agent-browser/upload?dir=abc&name=a.txt", body: "file-bytes" });
-		const count = seen.length;
-		expect(await send("POST", "/upload", "http://evil.example")).toBe(403);
-		expect(seen).toHaveLength(count);
-	});
 
-	it("opens an app preview outside AO over plain http, but never the agent viewer", async () => {
+	it("opens an app preview outside AO over plain http", async () => {
 		const { port, seen } = await startUpstream(() => ({ status: 200, body: "ok" }));
 		proxy = await startRemoteProxy({ label: "workbox", url: `http://127.0.0.1:${port}`, password: "pw" });
 		const plainPort = Number(new URL(proxy.base).port);
@@ -459,49 +434,10 @@ describe("startRemoteProxy", () => {
 		expect(await get(external)).toBe(200);
 		expect(seen.at(-1)).toMatchObject({ url: "/api/v1/sessions/ao-1/preview/app/dash?x=1", auth: "Bearer pw" });
 		expect(proxy.externalUrl("https://github.com/x")).toBe("https://github.com/x");
-		// The agent viewer is the Browser panel's alone, whatever port its Host names.
-		const agent = await proxy.agentBrowserUrl("ao-1");
-		expect(proxy.externalUrl(agent)).toBe(agent);
-		const count = seen.length;
-		expect(await get(agent, plainPort)).toBe(404);
-		expect(await get(`http://${new URL(agent).hostname}:${plainPort}/v/cdp`)).toBe(404);
-		expect(seen).toHaveLength(count);
+
 	});
 
-	it("gives no agent browser when the host has none", async () => {
-		const { port } = await startUpstream(() => ({ status: 404, body: '{"error":"not found"}' }));
-		proxy = await startRemoteProxy({ label: "workbox", url: `http://127.0.0.1:${port}`, password: "pw" });
-		expect(await proxy.agentBrowserUrl("ao-1")).toBe("");
-	});
 
-	it("forwards the agent browser's stream socket", async () => {
-		upstream = createServer((_request, response) => response.end("ok"));
-		let upgradePath = "";
-		let upgradeAuth = "";
-		upstream.on("upgrade", (request, socket) => {
-			upgradePath = request.url ?? "";
-			upgradeAuth = String(request.headers.authorization ?? "");
-			socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
-			socket.end();
-		});
-		await new Promise<void>((resolve) => upstream?.listen(0, "127.0.0.1", resolve));
-		proxy = await startRemoteProxy({ label: "workbox", url: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`, password: "pw" });
-		const agent = new URL(await proxy.agentBrowserUrl("ao-1"));
-		const socket = tlsConnect({ host: "127.0.0.1", port: Number(agent.port), ...trustPreview(agent) });
-		const reply = await new Promise<string>((resolve, reject) => {
-			let data = "";
-			socket.on("error", reject);
-			socket.on("data", (chunk) => {
-				data += chunk.toString();
-				if (data.includes("\r\n\r\n")) resolve(data);
-			});
-			socket.on("secureConnect", () => socket.write(`GET /ws/cdp?token=null HTTP/1.1\r\nHost: ${agent.host}\r\nOrigin: ${agent.origin}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGVzdA==\r\nSec-WebSocket-Version: 13\r\n\r\n`));
-		});
-		socket.destroy();
-		expect(reply).toContain("101 Switching Protocols");
-		expect(upgradePath).toBe("/api/v1/sessions/ao-1/agent-browser/ws/cdp?token=null");
-		expect(upgradeAuth).toBe("Bearer pw");
-	});
 
 	it("proxies an IPv6 host instead of dialing its URL brackets", async (context) => {
 		upstream = createServer((_request, response) => response.end("ok"));
@@ -1958,19 +1894,6 @@ describe("startRemoteProxy when the upstream fails", () => {
 		expect(answer).toEqual({ status: 200, body: JSON.stringify({ size: 512 << 10 }) });
 	});
 
-	it("gives no agent tab when the host is unreachable or its agent browser fails", async () => {
-		// Nothing listens here: the proxy answers its own 502.
-		const vacant = createServer();
-		await new Promise<void>((resolve) => vacant.listen(0, "127.0.0.1", resolve));
-		const { port } = vacant.address() as AddressInfo;
-		await new Promise<void>((resolve) => vacant.close(() => resolve()));
-		proxy = await startRemoteProxy(daemonEntry(`http://127.0.0.1:${port}`));
-		expect(await proxy.agentBrowserUrl("ao-1")).toBe("");
-		await proxy.close();
-		const daemon = await startUpstream((req) => (req.url === "/api/v1/identity" ? { status: 200, body: identity } : { status: 502, body: "Agent browser unavailable" }));
-		proxy = await startRemoteProxy(daemonEntry(`http://127.0.0.1:${daemon.port}`));
-		expect(await proxy.agentBrowserUrl("ao-1")).toBe("");
-	});
 });
 
 describe("remote mobile control browser boundary", () => {

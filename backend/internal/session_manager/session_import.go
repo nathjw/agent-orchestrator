@@ -89,13 +89,6 @@ func (m *Manager) applyImportedConfigEnv(ctx context.Context, rec domain.Session
 	if key == "" {
 		return
 	}
-	if rec.Harness == domain.HarnessKimchi {
-		// Kimchi ignores this override. Keep the import's actual source root as
-		// a launch assertion: its ACP binding rejects an incompatible child HOME
-		// rather than accepting an account home that only links the transcript.
-		setProtectedEnv(env, key, source.ConfigDir, envKeysCaseInsensitive)
-		return
-	}
 	if agent, ok := m.agents.Agent(rec.Harness); ok {
 		if provider, ok := agent.(ports.AgentNativeSessionConfigProvider); ok {
 			if current, err := provider.NativeSessionConfigDir(ctx, env); err == nil {
@@ -236,7 +229,7 @@ func sameDirectory(a, b string) bool {
 // holds the conversation: Codex keeps a writer lock per loaded thread, Claude
 // Code registers each live session, and older writers keep the transcript open.
 //
-// Lock-less providers such as Pi and Kimchi have no such signal, so a
+// Providers without a native lock have no such signal, so a
 // conversation still open in their CLI/TUI is not detected and importing it
 // can interleave turns with the other writer (see writableTranscriptOwner).
 func importOwnedElsewhere(ctx context.Context, rec domain.SessionRecord) bool {
@@ -258,14 +251,7 @@ func importOwnedElsewhere(ctx context.Context, rec domain.SessionRecord) bool {
 		}
 	case domain.HarnessQwen:
 		return qwenSessionLive(ctx, source.ConfigDir, source.NativeID, rec.Metadata.WorkspacePath)
-	case domain.HarnessOMP:
-		if ompSessionLocked(ctx, source.ConfigDir, source.NativeID) {
-			return true
-		}
-	case domain.HarnessKimchi:
-		// Lock-less like Pi (see above); AO resumes from its own relocated copy
-		// of the transcript, not the original.
-		return false
+
 	case domain.HarnessOpenCode:
 		// OpenCode keeps all conversations in one shared SQLite store with no
 		// per-session lock or live-session registry, and its transcript path is a
@@ -300,8 +286,7 @@ func adoptedOwnedElsewhere(ctx context.Context, rec domain.SessionRecord) bool {
 		// Copilot has no process-bound live-session registry. A writable log
 		// descriptor is positive evidence; idle clients cannot always be detected.
 		return writableTranscriptOwner(ctx, rec.Metadata.NativeTranscriptPath)
-	case domain.HarnessOMP:
-		return ompSessionLocked(ctx, source.ConfigDir, nativeID)
+
 	}
 	return false
 }

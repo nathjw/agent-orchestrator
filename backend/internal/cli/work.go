@@ -14,7 +14,6 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 )
 
 type notificationOptions struct{ policy, requestID string }
@@ -34,7 +33,7 @@ func (o *notificationOptions) validate(recoverOnly bool) error {
 	if o.policy != "" && o.policy != "none" && o.policy != "on-completion" {
 		return usageError{fmt.Errorf("--notify must be on-completion or none")}
 	}
-	if o.policy == "" && localprofile.Enabled && strings.TrimSpace(os.Getenv("AO_SESSION_ID")) != "" {
+	if o.policy == "" && strings.TrimSpace(os.Getenv("AO_SESSION_ID")) != "" {
 		return usageError{fmt.Errorf("choose --notify on-completion or --notify none explicitly; completion means the requested prompt/turn ended")}
 	}
 	if o.policy == "on-completion" && strings.TrimSpace(os.Getenv("AO_SESSION_ID")) == "" {

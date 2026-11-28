@@ -46,19 +46,6 @@ func sampleRecord(project string) domain.SessionRecord {
 	}
 }
 
-// Regression: the sessions.harness CHECK must allow the 'fake' harness (added
-// in migration 0024) so fake-driven e2e sessions can be created.
-func TestSessionCreateAllowsFakeHarness(t *testing.T) {
-	s := newTestStore(t)
-	ctx := context.Background()
-	seedProject(t, s, "mer")
-	rec := sampleRecord("mer")
-	rec.Harness = domain.HarnessFake
-	if _, err := s.CreateSession(ctx, rec); err != nil {
-		t.Fatalf("create fake-harness session: %v", err)
-	}
-}
-
 func TestSubagentFactsPersistWithActivityProjection(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
@@ -164,33 +151,6 @@ func TestClientRequestIdentitySurvivesNormalSessionReads(t *testing.T) {
 				t.Fatalf("request identity lost: got %+v, committed=%v", read, committed)
 			}
 		}
-	}
-}
-
-func TestSessionCreateAllowsPrimeAgentHarness(t *testing.T) {
-	s := newTestStore(t)
-	ctx := context.Background()
-	seedProject(t, s, "mer")
-	rec := sampleRecord("mer")
-	rec.Harness = domain.HarnessPrimeAgent
-	if _, err := s.CreateSession(ctx, rec); err != nil {
-		t.Fatalf("create prime-agent-harness session: %v", err)
-	}
-}
-
-func TestSessionCreateAndReadFXHarness(t *testing.T) {
-	s := newTestStore(t)
-	ctx := context.Background()
-	seedProject(t, s, "fx-project")
-	rec := sampleRecord("fx-project")
-	rec.Harness = domain.HarnessFX
-	created, err := s.CreateSession(ctx, rec)
-	if err != nil {
-		t.Fatalf("create fx session: %v", err)
-	}
-	got, ok, err := s.GetSession(ctx, created.ID)
-	if err != nil || !ok || got.Harness != domain.HarnessFX {
-		t.Fatalf("read fx session = %+v, %v, %v", got, ok, err)
 	}
 }
 
@@ -657,19 +617,6 @@ func TestRecordSessionLatestUserPromptIsNarrowAndMonotonic(t *testing.T) {
 	}
 }
 
-// Regression: the sessions.harness CHECK must allow the 'kimchi' harness (added
-// in migration 0054) so Kimchi sessions can be created.
-func TestSessionCreateAllowsKimchiHarness(t *testing.T) {
-	s := newTestStore(t)
-	ctx := context.Background()
-	seedProject(t, s, "mer")
-	rec := sampleRecord("mer")
-	rec.Harness = domain.HarnessKimchi
-	if _, err := s.CreateSession(ctx, rec); err != nil {
-		t.Fatalf("create kimchi-harness session: %v", err)
-	}
-}
-
 func TestSessionPersistsBrowserCapabilityVerifier(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
@@ -817,17 +764,9 @@ func TestImportWorkspaceProjectConflictsWithArchivedSameID(t *testing.T) {
 	}
 }
 
-func TestProjectScratchKindAndArchivedCount(t *testing.T) {
+func TestProjectScratchKindAndArchive(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
-
-	count, err := s.CountProjectsIncludingArchived(ctx)
-	if err != nil {
-		t.Fatalf("count initial: %v", err)
-	}
-	if count != 0 {
-		t.Fatalf("initial project count = %d, want 0", count)
-	}
 
 	now := time.Now().UTC().Truncate(time.Second)
 	if err := s.UpsertProject(ctx, domain.ProjectRecord{
@@ -854,13 +793,7 @@ func TestProjectScratchKindAndArchivedCount(t *testing.T) {
 	if list, err := s.ListProjects(ctx); err != nil || len(list) != 0 {
 		t.Fatalf("active projects = %#v, %v; want empty", list, err)
 	}
-	count, err = s.CountProjectsIncludingArchived(ctx)
-	if err != nil {
-		t.Fatalf("count after archive: %v", err)
-	}
-	if count != 1 {
-		t.Fatalf("project count including archived = %d, want 1", count)
-	}
+
 }
 
 func TestProjectConfigRoundTrips(t *testing.T) {

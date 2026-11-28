@@ -6,19 +6,17 @@ import { prepareChatComposerDelivery, readChatSessionDraft, writeChatComposerTex
 import { REPORT_PROBLEM_PROMPT } from "../lib/report-problem";
 import type { ApprovalMode, ChatModel } from "../types/conversation";
 import { rememberChatSettingsTemplate } from "../lib/chat-settings-template";
-import type { PickerSource } from "./chat/AgentSwitchPicker";
+import type { AgentSwitchProps, PickerSource } from "./chat/AgentSwitchPicker";
 import type { ChatWorkspaceProps } from "./chat/ChatWorkspace";
 import { NewChatPage } from "./NewChatPage";
 import { useUiStore } from "../stores/ui-store";
-import { rememberStandaloneAgent } from "../lib/cloud-standalone-agents";
-import { CLOUD_STANDALONE_WORKSPACE_ID, STANDALONE_WORKSPACE_ID } from "../types/workspace";
+import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 
 const h = vi.hoisted(() => ({
 	navigate: vi.fn(),
 	launch: vi.fn(),
 	launchFallback: vi.fn(),
 	fallbackAction: undefined as string | undefined,
-	isCloudProject: false,
 	error: undefined as string | undefined,
 	status: undefined as string | undefined,
 	errorAction: undefined as { label: string; onClick: () => void; input?: { label: string; value: string; onChange: (value: string) => void } } | undefined,
@@ -31,7 +29,6 @@ const h = vi.hoisted(() => ({
 	approvalModes: undefined as ApprovalMode[] | undefined,
 	modelWarning: undefined as string | undefined,
 	modelWarningRetries: true,
-	offering: { ready: false, loaded: false, org: undefined as { id: string } | undefined, features: [] as string[], maxAttachmentBytes: undefined as number | undefined },
 	workspaces: [] as Array<Record<string, unknown>>,
 	launchOptions: vi.fn(),
 }));
@@ -41,15 +38,15 @@ vi.mock("@tanstack/react-router", () => ({
 	useRouter: () => ({ preloadRoute: async () => undefined, history: { canGoBack: () => false, back: vi.fn() } }),
 }));
 // What the settings bar's agent and model picker is given; the picker is tested on its own.
-const modelPicker = vi.hoisted(() => ({ current: undefined as PickerSource | undefined }));
+const modelPicker = vi.hoisted(() => ({ current: undefined as PickerSource | undefined, agentSwitch: undefined as AgentSwitchProps | undefined }));
 vi.mock("./chat/AgentSwitchPicker", async (original) => ({
 	...await original<typeof import("./chat/AgentSwitchPicker")>(),
-	AgentModelPicker: ({ current }: { current: PickerSource }) => {
+	AgentModelPicker: ({ current, agentSwitch }: { current: PickerSource; agentSwitch: AgentSwitchProps }) => {
 		modelPicker.current = current;
+		modelPicker.agentSwitch = agentSwitch;
 		return null;
 	},
 }));
-vi.mock("./settings/MobileDevicesSection", () => ({ mobileDevicesQueryKey: ["mobile-devices"], fetchDevices: async () => [] }));
 vi.mock("./chat/ChatWorkspace", () => ({
 	ChatWorkspace: (props: ChatWorkspaceProps) => {
 		h.workspace = props;
@@ -66,9 +63,7 @@ vi.mock("./TaskComposer", () => ({
 		status: h.status,
 		errorAction: h.errorAction,
 		submitMode: undefined,
-		isCloudProject: h.isCloudProject,
 		canSubmit: true,
-		catalogProjectId: "proj-1",
 		launchSnapshot: () => ({ ...h.replay }),
 		effectiveInterface: "chat",
 		refreshModels: async () => undefined,
@@ -87,7 +82,6 @@ vi.mock("./TaskComposer", () => ({
 		renderEffortControl: () => null,
 	}),
 }));
-vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => h.offering }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: h.workspaces }),
 	useRemoteWorkspaces: () => ({ data: [] }),
@@ -109,7 +103,6 @@ beforeEach(() => {
 	h.launch.mockReset();
 	h.launchFallback.mockReset();
 	h.fallbackAction = undefined;
-	h.isCloudProject = false;
 	h.error = undefined;
 	h.status = undefined;
 	h.errorAction = undefined;
@@ -119,11 +112,11 @@ beforeEach(() => {
 	h.chatModels = [{ id: "gpt-6", displayName: "GPT-6", default: true }];
 	h.model = "gpt-6";
 	modelPicker.current = undefined;
+	modelPicker.agentSwitch = undefined;
 	h.approvalMode = "auto";
 	h.approvalModes = undefined;
 	h.modelWarning = undefined;
 	h.modelWarningRetries = true;
-	h.offering = { ready: false, loaded: false, org: undefined, features: [], maxAttachmentBytes: undefined };
 	h.workspaces = [{ id: "proj-1", name: "Project", kind: "project", sessions: [] }];
 	window.localStorage.clear();
 });
@@ -135,6 +128,8 @@ describe("NewChatPage", () => {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(<QueryClientProvider client={queryClient}><NewChatPage projectId={projectId} hostId="asb" taskAgent={{ parentId: "task-1", onCreated, onCancel: vi.fn() }} /></QueryClientProvider>);
 		expect(h.workspace?.uiSessionId).toBe("new-chat:asb:task-agent:task-1");
+		render(<QueryClientProvider client={queryClient}>{h.workspace?.draftSettings}</QueryClientProvider>);
+		expect(modelPicker.agentSwitch).toMatchObject({ projectId, hostId: "asb" });
 		fireEvent.change(screen.getByLabelText("Agent name"), { target: { value: "Second review" } });
 		expect(h.launchOptions).toHaveBeenLastCalledWith({ projectId, hostId: "asb", taskParentId: "task-1", taskAgentName: "Second review" });
 		await act(async () => { await h.workspace!.onSend!("Review cancellation"); });
@@ -153,30 +148,17 @@ describe("NewChatPage", () => {
 		await waitFor(() => expect(onCreated).toHaveBeenCalledWith("proj-2"));
 		expect(h.launch).toHaveBeenCalledWith("", expect.objectContaining({ clientRequestId: expect.any(String) }));
 	});
-	it("moves off a Cloud standalone agent's project once it knows it: a shared one to the Scratchpad, the person's own to a new agent", () => {
-		h.workspaces = [
-			{ id: "proj-1", name: "Project", kind: "project", sessions: [] },
-			{ id: "agent-shared", name: "Their agent", kind: "cloud", standaloneAgent: true, shared: { source: "link" }, sessions: [] },
-			{ id: "agent-1", name: "My agent", kind: "cloud", standaloneAgent: true, sessions: [] },
-		];
-		const page = renderPage();
-		expect(h.navigate).not.toHaveBeenCalled();
-		page.showProject("agent-shared");
-		expect(h.navigate).toHaveBeenLastCalledWith({ to: "/new", search: { project: undefined, host: undefined }, replace: true });
-		page.showProject("agent-1");
-		expect(h.navigate).toHaveBeenLastCalledWith({ to: "/new", search: { project: CLOUD_STANDALONE_WORKSPACE_ID, host: undefined }, replace: true });
-	});
 
 	it("offers Retry beside a model notice only when reading the list again can clear it", () => {
-		h.modelWarning = "Couldn't load Cloud's models for Codex.";
+		h.modelWarning = "Couldn't load models for Codex.";
 		renderPage();
-		expect(screen.getByText("Couldn't load Cloud's models for Codex.")).toBeInTheDocument();
+		expect(screen.getByText("Couldn't load models for Codex.")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 		cleanup();
-		h.modelWarning = "This project's model, gpt-x, isn't available to your Codex account on Cloud, so its tasks use the default. Change it in Project settings.";
+		h.modelWarning = "This project's model is unavailable. Choose another model.";
 		h.modelWarningRetries = false;
 		renderPage();
-		expect(screen.getByText(/isn't available to your Codex account on Cloud/)).toBeInTheDocument();
+		expect(screen.getByText(/model is unavailable/)).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 	});
 	it("shows a confirmed branch choice as status before the next send", () => {
@@ -237,96 +219,6 @@ describe("NewChatPage", () => {
 		for (const [, options] of h.launch.mock.calls) expect(options).toMatchObject({ clientRequestId: "terminal-retry", replay: { mode: "tui", approvalMode: "bypass-permissions" } });
 		expect(page.getQueryData(["conversation-local-echos"])).toBeUndefined();
 		await waitFor(() => expect(h.navigate).toHaveBeenCalledWith(expect.objectContaining({ params: { projectId: "proj-1", sessionId: "terminal-session" } })));
-	});
-
-	it("starts a cloud project's task on the page, with its approval mode and without attachments", async () => {
-		h.isCloudProject = true;
-		h.launch.mockResolvedValue("cloud-sess-1");
-		const queryClient = renderPage();
-		const queryClientEchos = () => queryClient.getQueryData(["conversation-local-echos"]);
-		// No hand-over to the old dialog: the page stays and offers the same composer.
-		expect(h.navigate).not.toHaveBeenCalled();
-		expect(h.workspace?.holdAttachments).toBe(false);
-		expect(h.workspace?.skills).toEqual([]);
-		// The settings bar (inside the draft's fragment) offers the approval mode.
-		expect(h.workspace?.draftSettings).toEqual(expect.objectContaining({ props: { children: expect.objectContaining({ props: expect.objectContaining({ showApprovalMode: true }) }) } }));
-		await act(async () => { await h.workspace?.onSend?.("Fix the build", undefined, "cid-1"); });
-		expect(h.launch).toHaveBeenCalledWith("Fix the build", expect.objectContaining({ clientRequestId: "cid-1" }));
-		// A cloud session opens on its own surface, so no local echo is seeded for it.
-		expect(queryClientEchos()).toBeUndefined();
-		await waitFor(() => expect(h.navigate).toHaveBeenCalledWith(expect.objectContaining({ params: { projectId: "proj-1", sessionId: "cloud-sess-1" } })));
-	});
-
-	it("offers Cloud sessions beside the local one where Cloud starts standalone agents", async () => {
-		const user = userEvent.setup();
-		// The project picker sits in the composer's tray.
-		const openPicker = async () => {
-			cleanup();
-			render(<QueryClientProvider client={new QueryClient()}><NewChatPage projectId={STANDALONE_WORKSPACE_ID} /></QueryClientProvider>);
-			const tray = h.workspace?.composerTray;
-			cleanup();
-			render(<QueryClientProvider client={new QueryClient()}>{tray}</QueryClientProvider>);
-			await user.click(screen.getByRole("button", { name: "Project: Sessions" }));
-		};
-		await openPicker();
-		expect(await screen.findByRole("menuitem", { name: "Sessions" })).toBeInTheDocument();
-		expect(screen.queryByRole("menuitem", { name: "Cloud sessions" })).toBeNull();
-
-		h.offering = { ready: true, loaded: true, org: { id: "org-1" }, features: ["share", "standalone_agents"], maxAttachmentBytes: undefined };
-		await openPicker();
-		await user.click(await screen.findByRole("menuitem", { name: "Cloud sessions" }));
-		expect(h.navigate).toHaveBeenCalledWith(expect.objectContaining({ to: "/new", search: expect.objectContaining({ project: CLOUD_STANDALONE_WORKSPACE_ID }) }));
-	});
-
-	// A Cloud standalone agent starts without files: its own project comes
-	// with its session, so a start the files did not reach would leave it behind.
-	it("offers files on a Cloud project's task where the control plane takes them, and not on a Cloud standalone agent", () => {
-		h.isCloudProject = true;
-		h.offering = { ready: true, loaded: true, org: { id: "org-1" }, features: ["attachments", "standalone_agents"], maxAttachmentBytes: 25 * 1024 * 1024 };
-		renderPage();
-		expect(h.workspace?.holdAttachments).toBe(true);
-		expect(h.workspace?.cloudAttachments).toEqual({ maxBytes: 25 * 1024 * 1024 });
-		expect(h.workspace?.attachmentsRefusal).toBeUndefined();
-		cleanup();
-		render(<QueryClientProvider client={new QueryClient()}><NewChatPage projectId={CLOUD_STANDALONE_WORKSPACE_ID} /></QueryClientProvider>);
-		expect(h.workspace?.holdAttachments).toBe(false);
-		expect(h.workspace?.cloudAttachments).toBeUndefined();
-		// A draft that brought files from another target keeps them, with why this one takes none.
-		expect(h.workspace?.attachmentsRefusal).toBe("Files can't start a standalone agent. Remove them to continue.");
-	});
-
-	// A send whose answer was lost keeps the files it went with until its
-	// outcome is known, even if the target stopped taking files meanwhile:
-	// its retry carries them under the same request, and only a new send
-	// meets the refusal.
-	it("keeps a pending send's files held, without the refusal, until its outcome is known", async () => {
-		h.isCloudProject = true;
-		h.offering = { ready: true, loaded: true, org: { id: "org-1" }, features: [], maxAttachmentBytes: undefined };
-		const page = renderPage();
-		expect(h.workspace?.holdAttachments).toBe(false);
-		expect(h.workspace?.attachmentsRefusal).toBe("Files can't start a task in this Cloud project yet. Remove them to continue.");
-		prepareChatComposerDelivery(draftScope, { kind: "send", clientMessageId: "cid-1", requestText: "Read this", composerText: "Read this", attachments: [] });
-		h.launch.mockRejectedValue(new TypeError("Failed to fetch"));
-		await act(async () => {
-			await Promise.resolve(h.workspace?.onSend?.("Read this", [{ mimeType: "text/plain", data: "aGk=" }], "cid-1")).catch(() => undefined);
-		});
-		page.refresh();
-		expect(h.workspace?.holdAttachments).toBe(true);
-		expect(h.workspace?.attachmentsRefusal).toBeUndefined();
-	});
-
-	it("opens a new Cloud standalone agent on the project the control plane made for it", async () => {
-		h.isCloudProject = true;
-		h.launch.mockImplementation(async () => {
-			rememberStandaloneAgent("agent-sess-1", "agent-1");
-			return "agent-sess-1";
-		});
-		render(<QueryClientProvider client={new QueryClient()}><NewChatPage projectId={CLOUD_STANDALONE_WORKSPACE_ID} /></QueryClientProvider>);
-		await act(async () => { await h.workspace?.onSend?.("Fix the build", undefined, "cid-1"); });
-		await waitFor(() => expect(h.navigate).toHaveBeenCalledWith(expect.objectContaining({
-			to: "/projects/$projectId/sessions/$sessionId",
-			params: { projectId: "agent-1", sessionId: "agent-sess-1" },
-		})));
 	});
 
 	it("takes attachments before a workspace exists and uploads them with the task", async () => {
@@ -454,7 +346,7 @@ describe("NewChatPage", () => {
 		expect(h.navigate).not.toHaveBeenCalled();
 	});
 
-	// A Cloud create's error carries the control plane's HTTP status.
+	// Launch errors carry the daemon's HTTP status.
 	const createError = (message: string, status: number, code?: string) =>
 		Object.assign(new Error(message), { name: "TaskCreateError", status, ...(code ? { code } : {}) });
 
@@ -466,10 +358,9 @@ describe("NewChatPage", () => {
 		{ status: 429, code: "rate_limited" },
 		{ status: 429, code: undefined },
 	])("leaves a $status ($code) answer to a create uncertain, so the composer retries it with the same request id", async ({ status, code }) => {
-		h.isCloudProject = true;
 		// The composer holds the send while it is in flight, as it does in the app.
 		prepareChatComposerDelivery(draftScope, { kind: "send", clientMessageId: "cid-1", requestText: "Fix the build", composerText: "Fix the build", attachments: [] });
-		h.launch.mockRejectedValue(createError("The control plane could not finish the request.", status, code));
+		h.launch.mockRejectedValue(createError("The daemon could not finish the request.", status, code));
 		renderPage();
 		let outcome: unknown;
 		await act(async () => {
@@ -483,12 +374,8 @@ describe("NewChatPage", () => {
 	});
 
 	it.each([
-		{ status: 409, code: "WORKER_SLOTS_FULL", message: "All your plan's running sessions are in use." },
-		{ status: 402, code: "PLAN_REQUIRED", message: "Cloud sessions need a plan." },
-		{ status: 429, code: "WEEKLY_LIMIT_REACHED", message: "You have used this week's Cloud hours." },
 		{ status: 422, code: "validation_error", message: "The brief is too long." },
 	])("keeps a $status $code refusal final, with its own message", async ({ status, code, message }) => {
-		h.isCloudProject = true;
 		h.launch.mockRejectedValue(createError(message, status, code));
 		renderPage();
 		let outcome: unknown;
@@ -677,24 +564,6 @@ describe("New Chat model menu", () => {
 		{ id: "fable", displayName: "Fable 5.2", default: false },
 		{ id: "opus", displayName: "Opus 5.5", default: false },
 	];
-
-	it("lists Cloud's own models for a Cloud task, not this computer's saved Claude Code bar", () => {
-		h.harness = "claude-code";
-		h.isCloudProject = true;
-		h.chatModels = catalog;
-		h.model = "sonnet";
-		rememberLocalClaudeBar();
-		const queryClient = renderPage();
-		// Drawn from Cloud's catalog, as the session's own bar is, not from this computer's agent.
-		expect(h.workspace?.draftSettings).toEqual(expect.objectContaining({ props: { children: expect.objectContaining({
-			props: expect.objectContaining({ models: catalog, configOptions: undefined }),
-		}) } }));
-		render(<QueryClientProvider client={queryClient}>{h.workspace?.draftSettings}</QueryClientProvider>);
-		expect(modelPicker.current?.models.map((model) => [model.id, model.label])).toEqual([
-			["sonnet", "Sonnet 5.5"], ["fable", "Fable 5.2"], ["opus", "Opus 5.5"],
-		]);
-		expect(modelPicker.current?.modelId).toBe("sonnet");
-	});
 
 	it("keeps the model this computer's agent defaults to in a local task's menu", () => {
 		h.harness = "claude-code";

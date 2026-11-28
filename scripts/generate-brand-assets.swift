@@ -1,5 +1,5 @@
 // Regenerates every Orchestrator icon, logo and mascot file from two sources
-// (see assets/brand/README.md):
+// (see docs/development.md):
 //   the Ruto section below      the mark's geometry and shading; written out
 //                               as assets/brand/ruto.svg
 //   assets/brand/AO.icon/icon.json  the Liquid Glass settings, an Icon Composer document
@@ -442,12 +442,6 @@ write(Data(source.utf8), to: "assets/brand/ruto.svg")
 write(Data(rutoLayer.utf8), to: "assets/brand/AO.icon/Assets/ruto.svg")
 write(Data(batonLayer.utf8), to: "assets/brand/AO.icon/Assets/baton.svg")
 
-// Expo builds the iOS icon from its own copy of the bundle.
-let mobileIcon = root.appendingPathComponent("packages/mobile/assets/AO.icon")
-try? fm.removeItem(at: mobileIcon)
-try fm.copyItem(at: iconBundle, to: mobileIcon)
-print("wrote packages/mobile/assets/AO.icon")
-
 // macOS 26+: the compiled asset catalog the packaged app names in
 // CFBundleIconName. Compiled here, not at package time, because actool's
 // .icon support needs macOS 26 and release builds also run on older hosts.
@@ -527,104 +521,6 @@ do {
     writePNG(context.makeImage()!, "frontend/assets/icon-dev.png")
 }
 
-// Browser Bridge extension. Chrome draws the toolbar icon (16 px, 32 px on
-// Retina) in a 16 dp slot beside other extensions' glyphs, where the tile's
-// margin and dark plate left Ruto a few pixels wide: those sizes are the flat
-// mark filling the square. The extensions page (48) and store (128) keep the tile.
-do {
-    let context = canvas(1024, 1024)
-    draw(svg: source, in: context, rect: CGRect(x: 0, y: 0, width: 1024, height: 1024))
-    let mark = context.makeImage()!
-    for size in [16, 32] {
-        writePNG(fitted(mark, width: size, height: size, box: CGSize(width: size, height: size)), "frontend/src/browser-extension/icons/icon-\(size).png")
-    }
-}
-for size in [48, 128] {
-    writePNG(resized(desktop, size, size), "frontend/src/browser-extension/icons/icon-\(size).png")
-}
-
-// The flat logo: docs OG images and the site's copy (assets/ao-logo.svg,
-// mirrored to orchestrator.inc by hand). The app UI uses ao-mascot.svg.
+// Retained frontend logo and mascot.
 write(Data(flatLogo.utf8), to: "frontend/assets/ao-logo.svg")
-write(Data(flatLogo.utf8), to: "assets/ao-logo.svg")
 write(Data(appMascot.utf8), to: "frontend/assets/ao-mascot.svg")
-
-// QR code centre: drawn on white paper, so the flat logo without a tile.
-do {
-    let context = canvas(1024, 1024)
-    draw(svg: flatLogo, in: context, rect: CGRect(x: 0, y: 0, width: 1024, height: 1024))
-    let logo = context.makeImage()!
-    let bounds = opaqueBounds(logo)
-    let height = Int((160 * bounds.height / bounds.width).rounded())
-    writePNG(fitted(logo, width: 160, height: height, box: CGSize(width: 160, height: height)), "frontend/src/renderer/assets/ao-qr-logo.png")
-}
-
-// Menu bar template icons, built by their own script from the silhouette.
-do {
-    let context = canvas(1024, 1024)
-    draw(svg: silhouette, in: context, rect: CGRect(x: 0, y: 0, width: 1024, height: 1024))
-    let file = temporary("silhouette.png")
-    try png(context.makeImage()!).write(to: file)
-    print(run("/usr/bin/xcrun", ["swift", root.appendingPathComponent("frontend/scripts/generate-awake-tray-icon.swift").path,
-                                 root.appendingPathComponent("frontend/assets").path, file.path]), terminator: "")
-    print("wrote frontend/assets/tray*Template*.png")
-}
-
-// MARK: - README
-
-writePNG(resized(ictool(platform: "macOS", size: 1024), 192, 192), "docs/assets/readme/logo.png")
-
-// MARK: - Mobile
-
-let foreground = glassForeground()
-let white = CGColor(gray: 1, alpha: 1)
-
-// iOS uses AO.icon; this full-bleed square (no rounding, no alpha) is Expo's
-// fallback icon. The system applies its own mask.
-do {
-    let context = canvas(1024, 1024, opaque: true)
-    draw(background(1024), in: context, rect: CGRect(x: 0, y: 0, width: 1024, height: 1024))
-    draw(foreground, in: context, rect: CGRect(x: 0, y: 0, width: 1024, height: 1024))
-    writePNG(context.makeImage()!, "packages/mobile/assets/icon.png")
-}
-
-// Android adaptive icon: 108 dp layers, masked to any shape that keeps a
-// centred 66 dp circle. Ruto is scaled down from the iOS layout until its
-// farthest pixel sits 32 dp from the centre.
-func farthest(_ image: CGImage) -> CGFloat {
-    let data = pixels(image)
-    var radius: CGFloat = 0
-    for y in 0..<image.height {
-        for x in 0..<image.width where data[(y * image.width + x) * 4 + 3] >= 128 {
-            radius = max(radius, hypot(CGFloat(x) + 0.5 - CGFloat(image.width) / 2, CGFloat(y) + 0.5 - CGFloat(image.height) / 2))
-        }
-    }
-    return radius
-}
-let adaptive = min(72.0 / 108.0, 32.0 / 108.0 * 1024 / max(farthest(foreground), farthest(placed(silhouette))))
-let adaptiveRect = CGRect(x: 512 - 512 * adaptive, y: 512 - 512 * adaptive, width: 1024 * adaptive, height: 1024 * adaptive)
-writePNG(background(1024), "packages/mobile/assets/android-icon-background.png")
-do {
-    let context = canvas(1024, 1024)
-    draw(foreground, in: context, rect: adaptiveRect)
-    writePNG(context.makeImage()!, "packages/mobile/assets/android-icon-foreground.png")
-}
-do {
-    let context = canvas(1024, 1024)
-    draw(tinted(placed(silhouette), white), in: context, rect: adaptiveRect)
-    writePNG(context.makeImage()!, "packages/mobile/assets/android-icon-monochrome.png")
-}
-
-// Android status bar: white silhouette on transparency, 96 px (xxxhdpi 24 dp).
-writePNG(fitted(tinted(placed(silhouette), white), width: 96, height: 96, box: CGSize(width: 84, height: 84)), "packages/mobile/assets/notification-icon.png")
-
-writePNG(fitted(foreground, width: 1024, height: 1024, box: CGSize(width: 760, height: 760)), "packages/mobile/assets/splash-icon.png")
-writePNG(resized(ictool(platform: "iOS", size: 1024), 256, 256), "packages/mobile/assets/favicon.png")
-// The flat artwork, like the desktop app's mascot: the glass render loses the
-// baton's edge and looks washed out on light themes. lib/ui.tsx MASCOT_ASPECT
-// is 200 / 256, and WAND_TIP_X/Y there locate the baton tip in this crop.
-do {
-    let context = canvas(1024, 1024)
-    draw(svg: source, in: context, rect: CGRect(x: 0, y: 0, width: 1024, height: 1024))
-    writePNG(fitted(context.makeImage()!, width: 256, height: 200, box: CGSize(width: 256, height: 200), threshold: 128), "packages/mobile/assets/mascot.png")
-}

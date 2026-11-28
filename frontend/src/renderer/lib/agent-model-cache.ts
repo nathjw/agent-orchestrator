@@ -3,16 +3,12 @@ import { LOCAL_HOST } from "./hosts";
 
 type AgentModelCatalog = components["schemas"]["AgentModelsResponse"];
 
-const SNAPSHOT_PREFIX = "ao.agentModels.v1:";
+const SNAPSHOT_PREFIX = "ao.agentModels.v2:";
 const MAX_SNAPSHOTS = 10;
 const MAX_SNAPSHOT_BYTES = 1024 * 1024;
 
-function cachePrefix(agentId: string, hostId?: string): string {
-	return `${SNAPSHOT_PREFIX}${JSON.stringify([hostId || LOCAL_HOST, agentId])}:`;
-}
-
-function cacheKey(agentId: string, scope: string, hostId?: string): string {
-	return cachePrefix(agentId, hostId) + JSON.stringify(scope);
+function cacheKey(agentId: string, hostId?: string): string {
+	return `${SNAPSHOT_PREFIX}${JSON.stringify([hostId || LOCAL_HOST, agentId])}`;
 }
 
 /** Refresh catalog facts without dropping recency while history is pending. */
@@ -29,9 +25,9 @@ export function withCachedModelUsage(catalog: AgentModelCatalog, cached: AgentMo
 }
 
 /** A display snapshot only; the daemon DB remains the catalog authority. */
-export function readCachedAgentModels(agentId: string, scope: string, hostId?: string): AgentModelCatalog | undefined {
+export function readCachedAgentModels(agentId: string, hostId?: string): AgentModelCatalog | undefined {
 	try {
-		const catalog = JSON.parse(window.localStorage.getItem(cacheKey(agentId, scope, hostId)) ?? "null") as (AgentModelCatalog & { snapshotWrittenAt?: number }) | null;
+		const catalog = JSON.parse(window.localStorage.getItem(cacheKey(agentId, hostId)) ?? "null") as (AgentModelCatalog & { snapshotWrittenAt?: number }) | null;
 		if (!catalog || catalog.agentId !== agentId || !Array.isArray(catalog.models)
 			|| !catalog.models.every((model) => model && typeof model.id === "string" && typeof model.label === "string"
 				&& (model.provider === undefined || typeof model.provider === "string")
@@ -48,9 +44,9 @@ export function readCachedAgentModels(agentId: string, scope: string, hostId?: s
 	}
 }
 
-export function cacheAgentModels(catalog: AgentModelCatalog, agentId: string, scope: string, hostId?: string): void {
+export function cacheAgentModels(catalog: AgentModelCatalog, agentId: string, hostId?: string): void {
 	try {
-		const key = cacheKey(agentId, scope, hostId);
+		const key = cacheKey(agentId, hostId);
 		const snapshots: { key: string; bytes: number; writtenAt: number }[] = [];
 		for (let index = 0; index < window.localStorage.length; index++) {
 			const savedKey = window.localStorage.key(index);
@@ -85,11 +81,7 @@ export function cacheAgentModels(catalog: AgentModelCatalog, agentId: string, sc
 
 export function clearCachedAgentModels(agentId: string, hostId?: string): void {
 	try {
-		const prefix = cachePrefix(agentId, hostId);
-		for (let index = window.localStorage.length - 1; index >= 0; index--) {
-			const key = window.localStorage.key(index);
-			if (key?.startsWith(prefix)) window.localStorage.removeItem(key);
-		}
+		window.localStorage.removeItem(cacheKey(agentId, hostId));
 	} catch {
 		// The in-memory cache is invalidated independently of browser storage.
 	}

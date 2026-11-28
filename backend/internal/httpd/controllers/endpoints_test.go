@@ -20,7 +20,7 @@ type fakeEndpointSource struct {
 func (f fakeEndpointSource) AdvertisedEndpoints() []mobilebridge.Endpoint { return f.endpoints }
 
 // The phone re-reads this after every successful connect. It is what makes a
-// rotated tunnel hostname or a changed LAN address heal without re-pairing, and
+// changed LAN address heal without re-pairing, and
 // it cannot live under /api/v1/mobile because lanControlBlock 404s that whole
 // prefix on the LAN listener — the only listener a phone can reach.
 func TestGetEndpointsReturnsTheAdvertisedList(t *testing.T) {
@@ -28,7 +28,7 @@ func TestGetEndpointsReturnsTheAdvertisedList(t *testing.T) {
 	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{
 		Endpoints: fakeEndpointSource{endpoints: []mobilebridge.Endpoint{
 			{Kind: mobilebridge.KindLAN, Host: "192.168.1.42", Port: 3011},
-			{Kind: mobilebridge.KindTunnel, Host: "abc.trycloudflare.com", Port: 443, Secure: true},
+			{Kind: mobilebridge.KindTailscale, Host: "100.72.46.7", Port: 3011},
 		}},
 	}, httpd.ControlDeps{}))
 	defer srv.Close()

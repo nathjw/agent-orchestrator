@@ -147,21 +147,6 @@ func TestRuntimeEnvInjectsBrowserCapability(t *testing.T) {
 	}
 }
 
-func TestRuntimeEnvClearsDaemonBrowserRuntimeSecrets(t *testing.T) {
-	manager := &Manager{
-		dataDir:    "/data",
-		executable: func() (string, error) { return filepath.Join("/opt", "aod", "ao"), nil },
-		logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
-	}
-	env := manager.runtimeEnv("mer-1", "mer", "", map[string]string{
-		EnvBrowserRuntimeToken:      "runtime-secret",
-		EnvBrowserRuntimeTokenStdin: "1",
-	})
-	if env[EnvBrowserRuntimeToken] != "" || env[EnvBrowserRuntimeTokenStdin] != "" {
-		t.Fatalf("daemon browser runtime credentials leaked to worker: token=%q stdin=%q", env[EnvBrowserRuntimeToken], env[EnvBrowserRuntimeTokenStdin])
-	}
-}
-
 func TestRuntimeEnvWindowsRemovesCaseVariantsOfProtectedVariables(t *testing.T) {
 	daemonRunFile := filepath.Join(t.TempDir(), "daemon-running.json")
 	previous := envKeysCaseInsensitive
@@ -175,15 +160,13 @@ func TestRuntimeEnvWindowsRemovesCaseVariantsOfProtectedVariables(t *testing.T) 
 		logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	env := manager.runtimeEnv("mer-1", "mer", "issue-9", map[string]string{
-		"Path":                           `C:\project\bin`,
-		"ao_session_id":                  "hacked",
-		"Ao_Project_Id":                  "hacked",
-		"aO_Issue_ID":                    "hacked",
-		"Ao_Data_Dir":                    "hacked",
-		"ao_run_file":                    "hacked",
-		"ao_browser_runtime_token":       "runtime-secret",
-		"ao_browser_runtime_token_stdin": "1",
-		"buildMode":                      "production",
+		"Path":          `C:\project\bin`,
+		"ao_session_id": "hacked",
+		"Ao_Project_Id": "hacked",
+		"aO_Issue_ID":   "hacked",
+		"Ao_Data_Dir":   "hacked",
+		"ao_run_file":   "hacked",
+		"buildMode":     "production",
 	})
 
 	for _, key := range []string{
@@ -193,8 +176,6 @@ func TestRuntimeEnvWindowsRemovesCaseVariantsOfProtectedVariables(t *testing.T) 
 		"aO_Issue_ID",
 		"Ao_Data_Dir",
 		"ao_run_file",
-		"ao_browser_runtime_token",
-		"ao_browser_runtime_token_stdin",
 	} {
 		if _, ok := env[key]; ok {
 			t.Fatalf("case variant %s survived in runtime env: %v", key, env)
@@ -206,7 +187,7 @@ func TestRuntimeEnvWindowsRemovesCaseVariantsOfProtectedVariables(t *testing.T) 
 	if env[EnvSessionID] != "mer-1" || env[EnvProjectID] != "mer" || env[EnvIssueID] != "issue-9" || env[EnvDataDir] != `C:\ao` {
 		t.Fatalf("protected AO env = %v", env)
 	}
-	if env[EnvRunFile] != daemonRunFile || env[EnvBrowserRuntimeToken] != "" || env[EnvBrowserRuntimeTokenStdin] != "" {
+	if env[EnvRunFile] != daemonRunFile {
 		t.Fatalf("runtime protected env = %v", env)
 	}
 	if env["buildMode"] != "production" {
@@ -311,7 +292,7 @@ func TestEffectiveHarnessAndAgentConfig(t *testing.T) {
 	}
 
 	// Explicit harness always wins.
-	if h := effectiveHarness(domain.HarnessAider, domain.KindWorker, cfg); h != domain.HarnessAider {
+	if h := effectiveHarness(domain.HarnessGemini, domain.KindWorker, cfg); h != domain.HarnessGemini {
 		t.Fatalf("explicit harness = %q, want aider", h)
 	}
 	// Empty harness falls back to the role override per kind.
@@ -334,7 +315,7 @@ func TestEffectiveHarnessAndAgentConfig(t *testing.T) {
 	// A launch harness that differs from the role's configured harness drops the
 	// role's model/mode — they were tuned for the other agent — but keeps the
 	// harness-neutral permissions.
-	if got := effectiveAgentConfig(domain.HarnessAider, domain.KindWorker, cfg); got.Model != "base" || got.Mode != "low" || got.Permissions != domain.PermissionModeAuto {
+	if got := effectiveAgentConfig(domain.HarnessGemini, domain.KindWorker, cfg); got.Model != "base" || got.Mode != "low" || got.Permissions != domain.PermissionModeAuto {
 		t.Fatalf("mismatched-harness worker config = %#v, want model=base mode=low permissions=auto", got)
 	}
 	// A role override with no harness pinned is deliberately treated as
@@ -346,7 +327,7 @@ func TestEffectiveHarnessAndAgentConfig(t *testing.T) {
 		AgentConfig: domain.AgentConfig{Model: "base", Mode: "low"},
 		Worker:      domain.RoleOverride{AgentConfig: domain.AgentConfig{Model: "worker", Mode: "high"}},
 	}
-	for _, harness := range []domain.AgentHarness{domain.HarnessAider, domain.HarnessCodex} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessGemini, domain.HarnessCodex} {
 		got := effectiveAgentConfig(harness, domain.KindWorker, unpinned)
 		if got.Model != "worker" || got.Mode != "high" {
 			t.Fatalf("unpinned worker config for %q = %#v, want model=worker mode=high", harness, got)
@@ -362,7 +343,7 @@ type tuningCatalog struct {
 
 // Models counts only the spawn's own saved-catalog reads: a background
 // refresh runs on another goroutine after the spawn has moved on.
-func (c tuningCatalog) Models(_ context.Context, _, _ string, refresh bool) (ports.AgentModelCatalog, error) {
+func (c tuningCatalog) Models(_ context.Context, _ string, refresh bool) (ports.AgentModelCatalog, error) {
 	if c.calls != nil && !refresh {
 		*c.calls++
 	}
@@ -438,7 +419,7 @@ type refreshRecordingCatalog struct {
 	release      chan struct{}
 }
 
-func (c refreshRecordingCatalog) Models(_ context.Context, _, _ string, refresh bool) (ports.AgentModelCatalog, error) {
+func (c refreshRecordingCatalog) Models(_ context.Context, _ string, refresh bool) (ports.AgentModelCatalog, error) {
 	if refresh {
 		if c.release != nil {
 			<-c.release
@@ -670,7 +651,7 @@ func TestResolveAgentConfigRejectsExplicitEffortForUnsupportedHarness(t *testing
 	m := &Manager{modelCatalog: tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
 		{ID: "gemini-2.5-pro", IsDefault: true, Efforts: []string{"low", "high"}},
 	}}}}
-	for _, harness := range []domain.AgentHarness{domain.HarnessDroid, domain.HarnessAider, domain.HarnessAmp} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessQwen, domain.HarnessGemini, domain.HarnessOpenCode} {
 		// A flagged explicit effort override must fail loudly instead of being
 		// silently discarded: the caller asked for something the harness cannot
 		// honor.
@@ -681,7 +662,7 @@ func TestResolveAgentConfigRejectsExplicitEffortForUnsupportedHarness(t *testing
 		if !errors.Is(err, ports.ErrUnsupportedEffort) {
 			t.Fatalf("harness %q override error = %v, want ErrUnsupportedEffort", harness, err)
 		}
-		if !strings.Contains(err.Error(), "only supported for codex, claude-code, command-code, and hermes") {
+		if !strings.Contains(err.Error(), "only supported for Codex, Claude Code, OpenCode 2") {
 			t.Fatalf("harness %q error = %v, want support hint", harness, err)
 		}
 		// Unflagged request-carried effort still clears silently, matching the
@@ -701,7 +682,7 @@ func TestResolveAgentConfigRejectsExplicitEffortForUnsupportedHarness(t *testing
 	// Inherited project/role effort still clears silently: nothing explicit was
 	// requested, so there is nothing to reject.
 	resolved, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
-		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessDroid,
+		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessQwen,
 		AgentConfig: ports.AgentConfig{Model: "gemini-2.5-pro"},
 	}, domain.ProjectConfig{Worker: domain.RoleOverride{AgentConfig: domain.AgentConfig{Effort: "high"}}})
 	if err != nil {
@@ -855,64 +836,6 @@ func TestResolveCodexTUIAgentConfigFallsBackWhenCatalogLookupTimesOut(t *testing
 	m.modelCatalog = tuningCatalog{err: context.Canceled}
 	if _, err := m.resolveTUIAgentConfig(ctx, cfg, domain.ProjectConfig{}, cfg.AgentConfig); err == nil {
 		t.Fatal("cancelled spawn launched")
-	}
-}
-
-func TestResolveHermesAgentConfigPassesReasoningThrough(t *testing.T) {
-	// Hermes takes effort as native --reasoning for any model, including typed
-	// IDs its configuration catalog does not list, so the level is forwarded.
-	m := &Manager{modelCatalog: tuningCatalog{err: errors.New("discovery failed")}}
-	resolved, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
-		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessHermes,
-		AgentConfig: ports.AgentConfig{Model: "MiniMax-M2", Effort: "high"}, EffortOverride: true,
-	}, domain.ProjectConfig{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resolved.Model != "MiniMax-M2" || resolved.Effort != "high" {
-		t.Fatalf("resolved = %#v, want model MiniMax-M2 effort high", resolved)
-	}
-}
-
-func TestResolveCommandCodeTUIAgentConfigPassesEffortThrough(t *testing.T) {
-	// Command Code's catalog advertises no effort levels, so resolution must
-	// forward the raw level without consulting the catalog at all — even a
-	// discovery failure must not clear it or fail the spawn.
-	m := &Manager{modelCatalog: tuningCatalog{err: errors.New("discovery failed")}}
-
-	resolved, err := m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
-		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCommandCode,
-		RequestedMode: domain.SessionModeTUI,
-		AgentConfig:   ports.AgentConfig{Model: "deepseek/deepseek-v4-flash", Effort: "high"},
-	}, domain.ProjectConfig{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resolved.Model != "deepseek/deepseek-v4-flash" || resolved.Effort != "high" {
-		t.Fatalf("resolved = %#v, want model deepseek/deepseek-v4-flash effort high", resolved)
-	}
-
-	resolved, err = m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
-		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCommandCode,
-		RequestedMode: domain.SessionModeTUI,
-	}, domain.ProjectConfig{Worker: domain.RoleOverride{AgentConfig: domain.AgentConfig{Effort: "medium"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resolved.Effort != "medium" {
-		t.Fatalf("project effort = %q, want medium", resolved.Effort)
-	}
-
-	resolved, err = m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
-		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessOpenCode,
-		RequestedMode: domain.SessionModeTUI,
-		AgentConfig:   ports.AgentConfig{Effort: "high"},
-	}, domain.ProjectConfig{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resolved.Effort != "" {
-		t.Fatalf("non-effort harness effort = %q, want cleared", resolved.Effort)
 	}
 }
 
@@ -1196,100 +1119,5 @@ func TestRESTRestoreExtendsItsBudgetOnlyWhenItRunsSetup(t *testing.T) {
 				t.Fatalf("request budget extended to %s, want %s", extended, tc.want)
 			}
 		})
-	}
-}
-
-func TestRuntimeEnvInjectsAgentBrowserConfigOnRemoteHosts(t *testing.T) {
-	manager := &Manager{
-		dataDir:           "/data",
-		agentBrowserURL:   "http://127.0.0.1:8080",
-		agentBrowserToken: "shared-secret",
-		executable:        func() (string, error) { return filepath.Join("/opt", "aod", "ao"), nil },
-		logger:            slog.New(slog.NewTextHandler(io.Discard, nil)),
-	}
-	env := manager.runtimeEnv("mer-1", "mer", "", map[string]string{
-		EnvAgentBrowserURL: "http://hacked:1",
-	})
-	if env[EnvAgentBrowserURL] != "http://127.0.0.1:8080" || env[EnvAgentBrowserToken] != "shared-secret" {
-		t.Fatalf("agent browser env = %q / %q, want daemon-configured service", env[EnvAgentBrowserURL], env[EnvAgentBrowserToken])
-	}
-}
-
-func TestRuntimeEnvOmitsAgentBrowserConfigOnDesktopHosts(t *testing.T) {
-	manager := &Manager{
-		dataDir:    "/data",
-		executable: func() (string, error) { return filepath.Join("/opt", "aod", "ao"), nil },
-		logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
-	}
-	env := manager.runtimeEnv("mer-1", "mer", "", map[string]string{
-		EnvAgentBrowserURL:   "http://project-supplied:8080",
-		EnvAgentBrowserToken: "project-secret",
-	})
-	if value, ok := env[EnvAgentBrowserURL]; ok && value != "" {
-		t.Fatalf("%s = %q on a desktop host; project env must not select a remote browser", EnvAgentBrowserURL, value)
-	}
-	if value, ok := env[EnvAgentBrowserToken]; ok && value != "" {
-		t.Fatalf("%s = %q on a desktop host", EnvAgentBrowserToken, value)
-	}
-}
-
-// Telemetry permits only fixed family aliases; discovered and typed model
-// IDs, including gateway IDs listed in a saved catalog, are bucketed.
-func TestResolveAgentConfigRecordsOnlyCatalogModelsForTelemetry(t *testing.T) {
-	listed := ports.AgentModelCatalog{Models: []ports.AgentModelInfo{{ID: "claude-sonnet-5-5", Efforts: []string{"high"}}}}
-	for _, tc := range []struct {
-		name    string
-		catalog tuningCatalog
-		model   string
-		want    string
-	}{
-		{"listed model", tuningCatalog{catalog: listed}, "claude-sonnet-5-5", "custom"},
-		{"family alias", tuningCatalog{catalog: listed}, "opus", "opus"},
-		{"typed model", tuningCatalog{catalog: listed}, "acme-internal/finetune-7", "custom"},
-		{"unreadable catalog", tuningCatalog{err: errors.New("offline")}, "claude-sonnet-5-5", "custom"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			m := &Manager{backgroundContext: context.Background(), modelCatalog: tc.catalog}
-			ctx, trace := WithSpawnTrace(context.Background())
-			if _, err := m.resolveAgentConfig(ctx, ports.SpawnConfig{
-				Harness: domain.HarnessClaudeCode, AgentConfig: ports.AgentConfig{Model: tc.model},
-			}, domain.ProjectConfig{}); err != nil {
-				t.Fatal(err)
-			}
-			if got := trace.Facts().Model; got != tc.want {
-				t.Fatalf("telemetry model = %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestResolveAgentConfigBucketsDiscoveredGatewayModels(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
-		t.Run(string(harness), func(t *testing.T) {
-			catalog := ports.AgentModelCatalog{Models: []ports.AgentModelInfo{{ID: "acme-secret/finetune-7", Efforts: []string{"high"}}}}
-			m := &Manager{backgroundContext: context.Background(), modelCatalog: tuningCatalog{catalog: catalog}}
-			ctx, trace := WithSpawnTrace(t.Context())
-			if _, err := m.resolveAgentConfig(ctx, ports.SpawnConfig{Harness: harness, AgentConfig: ports.AgentConfig{Model: "acme-secret/finetune-7", Effort: "high"}}, domain.ProjectConfig{}); err != nil {
-				t.Fatal(err)
-			}
-			if got := trace.Facts().Model; got != "custom" {
-				t.Fatalf("discovered gateway model = %q, want custom", got)
-			}
-		})
-	}
-}
-
-func TestSpawnModelTelemetryUsesOnlyFixedAliases(t *testing.T) {
-	for _, tc := range []struct{ model, want string }{
-		{"opus", "opus"}, {" SONNET[1m] ", "sonnet[1m]"},
-		{"haiku", "haiku"}, {"fable", "fable"},
-		{"opus[internal-project]", "custom"}, {"claude-opus-5-5", "custom"},
-		{"gpt-6-sol", "custom"}, {"/private/acme/model", "custom"},
-	} {
-		ctx, trace := WithSpawnTrace(t.Context())
-		NoteSpawnModel(ctx, tc.model, true)
-		if got := trace.Facts().Model; got != tc.want {
-			t.Errorf("model %q = %q, want %q", tc.model, got, tc.want)
-		}
 	}
 }

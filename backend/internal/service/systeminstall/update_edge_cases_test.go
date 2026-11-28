@@ -3,9 +3,7 @@ package systeminstall
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -138,33 +136,6 @@ func TestWingetInventoryRequiresTheExactPackageDirectory(t *testing.T) {
 			owned, err := owner(context.Background(), binary, "winget", "GitHub.Copilot", false)
 			if err != nil || owned != tt.want {
 				t.Fatalf("owned=%t want=%t err=%v", owned, tt.want, err)
-			}
-		})
-	}
-}
-
-func TestNpmRegistryVersionReadsOnlyLatestDistTag(t *testing.T) {
-	for _, tt := range []struct {
-		name, tags, want string
-	}{
-		{"ignores prerelease tags", `{"latest":"1.9.0","next":"2.0.0-beta.3"}`, "1.9.0"},
-		// Some packages publish prereleases on latest (DeepSeek ships 0.2.0-rc.2 there).
-		{"prerelease on latest", `{"latest":"2.0.0-rc.2"}`, "2.0.0-rc.2"},
-		{"no latest tag", `{"next":"2.0.0-rc.3"}`, ""},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			client := &http.Client{Transport: managerRoundTripFunc(func(*http.Request) (*http.Response, error) {
-				return managerHTTPResponse(http.StatusOK, tt.tags), nil
-			})}
-			result, err := npmRegistryVersion(context.Background(), client, "@openai/codex", versionSemver)
-			if tt.want == "" {
-				if !errors.Is(err, errLatestUnparseable) {
-					t.Fatalf("result=%+v err=%v", result, err)
-				}
-				return
-			}
-			if err != nil || result != tt.want {
-				t.Fatalf("result=%+v err=%v", result, err)
 			}
 		})
 	}

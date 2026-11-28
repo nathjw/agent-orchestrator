@@ -121,7 +121,7 @@ describe("SessionFileExplorer", () => {
 			data: {
 				sessionId: "sess-1",
 				files: [{ path: "src/App.tsx", status: "modified", additions: 1, deletions: 0, size: 10, binary: false }],
-				sections: { committed: [], staged: [], unstaged: [{ path: "src/App.tsx", status: "modified", additions: 1, deletions: 0, size: 10, binary: false }], untracked: [] },
+				sections: { uncommitted: [{ path: "src/App.tsx", status: "modified", additions: 1, deletions: 0, size: 10, binary: false }], committed: [], staged: [], unstaged: [{ path: "src/App.tsx", status: "modified", additions: 1, deletions: 0, size: 10, binary: false }], untracked: [] },
 				commits: [],
 				summary: { additions: 1, deletions: 0, files: 1 },
 				truncated: false,
@@ -149,7 +149,7 @@ describe("SessionFileExplorer", () => {
 			data: {
 				sessionId: "same-id",
 				files: [{ path: "src/App.tsx", status: "modified", additions: 1, deletions: 0, size: 10, binary: false, content }],
-				sections: { committed: [], staged: [], unstaged: [{ path: "src/App.tsx", status: "modified", additions: 1, deletions: 0, size: 10, binary: false }], untracked: [] },
+				sections: { uncommitted: [{ path: "src/App.tsx", status: "modified", additions: 1, deletions: 0, size: 10, binary: false }], committed: [], staged: [], unstaged: [{ path: "src/App.tsx", status: "modified", additions: 1, deletions: 0, size: 10, binary: false }], untracked: [] },
 				commits: [], summary: { additions: 1, deletions: 0, files: 1 }, truncated: false, workspaceVersion: content,
 			},
 		});
@@ -285,7 +285,7 @@ describe("SessionFileExplorer", () => {
 		expect(end).toContainElement(screen.getByRole("button", { name: "Split diff view" }));
 		expect(end).toContainElement(screen.getByRole("tab", { name: "Changes" }));
 		expect(end?.lastElementChild).toContainElement(screen.getByRole("button", { name: "Return to panel" }));
-		expect(container.querySelector("header")).toBeNull();
+		await waitFor(() => expect(container.querySelector("header")).toBeNull());
 		// The titlebar's own border divides it from the review, so the split adds none.
 		expect(container.querySelector('[data-slot="resizable-panel-group"]')).not.toHaveClass("border-t");
 		titlebar.remove();
@@ -329,11 +329,13 @@ describe("SessionFileExplorer", () => {
 	});
 
 	it("defaults to the file tree when the workspace has no changes", async () => {
-		getMock.mockResolvedValue({
+		getMock.mockImplementation(async (path: string) => path.endsWith("/workspace/branches")
+			? { data: { sessionId: "sess-clean", supported: true, branches: [], truncated: false } }
+			: {
 			data: {
 				sessionId: "sess-clean",
 				files: [],
-				sections: { committed: [], staged: [], unstaged: [], untracked: [] },
+				sections: { uncommitted: [], committed: [], staged: [], unstaged: [], untracked: [] },
 				commits: [],
 				summary: { additions: 0, deletions: 0, files: 0 },
 				truncated: false,
@@ -357,16 +359,18 @@ describe("SessionFileExplorer", () => {
 		expect(screen.queryByRole("button", { name: /^Changes to review/ })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /^Branch to review/ })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Split diff view" })).not.toBeInTheDocument();
-		expect(container.querySelector("header")).toBeNull();
+		await waitFor(() => expect(container.querySelector("header")).toBeNull());
 		titlebar.remove();
 	});
 
 	it("shows only the tree beside the preview when a maximized session has nothing to review", async () => {
-		getMock.mockResolvedValue({
+		getMock.mockImplementation(async (path: string) => path.endsWith("/workspace/branches")
+			? { data: { sessionId: "sess-clean-max", supported: true, branches: [], truncated: false } }
+			: {
 			data: {
 				sessionId: "sess-clean-max",
 				files: [],
-				sections: { committed: [], staged: [], unstaged: [], untracked: [] },
+				sections: { uncommitted: [], committed: [], staged: [], unstaged: [], untracked: [] },
 				commits: [],
 				summary: { additions: 0, deletions: 0, files: 0 },
 				truncated: false,
@@ -383,7 +387,7 @@ describe("SessionFileExplorer", () => {
 
 		expect(await screen.findByTestId("content-pane")).toBeInTheDocument();
 		expect(screen.getByTestId("tree-changed-only")).toHaveTextContent("false");
-		expect(container.querySelector("header")).toBeNull();
+		await waitFor(() => expect(container.querySelector("header")).toBeNull());
 		expect(screen.queryByRole("button", { name: "Hide file tree" })).not.toBeInTheDocument();
 		// No header above it, so the split draws no second divider under the titlebar.
 		expect(container.querySelector('[data-slot="resizable-panel-group"]')).not.toHaveClass("border-t");

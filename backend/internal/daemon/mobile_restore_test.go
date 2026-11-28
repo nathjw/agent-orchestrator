@@ -2,6 +2,9 @@ package daemon
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
@@ -100,14 +103,12 @@ func (f *restoreWake) LidStatus() (bool, bool, string) { return true, f.lid, "" 
 func TestRestoreWakeWithoutEnablingMobile(t *testing.T) {
 	for _, lid := range []bool{false, true} {
 		path := mobilebridge.Path(t.TempDir())
-		state := mobilebridge.State{KeepAwake: true, KeepAwakeLid: lid, SecurePairing: true}
+		state := mobilebridge.State{KeepAwake: true, KeepAwakeLid: lid}
 		if err := mobilebridge.Save(path, state); err != nil {
 			t.Fatal(err)
 		}
 		lan, wake := &fakeLAN{}, &restoreWake{}
-		bs := &controllers.BridgeService{LAN: lan, KeepAwake: wake,
-			ApplyServe: func(int) error { t.Fatal("wake restoration enabled network access"); return nil },
-		}
+		bs := &controllers.BridgeService{LAN: lan, KeepAwake: wake}
 		if err := restoreMobileOnBoot(path, bs); err != nil {
 			t.Fatal(err)
 		}
@@ -125,43 +126,51 @@ func TestRestoreWakeWithoutEnablingMobile(t *testing.T) {
 	}
 }
 
-// TestRestoreAppliesServeToStartReturnedPort is the regression test for the
-// bridge's named primary failure mode: LANManager.Start falls back to an
-// ephemeral port when its persisted default is taken (observed live: asked
-// for 3011, got 54014 because another AO instance held 3011). A `tailscale
-// serve` config pinned to the stale persisted port is exactly what secure
-// pairing exists to prevent — and serve's config persists inside tailscaled
-// across AO restarts, so a stale entry silently proxies the tailnet at this
-// machine's hostname to whatever now holds that dead port.
-//
-// fakeLAN.returnPort is deliberately set to diverge from the requested port
-// here — do not "simplify" it back to echoing the request, or this test stops
-// being able to catch a regression to the old lan.Start(state.LastPort)-then-
-// applyServe(state.LastPort) bug.
-func TestRestoreAppliesServeToStartReturnedPort(t *testing.T) {
+// Restore must use the listener's actual port when the requested port is busy.
+func TestRestoreUsesAvailableListenerPort(t *testing.T) {
 	dir := t.TempDir()
 	path := mobilebridge.Path(dir)
 	if err := mobilebridge.Save(path, mobilebridge.State{
-		Enabled:       true,
-		Password:      "secret12",
-		LastPort:      3011,
-		SecurePairing: true,
+		Enabled: true, Password: "secret12", LastPort: 3011,
 	}); err != nil {
-		t.Fatalf("save state: %v", err)
+		t.Fatal(err)
 	}
 	lan := &fakeLAN{returnPort: 54014}
-	var appliedPort int
-	bs := &controllers.BridgeService{
-		LAN: lan,
-		ApplyServe: func(port int) error {
-			appliedPort = port
-			return nil
-		},
+	if err := restoreMobileOnBoot(path, &controllers.BridgeService{LAN: lan}); err != nil {
+		t.Fatal(err)
 	}
-	if err := restoreMobileOnBoot(path, bs); err != nil {
-		t.Fatalf("restoreMobileOnBoot: %v", err)
+	if !lan.started || lan.BoundPort() != 54014 || lan.PasswordHash() == "" {
+		t.Fatalf("restored listener: started=%v port=%d authenticated=%v", lan.started, lan.BoundPort(), lan.PasswordHash() != "")
 	}
-	if appliedPort != 54014 {
-		t.Fatalf("expected ApplyServe called with Start's returned port 54014, got %d (state.LastPort was 3011)", appliedPort)
+}
+
+func TestRestorePurgesRetiredCredentialsWhileDisabled(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "push-devices.json"), []byte(`{"devices":[]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	raw := `{"browserRemoteAccess":true,"enabled":false,"password":"keep-password","accountToken":"old-secret","accountTokenHash":"old-hash","accountTokenOwner":"old-owner","securePairing":true,"noPublicTunnel":true}`
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	lan := &fakeLAN{}
+	if err := restoreMobileOnBoot(path, &controllers.BridgeService{LAN: lan}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(path), "push-devices.json")); !os.IsNotExist(err) {
+		t.Fatalf("retired push registry remains: %v", err)
+	}
+	cleaned, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, retired := range []string{"accountToken", "old-secret", "old-hash", "old-owner", "securePairing", "noPublicTunnel", "browserRemoteAccess"} {
+		if strings.Contains(string(cleaned), retired) {
+			t.Fatalf("retired state survived: %s", retired)
+		}
+	}
+	state, err := mobilebridge.Load(path)
+	if err != nil || state.Password != "keep-password" || state.Enabled || lan.started {
+		t.Fatalf("retained state changed: %+v, %v", state, err)
 	}
 }

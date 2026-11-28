@@ -55,6 +55,13 @@ describe("retryWorkspaceRead", () => {
 	});
 });
 
+describe("current manifest contract", () => {
+	it("does not turn an absent response into an empty successful workspace", async () => {
+		hostAGet.mockResolvedValue({ data: undefined, response: new Response(null, { status: 200 }) });
+		await expect(sessionWorkspaceFilesQueryOptions("empty-manifest", "Manifest unavailable", "host-a").queryFn()).rejects.toThrow("Manifest unavailable");
+	});
+});
+
 describe("missing workspace boundary", () => {
 	it("requires the exact code and HTTP status", () => {
 		expect(isMissingWorkspaceError(new WorkspaceRequestError("missing", "PROJECT_FOLDER_MISSING", 404))).toBe(true);

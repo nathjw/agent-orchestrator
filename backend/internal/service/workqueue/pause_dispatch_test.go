@@ -97,7 +97,7 @@ func TestPauseAndCancelWaitForRetainedLeadDelivery(t *testing.T) {
 				var caller, lead domain.SessionID
 				for index := range 2 {
 					record, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker,
-						Harness: domain.HarnessFake, Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle},
+						Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle},
 						CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()})
 					if err != nil {
 						t.Fatal(err)

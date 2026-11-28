@@ -38,8 +38,8 @@ function ActiveTab() {
   return <output data-testid="active-tab">{tabs.active ?? ""}</output>;
 }
 
-const renderPreview = (pr: SessionPRSummary, cloud = false) =>
-  render(<><PRDescriptionPreview cloud={cloud} pr={pr} sessionKey={KEY} /><ActiveTab /></>);
+const renderPreview = (pr: SessionPRSummary) =>
+  render(<><PRDescriptionPreview pr={pr} sessionKey={KEY} /><ActiveTab /></>);
 
 describe("PRDescriptionPreview", () => {
   afterEach(() => resetPRTabs());
@@ -76,11 +76,6 @@ describe("PRDescriptionPreview", () => {
   it("offers no full view for a short body with nothing more to show", () => {
     renderPreview(summary({ description: "Fixes the dashboard." }));
     expect(screen.getByText("Fixes the dashboard.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Read full description" })).not.toBeInTheDocument();
-  });
-
-  it("offers no full view for a Cloud PR, which has no tab", () => {
-    renderPreview(summary({ description: "Long.\n\n![shot](https://example.com/shot.png)" }), true);
     expect(screen.queryByRole("button", { name: "Read full description" })).not.toBeInTheDocument();
   });
 

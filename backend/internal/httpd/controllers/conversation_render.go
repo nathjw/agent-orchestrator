@@ -14,7 +14,6 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
-	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -24,7 +23,6 @@ import (
 
 const (
 	publishRenderPath  = "/api/v1/sessions/{sessionId}/renders"
-	checkRenderPath    = "/api/v1/sessions/{sessionId}/renders/check"
 	renderFilePath     = "/api/v1/sessions/{sessionId}/renders/{renderId}"
 	renderArtifactPath = "/api/v1/sessions/{sessionId}/renders/{renderId}/artifact"
 	// Scripts run, but the opaque origin keeps the page out of the app's
@@ -52,7 +50,6 @@ const (
 
 var (
 	_ renderPublisher     = (*chatsvc.Service)(nil)
-	_ renderChecker       = (*chatsvc.Service)(nil)
 	_ renderArtifactSaver = (*chatsvc.Service)(nil)
 )
 
@@ -70,10 +67,8 @@ func (c *ConversationsController) publishRender(w http.ResponseWriter, r *http.R
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
-	// The desktop app measures the page from the origin the CLI reached, as
-	// a render check loads it.
 	result, err := svc.PublishRender(r.Context(), sessionID(r), chatsvc.RenderInput{
-		HTML: req.HTML, Title: req.Title, Height: req.Height, BaseURL: "http://" + r.Host, Artifact: req.Artifact,
+		HTML: req.HTML, Title: req.Title, Height: req.Height, Artifact: req.Artifact,
 	})
 	switch {
 	case err == nil:
@@ -115,58 +110,6 @@ func (c *ConversationsController) saveRenderArtifact(w http.ResponseWriter, r *h
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "RENDER_NOT_FOUND", "render not found", nil)
 	case errors.Is(err, chatsvc.ErrRenderInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "RENDER_INVALID", err.Error(), nil)
-	case errors.Is(err, chatsvc.ErrNotChatMode):
-		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "SESSION_MODE_MISMATCH", renderNeedsChatMessage, nil)
-	default:
-		writeConversationError(w, r, err)
-	}
-}
-
-type renderChecker interface {
-	CheckRender(context.Context, domain.SessionID, chatsvc.RenderCheckInput) (chatsvc.RenderCheckResult, error)
-}
-
-func (c *ConversationsController) checkRender(w http.ResponseWriter, r *http.Request) {
-	svc, ok := c.Svc.(renderChecker)
-	if !ok {
-		apispec.NotImplemented(w, r, "POST", checkRenderPath)
-		return
-	}
-	var req RenderCheckRequest
-	if !decodeConversationBody(w, r, &req) {
-		return
-	}
-	// The desktop app loads the page from the origin the CLI reached: the
-	// loopback listener (preview hosts never reach this route).
-	result, err := svc.CheckRender(r.Context(), sessionID(r), chatsvc.RenderCheckInput{
-		HTML: req.HTML, Width: req.Width, BaseURL: "http://" + r.Host,
-	})
-	var desktopErr browserruntime.CommandError
-	switch {
-	case err == nil:
-		messages := make([]RenderConsoleMessage, 0, len(result.ConsoleMessages))
-		for _, m := range result.ConsoleMessages {
-			messages = append(messages, RenderConsoleMessage{Level: m.Level, Text: m.Text})
-		}
-		envelope.WriteJSON(w, http.StatusOK, RenderCheckResponse{
-			Screenshot: RenderCheckScreenshot{
-				MimeType: "image/png", Data: result.PNG, Width: result.Width, Height: result.Height,
-				ImageWidth: result.ImageWidth, ImageHeight: result.ImageHeight,
-			},
-			ContentHeight:   result.ContentHeight,
-			ConsoleMessages: messages,
-			Network:         result.Network,
-		})
-	case errors.Is(err, chatsvc.ErrRenderInvalid):
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "RENDER_INVALID", err.Error(), nil)
-	case errors.Is(err, chatsvc.ErrRenderCheckUnavailable):
-		envelope.WriteAPIError(w, r, http.StatusServiceUnavailable, "unavailable", "RENDER_CHECK_UNAVAILABLE",
-			"render check needs the Orchestrator desktop app; open it, or publish without a check", nil)
-	case errors.As(err, &desktopErr):
-		// The desktop app reached the page but could not check it (it did not
-		// load in time, say). The agent needs the reason, not an opaque 500.
-		envelope.WriteAPIError(w, r, http.StatusUnprocessableEntity, "unprocessable", "RENDER_CHECK_FAILED",
-			desktopErr.Message, map[string]any{"desktopCode": desktopErr.Code})
 	case errors.Is(err, chatsvc.ErrNotChatMode):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "SESSION_MODE_MISMATCH", renderNeedsChatMessage, nil)
 	default:

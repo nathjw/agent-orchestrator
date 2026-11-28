@@ -8,8 +8,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 )
 
 func TestWorkNotificationPolicyValidatedBeforeDaemonIO(t *testing.T) {
@@ -24,16 +22,15 @@ func TestWorkNotificationPolicyValidatedBeforeDaemonIO(t *testing.T) {
 			t.Fatalf("%v: %v", args, err)
 		}
 	}
-	if localprofile.Enabled {
-		for _, args := range [][]string{
-			{"send", "--session", "worker-one", "--message", "review"},
-			{"spawn", "--name", "review", "--preset", "Deepseek", "--prompt", "Review"},
-			{"task-agent", "create", "task-one", "--name", "review", "--preset", "Claude", "--prompt", "Review"},
-		} {
-			_, _, err := executeCLI(t, Deps{}, args...)
-			if ExitCode(err) != 2 || !strings.Contains(err.Error(), "--notify") {
-				t.Fatalf("%v: %v", args, err)
-			}
+
+	for _, args := range [][]string{
+		{"send", "--session", "worker-one", "--message", "review"},
+		{"spawn", "--name", "review", "--preset", "Deepseek", "--prompt", "Review"},
+		{"task-agent", "create", "task-one", "--name", "review", "--preset", "Claude", "--prompt", "Review"},
+	} {
+		_, _, err := executeCLI(t, Deps{}, args...)
+		if ExitCode(err) != 2 || !strings.Contains(err.Error(), "--notify") {
+			t.Fatalf("%v: %v", args, err)
 		}
 	}
 }

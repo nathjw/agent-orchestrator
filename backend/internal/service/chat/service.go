@@ -78,22 +78,9 @@ type Service struct {
 	renders               RenderFiles
 	dataDir               string
 	reconcileOutput       func(context.Context, domain.SessionID) error
-	renderCheck           RenderCheck
-	renderMeasure         RenderMeasure
-	// renderMeasures tracks background measures, so tests can wait for them.
-	renderMeasures     sync.WaitGroup
-	sides              *sideManager
-	wakeChat           func(context.Context, domain.SessionID) error
-	hibernationEnabled func() bool
-	// versionRefresh reports whether open sessions move to a newly installed
-	// harness release, and how long they must be quiet first.
-	versionRefresh func() (time.Duration, bool)
-	// versionSwitches holds the release each stopped-for-refresh session is
-	// moving to, until its wake succeeds or fails.
-	versionSwitchMu sync.Mutex
-	versionSwitches map[domain.SessionID]string
-	// versionSwitchObserver hears how each such move ended.
-	versionSwitchObserver func(id domain.SessionID, version, result string)
+	sides                 *sideManager
+	wakeChat              func(context.Context, domain.SessionID) error
+	hibernationEnabled    func() bool
 	viewMu                sync.Mutex
 	viewLeases            map[domain.SessionID]map[string]time.Time
 	viewClosedAt          map[domain.SessionID]time.Time
@@ -111,14 +98,6 @@ type Service struct {
 	handoffSince          time.Time
 	handoffScanning       bool
 	handoffs              map[string]*accountHandoff
-	// updateStops are sessions stopped so an update could replace their
-	// executable; the update starts them again, so their queue is kept.
-	updateStops map[domain.SessionID]bool
-
-	runPromptSuggestion   func(context.Context, domain.SessionID, string, string, string) (string, error)
-	promptSuggestionSlots chan struct{}
-
-	promptSuggestionsDisabled bool
 
 	mu               sync.RWMutex
 	controllers      map[domain.SessionID]*Controller
@@ -170,9 +149,6 @@ func (g controllerGate) unlock() { <-g }
 // Options configures a Service. The id factory and clock are injected so tests
 // are deterministic.
 type Options struct {
-	// PromptSuggestionsDisabled forbids optional next-message model calls.
-	PromptSuggestionsDisabled bool
-
 	AppRunID   string
 	Store      Store
 	Reader     SnapshotReader
@@ -219,10 +195,6 @@ type Options struct {
 	ReconcileOutputType func(context.Context, domain.SessionID) error
 	// HibernationEnabled reads the daemon-owned feature gate. Nil is disabled.
 	HibernationEnabled func() bool
-	// VersionRefresh reports whether an idle session still on a replaced
-	// harness release moves to the installed one on its next message, and the
-	// quiet time required first. Nil never moves a session.
-	VersionRefresh func() (time.Duration, bool)
 }
 
 // New builds a Chat service.
@@ -236,8 +208,6 @@ func New(opts Options) *Service {
 		now = func() time.Time { return time.Now().UTC() }
 	}
 	svc := &Service{
-		promptSuggestionsDisabled: opts.PromptSuggestionsDisabled,
-
 		store:                  opts.Store,
 		reader:                 opts.Reader,
 		pageReader:             opts.PageReader,
@@ -258,7 +228,6 @@ func New(opts Options) *Service {
 		dataDir:                opts.DataDir,
 		reconcileOutput:        opts.ReconcileOutputType,
 		hibernationEnabled:     opts.HibernationEnabled,
-		versionRefresh:         opts.VersionRefresh,
 		controllers:            make(map[domain.SessionID]*Controller),
 		handoffInterrupted:     make(map[domain.SessionID]string),
 		ownerControllers:       make(map[domain.ConversationOwner]*Controller),
@@ -269,7 +238,6 @@ func New(opts Options) *Service {
 		waking:                 make(map[domain.SessionID]int),
 		wakeRuns:               make(map[domain.SessionID]*wakeRun),
 		backgroundWakes:        make(map[domain.SessionID]bool),
-		promptSuggestionSlots:  make(chan struct{}, 2),
 	}
 	svc.sides = newSideManager(svc, newMemorySideStore(), opts.AppRunID)
 	return svc
@@ -746,11 +714,6 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	queuedBeforeFirstController := false
 	preserveUndispatchedQueue := false
 	waking := s.isWaking(cfg.SessionID)
-	// A session whose move to a new harness release failed kept its queued
-	// messages for this start, the way a wake does (see versionSwitchFailed).
-	if sessionFound && sessionRecord.StaleBinary != nil && sessionRecord.StaleBinary.SwitchFailedAt != nil {
-		waking = true
-	}
 	if sessionFound && s.accountMoveAwaitingTarget(ctx, cfg.SessionID) {
 		waking = true
 	}
@@ -1210,7 +1173,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			_ = cleanupUnpublishedConversation(conv, false)
 			return nil, err
 		}
-		events = reconcileNativeHistoryForHarness(cfg.Harness, events, existing.Turns, existing.Messages, existing.Activities)
+		events = reconcileNativeHistory(events, existing.Turns, existing.Messages, existing.Activities)
 		if providerBoundary != nil {
 			if cfg.ProviderHandoff != nil {
 				// Visible, boundary-keyed provenance: earlier rows are retained but
@@ -1459,13 +1422,6 @@ func (s *Service) Send(
 			if held {
 				return domain.ConversationTurn{}, ErrCooperativePauseHeld
 			}
-		}
-	}
-	if s.switchBeforeSend(ctx, record) {
-		// The provider stopped on its old release. The hibernated path below
-		// queues this message and wakes the session on the installed one.
-		if record, err = s.requireChatSession(ctx, id); err != nil {
-			return domain.ConversationTurn{}, err
 		}
 	}
 	behindAccountMove := !record.ProvisionState.IsProvisioning() && record.HibernatedAt == nil &&
@@ -2897,8 +2853,7 @@ func (s *Service) StartChatTurn(ctx context.Context, id domain.SessionID, text s
 		return "", err
 	}
 	turn, err := controller.Send(ctx, ports.ChatUserMessage{
-		Text:               text,
-		SpawnOpeningPrompt: true,
+		Text: text,
 		// The initial prompt is the user's task brief. Origin records who AUTHORED
 		// a message, not who delivered it — the daemon carrying it to the provider
 		// no more makes it the daemon's message than the network makes it the
@@ -3332,19 +3287,6 @@ func permissionConfigOptions(harness domain.AgentHarness, options []ports.ChatCo
 	out := append([]ports.ChatConfigOption(nil), options...)
 	for i := range out {
 		out[i].Choices = append([]ports.ChatConfigOptionChoice(nil), out[i].Choices...)
-		if harness == domain.HarnessCommandCode && out[i].ID == "mode" {
-			choices := out[i].Choices[:0]
-			for _, choice := range out[i].Choices {
-				mode, ok := commandCodeApprovalMode(choice.Value)
-				if !ok {
-					continue
-				}
-				choice.PermissionMode = mode
-				choices = append(choices, choice)
-			}
-			out[i].Choices = choices
-			continue
-		}
 		for j := range out[i].Choices {
 			choice := &out[i].Choices[j]
 			choice.PermissionMode = ""
@@ -3369,13 +3311,6 @@ func permissionConfigOptions(harness domain.AgentHarness, options []ports.ChatCo
 				// here into the vocabulary the rest of AO uses. Its native build and
 				// plan agents are execution modes and stay unannotated.
 				if mode, label, ok := openCodeApprovalTier(choice.Value); ok {
-					choice.PermissionMode = mode
-					choice.Name = label
-				}
-			case domain.HarnessAgy:
-				// Antigravity's modes are approval tiers, relabelled into AO's
-				// vocabulary so the composer reads as the usual approval control.
-				if mode, label, ok := agyApprovalTier(choice.Value); ok {
 					choice.PermissionMode = mode
 					choice.Name = label
 				}
@@ -3492,35 +3427,6 @@ const copilotAllowAllOption = "allow_all"
 func isCopilotAutopilot(value string) bool {
 	value = strings.TrimSpace(value)
 	return value == "autopilot" || strings.HasSuffix(value, "#autopilot")
-}
-
-func commandCodeApprovalMode(value string) (domain.PermissionMode, bool) {
-	switch value {
-	case "default":
-		return domain.PermissionModeDefault, true
-	case "auto-accept":
-		return domain.PermissionModeAuto, true
-	case "bypass":
-		return domain.PermissionModeBypassPermissions, true
-	default:
-		return "", false
-	}
-}
-
-// agyApprovalTier maps Antigravity's ACP modes onto AO's approval tiers. AO's
-// auto and bypass both select yolo, Antigravity's only run-without-asking mode,
-// which the menu presents as AO's auto.
-func agyApprovalTier(value string) (domain.PermissionMode, string, bool) {
-	switch value {
-	case "default":
-		return domain.PermissionModeDefault, "Use agent permissions", true
-	case "auto_edit":
-		return domain.PermissionModeAcceptEdits, "Accept edits", true
-	case "yolo":
-		return domain.PermissionModeAuto, "Auto-approve", true
-	default:
-		return "", "", false
-	}
 }
 
 func openCodeApprovalTier(value string) (domain.PermissionMode, string, bool) {

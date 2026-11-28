@@ -15,8 +15,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/go-chi/chi/v5/middleware"
-
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/gitworktree"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
@@ -159,16 +157,6 @@ type fakeProjectTeardowner struct {
 	projects []domain.ProjectID
 	err      error
 }
-
-type captureSink struct {
-	events []ports.TelemetryEvent
-}
-
-func (s *captureSink) Emit(_ context.Context, ev ports.TelemetryEvent) {
-	s.events = append(s.events, ev)
-}
-
-func (*captureSink) Close(context.Context) error { return nil }
 
 func (f *fakeProjectTeardowner) TeardownProject(_ context.Context, project domain.ProjectID) error {
 	f.projects = append(f.projects, project)
@@ -599,62 +587,6 @@ func TestManager_CloneCleansUpFailedAndEmptyCheckouts(t *testing.T) {
 	}
 	if temporary, err := filepath.Glob(filepath.Join(destinationParent, ".ao-clone-*")); err != nil || len(temporary) != 0 {
 		t.Fatalf("temporary clone directories = %#v, %v", temporary, err)
-	}
-}
-
-func TestManager_AddEmitsProjectAndFirstProjectTelemetry(t *testing.T) {
-	ctx := context.WithValue(context.Background(), middleware.RequestIDKey, "req-1")
-	store, err := sqlitetest.Open(t.TempDir())
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	sink := &captureSink{}
-	m := project.NewWithDeps(project.Deps{Store: store, Telemetry: sink})
-
-	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("ao")}); err != nil {
-		t.Fatalf("Add: %v", err)
-	}
-	if len(sink.events) != 2 {
-		t.Fatalf("events = %#v, want projects.created + first_project_added", sink.events)
-	}
-	if sink.events[0].Name != "ao.projects.created" || sink.events[1].Name != "ao.projects.first_added" {
-		t.Fatalf("event names = %#v", []string{sink.events[0].Name, sink.events[1].Name})
-	}
-	// The emit path detaches from the request context on purpose; the request id
-	// must still be carried so the rows join to the HTTP request that added the
-	// project.
-	for _, ev := range sink.events {
-		if ev.RequestID != "req-1" {
-			t.Fatalf("%s RequestID = %q, want req-1", ev.Name, ev.RequestID)
-		}
-	}
-}
-
-func TestManager_AddDoesNotRepeatFirstProjectTelemetry(t *testing.T) {
-	ctx := context.Background()
-	store, err := sqlitetest.Open(t.TempDir())
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	sink := &captureSink{}
-	m := project.NewWithDeps(project.Deps{Store: store, Telemetry: sink})
-
-	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("ao")}); err != nil {
-		t.Fatalf("Add first: %v", err)
-	}
-	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("ao2")}); err != nil {
-		t.Fatalf("Add second: %v", err)
-	}
-	var firstProjectCount int
-	for _, ev := range sink.events {
-		if ev.Name == "ao.projects.first_added" {
-			firstProjectCount++
-		}
-	}
-	if firstProjectCount != 1 {
-		t.Fatalf("first project telemetry count = %d, want 1", firstProjectCount)
 	}
 }
 
@@ -2343,7 +2275,7 @@ func TestEmptyCloneOnboardingCreatesFirstWorkspace(t *testing.T) {
 			if out, err := exec.Command("git", "-C", prepared.Path, "symbolic-ref", "HEAD", "refs/heads/"+branch).CombinedOutput(); err != nil {
 				t.Fatalf("select initial branch: %v (%s)", err, out)
 			}
-			setup, err := importer.New(importer.Deps{}).PrepareGit(ctx, importer.GitPreparationInput{
+			setup, err := importer.New().PrepareGit(ctx, importer.GitPreparationInput{
 				ImportKind: importer.ImportKindProject, Path: prepared.Path,
 				ApprovedActions:  []string{importer.GitPreparationActionCommit},
 				InitialCommitMsg: "Start project",
@@ -2467,100 +2399,6 @@ func TestKeepPreparedCloneReleasesCleanupOwnership(t *testing.T) {
 	}
 	if data, err := os.ReadFile(keep); err != nil || string(data) != "keep my work" {
 		t.Fatalf("released checkout was modified: %q, %v", data, err)
-	}
-}
-
-type memMilestones map[string]bool
-
-func (m memMilestones) Claim(name string) (bool, bool) {
-	if m[name] {
-		return false, true
-	}
-	m[name] = true
-	return true, true
-}
-
-func TestManager_AddFirstForInstallIsDurable(t *testing.T) {
-	ctx := context.Background()
-	store, err := sqlitetest.Open(t.TempDir())
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	sink := &captureSink{}
-	m := project.NewWithDeps(project.Deps{Store: store, Telemetry: sink, Milestones: memMilestones{}})
-
-	firstForInstall := func() any {
-		t.Helper()
-		for i := len(sink.events) - 1; i >= 0; i-- {
-			if sink.events[i].Name == "ao.projects.created" {
-				return sink.events[i].Payload["first_for_install"]
-			}
-		}
-		t.Fatalf("no ao.projects.created in %#v", sink.events)
-		return nil
-	}
-	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("ao")}); err != nil {
-		t.Fatalf("Add first: %v", err)
-	}
-	if got := firstForInstall(); got != true {
-		t.Fatalf("first add first_for_install = %#v, want true", got)
-	}
-	if _, err := m.Remove(ctx, "ao"); err != nil {
-		t.Fatalf("Remove: %v", err)
-	}
-	// The table is empty again: the legacy event re-fires, the durable flag must not.
-	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("ao2")}); err != nil {
-		t.Fatalf("Add after remove: %v", err)
-	}
-	if got := firstForInstall(); got != false {
-		t.Fatalf("re-add first_for_install = %#v, want false", got)
-	}
-}
-
-func TestManager_AddFirstForInstallFalseForUpgradeWithOnlyArchivedProjects(t *testing.T) {
-	ctx := context.Background()
-	store, err := sqlitetest.Open(t.TempDir())
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	// A build without markers added and then removed (archived) a project.
-	old := project.NewWithDeps(project.Deps{Store: store})
-	if _, err := old.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("ao")}); err != nil {
-		t.Fatalf("Add on old build: %v", err)
-	}
-	if _, err := old.Remove(ctx, "ao"); err != nil {
-		t.Fatalf("Remove: %v", err)
-	}
-
-	sink := &captureSink{}
-	milestones := memMilestones{}
-	m := project.NewWithDeps(project.Deps{Store: store, Telemetry: sink, Milestones: milestones})
-	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("ao2")}); err != nil {
-		t.Fatalf("Add after upgrade: %v", err)
-	}
-	var created, legacy int
-	for _, ev := range sink.events {
-		switch ev.Name {
-		case "ao.projects.created":
-			created++
-			if got := ev.Payload["first_for_install"]; got != false {
-				t.Fatalf("first_for_install = %#v, want false with an archived prior project", got)
-			}
-		case "ao.projects.first_added":
-			legacy++
-		}
-	}
-	if created != 1 {
-		t.Fatalf("ao.projects.created count = %d, want 1", created)
-	}
-	// The deprecated event keeps its active-projects behavior.
-	if legacy != 1 {
-		t.Fatalf("first_project_added count = %d, want 1 (no active projects)", legacy)
-	}
-	if !milestones["project_added"] {
-		t.Fatal("marker not claimed")
 	}
 }
 

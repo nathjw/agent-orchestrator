@@ -47,11 +47,7 @@ Never run a sleep/poll loop or background waiter for another AO agent.
 
 `--agent` is an alias for `--harness`.
 
-Available harnesses: `claude-code`, `codex`, `aider`, `opencode`, `opencode-v2`, `grok`, `droid`, `amp`, `agy`, `crush`, `cursor`, `qwen`, `gemini`, `copilot`, `goose`, `auggie`, `continue`, `devin`, `cline`, `kimi`, `muse`, `kiro`, `kilocode`, `vibe`, `pi`, `kimchi`, `prime-agent`, `autohand`, `omp`, `fx`, `unreal-agent`, `mimo-code`, `minimax-code`, `deepseek-harness`, `openhands`, `command-code`. Check `ao agent ls --refresh` for readiness on the installed build. `unreal-agent` is Chat-only; Gemini, MiMo Code, MiniMax Code, and OpenHands are Terminal UI-only.
-
-`fx` is experimental and Terminal UI only: spawn it with `--agent fx --mode tui`.
-
-`command-code` is Terminal UI only: spawn it with `--agent command-code --mode tui`.
+Available harnesses: `claude-code`, `codex`, `opencode`, `opencode-v2`, `grok`, `qwen`, `gemini`, `copilot`, `kimi`, `deepseek-harness`, `docker-agent`. Check `ao agent ls --refresh` for readiness. Gemini is Terminal UI-only; Docker Agent is Chat-only.
 
 ## Examples
 

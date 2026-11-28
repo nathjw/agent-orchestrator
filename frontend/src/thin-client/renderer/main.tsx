@@ -1,3 +1,4 @@
+import "./purge-retired-storage";
 import "../../renderer/lib/apply-initial-theme";
 import "@xterm/xterm/css/xterm.css";
 import "../../renderer/styles.css";

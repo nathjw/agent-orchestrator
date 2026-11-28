@@ -25,7 +25,7 @@ func TestLANTunnelAuthorizesTheUpgradeAndEveryRequestInside(t *testing.T) {
 	})
 	st := &authState{}
 	st.setHash(mobilebridge.HashPassword("secret12"))
-	m := NewLANManager(inner, st, 0, slog.Default(), nil)
+	m := NewLANManager(inner, st, 0, slog.Default())
 	port, err := m.Start(0)
 	if err != nil {
 		t.Fatalf("start: %v", err)
@@ -79,14 +79,12 @@ func TestLANTunnelAuthorizesTheUpgradeAndEveryRequestInside(t *testing.T) {
 	}
 }
 
-// Behind cloudflared every tunnel arrives from loopback, and Cloudflare writes
-// the visitor's address on the upgrade only. Requests inside a tunnel count
-// against the tunnel's client: a CF-Connecting-IP written inside cannot move
-// them, and one tunnel's failures do not lock out another's visitor.
+// Tunnel requests share their connection's source address. Headers on either
+// the upgrade or an inner request cannot select a different lockout bucket.
 func TestLANTunnelLocksOutTheTunnelsClient(t *testing.T) {
 	st := &authState{}
 	st.setHash(mobilebridge.HashPassword("secret12"))
-	m := NewLANManager(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), st, 0, slog.Default(), nil)
+	m := NewLANManager(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), st, 0, slog.Default())
 	port, err := m.StartLoopback(0)
 	if err != nil {
 		t.Fatalf("start: %v", err)
@@ -132,15 +130,15 @@ func TestLANTunnelLocksOutTheTunnelsClient(t *testing.T) {
 	if status := local("secret12", "198.51.100.7"); status != http.StatusTooManyRequests {
 		t.Errorf("locked-out tunnel claiming another address: got %d, want 429", status)
 	}
-	if status := visitor("secret12", ""); status != http.StatusOK {
-		t.Errorf("a visitor's tunnel after another tunnel's failures: got %d, want 200", status)
+	if status := visitor("secret12", ""); status != http.StatusTooManyRequests {
+		t.Errorf("same source claiming a different upgrade address: got %d, want 429", status)
 	}
 }
 
 func TestLANTunnelClosesWhenThePasswordRotates(t *testing.T) {
 	st := &authState{}
 	st.setHash(mobilebridge.HashPassword("secret12"))
-	m := NewLANManager(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}), st, 0, slog.Default(), nil)
+	m := NewLANManager(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}), st, 0, slog.Default())
 	port, err := m.Start(0)
 	if err != nil {
 		t.Fatalf("start: %v", err)
@@ -169,7 +167,7 @@ func TestLANTunnelCarriesMessagesOverOneMiB(t *testing.T) {
 	st.setHash(mobilebridge.HashPassword("secret12"))
 	m := NewLANManager(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, "ok")
-	}), st, 0, slog.Default(), nil)
+	}), st, 0, slog.Default())
 	port, err := m.Start(0)
 	if err != nil {
 		t.Fatalf("start: %v", err)

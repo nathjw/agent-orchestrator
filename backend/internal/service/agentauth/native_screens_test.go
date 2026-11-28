@@ -17,24 +17,6 @@ var nativeScreens = []struct {
 	options  []string
 }{
 	{
-		// Captured in the desktop app on Windows 11: cliclack falls back to
-		// ASCII glyphs there.
-		name:   "goose configure, Windows console",
-		output: "This will update your existing config files\n  if you prefer, you can edit them directly at C:\\Users\\me\\AppData\\Roaming\\Block\\goose\\config\n\nT  goose-configure\n|\n*  What would you like to configure?\n|  > Configure Providers (Change provider or update credentials)\n|    Custom Providers\n|    Add Extension\n|    Toggle Extensions\n|    Remove Extension\n|    goose settings\n—\n",
-		kind:   "terminal_required",
-	},
-	{
-		name:   "goose configure, Windows console with CRLF and colour",
-		output: "T  \x1b[46mgoose-configure\x1b[0m\r\n\x1b[36m|\x1b[0m\r\n\x1b[36m*\x1b[0m  What would you like to configure?\r\n\x1b[36m|\x1b[0m  \x1b[36m>\x1b[0m Configure Providers \x1b[2m(Change provider or update credentials)\x1b[0m\r\n\x1b[36m|\x1b[0m    Custom Providers\r\n\x1b[36m—\x1b[0m\r\n",
-		kind:   "terminal_required",
-	},
-	{
-		// cliclack's Unicode glyphs on macOS and Linux.
-		name:   "goose configure, macOS and Linux",
-		output: "┌   goose-configure\n│\n◆  What would you like to configure?\n│  ● Configure Providers (Change provider or update credentials)\n│  ○ Custom Providers\n│  ○ Add Extension\n└\n",
-		kind:   "terminal_required",
-	},
-	{
 		// @clack/prompts select, as OpenCode-style provider pickers draw it.
 		name:     "clack provider picker with reviewed labels",
 		output:   "┌  Add credential\n│\n◆  Select provider\n│  ● OpenAI\n│  ○ Anthropic\n│  ○ OpenRouter\n└\n",

@@ -71,22 +71,6 @@ func TestBuildLaunchCommands(t *testing.T) {
 			},
 		},
 		{
-			name: "cursor",
-			cfg: LaunchConfig{
-				Harness:    HarnessCursor,
-				Binary:     "/usr/bin/cursor-agent",
-				Permission: PermissionBypassPermissions,
-				Model:      " claude-4 ",
-				Prompt:     "-fix auth",
-			},
-			want: []string{
-				"/usr/bin/cursor-agent",
-				"--yolo",
-				"--model", "claude-4",
-				"--", "-fix auth",
-			},
-		},
-		{
 			// opencode v2 carries the model, agent, and system prompt in the
 			// caller-written OPENCODE_CONFIG (v2 has no flags for them), so the argv
 			// is just the approval flag plus the task prompt. Auto and bypass both
@@ -189,16 +173,6 @@ func TestBuildRestoreCommands(t *testing.T) {
 			},
 		},
 		{
-			name: "cursor metadata identity",
-			cfg: RestoreConfig{
-				Harness:    HarnessCursor,
-				Binary:     "cursor-agent",
-				Metadata:   map[string]string{MetadataKeyAgentSessionID: "chat-1"},
-				Permission: PermissionAuto,
-			},
-			want: []string{"cursor-agent", "--force", "--resume", "chat-1"},
-		},
-		{
 			// opencode resumes by its plugin-captured native id via --session; bypass
 			// maps to --auto with the full-access rule riding the caller's config.
 			name: "opencode metadata identity",
@@ -228,7 +202,7 @@ func TestBuildRestoreCommands(t *testing.T) {
 
 // TestBuildRestoreCommandAppliesModel proves every harness restore command
 // carries the model chosen in ChatUI (#4893): rebuilding TUI must pass the
-// session's model through Codex, Claude Code, and Cursor resume commands rather
+// session's model through Codex and Claude Code resume commands rather
 // than silently reverting to a different default.
 func TestBuildRestoreCommandAppliesModel(t *testing.T) {
 	tests := []struct {
@@ -268,18 +242,6 @@ func TestBuildRestoreCommandAppliesModel(t *testing.T) {
 				"thread-1",
 			},
 		},
-		{
-			name: "cursor",
-			cfg: RestoreConfig{
-				Harness:    HarnessCursor,
-				Binary:     "cursor-agent",
-				SessionID:  "session-1",
-				Metadata:   map[string]string{MetadataKeyAgentSessionID: "chat-1"},
-				Model:      "claude-4",
-				Permission: PermissionAuto,
-			},
-			want: []string{"cursor-agent", "--force", "--model", "claude-4", "--resume", "chat-1"},
-		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -295,7 +257,7 @@ func TestBuildRestoreCommandAppliesModel(t *testing.T) {
 }
 
 func TestRestoreIdentityRequiresCapturedIDOutsideClaude(t *testing.T) {
-	for _, harness := range []Harness{HarnessCodex, HarnessCursor, HarnessOpenCode} {
+	for _, harness := range []Harness{HarnessCodex, HarnessOpenCode} {
 		cmd, ok, err := BuildRestoreCommand(RestoreConfig{
 			Harness:   harness,
 			Binary:    "agent",

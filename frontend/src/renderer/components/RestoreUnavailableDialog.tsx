@@ -1,4 +1,4 @@
-import * as Dialog from "@radix-ui/react-dialog";
+import { Dialog } from "radix-ui";
 import { Loader2 } from "@/components/app-icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -41,7 +41,7 @@ export function RestoreUnavailableDialog({ open, session, hostId, onOpenChange, 
 			onOpenChange(false);
 			useUiStore.getState().openProjectSettings(
 				session.workspaceId,
-				session.cloud?.orgId ? { cloudOrgId: session.cloud.orgId } : hostId,
+				hostId,
 			);
 			return;
 		}
@@ -49,8 +49,8 @@ export function RestoreUnavailableDialog({ open, session, hostId, onOpenChange, 
 		setError(undefined);
 		try {
 			const id = hostId
-				? await openRemoteOrchestrator(hostId, session.workspaceId, undefined, undefined, true, "restore_dialog")
-				: await spawnOrchestrator(session.workspaceId, "restore_dialog", true);
+				? await openRemoteOrchestrator(hostId, session.workspaceId, undefined, undefined, true)
+				: await spawnOrchestrator(session.workspaceId, true);
 			onOpenChange(false);
 			onRecreated(id);
 		} catch (err) {

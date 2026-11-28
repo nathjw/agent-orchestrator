@@ -19,17 +19,13 @@ vi.mock("../../renderer/lib/host-clients", async (importOriginal) => ({
 		return remote;
 	},
 }));
-vi.mock("../../renderer/hooks/useCloudHarnessVersions", () => ({
-	CLOUD_VERSIONED_HARNESSES: new Set(),
-	useCloudHarnessVersions: () => ({ expected: false }),
-}));
+
 
 const readiness = {
 	agents: [
 		agentReadiness("codex", "Codex", { authentication: "unauthorized" }),
-		agentReadiness("aider", "Aider", { installation: "not_installed" }),
-		agentReadiness("cursor", "Cursor", { installation: "unknown" }),
-		agentReadiness("unreal-agent", "Unreal Agent", { authentication: "unauthorized" }),
+		agentReadiness("qwen", "Qwen", { installation: "not_installed" }),
+		agentReadiness("gemini", "Gemini CLI", { installation: "unknown" }),
 	],
 };
 let jobs: Array<{ target: string; status: string }>;
@@ -47,7 +43,6 @@ beforeEach(async () => {
 				data: {
 					plans: [
 						{ agentId: "codex", action: "login", launchMode: "terminal", available: true },
-						{ agentId: "unreal-agent", action: "setup", launchMode: "documentation", available: true },
 					],
 				},
 			};
@@ -78,36 +73,34 @@ it("defaults to installed external harnesses, retaining ones that need login", a
 	setup();
 	await waitFor(() => expect(row("codex")).toBeInTheDocument());
 	expect(screen.getByRole("checkbox", { name: "Show all harnesses" })).not.toBeChecked();
-	expect(row("aider")).toBeNull();
-	expect(row("cursor")).toBeNull();
-	expect(row("unreal-agent")).toBeNull();
+	expect(row("qwen")).toBeNull();
+	expect(row("gemini")).toBeNull();
 });
 
-it("reveals uninstalled harnesses while excluding Unreal, and remembers the opt-in", async () => {
+it("reveals uninstalled harnesses and remembers the opt-in", async () => {
 	const view = setup();
 	await waitFor(() => expect(row("codex")).toBeInTheDocument());
 	await userEvent.click(screen.getByRole("checkbox", { name: "Show all harnesses" }));
-	expect(row("aider")).toBeInTheDocument();
-	expect(row("cursor")).toBeInTheDocument();
-	expect(row("unreal-agent")).toBeNull();
+	expect(row("qwen")).toBeInTheDocument();
+	expect(row("gemini")).toBeInTheDocument();
 	view.unmount();
 	setup();
 	expect(screen.getByRole("checkbox", { name: "Show all harnesses" })).toBeChecked();
 	await userEvent.click(screen.getByRole("checkbox", { name: "Show all harnesses" }));
-	await waitFor(() => expect(row("aider")).toBeNull());
+	await waitFor(() => expect(row("qwen")).toBeNull());
 });
 
 it("keeps an explicit setup link to an uninstalled harness accessible", async () => {
-	setup("aider");
-	await waitFor(() => expect(document.getElementById("harness-agent-aider")).toBeInTheDocument());
+	setup("qwen");
+	await waitFor(() => expect(document.getElementById("harness-agent-qwen")).toBeInTheDocument());
 	expect(screen.getByRole("checkbox", { name: "Show all harnesses" })).not.toBeChecked();
 	expect(screen.getByRole("tab", { name: "Health" })).toBeInTheDocument();
 });
 
 it("keeps an active remote installation visible through the default filter", async () => {
-	jobs = [{ target: "aider", status: "installing" }];
+	jobs = [{ target: "qwen", status: "installing" }];
 	setup();
-	await waitFor(() => expect(row("aider")).toBeInTheDocument());
-	expect(within(row("aider")!).getByRole("status")).toBeInTheDocument();
+	await waitFor(() => expect(row("qwen")).toBeInTheDocument());
+	expect(within(row("qwen")!).getByRole("status")).toBeInTheDocument();
 	expect(screen.getByRole("checkbox", { name: "Show all harnesses" })).not.toBeChecked();
 });

@@ -13,21 +13,14 @@ type UsageSourceKind string
 
 // UsageSourceKind values identify certified native usage artifact shapes.
 const (
-	UsageSourceClaudeMain        UsageSourceKind = "claude_main"
-	UsageSourceClaudeSubagent    UsageSourceKind = "claude_subagent"
-	UsageSourceCodexRollout      UsageSourceKind = "codex_rollout"
-	UsageSourceKimiWire          UsageSourceKind = "kimi_wire"
-	UsageSourcePiSession         UsageSourceKind = "pi_session"
-	UsageSourceQwenMonthly       UsageSourceKind = "qwen_monthly"
-	UsageSourceOMPSession        UsageSourceKind = "omp_session"
-	UsageSourceKimchiSession     UsageSourceKind = "kimchi_session"
-	UsageSourcePrimeAgentSession UsageSourceKind = "prime_agent_session"
-	UsageSourceGooseLedger       UsageSourceKind = "goose_ledger"
-	UsageSourceOpenCodeDB        UsageSourceKind = "opencode_db"
-	UsageSourceKiloDB            UsageSourceKind = "kilo_db"
-	UsageSourceGrokUsage         UsageSourceKind = "grok_usage"
-	UsageSourceDeepSeekSession   UsageSourceKind = "deepseek_session"
-	UsageSourceAgyConversation   UsageSourceKind = "agy_conversation"
+	UsageSourceClaudeMain      UsageSourceKind = "claude_main"
+	UsageSourceClaudeSubagent  UsageSourceKind = "claude_subagent"
+	UsageSourceCodexRollout    UsageSourceKind = "codex_rollout"
+	UsageSourceKimiWire        UsageSourceKind = "kimi_wire"
+	UsageSourceQwenMonthly     UsageSourceKind = "qwen_monthly"
+	UsageSourceOpenCodeDB      UsageSourceKind = "opencode_db"
+	UsageSourceGrokUsage       UsageSourceKind = "grok_usage"
+	UsageSourceDeepSeekSession UsageSourceKind = "deepseek_session"
 )
 
 // AllUsageSourceKinds lists every certified usage artifact shape.
@@ -36,17 +29,10 @@ var AllUsageSourceKinds = []UsageSourceKind{
 	UsageSourceClaudeSubagent,
 	UsageSourceCodexRollout,
 	UsageSourceKimiWire,
-	UsageSourcePiSession,
 	UsageSourceQwenMonthly,
-	UsageSourceOMPSession,
-	UsageSourceKimchiSession,
-	UsageSourcePrimeAgentSession,
-	UsageSourceGooseLedger,
 	UsageSourceOpenCodeDB,
-	UsageSourceKiloDB,
 	UsageSourceGrokUsage,
 	UsageSourceDeepSeekSession,
-	UsageSourceAgyConversation,
 }
 
 // IsKnown reports whether k is a certified usage source kind.
@@ -249,70 +235,6 @@ type ModelUsageEvent struct {
 	Costs                 UsageEventCosts
 	CreatedAt             time.Time
 	SourceEventKey        string
-}
-
-// UsagePriceOverride is the user's own price for one stored model ID: either their own rates in USD per million tokens, or the rates of a catalog model to price as.
-type UsagePriceOverride struct {
-	ModelID                              string
-	Input, Output, CacheRead, CacheWrite string
-	PriceAs                              string
-}
-
-// UsageCostCandidate is one event selected for a catalog or override pricing attempt.
-type UsageCostCandidate struct {
-	ID                 int64
-	BindingID          int64
-	ProviderID         UsageProviderID
-	BillingProviderID  string
-	ModelID            string
-	MeasurementKind    UsageMeasurementKind
-	Tokens             UsageTokenMetrics
-	ProviderUsageJSON  string
-	ServiceTier        string
-	PricingVersion     string
-	SourceEventKey     string
-	EstimatedCostNanos *int64
-}
-
-// UsageCostUpdate carries one candidate's immutable compare-and-swap facts and
-// the result of attempting it against a newer provider catalog version.
-type UsageCostUpdate struct {
-	Candidate UsageCostCandidate
-	Costs     UsageEventCosts
-}
-
-// LegacyUsageEvent is one open-attribution event selected for transcript
-// attribution repair: never attributed, or attributed only by inference and so
-// still replaceable by an observation. Its source and generic facts are
-// immutable CAS guards.
-type LegacyUsageEvent struct {
-	ID                    int64
-	BindingID             int64
-	UsageSourceID         int64
-	ProviderID            UsageProviderID
-	BillingProviderID     string
-	BillingProviderSource UsageBillingProviderSource
-	ModelID               string
-	MeasurementKind       UsageMeasurementKind
-	Tokens                UsageTokenMetrics
-	ProviderUsageJSON     string
-	PricingVersion        string
-	SourceEventKey        string
-}
-
-// LegacyUsageRepair carries transcript-derived attribution and the estimate
-// made from the same fenced pricing snapshot.
-type LegacyUsageRepair struct {
-	Candidate               LegacyUsageEvent
-	ExpectedFileIdentity    string
-	ExpectedByteOffset      int64
-	ExpectedParserStateJSON string
-	ExpectedSourceUpdatedAt time.Time
-	BillingProviderID       string
-	BillingProviderSource   UsageBillingProviderSource
-	ProviderUsageJSON       string
-	ServiceTier             string
-	Costs                   UsageEventCosts
 }
 
 // EstimatedCostCoverage describes how much of a usage scope has a durable

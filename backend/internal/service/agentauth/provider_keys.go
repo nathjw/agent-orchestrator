@@ -13,10 +13,6 @@ import (
 
 var unpublishProviderKey = providerkeys.Unpublish
 
-// companionVariables are saved with a key and follow its device setting and
-// removal; they are never listed on their own.
-var companionVariables = map[string][]string{"LLM_API_KEY": {"LLM_MODEL"}}
-
 // ProviderKey is the display-safe state of one reviewed provider variable.
 // The value never leaves the daemon; Hint is at most its last four characters.
 type ProviderKey struct {
@@ -174,13 +170,8 @@ func (s *Service) storeProviderKeyReporting(ctx context.Context, name, secret st
 			return false, apierr.Invalid("AGENT_AUTH_SECRET_INVALID", "Enter a key.", nil)
 		}
 	}
-	names := append([]string{name}, companionVariables[name]...)
+	names := []string{name}
 	values := map[string]string{name: secret}
-	for _, companion := range companionVariables[name] {
-		if value := keys[companion]; value != "" {
-			values[companion] = value
-		}
-	}
 	present := make([]string, 0, len(names))
 	for _, n := range names {
 		if _, ok := values[n]; ok {
@@ -412,7 +403,7 @@ func (s *Service) removeProviderKey(ctx context.Context, name string) (bool, err
 		return false, apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "AO's provider key store could not be read.")
 	}
 	withdrawFailed := false
-	for _, n := range append([]string{name}, companionVariables[name]...) {
+	for _, n := range []string{name} {
 		failed, err := s.withdrawProviderKey(ctx, n, keys[n])
 		if err != nil {
 			return false, err

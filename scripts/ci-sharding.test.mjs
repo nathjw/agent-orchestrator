@@ -141,8 +141,8 @@ test('vitest matrix and command agree on two complete shards', () => {
   const block = job(frontend, 'vitest');
   assert.match(block, /shard: \[1, 2\]/);
   const script = runStep(block, 'Run vitest shard');
-  assert.match(script, /^ *npx vitest run --shard=\$\{\{ matrix\.shard \}\}\/2$/m);
-  assert.match(script, /^ *npx vitest related --run --passWithNoTests --shard=\$\{\{ matrix\.shard \}\}\/2 /m);
+  assert.match(script, /^ *npx vitest run --config vite\.thin\.test\.config\.ts --shard=\$\{\{ matrix\.shard \}\}\/2$/m);
+  assert.match(script, /^ *npx vitest related --config vite\.thin\.test\.config\.ts --run --passWithNoTests --shard=\$\{\{ matrix\.shard \}\}\/2 /m);
   assert.match(block, /timeout-minutes: 30/);
   assert.match(job(go, 'backend-core'), /timeout-minutes: 20/);
   assert.match(job(go, 'storage-race'), /timeout-minutes: 30/);

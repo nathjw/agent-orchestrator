@@ -13,10 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/internal/reqid"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
 )
 
@@ -68,14 +66,6 @@ type semanticDeliveryActivityStore interface {
 // SQLite implements it.
 type controllerEpochStore interface {
 	CommitSessionControllerEpoch(
-		context.Context,
-		domain.SessionID,
-		domain.SessionMode,
-		domain.SessionMode,
-		string,
-		time.Time,
-	) (bool, error)
-	CommitSessionControllerEpochArchivedChat(
 		context.Context,
 		domain.SessionID,
 		domain.SessionMode,
@@ -174,17 +164,6 @@ func WithNotificationSink(sink notificationSink) Option {
 	return func(m *Manager) { m.notifications = sink }
 }
 
-// WithDeliveryTelemetry reports ao.sessions.ended for the terminations lifecycle
-// itself decides (runtime death, merge and issue-close teardown).
-func WithDeliveryTelemetry(r *deliverytelemetry.Recorder) Option {
-	return func(m *Manager) { m.delivery = r }
-}
-
-// WithTelemetry wires lifecycle activity transitions to the shared telemetry sink.
-func WithTelemetry(sink ports.EventSink) Option {
-	return func(m *Manager) { m.telemetry = sink }
-}
-
 // WithDataDir supplies AO's data directory so ReconcileSessionOutputType can
 // derive a session's artifact directory when its stored value is empty (a
 // row created before that column existed).
@@ -266,12 +245,10 @@ type Manager struct {
 	// sessions rows created before session_output_type/artifact_dir existed.
 	dataDir string
 
-	mu        sync.Mutex
-	window    time.Duration
-	clock     func() time.Time
-	react     reactionState
-	telemetry ports.EventSink
-	delivery  *deliverytelemetry.Recorder
+	mu     sync.Mutex
+	window time.Duration
+	clock  func() time.Time
+	react  reactionState
 	// flights tracks, per session, the in-flight tool executions and the
 	// pending permission dialog's identity (see toolFlight). Guarded by mu.
 	flights map[domain.SessionID]*toolFlight
@@ -338,7 +315,7 @@ func (m *Manager) SetCompletionTerminator(terminator sessionTerminator) {
 }
 
 // SetUsageFinalizer wires termination and relaunches to usage collection.
-// Telemetry failures never block the lifecycle transition.
+// Usage collection failures never block the lifecycle transition.
 func (m *Manager) SetUsageFinalizer(finalizer sessionUsageFinalizer) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -505,7 +482,6 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 	finalizeSessionUsage(ctx, id, terminationLaunch, terminationRevision, finalizer)
 
 	terminated := false
-	var beforeEnd domain.SessionRecord
 	err := m.mutate(ctx, id, func(cur domain.SessionRecord, now time.Time) (domain.SessionRecord, bool) {
 		if cur.IsTerminated || cur.Revision != terminationRevision ||
 			cur.Metadata.RuntimeLaunchID != terminationLaunch || !matchesLaunch(cur) ||
@@ -523,14 +499,12 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 		delete(m.flights, id)
 		delete(m.steps, id)
 		terminated = true
-		beforeEnd = cur
 		return next, true
 	})
 	if err != nil {
 		return err
 	}
 	if terminated {
-		m.delivery.SessionEnded(ctx, beforeEnd, deliverytelemetry.EndRuntimeDied)
 		// Route reaper-observed death through the same container-reap hook as
 		// every other terminal path (#2652): a crash/SIGKILL detected by the
 		// runtime reaper must not leave the session's Docker containers behind
@@ -905,16 +879,6 @@ retryProjection:
 			checkpoint.LatestAssistantUpdateAt = timeOr(s.Timestamp, now)
 			checkpoint.ConversationCheckpointState = domain.ConversationCheckpointComplete
 		} else if ownerGeneration != "" && checkpointNativeID != "" {
-			if rec.Harness == domain.HarnessAgy && mode == domain.SessionModeTUI {
-				// Antigravity's documented PreInvocation and Stop hooks carry the
-				// conversation id but no user prompt or turn identity. Its Stop
-				// cannot prove a new AO checkpoint boundary, so retain the previous
-				// coherent checkpoint and let Agy's native ACP history replay prove
-				// the complete conversation at handoff. Marking this as an unresolved
-				// boundary would permanently reject every TUI-to-Chat resume.
-				s.LatestAssistantUpdate = ""
-				break
-			}
 			// A scoped Stop without its prompt boundary proves some completed turn
 			// exists, but neither text nor arrival order can identify it safely in a
 			// provider replay: repeated answers collide, and a delayed prior Stop may
@@ -1069,8 +1033,6 @@ retryProjection:
 		rec.Metadata = checkpoint
 		applyActivityMetadata(&rec.Metadata, s)
 	}
-	prevState := rec.Activity.State
-	prevAt := rec.Activity.LastActivityAt
 	act := domain.Activity{State: s.State, LastActivityAt: timeOr(s.Timestamp, now)}
 	sameState := sameActivity(rec.Activity, act)
 	// A same-state repeat is still a write when it is the FIRST signal for
@@ -1150,24 +1112,11 @@ retryProjection:
 	// Leaving the needs-input family is the user answering: the notification
 	// that pinged them has nothing left to resolve.
 	resolutions := needsInputResolutions(rec, next, now)
-	waitingEvents := m.waitingInputEvents(next, prevState, prevAt, now)
 	m.mu.Unlock()
 	if nativeSessionChanged {
 		reactivateSessionUsage(ctx, id, next.Metadata.RuntimeLaunchID, usageReactivator)
 	}
-	if prevState != domain.ActivityIdle && next.Activity.State == domain.ActivityIdle {
-		m.operationGateMu.RLock()
-		gate := m.operationGate
-		m.operationGateMu.RUnlock()
-		// A session manager that moves sessions to a new release hears of every
-		// turn that ends. It must not block.
-		if ender, ok := gate.(interface{ SessionTurnEnded(domain.SessionRecord) }); ok {
-			ender.SessionTurnEnded(next)
-		}
-	}
-	for _, ev := range waitingEvents {
-		m.emitTelemetry(ctx, ev)
-	}
+
 	m.emitNotification(ctx, intent)
 	m.resolveNotifications(ctx, resolutions...)
 	return nil
@@ -1194,11 +1143,6 @@ type toolFlight struct {
 	// NOT be mistaken for the approval). Either way, empty means nothing
 	// tool-shaped may clear the block and it lifts only at a turn boundary.
 	blockedCandidate string
-	// cursorPending counts native Cursor permission dialogs by execution family
-	// and bounded tool name. Cursor does not provide tool-use ids, so a matching
-	// after-execution event can clear only its own key, and the session remains
-	// blocked until every observed dialog has completed.
-	cursorPending map[string]int
 	// kimiApprovals retains pending (false) and completed (true) native approval
 	// identities. Completion must survive an empty pending set and turn boundaries
 	// because Kimi's independent hook processes may deliver a result first.
@@ -1216,7 +1160,6 @@ func cloneToolFlight(flight *toolFlight) *toolFlight {
 	clone := &toolFlight{
 		inflight:             make(map[string]string, len(flight.inflight)),
 		blockedCandidate:     flight.blockedCandidate,
-		cursorPending:        make(map[string]int, len(flight.cursorPending)),
 		kimiApprovals:        make(map[string]bool, len(flight.kimiApprovals)),
 		kimiApprovalOrder:    append([]string(nil), flight.kimiApprovalOrder...),
 		kimiApprovalOverflow: flight.kimiApprovalOverflow,
@@ -1224,9 +1167,7 @@ func cloneToolFlight(flight *toolFlight) *toolFlight {
 	for id, name := range flight.inflight {
 		clone.inflight[id] = name
 	}
-	for key, count := range flight.cursorPending {
-		clone.cursorPending[key] = count
-	}
+
 	for id, completed := range flight.kimiApprovals {
 		clone.kimiApprovals[id] = completed
 	}
@@ -1257,37 +1198,7 @@ func isToolUseEvent(event string) bool {
 }
 
 func isPostToolUseEvent(event string) bool {
-	// post-tool-use-fail is retained for Kimchi hook files installed before the
-	// adapter switched to AO's canonical failure event name.
-	return event == "post-tool-use" || event == "post-tool-use-failure" || event == "post-tool-use-fail"
-}
-
-func cursorBeforeExecutionKey(s ports.ActivitySignal) (string, bool) {
-	if s.ToolName == "" {
-		return "", false
-	}
-	switch s.Event {
-	case "before-shell-execution":
-		return "shell\x00" + s.ToolName, true
-	case "before-mcp-execution":
-		return "mcp\x00" + s.ToolName, true
-	default:
-		return "", false
-	}
-}
-
-func cursorResolvedExecutionKey(s ports.ActivitySignal) (string, bool) {
-	if s.ToolName == "" {
-		return "", false
-	}
-	switch s.Event {
-	case "after-shell-execution", "cursor-shell-terminal-failure":
-		return "shell\x00" + s.ToolName, true
-	case "after-mcp-execution", "cursor-mcp-terminal-failure":
-		return "mcp\x00" + s.ToolName, true
-	default:
-		return "", false
-	}
+	return event == "post-tool-use" || event == "post-tool-use-failure"
 }
 
 // isTurnBoundaryEvent reports events that reliably mean the pending dialog is
@@ -1331,7 +1242,6 @@ func (m *Manager) applyToolPrecedenceLocked(id domain.SessionID, harness domain.
 			fl.settleKimiApprovals()
 			fl.inflight = map[string]string{}
 			fl.blockedCandidate = ""
-			fl.cursorPending = nil
 			return s
 		}
 	}
@@ -1346,7 +1256,7 @@ func (m *Manager) applyToolPrecedenceLocked(id domain.SessionID, harness domain.
 			}
 			f.inflight[s.ToolUseID] = s.ToolName
 		}
-	case "post-tool-use", "post-tool-use-failure", "post-tool-use-fail":
+	case "post-tool-use", "post-tool-use-failure":
 		if fl != nil {
 			delete(fl.inflight, s.ToolUseID)
 		}
@@ -1354,15 +1264,7 @@ func (m *Manager) applyToolPrecedenceLocked(id domain.SessionID, harness domain.
 
 	switch {
 	case s.State == domain.ActivityBlocked:
-		if key, ok := cursorBeforeExecutionKey(s); ok {
-			f := ensure()
-			f.blockedCandidate = ""
-			if f.cursorPending == nil {
-				f.cursorPending = map[string]int{}
-			}
-			f.cursorPending[key]++
-			return s
-		}
+
 		// Entering (or re-asserting) blocked: snapshot the dialog's identity.
 		// permission-request carries the blocking tool_name; the Notification
 		// duplicate does not and must not wipe an existing snapshot.
@@ -1377,7 +1279,6 @@ func (m *Manager) applyToolPrecedenceLocked(id domain.SessionID, harness domain.
 		// candidate is recorded and the block clears only at a turn boundary
 		// (fail-closed).
 		f := ensure()
-		f.cursorPending = nil
 		// Recompute only when this signal identifies a dialog. Claude can emit an
 		// identity-less Notification duplicate after permission-request; that
 		// duplicate must not erase the candidate captured by the first signal.
@@ -1389,7 +1290,7 @@ func (m *Manager) applyToolPrecedenceLocked(id domain.SessionID, harness domain.
 			// inflight map, use it directly — this is more precise than a
 			// name match and handles adapters whose notification payloads
 			// use a different tool_name casing than their PreToolUse/PostToolUse
-			// payloads (e.g. Kimchi: "bash" in notification vs "Bash" in hooks).
+			// payloads.
 			if _, ok := f.inflight[s.ToolUseID]; ok {
 				f.blockedCandidate = s.ToolUseID
 			}
@@ -1419,18 +1320,7 @@ func (m *Manager) applyToolPrecedenceLocked(id domain.SessionID, harness domain.
 			return s
 		default:
 			if fl != nil {
-				if key, ok := cursorResolvedExecutionKey(s); ok && fl.cursorPending[key] > 0 {
-					if fl.cursorPending[key] == 1 {
-						delete(fl.cursorPending, key)
-					} else {
-						fl.cursorPending[key]--
-					}
-					if len(fl.cursorPending) == 0 {
-						delete(m.flights, id)
-						return s
-					}
-					return suppressed
-				}
+
 				if isPostToolUseEvent(s.Event) && fl.blockedCandidate != "" && s.ToolUseID == fl.blockedCandidate {
 					// The single unambiguous blocking tool finished: the dialog was
 					// answered. Clear the candidate so a later dialog in the same turn
@@ -1457,62 +1347,6 @@ func (m *Manager) applyToolPrecedenceLocked(id domain.SessionID, harness domain.
 		}
 		return s
 	}
-}
-
-func (m *Manager) waitingInputEvents(next domain.SessionRecord, prevState domain.ActivityState, prevAt, now time.Time) []ports.TelemetryEvent {
-	if m.telemetry == nil {
-		return nil
-	}
-	projectID := next.ProjectID
-	sessionID := next.ID
-	var events []ports.TelemetryEvent
-	// Entry/exit is measured on the needs-input family boundary (waiting_input
-	// or blocked): the event names stay waiting_input_* for dashboard
-	// continuity, the payload state distinguishes the two, and an in-family
-	// transition emits neither event so dwell covers the whole pause.
-	if !prevState.NeedsInput() && next.Activity.State.NeedsInput() && !next.IsTerminated {
-		events = append(events, ports.TelemetryEvent{
-			Name:       "ao.sessions.input_wait_started",
-			Source:     "lifecycle",
-			OccurredAt: now.UTC(),
-			Level:      ports.TelemetryLevelInfo,
-			ProjectID:  &projectID,
-			SessionID:  &sessionID,
-			Payload: map[string]any{
-				"state": string(next.Activity.State),
-			},
-		})
-	}
-	if prevState.NeedsInput() && !next.Activity.State.NeedsInput() {
-		payload := map[string]any{
-			"state":     string(next.Activity.State),
-			"dwell_ms":  now.Sub(prevAt).Milliseconds(),
-			"exited_to": string(next.Activity.State),
-		}
-		events = append(events, ports.TelemetryEvent{
-			Name:       "ao.sessions.input_wait_ended",
-			Source:     "lifecycle",
-			OccurredAt: now.UTC(),
-			Level:      ports.TelemetryLevelInfo,
-			ProjectID:  &projectID,
-			SessionID:  &sessionID,
-			Payload:    payload,
-		})
-	}
-	return events
-}
-
-func (m *Manager) emitTelemetry(ctx context.Context, ev ports.TelemetryEvent) {
-	if m.telemetry == nil {
-		return
-	}
-	if ev.RequestID == "" {
-		ev.RequestID = reqid.FromContext(ctx)
-	}
-	if ev.Name == "ao.sessions.input_wait_started" && ev.SessionID != nil {
-		m.countWaitingInput(ctx, *ev.SessionID)
-	}
-	m.telemetry.Emit(ctx, ev)
 }
 
 func (m *Manager) emitNotification(ctx context.Context, intent *ports.NotificationIntent) {
@@ -1696,22 +1530,7 @@ func (m *Manager) CommitControllerEpoch(
 	startFresh bool,
 ) (bool, error) {
 	return m.changeControllerEpoch(
-		ctx, id, source, target, nativeConversationID, startFresh, false, false,
-	)
-}
-
-// CommitControllerEpochArchivedChat is CommitControllerEpoch for a degraded
-// identity-reset handoff: the source Chat may carry real messages and stays
-// archived instead of proving its root untouched (upstream issue #7724).
-func (m *Manager) CommitControllerEpochArchivedChat(
-	ctx context.Context,
-	id domain.SessionID,
-	source, target domain.SessionMode,
-	nativeConversationID string,
-	startFresh bool,
-) (bool, error) {
-	return m.changeControllerEpoch(
-		ctx, id, source, target, nativeConversationID, startFresh, false, true,
+		ctx, id, source, target, nativeConversationID, startFresh, false,
 	)
 }
 
@@ -1726,7 +1545,7 @@ func (m *Manager) RestoreControllerEpoch(
 	startFresh bool,
 ) (bool, error) {
 	return m.changeControllerEpoch(
-		ctx, id, source, target, nativeConversationID, startFresh, true, false,
+		ctx, id, source, target, nativeConversationID, startFresh, true,
 	)
 }
 
@@ -1735,7 +1554,7 @@ func (m *Manager) changeControllerEpoch(
 	id domain.SessionID,
 	source, target domain.SessionMode,
 	nativeConversationID string,
-	startFresh, restore, archivedChat bool,
+	startFresh, restore bool,
 ) (bool, error) {
 	if !source.Valid() || !target.Valid() || source == target {
 		return false, fmt.Errorf("lifecycle: invalid controller epoch %q -> %q", source, target)
@@ -1772,10 +1591,7 @@ func (m *Manager) changeControllerEpoch(
 		changed, err = writer.RestoreSessionControllerEpoch(
 			ctx, id, source, target, nativeConversationID, now,
 		)
-	} else if archivedChat {
-		changed, err = writer.CommitSessionControllerEpochArchivedChat(
-			ctx, id, source, target, nativeConversationID, now,
-		)
+
 	} else {
 		changed, err = writer.CommitSessionControllerEpoch(
 			ctx, id, source, target, nativeConversationID, now,
@@ -1818,14 +1634,8 @@ func (m *Manager) changeControllerEpoch(
 	// would show as the new controller's current tool.
 	delete(m.steps, id)
 	resolutions := needsInputResolutions(previous, next, now)
-	waitingEvents := m.waitingInputEvents(
-		next, previous.Activity.State, previous.Activity.LastActivityAt, now,
-	)
 	m.mu.Unlock()
 
-	for _, ev := range waitingEvents {
-		m.emitTelemetry(ctx, ev)
-	}
 	m.resolveNotifications(ctx, resolutions...)
 	return true, nil
 }

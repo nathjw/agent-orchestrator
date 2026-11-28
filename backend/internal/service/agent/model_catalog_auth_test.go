@@ -85,7 +85,7 @@ func TestModelCatalogClassifiesAuthFailuresForClients(t *testing.T) {
 				Source:        "catalog",
 			}}
 			svc := newService([]agentregistry.HarnessAgent{harnessAgent("claude-code", "Claude Code", nil)}, cache, discoverer)
-			catalog, err := svc.Models(context.Background(), "claude-code", "", true)
+			catalog, err := svc.Models(context.Background(), "claude-code", true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -102,7 +102,7 @@ func TestModelCatalogClassifiesAuthFailuresForClients(t *testing.T) {
 func TestSignInRequiredCatalogCarriesAuthCode(t *testing.T) {
 	discoverer := &fakeModelDiscoverer{version: "v1", err: fmt.Errorf("kiro model discovery: %w", ports.ErrAgentModelDiscoverySignInRequired)}
 	svc := newService([]agentregistry.HarnessAgent{harnessAgent("kiro", "Kiro", nil)}, &fakeModelCache{}, discoverer)
-	catalog, err := svc.Models(context.Background(), "kiro", "", true)
+	catalog, err := svc.Models(context.Background(), "kiro", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,12 +127,12 @@ func TestSignedOutSavedAccountKeepsCatalogUntilSignIn(t *testing.T) {
 			svc := newService([]agentregistry.HarnessAgent{harnessAgent("claude-code", "Claude Code", nil)}, cache, successfulModelDiscoverer())
 			wantModels := []ports.AgentModelInfo{}
 			if tc.cached {
-				initial, err := svc.RevalidateModels(ctx, "claude-code", "")
+				initial, err := svc.RevalidateModels(ctx, "claude-code")
 				if err != nil || len(initial.Models) != 1 {
 					t.Fatalf("initial catalog = %#v, error = %v", initial, err)
 				}
 				wantModels = initial.Models
-				svc.requeueCatalog("", initial)
+				svc.requeueCatalog(initial)
 			}
 			svc.SetSavedDefaultLaunchEnv(func(context.Context, domain.AgentHarness) (map[string]string, error) {
 				return nil, fmt.Errorf("saved account: %w", ports.ErrAgentAccountDefaultUnusable)
@@ -141,9 +141,9 @@ func TestSignedOutSavedAccountKeepsCatalogUntilSignIn(t *testing.T) {
 			var catalog ports.AgentModelCatalog
 			var err error
 			if tc.firstRead {
-				catalog, err = svc.Models(ctx, "claude-code", "", false)
+				catalog, err = svc.Models(ctx, "claude-code", false)
 			} else {
-				catalog, err = svc.RevalidateModels(ctx, "claude-code", "")
+				catalog, err = svc.RevalidateModels(ctx, "claude-code")
 			}
 			if err != nil {
 				t.Fatalf("signed-out account returned an error instead of a catalog: %v", err)
@@ -158,7 +158,7 @@ func TestSignedOutSavedAccountKeepsCatalogUntilSignIn(t *testing.T) {
 				t.Fatalf("uncached catalog lost manual model entry: %#v", catalog)
 			}
 			assertIdleWithoutRetries(t, cache, "claude-code")
-			read, err := svc.Models(ctx, "claude-code", "", false)
+			read, err := svc.Models(ctx, "claude-code", false)
 			if err != nil || !reflect.DeepEqual(read.Models, wantModels) || read.WarningCode != ports.ModelCatalogWarningAuthRequired || read.RefreshState != "idle" {
 				t.Fatalf("cache-first read = %#v, error = %v; want the persisted sign-in state", read, err)
 			}
@@ -172,7 +172,7 @@ func TestSavedAccountLookupErrorStillFailsModelRevalidation(t *testing.T) {
 	svc.SetSavedDefaultLaunchEnv(func(context.Context, domain.AgentHarness) (map[string]string, error) {
 		return nil, want
 	})
-	if _, err := svc.RevalidateModels(context.Background(), "claude-code", ""); !errors.Is(err, want) {
+	if _, err := svc.RevalidateModels(context.Background(), "claude-code"); !errors.Is(err, want) {
 		t.Fatalf("account lookup error = %v, want %v", err, want)
 	}
 }
@@ -186,7 +186,7 @@ func TestInvalidateModelCatalogsClearsAuthWarningAndRediscovers(t *testing.T) {
 		Models:        []ports.AgentModelInfo{{ID: "opus", Label: "Opus"}},
 	}}
 	svc := newService([]agentregistry.HarnessAgent{harnessAgent("claude-code", "Claude Code", nil)}, cache, discoverer)
-	if catalog, err := svc.Models(context.Background(), "claude-code", "", true); err != nil || catalog.WarningCode == "" {
+	if catalog, err := svc.Models(context.Background(), "claude-code", true); err != nil || catalog.WarningCode == "" {
 		t.Fatalf("setup catalog = %+v, err = %v", catalog, err)
 	}
 
@@ -202,7 +202,7 @@ func TestInvalidateModelCatalogsClearsAuthWarningAndRediscovers(t *testing.T) {
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		record, ok, _ := cache.GetAgentModelCatalog(context.Background(), "claude-code", "")
+		record, ok, _ := cache.GetAgentModelCatalog(context.Background(), "claude-code")
 		var catalog ports.AgentModelCatalog
 		if ok && json.Unmarshal([]byte(record.CatalogJSON), &catalog) == nil &&
 			catalog.Warning == "" && catalog.WarningCode == "" && len(catalog.Models) == 1 && catalog.Models[0].ID == "claude-opus-5-5" {
@@ -229,20 +229,20 @@ func TestClaudeDiscoveryFailureUsesCachedModelsWithoutStaticFallback(t *testing.
 	}}
 	cache := &fakeModelCache{}
 	svc := newService([]agentregistry.HarnessAgent{harnessAgent("claude-code", "Claude Code", nil)}, cache, discoverer)
-	fresh, err := svc.Models(context.Background(), "claude-code", "", true)
+	fresh, err := svc.Models(context.Background(), "claude-code", true)
 	if err != nil || len(fresh.Models) != 1 || fresh.Source != "provider" {
 		t.Fatalf("initial discovery = %#v, %v", fresh, err)
 	}
 	fail.Store(true)
 	for _, refresh := range []bool{true, false} {
-		got, err := svc.Models(context.Background(), "claude-code", "", refresh)
+		got, err := svc.Models(context.Background(), "claude-code", refresh)
 		if err != nil || !reflect.DeepEqual(got.Models, fresh.Models) || !got.Stale || got.WarningCode != ports.ModelCatalogWarningAuthExpired {
 			t.Fatalf("refresh=%v: catalog = %#v, %v; want cached provider models and auth warning", refresh, got, err)
 		}
 	}
-	// A scope with no cache remains empty and permits manual entry.
+	// An agent with no cache remains empty and permits manual entry.
 	emptyService := newService([]agentregistry.HarnessAgent{harnessAgent("claude-code", "Claude Code", nil)}, &fakeModelCache{}, discoverer)
-	got, err := emptyService.Models(context.Background(), "claude-code", "", true)
+	got, err := emptyService.Models(context.Background(), "claude-code", true)
 	if err != nil || len(got.Models) != 0 || !got.AllowCustom || got.WarningCode != ports.ModelCatalogWarningAuthExpired {
 		t.Fatalf("uncached catalog = %#v, %v; want manual entry with the auth warning", got, err)
 	}

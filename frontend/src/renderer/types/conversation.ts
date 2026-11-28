@@ -13,8 +13,6 @@ import type { ChatFileReference } from "../../shared/chat-file-reference";
  * lifecycle decisions all belong to the daemon. Nothing here recomputes them.
  */
 
-import type { ScriptRun } from "../lib/cloud-script-runs";
-import type { CloudAttachment } from "../lib/cloud-attachments";
 
 /** Which controller currently owns the AO session. */
 export type SessionMode = "chat" | "tui";
@@ -255,8 +253,6 @@ export interface ConversationMessage {
 	senderDisplayName?: string;
 	/** The sender's idempotency key. Lets the local echo and this row share one identity. */
 	clientMessageId?: string;
-	/** Files a cloud message carries, read back from the control plane. */
-	cloudAttachments?: CloudAttachment[];
 	createdAt: string;
 }
 
@@ -474,8 +470,6 @@ export interface RenderRef {
 	height: number;
 	/** Daemon-relative route, `/api/v1/sessions/{id}/renders/{renderId}`. */
 	path: string;
-	/** `[width, height]` pairs measured when the page was published, sorted by width. */
-	heights?: Array<[number, number]>;
 }
 
 /** An HTML session artifact the agent reported with `ao report --artifact`, shown inline in its turn. */
@@ -540,15 +534,12 @@ export interface SystemEventDetail {
 		| "render"
 		| "artifact"
 		| "workspace.setup"
-		| "workspace.script.run"
 		| "account.switched"
 		| "account.limit_handoff"
 		/** A Cloud turn ran a weaker approval mode than it asked for, which its model does not offer; the summary says which. */
 		| "approval_mode.substituted"
 		/** A Cloud session started on its agent's default because the account cannot run the project's model; the summary says which. */
 		| "session.model_unavailable";
-	/** workspace.script.run: one Setup or Cleanup run, grouped from its workspace.script.step events. */
-	scriptRun?: ScriptRun;
 	/** account.switched: the account a stopped turn's conversation continues on. */
 	accountId?: string;
 	retry?: "sent" | "skipped";

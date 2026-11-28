@@ -22,7 +22,7 @@ function write(key: string, value: unknown) {
 function parseDefaults(value: string | null): SessionDefaults | undefined {
 	try {
 		const item = JSON.parse(value ?? "null");
-		if (!item || !AGENT_OPTIONS.some((agent) => agent === item.harness) || item.harness === "unreal-agent") return;
+		if (!item || !AGENT_OPTIONS.some((agent) => agent === item.harness)) return;
 		if (!["default", "accept-edits", "auto", "bypass-permissions"].includes(item.approvalMode)) return;
 		if (![item.model, item.mode, item.effort].every((entry) => typeof entry === "string" && entry.length <= 512)) return;
 		return { harness: item.harness, model: item.model, mode: item.mode, effort: item.effort, approvalMode: item.approvalMode };

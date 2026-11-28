@@ -1,21 +1,7 @@
 import React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import CloneRepositoryDialog, { joinCloneDestination, repositoryNameFromGitUrl, sameProjectPath } from "./CloneRepositoryDialog";
-import { agentReadinessQueryKey } from "../hooks/useAgentReadinessQuery";
-import { sessionImportPreviewQuery } from "../lib/session-import";
-
-// The first run prompt reads the GitHub CLI state from the daemon; drive it directly.
-const gitHub = vi.hoisted(() => ({
-	requirements: [{ id: "gh", label: "gh", required: false, satisfied: true }] as Array<{ id: string; label: string; required: boolean; satisfied: boolean }>,
-	auth: { isSuccess: true, isError: false, data: { satisfied: true }, refetch: vi.fn() } as { isSuccess: boolean; isError: boolean; data?: { satisfied: boolean }; refetch: () => unknown },
-}));
-vi.mock("../hooks/useSystemRequirementsGate", async (importOriginal) => ({
-	...(await importOriginal<typeof import("../hooks/useSystemRequirementsGate")>()),
-	useSystemRequirementsGate: () => ({ query: { isSuccess: true, isError: false, refetch: vi.fn() }, requirements: gitHub.requirements }),
-	useGitHubAuthRequirement: () => gitHub.auth,
-}));
+import CloneRepositoryDialog, { joinCloneDestination, repositoryNameFromGitUrl } from "./CloneRepositoryDialog";
 
 function cloneDialogProps(
 	overrides: Partial<React.ComponentProps<typeof CloneRepositoryDialog>> = {},
@@ -24,6 +10,7 @@ function cloneDialogProps(
 		disabled: false,
 		error: null,
 		onBack: vi.fn(),
+		onChooseRemoteDestination: vi.fn(),
 		onChange: vi.fn(),
 		onClose: vi.fn(),
 		onContinue: vi.fn(),
@@ -39,172 +26,36 @@ function cloneDialogProps(
 
 function renderCloneDialog(
 	overrides: Partial<React.ComponentProps<typeof CloneRepositoryDialog>> = {},
-	withQueryClient = false,
 ) {
 	const props = cloneDialogProps(overrides);
 	const dialog = React.createElement(CloneRepositoryDialog, props);
-	const tree = withQueryClient
-		? React.createElement(QueryClientProvider, { client: new QueryClient({ defaultOptions: { queries: { retry: false } } }) }, dialog)
-		: dialog;
-	return { props, view: render(tree) };
+	return { props, view: render(dialog) };
 }
 
 afterEach(() => {
-	gitHub.auth = { isSuccess: true, isError: false, data: { satisfied: true }, refetch: vi.fn() };
 	window.localStorage.removeItem("ao.clone.lastDestinationParent");
 	vi.restoreAllMocks();
 });
 
 describe("clone repository input", () => {
-	it("walks the first run prompt from welcome to the clone form with the repo picker", async () => {
-		const onOpenLocalFolder = vi.fn();
-		const onStartStandaloneAgent = vi.fn();
-		window.ao!.app.listGitHubRepos = vi.fn().mockResolvedValue([
-			{ fullName: "acme/web-app", description: "", isPrivate: false, url: "https://github.com/acme/web-app", avatarUrl: "https://github.com/acme.png?size=40" },
-		]);
-		const { props, view } = renderCloneDialog({
-			firstRun: true,
-			value: { remoteUrl: "", destinationParent: "/code" },
-			onOpenLocalFolder,
-			onStartStandaloneAgent,
-		});
-		expect(screen.getByRole("dialog", { name: "Welcome to Agent Orchestrator" })).toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: "Get started" }));
-
-		expect(screen.getByRole("dialog", { name: "Let's set up your first project" })).toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: "Start a standalone agent" }));
-		fireEvent.click(screen.getByRole("button", { name: "Open a local folder" }));
-		expect(onStartStandaloneAgent).toHaveBeenCalledOnce();
-		expect(onOpenLocalFolder).toHaveBeenCalledOnce();
-
-		fireEvent.click(screen.getByRole("combobox"));
-		fireEvent.click(await screen.findByText("acme/web-app"));
-		expect(props.onChange).toHaveBeenCalledWith({ remoteUrl: "https://github.com/acme/web-app", destinationParent: "/code" });
-
-		view.rerender(React.createElement(CloneRepositoryDialog, { ...props, value: { remoteUrl: "https://github.com/acme/web-app", destinationParent: "/code" } }));
-		await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
-		fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-		expect(props.onContinue).toHaveBeenCalledWith(expect.objectContaining({ destinationParent: "/code", targetPath: "/code/web-app" }));
-	});
-
-	it.each([
-		["offers the import step", "installed", [{ id: "a", harness: "codex", title: "Fix login", lastActivity: "2026-11-10T00:00:00Z", messageCount: 4, folder: "/code/app" }], true],
-		["skips the import step without an installed agent", "not_installed", [{ id: "a", harness: "codex", title: "Fix login", lastActivity: "2026-11-10T00:00:00Z", messageCount: 4, folder: "/code/app" }], false],
-		["skips the import step when nothing was found", "installed", [], false],
-	] as const)("%s in the first run prompt", (_, installation, candidates, offered) => {
-		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		client.setQueryData(agentReadinessQueryKey, { agents: [{ id: "codex", installation: { state: installation }, authentication: { state: "authorized" } }] });
-		client.setQueryData(sessionImportPreviewQuery.queryKey, { candidates: [...candidates] });
-		render(React.createElement(QueryClientProvider, { client }, React.createElement(CloneRepositoryDialog, cloneDialogProps({
-			firstRun: true,
-			value: { remoteUrl: "", destinationParent: "/code" },
-			onChatsImported: vi.fn(),
-		}))));
-		fireEvent.click(screen.getByRole("button", { name: "Get started" }));
-		if (!offered) {
-			expect(screen.getByRole("dialog", { name: "Let's set up your first project" })).toBeInTheDocument();
-			return;
-		}
-		// The step opens as a summary; the folder list only expands on request.
-		expect(screen.getByRole("dialog", { name: "Import earlier chats" })).toBeInTheDocument();
-		expect(screen.queryByText("app")).not.toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: "Choose folders" }));
-		expect(screen.getByText("app")).toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: "Back to code source" }));
-		expect(screen.queryByText("app")).not.toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: "Skip" }));
-		expect(screen.getByRole("dialog", { name: "Let's set up your first project" })).toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: "Back to code source" }));
-		expect(screen.getByRole("dialog", { name: "Import earlier chats" })).toBeInTheDocument();
-	});
-
-	it("moves past the import step by itself when a scan still running finds nothing", async () => {
-		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		client.setQueryData(agentReadinessQueryKey, { agents: [{ id: "codex", installation: { state: "installed" }, authentication: { state: "authorized" } }] });
-		render(React.createElement(QueryClientProvider, { client }, React.createElement(CloneRepositoryDialog, cloneDialogProps({
-			firstRun: true,
-			value: { remoteUrl: "", destinationParent: "/code" },
-			onChatsImported: vi.fn(),
-		}))));
-		fireEvent.click(screen.getByRole("button", { name: "Get started" }));
-		expect(screen.getByRole("dialog", { name: "Import earlier chats" })).toBeInTheDocument();
-		act(() => client.setQueryData(sessionImportPreviewQuery.queryKey, { candidates: [] }));
-		expect(await screen.findByRole("dialog", { name: "Let's set up your first project" })).toBeInTheDocument();
-		// The step it skipped is not on the way back.
-		fireEvent.click(screen.getByRole("button", { name: "Back to code source" }));
-		expect(screen.getByRole("dialog", { name: "Welcome to Agent Orchestrator" })).toBeInTheDocument();
-	});
-
-	it("cannot dismiss the first run welcome step, but the close button works afterwards", () => {
-		const { props } = renderCloneDialog({ firstRun: true, value: { remoteUrl: "", destinationParent: "/code" } });
-		fireEvent.keyDown(document, { key: "Escape" });
-		expect(props.onClose).not.toHaveBeenCalled();
-		expect(screen.queryByRole("button", { name: "Close clone repository dialog" })).not.toBeInTheDocument();
-
-		fireEvent.click(screen.getByRole("button", { name: "Get started" }));
-		fireEvent.keyDown(document, { key: "Escape" });
-		expect(props.onClose).not.toHaveBeenCalled();
-		fireEvent.click(screen.getByRole("button", { name: "Close clone repository dialog" }));
-		expect(props.onClose).toHaveBeenCalledOnce();
-	});
-
-	it("does not block a pasted URL when the GitHub check itself failed", () => {
-		gitHub.auth = { isSuccess: false, isError: true, data: undefined, refetch: vi.fn() };
-		renderCloneDialog({ firstRun: true, value: { remoteUrl: "", destinationParent: "/code" } }, true);
-		fireEvent.click(screen.getByRole("button", { name: "Get started" }));
-		fireEvent.change(screen.getByPlaceholderText("https://github.com/org/repository.git"), { target: { value: "https://github.com/acme/web-app" } });
-		fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-		expect(screen.queryByText("Sign in to GitHub")).not.toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Back to code source" })).toBeInTheDocument();
-	});
-
-	it("offers GitHub sign-in only once a pasted URL is submitted, and can continue without it", () => {
-		gitHub.auth = { isSuccess: true, isError: false, data: { satisfied: false }, refetch: vi.fn() };
-		const { props } = renderCloneDialog({ firstRun: true, value: { remoteUrl: "", destinationParent: "/code" } }, true);
-		fireEvent.click(screen.getByRole("button", { name: "Get started" }));
-		expect(screen.queryByText("Sign in to GitHub")).not.toBeInTheDocument();
-
-		fireEvent.change(screen.getByPlaceholderText("https://github.com/org/repository.git"), { target: { value: "https://github.com/acme/web-app" } });
-		fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-		expect(props.onChange).toHaveBeenCalledWith({ remoteUrl: "https://github.com/acme/web-app", destinationParent: "/code" });
-		expect(screen.getByText("Sign in to GitHub")).toBeInTheDocument();
-
-		fireEvent.click(screen.getByRole("button", { name: "Continue without it" }));
-		expect(screen.getByRole("button", { name: "Back to code source" })).toBeInTheDocument();
-	});
-
 	it("edits the destination without opening the picker and submits the updated path", async () => {
-		window.ao!.app.checkGitRepository = vi.fn().mockResolvedValue(true);
-		window.ao!.app.chooseDirectory = vi.fn();
 		const { props, view } = renderCloneDialog();
 		const input = screen.getByRole("textbox", { name: "Clone into" });
 		fireEvent.click(input);
 		fireEvent.change(input, { target: { value: "/Projects/new folder" } });
-		expect(window.ao!.app.chooseDirectory).not.toHaveBeenCalled();
 		expect(props.onChange).toHaveBeenCalledWith({ ...props.value, destinationParent: "/Projects/new folder" });
 		view.rerender(React.createElement(CloneRepositoryDialog, { ...props, value: { ...props.value, destinationParent: "/Projects/new folder" } }));
 		expect(screen.getByText("Repository will be created at /Projects/new folder/web-app.")).toBeInTheDocument();
 		await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
 		fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 		expect(props.onContinue).toHaveBeenCalledWith({ ...props.value, destinationParent: "/Projects/new folder", targetPath: "/Projects/new folder/web-app" });
-		expect(window.localStorage.getItem("ao.clone.lastDestinationParent")).toBe("/Projects/new folder");
+		expect(window.localStorage.getItem("ao.clone.lastDestinationParent")).toBeNull();
 	});
 
-	it("opens the destination picker at the default folder and submits its selection", async () => {
-		window.ao!.app.checkGitRepository = vi.fn().mockResolvedValue(true);
-		window.ao!.app.chooseDirectory = vi.fn().mockResolvedValue("/Projects/new folder");
-		const { props, view } = renderCloneDialog();
+	it("opens the remote destination picker", () => {
+		const { props } = renderCloneDialog();
 		fireEvent.click(screen.getByRole("button", { name: "Choose where to clone the repository" }));
-		expect(window.ao!.app.chooseDirectory).toHaveBeenCalledWith({
-			title: "Choose where to clone the repository", defaultPath: "/code",
-		});
-		await waitFor(() => expect(props.onChange).toHaveBeenCalledWith({ ...props.value, destinationParent: "/Projects/new folder" }));
-		view.rerender(React.createElement(CloneRepositoryDialog, { ...props, value: { ...props.value, destinationParent: "/Projects/new folder" } }));
-		expect(screen.getByText("Repository will be created at /Projects/new folder/web-app.")).toBeInTheDocument();
-		await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
-		fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-		expect(props.onContinue).toHaveBeenCalledWith({ ...props.value, destinationParent: "/Projects/new folder", targetPath: "/Projects/new folder/web-app" });
-		expect(window.localStorage.getItem("ao.clone.lastDestinationParent")).toBe("/Projects/new folder");
+		expect(props.onChooseRemoteDestination).toHaveBeenCalledOnce();
 	});
 
 	it("shows that the clone is running and where it is going", () => {
@@ -255,49 +106,6 @@ describe("clone repository input", () => {
 		expect(joinCloneDestination("C:\\Code\\", "web-app")).toBe("C:\\Code\\web-app");
 	});
 
-	it("compares paths with the platform's case rules", () => {
-		expect(sameProjectPath("/code/Web-App", "/code/web-app", false)).toBe(false);
-		expect(sameProjectPath("C:\\Code\\Web-App", "C:\\Code\\web-app\\", true)).toBe(true);
-	});
-
-	it("compares paths case-insensitively by default on macOS", () => {
-		vi.spyOn(window.navigator, "platform", "get").mockReturnValue("MacIntel");
-		expect(sameProjectPath("/Users/me/Code/Web-App", "/Users/me/Code/web-app")).toBe(true);
-	});
-
-	it("allows the same project name at a different target path", async () => {
-		window.ao!.app.checkGitRepository = vi.fn().mockResolvedValue(true);
-		renderCloneDialog({
-			existingProjectNames: ["web-app"],
-			existingProjectPaths: ["/other/web-app"],
-		});
-
-		await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
-		expect(screen.queryByText("A project with this name already exists.")).not.toBeInTheDocument();
-	});
-
-	it("reports a duplicate target once and does not repeat it as a parent alert", async () => {
-		window.ao!.app.checkGitRepository = vi.fn().mockResolvedValue(true);
-		const onError = vi.fn();
-		const { props, view } = renderCloneDialog({
-			existingProjectPaths: ["/code/web-app/"],
-			onError,
-		});
-
-		const duplicateMessage = "A repository already exists at this location";
-		expect(onError).not.toHaveBeenCalled();
-		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-		fireEvent.blur(screen.getByRole("textbox", { name: "Repository URL" }));
-		await waitFor(() => expect(onError).toHaveBeenCalledWith(duplicateMessage));
-		expect(onError).toHaveBeenCalledTimes(1);
-		expect(screen.getAllByRole("alert")).toHaveLength(1);
-		await waitFor(() => expect(screen.getByRole("dialog", { name: "Clone a Git repository" })).toHaveClass("modal-shake"));
-
-		view.rerender(React.createElement(CloneRepositoryDialog, { ...props, error: duplicateMessage }));
-		expect(screen.getAllByRole("alert")).toHaveLength(1);
-		expect(onError).toHaveBeenCalledTimes(1);
-	});
-
 	it("waits until blur to report a malformed URL, then reports it once", async () => {
 		const onError = vi.fn();
 		const { props, view } = renderCloneDialog({
@@ -331,7 +139,6 @@ describe("clone repository input", () => {
 	});
 
 	it("keeps Continue disabled until a destination is selected", async () => {
-		window.ao!.app.checkGitRepository = vi.fn().mockResolvedValue(true);
 		const onContinue = vi.fn();
 		const onError = vi.fn();
 		renderCloneDialog({
@@ -340,7 +147,6 @@ describe("clone repository input", () => {
 			value: { remoteUrl: "https://github.com/acme/web-app.git", destinationParent: "" },
 		});
 
-		expect(window.ao!.app.checkGitRepository).not.toHaveBeenCalled();
 		const continueButton = screen.getByRole("button", { name: "Continue" });
 		expect(continueButton).toBeDisabled();
 		fireEvent.submit(continueButton.closest("form")!);
@@ -429,19 +235,4 @@ describe("clone repository input", () => {
 		expect(screen.getByRole("status")).toHaveTextContent("Checking checkout · 0s");
 	});
 
-	it("discards a destination picker result after the dialog closes", async () => {
-		let resolvePicker: ((path: string) => void) | undefined;
-		window.ao!.app.chooseDirectory = vi.fn(() => new Promise<string>((resolve) => {
-			resolvePicker = resolve;
-		}));
-		const onChange = vi.fn();
-		const { props, view } = renderCloneDialog({ onChange });
-
-		fireEvent.click(screen.getByRole("button", { name: "Choose where to clone the repository" }));
-		await waitFor(() => expect(window.ao!.app.chooseDirectory).toHaveBeenCalledOnce());
-		view.rerender(React.createElement(CloneRepositoryDialog, { ...props, open: false }));
-		await act(async () => resolvePicker?.("/stale/path"));
-
-		expect(onChange).not.toHaveBeenCalled();
-	});
 });

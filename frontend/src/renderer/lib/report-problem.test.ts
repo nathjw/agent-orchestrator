@@ -18,7 +18,7 @@ describe("GitHub report fallback", () => {
 			...diagnostics,
 			daemonMessage: "Failed /Users/alice/private/repo at http://127.0.0.1:5173/?token=private with API_KEY=secret",
 		}));
-		expect(`${url.origin}${url.pathname}`).toBe("https://github.com/OrchestratorInc/agent-orchestrator/issues/new");
+		expect(`${url.origin}${url.pathname}`).toBe("https://github.com/nathanw-io/agent-orchestrator/issues/new");
 		expect(url.searchParams.get("title")).toBe("Report a problem");
 		const body = url.searchParams.get("body")!;
 		for (const expected of ["What happened?", "App version: 1.2.3-test", "Daemon: ready", "Route surface: session_detail", "[redacted-local-path]", "[redacted-local-url]", "[redacted-secret]"]) expect(body).toContain(expected);
@@ -58,15 +58,15 @@ describe("GitHub report fallback", () => {
 	});
 
 	it("derives route surface from the hash-history route", async () => {
-		window.ao!.app.getVersion = vi.fn().mockResolvedValue("1.2.3-test");
-		window.ao!.daemon.getStatus = vi.fn().mockResolvedValue({ state: "ready" });
+		aoBridge.app.getVersion = vi.fn().mockResolvedValue("1.2.3-test");
+		aoBridge.daemon.getStatus = vi.fn().mockResolvedValue({ state: "ready" });
 		window.location.hash = "#/projects/demo/sessions/demo-1";
 		expect((await collectReportProblemDiagnostics()).routeSurface).toBe("session_detail");
 	});
 
 	it("keeps the fallback available when diagnostic calls fail", async () => {
-		window.ao!.app.getVersion = vi.fn().mockRejectedValue(new Error("offline"));
-		window.ao!.daemon.getStatus = vi.fn().mockRejectedValue(new Error("stopped"));
+		aoBridge.app.getVersion = vi.fn().mockRejectedValue(new Error("offline"));
+		aoBridge.daemon.getStatus = vi.fn().mockRejectedValue(new Error("stopped"));
 		const url = new URL(reportProblemDestinationUrl(await collectReportProblemDiagnostics()));
 		expect(url.searchParams.get("body")).toContain("App version: unknown");
 		expect(url.searchParams.get("body")).toContain("Daemon: unknown");

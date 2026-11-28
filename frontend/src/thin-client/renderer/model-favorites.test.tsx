@@ -55,13 +55,15 @@ it("restores each host's model and settings after a desktop restart", async () =
 	expect(result.current).toEqual({ a: [favorite], b: [other] });
 });
 
-it("preserves the legacy local list without assigning it to any remote host", async () => {
-	localStorage.setItem(key, JSON.stringify([favorite]));
+it("does not read or write favorites without a remote host", async () => {
 	const { toggleModelFavorite, useModelFavorites } = await import("../../renderer/lib/model-favorites");
-	const { result } = renderHook(() => ({ local: useModelFavorites(), explicitLocal: useModelFavorites("local"), a: useModelFavorites("host-a"), b: useModelFavorites("host-b") }));
-	expect(result.current).toEqual({ local: [favorite], explicitLocal: [favorite], a: [], b: [] });
-	act(() => toggleModelFavorite(favorite, "host-a"));
-	expect(localStorage.getItem(key)).toBe(JSON.stringify([favorite]));
+	const get = vi.spyOn(Storage.prototype, "getItem");
+	const set = vi.spyOn(Storage.prototype, "setItem");
+	const { result } = renderHook(() => ({ absent: useModelFavorites(), local: useModelFavorites("local") }));
+	act(() => { toggleModelFavorite(favorite); toggleModelFavorite(favorite, "local"); });
+	expect(result.current).toEqual({ absent: [], local: [] });
+	expect(get).not.toHaveBeenCalled();
+	expect(set).not.toHaveBeenCalled();
 });
 
 it.each(["broken JSON", "{}", '[null, {"harness":"codex"}]'])("ignores invalid saved host favourites: %s", async (stored) => {

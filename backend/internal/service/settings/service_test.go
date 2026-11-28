@@ -9,7 +9,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
-	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 )
 
 type hibernationSettingsStore struct{ err error }
@@ -20,12 +19,6 @@ func (s *hibernationSettingsStore) GetAppSettings(context.Context) (Snapshot, er
 func (*hibernationSettingsStore) SetDefaultSessionMode(context.Context, domain.SessionMode, time.Time) error {
 	return nil
 }
-func (*hibernationSettingsStore) SetVersionRefresh(context.Context, bool, time.Time) error {
-	return nil
-}
-func (*hibernationSettingsStore) SetComputerUse(context.Context, bool, time.Time) error {
-	return nil
-}
 func (*hibernationSettingsStore) SetSessionRetentionDays(context.Context, int, time.Time) error {
 	return nil
 }
@@ -33,11 +26,11 @@ func (*hibernationSettingsStore) SetAccountHandoff(context.Context, bool, time.T
 	return nil
 }
 
-func TestChatHibernationGateResetsToProfileDefaultOnDaemonBoot(t *testing.T) {
+func TestChatHibernationDefaultsEnabledOnDaemonBoot(t *testing.T) {
 	ctx := context.Background()
 	store := &hibernationSettingsStore{}
 	first := New(store, nil, Offering{}, nil)
-	wantDefault := localprofile.Enabled
+	wantDefault := true
 	if first.ChatHibernationEnabled() != wantDefault {
 		t.Fatalf("new daemon chat hibernation = %v, want %v", first.ChatHibernationEnabled(), wantDefault)
 	}
@@ -74,131 +67,8 @@ func TestOfferingFromConfigCarriesTrackerIntake(t *testing.T) {
 	}
 }
 
-// Cloud is on for everyone with a configured control plane. Only the
-// AO_CLOUD_OFFERING escape hatch or a missing control-plane URL turns it off.
-func TestOfferingCloudEnabled(t *testing.T) {
-	const url = "https://cp.example.com"
-	cases := []struct {
-		name     string
-		offering bool // AO_CLOUD_OFFERING, on unless switched off
-		cpURL    string
-		want     bool
-	}{
-		{"default on with the baked url", true, url, true},
-		{"switched off by the env", false, url, false},
-		{"no control plane", true, "", false},
-		{"all off", false, "", false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			offering := Offering{CloudOffering: tc.offering, CloudControlPlaneURL: tc.cpURL}
-			if got := offering.CloudEnabled(); got != tc.want {
-				t.Errorf("CloudEnabled(offering=%v, url=%q) = %v, want %v", tc.offering, tc.cpURL, got, tc.want)
-			}
-		})
-	}
-}
-
 func (*hibernationSettingsStore) SetHarnessDefault(context.Context, domain.AgentHarness, domain.HarnessDefault, time.Time) error {
 	return nil
-}
-
-type versionRefreshStore struct {
-	hibernationSettingsStore
-	refresh bool
-	reads   int
-}
-
-func (s *versionRefreshStore) GetAppSettings(context.Context) (Snapshot, error) {
-	s.reads++
-	return Snapshot{VersionRefresh: s.refresh}, nil
-}
-
-func (s *versionRefreshStore) SetVersionRefresh(_ context.Context, enabled bool, _ time.Time) error {
-	s.refresh = enabled
-	return nil
-}
-
-func TestVersionRefreshToggleIsReadOnceAndCached(t *testing.T) {
-	ctx := context.Background()
-	store := &versionRefreshStore{refresh: true}
-	svc := New(store, nil, Offering{}, nil)
-	first := svc.VersionRefreshEnabled(ctx)
-	if second := svc.VersionRefreshEnabled(ctx); !first || !second || store.reads != 1 {
-		t.Fatalf("enabled reads = %d, want one cached read", store.reads)
-	}
-	snapshot, err := svc.SetVersionRefresh(ctx, false)
-	if err != nil || snapshot.VersionRefresh || svc.VersionRefreshEnabled(ctx) {
-		t.Fatalf("turn off: snapshot=%+v err=%v enabled=%t", snapshot, err, svc.VersionRefreshEnabled(ctx))
-	}
-}
-
-type computerUseStore struct {
-	hibernationSettingsStore
-	enabled bool
-	err     error
-}
-
-func (s *computerUseStore) GetAppSettings(context.Context) (Snapshot, error) {
-	return Snapshot{ComputerUse: s.enabled}, s.err
-}
-
-func (s *computerUseStore) SetComputerUse(_ context.Context, enabled bool, _ time.Time) error {
-	s.enabled = enabled
-	return nil
-}
-
-// The toggle is read at every spawn, so a change applies to the next session
-// without a daemon restart, and an unreadable store never turns it on.
-func TestComputerUseToggle(t *testing.T) {
-	ctx := context.Background()
-	store := &computerUseStore{}
-	svc := New(store, nil, Offering{}, nil)
-	if svc.ComputerUseEnabled(ctx) {
-		t.Fatal("computer use is on by default")
-	}
-	snapshot, err := svc.SetComputerUse(ctx, true)
-	if err != nil || !snapshot.ComputerUse || !svc.ComputerUseEnabled(ctx) {
-		t.Fatalf("after enabling: snapshot=%+v err=%v enabled=%v", snapshot, err, svc.ComputerUseEnabled(ctx))
-	}
-	store.err = errors.New("database is locked")
-	if svc.ComputerUseEnabled(ctx) {
-		t.Fatal("an unreadable store must count as off")
-	}
-}
-
-// Turning computer use on needs Cua Driver installed, whatever client asks;
-// turning it off always works.
-func TestComputerUseNeedsCuaDriverToTurnOn(t *testing.T) {
-	ctx := context.Background()
-	store := &computerUseStore{}
-	svc := New(store, nil, Offering{}, nil)
-	installed, checkErr := false, error(nil)
-	svc.SetCuaDriverInstalled(func(context.Context) (bool, error) { return installed, checkErr })
-
-	_, err := svc.SetComputerUse(ctx, true)
-	var apiErr *apierr.Error
-	if !errors.As(err, &apiErr) || apiErr.Code != "COMPUTER_USE_NOT_INSTALLED" || apiErr.Kind != apierr.KindConflict {
-		t.Fatalf("enable without Cua Driver: err = %v, want COMPUTER_USE_NOT_INSTALLED", err)
-	}
-	if svc.ComputerUseEnabled(ctx) {
-		t.Fatal("computer use turned on without Cua Driver")
-	}
-
-	checkErr = errors.New("permission denied")
-	if _, err := svc.SetComputerUse(ctx, true); !errors.Is(err, checkErr) {
-		t.Fatalf("enable with a failed check: err = %v, want the check's error", err)
-	}
-
-	installed, checkErr = true, nil
-	if snapshot, err := svc.SetComputerUse(ctx, true); err != nil || !snapshot.ComputerUse {
-		t.Fatalf("enable with Cua Driver: snapshot=%+v err=%v", snapshot, err)
-	}
-
-	installed = false
-	if snapshot, err := svc.SetComputerUse(ctx, false); err != nil || snapshot.ComputerUse {
-		t.Fatalf("disable after Cua Driver was removed: snapshot=%+v err=%v", snapshot, err)
-	}
 }
 
 type retentionStore struct {

@@ -235,7 +235,7 @@ func TestInterfaceTransitionConfirmsTargetShutdownBeforeHistoryRetry(t *testing.
 	if settled.Phase != domain.SessionInterfaceTransitionCompleted {
 		t.Fatalf("transition = %+v, want successful fresh observation", settled)
 	}
-	if got := fmt.Sprint(*log); got != "[stop:tui:runtime-1 start:chat stop:chat start:chat]" {
+	if got := fmt.Sprint(*log); got != "[interrupt:tui:runtime-1 stop:tui:runtime-1 start:chat stop:chat start:chat]" {
 		t.Fatalf("target retry order = %s", got)
 	}
 }
@@ -274,7 +274,7 @@ func TestInterfaceTransitionRetainsFenceWhenTargetShutdownIsUnconfirmed(t *testi
 			if runtime.created != 0 || st.sessions["session-1"].Mode != domain.SessionModeChat {
 				t.Fatalf("source relaunched despite surviving target: creates=%d mode=%s", runtime.created, st.sessions["session-1"].Mode)
 			}
-			if got := fmt.Sprint(*log); got != "[stop:tui:runtime-1 start:chat stop:chat stop:chat]" {
+			if got := fmt.Sprint(*log); got != "[interrupt:tui:runtime-1 stop:tui:runtime-1 start:chat stop:chat stop:chat]" {
 				t.Fatalf("unconfirmed target retried or source restarted: %s", got)
 			}
 
@@ -311,7 +311,7 @@ func TestInterfaceTransitionRollsBackInconclusiveHistoryCleanupWithoutRetry(t *t
 	if settled.Phase != domain.SessionInterfaceTransitionFailed || runtime.created != 1 {
 		t.Fatalf("inconclusive startup = %+v, source restarts=%d", settled, runtime.created)
 	}
-	if got := fmt.Sprint(*log); got != "[stop:tui:runtime-1 start:chat stop:chat stop:tui:runtime-1 start:tui]" {
+	if got := fmt.Sprint(*log); got != "[interrupt:tui:runtime-1 stop:tui:runtime-1 start:chat stop:chat stop:tui:runtime-1 start:tui]" {
 		t.Fatalf("inconclusive startup retried instead of safely restoring source: %s", got)
 	}
 }

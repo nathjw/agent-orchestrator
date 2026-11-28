@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strconv"
 
 	"github.com/go-chi/chi/v5"
 
@@ -23,8 +22,6 @@ type Installer interface {
 	AgentPlans(ctx context.Context) ([]systeminstall.AgentPlan, error)
 	AgentJobs(ctx context.Context) ([]systeminstall.Job, error)
 	Verify(ctx context.Context, target systeminstall.Target) (systeminstall.Job, error)
-	UpdateAdvisory(ctx context.Context, target systeminstall.Target, refresh bool) (systeminstall.UpdateAdvisory, error)
-	CancelAgentOperation(ctx context.Context, target systeminstall.Target) (systeminstall.Job, error)
 }
 
 // SystemInstallController owns the system prerequisite and agent harness install routes.
@@ -38,37 +35,9 @@ func (c *SystemInstallController) Register(r chi.Router) {
 	r.Get("/system/install/{target}", c.status)
 	r.Get("/agents/installers", c.agentPlans)
 	r.Get("/agents/install-jobs", c.agentJobs)
-	r.Get("/agents/{agent}/update-advisory", c.updateAdvisory)
 	r.Post("/agents/{agent}/install", c.startAgent)
-	r.Post("/agents/{agent}/install/cancel", c.cancelAgent)
 	r.Get("/agents/{agent}/install", c.agentStatus)
 	r.Post("/agents/{agent}/verify", c.verifyAgent)
-}
-
-func (c *SystemInstallController) updateAdvisory(w http.ResponseWriter, r *http.Request) {
-	if c.Installer == nil {
-		apispec.NotImplemented(w, r, "GET", "/api/v1/agents/{agent}/update-advisory")
-		return
-	}
-	target, ok := parseAgentInstallTarget(w, r)
-	if !ok {
-		return
-	}
-	refresh := false
-	if raw := r.URL.Query().Get("refresh"); raw != "" {
-		var err error
-		refresh, err = strconv.ParseBool(raw)
-		if err != nil {
-			envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_QUERY", "refresh must be true or false", nil)
-			return
-		}
-	}
-	advisory, err := c.Installer.UpdateAdvisory(r.Context(), target, refresh)
-	if err != nil {
-		envelope.WriteError(w, r, err)
-		return
-	}
-	envelope.WriteJSON(w, http.StatusOK, advisory)
 }
 
 func (c *SystemInstallController) agentPlans(w http.ResponseWriter, r *http.Request) {
@@ -115,27 +84,6 @@ func (c *SystemInstallController) startAgent(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	envelope.WriteJSON(w, http.StatusAccepted, job)
-}
-
-func (c *SystemInstallController) cancelAgent(w http.ResponseWriter, r *http.Request) {
-	if c.Installer == nil {
-		apispec.NotImplemented(w, r, "POST", "/api/v1/agents/{agent}/install/cancel")
-		return
-	}
-	target, ok := parseAgentInstallTarget(w, r)
-	if !ok {
-		return
-	}
-	job, err := c.Installer.CancelAgentOperation(r.Context(), target)
-	if errors.Is(err, systeminstall.ErrNotWaiting) {
-		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "INSTALL_NOT_WAITING", "no update is waiting for idle sessions for this harness", nil)
-		return
-	}
-	if err != nil {
-		envelope.WriteError(w, r, err)
-		return
-	}
-	envelope.WriteJSON(w, http.StatusOK, job)
 }
 
 func (c *SystemInstallController) agentJobs(w http.ResponseWriter, r *http.Request) {
@@ -294,7 +242,6 @@ func harnessActiveDetails(active *systeminstall.HarnessActiveError) map[string]a
 		"count":              active.Count(),
 		"sessionIds":         sessionIDs,
 		"reviewerSessionIds": reviewerIDs,
-		"level":              string(active.Level),
 		"starting":           active.Starting,
 	}
 }

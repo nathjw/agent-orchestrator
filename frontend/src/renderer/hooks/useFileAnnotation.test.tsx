@@ -26,20 +26,6 @@ describe("useFileAnnotation", () => {
 		expect(result.current.targets).toEqual([]);
 	});
 
-	it("submits feedback through the provided Cloud message sender", async () => {
-		const sendMessage = vi.fn().mockResolvedValue(undefined);
-		const { result } = renderHook(() => useFileAnnotation("cloud-session", { sendMessage }));
-
-		const target = { path: "src/App.tsx", side: "file" as const, scope: "combined", surface: "focused" as const };
-		act(() => result.current.begin(target));
-		act(() => result.current.setDraft(target, "Please simplify this file."));
-		await act(async () => result.current.submit());
-
-		expect(sendMessage).toHaveBeenCalledOnce();
-		expect(sendMessage).toHaveBeenCalledWith(expect.stringContaining("Please simplify this file."));
-		expect(result.current.status).toBe("sent");
-	});
-
 	it("marks local inline feedback as user-authored", async () => {
 		const { result } = renderHook(() => useFileAnnotation("sess-1"));
 
@@ -66,8 +52,8 @@ describe("useFileAnnotation", () => {
 	});
 
 	it("keeps written comments open across files and sends them in one message", async () => {
-		const sendMessage = vi.fn().mockResolvedValue(undefined);
-		const { result } = renderHook(() => useFileAnnotation("sess-1", { sendMessage }));
+		const sendMessage = postMock.mockReset().mockResolvedValue({ data: {} });
+		const { result } = renderHook(() => useFileAnnotation("sess-1"));
 		const first = { path: "src/App.tsx", side: "new" as const, line: 12, scope: "combined", surface: "review" as const };
 		const second = { path: "src/lib/api.ts", side: "old" as const, line: 4, scope: "combined", surface: "review" as const };
 		const third = { path: "README.md", side: "file" as const, scope: "combined", surface: "review" as const };
@@ -83,7 +69,7 @@ describe("useFileAnnotation", () => {
 		await act(async () => result.current.submit());
 
 		expect(sendMessage).toHaveBeenCalledOnce();
-		const message = sendMessage.mock.calls[0][0] as string;
+		const message = sendMessage.mock.calls[0][1].body.message as string;
 		expect(message).toContain("3 inline feedback comments");
 		expect(message.indexOf("Rename this prop.")).toBeLessThan(message.indexOf("Keep the old guard."));
 		expect(message.indexOf("Keep the old guard.")).toBeLessThan(message.indexOf("Mention the new flag."));
@@ -92,8 +78,8 @@ describe("useFileAnnotation", () => {
 
 	it("sends only its own comment from a box and keeps the others open", async () => {
 		vi.useFakeTimers();
-		const sendMessage = vi.fn().mockResolvedValue(undefined);
-		const { result } = renderHook(() => useFileAnnotation("sess-1", { sendMessage }));
+		const sendMessage = postMock.mockReset().mockResolvedValue({ data: {} });
+		const { result } = renderHook(() => useFileAnnotation("sess-1"));
 		const first = { path: "src/App.tsx", side: "new" as const, line: 12, surface: "review" as const };
 		const second = { path: "src/lib/api.ts", side: "old" as const, line: 4, surface: "review" as const };
 		act(() => result.current.begin(first));
@@ -103,8 +89,8 @@ describe("useFileAnnotation", () => {
 		await act(async () => result.current.submit(second, "Keep the old guard."));
 
 		expect(sendMessage).toHaveBeenCalledOnce();
-		expect(sendMessage.mock.calls[0][0]).toContain("Keep the old guard.");
-		expect(sendMessage.mock.calls[0][0]).not.toContain("Rename this prop.");
+		expect(sendMessage.mock.calls[0][1].body.message).toContain("Keep the old guard.");
+		expect(sendMessage.mock.calls[0][1].body.message).not.toContain("Rename this prop.");
 		expect(result.current.statusFor(second)).toBe("sent");
 		expect(result.current.statusFor(first)).toBe("idle");
 
@@ -141,8 +127,8 @@ describe("useFileAnnotation", () => {
 	});
 
 	it("skips empty boxes and keeps every comment for a retry when the send fails", async () => {
-		const sendMessage = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
-		const { result } = renderHook(() => useFileAnnotation("sess-1", { sendMessage }));
+		const sendMessage = postMock.mockReset().mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ data: {} });
+		const { result } = renderHook(() => useFileAnnotation("sess-1"));
 		const first = { path: "src/App.tsx", side: "new" as const, line: 12, surface: "focused" as const };
 		const second = { path: "src/lib/api.ts", side: "new" as const, line: 30, surface: "focused" as const };
 		act(() => result.current.begin(first));
@@ -153,7 +139,7 @@ describe("useFileAnnotation", () => {
 
 		expect(result.current.status).toBe("error");
 		expect(result.current.draftFor(first)).toBe("Only this one has text.");
-		expect(sendMessage.mock.calls[0][0]).not.toContain("src/lib/api.ts");
+		expect(sendMessage.mock.calls[0][1].body.message).not.toContain("src/lib/api.ts");
 
 		await act(async () => result.current.submit());
 		expect(sendMessage).toHaveBeenCalledTimes(2);

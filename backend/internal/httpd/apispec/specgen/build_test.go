@@ -3,11 +3,11 @@ package specgen_test
 import (
 	"bytes"
 	"slices"
-	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec/specgen"
 )
@@ -80,27 +80,6 @@ func TestBuild_MatchesEmbedded(t *testing.T) {
 	}
 }
 
-func TestBuild_TelemetryIdentityUsesNamedSchema(t *testing.T) {
-	got, err := specgen.Build()
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
-	var doc struct {
-		Components struct {
-			Schemas map[string]openAPISchemaNode `yaml:"schemas"`
-		} `yaml:"components"`
-	}
-	if err := yaml.Unmarshal(got, &doc); err != nil {
-		t.Fatalf("parse generated OpenAPI: %v", err)
-	}
-	if _, ok := doc.Components.Schemas["TelemetryIdentityResponse"]; !ok {
-		t.Fatal("named TelemetryIdentityResponse schema is missing")
-	}
-	if _, ok := doc.Components.Schemas["ControllersTelemetryIdentityResponse"]; ok {
-		t.Fatal("default controller-prefixed telemetry identity schema remains")
-	}
-}
-
 func TestBuild_InstallJobTargetRemainsAnEnum(t *testing.T) {
 	got, err := specgen.Build()
 	if err != nil {
@@ -115,43 +94,10 @@ func TestBuild_InstallJobTargetRemainsAnEnum(t *testing.T) {
 		t.Fatalf("parse generated OpenAPI: %v", err)
 	}
 	targets := doc.Components.Schemas["InstallJob"].Properties["target"].Enum
-	for _, target := range []string{"tmux", "cloudflared", "cursor", "prime-agent"} {
+	for _, target := range []string{"tmux", "gh", "codex", "deepseek-harness", "docker-agent"} {
 		if !slices.Contains(targets, target) {
 			t.Fatalf("InstallJob.target enum = %v, missing %q", targets, target)
 		}
-	}
-}
-
-func TestBuild_SpawnHarnessEnumIncludesPrimeAgent(t *testing.T) {
-	got, err := specgen.Build()
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
-	if !strings.Contains(string(got), "          - prime-agent\n") {
-		t.Fatal("SpawnSessionRequest harness enum does not contain prime-agent")
-	}
-}
-
-func TestBuild_DelegateAgentEnumIncludesPrimeAgent(t *testing.T) {
-	got, err := specgen.Build()
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
-	var doc struct {
-		Components struct {
-			Schemas map[string]struct {
-				Properties map[string]struct {
-					Enum []string `yaml:"enum"`
-				} `yaml:"properties"`
-			} `yaml:"schemas"`
-		} `yaml:"components"`
-	}
-	if err := yaml.Unmarshal(got, &doc); err != nil {
-		t.Fatalf("parse generated OpenAPI: %v", err)
-	}
-	agents := doc.Components.Schemas["DelegateTaskRequest"].Properties["agent"].Enum
-	if !slices.Contains(agents, "prime-agent") {
-		t.Fatalf("DelegateTaskRequest agent enum = %v, want prime-agent", agents)
 	}
 }
 
@@ -319,45 +265,6 @@ func schemaAllowsNull(node openAPISchemaNode) bool {
 	return containsNull(node.Type)
 }
 
-func TestBuild_OMPIsPubliclySpawnable(t *testing.T) {
-	doc := buildSchemas(t)
-	harnesses := doc.Components.Schemas["SpawnSessionRequest"].Properties["harness"].Enum
-	if !slices.Contains(harnesses, "omp") {
-		t.Fatalf("SpawnSessionRequest harness enum = %v, want omp", harnesses)
-	}
-}
-
-func TestBuild_FXPublicHarnessContracts(t *testing.T) {
-	doc := buildSchemas(t)
-	for schema, field := range map[string]string{
-		"SpawnSessionRequest": "harness", "DelegateTaskRequest": "agent", "InstallJob": "target",
-	} {
-		if values := doc.Components.Schemas[schema].Properties[field].Enum; !slices.Contains(values, "fx") {
-			t.Errorf("%s.%s enum = %v, want fx", schema, field, values)
-		}
-	}
-}
-
-func TestBuild_OMPIsPubliclyDelegatable(t *testing.T) {
-	doc := buildSchemas(t)
-	agents := doc.Components.Schemas["DelegateTaskRequest"].Properties["agent"].Enum
-	if !slices.Contains(agents, "omp") {
-		t.Fatalf("DelegateTaskRequest agent enum = %v, want omp", agents)
-	}
-}
-
-func TestBuild_CodewhaleIsPubliclySpawnableAndDelegatable(t *testing.T) {
-	doc := buildSchemas(t)
-	harnesses := doc.Components.Schemas["SpawnSessionRequest"].Properties["harness"].Enum
-	if !slices.Contains(harnesses, "codewhale") {
-		t.Fatalf("SpawnSessionRequest harness enum = %v, want codewhale", harnesses)
-	}
-	agents := doc.Components.Schemas["DelegateTaskRequest"].Properties["agent"].Enum
-	if !slices.Contains(agents, "codewhale") {
-		t.Fatalf("DelegateTaskRequest agent enum = %v, want codewhale", agents)
-	}
-}
-
 type schemaDocument struct {
 	Components struct {
 		Schemas map[string]struct {
@@ -399,4 +306,30 @@ func TestBuild_Deterministic(t *testing.T) {
 
 func normalizeYAML(in []byte) []byte {
 	return bytes.ReplaceAll(in, []byte("\r\n"), []byte("\n"))
+}
+
+func TestBuildHarnessEnumsMatchSupportedVocabulary(t *testing.T) {
+	doc := buildSchemas(t)
+	workers, reviewers := []string{}, []string{}
+	for _, h := range domain.AllHarnesses {
+		workers = append(workers, string(h))
+	}
+	for _, h := range domain.AllReviewerHarnesses {
+		reviewers = append(reviewers, string(h))
+	}
+	for _, tc := range []struct {
+		schema, field string
+		want          []string
+	}{
+		{"SpawnSessionRequest", "harness", workers}, {"DelegateTaskRequest", "agent", workers},
+		{"SetSessionReviewerRequest", "harness", reviewers}, {"TriggerReviewRequest", "harness", reviewers},
+	} {
+		got := slices.Clone(doc.Components.Schemas[tc.schema].Properties[tc.field].Enum)
+		want := slices.Clone(tc.want)
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s.%s = %v, want %v", tc.schema, tc.field, got, want)
+		}
+	}
 }
