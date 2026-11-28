@@ -1053,8 +1053,6 @@
 	"inspector.rerunReviewTitle": "Повторить ревью этого коммита?",
 	"inspector.rerunReviewWarning": "Этот коммит уже прошёл ревью. Вы уверены, что хотите повторить ревью того же коммита?",
 	"inspector.rerunReviewConfirm": "Повторить ревью коммита",
-	"inspector.reviewAlreadyRanForCommit": "Этот коммит уже проходил ревью. Отправьте новый коммит, чтобы запустить ещё одно ревью.",
-	"inspector.reviewAlreadyRanShort": "Этот коммит уже проходил ревью",
 	"inspector.reviewBySource.ao": "Ревью агентов",
 	"inspector.reviewBySource.github": "Внешние ревью",
 	"inspector.unresolvedCount": "Нерешённых комментариев: {{count}}",

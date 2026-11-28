@@ -85,8 +85,6 @@ import type {
 	CloudCpTeamMemberAccess,
 	CloudCpTeamMemberInput,
 	CloudCpSessionChildrenResponse,
-	CloudCpHarnessInspectResponse,
-	CloudCpHarnessStatus,
 	CloudCpSessionListResponse,
 	CloudCpResumeSessionResponse,
 	CloudCpRetrySessionStartupResponse,
@@ -223,17 +221,6 @@ export interface CloudCpClient {
 		body: CloudCpUpdateSessionPreferencesRequest,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpSessionResponse>;
-	inspectSessionReviewerHarnesses(
-		orgId: string,
-		sessionId: string,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpHarnessInspectResponse>;
-	installSessionReviewerHarness(
-		orgId: string,
-		sessionId: string,
-		harness: string,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpHarnessStatus>;
 	setSessionAutoInjectCI(orgId: string, sessionId: string, autoInjectCI: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSessionResponse>;
 	setSessionAutoInjectReview(orgId: string, sessionId: string, autoInjectReview: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSessionResponse>;
 	setSessionMergePolicy(orgId: string, sessionId: string, terminateOnPrMerge: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSessionResponse>;
@@ -304,16 +291,6 @@ export interface CloudCpClient {
 		sessionId: string,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpSessionReviewState>;
-	triggerSessionReviews(
-		orgId: string,
-		sessionId: string,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpSessionReviewState>;
-	cancelSessionReviews(
-		orgId: string,
-		sessionId: string,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpSessionReviewState>;
 	mergePullRequest(orgId: string, sessionId: string, number: number, prUrl: string, expectedHeadSha: string, options?: CloudCpRequestOptions): Promise<{ status: string }>;
 	/** Ask a shared project's owner to merge a pull request this person may not merge. */
 	requestPullRequestMerge(orgId: string, sessionId: string, number: number, prUrl: string, options?: CloudCpRequestOptions): Promise<{ mergeRequest: CloudCpMergeRequest }>;
@@ -359,12 +336,6 @@ export interface CloudCpClient {
 		orgId: string,
 		sessionId: string,
 		body: CloudCpSendMessageRequest,
-		options?: CloudCpMutationOptions,
-	): Promise<CloudCpSendMessageResponse>;
-	sendSessionReviewToWorker(
-		orgId: string,
-		sessionId: string,
-		reviewRunId: string,
 		options?: CloudCpMutationOptions,
 	): Promise<CloudCpSendMessageResponse>;
 	listChatModels(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpChatModelsResponse>;
@@ -836,12 +807,6 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("PATCH", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/merge-policy`, { body: { terminateOnPrMerge }, signal: o?.signal }),
 		updateSessionPreferences: (orgId, sessionId, body, o) =>
 			requestJson("PATCH", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/preferences`, { body, signal: o?.signal }),
-		inspectSessionReviewerHarnesses: (orgId, sessionId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/reviewer-harnesses`, { signal: o?.signal }),
-		installSessionReviewerHarness: (orgId, sessionId, harness, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/reviewer-harnesses/${seg(harness)}/install`, {
-				signal: o?.signal,
-			}),
 		listCoderTemplates: (orgId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sandbox/coder/templates`, { signal: o?.signal }),
 		getCoderTemplateParameters: (orgId, templateId, o) =>
@@ -893,10 +858,6 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		getSessionReviewState: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/reviews`, { signal: o?.signal }),
-		triggerSessionReviews: (orgId, sessionId, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/reviews/trigger`, { signal: o?.signal }),
-		cancelSessionReviews: (orgId, sessionId, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/reviews/cancel`, { signal: o?.signal }),
 		resumeSession: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/resume`, {
 				signal: o?.signal,
@@ -953,11 +914,6 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		sendSessionMessage: (orgId, sessionId, body, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/messages`, {
 				body,
-				signal: o?.signal,
-				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
-			}),
-		sendSessionReviewToWorker: (orgId, sessionId, reviewRunId, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/reviews/${seg(reviewRunId)}/send`, {
 				signal: o?.signal,
 				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
 			}),

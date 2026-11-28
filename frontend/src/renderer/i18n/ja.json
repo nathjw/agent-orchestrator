@@ -1037,8 +1037,6 @@
 	"inspector.rerunReviewTitle": "このコミットを再レビューしますか？",
 	"inspector.rerunReviewWarning": "このコミットはすでにレビュー済みです。同じコミットを再レビューしてもよろしいですか？",
 	"inspector.rerunReviewConfirm": "再レビューする",
-	"inspector.reviewAlreadyRanForCommit": "このコミットはすでにレビュー済みです。別のレビューを実行するには新しいコミットをプッシュしてください。",
-	"inspector.reviewAlreadyRanShort": "このコミットはすでにレビュー済みです",
 	"inspector.reviewBySource.ao": "エージェントレビュー",
 	"inspector.reviewBySource.github": "外部レビュー",
 	"inspector.unresolvedCount": "未解決 {{count}} 件",

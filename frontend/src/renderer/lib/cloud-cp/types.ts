@@ -1159,17 +1159,6 @@ export interface CloudCpSessionReviewState {
 	reviewerSurface?: CloudCpReviewerSurface;
 }
 
-export interface CloudCpHarnessStatus {
-	harness: "claude-code" | "codex" | "cursor";
-	status: "missing" | "ready" | "failed";
-	version?: string;
-	error?: string;
-}
-
-export interface CloudCpHarnessInspectResponse {
-	harnesses: CloudCpHarnessStatus[];
-}
-
 // ---------------------------------------------------------------------------
 // Harness versions (`harness_version_handlers.go`)
 // ---------------------------------------------------------------------------

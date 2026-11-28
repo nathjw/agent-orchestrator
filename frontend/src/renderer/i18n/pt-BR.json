@@ -1051,8 +1051,6 @@
 	"inspector.rerunReviewTitle": "Revisar este commit novamente?",
 	"inspector.rerunReviewWarning": "Este commit já foi revisado. Tem certeza de que deseja revisar o mesmo commit novamente?",
 	"inspector.rerunReviewConfirm": "Revisar novamente",
-	"inspector.reviewAlreadyRanForCommit": "Este commit já foi revisado. Envie um novo commit para executar outra revisão.",
-	"inspector.reviewAlreadyRanShort": "Este commit já foi revisado",
 	"inspector.reviewBySource.ao": "Revisões de agentes",
 	"inspector.reviewBySource.github": "Revisões externas",
 	"inspector.unresolvedCount": "{{count}} não resolvidos",
