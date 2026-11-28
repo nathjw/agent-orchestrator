@@ -41,3 +41,5 @@ Commit both `backend/internal/httpd/apispec/openapi.yaml` and `frontend/src/api/
 Edit SQLite queries or add a migration, then run `npm run sqlc`; never hand-edit `backend/internal/storage/sqlite/gen`. Create migrations with `npm run migration:create -- <snake_case_name>`. The fork has one canonical baseline and an atomic transition from current pre-fork databases. Older schemas and future versions are rejected; no upstream migration history is retained. Add subsequent migrations rather than editing the baseline.
 
 Use feature branches, conventional commits, and the repository PR template. Never deploy or publish release artifacts as a test.
+
+Draft PRs targeting `main` run the same selected CI lanes as ready PRs. Stacked PRs targeting another branch wait until they target `main`; the `ci:full` label runs every lane on a PR to `main`.

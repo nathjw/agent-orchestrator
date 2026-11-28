@@ -15,9 +15,10 @@ test('a push to main runs every lane in full', () => {
   assert.deepEqual(pickLanes({ event: 'push' }), { lanes: Object.keys(LANES), full: true, vitest: 'all' });
 });
 
-test('drafts and stacked PRs run no lanes, even with ci:full', () => {
+test('draft PRs run selected lanes while stacked PRs wait for main', () => {
   const none = { lanes: [], full: false, vitest: '' };
-  assert.deepEqual(pickLanes(pr(['backend/a.go'], { draft: true, labels: ['ci:full'] })), none);
+  assert.deepEqual(pickLanes(pr(['backend/a.go'], { draft: true })).lanes, ['go', 'cli-e2e']);
+  assert.deepEqual(pickLanes(pr(['backend/a.go'], { draft: true, labels: ['ci:full'] })), { lanes: everyLane, full: true, vitest: 'all' });
   assert.deepEqual(pickLanes(pr(['backend/a.go'], { base: 'feat/parent' })), none);
 });
 

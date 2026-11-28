@@ -22,7 +22,7 @@ export function pickLanes({ event, draft = false, base = 'main', fork = false, l
   if (event === 'pull_request' && !draft && base !== 'main' && fork) {
     throw new Error(`This fork PR targets ${base}. CI cannot re-run it when it moves to main, so ci-ok stays red: target main and push again.`);
   }
-  if (event === 'pull_request' && (draft || base !== 'main')) {
+  if (event === 'pull_request' && base !== 'main') {
     return { lanes: [], full: false, vitest: '' };
   }
   const full = event !== 'pull_request' || labels.includes('ci:full');
