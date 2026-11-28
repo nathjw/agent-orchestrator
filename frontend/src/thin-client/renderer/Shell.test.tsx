@@ -39,7 +39,6 @@ vi.mock("../../renderer/hooks/useWorkspaceQuery", () => ({
 }));
 vi.mock("../../renderer/lib/event-transport", () => ({ createEventTransport: () => ({ connect: () => vi.fn() }) }));
 vi.mock("../../renderer/hooks/useRemoteNotifications", () => ({ connectRemoteNotificationStreams: () => vi.fn() }));
-vi.mock("../../renderer/hooks/useCloudCp", () => ({ useCloudCp: () => ({}) }));
 vi.mock("../../renderer/hooks/useRemoveProject", () => ({ useRemoveProject: () => vi.fn(), isRemoveTarget: vi.fn() }));
 vi.mock("./Sidebar", () => ({
 	// Deliberately leave these triggers enabled: the Shell guard must also

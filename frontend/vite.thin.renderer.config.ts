@@ -10,7 +10,6 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 // export change are build errors, making new cloud dependencies reviewable.
 export const THIN_REPLACEMENTS = {
 	"src/renderer/lib/cloud-session": "src/thin-client/renderer/no-cloud-session.ts",
-	"src/renderer/hooks/useCloudCp": "src/thin-client/renderer/no-cloud.ts",
 };
 const replacements = new Map(
 	Object.entries(THIN_REPLACEMENTS).map(([source, target]) => [path.join(root, source), path.join(root, target)]),

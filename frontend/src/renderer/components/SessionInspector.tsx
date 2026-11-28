@@ -59,7 +59,6 @@ import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { formatTimeCompact } from "../lib/format-time";
 import { AgentAvatar } from "./AgentAvatar";
 import { SessionArtifactsView, type ArtifactOpenRequest } from "./SessionArtifactsView";
-import { OrchestratorChildrenSection } from "./OrchestratorChildrenSection";
 import { SessionForksSection } from "./SessionForksSection";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { openPRTab, usePRTabs, type PRTabSection } from "../lib/pr-tabs";
@@ -454,7 +453,6 @@ const SummaryView = memo(function SummaryView({
 	// CI, review, and merge policies act on a PR. Standalone sessions keep Archive.
 	const scratchpadSession = session.workspaceId === STANDALONE_WORKSPACE_ID || standaloneAgent;
 	const showSessionControls = hasPRs || scratchpadSession;
-	const showWorkers = session.kind === "orchestrator" && usePreviewData;
 	const prView = usePRViewEnabled();
 	const stackNavigation = prGroups.stacks.length > 0 ? <TaskPRStacks groups={prGroups} focused={focusedPR} onFocus={prView ? focusPR : undefined} /> : null;
 	const orderedSummaries = prGroups.stacks.length > 0 ? prGroups.ordered.filter((pr): pr is SessionPRSummary => "state" in pr) : prSummaries;
@@ -555,7 +553,7 @@ const SummaryView = memo(function SummaryView({
 				/>
 			)}
 			completion={showSessionControls ? <SessionControls hostId={hostId} scratchpad={scratchpadSession} session={session} /> : undefined}
-			workers={showWorkers ? <OrchestratorChildrenSection session={session} /> : <SessionForksSection session={session} />}
+			workers={<SessionForksSection session={session} />}
 		/>
 	);
 });

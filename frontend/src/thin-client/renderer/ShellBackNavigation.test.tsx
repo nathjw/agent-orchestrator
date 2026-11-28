@@ -33,7 +33,6 @@ vi.mock("../../renderer/hooks/useAgentReadinessQuery", () => ({ useAgentReadines
 vi.mock("../../renderer/hooks/useWorkspaceQuery", () => ({ useRemoteWorkspaces: () => ({ data: [], failedHostIds: [] }), remoteWorkspaceQueryKey: (host: string) => ["workspaces", host] }));
 vi.mock("../../renderer/lib/event-transport", () => ({ createEventTransport: () => ({ connect: () => vi.fn() }) }));
 vi.mock("../../renderer/hooks/useRemoteNotifications", () => ({ connectRemoteNotificationStreams: () => vi.fn() }));
-vi.mock("../../renderer/hooks/useCloudCp", () => ({ useCloudCp: () => ({}) }));
 vi.mock("../../renderer/hooks/useRemoveProject", () => ({ useRemoveProject: () => vi.fn(), isRemoveTarget: vi.fn() }));
 vi.mock("./Sidebar", () => ({ ThinSidebar: ({ onPanel }: { onPanel: (panel: ThinPanel, host: string) => void }) => <>
 	<button onClick={() => onPanel("archive", "host")}>Archive</button>

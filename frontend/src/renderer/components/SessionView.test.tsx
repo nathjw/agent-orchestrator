@@ -28,27 +28,6 @@ const annotationOpen = vi.hoisted(() => ({ current: undefined as import("../../s
 const openShellTerminalMock = vi.hoisted(() => vi.fn());
 const adoptedShellHandles = vi.hoisted(() => new Map<string, string>());
 const closeShellTerminalMock = vi.hoisted(() => vi.fn());
-const cloudReviewGetMock = vi.hoisted(() => vi.fn());
-const cloudCpClientMock = vi.hoisted(() => ({
-	resumeSession: vi.fn(async () => ({ session: {} })),
-	requestWorkspaceCheckout: vi.fn(async () => undefined),
-	listChatEvents: vi.fn(),
-	getSession: vi.fn(),
-	getSessionReviewState: cloudReviewGetMock,
-	retrySessionStartup: vi.fn(),
-	// The presence heartbeat beats once the test document has focus.
-	touchSessionPresence: vi.fn(async () => undefined),
-}));
-const cloudResumeMock = cloudCpClientMock.resumeSession;
-const cloudRetryStartupMock = cloudCpClientMock.retrySessionStartup;
-const cloudGetSessionMock = cloudCpClientMock.getSession;
-const getCloudSessionMock = cloudCpClientMock.getSession;
-const listSessionEventsMock = cloudCpClientMock.listChatEvents;
-const autoAttachSessionTerminal = vi.hoisted(() => ({ current: true }));
-const refreshCloudSessionLifecycleMock = vi.hoisted(() => vi.fn(async () => undefined));
-const subscribeSessionEventsMock = vi.hoisted(() => vi.fn(async (_options: {
-	onEvent: (event: { type: string; createdAt: string; sessionId: string; sequence: number; payload: unknown }) => void;
-}) => undefined));
 const nativeFullScreenMock = vi.hoisted(() => vi.fn(() => false));
 const interfaceTransitionMock = vi.hoisted(() => ({
 	start: vi.fn(),
@@ -81,9 +60,6 @@ const chatSurfaceWorkState = vi.hoisted(() => ({
 	hasRunningTurn: false,
 	queuedTurnCount: 0,
 }));
-// The person's own Cloud workspace.
-const ownCloudOrgState = vi.hoisted(() => ({ org: { id: "cloud-org", slug: "mine", displayName: "Mine", role: "owner" } as { id: string; slug: string; displayName: string; role: string } | undefined }));
-const cloudGateState = vi.hoisted(() => ({ cloudEnabled: true }));
 const workspaceSessionLookup = vi.hoisted(() => vi.fn());
 const resumeAgentPostMock = vi.hoisted(() => vi.fn());
 
@@ -117,37 +93,6 @@ vi.mock("../lib/platform", () => ({
 }));
 vi.mock("../hooks/useWindowFullScreen", () => ({
 	useWindowFullScreen: () => nativeFullScreenMock(),
-}));
-vi.mock("../hooks/useCloudGate", () => ({
-	useCloudGate: () => ({ cloudEnabled: cloudGateState.cloudEnabled, localEnabled: true, client: "" }),
-}));
-// A test that names the session organization's features gets them; the rest
-// read the offering as the real hook does.
-const sessionOfferingFeatures = vi.hoisted(() => ({ current: undefined as string[] | undefined }));
-vi.mock("../hooks/useCloudOffering", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("../hooks/useCloudOffering")>();
-	return {
-		...actual,
-		useCloudOffering: (...args: Parameters<typeof actual.useCloudOffering>) => {
-			const offering = actual.useCloudOffering(...args);
-			return sessionOfferingFeatures.current ? { ...offering, features: sessionOfferingFeatures.current } : offering;
-		},
-	};
-});
-vi.mock("../hooks/useCloudOrg", () => ({
-	useCloudOrg: () => ({ org: ownCloudOrgState.org, isLoading: false, error: null, refetch: vi.fn(), ready: true }),
-}));
-vi.mock("../hooks/useCloudCp", () => ({
-	useCloudCp: () => ({
-		baseUrl: "https://cloud.example.test",
-		userId: "guest-user",
-		client: cloudCpClientMock,
-		ready: true,
-	}),
-}));
-vi.mock("../lib/cloud-cp/stream-bridge", () => ({
-	subscribeSessionEventsBridged: subscribeSessionEventsMock,
-	subscribeSessionLiveBridged: vi.fn(async () => undefined),
 }));
 vi.mock("../hooks/useSessionInterfaceTransition", async (importOriginal) => ({
 	...await importOriginal<typeof import("../hooks/useSessionInterfaceTransition")>(),
@@ -489,7 +434,6 @@ vi.mock("./CenterPane", () => ({
 		onCloseShellTerminal,
 		onSelectShellTerminal,
 		onSelectSessionTerminal,
-		onSessionTerminalAttached,
 		onSelectReviewerTerminal,
 		topbarActions,
 		sessionTabAction,
@@ -520,11 +464,7 @@ vi.mock("./CenterPane", () => ({
 		terminalTarget?: { kind: string; handleId?: string };
 		auxiliaryTabOrder?: string[];
 	}) => {
-		useEffect(() => {
-			if (autoAttachSessionTerminal.current && session?.cloud && session.runtimeConnected && (session.cloud.observedState === "running" || session.terminalGeneration)) {
-				onSessionTerminalAttached?.(true);
-			}
-		}, [onSessionTerminalAttached, session?.cloud, session?.runtimeConnected, session?.terminalGeneration]);
+
 		return (
 		<div data-testid="terminal-center" data-agent-input-disabled={agentInputDisabled ? "true" : "false"} data-terminal-generation={terminalGeneration ?? ""}>
 
@@ -796,9 +736,6 @@ vi.mock("../lib/shell-context", async (importOriginal) => ({
 }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	workspaceQueryKeyForHost: (hostId?: string) => hostId ? ["remote-workspaces", hostId] : ["workspaces"],
-	refetchCloudProjectsForUnknownSessions: vi.fn(),
-	refreshCloudSessionLifecycle: refreshCloudSessionLifecycleMock,
-	cloudSessionsQueryKey: ["cloud-sessions"],
 	useRemoteSessionProjectKind: () => undefined,
 	workspaceQueryKey: ["workspaces"],
 	useWorkspaceQuery: () => ({
@@ -972,7 +909,6 @@ describe("SessionView", () => {
 	}
 
 	beforeEach(() => {
-		cloudGateState.cloudEnabled = true;
 		for (const sessionId of ["sess-1", "sess-2", "sess-orch", "sess-cross-project"]) {
 			setChatDraftBoundary(sessionId, "composer", undefined);
 			setChatDraftBoundary(sessionId, "inline-edit", undefined);
@@ -1038,20 +974,6 @@ describe("SessionView", () => {
 			optimistic: true,
 		}));
 		closeShellTerminalMock.mockReset();
-		cloudResumeMock.mockReset();
-		cloudResumeMock.mockResolvedValue({ session: {} });
-		cloudRetryStartupMock.mockReset();
-		cloudRetryStartupMock.mockResolvedValue({ session: {} });
-		cloudReviewGetMock.mockReset();
-		cloudReviewGetMock.mockResolvedValue({ sessionId: "sess-2", reviews: [], runs: [] });
-		cloudGetSessionMock.mockReset();
-		subscribeSessionEventsMock.mockClear();
-		refreshCloudSessionLifecycleMock.mockClear();
-		listSessionEventsMock.mockReset();
-		listSessionEventsMock.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
-		getCloudSessionMock.mockReset();
-		autoAttachSessionTerminal.current = true;
-		cloudGetSessionMock.mockResolvedValue({ session: { activityState: "idle", status: "idle" } });
 		interfaceTransitionMock.start.mockReset();
 		interfaceTransitionMock.refreshStatus.mockReset();
 		interfaceTransitionMock.refreshStatus.mockImplementation(
