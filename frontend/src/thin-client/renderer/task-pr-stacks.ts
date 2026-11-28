@@ -26,8 +26,9 @@ function newestObservations(reads: StackRead[]) {
 
 function taskPRsByURL(prs: TaskPR[]) {
 	const linked = new Map<string, TaskPR>();
+	const summaries = new Map(prs.flatMap((pr) => "state" in pr ? [[pr.url, pr] as const] : []));
 	for (const pr of prs) {
-		const key = taskPRKey(pr);
+		const key = taskPRKey("state" in pr ? pr : summaries.get(pr.url) ?? pr);
 		if (!linked.has(key) || "state" in pr) linked.set(key, pr);
 	}
 	return linked;

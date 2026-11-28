@@ -109,10 +109,13 @@ describe("task stack presentation", () => {
 	it.each([false, true])("normalizes tracked browser links and retains reference URLs (compact=%s)", (compact) => {
 		const stacked = pr(1, { url: "https://api.github.com/repos/acme/repo/pulls/1", htmlUrl: pr(1).url });
 		const raw = pr(8, { url: "https://api.github.com/repos/acme/repo/pulls/8", htmlUrl: pr(8).url, repo: "" });
-		const ref = reference(9);
-		render(<TaskPRStacks compact={compact} groups={groupTaskPRs([stacked, raw, ref], [read(stack([pr(1)]))])} />);
+		const ref = { ...reference(9), url: `${pr(9).url}?tab=files#discussion` };
+		const alias = { ...reference(8), url: raw.url };
+		const linked = compact ? [alias, stacked, raw, ref] : [stacked, raw, alias, ref];
+		render(<TaskPRStacks compact={compact} groups={groupTaskPRs(linked, [read(stack([pr(1)]))])} />);
 		expect(screen.getByRole("link", { name: "acme/repo #1 Change 1, open" })).toHaveAttribute("href", stacked.htmlUrl);
 		const others = within(screen.getByRole("list", { name: "Other pull requests" }));
+		expect(others.getAllByRole("link")).toHaveLength(2);
 		expect(others.getByRole("link", { name: "acme/repo #8 Change 8, open" })).toHaveAttribute("href", raw.htmlUrl);
 		expect(others.getByRole("link", { name: "acme/repo #9" })).toHaveAttribute("href", ref.url);
 	});
