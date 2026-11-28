@@ -271,13 +271,8 @@ func normalizeHookPayload(payload []byte) []byte {
 	return bytes.TrimPrefix(payload, []byte("\xef\xbb\xbf"))
 }
 
-// hookAgentSessionIDForHarness is shared by worker and reviewer hooks. Cline
-// must not inherit generic task/conversation aliases when its parser rejects them.
+// hookAgentSessionIDForHarness is shared by worker and reviewer hooks.
 func hookAgentSessionIDForHarness(agent string, payload []byte) string {
-	if agent == "cline" {
-		id, _ := activitydispatch.AgentSessionID(agent, payload)
-		return id
-	}
 	if activitydispatch.SupportsHarness(domain.AgentHarness(agent)) {
 		return hookAgentSessionID(payload)
 	}

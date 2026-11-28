@@ -22,7 +22,7 @@ func TestDeriverTokensAreKnownHarnesses(t *testing.T) {
 }
 
 func TestSupportsHarness(t *testing.T) {
-	for _, h := range []domain.AgentHarness{domain.HarnessCodex, domain.HarnessClaudeCode, domain.HarnessGrok, domain.HarnessMuse, domain.HarnessOpenCode, domain.HarnessOpenCodeV2, domain.HarnessKimi, domain.HarnessAmp, domain.HarnessPi, domain.HarnessContinue, domain.HarnessAider, domain.HarnessOMP, domain.HarnessCommandCode} {
+	for _, h := range []domain.AgentHarness{domain.HarnessCodex, domain.HarnessClaudeCode, domain.HarnessGrok, domain.HarnessOpenCode, domain.HarnessOpenCodeV2, domain.HarnessKimi, domain.HarnessAider, domain.HarnessCommandCode} {
 		if !SupportsHarness(h) {
 			t.Errorf("SupportsHarness(%q) = false, want true", h)
 		}
@@ -42,45 +42,15 @@ func TestOpenCodeV2DispatchesManagedPluginActivity(t *testing.T) {
 	}
 }
 
-func TestOMPDispatchesManagedExtensionActivity(t *testing.T) {
-	got, ok := Derive("omp", "permission-request", []byte(`{"tool_name":"bash"}`))
-	if !ok || got != domain.ActivityWaitingInput {
-		t.Fatalf("Derive(omp, permission-request) = (%q, %v), want (%q, true)", got, ok, domain.ActivityWaitingInput)
-	}
-}
-
-func TestAmpPiAndAuggieDispatchActivity(t *testing.T) {
-	tests := []struct {
-		agent   string
-		event   string
-		payload string
-		want    domain.ActivityState
-	}{
-		{agent: "amp", event: "thread-state", payload: `{"state":"awaiting-approval"}`, want: domain.ActivityWaitingInput},
-		{agent: "pi", event: "user-prompt-submit", payload: `{}`, want: domain.ActivityActive},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.agent, func(t *testing.T) {
-			got, ok := Derive(tt.agent, tt.event, []byte(tt.payload))
-			if !ok || got != tt.want {
-				t.Fatalf("Derive(%q, %q) = (%q, %v), want (%q, true)", tt.agent, tt.event, got, ok, tt.want)
-			}
-		})
-	}
-}
-
 func TestSignalCoverageForHarness(t *testing.T) {
 	tests := []struct {
 		harness domain.AgentHarness
 		want    SignalCoverage
 	}{
 		{domain.HarnessClaudeCode, SignalCoverageComplete},
-		{domain.HarnessContinue, SignalCoveragePartial},
 		{domain.HarnessAider, SignalCoveragePartial},
 		{domain.HarnessCommandCode, SignalCoveragePartial},
 		{domain.HarnessMemcode, SignalCoveragePartial},
-		{domain.HarnessCrush, SignalCoverageNone},
 	}
 
 	for _, tt := range tests {
@@ -163,13 +133,6 @@ func TestAiderDerivesCompletionNotification(t *testing.T) {
 	}
 }
 
-func TestContinueDerivesClaudeCompatibleNeedsInput(t *testing.T) {
-	got, ok := Derive("continue", "notification", []byte(`{"notification_type":"agent_needs_input"}`))
-	if !ok || got != domain.ActivityWaitingInput {
-		t.Fatalf("Derive(continue, notification) = (%q, %v), want (%q, true)", got, ok, domain.ActivityWaitingInput)
-	}
-}
-
 func TestCursorDerivesManagedHookActivity(t *testing.T) {
 	tests := []struct {
 		event string
@@ -190,28 +153,6 @@ func TestCursorDerivesManagedHookActivity(t *testing.T) {
 	}
 	if got, ok := Derive("cursor", "before-shell-execution", []byte(`{}`)); ok {
 		t.Fatalf("Derive(cursor, before-shell-execution) = (%q, true), want no activity from deriver", got)
-	}
-}
-
-func TestMuseDerivesManagedHookActivity(t *testing.T) {
-	tests := []struct {
-		event string
-		want  domain.ActivityState
-	}{
-		{"user-prompt-submit", domain.ActivityActive},
-		{"permission-request", domain.ActivityBlocked},
-		{"stop", domain.ActivityIdle},
-	}
-	for _, tt := range tests {
-		t.Run(tt.event, func(t *testing.T) {
-			got, ok := Derive("muse", tt.event, []byte(`{}`))
-			if !ok || got != tt.want {
-				t.Fatalf("Derive(muse, %q) = (%q, %v), want (%q, true)", tt.event, got, ok, tt.want)
-			}
-		})
-	}
-	if got, ok := Derive("muse", "session-start", []byte(`{}`)); ok {
-		t.Fatalf("Derive(muse, session-start) = (%q, true), want metadata-only", got)
 	}
 }
 

@@ -12,7 +12,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/gemini"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/grok"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/pi"
 	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -120,7 +119,7 @@ func TestTerminalRestartAfterInputThatChangedNothing(t *testing.T) {
 func TestTerminalRefreshCapabilities(t *testing.T) {
 	for harness, agent := range map[domain.AgentHarness]ports.Agent{
 		domain.HarnessClaudeCode: claudecode.New(), domain.HarnessCodex: codex.New(),
-		domain.HarnessOpenCode: opencode.New(), domain.HarnessPi: pi.New(), domain.HarnessGrok: grok.New(),
+		domain.HarnessOpenCode: opencode.New(), domain.HarnessGrok: grok.New(),
 		domain.HarnessCursor: cursor.New(), domain.HarnessGemini: gemini.New(),
 	} {
 		t.Run(string(harness), func(t *testing.T) {

@@ -10,15 +10,9 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/aider"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cline"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/continueagent"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/crush"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/droid"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kiro"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/minimaxcode"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/muse"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -254,53 +248,12 @@ func TestPollKeepsGenuineLongCodexTurnActive(t *testing.T) {
 	}
 }
 
-func TestPollContinuouslyReconcilesMuse(t *testing.T) {
-	now := time.Unix(500, 0).UTC()
-	tests := []struct {
-		name    string
-		current domain.ActivityState
-		output  string
-		want    domain.ActivityState
-		event   string
-	}{
-		{"fresh active to waiting", domain.ActivityActive, "◆ Request user input AO Muse Fix  1m 02s)\n", domain.ActivityWaitingInput, "terminal-waiting-input"},
-		{"waiting to active", domain.ActivityWaitingInput, "◇ Finishing up (25s · esc to interrupt)\n", domain.ActivityActive, "terminal-active"},
-		{"idle to waiting", domain.ActivityIdle, "Enter to select · ↑/↓ to move · Tab for an optional note · Esc to interrupt\n", domain.ActivityWaitingInput, "terminal-waiting-input"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			session := activeSession(now, domain.HarnessMuse)
-			session.Activity = domain.Activity{State: tt.current, LastActivityAt: now.Add(-time.Second)}
-			session.UpdatedAt = now.Add(-time.Second)
-			sink := &fakeSink{}
-			observer := New(
-				fakeSessions{rows: []domain.SessionRecord{session}},
-				sink,
-				&fakeRuntime{output: tt.output},
-				fakeAgents{domain.HarnessMuse: muse.New()},
-				Config{Clock: func() time.Time { return now }, Logger: testLogger()},
-			)
-
-			if err := observer.Poll(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-			if len(sink.signals) != 1 || sink.signals[0].State != tt.want || sink.signals[0].Event != tt.event {
-				t.Fatalf("unexpected reconciliation: %+v", sink.signals)
-			}
-		})
-	}
-}
-
 func TestPollPreservesHookBlockedContinuousDetectors(t *testing.T) {
 	for _, tt := range []struct {
 		harness domain.AgentHarness
 		agent   ports.Agent
 	}{
 		{domain.HarnessAider, aider.New()},
-		{domain.HarnessCline, cline.New()},
-		{domain.HarnessContinue, continueagent.New()},
-		{domain.HarnessKiro, kiro.New()},
-		{domain.HarnessMuse, muse.New()},
 		{domain.HarnessFake, unrenderedWaitingAgent{}},
 	} {
 		t.Run(string(tt.harness), func(t *testing.T) {
@@ -315,39 +268,6 @@ func TestPollPreservesHookBlockedContinuousDetectors(t *testing.T) {
 			}
 			if runtime.calls != 0 || len(sink.signals) != 0 {
 				t.Fatalf("hook-owned block was sampled or reconciled: output calls=%d signals=%+v", runtime.calls, sink.signals)
-			}
-		})
-	}
-}
-
-func TestPollReconcilesWaitingCrushAfterUserResponds(t *testing.T) {
-	for _, tt := range []struct {
-		name   string
-		output string
-		want   domain.ActivityState
-	}{
-		{name: "resumed active", output: "> Working!\n", want: domain.ActivityActive},
-		{name: "resumed idle", output: "> Ready?\n", want: domain.ActivityIdle},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			now := time.Unix(500, 0).UTC()
-			session := activeSession(now, domain.HarnessCrush)
-			session.Activity = domain.Activity{State: domain.ActivityWaitingInput, LastActivityAt: now.Add(-time.Second)}
-			session.UpdatedAt = now.Add(-time.Second)
-			sink := &fakeSink{}
-			observer := New(
-				fakeSessions{rows: []domain.SessionRecord{session}},
-				sink,
-				&fakeRuntime{output: tt.output},
-				fakeAgents{domain.HarnessCrush: crush.New()},
-				Config{Clock: func() time.Time { return now }, Logger: testLogger()},
-			)
-
-			if err := observer.Poll(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-			if len(sink.signals) != 1 || sink.signals[0].State != tt.want {
-				t.Fatalf("unexpected reconciliation: %+v", sink.signals)
 			}
 		})
 	}
@@ -381,10 +301,10 @@ func TestPollLeavesOtherHarnessesUntouched(t *testing.T) {
 	sink := &fakeSink{}
 	runtime := &fakeRuntime{output: "› prompt\nmodel · ~/project\n"}
 	observer := New(
-		fakeSessions{rows: []domain.SessionRecord{activeSession(now, domain.HarnessDroid)}},
+		fakeSessions{rows: []domain.SessionRecord{activeSession(now, domain.HarnessFake)}},
 		sink,
 		runtime,
-		fakeAgents{domain.HarnessDroid: droid.New()},
+		fakeAgents{domain.HarnessFake: struct{ ports.Agent }{}},
 		Config{Clock: func() time.Time { return now }, Logger: testLogger()},
 	)
 
