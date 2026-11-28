@@ -1128,12 +1128,12 @@ func TestLoginExcludesTerminalLoginSurvivingDaemonRestart(t *testing.T) {
 	dataDir := t.TempDir()
 	terminals := &survivingAuthTerminals{
 		terminals: []shellterm.ShellTerminal{
-			{HandleID: "github", Title: "Connect GitHub"},
+			{HandleID: "managed-codex", Title: "Log in to a Codex account"},
 			{HandleID: "claude", Title: "Log in to Claude Code"},
 			{HandleID: "codex", Title: "Log in to Codex"},
 		},
-		alive:  map[string]bool{"github": true, "claude": true, "codex": true},
-		owners: map[string]string{"github": "github-auth", "claude": "agentauth:claude-code", "codex": "agentauth:codex"},
+		alive:  map[string]bool{"managed-codex": true, "claude": true, "codex": true},
+		owners: map[string]string{"managed-codex": "codex-account-auth", "claude": "agentauth:claude-code", "codex": "agentauth:codex"},
 	}
 	// A fresh Service discovers ownership from the surviving terminal records.
 	svc := NewWithAgentResolver(executableFinderFunc(func(name string) (string, error) { return "/test/bin/" + name, nil }), nil, terminals, dataDir)

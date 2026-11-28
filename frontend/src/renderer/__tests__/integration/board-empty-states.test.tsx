@@ -13,19 +13,12 @@ function render(ui: ReactNode) {
 	};
 }
 
-// Drives the real useWorkspaceQuery + SessionsBoard end to end for the two
-// first-run states, mocking only the HTTP client, the router, and the native
-// folder picker: an empty daemon shows the import chooser (no column shells), a
-// fresh project shows the task invitation, and any session brings the columns back.
-const { getMock, postMock, deleteMock, navigateMock, chooseDirectoryMock, clipboardWriteMock, spawnOrchestratorMock, terminalPanePropsMock, paramsMock } = vi.hoisted(() => ({
+// Exercises board loading, project empty states and shared task/orchestrator actions.
+const { getMock, navigateMock, clipboardWriteMock, spawnOrchestratorMock, paramsMock } = vi.hoisted(() => ({
 	getMock: vi.fn(),
-	postMock: vi.fn(),
-	deleteMock: vi.fn(),
 	navigateMock: vi.fn(),
-	chooseDirectoryMock: vi.fn(),
 	clipboardWriteMock: vi.fn(),
 	spawnOrchestratorMock: vi.fn(),
-	terminalPanePropsMock: vi.fn(),
 	paramsMock: { projectId: undefined as string | undefined, sessionId: undefined as string | undefined },
 }));
 
@@ -41,7 +34,7 @@ vi.mock("../../lib/spawn-orchestrator", () => ({
 }));
 
 vi.mock("../../lib/api-client", () => ({
-	apiClient: { GET: getMock, POST: postMock, DELETE: deleteMock },
+	apiClient: { GET: getMock },
 	apiErrorCode: () => undefined,
 	apiErrorMessage: (e: unknown) => (e instanceof Error ? e.message : "error"),
 	hasTrustedApiBaseUrl: () => true,
@@ -49,17 +42,9 @@ vi.mock("../../lib/api-client", () => ({
 	subscribeApiBaseUrl: () => () => undefined,
 }));
 
-vi.mock("../../components/TerminalPane", () => ({
-	TerminalPane: (props: { focusRequested?: boolean; onTerminalStateChange?: (state: "attached" | "exited") => void }) => {
-		terminalPanePropsMock(props);
-		return <div data-focus-requested={props.focusRequested ? "true" : "false"} data-testid="terminal-pane" />;
-	},
-}));
-
 vi.mock("../../lib/bridge", () => ({
 	aoBridge: {
 		app: {
-			chooseDirectory: chooseDirectoryMock,
 			openExternal: vi.fn(),
 			// The starting orchestrator's chat mounts ChatWorkspace in place of the board.
 			onCloseShellTerminalShortcut: () => () => undefined,
@@ -95,8 +80,6 @@ type Session = Record<string, unknown>;
 function respondWith(
 	projects: Project[],
 	sessions: Session[],
-	githubAuthenticated = true,
-	githubCliSatisfied: boolean | null = true,
 ) {
 	getMock.mockImplementation(async (url: string) => {
 		if (url === "/api/v1/projects") return { data: { projects }, error: undefined };
@@ -109,22 +92,8 @@ function respondWith(
 						{ id: "git", label: "git", satisfied: true, required: true, detail: "/usr/bin/git" },
 						{ id: "tmux", label: "tmux", satisfied: true, required: true, detail: "/usr/bin/tmux" },
 						{ id: "harness", label: "agent harness", satisfied: true, required: true, detail: "Claude Code" },
-						...(githubCliSatisfied === null
-							? []
-							: [{ id: "gh", label: "gh", satisfied: githubCliSatisfied, required: false, detail: githubCliSatisfied ? "/usr/bin/gh" : "Not found" }]),
+						{ id: "gh", label: "gh", satisfied: true, required: false, detail: "/usr/bin/gh" },
 					],
-				},
-				error: undefined,
-			};
-		}
-		if (url === "/api/v1/system/github-auth") {
-			return {
-				data: {
-					id: "github-auth",
-					label: "GitHub access",
-					satisfied: githubAuthenticated,
-					required: false,
-					detail: githubAuthenticated ? "GitHub CLI is signed in." : "Sign in with `gh auth login`.",
 				},
 				error: undefined,
 			};
@@ -192,18 +161,6 @@ beforeEach(() => {
 	paramsMock.projectId = undefined;
 	paramsMock.sessionId = undefined;
 	clipboardWriteMock.mockResolvedValue(undefined);
-	postMock.mockResolvedValue({
-		data: {
-			shellTerminal: {
-				handleId: "shellterm-github",
-				workingDir: "/tmp/auth",
-				title: "Connect GitHub",
-				createdAt: "2026-07-04T10:00:00Z",
-			},
-		},
-		error: undefined,
-	});
-	deleteMock.mockResolvedValue({ error: undefined });
 	useUiStore.setState({
 		orchestratorReplacementErrors: {},
 		orchestratorStartupErrors: {},
