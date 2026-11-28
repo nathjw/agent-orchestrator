@@ -316,7 +316,6 @@ func TestRenderDocumentNavigationBoundary(t *testing.T) {
 		{"GET", "/api/v1/sessions/s1/renders/r1", "", 204},
 		{"HEAD", "/api/v1/sessions/s1/renders/r1?source=1", "", 204},
 		{"POST", "/api/v1/sessions/s1/renders/r1", "", 403},
-		{"GET", "/api/v1/sessions/s1/renders/check", "", 403},
 		{"GET", "/api/v1/sessions/s1/renders/r1/artifact", "", 403},
 		{"GET", "/api/v1/sessions/s1/workspace/file/blob", "", 403},
 		{"GET", "/api/v1/sessions/s1/renders/r1", "null", 403},

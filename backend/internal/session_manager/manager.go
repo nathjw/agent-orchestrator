@@ -219,17 +219,12 @@ const (
 	// EnvAgentBrowserURL names the host's self-hosted agent-browser service
 	// (config AO_AGENT_BROWSER_URL). Set on session processes only when the
 	// daemon itself was started with it, so `ao browser` forwards to the
-	// remote command interface instead of the desktop browser bridge.
+	// remote command interface.
 	EnvAgentBrowserURL = "AO_AGENT_BROWSER_URL"
 	// EnvAgentBrowserToken is that browser service's credential, paired with
 	// EnvAgentBrowserURL.
 	EnvAgentBrowserToken = "AO_AGENT_BROWSER_TOKEN" //nolint:gosec // Environment variable name, not a credential.
-	// EnvBrowserRuntimeToken must never be inherited by a worker. It authenticates
-	// the privileged Electron runtime, not session-scoped browser callers.
-	EnvBrowserRuntimeToken = "AO_BROWSER_RUNTIME_TOKEN" //nolint:gosec // Environment variable name, not a credential.
-	// EnvBrowserRuntimeTokenStdin is the daemon-only token handoff marker and
-	// must be cleared before a worker process is spawned.
-	EnvBrowserRuntimeTokenStdin = "AO_BROWSER_RUNTIME_TOKEN_STDIN" //nolint:gosec // Environment variable name, not a credential.
+
 )
 
 type lifecycleRecorder interface {
@@ -461,7 +456,6 @@ type Manager struct {
 	}
 	lcm                         lifecycleRecorder
 	preview                     PreviewLifecycle
-	browser                     BrowserLifecycle
 	browserCapabilities         BrowserCapabilityIssuer
 	agentBrowserURL             string
 	agentBrowserToken           string
@@ -849,12 +843,6 @@ type PreviewLifecycle interface {
 	StopSession(ctx context.Context, id domain.SessionID) error
 }
 
-// BrowserLifecycle is the narrow Electron-target teardown hook consumed by
-// Session Manager. It must work even when no renderer panel mounted.
-type BrowserLifecycle interface {
-	DestroySession(ctx context.Context, id domain.SessionID) error
-}
-
 // BrowserCapabilityIssuer mints the split capability injected into a worker
 // and persisted as a one-way verifier on its session row.
 type BrowserCapabilityIssuer interface {
@@ -916,7 +904,6 @@ type Deps struct {
 	Chat                ChatLauncher
 	Lifecycle           lifecycleRecorder
 	Preview             PreviewLifecycle
-	Browser             BrowserLifecycle
 	BrowserCapabilities BrowserCapabilityIssuer
 	// AgentBrowserURL/Token name the host's self-hosted agent-browser service
 	// (config AO_AGENT_BROWSER_URL/AO_AGENT_BROWSER_TOKEN). When set, session
@@ -991,7 +978,6 @@ func New(d Deps) *Manager {
 		chat:                           d.Chat,
 		lcm:                            d.Lifecycle,
 		preview:                        d.Preview,
-		browser:                        d.Browser,
 		browserCapabilities:            d.BrowserCapabilities,
 		agentBrowserURL:                d.AgentBrowserURL,
 		agentBrowserToken:              d.AgentBrowserToken,
@@ -2988,7 +2974,6 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 		return KillResult{}, err
 	}
 	m.stopPreviewBestEffort(ctx, id)
-	m.destroyBrowserBestEffort(ctx, id)
 	handle := runtimeHandle(rec.Metadata)
 	ws := workspaceInfo(rec)
 
@@ -3171,7 +3156,6 @@ func (m *Manager) RetireForReplacement(ctx context.Context, id domain.SessionID)
 		return nil
 	}
 	m.stopPreviewBestEffort(ctx, id)
-	m.destroyBrowserBestEffort(ctx, id)
 	if rec.Metadata.WorkspacePath == "" || rec.Metadata.Branch == "" {
 		if err := m.store.DeleteSessionWorktrees(ctx, rec.ID); err != nil {
 			return fmt.Errorf("retire replacement %s: clear restore markers: %w", id, err)
@@ -3279,17 +3263,6 @@ func (m *Manager) terminateNativeSession(ctx context.Context, rec domain.Session
 			ports.MetadataKeyAgentSessionID: rec.Metadata.AgentSessionID,
 		},
 	})
-}
-
-func (m *Manager) destroyBrowserBestEffort(ctx context.Context, id domain.SessionID) {
-	if m.browser == nil {
-		return
-	}
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	if err := m.browser.DestroySession(cleanupCtx, id); err != nil {
-		m.logger.Warn("session browser cleanup failed", "sessionID", id, "error", err)
-	}
 }
 
 func (m *Manager) retireWorkspaceProjectForReplacement(ctx context.Context, rec domain.SessionRecord, rows []ports.WorkspaceRepoInfo) error {
@@ -6982,8 +6955,6 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 		}
 	}
 	setProtectedEnv(env, EnvBrowserCapability, "", caseInsensitive)
-	setProtectedEnv(env, EnvBrowserRuntimeToken, "", caseInsensitive)
-	setProtectedEnv(env, EnvBrowserRuntimeTokenStdin, "", caseInsensitive)
 	// The agent-browser service credential is host configuration, not a
 	// session secret: every session on a self-hosted host shares that browser,
 	// and `ao browser` inside the session needs both values to route to it.

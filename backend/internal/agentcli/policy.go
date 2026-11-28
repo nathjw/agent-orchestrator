@@ -230,7 +230,7 @@ func (b *Broker) authorize(ctx context.Context, p Principal, in request) error {
 				return fmt.Errorf("only this task's agents or its orchestrator may manage the session")
 			}
 			switch tail {
-			case "", "pr/claim", "reviews/trigger", "reviews/cancel", "exit-agent", "resume-agent", "restore", "kill", "rollback", "task-agent", "auto-review", "auto-inject-ci", "auto-inject-review", "artifact-registrations", "preview", "renders", "renders/check", "fork":
+			case "", "pr/claim", "reviews/trigger", "reviews/cancel", "exit-agent", "resume-agent", "restore", "kill", "rollback", "task-agent", "auto-review", "auto-inject-ci", "auto-inject-review", "artifact-registrations", "preview", "renders", "fork":
 				return nil
 			}
 			if strings.HasPrefix(tail, "hooks/") && target.ID == actor.ID {

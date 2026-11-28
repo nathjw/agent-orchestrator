@@ -213,5 +213,5 @@ func isRenderDocumentRequest(r *http.Request) bool {
 	}
 	rest, ok := strings.CutPrefix(r.URL.Path, "/api/v1/sessions/")
 	parts := strings.Split(rest, "/")
-	return ok && len(parts) == 3 && parts[0] != "" && parts[1] == "renders" && parts[2] != "" && parts[2] != "check"
+	return ok && len(parts) == 3 && parts[0] != "" && parts[1] == "renders" && parts[2] != ""
 }

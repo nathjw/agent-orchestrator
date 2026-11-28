@@ -2892,7 +2892,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 	const [open, setOpen] = useState(false);
 	const reducedMotion = useReducedMotion();
 	const failed = view.state === "failed";
-	const hasBody = Boolean((failed && view.error) || view.lines?.length || view.text);
+	const hasBody = Boolean(failed && view.error);
 
 	return (
 		<div className="min-w-0 max-w-full">
@@ -2911,9 +2911,6 @@ function AOToolRow({ view }: { view: AOToolView }) {
 				>
 					<span>{view.label}</span>
 				</strong>
-				{view.note ? (
-					<span className="min-w-0 flex-1 truncate text-xs text-warning">{view.note}</span>
-				) : null}
 				{view.state === "running" ? (
 					<Loader2 aria-label="running" className="size-3 shrink-0 animate-spin text-muted-foreground/60" />
 				) : hasBody ? (
@@ -2938,22 +2935,6 @@ function AOToolRow({ view }: { view: AOToolView }) {
 								<p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-destructive">
 									{view.error}
 								</p>
-							) : null}
-							{view.lines?.map((line, index) => (
-								<p
-									key={`${index}:${line.text}`}
-									className={cn(
-										"whitespace-pre-wrap break-words text-xs leading-relaxed",
-										line.tone === "error" ? "text-destructive" : "text-muted-foreground",
-									)}
-								>
-									{line.text}
-								</p>
-							))}
-							{view.text ? (
-								<pre className="scrollbar-none max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-caption leading-relaxed text-muted-foreground">
-									{view.text}
-								</pre>
 							) : null}
 						</div>
 					</motion.div>

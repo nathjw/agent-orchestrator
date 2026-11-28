@@ -687,16 +687,6 @@ type fakePreviewLifecycle struct {
 	err     error
 }
 
-type fakeBrowserLifecycle struct {
-	destroyed []domain.SessionID
-	err       error
-}
-
-func (f *fakeBrowserLifecycle) DestroySession(_ context.Context, id domain.SessionID) error {
-	f.destroyed = append(f.destroyed, id)
-	return f.err
-}
-
 func (f *fakePreviewLifecycle) StopSession(_ context.Context, id domain.SessionID) error {
 	f.stopped = append(f.stopped, id)
 	return f.err
@@ -3659,10 +3649,8 @@ func TestSpawn_WorkspaceProjectRollsBackWhenWorktreeRowsFail(t *testing.T) {
 func TestKill_TearsDownRuntimeAndWorkspace(t *testing.T) {
 	m, st, rt, ws := newManager()
 	preview := &fakePreviewLifecycle{}
-	browser := &fakeBrowserLifecycle{}
 	reviewer := &fakeReviewerTerminator{}
 	m.preview = preview
-	m.browser = browser
 	m.SetReviewerTerminator(reviewer)
 	dataDir := t.TempDir()
 	m.dataDir = dataDir
@@ -3679,9 +3667,6 @@ func TestKill_TearsDownRuntimeAndWorkspace(t *testing.T) {
 	}
 	if !reflect.DeepEqual(preview.stopped, []domain.SessionID{"mer-1"}) {
 		t.Fatalf("preview stops = %v, want [mer-1]", preview.stopped)
-	}
-	if !reflect.DeepEqual(browser.destroyed, []domain.SessionID{"mer-1"}) {
-		t.Fatalf("browser destroys = %v, want [mer-1]", browser.destroyed)
 	}
 	if !reflect.DeepEqual(reviewer.calls, []domain.SessionID{"mer-1"}) {
 		t.Fatalf("reviewer terminates = %v, want [mer-1]", reviewer.calls)
@@ -8638,8 +8623,6 @@ func TestSaveAndTeardownAll_SkipsScratchSessions(t *testing.T) {
 
 func TestRetireForReplacementCapturesAndReleasesWorkspace(t *testing.T) {
 	m, st, rt, ws := newLifecycleManager()
-	browser := &fakeBrowserLifecycle{}
-	m.browser = browser
 	var sharedLog []string
 	st.sharedLog = &sharedLog
 	ws.sharedLog = &sharedLog
@@ -8689,9 +8672,6 @@ func TestRetireForReplacementCapturesAndReleasesWorkspace(t *testing.T) {
 	}
 	if stashIdx >= deleteIdx || deleteIdx >= forceIdx {
 		t.Fatalf("replacement retire must capture and clear restore intent before workspace release; log=%v", sharedLog)
-	}
-	if len(browser.destroyed) != 1 || browser.destroyed[0] != "mer-orch" {
-		t.Fatalf("browser targets destroyed = %v, want mer-orch", browser.destroyed)
 	}
 }
 

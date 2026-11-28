@@ -135,79 +135,18 @@ func TestPublishRenderRejectsBadPagesBeforeStoring(t *testing.T) {
 func TestRenderAcceptsAPageOf25MiB(t *testing.T) {
 	h, _ := steerHarness(t)
 	ctx := context.Background()
-	h.svc.SetRenderCheck(func(context.Context, domain.SessionID, map[string]any) (any, error) {
-		return map[string]any{"data": "iVBORw0KGgo=", "width": 720.0, "height": 200.0, "contentHeight": 200.0}, nil
-	})
 	page := "<p>" + strings.Repeat("A", 25<<20-len("<p>"))
 
 	if _, err := h.svc.PublishRender(ctx, testSession, chatsvc.RenderInput{HTML: page, Title: "x"}); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
-	if _, err := h.svc.CheckRender(ctx, testSession, chatsvc.RenderCheckInput{HTML: page, BaseURL: "http://127.0.0.1:3001"}); err != nil {
-		t.Fatalf("check: %v", err)
-	}
-	if _, err := h.svc.CheckRender(ctx, testSession, chatsvc.RenderCheckInput{HTML: page + "A"}); !errors.Is(err, chatsvc.ErrRenderInvalid) {
-		t.Fatalf("check over 25 MiB: err = %v, want ErrRenderInvalid", err)
-	}
-}
-
-func TestCheckRenderLoadsTheStoredPageAndDeletesIt(t *testing.T) {
-	h := newHarnessForHarness(t, domain.HarnessCodex)
-	var gotArgs map[string]any
-	var pageDuringCheck []byte
-	h.svc.SetRenderCheck(func(ctx context.Context, id domain.SessionID, args map[string]any) (any, error) {
-		gotArgs = args
-		renderID := strings.TrimPrefix(args["url"].(string), "http://127.0.0.1:3001/api/v1/sessions/"+string(id)+"/renders/")
-		file, _, err := h.renders.OpenRender(ctx, id, renderID)
-		if err != nil {
-			t.Fatalf("page not stored during the check: %v", err)
-		}
-		pageDuringCheck, _ = io.ReadAll(file)
-		_ = file.Close()
-		return map[string]any{
-			"data": "iVBORw0KGgo=", "width": 720.0, "height": 412.0, "contentHeight": 412.0,
-			"consoleMessages": []any{map[string]any{"level": "error", "text": "Uncaught ReferenceError: d3 is not defined"}},
-		}, nil
-	})
-
-	result, err := h.svc.CheckRender(context.Background(), testSession, chatsvc.RenderCheckInput{
-		HTML: "<p>chart</p>", BaseURL: "http://127.0.0.1:3001",
-	})
-	if err != nil {
-		t.Fatalf("CheckRender: %v", err)
-	}
-	if !strings.HasPrefix(gotArgs["url"].(string), "http://127.0.0.1:3001/api/v1/sessions/"+string(testSession)+"/renders/check-") || gotArgs["width"] != 720 ||
-		gotArgs["network"] != chatsvc.RenderNetworkPublic || result.Network != chatsvc.RenderNetworkPublic {
-		t.Fatalf("args = %v, network = %q", gotArgs, result.Network)
-	}
-	// The desktop app loads it through the render route, which adds the bootstrap.
-	if string(pageDuringCheck) != "<p>chart</p>" {
-		t.Fatalf("page during the check = %.200q, want the agent's raw page", pageDuringCheck)
-	}
-	if result.ContentHeight != 412 || result.PNG != "iVBORw0KGgo=" || len(result.ConsoleMessages) != 1 || result.ConsoleMessages[0].Level != "error" {
-		t.Fatalf("result = %+v", result)
-	}
-	entries, _ := os.ReadDir(filepath.Join(h.rendersDir, "attachments", string(testSession)))
-	if len(entries) != 0 {
-		t.Fatalf("check left files behind: %v", entries)
-	}
 }
 
 // The html tools are not a way around the agent's sandbox: an agent with no
-// network gets published pages and checks with no network either.
+// network gets published pages with no network either.
 func TestRenderedPagesUseNoMoreNetworkThanTheAgentHas(t *testing.T) {
 	h, provider := steerHarness(t)
 	provider.noNetwork = true
-	var checkArgs map[string]any
-	h.svc.SetRenderCheck(func(_ context.Context, _ domain.SessionID, args map[string]any) (any, error) {
-		checkArgs = args
-		return map[string]any{"data": "iVBORw0KGgo=", "width": 720.0, "height": 120.0, "contentHeight": 120.0}, nil
-	})
-	result, err := h.svc.CheckRender(context.Background(), testSession, chatsvc.RenderCheckInput{HTML: "<p>x</p>", BaseURL: "http://127.0.0.1:3001"})
-	if err != nil || checkArgs["network"] != chatsvc.RenderNetworkNone || result.Network != chatsvc.RenderNetworkNone {
-		t.Fatalf("check: err=%v args=%v network=%q, want none", err, checkArgs, result.Network)
-	}
-
 	published, err := h.svc.PublishRender(context.Background(), testSession, chatsvc.RenderInput{HTML: "<p>x</p>", Title: "Offline page"})
 	if err != nil || !chatsvc.RenderOffline(published.RenderID) {
 		t.Fatalf("publish: result=%+v err=%v, want offline page", published, err)
@@ -224,28 +163,9 @@ func TestRenderNetworkFollowsTheTurnInFlightNotTheNextOne(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("SetTurnSettings: %v", err)
 	}
-	var checkArgs map[string]any
-	h.svc.SetRenderCheck(func(_ context.Context, _ domain.SessionID, args map[string]any) (any, error) {
-		checkArgs = args
-		return map[string]any{"data": "iVBORw0KGgo=", "width": 720.0, "height": 120.0, "contentHeight": 120.0}, nil
-	})
-	result, err := h.svc.CheckRender(context.Background(), testSession, chatsvc.RenderCheckInput{HTML: "<p>x</p>", BaseURL: "http://127.0.0.1:3001"})
-	if err != nil || checkArgs["network"] != chatsvc.RenderNetworkNone || result.Network != chatsvc.RenderNetworkNone {
-		t.Fatalf("check: err=%v args=%v network=%q, want none: the turn in flight was sent without full access", err, checkArgs, result.Network)
-	}
-}
-
-func TestCheckRenderWithoutTheDesktopAppSaysSo(t *testing.T) {
-	h := newHarnessForHarness(t, domain.HarnessCodex)
-	h.svc.SetRenderCheck(func(context.Context, domain.SessionID, map[string]any) (any, error) {
-		return nil, chatsvc.ErrRenderCheckUnavailable
-	})
-	_, err := h.svc.CheckRender(context.Background(), testSession, chatsvc.RenderCheckInput{HTML: "<p>x</p>", BaseURL: "http://127.0.0.1:3001"})
-	if !errors.Is(err, chatsvc.ErrRenderCheckUnavailable) {
-		t.Fatalf("err = %v, want ErrRenderCheckUnavailable", err)
-	}
-	if _, err := h.svc.CheckRender(context.Background(), testSession, chatsvc.RenderCheckInput{HTML: "<p>x</p>", Width: 100}); !errors.Is(err, chatsvc.ErrRenderInvalid) {
-		t.Fatalf("width 100: err = %v, want ErrRenderInvalid", err)
+	published, err := h.svc.PublishRender(context.Background(), testSession, chatsvc.RenderInput{HTML: "<p>x</p>", Title: "Offline page"})
+	if err != nil || !chatsvc.RenderOffline(published.RenderID) {
+		t.Fatalf("publish: result=%+v err=%v, want the active turn sandbox", published, err)
 	}
 }
 

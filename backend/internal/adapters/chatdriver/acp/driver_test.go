@@ -3281,8 +3281,7 @@ func TestACPDriverExtractsCommandFromExecuteToolInput(t *testing.T) {
 }
 
 // A tool row's detail is rewritten on every update and carried by every
-// snapshot, so an html_render page and an html_preview screenshot are not
-// stored whole.
+// snapshot, so HTML and image payloads are not stored whole.
 func TestACPToolDetailCapsInputAndDropsImageData(t *testing.T) {
 	page := map[string]any{"html": strings.Repeat("<p>x</p>", 2000), "title": "Turns"}
 	shot := strings.Repeat("iVBORw0KGgo", 400)

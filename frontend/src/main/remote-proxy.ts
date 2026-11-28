@@ -281,7 +281,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		req.headers.origin === undefined
 			? req.headers["sec-fetch-site"] === undefined || (
 				(req.method === "GET" || req.method === "HEAD") &&
-				/^\/api\/v1\/sessions\/[^/]+\/renders\/(?!check(?:$|[?]))[^/?]+(?:\?.*)?$/.test((stripToken(req.url) ?? "").slice(prefix.length))
+				/^\/api\/v1\/sessions\/[^/]+\/renders\/[^/?]+(?:\?.*)?$/.test((stripToken(req.url) ?? "").slice(prefix.length))
 			)
 			: req.headers.origin === rendererOrigin;
 

@@ -147,21 +147,6 @@ func TestRuntimeEnvInjectsBrowserCapability(t *testing.T) {
 	}
 }
 
-func TestRuntimeEnvClearsDaemonBrowserRuntimeSecrets(t *testing.T) {
-	manager := &Manager{
-		dataDir:    "/data",
-		executable: func() (string, error) { return filepath.Join("/opt", "aod", "ao"), nil },
-		logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
-	}
-	env := manager.runtimeEnv("mer-1", "mer", "", map[string]string{
-		EnvBrowserRuntimeToken:      "runtime-secret",
-		EnvBrowserRuntimeTokenStdin: "1",
-	})
-	if env[EnvBrowserRuntimeToken] != "" || env[EnvBrowserRuntimeTokenStdin] != "" {
-		t.Fatalf("daemon browser runtime credentials leaked to worker: token=%q stdin=%q", env[EnvBrowserRuntimeToken], env[EnvBrowserRuntimeTokenStdin])
-	}
-}
-
 func TestRuntimeEnvWindowsRemovesCaseVariantsOfProtectedVariables(t *testing.T) {
 	daemonRunFile := filepath.Join(t.TempDir(), "daemon-running.json")
 	previous := envKeysCaseInsensitive
@@ -175,15 +160,13 @@ func TestRuntimeEnvWindowsRemovesCaseVariantsOfProtectedVariables(t *testing.T) 
 		logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	env := manager.runtimeEnv("mer-1", "mer", "issue-9", map[string]string{
-		"Path":                           `C:\project\bin`,
-		"ao_session_id":                  "hacked",
-		"Ao_Project_Id":                  "hacked",
-		"aO_Issue_ID":                    "hacked",
-		"Ao_Data_Dir":                    "hacked",
-		"ao_run_file":                    "hacked",
-		"ao_browser_runtime_token":       "runtime-secret",
-		"ao_browser_runtime_token_stdin": "1",
-		"buildMode":                      "production",
+		"Path":          `C:\project\bin`,
+		"ao_session_id": "hacked",
+		"Ao_Project_Id": "hacked",
+		"aO_Issue_ID":   "hacked",
+		"Ao_Data_Dir":   "hacked",
+		"ao_run_file":   "hacked",
+		"buildMode":     "production",
 	})
 
 	for _, key := range []string{
@@ -193,8 +176,6 @@ func TestRuntimeEnvWindowsRemovesCaseVariantsOfProtectedVariables(t *testing.T) 
 		"aO_Issue_ID",
 		"Ao_Data_Dir",
 		"ao_run_file",
-		"ao_browser_runtime_token",
-		"ao_browser_runtime_token_stdin",
 	} {
 		if _, ok := env[key]; ok {
 			t.Fatalf("case variant %s survived in runtime env: %v", key, env)
@@ -206,7 +187,7 @@ func TestRuntimeEnvWindowsRemovesCaseVariantsOfProtectedVariables(t *testing.T) 
 	if env[EnvSessionID] != "mer-1" || env[EnvProjectID] != "mer" || env[EnvIssueID] != "issue-9" || env[EnvDataDir] != `C:\ao` {
 		t.Fatalf("protected AO env = %v", env)
 	}
-	if env[EnvRunFile] != daemonRunFile || env[EnvBrowserRuntimeToken] != "" || env[EnvBrowserRuntimeTokenStdin] != "" {
+	if env[EnvRunFile] != daemonRunFile {
 		t.Fatalf("runtime protected env = %v", env)
 	}
 	if env["buildMode"] != "production" {

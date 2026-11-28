@@ -33,10 +33,6 @@ const (
 	// defaultRenderHeight is the frame height for a page published without
 	// one, as ao render and html_render default to.
 	defaultRenderHeight = 400
-
-	defaultRenderCheckWidth = 720
-	minRenderCheckWidth     = 240
-	maxRenderCheckWidth     = 1600
 )
 
 // ErrRenderInvalid reports a page the agent must fix before publishing. The
@@ -295,44 +291,7 @@ func (c *Controller) upsertRender(ctx context.Context, providerTurnID, activityI
 	}, c.now())
 }
 
-// ErrRenderCheckUnavailable reports that no desktop app is connected to load the page.
-var ErrRenderCheckUnavailable = errors.New("render check needs the Orchestrator desktop app")
-
-// RenderCheck asks the desktop app to load a render URL in a hidden view. The
-// daemon wires it to the browser-runtime broker.
-type RenderCheck func(ctx context.Context, id domain.SessionID, args map[string]any) (any, error)
-
-// RenderCheckInput is a page an agent wants to see before it publishes it.
-// BaseURL is the daemon origin the desktop app can load, e.g. http://127.0.0.1:3001.
-type RenderCheckInput struct {
-	HTML    string
-	Width   int
-	BaseURL string
-}
-
-// RenderConsoleMessage is one console line the page wrote while it loaded.
-type RenderConsoleMessage struct {
-	Level string `json:"level"`
-	Text  string `json:"text"`
-}
-
-// RenderCheckResult is what the page looked like at the requested width.
-type RenderCheckResult struct {
-	PNG    string `json:"data"`
-	Width  int    `json:"width"`
-	Height int    `json:"height"`
-	// ImageWidth and ImageHeight are the PNG's pixel size, which the desktop app
-	// scales down when the full-size image would be too large to hand back.
-	ImageWidth      int                    `json:"imageWidth,omitempty"`
-	ImageHeight     int                    `json:"imageHeight,omitempty"`
-	ContentHeight   int                    `json:"contentHeight"`
-	ConsoleMessages []RenderConsoleMessage `json:"consoleMessages"`
-	// Network is the network the page could use: RenderNetworkPublic, or
-	// RenderNetworkNone when the agent's own sandbox has none.
-	Network string `json:"network"`
-}
-
-// The network a page loaded by a render check or measure may use. It is never
+// The network a published page may use. It is never
 // more than the agent's own sandbox allows, so the html tools are not a way
 // around it.
 const (
@@ -376,67 +335,4 @@ func (c *Controller) renderNetwork() string {
 		return RenderNetworkNone
 	}
 	return RenderNetworkPublic
-}
-
-// SetRenderCheck installs the desktop-app page loader after daemon wiring.
-func (s *Service) SetRenderCheck(check RenderCheck) {
-	s.renderCheck = check
-}
-
-// CheckRender shows the agent its page as readers will see it: the page is
-// stored, and the desktop app loads it in a hidden view through the render
-// route, which adds the bootstrap as it does for readers.
-func (s *Service) CheckRender(ctx context.Context, id domain.SessionID, in RenderCheckInput) (RenderCheckResult, error) {
-	width := in.Width
-	if width == 0 {
-		width = defaultRenderCheckWidth
-	}
-	switch {
-	case strings.TrimSpace(in.HTML) == "":
-		return RenderCheckResult{}, fmt.Errorf("%w: the page is empty", ErrRenderInvalid)
-	case len(in.HTML) > maxRenderHTMLBytes:
-		return RenderCheckResult{}, fmt.Errorf("%w: the page is %d bytes; the limit is %d", ErrRenderInvalid, len(in.HTML), maxRenderHTMLBytes)
-	case width < minRenderCheckWidth || width > maxRenderCheckWidth:
-		return RenderCheckResult{}, fmt.Errorf("%w: width must be %d-%d", ErrRenderInvalid, minRenderCheckWidth, maxRenderCheckWidth)
-	case s.renders == nil || s.renderCheck == nil:
-		return RenderCheckResult{}, ErrRenderCheckUnavailable
-	}
-	if _, err := s.requireChatSession(ctx, id); err != nil {
-		return RenderCheckResult{}, err
-	}
-	// No live controller means no way to tell what the agent's sandbox allows.
-	network := RenderNetworkNone
-	if controller, err := s.Controller(id); err == nil {
-		network = controller.renderNetwork()
-	}
-	renderID := renderIDFor(network, "check-"+s.newID())
-	if err := s.renders.PutRender(ctx, id, renderID, []byte(in.HTML)); err != nil {
-		return RenderCheckResult{}, fmt.Errorf("store render check: %w", err)
-	}
-	defer func() {
-		if err := s.renders.RemoveRender(context.WithoutCancel(ctx), id, renderID); err != nil {
-			s.log.Warn("render check cleanup failed", "session", id, "render", renderID, "error", err)
-		}
-	}()
-	pageURL := strings.TrimRight(in.BaseURL, "/") +
-		"/api/v1/sessions/" + url.PathEscape(string(id)) + "/renders/" + url.PathEscape(renderID)
-	value, err := s.renderCheck(ctx, id, map[string]any{"url": pageURL, "width": width, "network": network})
-	if err != nil {
-		return RenderCheckResult{}, err
-	}
-	// The broker hands back decoded JSON, so numbers arrive as float64; a round
-	// trip through the typed result turns them into ints.
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		return RenderCheckResult{}, fmt.Errorf("encode render check result: %w", err)
-	}
-	var result RenderCheckResult
-	if err := json.Unmarshal(encoded, &result); err != nil {
-		return RenderCheckResult{}, fmt.Errorf("desktop app returned an unreadable render check: %w", err)
-	}
-	if result.PNG == "" {
-		return RenderCheckResult{}, errors.New("desktop app returned a render check with no screenshot")
-	}
-	result.Network = network
-	return result, nil
 }

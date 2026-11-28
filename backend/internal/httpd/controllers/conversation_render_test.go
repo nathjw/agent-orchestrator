@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -14,7 +13,6 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
-	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
@@ -259,19 +257,19 @@ func TestPublishRenderRouteMapsOutcomes(t *testing.T) {
 }
 
 // A page with its local images inlined runs to 25 MiB, and its JSON body must
-// reach the service whole on both routes.
+// reach the publishing service whole.
 func TestRenderRoutesAcceptA25MiBPage(t *testing.T) {
 	// Markup is the worst case for the body: encoding/json writes each < as
 	// \u003c, and the CLI accepts at most 1 MiB of it.
 	page := strings.Repeat("<", 1<<20) + strings.Repeat("A", 24<<20)
-	svc := &renderCheckStub{renderStub: &renderStub{fakeConversationService: &fakeConversationService{}}}
+	svc := &renderStub{fakeConversationService: &fakeConversationService{}}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{DataDir: t.TempDir()}, log, nil, httpd.APIDeps{
 		Sessions: newFakeSessionService(), Conversations: svc,
 	}, httpd.ControlDeps{}))
 	t.Cleanup(srv.Close)
 
-	for path, status := range map[string]int{"/renders": http.StatusCreated, "/renders/check": http.StatusOK} {
+	for path, status := range map[string]int{"/renders": http.StatusCreated} {
 		body, err := json.Marshal(map[string]any{"html": page, "title": "x"})
 		if err != nil {
 			t.Fatal(err)
@@ -285,83 +283,8 @@ func TestRenderRoutesAcceptA25MiBPage(t *testing.T) {
 			t.Fatalf("%s with a %d-byte body = %d, want %d", path, len(body), resp.StatusCode, status)
 		}
 	}
-	if svc.input.HTML != page || svc.checkInput.HTML != page {
-		t.Fatalf("service got %d and %d bytes, want %d", len(svc.input.HTML), len(svc.checkInput.HTML), len(page))
-	}
-}
-
-type renderCheckStub struct {
-	*renderStub
-	checkInput chatsvc.RenderCheckInput
-	checkErr   error
-}
-
-func (s *renderCheckStub) CheckRender(_ context.Context, _ domain.SessionID, in chatsvc.RenderCheckInput) (chatsvc.RenderCheckResult, error) {
-	s.checkInput = in
-	return chatsvc.RenderCheckResult{PNG: "iVBORw0KGgo=", Width: 720, Height: 412, ContentHeight: 412,
-		ConsoleMessages: []chatsvc.RenderConsoleMessage{{Level: "error", Text: "boom"}}}, s.checkErr
-}
-
-func TestRenderCheckRouteReturnsTheScreenshotAndNamesTheOrigin(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		err     error
-		status  int
-		code    string
-		message string
-	}{
-		{"ok", nil, http.StatusOK, "", ""},
-		{"no desktop app", chatsvc.ErrRenderCheckUnavailable, http.StatusServiceUnavailable, "RENDER_CHECK_UNAVAILABLE", ""},
-		{"desktop could not check the page", browserruntime.CommandError{Code: "BROWSER_COMMAND_FAILED", Message: "render check page did not load within 15000 ms"},
-			http.StatusUnprocessableEntity, "RENDER_CHECK_FAILED", ""},
-		{"tui session", chatsvc.ErrNotChatMode, http.StatusConflict, "SESSION_MODE_MISMATCH", renderNeedsChatMessage},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			svc := &renderCheckStub{renderStub: &renderStub{fakeConversationService: &fakeConversationService{}}, checkErr: tc.err}
-			log := slog.New(slog.NewTextHandler(io.Discard, nil))
-			srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{DataDir: t.TempDir()}, log, nil, httpd.APIDeps{
-				Sessions: newFakeSessionService(), Conversations: svc,
-			}, httpd.ControlDeps{}))
-			t.Cleanup(srv.Close)
-
-			resp, err := http.Post(srv.URL+"/api/v1/sessions/proj-1/renders/check", "application/json",
-				strings.NewReader(`{"html":"<p>x</p>","width":390}`))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = resp.Body.Close() }()
-			var body struct {
-				Code       string         `json:"code"`
-				Message    string         `json:"message"`
-				Details    map[string]any `json:"details"`
-				Screenshot struct {
-					MimeType string `json:"mimeType"`
-					Data     string `json:"data"`
-				} `json:"screenshot"`
-				ContentHeight int `json:"contentHeight"`
-			}
-			_ = json.NewDecoder(resp.Body).Decode(&body)
-			if resp.StatusCode != tc.status || body.Code != tc.code {
-				t.Fatalf("status=%d code=%q, want %d %q", resp.StatusCode, body.Code, tc.status, tc.code)
-			}
-			if tc.message != "" && body.Message != tc.message {
-				t.Fatalf("message=%q, want %q", body.Message, tc.message)
-			}
-			if code := (browserruntime.CommandError{}); errors.As(tc.err, &code) {
-				if body.Message != code.Message || body.Details["desktopCode"] != code.Code {
-					t.Fatalf("message=%q details=%v, want the desktop's own reason", body.Message, body.Details)
-				}
-			}
-			if tc.err != nil {
-				return
-			}
-			if body.Screenshot.MimeType != "image/png" || body.Screenshot.Data != "iVBORw0KGgo=" || body.ContentHeight != 412 {
-				t.Fatalf("body = %+v", body)
-			}
-			if svc.checkInput.Width != 390 || svc.checkInput.BaseURL != srv.URL {
-				t.Fatalf("input = %+v", svc.checkInput)
-			}
-		})
+	if svc.input.HTML != page {
+		t.Fatalf("service got %d bytes, want %d", len(svc.input.HTML), len(page))
 	}
 }
 

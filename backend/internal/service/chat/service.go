@@ -78,7 +78,6 @@ type Service struct {
 	renders               RenderFiles
 	dataDir               string
 	reconcileOutput       func(context.Context, domain.SessionID) error
-	renderCheck           RenderCheck
 	sides                 *sideManager
 	wakeChat              func(context.Context, domain.SessionID) error
 	hibernationEnabled    func() bool

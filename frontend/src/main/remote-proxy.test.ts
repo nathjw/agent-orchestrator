@@ -131,7 +131,7 @@ describe("startRemoteProxy", () => {
 			expect(response.status).toBe(200);
 		}
 		for (const [method, route, origin] of [
-			["POST", "renders/r1", ""], ["GET", "renders/check", ""], ["GET", "renders/r1/artifact", ""],
+			["POST", "renders/r1", ""], ["GET", "renders/r1/artifact", ""],
 			["GET", "workspace/file/blob", ""], ["GET", "renders/r1", "null"], ["GET", "renders/r1", "http://evil.localhost"],
 		]) {
 			const response = await fetch(`${proxy.base}/api/v1/sessions/s1/${route}`, { method, headers: { "sec-fetch-site": "cross-site", ...(origin ? { Origin: origin } : {}) } });

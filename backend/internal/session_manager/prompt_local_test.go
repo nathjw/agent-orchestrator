@@ -45,7 +45,7 @@ func TestLocalProfileSpawnContextOmitsUnsupportedDesktopSections(t *testing.T) {
 					for _, unwanted := range []string{
 						"Orchestrator desktop Browser panel", "Remote Browser panel",
 						"Showing pages in chat", "Session Artifacts",
-						"ao browser", "ao preview", "html_preview", "html_render",
+						"ao browser", "ao preview", "html_render",
 						"Write deliverables that are not part of a pull request",
 						"Only files you register appear as this session's artifacts",
 						"Only the user publishes an artifact, with Share in the Orchestrator desktop",

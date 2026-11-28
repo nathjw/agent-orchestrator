@@ -932,8 +932,8 @@ func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool)
 	}
 	activityKind := activityKindFromTool(tool.kind)
 	// The detail is rewritten on every tool update and carried by every snapshot,
-	// so a page an agent hands html_render and the screenshot html_preview hands
-	// back are not stored whole, and neither is output or a diff that a provider
+	// so HTML and image payloads are not stored whole, and neither is output
+	// or a diff that a provider
 	// re-sends in full on every update.
 	output, outputCut := commanddetail.TailChars(output, commanddetail.MaxOutputChars)
 	var content any = contentWithoutImageData(tool.content)

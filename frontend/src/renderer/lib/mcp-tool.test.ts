@@ -46,21 +46,10 @@ function codex(tool: string, args: unknown, texts: string[]) {
 	});
 }
 
-const REPORT = JSON.stringify({
-	width: 720,
-	contentHeight: 87,
-	consoleMessages: [
-		{ level: "error", text: "test error" },
-		{ level: "warning", text: "Electron Security Warning (Insecure Content-Security-Policy)" },
-	],
-	note: "The check ran without network access, as your sandbox has none. Remote resources did not load.",
-});
-const CLEAN_REPORT = JSON.stringify({ width: 720, contentHeight: 87, consoleMessages: [] });
-
 describe("mcpToolName", () => {
 	it("reads Claude Code's internal name and Codex's summary the same way", () => {
-		expect(mcpToolName(claude("html_preview", {}, []))).toEqual({ server: "ao", tool: "html_preview" });
-		expect(mcpToolName(codex("html_preview", {}, []))).toEqual({ server: "ao", tool: "html_preview" });
+		expect(mcpToolName(claude("html_render", {}, []))).toEqual({ server: "ao", tool: "html_render" });
+		expect(mcpToolName(codex("html_render", {}, []))).toEqual({ server: "ao", tool: "html_render" });
 		expect(mcpToolName(activity({ summary: "Called linear/create_issue" }))).toEqual({
 			server: "linear",
 			tool: "create_issue",
@@ -88,7 +77,7 @@ describe("mcpToolArguments", () => {
 
 describe("mcpResultTexts", () => {
 	it("drops Claude Code's saved-image line and unfences its error text", () => {
-		const call = claude("html_preview", {}, [
+		const call = claude("html_render", {}, [
 			"[Image: source: /Users/x/.claude/projects/p/tool-results/mcp-ao-blob-1.png]",
 			"```\ninvalid render: the page is empty (RENDER_INVALID)\n```",
 		]);
@@ -97,25 +86,6 @@ describe("mcpResultTexts", () => {
 });
 
 describe("aoToolView: pages", () => {
-	it("names a clean preview and nothing else", () => {
-		const view = aoToolView(claude("html_preview", { html: "<p>x</p>" }, [CLEAN_REPORT]));
-		expect(view).toMatchObject({ label: "Previewed the page", state: "completed" });
-		expect(view?.note).toBeUndefined();
-		expect(view?.lines).toBeUndefined();
-	});
-
-	it("counts console errors, lists them, and leaves out sizes, warnings and the note to the agent", () => {
-		const view = aoToolView(codex("html_preview", { width: 720 }, [REPORT]));
-		expect(view).toMatchObject({ label: "Previewed the page", note: "1 console error" });
-		expect(view?.lines).toEqual([{ tone: "error", text: "test error" }]);
-		expect(JSON.stringify(view)).not.toMatch(/720|87|sandbox|Electron/);
-	});
-
-	it("treats a Codex preview that came back without its report as failed", () => {
-		const view = aoToolView(codex("html_preview", {}, ["UnknownVizError (RENDER_CHECK_FAILED) [request host/abc-000927]"]));
-		expect(view).toMatchObject({ label: "Couldn't preview the page", state: "failed", error: "UnknownVizError" });
-	});
-
 	it("hides a shown page and keeps a failed one, in both harnesses", () => {
 		const shown = "Shown above your reply (render 75b1). Do not describe the page; add only what it does not say.";
 		expect(isShownAORender(claude("html_render", {}, [shown]))).toBe(true);
@@ -134,7 +104,6 @@ describe("aoToolView: pages", () => {
 	});
 
 	it("says what is happening while a page call runs", () => {
-		expect(aoToolView(claude("html_preview", {}, [], "running"))?.label).toBe("Previewing the page");
 		const rendering = claude("html_render", {}, [], "running");
 		expect(aoToolView(rendering)?.label).toBe("Showing the page");
 		expect(isShownAORender(rendering)).toBe(false);

@@ -15,7 +15,7 @@ import (
 )
 
 // `ao mcp` is the stdio MCP server AO passes to every chat session, so the
-// agent sees html_preview and html_render. The agent's
+// agent sees html_render. The agent's
 // harness spawns it outside the shell sandbox, so it reaches the loopback
 // daemon even when the agent's own shell commands cannot. Hand-written, and
 // only what these tools need: newline-delimited JSON-RPC 2.0, one request at
@@ -125,8 +125,6 @@ func (c *commandContext) handleMCP(ctx context.Context, line []byte) *mcpRespons
 		}
 		_ = json.Unmarshal(req.Params, &p)
 		switch p.Name {
-		case "html_preview":
-			resp.Result = c.callHTMLPreview(ctx, p.Arguments)
 		case "html_render":
 			resp.Result = c.callHTMLRender(ctx, p.Arguments)
 		default:
@@ -141,7 +139,6 @@ func (c *commandContext) handleMCP(ctx context.Context, line []byte) *mcpRespons
 type mcpToolArgs struct {
 	HTML     string `json:"html"`
 	Title    string `json:"title"`
-	Width    int    `json:"width"`
 	Height   int    `json:"height"`
 	Artifact bool   `json:"artifact"`
 }
@@ -169,38 +166,6 @@ func mcpToolError(err error) map[string]any {
 
 func mcpText(text string) map[string]any {
 	return map[string]any{"type": "text", "text": text}
-}
-
-func (c *commandContext) callHTMLPreview(ctx context.Context, raw json.RawMessage) map[string]any {
-	args, sessionID, err := readMCPToolArgs(raw)
-	if err != nil {
-		return mcpToolError(err)
-	}
-	if args.Width == 0 {
-		args.Width = defaultRenderWidth
-	}
-	resp, missing, err := c.postRenderCheck(ctx, sessionID, args.HTML, args.Width)
-	if err != nil {
-		return mcpToolError(err)
-	}
-	note := ""
-	if resp.Network == "none" {
-		note = renderCheckOfflineNote
-	}
-	report, err := json.Marshal(struct {
-		Width           int      `json:"width"`
-		ContentHeight   int      `json:"contentHeight"`
-		ConsoleMessages any      `json:"consoleMessages"`
-		MissingImages   []string `json:"missingImages,omitempty"`
-		Note            string   `json:"note,omitempty"`
-	}{args.Width, resp.ContentHeight, resp.ConsoleMessages, missing, note})
-	if err != nil {
-		return mcpToolError(err)
-	}
-	return map[string]any{"content": []any{
-		map[string]any{"type": "image", "mimeType": "image/png", "data": resp.Screenshot.Data},
-		mcpText(string(report)),
-	}}
 }
 
 func (c *commandContext) callHTMLRender(ctx context.Context, raw json.RawMessage) map[string]any {
@@ -249,33 +214,10 @@ var mcpHTMLSchema = map[string]any{
 
 var mcpTools = []map[string]any{
 	{
-		"name":  "html_preview",
-		"title": "Preview HTML",
-		"description": "Load an HTML page in the Orchestrator desktop app the way readers see it. Returns a PNG screenshot, " +
-			"contentHeight (the height the page needs at this width), and the page's console messages. " +
-			"Call it before html_render. Read the screenshot, and fix every console error. " +
-			"The check needs the Orchestrator desktop app; without it, publish without a check. " +
-			mcpPageRules + " The page gets the theme variables and layout described in html_render.",
-		"inputSchema": map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"html": mcpHTMLSchema,
-				"width": map[string]any{
-					"type": "integer", "minimum": 240, "maximum": 1600,
-					"description": "Viewport width in CSS pixels, 240-1600. Defaults to 720, the reply column; use 390 to check phones.",
-				},
-			},
-			"required": []string{"html"},
-		},
-		"annotations": map[string]any{
-			"title": "Preview HTML", "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true,
-		},
-	},
-	{
 		"name":  "html_render",
 		"title": "Render HTML",
 		"description": "Show a finished HTML page (chart, table, diagram, image collage, mockup) inline in this chat thread, " +
-			"above your final reply. Preview it with html_preview first, then call this before you write the reply. " +
+			"above your final reply. Call this before you write the reply. " +
 			"The reader already sees the page, so the reply must not announce it, say where it is, or restate it: " +
 			"add only what the page does not say. Use this tool, not a built-in visualize skill: Orchestrator does not show those. " +
 			mcpPageRules + " " + mcpLayoutGuide + " " + mcpThemeGuide,
@@ -288,8 +230,7 @@ var mcpTools = []map[string]any{
 				},
 				"height": map[string]any{
 					"type": "integer", "minimum": 80, "maximum": 2000,
-					"description": "Frame height in CSS pixels, 80-2000; defaults to 400. Orchestrator measures the page when " +
-						"you publish it, so this is used only when the desktop app is not running. The frame then fits the page.",
+					"description": "Initial frame height in CSS pixels, 80-2000; defaults to 400. The frame then fits the page.",
 				},
 				"artifact": map[string]any{
 					"type": "boolean",

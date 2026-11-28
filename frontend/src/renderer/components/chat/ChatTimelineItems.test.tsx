@@ -897,21 +897,6 @@ describe("MCP tool rows", () => {
 	const base = { kind: "activity", sequence: 1, revision: 1, createdAt: "2026-11-08T00:00:00Z", activityKind: "mcp_tool" } as const;
 	const content = (text: string) => [{ type: "content", content: { type: "text", text } }];
 
-	it("names a Claude Code page preview in plain words and opens onto its console errors", () => {
-		const report = JSON.stringify({ width: 720, contentHeight: 87, consoleMessages: [{ level: "error", text: "test error" }] });
-		render(
-			<ActivityRow activity={{
-				...base, id: "preview", status: "completed", summary: "mcp__ao__html_preview",
-				detail: { providerToolName: "mcp__ao__html_preview", input: { html: "<p>x</p>" }, content: content(report) },
-			}} />,
-		);
-		const row = screen.getByRole("button", { name: /Previewed the page/ });
-		expect(row).toHaveTextContent("1 console error");
-		expect(screen.queryByText(/mcp__ao__/)).toBeNull();
-		fireEvent.click(row);
-		expect(screen.getByText("test error")).toBeInTheDocument();
-		expect(screen.queryByText(/720/)).toBeNull();
-	});
 
 	it("draws nothing for a shown page and keeps a failed one", () => {
 		const { container } = render(
@@ -950,7 +935,7 @@ describe("MCP tool rows", () => {
 	});
 
 	it("says what a running AO call is doing on the live line", () => {
-		expect(liveTaskLabel({ ...base, id: "p", status: "running", summary: "mcp__ao__html_preview", detail: { providerToolName: "mcp__ao__html_preview" } })).toBe("Previewing the page");
+		expect(liveTaskLabel({ ...base, id: "p", status: "running", summary: "mcp__ao__html_render", detail: { providerToolName: "mcp__ao__html_render" } })).toBe("Showing the page");
 		expect(liveTaskLabel({ ...base, id: "g", status: "running", summary: "Called linear/create_issue" })).toBe("create_issue");
 	});
 });

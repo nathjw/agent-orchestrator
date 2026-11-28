@@ -74,30 +74,19 @@ function stripCodeFence(text: string): string {
 
 export type AOToolState = "running" | "completed" | "failed" | "unknown";
 
-export interface AOToolLine {
-	tone: "error" | "muted";
-	text: string;
-}
-
 /**
  * A call to AO's own MCP server, in the words the user would use for it.
  *
- * The tools answer the agent, not the user: a page check reports sizes for the
- * agent to pick a frame height, a render tells the agent not to describe the page.
+ * The render tool tells the agent not to describe the page.
  * None of that is shown. The row says what was done and, when something went wrong,
  * what.
  */
 export interface AOToolView {
 	label: string;
-	/** A short addition after the label, such as "1 console error". */
-	note?: string;
 	state: AOToolState;
 	/** The call needs no row: a shown page is already on screen as a render row. */
 	hidden?: boolean;
 	error?: string;
-	/** What expanding the row shows. */
-	lines?: AOToolLine[];
-	text?: string;
 }
 
 interface Copy {
@@ -120,7 +109,6 @@ export function aoToolView(activity: ConversationActivity): AOToolView | undefin
 	else state = "unknown";
 	const error = readableError(detail?.error || texts.join("\n"));
 
-	if (tool === "html_preview") return pageCheckView(state, texts, error);
 	if (tool === "html_render") return pageShowView(state, texts, error);
 
 	return undefined;
@@ -149,38 +137,6 @@ function labelFor(copy: Copy, state: AOToolState): string {
 }
 
 /**
- * html_preview. Codex records a tool error as a completed call, so a check that
- * came back without its report failed whatever the status says.
- */
-function pageCheckView(state: AOToolState, texts: string[], error: string | undefined): AOToolView {
-	const copy = { running: "Previewing the page", done: "Previewed the page", failed: "Couldn't preview the page" };
-	if (state !== "completed") {
-		return { label: labelFor(copy, state), state, error: state === "failed" ? error : undefined };
-	}
-	const report = texts.map(parsePageCheckReport).find(Boolean);
-	if (!report) {
-		return texts.length > 0
-			? { label: copy.failed, state: "failed", error }
-			: { label: copy.done, state };
-	}
-	const errors = report.consoleMessages.filter((message) => message.level === "error");
-	const notes = [
-		errors.length > 0 ? plural(errors.length, "console error") : "",
-		report.missingImages.length > 0 ? plural(report.missingImages.length, "missing image") : "",
-	].filter(Boolean);
-	const lines: AOToolLine[] = [
-		...errors.map((message) => ({ tone: "error" as const, text: message.text })),
-		...report.missingImages.map((path) => ({ tone: "error" as const, text: `Missing image: ${path}` })),
-	];
-	return {
-		label: copy.done,
-		note: notes.join(" · ") || undefined,
-		state,
-		lines: lines.length > 0 ? lines : undefined,
-	};
-}
-
-/**
  * html_render. A shown page needs no row: AO records the page itself right after,
  * and the tool's answer is a note to the agent. A render that did not say where it
  * was shown failed, whatever the status says.
@@ -203,39 +159,7 @@ export function isShownAORender(activity: ConversationActivity): boolean {
 	return aoToolView(activity)?.hidden === true;
 }
 
-function plural(count: number, noun: string): string {
-	return `${count} ${noun}${count === 1 ? "" : "s"}`;
-}
 
 function asRecord(value: unknown): Record<string, unknown> {
 	return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-}
-
-interface PageCheckReport {
-	consoleMessages: { level: string; text: string }[];
-	missingImages: string[];
-}
-
-function parsePageCheckReport(value: string): PageCheckReport | undefined {
-	if (!value.startsWith("{")) return undefined;
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(value);
-	} catch {
-		return undefined;
-	}
-	const record = asRecord(parsed);
-	if (typeof record.width !== "number" || typeof record.contentHeight !== "number") return undefined;
-	const consoleMessages = Array.isArray(record.consoleMessages)
-		? record.consoleMessages.flatMap((message) => {
-				const entry = asRecord(message);
-				return typeof entry.text === "string"
-					? [{ level: typeof entry.level === "string" ? entry.level : "log", text: entry.text }]
-					: [];
-			})
-		: [];
-	const missingImages = Array.isArray(record.missingImages)
-		? record.missingImages.filter((path): path is string => typeof path === "string")
-		: [];
-	return { consoleMessages, missingImages };
 }

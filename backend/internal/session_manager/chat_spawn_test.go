@@ -1513,9 +1513,7 @@ func TestChatSpawnPersistsBrowserCapabilityBeforeControllerStart(t *testing.T) {
 	}}}
 	project := store.projects[string(chatTestProject)]
 	project.Config.Env = map[string]string{
-		EnvBrowserCapability:        "project-token",
-		EnvBrowserRuntimeToken:      "runtime-secret",
-		EnvBrowserRuntimeTokenStdin: "1",
+		EnvBrowserCapability: "project-token",
 	}
 	store.projects[string(chatTestProject)] = project
 	launcher.beforeStart = func(cfg ChatStart) {
@@ -1540,10 +1538,6 @@ func TestChatSpawnPersistsBrowserCapabilityBeforeControllerStart(t *testing.T) {
 	start := launcher.started[0]
 	if got := start.Env[EnvBrowserCapability]; got != "chat-token" {
 		t.Fatalf("controller capability = %q, want issued token", got)
-	}
-	if start.Env[EnvBrowserRuntimeToken] != "" || start.Env[EnvBrowserRuntimeTokenStdin] != "" {
-		t.Fatalf("browser runtime secrets reached Chat controller: token=%q stdin=%q",
-			start.Env[EnvBrowserRuntimeToken], start.Env[EnvBrowserRuntimeTokenStdin])
 	}
 	if got := rec.Metadata.BrowserCapabilityVerifier; got != "chat-verifier" {
 		t.Fatalf("committed verifier = %q, want chat-verifier", got)
