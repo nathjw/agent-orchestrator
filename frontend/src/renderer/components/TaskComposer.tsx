@@ -618,11 +618,9 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 			preserveProject: true,
 		});
 	}, [hostId, openGlobalSettings, selectedAgent]);
-	// An expired login whose refresh token is still in date needs nothing from
-	// the user on this computer: its daemon lets the task start and the agent
-	// renews the token as it launches. A remote host may run an older daemon
-	// that still rejects the spawn for a stale catalog, so keep the notice there.
-	const loginRenewsItself = modelAuthIssue === "expired" && !hostId;
+	// The agent renews an expired access token at launch when its refresh
+	// token remains valid; the daemon permits that launch on every host.
+	const loginRenewsItself = modelAuthIssue === "expired";
 	const showModelNotice = Boolean(modelAuthIssue) && !loginRenewsItself;
 	// Reading the list again can clear a failed or stale read, not a model the
 	// account's own list lacks: that one is changed in the picker or settings.

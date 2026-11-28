@@ -317,11 +317,6 @@ describe("modelCatalogAuthIssue", () => {
 		expect(modelCatalogAuthIssue({ warning: "x", warningCode: "auth_expired" })).toBe("expired");
 	});
 
-	it("recognizes login wording from daemons that predate warning codes", () => {
-		expect(modelCatalogAuthIssue({ warning: "claude-code: model discovery: Anthropic rejected the credential: OAuth access token has expired. Re-authenticate to continue." })).toBe("required");
-		expect(modelCatalogAuthIssue({ warning: "Kiro is not signed in; sign in to load its models" })).toBe("required");
-	});
-
 	it("leaves other warnings alone", () => {
 		expect(modelCatalogAuthIssue({ warning: "codex model discovery returned no models" })).toBeUndefined();
 		expect(modelCatalogAuthIssue({ warning: "Models loaded, but Orchestrator could not update the model cache." })).toBeUndefined();

@@ -2302,9 +2302,7 @@ describe("TaskComposer", () => {
 			expect(screen.queryByText("the saved Claude Code login token expired")).not.toBeInTheDocument();
 		});
 
-		// A remote host may run an older daemon that still refuses the spawn for a
-		// stale catalog, so it keeps the notice and its Log in shortcut.
-		it("keeps the expired-login notice for a remote host", async () => {
+		it("lets the remote agent renew an expired login at launch", async () => {
 			const claude = agentReadiness("claude-code", "Claude Code", { authentication: "configured" });
 			h.agentCatalog = { agents: [claude] };
 			h.remoteGet.mockImplementation(async (path: string) => {
@@ -2316,19 +2314,10 @@ describe("TaskComposer", () => {
 				? { data: { agents: [claude] } }
 				: { data: {} });
 			render(<Wrap><TaskComposer hostId="box-a" projectId="project-a" onCreated={vi.fn()} /></Wrap>);
-			const notice = await screen.findByTestId("model-catalog-notice");
-			// The host's login only expired, so say that rather than "not logged in
-			// on this computer".
-			expect(notice).toHaveTextContent("Claude Code's saved login has expired.");
-			expect(notice).not.toHaveTextContent("isn't logged in on this computer");
-			expect(screen.getByRole("button", { name: "Log in again" })).toBeInTheDocument();
-		});
-
-		it("recognizes a login error from a daemon that predates warning codes", async () => {
-			serveClaude(() => claudeCatalog({ warning: expiredDetail }));
-			render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
-			expect(await screen.findByTestId("model-catalog-notice")).toBeInTheDocument();
-			expect(screen.getByRole("button", { name: "Log in" })).toBeInTheDocument();
+			await userEvent.click(await screen.findByRole("button", { name: "Model" }));
+			expect(await screen.findByText("Sonnet 5.5")).toBeInTheDocument();
+			expect(screen.queryByTestId("model-catalog-notice")).not.toBeInTheDocument();
+			expect(screen.queryByText("the saved Claude Code login token expired")).not.toBeInTheDocument();
 		});
 
 		it("keeps other model warnings as plain text", async () => {

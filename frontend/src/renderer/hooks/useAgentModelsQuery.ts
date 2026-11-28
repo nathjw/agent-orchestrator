@@ -112,15 +112,10 @@ export function agentModelsQueryOptions(agentId: string, hostId?: string, catalo
 
 export type ModelCatalogAuthIssue = "required" | "expired";
 
-// Older or remote daemons predate warningCode; their wording for the same
-// conditions is stable enough to recognize.
-const AUTH_WARNING_PATTERN = /not signed in|sign in to load|rejected the credential|access token has expired|re-?authenticate|unauthori[sz]ed|\b401\b/i;
-
 /** Whether a catalog warning is an agent login problem the user can fix by logging in. */
 export function modelCatalogAuthIssue(catalog: Pick<AgentModelCatalog, "warning" | "warningCode"> | undefined): ModelCatalogAuthIssue | undefined {
 	if (catalog?.warningCode === "auth_expired") return "expired";
 	if (catalog?.warningCode === "auth_required") return "required";
-	if (!catalog?.warningCode && catalog?.warning && AUTH_WARNING_PATTERN.test(catalog.warning)) return "required";
 	return undefined;
 }
 
