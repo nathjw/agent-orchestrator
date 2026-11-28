@@ -226,9 +226,6 @@ if (typeof window !== "undefined") {
 		},
 		daemon: {
 			getStatus: async () => ({ state: "stopped" }),
-			start: async () => ({ state: "starting" }),
-			stop: async () => ({ state: "stopped" }),
-			restart: async () => ({ state: "starting" }),
 			onStatus: () => () => undefined,
 		},
 		agentLogin: { request: async () => null },

@@ -23,7 +23,7 @@ import {
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { components } from "../../api/schema";
-import type { ImportFolderScan } from "../../preload";
+import type { ImportFolderScan } from "../../shared/renderer-bridge";
 import { useProjectAgentDefaults } from "../hooks/useAgentReadinessQuery";
 import { useSettings } from "../hooks/useSettings";
 import type { RemoteHost } from "../lib/remote-hosts";

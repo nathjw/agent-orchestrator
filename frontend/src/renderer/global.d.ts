@@ -1,4 +1,4 @@
-import type { AoBridge } from "../preload";
+import type { AoBridge } from "../shared/renderer-bridge";
 
 declare global {
 	interface Window {
