@@ -16,7 +16,7 @@
 		"thin:dev": "node scripts/thin-client.mjs start",
 		"thin:package": "node scripts/thin-client.mjs package",
 		"thin:build": "vite build --config vite.thin.renderer.config.ts",
-		"thin:test": "vitest run --config vite.renderer.config.ts src/thin-client",
+		"thin:test": "vitest run --config vite.thin.test.config.ts src/thin-client",
 		"thin:audit": "node scripts/audit-thin.mjs",
 		"thin:smoke": "node scripts/smoke-thin-desktop.mjs",
 		"build:acp-runtime": "node ./scripts/build-acp-runtime.mjs",
