@@ -497,7 +497,6 @@ const (
 // service. CatalogJSON contains a serialized AgentModelCatalog.
 type CachedAgentModelCatalog struct {
 	AgentID          string
-	ProjectID        string
 	BinaryVersion    string // Legacy field name for the discovery-input metadata fingerprint.
 	CatalogJSON      string
 	Source           string
@@ -513,18 +512,12 @@ type CachedAgentModelCatalog struct {
 }
 
 // AgentModelCatalogCache persists normalized model catalogs across daemon
-// restarts. Global catalogs use the empty project scope; BinaryVersion tracks
+// restarts. Each agent has one device catalog; BinaryVersion tracks
 // the installed agent/config fingerprint used for invalidation.
 type AgentModelCatalogCache interface {
-	GetAgentModelCatalog(ctx context.Context, agentID, projectID string) (CachedAgentModelCatalog, bool, error)
-	ListAgentModelCatalogsByAgent(ctx context.Context, agentID string) ([]CachedAgentModelCatalog, error)
-	UpsertAgentModelCatalog(ctx context.Context, record CachedAgentModelCatalog) error
-}
-
-// AgentModelCatalogScopeCache supports daemon-wide startup prefetch while
-// keeping the smaller cache contract easy to fake at focused boundaries.
-type AgentModelCatalogScopeCache interface {
+	GetAgentModelCatalog(ctx context.Context, agentID string) (CachedAgentModelCatalog, bool, error)
 	ListAgentModelCatalogs(ctx context.Context) ([]CachedAgentModelCatalog, error)
+	UpsertAgentModelCatalog(ctx context.Context, record CachedAgentModelCatalog) error
 }
 
 // AgentModelDiscoveryRequest describes one bounded, adapter-defined model

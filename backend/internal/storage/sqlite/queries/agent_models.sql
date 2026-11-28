@@ -1,25 +1,17 @@
 -- name: GetAgentModelCatalog :one
-SELECT agent_id, project_id, binary_version, catalog_json, source, fetched_at,
+SELECT agent_id, binary_version, catalog_json, source, fetched_at,
        metadata_json, input_fingerprint, last_success_at, refresh_state,
        refresh_error, retry_count, retry_at, generation
 FROM agent_model_catalog
-WHERE agent_id = ? AND project_id = ?;
-
--- name: ListAgentModelCatalogsByAgent :many
-SELECT agent_id, project_id, binary_version, catalog_json, source, fetched_at,
-       metadata_json, input_fingerprint, last_success_at, refresh_state,
-       refresh_error, retry_count, retry_at, generation
-FROM agent_model_catalog
-WHERE agent_id = ?
-ORDER BY project_id;
+WHERE agent_id = ?;
 
 -- name: UpsertAgentModelCatalog :exec
 INSERT INTO agent_model_catalog (
-    agent_id, project_id, binary_version, catalog_json, source, fetched_at,
+    agent_id, binary_version, catalog_json, source, fetched_at,
     metadata_json, input_fingerprint, last_success_at, refresh_state,
     refresh_error, retry_count, retry_at, generation
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(agent_id, project_id) DO UPDATE SET
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(agent_id) DO UPDATE SET
     binary_version = excluded.binary_version,
     catalog_json = excluded.catalog_json,
     source = excluded.source,
@@ -35,8 +27,8 @@ ON CONFLICT(agent_id, project_id) DO UPDATE SET
 WHERE excluded.generation >= agent_model_catalog.generation;
 
 -- name: ListAgentModelCatalogs :many
-SELECT agent_id, project_id, binary_version, catalog_json, source, fetched_at,
+SELECT agent_id, binary_version, catalog_json, source, fetched_at,
        metadata_json, input_fingerprint, last_success_at, refresh_state,
        refresh_error, retry_count, retry_at, generation
 FROM agent_model_catalog
-ORDER BY project_id, agent_id;
+ORDER BY agent_id;

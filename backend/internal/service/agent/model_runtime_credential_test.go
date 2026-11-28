@@ -34,7 +34,7 @@ func TestModelDiscoveryRequestCarriesRuntimeCredential(t *testing.T) {
 	}}, nil, nil)
 	svc.dataDir = dataDir
 
-	request, err := svc.modelDiscoveryRequest(context.Background(), "claude-code", "", "/bin/claude")
+	request, err := svc.modelDiscoveryRequest(context.Background(), "claude-code", "/bin/claude")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestModelDiscoveryRequestFollowsSavedDefaultAccount(t *testing.T) {
 	})
 	for _, folder := range []string{"/accounts/team", "/accounts/max", ""} {
 		home = folder
-		request, err := svc.modelDiscoveryRequest(context.Background(), "claude-code", "project", "/bin/claude")
+		request, err := svc.modelDiscoveryRequest(context.Background(), "claude-code", "/bin/claude")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -81,7 +81,7 @@ func TestModelDiscoveryRequestFollowsSavedDefaultAccount(t *testing.T) {
 
 	wantErr := errors.New("account unavailable")
 	svc.SetSavedDefaultLaunchEnv(func(context.Context, domain.AgentHarness) (map[string]string, error) { return nil, wantErr })
-	if _, err := svc.modelDiscoveryRequest(context.Background(), "claude-code", "", "/bin/claude"); !errors.Is(err, wantErr) {
+	if _, err := svc.modelDiscoveryRequest(context.Background(), "claude-code", "/bin/claude"); !errors.Is(err, wantErr) {
 		t.Fatalf("account error = %v, want %v", err, wantErr)
 	}
 

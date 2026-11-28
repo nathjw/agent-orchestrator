@@ -3,10 +3,12 @@ package sqlite
 import (
 	"database/sql"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/pressly/goose/v3"
 )
 
 func forkExec(t *testing.T, db *sql.DB, query string, args ...any) {
@@ -31,7 +33,7 @@ func forkSession(t *testing.T, db *sql.DB, id, harness string, num int) {
 }
 func forkSource(t *testing.T) *sql.DB {
 	t.Helper()
-	db := openMigratedTestDBIn(t, t.TempDir())
+	db := openForkBaselineTestDB(t)
 	forkExec(t, db, `UPDATE goose_db_version SET version_id=? WHERE version_id=?`, forkMinimumSourceVersion, forkBaselineVersion)
 	forkExec(t, db, `ALTER TABLE app_settings ADD COLUMN retired_setting INTEGER NOT NULL DEFAULT 1`)
 	forkExec(t, db, `CREATE TABLE retired_events(id TEXT PRIMARY KEY,payload TEXT); INSERT INTO retired_events VALUES('old','private historical data')`)
@@ -50,7 +52,7 @@ func TestForkBaselineFreshHarnessesAndDefaults(t *testing.T) {
 	}
 	forkCount(t, db, `SELECT COUNT(*) FROM app_settings WHERE default_session_mode='chat'`, 1)
 	forkCount(t, db, `SELECT COUNT(*) FROM awake_state WHERE document='{}'`, 1)
-	forkCount(t, db, `SELECT COUNT(*) FROM goose_db_version WHERE version_id<>0`, 1)
+	forkCount(t, db, `SELECT COUNT(*) FROM goose_db_version WHERE version_id=20261128105510560`, 1)
 }
 
 func TestForkBaselinePreservesWorkflowAndPurgesRetiredData(t *testing.T) {
@@ -104,7 +106,7 @@ func TestForkBaselinePreservesWorkflowAndPurgesRetiredData(t *testing.T) {
 	forkCount(t, db, `SELECT COUNT(*) FROM projects WHERE json_extract(config,'$.worker') IS NULL AND json_extract(config,'$.orchestrator.agent')='codex' AND json_array_length(config,'$.reviewers')=1 AND json_extract(config,'$.agentRules')='Mention retired-harness in user prose'`, 1)
 	forkCount(t, db, `SELECT COUNT(*) FROM sqlite_schema WHERE name='retired_events'`, 0)
 	forkCount(t, db, `SELECT COUNT(*) FROM pragma_table_info('app_settings') WHERE name='retired_setting'`, 0)
-	forkCount(t, db, `SELECT COUNT(*) FROM goose_db_version WHERE version_id NOT IN (0,20261128105510560)`, 0)
+	forkCount(t, db, `SELECT COUNT(*) FROM goose_db_version WHERE version_id>0 AND version_id<20261128105510560`, 0)
 	forkCount(t, db, `SELECT COUNT(*) FROM pragma_foreign_key_check`, 0)
 	if err := migrate(db); err != nil {
 		t.Fatalf("repeat startup: %v", err)
@@ -137,10 +139,10 @@ func TestForkBaselineFailureRollsBackAndRestoresForeignKeys(t *testing.T) {
 }
 
 func TestForkBaselineRejectsUnsupportedVersions(t *testing.T) {
-	for _, version := range []int64{forkMinimumSourceVersion - 1, forkBaselineVersion + 1} {
+	for _, version := range []int64{forkMinimumSourceVersion - 1, int64(99999999999999999)} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			db := openMigratedTestDBIn(t, t.TempDir())
-			forkExec(t, db, `UPDATE goose_db_version SET version_id=? WHERE version_id=?`, version, forkBaselineVersion)
+			forkExec(t, db, `UPDATE goose_db_version SET version_id=? WHERE id=(SELECT MAX(id) FROM goose_db_version)`, version)
 			if err := migrate(db); err == nil {
 				t.Fatalf("accepted schema %d", version)
 			}
@@ -176,4 +178,24 @@ func TestForkBaselineUpgradeMatchesFreshSchema(t *testing.T) {
 	if schema(fresh) != schema(upgraded) {
 		t.Fatal("upgraded schema differs from fresh baseline")
 	}
+}
+
+// Construct the committed baseline shape explicitly so future migrations do not
+// silently change the source schema exercised by upgrade tests.
+func openForkBaselineTestDB(t *testing.T) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "ao.db")+pragmas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = db.Close() })
+	goose.SetBaseFS(migrationsFS)
+	if err := goose.SetDialect("sqlite3"); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.UpTo(db, "migrations", forkBaselineVersion); err != nil {
+		t.Fatal(err)
+	}
+	return db
 }

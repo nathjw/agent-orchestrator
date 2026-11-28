@@ -12,24 +12,18 @@ import (
 )
 
 const getAgentModelCatalog = `-- name: GetAgentModelCatalog :one
-SELECT agent_id, project_id, binary_version, catalog_json, source, fetched_at,
+SELECT agent_id, binary_version, catalog_json, source, fetched_at,
        metadata_json, input_fingerprint, last_success_at, refresh_state,
        refresh_error, retry_count, retry_at, generation
 FROM agent_model_catalog
-WHERE agent_id = ? AND project_id = ?
+WHERE agent_id = ?
 `
 
-type GetAgentModelCatalogParams struct {
-	AgentID   string
-	ProjectID string
-}
-
-func (q *Queries) GetAgentModelCatalog(ctx context.Context, arg GetAgentModelCatalogParams) (AgentModelCatalog, error) {
-	row := q.db.QueryRowContext(ctx, getAgentModelCatalog, arg.AgentID, arg.ProjectID)
+func (q *Queries) GetAgentModelCatalog(ctx context.Context, agentID string) (AgentModelCatalog, error) {
+	row := q.db.QueryRowContext(ctx, getAgentModelCatalog, agentID)
 	var i AgentModelCatalog
 	err := row.Scan(
 		&i.AgentID,
-		&i.ProjectID,
 		&i.BinaryVersion,
 		&i.CatalogJson,
 		&i.Source,
@@ -47,11 +41,11 @@ func (q *Queries) GetAgentModelCatalog(ctx context.Context, arg GetAgentModelCat
 }
 
 const listAgentModelCatalogs = `-- name: ListAgentModelCatalogs :many
-SELECT agent_id, project_id, binary_version, catalog_json, source, fetched_at,
+SELECT agent_id, binary_version, catalog_json, source, fetched_at,
        metadata_json, input_fingerprint, last_success_at, refresh_state,
        refresh_error, retry_count, retry_at, generation
 FROM agent_model_catalog
-ORDER BY project_id, agent_id
+ORDER BY agent_id
 `
 
 func (q *Queries) ListAgentModelCatalogs(ctx context.Context) ([]AgentModelCatalog, error) {
@@ -65,54 +59,6 @@ func (q *Queries) ListAgentModelCatalogs(ctx context.Context) ([]AgentModelCatal
 		var i AgentModelCatalog
 		if err := rows.Scan(
 			&i.AgentID,
-			&i.ProjectID,
-			&i.BinaryVersion,
-			&i.CatalogJson,
-			&i.Source,
-			&i.FetchedAt,
-			&i.MetadataJson,
-			&i.InputFingerprint,
-			&i.LastSuccessAt,
-			&i.RefreshState,
-			&i.RefreshError,
-			&i.RetryCount,
-			&i.RetryAt,
-			&i.Generation,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listAgentModelCatalogsByAgent = `-- name: ListAgentModelCatalogsByAgent :many
-SELECT agent_id, project_id, binary_version, catalog_json, source, fetched_at,
-       metadata_json, input_fingerprint, last_success_at, refresh_state,
-       refresh_error, retry_count, retry_at, generation
-FROM agent_model_catalog
-WHERE agent_id = ?
-ORDER BY project_id
-`
-
-func (q *Queries) ListAgentModelCatalogsByAgent(ctx context.Context, agentID string) ([]AgentModelCatalog, error) {
-	rows, err := q.db.QueryContext(ctx, listAgentModelCatalogsByAgent, agentID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []AgentModelCatalog{}
-	for rows.Next() {
-		var i AgentModelCatalog
-		if err := rows.Scan(
-			&i.AgentID,
-			&i.ProjectID,
 			&i.BinaryVersion,
 			&i.CatalogJson,
 			&i.Source,
@@ -141,11 +87,11 @@ func (q *Queries) ListAgentModelCatalogsByAgent(ctx context.Context, agentID str
 
 const upsertAgentModelCatalog = `-- name: UpsertAgentModelCatalog :exec
 INSERT INTO agent_model_catalog (
-    agent_id, project_id, binary_version, catalog_json, source, fetched_at,
+    agent_id, binary_version, catalog_json, source, fetched_at,
     metadata_json, input_fingerprint, last_success_at, refresh_state,
     refresh_error, retry_count, retry_at, generation
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(agent_id, project_id) DO UPDATE SET
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(agent_id) DO UPDATE SET
     binary_version = excluded.binary_version,
     catalog_json = excluded.catalog_json,
     source = excluded.source,
@@ -163,7 +109,6 @@ WHERE excluded.generation >= agent_model_catalog.generation
 
 type UpsertAgentModelCatalogParams struct {
 	AgentID          string
-	ProjectID        string
 	BinaryVersion    string
 	CatalogJson      string
 	Source           string
@@ -181,7 +126,6 @@ type UpsertAgentModelCatalogParams struct {
 func (q *Queries) UpsertAgentModelCatalog(ctx context.Context, arg UpsertAgentModelCatalogParams) error {
 	_, err := q.db.ExecContext(ctx, upsertAgentModelCatalog,
 		arg.AgentID,
-		arg.ProjectID,
 		arg.BinaryVersion,
 		arg.CatalogJson,
 		arg.Source,

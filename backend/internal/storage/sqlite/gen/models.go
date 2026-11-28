@@ -54,7 +54,6 @@ type AgentLimitReading struct {
 
 type AgentModelCatalog struct {
 	AgentID          string
-	ProjectID        string
 	BinaryVersion    string
 	CatalogJson      string
 	Source           string

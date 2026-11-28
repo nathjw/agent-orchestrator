@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -223,21 +222,7 @@ func (s *Service) WarmModelCatalogs(ctx context.Context) {
 }
 
 func (s *Service) prefetchModelCatalogs(ctx context.Context, force bool) {
-	scopeCache, ok := s.cache.(ports.AgentModelCatalogScopeCache)
-	var records []ports.CachedAgentModelCatalog
-	var err error
-	if ok {
-		records, err = scopeCache.ListAgentModelCatalogs(ctx)
-	} else {
-		for _, item := range s.agents {
-			rows, listErr := s.cache.ListAgentModelCatalogsByAgent(ctx, string(item.Harness))
-			if listErr != nil {
-				err = listErr
-				break
-			}
-			records = append(records, rows...)
-		}
-	}
+	records, err := s.cache.ListAgentModelCatalogs(ctx)
 	if err != nil || ctx.Err() != nil {
 		return
 	}
@@ -251,24 +236,14 @@ func (s *Service) prefetchModelCatalogs(ctx context.Context, force bool) {
 			installed[item.ID] = struct{}{}
 		}
 	}
-	// Retain the newest row for every device scope and seed one
-	// device job for installed adapters that have never been discovered.
+	// Seed catalogs for installed adapters that have never been discovered.
 	latest := make(map[string]ports.CachedAgentModelCatalog, len(records)+len(installed))
 	for _, record := range records {
-		// Older builds persisted per-project and Settings catalogs. They are no
-		// longer read.
-		if record.ProjectID != "" {
-			continue
-		}
-		key := record.AgentID + "\x00" + record.ProjectID
-		current, exists := latest[key]
-		if !exists || record.FetchedAt.After(current.FetchedAt) {
-			latest[key] = record
-		}
+		latest[record.AgentID] = record
 	}
 	records = records[:0]
 	for agentID := range installed {
-		key := agentID + "\x00"
+		key := agentID
 		if _, exists := latest[key]; !exists {
 			latest[key] = ports.CachedAgentModelCatalog{AgentID: agentID}
 		}
@@ -277,10 +252,7 @@ func (s *Service) prefetchModelCatalogs(ctx context.Context, force bool) {
 		records = append(records, record)
 	}
 	sort.SliceStable(records, func(i, j int) bool {
-		if records[i].ProjectID == records[j].ProjectID {
-			return records[i].AgentID < records[j].AgentID
-		}
-		return records[i].ProjectID < records[j].ProjectID
+		return records[i].AgentID < records[j].AgentID
 	})
 	jobs := make(chan ports.CachedAgentModelCatalog, len(records))
 	for _, record := range records {
@@ -348,7 +320,7 @@ func (s *Service) Models(ctx context.Context, agentID string, refresh bool) (por
 // ModelCatalog returns the persisted catalog without session-history enrichment.
 // Settings reads the same harness-reported catalog as task pickers; recency
 // belongs to task pickers. Cached reads never wait for CLI discovery or input
-// checks, which run in the background. A scope with no persisted catalog still
+// checks, which run in the background. An agent with no persisted catalog still
 // needs its first discovery.
 func (s *Service) ModelCatalog(ctx context.Context, agentID string, refresh bool) (ports.AgentModelCatalog, error) {
 	catalog, err := s.modelCatalog(ctx, agentID, refresh)
@@ -369,12 +341,11 @@ func (s *Service) modelCatalog(ctx context.Context, agentID string, refresh bool
 	if s.discoverer == nil {
 		return ports.AgentModelCatalog{}, apierr.Internal("MODEL_DISCOVERY_UNAVAILABLE", "Model discovery is unavailable")
 	}
-	projectID := ""
 	if !refresh {
 		if _, ok := s.agent(agentID); !ok {
 			return ports.AgentModelCatalog{}, apierr.NotFound("AGENT_NOT_FOUND", "Unknown agent adapter")
 		}
-		cached, ok, err := s.cachedCatalog(ctx, agentID, projectID)
+		cached, ok, err := s.cachedCatalog(ctx, agentID)
 		if err != nil {
 			return ports.AgentModelCatalog{}, err
 		}
@@ -383,7 +354,7 @@ func (s *Service) modelCatalog(ctx context.Context, agentID string, refresh bool
 			// at once and its local discovery inputs are checked in the background;
 			// while that runs the catalog reports itself refreshing, so open views
 			// re-read it and pick up the rediscovered catalog when inputs changed.
-			inputsChecking := agentID == "claude-code" && s.checkCatalogInputsInBackground(agentID, projectID, cached.BinaryVersion)
+			inputsChecking := agentID == "claude-code" && s.checkCatalogInputsInBackground(agentID, cached.BinaryVersion)
 			cached.Catalog = applyCustomModelEntryPolicy(cached.Catalog, s.discoverer.Manual(agentID))
 			due := catalogNeedsRevalidation(catalogLastSuccess(cached.Catalog), s.now())
 			needsRecovery := cached.RefreshState == "refreshing"
@@ -392,10 +363,10 @@ func (s *Service) modelCatalog(ctx context.Context, agentID string, refresh bool
 			if !retriesExhausted && (due || needsRecovery) && (cached.RetryAt.IsZero() || !s.now().Before(cached.RetryAt)) {
 				go func() { _, _ = s.revalidateModels(s.ctx, agentID) }()
 			} else if retriesExhausted {
-				go s.revalidateChangedInputs(agentID, projectID, cached.BinaryVersion)
+				go s.revalidateChangedInputs(agentID, cached.BinaryVersion)
 			} else if !due && agentID != "claude-code" {
 				time.AfterFunc(10*time.Millisecond, func() {
-					s.revalidateChangedInputs(agentID, projectID, cached.BinaryVersion)
+					s.revalidateChangedInputs(agentID, cached.BinaryVersion)
 				})
 			}
 			if inputsChecking && cached.Catalog.RefreshState == "" {
@@ -403,9 +374,9 @@ func (s *Service) modelCatalog(ctx context.Context, agentID string, refresh bool
 			}
 			return cached.Catalog, nil
 		}
-		return s.firstModelCatalog(ctx, agentID, projectID)
+		return s.firstModelCatalog(ctx, agentID)
 	}
-	return s.coalesceModelLoad(ctx, agentID, projectID, modelLoadRefresh)
+	return s.coalesceModelLoad(ctx, agentID, modelLoadRefresh)
 }
 
 // modelUpdateReadinessWait bounds how long a background catalog update waits for the
@@ -452,18 +423,18 @@ func (s *Service) readyForModelUpdate(agentID string) bool {
 // returns its capability fallback at once while discovery finishes.
 var modelCatalogFirstLoadWait = 500 * time.Millisecond
 
-// firstModelCatalog serves a scope that has never been discovered without
+// firstModelCatalog serves an agent that has never been discovered without
 // blocking the picker. Discovery runs on the service context, so it completes
 // and persists even after the request returns; the placeholder reports itself
 // refreshing, so open views re-read and pick up the discovered catalog.
-func (s *Service) firstModelCatalog(ctx context.Context, agentID, scope string) (ports.AgentModelCatalog, error) {
+func (s *Service) firstModelCatalog(ctx context.Context, agentID string) (ports.AgentModelCatalog, error) {
 	type result struct {
 		catalog ports.AgentModelCatalog
 		err     error
 	}
 	done := make(chan result, 1)
 	go func() {
-		catalog, err := s.coalesceModelLoad(s.ctx, agentID, scope, modelLoadCached)
+		catalog, err := s.coalesceModelLoad(s.ctx, agentID, modelLoadCached)
 		done <- result{catalog: catalog, err: err}
 	}()
 	timer := time.NewTimer(modelCatalogFirstLoadWait)
@@ -495,8 +466,8 @@ type catalogInputCheck struct {
 // catalogInputCheckTTL, a check of whether a cached catalog's discovery inputs
 // changed, rediscovering the catalog when they did. It reports whether a check
 // is in flight.
-func (s *Service) checkCatalogInputsInBackground(agentID, projectID, fingerprint string) bool {
-	key := agentID + "\x00" + projectID
+func (s *Service) checkCatalogInputsInBackground(agentID, fingerprint string) bool {
+	key := agentID
 	s.inputCheckMu.Lock()
 	if s.inputChecks == nil {
 		s.inputChecks = make(map[string]catalogInputCheck)
@@ -514,9 +485,9 @@ func (s *Service) checkCatalogInputsInBackground(agentID, projectID, fingerprint
 	s.inputCheckMu.Unlock()
 	go func() {
 		current := fingerprint
-		if s.ctx.Err() == nil && s.modelCatalogInputsChanged(s.ctx, agentID, projectID, fingerprint) {
+		if s.ctx.Err() == nil && s.modelCatalogInputsChanged(s.ctx, agentID, fingerprint) {
 			_, _ = s.revalidateModels(s.ctx, agentID)
-			if cached, ok, err := s.cachedCatalog(s.ctx, agentID, projectID); err == nil && ok {
+			if cached, ok, err := s.cachedCatalog(s.ctx, agentID); err == nil && ok {
 				current = cached.BinaryVersion
 			}
 		}
@@ -527,16 +498,16 @@ func (s *Service) checkCatalogInputsInBackground(agentID, projectID, fingerprint
 	return true
 }
 
-func (s *Service) revalidateChangedInputs(agentID, projectID, cachedFingerprint string) {
+func (s *Service) revalidateChangedInputs(agentID, cachedFingerprint string) {
 	if s.ctx.Err() != nil {
 		return
 	}
-	if s.modelCatalogInputsChanged(s.ctx, agentID, projectID, cachedFingerprint) {
+	if s.modelCatalogInputsChanged(s.ctx, agentID, cachedFingerprint) {
 		_, _ = s.revalidateModels(s.ctx, agentID)
 	}
 }
 
-func (s *Service) modelCatalogInputsChanged(ctx context.Context, agentID, projectID, cachedFingerprint string) bool {
+func (s *Service) modelCatalogInputsChanged(ctx context.Context, agentID, cachedFingerprint string) bool {
 	item, ok := s.agent(agentID)
 	if !ok {
 		return false
@@ -552,14 +523,14 @@ func (s *Service) modelCatalogInputsChanged(ctx context.Context, agentID, projec
 		}
 		binary = resolved
 	}
-	request, err := s.modelDiscoveryRequest(ctx, agentID, projectID, binary)
+	request, err := s.modelDiscoveryRequest(ctx, agentID, binary)
 	if err != nil {
 		return false
 	}
 	return s.discoverer.CatalogFingerprint(ctx, request) != cachedFingerprint
 }
 
-func (s *Service) modelDiscoveryRequest(ctx context.Context, agentID, projectID, binary string) (ports.AgentModelDiscoveryRequest, error) {
+func (s *Service) modelDiscoveryRequest(ctx context.Context, agentID, binary string) (ports.AgentModelDiscoveryRequest, error) {
 	request := ports.AgentModelDiscoveryRequest{AgentID: agentID, Binary: binary}
 	if agentID == string(domain.HarnessClaudeCode) && s.savedDefaultLaunchEnv != nil {
 		var err error
@@ -624,39 +595,31 @@ func (s *Service) RevalidateModels(ctx context.Context, agentID string) (ports.A
 // revalidateModels is the unstamped variant for background callers that discard
 // the catalog and should not pay for a session-history scan.
 func (s *Service) revalidateModels(ctx context.Context, agentID string) (ports.AgentModelCatalog, error) {
-	return s.coalesceModelLoad(ctx, agentID, "", modelLoadRevalidate)
+	return s.coalesceModelLoad(ctx, agentID, modelLoadRevalidate)
 }
 
-// InvalidateModelCatalogs marks existing scopes due and schedules cache-first
+// InvalidateModelCatalogs marks an existing catalog due and schedules cache-first
 // revalidation. The last successful choices remain visible throughout.
 func (s *Service) InvalidateModelCatalogs(agentID string) {
 	if s.cache == nil {
 		return
 	}
 	go func() {
-		records, err := s.cache.ListAgentModelCatalogsByAgent(s.ctx, agentID)
-		if err != nil {
+		record, ok, err := s.cache.GetAgentModelCatalog(s.ctx, agentID)
+		if err != nil || !ok || s.ctx.Err() != nil {
 			return
 		}
-		for _, record := range records {
-			if record.ProjectID != "" {
-				continue
-			}
-			if s.ctx.Err() != nil {
-				return
-			}
-			var catalog ports.AgentModelCatalog
-			if json.Unmarshal([]byte(record.CatalogJSON), &catalog) == nil {
-				s.requeueCatalog(record.ProjectID, catalog)
-			}
-			_, _ = s.revalidateModels(s.ctx, agentID)
+		var catalog ports.AgentModelCatalog
+		if json.Unmarshal([]byte(record.CatalogJSON), &catalog) == nil {
+			s.requeueCatalog(catalog)
 		}
+		_, _ = s.revalidateModels(s.ctx, agentID)
 	}()
 }
 
-// requeueCatalog marks a cached scope due and drops its retry backoff, so the
+// requeueCatalog marks a cached catalog due and drops its retry backoff, so the
 // next revalidation runs discovery. The last successful choices remain visible.
-func (s *Service) requeueCatalog(projectID string, catalog ports.AgentModelCatalog) {
+func (s *Service) requeueCatalog(catalog ports.AgentModelCatalog) {
 	catalog.RefreshRecommended = true
 	catalog.RefreshState = "queued"
 	catalog.RefreshError = ""
@@ -667,15 +630,15 @@ func (s *Service) requeueCatalog(projectID string, catalog ports.AgentModelCatal
 	catalog.WarningCode = ""
 	catalog.LastSuccessAt = nil
 	catalog.RetryAt = nil
-	_ = s.saveCatalog(s.ctx, projectID, catalog, time.Now().UTC().UnixNano(), 0)
+	_ = s.saveCatalog(s.ctx, catalog, time.Now().UTC().UnixNano(), 0)
 }
 
 func (s *Service) coalesceModelLoad(
 	ctx context.Context,
-	agentID, projectID string,
+	agentID string,
 	mode modelLoadMode,
 ) (ports.AgentModelCatalog, error) {
-	key := agentID + "\x00" + projectID
+	key := agentID
 	s.modelCallMu.Lock()
 	if active := s.modelCalls[key]; active != nil {
 		if mode == modelLoadRefresh {
@@ -734,7 +697,7 @@ func (s *Service) coalesceModelLoad(
 			mode = modelLoadRefresh
 		default:
 		}
-		call.catalog, call.err = s.loadModels(loadCtx, agentID, projectID, mode, call.generation)
+		call.catalog, call.err = s.loadModels(loadCtx, agentID, mode, call.generation)
 		s.modelCallMu.Lock()
 		delete(s.modelCalls, key)
 		close(call.done)
@@ -749,7 +712,7 @@ func (s *Service) coalesceModelLoad(
 	}
 }
 
-func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mode modelLoadMode, generation int64) (ports.AgentModelCatalog, error) {
+func (s *Service) loadModels(ctx context.Context, agentID string, mode modelLoadMode, generation int64) (ports.AgentModelCatalog, error) {
 	if err := ctx.Err(); err != nil {
 		return ports.AgentModelCatalog{}, err
 	}
@@ -760,11 +723,10 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 	if s.discoverer == nil {
 		return ports.AgentModelCatalog{}, apierr.Internal("MODEL_DISCOVERY_UNAVAILABLE", "Model discovery is unavailable")
 	}
-	cached, hasCached, err := s.cachedCatalog(ctx, agentID, projectID)
+	cached, hasCached, err := s.cachedCatalog(ctx, agentID)
 	if err != nil {
 		return ports.AgentModelCatalog{}, err
 	}
-	cached.ProjectID = projectID
 	policy := s.discoverer.Manual(agentID)
 	if hasCached {
 		cached.Catalog = applyCustomModelEntryPolicy(cached.Catalog, policy)
@@ -783,7 +745,7 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 	if persistCtx == nil {
 		persistCtx = context.Background()
 	}
-	request, err := s.modelDiscoveryRequest(ctx, agentID, projectID, binary)
+	request, err := s.modelDiscoveryRequest(ctx, agentID, binary)
 	if err != nil {
 		if errors.Is(err, ports.ErrAgentAccountDefaultUnusable) {
 			return s.keepCatalogUntilSignIn(persistCtx, item.Manifest.Name, cached, hasCached, policy, cached.BinaryVersion, generation), nil
@@ -859,7 +821,7 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 			cached.Catalog.RefreshRecommended = true
 			if err := s.saveFailedCatalog(persistCtx, cached, cached.Catalog, generation); err != nil {
 				cached.Catalog.Warning = appendCacheWarning(cached.Catalog.Warning)
-			} else if updated, ok, _ := s.cachedCatalog(persistCtx, agentID, projectID); ok {
+			} else if updated, ok, _ := s.cachedCatalog(persistCtx, agentID); ok {
 				return updated.Catalog, nil
 			}
 			return cached.Catalog, nil
@@ -876,7 +838,7 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 			}
 			if err := s.saveFailedCatalog(persistCtx, previous, discovered, generation); err != nil {
 				discovered.Warning = appendCacheWarning(discovered.Warning)
-			} else if updated, ok, _ := s.cachedCatalog(persistCtx, agentID, projectID); ok {
+			} else if updated, ok, _ := s.cachedCatalog(persistCtx, agentID); ok {
 				return updated.Catalog, nil
 			}
 			return discovered, nil
@@ -891,28 +853,15 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 		// inputs so cold discovery failures eventually exhaust their retry budget.
 		previous := cached
 		if !cacheMatchesInputs {
-			previous = decodedCatalog{Catalog: fallback, ProjectID: projectID}
+			previous = decodedCatalog{Catalog: fallback}
 			previous.Catalog.Metadata = catalogMetadata(request)
 		}
 		if err := s.saveFailedCatalog(persistCtx, previous, fallback, generation); err == nil {
-			if updated, found, _ := s.cachedCatalog(persistCtx, agentID, projectID); found {
+			if updated, found, _ := s.cachedCatalog(persistCtx, agentID); found {
 				return updated.Catalog, nil
 			}
 		}
 		return fallback, nil
-	}
-	// A partial FX refresh updates successful connections and keeps only the
-	// unavailable connections' previous models in the shared catalog.
-	if agentID == "fx" && hasCached {
-		unavailable := strings.Split(discovered.Metadata["unavailableProviders"], ",")
-		for _, model := range cached.Catalog.Models {
-			for _, provider := range unavailable {
-				if provider != "" && model.Provider == provider {
-					discovered.Models = append(discovered.Models, model)
-					break
-				}
-			}
-		}
 	}
 	now := s.now().UTC()
 	discovered.ValidatedAt = now
@@ -923,7 +872,7 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 	discovered.RefreshError = ""
 	discovered.RetryAt = nil
 	discovered.RefreshRecommended = false
-	if err := s.saveCatalog(persistCtx, projectID, discovered, generation, 0); err != nil {
+	if err := s.saveCatalog(persistCtx, discovered, generation, 0); err != nil {
 		discovered.Warning = appendCacheWarning(discovered.Warning)
 	}
 	return discovered, nil
@@ -954,7 +903,7 @@ func (s *Service) keepCatalogUntilSignIn(ctx context.Context, agentName string, 
 	catalog.RefreshError = ""
 	catalog.RetryAt = nil
 	catalog.RefreshRecommended = false
-	if err := s.saveCatalog(ctx, cached.ProjectID, catalog, generation, 0); err != nil {
+	if err := s.saveCatalog(ctx, catalog, generation, 0); err != nil {
 		catalog.Warning = appendCacheWarning(catalog.Warning)
 	}
 	return catalog
@@ -998,7 +947,6 @@ func appendCacheWarning(current string) string {
 
 type decodedCatalog struct {
 	Catalog       ports.AgentModelCatalog
-	ProjectID     string
 	BinaryVersion string
 	LastSuccessAt time.Time
 	RefreshState  string
@@ -1008,11 +956,11 @@ type decodedCatalog struct {
 	Generation    int64
 }
 
-func (s *Service) cachedCatalog(ctx context.Context, agentID, projectID string) (decodedCatalog, bool, error) {
+func (s *Service) cachedCatalog(ctx context.Context, agentID string) (decodedCatalog, bool, error) {
 	if s.cache == nil {
 		return decodedCatalog{}, false, nil
 	}
-	record, ok, err := s.cache.GetAgentModelCatalog(ctx, agentID, projectID)
+	record, ok, err := s.cache.GetAgentModelCatalog(ctx, agentID)
 	if err != nil || !ok {
 		return decodedCatalog{}, ok, err
 	}
@@ -1035,7 +983,7 @@ func (s *Service) cachedCatalog(ctx context.Context, agentID, projectID string) 
 	catalog.RefreshState = record.RefreshState
 	catalog.RefreshError = record.RefreshError
 	catalog.RetryAt = modelCatalogRetryAt(record.RetryAt)
-	return decodedCatalog{Catalog: catalog, ProjectID: record.ProjectID, BinaryVersion: record.BinaryVersion, LastSuccessAt: catalogLastSuccess(catalog), RefreshState: record.RefreshState, RefreshError: record.RefreshError, RetryCount: record.RetryCount, RetryAt: record.RetryAt, Generation: record.Generation}, true, nil
+	return decodedCatalog{Catalog: catalog, BinaryVersion: record.BinaryVersion, LastSuccessAt: catalogLastSuccess(catalog), RefreshState: record.RefreshState, RefreshError: record.RefreshError, RetryCount: record.RetryCount, RetryAt: record.RetryAt, Generation: record.Generation}, true, nil
 }
 
 func catalogLastSuccess(catalog ports.AgentModelCatalog) time.Time {
@@ -1045,7 +993,7 @@ func catalogLastSuccess(catalog ports.AgentModelCatalog) time.Time {
 	return *catalog.LastSuccessAt
 }
 
-func (s *Service) saveCatalog(ctx context.Context, projectID string, catalog ports.AgentModelCatalog, generation, retryCount int64) error {
+func (s *Service) saveCatalog(ctx context.Context, catalog ports.AgentModelCatalog, generation, retryCount int64) error {
 	if s.cache == nil {
 		return nil
 	}
@@ -1056,7 +1004,6 @@ func (s *Service) saveCatalog(ctx context.Context, projectID string, catalog por
 	metadata, _ := json.Marshal(catalog.Metadata)
 	return s.cache.UpsertAgentModelCatalog(ctx, ports.CachedAgentModelCatalog{
 		AgentID:          catalog.AgentID,
-		ProjectID:        projectID,
 		BinaryVersion:    catalog.BinaryVersion,
 		CatalogJSON:      string(data),
 		Source:           catalog.Source,
@@ -1073,10 +1020,7 @@ func (s *Service) saveCatalog(ctx context.Context, projectID string, catalog por
 }
 
 func catalogMetadata(request ports.AgentModelDiscoveryRequest) map[string]string {
-	metadata := map[string]string{"scope": "global"}
-	if request.WorkingDir != "" {
-		metadata["scope"] = "project"
-	}
+	metadata := map[string]string{}
 	if request.Binary != "" {
 		metadata["binary"] = request.Binary
 	}
@@ -1091,7 +1035,7 @@ func (s *Service) persistCatalogState(ctx context.Context, cached decodedCatalog
 	catalog.RefreshState = state
 	catalog.RefreshError = message
 	catalog.RetryAt = modelCatalogRetryAt(retryAt)
-	return s.saveCatalog(ctx, cached.ProjectID, catalog, generation, cached.RetryCount)
+	return s.saveCatalog(ctx, catalog, generation, cached.RetryCount)
 }
 
 func (s *Service) saveFailedCatalog(ctx context.Context, previous decodedCatalog, catalog ports.AgentModelCatalog, generation int64) error {
@@ -1109,7 +1053,7 @@ func (s *Service) saveFailedCatalog(ctx context.Context, previous decodedCatalog
 		retryAt := s.now().Add(retryDelay).UTC()
 		catalog.RetryAt = &retryAt
 	}
-	if err := s.saveCatalog(ctx, previous.ProjectID, catalog, generation, retryCount); err != nil {
+	if err := s.saveCatalog(ctx, catalog, generation, retryCount); err != nil {
 		return err
 	}
 	if catalog.RetryAt != nil && s.cache != nil {
@@ -1118,7 +1062,7 @@ func (s *Service) saveFailedCatalog(ctx context.Context, previous decodedCatalog
 			if s.ctx.Err() != nil {
 				return
 			}
-			record, ok, err := s.cache.GetAgentModelCatalog(s.ctx, catalog.AgentID, previous.ProjectID)
+			record, ok, err := s.cache.GetAgentModelCatalog(s.ctx, catalog.AgentID)
 			if err != nil || !ok || record.Generation != generation || record.RefreshState != "error" || !record.RetryAt.Equal(retryAt) {
 				return
 			}
