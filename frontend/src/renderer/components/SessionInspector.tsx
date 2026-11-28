@@ -80,7 +80,6 @@ import {
 	type SessionPRSummary,
 } from "../hooks/useSessionScmSummary";
 import { sessionWorkspaceFilesQueryKey, sessionWorkspaceHistoryQueryOptions, useSessionWorkspaceFilesChangedCount } from "../hooks/useSessionWorkspaceFiles";
-import { useCloudCp } from "../hooks/useCloudCp";
 import { useSendToSessionWorker } from "../hooks/useSendToSessionWorker";
 import { sanitizeWorkerMessagePart } from "../lib/worker-message";
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
@@ -124,7 +123,6 @@ import {
 	type PRReviewState,
 	type ReviewRunFacts,
 } from "../lib/session-reviews";
-import type { CloudCpProjectRepo } from "../lib/cloud-cp";
 
 type ProjectConfig = components["schemas"]["ProjectConfig"];
 type OpenReviewerTerminal = (target: { handleId: string; harness: string }) => void;
@@ -224,24 +222,12 @@ export const SessionInspector = memo(function SessionInspector({
 	const inspectorQueryClient = useQueryClient();
 	// An imported chat has no AO workspace until it is opened and resumes.
 	const localFilesChangedCount = useSessionWorkspaceFilesChangedCount(
-		orchestrator || session?.cloud || session?.needsResume || (session && !sessionWorkspaceReady(session)) ? undefined : session?.id,
+		orchestrator || session?.needsResume || (session && !sessionWorkspaceReady(session)) ? undefined : session?.id,
 		hostId,
 	);
 	const localWorkspaceData = session ? inspectorQueryClient.getQueryData<{ files?: unknown[] }>(sessionWorkspaceFilesQueryKey(session.id, hostId)) : undefined;
-	const { client: cloudCpClient, ready: cloudReady, baseUrl: cloudBaseUrl } = useCloudCp();
-	const cloudOrgId = session?.cloud?.orgId;
-	const cloudReview = useQuery({
-		queryKey: ["cloud-workspace-review", cloudBaseUrl, cloudOrgId ?? "", session?.id ?? "", "summary"],
-		// Only a connected worker answers for its files, as in the Files panel: a
-		// waking session's count is not polled until its worker is back, and the
-		// count read before stays on the tab meanwhile.
-		enabled: cloudReady && session?.cloud !== undefined && cloudOrgId !== undefined && session.runtimeConnected === true,
-		refetchInterval: 5_000,
-		queryFn: () => cloudCpClient.getWorkspaceReview(cloudOrgId!, session!.id),
-	});
-	const cloudFilesChangedCount = cloudReview.data?.summary.files;
-	const filesChangedCount = session?.cloud ? (cloudFilesChangedCount ? cloudFilesChangedCount : undefined) : localFilesChangedCount;
-	const hasWorkspaceInventory = session?.cloud ? Boolean(cloudReview.data?.files.length) : Boolean(localWorkspaceData?.files?.length);
+	const filesChangedCount = localFilesChangedCount;
+	const hasWorkspaceInventory = Boolean(localWorkspaceData?.files?.length);
 	// An artifact link can open the Artifacts tab before a session refresh lists
 	// the file. The request keeps the tab available until the file is listed or
 	// another tab is picked.
@@ -426,7 +412,7 @@ const SummaryView = memo(function SummaryView({
 	const linkedPRs = query.data?.linkedPrs ?? [];
 	const projectQuery = useQuery({
 		queryKey: hostId ? ["project", hostId, session.workspaceId] : ["project", session.workspaceId],
-		enabled: linkedPRs.length > 0 && !session.cloud,
+		enabled: linkedPRs.length > 0,
 		queryFn: async () => {
 			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/projects/{id}", {
 				params: { path: { id: session.workspaceId } },
@@ -435,22 +421,9 @@ const SummaryView = memo(function SummaryView({
 			return data?.status === "ok" && "repo" in data.project ? data.project : undefined;
 		},
 	});
-	// A Cloud project's repositories come from the control plane: its own and
-	// the additional ones its sessions check out.
-	const { client: cloudClient, ready: cloudReady, baseUrl: cloudBaseUrl } = useCloudCp(Boolean(session.cloud));
-	const cloudProjectQuery = useQuery({
-		queryKey: ["cloud-project-repositories", cloudBaseUrl, session.cloud?.orgId ?? "", session.workspaceId],
-		enabled: linkedPRs.length > 0 && Boolean(session.cloud) && cloudReady,
-		staleTime: 60_000,
-		queryFn: async () => {
-			const { project } = await cloudClient.getProject(session.cloud!.orgId, session.workspaceId);
-			const repos = (project.config as { repos?: CloudCpProjectRepo[] } | undefined)?.repos ?? [];
-			return [project.repositoryUrl, ...repos.map((repo) => repo.url)];
-		},
-	});
-	const projectRepositories = session.cloud ? cloudProjectQuery.data : projectRepositoryUrls(projectQuery.data);
+	const projectRepositories = projectRepositoryUrls(projectQuery.data);
 	const prSummaries = sessionPRDisplaySummaries(session, query.data?.prs);
-	const prGroups = useTaskPRStacks([...prSummaries, ...linkedPRs], hostId, inspectorVisible && !session.cloud);
+	const prGroups = useTaskPRStacks([...prSummaries, ...linkedPRs], hostId, inspectorVisible);
 	const prCount = prSummaries.length + linkedPRs.length;
 	const hasPRs = prCount > 0;
 	const artifacts = sessionDeliverables(session);
@@ -725,7 +698,6 @@ function AutoInjectCIPolicyControl({ session, hostId }: { session: WorkspaceSess
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
-	const { client: cloudClient } = useCloudCp();
 	const [enabled, setEnabled] = useState(session.autoInjectCI ?? true);
 	useEffect(() => {
 		setEnabled(session.autoInjectCI ?? true);
@@ -733,10 +705,6 @@ function AutoInjectCIPolicyControl({ session, hostId }: { session: WorkspaceSess
 	const save = useMutation({
 		mutationFn: async (autoInjectCI: boolean) => {
 			if (usePreviewData) return;
-			if (session.cloud) {
-				await cloudClient.setSessionAutoInjectCI(session.cloud.orgId, session.id, autoInjectCI);
-				return;
-			}
 			const { error, response } = await clientForSessionHost(hostId).PATCH("/api/v1/sessions/{sessionId}/auto-inject-ci", {
 				params: { path: { sessionId: session.id } },
 				body: { autoInjectCI },
@@ -788,7 +756,6 @@ function AutoInjectReviewPolicyControl({ session, hostId }: { session: Workspace
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
-	const { client: cloudClient } = useCloudCp();
 	const [enabled, setEnabled] = useState(session.autoInjectReview ?? true);
 	useEffect(() => {
 		setEnabled(session.autoInjectReview ?? true);
@@ -796,10 +763,6 @@ function AutoInjectReviewPolicyControl({ session, hostId }: { session: Workspace
 	const save = useMutation({
 		mutationFn: async (autoInjectReview: boolean) => {
 			if (usePreviewData) return;
-			if (session.cloud) {
-				await cloudClient.setSessionAutoInjectReview(session.cloud.orgId, session.id, autoInjectReview);
-				return;
-			}
 			const { error } = await clientForSessionHost(hostId).PATCH("/api/v1/sessions/{sessionId}/auto-inject-review", {
 				params: { path: { sessionId: session.id } },
 				body: { autoInjectReview },
@@ -858,14 +821,9 @@ function SessionControls({ session, hostId, scratchpad }: { session: WorkspaceSe
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
 	const [confirmOpen, setConfirmOpen] = useState(false);
 	const terminate = useTerminateSession();
-	const { client: cloudClient } = useCloudCp();
 	const policy = useMutation({
 		mutationFn: async (terminateOnPrMerge: boolean) => {
 			if (usePreviewData) return;
-			if (session.cloud) {
-				await cloudClient.setSessionMergePolicy(session.cloud.orgId, session.id, terminateOnPrMerge);
-				return;
-			}
 			const { error, response } = await clientForSessionHost(hostId).PATCH("/api/v1/sessions/{sessionId}/merge-policy", {
 				params: { path: { sessionId: session.id } },
 				body: { terminateOnPrMerge },
@@ -1418,19 +1376,9 @@ function ActivityTimeline({ hostId, prs, session }: { hostId?: string; prs: Sess
 		queryFn: sessionWorkspaceHistoryQueryOptions(session.id, undefined, hostId).queryFn,
 		staleTime: Infinity,
 		placeholderData: (previous) => previous,
-		enabled: !session.cloud && session.kind !== "orchestrator" && !session.needsResume && sessionWorkspaceReady(session),
+		enabled: session.kind !== "orchestrator" && !session.needsResume && sessionWorkspaceReady(session),
 	});
-	// A Cloud session's commits come from its worker's workspace review, the
-	// same read (and cache entry) the inspector polls for its Files count.
-	const { client: cloudCpClient, ready: cloudReady, baseUrl: cloudBaseUrl } = useCloudCp();
-	const cloudOrgId = session.cloud?.orgId;
-	const cloudReview = useQuery({
-		queryKey: ["cloud-workspace-review", cloudBaseUrl, cloudOrgId ?? "", session.id, "summary"],
-		enabled: cloudReady && cloudOrgId !== undefined && session.runtimeConnected === true && session.kind !== "orchestrator",
-		placeholderData: (previous) => previous,
-		queryFn: () => cloudCpClient.getWorkspaceReview(cloudOrgId!, session.id),
-	});
-	const commits = session.cloud ? cloudReview.data?.commits : history.data?.commits;
+	const commits = history.data?.commits;
 	const events: SortableTimelineEvent[] = [];
 	const pushEvent = (event: InspectorTimelineEvent, timestamp?: string | null) => {
 		events.push({ ...event, sortTime: timelineSortTime(timestamp) });

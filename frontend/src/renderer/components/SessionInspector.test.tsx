@@ -537,30 +537,6 @@ describe("SessionInspector tabs", () => {
     );
   });
 
-  it("does not query the local workspace files endpoint for a cloud session", async () => {
-    renderWithQuery(
-      <SessionInspector
-        session={session([], {
-          id: "cloud-session-1",
-          cloud: {
-            orgId: "cloud-org-1",
-            sandboxProvider: "docker",
-            desiredState: "running",
-            observedState: "running",
-          },
-        })}
-      />,
-    );
-
-    await waitFor(() => expect(getMock.mock.calls.length).toBeGreaterThan(0));
-
-    expect(
-      getMock.mock.calls.some(
-        ([path]) => path === "/api/v1/sessions/{sessionId}/workspace/manifest",
-      ),
-    ).toBe(false);
-  });
-
   it("does not query workspace endpoints for an imported chat that has not been opened", async () => {
     renderWithQuery(<SessionInspector session={session([], { id: "import-1", needsResume: true })} />);
 
