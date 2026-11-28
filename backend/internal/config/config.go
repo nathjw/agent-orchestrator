@@ -112,14 +112,6 @@ type Config struct {
 	// TrackerIntake gates the issue-intake observer daemon-wide
 	// (AO_TRACKER_INTAKE).
 	TrackerIntake bool
-	// Client identifies which client this deployment serves (AO_CLIENT). It is
-	// reported to clients through the settings API and gates nothing in the
-	// daemon.
-	Client string
-	// LocalOffering reports whether the local offering is available
-	// (AO_LOCAL_OFFERING). It defaults to true; only an explicit false/0
-	// switches it off.
-	LocalOffering bool
 }
 
 // Addr returns the host:port the HTTP server binds. It uses net.JoinHostPort so
@@ -146,8 +138,6 @@ func (c Config) Addr() string {
 //	AO_ALLOWED_ORIGINS   CORS origins, comma-separated (default DefaultAllowedOrigins)
 //	AO_GITLAB_ALLOWED_HOSTS    comma-separated self-managed GitLab hosts (each may include :port)
 //	AO_GITLAB_HOST_TOKENS      host=token,host=token per-host token overrides
-//	AO_CLIENT                  client identity reported to clients (trimmed, default empty)
-//	AO_LOCAL_OFFERING          local offering off|on (default on)
 //
 // The bind host is not configurable: the daemon is loopback-only by design.
 func Load() (Config, error) {
@@ -158,7 +148,6 @@ func Load() (Config, error) {
 		ShutdownTimeout:        DefaultShutdownTimeout,
 		Agent:                  DefaultAgent,
 		AllowedOrigins:         DefaultAllowedOrigins,
-		LocalOffering:          true,
 		ManagedHarnessInstalls: true,
 	}
 
@@ -262,17 +251,6 @@ func Load() (Config, error) {
 			return Config{}, err
 		}
 		cfg.TrackerIntake = v
-	}
-
-	if raw := os.Getenv("AO_CLIENT"); raw != "" {
-		cfg.Client = strings.TrimSpace(raw)
-	}
-	if raw := os.Getenv("AO_LOCAL_OFFERING"); raw != "" {
-		v, err := parseToggleEnv("AO_LOCAL_OFFERING", raw)
-		if err != nil {
-			return Config{}, err
-		}
-		cfg.LocalOffering = v
 	}
 
 	stateDir, dataDir, runFile, err := ResolvePaths()

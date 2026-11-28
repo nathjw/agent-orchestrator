@@ -25727,8 +25727,6 @@ components:
           type: array
         chatHibernationEnabled:
           type: boolean
-        client:
-          type: string
         defaultSessionMode:
           enum:
           - chat
@@ -25742,8 +25740,6 @@ components:
           additionalProperties:
             $ref: '#/components/schemas/HarnessDefault'
           type: object
-        localEnabled:
-          type: boolean
         sessionRetentionDays:
           description: Days an archived session whose worktree is released is kept
             before the daemon deletes it permanently; 0 keeps it.
@@ -25756,8 +25752,6 @@ components:
       - generalAgents
       - defaultSessionMode
       - chatHarnesses
-      - client
-      - localEnabled
       - chatHibernationEnabled
       - accountHandoff
       - sessionRetentionDays

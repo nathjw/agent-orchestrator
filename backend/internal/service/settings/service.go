@@ -50,10 +50,6 @@ type Snapshot struct {
 // decision, not a user preference, so they ride alongside the preferences the
 // settings endpoint serves rather than living in the durable store.
 type Offering struct {
-	// Client is the deployment's client identity (AO_CLIENT); empty when unset.
-	Client string
-	// LocalEnabled reports whether the local offering is available.
-	LocalEnabled bool
 	// TrackerIntakeEnabled reports the AO_TRACKER_INTAKE gate. Clients need it
 	// to avoid offering a per-project intake control the daemon will ignore.
 	TrackerIntakeEnabled bool
@@ -62,8 +58,6 @@ type Offering struct {
 // OfferingFromConfig derives the offering gates from daemon config.
 func OfferingFromConfig(cfg config.Config) Offering {
 	return Offering{
-		Client:               cfg.Client,
-		LocalEnabled:         cfg.LocalOffering,
 		TrackerIntakeEnabled: cfg.TrackerIntake,
 	}
 }
@@ -103,7 +97,7 @@ func New(store Store, chat ChatCapability, offering Offering, now func() time.Ti
 	}
 	s := &Service{store: store, chat: chat, offering: offering, now: now}
 	// Private remote hosts reclaim idle providers without a desktop Developer
-	// Mode toggle. Keep the upstream build's opt-in behavior.
+	// Mode toggle.
 	s.chatHibernation.Store(true)
 	return s
 }

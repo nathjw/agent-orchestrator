@@ -8913,14 +8913,12 @@ export interface components {
             accountHandoff: boolean;
             chatHarnesses: string[];
             chatHibernationEnabled: boolean;
-            client: string;
             /** @enum {string} */
             defaultSessionMode: "chat" | "tui";
             generalAgents: components["schemas"]["AgentPreset"][];
             harnessDefaults?: {
                 [key: string]: components["schemas"]["HarnessDefault"];
             };
-            localEnabled: boolean;
             /** @description Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it. */
             sessionRetentionDays: number;
             trackerIntakeEnabled: boolean;

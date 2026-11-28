@@ -25,14 +25,8 @@ export interface Settings {
 	defaultSessionMode: SessionMode;
 	/** Agents that can run in chat mode today. Empty means chat is unavailable. */
 	chatHarnesses: string[];
-	/** Deployment client identity (AO_CLIENT); empty when unset. */
-	client: string;
-	/** Whether the local offering is available on this daemon. */
-	localEnabled: boolean;
 	/** Whether the daemon's AO_TRACKER_INTAKE gate is on. Off hides intake controls. */
 	trackerIntakeEnabled: boolean;
-	/** Idle open sessions move to a harness release installed while they ran. */
-	/** New chat sessions get tools to drive desktop apps through Cua Driver. */
 	/** Days an archived session with a released worktree is kept before the daemon deletes it; 0 keeps it. */
 	sessionRetentionDays?: number;
 	accountHandoff?: boolean;
@@ -44,19 +38,15 @@ export function useSettings(hostId?: string, enabled = true) {
 	const query = useQuery({
 		queryKey: hostId ? ["settings", hostId] : settingsQueryKey,
 		enabled,
-		// Settings gate the cloud sign-in UI, so this query must recover from a
-		// transient startup failure. The daemon can still be booting on first
-		// fetch ("AO daemon is starting"); without a refetch the whole cloud
-		// offering stays hidden until a manual reload. Poll like the workspace
-		// query so it self-heals once the daemon is ready.
+		// Recover from temporary host unavailability and refresh daemon-owned preferences.
 		refetchInterval: 15_000,
 		retry: 5,
 		queryFn: async ({ signal }): Promise<Settings> => {
 			// Presentation defaults only. Host-owned preferences still use the
 			// explicitly selected remote daemon; no local service is required.
 			if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && !hostId) return {
-				defaultSessionMode: "chat", chatHarnesses: [], client: "thin-client",
-				localEnabled: false, trackerIntakeEnabled: false,
+				defaultSessionMode: "chat", chatHarnesses: [],
+				trackerIntakeEnabled: false,
 			};
 			// The read is one SQLite row, but the renderer shares six connections
 			// to the daemon with its event streams and slow probes, so a read can
@@ -73,11 +63,7 @@ export function useSettings(hostId?: string, enabled = true) {
 				defaultSessionMode: (data?.defaultSessionMode ?? "tui") as SessionMode,
 				harnessDefaults: data?.harnessDefaults ?? {},
 				chatHarnesses: data?.chatHarnesses ?? [],
-				client: data?.client ?? "",
-				localEnabled: data?.localEnabled ?? true,
 				trackerIntakeEnabled: data?.trackerIntakeEnabled ?? false,
-				// A daemon that predates the setting never moves sessions.
-				// A daemon that predates the setting never adds the instruction.
 				// Absent on a daemon that predates retention, which keeps every session.
 				sessionRetentionDays: data?.sessionRetentionDays,
 				accountHandoff: data?.accountHandoff ?? false,

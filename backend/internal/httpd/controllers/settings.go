@@ -190,8 +190,6 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		DefaultSessionMode:         string(snapshot.DefaultSessionMode),
 		HarnessDefaults:            snapshot.HarnessDefaults,
 		ChatHarnesses:              names,
-		Client:                     offering.Client,
-		LocalEnabled:               offering.LocalEnabled,
 		ChatHibernationEnabled:     snapshot.ChatHibernationEnabled,
 		SessionRetentionDays:       snapshot.SessionRetentionDays,
 		AccountHandoff:             snapshot.AccountHandoff,

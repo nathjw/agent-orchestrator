@@ -4085,10 +4085,6 @@ type SettingsResponse struct {
 	// ChatHarnesses are the agents that can run in chat mode today. Empty means
 	// chat cannot be used yet, which a client should say plainly.
 	ChatHarnesses []string `json:"chatHarnesses"`
-	// Client is the deployment's client identity (AO_CLIENT); empty when unset.
-	Client string `json:"client"`
-	// LocalEnabled reports whether the local offering is available.
-	LocalEnabled bool `json:"localEnabled"`
 	// ChatHibernationEnabled is the developer-mode gate for idle Chat process shutdown.
 	ChatHibernationEnabled bool `json:"chatHibernationEnabled"`
 	AccountHandoff         bool `json:"accountHandoff" description:"A Chat turn refused for a usage limit moves its session to another signed-in account of the same agent with room, and the prompt is retried there once (Settings, Agent accounts)."`
