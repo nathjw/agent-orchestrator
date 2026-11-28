@@ -4,7 +4,6 @@ import { useUiStore } from "../stores/ui-store";
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { aoBridge } from "./bridge";
 import { type ChatDraftScope, newChatDraftScope, readChatSessionDraft, writeChatComposerText } from "./chat-drafts";
-import { captureRendererEvent, routeSurface } from "./telemetry";
 
 export type ReportProblemDiagnostics = {
 	appVersion: string;
@@ -104,7 +103,6 @@ export async function startProblemReport(daemonState: DaemonStatus["state"]): Pr
 	} catch {
 		failure = t("report.failed");
 	}
-	void captureRendererEvent("ao.renderer.support_submitted", { destination, outcome: failure ? "failed" : "succeeded" });
 	return failure;
 }
 
@@ -171,4 +169,18 @@ function currentRoutePath(): string {
 	const hashPath = window.location.hash.replace(/^#/, "").split("?")[0];
 	if (hashPath?.startsWith("/")) return hashPath;
 	return window.location.pathname;
+}
+
+function routeSurface(pathname: string): string {
+	if (pathname === "/") return "home";
+	if (/^\/settings(?:\/|$)/.test(pathname)) return "global_settings";
+	if (/^\/projects\/[^/]+\/sessions\/[^/]+$/.test(pathname)) return "session_detail";
+	if (/^\/projects\/[^/]+(?:\/|$)/.test(pathname)) {
+		if (/\/settings$/.test(pathname)) return "project_settings";
+		return "project_board";
+	}
+	if (/^\/sessions\/[^/]+$/.test(pathname)) return "session_detail";
+	if (/^\/automations(?:\/|$)/.test(pathname)) return "automations";
+	if (/^\/artifacts(?:\/|$)/.test(pathname)) return "artifacts";
+	return "other";
 }

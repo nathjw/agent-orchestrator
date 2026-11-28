@@ -1,6 +1,4 @@
 import { afterEach, expect, it, vi } from "vitest";
-vi.mock("../renderer/lib/telemetry", () => ({ captureRendererEvent: vi.fn() }));
-vi.mock("../renderer/lib/sentry", () => ({ captureApiErrorToSentry: vi.fn() }));
 afterEach(() => {
 	vi.unstubAllEnvs();
 	vi.unstubAllGlobals();

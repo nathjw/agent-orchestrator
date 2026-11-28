@@ -34,8 +34,6 @@ const routeMocks = vi.hoisted(() => ({
 	captureRendererEvent: vi.fn().mockResolvedValue(true),
 }));
 
-vi.mock("../lib/telemetry", () => ({ captureRendererEvent: routeMocks.captureRendererEvent }));
-
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@tanstack/react-router")>()),
 	useNavigate: () => routeMocks.navigate,

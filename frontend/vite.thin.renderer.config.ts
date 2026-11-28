@@ -9,8 +9,6 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 // The complete build-time replacement manifest. Failures after an upstream
 // export change are build errors, making new cloud dependencies reviewable.
 export const THIN_REPLACEMENTS = {
-	"src/renderer/lib/telemetry": "src/thin-client/renderer/no-telemetry.ts",
-	"src/renderer/lib/sentry": "src/thin-client/renderer/no-sentry.ts",
 	"src/renderer/lib/cloud-session": "src/thin-client/renderer/no-cloud-session.ts",
 	"src/renderer/hooks/useCloudCp": "src/thin-client/renderer/no-cloud.ts",
 };

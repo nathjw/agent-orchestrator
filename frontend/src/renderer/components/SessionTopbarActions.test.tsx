@@ -86,11 +86,6 @@ vi.mock("../hooks/useHostConnection", async (importOriginal) => ({
 	...await importOriginal<typeof import("../hooks/useHostConnection")>(),
 	useConnectedHosts: () => ["box-a"],
 }));
-vi.mock("../lib/telemetry", () => ({
-	addRendererExceptionStep: vi.fn(),
-	captureRendererEvent: vi.fn(),
-	captureRendererException: vi.fn(),
-}));
 vi.mock("./NotificationCenter", () => ({
 	NotificationCenter: () => <button aria-label="Notifications" type="button" />,
 }));

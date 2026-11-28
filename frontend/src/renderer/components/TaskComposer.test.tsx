@@ -13,7 +13,6 @@ const h = vi.hoisted(() => ({
 	remotePost: vi.fn(),
 	remoteDelete: vi.fn(),
 	connectedHostIds: ["box-a"],
-	capture: vi.fn(),
 	ensureReadiness: vi.fn(),
 	ensureTargetedReadiness: vi.fn(),
 	agentValues: [] as string[],
@@ -104,8 +103,6 @@ vi.mock("../lib/host-clients", () => ({
 	connectedHosts: () => h.connectedHostIds,
 	subscribeConnectedHosts: () => () => undefined,
 }));
-
-vi.mock("../lib/telemetry", () => ({ captureRendererEvent: h.capture }));
 
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useCloudProjectsQuery: () => ({ data: h.cloudProjects }),
@@ -265,7 +262,6 @@ afterEach(() => {
 	h.remotePost.mockReset();
 	h.remotePost.mockResolvedValue({ data: {} });
 	h.remoteDelete.mockReset();
-	h.capture.mockReset();
 	h.ensureReadiness.mockReset();
 	h.ensureTargetedReadiness.mockReset();
 	h.agentCatalog = undefined;
@@ -1434,7 +1430,6 @@ describe("TaskComposer", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("File attachments are not supported for cloud tasks yet.");
 		expect(onCreated).not.toHaveBeenCalled();
 		expect(h.post).not.toHaveBeenCalled();
-		expect(h.capture).toHaveBeenCalledWith("ao.tasks.create_failed", { project_id: "cloud-1" });
 	});
 
 	it("starts a cloud task in the default session mode, as a local task does", async () => {
@@ -1919,7 +1914,6 @@ describe("TaskComposer", () => {
 		fireEvent.change(task(), { target: { value: "Say hello" } });
 		fireEvent.click(screen.getByText("Start task"));
 		expect(await screen.findByRole("alert")).toHaveTextContent("no session");
-		expect(h.capture).toHaveBeenCalledWith("ao.tasks.create_failed", { scope: "standalone" });
 	});
 
 	it("reports dirty then clears it on unmount", () => {
@@ -3239,7 +3233,7 @@ describe("TaskComposer Cloud model catalog", () => {
 		expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent("High");
 		expect(screen.queryByText(/Couldn't load/)).not.toBeInTheDocument();
 		await act(() => queryClient.invalidateQueries({ queryKey: ["cloud-agent-models"] }));
-		expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("chosen");
+		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("chosen"));
 		// Still the release list: no account list says it won't run.
 		expect(screen.queryByText(/won't run|may not run/)).not.toBeInTheDocument();
 		fireEvent.change(task(), { target: { value: "Retain my choices" } });

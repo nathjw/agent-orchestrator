@@ -56,8 +56,6 @@ vi.mock("../hooks/useAwake", () => ({
 	useAwake: () => ({ state: { sessions: [], rules: [], capabilities: [{ id: "idle", available: true }] }, actAsync: vi.fn().mockResolvedValue({ active: true }), busy: false }),
 	awakeCapability: () => ({ available: true }),
 }));
-
-vi.mock("../lib/telemetry", () => ({ captureRendererEvent: vi.fn() }));
 vi.mock("../lib/mobile-pairing-code", () => {
 	let made = 0;
 	return {

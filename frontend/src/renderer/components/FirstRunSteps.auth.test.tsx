@@ -1,10 +1,8 @@
 import { render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const capture = vi.hoisted(() => vi.fn(async (_event: string, _props?: unknown) => true));
 const auth = vi.hoisted(() => ({ current: { isSuccess: true, isError: false, data: { satisfied: false } as { satisfied: boolean } | undefined, refetch: vi.fn() } }));
 
-vi.mock("../lib/telemetry", () => ({ captureRendererEvent: capture }));
 vi.mock("../hooks/useSystemRequirementsGate", () => ({
 	useSystemRequirementsGate: () => ({ query: { refetch: vi.fn(), isSuccess: true, isError: false }, requirements: [{ id: "gh", satisfied: true }] }),
 	useGitHubAuthRequirement: () => auth.current,
@@ -21,28 +19,24 @@ vi.mock("./TerminalPane", () => ({ TerminalPane: () => null }));
 
 import { GitHubSetupPanel } from "./FirstRunSteps";
 
-describe("GitHub onboarding step telemetry", () => {
+describe("GitHub setup completion", () => {
 	beforeEach(() => {
-		capture.mockClear();
 		window.localStorage.clear();
 	});
 
-	it("reports github_auth viewed while sign-in is needed and completed once signed in", () => {
+	it("calls onReady once sign-in is complete", () => {
 		auth.current = { ...auth.current, data: { satisfied: false } };
 		const onReady = vi.fn();
 		const { rerender } = render(<GitHubSetupPanel onReady={onReady} />);
 		auth.current = { ...auth.current, data: { satisfied: true } };
 		rerender(<GitHubSetupPanel onReady={onReady} />);
-		expect(capture.mock.calls).toEqual([
-			["ao.onboarding.step_viewed", { step: "github_auth" }],
-			["ao.onboarding.step_completed", { step: "github_auth" }],
-		]);
 		expect(onReady).toHaveBeenCalled();
 	});
 
-	it("reports nothing when no GitHub setup was needed", () => {
+	it("calls onReady when GitHub is already configured", () => {
 		auth.current = { ...auth.current, data: { satisfied: true } };
-		render(<GitHubSetupPanel onReady={vi.fn()} />);
-		expect(capture).not.toHaveBeenCalled();
+		const onReady = vi.fn();
+		render(<GitHubSetupPanel onReady={onReady} />);
+		expect(onReady).toHaveBeenCalled();
 	});
 });
