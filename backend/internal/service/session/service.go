@@ -19,7 +19,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/internal/reqid"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
@@ -252,12 +251,8 @@ type Service struct {
 	// deliver activity signals at all. Only capable harnesses are eligible for
 	// the no_signal downgrade: a hook-less harness staying silent forever is
 	// normal, not a broken pipeline. nil means "unknown": never downgrade.
-	signalCapable         func(domain.AgentHarness) bool
-	chatProviderPreserved func(domain.SessionID) bool
-	// githubIdentity optionally resolves the operator's authenticated GitHub
-	// account so the handle rides along with product telemetry. Nil disables it
-	// and the emitter degrades to anonymous.
-	githubIdentity         ports.ScopedIdentityResolver
+	signalCapable          func(domain.AgentHarness) bool
+	chatProviderPreserved  func(domain.SessionID) bool
 	titleRefinementSlots   chan struct{}
 	titleRefinementMu      sync.Mutex
 	titleRefinementCancels map[domain.SessionID]context.CancelFunc
@@ -339,9 +334,6 @@ type Deps struct {
 	// wiring passes activitydispatch.SupportsHarness. Left nil, no session is
 	// ever downgraded to no_signal.
 	SignalCapable func(domain.AgentHarness) bool
-	// GithubIdentity resolves the operator's authenticated GitHub account so the
-	// handle rides along with product telemetry.
-	GithubIdentity ports.ScopedIdentityResolver
 	// OutputTypeReconciler persists the durable OutputType column; daemon
 	// wiring passes the shared *lifecycle.Manager. Left nil, ClaimPR still
 	// succeeds but the pr OutputType only lands on the next artifact-output
@@ -362,7 +354,7 @@ func NewWithDeps(d Deps) *Service {
 	if backgroundContext == nil {
 		backgroundContext = context.Background()
 	}
-	s := &Service{manager: d.Manager, store: d.Store, prClaimer: d.PRClaimer, scm: d.SCM, tracker: d.Tracker, clock: d.Clock, dataDir: d.DataDir, signalCapable: d.SignalCapable, telemetry: d.Telemetry, delivery: d.Delivery, logger: d.Logger, backgroundContext: backgroundContext, agentReadiness: d.AgentReadiness, githubIdentity: d.GithubIdentity, titleRefinementSlots: make(chan struct{}, delegatedTaskTitleConcurrency), titleRefinementCancels: map[domain.SessionID]context.CancelFunc{}, outputTypeReconciler: d.OutputTypeReconciler, artifactDeleter: d.ArtifactDeleter, artifactTracker: d.ArtifactTracker, shareLinks: d.ShareLinks}
+	s := &Service{manager: d.Manager, store: d.Store, prClaimer: d.PRClaimer, scm: d.SCM, tracker: d.Tracker, clock: d.Clock, dataDir: d.DataDir, signalCapable: d.SignalCapable, telemetry: d.Telemetry, delivery: d.Delivery, logger: d.Logger, backgroundContext: backgroundContext, agentReadiness: d.AgentReadiness, titleRefinementSlots: make(chan struct{}, delegatedTaskTitleConcurrency), titleRefinementCancels: map[domain.SessionID]context.CancelFunc{}, outputTypeReconciler: d.OutputTypeReconciler, artifactDeleter: d.ArtifactDeleter, artifactTracker: d.ArtifactTracker, shareLinks: d.ShareLinks}
 	s.terminalTitles, _ = d.Store.(terminalTitleSource)
 	if s.prClaimer == nil {
 		if w, ok := d.Store.(ports.PRClaimer); ok {
@@ -521,7 +513,7 @@ func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig,
 			}
 		}
 		elapsed := answeredMs
-		s.emitSpawnFailed(spawnFailure{kind: cfg.Kind, harness: cfg.Harness, projectID: cfg.ProjectID, mode: cfg.RequestedMode, facts: s.spawnFactsFromRequest(ctx, createdBy, false)}, err, elapsed, elapsed)
+		s.emitSpawnFailed(spawnFailure{kind: cfg.Kind, harness: cfg.Harness, projectID: cfg.ProjectID, mode: cfg.RequestedMode, facts: s.spawnFactsFromRequest(ctx, createdBy)}, err, elapsed, elapsed)
 		return domain.SessionRecord{}, 0, 0, err
 	}
 	s.recordCreatedBy(ctx, rec.ID, createdBy)
@@ -530,7 +522,7 @@ func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig,
 		return rec, promptBytes, systemPromptBytes, nil
 	}
 	elapsed := answeredMs
-	facts := s.spawnFactsFromRequest(ctx, createdBy, true)
+	facts := s.spawnFactsFromRequest(ctx, createdBy)
 	s.emitSpawned(rec, elapsed, elapsed, facts)
 	return rec, promptBytes, systemPromptBytes, nil
 }
@@ -598,9 +590,6 @@ func (s *Service) emitSpawned(rec domain.SessionRecord, durationMs, spawnDuratio
 	if facts.surface != "" {
 		payload["surface"] = string(facts.surface)
 	}
-	if facts.githubActor != "" {
-		payload["github_actor"] = facts.githubActor
-	}
 	addSpawnLaunchProps(payload, facts.trace.Facts(), rec.Mode)
 	s.telemetry.Emit(context.Background(), ports.TelemetryEvent{
 		Name:       "ao.sessions.spawned",
@@ -612,22 +601,6 @@ func (s *Service) emitSpawned(rec domain.SessionRecord, durationMs, spawnDuratio
 		RequestID:  facts.requestID,
 		Payload:    payload,
 	})
-}
-
-// githubActor returns the operator's GitHub login when the authenticated
-// account resolves to a human, and ("", false) for every failure mode (resolver
-// unset, no token, GET /user failure, offline, org or bot account, empty login)
-// so the event stays anonymous. Host is left empty because GitHub identity is
-// not host-scoped.
-func (s *Service) githubActor(ctx context.Context) (string, bool) {
-	if s.githubIdentity == nil {
-		return "", false
-	}
-	identity, err := s.githubIdentity.AuthenticatedIdentityForProvider(ctx, "github", "")
-	if err != nil || !identity.Human || identity.Login == "" {
-		return "", false
-	}
-	return identity.Login, true
 }
 
 type spawnFailure struct {
@@ -688,48 +661,6 @@ func (s *Service) emitSpawnFailed(f spawnFailure, err error, durationMs, spawnDu
 		Level:      level,
 		ProjectID:  &projectID,
 		RequestID:  f.facts.requestID,
-		Payload:    payload,
-	})
-}
-
-// emitRelaunchFailed records a failed agent relaunch.
-func (s *Service) emitRelaunchFailed(ctx context.Context, operation string, id domain.SessionID, err, mapped error) {
-	var relaunchErr *sessionmanager.RelaunchError
-	var apiErr *apierr.Error
-	// A canceled context means the client left mid-relaunch; there is no failure to count.
-	if errors.Is(err, context.Canceled) || !errors.As(err, &relaunchErr) ||
-		!errors.As(mapped, &apiErr) || apiErr.Code != "AGENT_RESUME_FAILED" {
-		return
-	}
-	cause := relaunchErr.Err
-	for next := errors.Unwrap(cause); next != nil; next = errors.Unwrap(cause) {
-		cause = next
-	}
-	fingerprint := telemetrymeta.Fingerprint("session_service", operation, relaunchErr.Step)
-	payload := map[string]any{
-		"component":   "session_service",
-		"operation":   operation,
-		"step":        relaunchErr.Step,
-		"cause_type":  fmt.Sprintf("%T", cause),
-		"error_code":  "AGENT_RESUME_FAILED",
-		"fingerprint": fingerprint,
-	}
-	var projectID *domain.ProjectID
-	if rec, ok, getErr := s.store.GetSession(ctx, id); getErr == nil && ok {
-		payload["harness"] = string(rec.Harness)
-		payload["kind"] = telemetrymeta.SessionKind(rec.Kind, rec.ProjectID)
-		projectID = &rec.ProjectID
-	}
-	if s.telemetry == nil {
-		return
-	}
-	s.telemetry.Emit(context.Background(), ports.TelemetryEvent{
-		Name:       "ao.session.relaunch_failed",
-		Source:     "session_service",
-		OccurredAt: s.now(),
-		Level:      ports.TelemetryLevelError,
-		ProjectID:  projectID,
-		RequestID:  reqid.FromContext(ctx),
 		Payload:    payload,
 	})
 }
@@ -927,7 +858,6 @@ func (s *Service) Restore(ctx context.Context, id domain.SessionID) (RestoreOutc
 	res, err := s.manager.RestoreWithMode(ctx, id)
 	if err != nil {
 		apiErr := toAPIError(err)
-		s.emitRelaunchFailed(ctx, "restore_session", id, err, apiErr)
 		s.recordRestored(ctx, id, domain.SessionRecord{}, actionStatusForError(err), apiErr)
 		return RestoreOutcome{}, apiErr
 	}
@@ -974,12 +904,10 @@ func (s *Service) ResumeAgent(ctx context.Context, id domain.SessionID) (ResumeA
 					s.logger.Warn("resume imported session", "session", id, "err", err)
 				}
 				apiErr := importResumeAPIError(err)
-				s.emitRelaunchFailed(ctx, "resume_agent", id, err, apiErr)
 				return ResumeAgentOutcome{}, apiErr
 			}
 		}
 		apiErr := toAPIError(err)
-		s.emitRelaunchFailed(ctx, "resume_agent", id, err, apiErr)
 		return ResumeAgentOutcome{}, apiErr
 	}
 	session, err := s.toSession(ctx, res.Session)

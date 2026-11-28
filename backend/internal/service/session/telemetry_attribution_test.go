@@ -8,7 +8,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
@@ -46,19 +45,6 @@ func TestStandaloneSessionKindsOnSpawnAndFailure(t *testing.T) {
 		if got := lastEvent(t, sink, name).Payload["kind"]; got != "standalone" {
 			t.Fatalf("%s kind = %#v", name, got)
 		}
-	}
-}
-
-func TestStandaloneKindOnRelaunchFailure(t *testing.T) {
-	st := newFakeStore()
-	st.sessions["standalone-1"] = domain.SessionRecord{ID: "standalone-1", Kind: domain.KindWorker, Harness: domain.HarnessCodex}
-	sink := &fakeTelemetrySink{}
-	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: st, Telemetry: sink})
-	svc.emitRelaunchFailed(context.Background(), "resume_agent", "standalone-1",
-		&sessionmanager.RelaunchError{Step: "runtime", Err: errors.New("failed")},
-		apierr.Conflict("AGENT_RESUME_FAILED", "failed", nil))
-	if got := lastEvent(t, sink, "ao.session.relaunch_failed").Payload["kind"]; got != "standalone" {
-		t.Fatalf("relaunch kind = %#v", got)
 	}
 }
 

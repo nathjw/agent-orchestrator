@@ -72,10 +72,9 @@ type spawnAcceptanceKey struct{}
 // the request is live, because the outcome may be reported from the
 // background long after it returned.
 type spawnFacts struct {
-	createdBy   domain.SessionCreator
-	surface     domain.RequestSurface
-	githubActor string
-	requestID   string
+	createdBy domain.SessionCreator
+	surface   domain.RequestSurface
+	requestID string
 	// trace is the start's step timings and launch facts; nil for a retry.
 	trace *sessionmanager.SpawnTrace
 }
@@ -97,19 +96,11 @@ type provisionObserverSetter interface {
 	SetProvisionObserver(sessionmanager.ProvisionObserver)
 }
 
-// spawnFactsFromRequest reads the request's attribution. withActor also
-// resolves the GitHub login, which can be a network call: only the synchronous
-// path does that, after the session launched. Asynchronous starts leave it to
-// the exporter, which stamps the login the daemon already resolved.
-func (s *Service) spawnFactsFromRequest(ctx context.Context, createdBy domain.SessionCreator, withActor bool) spawnFacts {
+// spawnFactsFromRequest reads the request attribution.
+func (s *Service) spawnFactsFromRequest(ctx context.Context, createdBy domain.SessionCreator) spawnFacts {
 	facts := spawnFacts{createdBy: createdBy, requestID: reqid.FromContext(ctx), trace: sessionmanager.SpawnTraceFrom(ctx)}
 	if surface, ok := telemetrymeta.SurfaceFromContext(ctx); ok {
 		facts.surface = surface
-	}
-	if withActor {
-		if actor, ok := s.githubActor(ctx); ok {
-			facts.githubActor = actor
-		}
 	}
 	return facts
 }
@@ -145,7 +136,7 @@ func (s *Service) openAsyncSpawn(ctx context.Context, rec domain.SessionRecord) 
 	if acc, ok := ctx.Value(spawnAcceptanceKey{}).(*spawnAcceptance); ok && acc.sessionID == "" {
 		acc.deferred, acc.sessionID = true, rec.ID
 		attempt.start, attempt.acceptance = acc.start, acc
-		attempt.facts = s.spawnFactsFromRequest(ctx, acc.createdBy, false)
+		attempt.facts = s.spawnFactsFromRequest(ctx, acc.createdBy)
 	} else {
 		// A retry of a failed start: a fresh attempt timed from its own request.
 		var createdBy domain.SessionCreator
@@ -154,7 +145,7 @@ func (s *Service) openAsyncSpawn(ctx context.Context, rec domain.SessionRecord) 
 				createdBy = facts.CreatedBy
 			}
 		}
-		attempt.facts = s.spawnFactsFromRequest(ctx, createdBy, false)
+		attempt.facts = s.spawnFactsFromRequest(ctx, createdBy)
 	}
 	s.asyncSpawns.mu.Lock()
 	if _, raced := s.asyncSpawns.open[rec.ID]; raced {

@@ -50,29 +50,15 @@ type fakeClock struct{ now time.Time }
 
 func (c *fakeClock) advance(d time.Duration) { c.now = c.now.Add(d) }
 
-type countingIdentity struct{ calls int }
-
-func (c *countingIdentity) AuthenticatedIdentityForProvider(context.Context, string, string) (ports.SCMIdentity, error) {
-	c.calls++
-	return ports.SCMIdentity{Login: "octocat", Human: true}, nil
-}
-
 func newAsyncSpawnService(t *testing.T) (*Service, *asyncCommander, *fakeTelemetrySink, *fakeStore) {
-	t.Helper()
-	svc, cmd, sink, st, _ := newAsyncSpawnServiceWithIdentity(t)
-	return svc, cmd, sink, st
-}
-
-func newAsyncSpawnServiceWithIdentity(t *testing.T) (*Service, *asyncCommander, *fakeTelemetrySink, *fakeStore, *countingIdentity) {
 	t.Helper()
 	clock := &fakeClock{now: time.Unix(1_700_000_000, 0)}
 	cmd := &asyncCommander{fakeCommander: &fakeCommander{}, clock: clock, answerIn: 40 * time.Millisecond, afterAsync: 25 * time.Millisecond}
-	identity := &countingIdentity{}
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
 	sink := &fakeTelemetrySink{}
-	svc := NewWithDeps(Deps{Manager: cmd, Store: st, Telemetry: sink, GithubIdentity: identity, Clock: func() time.Time { return clock.now }})
-	return svc, cmd, sink, st, identity
+	svc := NewWithDeps(Deps{Manager: cmd, Store: st, Telemetry: sink, Clock: func() time.Time { return clock.now }})
+	return svc, cmd, sink, st
 }
 
 func named(sink *fakeTelemetrySink, name string) []ports.TelemetryEvent {
@@ -163,22 +149,6 @@ func TestAsyncChatSpawnSettledBeforeAnswerReportsOnceWithTheAnswerTime(t *testin
 	// Settled at 40ms; the request was answered at 65ms.
 	if p := spawned[0].Payload; p["duration_ms"] != int64(65) || p["spawn_duration_ms"] != int64(40) {
 		t.Fatalf("durations = %#v", p)
-	}
-}
-
-// Resolving the GitHub login can be a network call; an asynchronous start
-// must not wait for it before the agent launches, nor afterwards.
-func TestAsyncChatSpawnDoesNotLookUpGitHubIdentity(t *testing.T) {
-	svc, cmd, sink, _, identity := newAsyncSpawnServiceWithIdentity(t)
-	if _, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex}); err != nil {
-		t.Fatalf("Spawn: %v", err)
-	}
-	settle(cmd, domain.SessionProvisionReady, nil)
-	if identity.calls != 0 {
-		t.Fatalf("GitHub identity lookups = %d, want 0", identity.calls)
-	}
-	if _, ok := named(sink, "ao.sessions.spawned")[0].Payload["github_actor"]; ok {
-		t.Fatal("github_actor comes from the exporter's resolved identity, not a launch-time lookup")
 	}
 }
 
