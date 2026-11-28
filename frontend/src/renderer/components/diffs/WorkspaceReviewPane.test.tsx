@@ -133,7 +133,7 @@ function renderWithQuery(children: ReactNode) {
 }
 
 function history(data: WorkspaceFilesResponse, view?: WorkspaceHistoryResponse["view"]): WorkspaceHistoryResponse {
-	return { sessionId: data.sessionId, commits: data.commits, commitsTruncated: false, view };
+	return { sessionId: data.sessionId, commits: data.commits, commitsTruncated: false, view: view ?? { kind: "checked_out", rangeMode: "recent" } };
 }
 
 // What the Files header hands the pane: the default review, or the picked changes.

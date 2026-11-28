@@ -28,10 +28,7 @@ export type WorkspaceFileSummary = Omit<components["schemas"]["WorkspaceFileSumm
 export type WorkspaceFileSections = components["schemas"]["WorkspaceFileSections"];
 export type WorkspaceCommitSummary = components["schemas"]["WorkspaceCommitSummary"];
 export type WorkspaceViewInfo = components["schemas"]["WorkspaceViewResponse"];
-export type WorkspaceHistoryResponse = Omit<components["schemas"]["WorkspaceHistoryResponse"], "view"> & {
-	/** Absent from an older daemon. */
-	view?: WorkspaceViewInfo;
-};
+export type WorkspaceHistoryResponse = components["schemas"]["WorkspaceHistoryResponse"];
 export type WorkspaceSummary = components["schemas"]["WorkspaceSummary"];
 export type WorkspaceBranches = components["schemas"]["WorkspaceBranchesResponse"];
 export type WorkspaceBranch = components["schemas"]["WorkspaceBranchResponse"];
@@ -242,7 +239,7 @@ async function fetchSessionWorkspaceHistory(sessionId: string, errorMessage: str
 	return {
 		...data,
 		commits: (data.commits ?? []).map((commit) => ({ ...commit, files: commit.files ?? [] })),
-	} as WorkspaceHistoryResponse;
+	};
 }
 
 async function fetchSessionWorkspaceBranches(sessionId: string, errorMessage: string, hostId?: string): Promise<WorkspaceBranches> {

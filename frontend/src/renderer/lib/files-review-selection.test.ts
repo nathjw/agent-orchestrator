@@ -57,7 +57,7 @@ function commit(sha: string, files: WorkspaceCommitSummary["files"] = [file(`${s
 }
 
 function history(commits: WorkspaceCommitSummary[], extra: Partial<WorkspaceHistoryResponse> = {}): WorkspaceHistoryResponse {
-	return { sessionId: "sess-1", commits, ...extra };
+	return { sessionId: "sess-1", commits, view: { kind: "checked_out", rangeMode: "recent" }, ...extra };
 }
 
 describe("defaults", () => {
