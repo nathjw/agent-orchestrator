@@ -27447,14 +27447,6 @@ components:
         cacheReadTokens:
           format: int64
           type: integer
-        cacheSavingsNanos:
-          description: What cache reads saved against paying input rates for those
-            tokens.
-          format: int64
-          type: integer
-        cacheWriteCostNanos:
-          format: int64
-          type: integer
         cacheWriteTokens:
           format: int64
           type: integer
@@ -27483,11 +27475,6 @@ components:
           type: integer
         period:
           type: string
-        premiumNanos:
-          description: Part of costNanos above standard rates, from priority, fast
-            or ultrafast processing.
-          format: int64
-          type: integer
         pricedEvents:
           format: int64
           type: integer
@@ -27507,11 +27494,8 @@ components:
       - outputTokens
       - inputCostNanos
       - cacheReadCostNanos
-      - cacheWriteCostNanos
       - outputCostNanos
       - costNanos
-      - premiumNanos
-      - cacheSavingsNanos
       type: object
     UsageReportSessionResponse:
       properties:

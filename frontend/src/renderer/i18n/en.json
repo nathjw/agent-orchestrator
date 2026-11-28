@@ -3663,7 +3663,6 @@
 	"usage.totals.cachedInput": "Cached input",
 	"usage.totals.uncachedInput": "Uncached input",
 	"usage.totals.output": "Output",
-	"usage.totals.cacheSavings": "Cache savings",
 	"usage.byType.cost": "Cost by type",
 	"usage.byType.tokens": "Tokens by type",
 	"usage.type.input": "Input",

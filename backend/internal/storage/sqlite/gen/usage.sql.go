@@ -1024,7 +1024,6 @@ const listUsageReportEvents = `-- name: ListUsageReportEvents :many
 SELECT
     model_usage_events.created_at,
     model_usage_events.provider_id,
-    model_usage_events.billing_provider_id,
     model_usage_events.model_id,
     model_usage_events.service_tier,
     model_usage_events.cached_input_tokens,
@@ -1044,10 +1043,6 @@ SELECT
                 json_extract(model_usage_events.provider_usage_json, '$.ao_derived_cache_write_input_tokens'))
         END
     END, -1) AS INTEGER) AS cache_write_tokens,
-    CAST(COALESCE(CASE WHEN model_usage_events.provider_id = 'anthropic' AND json_valid(model_usage_events.provider_usage_json)
-        THEN COALESCE(
-            json_extract(model_usage_events.provider_usage_json, '$.cache_creation.ephemeral_1h_input_tokens'),
-            json_extract(model_usage_events.provider_usage_json, '$.ao_derived_cache_write_1h_input_tokens')) END, -1) AS INTEGER) AS cache_write_1h_tokens,
     usage_bindings.harness,
     usage_bindings.session_id,
     sessions.project_id,
@@ -1069,7 +1064,6 @@ type ListUsageReportEventsParams struct {
 type ListUsageReportEventsRow struct {
 	CreatedAt            sql.NullTime
 	ProviderID           string
-	BillingProviderID    sql.NullString
 	ModelID              string
 	ServiceTier          sql.NullString
 	CachedInputTokens    sql.NullInt64
@@ -1080,7 +1074,6 @@ type ListUsageReportEventsRow struct {
 	OutputCostNanos      sql.NullInt64
 	EstimatedCostNanos   sql.NullInt64
 	CacheWriteTokens     int64
-	CacheWrite1hTokens   int64
 	Harness              domain.AgentHarness
 	SessionID            domain.SessionID
 	ProjectID            *domain.ProjectID
@@ -1099,7 +1092,6 @@ func (q *Queries) ListUsageReportEvents(ctx context.Context, arg ListUsageReport
 		if err := rows.Scan(
 			&i.CreatedAt,
 			&i.ProviderID,
-			&i.BillingProviderID,
 			&i.ModelID,
 			&i.ServiceTier,
 			&i.CachedInputTokens,
@@ -1110,7 +1102,6 @@ func (q *Queries) ListUsageReportEvents(ctx context.Context, arg ListUsageReport
 			&i.OutputCostNanos,
 			&i.EstimatedCostNanos,
 			&i.CacheWriteTokens,
-			&i.CacheWrite1hTokens,
 			&i.Harness,
 			&i.SessionID,
 			&i.ProjectID,

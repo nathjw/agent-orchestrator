@@ -697,14 +697,14 @@ func TestListUsageReportEventsReadsWindowCacheWritesAndTitle(t *testing.T) {
 	if !first.CreatedAt.Equal(day) || first.ServiceTier != "fast" || first.SessionID != sess.ID || first.Harness != domain.HarnessClaudeCode {
 		t.Fatalf("first = %+v", first)
 	}
-	if tokenOrNil(first.CacheWriteTokens) != 12 || tokenOrNil(first.CacheWrite1hTokens) != 10 {
-		t.Fatalf("first cache writes = %v/%v", first.CacheWriteTokens, first.CacheWrite1hTokens)
+	if tokenOrNil(first.CacheWriteTokens) != 12 {
+		t.Fatalf("first cache writes = %v", first.CacheWriteTokens)
 	}
-	if tokenOrNil(unsplit.CacheWriteTokens) != 7 || unsplit.CacheWrite1hTokens != nil {
-		t.Fatalf("unsplit cache writes = %v/%v", unsplit.CacheWriteTokens, unsplit.CacheWrite1hTokens)
+	if tokenOrNil(unsplit.CacheWriteTokens) != 7 {
+		t.Fatalf("unsplit cache writes = %v", unsplit.CacheWriteTokens)
 	}
-	if tokenOrNil(agent.CacheWriteTokens) != 9 || tokenOrNil(agent.CacheWrite1hTokens) != 4 {
-		t.Fatalf("agent cache writes = %v/%v", agent.CacheWriteTokens, agent.CacheWrite1hTokens)
+	if tokenOrNil(agent.CacheWriteTokens) != 9 {
+		t.Fatalf("agent cache writes = %v", agent.CacheWriteTokens)
 	}
 	if first.SessionTitle != string(sess.ID) && first.SessionTitle != sess.DisplayName {
 		t.Fatalf("title = %q, want the display name or id", first.SessionTitle)

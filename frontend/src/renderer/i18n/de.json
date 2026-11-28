@@ -3680,7 +3680,6 @@
 	"usage.totals.cachedInput": "Gecachte Eingabe",
 	"usage.totals.uncachedInput": "Nicht gecachte Eingabe",
 	"usage.totals.output": "Ausgabe",
-	"usage.totals.cacheSavings": "Cache-Ersparnis",
 	"usage.byType.cost": "Kosten nach Typ",
 	"usage.byType.tokens": "Tokens nach Typ",
 	"usage.type.input": "Eingabe",

@@ -3757,7 +3757,6 @@
 	"usage.totals.cachedInput": "Entrada em cache",
 	"usage.totals.uncachedInput": "Entrada sem cache",
 	"usage.totals.output": "Saída",
-	"usage.totals.cacheSavings": "Economia com cache",
 	"usage.byType.cost": "Custo por tipo",
 	"usage.byType.tokens": "Tokens por tipo",
 	"usage.type.input": "Entrada",

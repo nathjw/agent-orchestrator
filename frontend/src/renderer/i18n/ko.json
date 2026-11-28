@@ -3680,7 +3680,6 @@
 	"usage.totals.cachedInput": "캐시된 입력",
 	"usage.totals.uncachedInput": "캐시되지 않은 입력",
 	"usage.totals.output": "출력",
-	"usage.totals.cacheSavings": "캐시 절감액",
 	"usage.byType.cost": "유형별 비용",
 	"usage.byType.tokens": "유형별 토큰",
 	"usage.type.input": "입력",

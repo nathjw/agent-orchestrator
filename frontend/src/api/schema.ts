@@ -9582,13 +9582,6 @@ export interface components {
             cacheReadCostNanos: number;
             /** Format: int64 */
             cacheReadTokens: number;
-            /**
-             * Format: int64
-             * @description What cache reads saved against paying input rates for those tokens.
-             */
-            cacheSavingsNanos: number;
-            /** Format: int64 */
-            cacheWriteCostNanos: number;
             /** Format: int64 */
             cacheWriteTokens: number;
             /** Format: int64 */
@@ -9609,11 +9602,6 @@ export interface components {
             /** Format: int64 */
             outputTokens: number;
             period: string;
-            /**
-             * Format: int64
-             * @description Part of costNanos above standard rates, from priority, fast or ultrafast processing.
-             */
-            premiumNanos: number;
             /** Format: int64 */
             pricedEvents: number;
             /** @description standard, priority, fast, flex, ultrafast, or unknown. */

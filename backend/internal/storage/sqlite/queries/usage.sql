@@ -518,7 +518,6 @@ ORDER BY s.project_id, s.num;
 SELECT
     model_usage_events.created_at,
     model_usage_events.provider_id,
-    model_usage_events.billing_provider_id,
     model_usage_events.model_id,
     model_usage_events.service_tier,
     model_usage_events.cached_input_tokens,
@@ -538,10 +537,6 @@ SELECT
                 json_extract(model_usage_events.provider_usage_json, '$.ao_derived_cache_write_input_tokens'))
         END
     END, -1) AS INTEGER) AS cache_write_tokens,
-    CAST(COALESCE(CASE WHEN model_usage_events.provider_id = 'anthropic' AND json_valid(model_usage_events.provider_usage_json)
-        THEN COALESCE(
-            json_extract(model_usage_events.provider_usage_json, '$.cache_creation.ephemeral_1h_input_tokens'),
-            json_extract(model_usage_events.provider_usage_json, '$.ao_derived_cache_write_1h_input_tokens')) END, -1) AS INTEGER) AS cache_write_1h_tokens,
     usage_bindings.harness,
     usage_bindings.session_id,
     sessions.project_id,

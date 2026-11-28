@@ -31,21 +31,21 @@ func TestReportBucketsStoredCostsAndFilters(t *testing.T) {
 	}
 
 	codex := domain.UsageReportEvent{
-		CreatedAt: at(25, 19, 10), ProviderID: domain.UsageProviderOpenAI, BillingProviderID: "openai", ModelID: "gpt-6.1-sol", ServiceTier: "priority",
+		CreatedAt: at(25, 19, 10), ProviderID: domain.UsageProviderOpenAI, ModelID: "gpt-6.1-sol", ServiceTier: "priority",
 		Tokens:  domain.UsageTokenMetrics{CachedInputTokens: int64p(9000), UncachedInputTokens: int64p(1000), OutputTokens: int64p(100)},
 		Harness: domain.HarnessCodex, SessionID: "app-1", ProjectID: "app", SessionTitle: "Fix login",
 		CacheWriteTokens: int64p(0),
 		Costs:            domain.UsageEventCosts{InputCostNanos: int64p(100), CachedInputCostNanos: int64p(20), OutputCostNanos: int64p(30), EstimatedCostNanos: int64p(150)},
 	}
 	claude := domain.UsageReportEvent{
-		CreatedAt: at(24, 9, 0), ProviderID: domain.UsageProviderAnthropic, BillingProviderID: "anthropic", ModelID: "claude-opus-5-5",
+		CreatedAt: at(24, 9, 0), ProviderID: domain.UsageProviderAnthropic, ModelID: "claude-opus-5-5",
 		Tokens:  domain.UsageTokenMetrics{CachedInputTokens: int64p(5000), UncachedInputTokens: int64p(2000), OutputTokens: int64p(50)},
 		Harness: domain.HarnessClaudeCode, SessionID: "app-2", ProjectID: "app", SessionTitle: "Add tests",
-		CacheWriteTokens: int64p(1500), CacheWrite1hTokens: int64p(1500),
-		Costs: domain.UsageEventCosts{InputCostNanos: int64p(200), CachedInputCostNanos: int64p(40), OutputCostNanos: int64p(60), EstimatedCostNanos: int64p(300)},
+		CacheWriteTokens: int64p(1500),
+		Costs:            domain.UsageEventCosts{InputCostNanos: int64p(200), CachedInputCostNanos: int64p(40), OutputCostNanos: int64p(60), EstimatedCostNanos: int64p(300)},
 	}
 	unpriced := domain.UsageReportEvent{
-		CreatedAt: at(25, 8, 0), ProviderID: domain.UsageProviderOpenAI, BillingProviderID: "openai", ModelID: "glm-unknown",
+		CreatedAt: at(25, 8, 0), ProviderID: domain.UsageProviderOpenAI, ModelID: "glm-unknown",
 		Tokens:  domain.UsageTokenMetrics{CachedInputTokens: int64p(0), UncachedInputTokens: int64p(300), OutputTokens: int64p(20)},
 		Harness: domain.HarnessCodex, SessionID: "app-1", ProjectID: "app",
 	}
@@ -78,18 +78,15 @@ func TestReportBucketsStoredCostsAndFilters(t *testing.T) {
 	if priority.Speed != "priority" || priority.Events != 1 || priority.PricedEvents != 1 || priority.CacheReadTokens != 9000 || priority.InputTokens != 1000 {
 		t.Fatalf("priority row = %+v", priority)
 	}
-	if priority.CostNanos != *codex.Costs.EstimatedCostNanos || priority.PremiumNanos != 0 {
-		t.Fatalf("priority cost %d premium %d, want stored total and no inferred premium", priority.CostNanos, priority.PremiumNanos)
-	}
-	if priority.CacheSavingsNanos != 0 {
-		t.Fatalf("priority cache savings = %d, want no inferred savings", priority.CacheSavingsNanos)
+	if priority.CostNanos != *codex.Costs.EstimatedCostNanos {
+		t.Fatalf("priority cost %d, want stored total %d", priority.CostNanos, *codex.Costs.EstimatedCostNanos)
 	}
 
 	opus := rows["2026-10-24/claude-opus-5-5"]
-	if opus.Speed != "standard" || opus.PremiumNanos != 0 || opus.CacheWriteTokens != 1500 || opus.InputTokens != 500 {
+	if opus.Speed != "standard" || opus.CacheWriteTokens != 1500 || opus.InputTokens != 500 {
 		t.Fatalf("opus row = %+v", opus)
 	}
-	if opus.CacheWriteCostNanos != 0 || opus.InputCostNanos+opus.CacheWriteCostNanos+opus.CacheReadCostNanos+opus.OutputCostNanos != opus.CostNanos {
+	if opus.InputCostNanos+opus.CacheReadCostNanos+opus.OutputCostNanos != opus.CostNanos {
 		t.Fatalf("opus categories = %+v, want stored costs without an inferred cache-write split", opus)
 	}
 
@@ -138,7 +135,7 @@ func TestReportCountsReportedTotalWithoutSplit(t *testing.T) {
 	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
 	event := func(model string, cost int64) domain.UsageReportEvent {
 		return domain.UsageReportEvent{
-			CreatedAt: now.Add(-time.Hour), ProviderID: domain.UsageProviderOpenAI, BillingProviderID: "opencode", ModelID: model,
+			CreatedAt: now.Add(-time.Hour), ProviderID: domain.UsageProviderOpenAI, ModelID: model,
 			Tokens:  domain.UsageTokenMetrics{CachedInputTokens: int64p(0), UncachedInputTokens: int64p(1000), OutputTokens: int64p(10)},
 			Harness: domain.HarnessOpenCode, SessionID: "oc-1", ProjectID: "app",
 			Costs: domain.UsageEventCosts{EstimatedCostNanos: int64p(cost), PricingVersion: "opencode:reported"},

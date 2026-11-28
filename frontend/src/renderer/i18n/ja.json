@@ -3680,7 +3680,6 @@
 	"usage.totals.cachedInput": "キャッシュ入力",
 	"usage.totals.uncachedInput": "非キャッシュ入力",
 	"usage.totals.output": "出力",
-	"usage.totals.cacheSavings": "キャッシュによる節約",
 	"usage.byType.cost": "種類別コスト",
 	"usage.byType.tokens": "種類別トークン",
 	"usage.type.input": "入力",

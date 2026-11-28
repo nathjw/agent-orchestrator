@@ -2316,23 +2316,20 @@ type UsageReportResponse struct {
 
 // UsageReportRowResponse is one period's usage for one harness, model and speed tier.
 type UsageReportRowResponse struct {
-	Period              string `json:"period"`
-	Harness             string `json:"harness"`
-	Model               string `json:"model"`
-	Speed               string `json:"speed" description:"standard, priority, fast, flex, ultrafast, or unknown."`
-	Events              int64  `json:"events"`
-	PricedEvents        int64  `json:"pricedEvents"`
-	InputTokens         int64  `json:"inputTokens" description:"Uncached input that was not written to the cache."`
-	CacheReadTokens     int64  `json:"cacheReadTokens"`
-	CacheWriteTokens    int64  `json:"cacheWriteTokens"`
-	OutputTokens        int64  `json:"outputTokens"`
-	InputCostNanos      int64  `json:"inputCostNanos"`
-	CacheReadCostNanos  int64  `json:"cacheReadCostNanos"`
-	CacheWriteCostNanos int64  `json:"cacheWriteCostNanos"`
-	OutputCostNanos     int64  `json:"outputCostNanos"`
-	CostNanos           int64  `json:"costNanos"`
-	PremiumNanos        int64  `json:"premiumNanos" description:"Part of costNanos above standard rates, from priority, fast or ultrafast processing."`
-	CacheSavingsNanos   int64  `json:"cacheSavingsNanos" description:"What cache reads saved against paying input rates for those tokens."`
+	Period             string `json:"period"`
+	Harness            string `json:"harness"`
+	Model              string `json:"model"`
+	Speed              string `json:"speed" description:"standard, priority, fast, flex, ultrafast, or unknown."`
+	Events             int64  `json:"events"`
+	PricedEvents       int64  `json:"pricedEvents"`
+	InputTokens        int64  `json:"inputTokens" description:"Uncached input that was not written to the cache."`
+	CacheReadTokens    int64  `json:"cacheReadTokens"`
+	CacheWriteTokens   int64  `json:"cacheWriteTokens"`
+	OutputTokens       int64  `json:"outputTokens"`
+	InputCostNanos     int64  `json:"inputCostNanos"`
+	CacheReadCostNanos int64  `json:"cacheReadCostNanos"`
+	OutputCostNanos    int64  `json:"outputCostNanos"`
+	CostNanos          int64  `json:"costNanos"`
 }
 
 // UsageReportSessionResponse is one session's usage over the report window.

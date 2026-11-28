@@ -4011,7 +4011,6 @@
 	"usage.totals.cachedInput": "Ввод из кэша",
 	"usage.totals.uncachedInput": "Ввод без кэша",
 	"usage.totals.output": "Вывод",
-	"usage.totals.cacheSavings": "Экономия за счёт кэша",
 	"usage.byType.cost": "Стоимость по типу",
 	"usage.byType.tokens": "Токены по типу",
 	"usage.type.input": "Ввод",

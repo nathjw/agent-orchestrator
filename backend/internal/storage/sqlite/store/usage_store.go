@@ -890,18 +890,16 @@ func (s *Store) ListUsageReportEvents(ctx context.Context, since, until time.Tim
 	out := make([]domain.UsageReportEvent, 0, len(rows))
 	for _, row := range rows {
 		event := domain.UsageReportEvent{
-			CreatedAt:         row.CreatedAt.Time,
-			ProviderID:        domain.UsageProviderID(row.ProviderID),
-			BillingProviderID: row.BillingProviderID.String,
-			ModelID:           row.ModelID,
-			ServiceTier:       row.ServiceTier.String,
+			CreatedAt:   row.CreatedAt.Time,
+			ProviderID:  domain.UsageProviderID(row.ProviderID),
+			ModelID:     row.ModelID,
+			ServiceTier: row.ServiceTier.String,
 			Tokens: domain.UsageTokenMetrics{
 				CachedInputTokens:   nullInt64Ptr(row.CachedInputTokens),
 				UncachedInputTokens: nullInt64Ptr(row.UncachedInputTokens),
 				OutputTokens:        nullInt64Ptr(row.OutputTokens),
 			},
-			CacheWriteTokens:   reported(row.CacheWriteTokens),
-			CacheWrite1hTokens: reported(row.CacheWrite1hTokens),
+			CacheWriteTokens: reported(row.CacheWriteTokens),
 			Costs: domain.UsageEventCosts{
 				InputCostNanos:       nullInt64Ptr(row.InputCostNanos),
 				CachedInputCostNanos: nullInt64Ptr(row.CachedInputCostNanos),

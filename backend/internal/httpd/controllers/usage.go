@@ -164,8 +164,8 @@ func (c *UsageController) getReport(w http.ResponseWriter, r *http.Request) {
 			Period: row.Period, Harness: string(row.Harness), Model: row.ModelID, Speed: row.Speed,
 			Events: row.Events, PricedEvents: row.PricedEvents,
 			InputTokens: row.InputTokens, CacheReadTokens: row.CacheReadTokens, CacheWriteTokens: row.CacheWriteTokens, OutputTokens: row.OutputTokens,
-			InputCostNanos: row.InputCostNanos, CacheReadCostNanos: row.CacheReadCostNanos, CacheWriteCostNanos: row.CacheWriteCostNanos,
-			OutputCostNanos: row.OutputCostNanos, CostNanos: row.CostNanos, PremiumNanos: row.PremiumNanos, CacheSavingsNanos: row.CacheSavingsNanos,
+			InputCostNanos: row.InputCostNanos, CacheReadCostNanos: row.CacheReadCostNanos,
+			OutputCostNanos: row.OutputCostNanos, CostNanos: row.CostNanos,
 		})
 	}
 	for _, session := range report.Sessions {
