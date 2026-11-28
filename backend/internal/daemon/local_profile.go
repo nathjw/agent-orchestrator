@@ -10,8 +10,6 @@ func applyLocalProfile(cfg *config.Config) {
 	if !localprofile.Enabled {
 		return
 	}
-	cfg.CloudOffering = false
-	cfg.CloudControlPlaneURL = ""
 	cfg.HarnessUpdateChecks = false
 	cfg.UpdateWhileRunning = false
 	cfg.UpdateWhenIdle = false

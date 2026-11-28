@@ -9141,8 +9141,6 @@ export interface components {
             chatHarnesses: string[];
             chatHibernationEnabled: boolean;
             client: string;
-            cloudControlPlaneUrl: string;
-            cloudEnabled: boolean;
             /** @enum {string} */
             defaultSessionMode: "chat" | "tui";
             generalAgents: components["schemas"]["AgentPreset"][];

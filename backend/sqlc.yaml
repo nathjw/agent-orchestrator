@@ -221,11 +221,7 @@ sql:
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
               type: "SessionMode"
-          - column: "app_settings.cloud_offering"
-            go_type: "bool"
           - column: "app_settings.version_refresh"
-            go_type: "bool"
-          - column: "app_settings.computer_use"
             go_type: "bool"
           - column: "app_settings.limit_history"
             go_type: "bool"

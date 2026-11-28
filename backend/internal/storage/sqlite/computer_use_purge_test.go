@@ -7,7 +7,7 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
-func TestComputerUsePurgePreservesSettings(t *testing.T) {
+func TestRetiredSettingsPurgePreservesPreferences(t *testing.T) {
 	db, err := sql.Open("sqlite", databaseURI(t.TempDir())+pragmas)
 	if err != nil {
 		t.Fatal(err)
@@ -26,18 +26,18 @@ func TestComputerUsePurgePreservesSettings(t *testing.T) {
 			t.Fatal(err)
 		}
 	}()
-	if _, err := db.Exec(`UPDATE app_settings SET computer_use = 1, session_retention_days = 17 WHERE id = 1`); err != nil {
+	if _, err := db.Exec(`UPDATE app_settings SET computer_use = 1, cloud_offering = 1, session_retention_days = 17 WHERE id = 1`); err != nil {
 		t.Fatal(err)
 	}
 	if err := migrate(db); err != nil {
 		t.Fatal(err)
 	}
 	var count, days int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('app_settings') WHERE name = 'computer_use'`).Scan(&count); err != nil {
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('app_settings') WHERE name IN ('computer_use', 'cloud_offering')`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
 	if count != 0 {
-		t.Fatalf("retired computer-use columns remaining: %d", count)
+		t.Fatalf("retired settings columns remaining: %d", count)
 	}
 	if err := db.QueryRow(`SELECT session_retention_days FROM app_settings WHERE id = 1`).Scan(&days); err != nil {
 		t.Fatal(err)

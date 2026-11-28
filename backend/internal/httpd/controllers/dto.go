@@ -4176,13 +4176,6 @@ type SettingsResponse struct {
 	AccountHandoff bool `json:"accountHandoff" description:"A Chat turn refused for a usage limit moves its session to another signed-in account of the same agent with room, and the prompt is retried there once (Settings, Agent accounts)."`
 	// SessionRetentionDays is how long an archived session is kept.
 	SessionRetentionDays int `json:"sessionRetentionDays" description:"Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it."`
-	// CloudEnabled reports whether the cloud offering is available: on for
-	// everyone unless AO_CLOUD_OFFERING switches it off, given a configured
-	// control plane.
-	CloudEnabled bool `json:"cloudEnabled"`
-	// CloudControlPlaneURL is the cloud control plane base URL; empty when no
-	// control plane is configured.
-	CloudControlPlaneURL string `json:"cloudControlPlaneUrl"`
 	// TrackerIntakeEnabled reports the AO_TRACKER_INTAKE gate, so a client can
 	// avoid offering a per-project intake control the daemon will ignore.
 	TrackerIntakeEnabled bool `json:"trackerIntakeEnabled"`

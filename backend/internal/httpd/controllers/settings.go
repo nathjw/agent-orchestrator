@@ -219,9 +219,7 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		ChatHibernationEnabled:     snapshot.ChatHibernationEnabled,
 		VersionRefresh:             snapshot.VersionRefresh,
 		SessionRetentionDays:       snapshot.SessionRetentionDays,
-		CloudEnabled:               offering.CloudEnabled(),
 		AccountHandoff:             snapshot.AccountHandoff,
-		CloudControlPlaneURL:       offering.CloudControlPlaneURL,
 		TrackerIntakeEnabled:       offering.TrackerIntakeEnabled,
 	}
 }

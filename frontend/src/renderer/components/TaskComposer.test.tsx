@@ -17,21 +17,6 @@ const h = vi.hoisted(() => ({
 	ensureTargetedReadiness: vi.fn(),
 	agentValues: [] as string[],
 	agentCatalog: undefined as { agents: ReturnType<typeof import("../test/agent-readiness-fixtures").agentReadiness>[] } | undefined,
-	cloudCreateSession: vi.fn(),
-	cloudCreateStandaloneAgent: vi.fn(),
-	cloudDeleteSession: vi.fn(),
-	cloudRenameSession: vi.fn(),
-	cloudSendSessionMessage: vi.fn(),
-	cloudGetSession: vi.fn(),
-	cloudOfferingLoaded: false,
-	cloudDefaultProvider: "",
-	cloudListUserAgentModels: vi.fn(),
-	cloudListProviderConnections: vi.fn(),
-	cloudChatHarnesses: ["claude-code", "codex", "qwen"],
-	cloudOrgId: "org-1",
-	cloudBaseUrl: "https://cloud-a.example.test",
-	cloudUserId: "user-1",
-	cloudMaxAttachmentBytes: undefined as number | undefined,
 }));
 
 vi.mock("../hooks/useChatPermissionModes", async (importOriginal) => {
@@ -101,26 +86,6 @@ vi.mock("../lib/host-clients", () => ({
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 }));
 
-vi.mock("../hooks/useCloudOrg", () => ({
-	useCloudOrg: () => ({ org: { id: h.cloudOrgId } }),
-}));
-
-vi.mock("../hooks/useCloudCp", () => ({
-	useCloudCp: () => ({
-		baseUrl: h.cloudBaseUrl,
-		userId: h.cloudUserId,
-		client: {
-			createSession: h.cloudCreateSession, createStandaloneAgent: h.cloudCreateStandaloneAgent,
-			listUserAgentModels: h.cloudListUserAgentModels, listUserProviderConnections: h.cloudListProviderConnections,
-			deleteSession: h.cloudDeleteSession, renameSession: h.cloudRenameSession, sendSessionMessage: h.cloudSendSessionMessage, getSession: h.cloudGetSession,
-		},
-	}),
-}));
-
-vi.mock("../hooks/useCloudOffering", () => ({
-	useCloudOffering: () => ({ chatHarnesses: h.cloudChatHarnesses, loaded: h.cloudOfferingLoaded, defaultProvider: h.cloudDefaultProvider, maxAttachmentBytes: h.cloudMaxAttachmentBytes }),
-}));
-
 import { TaskComposer, useTaskLaunch } from "./TaskComposer";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
@@ -182,22 +147,6 @@ afterEach(() => {
 	h.ensureReadiness.mockReset();
 	h.ensureTargetedReadiness.mockReset();
 	h.agentCatalog = undefined;
-	h.cloudCreateSession.mockReset();
-	h.cloudCreateStandaloneAgent.mockReset();
-	h.cloudDeleteSession.mockReset().mockResolvedValue(undefined);
-	h.cloudRenameSession.mockReset();
-	h.cloudSendSessionMessage.mockReset();
-	h.cloudGetSession.mockReset();
-	h.cloudOfferingLoaded = false;
-	h.cloudDefaultProvider = "";
-	window.localStorage.removeItem("ao.cloudPreparedSessions.v1");
-	h.cloudListUserAgentModels.mockReset();
-	h.cloudListProviderConnections.mockReset();
-	h.cloudChatHarnesses = ["claude-code", "codex", "qwen"];
-	h.cloudOrgId = "org-1";
-	h.cloudBaseUrl = "https://cloud-a.example.test";
-	h.cloudUserId = "user-1";
-	h.cloudMaxAttachmentBytes = undefined;
 	vi.unstubAllGlobals();
 	h.agentValues.length = 0;
 	window.localStorage.removeItem("ao.taskComposer.preferences.v1");

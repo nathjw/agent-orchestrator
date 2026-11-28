@@ -197,13 +197,11 @@ func TestLoadAllowedOrigins(t *testing.T) {
 	})
 }
 
-// The kill switch and the supervisor-supplied version are user-visible
-// boundaries: the daemon reads them from the environment the desktop app hands
-// it, so a parsing regression here silently disables the switch.
+// Deployment identity and availability are resolved from the daemon environment.
 func TestLoadOfferingDefaults(t *testing.T) {
 	// Clear the offering vars so we observe pure defaults: no client identity,
-	// cloud on, local on.
-	for _, k := range []string{"AO_CLIENT", "AO_CLOUD_OFFERING", "AO_LOCAL_OFFERING", "AO_CLOUD_CONTROL_PLANE_URL"} {
+	// local on.
+	for _, k := range []string{"AO_CLIENT", "AO_LOCAL_OFFERING"} {
 		t.Setenv(k, "")
 	}
 	cfg, err := Load()
@@ -213,22 +211,14 @@ func TestLoadOfferingDefaults(t *testing.T) {
 	if cfg.Client != "" {
 		t.Errorf("Client = %q, want empty", cfg.Client)
 	}
-	if !cfg.CloudOffering {
-		t.Error("CloudOffering = false, want true by default")
-	}
 	if !cfg.LocalOffering {
 		t.Error("LocalOffering = false, want true by default")
-	}
-	if cfg.CloudControlPlaneURL != "https://api.aoagents.dev" {
-		t.Errorf("CloudControlPlaneURL = %q, want the baked default", cfg.CloudControlPlaneURL)
 	}
 }
 
 func TestLoadOfferingOverrides(t *testing.T) {
 	t.Setenv("AO_CLIENT", "  eleven_x  ")
-	t.Setenv("AO_CLOUD_OFFERING", "false")
 	t.Setenv("AO_LOCAL_OFFERING", "false")
-	t.Setenv("AO_CLOUD_CONTROL_PLANE_URL", " https://cp.example.com ")
 
 	cfg, err := Load()
 	if err != nil {
@@ -237,29 +227,19 @@ func TestLoadOfferingOverrides(t *testing.T) {
 	if cfg.Client != "eleven_x" {
 		t.Errorf("Client = %q, want trimmed eleven_x", cfg.Client)
 	}
-	if cfg.CloudOffering {
-		t.Error("CloudOffering = true, want explicit false to stick")
-	}
 	if cfg.LocalOffering {
 		t.Error("LocalOffering = true, want explicit false to stick")
-	}
-	if cfg.CloudControlPlaneURL != "https://cp.example.com" {
-		t.Errorf("CloudControlPlaneURL = %q, want trimmed https://cp.example.com", cfg.CloudControlPlaneURL)
 	}
 }
 
 // The offering toggles must accept the numeric spellings the supervisor may
-// hand down: 0 is the only way either offering goes off.
+// hand down: 0 is the only way the local offering goes off.
 func TestLoadOfferingNumericToggles(t *testing.T) {
-	t.Setenv("AO_CLOUD_OFFERING", "0")
 	t.Setenv("AO_LOCAL_OFFERING", "0")
 
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
-	}
-	if cfg.CloudOffering {
-		t.Error("CloudOffering = true, want false for AO_CLOUD_OFFERING=0")
 	}
 	if cfg.LocalOffering {
 		t.Error("LocalOffering = true, want false for AO_LOCAL_OFFERING=0")
@@ -271,11 +251,7 @@ func TestLoadOfferingInvalid(t *testing.T) {
 		name string
 		env  map[string]string
 	}{
-		{"bad cloud offering toggle", map[string]string{"AO_CLOUD_OFFERING": "maybe"}},
 		{"bad local offering toggle", map[string]string{"AO_LOCAL_OFFERING": "maybe"}},
-		{"control plane without scheme", map[string]string{"AO_CLOUD_CONTROL_PLANE_URL": "cp.example.com"}},
-		{"control plane non-http scheme", map[string]string{"AO_CLOUD_CONTROL_PLANE_URL": "ftp://cp.example.com"}},
-		{"control plane without host", map[string]string{"AO_CLOUD_CONTROL_PLANE_URL": "https://"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

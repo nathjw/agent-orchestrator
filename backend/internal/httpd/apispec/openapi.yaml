@@ -26407,10 +26407,6 @@ components:
           type: boolean
         client:
           type: string
-        cloudControlPlaneUrl:
-          type: string
-        cloudEnabled:
-          type: boolean
         defaultSessionMode:
           enum:
           - chat
@@ -26448,8 +26444,6 @@ components:
       - versionRefresh
       - accountHandoff
       - sessionRetentionDays
-      - cloudEnabled
-      - cloudControlPlaneUrl
       - trackerIntakeEnabled
       type: object
     ShellTerminalEnvelope:

@@ -181,7 +181,6 @@ type AppSetting struct {
 	ID                   int64
 	DefaultSessionMode   domain.SessionMode
 	UpdatedAt            time.Time
-	CloudOffering        bool
 	HarnessDefaults      string
 	VersionRefresh       bool
 	SessionRetentionDays int64

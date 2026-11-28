@@ -32,7 +32,7 @@ func TestSQLCBooleanOverrides(t *testing.T) {
 		t.Fatalf("parse sqlc.yaml: %v", err)
 	}
 	for _, column := range []string{
-		"app_settings.cloud_offering",
+		"app_settings.version_refresh",
 	} {
 		t.Run(column, func(t *testing.T) {
 			matches := 0
