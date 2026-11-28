@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -480,7 +479,7 @@ func (m *Manager) runInterfaceTransition(
 		fail("TRANSITION_STATE_FAILED", err)
 		return
 	}
-	stopTerminalFirst := localprofile.Enabled && transition.SourceMode == domain.SessionModeTUI && transition.TargetMode == domain.SessionModeChat && !transition.AccountMove()
+	stopTerminalFirst := transition.SourceMode == domain.SessionModeTUI && transition.TargetMode == domain.SessionModeChat && !transition.AccountMove()
 	if stopTerminalFirst {
 		// A live CLI can keep its native database busy even while the display
 		// looks idle. Cross the durable stop boundary before probing history.

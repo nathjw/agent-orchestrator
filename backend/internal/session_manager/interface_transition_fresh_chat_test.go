@@ -190,7 +190,7 @@ func TestInterfaceTransitionUnpromptedChatRoundTrip(t *testing.T) {
 				t.Fatalf("return identity=%q, target=%q, requireHistory=%v; want identity=%q, requireHistory=%v",
 					settled.NativeConversationID, chat.start.ProviderConversationID, (chat.start.HistoryMode == ports.ChatHistoryRequired), wantNativeID, tc.terminalTurn)
 			}
-			if got := fmt.Sprint(*log); got != "[prepare:chat:interrupt stop:chat start:tui stop:tui:h1 start:chat]" {
+			if got := fmt.Sprint(*log); got != "[prepare:chat:interrupt stop:chat start:tui interrupt:tui:h1 stop:tui:h1 start:chat]" {
 				t.Fatalf("round-trip controller order = %s", got)
 			}
 		})

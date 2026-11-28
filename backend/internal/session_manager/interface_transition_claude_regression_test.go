@@ -34,7 +34,7 @@ func TestInterfaceTransitionClaudeStaleIdleEmptyComposerCompletes(t *testing.T) 
 	}
 }
 
-func TestInterfaceTransitionClaudeNavigationMenuReportsPendingDecision(t *testing.T) {
+func TestInterfaceTransitionClaudeNavigationMenuStopsBeforeChat(t *testing.T) {
 	manager, store, runtime, _, _ := newTransitionManager(t, domain.SessionModeTUI)
 	useFastInterfaceTransitionTimings(manager)
 	inputAt := time.Now()
@@ -55,12 +55,12 @@ func TestInterfaceTransitionClaudeNavigationMenuReportsPendingDecision(t *testin
 		t.Fatal(err)
 	}
 	settled := awaitTransition(t, store, transition.ID)
-	if settled.Phase != domain.SessionInterfaceTransitionFailed || settled.ErrorCode != "DRAIN_DECISION_PENDING" {
-		t.Fatalf("Claude navigation menu switch = phase %s, code %s, detail %s; want failed DRAIN_DECISION_PENDING",
+	if settled.Phase != domain.SessionInterfaceTransitionCompleted {
+		t.Fatalf("Claude navigation menu switch = phase %s, code %s, detail %s; want completed",
 			settled.Phase, settled.ErrorCode, settled.ErrorDetail)
 	}
-	if runtime.destroyed != 0 {
-		t.Fatalf("source runtime destroyed %d times with a pending Claude decision", runtime.destroyed)
+	if runtime.destroyed != 1 {
+		t.Fatalf("source runtime destroyed %d times, want one conclusive stop", runtime.destroyed)
 	}
 }
 

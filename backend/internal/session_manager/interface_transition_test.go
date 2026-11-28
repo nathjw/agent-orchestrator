@@ -18,7 +18,6 @@ import (
 	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
-	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
@@ -431,15 +430,14 @@ func (untouchedEmptyTransitionAgent) InspectTerminalSurface(string) ports.Termin
 
 type transitionRuntime struct {
 	*fakeRuntime
-	log                        *[]string
-	stopErrors                 []error
-	runtimeOccupied            bool
-	outputForCall              func(int) string
-	outputCallTimes            []time.Time
-	styledOutputCalls          int
-	styledOutputErr            error
-	blockAliveUntilContextDone bool
-	onCreate                   func() // runs as a target terminal starts
+	log               *[]string
+	stopErrors        []error
+	runtimeOccupied   bool
+	outputForCall     func(int) string
+	outputCallTimes   []time.Time
+	styledOutputCalls int
+	styledOutputErr   error
+	onCreate          func() // runs as a target terminal starts
 }
 
 // unstyledTransitionRuntime models a legacy runtime that cannot return a
@@ -470,14 +468,6 @@ func (r *unstyledTransitionRuntime) ProbeFencedRuntime(ctx context.Context, ref 
 func (r *transitionRuntime) Interrupt(_ context.Context, handle ports.RuntimeHandle) error {
 	*r.log = append(*r.log, "interrupt:tui:"+handle.ID)
 	return nil
-}
-
-func (r *transitionRuntime) IsAlive(ctx context.Context, handle ports.RuntimeHandle) (bool, error) {
-	if r.blockAliveUntilContextDone {
-		<-ctx.Done()
-		return false, ctx.Err()
-	}
-	return r.fakeRuntime.IsAlive(ctx, handle)
 }
 
 func (r *transitionRuntime) Destroy(ctx context.Context, handle ports.RuntimeHandle) error {
@@ -1119,10 +1109,7 @@ func TestInterfaceTransitionTUIToChatStopsBeforeStartingAndReusesNativeConversat
 	if runtime.created != 0 {
 		t.Fatalf("terminal runtime created %d times while switching to Chat", runtime.created)
 	}
-	wantOrder := "[stop:tui:runtime-1 start:chat]"
-	if localprofile.Enabled {
-		wantOrder = "[interrupt:tui:runtime-1 stop:tui:runtime-1 start:chat]"
-	}
+	wantOrder := "[interrupt:tui:runtime-1 stop:tui:runtime-1 start:chat]"
 	if got := fmt.Sprint(*log); got != wantOrder {
 		t.Fatalf("controller order = %s", got)
 	}
@@ -1150,7 +1137,7 @@ func TestInterfaceTransitionRollbackClearsStaleTUIRuntimeBeforeRestore(t *testin
 	if runtime.created != 1 {
 		t.Fatalf("restored runtime create count = %d, want 1", runtime.created)
 	}
-	wantLog := "[stop:tui:runtime-1 start:chat stop:chat stop:tui:runtime-1 start:tui]"
+	wantLog := "[interrupt:tui:runtime-1 stop:tui:runtime-1 start:chat stop:chat stop:tui:runtime-1 start:tui]"
 	if got := fmt.Sprint(*log); got != wantLog {
 		t.Fatalf("controller order = %s, want %s", got, wantLog)
 	}
@@ -1444,10 +1431,10 @@ func TestInterfaceTransitionProviderHistoryRejectsNativeIdentityChangeAfterAdmis
 	settled := awaitTransition(t, store, transition.ID)
 	if settled.Phase != domain.SessionInterfaceTransitionFailed ||
 		settled.ErrorCode != "PROVIDER_HISTORY_RECOVERY_UNAVAILABLE" {
-		t.Fatalf("identity-changed provider recovery = %+v, want rejected before source stop", settled)
+		t.Fatalf("identity-changed provider recovery = %+v, want rejected before starting Chat", settled)
 	}
-	if runtime.destroyed != 0 || chat.start.ProviderConversationID != "" {
-		t.Fatalf("rejected provider recovery touched controllers: destroyed=%d chat=%+v",
+	if runtime.destroyed != 2 || runtime.created != 1 || chat.start.ProviderConversationID != "" {
+		t.Fatalf("rejected provider recovery failed to restore source: destroyed=%d chat=%+v",
 			runtime.destroyed, chat.start)
 	}
 	current := store.sessions["session-1"]
@@ -1670,41 +1657,6 @@ func TestInterfaceTransitionProviderHistoryRecoveryRejectsGenericOrTrustedFailur
 	}
 }
 
-func TestInterfaceTransitionTUIToChatDrainsAVisibleIdleComposerAfterNonSubmittingInput(t *testing.T) {
-	manager, store, runtime, _, _ := newTransitionManager(t, domain.SessionModeTUI)
-	useFastInterfaceTransitionTimings(manager)
-	manager.agents = singleAgent{agent: transitionSurfaceAgent{}}
-	now := time.Now()
-	rec := store.sessions["session-1"]
-	rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: now.Add(-time.Minute)}
-	store.sessions["session-1"] = rec
-	runtime.aliveByHandle = map[string]bool{"runtime-1": true}
-	runtime.outputs = []string{idleTerminalOutput}
-	manager.SetTerminalInputGate(&transitionInputGate{
-		acquired:    make(chan string, 1),
-		released:    make(chan string, 1),
-		lastInputAt: now,
-	})
-
-	transition, err := manager.StartInterfaceTransition(context.Background(), "session-1", domain.SessionModeChat, domain.SessionInterfaceTransitionDrain, domain.SessionInterfaceTransitionHistoryStrict)
-
-	if err != nil {
-		t.Fatal(err)
-	}
-	settled := awaitTransition(t, store, transition.ID)
-	if settled.Phase != domain.SessionInterfaceTransitionCompleted {
-		t.Fatalf("phase = %s, error = %s", settled.Phase, settled.ErrorDetail)
-	}
-	if runtime.outputCalls < interfaceTransitionSurfaceIdleSamples {
-		t.Fatalf("terminal output calls = %d, want at least %d consecutive idle samples",
-			runtime.outputCalls, interfaceTransitionSurfaceIdleSamples)
-	}
-	if firstCapture := runtime.outputCallTimes[0]; firstCapture.Before(now.Add(manager.interfaceTransition.idleSettle)) {
-		t.Fatalf("first terminal capture at %s, before input settled at %s",
-			firstCapture, now.Add(manager.interfaceTransition.idleSettle))
-	}
-}
-
 func TestInterfaceTransitionTUIToChatSwitchesPastAVisibleDraft(t *testing.T) {
 	manager, store, runtime, _, _ := newTransitionManager(t, domain.SessionModeTUI)
 	useFastInterfaceTransitionTimings(manager)
@@ -1733,57 +1685,6 @@ func TestInterfaceTransitionTUIToChatSwitchesPastAVisibleDraft(t *testing.T) {
 	}
 	if runtime.destroyed != 1 {
 		t.Fatalf("source runtime destroyed %d times, want 1", runtime.destroyed)
-	}
-}
-
-func TestInterfaceTransitionTUIToChatReportsAPendingDecisionBeforeComposerDraft(t *testing.T) {
-	manager, store, runtime, _, log := newTransitionManager(t, domain.SessionModeTUI)
-	useFastInterfaceTransitionTimings(manager)
-	manager.agents = singleAgent{agent: transitionSurfaceAgent{}}
-	now := time.Now()
-	rec := store.sessions["session-1"]
-	rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}
-	store.sessions["session-1"] = rec
-	runtime.aliveByHandle = map[string]bool{"runtime-1": true}
-	runtime.outputs = []string{decisionTerminalOutput}
-	gate := &transitionInputGate{
-		acquired: make(chan string, 2),
-		released: make(chan string, 2),
-	}
-	manager.SetTerminalInputGate(gate)
-
-	transition, err := manager.StartInterfaceTransition(context.Background(), "session-1", domain.SessionModeChat, domain.SessionInterfaceTransitionDrain, domain.SessionInterfaceTransitionHistoryStrict)
-
-	if err != nil {
-		t.Fatal(err)
-	}
-	settled := awaitTransition(t, store, transition.ID)
-	if settled.Phase != domain.SessionInterfaceTransitionFailed || settled.ErrorCode != "DRAIN_DECISION_PENDING" {
-		t.Fatalf("transition = %+v, want failed DRAIN_DECISION_PENDING", settled)
-	}
-	if !strings.Contains(settled.ErrorDetail, "decision") || !strings.Contains(settled.ErrorDetail, "Terminal") {
-		t.Fatalf("error detail = %q, want guidance to answer the decision in Terminal", settled.ErrorDetail)
-	}
-	if runtime.destroyed != 0 {
-		t.Fatalf("source runtime destroyed %d times with a pending decision", runtime.destroyed)
-	}
-	select {
-	case <-gate.released:
-	case <-time.After(time.Second):
-		t.Fatal("terminal input gate remained closed after decision detection")
-	}
-
-	recovery, err := manager.StartInterfaceTransition(context.Background(), "session-1", domain.SessionModeChat, domain.SessionInterfaceTransitionInterrupt, domain.SessionInterfaceTransitionHistoryStrict)
-
-	if err != nil {
-		t.Fatalf("start decision cancellation: %v", err)
-	}
-	completed := awaitTransition(t, store, recovery.ID)
-	if completed.Phase != domain.SessionInterfaceTransitionCompleted {
-		t.Fatalf("decision cancellation = %+v, want completed", completed)
-	}
-	if !strings.Contains(fmt.Sprint(*log), "interrupt:tui:runtime-1") {
-		t.Fatalf("controller log = %v, explicit decision cancellation did not interrupt the provider", *log)
 	}
 }
 
@@ -1816,195 +1717,6 @@ func TestInterfaceTransitionTUIToChatUsesANewerIdleFactWithoutReadingTerminalOut
 	}
 }
 
-func TestInterfaceTransitionTUIToChatFailsClosedWhenStaleIdleCannotBeVerified(t *testing.T) {
-	tests := []struct {
-		name                       string
-		agent                      ports.Agent
-		outputs                    []string
-		outputForCall              func(int) string
-		blockAliveUntilContextDone bool
-		wantCaptures               bool
-	}{
-		{name: "detector unavailable", agent: transitionAgent{}},
-		{name: "detector ambiguous", agent: transitionDetectorAgent{}, outputs: []string{ambiguousTerminalOutput}, wantCaptures: true},
-		{name: "surface inspector ambiguous", agent: transitionSurfaceAgent{}, outputs: []string{ambiguousTerminalOutput}, wantCaptures: true},
-		{
-			name:  "idle and ambiguous captures keep alternating",
-			agent: transitionDetectorAgent{},
-			outputForCall: func(call int) string {
-				if call%2 == 1 {
-					return idleTerminalOutput
-				}
-				return ambiguousTerminalOutput
-			},
-			wantCaptures: true,
-		},
-		{
-			name:                       "liveness probe reaches proof deadline",
-			agent:                      transitionDetectorAgent{},
-			outputs:                    []string{ambiguousTerminalOutput},
-			blockAliveUntilContextDone: true,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			manager, store, runtime, _, _ := newTransitionManager(t, domain.SessionModeTUI)
-			useFastInterfaceTransitionTimings(manager)
-			manager.agents = singleAgent{agent: tt.agent}
-			now := time.Now()
-			rec := store.sessions["session-1"]
-			rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: now.Add(-time.Minute)}
-			store.sessions["session-1"] = rec
-			runtime.aliveByHandle = map[string]bool{"runtime-1": true}
-			runtime.outputs = tt.outputs
-			runtime.outputForCall = tt.outputForCall
-			runtime.blockAliveUntilContextDone = tt.blockAliveUntilContextDone
-			gate := &transitionInputGate{
-				acquired:    make(chan string, 1),
-				released:    make(chan string, 1),
-				lastInputAt: now,
-			}
-			manager.SetTerminalInputGate(gate)
-
-			transition, err := manager.StartInterfaceTransition(context.Background(), "session-1", domain.SessionModeChat, domain.SessionInterfaceTransitionDrain, domain.SessionInterfaceTransitionHistoryStrict)
-
-			if err != nil {
-				t.Fatal(err)
-			}
-			settled := awaitTransition(t, store, transition.ID)
-			if settled.Phase != domain.SessionInterfaceTransitionFailed || settled.ErrorCode != "DRAIN_QUIESCENCE_UNVERIFIED" {
-				t.Fatalf("transition = %+v, want failed DRAIN_QUIESCENCE_UNVERIFIED", settled)
-			}
-			if !strings.Contains(settled.ErrorDetail, "source interface was left untouched") ||
-				strings.Contains(settled.ErrorDetail, "session:") {
-				t.Fatalf("error detail = %q, want actionable user-facing source-preservation text", settled.ErrorDetail)
-			}
-			if runtime.destroyed != 0 {
-				t.Fatalf("source runtime destroyed %d times after unverified drain", runtime.destroyed)
-			}
-			if tt.wantCaptures && runtime.outputCalls == 0 {
-				t.Fatal("terminal detector was not consulted")
-			}
-			select {
-			case <-gate.released:
-			case <-time.After(time.Second):
-				t.Fatal("terminal input gate remained closed after drain failure")
-			}
-		})
-	}
-}
-
-func TestInterfaceTransitionTUIToChatFallsBackWhenStyledOutputIsUnavailable(t *testing.T) {
-	tests := []struct {
-		name         string
-		agent        ports.Agent
-		activityAt   func(time.Time) time.Time
-		wantCaptures bool
-	}{
-		{
-			name:       "causally fresh durable idle",
-			agent:      transitionSurfaceAgent{},
-			activityAt: func(inputAt time.Time) time.Time { return inputAt },
-		},
-		{
-			name:         "stale idle verified by legacy detector",
-			agent:        transitionSurfaceDetectorAgent{},
-			activityAt:   func(inputAt time.Time) time.Time { return inputAt.Add(-time.Minute) },
-			wantCaptures: true,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			manager, store, runtime, _, _ := newTransitionManager(t, domain.SessionModeTUI)
-			useFastInterfaceTransitionTimings(manager)
-			manager.agents = singleAgent{agent: tt.agent}
-			manager.runtime = &unstyledTransitionRuntime{runtime: runtime}
-			runtime.aliveByHandle = map[string]bool{"runtime-1": true}
-			runtime.outputs = []string{idleTerminalOutput}
-			inputAt := time.Now()
-			rec := store.sessions["session-1"]
-			rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: tt.activityAt(inputAt)}
-			store.sessions["session-1"] = rec
-			manager.SetTerminalInputGate(&transitionInputGate{
-				acquired: make(chan string, 1), released: make(chan string, 1), lastInputAt: inputAt,
-			})
-
-			transition, err := manager.StartInterfaceTransition(context.Background(), "session-1", domain.SessionModeChat, domain.SessionInterfaceTransitionDrain, domain.SessionInterfaceTransitionHistoryStrict)
-
-			if err != nil {
-				t.Fatal(err)
-			}
-			settled := awaitTransition(t, store, transition.ID)
-			if settled.Phase != domain.SessionInterfaceTransitionCompleted {
-				t.Fatalf("transition = %+v, want completed fallback drain", settled)
-			}
-			if tt.wantCaptures && runtime.outputCalls == 0 {
-				t.Fatal("legacy terminal detector was not consulted")
-			}
-			if !tt.wantCaptures && runtime.outputCalls != 0 {
-				t.Fatalf("plain terminal captures = %d, want fresh durable idle to avoid capture", runtime.outputCalls)
-			}
-		})
-	}
-}
-
-func TestInterfaceTransitionTUIToChatFallsBackForARecoveredHostWithoutStyledOutput(t *testing.T) {
-	tests := []struct {
-		name         string
-		agent        ports.Agent
-		activityAt   func(time.Time) time.Time
-		wantCaptures bool
-	}{
-		{
-			name:       "causally fresh durable idle",
-			agent:      transitionSurfaceAgent{},
-			activityAt: func(inputAt time.Time) time.Time { return inputAt },
-		},
-		{
-			name:         "stale idle verified by legacy detector",
-			agent:        transitionSurfaceDetectorAgent{},
-			activityAt:   func(inputAt time.Time) time.Time { return inputAt.Add(-time.Minute) },
-			wantCaptures: true,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			manager, store, runtime, _, _ := newTransitionManager(t, domain.SessionModeTUI)
-			useFastInterfaceTransitionTimings(manager)
-			manager.agents = singleAgent{agent: tt.agent}
-			runtime.aliveByHandle = map[string]bool{"runtime-1": true}
-			runtime.outputs = []string{idleTerminalOutput}
-			runtime.styledOutputErr = ports.ErrStyledTerminalOutputUnavailable
-			inputAt := time.Now()
-			rec := store.sessions["session-1"]
-			rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: tt.activityAt(inputAt)}
-			store.sessions["session-1"] = rec
-			manager.SetTerminalInputGate(&transitionInputGate{
-				acquired: make(chan string, 1), released: make(chan string, 1), lastInputAt: inputAt,
-			})
-
-			transition, err := manager.StartInterfaceTransition(context.Background(), "session-1", domain.SessionModeChat, domain.SessionInterfaceTransitionDrain, domain.SessionInterfaceTransitionHistoryStrict)
-
-			if err != nil {
-				t.Fatal(err)
-			}
-			settled := awaitTransition(t, store, transition.ID)
-			if settled.Phase != domain.SessionInterfaceTransitionCompleted {
-				t.Fatalf("transition = %+v, want completed per-handle fallback drain", settled)
-			}
-			if runtime.styledOutputCalls != 1 {
-				t.Fatalf("styled output probes = %d, want one capability probe", runtime.styledOutputCalls)
-			}
-			if tt.wantCaptures && runtime.outputCalls == 0 {
-				t.Fatal("legacy terminal detector was not consulted")
-			}
-			if !tt.wantCaptures && runtime.outputCalls != 0 {
-				t.Fatalf("plain terminal captures = %d, want fresh durable idle to avoid capture", runtime.outputCalls)
-			}
-		})
-	}
-}
-
 func TestInterfaceTransitionTUIToChatUnstyledFallbackSwitchesPastAnIdleDraft(t *testing.T) {
 	manager, store, runtime, _, _ := newTransitionManager(t, domain.SessionModeTUI)
 	useFastInterfaceTransitionTimings(manager)
@@ -2028,38 +1740,6 @@ func TestInterfaceTransitionTUIToChatUnstyledFallbackSwitchesPastAnIdleDraft(t *
 	settled := awaitTransition(t, store, transition.ID)
 	if settled.Phase != domain.SessionInterfaceTransitionCompleted {
 		t.Fatalf("transition = %+v, want completed despite an idle draft", settled)
-	}
-}
-
-func TestInterfaceTransitionTUIToChatTreatsCurrentSurfaceActivityAsBusy(t *testing.T) {
-	manager, store, runtime, _, _ := newTransitionManager(t, domain.SessionModeTUI)
-	useFastInterfaceTransitionTimings(manager)
-	manager.agents = singleAgent{agent: transitionSurfaceAgent{}}
-	now := time.Now()
-	rec := store.sessions["session-1"]
-	rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: now.Add(-time.Minute)}
-	store.sessions["session-1"] = rec
-	runtime.aliveByHandle = map[string]bool{"runtime-1": true}
-	runtime.outputs = []string{activeTerminalOutput}
-
-	transition, err := manager.StartInterfaceTransition(context.Background(), "session-1", domain.SessionModeChat, domain.SessionInterfaceTransitionDrain, domain.SessionInterfaceTransitionHistoryStrict)
-
-	if err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(2 * manager.interfaceTransition.staleIdleLimit)
-	current, _, err := store.GetSessionInterfaceTransition(context.Background(), transition.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if current.Phase != domain.SessionInterfaceTransitionDraining {
-		t.Fatalf("phase = %s, want draining while current terminal surface is active", current.Phase)
-	}
-	if err := manager.CancelInterfaceTransition(context.Background(), "session-1"); err != nil {
-		t.Fatal(err)
-	}
-	if runtime.destroyed != 0 {
-		t.Fatalf("source runtime destroyed %d times while surface was active", runtime.destroyed)
 	}
 }
 
@@ -2088,59 +1768,6 @@ func TestInterfaceTransitionTUIToChatAcceptsConfirmedRuntimeExitDuringStaleIdle(
 	}
 	if runtime.outputCalls != 0 {
 		t.Fatalf("terminal output calls = %d, want confirmed exit before the proof window", runtime.outputCalls)
-	}
-}
-
-func TestInterfaceTransitionTUIToChatDoesNotTimeOutActiveWork(t *testing.T) {
-	manager, store, runtime, _, _ := newTransitionManager(t, domain.SessionModeTUI)
-	useFastInterfaceTransitionTimings(manager)
-	manager.agents = singleAgent{agent: transitionSurfaceAgent{}}
-	rec := store.sessions["session-1"]
-	rec.Activity = domain.Activity{State: domain.ActivityActive, LastActivityAt: time.Now().Add(-time.Hour)}
-	store.sessions["session-1"] = rec
-	runtime.aliveByHandle = map[string]bool{"runtime-1": true}
-	runtime.outputs = []string{idleTerminalOutput}
-	gate := &transitionInputGate{
-		acquired:    make(chan string, 1),
-		released:    make(chan string, 1),
-		lastInputAt: time.Now(),
-	}
-	manager.SetTerminalInputGate(gate)
-
-	transition, err := manager.StartInterfaceTransition(context.Background(), "session-1", domain.SessionModeChat, domain.SessionInterfaceTransitionDrain, domain.SessionInterfaceTransitionHistoryStrict)
-
-	if err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		current, _, readErr := store.GetSessionInterfaceTransition(context.Background(), transition.ID)
-		if readErr != nil {
-			t.Fatal(readErr)
-		}
-		if current.Phase == domain.SessionInterfaceTransitionDraining {
-			break
-		}
-		time.Sleep(time.Millisecond)
-	}
-	time.Sleep(2 * manager.interfaceTransition.staleIdleLimit)
-	current, _, err := store.GetSessionInterfaceTransition(context.Background(), transition.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if current.Phase != domain.SessionInterfaceTransitionDraining {
-		t.Fatalf("phase = %s, want draining while source is active", current.Phase)
-	}
-	if err := manager.CancelInterfaceTransition(context.Background(), "session-1"); err != nil {
-		t.Fatal(err)
-	}
-	if runtime.destroyed != 0 {
-		t.Fatalf("source runtime destroyed %d times while cancelling active drain", runtime.destroyed)
-	}
-	select {
-	case <-gate.released:
-	case <-time.After(time.Second):
-		t.Fatal("terminal input gate remained closed after cancellation")
 	}
 }
 
@@ -2418,7 +2045,7 @@ func TestInterfaceTransitionRefreshesNativeIDAfterPromptlessAdmission(t *testing
 	}
 }
 
-func TestInterfaceTransitionPromptlessAdmissionFailsBeforeStoppingWhenTurnStartsWithoutNativeID(t *testing.T) {
+func TestInterfaceTransitionPromptlessAdmissionRestoresSourceWhenTurnStartsWithoutNativeID(t *testing.T) {
 	manager, store, runtime, _, log := newTransitionManager(t, domain.SessionModeTUI)
 	manager.agents = singleAgent{agent: codexagent.New()}
 	useFastInterfaceTransitionTimings(manager)
@@ -2457,8 +2084,8 @@ func TestInterfaceTransitionPromptlessAdmissionFailsBeforeStoppingWhenTurnStarts
 	if settled.Phase != domain.SessionInterfaceTransitionFailed || settled.ErrorCode != "NATIVE_SESSION_MISSING" {
 		t.Fatalf("transition = %+v, want fail-closed missing native identity", settled)
 	}
-	if got := fmt.Sprint(*log); strings.Contains(got, "stop:tui") || strings.Contains(got, "start:chat") {
-		t.Fatalf("source was stopped or incomplete target started: %s", got)
+	if got := fmt.Sprint(*log); got != "[interrupt:tui:runtime-1 stop:tui:runtime-1 stop:tui:runtime-1 start:tui]" {
+		t.Fatalf("source was not restored or incomplete target started: %s", got)
 	}
 	if got := domain.NormalizeSessionMode(store.sessions["session-1"].Mode); got != domain.SessionModeTUI {
 		t.Fatalf("session mode = %s, want TUI source preserved", got)
@@ -3079,7 +2706,7 @@ func TestInterfaceTransitionRetriesAnAmbiguousSourceStopBeforeStartingTarget(t *
 	if settled.Phase != domain.SessionInterfaceTransitionCompleted {
 		t.Fatalf("phase = %s, error = %s", settled.Phase, settled.ErrorDetail)
 	}
-	if got := fmt.Sprint(*log); got != "[stop:tui:runtime-1 stop:tui:runtime-1 start:chat]" {
+	if got := fmt.Sprint(*log); got != "[interrupt:tui:runtime-1 stop:tui:runtime-1 stop:tui:runtime-1 start:chat]" {
 		t.Fatalf("controller order = %s", got)
 	}
 }
