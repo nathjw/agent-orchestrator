@@ -836,11 +836,8 @@ func loginArgs(agentID, method string) ([]string, bool, error) {
 			return []string{"login", "--with-access-token"}, true, nil
 		}
 	}
-	if method == "browser" {
-		switch agentID {
-		case "grok":
-			return []string{"login"}, false, nil
-		}
+	if method == "browser" && agentID == "grok" {
+		return []string{"login"}, false, nil
 	}
 	if agentID == "opencode" || agentID == "opencode-v2" {
 		switch method {

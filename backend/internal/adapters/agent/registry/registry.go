@@ -27,7 +27,7 @@ import (
 // constructor here (and a domain.AgentHarness constant) — the one edit the
 // daemon picks up.
 func Constructors() []adapters.Adapter {
-	agents := []adapters.Adapter{
+	return []adapters.Adapter{
 		claudecode.New(),
 		codex.New(),
 		opencode.New(),
@@ -37,11 +37,9 @@ func Constructors() []adapters.Adapter {
 		gemini.New(),
 		copilot.New(),
 		kimi.New(),
-	}
-	return append(agents,
 		deepseekharness.New(),
 		dockeragent.New(),
-	)
+	}
 }
 
 // Build returns a registry populated with the shipped agent adapters, keyed by

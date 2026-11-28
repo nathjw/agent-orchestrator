@@ -51,14 +51,9 @@ func configuredProviders(ctx context.Context, agentID string, env map[string]str
 		home, _ = os.UserHomeDir()
 	}
 	var authPath string
-	switch agentID {
-
-	case "opencode":
-		name := map[string]string{"opencode": "opencode"}[agentID]
-		dir := ""
-		if agentID == "opencode" {
-			dir = value("OPENCODE_DATA_DIR")
-		}
+	if agentID == "opencode" {
+		name := "opencode"
+		dir := value("OPENCODE_DATA_DIR")
 		if dir == "" {
 			dataHome := value("XDG_DATA_HOME")
 			if dataHome == "" && home != "" {

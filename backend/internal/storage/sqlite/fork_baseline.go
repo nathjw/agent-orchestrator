@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -31,7 +32,7 @@ func rebuildForkBaseline(db *sql.DB) (result error) {
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	defer func() { result = errors.Join(result, conn.Close()) }()
 	if _, err = conn.ExecContext(ctx, `PRAGMA foreign_keys=OFF`); err != nil {
 		return err
 	}
@@ -40,7 +41,11 @@ func rebuildForkBaseline(db *sql.DB) (result error) {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() {
+		if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+			result = errors.Join(result, err)
+		}
+	}()
 	if err := forkCheckForeignKeys(tx); err != nil {
 		return fmt.Errorf("source database: %w", err)
 	}
@@ -53,18 +58,18 @@ func rebuildForkBaseline(db *sql.DB) (result error) {
 		var name string
 		var seq int64
 		if err := seqRows.Scan(&name, &seq); err != nil {
-			seqRows.Close()
-			return err
+			return errors.Join(err, seqRows.Close()) //nolint:sqlclosecheck // Close before returning this scan error; preserve both errors.
 		}
 		if name != "goose_db_version" {
 			counters[name] = seq
 		}
 	}
 	if err := seqRows.Err(); err != nil {
-		seqRows.Close()
+		return errors.Join(err, seqRows.Close())
+	}
+	if err := seqRows.Close(); err != nil {
 		return err
 	}
-	seqRows.Close()
 	rows, err := tx.Query(`SELECT type,name,sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY type,name`)
 	if err != nil {
 		return err
@@ -73,16 +78,16 @@ func rebuildForkBaseline(db *sql.DB) (result error) {
 	for rows.Next() {
 		var o forkObject
 		if err := rows.Scan(&o.kind, &o.name, &o.ddl); err != nil {
-			rows.Close()
-			return err
+			return errors.Join(err, rows.Close()) //nolint:sqlclosecheck // Close before returning this scan error; preserve both errors.
 		}
 		objects = append(objects, o)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		return errors.Join(err, rows.Close())
+	}
+	if err := rows.Close(); err != nil {
 		return err
 	}
-	rows.Close()
 	shadow := map[string]bool{}
 	rows, err = tx.Query(`SELECT name FROM pragma_table_list WHERE schema='main' AND type='shadow'`)
 	if err != nil {
@@ -91,16 +96,16 @@ func rebuildForkBaseline(db *sql.DB) (result error) {
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
-			rows.Close()
-			return err
+			return errors.Join(err, rows.Close()) //nolint:sqlclosecheck // Close before returning this scan error; preserve both errors.
 		}
 		shadow[name] = true
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		return errors.Join(err, rows.Close())
+	}
+	if err := rows.Close(); err != nil {
 		return err
 	}
-	rows.Close()
 	var tables []forkTable
 	for _, o := range objects {
 		if o.kind != "table" || shadow[o.name] || strings.Contains(strings.ToUpper(o.ddl), "CREATE VIRTUAL TABLE") || o.name == "goose_db_version" {
@@ -141,16 +146,16 @@ func rebuildForkBaseline(db *sql.DB) (result error) {
 	for rows.Next() {
 		var o forkObject
 		if err := rows.Scan(&o.name, &o.ddl); err != nil {
-			rows.Close()
-			return err
+			return errors.Join(err, rows.Close()) //nolint:sqlclosecheck // Close before returning this scan error; preserve both errors.
 		}
 		triggers = append(triggers, o)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		return errors.Join(err, rows.Close())
+	}
+	if err := rows.Close(); err != nil {
 		return err
 	}
-	rows.Close()
 	for _, o := range triggers {
 		if _, err := tx.Exec(`DROP TRIGGER ` + quoteSQLiteIdent(o.name)); err != nil {
 			return err
@@ -216,11 +221,11 @@ func rebuildForkBaseline(db *sql.DB) (result error) {
 		}
 		// Only the two singleton seed tables need replacement of initial rows.
 		if table.name == "app_settings" || table.name == "awake_state" {
-			if _, err := tx.Exec(`DELETE FROM ` + quoteSQLiteIdent(table.name) + ` WHERE EXISTS (SELECT 1 FROM temp.` + quoteSQLiteIdent("fork_"+table.name) + `)`); err != nil {
+			if _, err := tx.Exec(`DELETE FROM ` + quoteSQLiteIdent(table.name) + ` WHERE EXISTS (SELECT 1 FROM temp.` + quoteSQLiteIdent("fork_"+table.name) + `)`); err != nil { //nolint:gosec // SQL identifiers are quoted; row values use bound parameters or fixed predicates.
 				return err
 			}
 		}
-		if _, err := tx.Exec(`INSERT INTO main.` + quoteSQLiteIdent(table.name) + ` (` + strings.Join(names, ",") + `) SELECT ` + strings.Join(values, ",") + ` FROM temp.` + quoteSQLiteIdent("fork_"+table.name) + where); err != nil {
+		if _, err := tx.Exec(`INSERT INTO main.` + quoteSQLiteIdent(table.name) + ` (` + strings.Join(names, ",") + `) SELECT ` + strings.Join(values, ",") + ` FROM temp.` + quoteSQLiteIdent("fork_"+table.name) + where); err != nil { //nolint:gosec // SQL identifiers are quoted; row values use bound parameters or fixed predicates.
 			return fmt.Errorf("copy %s: %w", table.name, err)
 		}
 	}
@@ -291,13 +296,12 @@ func rebuildForkBaseline(db *sql.DB) (result error) {
 	return tx.Commit()
 }
 
-func forkColumns(tx *sql.Tx, table, schema string) ([]string, error) {
+func forkColumns(tx *sql.Tx, table, schema string) (columns []string, result error) {
 	rows, err := tx.Query(`SELECT name FROM pragma_table_info(?,?) ORDER BY cid`, table, schema)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var columns []string
+	defer func() { result = errors.Join(result, rows.Close()) }()
 	for rows.Next() {
 		var c string
 		if err := rows.Scan(&c); err != nil {
@@ -308,12 +312,12 @@ func forkColumns(tx *sql.Tx, table, schema string) ([]string, error) {
 	return columns, rows.Err()
 }
 
-func forkCheckForeignKeys(tx *sql.Tx) error {
+func forkCheckForeignKeys(tx *sql.Tx) (result error) {
 	rows, err := tx.Query(`PRAGMA foreign_key_check`)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { result = errors.Join(result, rows.Close()) }()
 	if rows.Next() {
 		var table, parent string
 		var row any
@@ -344,16 +348,16 @@ func forkPruneForeignKeys(tx *sql.Tx) error {
 			var v violation
 			var parent string
 			if err := rows.Scan(&v.table, &v.row, &parent, &v.id); err != nil {
-				rows.Close()
-				return err
+				return errors.Join(err, rows.Close()) //nolint:sqlclosecheck // Close before returning this scan error; preserve both errors.
 			}
 			violations = append(violations, v)
 		}
 		if err := rows.Err(); err != nil {
-			rows.Close()
+			return errors.Join(err, rows.Close())
+		}
+		if err := rows.Close(); err != nil {
 			return err
 		}
-		rows.Close()
 		if len(violations) == 0 {
 			return nil
 		}
@@ -368,17 +372,17 @@ func forkPruneForeignKeys(tx *sql.Tx) error {
 			for rs.Next() {
 				var col string
 				if err := rs.Scan(&col, &action); err != nil {
-					rs.Close()
-					return err
+					return errors.Join(err, rs.Close()) //nolint:sqlclosecheck // Close before returning this scan error; preserve both errors.
 				}
 				cols = append(cols, col)
 			}
 			if err := rs.Err(); err != nil {
-				rs.Close()
+				return errors.Join(err, rs.Close())
+			}
+			if err := rs.Close(); err != nil {
 				return err
 			}
-			rs.Close()
-			query := `DELETE FROM ` + quoteSQLiteIdent(v.table) + ` WHERE rowid=?`
+			query := `DELETE FROM ` + quoteSQLiteIdent(v.table) + ` WHERE rowid=?` //nolint:gosec // SQL identifiers are quoted; row values use bound parameters or fixed predicates.
 			canNull := action == "SET NULL" || v.table == "sessions" && len(cols) == 1 && cols[0] == "task_parent_id"
 			if action == "RESTRICT" {
 				canNull = len(cols) > 0
@@ -426,17 +430,17 @@ func forkPurgeSessionReferences(tx *sql.Tx) error {
 		"report_worker_interrupts":     {"session_id"},
 		"work_queue_items":             {"lead_session_id", "orchestrator_id"},
 	} {
-		var terms []string
+		terms := make([]string, 0, len(cols))
 		for _, c := range cols {
 			terms = append(terms, quoteSQLiteIdent(c)+` IN (`+retired+`)`)
 		}
-		if _, err := tx.Exec(`DELETE FROM ` + quoteSQLiteIdent(table) + ` WHERE ` + strings.Join(terms, " OR ")); err != nil {
+		if _, err := tx.Exec(`DELETE FROM ` + quoteSQLiteIdent(table) + ` WHERE ` + strings.Join(terms, " OR ")); err != nil { //nolint:gosec // SQL identifiers are quoted; row values use bound parameters or fixed predicates.
 			return err
 		}
 	}
 	for table, cols := range map[string][]string{"conversation_messages": {"sender_session_id"}, "session_interface_transition_messages": {"sender_session_id"}, "work_queue_items": {"raised_by_session_id"}} {
 		for _, c := range cols {
-			if _, err := tx.Exec(`UPDATE ` + quoteSQLiteIdent(table) + ` SET ` + quoteSQLiteIdent(c) + `='' WHERE ` + quoteSQLiteIdent(c) + ` IN (` + retired + `)`); err != nil {
+			if _, err := tx.Exec(`UPDATE ` + quoteSQLiteIdent(table) + ` SET ` + quoteSQLiteIdent(c) + `='' WHERE ` + quoteSQLiteIdent(c) + ` IN (` + retired + `)`); err != nil { //nolint:gosec // SQL identifiers are quoted; row values use bound parameters or fixed predicates.
 				return err
 			}
 		}
@@ -498,7 +502,7 @@ func forkCleanConfig(value any, review bool) (any, bool) {
 func forkPurgeConfiguration(tx *sql.Tx) error {
 	for table, cols := range map[string][]string{"app_settings": {"harness_defaults", "general_agents"}, "projects": {"config"}, "work_queue_items": {"settings_json"}, "review_run": {"panel_snapshot"}, "coordination_work_requests": {"payload_json"}} {
 		for _, column := range cols {
-			rows, err := tx.Query(`SELECT rowid,` + quoteSQLiteIdent(column) + ` FROM ` + quoteSQLiteIdent(table) + ` WHERE ` + quoteSQLiteIdent(column) + ` IS NOT NULL AND ` + quoteSQLiteIdent(column) + `<>''`)
+			rows, err := tx.Query(`SELECT rowid,` + quoteSQLiteIdent(column) + ` FROM ` + quoteSQLiteIdent(table) + ` WHERE ` + quoteSQLiteIdent(column) + ` IS NOT NULL AND ` + quoteSQLiteIdent(column) + `<>''`) //nolint:gosec // SQL identifiers are quoted; row values use bound parameters or fixed predicates.
 			if err != nil {
 				return err
 			}
@@ -510,16 +514,16 @@ func forkPurgeConfiguration(tx *sql.Tx) error {
 			for rows.Next() {
 				var e entry
 				if err := rows.Scan(&e.id, &e.raw); err != nil {
-					rows.Close()
-					return err
+					return errors.Join(err, rows.Close()) //nolint:sqlclosecheck // Close before returning this scan error; preserve both errors.
 				}
 				entries = append(entries, e)
 			}
 			if err := rows.Err(); err != nil {
-				rows.Close()
+				return errors.Join(err, rows.Close())
+			}
+			if err := rows.Close(); err != nil {
 				return err
 			}
-			rows.Close()
 			for _, e := range entries {
 				var value any
 				if !json.Valid([]byte(e.raw)) {
@@ -546,7 +550,7 @@ func forkPurgeConfiguration(tx *sql.Tx) error {
 				clean, keep := forkCleanConfig(value, column == "panel_snapshot")
 				if !keep {
 					if table == "coordination_work_requests" || table == "work_queue_items" {
-						if _, err := tx.Exec(`DELETE FROM `+quoteSQLiteIdent(table)+` WHERE rowid=?`, e.id); err != nil {
+						if _, err := tx.Exec(`DELETE FROM `+quoteSQLiteIdent(table)+` WHERE rowid=?`, e.id); err != nil { //nolint:gosec // SQL identifiers are quoted; row values use bound parameters or fixed predicates.
 							return err
 						}
 						continue
@@ -557,16 +561,16 @@ func forkPurgeConfiguration(tx *sql.Tx) error {
 				if err != nil {
 					return err
 				}
-				if string(raw) == string(original) {
+				if bytes.Equal(raw, original) {
 					continue
 				}
 				if table == "coordination_work_requests" || table == "work_queue_items" {
-					if _, err := tx.Exec(`DELETE FROM `+quoteSQLiteIdent(table)+` WHERE rowid=?`, e.id); err != nil {
+					if _, err := tx.Exec(`DELETE FROM `+quoteSQLiteIdent(table)+` WHERE rowid=?`, e.id); err != nil { //nolint:gosec // SQL identifiers are quoted; row values use bound parameters or fixed predicates.
 						return err
 					}
 					continue
 				}
-				if _, err := tx.Exec(`UPDATE `+quoteSQLiteIdent(table)+` SET `+quoteSQLiteIdent(column)+`=? WHERE rowid=?`, string(raw), e.id); err != nil {
+				if _, err := tx.Exec(`UPDATE `+quoteSQLiteIdent(table)+` SET `+quoteSQLiteIdent(column)+`=? WHERE rowid=?`, string(raw), e.id); err != nil { //nolint:gosec // SQL identifiers are quoted; row values use bound parameters or fixed predicates.
 					return err
 				}
 			}

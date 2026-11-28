@@ -2871,8 +2871,7 @@ func isNativeSessionHarness(harness domain.AgentHarness) bool {
 
 func (c *Collector) nativeSessionRoots(family nativeSessionHarness) []string {
 	var roots []string
-	switch family.harness {
-	case domain.HarnessDeepSeek:
+	if family.harness == domain.HarnessDeepSeek {
 		roots = []string{c.roots.DeepSeekSessions}
 	}
 	return slices.DeleteFunc(roots, func(root string) bool { return root == "" })

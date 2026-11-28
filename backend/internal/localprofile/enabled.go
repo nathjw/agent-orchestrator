@@ -3,4 +3,5 @@
 // Call sites are removed as the retired feature implementations are deleted.
 package localprofile
 
+// Enabled selects the private remote-daemon capability policy.
 const Enabled = true

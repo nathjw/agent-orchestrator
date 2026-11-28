@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -10,12 +11,12 @@ import (
 
 // purgeRetiredState runs under the daemon's data-directory lock before services
 // start. Rooted removal cannot follow a parent symlink outside AO-owned state.
-func purgeRetiredState(dataDir string) error {
+func purgeRetiredState(dataDir string) (result error) {
 	root, err := os.OpenRoot(dataDir)
 	if err != nil {
 		return fmt.Errorf("open retired-state purge root: %w", err)
 	}
-	defer root.Close()
+	defer func() { result = errors.Join(result, root.Close()) }()
 	paths := []string{
 		filepath.Join("harnesses", "claude-code", "oauth-token"),
 		"cloud-auth.bin",

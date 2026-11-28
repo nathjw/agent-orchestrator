@@ -4830,8 +4830,6 @@ func (m *Manager) reconcileLivePass(ctx context.Context, recs []domain.SessionRe
 				}
 				if err != nil {
 					m.logger.Error("reconcile: live pass failed, skipping", "sessionID", rec.ID, "retrying", retry, "error", err)
-					if !retry {
-					}
 				}
 				if retry {
 					retryMu.Lock()

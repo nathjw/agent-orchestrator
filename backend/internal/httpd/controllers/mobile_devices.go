@@ -4,9 +4,10 @@ import (
 	"net/http"
 	"sort"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
-	"github.com/go-chi/chi/v5"
 )
 
 // DeviceAccess is the roster's view of paired credentials.
@@ -23,6 +24,7 @@ func writeRegistryUnavailable(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteAPIError(w, r, http.StatusServiceUnavailable, "unavailable", "DEVICE_REGISTRY_UNAVAILABLE", "Device credentials are unavailable", nil)
 }
 
+// List returns paired devices with current connection status.
 func (c *MobileDevicesController) List(w http.ResponseWriter, r *http.Request) {
 	if c.Access == nil {
 		writeRegistryUnavailable(w, r)
@@ -43,6 +45,7 @@ func (c *MobileDevicesController) List(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, MobileDevicesResponse{Devices: out})
 }
 
+// Remove revokes a paired device credential.
 func (c *MobileDevicesController) Remove(w http.ResponseWriter, r *http.Request) {
 	if c.Access == nil {
 		writeRegistryUnavailable(w, r)

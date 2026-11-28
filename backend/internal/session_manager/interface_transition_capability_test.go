@@ -3,8 +3,9 @@ package sessionmanager
 import (
 	"context"
 	"errors"
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 func TestInterfaceTransitionChatToTUIRequiresHandoffCapability(t *testing.T) {

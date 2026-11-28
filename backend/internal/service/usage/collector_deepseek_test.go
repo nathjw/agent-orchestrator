@@ -60,4 +60,3 @@ func TestCollectorBindsDeepSeekSessionLogs(t *testing.T) {
 		})
 	}
 }
-

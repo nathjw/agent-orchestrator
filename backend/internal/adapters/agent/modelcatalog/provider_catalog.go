@@ -21,27 +21,18 @@ const providerCatalogReadLimit = 32 << 20
 // hasLocalProviderCatalog reports whether localProviderCatalog reads a native
 // provider cache for agentID.
 func hasLocalProviderCatalog(agentID string) bool {
-	switch agentID {
-	case "opencode":
-		return true
-	}
-	return false
+	return agentID == "opencode"
 }
 
 // listsRunnableModels reports an agent whose model command lists only the
 // models it can run now, while its provider cache names every model it knows.
 func listsRunnableModels(agentID string) bool {
-	switch agentID {
-	case "opencode":
-		return true
-	}
-	return false
+	return agentID == "opencode"
 }
 
 func localProviderCatalog(ctx context.Context, agentID, binary, workingDir string, env map[string]string) ports.AgentModelCatalog {
 	var result ports.AgentModelCatalog
-	switch agentID {
-	case "opencode":
+	if agentID == "opencode" {
 		if raw, err := readProviderCatalog(providerCachePath(agentID, env)); err == nil {
 			result = parseProviderSnapshot(raw)
 		}
@@ -151,8 +142,7 @@ func parseProviderModelRecords(raw []byte, provider string) []ports.AgentModelIn
 
 func providerCatalogFingerprint(agentID string, env map[string]string) string {
 	var paths []string
-	switch agentID {
-	case "opencode":
+	if agentID == "opencode" {
 		paths = []string{providerCachePath(agentID, env)}
 
 	}
