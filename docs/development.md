@@ -11,7 +11,7 @@ The thin client needs a separately running, paired daemon. It never starts one. 
 
 ```sh
 npm --prefix frontend run thin:build
-npm --prefix frontend run thin:test
+npm --prefix frontend test
 npm --prefix frontend run thin:audit
 npm --prefix frontend run thin:package
 npm --prefix packages/product-ui run typecheck
@@ -23,7 +23,7 @@ go test -race ./...
 go vet ./...
 ```
 
-Run focused tests first, then complete suites for changed areas and the applicable commands in `.github/workflows`. Packaging on a different OS requires that OS's runner. Record unavailable checks explicitly; do not count a build as a typecheck or a focused suite as full validation. Existing cleanup work does not imply every legacy test or broad frontend typecheck is green.
+Run focused tests first, then complete suites for changed areas and the applicable commands in `.github/workflows`. Packaging on a different OS requires that OS's runner. Record unavailable checks explicitly; do not count a build as a typecheck or a focused suite as full validation. The full frontend suite includes retained shared views and transport tests; `thin:test` alone covers only the thin-client directory.
 
 On Linux the thin launcher prepares Electron's sandbox helper. Keep sandboxing enabled. Use a separate checkout and scratch state for real desktop verification; install that checkout's dependencies independently.
 
