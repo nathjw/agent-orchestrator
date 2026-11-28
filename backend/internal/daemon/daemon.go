@@ -806,7 +806,6 @@ func Run() (retErr error) {
 		Sessions:                  store,
 		Reviewers:                 store,
 		DisableUpdateWhileRunning: !cfg.UpdateWhileRunning,
-		UpdateWhenIdle:            cfg.UpdateWhenIdle,
 		ManagedRoot:               managedHarnessRoot(cfg),
 		Releases:                  store,
 		PrivateNPMPrefixes:        privateNPMPrefixes,
@@ -822,7 +821,6 @@ func Run() (retErr error) {
 	}
 	sessMgr.SetHarnessUseGate(systemInstall)
 	systemInstall.SetHarnessUpdateObserver(sessMgr)
-	systemInstall.SetIdleUpdateCoordinator(sessMgr)
 	// Harness resolvers prefer AO's managed launchers once an update created them.
 	binaryutil.SetManagedBinDir(systemInstall.ManagedBinDir())
 	binaryCaches := []harnessBinaryCache{

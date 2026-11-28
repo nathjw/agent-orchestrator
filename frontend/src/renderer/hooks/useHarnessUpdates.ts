@@ -42,22 +42,7 @@ export function installJobsQueryOptions(hostId?: string) {
 }
 
 export function isActiveInstallJob(job?: Pick<InstallJob, "status">): boolean {
-	return job?.status === "running" || job?.status === "waiting_for_idle" || job?.status === "installing" || job?.status === "verifying";
-}
-
-/** An update queued until the harness's sessions are idle. */
-export function isWaitingForIdleJob(job?: Pick<InstallJob, "status">): boolean {
-	return job?.status === "waiting_for_idle";
-}
-
-/** How long a waiting update reads as normal before it names what it waits for. */
-export const IDLE_WAIT_DETAIL_MS = 5 * 60_000;
-
-/** Cancels an update still waiting for idle sessions; sessions are left untouched. */
-export async function cancelHarnessUpdate(agentId: AgentId, hostId?: string): Promise<InstallJob> {
-	const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/agents/{agent}/install/cancel", { params: { path: { agent: agentId } } });
-	if (error || !data) throw apiErrorException(error, appI18n.t("settings.harness.cancelUpdateFailed"));
-	return data;
+	return job?.status === "running" || job?.status === "installing" || job?.status === "verifying";
 }
 
 export function isFailedInstallJob(job?: Pick<InstallJob, "status">): boolean {
@@ -84,7 +69,7 @@ export function needsHarnessLogin(plan: Pick<AgentAuthPlan, "action"> | undefine
 export type HarnessInUse = {
 	count: number;
 	sessionIds: string[];
-	level: "blocked" | "idle";
+	level: "blocked";
 	starting: boolean;
 };
 

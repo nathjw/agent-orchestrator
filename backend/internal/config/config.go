@@ -103,11 +103,6 @@ type Config struct {
 	// and the user confirms. AO_UPDATE_WHILE_RUNNING=off makes every update
 	// wait for those sessions to end again.
 	UpdateWhileRunning bool
-	// UpdateWhenIdle lets a harness update that cannot run beside its sessions
-	// wait until they are idle, then stop them, update and resume them,
-	// instead of refusing while they run (AO_UPDATE_WHEN_IDLE=off disables it;
-	// the older AO_WINDOWS_UPDATE_WHEN_IDLE is still read).
-	UpdateWhenIdle bool
 	// ManagedHarnessInstalls installs npm, Bun, uv and pipx harness updates
 	// side by side under the AO data dir and switches to them atomically, so
 	// no update touches files a running session uses
@@ -181,7 +176,6 @@ func Load() (Config, error) {
 		AllowedOrigins:         DefaultAllowedOrigins,
 		LocalOffering:          true,
 		UpdateWhileRunning:     true,
-		UpdateWhenIdle:         true,
 		ManagedHarnessInstalls: true,
 	}
 
@@ -258,15 +252,6 @@ func Load() (Config, error) {
 			return Config{}, err
 		}
 		cfg.UpdateWhileRunning = v
-	}
-	for _, name := range []string{"AO_WINDOWS_UPDATE_WHEN_IDLE", "AO_UPDATE_WHEN_IDLE"} {
-		if raw, present := os.LookupEnv(name); present && strings.TrimSpace(raw) != "" {
-			v, err := parseToggleEnv(name, raw)
-			if err != nil {
-				return Config{}, err
-			}
-			cfg.UpdateWhenIdle = v
-		}
 	}
 	if raw, present := os.LookupEnv("AO_MANAGED_HARNESS_INSTALLS"); present && strings.TrimSpace(raw) != "" {
 		v, err := parseToggleEnv("AO_MANAGED_HARNESS_INSTALLS", raw)

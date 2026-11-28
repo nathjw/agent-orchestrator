@@ -32,8 +32,6 @@ type fakeInstaller struct {
 	verifyJob       systeminstall.Job
 	verifyErr       error
 	expectedVersion string
-	cancelJob       systeminstall.Job
-	cancelErr       error
 }
 
 func (f *fakeInstaller) Start(_ context.Context, target systeminstall.Target) (systeminstall.Job, error) {
@@ -58,11 +56,6 @@ func (f *fakeInstaller) StartAgentOperation(_ context.Context, target systeminst
 	f.lastOperation = operation
 	f.expectedVersion = expectedVersion
 	return f.startJob, f.startErr
-}
-
-func (f *fakeInstaller) CancelAgentOperation(_ context.Context, target systeminstall.Target) (systeminstall.Job, error) {
-	f.lastTarget = target
-	return f.cancelJob, f.cancelErr
 }
 
 func (f *fakeInstaller) AgentJobs(context.Context) ([]systeminstall.Job, error) {

@@ -518,25 +518,6 @@ func TestLoadUpdateWhileRunningToggle(t *testing.T) {
 	}
 }
 
-func TestLoadUpdateWhenIdleToggle(t *testing.T) {
-	t.Setenv("AO_WINDOWS_UPDATE_WHEN_IDLE", "")
-	t.Setenv("AO_UPDATE_WHEN_IDLE", "")
-	cfg, err := Load()
-	if err != nil || !cfg.UpdateWhenIdle {
-		t.Fatalf("defaults: idle=%t err=%v", cfg.UpdateWhenIdle, err)
-	}
-	t.Setenv("AO_UPDATE_WHEN_IDLE", "off")
-	if cfg, err = Load(); err != nil || cfg.UpdateWhenIdle {
-		t.Fatalf("off: idle=%t err=%v", cfg.UpdateWhenIdle, err)
-	}
-	// The older Windows-only name still turns it off.
-	t.Setenv("AO_UPDATE_WHEN_IDLE", "")
-	t.Setenv("AO_WINDOWS_UPDATE_WHEN_IDLE", "off")
-	if cfg, err = Load(); err != nil || cfg.UpdateWhenIdle {
-		t.Fatalf("legacy off: idle=%t err=%v", cfg.UpdateWhenIdle, err)
-	}
-}
-
 func TestLoadManagedHarnessInstallsToggle(t *testing.T) {
 	t.Setenv("AO_MANAGED_HARNESS_INSTALLS", "")
 	cfg, err := Load()

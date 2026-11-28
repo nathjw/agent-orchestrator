@@ -27,7 +27,6 @@ describe("install stage", () => {
 		expect(installStage(job({ progress: { phase: "installing" } }))).toBe("installing");
 		expect(installStage(job({ status: "verifying", progress: { phase: "installing", percent: 80 } }))).toBe("verifying");
 		expect(installStage(job({ status: "succeeded" }))).toBeUndefined();
-		expect(installStage(job({ status: "waiting_for_idle" }))).toBeUndefined();
 	});
 
 	it("reports a percentage only while the installer stated one", () => {

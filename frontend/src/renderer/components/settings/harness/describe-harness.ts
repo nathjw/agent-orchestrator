@@ -117,8 +117,7 @@ export function describeHarness(input: HarnessDescribeInput) {
 	// percentage only when its output stated one.
 	const stage = installStage(job);
 	const percent = installPercent(job);
-	const progressLabel = job?.status === "waiting_for_idle" ? t("settings.harness.waitingForIdle")
-		: job?.status === "verifying" ? t("settings.harness.verifying")
+	const progressLabel = job?.status === "verifying" ? t("settings.harness.verifying")
 		: stage === "downloading" ? (percent === undefined ? t("settings.harness.progress.downloadingNow") : t("settings.harness.progress.downloadingPercent", { percent }))
 		: stage === "installing" ? (percent === undefined ? t("settings.harness.installing") : t("settings.harness.progress.installingPercent", { percent }))
 		: currentOperation === "update" ? t("settings.harness.updating")

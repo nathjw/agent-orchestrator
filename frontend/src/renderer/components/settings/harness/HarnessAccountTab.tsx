@@ -2,8 +2,7 @@ import { BookOpen, Check, Copy, ExternalLink, LoaderCircle, LogOut } from "@/com
 import { useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { agentAccountProviderFor } from "../../../hooks/useAgentAccounts";
-import { isWaitingForIdleJob, type HarnessInUse, type InstallJob } from "../../../hooks/useHarnessUpdates";
-import { IdleUpdateStatus } from "./HarnessSessionsDialog";
+import { type InstallJob } from "../../../hooks/useHarnessUpdates";
 import type { TerminalSessionState } from "../../../hooks/useTerminalSession";
 import { aoBridge } from "../../../lib/bridge";
 import { Button } from "../../ui/button";
@@ -16,7 +15,7 @@ import { HarnessDetailGroup, HarnessDetailRow, HarnessStatusDot, HarnessTimestam
 
 /** Install, update and login each own one row. While a job or login runs,
 	* the row that started it shows progress instead. */
-export function HarnessAccountTab({ details, hostId, authWorkflowActive, signedIn, loginPanel, savedKeys, copied, diagnosticsExpanded, onToggleDiagnostics, onCopyDiagnostics, onInstall, onSelectMethod, onCopyCommand, onLogin, onLogout, onVerify, onCloseAuth, onRetryAuth, onTerminalState, onViewSessions }: {
+export function HarnessAccountTab({ details, hostId, authWorkflowActive, signedIn, loginPanel, savedKeys, copied, diagnosticsExpanded, onToggleDiagnostics, onCopyDiagnostics, onInstall, onSelectMethod, onCopyCommand, onLogin, onLogout, onVerify, onCloseAuth, onRetryAuth, onTerminalState }: {
 	details: HarnessDetails;
 	hostId?: string;
 	/** A login or logout terminal is open for any harness. */
@@ -39,8 +38,6 @@ export function HarnessAccountTab({ details, hostId, authWorkflowActive, signedI
 	onCloseAuth: () => void;
 	onRetryAuth: () => void;
 	onTerminalState: (state: TerminalSessionState) => void;
-	/** Lists sessions an update waits for. */
-	onViewSessions?: (inUse: HarnessInUse) => void;
 }) {
 	const { t } = useTranslation();
 	const { plan, job, isInstalled, authPlan, rowAuthWorkflow, authBusy, installMethod, availableMethods, failed } = details;
@@ -114,7 +111,6 @@ export function HarnessAccountTab({ details, hostId, authWorkflowActive, signedI
 				<span className="text-xs text-settings-label"><HarnessTimestamp value={details.updatedAt} /></span>
 			</HarnessDetailRow> : null}
 		</HarnessDetailGroup>
-		{job && isWaitingForIdleJob(job) ? <div className="-mt-3"><IdleUpdateStatus agentId={details.agentId} job={job} hostId={hostId} onViewSessions={(waiting) => onViewSessions?.(waiting)} /></div> : null}
 		{/* A harness with no installable method explains how it is maintained instead. */}
 		{isInstalled && details.manualOnly && plan?.reason ? <p className="-mt-3 text-xs text-settings-muted">{plan.reason}</p> : null}
 

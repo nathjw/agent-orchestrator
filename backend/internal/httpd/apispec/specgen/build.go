@@ -2404,18 +2404,6 @@ func agentOperations() []operation {
 			},
 		},
 		{
-			method: http.MethodPost, path: "/api/v1/agents/{agent}/install/cancel", id: "cancelAgentInstall", tag: "agents",
-			summary:    "Cancel an update that is waiting for the harness's sessions to be idle",
-			pathParams: []any{controllers.AgentIDParam{}},
-			resps: []respUnit{
-				{http.StatusOK, controllers.AgentInstallResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusConflict, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
 			method: http.MethodGet, path: "/api/v1/agents/install-jobs", id: "listAgentInstallJobs", tag: "agents",
 			summary: "Return the latest durable install job for every agent harness",
 			resps: []respUnit{

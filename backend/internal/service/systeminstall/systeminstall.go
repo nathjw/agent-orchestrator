@@ -261,17 +261,14 @@ type Status string
 
 // The full set of Job lifecycle states.
 const (
-	StatusIdle    Status = "idle"
-	StatusRunning Status = "running"
-	// StatusWaitingForIdle holds an update until every session using the
-	// harness is idle; it then stops them, updates and resumes them.
-	StatusWaitingForIdle Status = "waiting_for_idle"
-	StatusInstalling     Status = "installing"
-	StatusVerifying      Status = "verifying"
-	StatusSucceeded      Status = "succeeded"
-	StatusFailed         Status = "failed"
-	StatusUnsupported    Status = "unsupported"
-	StatusInterrupted    Status = "interrupted"
+	StatusIdle        Status = "idle"
+	StatusRunning     Status = "running"
+	StatusInstalling  Status = "installing"
+	StatusVerifying   Status = "verifying"
+	StatusSucceeded   Status = "succeeded"
+	StatusFailed      Status = "failed"
+	StatusUnsupported Status = "unsupported"
+	StatusInterrupted Status = "interrupted"
 )
 
 // maxOutputBytes bounds Job.Output so a chatty installer can't grow memory
@@ -302,7 +299,7 @@ const defaultPersistenceTimeout = 2 * time.Second
 // Job is the tracked state of one harness operation for a Target.
 type Job struct {
 	Target              Target    `json:"target" enum:"tmux,gh,claude,claude-code,codex,opencode,opencode-v2,copilot,grok,kimi,qwen,gemini,deepseek-harness,docker-agent" description:"Fixed install target this job ran (or is running) for."`
-	Status              Status    `json:"status" enum:"idle,running,waiting_for_idle,installing,verifying,succeeded,failed,unsupported,interrupted" description:"Current lifecycle state of the job. waiting_for_idle: the update runs once every session using the harness is idle (Windows)."`
+	Status              Status    `json:"status" enum:"idle,running,installing,verifying,succeeded,failed,unsupported,interrupted" description:"Current lifecycle state of the job."`
 	Method              string    `json:"method,omitempty" description:"Server-owned installation method selected for this harness job."`
 	Command             string    `json:"command,omitempty" description:"Human-readable install command, e.g. \"brew install tmux\", for display even before/without output."`
 	ExpectedDestination string    `json:"expectedDestination,omitempty" description:"Expected or adapter-resolved executable destination."`
@@ -315,11 +312,9 @@ type Job struct {
 	// timestamp) even when nothing has happened yet. A nil pointer actually
 	// omits the field, matching FinishedAt's documented "zero until the job
 	// finishes" contract.
-	// WaitingOn lists the sessions a waiting_for_idle job still waits for.
-	WaitingOn  []domain.SessionWait `json:"waitingOn,omitempty" description:"While waiting_for_idle, the sessions the update still waits for and why."`
-	StartedAt  *time.Time           `json:"startedAt,omitempty"`
-	FinishedAt *time.Time           `json:"finishedAt,omitempty" description:"Absent until the job finishes."`
-	UpdatedAt  *time.Time           `json:"updatedAt,omitempty"`
+	StartedAt  *time.Time `json:"startedAt,omitempty"`
+	FinishedAt *time.Time `json:"finishedAt,omitempty" description:"Absent until the job finishes."`
+	UpdatedAt  *time.Time `json:"updatedAt,omitempty"`
 }
 
 // HarnessVerifier performs post-install binary verification without probing
@@ -357,11 +352,7 @@ type Deps struct {
 	ManagedRoot string
 	// Releases records which managed release each session launch runs, so a
 	// release is deleted only once no live session runs it.
-	Releases ManagedReleaseStore
-	// UpdateWhenIdle lets an update that cannot run beside sessions wait for
-	// them to be idle, stop them, update and resume them, instead of refusing
-	// while they run (AO_UPDATE_WHEN_IDLE).
-	UpdateWhenIdle     bool
+	Releases           ManagedReleaseStore
 	PrivateNPMPrefixes map[Target]string
 	// PrivateInstallerHomes is the HOME a target's official installer runs
 	// with, for installers that write only under $HOME and would otherwise
@@ -415,15 +406,9 @@ type Service struct {
 	releases ManagedReleaseStore
 	// invalidateBinary makes a harness adapter resolve its executable again.
 	invalidateBinary func(Target)
-	// updateWhenIdle turns a blocked or warn level into update-when-idle.
-	updateWhenIdle bool
 	// changing marks harnesses whose installation is being changed, so a
 	// launch waits for the change instead of failing.
 	changing map[Target]bool
-	// idleUpdates are the waiting or running update-when-idle runs.
-	idleUpdates map[Target]*idleUpdateRun
-	// idleCoordinator stops and resumes a harness's sessions around such a run.
-	idleCoordinator IdleUpdateCoordinator
 
 	// updateObserver marks sessions an update left on the replaced release.
 	updateObserver HarnessUpdateObserver
@@ -488,7 +473,6 @@ func NewWithDeps(executables ports.ExecutableFinder, commands ports.CommandRunne
 		sessions:                   deps.Sessions,
 		reviewers:                  deps.Reviewers,
 		updateWhileRunningDisabled: deps.DisableUpdateWhileRunning,
-		updateWhenIdle:             deps.UpdateWhenIdle,
 		managedRoot:                deps.ManagedRoot,
 		releases:                   deps.Releases,
 		goos:                       runtime.GOOS,
@@ -792,10 +776,6 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 		// Sessions are checked once the plan is final: whether an update may run
 		// alongside them depends on the method that owns the installed copy.
 		withSessions, err := s.gateRunningSessions(ctx, target, operation, plan)
-		if errors.Is(err, errUpdateWhenIdle) && !plan.Unsupported {
-			// Wait for idle sessions without holding the harness meanwhile.
-			return s.startIdleUpdate(ctx, plan, baseline)
-		}
 		if err != nil {
 			return Job{}, err
 		}
@@ -1490,7 +1470,7 @@ func jobFromRecord(record ports.AgentInstallJobRecord) Job {
 }
 
 func activeStatus(status Status) bool {
-	return status == StatusRunning || status == StatusWaitingForIdle || status == StatusInstalling || status == StatusVerifying
+	return status == StatusRunning || status == StatusInstalling || status == StatusVerifying
 }
 
 func combineOutput(existing, next string) string {
