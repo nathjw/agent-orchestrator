@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 
 	"golang.org/x/sys/unix"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 )
 
 // ASB can create the data root with a group-writable umask. Codex correctly
@@ -17,9 +15,6 @@ import (
 // root, through a verified directory handle; do not relax the credential checks
 // or change repository/parent permissions.
 func prepareLocalStateDirectory(path string) error {
-	if !localprofile.Enabled {
-		return nil
-	}
 	if !filepath.IsAbs(path) || filepath.Dir(path) == path {
 		return errors.New("local daemon requires a dedicated absolute state directory")
 	}

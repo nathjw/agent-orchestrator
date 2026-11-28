@@ -1,4 +1,4 @@
-package localprofile_test
+package registry_test
 
 import (
 	"testing"
@@ -6,13 +6,9 @@ import (
 	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	chatregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 )
 
-func TestLocalProfileKeepsApprovedRemoteAgentDrivers(t *testing.T) {
-	if !localprofile.Enabled {
-		t.Fatal("private profile was not compiled in")
-	}
+func TestApprovedRemoteAgentDrivers(t *testing.T) {
 	agents, err := agentregistry.Build()
 	if err != nil {
 		t.Fatal(err)

@@ -53,7 +53,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecyclelog"
-	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/nativeevents"
 	"github.com/aoagents/agent-orchestrator/backend/internal/notify"
@@ -183,18 +182,9 @@ func Run() (retErr error) {
 	}()
 
 	log, openLogFile := newDaemonLogger()
-	var browserRuntimeToken string
-	if !localprofile.Enabled && os.Getenv(browserruntime.RuntimeTokenStdinEnv) == "1" {
-		browserRuntimeToken, err = browserruntime.ReadRuntimeToken(os.Stdin)
-		if err != nil {
-			return err
-		}
-	}
-	if browserRuntimeToken == "" {
-		browserRuntimeToken, err = browserruntime.NewToken()
-		if err != nil {
-			return err
-		}
+	browserRuntimeToken, err := browserruntime.NewToken()
+	if err != nil {
+		return err
 	}
 	browserAuthority := browsersvc.NewAuthority()
 	browserBroker := browserruntime.New(log, browserRuntimeToken)
@@ -374,7 +364,7 @@ func Run() (retErr error) {
 	// observer they ask for early refreshes, so they hold a late-bound handle.
 	reviewRefresher := &scmReviewRefresher{}
 	chatSvc := chatsvc.New(chatsvc.Options{
-		PromptSuggestionsDisabled: localprofile.Enabled,
+		PromptSuggestionsDisabled: true,
 
 		PRChanged:           reviewRefresher.RequestSessionRefresh,
 		Store:               store,
@@ -565,14 +555,12 @@ func Run() (retErr error) {
 	agentSvc = agentsvc.NewWithDeps(agentDeps)
 
 	persistentHostsReconciled := make(chan struct{})
-	var cliTransport *agentcli.Broker
-	if localprofile.Enabled {
-		cliTransport, err = agentcli.New(cfg.DataDir, store)
-		if err != nil {
-			return fmt.Errorf("agent CLI transport: %w", err)
-		}
-		defer func() { _ = cliTransport.Close() }()
+	cliTransport, err := agentcli.New(cfg.DataDir, store)
+	if err != nil {
+		return fmt.Errorf("agent CLI transport: %w", err)
 	}
+	defer func() { _ = cliTransport.Close() }()
+
 	reviewerChatsRecovered := make(chan struct{})
 	reviewers, err := reviewer.NewResolver()
 	if err != nil {
@@ -673,17 +661,7 @@ func Run() (retErr error) {
 		})
 		agentSvc.WarmModelCatalogs(ctx)
 	}
-	if runner, ok := sessMgr.(interface {
-		RunPromptSuggestionTask(context.Context, domain.SessionID, string, string, string) (string, error)
-	}); ok && !localprofile.Enabled {
-		chatSvc.SetPromptSuggestionRunner(func(requestCtx context.Context, id domain.SessionID, turnID, systemPrompt, prompt string) (string, error) {
-			taskCtx, cancel := context.WithCancel(requestCtx)
-			stopOnShutdown := context.AfterFunc(ctx, cancel)
-			defer stopOnShutdown()
-			defer cancel()
-			return runner.RunPromptSuggestionTask(taskCtx, id, turnID, systemPrompt, prompt)
-		})
-	}
+
 	if fenced, ok := sessMgr.(interface{ SetPersistentHostReconcileDone(<-chan struct{}) }); ok {
 		fenced.SetPersistentHostReconcileDone(persistentHostsReconciled)
 	}
@@ -910,14 +888,12 @@ func Run() (retErr error) {
 	// its own bounded backfill and sweep, so a slow transcript read can never
 	// delay the daemon's first response.
 	sessionSearchSvc := startSessionSearch(ctx, store, cfg.StateDir, log)
-	var remoteBrowser httpd.RemoteBrowserService
-	if localprofile.Enabled {
-		binary := strings.TrimSpace(os.Getenv("AO_REMOTE_BROWSER_BINARY"))
-		if binary == "" {
-			binary = "/opt/ao-remote-browser/current/opt/google/chrome/chrome"
-		}
-		remoteBrowser = &remotebrowsersvc.Service{Sessions: sessionSvc, DataDir: cfg.DataDir, Lifetime: ctx, Driver: headless.Driver{Binary: binary}}
+	binary := strings.TrimSpace(os.Getenv("AO_REMOTE_BROWSER_BINARY"))
+	if binary == "" {
+		binary = "/opt/ao-remote-browser/current/opt/google/chrome/chrome"
 	}
+	remoteBrowser := &remotebrowsersvc.Service{Sessions: sessionSvc, DataDir: cfg.DataDir, Lifetime: ctx, Driver: headless.Driver{Binary: binary}}
+
 	browserLive := httpd.NewBrowserLiveHub(browserStreamBroker, sessionSvc, func() bool {
 		state, err := mobilebridge.Load(bs.ConfigPath)
 		return err == nil && state.Enabled && state.BrowserRemoteAccess
@@ -955,26 +931,8 @@ func Run() (retErr error) {
 	var (
 		usageCollector *usagesvc.Collector
 		usagePipeline  *usagepipeline.Pipeline
-		usagePricing   *usagePricingRuntime
 	)
-	if !localprofile.Enabled {
-		if pricingRuntime, pricingErr := newUsagePricingRuntime(usagePricingRuntimeConfig{
-			DataDir: cfg.DataDir,
-			Store:   store,
-			Logger:  log,
-		}); pricingErr != nil {
-			log.Warn("usage pricing disabled", "err", pricingErr)
-		} else {
-			usagePricing = pricingRuntime
-			if pricingErr := pricingRuntime.Start(ctx); pricingErr != nil {
-				log.Warn("usage pricing startup failed; continuing without catalog enrichment", "err", pricingErr)
-			}
-			defer func() {
-				stop()
-				usagePricing.Wait()
-			}()
-		}
-	}
+
 	if roots, rootsErr := usagesvc.DefaultSourceRoots(ctx, cfg.DataDir); rootsErr != nil {
 		log.Warn("usage collection disabled", "err", rootsErr)
 	} else {
@@ -988,18 +946,8 @@ func Run() (retErr error) {
 				usagePipeline.NotifyInventoryChanged()
 			}
 		})
-		if usagePricing != nil {
-			usageCollector.OnRouteResolved(usagePricing.RepairLegacyAttribution)
-		}
-		ingestorConfig := usagepipeline.IngestorConfig{}
-		if usagePricing != nil {
-			ingestorConfig.Pricing = usagePricing.Manager()
-			ingestorConfig.OnPricingError = func(err error) {
-				log.Warn("usage event pricing failed", "err", err)
-			}
-			ingestorConfig.RequestAttributionRepair = usagePricing.RepairLegacyAttribution
-		}
-		ingestor := usagepipeline.NewIngestor(store, ingestorConfig)
+
+		ingestor := usagepipeline.NewIngestor(store, usagepipeline.IngestorConfig{})
 		usagePipeline = usagepipeline.NewPipeline(store, ingestor, usagePipelineWatchRoots(roots), usagepipeline.CoordinatorConfig{
 			Logger:     log,
 			Initialize: usageCollector.BackfillActive,
@@ -1144,10 +1092,9 @@ func Run() (retErr error) {
 		PRRefresh:          reviewRefresher,
 		UsageHooks:         usageCollector,
 		UsageSummary:       freshUsageSummary{usagesvc.NewSummaryReader(store), usagePipeline},
-		UsageReport:        freshUsageReport{usageReportReader(store, usagePricing), usagePipeline},
+		UsageReport:        freshUsageReport{usagesvc.NewReportReader(store, nil), usagePipeline},
 		UsageLimitHistory:  usagesvc.NewLimitHistoryReader(store, agentAccountSvc),
 		UsageLimitSetting:  store,
-		UsagePrices:        usagePrices(usagePricing),
 		SessionMemory:      memoryReader,
 		SessionSteps:       lcStack.LCM,
 		Mobile:             mc,
@@ -1186,38 +1133,7 @@ func Run() (retErr error) {
 	previewDone := preview.NewPoller(store, sessionSvc, "http://"+srv.Addr().String(), preview.PollerConfig{Logger: log}).Start(ctx)
 	_ = os.Unsetenv(browserruntime.RuntimeAddressEnv)
 	_ = os.Unsetenv(browserstream.RuntimeAddressEnv)
-	if !localprofile.Enabled {
-		if ln, addr, err := browserruntime.Listen(cfg.RunFilePath); err != nil {
-			log.Warn("browser runtime: listener unavailable; agent browser control disabled", "err", err)
-		} else {
-			if err := os.Setenv(browserruntime.RuntimeAddressEnv, addr); err != nil {
-				_ = ln.Close()
-				return fmt.Errorf("publish browser runtime address: %w", err)
-			}
-			log.Info("browser runtime: listening", "addr", addr)
-			go func() {
-				if err := browserBroker.Serve(ctx, ln); err != nil {
-					log.Warn("browser runtime: serve stopped with error", "err", err)
-				}
-			}()
-		}
 
-		_ = os.Unsetenv(browserstream.RuntimeAddressEnv)
-		if ln, addr, err := browserstream.Listen(cfg.RunFilePath); err != nil {
-			log.Warn("browser stream: listener unavailable; mobile live browser disabled", "err", err)
-		} else {
-			if err := os.Setenv(browserstream.RuntimeAddressEnv, addr); err != nil {
-				_ = ln.Close()
-				return fmt.Errorf("publish browser stream address: %w", err)
-			}
-			log.Info("browser stream: listening", "addr", addr)
-			go func() {
-				if err := browserStreamBroker.Serve(ctx, ln); err != nil {
-					log.Warn("browser stream: serve stopped with error", "err", err)
-				}
-			}()
-		}
-	}
 	var usageDone <-chan struct{}
 
 	// Late-bind: the LAN listener shares the exact loopback router instance so
@@ -1466,9 +1382,7 @@ func Run() (retErr error) {
 	if usageDone != nil {
 		<-usageDone
 	}
-	if usagePricing != nil {
-		usagePricing.Wait()
-	}
+
 	lcStack.Stop()
 	bs.ShutdownKeepAwake()
 	lanStopCtx, lanCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)

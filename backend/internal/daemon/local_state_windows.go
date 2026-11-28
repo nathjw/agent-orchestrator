@@ -2,14 +2,8 @@
 
 package daemon
 
-import (
-	"errors"
-	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
-)
+import "errors"
 
 func prepareLocalStateDirectory(string) error {
-	if localprofile.Enabled {
-		return errors.New("the private local daemon bundle currently supports Unix hosts")
-	}
-	return nil
+	return errors.New("the private remote daemon currently supports Unix hosts")
 }

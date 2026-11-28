@@ -257,8 +257,8 @@ print(json.dumps({"version":subprocess.check_output([r+"/daemon/ao","version"],t
         source = stage / "source"
         git("worktree", "add", "--detach", str(source), commit)
         try:
-            if not (source / "backend/internal/localprofile/enabled.go").is_file():
-                raise ValueError("Selected source predates the local daemon profile")
+            if not (source / "backend/internal/service/remotebrowser/service.go").is_file():
+                raise ValueError("Selected source does not include the remote daemon browser service")
             env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH="amd64", GOCACHE=str(cache / "go-build"), GOMODCACHE=str(cache / "go-mod"), GOPATH=str(cache / "go"))
             (resources / "daemon").mkdir(exist_ok=True)
             version = output(["git", "-C", source, "describe", "--tags", "--abbrev=0"]).removeprefix("v") + "-private." + commit[:12]

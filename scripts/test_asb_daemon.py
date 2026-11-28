@@ -242,9 +242,9 @@ class BuildTests(unittest.TestCase):
 
             def git(*args):
                 if args[:2] == ("worktree", "add"):
-                    source = Path(args[3]) / "backend/internal/localprofile/enabled.go"
+                    source = Path(args[3]) / "backend/internal/service/remotebrowser/service.go"
                     source.parent.mkdir(parents=True)
-                    source.write_text("package localprofile\n")
+                    source.write_text("package remotebrowser\n")
                 return COMMIT if args[0] == "rev-parse" else ""
 
             def run(command, **kwargs):
