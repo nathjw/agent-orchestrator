@@ -232,10 +232,6 @@ if (typeof window !== "undefined") {
 			setBadge: async () => undefined,
 			onClick: () => () => undefined,
 		},
-		tray: {
-			setAttentionState: () => undefined,
-			onOpenSession: () => () => undefined,
-		},
 		uiSettings: {
 			get: async () => ({ ...DEFAULT_UI_SETTINGS }),
 			set: async (settings) => coerceUiSettings({ ...DEFAULT_UI_SETTINGS, ...settings }),

@@ -1,6 +1,5 @@
 import { useQueries, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
 import { useRemoteUnpinStore, withRemoteUnpins } from "../stores/remote-unpin-store";
-import type { TraySessionEntry } from "../../shared/tray";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { useStableArray } from "./useStable";
@@ -24,7 +23,6 @@ import {
 	toSessionActivity,
 	toSessionStatus,
 	newestActiveOrchestrator,
-	attentionZone,
 	workerSessions,
 	type WorkspaceSession,
 	type WorkspaceSummary,
@@ -656,31 +654,4 @@ export function useWorkspaceScope(projectId?: string, sessionId?: string, hostId
 	const local = useQuery({ ...workspaceQueryOptions, select: selectLocalScope, enabled: !hostId });
 	const remote = useQuery({ queryKey: remoteWorkspaceQueryKey(hostId ?? ""), queryFn: () => fetchRemoteWorkspaces(hostId ?? ""), select: selectLocalScope, enabled: Boolean(hostId) });
 	return hostId ? remote : local;
-}
-
-function selectTraySessions(workspaces: WorkspaceSummary[]): TraySessionEntry[] {
-	const entries: TraySessionEntry[] = [];
-	for (const workspace of workspaces) {
-		for (const session of workerSessions(workspace.sessions)) {
-			const zone = attentionZone(session);
-			if ((zone === "merge" && session.status === "merged") || (zone !== "action" && zone !== "merge")) continue;
-			entries.push({
-				projectId: session.workspaceId,
-				projectName: workspace.name,
-				sessionId: session.id,
-				title: session.title,
-				zone,
-			});
-		}
-	}
-	return entries;
-}
-
-/**
- * The tray lives for the whole app lifetime, but only attention-worthy worker
- * sessions affect its native payload. Select that compact projection at the
- * query boundary so ordinary streamed activity does not wake the runtime.
- */
-export function useWorkspaceTraySessions() {
-	return useQuery({ ...workspaceQueryOptions, select: selectTraySessions });
 }

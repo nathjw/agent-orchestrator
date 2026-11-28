@@ -3,7 +3,6 @@ import { type AppMenuActionId, type AppMenuAvailability, type ArtifactZoomAction
 import { type ScrollPhase } from "./scroll-phase";
 import { type SideCloseRequest, type SideCloseState } from "./side-close";
 import { type ChatDraftBoundaryKind, type ChatDraftDialogCopy } from "./chat-draft-risk";
-import { type TrayAttentionState, type TrayOpenSessionTarget } from "./tray";
 import type { DaemonStatus } from "./daemon-status";
 import type { RemoteHostView } from "../main/remotes-ipc";
 import type { ConnectedHostView } from "../main/remote-registry";
@@ -149,10 +148,6 @@ export type AoBridge = {
 		}) => Promise<void>;
 		setBadge: (count: number) => Promise<void>;
 		onClick: (listener: (id: string) => void) => () => void;
-	};
-	tray: {
-		setAttentionState: (state: TrayAttentionState) => void;
-		onOpenSession: (listener: (target: TrayOpenSessionTarget) => void) => () => void;
 	};
 	uiSettings: {
 		get: () => Promise<UiSettings>;

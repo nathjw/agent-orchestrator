@@ -20,7 +20,7 @@ vi.mock("../lib/api-client", () => ({
 }));
 vi.mock("../lib/host-clients", () => ({ clientForHost: () => ({ GET: remoteGetMock }), connectedHosts: () => [], subscribeConnectedHosts: () => () => undefined }));
 
-import { useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, useWorkspaceSession, useWorkspaceTraySessions, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+import { useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, useWorkspaceSession, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
 it("preserves the existing local and remote workspace cache keys", () => {
 	expect(workspaceQueryKeyForHost()).toBe(workspaceQueryKey);
@@ -562,33 +562,7 @@ describe("useWorkspaceQuery", () => {
 		expect(result.current.error).toBe(failure);
 	});
 
-	it("selects only attention-worthy worker sessions for the always-mounted tray", async () => {
-		respondWith({
-			projects: { data: { projects: [{ id: "proj-1", name: "my-app", path: "/p" }] }, error: undefined },
-			sessions: {
-				data: {
-					sessions: [
-						{ id: "needs-input", projectId: "proj-1", displayName: "Needs input", harness: "codex", status: "needs_input", updatedAt: "2026-08-01T00:00:00Z" },
-						{ id: "mergeable", projectId: "proj-1", displayName: "Mergeable", harness: "codex", status: "mergeable", updatedAt: "2026-08-01T00:00:00Z" },
-						{ id: "working", projectId: "proj-1", displayName: "Working", harness: "codex", status: "working", updatedAt: "2026-08-01T00:00:00Z" },
-						{ id: "merged", projectId: "proj-1", displayName: "Merged", harness: "codex", status: "merged", updatedAt: "2026-08-01T00:00:00Z" },
-						{ id: "orchestrator", projectId: "proj-1", displayName: "Orchestrator", harness: "codex", kind: "orchestrator", status: "needs_input", updatedAt: "2026-08-01T00:00:00Z" },
-					],
-				},
-				error: undefined,
-			},
-		});
 
-		const { result } = renderHook(() => useWorkspaceTraySessions(), { wrapper });
-		await waitFor(() => expect(result.current.isSuccess).toBe(true));
-		expect(result.current.data).toEqual([
-			{ projectId: "proj-1", projectName: "my-app", sessionId: "needs-input", title: "Needs input", zone: "action" },
-			{ projectId: "proj-1", projectName: "my-app", sessionId: "mergeable", title: "Mergeable", zone: "merge" },
-		]);
-	});
-});
-
-describe("useWorkspaceScope board presentation", () => {
 	it("reads a hosted session without contacting the laptop or AO Cloud", async () => {
 		remoteGetMock.mockImplementation(async (path: string) => path.endsWith("/projects")
 			? { data: { projects: [{ id: "p", name: "Hosted", path: "/host/repo" }] } }
@@ -642,7 +616,6 @@ describe("useWorkspacePolling", () => {
 					useWorkspacePolling();
 					useWorkspaceQuery();
 					useWorkspaceQuery();
-					useWorkspaceTraySessions();
 				},
 				{ wrapper: shared },
 			);
