@@ -1,6 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { aoBridge } from "./bridge";
-import { noteCloudSession } from "./cloud-telemetry";
 import type { CloudAccount } from "../../shared/cloud-account";
 
 export type { CloudAccount };
@@ -82,7 +81,6 @@ function readSession(): void {
   const startedAt = changes;
   reading = cloud.getSession().then((s) => {
     if (startedAt !== changes) return;
-    noteCloudSession(s, true);
     publish(s);
   }, () => {
     if (startedAt === changes) publish(null);
@@ -98,7 +96,6 @@ function subscribe(listener: () => void): () => void {
     unsubscribeBridge = aoBridge.cloud.onSessionChanged((s) => {
       // A change that brings a new signed-in user is a completed sign-in;
       // token refreshes re-send the same user and are not counted.
-      noteCloudSession(s, false);
       publishChange(s);
     });
   }

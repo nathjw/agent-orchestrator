@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
 	initialize: vi.fn(async (_path: string) => undefined),
 	requestNewTask: vi.fn(),
-	completeWelcome: vi.fn(),
 }));
 
 vi.mock("../lib/shell-context", () => ({
@@ -14,7 +13,6 @@ vi.mock("../lib/shell-context", () => ({
 vi.mock("../stores/ui-store", () => ({
 	useUiStore: (select: (state: { requestNewTask: typeof mocks.requestNewTask }) => unknown) => select({ requestNewTask: mocks.requestNewTask }),
 }));
-vi.mock("../lib/onboarding-telemetry", () => ({ useOnboardingStep: () => mocks.completeWelcome }));
 vi.mock("./WelcomePanel", () => ({ WelcomePanel: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock("./CreateProjectFlow", () => ({
 	CreateProjectFlow: ({ onInitializeProject, onCreateStandaloneAgent }: {
@@ -28,30 +26,28 @@ vi.mock("./CreateProjectFlow", () => ({
 
 import { BoardWelcome } from "./BoardEmptyStates";
 
-describe("BoardWelcome onboarding completion", () => {
+describe("BoardWelcome actions", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mocks.initialize.mockResolvedValue(undefined);
 	});
 
-	it("completes welcome after initializing a project", async () => {
+	it("initializes the selected project", async () => {
 		render(<BoardWelcome />);
 		fireEvent.click(screen.getByRole("button", { name: "Initialize project" }));
-		await waitFor(() => expect(mocks.completeWelcome).toHaveBeenCalledOnce());
+		await waitFor(() => expect(mocks.initialize).toHaveBeenCalledWith("/tmp/project"));
 	});
 
-	it("does not complete welcome when project initialization fails", async () => {
+	it("handles project initialization failure", async () => {
 		mocks.initialize.mockRejectedValueOnce(new Error("failed"));
 		render(<BoardWelcome />);
 		fireEvent.click(screen.getByRole("button", { name: "Initialize project" }));
 		await waitFor(() => expect(mocks.initialize).toHaveBeenCalledOnce());
-		expect(mocks.completeWelcome).not.toHaveBeenCalled();
 	});
 
-	it("completes welcome when opening a standalone agent", () => {
+	it("opens a standalone agent", () => {
 		render(<BoardWelcome />);
 		fireEvent.click(screen.getByRole("button", { name: "Standalone agent" }));
-		expect(mocks.completeWelcome).toHaveBeenCalledOnce();
 		expect(mocks.requestNewTask).toHaveBeenCalledWith("__standalone__");
 	});
 });

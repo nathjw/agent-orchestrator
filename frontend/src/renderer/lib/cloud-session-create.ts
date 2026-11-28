@@ -1,7 +1,6 @@
 import { CloudCpError } from "./cloud-cp";
 import type { CloudCpClient, CloudCpCreateSessionRequest, CloudCpInterfaceMode, CloudCpMutationOptions, CloudCpSessionResponse } from "./cloud-cp";
 import type { Settings } from "../hooks/useSettings";
-import { reportCloudSessionCreateRequested } from "./cloud-telemetry";
 
 /**
  * The default session interface a new cloud orchestrator is created with: the
@@ -25,8 +24,7 @@ export function cloudDefaultInterfaceMode(
  * carries one. A control plane that predates those fields rejects the whole
  * body with 400 invalid_request before creating anything, so the create is
  * sent again without them and the session starts in the terminal with its
- * prompt on the agent's command line, as every session did there. The user's
- * request is reported once, not once per call.
+ * prompt on the agent's command line, as every session did there.
  */
 export async function createCloudSession(
 	client: Pick<CloudCpClient, "createSession">,
@@ -34,11 +32,6 @@ export async function createCloudSession(
 	body: CloudCpCreateSessionRequest,
 	options?: CloudCpMutationOptions,
 ): Promise<CloudCpSessionResponse> {
-	try {
-		reportCloudSessionCreateRequested(body);
-	} catch {
-		// Telemetry must never break the create.
-	}
 	const send = (request: CloudCpCreateSessionRequest, sendOptions = options) =>
 		sendOptions ? client.createSession(orgId, request, sendOptions) : client.createSession(orgId, request);
 	const { interfaceMode, defaultInterfaceMode, ...withoutInterface } = body;
