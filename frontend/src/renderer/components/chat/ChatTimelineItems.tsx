@@ -15,8 +15,6 @@ import { useAgentAccountLabel } from "../../hooks/useAgentAccounts";
 import { stagedAttachmentParts, attachmentURL, IMAGE_ATTACHMENT_PATH, splitInlineImagePaths } from "./messageAttachments";
 import { ChatImage } from "./ChatImage";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
-import { CloudMessageAttachments } from "./CloudMessageAttachments";
-import { splitCloudAttachmentReferences } from "../../lib/cloud-attachments";
 import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -1201,9 +1199,7 @@ export function HumanMessage({
 	 */
 	status?: ReactNode;
 }) {
-	// A cloud message's files are listed by the message itself; the references
-	// its local echo carries until the server's copy arrives are not prose.
-	const visibleMessageText = humanVisibleText(splitCloudAttachmentReferences(message.text).text);
+	const visibleMessageText = humanVisibleText(message.text);
 	const excerptReferences = (message.content ?? []).filter(
 		(content) => (content.type === "excerpt" && (Boolean(content.text) || content.snapshot?.badgeOnly === true)) || Boolean(content.fileReference),
 	);
@@ -1222,7 +1218,7 @@ export function HumanMessage({
 			onSelect={onSelectAnnotation}
 		/>
 	) : null;
-	const hasAttachments = Boolean(annotationSummary) || attachments.length > 0 || Boolean(message.cloudAttachments?.length);
+	const hasAttachments = Boolean(annotationSummary) || attachments.length > 0;
 	// The skills and files it sent as chips, drawn as colored text.
 	const renderText = useUserTextRenderer(sessionId, body, attachments, apiBaseUrl);
 	// Attachments carry themselves, so a message of nothing else draws no empty bubble.
@@ -1262,7 +1258,6 @@ export function HumanMessage({
 					className={humanBubbleClass()}
 					actionsClassName={editActionRowClass}
 					leading={annotationSummary}
-					cloudAttachments={message.cloudAttachments?.length ? <CloudMessageAttachments attachments={message.cloudAttachments} className="contents" /> : undefined}
 					pending={editPending}
 					locked={Boolean(editRecoveryLabel)}
 					recoveryLabel={editRecoveryLabel}
@@ -1290,7 +1285,6 @@ export function HumanMessage({
 								ariaLabel="Attached files"
 								className="contents"
 							/>
-							<CloudMessageAttachments attachments={message.cloudAttachments} className="contents" />
 						</AttachmentStrip>
 					) : null}
 					{showBubble ? (

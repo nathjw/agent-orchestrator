@@ -33,7 +33,6 @@ const h = vi.hoisted(() => ({
 	cloudBaseUrl: "https://cloud-a.example.test",
 	cloudUserId: "user-1",
 	cloudMaxAttachmentBytes: undefined as number | undefined,
-	cloudUpload: vi.fn(),
 }));
 
 vi.mock("../hooks/useChatPermissionModes", async (importOriginal) => {
@@ -130,12 +129,6 @@ vi.mock("../hooks/useCloudOffering", () => ({
 	useCloudOffering: () => ({ chatHarnesses: h.cloudChatHarnesses, loaded: h.cloudOfferingLoaded, defaultProvider: h.cloudDefaultProvider, maxAttachmentBytes: h.cloudMaxAttachmentBytes }),
 }));
 
-// A Cloud task's files upload to its session through the main process's binary channel.
-vi.mock("../lib/cloud-attachments", async (importOriginal) => ({
-	...await importOriginal<typeof import("../lib/cloud-attachments")>(),
-	uploadCloudAttachment: h.cloudUpload,
-}));
-
 import { TaskComposer, useTaskLaunch } from "./TaskComposer";
 import { CloudCpError } from "../lib/cloud-cp";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
@@ -217,7 +210,6 @@ afterEach(() => {
 	h.cloudBaseUrl = "https://cloud-a.example.test";
 	h.cloudUserId = "user-1";
 	h.cloudMaxAttachmentBytes = undefined;
-	h.cloudUpload.mockReset();
 	vi.unstubAllGlobals();
 	h.agentValues.length = 0;
 	window.localStorage.removeItem("ao.taskComposer.preferences.v1");
