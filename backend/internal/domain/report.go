@@ -48,8 +48,6 @@ const (
 	MaxReportTextCharacters = 1000
 	// ReportBatchFallback is the fixed informational-report fallback deadline.
 	ReportBatchFallback = time.Hour
-	// ReportSettlementWindow is the fixed window opened by a done report.
-	ReportSettlementWindow = 5 * time.Minute
 )
 
 // ReportState is an optional worker-originated coordination claim.

@@ -9,7 +9,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
-	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 )
 
 type hibernationSettingsStore struct{ err error }
@@ -33,11 +32,11 @@ func (*hibernationSettingsStore) SetAccountHandoff(context.Context, bool, time.T
 	return nil
 }
 
-func TestChatHibernationGateResetsToProfileDefaultOnDaemonBoot(t *testing.T) {
+func TestChatHibernationDefaultsEnabledOnDaemonBoot(t *testing.T) {
 	ctx := context.Background()
 	store := &hibernationSettingsStore{}
 	first := New(store, nil, Offering{}, nil)
-	wantDefault := localprofile.Enabled
+	wantDefault := true
 	if first.ChatHibernationEnabled() != wantDefault {
 		t.Fatalf("new daemon chat hibernation = %v, want %v", first.ChatHibernationEnabled(), wantDefault)
 	}

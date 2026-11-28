@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
-	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 )
 
 // Attribution is cooperative metadata, not authentication. These checks make a
@@ -19,7 +18,7 @@ func legacyNotificationPolicy(w http.ResponseWriter, r *http.Request, caller, po
 		message = "Use POST /api/v1/work-requests for on-completion so the caller and turn are durably correlated before dispatch"
 	} else if policy != "" && policy != "none" {
 		message = "notificationPolicy must be none or on-completion"
-	} else if localprofile.Enabled && strings.TrimSpace(caller) != "" && policy == "" {
+	} else if strings.TrimSpace(caller) != "" && policy == "" {
 		message = "Choose notificationPolicy explicitly: none, or on-completion through POST /api/v1/work-requests"
 	}
 	if message != "" {

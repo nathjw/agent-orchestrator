@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 )
 
 type fakeStore struct {
@@ -52,10 +51,8 @@ func TestListProjectIsReadOnlyAndOrdered(t *testing.T) {
 
 func TestCreateDerivesOwnershipAndFixedDeliveryDeadlines(t *testing.T) {
 	now := time.Date(2026, 9, 7, 1, 2, 3, 0, time.UTC)
-	doneAt := now.Add(domain.ReportSettlementWindow)
-	if localprofile.Enabled {
-		doneAt = now
-	}
+	doneAt := now
+
 	tests := []struct {
 		name      string
 		input     CreateInput
@@ -67,7 +64,7 @@ func TestCreateDerivesOwnershipAndFixedDeliveryDeadlines(t *testing.T) {
 		{name: "checkpoint batches for one hour", input: CreateInput{State: domain.ReportCheckpoint, Note: "checkpoint"}, available: now.Add(time.Hour)},
 		{name: "needs input is immediate", input: CreateInput{State: domain.ReportNeedsInput, Note: "decision"}, available: now},
 		{name: "stuck is immediate", input: CreateInput{State: domain.ReportStuck, Note: "blocked"}, available: now},
-		{name: "done follows the profile delivery deadline", input: CreateInput{State: domain.ReportDone, Note: "finished"}, available: doneAt, settles: doneAt},
+		{name: "done is immediately available", input: CreateInput{State: domain.ReportDone, Note: "finished"}, available: doneAt, settles: doneAt},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

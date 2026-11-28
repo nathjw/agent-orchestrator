@@ -10,14 +10,13 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
-	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 )
 
 // ArtifactSettingsArgs grants only this AO session's artifact directory. DSH's
 // workspace-write policy otherwise rejects it even when AO accepts permissions.
 // The overlay is launch scoped; it never edits DSH_HOME or disables its sandbox.
 func ArtifactSettingsArgs(ctx context.Context, dataDir, sessionID string, extraRoots ...string) ([]string, error) {
-	if !localprofile.Enabled || dataDir == "" || sessionID == "" {
+	if dataDir == "" || sessionID == "" {
 		return nil, nil
 	}
 	if !filepath.IsAbs(dataDir) {

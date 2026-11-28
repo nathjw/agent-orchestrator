@@ -18,7 +18,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
-	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -141,7 +140,7 @@ func New(store Store, chat ChatCapability, offering Offering, now func() time.Ti
 	s := &Service{store: store, chat: chat, offering: offering, now: now}
 	// Private remote hosts reclaim idle providers without a desktop Developer
 	// Mode toggle. Keep the upstream build's opt-in behavior.
-	s.chatHibernation.Store(localprofile.Enabled)
+	s.chatHibernation.Store(true)
 	return s
 }
 

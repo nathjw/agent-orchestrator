@@ -15,7 +15,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 )
 
 // ReportInterruptWindow is the durable per-worker urgent interruption limit.
@@ -396,13 +395,13 @@ func coalesceReports(in []domain.ReportRecord) []domain.ReportRecord {
 	// Retain every claimed record for acknowledgement/history, while removing
 	// an obsolete waiting checkpoint from the model input accompanying done.
 	completed := map[domain.SessionID]time.Time{}
-	if localprofile.Enabled {
-		for _, report := range in {
-			if report.State == domain.ReportDone && report.CreatedAt.After(completed[report.SessionID]) {
-				completed[report.SessionID] = report.CreatedAt
-			}
+
+	for _, report := range in {
+		if report.State == domain.ReportDone && report.CreatedAt.After(completed[report.SessionID]) {
+			completed[report.SessionID] = report.CreatedAt
 		}
 	}
+
 	for _, report := range in {
 		if report.State == domain.ReportCheckpoint && !completed[report.SessionID].IsZero() && !report.CreatedAt.After(completed[report.SessionID]) {
 			continue

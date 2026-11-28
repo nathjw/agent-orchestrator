@@ -13,7 +13,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
-	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
@@ -80,10 +79,8 @@ func TestReportRoundTrip(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("persisted report: ok=%v err=%v", ok, err)
 	}
-	doneAt := now.Add(domain.ReportSettlementWindow)
-	if localprofile.Enabled {
-		doneAt = now
-	}
+	doneAt := now
+
 	if got.SessionID != session.ID || got.ProjectID != session.ProjectID || got.State != domain.ReportDone || got.Note != "real boundary" || got.DeliveryState != domain.ReportPending || !got.AvailableAt.Equal(doneAt) || !got.SettlementDeadline.Equal(got.AvailableAt) || got.RepeatCount != 1 || len(got.Outputs) != 3 || got.Outputs[1].Reference != "artifact-two" || got.Outputs[2].Kind != domain.ReportOutputPRReviewed {
 		t.Fatalf("persisted report = %+v", got)
 	}

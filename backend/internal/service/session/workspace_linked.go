@@ -8,7 +8,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
-	"github.com/aoagents/agent-orchestrator/backend/internal/localprofile"
 )
 
 type linkedWorkspace struct {
@@ -19,7 +18,7 @@ type linkedWorkspace struct {
 // by this session's own repository. Neither /data nor an arbitrary path prefix
 // is trusted. Revalidate registration and common Git ownership on every read.
 func (s *Service) linkedWorkspaceForPath(ctx context.Context, rec domain.SessionRecord, target string) (linkedWorkspace, bool, error) {
-	if !localprofile.Enabled || !filepath.IsAbs(target) || isStandaloneScratchWorkspace(rec) {
+	if !filepath.IsAbs(target) || isStandaloneScratchWorkspace(rec) {
 		return linkedWorkspace{}, false, nil
 	}
 	common, _, _, valid := readGitHead(rec.Metadata.WorkspacePath)
