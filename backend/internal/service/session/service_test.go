@@ -256,9 +256,7 @@ func TestTaskPreparationsStayOutOfSessionReads(t *testing.T) {
 	if !errors.As(err, &apiError) || apiError.Code != "SESSION_NOT_FOUND" {
 		t.Fatalf("get preparation error = %v", err)
 	}
-	if first, err := svc.isFirstSession(context.Background()); err != nil || !first {
-		t.Fatalf("isFirstSession = %v, %v", first, err)
-	}
+
 }
 
 func TestGetRecordReadsOnlyTheStoredRow(t *testing.T) {
@@ -3420,42 +3418,13 @@ func TestSpawnInvalidatesReadinessAfterTypedLaunchFailure(t *testing.T) {
 	}
 }
 
-func TestSpawnEmitsFirstSessionOnboardingAndDuration(t *testing.T) {
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer", RegisteredAt: time.Unix(100, 0).UTC()}
-	sink := &fakeTelemetrySink{}
-	fc := &fakeCommander{}
-	svc := NewWithDeps(Deps{
-		Manager:   fc,
-		Store:     st,
-		Telemetry: sink,
-		Clock:     func() time.Time { return time.Unix(102, 0).UTC() },
-	})
-
-	if _, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer"}); err != nil {
-		t.Fatalf("Spawn: %v", err)
-	}
-	if len(sink.events) != 2 {
-		t.Fatalf("events = %#v, want spawned + first_session", sink.events)
-	}
-	if sink.events[0].Name != "ao.sessions.spawned" || sink.events[1].Name != "ao.sessions.first_spawned" {
-		t.Fatalf("event names = %#v", []string{sink.events[0].Name, sink.events[1].Name})
-	}
-	if got := sink.events[0].Payload["duration_ms"]; got != int64(0) {
-		t.Fatalf("spawn duration_ms = %#v, want 0 with fixed clock", got)
-	}
-	if got := sink.events[1].Payload["since_first_project_ms"]; got != int64(2000) {
-		t.Fatalf("since_first_project_ms = %#v, want 2000", got)
-	}
-}
-
 func TestStandaloneSessionTelemetryKind(t *testing.T) {
 	rec := domain.SessionRecord{ID: "standalone-1", Kind: domain.KindWorker, Harness: domain.HarnessCodex}
 	st := newFakeStore()
 	st.sessions[rec.ID] = rec
 	sink := &fakeTelemetrySink{}
 	svc := NewWithDeps(Deps{Store: st, Telemetry: sink})
-	svc.emitSpawned(rec, 1, 1, false, false, spawnFacts{createdBy: domain.SessionCreatedByUser})
+	svc.emitSpawned(rec, 1, 1, spawnFacts{createdBy: domain.SessionCreatedByUser})
 	svc.emitSpawnFailed(spawnFailure{kind: domain.KindWorker, harness: domain.HarnessCodex}, errors.New("launch failed"), 1, 1)
 	cause := &sessionmanager.RelaunchError{Step: "runtime", Err: errors.New("launch failed")}
 	svc.emitRelaunchFailed(context.Background(), "resume_agent", rec.ID, cause, apierr.Conflict("AGENT_RESUME_FAILED", "Agent resume failed", nil))
@@ -6337,213 +6306,6 @@ func TestResumeAgentMapsRelaunchFailureToConflict(t *testing.T) {
 		t.Fatalf("a client that left mid-relaunch is not a failure to count; events = %#v", sink.events)
 	}
 
-}
-
-// memMilestones is an in-memory ports.InstallMilestones.
-type memMilestones map[string]bool
-
-func (m memMilestones) Claim(name string) (bool, bool) {
-	if m[name] {
-		return false, true
-	}
-	m[name] = true
-	return true, true
-}
-
-func spawnedFirstForInstall(t *testing.T, sink *fakeTelemetrySink) (any, bool) {
-	t.Helper()
-	for i := len(sink.events) - 1; i >= 0; i-- {
-		if sink.events[i].Name == "ao.sessions.spawned" {
-			v, ok := sink.events[i].Payload["first_for_install"]
-			return v, ok
-		}
-	}
-	t.Fatalf("no ao.sessions.spawned in %#v", sink.events)
-	return nil, false
-}
-
-func TestSpawnFirstForInstallIsDurableNotTableEmpty(t *testing.T) {
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
-	sink := &fakeTelemetrySink{}
-	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: st, Telemetry: sink, Milestones: memMilestones{}})
-
-	if _, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer"}); err != nil {
-		t.Fatalf("Spawn: %v", err)
-	}
-	if got, _ := spawnedFirstForInstall(t, sink); got != true {
-		t.Fatalf("first spawn first_for_install = %#v, want true", got)
-	}
-	// The fake store stays empty, so the legacy table-empty event fires again;
-	// the durable flag must not.
-	if _, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer"}); err != nil {
-		t.Fatalf("Spawn again: %v", err)
-	}
-	if got, _ := spawnedFirstForInstall(t, sink); got != false {
-		t.Fatalf("second spawn first_for_install = %#v, want false", got)
-	}
-	var legacy int
-	for _, ev := range sink.events {
-		if ev.Name == "ao.sessions.first_spawned" {
-			legacy++
-		}
-	}
-	if legacy != 2 {
-		t.Fatalf("legacy first_session_spawned count = %d, want 2 (kept for continuity)", legacy)
-	}
-}
-
-func TestSpawnFirstForInstallFalseForUpgradedInstallWithSessions(t *testing.T) {
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
-	st.sessions["old"] = domain.SessionRecord{ID: "old", ProjectID: "mer"}
-	sink := &fakeTelemetrySink{}
-	milestones := memMilestones{}
-	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: st, Telemetry: sink, Milestones: milestones})
-
-	if _, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer"}); err != nil {
-		t.Fatalf("Spawn: %v", err)
-	}
-	if got, _ := spawnedFirstForInstall(t, sink); got != false {
-		t.Fatalf("first_for_install = %#v, want false for an install with prior sessions", got)
-	}
-	if !milestones["session_spawned"] {
-		t.Fatal("marker not claimed; a later empty table would report a false first")
-	}
-}
-
-func TestSpawnOmitsFirstForInstallWithoutMilestones(t *testing.T) {
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
-	sink := &fakeTelemetrySink{}
-	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: st, Telemetry: sink})
-
-	if _, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer"}); err != nil {
-		t.Fatalf("Spawn: %v", err)
-	}
-	if got, ok := spawnedFirstForInstall(t, sink); ok {
-		t.Fatalf("first_for_install = %#v, want absent", got)
-	}
-}
-
-// seedingStore guards the session map so a held spawn can write its seed row
-// while another spawn lists sessions.
-type seedingStore struct {
-	*fakeStore
-	mu *sync.Mutex
-}
-
-func (s seedingStore) ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.fakeStore.ListAllSessions(ctx)
-}
-
-// seedingCommander persists a seed row before "provisioning", like the real
-// manager, and can hold a spawn after that row exists.
-type seedingCommander struct {
-	*fakeCommander
-	store *seedingStore
-	hold  map[domain.SessionID]chan struct{}
-	ready map[domain.SessionID]chan struct{}
-}
-
-func (c *seedingCommander) Spawn(_ context.Context, cfg ports.SpawnConfig) (domain.SessionRecord, int, int, error) {
-	id := domain.SessionID(cfg.DisplayName)
-	rec := domain.SessionRecord{ID: id, ProjectID: cfg.ProjectID}
-	c.store.mu.Lock()
-	c.store.sessions[id] = rec
-	c.store.mu.Unlock()
-	if ready := c.ready[id]; ready != nil {
-		close(ready)
-	}
-	if hold := c.hold[id]; hold != nil {
-		<-hold
-	}
-	return rec, 0, 0, nil
-}
-
-type lockedTelemetrySink struct {
-	mu     sync.Mutex
-	events []ports.TelemetryEvent
-}
-
-func (f *lockedTelemetrySink) Emit(_ context.Context, ev ports.TelemetryEvent) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.events = append(f.events, ev)
-}
-func (f *lockedTelemetrySink) Close(context.Context) error { return nil }
-
-func TestSpawnFirstForInstallSurvivesALaterSpawnFinishingFirst(t *testing.T) {
-	st := &seedingStore{fakeStore: newFakeStore(), mu: &sync.Mutex{}}
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
-	holdA, readyA := make(chan struct{}), make(chan struct{})
-	cmd := &seedingCommander{
-		fakeCommander: &fakeCommander{},
-		store:         st,
-		hold:          map[domain.SessionID]chan struct{}{"a": holdA},
-		ready:         map[domain.SessionID]chan struct{}{"a": readyA},
-	}
-	sink := &lockedTelemetrySink{}
-	milestones := memMilestones{}
-	svc := NewWithDeps(Deps{Manager: cmd, Store: st, Telemetry: sink, Milestones: milestones})
-	project := domain.ProjectRecord{ID: "mer"}
-
-	errA := make(chan error, 1)
-	go func() {
-		_, _, _, err := svc.spawnWithTelemetry(context.Background(), ports.SpawnConfig{ProjectID: "mer", DisplayName: "a"}, project)
-		errA <- err
-	}()
-	<-readyA // A's seed row exists; A is still provisioning.
-	if _, _, _, err := svc.spawnWithTelemetry(context.Background(), ports.SpawnConfig{ProjectID: "mer", DisplayName: "b"}, project); err != nil {
-		t.Fatalf("spawn B: %v", err)
-	}
-	if milestones["session_spawned"] {
-		t.Fatal("ineligible spawn B claimed the marker while eligible spawn A was in flight")
-	}
-	close(holdA)
-	if err := <-errA; err != nil {
-		t.Fatalf("spawn A: %v", err)
-	}
-
-	got := map[domain.SessionID]any{}
-	sink.mu.Lock()
-	for _, ev := range sink.events {
-		if ev.Name == "ao.sessions.spawned" {
-			got[*ev.SessionID] = ev.Payload["first_for_install"]
-		}
-	}
-	sink.mu.Unlock()
-	if got["a"] != true || got["b"] != false {
-		t.Fatalf("first_for_install = %#v, want a=true b=false", got)
-	}
-	if !milestones["session_spawned"] {
-		t.Fatal("marker not claimed after A finished")
-	}
-}
-
-func TestSpawnFirstForInstallFailedEligibleSpawnReleasesTheClaim(t *testing.T) {
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
-	sink := &fakeTelemetrySink{}
-	milestones := memMilestones{}
-	fc := &fakeCommander{spawnErr: errors.New("boom")}
-	svc := NewWithDeps(Deps{Manager: fc, Store: st, Telemetry: sink, Milestones: milestones})
-
-	if _, _, _, err := svc.spawnWithTelemetry(context.Background(), ports.SpawnConfig{ProjectID: "mer"}, domain.ProjectRecord{ID: "mer"}); err == nil {
-		t.Fatal("want spawn error")
-	}
-	if milestones["session_spawned"] || svc.firstSession.eligibleInFlight != 0 {
-		t.Fatalf("failed spawn claimed=%t inFlight=%d", milestones["session_spawned"], svc.firstSession.eligibleInFlight)
-	}
-	fc.spawnErr = nil
-	if _, _, _, err := svc.spawnWithTelemetry(context.Background(), ports.SpawnConfig{ProjectID: "mer"}, domain.ProjectRecord{ID: "mer"}); err != nil {
-		t.Fatalf("retry: %v", err)
-	}
-	if got, _ := spawnedFirstForInstall(t, sink); got != true {
-		t.Fatalf("retry first_for_install = %#v, want true", got)
-	}
 }
 
 type expiringStore struct {

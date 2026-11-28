@@ -23,11 +23,9 @@ import (
 // spawnAcceptance carries what spawnWithTelemetry knew when it accepted the
 // request, through manager.Spawn's context, to the provision observer.
 type spawnAcceptance struct {
-	start         time.Time
-	createdBy     domain.SessionCreator
-	firstEligible bool
-	project       domain.ProjectRecord
-	autoSpawn     *autoSpawnAttempt
+	start     time.Time
+	createdBy domain.SessionCreator
+	autoSpawn *autoSpawnAttempt
 
 	// Set by the observer when the start went asynchronous. Written on the
 	// spawn goroutine before manager.Spawn returns, read after it returns.
@@ -86,8 +84,7 @@ type asyncSpawnAttempt struct {
 	start time.Time
 	facts spawnFacts
 	// acceptance is nil for a retry of a failed start.
-	acceptance    *spawnAcceptance
-	firstEligible bool
+	acceptance *spawnAcceptance
 }
 
 type asyncSpawnAttempts struct {
@@ -147,11 +144,10 @@ func (s *Service) openAsyncSpawn(ctx context.Context, rec domain.SessionRecord) 
 	attempt := &asyncSpawnAttempt{start: s.monoNow()}
 	if acc, ok := ctx.Value(spawnAcceptanceKey{}).(*spawnAcceptance); ok && acc.sessionID == "" {
 		acc.deferred, acc.sessionID = true, rec.ID
-		attempt.start, attempt.acceptance, attempt.firstEligible = acc.start, acc, acc.firstEligible
+		attempt.start, attempt.acceptance = acc.start, acc
 		attempt.facts = s.spawnFactsFromRequest(ctx, acc.createdBy, false)
 	} else {
-		// A retry of a failed start: a fresh attempt timed from its own
-		// request. It is the install's first session only if no other exists.
+		// A retry of a failed start: a fresh attempt timed from its own request.
 		var createdBy domain.SessionCreator
 		if reader, ok := s.store.(sessionTelemetryReader); ok {
 			if facts, err := reader.GetSessionTelemetry(ctx, rec.ID); err == nil {
@@ -159,15 +155,10 @@ func (s *Service) openAsyncSpawn(ctx context.Context, rec domain.SessionRecord) 
 			}
 		}
 		attempt.facts = s.spawnFactsFromRequest(ctx, createdBy, false)
-		attempt.firstEligible = s.onlySession(ctx, rec.ID)
-		s.firstSession.begin(attempt.firstEligible)
 	}
 	s.asyncSpawns.mu.Lock()
 	if _, raced := s.asyncSpawns.open[rec.ID]; raced {
 		s.asyncSpawns.mu.Unlock()
-		if attempt.acceptance == nil {
-			s.firstSession.finish(s.milestones, attempt.firstEligible, false)
-		}
 		return
 	}
 	if s.asyncSpawns.open == nil {
@@ -195,8 +186,6 @@ func (s *Service) settleAsyncSpawn(rec domain.SessionRecord, attempt *asyncSpawn
 		s.settleAutoSpawn(attempt.acceptance.autoSpawn, ready, cause)
 	}
 	elapsed := s.monoNow().Sub(attempt.start).Milliseconds()
-	// The first_for_install claim is taken only by a start that became usable.
-	firstForInstall, firstKnown := s.firstSession.finish(s.milestones, attempt.firstEligible, ready)
 	// A start cancelled on purpose (the session was killed mid-start, or the
 	// daemon shut down) reports ao.sessions.spawn_cancelled, not a failure
 	// (emitSpawnFailed). A start that ran out of its time budget
@@ -206,10 +195,7 @@ func (s *Service) settleAsyncSpawn(rec domain.SessionRecord, attempt *asyncSpawn
 			s.emitSpawnFailed(spawnFailure{kind: rec.Kind, harness: rec.Harness, projectID: rec.ProjectID, mode: rec.Mode, facts: attempt.facts}, cause, answered, elapsed)
 			return
 		}
-		s.emitSpawned(rec, answered, elapsed, firstForInstall, firstKnown, attempt.facts)
-		if attempt.firstEligible && attempt.acceptance != nil {
-			s.emitFirstSessionSpawned(rec, attempt.acceptance.project, attempt.facts.requestID)
-		}
+		s.emitSpawned(rec, answered, elapsed, attempt.facts)
 	}
 	// duration_ms keeps its meaning, the time until manager.Spawn answered;
 	// an outcome that settles first waits for it. A retry has no such answer,
@@ -219,23 +205,6 @@ func (s *Service) settleAsyncSpawn(rec domain.SessionRecord, attempt *asyncSpawn
 		return
 	}
 	attempt.acceptance.deliver(report)
-}
-
-// onlySession reports whether id is the install's only session.
-func (s *Service) onlySession(ctx context.Context, id domain.SessionID) bool {
-	if s.store == nil {
-		return false
-	}
-	rows, err := s.store.ListAllSessions(ctx)
-	if err != nil {
-		return false
-	}
-	for _, row := range rows {
-		if row.ID != id && !row.IsTaskPreparation {
-			return false
-		}
-	}
-	return true
 }
 
 // monoNow is the clock for spawn durations. Unlike now(), it does not convert

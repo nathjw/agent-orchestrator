@@ -189,21 +189,6 @@ func TestDelegateTaskEmitsSpawnTelemetryOnce(t *testing.T) {
 	}
 }
 
-func TestDelegateTaskEmitsFirstSessionOnboarding(t *testing.T) {
-	st := newFakeStore()
-	st.projects["ao"] = domain.ProjectRecord{ID: "ao"}
-	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", ProjectID: "ao", Kind: domain.KindWorker, IsTaskPreparation: true}
-	sink := &fakeTelemetrySink{}
-	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: st, Telemetry: sink})
-
-	if _, err := svc.DelegateTask(context.Background(), DelegateTaskInput{ProjectID: "ao", TaskPreparation: "ao-1"}); err != nil {
-		t.Fatalf("DelegateTask: %v", err)
-	}
-	if len(sink.events) != 2 || sink.events[0].Name != "ao.sessions.spawned" || sink.events[1].Name != "ao.sessions.first_spawned" {
-		t.Fatalf("events = %#v, want spawned + first_session", sink.events)
-	}
-}
-
 func TestDelegatedTaskTitles(t *testing.T) {
 	for _, tt := range []struct {
 		name string
