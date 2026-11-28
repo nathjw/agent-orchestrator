@@ -37,6 +37,8 @@ vi.mock("./useHosts", () => ({ useHosts: () => ({
 vi.mock("../../renderer/hooks/useWorkspaceQuery", () => ({
 	useRemoteWorkspaces: () => ({ data: defaultsMocks.workspaces, failedHostIds: [] }),
 	remoteWorkspaceQueryKey: (hostId: string) => ["workspaces", hostId],
+	remoteSessionsQueryKey: (hostId: string) => ["workspaces", hostId, "sessions"],
+	useRemoteHostWorkspacesQuery: (hostId: string) => ({ data: defaultsMocks.workspaces.filter((item) => item.hostId === hostId), isPending: false, isFetching: false, isError: false, refetch: vi.fn() }),
 }));
 vi.mock("../../renderer/lib/event-transport", () => ({ createEventTransport: () => ({ connect: () => vi.fn() }) }));
 vi.mock("../../renderer/hooks/useRemoteNotifications", () => ({ connectRemoteNotificationStreams: () => vi.fn() }));
@@ -104,7 +106,7 @@ vi.mock("../../renderer/components/CreateProjectFlow", async () => {
 	} };
 });
 
-beforeEach(() => { vi.resetAllMocks(); defaultsMocks.workspaces = []; defaultsMocks.get.mockResolvedValue({ data: { workQueueDefaultsSupported: true } }); });
+beforeEach(() => { vi.resetAllMocks(); defaultsMocks.workspaces = []; defaultsMocks.get.mockImplementation(async (path: string) => ({ data: path.endsWith("/task-agents") ? { agents: [] } : { workQueueDefaultsSupported: true } })); });
 afterEach(() => { cleanup(); localStorage.clear(); vi.clearAllMocks(); useUiStore.setState({ settingsModal: null, projectCreationPending: false }); });
 
 it("opens the full completed task count for the menu's project and host", async () => {
@@ -117,9 +119,10 @@ it("opens the full completed task count for the menu's project and host", async 
 		})),
 	}));
 	const client = new QueryClient();
+	client.setQueryData(["workspaces", "host-b"], defaultsMocks.workspaces.filter((item) => item.hostId === "host-b"));
 	render(<QueryClientProvider client={client}><TooltipProvider><ThinShell /></TooltipProvider></QueryClientProvider>);
 	await userEvent.click(screen.getByRole("button", { name: "Archive completed on Host B" }));
-	expect(screen.getByRole("dialog", { name: "Archive all completed tasks?" })).toHaveTextContent("Archive 2 completed tasks in Project on host-b on Host B?");
+	await waitFor(() => expect(screen.getByRole("dialog", { name: "Archive all completed tasks?" })).toHaveTextContent("Archive 2 completed tasks in Project on host-b on Host B?"));
 	expect(defaultsMocks.post).not.toHaveBeenCalled();
 	await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 	expect(screen.queryByRole("dialog", { name: "Archive all completed tasks?" })).not.toBeInTheDocument();

@@ -1,4 +1,5 @@
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useState, useSyncExternalStore } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -7,9 +8,10 @@ import { useUiStore } from "../../renderer/stores/ui-store";
 import type { WorkspaceSession, WorkspaceSummary } from "../../renderer/types/workspace";
 import { ArchiveCompletedTasks } from "./ArchiveCompletedTasks";
 
-const mocks = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
+const mocks = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), detailGet: vi.fn() }));
 vi.mock("../../renderer/lib/host-clients", () => ({
-	clientForHost: (hostId: string) => ({ POST: (...args: unknown[]) => mocks.post(hostId, ...args), GET: (...args: unknown[]) => mocks.get(hostId, ...args) }),
+	clientForHost: (hostId: string) => ({ POST: (...args: unknown[]) => mocks.post(hostId, ...args),
+		GET: (path: string, ...args: unknown[]) => (path.endsWith("/task-agents") ? mocks.get : mocks.detailGet)(hostId, path, ...args) }),
 }));
 
 const task = (id: string, extra: Partial<WorkspaceSession> = {}): WorkspaceSession => ({
@@ -34,30 +36,49 @@ const workspace: WorkspaceSummary = {
 beforeEach(() => {
 	mocks.post.mockReset().mockResolvedValue({ data: { ok: true } });
 	mocks.get.mockReset().mockResolvedValue({ data: { agents: [] } });
+	mocks.detailGet.mockReset();
 });
 afterEach(() => { cleanup(); useUiStore.getState().clearGlobalToast(); });
 
-function setup(connected = true, sessions = workspace.sessions) {
+function setup(connected = true, sessions = workspace.sessions, options: { cached?: WorkspaceSummary[]; sidebar?: WorkspaceSummary[]; server?: WorkspaceSummary[] } = {}) {
 	const cache = new QueryClient({ defaultOptions: { mutations: { retry: false }, queries: { retry: false } } });
 	const key = remoteWorkspaceQueryKey("host-b");
 	const otherProject = { ...workspace, id: "other-project", sessions: [task("other-project-task", { workspaceId: "other-project" })] };
-	cache.setQueryData(key, [{ ...workspace, sessions }, otherProject]);
+	cache.setQueryData(key, options.cached ?? [{ ...workspace, sessions }, otherProject]);
 	cache.setQueryData(remoteWorkspaceQueryKey("host-a"), [{ ...workspace, hostId: "host-a", sessions: workspace.sessions.map((session) => ({ ...session, hostId: "host-a" })) }]);
 	const close = vi.fn();
+	mocks.detailGet.mockImplementation(async (hostId, path) => {
+		const items = options.server ?? cache.getQueryData<WorkspaceSummary[]>(remoteWorkspaceQueryKey(hostId)) ?? [];
+		if (path === "/api/v1/projects") return { data: { projects: items.map((item) => ({ id: item.id, name: item.name, path: item.path, kind: "single_repo" })) } };
+		return { data: { sessions: items.flatMap((item) => item.sessions.filter((session) => session.hostId === hostId && !session.taskParentId).map((session) => ({
+			...session, projectId: session.workspaceId, displayName: session.title, harness: session.provider, kind: session.kind ?? "worker",
+		}))) } };
+	});
 	function Harness({ connected }: { connected: boolean }) {
-		const { data } = useQuery<WorkspaceSummary[]>({ queryKey: key, queryFn: () => cache.getQueryData<WorkspaceSummary[]>(key)!, enabled: false });
-		return <ArchiveCompletedTasks workspace={data?.find((item) => item.id === "project")}
-			hostId="host-b" hostLabel="Host B" connected={connected} onClose={close} />;
+		const data = useSyncExternalStore((notify) => cache.getQueryCache().subscribe(notify), () => cache.getQueryData<WorkspaceSummary[]>(key));
+		const [open, setOpen] = useState(true);
+		return open ? <ArchiveCompletedTasks workspace={(options.sidebar ?? data)?.find((item) => item.id === "project")}
+			hostId="host-b" hostLabel="Host B" connected={connected} onClose={() => { close(); setOpen(false); }} /> : null;
 	}
 	const view = render(<QueryClientProvider client={cache}><Harness connected={connected} /></QueryClientProvider>);
 	return { cache, key, close, rerender: (connected: boolean) => view.rerender(<QueryClientProvider client={cache}><Harness connected={connected} /></QueryClientProvider>) };
 }
 
+async function confirmArchive() {
+	const button = screen.getByRole("button", { name: "Archive all completed tasks" });
+	await waitFor(() => expect(button).toBeEnabled());
+	await userEvent.click(button);
+}
+
+async function verified() {
+	await waitFor(() => expect(screen.queryByText("Checking task activity and additional agents…")).not.toBeInTheDocument());
+}
+
 it("confirms the eligible project count and allows cancellation without archiving", async () => {
 	const { close } = setup();
-	expect(screen.getByText(/Archive 3 completed tasks in/)).toHaveTextContent("Project on Host B");
+	expect(await screen.findByText(/Archive 3 completed tasks in/)).toHaveTextContent("Project on Host B");
 	expect(screen.getByText(/Task history and artifacts are kept/)).toBeVisible();
-	expect(screen.getByText("Tasks whose activity cannot be verified are kept.")).toBeVisible();
+	expect(screen.getByText("Tasks that are active or cannot be verified as completed are kept.")).toBeVisible();
 	await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 	expect(close).toHaveBeenCalledOnce();
 	expect(mocks.post).not.toHaveBeenCalled();
@@ -65,7 +86,7 @@ it("confirms the eligible project count and allows cancellation without archivin
 
 it("archives only completed workers in the selected project and host, keeping artifacts", async () => {
 	const { cache, key, close } = setup();
-	await userEvent.click(screen.getByRole("button", { name: "Archive all completed tasks" }));
+	await confirmArchive();
 	await waitFor(() => expect(close).toHaveBeenCalledOnce());
 	expect(mocks.post.mock.calls).toEqual(["a-completed", "b-completed", "c-completed"].map((sessionId) => [
 		"host-b", "/api/v1/sessions/{sessionId}/kill", { params: { path: { sessionId } }, body: undefined },
@@ -75,8 +96,8 @@ it("archives only completed workers in the selected project and host, keeping ar
 	expect(other.sessions[0].isTerminated).toBeUndefined();
 	expect(cache.getQueryData<WorkspaceSummary[]>(remoteWorkspaceQueryKey("host-a"))?.[0].sessions[0].isTerminated).toBeUndefined();
 	expect(useUiStore.getState().globalToast?.title).toBe("Archived 3 completed tasks");
-	expect(mocks.get.mock.calls).toEqual(["a-completed", "b-completed", "c-completed"].map((sessionId) => [
-		"host-b", "/api/v1/sessions/{sessionId}/task-agents", { params: { path: { sessionId } } },
+	expect(mocks.get.mock.calls.map(([host, path, options]) => [host, path, options.params.path.sessionId])).toEqual(["a-completed", "b-completed", "c-completed", "a-completed", "b-completed", "c-completed"].map((sessionId) => [
+		"host-b", "/api/v1/sessions/{sessionId}/task-agents", sessionId,
 	]));
 });
 
@@ -85,11 +106,11 @@ it("continues after a failure and retries only the remaining task", async () => 
 		? { error: { message: "Archive refused" }, response: { status: 409 } }
 		: { data: { ok: true } });
 	const { close } = setup();
-	await userEvent.click(screen.getByRole("button", { name: "Archive all completed tasks" }));
+	await confirmArchive();
 	expect(await screen.findByRole("alert")).toHaveTextContent("2 of 3 tasks archived. Could not archive 1: b-completed");
 	expect(close).not.toHaveBeenCalled();
 	expect(mocks.post).toHaveBeenCalledTimes(3);
-	expect(screen.getByText(/Archive 1 completed task in/)).toBeVisible();
+	expect(await screen.findByText(/Archive 1 completed task in/)).toBeVisible();
 	mocks.post.mockResolvedValue({ data: { ok: true } });
 	await userEvent.click(screen.getByRole("button", { name: "Retry remaining tasks" }));
 	await waitFor(() => expect(close).toHaveBeenCalledOnce());
@@ -102,6 +123,7 @@ it("keeps one batch running and displays progress until the sequential requests 
 	mocks.post.mockImplementationOnce(() => new Promise((resolve) => { finishFirst = () => resolve({ data: { ok: true } }); }));
 	const { close } = setup();
 	const confirm = screen.getByRole("button", { name: "Archive all completed tasks" });
+	await waitFor(() => expect(confirm).toBeEnabled());
 	fireEvent.click(confirm);
 	fireEvent.click(confirm);
 	await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1));
@@ -119,7 +141,7 @@ it("requires a connected owning host and completed tasks at confirmation time", 
 	expect(screen.getByRole("button", { name: "Archive all completed tasks" })).toBeDisabled();
 	expect(screen.getByRole("alert")).toHaveTextContent("Connect to this host");
 	rerender(true);
-	expect(screen.getByRole("button", { name: "Archive all completed tasks" })).toBeEnabled();
+	await waitFor(() => expect(screen.getByRole("button", { name: "Archive all completed tasks" })).toBeEnabled());
 	act(() => cache.setQueryData(key, [{ ...workspace, sessions: [task("working", { status: "working" })] }]));
 	await waitFor(() => expect(screen.getByRole("button", { name: "Archive all completed tasks" })).toBeDisabled());
 	expect(mocks.post).not.toHaveBeenCalled();
@@ -134,9 +156,11 @@ it.each([
 	["unavailable with stale exited activity", { statusReadiness: "unavailable", activity: { state: "exited", lastActivityAt: "" } }],
 	["missing readiness", { statusReadiness: undefined }],
 ] satisfies [string, Partial<WorkspaceSession>][])("keeps merged tasks with %s out of bulk archive", async (_label, extra) => {
-	setup(true, [task("uncertain", { status: "unknown", scmStatus: "merged", ...extra })]);
+	const sessions = [task("uncertain", { status: "unknown", scmStatus: "merged", ...extra })];
+	setup(true, sessions, { sidebar: [{ ...workspace, sessions }] });
+	await verified();
 	expect(screen.getByText(/Archive 0 completed tasks in/)).toBeVisible();
-	expect(screen.getByText("Tasks whose activity cannot be verified are kept.")).toBeVisible();
+	expect(screen.getByText("Tasks that are active or cannot be verified as completed are kept.")).toBeVisible();
 	const confirm = screen.getByRole("button", { name: "Archive all completed tasks" });
 	expect(confirm).toBeDisabled();
 	await userEvent.click(confirm);
@@ -147,6 +171,7 @@ async function startDelayedBatch() {
 	let finishFirst!: () => void;
 	mocks.post.mockImplementationOnce(() => new Promise((resolve) => { finishFirst = () => resolve({ data: { ok: true } }); }));
 	const view = setup(true, [task("a-completed"), task("b-completed")]);
+	await waitFor(() => expect(screen.getByRole("button", { name: "Archive all completed tasks" })).toBeEnabled());
 	fireEvent.click(screen.getByRole("button", { name: "Archive all completed tasks" }));
 	await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1));
 	return { ...view, finishFirst };
@@ -210,7 +235,7 @@ it("does not add newly completed tasks to the confirmed batch or its partial-fai
 	await waitFor(() => expect(screen.getByText(/Archive 2 completed tasks in/)).toHaveTextContent("Updated project"));
 	await act(async () => finishFirst());
 	expect(await screen.findByRole("alert")).toHaveTextContent("1 of 2 tasks archived. Could not archive 1");
-	expect(screen.getByText(/Archive 1 completed task in/)).toBeVisible();
+	expect(await screen.findByText(/Archive 1 completed task in/)).toBeVisible();
 	expect(screen.getByText("Only failed tasks from this batch will be retried.")).toBeVisible();
 	mocks.post.mockResolvedValue({ data: { ok: true } });
 	await userEvent.click(screen.getByRole("button", { name: "Retry remaining tasks" }));
@@ -241,10 +266,11 @@ it.each([
 ] as const)("keeps an idle merged lead whose additional agent has %s", async (_label, extra) => {
 	mocks.get.mockResolvedValue({ data: { agents: [additionalAgent(extra)] } });
 	const { close } = setup(true, [task("parent")]);
-	await userEvent.click(screen.getByRole("button", { name: "Archive all completed tasks" }));
-	await waitFor(() => expect(close).toHaveBeenCalledOnce());
+	await verified();
+	expect(screen.getByText(/Archive 0 completed tasks in/)).toBeVisible();
+	expect(screen.getByRole("button", { name: "Archive all completed tasks" })).toBeDisabled();
 	expect(mocks.post).not.toHaveBeenCalled();
-	expect(useUiStore.getState().globalToast).toMatchObject({ title: "Archived 0 completed tasks", body: expect.stringContaining("Kept 1 task with active or unverified additional agents.") });
+	expect(close).not.toHaveBeenCalled();
 });
 
 it("allows verified idle/exited additional agents and durably terminated history", async () => {
@@ -254,7 +280,7 @@ it("allows verified idle/exited additional agents and durably terminated history
 		additionalAgent({ id: "terminated", isTerminated: true, statusReadiness: "unavailable", activity: undefined }),
 	] } });
 	const { close } = setup(true, [task("parent")]);
-	await userEvent.click(screen.getByRole("button", { name: "Archive all completed tasks" }));
+	await confirmArchive();
 	await waitFor(() => expect(close).toHaveBeenCalledOnce());
 	expect(mocks.post).toHaveBeenCalledExactlyOnceWith("host-b", "/api/v1/sessions/{sessionId}/kill", { params: { path: { sessionId: "parent" } }, body: undefined });
 });
@@ -262,8 +288,9 @@ it("allows verified idle/exited additional agents and durably terminated history
 it.each([404, 501, 503])("keeps the parent when the additional-agent roster returns HTTP %s", async (status) => {
 	mocks.get.mockResolvedValue({ error: { message: "Roster could not be verified" }, response: { status } });
 	const { close } = setup(true, [task("parent")]);
-	await userEvent.click(screen.getByRole("button", { name: "Archive all completed tasks" }));
-	expect(await screen.findByRole("alert")).toHaveTextContent("0 of 1 tasks archived. Could not archive 1");
+	await verified();
+	expect(await screen.findByRole("alert")).toHaveTextContent("Could not verify additional agents for 1 task");
+	expect(screen.getByRole("button", { name: "Archive all completed tasks" })).toBeDisabled();
 	expect(mocks.post).not.toHaveBeenCalled();
 	expect(close).not.toHaveBeenCalled();
 });
@@ -272,21 +299,23 @@ it.each(["missing data", "network failure"])("requires a verified roster on %s a
 	if (failure === "missing data") mocks.get.mockResolvedValue({ data: {} });
 	else mocks.get.mockRejectedValue(new Error("Roster connection failed"));
 	const { close } = setup(true, [task("parent")]);
-	await userEvent.click(screen.getByRole("button", { name: "Archive all completed tasks" }));
-	expect(await screen.findByRole("alert")).toHaveTextContent("0 of 1 tasks archived. Could not archive 1");
+	await verified();
+	expect(await screen.findByRole("alert")).toHaveTextContent("Could not verify additional agents for 1 task");
 	expect(mocks.post).not.toHaveBeenCalled();
 	mocks.get.mockResolvedValue({ data: { agents: [] } });
-	await userEvent.click(screen.getByRole("button", { name: "Retry remaining tasks" }));
+	await userEvent.click(screen.getByRole("button", { name: "Retry verification" }));
+	await confirmArchive();
 	await waitFor(() => expect(close).toHaveBeenCalledOnce());
 	expect(mocks.post).toHaveBeenCalledOnce();
 });
 
 it("rechecks the lead after a pending roster read before sending its archive request", async () => {
 	let finishRoster!: () => void;
-	mocks.get.mockImplementationOnce(() => new Promise((resolve) => { finishRoster = () => resolve({ data: { agents: [] } }); }));
+	mocks.get.mockResolvedValueOnce({ data: { agents: [] } }).mockImplementationOnce(() => new Promise((resolve) => { finishRoster = () => resolve({ data: { agents: [] } }); }));
 	const { cache, key, close } = setup(true, [task("parent")]);
+	await waitFor(() => expect(screen.getByRole("button", { name: "Archive all completed tasks" })).toBeEnabled());
 	fireEvent.click(screen.getByRole("button", { name: "Archive all completed tasks" }));
-	await waitFor(() => expect(mocks.get).toHaveBeenCalledOnce());
+	await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(2));
 	act(() => cache.setQueryData<WorkspaceSummary[]>(key, (items) => items?.map((item) => item.id !== "project" ? item : {
 		...item, name: "Updated project", sessions: [task("parent", { activity: { state: "active", lastActivityAt: "" } })],
 	})));
@@ -298,12 +327,60 @@ it("rechecks the lead after a pending roster read before sending its archive req
 
 it("checks the roster again on retry and keeps a parent whose additional agent resumed", async () => {
 	mocks.post.mockResolvedValue({ error: { message: "Archive refused" }, response: { status: 409 } });
+	mocks.get.mockResolvedValueOnce({ data: { agents: [] } }).mockResolvedValueOnce({ data: { agents: [] } })
+		.mockResolvedValue({ data: { agents: [additionalAgent({ activity: { state: "active" } })] } });
 	const { close } = setup(true, [task("parent")]);
-	await userEvent.click(screen.getByRole("button", { name: "Archive all completed tasks" }));
+	await confirmArchive();
 	await screen.findByRole("alert");
-	mocks.get.mockResolvedValue({ data: { agents: [additionalAgent({ activity: { state: "active" } })] } });
-	await userEvent.click(screen.getByRole("button", { name: "Retry remaining tasks" }));
-	await waitFor(() => expect(close).toHaveBeenCalledOnce());
+	await verified();
+	expect(screen.getByRole("button", { name: "Retry remaining tasks" })).toBeDisabled();
 	expect(mocks.post).toHaveBeenCalledOnce();
+	expect(close).not.toHaveBeenCalled();
+});
+
+it("does not admit a lead while its additional-agent verification is pending", async () => {
+	let finish!: () => void;
+	mocks.get.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve({ data: { agents: [] } }); }));
+	setup(true, [task("parent")]);
+	await waitFor(() => expect(mocks.get).toHaveBeenCalledOnce());
+	expect(screen.getByRole("button", { name: "Archive all completed tasks" })).toBeDisabled();
+	expect(screen.getByText(/Archive 0 completed tasks in/)).toBeVisible();
+	expect(mocks.post).not.toHaveBeenCalled();
+	await act(async () => finish());
+	await confirmArchive();
+	await waitFor(() => expect(mocks.post).toHaveBeenCalledOnce());
 	expect(mocks.get).toHaveBeenCalledTimes(2);
+});
+
+it("keeps a queued parent when its additional agent starts after admission while the first archive is pending", async () => {
+	let childStarted = false;
+	mocks.get.mockImplementation(async (_host, _path, options) => ({ data: { agents: childStarted && options.params.path.sessionId === "b-completed"
+		? [additionalAgent({ taskParentId: "b-completed", activity: { state: "active" } })] : [] } }));
+	const { close, finishFirst } = await startDelayedBatch();
+	childStarted = true;
+	await act(async () => finishFirst());
+	await waitFor(() => expect(close).toHaveBeenCalledOnce());
+	expect(mocks.post.mock.calls.map((call) => call[2].params.path.sessionId)).toEqual(["a-completed"]);
+	expect(mocks.get.mock.calls.filter((call) => call[2].params.path.sessionId === "b-completed")).toHaveLength(2);
+	expect(useUiStore.getState().globalToast?.body).toContain("Kept 1 task with active or unverified additional agents.");
+});
+
+it.each(["active record", "missing record"])("refreshes an older inactive detail cache with %s before archiving current eligible data", async (old) => {
+	const fresh: WorkspaceSummary[] = [{ ...workspace, sessions: [task("parent")] }];
+	const stale: WorkspaceSummary[] = [{ ...workspace, sessions: old === "active record" ? [task("parent", { activity: { state: "active", lastActivityAt: "" } })] : [] }];
+	const { cache, close } = setup(true, fresh[0].sessions, { cached: stale, sidebar: fresh, server: fresh });
+	cache.setQueryData(remoteSessionsQueryKey("host-b"), [{ id: "parent", projectId: "project", kind: "worker", harness: "codex", status: "merged", statusReadiness: "ready", activity: { state: "idle" } }]);
+	await confirmArchive();
+	await waitFor(() => expect(close).toHaveBeenCalledOnce());
+	expect(mocks.post).toHaveBeenCalledExactlyOnceWith("host-b", "/api/v1/sessions/{sessionId}/kill", { params: { path: { sessionId: "parent" } }, body: undefined });
+	expect(mocks.detailGet.mock.calls.some((call) => call[1] === "/api/v1/sessions")).toBe(true);
+});
+
+it("does not admit a sidebar-eligible task when the refreshed detail snapshot verifies active work", async () => {
+	const sidebar: WorkspaceSummary[] = [{ ...workspace, sessions: [task("parent")] }];
+	setup(true, sidebar[0].sessions, { sidebar, server: [{ ...workspace, sessions: [task("parent", { activity: { state: "active", lastActivityAt: "" } })] }] });
+	await verified();
+	expect(screen.getByRole("button", { name: "Archive all completed tasks" })).toBeDisabled();
+	expect(screen.getByText(/Archive 0 completed tasks in/)).toBeVisible();
+	expect(mocks.post).not.toHaveBeenCalled();
 });
