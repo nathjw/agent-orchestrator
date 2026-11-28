@@ -141,7 +141,6 @@ var commandSpecs = map[string]commandSpec{
 	"copilot":     {args: []string{"help", "config"}, parser: parseCopilotConfigModels},
 	"droid":       {args: []string{"exec", "--help"}, parser: parseDroidHelpModels},
 	"crush":       {args: []string{"models"}, parser: parseProviderIDLines},
-	"fx":          {args: []string{"models", "--json"}, parser: parseFXModels},
 	"mimo-code":   {args: []string{"models"}, parser: parseMiMoModels},
 	// `cmd --list-models` prints `provider/model` followed by a marketing
 	// description, not a display name — see parseCommandCodeModels.
@@ -251,7 +250,7 @@ func Manual(agentID string) ports.AgentModelCatalog {
 func customModelEntryMode(agentID string) ports.CustomModelEntryMode {
 	switch agentID {
 	case "claude-code", "codex", "opencode", "opencode-v2", "grok", "cursor", "qwen", "gemini",
-		"kimi", "muse", "aider", "goose", "autohand", "fx", "unreal-agent", "codewhale", "mimo-code", "deepseek-harness", "openhands", "devin", "hermes", "stakpak":
+		"kimi", "muse", "aider", "goose", "autohand", "unreal-agent", "codewhale", "mimo-code", "deepseek-harness", "openhands", "devin", "hermes", "stakpak":
 		return ports.CustomModelEntryDirect
 	case "docker-agent", "minimax-code", "continue", "cline", "kilocode", "vibe", "pi", "kimchi", "prime-agent":
 		return ports.CustomModelEntryConfigured
@@ -300,11 +299,6 @@ func (d Discoverer) Discover(ctx context.Context, request ports.AgentModelDiscov
 }
 
 func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscoveryRequest) (ports.AgentModelCatalog, error) {
-	if request.AgentID == "fx" && request.CredentialType == "" {
-		return discoverFXCatalog(ctx, request, func(ctx context.Context, binary string, args []string, dir string, env map[string]string) ([]byte, error) {
-			return modelCommand(ctx, binary, args, dir, env).CombinedOutput()
-		})
-	}
 	if request.AgentID == "claude-code" {
 		return discoverClaudeCatalog(ctx, request, d.ClaudeModels)
 	}
@@ -449,9 +443,6 @@ func applyClaudeConfiguredDefault(models []ports.AgentModelInfo, configured stri
 // cached catalog, since the binary alone does not change when settings do.
 func (d Discoverer) CatalogFingerprint(ctx context.Context, request ports.AgentModelDiscoveryRequest) string {
 	fingerprint := CatalogFingerprint(ctx, request.AgentID, request.Binary, request.WorkingDir, request.Env)
-	if request.AgentID == "fx" && request.CredentialType == "" {
-		return fingerprint + ":shared-providers-v1:" + fingerprintConfigPaths([]string{fxSettingsPath(request.Env)})
-	}
 	if request.CredentialType == "" && (hasLocalProviderCatalog(request.AgentID) || browseProviderCredentials[request.AgentID] != nil) {
 		// Replace older task-only snapshots through the normal background refresh.
 		if listsRunnableModels(request.AgentID) {
@@ -1339,23 +1330,6 @@ func parsePiModels(output []byte) ([]ports.AgentModelInfo, error) {
 		models = append(models, item)
 	}
 	return normalize(models), nil
-}
-
-func parseFXModels(output []byte) ([]ports.AgentModelInfo, error) {
-	var response struct {
-		IDs []string `json:"ids"`
-	}
-	if err := json.Unmarshal(output, &response); err != nil {
-		return nil, err
-	}
-	models := make([]ports.AgentModelInfo, 0, len(response.IDs))
-	for _, id := range response.IDs {
-		if id == "" {
-			continue
-		}
-		models = append(models, ports.AgentModelInfo{ID: id, Label: id})
-	}
-	return models, nil
 }
 
 func looksLikeModelID(value string) bool {

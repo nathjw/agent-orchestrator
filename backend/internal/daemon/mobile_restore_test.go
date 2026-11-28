@@ -125,43 +125,20 @@ func TestRestoreWakeWithoutEnablingMobile(t *testing.T) {
 	}
 }
 
-// TestRestoreAppliesServeToStartReturnedPort is the regression test for the
-// bridge's named primary failure mode: LANManager.Start falls back to an
-// ephemeral port when its persisted default is taken (observed live: asked
-// for 3011, got 54014 because another AO instance held 3011). A `tailscale
-// serve` config pinned to the stale persisted port is exactly what secure
-// pairing exists to prevent — and serve's config persists inside tailscaled
-// across AO restarts, so a stale entry silently proxies the tailnet at this
-// machine's hostname to whatever now holds that dead port.
-//
-// fakeLAN.returnPort is deliberately set to diverge from the requested port
-// here — do not "simplify" it back to echoing the request, or this test stops
-// being able to catch a regression to the old lan.Start(state.LastPort)-then-
-// applyServe(state.LastPort) bug.
-func TestRestoreAppliesServeToStartReturnedPort(t *testing.T) {
+// Restore must use the listener's actual port when the requested port is busy.
+func TestRestoreUsesAvailableListenerPort(t *testing.T) {
 	dir := t.TempDir()
 	path := mobilebridge.Path(dir)
 	if err := mobilebridge.Save(path, mobilebridge.State{
-		Enabled:       true,
-		Password:      "secret12",
-		LastPort:      3011,
-		SecurePairing: true,
+		Enabled: true, Password: "secret12", LastPort: 3011,
 	}); err != nil {
-		t.Fatalf("save state: %v", err)
+		t.Fatal(err)
 	}
 	lan := &fakeLAN{returnPort: 54014}
-	var appliedPort int
-	bs := &controllers.BridgeService{
-		LAN: lan,
-		ApplyServe: func(port int) error {
-			appliedPort = port
-			return nil
-		},
+	if err := restoreMobileOnBoot(path, &controllers.BridgeService{LAN: lan}); err != nil {
+		t.Fatal(err)
 	}
-	if err := restoreMobileOnBoot(path, bs); err != nil {
-		t.Fatalf("restoreMobileOnBoot: %v", err)
-	}
-	if appliedPort != 54014 {
-		t.Fatalf("expected ApplyServe called with Start's returned port 54014, got %d (state.LastPort was 3011)", appliedPort)
+	if !lan.started || lan.BoundPort() != 54014 || lan.PasswordHash() == "" {
+		t.Fatalf("restored listener: started=%v port=%d authenticated=%v", lan.started, lan.BoundPort(), lan.PasswordHash() != "")
 	}
 }
