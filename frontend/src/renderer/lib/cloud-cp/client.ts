@@ -100,7 +100,6 @@ import type {
 	CloudCpSessionPinResponse,
 	CloudCpArtifactAccessResponse,
 	CloudCpChatSearchResponse,
-	CloudCpSaveArtifactRequest,
 	CloudCpSessionArtifact,
 	CloudCpWorkspaceDiff,
 	CloudCpWorkspaceDiffFileDetail,
@@ -246,8 +245,6 @@ export interface CloudCpClient {
 		sessionId: string,
 		options?: CloudCpRequestOptions,
 	): Promise<{ artifacts: CloudCpSessionArtifact[] }>;
-	/** Saves an edit of one artifact file made in the app; 409 artifact_changed when the file changed since it was read. */
-	saveSessionArtifact(orgId: string, sessionId: string, body: CloudCpSaveArtifactRequest, options?: CloudCpRequestOptions): Promise<{ artifact: CloudCpSessionArtifact }>;
 	/** Starts the agent again in a live session whose terminal agent exited. */
 	restartSessionAgent(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<{ requested: boolean }>;
 	/** Chat messages across the organization's sessions the caller can see that contain query. */
@@ -913,8 +910,6 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/artifacts/access`, { signal: o?.signal }),
 		listSessionArtifacts: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/artifacts`, { signal: o?.signal }),
-		saveSessionArtifact: (orgId, sessionId, body, o) =>
-			requestJson("PUT", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/artifacts/content`, { body, signal: o?.signal }),
 		restartSessionAgent: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/agent/restart`, { signal: o?.signal }),
 		searchChats: (orgId, query, o) =>

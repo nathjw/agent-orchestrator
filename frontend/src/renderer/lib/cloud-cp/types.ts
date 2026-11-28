@@ -764,14 +764,6 @@ export interface CloudCpSessionArtifact {
 	previousPaths?: string[];
 }
 
-/** PUT /orgs/{orgId}/sessions/{sessionId}/artifacts/content */
-export interface CloudCpSaveArtifactRequest {
-	path: string;
-	content: string;
-	/** The committed file's SHA-256 the edit started from; a changed file answers 409 artifact_changed. */
-	expectedSha256: string;
-}
-
 /** One cloud chat message that matched a search, from GET /orgs/{orgId}/chat-search. */
 export interface CloudCpChatSearchHit {
 	sessionId: string;

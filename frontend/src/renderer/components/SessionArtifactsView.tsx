@@ -1,26 +1,22 @@
 import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useBackNavigation } from "../lib/back-navigation";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ChevronLeft, Code2, Eye, FolderOpen, Maximize2, MessageSquarePlus, Minimize2, SquareTerminal, ZoomIn, ZoomOut } from "@/components/app-icons";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import type { OpenArtifactsTargetId } from "../../shared/editor-handoff";
 import { useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
-import { cloudArtifactFileUrl, useCloudArtifactAccess, usePinnedArtifactUrl } from "../hooks/useCloudArtifacts";
 import { useHostServesMediaVersions, useRestoreArtifactVersion } from "../hooks/useArtifactVersions";
-import { useCloudCp } from "../hooks/useCloudCp";
-import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
-import { CloudArtifactAccessError, sessionArtifactFileQueryOptions, type ArtifactSave } from "../hooks/useSessionWorkspaceFiles";
-import { cloudSessionsQueryKey } from "../hooks/useWorkspaceQuery";
+import { sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFiles";
 import type { ArtifactMenuAction, ArtifactMenuActions } from "../lib/artifact-menu";
-import { ArtifactZoomContext, ArtifactZoomController, MAX_ARTIFACT_ZOOM, MIN_ARTIFACT_ZOOM, ZOOM_CONTROLS_REVEAL_PX, applyZoomShortcut, useArtifactZoomState, useArtifactZoomTarget, wheelZoomFactor, zoomShortcut } from "../lib/artifact-zoom";
+import { ArtifactZoomContext, ArtifactZoomController, MAX_ARTIFACT_ZOOM, MIN_ARTIFACT_ZOOM, ZOOM_CONTROLS_REVEAL_PX, applyZoomShortcut, useArtifactZoomState, wheelZoomFactor, zoomShortcut } from "../lib/artifact-zoom";
 import { aoBridge } from "../lib/bridge";
 import { fileMediaKind } from "../lib/file-media";
 import { artifactContentRoot } from "../lib/artifact-content-url";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
-import { artifactChangeError, canChangeSessionArtifacts, type ArtifactRow } from "../lib/artifacts";
+import { type ArtifactRow } from "../lib/artifacts";
 import { sessionUiKey } from "../lib/hosts";
 import { cn } from "../lib/utils";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
@@ -29,14 +25,13 @@ import { ArtifactActionsMenu } from "./ArtifactActionsMenu";
 import { artifactAtPath, deliverableArtifacts } from "../../../../packages/shared/artifacts/deliverables";
 import { ArtifactGalleryCard } from "./ArtifactGalleryCard";
 import { ArtifactFileView } from "./ArtifactFileView";
-import { CloudArtifactFrame } from "./CloudArtifactFrame";
 import { ArtifactHistoryMenu, ArtifactVersionPreview } from "./ArtifactHistory";
 import { ArtifactPageFrame } from "./ArtifactPageFrame";
 import { Button } from "./ui/button";
 import { DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { BrowserIcon } from "./icons";
-import { FileAnnotationComposer, PanelMessage, RetryButton } from "./WorkspaceDiffView";
+import { FileAnnotationComposer, PanelMessage } from "./WorkspaceDiffView";
 import { GridSpacer, useVirtualGridRows } from "../hooks/useVirtualGridRows";
 
 export type ArtifactOpenRequest = { feedback?: boolean; key: number; path: string };
@@ -380,9 +375,6 @@ function ArtifactViewerFrame({
  */
 function ArtifactViewerBody({
 	artifact,
-	artifactRoot,
-	cloud = false,
-	onAccessRefused,
 	feedbackRequestKey,
 	initialEditing,
 	htmlSource,
@@ -390,9 +382,6 @@ function ArtifactViewerBody({
 	onFeedbackRequestConsumed,
 	onPreviewVersion,
 	previewVersion,
-	readOnly,
-	save,
-	sendMessage,
 	sessionId,
 	toolbarHost,
 	onEditingChange,
@@ -400,14 +389,6 @@ function ArtifactViewerBody({
 	zoomController,
 }: {
 	artifact: SessionArtifact;
-	/** A cloud file's access prefix, which relative links resolve against. */
-	artifactRoot?: string;
-	/** Reads the file through the cloud bridge. */
-	cloud?: boolean;
-	/** Saves an edit to the control plane, for a cloud file. */
-	save?: ArtifactSave;
-	/** Takes a fresh access link for a cloud file whose link was refused. */
-	onAccessRefused?: () => void;
 	feedbackRequestKey?: number;
 	initialEditing?: boolean;
 	htmlSource: boolean;
@@ -415,9 +396,6 @@ function ArtifactViewerBody({
 	onFeedbackRequestConsumed?: (key: number) => void;
 	onPreviewVersion: (version: number | null) => void;
 	previewVersion: number | null;
-	readOnly: boolean;
-	/** Sends feedback to a cloud session's worker. */
-	sendMessage?: (message: string) => Promise<void>;
 	sessionId: string;
 	toolbarHost: HTMLElement | null;
 	onEditingChange?: (editing: boolean) => void;
@@ -444,17 +422,12 @@ function ArtifactViewerBody({
 					<ArtifactFileView
 						artifactName={artifact.name}
 						initialEditing={initialEditing}
-						artifactRoot={artifactRoot}
-						cloud={cloud}
-						onAccessRefused={onAccessRefused}
 						feedbackRequestKey={showingPage ? undefined : feedbackRequestKey}
 						hostId={hostId}
 						onFeedbackRequestConsumed={onFeedbackRequestConsumed}
 						path={artifact.path}
 						rawUrl={artifact.rawUrl}
-						readOnly={readOnly}
-						save={save}
-						sendMessage={sendMessage}
+						readOnly={false}
 						sessionId={sessionId}
 						toolbarHost={previewing || showingPage ? null : toolbarHost}
 						menuActions={previewing || showingPage ? undefined : menuActions}
@@ -471,7 +444,6 @@ function ArtifactViewerBody({
 							name={artifact.name}
 							onFeedbackRequestConsumed={onFeedbackRequestConsumed}
 							path={artifact.path}
-							sendMessage={sendMessage}
 							sessionId={sessionId}
 						>
 							<ArtifactPageFrame key={`${page}:${artifact.updatedAt}`} src={page} title={artifact.name} />
@@ -483,7 +455,7 @@ function ArtifactViewerBody({
 						artifactOrigin={artifactOrigin}
 						hostId={hostId}
 						onBack={() => onPreviewVersion(null)}
-						onRestore={readOnly ? undefined : () => {
+						onRestore={ () => {
 							if (previewVersion !== null) restore.mutate({ version: previewVersion }, { onSuccess: () => onPreviewVersion(null) });
 						}}
 						path={artifact.path}
@@ -512,7 +484,6 @@ function ArtifactPageFeedback({
 	name,
 	onFeedbackRequestConsumed,
 	path,
-	sendMessage,
 	sessionId,
 }: {
 	children: ReactNode;
@@ -524,11 +495,10 @@ function ArtifactPageFeedback({
 	onFeedbackRequestConsumed?: (key: number) => void;
 	path: string;
 	/** Sends feedback to the worker; without it feedback goes through the daemon. */
-	sendMessage?: (message: string) => Promise<void>;
 	sessionId: string;
 }) {
 	const { t } = useTranslation();
-	const annotation = useFileAnnotation(sessionId, { hostId, source: name, sendMessage });
+	const annotation = useFileAnnotation(sessionId, { hostId, source: name });
 	const begin = annotation.begin;
 	useEffect(() => {
 		if (feedbackRequestKey === undefined) return;
@@ -546,48 +516,6 @@ function ArtifactPageFeedback({
 			{target ? <FileAnnotationComposer annotation={annotation} target={target} /> : null}
 			<div className="relative min-h-0 flex-1 overflow-hidden">{children}</div>
 		</div>
-	);
-}
-
-/** A cloud session's HTML artifact, framed from the control plane. */
-function CloudHtmlArtifactView({
-	artifact,
-	feedbackRequestKey,
-	menuActions,
-	onAccessRefused,
-	onFeedbackRequestConsumed,
-	onNavigate,
-	sendMessage,
-	sessionId,
-	url,
-}: {
-	artifact: SessionArtifact;
-	feedbackRequestKey?: number;
-	/** The header's file menu, which takes the feedback action. */
-	menuActions: ArtifactMenuActions;
-	onAccessRefused: () => void;
-	onFeedbackRequestConsumed?: (key: number) => void;
-	/** Called with the path of another file the page opened. */
-	onNavigate: (path: string) => void;
-	sendMessage: (message: string) => Promise<void>;
-	sessionId: string;
-	url: string;
-}) {
-	// The page is in the control plane's opaque origin, so the frame itself
-	// zooms: from the viewer's buttons and shortcuts, not a pinch inside it.
-	const { zoom } = useArtifactZoomTarget();
-	return (
-		<ArtifactPageFeedback
-			feedbackRequestKey={feedbackRequestKey}
-			menuActions={menuActions}
-			name={artifact.name}
-			onFeedbackRequestConsumed={onFeedbackRequestConsumed}
-			path={artifact.path}
-			sendMessage={sendMessage}
-			sessionId={sessionId}
-		>
-			<CloudArtifactFrame onAccessRefused={onAccessRefused} onNavigate={onNavigate} title={artifact.name} url={url} zoom={zoom} />
-		</ArtifactPageFeedback>
 	);
 }
 
@@ -614,26 +542,16 @@ export function SessionArtifactsView({
 }) {
 	const { t } = useTranslation();
 	const openInBrowser = useContext(AppBrowserLinkContext);
-	const cloud = Boolean(session.cloud);
-	const cloudAccess = useCloudArtifactAccess(session, cloud && (session.artifactFiles?.length ?? 0) > 0);
-	const cloudRoot = cloudAccess.data;
-	// A cloud file's URL comes from the session's short-lived access prefix.
-	const artifacts = useMemo(
-		() =>
-			sortedArtifacts(session.artifactFiles ?? []).map((artifact) =>
-				cloud && cloudRoot ? { ...artifact, rawUrl: cloudArtifactFileUrl(cloudRoot, artifact.path, artifact.updatedAt) } : artifact,
-			),
-		[cloud, cloudRoot, session.artifactFiles],
-	);
+	const artifacts = useMemo(() => sortedArtifacts(session.artifactFiles ?? []), [session.artifactFiles]);
 	// The grid lists deliverables only. `artifacts` stays whole, so a link to any
 	// other file of the session still opens below.
 	const listedArtifacts = useMemo(() => deliverableArtifacts(artifacts), [artifacts]);
 	const livePreviewPaths = useMemo(() => new Set(
 		listedArtifacts.filter((artifact) =>
-			(artifact.kind === "html" && (cloud || (artifact.inlineUrl && artifact.rawUrl)))
-			|| (/\.pdf$/i.test(artifact.path) && (cloud || artifact.rawUrl)),
+			(artifact.kind === "html" && (artifact.inlineUrl && artifact.rawUrl))
+			|| (/\.pdf$/i.test(artifact.path) && artifact.rawUrl),
 		).slice(0, 4).map((artifact) => artifact.path),
-	), [listedArtifacts, cloud]);
+	), [listedArtifacts]);
 	const [selectedPath, setSelectedPath] = useState<string | null>(null);
 	// A file a request opened before the session listed it, until the list has
 	// it. Only that file gets the not-listed-yet note: one that leaves the list
@@ -652,26 +570,6 @@ export function SessionArtifactsView({
 	const fileMenuActions = useRef<ArtifactMenuAction[]>([]);
 	const contentRef = useRef<HTMLDivElement>(null);
 	const uiKey = sessionUiKey(session.id, hostId);
-	const { client: cloudClient } = useCloudCp(cloud);
-	const cloudUserId = useCloudMeUserId(cloud);
-	const cloudOrgId = session.cloud?.orgId;
-	// Another member's cloud session files open view only: no edit, restore,
-	// delete or copy of them (the control plane refuses the changes too).
-	const owner = canChangeSessionArtifacts(session.cloud, cloudUserId);
-	const queryClient = useQueryClient();
-	const saveCloudArtifact = useCallback<ArtifactSave>(async ({ content, expectedFileFingerprint, path }) => {
-		if (!cloudOrgId) throw new Error(t("files.saveError"));
-		const { artifact } = await cloudClient.saveSessionArtifact(cloudOrgId, session.id, { path, content, expectedSha256: expectedFileFingerprint })
-			.catch((error: unknown) => { throw artifactChangeError(error, t("artifacts.viewOnly")); });
-		// The file's link changes with it, so the list's refresh reads it again.
-		await queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
-		return { fileFingerprint: artifact.sha256, size: artifact.size };
-	}, [cloudClient, cloudOrgId, queryClient, session.id, t]);
-	// A cloud session's worker gets feedback from the control plane, not the daemon.
-	const sendCloudFeedback = useCallback(async (message: string) => {
-		if (!cloudOrgId) throw new Error(t("files.feedbackError"));
-		await cloudClient.sendSessionMessage(cloudOrgId, session.id, { text: message });
-	}, [cloudClient, cloudOrgId, session.id, t]);
 
 	useEffect(() => { setSelectedPath(null); setAwaitedPath(null); setEditingPath(null); setHtmlSourcePath(null); }, [uiKey]);
 	// History is per file: opening another one starts on its live content.
@@ -728,15 +626,11 @@ export function SessionArtifactsView({
 	useEffect(() => {
 		if (listed && listed.path !== selectedPath) setSelectedPath(listed.path);
 	}, [listed, selectedPath]);
-	// An open cloud file keeps the URL it opened with while the access prefix
-	// is refreshed, so the refresh does not reload it.
-	const pinned = usePinnedArtifactUrl(cloud ? cloudRoot : undefined, cloud ? listed?.path : undefined, listed?.updatedAt);
-	const selected = listed && cloud ? { ...listed, rawUrl: pinned.url } : listed;
+	const selected = listed;
 	const artifactRow = (artifact: SessionArtifact): ArtifactRow => ({
 		...artifact,
 		sessionId: session.id,
 		sessionTitle: session.title ?? "",
-		cloud: session.cloud,
 		hostId,
 	});
 	const openArtifact = (artifact: Pick<SessionArtifact, "path">) => {
@@ -744,42 +638,16 @@ export function SessionArtifactsView({
 		setHtmlSourcePath(null);
 		setSelectedPath(artifact.path);
 	};
-	// Versions are read back as text or, from a daemon that can, by the media
-	// viewers, so a cloud media file and any other binary file, such as an
-	// archive, get no History. This shares the viewer's cached read of the file, which for a
-	// cloud file also shows when its access link was refused.
 	const selectedFile = useQuery({
-		...sessionArtifactFileQueryOptions(session.id, selected?.path ?? "", selected?.rawUrl, t("files.error.loadArtifact"), cloud),
-		// A cloud page is framed, not read, until its source is shown.
-		enabled: Boolean(selected) && (!cloud || (Boolean(selected?.rawUrl) && (selected?.kind !== "html" || htmlSourcePath === selected?.path))),
+		...sessionArtifactFileQueryOptions(session.id, selected?.path ?? "", selected?.rawUrl, t("files.error.loadArtifact")),
+		enabled: Boolean(selected),
 	});
 	const hostServesMediaVersions = useHostServesMediaVersions({
-		enabled: Boolean(hostId && !cloud && selected && fileMediaKind(selected.path)),
+		enabled: Boolean(hostId && selected && fileMediaKind(selected.path)),
 		hostId,
 		path: selected?.path ?? "",
 		sessionId: session.id,
 	});
-	const refetchAccess = cloudAccess.refetch;
-	const repin = pinned.repin;
-	const accessRefused = useCallback(() => {
-		void refetchAccess();
-		repin();
-	}, [refetchAccess, repin]);
-	// A page that opens another file of its session selects it, so the header
-	// names the file shown.
-	const followFrame = useCallback((path: string) => {
-		const artifact = artifactAtPath(session.artifactFiles, path);
-		if (artifact) setSelectedPath(artifact.path);
-	}, [session.artifactFiles]);
-	const readRefused = selectedFile.error instanceof CloudArtifactAccessError;
-	useEffect(() => {
-		if (readRefused) accessRefused();
-	}, [readRefused, accessRefused]);
-	useEffect(() => {
-		if (!selected) setFullscreen(false);
-	}, [selected]);
-	// A trackpad pinch arrives as a wheel event with ctrlKey: it zooms the
-	// artifact, never the app. A page's own pinch comes through its frame.
 	const hasSelection = Boolean(selected);
 	useEffect(() => {
 		const content = contentRef.current;
@@ -797,16 +665,16 @@ export function SessionArtifactsView({
 	if (selected) {
 		const fullscreenLabel = t(fullscreen ? "common.returnToPanel" : "common.maximize");
 		const FullscreenIcon = fullscreen ? Minimize2 : Maximize2;
-		const hasHtmlPreview = selected.kind === "html" && (cloud || (selected.inlineUrl && isInlineArtifactUrl(selected.inlineUrl)));
+		const hasHtmlPreview = selected.kind === "html" && (selected.inlineUrl && isInlineArtifactUrl(selected.inlineUrl));
 		const showingHtmlSource = htmlSourcePath === selected.path;
 		// The page also opens in the session's Browser, the same target as
 		// `ao preview` on its path; full screen is left first since it covers it.
-		const browserUrl = openInBrowser && !cloud && previewVersion === null ? selected.previewUrl : undefined;
+		const browserUrl = openInBrowser && previewVersion === null ? selected.previewUrl : undefined;
 		const artifactNameMenu = (
 			<ArtifactActionsMenu artifact={selected} className="w-fit min-w-0 max-w-full shrink justify-start" hostId={hostId} key={selected.path} session={session}>
 				<ArtifactViewMenuItems
 					fileActions={fileMenuActions}
-					history={(fileMediaKind(selected.path) ? session.cloud || (hostId && !hostServesMediaVersions) : selectedFile.data?.binary) ? null : (
+					history={(fileMediaKind(selected.path) ? (hostId && !hostServesMediaVersions) : selectedFile.data?.binary) ? null : (
 						<ArtifactHistoryMenu fallbackHarness={session.provider} hostId={hostId} onSelect={setPreviewVersion} path={selected.path} selectedVersion={previewVersion} sessionId={session.id} />
 					)}
 					onOpenInAOBrowser={browserUrl ? () => { setFullscreen(false); openInBrowser?.(browserUrl); } : undefined}
@@ -839,7 +707,7 @@ export function SessionArtifactsView({
 								<Button
 									aria-label={fullscreenLabel}
 									aria-pressed={fullscreen}
-									onClick={() => { if (cloud) pinned.refresh(); setFullscreen((current) => !current); }}
+									onClick={() => { setFullscreen((current) => !current); }}
 									size="icon-sm"
 									type="button"
 									variant="quiet"
@@ -852,48 +720,20 @@ export function SessionArtifactsView({
 					</div>
 				</div>
 				<div className="relative min-h-0 flex-1" ref={contentRef}>
-					{cloud && !selected.rawUrl ? (
-						cloudAccess.isError ? (
-							<PanelMessage action={<RetryButton onClick={() => void cloudAccess.refetch()} />}>{t("artifacts.accessError")}</PanelMessage>
-						) : (
-							<PanelMessage>{t("files.loading")}</PanelMessage>
-						)
-					) : cloud && selected.kind === "html" && !showingHtmlSource && previewVersion === null ? (
-						<ArtifactZoomContext.Provider value={zoomController}>
-							<CloudHtmlArtifactView
-								artifact={selected}
-								feedbackRequestKey={request?.feedback && request.path === selected.path ? request.key : undefined}
-								menuActions={fileMenuActions}
-								onAccessRefused={accessRefused}
-								onFeedbackRequestConsumed={onRequestConsumed}
-								onNavigate={followFrame}
-								sendMessage={sendCloudFeedback}
-								sessionId={session.id}
-								url={selected.rawUrl!}
-							/>
-						</ArtifactZoomContext.Provider>
-					) : (
 						<ArtifactViewerBody
 							artifact={selected}
 							htmlSource={showingHtmlSource}
 							initialEditing={editingPath === selected.path && Boolean(selectedFile.data?.editable && selectedFile.data?.fileFingerprint) && !selectedFile.data?.binary && !selectedFile.data?.contentTruncated}
-							artifactRoot={cloud ? pinned.root : undefined}
-							cloud={cloud}
-							onAccessRefused={cloud ? accessRefused : undefined}
 							feedbackRequestKey={request?.feedback && request.path === selected.path ? request.key : undefined}
 							hostId={hostId}
 							onFeedbackRequestConsumed={onRequestConsumed}
 							onPreviewVersion={setPreviewVersion}
 							previewVersion={previewVersion}
-							readOnly={!owner}
-							save={cloud && owner ? saveCloudArtifact : undefined}
-							sendMessage={cloud ? sendCloudFeedback : undefined}
 							sessionId={session.id}
 							toolbarHost={toolbarHost}
 							zoomController={zoomController}
 							menuActions={fileMenuActions}
 						/>
-					)}
 					<ArtifactZoomControls controller={zoomController} />
 				</div>
 			</ArtifactViewerFrame>
@@ -905,7 +745,7 @@ export function SessionArtifactsView({
 			<div className="flex h-8 shrink-0 items-center gap-0.5 pl-3 pr-1 text-sm text-muted-foreground">
 				{renderBreadcrumb ? renderBreadcrumb() : <span className="min-w-0 flex-1 truncate">{t("artifacts.title")}</span>}
 				{/* The artifact directory is on this machine only for a local session. */}
-				{!hostId && !session.cloud && artifacts.length > 0 ? <OpenArtifactsFolderButtons sessionId={session.id} /> : null}
+				{!hostId && artifacts.length > 0 ? <OpenArtifactsFolderButtons sessionId={session.id} /> : null}
 			</div>
 			{/* A file opened by its path (a chat link to one the agent just wrote)
 			    shows once the session lists it; until then, say so rather than
