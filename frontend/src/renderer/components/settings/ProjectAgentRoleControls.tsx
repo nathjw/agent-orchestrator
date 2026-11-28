@@ -5,9 +5,6 @@ import { useTranslation } from "react-i18next";
 import { agentModelsQueryKey, agentModelsQueryOptions, refreshAgentModels, revalidateAgentModels, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { useOfferedModels } from "../../hooks/useOfferedModels";
 import { agentModelDisplayLabel, isConcreteModelID, modelChoiceLabel } from "../../lib/agent-model-choices";
-import { agentLabel } from "../../lib/agent-options";
-import { cloudModelVerdict, listsLocalModelsForCloud } from "../../lib/cloud-model-catalog";
-import { cloudCatalogAsAgentCatalog, useCloudModelCatalog } from "../../hooks/useCloudModelCatalog";
 import { LOCAL_HOST } from "../../lib/hosts";
 import { TaskModelSelection } from "../TaskModelControls";
 import { AgentModelCombobox } from "./AgentModelCombobox";
@@ -16,7 +13,6 @@ import { SettingsOptionMenu } from "./SettingsOptionMenu";
 import { SettingsRow } from "./SettingsRow";
 import { MENU_TRIGGER_CHROME, OptionMenuItem } from "../ui/option-menu";
 import { cn } from "../../lib/utils";
-import { Button } from "../ui/button";
 
 export function AgentModelField({
 	role,
@@ -36,7 +32,6 @@ export function AgentModelField({
 	followCatalogDefaults = true,
 	emptyLabel,
 	independentMode = false,
-	cloudOrgId,
 	warningClassName,
 	keepDefaultSelection = false,
 	roleLabel,
@@ -54,50 +49,24 @@ export function AgentModelField({
 	onEffortChange: (value: string) => void;
 	onValidityChange: (valid: boolean) => void;
 	allowCustomFallback?: boolean;
-	/** Cloud accepts custom model IDs and validates effort at the harness boundary. */
+	/** Restrict effort choices to those accepted by the caller. */
 	supportedEfforts?: readonly string[];
-	/** Local catalog defaults may differ from the Cloud worker runtime. */
+	/** Whether catalog defaults and availability limits apply. */
 	followCatalogDefaults?: boolean;
 	emptyLabel?: string;
-	/** Cloud Cursor can select both a model and a launch mode. */
+	/** Allow selecting a model and launch mode independently. */
 	independentMode?: boolean;
 	/** Where the warning sits in the caller's layout (a row gives it its own line). */
 	warningClassName?: string;
 	/** Named presets keep an explicit native mode instead of inheriting a role. */
 	keepDefaultSelection?: boolean;
 	roleLabel?: string;
-	/**
-	 * A Cloud project's organization: the field then lists Cloud's models for
-	 * the account (the ones its sessions run), and this computer's only where
-	 * Cloud has no list for the agent (an older control plane, opencode).
-	 */
-	cloudOrgId?: string;
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
-	const cloud = useCloudModelCatalog({ orgId: cloudOrgId, agent: agentId, enabled: Boolean(cloudOrgId) && agentId !== "" });
-	const cloudListed = cloud.catalog;
-	// This computer's list stands in only where Cloud has none for the agent (an
-	// older control plane, opencode's credential-scoped list), never after a
-	// failed read: its models may not run in Cloud.
-	const localWanted = !cloudOrgId || listsLocalModelsForCloud(cloud.gap, agentId, projectId);
-	const query = useQuery({ ...agentModelsQueryOptions(agentId, projectId, hostId), enabled: localWanted });
-	const catalog: AgentModelCatalog | undefined = cloudListed
-		? cloudCatalogAsAgentCatalog(agentId, cloudListed)
-		: localWanted ? query.data : undefined;
-	// Cloud is the field's only source (a Cloud project, and not an agent Cloud
-	// lists nothing for that this computer's list stands in for).
-	const cloudSourced = Boolean(cloudOrgId) && !localWanted;
-	const catalogFetching = cloudSourced ? cloud.loading : query.isFetching && !catalog;
-	// Without Cloud's list the field says so, offers to read it again, and keeps
-	// manual entry; it never lists this computer's models in its place.
-	const cloudGapWarning = cloudSourced && !cloudListed && cloud.gap
-		? t(cloud.gap === "unavailable" ? "settings.models.cloudModelsUnavailable" : "settings.models.cloudModelsFailed", { agent: agentLabel(agentId) })
-		: undefined;
-	const readCloudAgain = async () => {
-		await cloud.query.refetch();
-	};
-	// Settings → Harness → Models picks which local models are offered; Cloud keeps its own catalog.
+	const query = useQuery(agentModelsQueryOptions(agentId, projectId, hostId));
+	const catalog: AgentModelCatalog | undefined = query.data;
+	const catalogFetching = query.isFetching && !catalog;
 	const { models: offeredModels } = useOfferedModels(agentId, catalog?.models, { hostId, keep: [model, mode], skip: !followCatalogDefaults });
 	const revalidationQuery = useQuery({
 		queryKey: ["agent-model-revalidation", hostId ?? LOCAL_HOST, agentId, projectId, catalog?.validatedAt ?? ""],
@@ -123,12 +92,7 @@ export function AgentModelField({
 	}, [presetDefault?.id, isMode, onModeChange, onModelChange]);
 
 	const label = roleLabel ? `${roleLabel} ${isMode ? "mode" : "model"}` : t(`settings.models.${role}${isMode ? "Mode" : "Model"}`);
-	// The account's own Cloud list says a saved model will not run: its tasks
-	// start on the agent's default instead (the control plane sees to it).
-	const cloudUnavailable = cloudListed !== undefined && cloudModelVerdict(cloudListed, model) === "unavailable";
 	const warning =
-		cloudGapWarning ??
-		(cloudUnavailable ? t("settings.models.cloudModelUnavailable", { model, agent: agentLabel(agentId) }) : undefined) ??
 		(revalidationQuery.isError ? (revalidationQuery.error instanceof Error ? revalidationQuery.error.message : t("settings.models.validateFailed")) : undefined) ??
 		catalog?.warning ??
 		(query.isError ? (query.error instanceof Error ? query.error.message : t("settings.models.loadFailed")) : undefined);
@@ -141,9 +105,9 @@ export function AgentModelField({
 				disabled={agentId === "" || (query.isFetching && !catalog)}
 				onModelChange={onModelChange} onModeChange={onModeChange} onEffortChange={onEffortChange}
 				onValidityChange={onValidityChange}
-				onRefresh={cloudSourced ? readCloudAgain : async () => { const refreshed = await refreshAgentModels(agentId, projectId, hostId); queryClient.setQueryData(agentModelsQueryKey(agentId, projectId, hostId), refreshed); }}
+				onRefresh={async () => { const refreshed = await refreshAgentModels(agentId, projectId, hostId); queryClient.setQueryData(agentModelsQueryKey(agentId, projectId, hostId), refreshed); }}
 			/>
-			{warning ? <FieldWarning className={cn("text-xs", warningClassName)} warning={warning} onRetry={cloudGapWarning ? readCloudAgain : undefined} /> : null}
+			{warning ? <FieldWarning className={cn("text-xs", warningClassName)} warning={warning} /> : null}
 		</>;
 	}
 
@@ -154,7 +118,7 @@ export function AgentModelField({
 			value: item.id,
 			label: agentModelDisplayLabel(agentId, modelChoiceLabel(item)),
 		}));
-		// Cloud (and a catalog with no marked mode) has no listed default: unset
+		// A catalog with no marked mode has no listed default: unset
 		// means the agent's own default, which the picker names and can return to.
 		const defaultListed = options.some((option) => option.value === defaultMode);
 		const shownMode = selectedMode || (defaultListed ? defaultMode : "") || "";
@@ -173,7 +137,7 @@ export function AgentModelField({
 							followLabel={defaultListed ? undefined : t("settings.models.agentDefaultMode")}
 							footer={!defaultListed && selectedMode ? <OptionMenuItem onSelect={() => { onModeChange(""); onModelChange(""); }}>{t("settings.models.useAgentMode")}</OptionMenuItem> : undefined} />
 					</div>
-					{warning && <FieldWarning className={cn("px-1 text-xs leading-row", warningClassName)} warning={warning} onRetry={cloudGapWarning ? readCloudAgain : undefined} />}
+					{warning && <FieldWarning className={cn("px-1 text-xs leading-row", warningClassName)} warning={warning} />}
 				</>
 			);
 		}
@@ -196,7 +160,7 @@ export function AgentModelField({
 						/>
 					</div>
 				</div>
-				{warning && <FieldWarning className={cn("px-1 text-xs leading-row", warningClassName)} warning={warning} onRetry={cloudGapWarning ? readCloudAgain : undefined} />}
+				{warning && <FieldWarning className={cn("px-1 text-xs leading-row", warningClassName)} warning={warning} />}
 			</>
 		);
 	}
@@ -205,22 +169,18 @@ export function AgentModelField({
 		...item,
 		label: item.id === "auto" ? t("settings.models.autoRouteLabel") : agentModelDisplayLabel(agentId, item.label),
 		...(supportedEfforts ? { efforts: item.efforts ? item.efforts.filter((value) => supportedEfforts.includes(value)) : [...supportedEfforts] } : {}),
-		// Cloud runs the worker's own CLI, so this computer's version limits do not apply.
+		// Explicit choices can opt out of catalog defaults and version limits.
 		...(!followCatalogDefaults ? { isDefault: false, defaultEffort: undefined, requiresVersion: undefined, unavailableReason: undefined } : {}),
 	}));
 	if (supportedEfforts && isConcreteModelID(model) && !models.some((item) => item.id === model)) {
 		models.push({ id: model, label: model, efforts: [...supportedEfforts] });
 	}
-	// Cloud saves only explicit picks, but an unset model still names the one the
+	// When saving explicit picks, an unset model still names the one the
 	// agent uses by default rather than a generic placeholder.
 	const catalogDefault = followCatalogDefaults ? undefined : catalog?.models?.find((item) => item.isDefault && isConcreteModelID(item.id));
 	const unsetLabel = emptyLabel ?? (catalogDefault ? agentModelDisplayLabel(agentId, catalogDefault.label) : undefined);
 	const customModelEntry = catalog?.customModelEntry ?? (catalog?.allowCustom || allowCustomFallback ? "direct" : "none");
 	const refreshCatalog = async () => {
-		if (cloudSourced) {
-			await readCloudAgain();
-			return;
-		}
 		const refreshed = await refreshAgentModels(agentId, projectId, hostId);
 		queryClient.setQueryData(agentModelsQueryKey(agentId, projectId, hostId), refreshed);
 	};
@@ -267,7 +227,7 @@ export function AgentModelField({
 					roleLabel: roleLabel ?? t(`settings.models.${role}Role`),
 				}}
 			/>
-			{warning && <FieldWarning className={cn("px-1 text-xs leading-row", warningClassName)} warning={warning} onRetry={cloudGapWarning ? readCloudAgain : undefined} />}
+			{warning && <FieldWarning className={cn("px-1 text-xs leading-row", warningClassName)} warning={warning} />}
 		</>
 	);
 }
@@ -300,16 +260,6 @@ function ProjectToggleRow({ id, label, description, checked, onCheckedChange }: 
 	);
 }
 
-/** A model field's warning, with a Retry when reading Cloud's list again can clear it. */
-function FieldWarning({ warning, className, onRetry }: { warning: string; className?: string; onRetry?: () => Promise<void> }) {
-	const { t } = useTranslation();
-	if (!onRetry) return <p className={cn("text-warning", className)}>{warning}</p>;
-	return (
-		<div className={cn("flex items-center gap-2", className)}>
-			<p className="min-w-0 text-warning">{warning}</p>
-			<Button size="xs" variant="ghost" className="shrink-0" onClick={() => void onRetry().catch(() => undefined)}>
-				{t("newTask.modelNotice.retry")}
-			</Button>
-		</div>
-	);
+function FieldWarning({ warning, className }: { warning: string; className?: string }) {
+	return <p className={cn("text-warning", className)}>{warning}</p>;
 }

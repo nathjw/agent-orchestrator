@@ -29,7 +29,7 @@ vi.mock("../../renderer/hooks/useAgentModelsQuery", () => ({
 	refreshAgentModels: vi.fn(), revalidateAgentModels: vi.fn(),
 }));
 vi.mock("../../renderer/hooks/useOfferedModels", () => ({ useOfferedModels: (_agent: string, models: unknown[]) => ({ models: models ?? [] }) }));
-vi.mock("../../renderer/hooks/useCloudModelCatalog", () => ({ useCloudModelCatalog: () => ({}), cloudCatalogAsAgentCatalog: vi.fn() }));
+
 vi.mock("../../renderer/components/CreateProjectAgentSheet", () => ({
 	RequiredAgentField: ({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) =>
 		<select aria-label={label} value={value} onChange={event => onChange(event.target.value)}>

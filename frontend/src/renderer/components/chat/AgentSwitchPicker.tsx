@@ -44,7 +44,6 @@ import { Pressable } from "../ui/pressable";
 import { ModelMenuChoices } from "./ModelMenuChoices";
 import { ProviderMark } from "./ProviderMark";
 import { sharesAgentMark } from "../AgentAvatar";
-import { useCloudAgentCatalogOptions } from "../../hooks/useCloudModelCatalog";
 import { ErrorDetails } from "../ErrorDetails";
 import { defaultSwitchPick } from "../../../thin-client/renderer/switch-defaults";
 import { useSessionDefaults } from "../../../thin-client/renderer/session-preferences";
@@ -90,11 +89,6 @@ export function compactsEarly(harness: string | undefined, model = ""): boolean 
 export interface AgentSwitchProps {
 	projectId: string;
 	sessionKind?: string;
-	/**
-	 * A Cloud task's organization: the agents' models are Cloud's for the
-	 * account (the ones its sessions run), not this computer's.
-	 */
-	cloudOrgId?: string;
 	hostId?: string;
 	pending?: PendingAgentSwitch;
 	/** The permission modes the pending agent runs in, strictest first, once known. */
@@ -209,12 +203,7 @@ export function AgentModelPicker({
 }) {
 	const { t } = useTranslation();
 	const { pending, onPendingChange, projectId, hostId } = agentSwitch;
-	const cloudCatalogOptions = useCloudAgentCatalogOptions(agentSwitch.cloudOrgId);
-	// Each agent's model list: Cloud's for a Cloud task, else this computer's.
-	// Both resolve to the pickers' catalog shape (Cloud's through its select),
-	// which is all the queries below read.
-	const catalogOptions = (harness: string) =>
-		(cloudCatalogOptions(harness) ?? agentModelsQueryOptions(harness, projectId, hostId)) as ReturnType<typeof agentModelsQueryOptions>;
+	const catalogOptions = (harness: string) => agentModelsQueryOptions(harness, projectId, hostId);
 	// The agents to offer before a session exists, in place of the chat switch targets.
 	const choices = agentSwitch.agents;
 	const readiness = useAgentReadinessQuery(true, hostId).data?.agents;

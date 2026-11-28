@@ -23,7 +23,6 @@ import { RequiredAgentField } from "./CreateProjectAgentSheet";
 import { buildIntake } from "./IntakeFields";
 import { ReviewerSelect, reviewerTrustWarning } from "./ReviewerSelect";
 import { ProjectSettingsEditor, type ProjectAgentPickerProps, type ProjectSettingsDraft } from "./ProjectSettingsEditor";
-import { CloudProjectSettingsAdapter } from "./CloudProjectSettingsForm";
 import { SettingsRow } from "./settings/SettingsRow";
 import { Button } from "./ui/button";
 
@@ -59,18 +58,11 @@ type ProjectSettingsFormProps = {
 	projectId: string;
 	/** Installation ID of the self-hosted daemon that owns this project. */
 	hostId?: string;
-	cloudOrgId?: string;
 	section?: ProjectSettingsSection;
 	onSaveState?: (state: ProjectSettingsSaveState) => void;
 };
 
-export function ProjectSettingsForm(props: ProjectSettingsFormProps) {
-	return props.cloudOrgId !== undefined
-		? <CloudProjectSettingsAdapter {...props} cloudOrgId={props.cloudOrgId} />
-		: <LocalProjectSettingsAdapter {...props} />;
-}
-
-function LocalProjectSettingsAdapter({
+export function ProjectSettingsForm({
 	projectId,
 	hostId,
 	section = "general",

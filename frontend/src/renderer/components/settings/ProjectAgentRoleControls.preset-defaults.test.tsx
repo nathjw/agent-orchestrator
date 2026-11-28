@@ -22,10 +22,7 @@ vi.mock("../../hooks/useAgentModelsQuery", () => ({
 vi.mock("../../hooks/useOfferedModels", () => ({
 	useOfferedModels: (_agent: unknown, models: unknown) => ({ models: models ?? [] }),
 }));
-vi.mock("../../hooks/useCloudModelCatalog", () => ({
-	useCloudModelCatalog: () => ({}),
-	cloudCatalogAsAgentCatalog: vi.fn(),
-}));
+
 vi.mock("./AgentModelCombobox", () => ({ AgentModelCombobox: ({ value }: { value: string }) => <span>{value}</span> }));
 vi.mock("./SettingsOptionMenu", () => ({ SettingsOptionMenu: () => null }));
 afterEach(() => {
