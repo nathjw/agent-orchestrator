@@ -17,7 +17,7 @@ func TestCommandTerminalHandlesReconcilesOwnership(t *testing.T) {
 	}}
 	svc := newTestService(newFakeShellRuntime(), store, nil)
 	handles, err := svc.CommandTerminalHandles(t.Context(), "agentauth:codex")
-	if err != nil || !reflect.DeepEqual(handles, []string{"codex", "legacy"}) {
-		t.Fatalf("retained command handles = %v, %v; want codex and legacy", handles, err)
+	if err != nil || !reflect.DeepEqual(handles, []string{"codex"}) {
+		t.Fatalf("retained command handles = %v, %v; want only codex", handles, err)
 	}
 }

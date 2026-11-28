@@ -78,7 +78,7 @@ type Config struct {
 	ShutdownTimeout          time.Duration
 	InstallerShutdownTimeout time.Duration
 	// RunFilePath is where the PID + port handshake file (running.json) is
-	// written so the Electron supervisor can discover and reap the daemon.
+	// written for daemon discovery by the host CLI.
 	RunFilePath string
 	// DataDir is the directory holding durable SQLite state: DB and WAL files.
 	// It is created on first use by the storage layer.
@@ -90,9 +90,8 @@ type Config struct {
 	// Agent is the compatibility agent adapter id selected by AO_AGENT;
 	// startSession fails fast if no adapter with this id is registered.
 	Agent string
-	// AppRunID identifies one desktop-app launch and scopes transient command
-	// terminals to it. User shells survive across launches. The supervisor keeps
-	// this constant across daemon restarts; bare daemons mint a fresh id per boot.
+	// AppRunID identifies this daemon boot and scopes transient command terminals.
+	// User shells survive across boots.
 	AppRunID string
 	// AllowedOrigins are the browser origins granted CORS read access (see
 	// DefaultAllowedOrigins). Overridden by AO_ALLOWED_ORIGINS.
@@ -133,8 +132,6 @@ func (c Config) Addr() string {
 //	AO_RUN_FILE          running.json path   (default ~/.ao/running.json)
 //	AO_DATA_DIR          durable state dir   (default ~/.ao/data)
 //	AO_AGENT             compatibility agent id (default claude-code)
-//	AO_APP_RUN_ID        desktop-app launch id, set by the Electron supervisor
-//	                     (default: a fresh id minted per daemon boot)
 //	AO_ALLOWED_ORIGINS   CORS origins, comma-separated (default DefaultAllowedOrigins)
 //	AO_GITLAB_ALLOWED_HOSTS    comma-separated self-managed GitLab hosts (each may include :port)
 //	AO_GITLAB_HOST_TOKENS      host=token,host=token per-host token overrides
@@ -190,14 +187,7 @@ func Load() (Config, error) {
 		cfg.Agent = raw
 	}
 
-	// A missing AO_APP_RUN_ID means nothing is supervising this daemon, so this
-	// boot IS the run: mint an id rather than leaving it empty, which would make
-	// every boot share one run id and defeat orphan detection entirely.
-	if raw := os.Getenv("AO_APP_RUN_ID"); raw != "" {
-		cfg.AppRunID = raw
-	} else {
-		cfg.AppRunID = newAppRunID()
-	}
+	cfg.AppRunID = newAppRunID()
 
 	if raw, ok := os.LookupEnv("AO_ALLOWED_ORIGINS"); ok && raw != "" {
 		// Explicit override replaces the defaults entirely so a deployment can
@@ -318,9 +308,8 @@ func parsePositiveDuration(name, raw string) (time.Duration, error) {
 	return d, nil
 }
 
-// newAppRunID mints the fallback launch id used when no supervising app
-// supplied one. Randomness (not a timestamp or PID) is what guarantees two
-// boots never collide, which is what orphan detection relies on. A failure to
+// newAppRunID mints a daemon boot identity. Randomness avoids collisions between
+// boots, which orphan detection relies on. A failure to
 // read entropy falls back to the boot time — worse, but still monotonic enough
 // to distinguish runs, and never worth refusing to start the daemon over.
 func newAppRunID() string {
@@ -333,7 +322,7 @@ func newAppRunID() string {
 
 // resolveRunFilePath picks where running.json lives. An explicit AO_RUN_FILE
 // wins; otherwise it sits under the canonical AO home directory so the CLI and
-// Electron supervisor share one handshake location.
+// daemon share one handshake location.
 func resolveRunFilePath() (string, error) {
 	if p, ok := os.LookupEnv("AO_RUN_FILE"); ok && p != "" {
 		return absOverride("AO_RUN_FILE", p)

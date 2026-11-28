@@ -151,9 +151,8 @@ func (s *Service) IsShellTerminalChildAlive(ctx context.Context, handleID string
 	return s.runtime.IsChildAlive(ctx, ports.RuntimeHandle{ID: strings.TrimSpace(handleID)})
 }
 
-// CommandTerminalHandles returns this app launch's commands for a trusted
-// workflow. Commands predating ownership metadata are included conservatively:
-// their editable title cannot establish which credential store they use.
+// CommandTerminalHandles returns this daemon boot's commands for an exact
+// trusted workflow owner; editable titles do not establish ownership.
 // Child liveness must still be checked; retained scrollback is not a live command.
 func (s *Service) CommandTerminalHandles(ctx context.Context, owner string) ([]string, error) {
 	records, err := s.store.SelectShellTerminalsByAppRunID(ctx, s.appRunID)
@@ -162,7 +161,7 @@ func (s *Service) CommandTerminalHandles(ctx context.Context, owner string) ([]s
 	}
 	var handles []string
 	for _, rec := range records {
-		if rec.Transient && (rec.CommandOwner == owner || rec.CommandOwner == "") {
+		if rec.Transient && owner != "" && rec.CommandOwner == owner {
 			handles = append(handles, rec.HandleID)
 		}
 	}
@@ -850,6 +849,9 @@ func nextShellTerminalTitle(terminals []ShellTerminalRecord) string {
 const maxShellTerminalTitleLen = 80
 
 func validateOpenCommandTerminalInput(in OpenCommandTerminalInput) error {
+	if strings.TrimSpace(in.Owner) == "" {
+		return apierr.Invalid("SHELL_TERMINAL_OWNER_REQUIRED", "A command workflow owner is required", nil)
+	}
 	if len(in.Argv) == 0 {
 		return apierr.Invalid("SHELL_TERMINAL_COMMAND_REQUIRED", "A shell terminal command is required", nil)
 	}

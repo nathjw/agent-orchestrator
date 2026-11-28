@@ -394,3 +394,18 @@ func TestLoadManagedHarnessInstallsToggle(t *testing.T) {
 		t.Fatalf("off: managed installs = %t, %v", cfg.ManagedHarnessInstalls, err)
 	}
 }
+
+func TestLoadMintsDistinctDaemonBootIDs(t *testing.T) {
+	t.Setenv("AO_APP_RUN_ID", "retired-supervisor-id")
+	first, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.AppRunID == "" || second.AppRunID == "" || first.AppRunID == second.AppRunID || first.AppRunID == "retired-supervisor-id" {
+		t.Fatalf("daemon boots must have independent identities: %q, %q", first.AppRunID, second.AppRunID)
+	}
+}
