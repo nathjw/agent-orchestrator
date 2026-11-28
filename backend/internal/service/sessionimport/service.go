@@ -498,15 +498,12 @@ func codexSegments(paths []string) []string {
 }
 
 // nativeID names the conversation as its reader will: the JSONL file name for
-// Claude and Qwen, the UUID after the timestamp for Pi, OMP and Kimchi, and
-// otherwise the key discovery set, such as Codex's thread id.
+// Claude and Qwen, otherwise the key discovery set, such as Codex's thread id.
 func (f sourceFiles) nativeID() string {
 	if len(f.paths) > 0 {
 		switch f.harness {
 		case domain.HarnessClaudeCode, domain.HarnessQwen:
 			return strings.TrimSuffix(filepath.Base(f.paths[0]), ".jsonl")
-		case domain.HarnessPi, domain.HarnessOMP, domain.HarnessKimchi:
-			return piFamilyNativeID(f.paths[0])
 		}
 	}
 	return f.key

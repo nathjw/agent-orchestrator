@@ -218,27 +218,6 @@ func TestParseOpenCodeSkipsFailedAndMalformedSteps(t *testing.T) {
 	}
 }
 
-func TestParseKiloStepsKeepKiloCost(t *testing.T) {
-	record := jsonlRecord{Offset: 1, Data: []byte(`{"part_id":"prt_1","session_id":"ses_root","time_created":1793465755757,"provider_id":"zai","model_id":"glm-4.5","step":{"reason":"stop","type":"step-finish","tokens":{"total":12650,"input":12593,"output":13,"reasoning":1,"cache":{"write":0,"read":43}},"cost":0.00759133}}`)}
-	kilo := parseRecords(openCodeTestSource(domain.UsageSourceKiloDB), []jsonlRecord{record}, 1, time.Now())
-	openCode := parseRecords(openCodeTestSource(domain.UsageSourceOpenCodeDB), []jsonlRecord{record}, 1, time.Now())
-	if kilo.err != nil || len(kilo.Events) != 1 || openCode.err != nil || len(openCode.Events) != 1 {
-		t.Fatalf("kilo = %+v, opencode = %+v", kilo, openCode)
-	}
-	event := kilo.Events[0]
-	if event.BillingProviderID != "zai" || tokenValue(event.Tokens.InputTokens) != 12636 ||
-		tokenValue(event.Tokens.CachedInputTokens) != 43 || tokenValue(event.Tokens.OutputTokens) != 14 {
-		t.Fatalf("kilo event = %+v", event)
-	}
-	if event.Costs.EstimatedCostNanos == nil || *event.Costs.EstimatedCostNanos != 7_591_330 ||
-		event.Costs.PricingVersion != kiloPricingVersion {
-		t.Fatalf("kilo costs = %+v", event.Costs)
-	}
-	if event.SourceEventKey == openCode.Events[0].SourceEventKey {
-		t.Fatal("Kilo and OpenCode share an event key namespace")
-	}
-}
-
 func TestParseOpenCodeKeepsZeroCostOnOwnGateway(t *testing.T) {
 	step := `"step":{"type":"step-finish","tokens":{"input":100,"output":2,"reasoning":0,"cache":{"read":0,"write":0}},"cost":0}`
 	for _, tt := range []struct {
@@ -247,7 +226,6 @@ func TestParseOpenCodeKeepsZeroCostOnOwnGateway(t *testing.T) {
 		version  string
 	}{
 		{domain.UsageSourceOpenCodeDB, "opencode", openCodePricingVersion},
-		{domain.UsageSourceKiloDB, "kilo", kiloPricingVersion},
 	} {
 		record := jsonlRecord{Offset: 1, Data: []byte(`{"part_id":"prt_1","session_id":"ses_root","time_created":1793465755757,"provider_id":"` + tt.provider + `","model_id":"free-model",` + step + `}`)}
 		result := parseRecords(openCodeTestSource(tt.kind), []jsonlRecord{record}, 1, time.Now())
