@@ -11,7 +11,7 @@ vi.mock("../../../hooks/useSettings", () => ({
 }));
 vi.mock("../../../hooks/useAgentModelsQuery", () => ({
 	agentModelsQueryOptions: () => ({
-		queryKey: ["agent-models", "cursor"],
+		queryKey: ["agent-models", "opencode"],
 		queryFn: async () => ({
 			models: [
 				{ id: "claude-opus-4-8-high", label: "Claude Opus 4.8 High", isDefault: true },
@@ -23,15 +23,15 @@ vi.mock("../../../hooks/useAgentModelsQuery", () => ({
 }));
 
 describe("HarnessModelsPanel", () => {
-	it("switches a Cursor model's variants together", async () => {
+	it("disables an individual OpenCode model", async () => {
 		render(
 			<QueryClientProvider client={new QueryClient()}>
-				<HarnessModelsPanel agentId="cursor" installed needsLogin={false} onOpenAccount={() => {}} />
+				<HarnessModelsPanel agentId="opencode" installed needsLogin={false} onOpenAccount={() => {}} />
 			</QueryClientProvider>,
 		);
-		const opus = await screen.findByRole("switch", { name: /Claude Opus 4.8/ });
-		expect(screen.getAllByRole("switch")).toHaveLength(2);
+		const opus = await screen.findByRole("switch", { name: /Claude Opus 4.8 High(?! Thinking)/ });
+		expect(screen.getAllByRole("switch")).toHaveLength(3);
 		await userEvent.click(opus);
-		expect(update).toHaveBeenCalledWith({ agentId: "cursor", disabledModels: ["claude-opus-4-8-high", "claude-opus-4-8-thinking-high"] });
+		expect(update).toHaveBeenCalledWith({ agentId: "opencode", disabledModels: ["claude-opus-4-8-high"] });
 	});
 });

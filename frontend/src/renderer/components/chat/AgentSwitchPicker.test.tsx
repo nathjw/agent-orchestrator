@@ -20,13 +20,13 @@ vi.mock("../../hooks/useProviderConnections", () => ({ useProviderConnections: (
 vi.mock("../../hooks/useAgentModelsQuery", () => ({
 	agentModelsQueryOptions: (agent: string) => ({
 		queryKey: ["agent-models", agent],
-		queryFn: async () => agent === "droid" ? {
+		queryFn: async () => agent === "qwen" ? {
 			models: [], refreshState: "error",
-			refreshError: "droid failed to start: Cannot find module 'tree-sitter'\n    at Module._resolveFilename",
+			refreshError: "qwen failed to start: Cannot find module 'tree-sitter'\n    at Module._resolveFilename",
 		} : ({
 			models: agent === "codex"
 				? [{ id: "gpt-x", label: "GPT X", isDefault: true, efforts: ["low", "high"], defaultEffort: "high" }]
-				: agent === "cursor"
+				: agent === "opencode"
 					? ["claude-opus-4-8-high", "claude-opus-4-8-thinking-high"].map((id) => ({ id, label: id }))
 					: [],
 		}),
@@ -96,16 +96,16 @@ describe("AgentModelPicker", () => {
 	it.each(["Fast mode", "Thinking"])("keeps the parent menu open after toggling %s", async (label) => {
 		const user = userEvent.setup();
 		const onToggle = vi.fn();
-		open(undefined, false, "cursor", { fast: false, thinking: false, onToggleFast: onToggle, onToggleThinking: onToggle });
+		open(undefined, false, "opencode", { fast: false, thinking: false, onToggleFast: onToggle, onToggleThinking: onToggle });
 		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 		await user.click(screen.getByRole("switch", { name: label }));
 		expect(onToggle).toHaveBeenCalledExactlyOnceWith(true);
 		expect(screen.queryAllByRole("menu")).toHaveLength(1);
 	});
 
-	it("keeps a running Cursor chat's own effort and thinking", async () => {
+	it("keeps a running OpenCode chat's own effort and thinking", async () => {
 		const user = userEvent.setup();
-		open(undefined, false, "cursor", { thinking: true, onToggleThinking: vi.fn() });
+		open(undefined, false, "opencode", { thinking: true, onToggleThinking: vi.fn() });
 		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 		expect(screen.getByRole("menuitem", { name: /Effort.*High/ })).toBeInTheDocument();
 		expect(screen.getByText("Thinking")).toBeInTheDocument();
@@ -113,7 +113,7 @@ describe("AgentModelPicker", () => {
 
 	it("keeps the settings in place while the agent answers a change", async () => {
 		const user = userEvent.setup();
-		open(undefined, false, "cursor", { thinking: true, onToggleThinking: vi.fn() }, true);
+		open(undefined, false, "opencode", { thinking: true, onToggleThinking: vi.fn() }, true);
 		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 		expect(screen.queryByText("Loading settings")).not.toBeInTheDocument();
 		expect(screen.getByRole("menuitem", { name: /Effort/ })).toBeInTheDocument();
@@ -215,14 +215,14 @@ describe("AgentModelPicker", () => {
 		const user = userEvent.setup();
 		const favorites = [
 			{ harness: "claude-code", row: "opus", model: "opus", label: "Opus" },
-			{ harness: "cursor", row: "claude-opus-4-8", model: "claude-opus-4-8-high", label: "Opus" },
+			{ harness: "opencode", row: "claude-opus-4-8", model: "claude-opus-4-8-high", label: "Opus" },
 		];
 		favorites.forEach((favorite) => toggleModelFavorite(favorite));
 		try {
 			open();
 			await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 			expect(screen.getByRole("menuitemradio", { name: "Opus, Claude Code" })).toBeInTheDocument();
-			expect(screen.getByRole("menuitemradio", { name: "Opus, Cursor" })).toBeInTheDocument();
+			expect(screen.getByRole("menuitemradio", { name: "Opus, OpenCode" })).toBeInTheDocument();
 		} finally {
 			act(() => favorites.forEach((favorite) => toggleModelFavorite(favorite)));
 		}
@@ -349,7 +349,6 @@ describe("AgentModelPicker", () => {
 		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 		await user.click(screen.getByRole("menuitem", { name: /Agent/ }));
 		expect(await screen.findByRole("menuitemradio", { name: "Codex" })).toBeInTheDocument();
-		expect(screen.queryByRole("menuitemradio", { name: "Pi" })).not.toBeInTheDocument();
 		expect(unavailableGet).toHaveBeenCalledWith("/api/v1/agents/chat/unavailable", expect.anything());
 	});
 
@@ -393,18 +392,11 @@ describe("AgentModelPicker", () => {
 
 	it("says why the pending agent has no models", async () => {
 		const user = userEvent.setup();
-		open({ harness: "droid" });
+		open({ harness: "qwen" });
 		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
-		expect(await screen.findByText("Couldn't load Droid's models: droid failed to start: Cannot find module 'tree-sitter'")).toBeInTheDocument();
+		expect(await screen.findByText("Couldn't load Qwen's models: qwen failed to start: Cannot find module 'tree-sitter'")).toBeInTheDocument();
 	});
 
-	it("offers Cursor's thinking when a terminal switches to it", async () => {
-		const user = userEvent.setup();
-		const { onPendingChange } = open({ harness: "cursor", model: "claude-opus-4-8-high" }, true);
-		await user.click(screen.getByRole("button", { name: "Agent running in this terminal" }));
-		await user.click(await screen.findByText("Thinking"));
-		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "cursor", model: "claude-opus-4-8-thinking-high" }));
-	});
 
 	it("offers only the agent row for a terminal's running agent", async () => {
 		const user = userEvent.setup();
