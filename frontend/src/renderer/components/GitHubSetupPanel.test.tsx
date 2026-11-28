@@ -14,10 +14,9 @@ vi.mock("./InstallDependencyDialog", () => ({
 	InstallAction: () => null,
 	useInstallRunner: () => ({ inspect: vi.fn(), running: false, jobFor: () => undefined, inspectionFinished: () => false, target: null, start: vi.fn() }),
 }));
-vi.mock("./GitHubRepoPicker", () => ({ GitHubRepoPicker: () => null, preloadGitHubRepos: vi.fn() }));
 vi.mock("./TerminalPane", () => ({ TerminalPane: () => null }));
 
-import { GitHubSetupPanel } from "./FirstRunSteps";
+import { GitHubSetupPanel } from "./GitHubSetupPanel";
 
 describe("GitHub setup completion", () => {
 	beforeEach(() => {

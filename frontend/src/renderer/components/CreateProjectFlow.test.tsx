@@ -152,17 +152,13 @@ vi.mock("./CreateProjectAgentSheet", async (importOriginal) => ({
 // These tests only care whether the clone flow is on screen and that the
 // droppedPath guard leaves it alone, so a thin stub keeps the suite focused.
 vi.mock("./CloneRepositoryDialog", () => ({
-	default: ({ disabled, error, firstRun, open, onBack, onChange, onClose, onContinue, onOpenLocalFolder, onStartStandaloneAgent, onChatsImported, onUseExisting, progress, value }: {
+	default: ({ disabled, error, open, onBack, onChange, onClose, onContinue, onUseExisting, progress, value }: {
 		disabled?: boolean;
 		error?: string | null;
-		firstRun?: boolean;
 		onBack?: () => void;
 		onChange?: (value: { remoteUrl: string; destinationParent: string }) => void;
 		onClose?: () => void;
 		onContinue?: (selection: { remoteUrl: string; destinationParent: string; targetPath: string }) => void;
-		onOpenLocalFolder?: () => void;
-		onStartStandaloneAgent?: () => void;
-		onChatsImported?: () => void;
 		onUseExisting?: (path: string) => void;
 		open: boolean;
 		progress?: { phase: string } | null;
@@ -178,9 +174,6 @@ vi.mock("./CloneRepositoryDialog", () => ({
 				/>
 				<button type="button" onClick={onBack}>Back clone</button>
 				<button type="button" onClick={onClose}>Close clone</button>
-				{firstRun ? <button type="button" onClick={onOpenLocalFolder}>Open a local folder</button> : null}
-				{firstRun ? <button type="button" onClick={onStartStandaloneAgent}>Start a standalone agent</button> : null}
-				{onChatsImported ? <button type="button" onClick={onChatsImported}>Chats imported</button> : null}
 				<button type="button" disabled={disabled} onClick={() => onUseExisting?.("/repo/existing")}>Use existing checkout</button>
 				<button type="button" onClick={() => onContinue?.({ remoteUrl: "file:///source/empty-repository.git", destinationParent: "/repo", targetPath: "/repo/empty-repository" })}>
 					Continue clone
@@ -304,76 +297,6 @@ beforeEach(() => {
 	githubDaemonMocks.saveGitHubPAT.mockReset().mockResolvedValue(undefined);
 	window.localStorage.clear();
 	useUiStore.setState({ globalToast: null, globalToasts: [], projectCreationPending: false });
-});
-
-describe("first run project actions", () => {
-	it("keeps the first run modal behind the native picker and after cancellation", async () => {
-		const onFirstRunDismiss = vi.fn();
-		let resolvePicker!: (path: string | null) => void;
-		bridgeMocks.chooseDirectory.mockImplementation(() => new Promise<string | null>((resolve) => { resolvePicker = resolve; }));
-		const props = { ...noop, mode: "choose" as const, firstRunClone: true, onFirstRunDismiss };
-		const { rerender } = render(<CreateProjectFlow {...props} sourceSignal={null} />);
-		rerender(<CreateProjectFlow {...props} sourceSignal={{ source: "clone", nonce: 1 }} />);
-		expect(await screen.findByTestId("clone-dialog")).toBeInTheDocument();
-		expect(apiMocks.POST).not.toHaveBeenCalled();
-		fireEvent.click(screen.getByRole("button", { name: "Open a local folder" }));
-		await waitFor(() => expect(bridgeMocks.chooseDirectory).toHaveBeenCalledOnce());
-		expect(screen.getByTestId("clone-dialog")).toBeInTheDocument();
-		expect(onFirstRunDismiss).not.toHaveBeenCalled();
-		await act(async () => resolvePicker(null));
-		expect(screen.getByTestId("clone-dialog")).toBeInTheDocument();
-		expect(onFirstRunDismiss).not.toHaveBeenCalled();
-	});
-
-	it("closes the first run modal only after the selected local folder is validated", async () => {
-		const onFirstRunDismiss = vi.fn();
-		bridgeMocks.chooseDirectory.mockResolvedValue("/repo/project");
-		let resolveValidation!: (value: { data: ReturnType<typeof projectValidation> }) => void;
-		apiMocks.POST.mockImplementationOnce(() => new Promise((resolve) => { resolveValidation = resolve; }));
-		const props = { ...noop, mode: "choose" as const, firstRunClone: true, onFirstRunDismiss };
-		const { rerender } = render(<CreateProjectFlow {...props} sourceSignal={null} />);
-		rerender(<CreateProjectFlow {...props} sourceSignal={{ source: "clone", nonce: 1 }} />);
-		fireEvent.click(await screen.findByRole("button", { name: "Open a local folder" }));
-		await waitFor(() => expect(apiMocks.POST).toHaveBeenCalledOnce());
-		expect(screen.getByTestId("clone-dialog")).toBeInTheDocument();
-		expect(onFirstRunDismiss).not.toHaveBeenCalled();
-		await act(async () => resolveValidation({ data: projectValidation("/repo/project") }));
-		expect(await screen.findByTestId("agent-sheet")).toBeInTheDocument();
-		expect(screen.queryByTestId("clone-dialog")).not.toBeInTheDocument();
-		expect(onFirstRunDismiss).toHaveBeenCalledExactlyOnceWith("local_folder");
-	});
-
-	it("reports standalone through its real callback", async () => {
-		const onFirstRunDismiss = vi.fn();
-		const onCreateStandaloneAgent = vi.fn();
-		const props = { ...noop, mode: "choose" as const, firstRunClone: true, onFirstRunDismiss, onCreateStandaloneAgent };
-		const { rerender } = render(<CreateProjectFlow {...props} sourceSignal={null} />);
-		rerender(<CreateProjectFlow {...props} sourceSignal={{ source: "clone", nonce: 1 }} />);
-		fireEvent.click(await screen.findByRole("button", { name: "Start a standalone agent" }));
-		expect(onCreateStandaloneAgent).toHaveBeenCalledOnce();
-		expect(onFirstRunDismiss).toHaveBeenCalledExactlyOnceWith("standalone");
-		expect(apiMocks.POST).not.toHaveBeenCalled();
-	});
-
-	it("ends the first run prompt once earlier chats were imported, and reports it", async () => {
-		const onFirstRunDismiss = vi.fn();
-		const props = { ...noop, mode: "choose" as const, firstRunClone: true, onFirstRunDismiss };
-		const { rerender } = render(<CreateProjectFlow {...props} sourceSignal={null} />);
-		rerender(<CreateProjectFlow {...props} sourceSignal={{ source: "clone", nonce: 1 }} />);
-		fireEvent.click(await screen.findByRole("button", { name: "Chats imported" }));
-		expect(onFirstRunDismiss).toHaveBeenCalledExactlyOnceWith("import");
-		await waitFor(() => expect(screen.queryByTestId("clone-dialog")).not.toBeInTheDocument());
-		expect(apiMocks.POST).not.toHaveBeenCalled();
-	});
-
-	it("reports dismissing the first run clone dialog", async () => {
-		const onFirstRunDismiss = vi.fn();
-		const props = { ...noop, mode: "choose" as const, firstRunClone: true, onFirstRunDismiss };
-		const { rerender } = render(<CreateProjectFlow {...props} sourceSignal={null} />);
-		rerender(<CreateProjectFlow {...props} sourceSignal={{ source: "clone", nonce: 1 }} />);
-		fireEvent.click(await screen.findByRole("button", { name: "Close clone" }));
-		await waitFor(() => expect(onFirstRunDismiss).toHaveBeenCalledExactlyOnceWith("dismissed"));
-	});
 });
 
 describe("CreateProjectFlow remote host", () => {

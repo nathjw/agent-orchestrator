@@ -84,7 +84,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 });
 
 import { SessionsBoard } from "../../components/SessionsBoard";
-import { GitHubSetupPanel } from "../../components/FirstRunSteps";
+import { GitHubSetupPanel } from "../../components/GitHubSetupPanel";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { shellTerminalsQueryKey } from "../../hooks/useShellTerminals";
 import type { WorkspaceSummary } from "../../types/workspace";
@@ -286,14 +286,11 @@ describe("global board first launch", () => {
 			expect(postMock).not.toHaveBeenCalled();
 		});
 
-		it("preserves the app-owned login across skipping setup and remounting", async () => {
+		it("preserves the app-owned login across unmounting and remounting", async () => {
 			respondWith([], [], false);
-			const onSkip = vi.fn();
-			const view = renderBoard(<GitHubSetupPanel onReady={vi.fn()} onSkip={onSkip} />);
+			const view = renderBoard(<GitHubSetupPanel onReady={vi.fn()} />);
 			await userEvent.click(await screen.findByRole("button", { name: "Sign in with GitHub" }));
 			await screen.findByTestId("github-auth-terminal");
-			await userEvent.click(screen.getByRole("button", { name: "Continue without it" }));
-			expect(onSkip).toHaveBeenCalledOnce();
 			view.unmount();
 			render(<QueryClientProvider client={lastQueryClient!}><ShellProvider value={lastShell!}><GitHubSetupPanel onReady={vi.fn()} /></ShellProvider></QueryClientProvider>);
 			await screen.findByTestId("github-auth-terminal");

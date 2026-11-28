@@ -1,4 +1,3 @@
-import type { FirstRunPromptAction } from "../lib/experiments";
 import { apiErrorException } from "../lib/api-error-exception";
 import { AppLink } from "./AppLink";
 import { Dialog } from "radix-ui";
@@ -41,7 +40,7 @@ import { cn } from "../lib/utils";
 import type { ProjectKind } from "../types/workspace";
 import { CreateProjectAgentSheet, type CreateProjectSetup } from "./CreateProjectAgentSheet";
 import { RemoteDirectoryPicker } from "./RemoteDirectoryPicker";
-import { GitHubSetupPanel, WithGitHubState } from "./FirstRunSteps";
+import { GitHubSetupPanel, WithGitHubState } from "./GitHubSetupPanel";
 import { GitHubIcon } from "./GitHubIcon";
 import CloneRepositoryDialog, { type CloneRepositoryDetails, type CloneRepositorySelection } from "./CloneRepositoryDialog";
 import { PathRow } from "./PathRow";
@@ -132,9 +131,6 @@ export function CreateProjectFlow({
 	onCreateProject,
 	onInitializeProject,
 	onCreateStandaloneAgent,
-	firstRunClone = false,
-	onFirstRunDismiss,
-	onFirstRunProgress,
 	onDismiss,
 	onOpenExistingProject,
 	onSelectHost,
@@ -163,9 +159,6 @@ export function CreateProjectFlow({
 	onCreateProject: (input: CreateProjectInput) => Promise<void>;
 	onInitializeProject: (path: string) => Promise<void>;
 	onCreateStandaloneAgent?: () => void;
-	firstRunClone?: boolean;
-	onFirstRunDismiss?: (action: Exclude<FirstRunPromptAction, "clone">) => void;
-	onFirstRunProgress?: () => void;
 	onDismiss?: () => void;
 	onOpenExistingProject?: (path: string) => void | Promise<void>;
 	onSelectHost?: (hostId?: string) => void;
@@ -286,7 +279,6 @@ export function CreateProjectFlow({
 		setFolderPickerOpen(false);
 		if (cloneDialogOpen) {
 			setCloneDialogOpen(false);
-			if (firstRunClone) onFirstRunDismiss?.("local_folder");
 		}
 		transitionToChild(open);
 	};
@@ -301,8 +293,7 @@ export function CreateProjectFlow({
 		if (source === "clone") {
 			setCloneDetails(initialCloneDetails(hostId));
 			setCloneSelection(null);
-			if (firstRunClone) setCloneDialogOpen(true);
-			else transitionToChild(() => setCloneDialogOpen(true));
+			transitionToChild(() => setCloneDialogOpen(true));
 			return;
 		}
 		setCloneSelection(null);
@@ -342,7 +333,6 @@ export function CreateProjectFlow({
 					await onOpenExistingProject(registeredPath);
 					if (cloneDialogOpen) {
 						setCloneDialogOpen(false);
-						if (firstRunClone) onFirstRunDismiss?.("local_folder");
 					}
 					return;
 				}
@@ -604,7 +594,6 @@ export function CreateProjectFlow({
 			setCloneActivity("validating");
 			const validation = await validateImportFolder(data.path, "project", hostId);
 			setCloneDialogOpen(false);
-			if (firstRunClone) onFirstRunProgress?.();
 			setCloneSelection(next);
 			setSelectedKind("single_repo");
 			setModePickerOpen(false);
@@ -657,8 +646,7 @@ export function CreateProjectFlow({
 		setCloneDialogOpen(false);
 		setCloneSelection(null);
 		setCloneDetails(initialCloneDetails(hostId));
-		if (firstRunClone) onFirstRunDismiss?.("dismissed");
-		else if (back) setModePickerOpen(true);
+		if (back) setModePickerOpen(true);
 		else onDismiss?.();
 	};
 
@@ -821,19 +809,6 @@ export function CreateProjectFlow({
 					/>
 					{cloneDialogOpen ? (
 						<CloneRepositoryDialog
-							firstRun={firstRunClone}
-							onOpenLocalFolder={() => {
-								void chooseDirectory("single_repo", undefined, true);
-							}}
-							onStartStandaloneAgent={() => {
-								onFirstRunDismiss?.("standalone");
-								setCloneDialogOpen(false);
-								onCreateStandaloneAgent?.();
-							}}
-							onChatsImported={firstRunClone ? () => {
-								onFirstRunDismiss?.("import");
-								setCloneDialogOpen(false);
-							} : undefined}
 							remote={Boolean(hostId)}
 							onChooseRemoteDestination={() => setRemoteBrowse({ kind: "clone_destination" })}
 							disabled={isBusy}
