@@ -55,5 +55,19 @@ func purgeRetiredState(dataDir string) (result error) {
 	if err := root.RemoveAll(filepath.Join("pricing", "catalog", "v1")); err != nil {
 		return fmt.Errorf("purge retired pricing cache: %w", err)
 	}
+	// The removed review gateway owned per-reviewer directories. The retained
+	// launcher still owns reviewer-runtime/bin, which must survive.
+	reviewEntries, err := fs.ReadDir(root.FS(), "reviewer-runtime")
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("list retired reviewer state: %w", err)
+	}
+	for _, entry := range reviewEntries {
+		if entry.Name() == "bin" {
+			continue
+		}
+		if err := root.RemoveAll(filepath.Join("reviewer-runtime", entry.Name())); err != nil {
+			return fmt.Errorf("purge retired reviewer state: %w", err)
+		}
+	}
 	return nil
 }

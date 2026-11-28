@@ -62,11 +62,13 @@ func TestPurgeRetiredCredentialsAndTelemetryFiles(t *testing.T) {
 		"telemetry_install_id", "telemetry_anonymous_id", "telemetry_installed_emitted",
 		"telemetry_bound_user", "telemetry_experiment_cohort", "telemetry_cli_detected_emitted",
 		"telemetry_first_session_spawned", "telemetry_first_project_created",
+		"reviewer-runtime/reviewer-1/config/settings.json", "reviewer-runtime/reviewer-1/manifests/task.json",
+		"reviewer-runtime/reviewer-2/workspace/old.txt",
 	}
 	kept := []string{
 		"mobile/config.json", "mobile/access-devices.json", "mobile/identity.json",
 		"harnesses/claude-code/setup-token", "usage/events.json", "projects/source.txt",
-		"artifacts/session/report.md", "telemetry-notes.md",
+		"artifacts/session/report.md", "telemetry-notes.md", "reviewer-runtime/bin/ao",
 	}
 	for _, paths := range [][]string{retired, kept} {
 		for _, name := range paths {
@@ -170,5 +172,28 @@ func TestPurgeRetiredPricingCacheRejectsEscapingParent(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(target, "keep")); err != nil || string(data) != "outside" {
 		t.Fatalf("external file changed: %q, %v", data, err)
+	}
+}
+
+func TestPurgeRetiredReviewerDirectoryDoesNotFollowSymlink(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "keep"), []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "reviewer-runtime"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "reviewer-runtime", "old-reviewer")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if err := purgeRetiredState(root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Fatalf("retired link remains: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(outside, "keep")); err != nil || string(data) != "keep" {
+		t.Fatalf("symlink target changed: %q, %v", data, err)
 	}
 }
