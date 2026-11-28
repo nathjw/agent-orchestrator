@@ -21,9 +21,9 @@ type AgentCatalog interface {
 	List(ctx context.Context) (agentsvc.Inventory, error)
 	Refresh(ctx context.Context) (agentsvc.Inventory, error)
 	Probe(ctx context.Context, agentID string) (agentsvc.ProbeResult, error)
-	Models(ctx context.Context, agentID, projectID string, refresh bool) (ports.AgentModelCatalog, error)
-	ModelCatalog(ctx context.Context, agentID, projectID string, refresh bool) (ports.AgentModelCatalog, error)
-	RevalidateModels(ctx context.Context, agentID, projectID string) (ports.AgentModelCatalog, error)
+	Models(ctx context.Context, agentID string, refresh bool) (ports.AgentModelCatalog, error)
+	ModelCatalog(ctx context.Context, agentID string, refresh bool) (ports.AgentModelCatalog, error)
+	RevalidateModels(ctx context.Context, agentID string) (ports.AgentModelCatalog, error)
 }
 
 // AgentsController owns the /agents routes.
@@ -95,15 +95,14 @@ func (c *AgentsController) writeModels(w http.ResponseWriter, r *http.Request, r
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "AGENT_REQUIRED", "agent is required", nil)
 		return
 	}
-	projectID := strings.TrimSpace(r.URL.Query().Get("projectId"))
 	var catalog ports.AgentModelCatalog
 	var err error
 	if r.URL.Query().Get("catalogOnly") == "true" {
-		catalog, err = c.Catalog.ModelCatalog(r.Context(), agentID, projectID, refresh)
+		catalog, err = c.Catalog.ModelCatalog(r.Context(), agentID, refresh)
 	} else if revalidate {
-		catalog, err = c.Catalog.RevalidateModels(r.Context(), agentID, projectID)
+		catalog, err = c.Catalog.RevalidateModels(r.Context(), agentID)
 	} else {
-		catalog, err = c.Catalog.Models(r.Context(), agentID, projectID, refresh)
+		catalog, err = c.Catalog.Models(r.Context(), agentID, refresh)
 	}
 	if err != nil {
 		envelope.WriteError(w, r, err)

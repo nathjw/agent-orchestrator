@@ -362,7 +362,7 @@ type tuningCatalog struct {
 
 // Models counts only the spawn's own saved-catalog reads: a background
 // refresh runs on another goroutine after the spawn has moved on.
-func (c tuningCatalog) Models(_ context.Context, _, _ string, refresh bool) (ports.AgentModelCatalog, error) {
+func (c tuningCatalog) Models(_ context.Context, _ string, refresh bool) (ports.AgentModelCatalog, error) {
 	if c.calls != nil && !refresh {
 		*c.calls++
 	}
@@ -438,7 +438,7 @@ type refreshRecordingCatalog struct {
 	release      chan struct{}
 }
 
-func (c refreshRecordingCatalog) Models(_ context.Context, _, _ string, refresh bool) (ports.AgentModelCatalog, error) {
+func (c refreshRecordingCatalog) Models(_ context.Context, _ string, refresh bool) (ports.AgentModelCatalog, error) {
 	if refresh {
 		if c.release != nil {
 			<-c.release

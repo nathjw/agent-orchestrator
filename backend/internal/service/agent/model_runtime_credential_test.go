@@ -96,7 +96,7 @@ func TestModelCatalogFingerprintsAndDiscoversWithSavedAccount(t *testing.T) {
 	})
 	for _, folder := range []string{"/accounts/team", "/accounts/max"} {
 		home = folder
-		catalog, err := svc.RevalidateModels(context.Background(), "claude-code", "project")
+		catalog, err := svc.RevalidateModels(context.Background(), "claude-code")
 		if err != nil || catalog.Stale || len(catalog.Models) == 0 {
 			t.Fatalf("saved account catalog stale = %v, error = %v", catalog.Stale, err)
 		}

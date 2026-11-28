@@ -503,16 +503,16 @@ func (c *lanFakeAgentCatalog) Probe(context.Context, string) (agentsvc.ProbeResu
 	return agentsvc.ProbeResult{}, nil
 }
 
-func (c *lanFakeAgentCatalog) Models(_ context.Context, agentID, _ string, _ bool) (ports.AgentModelCatalog, error) {
+func (c *lanFakeAgentCatalog) Models(_ context.Context, agentID string, _ bool) (ports.AgentModelCatalog, error) {
 	c.calls++
 	return ports.AgentModelCatalog{AgentID: agentID}, nil
 }
 
-func (c *lanFakeAgentCatalog) ModelCatalog(ctx context.Context, agentID, projectID string, refresh bool) (ports.AgentModelCatalog, error) {
-	return c.Models(ctx, agentID, projectID, refresh)
+func (c *lanFakeAgentCatalog) ModelCatalog(ctx context.Context, agentID string, refresh bool) (ports.AgentModelCatalog, error) {
+	return c.Models(ctx, agentID, refresh)
 }
 
-func (c *lanFakeAgentCatalog) RevalidateModels(_ context.Context, agentID, _ string) (ports.AgentModelCatalog, error) {
+func (c *lanFakeAgentCatalog) RevalidateModels(_ context.Context, agentID string) (ports.AgentModelCatalog, error) {
 	c.calls++
 	return ports.AgentModelCatalog{AgentID: agentID}, nil
 }

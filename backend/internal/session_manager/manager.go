@@ -457,7 +457,7 @@ type Manager struct {
 	defaults     SessionModeDefaults
 	chat         ChatLauncher
 	modelCatalog interface {
-		Models(context.Context, string, string, bool) (ports.AgentModelCatalog, error)
+		Models(context.Context, string, bool) (ports.AgentModelCatalog, error)
 	}
 	lcm                         lifecycleRecorder
 	preview                     PreviewLifecycle
@@ -643,7 +643,7 @@ func (m *Manager) beginHarnessUse(harness domain.AgentHarness) (func(), error) {
 
 // SetModelCatalog late-binds the catalog service after daemon construction.
 func (m *Manager) SetModelCatalog(catalog interface {
-	Models(context.Context, string, string, bool) (ports.AgentModelCatalog, error)
+	Models(context.Context, string, bool) (ports.AgentModelCatalog, error)
 }) {
 	m.modelCatalog = catalog
 }
@@ -1931,9 +1931,9 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	// has the final say, as it already does for Codex. Only what the saved
 	// catalog proves is refused here: a model that needs a newer Claude Code,
 	// and an effort the listed model does not support.
-	catalog, err := m.modelCatalog.Models(ctx, string(cfg.Harness), string(cfg.ProjectID), false)
+	catalog, err := m.modelCatalog.Models(ctx, string(cfg.Harness), false)
 	if err != nil || !savedCatalogCovers(catalog, modelID, resolved.Effort) {
-		m.refreshModelCatalogInBackground(cfg.Harness, cfg.ProjectID)
+		m.refreshModelCatalogInBackground(cfg.Harness)
 	}
 	if err != nil {
 		// Only the spawn's own cancellation stops the launch here.
@@ -2003,10 +2003,10 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 // refreshModelCatalogInBackground rediscovers a harness's catalog without
 // holding up the spawn that found it stale. The catalog service coalesces
 // concurrent loads, so a burst of spawns starts one discovery.
-func (m *Manager) refreshModelCatalogInBackground(harness domain.AgentHarness, projectID domain.ProjectID) {
+func (m *Manager) refreshModelCatalogInBackground(harness domain.AgentHarness) {
 	ctx, catalog := m.backgroundContext, m.modelCatalog
 	go func() {
-		_, _ = catalog.Models(ctx, string(harness), string(projectID), true)
+		_, _ = catalog.Models(ctx, string(harness), true)
 	}()
 }
 

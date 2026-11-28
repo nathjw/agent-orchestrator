@@ -697,7 +697,7 @@ func Run() (retErr error) {
 	}
 	if tunable, ok := sessMgr.(interface {
 		SetModelCatalog(interface {
-			Models(context.Context, string, string, bool) (ports.AgentModelCatalog, error)
+			Models(context.Context, string, bool) (ports.AgentModelCatalog, error)
 		})
 	}); ok {
 		tunable.SetModelCatalog(agentSvc)

@@ -11200,8 +11200,6 @@ export interface operations {
             query?: {
                 /** @description Return catalog facts without reading session history for model recency. Cached catalogs are served while discovery refreshes in the background. */
                 catalogOnly?: boolean;
-                /** @description Optional cloud credential scope. Any other value, including a project identifier, is ignored: model catalogs are cached per device, not per project. */
-                projectId?: string;
             };
             header?: never;
             path: {
@@ -11262,10 +11260,8 @@ export interface operations {
     refreshAgentModels: {
         parameters: {
             query?: {
-                /** @description Refresh the Harness Settings browsing catalog without session-history enrichment; FX includes all connections in a separate cache. */
+                /** @description Refresh the Harness Settings catalog without session-history enrichment. */
                 catalogOnly?: boolean;
-                /** @description Optional cloud credential scope. Any other value, including a project identifier, is ignored: model catalogs are cached per device, not per project. */
-                projectId?: string;
                 /** @description When true, compare executable and config metadata before running discovery. */
                 revalidate?: boolean;
             };

@@ -91,7 +91,7 @@ func (f *fakeAgentCatalog) Probe(_ context.Context, agentID string) (agentsvc.Pr
 	return agentsvc.ProbeResult{Agent: info, Supported: true, Installed: true}, nil
 }
 
-func (f *fakeAgentCatalog) Models(_ context.Context, agentID, _ string, _ bool) (ports.AgentModelCatalog, error) {
+func (f *fakeAgentCatalog) Models(_ context.Context, agentID string, _ bool) (ports.AgentModelCatalog, error) {
 	return ports.AgentModelCatalog{
 		AgentID:          agentID,
 		SelectionMode:    ports.ModelSelectionText,
@@ -102,12 +102,12 @@ func (f *fakeAgentCatalog) Models(_ context.Context, agentID, _ string, _ bool) 
 	}, nil
 }
 
-func (f *fakeAgentCatalog) ModelCatalog(ctx context.Context, agentID, projectID string, refresh bool) (ports.AgentModelCatalog, error) {
-	return f.Models(ctx, agentID, projectID, refresh)
+func (f *fakeAgentCatalog) ModelCatalog(ctx context.Context, agentID string, refresh bool) (ports.AgentModelCatalog, error) {
+	return f.Models(ctx, agentID, refresh)
 }
 
-func (f *fakeAgentCatalog) RevalidateModels(ctx context.Context, agentID, projectID string) (ports.AgentModelCatalog, error) {
-	return f.Models(ctx, agentID, projectID, false)
+func (f *fakeAgentCatalog) RevalidateModels(ctx context.Context, agentID string) (ports.AgentModelCatalog, error) {
+	return f.Models(ctx, agentID, false)
 }
 
 func authorizedCodexInventory() agentsvc.Inventory {

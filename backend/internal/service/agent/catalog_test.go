@@ -252,9 +252,9 @@ func TestModelDiscoveryIsGloballyBoundedAtTwoAndDeduplicatedPerAgent(t *testing.
 	discoverer.delay = 40 * time.Millisecond
 	svc := newService([]agentregistry.HarnessAgent{harnessAgent("codex", "Codex", nil)}, &fakeModelCache{}, discoverer)
 	var wg sync.WaitGroup
-	for _, projectID := range []string{"a", "a", "b", "c", "d"} {
+	for range 5 {
 		wg.Add(1)
-		go func() { defer wg.Done(); _, _ = svc.Models(context.Background(), "codex", projectID, true) }()
+		go func() { defer wg.Done(); _, _ = svc.Models(context.Background(), "codex", true) }()
 	}
 	wg.Wait()
 	if got := discoverer.maxActive.Load(); got > 2 {
@@ -287,13 +287,13 @@ func TestManualRefreshBypassesPersistedRetryBackoff(t *testing.T) {
 	discoverer := successfulModelDiscoverer()
 	discoverer.err = errors.New("offline")
 	svc := newService([]agentregistry.HarnessAgent{harnessAgent("codex", "Codex", nil)}, cache, discoverer)
-	if _, err := svc.RevalidateModels(context.Background(), "codex", "project-a"); err != nil {
+	if _, err := svc.RevalidateModels(context.Background(), "codex"); err != nil {
 		t.Fatal(err)
 	}
 	if discoverer.discoverCalls.Load() != 0 {
 		t.Fatal("automatic revalidation bypassed retry backoff")
 	}
-	if _, err := svc.Models(context.Background(), "codex", "project-a", true); err != nil {
+	if _, err := svc.Models(context.Background(), "codex", true); err != nil {
 		t.Fatal(err)
 	}
 	if discoverer.discoverCalls.Load() != 1 {
@@ -330,7 +330,7 @@ func TestChangedInputsAndQueuedInvalidationBypassPersistedRetryBackoff(t *testin
 			discoverer.version = tc.fingerprint
 			svc := newService([]agentregistry.HarnessAgent{harnessAgent("codex", "Codex", nil)}, cache, discoverer)
 
-			if _, err := svc.RevalidateModels(context.Background(), "codex", "project-a"); err != nil {
+			if _, err := svc.RevalidateModels(context.Background(), "codex"); err != nil {
 				t.Fatal(err)
 			}
 			if got := discoverer.discoverCalls.Load(); got != 1 {
@@ -354,7 +354,7 @@ func TestChangedInputsStartANewRetrySequence(t *testing.T) {
 	svc := newService([]agentregistry.HarnessAgent{harnessAgent("codex", "Codex", nil)}, cache, discoverer)
 	svc.now = func() time.Time { return now }
 
-	if _, err := svc.RevalidateModels(context.Background(), "codex", "project-a"); err != nil {
+	if _, err := svc.RevalidateModels(context.Background(), "codex"); err != nil {
 		t.Fatal(err)
 	}
 	updated, ok, err := cache.GetAgentModelCatalog(context.Background(), "codex", "")
@@ -379,7 +379,7 @@ func TestEmptyModelDiscoveryPreservesRetrySequence(t *testing.T) {
 			svc.now = func() time.Time { return now }
 
 			for attempt, delay := range []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, 0} {
-				got, err := svc.RevalidateModels(ctx, "claude-code", "")
+				got, err := svc.RevalidateModels(ctx, "claude-code")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -404,7 +404,7 @@ func TestEmptyModelDiscoveryPreservesRetrySequence(t *testing.T) {
 					}
 				}
 				// Automatic reads must respect both the backoff and the stop limit.
-				if _, err := svc.RevalidateModels(ctx, "claude-code", ""); err != nil {
+				if _, err := svc.RevalidateModels(ctx, "claude-code"); err != nil {
 					t.Fatal(err)
 				}
 				if discoverer.discoverCalls.Load() != int32(attempt+1) {
@@ -415,10 +415,10 @@ func TestEmptyModelDiscoveryPreservesRetrySequence(t *testing.T) {
 
 			var err error
 			if reset == "manual refresh" {
-				_, err = svc.Models(ctx, "claude-code", "", true)
+				_, err = svc.Models(ctx, "claude-code", true)
 			} else {
 				discoverer.version = "v2"
-				_, err = svc.RevalidateModels(ctx, "claude-code", "")
+				_, err = svc.RevalidateModels(ctx, "claude-code")
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -443,14 +443,14 @@ func TestOnlyManualModelRefreshPersistsLoadingState(t *testing.T) {
 		{
 			name: "automatic revalidation",
 			refresh: func(svc *Service) (ports.AgentModelCatalog, error) {
-				return svc.RevalidateModels(context.Background(), "codex", "project-a")
+				return svc.RevalidateModels(context.Background(), "codex")
 			},
 			wantPuts: 1,
 		},
 		{
 			name: "manual refresh",
 			refresh: func(svc *Service) (ports.AgentModelCatalog, error) {
-				return svc.Models(context.Background(), "codex", "project-a", true)
+				return svc.Models(context.Background(), "codex", true)
 			},
 			wantPuts: 2,
 		},
@@ -459,7 +459,7 @@ func TestOnlyManualModelRefreshPersistsLoadingState(t *testing.T) {
 			cache := &fakeModelCache{}
 			discoverer := successfulModelDiscoverer()
 			svc := newService([]agentregistry.HarnessAgent{harnessAgent("codex", "Codex", nil)}, cache, discoverer)
-			if _, err := svc.Models(context.Background(), "codex", "project-a", true); err != nil {
+			if _, err := svc.Models(context.Background(), "codex", true); err != nil {
 				t.Fatal(err)
 			}
 			cache.puts = 0
@@ -502,7 +502,7 @@ func TestModelDiscoveryRetryBackoffStopsAfterBound(t *testing.T) {
 	svc := newService([]agentregistry.HarnessAgent{harnessAgent("codex", "Codex", nil)}, cache, discoverer)
 	svc.ctx = ctx
 	svc.now = func() time.Time { return now }
-	got, err := svc.RevalidateModels(context.Background(), "codex", "project-a")
+	got, err := svc.RevalidateModels(context.Background(), "codex")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -531,7 +531,7 @@ func TestModelDiscoveryRetryBackoffStopsAfterBound(t *testing.T) {
 	}
 	exhaustedCalls := discoverer.discoverCalls.Load()
 	fingerprintRequests := discoverer.fingerprintRequests.Load()
-	cached, err := svc.Models(context.Background(), "codex", "project-a", false)
+	cached, err := svc.Models(context.Background(), "codex", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -560,13 +560,13 @@ func TestObsoleteRetryTimerDoesNotRunAfterManualRefreshSucceeds(t *testing.T) {
 		svc := newService([]agentregistry.HarnessAgent{harnessAgent("codex", "Codex", nil)}, cache, discoverer)
 		svc.ctx = ctx
 
-		if _, err := svc.Models(context.Background(), "codex", "project-a", true); err != nil {
+		if _, err := svc.Models(context.Background(), "codex", true); err != nil {
 			t.Fatal(err)
 		}
 		discoverer.mu.Lock()
 		discoverer.err = nil
 		discoverer.mu.Unlock()
-		if _, err := svc.Models(context.Background(), "codex", "project-a", true); err != nil {
+		if _, err := svc.Models(context.Background(), "codex", true); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(2 * modelCatalogRetryDelays[0])
@@ -601,7 +601,7 @@ func TestModelDiscoveryStopsOnServiceShutdown(t *testing.T) {
 	svc := newService([]agentregistry.HarnessAgent{harnessAgent("codex", "Codex", nil)}, nil, discoverer)
 	svc.ctx = ctx
 	done := make(chan error, 1)
-	go func() { _, err := svc.Models(context.Background(), "codex", "project-a", true); done <- err }()
+	go func() { _, err := svc.Models(context.Background(), "codex", true); done <- err }()
 	<-discoverer.started
 	cancel()
 	select {
@@ -624,7 +624,7 @@ func TestRefreshTimeoutPersistsFailureInsteadOfLeavingRefreshing(t *testing.T) {
 		svc := newService([]agentregistry.HarnessAgent{harnessAgent("codex", "Codex", nil)}, cache, discoverer)
 		svc.ctx = serviceCtx
 
-		if _, err := svc.Models(context.Background(), "codex", "project-a", true); err != nil {
+		if _, err := svc.Models(context.Background(), "codex", true); err != nil {
 			t.Fatal(err)
 		}
 		stored, ok, err := cache.GetAgentModelCatalog(context.Background(), "codex", "")
@@ -1412,7 +1412,7 @@ func TestModelsCachesDiscoveredCatalogGlobally(t *testing.T) {
 		harnessAgent("codex", "Codex", nil),
 	}, cache, successfulModelDiscoverer())
 
-	first, err := svc.Models(context.Background(), "codex", "proj-1", false)
+	first, err := svc.Models(context.Background(), "codex", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1423,7 +1423,7 @@ func TestModelsCachesDiscoveredCatalogGlobally(t *testing.T) {
 		t.Fatalf("cache puts = %d, want 1", cache.puts)
 	}
 
-	second, err := svc.Models(context.Background(), "codex", "proj-1", false)
+	second, err := svc.Models(context.Background(), "codex", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1459,7 +1459,7 @@ func TestModelsReusesCacheWhileBinaryVersionMatches(t *testing.T) {
 		close(agent.release)
 	})
 
-	_, err := svc.Models(context.Background(), "codex", "proj-1", false)
+	_, err := svc.Models(context.Background(), "codex", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1476,7 +1476,7 @@ func TestModelsReusesCacheWhileBinaryVersionMatches(t *testing.T) {
 	record.CatalogJSON = string(data)
 	cache.records["codex\x00"] = record
 
-	cached, err := svc.Models(context.Background(), "codex", "proj-1", false)
+	cached, err := svc.Models(context.Background(), "codex", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1507,13 +1507,13 @@ func TestModelsRediscoversWhenBinaryVersionChanges(t *testing.T) {
 		Agent:    &countingResolverAgent{},
 	}}, cache, discoverer)
 
-	if _, err := svc.Models(context.Background(), "codex", "proj-1", false); err != nil {
+	if _, err := svc.Models(context.Background(), "codex", false); err != nil {
 		t.Fatal(err)
 	}
 	discoverer.version = "v2"
 	discoverer.catalog.Models = []ports.AgentModelInfo{{ID: "model-two"}}
 	discoverer.catalog.FetchedAt = time.Time{}
-	got, err := svc.Models(context.Background(), "codex", "proj-1", false)
+	got, err := svc.Models(context.Background(), "codex", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1534,7 +1534,7 @@ func TestModelsRediscoversWhenBinaryVersionChanges(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	got, err = svc.Models(context.Background(), "codex", "proj-1", false)
+	got, err = svc.Models(context.Background(), "codex", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1554,7 +1554,7 @@ func TestModelsLeaderCancellationDoesNotCancelCoalescedLoad(t *testing.T) {
 	leaderCtx, cancelLeader := context.WithCancel(context.Background())
 	leaderErr := make(chan error, 1)
 	go func() {
-		_, err := svc.Models(leaderCtx, "muse", "proj-1", true)
+		_, err := svc.Models(leaderCtx, "muse", true)
 		leaderErr <- err
 	}()
 	<-agent.started
@@ -1562,7 +1562,7 @@ func TestModelsLeaderCancellationDoesNotCancelCoalescedLoad(t *testing.T) {
 	waiterResult := make(chan ports.AgentModelCatalog, 1)
 	waiterErr := make(chan error, 1)
 	go func() {
-		catalog, err := svc.Models(context.Background(), "muse", "proj-1", true)
+		catalog, err := svc.Models(context.Background(), "muse", true)
 		waiterResult <- catalog
 		waiterErr <- err
 	}()
@@ -1592,7 +1592,7 @@ func TestModelUpdateWaitsForStartupReadiness(t *testing.T) {
 	svc := newService([]agentregistry.HarnessAgent{harnessAgent("codex", "Codex", nil)}, cache, discoverer)
 	svc.readinessWarm = make(chan struct{})
 
-	saved, err := svc.Models(context.Background(), "codex", "", false)
+	saved, err := svc.Models(context.Background(), "codex", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1602,7 +1602,7 @@ func TestModelUpdateWaitsForStartupReadiness(t *testing.T) {
 
 	done := make(chan ports.AgentModelCatalog, 1)
 	go func() {
-		refreshed, _ := svc.revalidateModels(context.Background(), "codex", "")
+		refreshed, _ := svc.revalidateModels(context.Background(), "codex")
 		done <- refreshed
 	}()
 	time.Sleep(50 * time.Millisecond)
@@ -1629,7 +1629,7 @@ func TestModelUpdateKeepsFullDiscoveryBudgetAfterReadinessWait(t *testing.T) {
 		svc := newService([]agentregistry.HarnessAgent{harnessAgent("codex", "Codex", nil)}, &fakeModelCache{}, discoverer)
 		svc.readinessWarm = make(chan struct{}) // never finishes
 
-		got, err := svc.revalidateModels(context.Background(), "codex", "")
+		got, err := svc.revalidateModels(context.Background(), "codex")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1650,12 +1650,12 @@ func TestModelRefreshBypassesStartupReadiness(t *testing.T) {
 			if joinBackground {
 				// The first cache read starts a coalesced background load, which
 				// must be woken when spawn asks for an explicit rediscovery.
-				first, err := svc.Models(ctx, "codex", "", false)
+				first, err := svc.Models(ctx, "codex", false)
 				if err != nil || first.RefreshState != "refreshing" {
 					t.Fatalf("first read = %#v, %v", first, err)
 				}
 			}
-			got, err := svc.Models(ctx, "codex", "", true)
+			got, err := svc.Models(ctx, "codex", true)
 			if err != nil || len(got.Models) != 1 || got.Models[0].ID != "model-one" {
 				t.Fatalf("explicit refresh = %#v, %v", got, err)
 			}
@@ -1679,7 +1679,7 @@ func TestModelRefreshIgnoresExpiredNotInstalledReadiness(t *testing.T) {
 	}
 	agent.installed.Store(true)
 	now = now.Add(svc.readiness.displayTTL + time.Second)
-	got, err := svc.Models(context.Background(), "gemini", "", true)
+	got, err := svc.Models(context.Background(), "gemini", true)
 	if err != nil || len(got.Models) != 1 || got.Models[0].ID != "model-one" {
 		t.Fatalf("refresh after external install = %#v, %v", got, err)
 	}
@@ -1698,7 +1698,7 @@ func TestModelUpdateSkipsAgentReadinessFoundNotInstalled(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := svc.Models(context.Background(), "gemini", "", true)
+	got, err := svc.Models(context.Background(), "gemini", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1718,7 +1718,7 @@ func TestFirstModelsReadDoesNotWaitForSlowDiscovery(t *testing.T) {
 		svc := newService([]agentregistry.HarnessAgent{harnessAgent("opencode", "OpenCode", nil)}, cache, discoverer)
 
 		start := time.Now()
-		first, err := svc.Models(context.Background(), "opencode", "proj-1", false)
+		first, err := svc.Models(context.Background(), "opencode", false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1732,7 +1732,7 @@ func TestFirstModelsReadDoesNotWaitForSlowDiscovery(t *testing.T) {
 		deadline := time.Now().Add(2 * time.Second)
 		for time.Now().Before(deadline) {
 			if _, ok, _ := cache.GetAgentModelCatalog(context.Background(), "opencode", ""); ok {
-				got, err := svc.Models(context.Background(), "opencode", "proj-1", false)
+				got, err := svc.Models(context.Background(), "opencode", false)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -1750,7 +1750,7 @@ func TestFirstModelsReadDoesNotWaitForSlowDiscovery(t *testing.T) {
 func TestFirstModelsReadReturnsFastDiscoveryDirectly(t *testing.T) {
 	svc := newService([]agentregistry.HarnessAgent{harnessAgent("codex", "Codex", nil)}, &fakeModelCache{}, successfulModelDiscoverer())
 
-	got, err := svc.Models(context.Background(), "codex", "", false)
+	got, err := svc.Models(context.Background(), "codex", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1769,7 +1769,7 @@ func TestModelsDiscoversWithoutProjectContext(t *testing.T) {
 		harnessAgent("opencode", "OpenCode", nil),
 	}, nil, discoverer)
 
-	got, err := svc.Models(context.Background(), "opencode", "proj-1", true)
+	got, err := svc.Models(context.Background(), "opencode", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1798,15 +1798,14 @@ func TestGlobalModelDiscoveryUsesAODirectoryWithoutProject(t *testing.T) {
 	}
 }
 
-// Model catalogs are device-wide: a picker opened in any project reads the one
-// catalog per agent instead of waiting on a discovery of its own.
-func TestModelsSharesOneDeviceCatalogAcrossProjects(t *testing.T) {
+// Repeated reads reuse one persisted catalog per agent.
+func TestModelsReusesDeviceCatalog(t *testing.T) {
 	cache := &fakeModelCache{}
 	discoverer := successfulModelDiscoverer()
 	svc := newService([]agentregistry.HarnessAgent{harnessAgent("claude-code", "Claude Code", nil)}, cache, discoverer)
 
-	for _, projectID := range []string{"proj-a", "proj-b", ""} {
-		if _, err := svc.Models(context.Background(), "claude-code", projectID, false); err != nil {
+	for range 3 {
+		if _, err := svc.Models(context.Background(), "claude-code", false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1820,16 +1819,6 @@ func TestModelsSharesOneDeviceCatalogAcrossProjects(t *testing.T) {
 		if _, ok, _ := cache.GetAgentModelCatalog(context.Background(), "claude-code", projectID); ok {
 			t.Fatalf("cache wrote a project scope %s, want only the device catalog", projectID)
 		}
-	}
-}
-
-func TestModelsIgnoresUnknownProjectScope(t *testing.T) {
-	svc := newService([]agentregistry.HarnessAgent{
-		harnessAgent("codex", "Codex", nil),
-	}, nil, testModelDiscoverer)
-
-	if _, err := svc.Models(context.Background(), "codex", "missing", false); err != nil {
-		t.Fatalf("Models: project-independent lookup failed: %v", err)
 	}
 }
 
@@ -1852,7 +1841,7 @@ func TestModelsUsesCapabilityAwareFallbackWhenDiscoveryCannotRun(t *testing.T) {
 				harnessAgent(tc.agent, tc.agent, ports.ErrAgentBinaryNotFound),
 			})
 			svc.discoverer = testModelDiscoverer
-			got, err := svc.Models(context.Background(), tc.agent, "", false)
+			got, err := svc.Models(context.Background(), tc.agent, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1890,7 +1879,7 @@ func TestModelsNormalizesCustomEntryPolicyInOldCache(t *testing.T) {
 			}}
 			svc := newService([]agentregistry.HarnessAgent{harnessAgent(tc.agent, tc.agent, nil)}, cache, testModelDiscoverer)
 
-			got, err := svc.Models(context.Background(), tc.agent, "", false)
+			got, err := svc.Models(context.Background(), tc.agent, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1917,7 +1906,7 @@ func TestModelsSerializeBinaryResolutionPerAdapter(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			_, err := svc.Models(context.Background(), "codex", "", true)
+			_, err := svc.Models(context.Background(), "codex", true)
 			errs <- err
 		}()
 	}
@@ -1943,7 +1932,7 @@ func TestModelsReturnsDiscoveredCatalogWhenCacheWriteFails(t *testing.T) {
 		harnessAgent("codex", "Codex", nil),
 	}, cache, successfulModelDiscoverer())
 
-	got, err := svc.Models(context.Background(), "codex", "", true)
+	got, err := svc.Models(context.Background(), "codex", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1990,7 +1979,7 @@ func TestModelsKeepsFullerCacheWhenRefreshReturnsPartialCatalog(t *testing.T) {
 		harnessAgent("opencode", "OpenCode", nil),
 	}, cache, discoverer)
 
-	got, err := svc.Models(context.Background(), "opencode", "", true)
+	got, err := svc.Models(context.Background(), "opencode", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2031,7 +2020,7 @@ func TestClaudeModelsUsesMatchingProviderCache(t *testing.T) {
 	}
 	svc := newService([]agentregistry.HarnessAgent{harnessAgent("claude-code", "Claude Code", nil)}, cache, discoverer)
 
-	got, err := svc.Models(context.Background(), "claude-code", "", false)
+	got, err := svc.Models(context.Background(), "claude-code", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2074,7 +2063,7 @@ func TestClaudeModelsRevalidationKeepsMatchingProviderCacheOnFailure(t *testing.
 	}
 	svc := newService([]agentregistry.HarnessAgent{harnessAgent("claude-code", "Claude Code", nil)}, cache, discoverer)
 
-	got, err := svc.RevalidateModels(context.Background(), "claude-code", "")
+	got, err := svc.RevalidateModels(context.Background(), "claude-code")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2100,7 +2089,7 @@ func TestMemcodeModelsRevalidatePreviouslyEmptyCatalogInBackground(t *testing.T)
 		Models: []ports.AgentModelInfo{{ID: "sonnet"}, {ID: "opus"}}, Source: "official-catalog",
 	}}
 	svc := newService([]agentregistry.HarnessAgent{harnessAgent("memcode", "Memcode", nil)}, cache, discoverer)
-	got, err := svc.Models(context.Background(), "memcode", "", false)
+	got, err := svc.Models(context.Background(), "memcode", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2149,7 +2138,7 @@ func TestClaudeModelsRejectProviderCacheWhenCredentialFingerprintChanges(t *test
 
 	// The cache is served at once while the credential inputs are checked in
 	// the background; it reports itself refreshing so open views re-read it.
-	got, err := svc.Models(context.Background(), "claude-code", "", false)
+	got, err := svc.Models(context.Background(), "claude-code", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2159,7 +2148,7 @@ func TestClaudeModelsRejectProviderCacheWhenCredentialFingerprintChanges(t *test
 	// A later read returns the catalog rediscovered for the current credential.
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		got, err = svc.Models(context.Background(), "claude-code", "", false)
+		got, err = svc.Models(context.Background(), "claude-code", false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2183,7 +2172,7 @@ func TestGlobalModelsNeverBorrowAnotherScopesCatalog(t *testing.T) {
 	svc := newService([]agentregistry.HarnessAgent{harnessAgent("cursor", "Cursor", nil)}, cache, discoverer)
 	// Older builds wrote per-project rows. They are never read: the device
 	// catalog discovers its own instead of showing a leftover project row.
-	got, err := svc.Models(context.Background(), "cursor", "", false)
+	got, err := svc.Models(context.Background(), "cursor", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2211,7 +2200,7 @@ func TestModelsUsesGlobalCacheWhenDiscoveryFails(t *testing.T) {
 	discoverer := &fakeModelDiscoverer{err: errors.New("cursor model discovery timed out after 20s")}
 	svc := newService([]agentregistry.HarnessAgent{harnessAgent("cursor", "Cursor", nil)}, cache, discoverer)
 
-	got, err := svc.Models(context.Background(), "cursor", "project-c", true)
+	got, err := svc.Models(context.Background(), "cursor", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2288,7 +2277,7 @@ func TestModelsFingerprintsTheSameInputsDiscoveryReads(t *testing.T) {
 		harnessAgent("claude-code", "Claude Code", nil),
 	}, &fakeModelCache{}, discoverer)
 
-	if _, err := svc.Models(context.Background(), "claude-code", "proj-1", false); err != nil {
+	if _, err := svc.Models(context.Background(), "claude-code", false); err != nil {
 		t.Fatal(err)
 	}
 	// Fingerprinting and discovery must use the same inputs.
@@ -2321,7 +2310,7 @@ func TestModelsAsksClientsToRevalidateAnAgedCatalog(t *testing.T) {
 		harnessAgent("opencode", "OpenCode", nil),
 	}, cache, discoverer)
 
-	fresh, err := svc.Models(context.Background(), "opencode", "proj-1", false)
+	fresh, err := svc.Models(context.Background(), "opencode", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2350,7 +2339,7 @@ func TestModelsAsksClientsToRevalidateAnAgedCatalog(t *testing.T) {
 
 	// A CLI-backed catalog can drift with no change to the binary or its config,
 	// so an aged cache hit is what replaces the manual "Refresh models" button.
-	stale, err := svc.Models(context.Background(), "opencode", "proj-1", false)
+	stale, err := svc.Models(context.Background(), "opencode", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2381,13 +2370,13 @@ func TestRevalidateModelsRediscoversAnAgedCatalog(t *testing.T) {
 		harnessAgent("opencode", "OpenCode", nil),
 	}, cache, discoverer)
 
-	if _, err := svc.Models(context.Background(), "opencode", "proj-1", false); err != nil {
+	if _, err := svc.Models(context.Background(), "opencode", false); err != nil {
 		t.Fatal(err)
 	}
 	discoverer.catalog.Models = []ports.AgentModelInfo{{ID: "model-two"}}
 	discoverer.catalog.FetchedAt = time.Time{}
 
-	got, err := svc.RevalidateModels(context.Background(), "opencode", "proj-1")
+	got, err := svc.RevalidateModels(context.Background(), "opencode")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2439,7 +2428,7 @@ func TestSignInRequiredDiscoveryStoresAnIdlePlaceholderThatLoadsAfterSignIn(t *t
 	discoverer := signInRequiredDiscoverer()
 	svc := newService([]agentregistry.HarnessAgent{harnessAgent("kiro", "Kiro", nil)}, cache, discoverer)
 
-	got, err := svc.Models(context.Background(), "kiro", "", true)
+	got, err := svc.Models(context.Background(), "kiro", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2450,7 +2439,7 @@ func TestSignInRequiredDiscoveryStoresAnIdlePlaceholderThatLoadsAfterSignIn(t *t
 
 	// The placeholder has never succeeded, so cache-first readers are told to
 	// revalidate; that is how the models appear once the user signs in.
-	read, err := svc.Models(context.Background(), "kiro", "", false)
+	read, err := svc.Models(context.Background(), "kiro", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2462,7 +2451,7 @@ func TestSignInRequiredDiscoveryStoresAnIdlePlaceholderThatLoadsAfterSignIn(t *t
 	}
 
 	discoverer.signIn(ports.AgentModelInfo{ID: "model-one"})
-	got, err = svc.RevalidateModels(context.Background(), "kiro", "")
+	got, err = svc.RevalidateModels(context.Background(), "kiro")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2476,7 +2465,7 @@ func TestSignInRequiredDiscoveryKeepsTheCachedCatalogAndRetryBudget(t *testing.T
 	discoverer := signInRequiredDiscoverer()
 	discoverer.signIn(ports.AgentModelInfo{ID: "model-one"})
 	svc := newService([]agentregistry.HarnessAgent{harnessAgent("kiro", "Kiro", nil)}, cache, discoverer)
-	if _, err := svc.Models(context.Background(), "kiro", "", true); err != nil {
+	if _, err := svc.Models(context.Background(), "kiro", true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -2484,14 +2473,14 @@ func TestSignInRequiredDiscoveryKeepsTheCachedCatalogAndRetryBudget(t *testing.T
 	discoverer.mu.Lock()
 	discoverer.err = errors.New("kiro model discovery timed out after 20s")
 	discoverer.mu.Unlock()
-	if failed, err := svc.Models(context.Background(), "kiro", "", true); err != nil || !failed.Stale {
+	if failed, err := svc.Models(context.Background(), "kiro", true); err != nil || !failed.Stale {
 		t.Fatalf("failed refresh = %#v, %v; want a stale cached catalog", failed, err)
 	}
 
 	discoverer.signOut()
 	// More skipped attempts than the failure retry budget allows.
 	for range modelCatalogMaxRetries + 2 {
-		got, err := svc.Models(context.Background(), "kiro", "", true)
+		got, err := svc.Models(context.Background(), "kiro", true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2501,7 +2490,7 @@ func TestSignInRequiredDiscoveryKeepsTheCachedCatalogAndRetryBudget(t *testing.T
 		assertIdleWithoutRetries(t, cache, "kiro")
 	}
 	// Cache-first reads show the sign-in state, not the earlier timeout.
-	read, err := svc.Models(context.Background(), "kiro", "", false)
+	read, err := svc.Models(context.Background(), "kiro", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2510,7 +2499,7 @@ func TestSignInRequiredDiscoveryKeepsTheCachedCatalogAndRetryBudget(t *testing.T
 	}
 
 	discoverer.signIn(ports.AgentModelInfo{ID: "model-two"})
-	got, err := svc.RevalidateModels(context.Background(), "kiro", "")
+	got, err := svc.RevalidateModels(context.Background(), "kiro")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2528,18 +2517,18 @@ func TestSignInOutsideAOReloadsACatalogThatLoadedEarlierTheSameDay(t *testing.T)
 	svc.now = func() time.Time { return noon }
 
 	// Models load in the morning, then the user signs out and a refresh is skipped.
-	if _, err := svc.Models(context.Background(), "kiro", "", true); err != nil {
+	if _, err := svc.Models(context.Background(), "kiro", true); err != nil {
 		t.Fatal(err)
 	}
 	discoverer.signOut()
-	if _, err := svc.Models(context.Background(), "kiro", "", true); err != nil {
+	if _, err := svc.Models(context.Background(), "kiro", true); err != nil {
 		t.Fatal(err)
 	}
 
 	// The user signs back in from a terminal; AO's auth probe is never called.
 	discoverer.signIn(ports.AgentModelInfo{ID: "model-two"})
 	noon = noon.Add(time.Hour)
-	read, err := svc.Models(context.Background(), "kiro", "", false)
+	read, err := svc.Models(context.Background(), "kiro", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2549,7 +2538,7 @@ func TestSignInOutsideAOReloadsACatalogThatLoadedEarlierTheSameDay(t *testing.T)
 	// The cache-first read revalidates in the background.
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		got, err := svc.Models(context.Background(), "kiro", "", false)
+		got, err := svc.Models(context.Background(), "kiro", false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2567,7 +2556,7 @@ func TestOrdinaryDiscoveryFailureStillSpendsTheRetryBudget(t *testing.T) {
 	cache := &fakeModelCache{}
 	discoverer := &fakeModelDiscoverer{version: "v1", err: errors.New("kiro model discovery: exit status 1")}
 	svc := newService([]agentregistry.HarnessAgent{harnessAgent("kiro", "Kiro", nil)}, cache, discoverer)
-	if _, err := svc.Models(context.Background(), "kiro", "", true); err != nil {
+	if _, err := svc.Models(context.Background(), "kiro", true); err != nil {
 		t.Fatal(err)
 	}
 	record, _, _ := cache.GetAgentModelCatalog(context.Background(), "kiro", "")
@@ -2689,7 +2678,7 @@ func TestModelCatalogServesPersistedModelsDuringBlockedRefresh(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, _ = svc.ModelCatalog(ctx, "fx", "", true)
+		_, _ = svc.ModelCatalog(ctx, "fx", true)
 	}()
 	defer func() { close(discoverer.release); <-done }()
 	select {
@@ -2699,7 +2688,7 @@ func TestModelCatalogServesPersistedModelsDuringBlockedRefresh(t *testing.T) {
 	}
 	readCtx, stopRead := context.WithTimeout(ctx, time.Second)
 	defer stopRead()
-	got, err := svc.ModelCatalog(readCtx, "fx", "", false)
+	got, err := svc.ModelCatalog(readCtx, "fx", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2717,7 +2706,7 @@ func TestSettingsAndTaskModelsSharePersistentCatalog(t *testing.T) {
 			discoverer := successfulModelDiscoverer()
 			svc := newService([]agentregistry.HarnessAgent{harnessAgent(agentID, agentID, nil)}, cache, discoverer)
 			svc.ctx = ctx
-			if _, err := svc.Models(ctx, agentID, "", true); err != nil {
+			if _, err := svc.Models(ctx, agentID, true); err != nil {
 				t.Fatal(err)
 			}
 			// Settings must read the task catalog saved by a previous daemon,
@@ -2725,7 +2714,7 @@ func TestSettingsAndTaskModelsSharePersistentCatalog(t *testing.T) {
 			restarted := newService(svc.agents, cache, discoverer)
 			restarted.ctx = ctx
 			restarted.sessions = forbiddenCatalogSessionLookup{}
-			got, err := restarted.ModelCatalog(ctx, agentID, "", false)
+			got, err := restarted.ModelCatalog(ctx, agentID, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -2738,10 +2727,10 @@ func TestSettingsAndTaskModelsSharePersistentCatalog(t *testing.T) {
 			discoverer.mu.Lock()
 			discoverer.catalog.Models = []ports.AgentModelInfo{{ID: "refreshed-model"}}
 			discoverer.mu.Unlock()
-			if _, err := restarted.ModelCatalog(ctx, agentID, "", true); err != nil {
+			if _, err := restarted.ModelCatalog(ctx, agentID, true); err != nil {
 				t.Fatal(err)
 			}
-			got, err = svc.Models(ctx, agentID, "", false)
+			got, err = svc.Models(ctx, agentID, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -2762,7 +2751,7 @@ func TestSharedCatalogRefreshRetainsOnlyFailedProviderModels(t *testing.T) {
 		{ID: "old", Provider: "gateway"}, {ID: "cached", Provider: "codex"},
 	}}
 	svc := newService([]agentregistry.HarnessAgent{harnessAgent("fx", "FX", nil)}, cache, discoverer)
-	if _, err := svc.ModelCatalog(context.Background(), "fx", "", true); err != nil {
+	if _, err := svc.ModelCatalog(context.Background(), "fx", true); err != nil {
 		t.Fatal(err)
 	}
 	discoverer.mu.Lock()
@@ -2770,7 +2759,7 @@ func TestSharedCatalogRefreshRetainsOnlyFailedProviderModels(t *testing.T) {
 		Metadata: map[string]string{"unavailableProviders": "codex"}, Warning: "Codex unavailable"}
 	discoverer.mu.Unlock()
 	for range 2 {
-		got, err := svc.ModelCatalog(context.Background(), "fx", "", true)
+		got, err := svc.ModelCatalog(context.Background(), "fx", true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2817,7 +2806,7 @@ func TestModelsAppliesModelGateWithoutCachingItsResult(t *testing.T) {
 		return catalog
 	}
 
-	catalog, err := svc.Models(context.Background(), "fx", "", true)
+	catalog, err := svc.Models(context.Background(), "fx", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2837,7 +2826,7 @@ func TestModelsAppliesModelGateWithoutCachingItsResult(t *testing.T) {
 
 	// Pickers replace their catalog with the revalidation response, so it must
 	// not re-enable what the read path disabled.
-	revalidated, err := svc.RevalidateModels(context.Background(), "fx", "")
+	revalidated, err := svc.RevalidateModels(context.Background(), "fx")
 	if err != nil {
 		t.Fatal(err)
 	}
